@@ -439,32 +439,32 @@ def _test_director(cfg: Config, tmp_path: Path) -> Path:
 
 
 def make_ctx(tmp_path: Path, env: str = "prod", *, with_fixture_fleet: bool = False) -> Context:
-    """Task 12's context in `env` over a fresh store, its state directory `tmp_path`, made if need be: a `gateway.toml`
+    """A context in `env` over a fresh store, its state directory `tmp_path`, made if need be: a `gateway.toml`
     of the web mode's keys (`web_toml`), production's origin in production and development's own loopback origin in
-    development, a FakeClock at CTX_NOW, the test tag key, and the holds (Task 29), which no engine is
-    attached to: a test that runs one attaches it (`Holds.attach`). Task 30 adds the approved router copy, recorded in
+    development, a FakeClock at CTX_NOW, the test tag key, and the holds, which no engine is
+    attached to: a test that runs one attaches it (`Holds.attach`). It holds the approved router copy, recorded in
     the store (`approve_copy`) and guarded by `ApprovedCopy`, and `read_row`, which reads a router store under
     `tmp_path`, never the live conductor's (`router_store_of`): the fixture fleet's under `with_fixture_fleet`, else one
     that is not there, so that a read fails closed (`missing`) on every host, and a test that leads the executor to
-    read a row gives `ctx.read_row` its own rows, or makes that store. Task 33 adds `find_turn` likewise, which reads
+    read a row gives `ctx.read_row` its own rows, or makes that store; and `find_turn` likewise, which reads
     the discussion store beside that router store (`discussion_store_of`). The store is closed when the context is
     collected, at the latest when the interpreter exits, and always in the thread that opened it (`_close_store`), so a
     test that drops the context leaves no connection for the garbage collector to warn about under `-W error`, as the
     `store` fixture leaves none; a test keeps the context, not only its `db`, for as long as it uses the store.
 
-    `with_fixture_fleet` (Task 28) adds the fixture fleet: `tests/fixtures/conductor` copied to
+    `with_fixture_fleet` adds the fixture fleet: `tests/fixtures/conductor` copied to
     `tmp_path / "conductor"`, which `gateway.toml` makes `conductor_dir`, where a production context reads its stewards
     (`sources.stewards_dir`), so that a test may write into the stewards' files and none writes into the fixtures; a
-    Catalog (`fixture_catalog`) that has read the fixtures' sessions and conductors; and, from Task 30c, the sources
+    Catalog (`fixture_catalog`) that has read the fixtures' sessions and conductors; and the sources
     that the engine would read (`fixture_sources`), through which the fleet reads the stewards' files.
 
     Its runner, `ctx.run`, refuses every program, as `fixture_sources` does (a call is a KeyError), so that no path of
     the gateway reaches agent-deck by PATH, the launcher or the live conductor's python by default: a test that runs a
-    program through the context opts in, with `fake_runner`'s replies or the real `run_json` (the whole-branch
-    review's M57). Its text runner, `ctx.run_text`, refuses every program likewise (the dashboard's Task 6), so that
+    program through the context opts in, with `fake_runner`'s replies or the real `run_json`.
+    Its text runner, `ctx.run_text`, refuses every program likewise, so that
     none reaches agent-mail, hera's own, by PATH: a test opts in with `fake_text_runner`'s replies.
 
-    The dashboard's Task 8 adds the fleet collector, `ctx.fleet`, which no tick has fed: a test feeds it (`feed`), or
+    It holds the fleet collector, `ctx.fleet`, which no tick has fed: a test feeds it (`feed`), or
     runs an engine that does."""
     _close_left_open()
     tmp_path.mkdir(parents=True, exist_ok=True)
@@ -867,10 +867,8 @@ def stand_in_runner(cfg: Config) -> Callable[..., Awaitable[RunResult]]:
     return stand_in
 
 
-# The director's commit that the dialog's end-to-end tests run on (Task 14 of the dialog plan): R1 and R2's, or the
-# director plan's R6 and R8 commit, by its full id. From the whole-branch review of phase 2D on, every hera-marked run
-# names the tip of the director's line as recomposed on AR1, 10abc17e705dd4bc5f71e6e306f693fd80843f75 (its landing
-# candidate, 8290d01db22c49694a8d664bab8556f4bcebaad0, skips the No, then chat paths).
+# The variable that names the director's commit that the dialog's end-to-end tests run on, by its full id: R1 and
+# R2's, or the director plan's R6 and R8 commit. A test that needs it is skipped while it is unset (`dialog_config`).
 DIALOG_COMMIT_ENV = "AGENT_INBOX_DIALOG_COMMIT"
 
 
@@ -1224,7 +1222,6 @@ def ha_reply_row(ctx: Context, chat: dict, state: str, line: str | None = None) 
 
 # The dashboard (Task 8): the collector's feed, and C3.7's first example as a fleet (the contracts' own examples
 # are read by `contract_blocks`, above).
-
 
 
 def feed(ctx: Context, state: StateView | None = None) -> None:
