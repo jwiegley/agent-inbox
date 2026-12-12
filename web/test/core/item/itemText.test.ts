@@ -19,24 +19,19 @@ import { NO_MARKS } from "../../../src/core/stream/local";
 import { presentRow } from "../../../src/core/stream/row";
 import { decodeEvent } from "../../../src/core/wire/events";
 import { shortId } from "../../../src/core/wire/ids";
-import { decodeItem, withheldForm } from "../../../src/core/wire/item";
+import { withheldForm } from "../../../src/core/wire/item";
 import type { Asker, Item, ItemDefault } from "../../../src/core/wire/item";
 import { parseJson } from "../../../src/core/wire/json";
 import { formatWireTime, parseWireTime } from "../../../src/core/wire/time";
 import { T0 } from "../../support/keys";
 import { fixture } from "../../support/node";
-import { itemEvent } from "../../support/pages";
+import { item, itemEvent } from "../../support/pages";
 
 // T0 is 2026-11-07T22:20:05Z, the clock the samples are read at; 14:20:05 in Los Angeles.
 const LA = "America/Los_Angeles";
 const UTC = "UTC";
 const KOLKATA = "Asia/Kolkata";
 const DAY = 86_400_000;
-
-// A decoded sample, with the keys of `overrides` in place of its own.
-function item(name: string, overrides: Partial<Item> = {}): Item {
-  return { ...decodeItem(parseJson(fixture(name))), ...overrides };
-}
 
 // The sample stream-basic's items as a sync serves them, in the order of its
 // events: each event's sample with the event's seq as its own and no context

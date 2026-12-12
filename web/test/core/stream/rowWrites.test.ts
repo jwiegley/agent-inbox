@@ -25,16 +25,11 @@ import { CHANGED_SETTLE_MS, LIST_SETTLE_MS } from "../../../src/core/stream/stil
 import type { RowPress } from "../../../src/core/stream/stillness";
 import { decodeHealth } from "../../../src/core/wire/health";
 import type { Health } from "../../../src/core/wire/health";
-import { decodeItem } from "../../../src/core/wire/item";
 import type { Item, ItemOption } from "../../../src/core/wire/item";
 import { parseJson } from "../../../src/core/wire/json";
 import { T0 } from "../../support/keys";
 import { fixture } from "../../support/node";
-
-// A decoded sample, with the keys of `overrides` in place of its own.
-function item(name: string, overrides: Partial<Item> = {}): Item {
-  return { ...decodeItem(parseJson(fixture(name))), ...overrides };
-}
+import { item } from "../../support/pages";
 
 const LA = "America/Los_Angeles";
 const POLL = "qna:2b3b5c56de32", SECOND = "qna:aaaaaaaaaaaa", POSITRON = "qna:7d0e4b1c9a2f", NOTICE = "page:0123456789abcdef0123456789abcdef", CLIO_MENU = "qna:c1c2c3c4c5c6";

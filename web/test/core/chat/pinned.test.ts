@@ -27,19 +27,14 @@ import { Pass, advanceNext } from "../../../src/core/stream/pass";
 import { presentRow } from "../../../src/core/stream/row";
 import { rowActions } from "../../../src/core/stream/rowActions";
 import { decodeEvent } from "../../../src/core/wire/events";
-import { decodeItem, withheldForm } from "../../../src/core/wire/item";
+import { withheldForm } from "../../../src/core/wire/item";
 import type { Asker, Item } from "../../../src/core/wire/item";
 import { parseJson } from "../../../src/core/wire/json";
 import { T0 } from "../../support/keys";
 import { fixture } from "../../support/node";
-import { itemEvent } from "../../support/pages";
+import { item, itemEvent } from "../../support/pages";
 
 const LA = "America/Los_Angeles";
-
-// A decoded sample, with the keys of `overrides` in place of its own.
-function item(name: string, overrides: Partial<Item> = {}): Item {
-  return { ...decodeItem(parseJson(fixture(name))), ...overrides };
-}
 
 // The items of the sample `name` (stream-basic, declared-basic) as a sync
 // serves them, in the order of its events: each event's sample with the

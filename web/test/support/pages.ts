@@ -2,6 +2,9 @@
 // the log, the same event as the stream's frame, and C0.6's refusal. Each is
 // the JSON document as the wire would carry it, so that the code under test
 // reads it through its own decoders.
+import { decodeItem } from "../../src/core/wire/item";
+import type { Item } from "../../src/core/wire/item";
+import { parseJson } from "../../src/core/wire/json";
 import { fixture } from "./node";
 
 // The counts of the cache tests' page (cache.test.ts): what a page here carries unless it is given others.
@@ -45,6 +48,11 @@ export function sseOf(event: unknown): string {
   const { seq, type } = event as { seq: number; type: string };
   const data = JSON.stringify(event).replace(LINE_ENDS, (character) => "\\u" + character.charCodeAt(0).toString(16).padStart(4, "0"));
   return "id: " + String(seq) + "\nevent: " + type + "\ndata: " + data + "\n\n";
+}
+
+// A decoded sample, with the keys of `overrides` in place of its own.
+export function item(name: string, overrides: Partial<Item> = {}): Item {
+  return { ...decodeItem(parseJson(fixture(name))), ...overrides };
 }
 
 // C0.6's body for a refusal of that code, with hera's line for it.

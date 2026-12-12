@@ -63,13 +63,13 @@ import { messagesOf, rawMessagesOf, tapOf } from "../../support/chat";
 import { TestClock, settle } from "../../support/clock";
 import { GENERATOR_B64URL, T0, scalarOneKey } from "../../support/keys";
 import { fixture } from "../../support/node";
-import { itemEvent, refusal, sseOf, syncPage } from "../../support/pages";
+import { item, itemEvent, refusal, sseOf, syncPage } from "../../support/pages";
 import { A_WRITE_ID } from "../../support/scriptedFetch";
 import type { Answer as Scripted } from "../../support/scriptedFetch";
 import { BATCH, CONNECTION, COUNTS, DEVICE, H, H2, HEALTH, ITEMS, MENU, NOTICE, NO_CACHE, PERMISSION, POLL, POLL_READ, POLL_TAG, POSITRON, PRESENCE,
   RECORDED, STEWARD, STEWARD_TAG, STQ, STREAM, accepted, answerOf, answerOfDevice, bench, bodiesTo, bodyOf, cancelled, change, deletes, displayed,
-  fetchedPositron, following, frame, gate, generation, hold, holdOf, item, live, logged, page, queued, readOf, recordsOf, sample, sending, sentTo,
-  show, until, wholeOf } from "../../support/session";
+  fetchedPositron, following, frame, gate, generation, hold, holdOf, live, logged, page, queued, readOf, recordsOf, sample, sending, sentTo, show,
+  until, wholeOf } from "../../support/session";
 import type { Bench } from "../../support/session";
 
 // Keeps an answer `key` to `to` in the outbox of `db`, given at `givenAtMs` by the path `path`, as an earlier visit left it.

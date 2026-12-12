@@ -33,9 +33,7 @@ import { Cache } from "../../src/core/store/cache";
 import { openDb } from "../../src/core/store/db";
 import { SettingsStore } from "../../src/core/store/settings";
 import { NO_MARKS } from "../../src/core/stream/local";
-import { decodeItem } from "../../src/core/wire/item";
 import type { Item } from "../../src/core/wire/item";
-import { parseJson } from "../../src/core/wire/json";
 import { Frame } from "../../src/ui/Frame";
 import { typedState } from "../../src/core/item/replyText";
 import { AnswerBar } from "../../src/ui/item/AnswerBar";
@@ -55,17 +53,13 @@ import { TestClock } from "../support/clock";
 import { decl, rules } from "../support/css";
 import { GENERATOR_B64URL, T0, scalarOneKey } from "../support/keys";
 import { TestChannel, TestLocks } from "../support/locks";
-import { fixture, readText } from "../support/node";
+import { readText } from "../support/node";
+import { item } from "../support/pages";
 import { ScriptedFetch } from "../support/scriptedFetch";
 import { all, byTestId, expand, textOf } from "../support/vnode";
 import type { El, Node } from "../support/vnode";
 
 const ORIGIN = "https://inbox.example";
-
-// A decoded sample, with the keys of `overrides` in place of its own.
-function item(name: string, overrides: Partial<Item> = {}): Item {
-  return { ...decodeItem(parseJson(fixture(name))), ...overrides };
-}
 
 // The screen of `of` at T0 in UTC, as a screen that shows `version` of it draws it, hera heard unless `offline`.
 function screenOf(of: Item, on: { version?: Item | null; offline?: boolean; size?: "standard" | "large" } = {}): ShownScreen {

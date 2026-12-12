@@ -22,24 +22,19 @@ import { presentRow } from "../../../src/core/stream/row";
 import type { RowPresentation } from "../../../src/core/stream/row";
 import { rowActions, rowKeyAnswer } from "../../../src/core/stream/rowActions";
 import { decodeEvent } from "../../../src/core/wire/events";
-import { decodeItem, withheldForm } from "../../../src/core/wire/item";
+import { withheldForm } from "../../../src/core/wire/item";
 import type { Item, ItemOption } from "../../../src/core/wire/item";
 import { parseJson } from "../../../src/core/wire/json";
 import { decodeRefusal } from "../../../src/core/wire/refusal";
 import { TestClock } from "../../support/clock";
 import { GENERATOR_B64URL, T0, scalarOneKey } from "../../support/keys";
 import { fixture } from "../../support/node";
-import { itemEvent } from "../../support/pages";
+import { item, itemEvent } from "../../support/pages";
 import { ScriptedFetch } from "../../support/scriptedFetch";
 
 // T0 is 2026-11-07T22:20:05Z, the Swift tests' `t`.
 const LA = "America/Los_Angeles";
 const ORIGIN = "http://127.0.0.1:7444";
-
-// A decoded sample, with the keys of `overrides` in place of its own.
-function item(name: string, overrides: Partial<Item> = {}): Item {
-  return { ...decodeItem(parseJson(fixture(name))), ...overrides };
-}
 
 // The sample stream-basic's items as a sync serves them, in the order of its
 // events: each event's sample with the event's seq as its own and no context

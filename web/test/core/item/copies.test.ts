@@ -15,16 +15,11 @@ import { ItemCopies } from "../../../src/core/item/copies";
 import { mergeDisplay } from "../../../src/core/positron/merge";
 import { NO_MARKS } from "../../../src/core/stream/local";
 import { decodeEvent } from "../../../src/core/wire/events";
-import { decodeItem, withheldForm } from "../../../src/core/wire/item";
+import { withheldForm } from "../../../src/core/wire/item";
 import type { Item, ItemOption } from "../../../src/core/wire/item";
 import { parseJson } from "../../../src/core/wire/json";
 import { fixture } from "../../support/node";
-import { itemEvent } from "../../support/pages";
-
-// A decoded sample, with the keys of `overrides` in place of its own.
-function item(name: string, overrides: Partial<Item> = {}): Item {
-  return { ...decodeItem(parseJson(fixture(name))), ...overrides };
-}
+import { item, itemEvent } from "../../support/pages";
 
 // The sample stream-basic's items as a sync serves them, in the order of its
 // events: each event's sample with the event's seq as its own and no context

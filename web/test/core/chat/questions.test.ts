@@ -40,7 +40,6 @@ import { openDb } from "../../../src/core/store/db";
 import { SettingsStore } from "../../../src/core/store/settings";
 import { decodeEvent } from "../../../src/core/wire/events";
 import type { Hold } from "../../../src/core/wire/events";
-import { decodeItem } from "../../../src/core/wire/item";
 import type { Asker, Item, ItemOption } from "../../../src/core/wire/item";
 import { parseJson } from "../../../src/core/wire/json";
 import { decodeCounts } from "../../../src/core/wire/sync";
@@ -49,17 +48,12 @@ import { TestClock, settle } from "../../support/clock";
 import { GENERATOR_B64URL, T0, scalarOneKey } from "../../support/keys";
 import { TestChannel, TestLocks } from "../../support/locks";
 import { fixture } from "../../support/node";
-import { itemEvent, refusal } from "../../support/pages";
+import { item, itemEvent, refusal } from "../../support/pages";
 import { ScriptedFetch, withoutWriteId } from "../../support/scriptedFetch";
 import type { Answer as Scripted } from "../../support/scriptedFetch";
 
 const ORIGIN = "http://127.0.0.1:7444";
 const DEVICE = "7c1e2b9a40d3";
-
-// A decoded sample, with the keys of `overrides` in place of its own.
-function item(name: string, overrides: Partial<Item> = {}): Item {
-  return { ...decodeItem(parseJson(fixture(name))), ...overrides };
-}
 
 // `of` with the keys of `over` in place of its asker's.
 const withAsker = (of: Item, over: Partial<Asker>): Item => ({ ...of, asker: { ...of.asker, ...over } });

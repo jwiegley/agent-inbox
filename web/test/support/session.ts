@@ -22,7 +22,6 @@ import type { TimingRecord } from "../../src/core/store/timing";
 import { decodeEvent } from "../../src/core/wire/events";
 import type { Hold } from "../../src/core/wire/events";
 import { decodeHealth } from "../../src/core/wire/health";
-import { decodeItem } from "../../src/core/wire/item";
 import type { Answer, Item, ItemOption, Receipt } from "../../src/core/wire/item";
 import { parseJson } from "../../src/core/wire/json";
 import { decodeCounts } from "../../src/core/wire/sync";
@@ -37,11 +36,6 @@ import type { Answer as Scripted, SentRequest } from "./scriptedFetch";
 
 const ORIGIN = "http://127.0.0.1:7444";
 export const DEVICE = "7c1e2b9a40d3";
-
-// A decoded sample, with the keys of `overrides` in place of its own.
-export function item(name: string, overrides: Partial<Item> = {}): Item {
-  return { ...decodeItem(parseJson(fixture(name))), ...overrides };
-}
 
 // What the sample stream-basic holds: its events, and the counts and the health its sync serves.
 const BASIC = JSON.parse(fixture("stream-basic")) as { events: { seq: number; item: string }[]; counts: unknown; health: unknown };

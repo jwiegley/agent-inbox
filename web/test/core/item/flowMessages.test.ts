@@ -52,7 +52,6 @@ import { Outbox, entriesOf } from "../../../src/core/store/outbox";
 import type { OutboxEntry } from "../../../src/core/store/outbox";
 import { decodeEvent } from "../../../src/core/wire/events";
 import type { Hold } from "../../../src/core/wire/events";
-import { decodeItem } from "../../../src/core/wire/item";
 import type { Item } from "../../../src/core/wire/item";
 import { parseJson } from "../../../src/core/wire/json";
 import { isHerasOwn } from "../../../src/core/wire/refusal";
@@ -63,17 +62,12 @@ import { TestClock, settle } from "../../support/clock";
 import { GENERATOR_B64URL, T0, scalarOneKey } from "../../support/keys";
 import { TestLocks } from "../../support/locks";
 import { fixture } from "../../support/node";
-import { itemEvent, refusal } from "../../support/pages";
+import { item, itemEvent, refusal } from "../../support/pages";
 import { ScriptedFetch, withoutWriteId } from "../../support/scriptedFetch";
 import type { Answer as Scripted, SentRequest } from "../../support/scriptedFetch";
 
 const ORIGIN = "http://127.0.0.1:7444";
 const DEVICE = "7c1e2b9a40d3";
-
-// A decoded sample, with the keys of `overrides` in place of its own.
-function item(name: string, overrides: Partial<Item> = {}): Item {
-  return { ...decodeItem(parseJson(fixture(name))), ...overrides };
-}
 
 // The items of stream-basic as a sync serves them (Fixtures.manifestItems).
 const STREAM: Item[] = (parseJson(fixture("stream-basic")) as { events: { seq: number; item: string }[] }).events.map((entry) => {

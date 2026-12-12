@@ -7,15 +7,8 @@ import { deviceCanAct, isRefusing, optionAtDigit } from "../../../src/core/item/
 import type { UndoOutcome } from "../../../src/core/item/answerFlow";
 import { chatAction, chatPush, heldChatReturns, replyAction } from "../../../src/core/item/escapeAction";
 import type { HeldChatReturn } from "../../../src/core/item/escapeAction";
-import { decodeItem } from "../../../src/core/wire/item";
 import type { Escape, Item, ItemOption } from "../../../src/core/wire/item";
-import { parseJson } from "../../../src/core/wire/json";
-import { fixture } from "../../support/node";
-
-// A decoded sample, with the keys of `overrides` in place of its own.
-function item(name: string, overrides: Partial<Item> = {}): Item {
-  return { ...decodeItem(parseJson(fixture(name))), ...overrides };
-}
+import { item } from "../../support/pages";
 
 // The sample with its Reply, or its Chat, replaced.
 function withReply(name: string, reply: Escape | null): Item {

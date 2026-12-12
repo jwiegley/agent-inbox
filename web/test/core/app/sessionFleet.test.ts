@@ -40,9 +40,10 @@ import { settle } from "../../support/clock";
 import { scriptFleet } from "../../support/fleetFixture";
 import { AT, IDS, detailBody, fleetBody, paneBody, stewardBody } from "../../support/fleetSamples";
 import { GENERATOR_B64URL, T0, scalarOneKey } from "../../support/keys";
+import { item } from "../../support/pages";
 import { withoutWriteId } from "../../support/scriptedFetch";
-import { CONNECTION, COUNTS, DEVICE, H, ITEMS, POLL, POSITRON, STREAM, accepted, bench, cancelled, change, displayed, fetchedPositron, following, gate, holdOf, item, live,
-  page, sample, sentTo, until } from "../../support/session";
+import { CONNECTION, COUNTS, DEVICE, H, ITEMS, POLL, POSITRON, STREAM, accepted, bench, cancelled, change, displayed, fetchedPositron, following, gate, holdOf, live, page,
+  sample, sentTo, until } from "../../support/session";
 import type { Bench } from "../../support/session";
 
 // Ten minutes: the time without input after which a page on screen once purged its Positron text (until J208).

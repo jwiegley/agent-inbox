@@ -23,7 +23,7 @@ import { TestClock } from "../../support/clock";
 import { IDS, fleetFull } from "../../support/fleetSamples";
 import { T0 } from "../../support/keys";
 import { readText } from "../../support/node";
-import { item } from "../../support/session";
+import { item } from "../../support/pages";
 
 const LA = "America/Los_Angeles";
 

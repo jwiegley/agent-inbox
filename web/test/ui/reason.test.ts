@@ -11,22 +11,15 @@ import { describe, expect, it } from "vitest";
 import * as L from "../../src/core/lines";
 import { filterChoices } from "../../src/core/stream/choices";
 import { filterParts } from "../../src/core/stream/tools";
-import { decodeItem } from "../../src/core/wire/item";
-import type { Item } from "../../src/core/wire/item";
-import { parseJson } from "../../src/core/wire/json";
 import { ItemBar, itemMenu } from "../../src/ui/item/ItemBar";
 import { describedBy, Reason, ReasonRoom } from "../../src/ui/look/Reason";
 import { PaneScreenDrawn } from "../../src/ui/side/PaneScreen";
 import { FilterForm } from "../../src/ui/stream/FilterSheet";
-import { fixture, readText } from "../support/node";
+import { readText } from "../support/node";
+import { item } from "../support/pages";
 import { h } from "preact";
 import { all, byTestId, expand, textOf } from "../support/vnode";
 import type { El, Node } from "../support/vnode";
-
-// A decoded sample, with the keys of `overrides` in place of its own.
-function item(name: string, overrides: Partial<Item> = {}): Item {
-  return { ...decodeItem(parseJson(fixture(name))), ...overrides };
-}
 
 const nothing = (): void => undefined;
 

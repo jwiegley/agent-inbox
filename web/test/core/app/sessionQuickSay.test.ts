@@ -13,9 +13,9 @@
 // message says `park`, and hera puts the chat down as she takes it.
 import { describe, expect, it } from "vitest";
 import { settle } from "../../support/clock";
-import { refusal } from "../../support/pages";
+import { item, refusal } from "../../support/pages";
 import { A_WRITE_ID } from "../../support/scriptedFetch";
-import { accepted, bodiesTo, following, frame, gate, H, item, wholeOf } from "../../support/session";
+import { accepted, bodiesTo, following, frame, gate, H, wholeOf } from "../../support/session";
 import type { Bench } from "../../support/session";
 import type { Item } from "../../../src/core/wire/item";
 

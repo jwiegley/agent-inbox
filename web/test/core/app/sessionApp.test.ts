@@ -53,10 +53,10 @@ import { rawMessagesOf } from "../../support/chat";
 import { settle } from "../../support/clock";
 import { GENERATOR_B64URL, T0, scalarOneKey } from "../../support/keys";
 import { fixture, sha256Hex } from "../../support/node";
-import { itemEvent, refusal, sseOf, syncPage } from "../../support/pages";
+import { item, itemEvent, refusal, sseOf, syncPage } from "../../support/pages";
 import type { Answer } from "../../support/scriptedFetch";
 import { CONNECTION, H, HEALTH, POLL, RECORDED, STREAM, accepted, answerOf, answerOfDevice, bench, bodiesTo, change, fetchedPositron, following, frame, gate,
-  hold, item, live, page as pageOf, sample, sentTo, show, wholeOf } from "../../support/session";
+  hold, live, page as pageOf, sample, sentTo, show, wholeOf } from "../../support/session";
 import type { Bench } from "../../support/session";
 
 const LA = "America/Los_Angeles";

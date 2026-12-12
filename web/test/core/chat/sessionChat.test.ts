@@ -27,10 +27,10 @@ import { rawMessagesOf } from "../../support/chat";
 import { TestClock, settle } from "../../support/clock";
 import { GENERATOR_B64URL, T0, scalarOneKey } from "../../support/keys";
 import { TestLocks } from "../../support/locks";
-import { refusal } from "../../support/pages";
+import { item, refusal } from "../../support/pages";
 import { ScriptedFetch, withoutWriteId } from "../../support/scriptedFetch";
 import type { Answer as Scripted } from "../../support/scriptedFetch";
-import { STREAM, bench, change, item, live, page, recordsOf, sample, sentTo, wholeOf } from "../../support/session";
+import { STREAM, bench, change, live, page, recordsOf, sample, sentTo, wholeOf } from "../../support/session";
 import type { Bench } from "../../support/session";
 
 const ORIGIN = "http://127.0.0.1:7444";

@@ -25,15 +25,10 @@ import type { KeyTaker, PageKeys } from "../../../src/ui/keys";
 import { TestClock } from "../../support/clock";
 import { T0 } from "../../support/keys";
 import { fixture, webSample } from "../../support/node";
-import { itemEvent } from "../../support/pages";
+import { item, itemEvent } from "../../support/pages";
 
 // T0 is 2026-11-07T22:20:05Z, the clock the samples are read at.
 const LA = "America/Los_Angeles";
-
-// A decoded sample, with the keys of `overrides` in place of its own.
-function item(name: string, overrides: Partial<Item> = {}): Item {
-  return { ...decodeItem(parseJson(fixture(name))), ...overrides };
-}
 
 // The items of the sample `name` (stream-basic, dialog-basic, declared-basic)
 // as a sync serves them, in the order of its events: each event's sample with

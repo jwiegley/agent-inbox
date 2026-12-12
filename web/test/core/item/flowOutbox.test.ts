@@ -45,7 +45,7 @@ import type { OutboxEntry } from "../../../src/core/store/outbox";
 import { decodeEvent } from "../../../src/core/wire/events";
 import type { Hold } from "../../../src/core/wire/events";
 import { newUuid } from "../../../src/core/wire/ids";
-import { decodeItem, withheldForm } from "../../../src/core/wire/item";
+import { withheldForm } from "../../../src/core/wire/item";
 import type { Answer, Item, Receipt } from "../../../src/core/wire/item";
 import { parseJson } from "../../../src/core/wire/json";
 import { formatWireTime } from "../../../src/core/wire/time";
@@ -53,18 +53,13 @@ import { TestClock, settle } from "../../support/clock";
 import { GENERATOR_B64URL, T0, scalarOneKey } from "../../support/keys";
 import { TestLocks } from "../../support/locks";
 import { fixture } from "../../support/node";
-import { itemEvent, refusal } from "../../support/pages";
+import { item, itemEvent, refusal } from "../../support/pages";
 import { ScriptedFetch } from "../../support/scriptedFetch";
 import type { Answer as Scripted } from "../../support/scriptedFetch";
 
 const ORIGIN = "http://127.0.0.1:7444";
 const DEVICE = "7c1e2b9a40d3";
 const LA = "America/Los_Angeles";
-
-// A decoded sample, with the keys of `overrides` in place of its own.
-function item(name: string, overrides: Partial<Item> = {}): Item {
-  return { ...decodeItem(parseJson(fixture(name))), ...overrides };
-}
 
 // The items of the sample `name` as a sync serves them, in the order of its
 // events: each event's sample with the event's seq as its own and no context

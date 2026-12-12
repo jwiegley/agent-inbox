@@ -21,7 +21,8 @@ import { parseJson } from "../../../src/core/wire/json";
 import { formatWireTime } from "../../../src/core/wire/time";
 import { T0 } from "../../support/keys";
 import { fixture } from "../../support/node";
-import { POLL, STREAM, item, sample } from "../../support/session";
+import { item } from "../../support/pages";
+import { POLL, STREAM, sample } from "../../support/session";
 
 const LA = "America/Los_Angeles", TOKYO = "Asia/Tokyo";
 

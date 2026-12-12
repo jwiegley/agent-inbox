@@ -19,12 +19,8 @@ import { KNOWN } from "../../../src/core/wire/enums";
 import { decodeItem, hasUnknownValues, withheldForm } from "../../../src/core/wire/item";
 import type { Escape, Item, ItemOption } from "../../../src/core/wire/item";
 import { parseJson } from "../../../src/core/wire/json";
-import { fixture, webSample } from "../../support/node";
-
-// A decoded sample, with the keys of `overrides` in place of its own.
-function item(name: string, overrides: Partial<Item> = {}): Item {
-  return { ...decodeItem(parseJson(fixture(name))), ...overrides };
-}
+import { webSample } from "../../support/node";
+import { item } from "../../support/pages";
 
 // The routine poll with three enabled options, the first recommended, which most cases change one thing of.
 function poll(overrides: Partial<Item> = {}): Item {

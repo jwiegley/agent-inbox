@@ -5,16 +5,9 @@
 // undone.
 import { describe, expect, it } from "vitest";
 import { DealtCounts, including, without } from "../../../src/core/stream/dealt";
-import { decodeItem } from "../../../src/core/wire/item";
 import type { Item } from "../../../src/core/wire/item";
-import { parseJson } from "../../../src/core/wire/json";
 import type { Counts } from "../../../src/core/wire/sync";
-import { fixture } from "../../support/node";
-
-// A decoded sample, with the keys of `overrides` in place of its own.
-function item(name: string, overrides: Partial<Item> = {}): Item {
-  return { ...decodeItem(parseJson(fixture(name))), ...overrides };
-}
+import { item } from "../../support/pages";
 
 const POLL = "qna:2b3b5c56de32";
 const poll = item("c17-poll"), notice = item("notice-stall"), away = item("clio-menu");

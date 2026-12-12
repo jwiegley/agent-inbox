@@ -86,17 +86,15 @@ import { Outbox } from "../../../src/core/store/outbox";
 import type { ChatMessage, Delivery } from "../../../src/core/wire/events";
 import type { Health } from "../../../src/core/wire/health";
 import { isUuid, newUuid } from "../../../src/core/wire/ids";
-import { decodeItem, withheldForm } from "../../../src/core/wire/item";
+import { withheldForm } from "../../../src/core/wire/item";
 import type { ChatInfo, Item, Marks } from "../../../src/core/wire/item";
-import { parseJson } from "../../../src/core/wire/json";
 import type { JsonValue } from "../../../src/core/wire/json";
 import { formatWireTime } from "../../../src/core/wire/time";
 import { handover, messagesOf, rawMessagesOf } from "../../support/chat";
 import { TestClock, settle } from "../../support/clock";
 import { GENERATOR_B64URL, T0, scalarOneKey } from "../../support/keys";
 import { TestChannel, TestLocks } from "../../support/locks";
-import { fixture } from "../../support/node";
-import { refusal } from "../../support/pages";
+import { item, refusal } from "../../support/pages";
 import { A_WRITE_ID, ScriptedFetch } from "../../support/scriptedFetch";
 import { HEALTH } from "../../support/session";
 import type { Answer as Scripted, SentRequest } from "../../support/scriptedFetch";
@@ -130,11 +128,6 @@ const PROXYS_PAGE = "<html><head><title>502 Bad Gateway</title></head><body><cen
 
 // A change that brings nothing.
 const NOTHING = { messages: [], resynced: false, unread: false };
-
-// A decoded sample, with the keys of `overrides` in place of its own.
-function item(name: string, overrides: Partial<Item> = {}): Item {
-  return { ...decodeItem(parseJson(fixture(name))), ...overrides };
-}
 
 // `of` with the keys of `over` in place of its chat part's, of its marks', and with another title.
 const withChat = (of: Item, over: Partial<ChatInfo>): Item => ({ ...of, chat: of.chat === null ? null : { ...of.chat, ...over } });

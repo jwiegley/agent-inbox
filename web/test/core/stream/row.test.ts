@@ -14,20 +14,14 @@ import { NO_MARKS, runOf } from "../../../src/core/stream/local";
 import type { LocalState } from "../../../src/core/stream/local";
 import { firstLine, markText, navigationTitle, presentRow } from "../../../src/core/stream/row";
 import type { RowMark, RowPresentation } from "../../../src/core/stream/row";
-import { decodeItem, hasUnknownValues, withheldForm } from "../../../src/core/wire/item";
+import { hasUnknownValues, withheldForm } from "../../../src/core/wire/item";
 import type { Asker, Item, Marks } from "../../../src/core/wire/item";
-import { parseJson } from "../../../src/core/wire/json";
 import { formatWireTime } from "../../../src/core/wire/time";
 import { T0 } from "../../support/keys";
-import { fixture } from "../../support/node";
+import { item } from "../../support/pages";
 
 // T0 is 2026-11-07T22:20:05Z, the clock the samples are read at.
 const LA = "America/Los_Angeles";
-
-// A decoded sample, with the keys of `overrides` in place of its own.
-function item(name: string, overrides: Partial<Item> = {}): Item {
-  return { ...decodeItem(parseJson(fixture(name))), ...overrides };
-}
 
 // The routine poll with three enabled options, which most cases change one thing of.
 function poll(overrides: Partial<Item> = {}): Item {

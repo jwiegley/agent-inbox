@@ -9,9 +9,7 @@ import { G_PREFIX_MS, KeyReader, SCROLL_REGION, keyAction } from "../../src/core
 import { AppOver } from "../../src/core/app/over";
 import { Cell } from "../../src/core/observe";
 import { filterChoices } from "../../src/core/stream/choices";
-import { decodeItem } from "../../src/core/wire/item";
 import type { Item } from "../../src/core/wire/item";
-import { parseJson } from "../../src/core/wire/json";
 import type { KeyAction } from "../../src/core/app/keyMap";
 import { fleetKeyEffect, fleetSearch, keyHolder } from "../../src/core/side/keys";
 import type { DetailTop, FleetKeyEffect } from "../../src/core/side/keys";
@@ -27,13 +25,9 @@ import type { AppHands, ChatHands, ChatScreenState, ChatTaker, FleetHands, Histo
   SideTakers } from "../../src/ui/keys";
 import { rootStep } from "../../src/core/app/nav";
 import { sideScreenOf } from "../../src/core/side/screens";
-import { fixture, readText } from "../support/node";
+import { readText } from "../support/node";
+import { item } from "../support/pages";
 import { drawnInOrder } from "../support/parsed";
-
-// A decoded sample, with the keys of `overrides` in place of its own.
-function item(name: string, overrides: Partial<Item> = {}): Item {
-  return { ...decodeItem(parseJson(fixture(name))), ...overrides };
-}
 
 // A key event's fields, as the browser gives them: every flag off but those given.
 function event(key: string, more: Partial<Parameters<typeof pressOf>[0]> = {}): Parameters<typeof pressOf>[0] {

@@ -68,9 +68,9 @@ import { activityApart, fleetBody, IDS, paneBody, readsBody } from "../support/f
 import { T0 } from "../support/keys";
 import { TestChannel, TestLocks } from "../support/locks";
 import { fixture, listFiles, readText } from "../support/node";
-import { refusal } from "../support/pages";
+import { item, refusal } from "../support/pages";
 import type { Answer } from "../support/scriptedFetch";
-import { bench, item, live, page, wholeOf } from "../support/session";
+import { bench, live, page, wholeOf } from "../support/session";
 import type { Bench } from "../support/session";
 import { all, byTestId, expand, textOf } from "../support/vnode";
 import type { El } from "../support/vnode";

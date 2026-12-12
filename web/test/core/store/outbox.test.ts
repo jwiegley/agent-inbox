@@ -24,19 +24,14 @@ import { OUTBOX_WINDOW_MS, Outbox, OutboxRefused, reviewOf } from "../../../src/
 import type { OutboxEntry } from "../../../src/core/store/outbox";
 import { decodeEvent } from "../../../src/core/wire/events";
 import { newUuid } from "../../../src/core/wire/ids";
-import { decodeItem, withheldForm } from "../../../src/core/wire/item";
+import { withheldForm } from "../../../src/core/wire/item";
 import type { Item } from "../../../src/core/wire/item";
 import { parseJson } from "../../../src/core/wire/json";
 import { formatWireTime } from "../../../src/core/wire/time";
 import { handover, messagesOf, tapOf } from "../../support/chat";
 import { T0 } from "../../support/keys";
 import { fixture } from "../../support/node";
-import { itemEvent } from "../../support/pages";
-
-// A decoded sample, with the keys of `overrides` in place of its own.
-function item(name: string, overrides: Partial<Item> = {}): Item {
-  return { ...decodeItem(parseJson(fixture(name))), ...overrides };
-}
+import { item, itemEvent } from "../../support/pages";
 
 // The sample stream-basic's items as a sync serves them, in the order of its
 // events: each event's sample with the event's seq as its own and no context

@@ -48,10 +48,10 @@ import { formatWireTime } from "../../../src/core/wire/time";
 import { settle } from "../../support/clock";
 import { fleetFixture, scriptFleet } from "../../support/fleetFixture";
 import { fixture } from "../../support/node";
-import { itemEvent } from "../../support/pages";
+import { item, itemEvent } from "../../support/pages";
 import { A_WRITE_ID } from "../../support/scriptedFetch";
 import type { Answer as Scripted } from "../../support/scriptedFetch";
-import { CONNECTION, H, H2, SERVED, STREAM, accepted, answerOf, answerOfDevice, bench, bodiesTo, cancelled, change, deletes, hold, holdOf, item, live, page, readOf, recordsOf,
+import { CONNECTION, H, H2, SERVED, STREAM, accepted, answerOf, answerOfDevice, bench, bodiesTo, cancelled, change, deletes, hold, holdOf, live, page, readOf, recordsOf,
   sentTo, wholeOf } from "../../support/session";
 import type { Bench } from "../../support/session";
 

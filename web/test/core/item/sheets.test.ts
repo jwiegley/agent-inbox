@@ -23,24 +23,16 @@ import { GatewayClient } from "../../../src/core/net/client";
 import { STORES, openDb, requested } from "../../../src/core/store/db";
 import { DraftStore, conditionKey } from "../../../src/core/store/drafts";
 import { Outbox } from "../../../src/core/store/outbox";
-import { decodeItem } from "../../../src/core/wire/item";
 import type { Item } from "../../../src/core/wire/item";
-import { parseJson } from "../../../src/core/wire/json";
 import { TestClock, settle } from "../../support/clock";
 import { GENERATOR_B64URL, T0, scalarOneKey } from "../../support/keys";
 import { TestLocks } from "../../support/locks";
-import { fixture } from "../../support/node";
-import { refusal } from "../../support/pages";
+import { item, refusal } from "../../support/pages";
 import { ScriptedFetch } from "../../support/scriptedFetch";
 import type { Answer as Scripted, SentRequest } from "../../support/scriptedFetch";
 
 const ORIGIN = "http://127.0.0.1:7444";
 const DEVICE = "7c1e2b9a40d3";
-
-// A decoded sample, with the keys of `overrides` in place of its own.
-function item(name: string, overrides: Partial<Item> = {}): Item {
-  return { ...decodeItem(parseJson(fixture(name))), ...overrides };
-}
 
 // The version of `of` a screen has shown: the first version a screen's copies keep of it.
 const show = (of: Item): Shown<Item> => new ItemCopies().show(of);
