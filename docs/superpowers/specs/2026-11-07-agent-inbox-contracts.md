@@ -3960,7 +3960,6 @@ These are the app's own (§5.3, §5.7, §9.5, §13.3, §14.3):
 - `Live · synced {n} s ago`;
 - `Notifications down since {time}`, `Notifications limited to summaries: {n} of {limit} today` and `Notifications limited to health notices: {n} of {limit} today`, the freshness line's segments for the notifier (C10.2);
 - `Stream clear · synced {time_s}`;
-- `End of stream · …`;
 - `Paste the pairing link from agent-inbox pair on hera.` (the pairing screen, C6.1), its control `Paste`, which reads the pasteboard, and `Not a pairing link.` for pasted text that is none;
 - `What should the agent do instead?`, the No, then chat sheet's prompt;
 - `One line, at most 2,000 characters`, the Reply sheet's and the No, then chat sheet's hint;
@@ -3969,7 +3968,6 @@ These are the app's own (§5.3, §5.7, §9.5, §13.3, §14.3):
 - `The audit ends before this device's checkpoint at record {seq}.` (the alarm `chain:<seq>` of C2.4, for a page whose `audit.head` is below the checkpoint; acknowledging it resets the checkpoint in the native app, and a web device, whose alarm of it takes no acknowledgement, offers `Pair this browser` in its place: C2.4, J51); a web device ends the alarm's line with its instruction, ` Pair this browser again.`, so that the line reads `The audit ends before this device's checkpoint at record {seq}. Pair this browser again.` (John's decision J51 of 2026-11-23, in the words he accepted on 2026-11-24, J58);
 - `Pairing failed: codes differ`;
 - `Confirm on hera: {code}`, with the code shown as `239 620`;
-- `{n} new blocking ↑`;
 - `This browser is not paired.`, the unpaired screen (web design 5.3; here and below `web design` is the design of 2026-11-16);
 - `Pair this browser`, the pairing screen's one button (web design 5.2); a page that already keeps a key asks `Replace this browser's pairing?`, its controls `Replace` and `Cancel`;
 - `Pairing lapsed: run agent-inbox pair again.`, a pairing not confirmed within 600 s (web design 5.2);
