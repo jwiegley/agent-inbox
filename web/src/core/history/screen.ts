@@ -48,9 +48,8 @@ export interface HistoryRowAction { code: "unread" | "chat" | "undo"; name: stri
 
 // One row of the history as it is drawn.
 export interface HistoryRowView {
-  // The item's id, its tag, by which its screen opens, its kind as hera sent it, and whether it is a Positron item.
+  // The item's id, its kind as hera sent it, and whether it is a Positron item.
   id: string;
-  tag: string;
   kind: string;
   positron: boolean;
   // The kind's tag: `POLL`, `YES/NO`, `CHAT`, `NOTICE`, and a kind this build does not know, uppercased.
@@ -99,7 +98,7 @@ function reasonOf(item: Item): string | null {
 export function historyRow(item: Item, nowMs: number, timeZone: string): HistoryRowView {
   const shown = presentRow(item, NO_MARKS, nowMs, timeZone);
   return {
-    id: item.id, tag: item.tag, kind: item.kind, positron: item.positron, kindLabel: shown.kindLabel, title: shown.title, host: L.rowHost(shown.host),
+    id: item.id, kind: item.kind, positron: item.positron, kindLabel: shown.kindLabel, title: shown.title, host: L.rowHost(shown.host),
     reason: reasonOf(item), actions: historyActions(item).map(rowAction),
   };
 }
