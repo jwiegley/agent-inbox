@@ -700,7 +700,7 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
         # Settled before it is shown (J91; `NativeAsks._awaits_reading`): a new card of a session whose own record
         # the gateway reads is not stored until a reading newer than the row says whether the box is a call's, and a
         # new card of a Claude menu not before its transcript's join was read, each within its host's bound.
-        if own and stored is None and first is None:
+        if own:
             unjoined = source in _JOINED and row.snapshot.get("tool") not in _UNJOINED_TOOLS \
                 and (join is None or not join.ok)
             if self._awaits_reading("card:" + row.id, row.created, session, snap.now) or (
@@ -724,7 +724,7 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
             self._store(close(item, "resolved_elsewhere", "superseded", snap.now, self.ctx.cfg.tz,
                               reach=self._reach(item)), None, snap.now)
             return
-        if own and stored is None:
+        if own:
             # A card that comes into the stream says in the log why no call's own item claims its box
             log_event("card.unclaimed", item=item["id"], why=self._unclaimed(session, row.created, snap))
             # A card asked again at its location keeps the place of the one before it (rule 2, UX-15): known here

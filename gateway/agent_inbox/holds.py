@@ -572,19 +572,18 @@ class Holds:
                      self.ctx.tag_key)
         return 1
 
-    def _uncertain(self, hold: dict, now: float, code: str) -> int:
+    def _uncertain(self, hold: dict, now: float, code: str) -> None:
         """After a failed applier that wrote, its hold holding no item still `held` (`_settle_failure`), at `now`: each
         item of `hold` that the hold left in flight in state `uncertain`, which keeps it in its run with a Check badge
         (C1.4), its answer's receipt `uncertain` on the item and on the answer's row while that is unsettled: one
         `sending` with the hold's own answer, as its applier leaves it before its first await, and one still `held` by
-        the hold (`_holds`), which its caller drops instead in the same transaction; and how many items moved. An item
+        the hold (`_holds`), which its caller drops instead in the same transaction. An item
         the applier settled before it failed is left as it is, and so is one in flight with another write, as an answer
         given to a question while its More waits (the review of Task 34). The record, `hold-uncertain`, names `code`,
         the failed applier's error's class, so that the answer's trail does not end at `hold-apply` (§12.9; the
         coordinator's ruling on Task 29). A start settles what a stop cut off by drops instead (`settle_cut_off`)."""
         receipt = new_receipt("uncertain", None, _UNCERTAIN, now)
         db = self.ctx.db
-        moved = 0
         with txn(db):
             for item in items_by_ids(db, [hold["target"], *(hold["targets"] or ())]):
                 if ((item["state"] == "held" and self._holds(hold, item))
@@ -592,10 +591,8 @@ class Holds:
                     out = close(item, "uncertain", "uncertain", now, self.ctx.cfg.tz, reach=self._reach(item))
                     put_item(db, with_receipt(out, hold["device_id"], hold["answer_id"], receipt), now,
                              self.ctx.tag_key)
-                    moved += 1
             record_receipt(db, hold["device_id"], hold["answer_id"], receipt, unsettled_only=True)
             self._record("hold-uncertain", self._row(hold["hold_id"]), now, code=code)
-        return moved
 
     def _drop(self, hold_id: str, code: str, text: str, now: float, *, restart: bool = False,
               release: bool = True, moving: str = "held", kept: str | None = None) -> dict | None:
