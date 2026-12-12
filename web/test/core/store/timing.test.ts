@@ -18,7 +18,6 @@ import type { Settings } from "../../../src/core/store/settings";
 import { TIMING_MAX_AGE_MS, TimingLog, readTimingRecord } from "../../../src/core/store/timing";
 import type { TimingOutcome, TimingRecord } from "../../../src/core/store/timing";
 import { fullSwipeEnabled } from "../../../src/core/stream/fullSwipe";
-import { decodeEvent } from "../../../src/core/wire/events";
 import { decodeItem } from "../../../src/core/wire/item";
 import type { Item } from "../../../src/core/wire/item";
 import { parseJson } from "../../../src/core/wire/json";
@@ -26,16 +25,12 @@ import { formatWireTime, parseWireTime } from "../../../src/core/wire/time";
 import { TestClock } from "../../support/clock";
 import { T0 } from "../../support/keys";
 import { fixture } from "../../support/node";
-import { itemEvent } from "../../support/pages";
+import { manifest } from "../../support/pages";
 
 // The sample stream-basic's items as a sync serves them, in the order of its
 // events: each event's sample with the event's seq as its own and no context
 // (Fixtures.streamBasicItems).
-const FIXTURES: Item[] = (parseJson(fixture("stream-basic")) as { events: { seq: number; item: string }[] }).events.map((entry) => {
-  const event = decodeEvent(parseJson(JSON.stringify(itemEvent(entry.seq, entry.item, { context: null }))));
-  if (event.payload.type !== "item") throw new Error("the sample " + entry.item + " did not read as an item");
-  return event.payload.item;
-});
+const FIXTURES: Item[] = manifest("stream-basic");
 
 // Where the clock starts: 2026-11-07T22:20:05Z, which is 14:20:05 on Saturday
 // 7 November in Los Angeles, on standard time (UTC-8) since the first of the month.

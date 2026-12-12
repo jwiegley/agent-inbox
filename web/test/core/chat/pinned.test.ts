@@ -26,35 +26,14 @@ import type { StreamRow } from "../../../src/core/stream/model";
 import { Pass, advanceNext } from "../../../src/core/stream/pass";
 import { presentRow } from "../../../src/core/stream/row";
 import { rowActions } from "../../../src/core/stream/rowActions";
-import { decodeEvent } from "../../../src/core/wire/events";
 import { withheldForm } from "../../../src/core/wire/item";
 import type { Asker, Item } from "../../../src/core/wire/item";
-import { parseJson } from "../../../src/core/wire/json";
 import { T0 } from "../../support/keys";
-import { fixture } from "../../support/node";
-import { item, itemEvent } from "../../support/pages";
+import { from, item, manifest } from "../../support/pages";
 
 const LA = "America/Los_Angeles";
 
-// The items of the sample `name` (stream-basic, declared-basic) as a sync
-// serves them, in the order of its events: each event's sample with the
-// event's seq as its own and no context (Fixtures.manifestItems).
-function manifest(name: string): Item[] {
-  return (parseJson(fixture(name)) as { events: { seq: number; item: string }[] }).events.map((entry) => {
-    const event = decodeEvent(parseJson(JSON.stringify(itemEvent(entry.seq, entry.item, { context: null }))));
-    if (event.payload.type !== "item") throw new Error("the sample " + entry.item + " did not read as an item");
-    return event.payload.item;
-  });
-}
-
 const STREAM = manifest("stream-basic"), DECLARED = manifest("declared-basic");
-
-// The item `id` of `items`, with the keys of `overrides` in place of its own.
-function from(items: Item[], id: string, overrides: Partial<Item> = {}): Item {
-  const found = items.find((one) => one.id === id);
-  if (found === undefined) throw new Error("the sample has no item " + id);
-  return { ...structuredClone(found), ...overrides };
-}
 
 // `of` with the keys of `over` in place of its asker's.
 const withAsker = (of: Item, over: Partial<Asker>): Item => ({ ...of, asker: { ...of.asker, ...over } });

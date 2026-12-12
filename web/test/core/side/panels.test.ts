@@ -41,14 +41,12 @@ import { openItemsOf } from "../../../src/core/side/detailScreens";
 import { DetailPanels, detailBar, panelIds, panelNext, panelsDrawn } from "../../../src/core/side/panels";
 import type { DetailPanel } from "../../../src/core/side/panels";
 import { STORES } from "../../../src/core/store/db";
-import { decodeEvent } from "../../../src/core/wire/events";
 import type { Item, ItemOption } from "../../../src/core/wire/item";
-import { parseJson } from "../../../src/core/wire/json";
 import { formatWireTime } from "../../../src/core/wire/time";
 import { settle } from "../../support/clock";
 import { fleetFixture, scriptFleet } from "../../support/fleetFixture";
 import { fixture } from "../../support/node";
-import { item, itemEvent } from "../../support/pages";
+import { item, manifest } from "../../support/pages";
 import { A_WRITE_ID } from "../../support/scriptedFetch";
 import type { Answer as Scripted } from "../../support/scriptedFetch";
 import { CONNECTION, H, H2, SERVED, STREAM, accepted, answerOf, answerOfDevice, bench, bodiesTo, cancelled, change, deletes, hold, holdOf, live, page, readOf, recordsOf,
@@ -59,17 +57,6 @@ import type { Bench } from "../../support/session";
 const POLL = "qna:2b3b5c56de32", POSITRON = "qna:7d0e4b1c9a2f", QUESTION = "stq:nix-steward:nix-4", NOTICE = "page:0123456789abcdef0123456789abcdef";
 const POLL_ASK = "Write the migration for file (2) only, or both?", POLL_DIGEST = "3ad37678769afcbfcadee15e655fda601eff0440fd0d4bfea59e8d90bcc1156a";
 const NOBODYS = "qna:000000000001";
-
-// The items of the sample `name` as a sync serves them, in the order of its
-// events: each event's sample with the event's seq as its own and no context
-// (Fixtures.manifestItems).
-function manifest(name: string): Item[] {
-  return (parseJson(fixture(name)) as { events: { seq: number; item: string }[] }).events.map((entry) => {
-    const event = decodeEvent(parseJson(JSON.stringify(itemEvent(entry.seq, entry.item, { context: null }))));
-    if (event.payload.type !== "item") throw new Error("the sample " + entry.item + " did not read as an item");
-    return event.payload.item;
-  });
-}
 
 // The sample `name` as a sync serves it: without its context.
 const served = (name: string, over: Partial<Item> = {}): Item => item(name, { context: null, ...over });

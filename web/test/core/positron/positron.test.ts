@@ -21,7 +21,6 @@ import { NO_MARKS } from "../../../src/core/stream/local";
 import { presentRow } from "../../../src/core/stream/row";
 import type { RowPresentation } from "../../../src/core/stream/row";
 import { rowActions, rowKeyAnswer } from "../../../src/core/stream/rowActions";
-import { decodeEvent } from "../../../src/core/wire/events";
 import { withheldForm } from "../../../src/core/wire/item";
 import type { Item, ItemOption } from "../../../src/core/wire/item";
 import { parseJson } from "../../../src/core/wire/json";
@@ -29,7 +28,7 @@ import { decodeRefusal } from "../../../src/core/wire/refusal";
 import { TestClock } from "../../support/clock";
 import { GENERATOR_B64URL, T0, scalarOneKey } from "../../support/keys";
 import { fixture } from "../../support/node";
-import { item, itemEvent } from "../../support/pages";
+import { item, manifest } from "../../support/pages";
 import { ORIGIN, ScriptedFetch } from "../../support/scriptedFetch";
 
 // T0 is 2026-11-07T22:20:05Z, the Swift tests' `t`.
@@ -38,11 +37,7 @@ const LA = "America/Los_Angeles";
 // The sample stream-basic's items as a sync serves them, in the order of its
 // events: each event's sample with the event's seq as its own and no context
 // (Fixtures.streamBasicItems).
-const FIXTURES: Item[] = (parseJson(fixture("stream-basic")) as { events: { seq: number; item: string }[] }).events.map((entry) => {
-  const event = decodeEvent(parseJson(JSON.stringify(itemEvent(entry.seq, entry.item, { context: null }))));
-  if (event.payload.type !== "item") throw new Error("the sample " + entry.item + " did not read as an item");
-  return event.payload.item;
-});
+const FIXTURES: Item[] = manifest("stream-basic");
 
 const POSITRON = "qna:7d0e4b1c9a2f", ANSWERED = "qna:e1e2e3e4e5e6";
 const ASK = "Retry the shard on gpu-7?", CONTEXT = "Shard 12 failed twice.";

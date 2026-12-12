@@ -17,15 +17,12 @@ import { headerLines } from "../../../src/core/item/headerLine";
 import type { HeaderLine } from "../../../src/core/item/headerLine";
 import { NO_MARKS } from "../../../src/core/stream/local";
 import { presentRow } from "../../../src/core/stream/row";
-import { decodeEvent } from "../../../src/core/wire/events";
 import { shortId } from "../../../src/core/wire/ids";
 import { withheldForm } from "../../../src/core/wire/item";
 import type { Asker, Item, ItemDefault } from "../../../src/core/wire/item";
-import { parseJson } from "../../../src/core/wire/json";
 import { formatWireTime, parseWireTime } from "../../../src/core/wire/time";
 import { T0 } from "../../support/keys";
-import { fixture } from "../../support/node";
-import { item, itemEvent } from "../../support/pages";
+import { item, manifest } from "../../support/pages";
 
 // T0 is 2026-11-07T22:20:05Z, the clock the samples are read at; 14:20:05 in Los Angeles.
 const LA = "America/Los_Angeles";
@@ -36,11 +33,7 @@ const DAY = 86_400_000;
 // The sample stream-basic's items as a sync serves them, in the order of its
 // events: each event's sample with the event's seq as its own and no context
 // (Fixtures.streamBasicItems).
-const FIXTURES: Item[] = (parseJson(fixture("stream-basic")) as { events: { seq: number; item: string }[] }).events.map((entry) => {
-  const event = decodeEvent(parseJson(JSON.stringify(itemEvent(entry.seq, entry.item, { context: null }))));
-  if (event.payload.type !== "item") throw new Error("the sample " + entry.item + " did not read as an item");
-  return event.payload.item;
-});
+const FIXTURES: Item[] = manifest("stream-basic");
 
 const POLL = "qna:2b3b5c56de32", POSITRON = "qna:7d0e4b1c9a2f", YESNO = "qna:4a5b6c7d8e9f", PERMISSION = "qna:9f3c0d1e2a4b";
 const STEWARD = "stq:ingest-steward:ingest-2", NOT_READY = "stq:nix-steward:nix-4";

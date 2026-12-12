@@ -2,6 +2,7 @@
 // the log, the same event as the stream's frame, and C0.6's refusal. Each is
 // the JSON document as the wire would carry it, so that the code under test
 // reads it through its own decoders.
+import { decodeEvent } from "../../src/core/wire/events";
 import { decodeItem } from "../../src/core/wire/item";
 import type { Item } from "../../src/core/wire/item";
 import { parseJson } from "../../src/core/wire/json";
@@ -53,6 +54,23 @@ export function sseOf(event: unknown): string {
 // A decoded sample, with the keys of `overrides` in place of its own.
 export function item(name: string, overrides: Partial<Item> = {}): Item {
   return { ...decodeItem(parseJson(fixture(name))), ...overrides };
+}
+
+// The items of the sample `name` as a sync serves them, in the order of its
+// events: each event's sample with the event's seq as its own and no context.
+export function manifest(name: string): Item[] {
+  return (parseJson(fixture(name)) as { events: { seq: number; item: string }[] }).events.map((entry) => {
+    const event = decodeEvent(parseJson(JSON.stringify(itemEvent(entry.seq, entry.item, { context: null }))));
+    if (event.payload.type !== "item") throw new Error("the sample " + entry.item + " did not read as an item");
+    return event.payload.item;
+  });
+}
+
+// The item `id` of `items`, with the keys of `overrides` in place of its own.
+export function from(items: Item[], id: string, overrides: Partial<Item> = {}): Item {
+  const found = items.find((one) => one.id === id);
+  if (found === undefined) throw new Error("the sample has no item " + id);
+  return { ...structuredClone(found), ...overrides };
 }
 
 // C0.6's body for a refusal of that code, with hera's line for it.

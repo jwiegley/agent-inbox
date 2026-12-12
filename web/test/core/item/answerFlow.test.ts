@@ -44,40 +44,19 @@ import { openDb, requested } from "../../../src/core/store/db";
 import { Outbox } from "../../../src/core/store/outbox";
 import { NO_MARKS } from "../../../src/core/stream/local";
 import { presentRow } from "../../../src/core/stream/row";
-import { decodeEvent } from "../../../src/core/wire/events";
 import type { Hold } from "../../../src/core/wire/events";
 import { isUuid, newUuid } from "../../../src/core/wire/ids";
 import type { Answer, Item, Receipt } from "../../../src/core/wire/item";
-import { parseJson } from "../../../src/core/wire/json";
 import { formatWireTime, parseWireTime } from "../../../src/core/wire/time";
 import { TestClock, settle } from "../../support/clock";
 import { GENERATOR_B64URL, T0, scalarOneKey } from "../../support/keys";
 import { TestLocks } from "../../support/locks";
-import { fixture } from "../../support/node";
-import { item, itemEvent, refusal } from "../../support/pages";
+import { from, item, manifest, refusal } from "../../support/pages";
 import { ORIGIN, ScriptedFetch } from "../../support/scriptedFetch";
 import type { Answer as Scripted } from "../../support/scriptedFetch";
 import { DEVICE, answerOf, deletes, gate, holdOf, show, until } from "../../support/session";
 
-// The items of the sample `name` as a sync serves them, in the order of its
-// events: each event's sample with the event's seq as its own and no context
-// (Fixtures.manifestItems).
-function manifest(name: string): Item[] {
-  return (parseJson(fixture(name)) as { events: { seq: number; item: string }[] }).events.map((entry) => {
-    const event = decodeEvent(parseJson(JSON.stringify(itemEvent(entry.seq, entry.item, { context: null }))));
-    if (event.payload.type !== "item") throw new Error("the sample " + entry.item + " did not read as an item");
-    return event.payload.item;
-  });
-}
-
 const STREAM = manifest("stream-basic"), DIALOGS = manifest("dialog-basic"), DECLARED = manifest("declared-basic"), FLEET = manifest("fleet-basic");
-
-// The item `id` of `items`, with the keys of `overrides` in place of its own.
-function from(items: Item[], id: string, overrides: Partial<Item> = {}): Item {
-  const found = items.find((one) => one.id === id);
-  if (found === undefined) throw new Error("the sample has no item " + id);
-  return { ...structuredClone(found), ...overrides };
-}
 
 // The item `id` of stream-basic, with the keys of `overrides` in place of its own.
 function sample(id: string, overrides: Partial<Item> = {}): Item {

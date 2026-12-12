@@ -16,7 +16,6 @@ import type { ShownScreen } from "../../../src/core/item/itemScreen";
 import { NO_MARKS } from "../../../src/core/stream/local";
 import type { LocalState } from "../../../src/core/stream/local";
 import { rowActions, rowKeyAnswer } from "../../../src/core/stream/rowActions";
-import { decodeEvent } from "../../../src/core/wire/events";
 import { decodeItem } from "../../../src/core/wire/item";
 import type { Item, ItemOption } from "../../../src/core/wire/item";
 import { parseJson } from "../../../src/core/wire/json";
@@ -25,30 +24,12 @@ import type { KeyTaker, PageKeys } from "../../../src/ui/keys";
 import { TestClock } from "../../support/clock";
 import { T0 } from "../../support/keys";
 import { fixture, webSample } from "../../support/node";
-import { item, itemEvent } from "../../support/pages";
+import { from, item, manifest } from "../../support/pages";
 
 // T0 is 2026-11-07T22:20:05Z, the clock the samples are read at.
 const LA = "America/Los_Angeles";
 
-// The items of the sample `name` (stream-basic, dialog-basic, declared-basic)
-// as a sync serves them, in the order of its events: each event's sample with
-// the event's seq as its own and no context (Fixtures.manifestItems).
-function manifest(name: string): Item[] {
-  return (parseJson(fixture(name)) as { events: { seq: number; item: string }[] }).events.map((entry) => {
-    const event = decodeEvent(parseJson(JSON.stringify(itemEvent(entry.seq, entry.item, { context: null }))));
-    if (event.payload.type !== "item") throw new Error("the sample " + entry.item + " did not read as an item");
-    return event.payload.item;
-  });
-}
-
 const STREAM = manifest("stream-basic"), DIALOG = manifest("dialog-basic"), DECLARED = manifest("declared-basic");
-
-// The item `id` of `items`, with the keys of `overrides` in place of its own.
-function from(items: Item[], id: string, overrides: Partial<Item> = {}): Item {
-  const found = items.find((one) => one.id === id);
-  if (found === undefined) throw new Error("the sample has no item " + id);
-  return { ...structuredClone(found), ...overrides };
-}
 
 const POLL = "qna:2b3b5c56de32", YESNO = "qna:4a5b6c7d8e9f", PERMISSION = "qna:9f3c0d1e2a4b";
 const POSITRON = "qna:7d0e4b1c9a2f", READY = "stq:ingest-steward:ingest-2", NOT_READY = "stq:nix-steward:nix-4";

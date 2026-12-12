@@ -22,25 +22,18 @@ import { committed, openDb, requested } from "../../../src/core/store/db";
 import { DraftStore } from "../../../src/core/store/drafts";
 import { OUTBOX_WINDOW_MS, Outbox, OutboxRefused, reviewOf } from "../../../src/core/store/outbox";
 import type { OutboxEntry } from "../../../src/core/store/outbox";
-import { decodeEvent } from "../../../src/core/wire/events";
 import { newUuid } from "../../../src/core/wire/ids";
 import { withheldForm } from "../../../src/core/wire/item";
 import type { Item } from "../../../src/core/wire/item";
-import { parseJson } from "../../../src/core/wire/json";
 import { formatWireTime } from "../../../src/core/wire/time";
 import { handover, messagesOf, tapOf } from "../../support/chat";
 import { T0 } from "../../support/keys";
-import { fixture } from "../../support/node";
-import { item, itemEvent } from "../../support/pages";
+import { item, manifest } from "../../support/pages";
 
 // The sample stream-basic's items as a sync serves them, in the order of its
 // events: each event's sample with the event's seq as its own and no context
 // (Fixtures.streamBasicItems).
-const FIXTURES: Item[] = (parseJson(fixture("stream-basic")) as { events: { seq: number; item: string }[] }).events.map((entry) => {
-  const event = decodeEvent(parseJson(JSON.stringify(itemEvent(entry.seq, entry.item, { context: null }))));
-  if (event.payload.type !== "item") throw new Error("the sample " + entry.item + " did not read as an item");
-  return event.payload.item;
-});
+const FIXTURES: Item[] = manifest("stream-basic");
 
 // The Swift tests' items, by their ids: the routine router card in the
 // blocking run, ares-pipeline's; the two stewards' questions; clio's menu;
