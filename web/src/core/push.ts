@@ -21,7 +21,7 @@
 // `Error retrieving push subscription.` (seen 2026-12-04; the coordinator's
 // ruling of that day). The view is `unsupported` from that answer on, for as
 // long as the model stands, so that Settings draws no switch he cannot use
-// (J141: until then it stood there off and disabled, with no line); nothing
+// (J141); nothing
 // more is asked of the browser or of hera, and hera's row is left as it is,
 // since what the browser holds is not known. Nothing is handed to `onFault`
 // for it: nothing of the page's failed.

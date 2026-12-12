@@ -35,7 +35,7 @@
 // copies, and goes at every purge (C1.6): when the page is hidden, put away
 // or frozen, and at the session's end. No time without input purges a page
 // on screen (J208, John's choice of 2026-12-09, "Never drop it while
-// visible": until that day ten idle minutes did). A snapshot is
+// visible"). A snapshot is
 // kept in its withheld form whatever hera sent. No store written here holds
 // any text of a Positron item: as the session takes a snapshot that turns an
 // item Positron, it deletes the draft and the letter sheet's condition the
@@ -69,7 +69,7 @@
 // store `outbox` (`Outbox.reading` of store/outbox.ts: one listing, of which
 // the marks, the review and the counts are all made), once a second for as
 // long as the tab is visible, with one tab open or several, and whatever the
-// outbox holds. Until the parity pass's Task 12 it was three.
+// outbox holds.
 //
 // Ruled by the coordinator on 2026-11-18 (ruling A5 of this phase's
 // pre-flight rulings, for its Task 33). The reading at every tick of a
@@ -97,8 +97,7 @@
 // composer, and while a pane, a detail or a topic stands in the chat's place
 // (`coverChat`), so that the half-typed words of a Positron chat, which no
 // store may keep, stand when that side screen goes: through a hide of the
-// page too, and until a reload (John's J59 and J66; until J208 ten idle
-// minutes ended it too).
+// page too, and until a reload (John's J59 and J66).
 // The session is what a model stands on: its snapshots, its read
 // of an item whole, its flow, stores and timers, and whether Positron text
 // may be shown. After each change every model hears that hera was heard,
@@ -770,10 +769,10 @@ export class InboxSession {
   // lost or heard anew the history publishes its view, so that its own
   // connection line stands or goes at that moment; and each time the engine
   // turns live the history makes the read a showing owed (`wentLive`),
-  // which used to wait for the stream's first health frame or for the
-  // minute (`changed` and `tick`, which still make one that is owed then):
-  // a sync's own health comes while the engine is still syncing, and C2.4
-  // promises no frame after it.
+  // and waits for neither the stream's first health frame nor the minute
+  // (`changed` and `tick`, which make one that is owed then): a sync's own
+  // health comes while the engine is still syncing, and C2.4 promises no
+  // frame after it.
   connectionChanged(state: SyncState["name"], connection: Connection): void {
     const was = this.#state;
     this.#state = state;
@@ -1436,8 +1435,7 @@ export class InboxSession {
   // each before it takes the route: a click on a push card that the worker
   // routes into this window, and the browser's Back and Forward
   // (ui/App.tsx): they are his touches as a key is. Nothing of the page's
-  // text hangs on an input since J208: until that day it ended the spell
-  // that the purge of ten idle minutes began.
+  // text hangs on an input (J208).
   inputNoted(): void {
     if (this.#closed) return;
     const at = this.#now();

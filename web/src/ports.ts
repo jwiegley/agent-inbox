@@ -202,9 +202,8 @@ const TEXT_FIELDS = 'textarea, input[type="text"], input[type="search"], input:n
 // and for as long as that field then holds any text. A field that only
 // shows what the page put there is none: Settings draws the question of
 // its Why link in a field, the default's words or his own as they are
-// stored, and until this rule asked for his typing a page with Settings in
-// front held text always and so never reloaded by itself (seen 2026-12-09,
-// when e2e/update.spec.ts's case of a field was red on that field alone).
+// stored, and a rule that did not ask for his typing would have a page with
+// Settings in front hold text always, and so never reload by itself.
 // A field he typed into and emptied holds none; one that the page drew
 // anew, as on a return to its screen, is another field. A document that
 // cannot be asked is taken to hold some: nothing is then known to be safe

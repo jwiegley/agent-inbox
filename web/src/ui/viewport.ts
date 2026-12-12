@@ -164,11 +164,11 @@ export function watchViewport(root: HTMLElement, env: ViewportEnv = browserEnv()
 // sign. One row swipes at a time, the one marked data-swiping, and the sheet
 // moves it by this property, which that row carries, and what stands at its
 // edge inherits. The row keeps its last offset when the swipe ends, the
-// mark being what the sheets go by: the release's motion starts from it. The root carried
-// it until the audit of 2026-12-02: a custom property is inherited, so one
-// written on the root at each move of the finger had the engine look at the
-// style of every element of the page again, where one written on the row
-// reaches the row alone. Nothing is kept here.
+// mark being what the sheets go by: the release's motion starts from it. It
+// is written on the row and not on the root: a custom property is inherited,
+// so one written on the root at each move of the finger would have the engine
+// look at the style of every element of the page again, where one written on
+// the row reaches the row alone. Nothing is kept here.
 export function setSwipe(px: number, row: HTMLElement): void {
   row.style.setProperty("--swipe", pixels(px));
 }
