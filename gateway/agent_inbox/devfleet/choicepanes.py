@@ -31,7 +31,6 @@ answer in this dialog, a short question's line without its bar. Tab, the other a
 When the call is answered its result is written as Claude Code writes one, `toolUseResult.answers` each question's
 words with its answer, and what the session then says. Every text here is made up, and nothing is run."""
 import codecs
-import json
 import os
 import sys
 import textwrap
@@ -189,25 +188,6 @@ class Dialog:
             self.review = 1
 
 
-def open_call(transcript: Path) -> tuple[str, list[dict]] | None:
-    """The transcript's open `AskUserQuestion` call: what Claude said before it in the same message, and its
-    questions; None where the newest open call is no such call."""
-    opened = panes.open_calls(transcript)
-    if not opened:
-        return None
-    for line in reversed(transcript.read_text(encoding="utf-8").splitlines()):
-        content = (json.loads(line).get("message") or {}).get("content") if line.strip() else None
-        blocks = [block for block in content if isinstance(block, dict)] if isinstance(content, list) else []
-        call = next((block for block in blocks if block.get("type") == "tool_use" and block["id"] == opened[-1]), None)
-        if call is None:
-            continue
-        questions = (call.get("input") or {}).get("questions")
-        if call.get("name") != "AskUserQuestion" or not isinstance(questions, list) or not questions:
-            return None
-        return "\n".join(block["text"] for block in blocks if block.get("type") == "text"), questions
-    return None
-
-
 _KEYS = {"\r": "Enter", "\n": "Enter", " ": "Space"}
 
 
@@ -224,7 +204,7 @@ def choice(state: Path, title: str, fault: str | None = None) -> None:
     its first: `stuck`, every digit is lost while a box is checked, so that a second box never turns; `dark`,
     from the first digit on the pane is drawn empty, the dialog standing behind it as it was left."""
     row = panes._row(state, title)
-    asked = open_call(Path(row["transcript_path"]))
+    asked = panes.open_call(Path(row["transcript_path"]))
     if asked is None:
         return panes.composer(panes._last_response(state, row))
     said, questions = asked

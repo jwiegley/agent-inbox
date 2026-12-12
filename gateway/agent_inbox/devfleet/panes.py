@@ -418,10 +418,9 @@ def menu(state: Path, title: str, screen: str = MENU, question: str = MENU_QUEST
     composer(response)
 
 
-def open_ask(transcript: Path) -> tuple[str, dict] | None:
-    """The transcript's open `AskUserQuestion` call of one question: what Claude said before it in the same message,
-    its text blocks joined, and the question as the call gives it (`question`, `header`, `options`); None where the
-    newest open call is no such call."""
+def open_call(transcript: Path) -> tuple[str, list[dict]] | None:
+    """The transcript's open `AskUserQuestion` call: what Claude said before it in the same message, its text blocks
+    joined, and its questions; None where the newest open call is no such call."""
     opened = open_calls(transcript)
     if not opened:
         return None
@@ -432,10 +431,18 @@ def open_ask(transcript: Path) -> tuple[str, dict] | None:
         if call is None:
             continue
         questions = (call.get("input") or {}).get("questions")
-        if call.get("name") != "AskUserQuestion" or not isinstance(questions, list) or len(questions) != 1:
+        if call.get("name") != "AskUserQuestion" or not isinstance(questions, list) or not questions:
             return None
-        return "\n".join(block["text"] for block in blocks if block.get("type") == "text"), questions[0]
+        return "\n".join(block["text"] for block in blocks if block.get("type") == "text"), questions
     return None
+
+
+def open_ask(transcript: Path) -> tuple[str, dict] | None:
+    """The transcript's open `AskUserQuestion` call of one question (`open_call`): what Claude said before it, and the
+    question as the call gives it (`question`, `header`, `options`); None where the newest open call is no such
+    call."""
+    asked = open_call(transcript)
+    return None if asked is None or len(asked[1]) != 1 else (asked[0], asked[1][0])
 
 
 def ask(state: Path, title: str) -> None:
