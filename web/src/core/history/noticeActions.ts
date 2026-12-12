@@ -1,7 +1,7 @@
 // What a notice offers beyond what any item does (S8.3): the batch of
 // notices marked read together. NoticeActions.swift, carried, less its `next`,
 // which is the line `next` of lines.ts here. This is the one home of the
-// batch's rule: the stream's Select reads it, and so does the history.
+// batch's rule: the stream's Select reads it.
 import type { Item } from "../wire/item";
 
 // The most ids one batch read takes (C3.3, CC-24).
