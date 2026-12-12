@@ -1,4 +1,5 @@
-// The dashboard's run (app/README.md, "Phase 2B's dashboard run"), its rows
+// The dashboard's run (the native app's runbook (tag native-final), "Phase
+// 2B's dashboard run"), its rows
 // 8, 10 to 12 and 15, against the fixture fleet, in both engines: three taps
 // from the stream to a session's chat; a session's detail, with its word and
 // reason as hera served them, its open item answered in place and undone, its
@@ -43,10 +44,10 @@ import { ROWS_PACE_MS } from "../src/core/side/visible";
 import { expect, LIVE_WAIT_MS, takeLines, test } from "./fixtures";
 import { ownDevice } from "./support/chat";
 import { readEnv } from "./support/env";
-import { MENU_OPEN, openForm, paneHolds, typedIn } from "./support/fleet";
-import { conductorRow, lastFleet, openFleet, openSession, sessionRow, topicRow } from "./support/fleetPage";
+import { MENU_OPEN, openForm, paneHolds, STEWARD_QUESTION, typedIn } from "./support/fleet";
+import { conductorRow, lastFleet, openFleet, openSession, SESSION_ID, sessionRow, state, topicRow } from "./support/fleetPage";
 import {
-  ACT_WAIT_MS, dump, FRAMES_MS, HOLD_S, itemWrites, letPass, member, middleOf, openByLink, openItem, openStream, question, ROW_WAIT_MS, SETTLE_MS, stopClock, watch, WRITE_ID,
+  ACT_WAIT_MS, cancelled, dump, FRAMES_MS, HOLD_S, itemWrites, letPass, member, middleOf, openByLink, openItem, openStream, question, ROW_WAIT_MS, SETTLE_MS, stopClock, watch, WRITE_ID,
   WRITE_WAIT_MS,
 } from "./support/page";
 import type { Watched } from "./support/page";
@@ -62,10 +63,7 @@ const MENU = "dev-menu", PROSE = "dev-prose", PERMISSION = "dev-permission", WOR
 const STEWARD = "dev-steward", QUIET_STEWARD = "dev-quiet-steward", STEWARD_PANE = "conductor-dev-steward";
 // A topic of the fleet, by its channel.
 const TOPIC = "dev-fleet";
-// The steward's question, which the fleet asks once.
-const STEWARD_QUESTION = "stq:dev-steward:dev-1";
-// A session's id, as hera names one (C0.5), and the item's route, under a tag.
-const SESSION_ID = /^[0-9a-f]{8}-\d+$/;
+// The item's route, under a tag.
 const ITEM_URL = /\/item\/[0-9a-f]{16}$/;
 // How long after an Undo a pane is read again: longer than the hold that was undone.
 const AFTER_UNDO_MS = 8_000;
@@ -92,23 +90,12 @@ const WRITING = '[data-testid="detail-panel"] [data-testid="option"], [data-test
 // A detail's scroller, by its class: it has no test id of its own.
 const DETAIL_SCROLLER = ".side-scroll";
 
-// What the entry in front holds.
-function state(page: Page): Promise<unknown> {
-  return page.evaluate((): unknown => history.state);
-}
-
 // The id that hera's answer to the context's `count`th write to a path that ends with `pathEnds` gives its hold, once that answer has come.
 async function holdOf(seen: Watched, pathEnds: string, count: number): Promise<string> {
   await expect.poll(() => seen.responses("POST", pathEnds).length, { message: "hera took the write to " + pathEnds, timeout: WRITE_WAIT_MS }).toBeGreaterThanOrEqual(count);
   const answer = seen.responses("POST", pathEnds)[count - 1];
   expect(answer?.status, "hera holds the write to " + pathEnds).toBe(202);
   return String(member(answer?.json, "hold_id"));
-}
-
-// hera's word that the hold `hold` was cancelled, awaited: what it answered the page's Undo of it.
-async function cancelled(seen: Watched, hold: string): Promise<void> {
-  await expect.poll(() => seen.responses("DELETE", "/v1/holds/" + hold), { message: "hera cancelled the hold " + hold, timeout: WRITE_WAIT_MS })
-    .toEqual([{ status: 200, json: expect.objectContaining({ state: "cancelled" }) }]);
 }
 
 // The page made exactly one POST to a path that ends with `pathEnds`: the write a test tapped once was sent once.

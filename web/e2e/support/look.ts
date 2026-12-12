@@ -319,6 +319,34 @@ export async function ratioOf(page: Page, one: string, other: string): Promise<n
   return found;
 }
 
+// In the page: the computed colour of `text`, and the background it is drawn on: the nearest background colour up
+// from it that is not clear. Both must be opaque and the backgrounds on the way plain colours, since the ratio is
+// of two colours and of nothing laid between them. A spec hands it to a locator's `evaluate`.
+export function coloursOf(text: Element): { colour: string; background: string } {
+  const CLEAR = "rgba(0, 0, 0, 0)";
+  const lets = (colour: string): boolean => colour.startsWith("rgba(") || colour.includes("/");
+  const colour = getComputedStyle(text).color;
+  if (lets(colour)) throw new Error("a text colour that lets what is under it through: " + colour);
+  for (let at: Element | null = text; at !== null; at = at.parentElement) {
+    const style = getComputedStyle(at);
+    if (style.backgroundImage !== "none") throw new Error("a background that is no plain colour: " + style.backgroundImage);
+    if (style.backgroundColor === CLEAR) continue;
+    if (lets(style.backgroundColor)) throw new Error("a background that lets what is under it through: " + style.backgroundColor);
+    return { colour, background: style.backgroundColor };
+  }
+  throw new Error("the text is drawn on no background");
+}
+
+// In the page: the computed value of the token `name` as a colour. A spec hands it to the page's `evaluate` with the name.
+export function tokenColour(name: string): string {
+  const probe = document.createElement("span");
+  probe.style.color = "var(" + name + ")";
+  document.body.append(probe);
+  const colour = getComputedStyle(probe).color;
+  probe.remove();
+  return colour;
+}
+
 // The theme, as the app sets it: the attribute on the root; null takes it away, and the page follows the system.
 export async function setTheme(page: Page, theme: "light" | "dark" | null): Promise<void> {
   await page.evaluate((value) => {
@@ -681,6 +709,18 @@ export const SCREENS: Screen[] = [
   PALETTE,
   root("settings", "/settings", "Settings", true, (page) => expect(page.getByTestId("settings")).toBeVisible()),
 ];
+
+// Whether `project` is one of the two with a phone's window, whose name ends `phone`.
+export function phone(project: string): boolean {
+  return project.endsWith("phone");
+}
+
+// The row of SCREENS of that name.
+export function screen(name: string): Screen {
+  const found = SCREENS.find((one) => one.name === name);
+  if (found === undefined) throw new Error("no screen is named " + name);
+  return found;
+}
 
 // The rows that a project of this run can show, in the table's order: every
 // row but one that only a wide window shows, in a phone project, whose name

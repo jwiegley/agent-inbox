@@ -4,10 +4,6 @@
 // session of the fixture fleet that is stopped in that dialog, dev-goal
 // (`goalDraft` of support/fleet.ts; `dev-fleet goal-draft`).
 //
-// THE SPEC NEEDS THE GATEWAY'S SIDE: the reader, the shaper, the executor and
-// the fixture of github work/gw-goal-1. On a gateway without them `dev-fleet
-// goal-draft` is no command, and each case fails at its first line.
-//
 // What it holds, in both engines. A new goal's draft is a row of a risky
 // poll, under its `!`, with the dialog's three rows as its buttons, each in
 // the danger's outline; and on its own screen the dialog's header as its
@@ -39,7 +35,7 @@ import { openHistory, toTheStream } from "./support/appPage";
 import { endGoalDraft, goalDraft, paneKeys, paneText, times } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
 import {
-  backToTheStream, FRAMES_MS, letPass, listedIds, LIST_SETTLE_MS, live, loseAnswerOnce, member, open, openStream, option, pressAtRest, RECORDED_WAIT_MS, ROW_START, ROW_WAIT_MS,
+  backToTheStream, FRAMES_MS, letPass, listedIds, LIST_SETTLE_MS, live, loseAnswerOnce, member, open, openStream, option, pressAtRest, RECORDED_WAIT_MS, ROW_START,
   setVisibility, SETTLE_MS, stopClock, takeCutLines, watch,
 } from "./support/page";
 

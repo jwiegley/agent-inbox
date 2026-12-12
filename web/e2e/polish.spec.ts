@@ -34,11 +34,11 @@ import { fixture } from "../test/support/node";
 import { expect, pairIn, test } from "./fixtures";
 import { digestOf, objectOf } from "./support/digest";
 import { readEnv } from "./support/env";
-import { answerMenuInThePane, openForm } from "./support/fleet";
+import { answerMenuInThePane, openForm, STEWARD_QUESTION } from "./support/fleet";
 import { openGallery } from "./support/gallery";
 import { uniqueName } from "./support/gateway";
 import {
-  answersOf, FRAMES_MS, HAND_MS, HOLD_S, itemWrites, join, leaveTheList, letPass, LIST_SETTLE_MS, listedIds, longStream, member, noticeSaid, onlyQuestions, open, openByLink, openItem, openListAnew, openStream, question, RECORDED_WAIT_MS, ROW_START, ROW_WAIT_MS, rowOf,
+  answersOf, FRAMES_MS, HAND_MS, HOLD_S, itemWrites, join, leaveTheList, letPass, LIST_SETTLE_MS, listedIds, longStream, member, noticeSaid, onlyQuestions, open, openByLink, openItem, openListAnew, openStream, question, RECORDED_WAIT_MS, ROW_START, ROW_WAIT_MS, rowOf, SECOND_WORD_MS,
   standInClipboard, stopClock, takeSelectReports, waitedOut, watch, WRITE_WAIT_MS,
 } from "./support/page";
 
@@ -52,8 +52,6 @@ const STILL_PX = 0.5;
 const SENT_BY_RETURN = "Sent by Return", CONDITION = "only on staging";
 // How long a test looks for a request that must not have gone.
 const NOTHING_SENT_MS = 1_500;
-// How long hera has to say a question just asked a second time: its row's words change within seconds of the asking, and a row is measured only once they stand.
-const SECOND_WORD_MS = 12_000;
 // How long the frames of a list are read for after a row left it: past the slide and the list's settle time.
 const SLID_MS = 700;
 // How many notices make a list longer than its scroller, so that it can be scrolled and stays where it was scrolled to when a row leaves it; and how far
@@ -178,9 +176,6 @@ test("markReadSaysWhyItCannotBePressedAndAPickMovesNothing", async ({ fresh }) =
     await end();
   }
 });
-
-// The question the fixture fleet's steward asks.
-const STEWARD_QUESTION = "stq:dev-steward:dev-1";
 
 // The same, for the letter sheet of a steward's question, a wire sample joined to the page's syncs: its Send,
 // before a letter is chosen, names the line under the letters, `Choose a letter first.`; a letter chosen empties

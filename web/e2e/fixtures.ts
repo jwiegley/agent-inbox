@@ -14,11 +14,13 @@
 // and the worker's alike, and the alarm of a new device that stands on the
 // worker's profile, and no other alarm, is acknowledged before each test's
 // page runs the client. And the watch of the fixture fleet's loop: a test of
-// a run with a fleet begins only while the loop's process is there.
+// a run with a fleet begins only while the loop's process is there. And two
+// small things of a test itself: whether its project is a phone's, and a
+// measurement noted with it.
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { test as base, expect } from "@playwright/test";
-import type { BrowserContext, BrowserType, ConsoleMessage, Page, Request, Response, ViewportSize } from "@playwright/test";
+import type { BrowserContext, BrowserType, ConsoleMessage, Page, Request, Response, TestInfo, ViewportSize } from "@playwright/test";
 import { ALARM_STORE, acknowledgeNewDevices } from "./support/alarms";
 import { readEnv } from "./support/env";
 import { isLoop, revoke, startPair, uniqueName } from "./support/gateway";
@@ -182,16 +184,17 @@ export function cutByLoads(): readonly string[] {
   return cut;
 }
 
-// A gateway gives one address 300 requests a minute, with bursts of 60
-// (gateway/README.md, "Limits"), and answers 429 beyond them; a page that was
-// loaded then is hera's refusal as text. Every test of a run comes from one
-// address, so the run's own gateway is given ten times that by its
-// gateway.toml, 3,000 a minute with bursts of 600 (`address_per_minute`,
-// which the development gateway alone reads; global-setup.ts). A load of the
-// page is six requests at the most: the page, its script, its style sheet,
-// the sync, the stream and the worker's script. So a load that is one of
-// many in a row waits until 150 ms have passed since the load before it, in
-// which the address earns 7.5 requests, more than the load spends.
+// A gateway gives one address 1,200 requests a minute, with bursts of 240
+// (ADDRESS_PER_MINUTE of gateway/agent_inbox/config.py), and answers 429
+// beyond them; a page that was loaded then is hera's refusal as text. Every
+// test of a run comes from one address, so the run's own gateway is given
+// more by its gateway.toml, 3,000 a minute with bursts of 600
+// (`address_per_minute`, which the development gateway alone reads;
+// global-setup.ts). A load of the page is six requests at the most: the
+// page, its script, its style sheet, the sync, the stream and the worker's
+// script. So a load that is one of many in a row waits until 150 ms have
+// passed since the load before it, in which the address earns 7.5 requests,
+// more than the load spends.
 //
 // The clock is one for the worker, and the run has one worker
 // (playwright.config.ts): a worker loads this module once, whichever specs it
@@ -471,9 +474,13 @@ async function open(browser: BrowserType, use: { viewport?: ViewportSize | null;
 // the same in both engines: for 403, which is `device_pending` to each
 // question of a page that waits for the terminal, asked every 2 s, and
 // `device_revoked` to a device that was revoked; and for 401, which a pairing
-// code that hera does not know is answered with.
+// code that hera does not know is answered with. And for 404, 502 and 503,
+// each as a spec's own case has hera, or a route of the test's, answer.
 export const FORBIDDEN_LINE = "Failed to load resource: the server responded with a status of 403 (Forbidden)";
 export const UNAUTHORIZED_LINE = "Failed to load resource: the server responded with a status of 401 (Unauthorized)";
+export const NOT_FOUND_LINE = "Failed to load resource: the server responded with a status of 404 (Not Found)";
+export const BAD_GATEWAY_LINE = "Failed to load resource: the server responded with a status of 502 (Bad Gateway)";
+export const UNAVAILABLE_LINE = "Failed to load resource: the server responded with a status of 503 (Service Unavailable)";
 
 // Every `line` that the guard's `console` holds is taken out of it, and their
 // number given back: for a test whose own doing made hera refuse, which
@@ -741,3 +748,14 @@ export const test = base.extend<{ fresh: BrowserContext; guard: Guard; loopAlive
 });
 
 export { expect };
+
+// Whether the test runs in one of the two projects with a phone's window and touch.
+export function isPhone(info: TestInfo): boolean {
+  return info.project.name.endsWith("-phone");
+}
+
+// What was measured, noted with the test and in the run's own output.
+export function measured(what: string): void {
+  test.info().annotations.push({ type: "measured", description: what });
+  console.log("measured [" + test.info().project.name + "] " + what);
+}

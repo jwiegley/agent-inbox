@@ -30,6 +30,7 @@ import { objectOf } from "./support/digest";
 import { openForm } from "./support/fleet";
 import { openFleet, openSession, restoreFleet, sessionRow } from "./support/fleetPage";
 import { uniqueName } from "./support/gateway";
+import { tokenColour } from "./support/look";
 import { alter, middleOf, question, ROW_WAIT_MS, waitedOut } from "./support/page";
 
 // How long the whole case may take: three answers of hera's to the page's own reads of the fleet, 30 s apart at the most, and the screens between.
@@ -63,16 +64,6 @@ const ROWS: Readonly<Record<string, { word: string; mark: [string, string] | nul
 const MORE: Readonly<Record<string, [string, string]>> = { [WAITS]: ["Goal waiting", "attention"], [WAITED]: ["Goal waiting", "attention"], [FAILED]: ["Goal failed", "danger"] };
 // How far a box may stand from where it stood and still be the same box, in CSS pixels.
 const SAME_PX = 0.5;
-
-// In the page: the computed colour of the token `name`.
-function tokenColour(name: string): string {
-  const probe = document.createElement("span");
-  probe.style.color = "var(" + name + ")";
-  document.body.append(probe);
-  const colour = getComputedStyle(probe).color;
-  probe.remove();
-  return colour;
-}
 
 // In the page: where each part of every session's row of the Fleet's list stands, by the row's session and the part's name.
 function placesInPage(): Record<string, number[]> {

@@ -13,7 +13,7 @@ import { expect } from "@playwright/test";
 import type { Locator, Page, Request, Response } from "@playwright/test";
 import { LIVE_WAIT_MS } from "../fixtures";
 import { fleet } from "./fleet";
-import { member, openStream } from "./page";
+import { member, openStream, pathOf } from "./page";
 
 // The browser's own line in the console for an answer of hera's of 429, the
 // same in both engines: a device's reads or writes beyond their pace, or an
@@ -61,13 +61,12 @@ export function restoreFleet(): void {
   if (refused.length > 0) throw new Error("the fixture fleet was not put back: " + refused.join("; "));
 }
 
+// A session's id, as hera names one (C0.5).
+export const SESSION_ID = /^[0-9a-f]{8}-\d+$/;
+
 // The snapshot's path, and a pane's.
 const FLEET_PATH = "/v1/fleet";
 const PANE_PATH = /^\/v1\/sessions\/[^/]+\/pane$/;
-
-function pathOf(url: string): string {
-  return URL.canParse(url) ? new URL(url).pathname : url;
-}
 
 // A session's row of a snapshot, as far as a test reads it.
 export interface ServedSession {
@@ -135,6 +134,11 @@ export async function lastFleet(page: Page): Promise<{ sessions: ServedSession[]
   };
 }
 
+// What the entry in front holds, of the page's history.
+export function state(page: Page): Promise<unknown> {
+  return page.evaluate((): unknown => history.state);
+}
+
 // The Fleet, opened as John opens it: the page brought to the stream, live,
 // its actions given their time from then on (openStream), with `hold` the
 // hold of its writes set first where one is named, since the worker's page
@@ -158,6 +162,11 @@ export async function openFleet(page: Page, hold?: number): Promise<void> {
 export function sessionRow(page: Page, title: string): Locator {
   const named = page.getByTestId("session-title").and(page.getByText(title, { exact: true }));
   return page.getByTestId("session-row").filter({ has: named }).first();
+}
+
+// The section of the Fleet's list whose `data-section` is `key`, as `needs`, `topics` or `host:hera`.
+export function section(page: Page, key: string): Locator {
+  return page.locator('[data-testid="fleet-section"][data-section="' + key + '"]');
 }
 
 // The row of the conductor `name` under Stewards and conductors, as `director` or `dev-steward`.

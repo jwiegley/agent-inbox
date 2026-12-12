@@ -49,6 +49,8 @@ const PANE_LINES = 40;
 export const MENU_OPEN = "Enter to select";
 // What dev-menu's pane says once its menu has taken option 1.
 export const STRICT_TAKEN = "Using Strict (Recommended) for the evaluation.";
+// The id of the steward's question, which the fleet asks once.
+export const STEWARD_QUESTION = "stq:dev-steward:dev-1";
 
 function said(done: Done): string {
   return done.stdout + done.stderr;

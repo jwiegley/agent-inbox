@@ -28,7 +28,7 @@ import { expect, test } from "./fixtures";
 import { openHealth, syncNow } from "./support/appPage";
 import { readEnv } from "./support/env";
 import { openForm, paneHolds, reviewChange, STRICT_TAKEN } from "./support/fleet";
-import { ACT_WAIT_MS, openItem, openStream, option, RECORDED_WAIT_MS, watch, WRITE_ID, WRITE_WAIT_MS } from "./support/page";
+import { ACT_WAIT_MS, openItem, openStream, option, RECORDED, RECORDED_WAIT_MS, watch, WRITE_ID, WRITE_WAIT_MS } from "./support/page";
 
 test.describe.configure({ mode: "serial" });
 
@@ -45,9 +45,8 @@ const APPROVE_PATH = "/v1/router/approve";
 const MENU = "dev-menu";
 // The file that the fleet's change touches (gateway/agent_inbox/devfleet/review.py, FILE).
 const CHANGED_FILE = "director/notify_discord.py";
-// The name of the client's act (C3.5), and hera's line for an answer that it recorded (C11).
+// The name of the client's act (C3.5).
 const APPROVE = "Approve";
-const RECORDED = "\u2713 Recorded";
 // How many characters of a commit the client shows (git's short form).
 const SHORT = 7;
 // How long hera has to answer the review's read, which runs git, and how long Health has to name a copy just approved.

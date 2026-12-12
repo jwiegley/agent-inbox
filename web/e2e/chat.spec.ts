@@ -1,6 +1,6 @@
-// The runbook's dialog run, its rows that are the chat's own (app/README.md:
-// "Phase 2A's dialog run", rows 7 to 11), against the fixture fleet, in both
-// engines: a prose question's chat, a message sent in it and the reply that
+// The runbook's dialog run, its rows that are the chat's own (the native
+// app's runbook (tag native-final): "Phase 2A's dialog run", rows 7 to 11),
+// against the fixture fleet, in both engines: a prose question's chat, a message sent in it and the reply that
 // joins; a queued message, which reads hera's line; a message into a session
 // at its menu, which is not sent; that menu answered in the bar pinned over
 // the composer, and the message sent again; and Chat with the session, which
@@ -69,16 +69,16 @@ import { REST_MS } from "../src/core/stream/stillness";
 import { SWIPE_BUTTON_PX } from "../src/core/stream/swipe";
 import { isUuid } from "../src/core/wire/ids";
 import { formatWireTime, parseWireTime } from "../src/core/wire/time";
-import { expect, LIVE_WAIT_MS, paced, takeLines, test } from "./fixtures";
+import { expect, LIVE_WAIT_MS, paced, takeLines, test, UNAVAILABLE_LINE } from "./fixtures";
 import { openSettings, SYNCS, takeSettingsReports, toTheStream } from "./support/appPage";
-import { agentIds, agentsAfter, box, chatRow, linkOfTheChat, message, openChat, openChatByLink, openSessionChat, own, ownDevice, recordLines, reopened, rowLeft, said, say, taps } from "./support/chat";
+import { agentIds, agentsAfter, answered, box, chatRow, linkOfTheChat, message, openChat, openChatByLink, openSessionChat, own, ownDevice, pinnedOf, pinnedOption, posted, recordLines, reopened, REPLY_WAIT_MS, resent, rowLeft, said, say, taps } from "./support/chat";
 import { readEnv } from "./support/env";
 import {
-  answerMenuInThePane, declare, fleet, later, laterSoon, MENU_OPEN, menuOf, openForm, paneHolds, paneText, queueOff, queueOn, scan, settleMenu, STRICT_TAKEN, times, typedIn,
+  answerMenuInThePane, declare, fleet, later, laterSoon, MENU_OPEN, menuOf, openForm, paneHolds, paneText, queueOff, queueOn, scan, settleMenu, STEWARD_QUESTION, STRICT_TAKEN, times, typedIn,
   typedOnce,
 } from "./support/fleet";
 import {
-  ACT_WAIT_MS, alter, backToTheStream, dump, FRAMES_MS, HAND_MS, HOLD_S, itemWrites, letPass, LIST_SETTLE_MS, member, middleOf, noticeSaid, open, openByLink, openItem, question,
+  ACT_WAIT_MS, alter, backToTheStream, cancelled, dump, FRAMES_MS, HAND_MS, HOLD_S, itemWrites, letPass, LIST_SETTLE_MS, member, middleOf, noticeSaid, open, openByLink, openItem, question,
   RECORDED_WAIT_MS, ROW_WAIT_MS, rowButton, rowOf, saidBy, setVisibility, SETTLE_MS, standInClipboard, stopClock, swipe, waitedOut, WRITE_WAIT_MS,
 } from "./support/page";
 import type { Watched } from "./support/page";
@@ -89,8 +89,6 @@ const PROSE = "dev-prose";
 const MENU = "dev-menu";
 const LIMITED = "dev-limited";
 const STEWARD_PANE = "conductor-dev-steward";
-// The steward's question, which the fleet asks once.
-const STEWARD_QUESTION = "stq:dev-steward:dev-1";
 
 // What John writes: row 7's message, row 8's, row 9's, the first message of an empty chat, a command, a steward's control, and a draft.
 const ROW7_TEXT = "Append speed matters more here.";
@@ -119,8 +117,7 @@ const UNPROCESSABLE_LINE = "Failed to load resource: the server responded with a
 
 // The least weight of type that reads as bold.
 const BOLD = 600;
-// How long the session has to reply to a message, and how long a test looks for a request that must not have gone.
-const REPLY_WAIT_MS = 60_000;
+// How long a test looks for a request that must not have gone.
 const NOTHING_SENT_MS = 2_000;
 // How long after an Undo a pane is read again: longer than the hold that was undone.
 const AFTER_UNDO_MS = 8_000;
@@ -175,41 +172,15 @@ async function mouseLeavesTheBottom(page: Page): Promise<void> {
   await page.mouse.move(list.x + list.width / 2, list.y + 24);
 }
 
-function pinnedOf(page: Page, id: string): Locator {
-  return page.locator('[data-testid="pinned"][data-item="' + id + '"]');
-}
-function pinnedOption(page: Page, id: string, key: string): Locator {
-  return pinnedOf(page, id).getByTestId("option").and(page.locator('[data-key="' + key + '"]'));
-}
-
-// The bodies of the messages that the context's pages posted so far, and of their Send agains.
-function posted(seen: Watched): unknown[] {
-  return seen.bodies("POST", "/messages");
-}
-function resent(seen: Watched): unknown[] {
-  return seen.bodies("POST", "/resend");
-}
-
 // The paths of the Done for nows that the context's pages sent so far.
 function dones(seen: Watched): string[] {
   return seen.paths("POST").filter((path) => path.endsWith("/done"));
-}
-
-// What hera answered each message posted so far, by its status.
-function answered(seen: Watched): number[] {
-  return seen.responses("POST", "/messages").map((answer) => answer.status);
 }
 
 // The id that hera's answer to the context's `count`th write to a path that ends with `pathEnds` gives its hold, once that answer has come.
 async function holdOf(seen: Watched, pathEnds: string, count: number): Promise<string> {
   await expect.poll(() => seen.responses("POST", pathEnds).length, { timeout: WRITE_WAIT_MS }).toBeGreaterThanOrEqual(count);
   return String(member(seen.responses("POST", pathEnds)[count - 1]?.json, "hold_id"));
-}
-
-// hera's word that the hold `hold` was cancelled, awaited: what it answered the page's Undo of it.
-async function cancelled(seen: Watched, hold: string): Promise<void> {
-  await expect.poll(() => seen.responses("DELETE", "/v1/holds/" + hold), { message: "hera cancelled the hold " + hold, timeout: WRITE_WAIT_MS })
-    .toEqual([{ status: 200, json: expect.objectContaining({ state: "cancelled" }) }]);
 }
 
 // Whether a request is a message's: a POST to a chat's messages.
@@ -358,9 +329,8 @@ test("row7AProseQuestionsChat", async ({ fresh }) => {
 // field, the field keeps the text, and since the pause does not end by itself the reason stands there with Send off,
 // in this chat and in the next one opened, before a word is typed.
 const DRIFT_REASON = "This cannot be sent from the inbox: the director's router is not approved on hera. Use the session's terminal.";
-const UNAVAILABLE_LINE = "Failed to load resource: the server responded with a status of 503 (Service Unavailable)";
 
-test("aSendHeraRefusesReadsItsReasonByTheField", async ({ fresh, guard }, info) => {
+test("aSendHeraRefusesReadsItsReasonByTheField", async ({ fresh, guard }) => {
   const { page, seen } = await ownDevice(fresh, 0);
   await openChat(page, PROSE);
   const composer = page.getByTestId("composer"), send = page.getByTestId("send"), standing = page.getByTestId("chat-standing");
@@ -390,14 +360,6 @@ test("aSendHeraRefusesReadsItsReasonByTheField", async ({ fresh, guard }, info) 
   await expect(standing).toHaveText(DRIFT_REASON);
   expect(posted(seen)).toHaveLength(1);
   expect(takeLines(guard, UNAVAILABLE_LINE)).toBe(1);
-  // With INBOX_E2E_SHOTS naming a directory the screen is pictured there, for a reader to look at. A picture is the
-  // test's own doing: to take one Playwright adds a sheet to the page, which the page's policy refuses and reports.
-  // Those lines are taken here, and no other.
-  const shots = process.env["INBOX_E2E_SHOTS"] ?? "";
-  if (shots === "") return;
-  await page.screenshot({ path: shots + "/" + info.project.name + "-chat-refused.png", caret: "initial" });
-  for (const lines of [guard.violations, guard.console])
-    lines.splice(0, lines.length, ...lines.filter((line) => line !== "style-src-elem inline" && !/^Refused to apply a stylesheet\b/.test(line)));
 });
 
 // The composer grows with its text as it wraps, and not by line feeds alone (John's item of 2026-11-30: a long line

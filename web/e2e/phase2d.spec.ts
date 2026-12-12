@@ -1,5 +1,5 @@
-// Phase 2D's run in the browser (app/README.md, "Phase 2D's run"; the
-// design, section 13's W5 row), against the fixture fleet, in both engines:
+// Phase 2D's run in the browser (the native app's runbook (tag
+// native-final), "Phase 2D's run"; the design, section 13's W5 row), against the fixture fleet, in both engines:
 // each test is one row of the native run, under its number, and declares its
 // own question, so that no row depends on another. A declared, protected
 // poll with its deadline and its default; its answer, recorded, and what the
@@ -61,16 +61,16 @@ import { firstLine } from "../src/core/stream/row";
 import { parseWireTime } from "../src/core/wire/time";
 import { expect, LIVE_WAIT_MS, pairIn, test } from "./fixtures";
 import { openHistory, openSettings, syncNow, takeSettingsReports, toTheStream } from "./support/appPage";
-import { agentIds, chatRow, openChat, ownDevice, say } from "./support/chat";
+import { agentIds, chatRow, openChat, ownDevice, pinnedOf, pinnedOption, REPLY_WAIT_MS, say } from "./support/chat";
 import { readEnv } from "./support/env";
 import {
-  answerMenuInThePane, declare, later, openForm, paneHolds, paneKeys, pauseLoop, resumeLoop, scan, STRICT_TAKEN, typedIn, typedOnce,
+  answerMenuInThePane, declare, later, openForm, paneHolds, paneKeys, pauseLoop, resumeLoop, scan, STEWARD_QUESTION, STRICT_TAKEN, typedIn, typedOnce,
 } from "./support/fleet";
 import { restoreFleet, setFleet } from "./support/fleetPage";
 import { pauseGateway, resumeGateway, uniqueName } from "./support/gateway";
 import {
-  ACT_WAIT_MS, backToTheStream, dump, HOLD_S, itemWrites, member, open, openByLink, openItem, openStream, option, optionsStandInert, question, RECORDED_WAIT_MS, ROW_WAIT_MS,
-  rowOf, saidBy, setVisibility, watch, WRITE_WAIT_MS,
+  ACT_WAIT_MS, backToTheStream, dump, HOLD_S, itemWrites, member, open, openByLink, openItem, openStream, option, optionsStandInert, question, RECORDED, RECORDED_WAIT_MS, ROW_WAIT_MS,
+  rowOf, rowReadsOf, saidBy, SECOND_WORD_MS, setVisibility, watch, WRITE_WAIT_MS,
 } from "./support/page";
 import type { Watched } from "./support/page";
 
@@ -80,8 +80,7 @@ const MENU = "dev-menu";
 const LIMITED = "dev-limited";
 const STEWARD = "dev-steward";
 const POSITRON = "dev-positron";
-// The steward's question, which the fleet asks once, and its line under the header (S6.2).
-const STEWARD_QUESTION = "stq:dev-steward:dev-1";
+// The line of the steward's question under the header (S6.2).
 const STEWARD_STATUS = "Q dev-1 \u00B7 blocks 1 item";
 
 // The declared poll of rows 1 to 6, as the native run declared it: two options, each with its consequence.
@@ -118,7 +117,6 @@ const POSITRON_ITEM = "Positron item";
 const RETRY_TYPED = "> " + RETRY;
 
 // hera's lines (C11.1, C11.2), each as hera composed it.
-const RECORDED = "\u2713 Recorded";
 const ANSWERED_TEXT = "Answered (text)";
 const RESOLVED_IN_SESSION = "Resolved in the session";
 const ANSWERED_IN_PANE = /^Answered at the terminal(?:: \S+)?$/;
@@ -135,8 +133,6 @@ const CLOCK = /^\d\d:\d\d$/;
 const ROW_TEST_MS = 300_000;
 // How long hera has to record an answer that it held for HOLD_S first.
 const RECEIPT_WAIT_MS = HOLD_S * 1_000 + RECORDED_WAIT_MS;
-// How long the session has to reply to what was typed into it.
-const REPLY_WAIT_MS = 60_000;
 // How long after an Undo a pane is read again: longer than the hold.
 const AFTER_HOLD_MS = 8_000;
 // How long row 9's card stands before its menu is answered in the pane. hera lists its own sessions every 10 s and
@@ -157,10 +153,6 @@ const AFTER_DOUBLED_HOLD_MS = DOUBLED_HOLD_MS + 3_000;
 const LOOP_STILL_MS = 5_000;
 // How long a row or a screen has to read its text once the read that brings it is let go.
 const TEXT_WAIT_MS = 10_000;
-// How long hera has to say a question just declared a second time: its item comes at one revision and goes to the
-// next within seconds, and a Positron row whose text was read at the first is drawn withheld again at the second
-// (web/README.md, "The waits a spec respects"; the time that e2e/positron.spec.ts gives it).
-const SECOND_WORD_MS = 12_000;
 
 // The words a row's declaration asks, each project's and each row's its own.
 function askOf(row: number, project: string): string {
@@ -176,14 +168,6 @@ function declaredPoll(ask: string): string {
   ]);
   scan();
   return id;
-}
-
-// The question pinned over a chat's composer for the item `id`, and its option of the key `key`.
-function pinnedOf(page: Page, id: string): Locator {
-  return page.locator('[data-testid="pinned"][data-item="' + id + '"]');
-}
-function pinnedOption(page: Page, id: string, key: string): Locator {
-  return pinnedOf(page, id).getByTestId("option").and(page.locator('[data-key="' + key + '"]'));
 }
 
 // The default line of a question whose default is the option `label`, by the clock time `by`, with the time left
@@ -323,11 +307,6 @@ async function holdBack(page: Page, named: (url: URL) => boolean): Promise<Held>
     await route.continue();
   });
   return { asked: () => asked, letGo: () => { release(); } };
-}
-
-// The rows' read of their text that names the item `id`.
-function rowReadsOf(id: string): (url: URL) => boolean {
-  return (url) => url.pathname === "/v1/items" && (url.searchParams.get("ids") ?? "").split(",").includes(id);
 }
 
 // How many times the context's pages have asked hera for the item `id` whole.

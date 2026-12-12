@@ -45,15 +45,15 @@ import { isItemId, isSessionId } from "../src/core/wire/ids";
 import { expect, LIVE_WAIT_MS, paced, takeLines, test } from "./fixtures";
 import { ownDevice } from "./support/chat";
 import { objectOf, withItem } from "./support/digest";
-import { readEnv } from "./support/env";
 import { declare, paneText, scan } from "./support/fleet";
 import { openFleet, openSession, paneRequests, TOO_MANY_LINE } from "./support/fleetPage";
 import {
-  alter, answersOf, dump, goOffline, goOnline, HAND_MS, HOLD_S, itemWrites, LIST_SETTLE_MS, live, member, open, openStream, option, outbox,
-  RECORDED_WAIT_MS, ROW_WAIT_MS, rowButton, rowOf, setVisibility, takeCutLines, waitedOut, watch, WRITE_WAIT_MS,
+  actionsOf, alter, answersOf, dump, goOffline, goOnline, HAND_MS, HOLD_S, itemWrites, LIST_SETTLE_MS, live, member, open, openStream, option, outbox,
+  RECORDED_WAIT_MS, ROW_WAIT_MS, rowButton, rowOf, rowReadsOf, SECOND_WORD_MS, setVisibility, stringsOf, takeCutLines, waitedOut, watch, wholeReadsOf, WRITE_WAIT_MS,
 } from "./support/page";
 import type { Watched } from "./support/page";
 import { refuse } from "./support/parity";
+import { lastTyped } from "./support/typed";
 
 // The question that each test declares for dev-positron, with its two options.
 const ASK = "Retry the fixture shard on lane seven?";
@@ -67,10 +67,6 @@ const POSITRON_ITEM = "Positron item";
 
 // How long a row or a screen has to read its text once the read that brings it is let go.
 const TEXT_WAIT_MS = 10_000;
-// How long hera has to say a question just declared a second time: its item comes at one revision and goes to the
-// next within seconds, and a row whose text was read at the first is drawn withheld again at the second, until its
-// text is read anew (web/README.md, "The waits a spec respects"; the same time as e2e/stream.spec.ts gives it).
-const SECOND_WORD_MS = 12_000;
 // A test waits for the fleet to page its question, for hera to say it twice, and for the pane to take the answer.
 const POSITRON_TEST_MS = 240_000;
 // The pointer id of the finger that swipes.
@@ -118,13 +114,6 @@ function ask(): string {
   return id;
 }
 
-// The rows' read of their text that names the item `id`, and the read of that item whole.
-function rowReadsOf(id: string): (url: URL) => boolean {
-  return (url) => url.pathname === "/v1/items" && (url.searchParams.get("ids") ?? "").split(",").includes(id);
-}
-function wholeReadsOf(id: string): (url: URL) => boolean {
-  return (url) => url.pathname === "/v1/items/" + id;
-}
 // Every read of the rows' text, whichever items it names.
 function rowReads(url: URL): boolean {
   return url.pathname === "/v1/items" && url.searchParams.has("ids");
@@ -168,28 +157,11 @@ async function textHasCome(page: Page, row: Locator): Promise<void> {
   await expect(row.getByTestId("row-line")).toHaveText(ASK);
 }
 
-// What a row's own buttons do, in their order, by what `data-action` says of each.
-function actionsOf(row: Locator): Promise<(string | null)[]> {
-  return row.getByTestId("row-action").evaluateAll((all) => all.map((one) => one.getAttribute("data-action")));
-}
-
 // The lines of a pane's text that say something: each without the white
 // space about it, and none that holds no letter and no digit, as a line of
 // the composer's frame.
 function linesOf(pane: string): string[] {
   return pane.split("\n").map((line) => line.trim()).filter((line) => /[\p{L}\p{Nd}]/u.test(line));
-}
-
-// The last line that a pane shows as typed into its session; undefined where it shows none.
-function lastTyped(pane: string): string | undefined {
-  return pane.split("\n").filter((line) => line.startsWith("> ")).at(-1);
-}
-
-// Every string that `value` holds, at any depth, a key of an object not among them.
-function stringsOf(value: unknown): string[] {
-  if (typeof value === "string") return [value];
-  if (typeof value !== "object" || value === null) return [];
-  return Object.values(value).flatMap(stringsOf);
 }
 
 // Everything the page draws, as its document's markup: the text and every

@@ -1,4 +1,5 @@
-// The dashboard's run (app/README.md, "Phase 2B's dashboard run"), its rows
+// The dashboard's run (the native app's runbook (tag native-final), "Phase
+// 2B's dashboard run"), its rows
 // 1 to 4, 9, 13, 14 and 17, against the fixture fleet, in both engines: the
 // Fleet with its own line and its sections; each session's word and reason as
 // hera served them; the rows on screen asked for alone, at the model's pace;
@@ -39,10 +40,10 @@
 import type { Locator, Page, Request } from "@playwright/test";
 import { ROWS_AGAIN_MS, ROWS_MOST, ROWS_PACE_MS } from "../src/core/side/visible";
 import { expect, LIVE_WAIT_MS, paced, test } from "./fixtures";
-import { agentsAfter, message, ON_ITS_WAY, ownDevice, recordLines, said } from "./support/chat";
+import { agentsAfter, answered, message, ON_ITS_WAY, ownDevice, recordLines, REPLY_WAIT_MS, said } from "./support/chat";
 import { readEnv } from "./support/env";
-import { conductorRow, lastFleet, openFleet, openSession, paneRequests, restoreFleet, sessionRow, setFleet, topicRow } from "./support/fleetPage";
-import { idle, leastTarget, ratioOf } from "./support/look";
+import { conductorRow, lastFleet, openFleet, openSession, paneRequests, restoreFleet, section, SESSION_ID, sessionRow, setFleet, state, topicRow } from "./support/fleetPage";
+import { coloursOf, idle, leastTarget, ratioOf } from "./support/look";
 import { ACT_WAIT_MS, dump, FRAMES_MS, member, RECORDED_WAIT_MS, setVisibility, waitedOut, watch, WRITE_ID, WRITE_WAIT_MS } from "./support/page";
 import type { Watched } from "./support/page";
 import { placeFrames, watchPlace } from "./support/placed";
@@ -106,8 +107,6 @@ const FLEET_ONLY_TITLES: readonly string[] = [
 const FLEET_ONLY_TEXTS: readonly string[] = ["turn running", "background workflow running", "at its prompt", "ledger-check", PINS];
 // How much of a said line row 17 looks for.
 const SAID_HEAD = 40;
-// A session's id, as hera names one (C0.5).
-const SESSION_ID = /^[0-9a-f]{8}-\d+$/;
 
 // The two sessions that the cases of Task 39 write to: one with a pane, which replies, and the conductor's, which the fleet only lists.
 const PROSE = "dev-prose", OPS = "conductor-dev-ops";
@@ -117,8 +116,7 @@ const ROW13_TEXT = "Hold the fixture pins as they are.";
 // hera's line for a send that it held with nothing sent (C11.4; vocab.py's row `held_unsent`), and the client's word beside it.
 const HELD_UNSENT = "Held: nothing sent";
 const SEND_AGAIN = "Send again";
-// How long the session has to reply to a message, and a case that pairs a device, opens the Fleet and waits for a reply.
-const REPLY_WAIT_MS = 60_000;
+// A case that pairs a device, opens the Fleet and waits for a reply.
 const CHAT_TEST_MS = 240_000;
 
 // Every said line that hera served a page of this file (GET /v1/sessions), by its session's id: row 17 looks for
@@ -226,11 +224,6 @@ async function chatFromTheFleet(page: Page, title: string): Promise<string> {
   return session;
 }
 
-// What hera answered each message that the context's pages posted so far, by its status.
-function answered(seen: Watched): number[] {
-  return seen.responses("POST", "/messages").map((answer) => answer.status);
-}
-
 // The line that hera served for John's message `id` (`delivery.line`, C2.2), in the newest page of a chat's messages
 // that holds the message among those answered after the first `skip` of them; null while none of those holds it.
 function servedLine(seen: Watched, id: string, skip: number): unknown {
@@ -240,16 +233,6 @@ function servedLine(seen: Watched, id: string, skip: number): unknown {
     if (mine !== undefined) return member(member(mine, "delivery"), "line") ?? null;
   }
   return null;
-}
-
-// What the entry in front holds.
-function state(page: Page): Promise<unknown> {
-  return page.evaluate((): unknown => history.state);
-}
-
-// The section of the Fleet's list whose `data-section` is `key`, as `needs` or `host:hera`.
-function section(page: Page, key: string): Locator {
-  return page.locator('[data-testid="fleet-section"][data-section="' + key + '"]');
 }
 
 // The button of the stopped group of the host `host`.
@@ -293,24 +276,6 @@ function focusedRow(): { inList: boolean; session: string | null; name: string |
   const host = text("session-host");
   const words = [text("session-word"), text("session-title"), host === null ? null : "on " + host, text("session-reason")].filter((part) => part !== null);
   return { inList, session: row.getAttribute("data-session"), name: active.getAttribute("aria-label"), words: words.join(", ") };
-}
-
-// In the page: the computed colour of `text`, and the background it is drawn on: the nearest background colour up
-// from it that is not clear. Both must be opaque and the backgrounds on the way plain colours, since the ratio is
-// of two colours and of nothing laid between them.
-function coloursOf(text: Element): { colour: string; background: string } {
-  const CLEAR = "rgba(0, 0, 0, 0)";
-  const lets = (colour: string): boolean => colour.startsWith("rgba(") || colour.includes("/");
-  const colour = getComputedStyle(text).color;
-  if (lets(colour)) throw new Error("a text colour that lets what is under it through: " + colour);
-  for (let at: Element | null = text; at !== null; at = at.parentElement) {
-    const style = getComputedStyle(at);
-    if (style.backgroundImage !== "none") throw new Error("a background that is no plain colour: " + style.backgroundImage);
-    if (style.backgroundColor === CLEAR) continue;
-    if (lets(style.backgroundColor)) throw new Error("a background that lets what is under it through: " + style.backgroundColor);
-    return { colour, background: style.backgroundColor };
-  }
-  throw new Error("the text is drawn on no background");
 }
 
 // The name, on a page's `window`, of what the recorder of motion keeps.

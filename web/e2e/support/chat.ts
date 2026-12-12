@@ -15,6 +15,10 @@
 // stand for a moment, under a message of John's and on the strip, recorded
 // in the page at each change of its document, and hera's lines for a
 // message on its way, which the dashboard's spec reads too (fleet.spec.ts).
+// And what more of the specs that open a chat share: the chat's screen once
+// its messages have come, the question pinned over the composer and an
+// option of it, the messages and the Send agains that a context posted with
+// hera's answer to each message, and a chat as hera last served it.
 //
 // Nothing here writes to hera but `say`, and `said` by it, whose message is
 // typed into the session's pane: the test that calls it counts it
@@ -24,6 +28,7 @@ import { expect, test } from "@playwright/test";
 import type { BrowserContext, Locator, Page } from "@playwright/test";
 import { formatWireTime, parseWireTime } from "../../src/core/wire/time";
 import { LIVE_WAIT_MS, paced, pairIn } from "../fixtures";
+import { objectOf } from "./digest";
 import { uniqueName } from "./gateway";
 import { ACT_WAIT_MS, alter, backToTheStream, live, member, openItem, openStream, row, ROW_START, ROW_WAIT_MS, rowOf, watch, WRITE_WAIT_MS } from "./page";
 import type { Watched } from "./page";
@@ -34,8 +39,16 @@ function messagesFrom(page: Page, from: "agent" | "john"): Locator {
 }
 
 // The chat's screen once a page of its messages has come: of the chat `id`, or of whichever chat stands.
-function listedChat(page: Page, id?: string): Locator {
+export function listedChat(page: Page, id?: string): Locator {
   return page.locator('[data-testid="chat"][data-listed="true"]' + (id === undefined ? "" : '[data-item="' + id + '"]'));
+}
+
+// The question pinned over a chat's composer for the item `id`, and its option of the key `key`.
+export function pinnedOf(page: Page, id: string): Locator {
+  return page.locator('[data-testid="pinned"][data-item="' + id + '"]');
+}
+export function pinnedOption(page: Page, id: string, key: string): Locator {
+  return pinnedOf(page, id).getByTestId("option").and(page.locator('[data-key="' + key + '"]'));
 }
 
 // The capabilities of the approved router copy (C8.9), each by its name
@@ -154,6 +167,9 @@ export function agentIds(page: Page): Promise<string[]> {
   return messagesFrom(page, "agent").evaluateAll((messages) => messages.map((message) => message.getAttribute("data-message-id") ?? ""));
 }
 
+// How long a session of the fleet has to reply to a message, and the reply to join its chat.
+export const REPLY_WAIT_MS = 60_000;
+
 // hera's lines under a message of John's that is on its way (C11.4), each as hera composed it: taken into the
 // outbox, saved for the director, typed with no reply matched yet, and sent, with its time. The chat's specs and the
 // dashboard's read this one expression.
@@ -176,6 +192,30 @@ export async function said(page: Page, seen: Watched, text: string): Promise<str
   return String(member(body, "message_id"));
 }
 
+// The bodies of the messages that the context's pages posted so far, a message cut on its way among them, and of
+// their Send agains; and what hera answered each message, by its status.
+export function posted(seen: Watched): unknown[] {
+  return seen.bodies("POST", "/messages");
+}
+export function resent(seen: Watched): unknown[] {
+  return seen.bodies("POST", "/resend");
+}
+export function answered(seen: Watched): number[] {
+  return seen.responses("POST", "/messages").map((answer) => answer.status);
+}
+
+// The chat `id` as hera last served it to the page: read whole where the page read it so, else as a sync listed it.
+export function served(seen: Watched, id: string): Record<string, unknown> {
+  const whole = seen.responses("GET", "/v1/items/" + id).map((answer) => member(answer.json, "item")).filter((item) => typeof item === "object" && item !== null).at(-1);
+  if (whole !== undefined) return objectOf(whole);
+  const listed = seen.responses("GET", "/v1/sync").flatMap((answer) => {
+    const events = member(answer.json, "events");
+    return Array.isArray(events) ? events.map((event: unknown) => objectOf(event)) : [];
+  }).filter((event) => event["type"] === "item" && objectOf(event["data"])["id"] === id).at(-1);
+  if (listed === undefined) throw new Error("no answer of hera's that the page read holds the chat " + id);
+  return objectOf(listed["data"]);
+}
+
 // How many of the agent's messages stand after the message `id` in the chat's list, by the document's order: none while the list holds no such message.
 export function agentsAfter(page: Page, id: string): Promise<number> {
   return page.getByTestId("message").evaluateAll((all, mine) => {
@@ -188,7 +228,8 @@ export function agentsAfter(page: Page, id: string): Promise<number> {
 // at the stream, live, under a hold of `hold` seconds, with its taps recorded
 // from its first document on, and what its pages ask and are answered noted.
 // hera paces a device, its typed operations and its reads of an item
-// (web/README.md, "hera paces a device", "A device's reads of an item"), and
+// (web/README.md, "hera paces a device", and "A device's reads of an item"
+// under "The W3 runbook rows"), and
 // the worker's one profile keeps what a test before left in it, a draft or a
 // message that waits: a test on a device of its own has a budget of its own,
 // and meets nothing of another's.

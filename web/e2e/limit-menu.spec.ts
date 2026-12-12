@@ -8,10 +8,6 @@
 // that is stopped in that menu, dev-limit (`limitMenu` of support/fleet.ts;
 // `dev-fleet limit-menu`).
 //
-// THE SPEC NEEDS THE GATEWAY'S SIDE: the reader, the shaper, the executor and
-// the fixture of agent-inbox e42597a0. On a gateway without them `dev-fleet
-// limit-menu` is no command, and each case fails at its first line.
-//
 // What it holds, in both engines. The menu is a row of a protected poll,
 // under its `!`, whose line is the menu's title; the two rows of the menu
 // that the gateway knows are its buttons, each in the danger's outline; and

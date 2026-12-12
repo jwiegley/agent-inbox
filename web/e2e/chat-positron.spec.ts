@@ -59,17 +59,15 @@ import type { Locator, Page, Route } from "@playwright/test";
 import { seenKey } from "../src/core/store/marks";
 import { isItemId, isSessionId } from "../src/core/wire/ids";
 import { expect, LIVE_WAIT_MS, paced, test } from "./fixtures";
-import type { Guard } from "./fixtures";
-import { agentsAfter, message, ownDevice, recordLines, said, taps } from "./support/chat";
+import { agentsAfter, answered, listedChat, message, ownDevice, pinnedOf, pinnedOption, posted, recordLines, REPLY_WAIT_MS, said, taps } from "./support/chat";
 import { digestOf, HEX64 } from "./support/digest";
 import { readEnv } from "./support/env";
 import { declare, paneText, scan, typedIn, typedOnce } from "./support/fleet";
 import { openSession } from "./support/fleetPage";
 import {
-  dump, FRAMES_MS, goOffline, goOnline, itemWrites, letPass, member, open, outbox, RECORDED_WAIT_MS, ROW_WAIT_MS, rowOf, setVisibility, stopClock, takeCutLines,
+  dump, FRAMES_MS, goOffline, goOnline, itemWrites, letPass, member, open, outbox, RECORDED_WAIT_MS, ROW_WAIT_MS, rowOf, SECOND_WORD_MS, setVisibility, stopClock, stringsOf, takeTheCut, wholeReadsOf,
   WRITE_WAIT_MS,
 } from "./support/page";
-import type { Watched } from "./support/page";
 
 // The session these tests chat with, the fleet's one session of the Positron group.
 const POSITRON = "dev-positron";
@@ -117,12 +115,6 @@ const HIDDEN_SETTLE_MS = 2_500;
 
 // How long a screen has to read its text once the read that brings it is let go.
 const TEXT_WAIT_MS = 10_000;
-// How long hera has to say a question just declared a second time: its item comes at one revision and goes to the
-// next within seconds, and a row whose text was read at the first is drawn withheld again at the second, until its
-// text is read anew (web/README.md, "The waits a spec respects"; the same time as e2e/positron.spec.ts gives it).
-const SECOND_WORD_MS = 12_000;
-// How long the session has to reply to a message, and the reply to join the chat.
-const REPLY_WAIT_MS = 60_000;
 // How long a test looks for a request that must not have gone.
 const NOTHING_SENT_MS = 2_000;
 // A test waits for the fleet to page its question, for hera to say it twice, for the pane and for the session's reply.
@@ -147,11 +139,6 @@ function ask(): string {
 // The reads of the chat `chatId`: of the chat whole, and of a page of its messages.
 function readsOf(chatId: string): (url: URL) => boolean {
   return (url) => url.pathname === "/v1/items/" + chatId || url.pathname === "/v1/chats/" + chatId + "/messages";
-}
-
-// The read of the item `id` whole.
-function wholeReadsOf(id: string): (url: URL) => boolean {
-  return (url) => url.pathname === "/v1/items/" + id;
 }
 
 // The reads of a page of the chat `chatId`'s messages, which a chat's own screen alone makes.
@@ -186,19 +173,6 @@ async function holdBack(page: Page, named: (url: URL) => boolean): Promise<Held>
   return { asked: () => asked, letGo: () => { release(); } };
 }
 
-// The chat's screen once a page of the chat `id`'s messages has come.
-function listedChat(page: Page, id: string): Locator {
-  return page.locator('[data-testid="chat"][data-listed="true"][data-item="' + id + '"]');
-}
-
-// The question pinned over the composer for the item `id`, and its option of the key `key`.
-function pinnedOf(page: Page, id: string): Locator {
-  return page.locator('[data-testid="pinned"][data-item="' + id + '"]');
-}
-function pinnedOption(page: Page, id: string, key: string): Locator {
-  return pinnedOf(page, id).getByTestId("option").and(page.locator('[data-key="' + key + '"]'));
-}
-
 // The chat's screen, and what stands in it: its title, its list, the composer, Send, and the line under the composer.
 function chat(page: Page): { screen: Locator; title: Locator; list: Locator; composer: Locator; send: Locator; line: Locator } {
   return {
@@ -207,26 +181,11 @@ function chat(page: Page): { screen: Locator; title: Locator; list: Locator; com
   };
 }
 
-// The bodies of the messages that the context's pages posted so far, a message cut on its way among them, and what hera answered each, by its status.
-function posted(seen: Watched): unknown[] {
-  return seen.bodies("POST", "/messages");
-}
-function answered(seen: Watched): number[] {
-  return seen.responses("POST", "/messages").map((answer) => answer.status);
-}
-
 // Everything the page draws, as its document's markup: the text and every
 // attribute of every element, under the cover or not. What a field holds as
 // its value is no part of it.
 function drawn(page: Page): Promise<string> {
   return page.evaluate(() => document.documentElement.outerHTML);
-}
-
-// Every string that `value` holds, at any depth, a key of an object not among them.
-function stringsOf(value: unknown): string[] {
-  if (typeof value === "string") return [value];
-  if (typeof value !== "object" || value === null) return [];
-  return Object.values(value).flatMap(stringsOf);
 }
 
 // The lines of dev-positron's pane as a stored message would hold them: each without the white space about it and
@@ -415,13 +374,6 @@ async function outside(part: Locator, frame: Locator): Promise<number> {
   const inner = await part.boundingBox(), outer = await frame.boundingBox();
   if (inner === null || outer === null) throw new Error("what is measured is not drawn");
   return Math.max(0, outer.y - inner.y, inner.y + inner.height - (outer.y + outer.height));
-}
-
-// The lines that Chromium wrote for the requests a test cut are taken out of the guard: at least one there, and none in WebKit, which writes none.
-function takeTheCut(guard: Guard, engine: string): void {
-  const taken = takeCutLines(guard);
-  if (engine === "chromium") expect(taken, "Chromium's lines for the requests that were cut").toBeGreaterThan(0);
-  else expect(taken, "WebKit writes no line for a request that was cut").toBe(0);
 }
 
 test.beforeEach(() => {

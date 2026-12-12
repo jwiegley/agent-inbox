@@ -86,7 +86,7 @@ import { readEnv } from "./support/env";
 import { declare, openForm, scan, typedIn, typedOnce } from "./support/fleet";
 import { webRoot } from "./support/gateway";
 import {
-  ACT_WAIT_MS, CHANGED_SETTLE_MS, dump, HOLD_S, listedIds, live, member, open, openItem, openStream, outbox, RECORDED_WAIT_MS, ROW_WAIT_MS, putAway, rowOf, setVisibility, shownAtHisHand, waitedOut, WRITE_WAIT_MS,
+  ACT_WAIT_MS, CHANGED_SETTLE_MS, HOLD_S, kept, listedIds, live, member, open, openItem, openStream, outbox, RECORDED_WAIT_MS, ROW_WAIT_MS, putAway, rowOf, SECOND_WORD_MS, setVisibility, shownAtHisHand, waitedOut, WRITE_WAIT_MS,
 } from "./support/page";
 import { freshnessWords } from "./support/parity";
 import { addressPerMinute } from "./support/restart";
@@ -153,10 +153,6 @@ const HERAS_WAKE_MS = 15_000;
 const HEARD_WAIT_MS = HERAS_WAKE_MS + 15_000;
 // How long hera has to record an answer after a hold of HOLD_S seconds.
 const RECEIPT_WAIT_MS = HOLD_S * 1_000 + RECORDED_WAIT_MS;
-// How long hera has to say a Positron question just declared a second time: its row, read at the first
-// revision, is drawn withheld again at the second until its text is read anew (the same time as
-// e2e/chat-positron.spec.ts gives it).
-const SECOND_WORD_MS = 12_000;
 // What a test of this file asks of hera beyond the loads that `paced` counts (fixtures.ts): a worker's install,
 // eleven requests, twice, the second bundle's and the first's again at the test's end, and the loads that its
 // page makes by itself with their syncs, some forty requests in all. hera gives one address so many requests a
@@ -317,13 +313,6 @@ async function tellTakeover(p: { said: string; binding: string }): Promise<void>
 // The page's control `testid` tells the test each word of its `aria-busy` from now on, into `told`'s list.
 async function busyTold(page: Page, testid: string): Promise<void> {
   await page.evaluate(tellBusy, { testid, said: BUSY, binding: TOLD });
-}
-
-// The record of the store `store` of the page's database under `key`, as the page keeps it now; undefined for none.
-async function kept(page: Page, store: string, key: string): Promise<unknown> {
-  const records: unknown = member(member(JSON.parse(await dump(page)), "stores"), store);
-  if (!Array.isArray(records)) throw new Error("the dump names no store " + store);
-  return member(records.find((record: unknown) => member(record, "key") === key), "value");
 }
 
 // In the page: the bundle that the index kept under `key` in the cache `name` carries in its mark; null where

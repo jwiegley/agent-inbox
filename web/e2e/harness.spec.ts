@@ -10,12 +10,12 @@
 // absent from it. And the one line of WebKit's that the fixtures keep from
 // the guard is kept from it for a read that a load cut, and for nothing
 // else: a write's line and the line's text outside a load fail their test.
-import type { Page, Route } from "@playwright/test";
+import type { Route } from "@playwright/test";
 import { cutByALoad, cutByLoads, expect, LIVE_WAIT_MS, paced, pairIn, takeLines, test, UNAUTHORIZED_LINE } from "./fixtures";
 import { readEnv } from "./support/env";
 import { fleet, openForm, paneText, scan } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
-import { dump, goOffline, goOnline, SET_BACK_MS, setVisibility, takeCutLines } from "./support/page";
+import { dump, goOffline, goOnline, openLive, SET_BACK_MS, setVisibility, takeCutLines } from "./support/page";
 
 // The fleet's five panes, in the order `dev-fleet status` names them.
 const PANES: readonly string[] = ["dev-menu", "dev-prose", "conductor-dev-steward", "dev-permission", "dev-positron"];
@@ -52,13 +52,6 @@ function namesOf(dumped: unknown, under: string): string[] {
   const held: unknown = typeof dumped === "object" && dumped !== null ? Reflect.get(dumped, under) : undefined;
   if (typeof held !== "object" || held === null) throw new Error("the dump holds no " + under);
   return Object.keys(held);
-}
-
-// The worker's page at the stream, once its line reads live.
-async function openLive(page: Page): Promise<void> {
-  await paced(page);
-  await page.goto("/stream");
-  await expect(page.getByTestId("freshness")).toHaveAttribute("data-state", "live", { timeout: LIVE_WAIT_MS });
 }
 
 test("theFleetAnswersItsCommands", async () => {

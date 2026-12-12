@@ -32,8 +32,9 @@ import { inbox } from "./support/gateway";
 import { holdBack } from "./support/parity";
 import {
   ACT_WAIT_MS, backToTheStream, HOLD_S, itemWrites, LIST_SETTLE_MS, listedIds, live, middleOf, nextOf, onlyQuestions, open, openListAnew, question, RECORDED_WAIT_MS, ROW_START, ROW_WAIT_MS,
-  rowButton, rowOf, setVisibility, standInClipboard, takeSelectReports, waitedOut, watch, WRITE_WAIT_MS,
+  rowButton, rowOf, SECOND_WORD_MS, setVisibility, standInClipboard, takeSelectReports, waitedOut, watch, WRITE_WAIT_MS,
 } from "./support/page";
+import { lastTyped } from "./support/typed";
 
 // How long the notice's `Copied` has to go by itself: a success lapses after four seconds (core/notice.ts).
 const NOTICE_GONE_MS = 10_000;
@@ -48,10 +49,6 @@ const AFTER_UNDO_MS = 6_000;
 const CLOSED_UP_MS = 600;
 // How long a case of this file may take: the fleet's own times, a card's and a pass's, more than once.
 const STABLE_TEST_MS = 300_000;
-// How long hera has to say a question just asked a second time (web/README.md, "hera says a question just declared twice"): the card of a fresh
-// menu is withdrawn and made again under another id within seconds, and then served once more. A case that follows one question's row lets hera
-// say all of it first, and takes the row that stands then.
-const SECOND_WORD_MS = 12_000;
 // How long hera has to say that it keeps an answer whose hold fell due under its switch: the hold itself, and a pass.
 const KEPT_WAIT_MS = 30_000;
 // How long hera's own tries have to land a kept answer once the switch is lifted: 5, 15 and 30 s lie between its first tries (C8.21).
@@ -228,7 +225,7 @@ function standing(before: Record<string, Box>, now: Record<string, Box>): Record
 // No row of the item `id` is drawn, and none is greyed in its place: the list has no closed row at all (J100).
 async function gone(page: Page, id: string, timeout: number): Promise<void> {
   await expect(rowOf(page, id), "the row of " + id + " is gone").toHaveCount(0, { timeout });
-  await expect(page.locator('[data-testid="row-closed"], [data-closed], .row[aria-disabled="true"]'), "nothing greyed is kept in the list").toHaveCount(0);
+  await expect(page.locator('.row[aria-disabled="true"]'), "nothing greyed is kept in the list").toHaveCount(0);
 }
 
 // The number the page's heading reads after `Inbox`, the unread of the stream as John reads it; null where it reads none.
@@ -253,11 +250,6 @@ async function recordStrip(page: Page): Promise<() => Promise<string[]>> {
     const seen: unknown = Reflect.get(window, "e2eStripLines");
     return Array.isArray(seen) ? seen.map(String) : [];
   });
-}
-
-// The last line dev-prose's or dev-positron's pane was typed, among those that begin `> `.
-function lastTyped(pane: string): string | undefined {
-  return pane.split("\n").filter((line) => line.startsWith("> ")).at(-1);
 }
 
 test.beforeEach(() => {
@@ -289,7 +281,6 @@ test("anArrivalComesAtTheEndAnAnswerTakesItsRowAtThePressAndAListOpenedAnewIsSor
   expect(withArrival.at(-1), "the arrival is the list's last row, under NEW").toEqual({ id: asked, section: "new" });
   await expect(page.getByTestId("section-new")).toHaveText(L.newRows);
   expect(moved(opened, await boxes(page)), "what was drawn before the arrival").toEqual([]);
-  await expect(page.getByTestId("pill")).toHaveCount(0);
 
   // John answers the menu from its row, hera's answer to the request held back: the row is gone at his press, the heading counts one fewer, the
   // rows above it and the list's head stand where they stood, and nothing greyed is left.
@@ -790,7 +781,7 @@ test("anAnswerOnTheItemsScreenShowsTheNextItemAndASecondPressAnswersNothing", as
   const id = await open(page, question(page, "dev-menu"));
   const follows = nextOf(rows, id);
   const item = page.getByTestId("item"), chosen = item.locator('[data-testid="option"][data-key="1"]');
-  const nexts = page.locator('[data-testid="bar-next"], [data-testid="band-next"], [data-testid="next-room"]');
+  const nexts = page.getByTestId("bar-next");
   const strip = page.getByTestId("strip"), line = page.getByTestId("strip-line");
   // The frame's parts but what is the item's own, its scroller and its panel, which are another item's after the press.
   const frame = async (): Promise<Record<string, Box>> => Object.fromEntries(Object.entries(await page.evaluate(frameInPage))

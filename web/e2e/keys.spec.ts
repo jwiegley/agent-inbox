@@ -732,8 +732,8 @@ test("theFleetsEntryReturnsToTheListFromADetailAndAPane", async ({ page }, info)
   await expect(detail).toHaveCount(0);
 });
 
-// The dashboard run's row 16, its Cmd-3 (app/README.md, "Phase 2B's dashboard
-// run"; W7's Task 39). The chord is read from the key map itself, by its own
+// The dashboard run's row 16, its Cmd-3 (the native app's runbook (tag
+// native-final), "Phase 2B's dashboard run"; W7's Task 39). The chord is read from the key map itself, by its own
 // help: the one press, with Command held, that shows the Fleet on every
 // screen. Pressed on another root, the stream and then Settings, it shows
 // the Fleet's list in a new entry at the Fleet's path, and one Back is the

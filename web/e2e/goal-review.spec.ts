@@ -5,10 +5,6 @@
 // support/goalReview.ts). One Confirm of his has her turn every page at the
 // terminal, each checked against what the item showed.
 //
-// THE SPEC NEEDS THE GATEWAY'S SIDE (CC-176's five commits, to 4fb9fc23): on
-// a gateway without them `dev-fleet goal-tasks` is no command, and each case
-// fails at its first line.
-//
 // What it holds, in each engine:
 // - The item: a risky poll's row, `Task list confirmation`, with its two
 //   answers in the danger's outline; on its own screen the review in one
@@ -46,17 +42,17 @@
 // would there: a session ended over an open review leaves its item for hera
 // to let go in her own time, a row that the cases after it would meet.
 import type { BrowserContext, Locator, Page } from "@playwright/test";
-import { expect, pairIn, test } from "./fixtures";
+import { expect, measured, pairIn, test } from "./fixtures";
 import { openHistory, toTheStream } from "./support/appPage";
 import { readEnv } from "./support/env";
 import { paneKeys, paneText } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
 import {
-  ASK, CONFIRM, endGoalTasks, endsAtTheTerminal, finishedAt, GOAL, goalTasks, KEEP, longReview, measureBlock, NEXT_PAGE, pagesSaid, PANE_KEPT, PANE_SET, RECORDED, reviewLines,
+  ASK, CONFIRM, endGoalTasks, endsAtTheTerminal, finishedAt, GOAL, goalTasks, KEEP, longReview, measureBlock, NEXT_PAGE, pagesSaid, PANE_KEPT, PANE_SET, reviewLines,
   rowsChanged, sentence, stoppedAt, stripSaid, turning, watchWalk,
 } from "./support/goalReview";
 import type { BlockRead, WalkFrame } from "./support/goalReview";
-import { LIST_SETTLE_MS, open, openStream, option, RECORDED_WAIT_MS, SETTLE_MS, waitedOut } from "./support/page";
+import { LIST_SETTLE_MS, open, openStream, option, RECORDED, RECORDED_WAIT_MS, SETTLE_MS, waitedOut } from "./support/page";
 
 // What stands in the pane while the review is open: its line of the keys' first words (the gateway's devfleet/panes.py, TASKS_HINT).
 const PANE_DIALOG = "Enter to select";
@@ -127,12 +123,6 @@ async function reviewScreen(page: Page, row: Locator, pages: number): Promise<st
   await expect.poll(() => answers.evaluateAll((all) => all.map((one) => [one.classList.contains("btn--danger"), one.getAttribute("data-key"), (one as HTMLButtonElement).disabled])),
     "the two answers, each of the danger's outline and his to press").toEqual([[true, "1", false], [true, "2", false]]);
   return id;
-}
-
-// What was measured, noted with the test and in the run's own output.
-function measured(what: string): void {
-  test.info().annotations.push({ type: "measured", description: what });
-  console.log("measured [" + test.info().project.name + "] " + what);
 }
 
 // The block `read` wraps inside its box and hangs: it is drawn a line an element and treats its white space as a block that wraps; neither it,

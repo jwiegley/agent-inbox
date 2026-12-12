@@ -2,8 +2,8 @@
 // last project alone, behind zzzz-notifier.spec.ts: what a page that stays
 // open shows while hera is gone and once it is back.
 //
-// The dashboard run's row 7, its restart (app/README.md, "Phase 2B's
-// dashboard run"; the gateway's row 6): with the Fleet open, `serve` is
+// The dashboard run's row 7, its restart (the native app's runbook (tag
+// native-final), "Phase 2B's dashboard run"; the gateway's row 6): with the Fleet open, `serve` is
 // stopped, and the frame's line reads `Offline`; a session of the fleet is
 // set while no gateway runs; `serve` is started again, and the page, which
 // was never loaded again, reads `Live` and draws that session as the new

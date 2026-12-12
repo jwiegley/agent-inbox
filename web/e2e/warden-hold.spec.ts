@@ -9,10 +9,6 @@
 // executors/wardensteer.py). The page was not made for it: this spec holds
 // what the page draws of it and what comes of each answer.
 //
-// THE SPEC NEEDS THE GATEWAY'S SIDE, agent-inbox a0550aa0: on a gateway
-// without the fixture `dev-fleet warden` is no command, and each case fails
-// at its first line.
-//
 // The session is dev-warden. For the plain hold it is the gateway's own
 // fixture (`wardenHeld` of support/fleet.ts; `dev-fleet warden --steer`),
 // whose session does after a reply what pi-warden would let it: it runs
@@ -70,7 +66,7 @@ import { openHistory, takeSettingsReports, toTheStream } from "./support/appPage
 import { endWardenDialog, paneKeys, paneText, wardenHeld } from "./support/fleet";
 import { itemWrites, LIST_SETTLE_MS, member, open, option, waitedOut, watch } from "./support/page";
 import { endWardenHold, WARDEN, wardenHold, wardenReplies, wardenWaits } from "./support/warden";
-import { atTheStream, commandWhole, HOLD_WAIT_MS, inReach, leftOff, press, RECEIPT_WAIT_MS, recorded, tickAutoApprove, wardenRow, wardenRows } from "./support/wardenPage";
+import { atTheStream, commandWhole, HOLD_WAIT_MS, inReach, leftOff, press, recorded, tickAutoApprove, wardenRow, wardenRows } from "./support/wardenPage";
 import type { HeldCall } from "./support/warden";
 
 // The item's question, for one held call and for two (the gateway's shape/wardenhold.py, ASK and ASK_SEVERAL).

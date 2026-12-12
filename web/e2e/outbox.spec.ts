@@ -33,8 +33,8 @@ import { readEnv } from "./support/env";
 import { declare, MENU_OPEN, openForm, paneHolds, paneText, scan, STRICT_TAKEN, times, typedIn, typedOnce } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
 import {
-  answeredLongAgo, answersOf, answerWaits, arrived, backToTheStream, goOffline, goOnline, letPass, LIST_SETTLE_MS, loseAnswerOnce, member, middleOf, open, openItem, openStream, option, outbox,
-  question, queuedMark, RECORDED_WAIT_MS, ROW_WAIT_MS, rowOf, SETTLE_MS, stopClock, takeCutLines, takeSelectReports, watch, WRITE_WAIT_MS,
+  answeredLongAgo, answerPath, answersOf, answerWaits, arrived, backToTheStream, goOffline, goOnline, letPass, LIST_SETTLE_MS, loseAnswerOnce, member, middleOf, open, openItem, openStream, option, outbox,
+  question, queuedMark, RECORDED, RECORDED_WAIT_MS, ROW_WAIT_MS, rowOf, SETTLE_MS, stopClock, takeCutLines, takeSelectReports, watch, WRITE_WAIT_MS,
 } from "./support/page";
 import { holdBack } from "./support/parity";
 
@@ -42,9 +42,8 @@ import { holdBack } from "./support/parity";
 const OFFLINE_SENDS = "Offline: sends within 10 min of reconnecting";
 const OFFLINE_RISKY = "Offline: answer it when hera is reachable.";
 const QUEUED = "Queued: sends when hera answers";
-// The strip while an answer of the outbox is on its way (C11.2), and hera's receipt once it is applied.
+// The strip while an answer of the outbox is on its way (C11.2).
 const SENDING_FROM_THE_OUTBOX = /^Sending 1, given \d\d:\d\d offline$/;
-const RECORDED = "\u2713 Recorded";
 // An answer's line under the review of those not sent (C11.7).
 const NOT_SENT_ANSWER = /^Answer 1, given \d\d:\d\d offline$/;
 
@@ -83,11 +82,6 @@ const DIALOG_FROM_PX = 700;
 const NOTHING_STARTED_MS = 1_500;
 // A button of the review as it is drawn while the sheet waits.
 const WAITING = { disabled: true, busy: "true" };
-
-// The path of the answer call of the item `id`.
-function answerPath(id: string): string {
-  return "/v1/items/" + id + "/answer";
-}
 
 // The one answer that waits in the page's outbox, once it is kept there.
 async function waiting(page: Page): Promise<unknown> {
@@ -344,8 +338,8 @@ test("anAnswerOlderThanTenMinutesWaitsForJohn", async ({ fresh, guard }) => {
   openForm("dev-menu");
   const next = page.locator('[data-testid="row"][data-kind="poll"]:not([data-item="' + first + '"])')
     .filter({ has: page.getByTestId("row-title").and(page.getByText("dev-menu", { exact: true })) }).last();
-  // It arrives while the list is on screen, and where the list stands away from its top it waits behind the pill.
-  await arrived(page, next);
+  // It arrives while the list is on screen.
+  await arrived(next);
   const second = await open(page, next);
   const discarded = await answeredLongAgo(page, "1");
   await backToTheStream(page);

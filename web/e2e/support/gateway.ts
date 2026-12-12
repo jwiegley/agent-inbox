@@ -64,8 +64,8 @@ export function runInbox(stateDir: string, args: readonly string[], options: { i
 }
 
 // `gateway/bin/agent-inbox --env dev --state-dir <stateDir>` and `args`, for the run's own gateway.
-export function inbox(args: string[], options: { input?: string } = {}): Done {
-  return runInbox(readEnv().stateDir, args, options);
+export function inbox(args: string[]): Done {
+  return runInbox(readEnv().stateDir, args);
 }
 
 // The same command, begun and not awaited: the caller's next line runs while
@@ -141,7 +141,7 @@ export function startFleet(stateDir: string, commit: string): number {
   return loop.pid ?? 0;
 }
 
-function sleep(ms: number): Promise<void> {
+export function sleep(ms: number): Promise<void> {
   return new Promise((wake) => setTimeout(wake, ms));
 }
 
@@ -284,7 +284,7 @@ export function isLoop(pid: number, stateDir: string): boolean {
 // there to take it. A process that ended between the look at `ps` and the
 // signal is gone (ESRCH), which is what its stopping wanted of it; any other
 // refusal is thrown.
-function signalled(pid: number, signal: NodeJS.Signals): boolean {
+export function signalled(pid: number, signal: NodeJS.Signals): boolean {
   try {
     process.kill(pid, signal);
     return true;

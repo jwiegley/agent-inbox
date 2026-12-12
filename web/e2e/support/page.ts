@@ -62,6 +62,13 @@ export function takeCutLines(guard: Guard): number {
   return taken;
 }
 
+// The lines that Chromium wrote for the requests a test cut are taken out of the guard: at least one there, and none in WebKit, which writes none.
+export function takeTheCut(guard: Guard, engine: string): void {
+  const taken = takeCutLines(guard);
+  if (engine === "chromium") expect(taken, "Chromium's lines for the requests that were cut").toBeGreaterThan(0);
+  else expect(taken, "WebKit writes no line for a request that was cut").toBe(0);
+}
+
 // The page is told that it is hidden, or that it is shown again, as the
 // system tells one that goes to the background and comes back: the value
 // that the fixtures' contexts read `document.visibilityState` and
@@ -148,7 +155,7 @@ function bodyOf(request: Request): unknown {
   }
 }
 
-function pathOf(url: string): string {
+export function pathOf(url: string): string {
   return URL.canParse(url) ? new URL(url).pathname : url;
 }
 
@@ -380,6 +387,19 @@ export function watch(context: BrowserContext): Watched {
   };
 }
 
+// The path of the answer call of the item `id`.
+export function answerPath(id: string): string {
+  return "/v1/items/" + id + "/answer";
+}
+
+// The rows' read of their text that names the item `id`, and the read of that item whole.
+export function rowReadsOf(id: string): (url: URL) => boolean {
+  return (url) => url.pathname === "/v1/items" && (url.searchParams.get("ids") ?? "").split(",").includes(id);
+}
+export function wholeReadsOf(id: string): (url: URL) => boolean {
+  return (url) => url.pathname === "/v1/items/" + id;
+}
+
 // The writes to items among what `seen` noted: the path of every POST under
 // `/v1/items/`, in order, an answer's, a Reply's, a Chat's, a Mark read's
 // and a steward's More and Drop among them. A test that says nothing was
@@ -403,11 +423,31 @@ export const ACT_WAIT_MS = 20_000;
 // How long a row has to come or to go after the fleet was asked: a pass by
 // hand is made at once, and the fleet's loop scans every 60 s.
 export const ROW_WAIT_MS = 90_000;
+// How long hera has to say a question just asked or declared a second time
+// (web/README.md, "The waits a spec respects", "hera says a question just
+// declared twice"): its item comes at one revision and goes to the next
+// within seconds, in the runs seen within some ten of the asking, and a
+// Positron row whose text was read at the first is drawn withheld again at
+// the second, until its text is read anew. A case that follows one
+// question's row lets hera say all of it first, and takes the row that
+// stands then.
+export const SECOND_WORD_MS = 12_000;
 // The hold of a test that undoes, in seconds; how long hera has to take a
 // write; and how long an applied write has to be recorded and typed.
 export const HOLD_S = 5;
 export const WRITE_WAIT_MS = 15_000;
 export const RECORDED_WAIT_MS = 20_000;
+
+// hera's line for an answer that it recorded (C11): the outcome, as the strip reads it. The strip's own line stands
+// from the hold's end until the outcome takes its place (core/item/strip.ts, AFTER_HOLD_MS), so that a line in the
+// strip is no sign that the outcome has come: its words are.
+export const RECORDED = "\u2713 Recorded";
+
+// hera's word that the hold `hold` was cancelled, awaited: what it answered the page's Undo of it.
+export async function cancelled(seen: Watched, hold: string): Promise<void> {
+  await expect.poll(() => seen.responses("DELETE", "/v1/holds/" + hold), { message: "hera cancelled the hold " + hold, timeout: WRITE_WAIT_MS })
+    .toEqual([{ status: 200, json: expect.objectContaining({ state: "cancelled" }) }]);
+}
 // A hand's time between an item's drawing and a key. The page takes a key for
 // a screen once the frame that drew it is painted; and an item that took
 // another's place keeps its controls waiting, its keys with them, for 300 ms
@@ -483,6 +523,13 @@ export async function pressAtRest(page: Page): Promise<void> {
 
 // The page's line, awaited until it is live.
 export async function live(page: Page): Promise<void> {
+  await expect(page.getByTestId("freshness")).toHaveAttribute("data-state", "live", { timeout: LIVE_WAIT_MS });
+}
+
+// The page at the stream, once its line reads live, and nothing more done to it.
+export async function openLive(page: Page): Promise<void> {
+  await paced(page);
+  await page.goto("/stream");
   await expect(page.getByTestId("freshness")).toHaveAttribute("data-state", "live", { timeout: LIVE_WAIT_MS });
 }
 
@@ -583,28 +630,10 @@ export async function leaveTheList(page: Page): Promise<void> {
 // the question that the fleet asks once.
 export const ROW_START = { x: 20, y: 20 };
 
-// How long one press of the pill, and one look for the row after it, is given (arrived).
-const PILL_PRESS_MS = 2_000;
-
 // The row `found` of an item that arrives while the list is on screen, once
-// it is in the list. The list holds its arrivals behind the pill while it
-// stands away from its top (S5.7), and it stands so wherever its rows are
-// taller than the window and John came back from an item, whose row is
-// brought to the middle. A phone's list of the fixture fleet is that tall
-// since 2026-11-30, when a risky row began to list its options. So where
-// the pill shows before the row does, it is pressed, as John presses it:
-// the held arrivals show and the list goes to its top, where a later
-// arrival comes straight in. The pill can go as it is pressed, the list
-// having come to its top and let its arrivals in by itself (WebKit's phone,
-// 2026-12-01): a press that finds no pill is no failure, and the row is
-// looked for again.
-export async function arrived(page: Page, found: Locator): Promise<void> {
-  const pill = page.getByTestId("pill");
-  await expect(async () => {
-    if (await found.isVisible()) return;
-    if (await pill.isVisible()) await pill.click({ timeout: PILL_PRESS_MS }).catch(() => undefined);
-    await expect(found).toBeVisible({ timeout: PILL_PRESS_MS });
-  }, "the row, let in by the pill where the list held it back").toPass({ timeout: ROW_WAIT_MS });
+// it is in the list.
+export async function arrived(found: Locator): Promise<void> {
+  await expect(found).toBeVisible({ timeout: ROW_WAIT_MS });
 }
 
 // The row `found` opened by its own control, once it is there, and awaited
@@ -665,6 +694,11 @@ export function option(page: Page, key: string): Locator {
   return page.getByTestId("option").and(page.locator('[data-key="' + key + '"]'));
 }
 
+// The keys of the options that `options` finds, in their order.
+export function keysOf(options: Locator): Promise<(string | null)[]> {
+  return options.evaluateAll((all) => all.map((one) => one.getAttribute("data-key")));
+}
+
 // The ids of the items whose rows the list shows now, top to bottom.
 export function listedIds(page: Page): Promise<string[]> {
   return page.getByTestId("row").evaluateAll((rows) => rows.map((one) => one.getAttribute("data-item") ?? ""));
@@ -691,6 +725,16 @@ export async function onlyQuestions(page: Page): Promise<void> {
   await expect(page.getByTestId("filter-bar")).toBeVisible();
 }
 
+// The stream's list filtered to its polls, by the filter's own controls: the pass, which walks the stream under its
+// filter, then comes to no session's chat, which a screen of its own draws. The filter offers the kinds that the
+// stream holds: a test that calls this has a poll in its stream.
+export async function onlyPolls(page: Page): Promise<void> {
+  await page.getByTestId("filter-open").click();
+  await page.locator('[data-testid="filter-kind"][data-kind="poll"]').check();
+  await page.getByTestId("filter-done").click();
+  await expect(page.getByTestId("filter-bar")).toBeVisible();
+}
+
 // What the strip names an answered option by (the owner's word of
 // 2026-12-02: its label, `Answered Birch`, where it named its number), read
 // off the control that answers with it: an option's button on an item's
@@ -710,6 +754,11 @@ export function rowOf(page: Page, id: string): Locator {
 // One of a row's own buttons, by what `data-action` says of it: `answer:1`, `read`, `open`.
 export function rowButton(row: Locator, action: string): Locator {
   return row.locator('[data-testid="row-action"][data-action="' + action + '"]');
+}
+
+// What a row's own buttons do, in their order, by what `data-action` says of each.
+export function actionsOf(row: Locator): Promise<(string | null)[]> {
+  return row.getByTestId("row-action").evaluateAll((all) => all.map((one) => one.getAttribute("data-action")));
 }
 
 // The middle of `control`, a point of the window.
@@ -857,6 +906,13 @@ export function member(value: unknown, key: string): unknown {
   return typeof value === "object" && value !== null ? Reflect.get(value, key) : undefined;
 }
 
+// Every string that `value` holds, at any depth, a key of an object not among them.
+export function stringsOf(value: unknown): string[] {
+  if (typeof value === "string") return [value];
+  if (typeof value !== "object" || value === null) return [];
+  return Object.values(value).flatMap(stringsOf);
+}
+
 // The hold that the profile of `page` keeps, written and nothing loaded: the
 // record `settings` of the store `settings` is written with `seconds`
 // through the page's own IndexedDB, John's other settings kept; with null it
@@ -971,6 +1027,13 @@ async function recordsOf(page: Page, store: string): Promise<unknown[]> {
   return list;
 }
 
+// The record of the store `store` of the page's database under `key`, as the page keeps it now; undefined for none.
+export async function kept(page: Page, store: string, key: string): Promise<unknown> {
+  const records: unknown = member(member(JSON.parse(await dump(page)), "stores"), store);
+  if (!Array.isArray(records)) throw new Error("the dump names no store " + store);
+  return member(records.find((record: unknown) => member(record, "key") === key), "value");
+}
+
 // The records of the store `outbox` of the page's database, each as the page kept it.
 export async function outbox(page: Page): Promise<unknown[]> {
   return (await recordsOf(page, "outbox")).map((record) => member(record, "value"));
@@ -1040,9 +1103,25 @@ export async function answeredLongAgo(page: Page, key: string): Promise<unknown>
 let installed = 0;
 
 // In the page: from now on what the page writes to the clipboard is kept
+// under `window[name]`, in order, and goes nowhere else: the clipboard's own
+// `writeText` is replaced, and where the browser gives the page no clipboard
+// one that keeps is given. A spec hands it to page.evaluate with the name.
+export function recordCopies(name: string): void {
+  const copied: string[] = [];
+  Reflect.set(window, name, copied);
+  const writeText = (written: string): Promise<void> => {
+    copied.push(written);
+    return Promise.resolve();
+  };
+  const clipboard: Clipboard | undefined = navigator.clipboard;
+  if (clipboard === undefined) Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  else Object.defineProperty(clipboard, "writeText", { configurable: true, value: writeText });
+}
+
+// In the page: from now on what the page writes to the clipboard is kept
 // under `window[p.name]`, in order, and goes nowhere else: the clipboard's
 // own `writeText` is replaced, and where the browser gives the page no
-// clipboard one is given, as recordCopies of pane.spec.ts does. Where
+// clipboard one is given, as recordCopies does. Where
 // `p.takes`, the write resolves; where not, it is rejected as a browser
 // refuses a write.
 function standIn(p: { name: string; takes: boolean }): void {

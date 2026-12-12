@@ -61,10 +61,10 @@ import { REST_MS } from "../src/core/stream/stillness";
 import { fixture } from "../test/support/node";
 import { expect, LIVE_WAIT_MS, test } from "./fixtures";
 import { PROSE, SYNCS } from "./support/appPage";
-import { box, openChat, ownDevice } from "./support/chat";
+import { box, openChat, ownDevice, pinnedOf, served } from "./support/chat";
 import { digestOf, objectOf } from "./support/digest";
 import { readEnv } from "./support/env";
-import { ACT_WAIT_MS, alter, itemWrites, member, rowOf, setVisibility, stopClock } from "./support/page";
+import { ACT_WAIT_MS, alter, itemWrites, rowOf, setVisibility, stopClock } from "./support/page";
 import type { Watched } from "./support/page";
 
 // The poll of the test's own: the wire's sample under this id, tag and router row.
@@ -78,22 +78,6 @@ const INTO_THE_STRIP_PX = 12;
 // How far from the list's top the pointer rests where it rests far from the bottom.
 const FROM_THE_TOP_PX = 30;
 const RESTS_TEST_MS = 240_000;
-
-function pinnedOf(page: Page, id: string): Locator {
-  return page.locator('[data-testid="pinned"][data-item="' + id + '"]');
-}
-
-// The chat `id` as hera last served it to the page: read whole where the page read it so, else as a sync listed it.
-function served(seen: Watched, id: string): Record<string, unknown> {
-  const whole = seen.responses("GET", "/v1/items/" + id).map((answer) => member(answer.json, "item")).filter((item) => typeof item === "object" && item !== null).at(-1);
-  if (whole !== undefined) return objectOf(whole);
-  const listed = seen.responses("GET", "/v1/sync").flatMap((answer) => {
-    const events = member(answer.json, "events");
-    return Array.isArray(events) ? events.map((event: unknown) => objectOf(event)) : [];
-  }).filter((event) => event["type"] === "item" && objectOf(event["data"])["id"] === id).at(-1);
-  if (listed === undefined) throw new Error("no answer of hera's that the page read holds the chat " + id);
-  return objectOf(listed["data"]);
-}
 
 // The syncs of a page in the test's hands. `say` names the items that the
 // next sync brings after hera's own events, each under its own digest and a

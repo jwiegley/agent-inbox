@@ -1,4 +1,5 @@
-// The dashboard's run (app/README.md, "Phase 2B's dashboard run"), its rows
+// The dashboard's run (the native app's runbook (tag native-final), "Phase
+// 2B's dashboard run"), its rows
 // 5 to 7, against the fixture fleet, in both engines: what the Fleet shows
 // of a fleet that hera no longer reads fresh. A host that cannot be reached
 // greys its sessions' rows from the snapshot that says so; hera's mail paused
@@ -35,12 +36,10 @@ import { OLD_AFTER_MS } from "../src/core/side/clock";
 import { RECONNECT_AGAIN_MS } from "../src/core/side/fleetModel";
 import { expect, LIVE_WAIT_MS, test } from "./fixtures";
 import { readEnv } from "./support/env";
-import { openFleet, restoreFleet, sessionRow, setFleet } from "./support/fleetPage";
+import { openFleet, restoreFleet, SESSION_ID, sessionRow, setFleet } from "./support/fleetPage";
 import { pauseGateway, resumeGateway } from "./support/gateway";
 import { alter, member, takeCutLines } from "./support/page";
 
-// A session's id, as hera names one (C0.5).
-const SESSION_ID = /^[0-9a-f]{8}-\d+$/;
 // The fleet's two hosts, and the two sessions of the remote one.
 const HERA = "hera", REMOTE = "dev-remote";
 const REMOTE_SESSIONS: readonly string[] = ["dev-remote-workflow", "dev-remote-shell"];

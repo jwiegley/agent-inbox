@@ -1,6 +1,6 @@
 // The handover's run (gateway/README.md, "The handover's run", rows 1 to 4, 6
-// and 7; app/README.md, "The handover's run", rows 1 to 6), against the
-// fixture fleet, with hera as the judge of what a message names: in a chat
+// and 7; the native app's runbook (tag native-final), "The handover's run",
+// rows 1 to 6), against the fixture fleet, with hera as the judge of what a message names: in a chat
 // that a discussion binds, a reply is typed only under the message that the
 // chat's list showed at the tap (the design, 7.7; the contracts' C3.4, C8.4,
 // CC-74), and a reply under a message that the director does not hold goes
@@ -42,7 +42,7 @@ import type { Locator, Page, Route, TestInfo } from "@playwright/test";
 import { expect, LIVE_WAIT_MS, paced, test } from "./fixtures";
 import type { Guard } from "./fixtures";
 import { syncNow } from "./support/appPage";
-import { agentIds, agentsAfter, chatRow, message, openChat, ownDevice, recordLines, said, say, taps } from "./support/chat";
+import { agentIds, agentsAfter, chatRow, message, openChat, ownDevice, posted, recordLines, REPLY_WAIT_MS, resent, said, say, taps } from "./support/chat";
 import type { Recorded } from "./support/chat";
 import { readEnv } from "./support/env";
 import { bind, later, paneText, pauseLoop, restartFleet, resumeLoop, scan, typedIn, typedOnce } from "./support/fleet";
@@ -93,8 +93,6 @@ const ANSWERED_IN_THE_PANE = "Answered at the terminal";
 
 // How long hera and the discussion's worker have to type a turn or to hold it: the worker runs every 5 s.
 const TURN_WAIT_MS = 30_000;
-// How long the session has to reply, and the reply to join the chat.
-const REPLY_WAIT_MS = 60_000;
 // Within how long a later message brings the chat's row back (the runbook's row 3).
 const BACK_WAIT_MS = 15_000;
 // For how long row 7's held message is read: the runbook's fifteen seconds.
@@ -187,14 +185,6 @@ function pane(): string {
 // dev-prose's pane, awaited until it holds `text`, whatever line breaks the terminal put into it.
 async function paneSays(text: string): Promise<void> {
   await expect.poll(pane, { message: "the pane of " + PROSE + " holds: " + text, timeout: RECORDED_WAIT_MS }).toContain(squeezed(text));
-}
-
-// The bodies of the messages that the context's pages posted so far, and of their Send agains.
-function posted(seen: Watched): unknown[] {
-  return seen.bodies("POST", "/messages");
-}
-function resent(seen: Watched): unknown[] {
-  return seen.bodies("POST", "/resend");
 }
 
 // The line under John's message `id`, and its Send again.
@@ -373,17 +363,9 @@ test("row2AStaleReplyIsHeldAndSendAgainGoesUnderTheNewerMessage", async ({ fresh
   takeTheCut(guard);
 });
 
-// The chat's row, back in the stream after it had left: drawn at once where
-// the list stands at its top, and where the list is scrolled held behind
-// the pill, as every arrival is (S5.7), until the pill is pressed. The list
-// of a whole run is longer than its window, and the press that opened the
-// chat brought its row, the last, into view: so the pill is pressed where
-// it stands, as John presses it, and the row is awaited after.
+// The chat's row, back in the stream after it had left.
 async function theChatsRowIsBack(page: Page): Promise<void> {
-  const back = chatRow(page, PROSE), pill = page.getByTestId("pill");
-  await expect(back.or(pill).first(), "the chat's row is back in the stream, or waits behind the pill").toBeVisible({ timeout: BACK_WAIT_MS });
-  if (await pill.isVisible()) await pill.click();
-  await expect(back, "the chat's row is back in the stream").toBeVisible({ timeout: BACK_WAIT_MS });
+  await expect(chatRow(page, PROSE), "the chat's row is back in the stream").toBeVisible({ timeout: BACK_WAIT_MS });
 }
 
 // The gateway's row 3, seen apart; the app's row 3.

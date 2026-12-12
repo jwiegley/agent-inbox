@@ -13,7 +13,7 @@ import type { Guard } from "../fixtures";
 import { declare, scan, typedOnce } from "./fleet";
 import { setFleet } from "./fleetPage";
 import { uniqueName } from "./gateway";
-import { ACT_WAIT_MS, open, option, RECORDED_WAIT_MS, rowOf, setVisibility, takeSelectReports } from "./page";
+import { ACT_WAIT_MS, open, option, RECORDED, RECORDED_WAIT_MS, rowOf, setVisibility, takeSelectReports } from "./page";
 
 // A second browser, paired in the test's own profile with no one at the
 // terminal: its page, left on Health, and its device. It is a device of its
@@ -110,8 +110,6 @@ export const LIMITED = "dev-limited";
 // The labels of a declared poll's options (`declaredPoll`): A and B.
 export const KEEP = "Keep", LET_GO = "Let go";
 const KEEP_TYPED = "> " + KEEP;
-// hera's line for an answer that it recorded (C11).
-const RECORDED = "\u2713 Recorded";
 
 // The two lines of 5.4, one of which a device's storage reads, in Health and in Settings.
 export const STORAGE_LINES: readonly string[] = ["Storage: persistent", "Storage: the browser may clear it, and this browser would then be paired again"];

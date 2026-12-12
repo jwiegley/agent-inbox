@@ -27,13 +27,13 @@
 // context's reports in their order (`watch`) and each page's own beside
 // them, and hera's 204 for each.
 import type { Page, Route } from "@playwright/test";
-import { expect, pairIn, takeLines, test as paired } from "./fixtures";
+import { BAD_GATEWAY_LINE, expect, pairIn, takeLines, test as paired } from "./fixtures";
 import { readEnv } from "./support/env";
 import { answerMenuInThePane, declare, MENU_OPEN, openForm, paneHolds, paneText, scan, STRICT_TAKEN, times, typedIn, typedOnce } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
 import {
-  answersOf, answerWaits, backToTheStream, goOffline, goOnline, HOLD_S, holdPointer, live, member, open, openStream, option, outbox, question,
-  openListAnew, queuedMark, RECORDED_WAIT_MS, ROW_WAIT_MS, rowOf, sectionOf, setVisibility, stopClock, takeCutLines, watch, WRITE_WAIT_MS,
+  answerPath, answersOf, answerWaits, backToTheStream, goOffline, goOnline, HOLD_S, holdPointer, live, member, open, openStream, option, outbox, question,
+  openListAnew, queuedMark, RECORDED_WAIT_MS, ROW_WAIT_MS, rowOf, SECOND_WORD_MS, sectionOf, setVisibility, stopClock, takeCutLines, watch, WRITE_WAIT_MS,
 } from "./support/page";
 import { holdBack, lose } from "./support/parity";
 
@@ -54,9 +54,6 @@ const test = paired.extend<{ second: Page }>({
 const SECOND_TAB_MS = 5_000;
 // How long both pages are watched for a second request of the one answer.
 const QUIET_MS = 5_000;
-// How long hera has to say a question just asked a second time: its card comes, goes and comes again within seconds,
-// in the runs seen within some ten of the menu's opening.
-const SECOND_WORD_MS = 12_000;
 
 // The lock that every visible tab holds, shared (src/core/ports.ts, LOCK_FRONT).
 const FRONT = "front";
@@ -82,19 +79,12 @@ const TWO_PAGES_MS = 240_000;
 // that waits for hera's word of an answer that hera may hold.
 const QUEUED = "Queued: sends when hera answers";
 const OFFLINE = "Offline";
-// The browser's own line in the console for an answer of 502, the same in both engines.
-const BAD_GATEWAY_LINE = "Failed to load resource: the server responded with a status of 502 (Bad Gateway)";
 // Every call of the client to hera, the sync and the stream among them.
 const HERAS_CALLS = "**/v1/**";
 // The routine poll that the case of the held flush declares for dev-prose, and what dev-prose's pane shows once it has taken its option A.
 const ROUTINE_ASK = "Keep the fixture answer that another window sends?";
 const KEEP_OR_NOT: readonly string[] = ["--option", "A|Keep", "--option", "B|Let go"];
 const KEPT = "> Keep";
-
-// The path of the answer call of the item `id`.
-function answerPath(id: string): string {
-  return "/v1/items/" + id + "/answer";
-}
 
 // What every call of a page to hera meets while that page alone is kept cut off.
 function cutOff(route: Route): Promise<void> {
@@ -263,7 +253,7 @@ test("eachTabHasItsOwnStreamAndItsOwnList", async ({ page, second }, info) => {
   await expect(first).toHaveCount(0, { timeout: ROW_WAIT_MS });
   await expect(other).toHaveCount(0, { timeout: ROW_WAIT_MS });
   // A pointer comes down in the first tab and stays down. Since J91 no tab holds an arrival back: the question
-  // comes at the end of each tab's list, under NEW, pointer or none, and neither tab draws a pill.
+  // comes at the end of each tab's list, under NEW, pointer or none.
   const lift = await holdPointer(page, page.locator('[data-testid^="section-"]').first(), info.project.name.endsWith("-phone"));
   try {
     openForm("dev-menu");
@@ -271,7 +261,6 @@ test("eachTabHasItsOwnStreamAndItsOwnList", async ({ page, second }, info) => {
     await expect(first).toBeVisible({ timeout: ROW_WAIT_MS });
     for (const tab of [page, second]) {
       expect(await sectionOf(question(tab, "dev-menu")), "the section the arrival stands in").toBe("new");
-      await expect(tab.getByTestId("pill")).toHaveCount(0);
       await expect(tab.getByTestId("stream")).not.toHaveAttribute("data-holding");
     }
   } finally {

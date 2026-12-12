@@ -61,9 +61,9 @@ import { OUTCOME_MS } from "../src/core/item/strip";
 import { seenKey } from "../src/core/store/marks";
 import { formatWireTime, parseWireTime } from "../src/core/wire/time";
 import { fixture } from "../test/support/node";
-import { expect, LIVE_WAIT_MS, paced, takeLines, test } from "./fixtures";
+import { expect, isPhone, LIVE_WAIT_MS, paced, takeLines, test } from "./fixtures";
 import {
-  AFTER_FROM, agentsAfter, BEFORE_FROM, box, chatRow, listTop, longChat, message, openChat, openSessionChat, ownDevice, said, touchScroll, wheel,
+  AFTER_FROM, agentsAfter, BEFORE_FROM, box, chatRow, listedChat, listTop, longChat, message, openChat, openSessionChat, ownDevice, REPLY_WAIT_MS, said, touchScroll, wheel,
 } from "./support/chat";
 import { readEnv } from "./support/env";
 import { answerMenuInThePane, later, openForm, paneHolds, scan, STRICT_TAKEN, typedIn, typedOnce } from "./support/fleet";
@@ -135,8 +135,6 @@ const THREE_COLUMNS = { width: 1440, height: 900 };
 
 // How long a message has to reach a second tab, and a message sent in one tab to join the list of another.
 const SECOND_TAB_WAIT_MS = 15_000;
-// How long the session has to reply to a message, and the reply to join the chat.
-const REPLY_WAIT_MS = 60_000;
 // A test that waits for the fleet more than once: a pass, a pane and a reply.
 const LONG_TEST_MS = 240_000;
 // How long John's scroll back to near the list's top may take before the earlier messages are asked for: a dozen
@@ -182,15 +180,6 @@ const NOTICE_GONE_MS = 8_000;
 
 const DESKTOP_ONLY = "the desktop projects: a wheel, a mouse and a keyboard";
 const PHONE_ONLY = "the phone projects: a finger";
-
-function isPhone(info: TestInfo): boolean {
-  return info.project.name.endsWith("-phone");
-}
-
-// The chat's screen once a page of the chat `id`'s messages has come.
-function listedChat(page: Page, id: string): Locator {
-  return page.locator('[data-testid="chat"][data-listed="true"][data-item="' + id + '"]');
-}
 
 // The seq of the mark of the last message seen that the page keeps of the chat `chatId`; null while it keeps none.
 async function seenMark(page: Page, chatId: string): Promise<number | null> {

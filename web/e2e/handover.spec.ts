@@ -28,26 +28,22 @@
 // content, and runs under no hold on a device of its own (ownDevice).
 import type { Locator, Page, Route } from "@playwright/test";
 import { expect, LIVE_WAIT_MS, paced, test } from "./fixtures";
-import type { Guard } from "./fixtures";
 import { syncNow } from "./support/appPage";
-import { agentIds, agentsAfter, atTheList, chatRow, giveReplies, openChat, ownDevice, reopened, rowLeft, taps } from "./support/chat";
+import { agentIds, agentsAfter, answered, atTheList, chatRow, giveReplies, openChat, ownDevice, posted, reopened, REPLY_WAIT_MS, rowLeft, taps } from "./support/chat";
 import { readEnv } from "./support/env";
 import { later, laterSoon, scan, typedIn, typedOnce } from "./support/fleet";
-import { goOffline, goOnline, member, openStream, outbox, ROW_START, ROW_WAIT_MS, takeCutLines, WRITE_WAIT_MS } from "./support/page";
+import { goOffline, goOnline, member, openStream, outbox, ROW_START, ROW_WAIT_MS, takeTheCut, WRITE_WAIT_MS } from "./support/page";
 import type { Watched } from "./support/page";
 
 // The session these tests chat with.
 const PROSE = "dev-prose";
-// What John writes while the page is cut off (app/README.md, "The handover's run", row 2), and his own quick reply.
+// What John writes while the page is cut off (the native app's runbook (tag native-final), "The handover's run", row 2), and his own quick reply.
 const QUEUED_TEXT = "And the cache size?";
 const REPLY = "Noted, go on.";
-// The lines under the composer (C11.7): of a message that waits in the outbox, and of a chat that is not listed.
-const QUEUED = "Queued: sends when hera answers";
+// The line under the composer (C11.7) of a chat that is not listed.
 const OFFLINE_OPENS = "Offline: opens when hera answers";
 // How often a message is sent while one of the session's is on its way.
 const ROUNDS = 3;
-// How long the session has to reply, and the reply to join the chat.
-const REPLY_WAIT_MS = 60_000;
 // How long a test looks for a request that must not have gone, and for a second send of a message that went once.
 const NOTHING_SENT_MS = 2_000;
 const QUIET_MS = 5_000;
@@ -57,14 +53,6 @@ const LONG_TEST_MS = 240_000;
 // The chat's screen, and what stands in it: the composer, Send, and the line under the composer.
 function chat(page: Page): { screen: Locator; composer: Locator; send: Locator; line: Locator } {
   return { screen: page.getByTestId("chat"), composer: page.getByTestId("composer"), send: page.getByTestId("send"), line: page.getByTestId("chat-line") };
-}
-
-// The bodies of the messages that the context's pages posted so far, and what hera answered each, by its status.
-function posted(seen: Watched): unknown[] {
-  return seen.bodies("POST", "/messages");
-}
-function answered(seen: Watched): number[] {
-  return seen.responses("POST", "/messages").map((answer) => answer.status);
 }
 
 // The newest agent message that the document lists now: what a message sent now names. The chat must list one.
@@ -129,13 +117,6 @@ async function keepSendsCutOff(page: Page): Promise<() => Promise<void>> {
   const cut = (route: Route): Promise<void> => (route.request().method() === "POST" ? cutOff(route) : route.fallback());
   await page.route(sends, cut);
   return () => page.unroute(sends, cut);
-}
-
-// The lines that Chromium wrote for the requests a test cut are taken out of the guard: at least one there, and none in WebKit, which writes none.
-function takeTheCut(guard: Guard, engine: string): void {
-  const taken = takeCutLines(guard);
-  if (engine === "chromium") expect(taken, "Chromium's lines for the requests that were cut").toBeGreaterThan(0);
-  else expect(taken, "WebKit writes no line for a request that was cut").toBe(0);
 }
 
 test.beforeEach(() => {
@@ -233,7 +214,7 @@ test("whatWasSentIsWhatTheDomListedAtTheClick", async ({ fresh }, info) => {
   expect(tapped[2]).not.toBe(tapped[0]);
 });
 
-// 7.7's point 4, for the outbox; app/README.md, "The handover's run", row 2's first half.
+// 7.7's point 4, for the outbox; the native app's runbook, "The handover's run", row 2's first half.
 test("aMessageQueuedOfflineCarriesTheValueOfItsTap", async ({ fresh, guard, browserName }, info) => {
   test.setTimeout(LONG_TEST_MS);
   const { page, seen } = await ownDevice(fresh, 0);

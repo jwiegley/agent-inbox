@@ -38,7 +38,7 @@
 import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures";
 import { readEnv } from "./support/env";
-import { openForm, paneText } from "./support/fleet";
+import { openForm, paneText, STEWARD_QUESTION } from "./support/fleet";
 import {
   backToTheStream, FRAMES_MS, goOffline, goOnline, listedIds, nextOf, onlyQuestions, openByLink, openItem, openStream, question, RECORDED_WAIT_MS, ROW_WAIT_MS, takeCutLines, takeSelectReports, WRITE_WAIT_MS,
 } from "./support/page";
@@ -229,7 +229,6 @@ test("onAPhoneAnItemsPageHasNoTabBarAndNothingMovesWhileItStands", async ({ page
   await takeSelectReports(guard, browserName, 1);
 });
 
-const STEWARD_QUESTION = "stq:dev-steward:dev-1";
 test("onAPhoneAChatsPageHasNoTabBarAndItsBackReturnsToTheNavigation", async ({ page }, info) => {
   test.skip(!info.project.name.endsWith("-phone"), "the phone projects: one column");
   await openStream(page);

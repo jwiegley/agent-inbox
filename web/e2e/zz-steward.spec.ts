@@ -38,7 +38,7 @@ import { openHistory, syncNow, SYNCS } from "./support/appPage";
 import { ownDevice } from "./support/chat";
 import { CONFLICT_LINE, digestOf, objectOf, underTheTitle, withItem } from "./support/digest";
 import { readEnv } from "./support/env";
-import { askSteward, dropSteward, openForm, paneHolds, paneText, typedIn, typedOnce } from "./support/fleet";
+import { askSteward, dropSteward, openForm, paneHolds, paneText, STEWARD_QUESTION, typedIn, typedOnce } from "./support/fleet";
 import { conductorRow, openFleet } from "./support/fleetPage";
 import { resetBreaker, uniqueName } from "./support/gateway";
 import {
@@ -47,8 +47,7 @@ import {
 } from "./support/page";
 import type { Watched } from "./support/page";
 
-// The steward's question, which the fleet asks once, and the condition John narrows its letter with.
-const STEWARD_QUESTION = "stq:dev-steward:dev-1";
+// The condition John narrows the letter of the steward's question with.
 const CONDITION = "only on the fixture lock";
 // How long the steward has to take what hera typed into its pane, and to answer it.
 const STEWARD_WAIT_MS = 60_000;
@@ -288,7 +287,7 @@ test("aLettersSendGoesOnAndARefusedSendKeepsItsSheet", async ({ fresh, guard }) 
   expect(seen.bodies("POST", write("answer"))[1]).toEqual(expect.objectContaining({ choice: "A", condition: CONDITION, path: "screen", display_digest: heras }));
   await expect(sheet).toHaveCount(0);
   await expect(page.locator('[data-testid="item"][data-item="' + STEWARD_QUESTION + '"]'), "the pass has moved on from the question, at his Send").toHaveCount(0);
-  await expect(page.locator('[data-testid="bar-next"], [data-testid="band-next"]')).toHaveCount(0);
+  await expect(page.getByTestId("bar-next")).toHaveCount(0);
   await expect.poll(() => loggedAnswers(page), "the time log's record of the answer").toEqual([{ key: "A", path: "screen" }]);
 
   // Undone inside its hold: back on the question, and nothing of either answer reaches the steward's pane.

@@ -1,6 +1,6 @@
-// The runbook's rows for the item (app/README.md: "Task 40's steps", step 2,
-// and what the item's screen owes the design), against the fixture fleet, in
-// both engines: an option's tap held, recorded, and seen in the pane; an Undo
+// The runbook's rows for the item (the native app's runbook (tag
+// native-final): "Task 40's steps", step 2, and what the item's screen owes
+// the design), against the fixture fleet, in both engines: an option's tap held, recorded, and seen in the pane; an Undo
 // inside the hold, after which nothing reaches the pane; the screen as the
 // design draws it, for a menu and for a permission dialog; a notice read and
 // the pass taken to its end; a link to an item the page does not hold (D14);
@@ -39,15 +39,15 @@
 // reads one makes its own.
 import type { Page, Route } from "@playwright/test";
 import { fixture } from "../test/support/node";
-import { expect, LIVE_WAIT_MS, paced, pairIn, takeLines, test } from "./fixtures";
+import { expect, LIVE_WAIT_MS, NOT_FOUND_LINE, paced, pairIn, takeLines, test } from "./fixtures";
 import { carriesNoThenChat } from "./support/chat";
 import { CONFLICT_LINE, digestOf, objectOf, withItem, ZEROS } from "./support/digest";
 import { readEnv } from "./support/env";
-import { declare, fleet, openForm, paneHolds, paneText, scan, typedIn, typedOnce } from "./support/fleet";
+import { declare, fleet, openForm, paneHolds, paneText, scan, STEWARD_QUESTION, typedIn, typedOnce } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
 import {
   ACT_WAIT_MS, alter, backToTheStream, chatNeedsThePane, dump, FRAMES_MS, goOffline, goOnline, HAND_MS, HOLD_S, itemWrites, join, letPass, listedIds, live, longStream,
-  member, middleOf, nextOf, noticeSaid, onlyQuestions, open, openByLink, openItem, openStream, option, question, RECORDED_WAIT_MS, ROW_START, ROW_WAIT_MS, rowOf, saidBy, SETTLE_MS, setVisibility,
+  member, middleOf, nextOf, noticeSaid, onlyPolls, onlyQuestions, open, openByLink, openItem, openStream, option, question, RECORDED_WAIT_MS, ROW_START, ROW_WAIT_MS, rowOf, saidBy, SECOND_WORD_MS, SETTLE_MS, setVisibility,
   standInClipboard,
   stopClock, takeCutLines, takeSelectReports, watch, WRITE_WAIT_MS,
 } from "./support/page";
@@ -58,12 +58,8 @@ const AFTER_UNDO_MS = 8_000;
 // The page's title while no Positron item, and no session that may be a Positron one, is in front (the design, section 8).
 const INBOX_TITLE = /^Inbox(?: \(\d+\))?$/;
 
-// The steward's question, which the fleet asks once.
-const STEWARD_QUESTION = "stq:dev-steward:dev-1";
 // A tag in form that names no item.
 const NO_SUCH_TAG = "0000000000000000";
-// The browser's own line in the console for hera's 404, which a tag that names no item is answered with.
-const NOT_FOUND_LINE = "Failed to load resource: the server responded with a status of 404 (Not Found)";
 // How long a test looks for a request that must not have gone.
 const NOTHING_SENT_MS = 1_500;
 // A test of the item's wait pairs a profile of its own, whose clock it stops, and waits for the fleet's questions.
@@ -85,9 +81,6 @@ const NOTICE_GONE_MS = 8_000;
 const LONG_ROWS = 30;
 // How many questions the case of the double tap joins above its own poll, so that the list can be scrolled either way to bring the poll's row where an option stands (longStream).
 const ABOVE_ROWS = 6;
-// How long hera has to say a question just declared a second time: its item comes at one revision and goes to the
-// next within seconds, in the runs seen within some ten of the declaration.
-const SECOND_WORD_MS = 12_000;
 // How far apart the two taps of a double tap are, of the page's clock: half the item's wait, and well inside the
 // interval within which a system takes two taps for one double tap.
 const DOUBLE_TAP_MS = 150;
@@ -140,7 +133,7 @@ test("anOptionTapShowsTheNextItemAtOnceAndIsHeldThenRecorded", async ({ page, gu
   const id = await openItem(page, "dev-menu");
   const follows = nextOf(rows, id);
   expect(follows, "the list holds another question: " + rows.join(" ")).not.toBeNull();
-  const line = page.getByTestId("strip-line"), item = page.getByTestId("item"), nexts = page.locator('[data-testid="bar-next"], [data-testid="band-next"], [data-testid="next-room"]');
+  const line = page.getByTestId("strip-line"), item = page.getByTestId("item"), nexts = page.getByTestId("bar-next");
   await expect(nexts, "an item that takes an answer offers no Next").toHaveCount(0);
   await page.getByTestId("option").and(page.locator('[data-key="2"]')).click();
   // At the tap: the item under it in the list, with its own question, and the strip of the answer he gave, with its Undo.
@@ -272,13 +265,12 @@ test("aNoticeIsReadAndThePassGoesOn", async ({ page, guard, browserName }, info)
     await expect(page.getByTestId("filter-bar")).toBeVisible();
     const id = await open(page, notice, "notice");
     // A notice's Next is its bar's own, and the one Next there is (J104): one press marks it read and goes on.
-    await expect(page.getByTestId("band-next")).toHaveCount(0);
     await expect(page.getByTestId("bar-next")).toBeEnabled({ timeout: ACT_WAIT_MS });
     await page.getByTestId("bar-next").click();
     await expect(page.getByTestId("strip-line")).toHaveText("Marked read \u00B7 dev-limited");
     await expect(page.locator('[data-testid="item"][data-item="' + id + '"]'), "the screen went on from the notice").toHaveCount(0);
     // The down chevron skips each item that is left, to the end of the pass.
-    const end = page.getByTestId("end-line"), item = page.getByTestId("item"), chevron = page.getByTestId("item-next");
+    const item = page.getByTestId("item"), chevron = page.getByTestId("item-next");
     for (let skips = 0; skips < 40 && (await chevron.count()) > 0 && (await item.count()) > 0; skips += 1) {
       const shown = await item.getAttribute("data-item");
       if (shown === null) break;
@@ -291,11 +283,10 @@ test("aNoticeIsReadAndThePassGoesOn", async ({ page, guard, browserName }, info)
     // that day it read `End of stream` or `Stream clear` there.
     if (info.project.name.endsWith("-phone") && (await item.count()) === 0) await expect(page).toHaveURL(STREAM_URL);
     else {
-      await expect(page.locator('[data-testid="item"][data-item], [data-testid="panel-question"], [data-testid="end-review"]')).toHaveCount(0);
+      await expect(page.locator('[data-testid="item"][data-item], [data-testid="panel-question"]')).toHaveCount(0);
       // And its bar holds no control that names or walks an item: none could be pressed to any end over an empty pane.
       await expect(page.locator('[data-testid="item-back"], [data-testid="item-prev"], [data-testid="item-next"], [data-testid="item-menu"], [data-testid="item-position"]')).toHaveCount(0);
     }
-    await expect(end).toHaveCount(0);
     await takeSelectReports(guard, browserName, 1);
   } finally {
     fleet(["set", "dev-limited", "hold=none"]);
@@ -552,7 +543,7 @@ test("anItemJustDrawnTakesNoTapUntilItsWaitIsOver", async ({ fresh, guard, brows
   // a double tap, where the answered option stood, answers nothing of it, and moves nothing.
   await letPass(page, FRAMES_MS);
   await expect(item).toHaveAttribute("data-item", second);
-  await expect(page.locator('[data-testid="bar-next"], [data-testid="band-next"]'), "no Next after an answer").toHaveCount(0);
+  await expect(page.getByTestId("bar-next"), "no Next after an answer").toHaveCount(0);
   await wait();
   await page.touchscreen.tap(at.x, at.y);
   await page.waitForTimeout(NOTHING_SENT_MS);
@@ -934,17 +925,6 @@ test("noLineMovesAnOptionAsItComesAndGoes", async ({ page, profile, guard }, inf
   expect(takeLines(guard, UNPROCESSABLE_LINE), "the browser's line for the staged refusal").toBe(1);
 });
 
-// The stream's list filtered to its polls, by the filter's own controls: the pass, which walks the stream under
-// its filter, then comes to no session's chat, which a screen of its own draws. The filter offers the kinds that the
-// stream holds, and a poll is always one of them here: each test that calls this has asked for dev-menu's question,
-// and the steward's stands beside it until the last spec of a run spends it.
-async function onlyPolls(page: Page): Promise<void> {
-  await page.getByTestId("filter-open").click();
-  await page.locator('[data-testid="filter-kind"][data-kind="poll"]').check();
-  await page.getByTestId("filter-done").click();
-  await expect(page.getByTestId("filter-bar")).toBeVisible();
-}
-
 // The one poll that `longStream(page, 0, 1)` joins to a page's syncs (e2e/support/page.ts).
 const JOINED_POLL = "qna:fffffffffff1";
 
@@ -1209,15 +1189,13 @@ test("aColdItemGoesBackToTheStreamInItsOwnEntry", async ({ fresh, guard, browser
     // should be no content on the right") the pane says nothing there, and the way back is the bar's in one pane and Escape beside the list.
     were = await cold();
     await onlyPolls(page);
-    const end = page.getByTestId("end-line");
     for (let skips = 0; skips < 40 && (await page.getByTestId("item-next").count()) > 0; skips += 1) {
       const at = await item.getAttribute("data-item");
       if (at === null) break;
       await page.getByTestId("item-next").click();
       await expect(item).not.toHaveAttribute("data-item", at);
     }
-    await expect(page.locator('[data-testid="item"][data-item], [data-testid="end-review"]')).toHaveCount(0);
-    await expect(end).toHaveCount(0);
+    await expect(page.locator('[data-testid="item"][data-item]')).toHaveCount(0);
     expect([await entries(), member(await state(), "item_id")], "the walk to the pass's end wrote no entry, and the entry gained no item").toEqual([were, undefined]);
     // Beside the list the bar of an ended pass holds no Back, nor any control over the empty pane: Escape is the way back there. In one pane the bar's Back is.
     if (info.project.name.endsWith("-phone")) await page.getByTestId("item-back").click();

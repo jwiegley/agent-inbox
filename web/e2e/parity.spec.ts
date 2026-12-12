@@ -1,8 +1,8 @@
 // The rows of the native runbooks that no spec held (the parity pass's Task
 // 37), against the fixture fleet, in the projects each test names; and, last,
 // what a browser itself keeps of a field's words (W5's X16, measured). Each
-// test's comment names the rows it holds, by the ids that the parity table
-// gives them (test/PARITY.md, the parity pass's Task 42).
+// test's comment names the rows it holds, by the ids that the parity pass's
+// table gave them (its Task 42).
 //
 // The two sweeps go through the app's own screens (SCREENS of
 // support/look.ts, as the look's spec does): every control that a screen
@@ -31,7 +31,7 @@ import type { BrowserContext, Locator, Page } from "@playwright/test";
 import { diffTruncated, done, hm, notificationsDown, notificationsLimited, select } from "../src/core/lines";
 import { formatWireTime, parseWireTime } from "../src/core/wire/time";
 import { fixture } from "../test/support/node";
-import { expect, LIVE_WAIT_MS, paced, pairIn, takeLines, test, VISIBILITY } from "./fixtures";
+import { expect, LIVE_WAIT_MS, paced, pairIn, takeLines, test, UNAVAILABLE_LINE, VISIBILITY } from "./fixtures";
 import type { Guard } from "./fixtures";
 import { LIMITED, noticeRow, openHealth, openHistory, openSettings, takeSettingsReports } from "./support/appPage";
 import { openSessionChat } from "./support/chat";
@@ -41,10 +41,10 @@ import { declare, openForm, paneKeys, paneText, scan } from "./support/fleet";
 import { openFleet, openSession, paneRequests, setFleet, TOO_MANY_LINE } from "./support/fleetPage";
 import { revoke, uniqueName } from "./support/gateway";
 import { logEvents } from "./support/log";
-import { atRest, SCREENS, screensFor } from "./support/look";
+import { atRest, screen, screensFor } from "./support/look";
 import type { Screen } from "./support/look";
 import {
-  ACT_WAIT_MS, alter, dump, HAND_MS, HOLD_S, itemWrites, live, member, open, openItem, openStream, option, question, RECORDED_WAIT_MS, ROW_WAIT_MS, rowOf,
+  ACT_WAIT_MS, alter, dump, HAND_MS, HOLD_S, itemWrites, keysOf, live, member, open, openItem, openStream, option, question, RECORDED_WAIT_MS, ROW_WAIT_MS, rowOf, SECOND_WORD_MS,
   setVisibility, watch, WRITE_WAIT_MS,
 } from "./support/page";
 import type { Watched } from "./support/page";
@@ -76,8 +76,6 @@ const POLLS_WORDS: readonly string[] = ["lane nine", "Retry it", "Skip it"];
 const RETRIED = "> Retry it";
 // For how long a page that was loaded hidden is watched.
 const HIDDEN_MS = 5_000;
-// How long hera has to say a question just declared a second time (web/README.md, "The waits a spec respects"; the same time as e2e/positron.spec.ts gives it).
-const SECOND_WORD_MS = 12_000;
 
 // What John types into the Reply's sheet before the window changes its width, and the widths with the layout each has (the design, section 8).
 const KEPT = "kept across a resize";
@@ -110,7 +108,6 @@ const UNPROCESSABLE_LINE = "Failed to load resource: the server responded with a
 // The two refusals of a pane: a host that hera cannot reach, and hera pacing the reads, with the wait it names in seconds.
 const UNREACHABLE = { status: 503, code: "host_unreachable", line: "hera unreachable: answer when it is back." };
 const PACED = { status: 429, code: "rate_limited", line: "Too many requests: wait 2 s.", retry_after_s: 2 };
-const UNAVAILABLE_LINE = "Failed to load resource: the server responded with a status of 503 (Service Unavailable)";
 // How many reads of the pane are awaited under each refusal, and how long that may take: a read each 2 s.
 const REFUSED_READS = 3;
 const REFUSED_WAIT_MS = 20_000;
@@ -161,23 +158,11 @@ function phone(project: string): boolean {
   return project.endsWith("-phone");
 }
 
-// The row of SCREENS of that name.
-function screen(name: string): Screen {
-  const found = SCREENS.find((one) => one.name === name);
-  if (found === undefined) throw new Error("no screen is named " + name);
-  return found;
-}
-
 // The window of `page`, which a test that changes it gives back.
 function windowOf(page: Page): { width: number; height: number } {
   const size = page.viewportSize();
   if (size === null) throw new Error("the page has no viewport of its own to change");
   return size;
-}
-
-// The keys of the options that `options` finds, in their order.
-function keysOf(options: Locator): Promise<(string | null)[]> {
-  return options.evaluateAll((all) => all.map((one) => one.getAttribute("data-key")));
 }
 
 // Whether `element` shows all that it holds: nothing of it is cut off by its own box, across or down.

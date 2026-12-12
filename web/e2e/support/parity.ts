@@ -1,7 +1,7 @@
 // What the cases of the parity pass need of a page beyond the earlier
 // helpers (support/page.ts): a call answered in hera's place, by a refusal
-// in hera's own form, by a proxy's page for a gateway it cannot reach, or by
-// a body of the test's; a call held back on its way to hera and let go; the
+// in hera's own form or by a proxy's page for a gateway it cannot reach; a
+// call held back on its way to hera and let go; the
 // two surveys of the controls a screen draws, those that have no name and
 // those that Tab never reaches; and a fault of the page's own raised while
 // hera is heard. And what the cases of the lines that pass over a pane need
@@ -9,7 +9,7 @@
 // read, in one reading; and the freshness line made longer by two segments
 // and short again, under one state of the connection.
 //
-// The four routes stand on the page's whole context, every page of its
+// The three routes stand on the page's whole context, every page of its
 // profile, as goOffline's cut does, from the call that makes one until the
 // function it gives back is called: a test ends each in a `finally`, since
 // the worker's profile outlives the test. A request that one of them answers
@@ -61,23 +61,13 @@ export function refuse(page: Page, method: string, pathEnds: string, status: num
 // What a proxy says for a gateway that it cannot reach: a page of its own, and no error of C0.6's.
 const PROXYS_PAGE = "<html><body>Bad Gateway</body></html>";
 
-// From now on such a request is answered with `status`, the content type
+// From now on such a request is answered with 502, the content type
 // `text/html` and the page of a proxy that cannot reach its gateway, and
 // does not reach hera. The page reads it as a call that was lost and not as
 // a refusal: a status of 500 or more with no code. The function that is
 // given back ends the route.
-export function lose(page: Page, method: string, pathEnds: string, status: number = 502): Promise<() => Promise<void>> {
-  return routed(page, method, pathEnds, (route) => route.fulfill({ status, contentType: "text/html", body: PROXYS_PAGE }));
-}
-
-// From now on such a request is answered by the test, with `body` as JSON
-// under `status`, and does not reach hera: for a read whose answer hera
-// served before and cannot be asked for now, as after a page's clock was
-// moved past the 60 s of a signature (the plan's decision 12). The function
-// that is given back ends the route.
-export function answerFrom(page: Page, method: string, pathEnds: string, body: unknown, status: number = 200): Promise<() => Promise<void>> {
-  const text = JSON.stringify(body);
-  return routed(page, method, pathEnds, (route) => route.fulfill({ status, contentType: "application/json", body: text }));
+export function lose(page: Page, method: string, pathEnds: string): Promise<() => Promise<void>> {
+  return routed(page, method, pathEnds, (route) => route.fulfill({ status: 502, contentType: "text/html", body: PROXYS_PAGE }));
 }
 
 // The next such request is held on its way to hera until `release()`, and

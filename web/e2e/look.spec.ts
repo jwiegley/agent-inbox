@@ -38,7 +38,7 @@ import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { BrowserContext, Page } from "@playwright/test";
 import { ROW_FETCH_PACE_MS } from "../src/core/positron/rowFetch";
-import { expect, FORBIDDEN_LINE, historyPaced, LIVE_WAIT_MS, paced, pairCode, pairIn, takeLines, takeViolations, test } from "./fixtures";
+import { expect, FORBIDDEN_LINE, historyPaced, LIVE_WAIT_MS, NOT_FOUND_LINE, paced, pairCode, pairIn, takeLines, takeViolations, test } from "./fixtures";
 import type { Guard } from "./fixtures";
 import { takeSettingsReports } from "./support/appPage";
 import { readEnv } from "./support/env";
@@ -46,11 +46,10 @@ import { unregistered } from "./support/bundle";
 import { galleryStates, openGallery } from "./support/gallery";
 import { startPair, uniqueName } from "./support/gateway";
 import {
-  atRest, backgroundAlpha, BOUNDARY_FLOOR, consoleIs, contrast, cssomAdmitted, drawn, fits, focusKept, idle, leastTarget, ring, SCREENS, screensFor, setTheme, shoot,
+  atRest, backgroundAlpha, BOUNDARY_FLOOR, consoleIs, contrast, cssomAdmitted, drawn, fits, focusKept, idle, leastTarget, phone, ring, screen, SCREENS, screensFor, setTheme, shoot,
   shooting, shotFile, SHOT_REFUSAL, SHOT_THEMES, SHOT_WINDOWS, SHOTS_DIR, stores,
 } from "./support/look";
-import type { Screen } from "./support/look";
-import { longStream, openStream, ROW_WAIT_MS, SELECT_REPORT } from "./support/page";
+import { live, longStream, member, openStream, ROW_WAIT_MS, SELECT_REPORT } from "./support/page";
 import { armFaults, provokeFault } from "./support/parity";
 
 // The five entries of the one navigation, in their order: each one's test id, the path it leads to and the label it shows.
@@ -66,9 +65,8 @@ const HISTORY_ENTRY = "nav-history";
 // The item's route as this spec asks for it: under a tag in form that names no item. The page asks hera for the
 // item of the tag, hera answers 404, and the page shows the stream in the route's place, with its line (D14).
 const NO_SUCH_ITEM = "/item/0000000000000000";
-// The stream's line for a link that opens no item, and the browser's own line in the console for hera's 404.
+// The stream's line for a link that opens no item.
 const NO_ITEM_LINE = "No item for that link.";
-const NOT_FOUND_LINE = "Failed to load resource: the server responded with a status of 404 (Not Found)";
 // The two routes that are no root's, each path with the name the page gives it (`data-route`).
 const OTHER_ROUTES: readonly (readonly [string, string])[] = [[NO_SUCH_ITEM, "item"], ["/pair", "pair"]];
 
@@ -121,22 +119,6 @@ const STREAM = (url: URL): boolean => url.pathname === "/v1/stream";
 // whose pages may register the worker, and a test of it that answers the
 // page's own requests loads the page with no worker over it first (loadedAnew).
 test.use({ pageWorker: "allow" });
-
-function phone(project: string): boolean {
-  return project.endsWith("phone");
-}
-
-// The row of SCREENS of that name.
-function screen(name: string): Screen {
-  const found = SCREENS.find((one) => one.name === name);
-  if (found === undefined) throw new Error("no screen is named " + name);
-  return found;
-}
-
-// The page's line reads live: its first sync is made and its stream is open.
-async function live(page: Page): Promise<void> {
-  await expect(page.getByTestId("freshness")).toHaveAttribute("data-state", "live", { timeout: LIVE_WAIT_MS });
-}
 
 // The pairing screen: a new page of an unpaired profile, once it says that the browser is not paired.
 async function pairingScreen(fresh: BrowserContext): Promise<Page> {
@@ -223,11 +205,6 @@ async function keptRecord(p: { store: string; key: string }): Promise<unknown> {
   } finally {
     db.close();
   }
-}
-
-// A member of a record that was read from a store; nothing where the record is none.
-function member(record: unknown, key: string): unknown {
-  return typeof record === "object" && record !== null ? Reflect.get(record, key) : undefined;
 }
 
 // The theme that the store's settings hold now; nothing where no settings are kept.

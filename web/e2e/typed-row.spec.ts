@@ -20,9 +20,10 @@
 // last case answers the menu in its pane, as the specs that need it away do.
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./fixtures";
+import { controlsOf } from "./support/ask";
 import { ownDevice } from "./support/chat";
 import { answerMenuInThePane, MENU_OPEN, openForm } from "./support/fleet";
-import { answersOf, HOLD_S, LIST_SETTLE_MS, middleOf, question, ROW_START, ROW_WAIT_MS, rowButton, rowOf, sectionOf, waitedOut, WRITE_WAIT_MS } from "./support/page";
+import { answersOf, HOLD_S, LIST_SETTLE_MS, middleOf, question, ROW_START, ROW_WAIT_MS, rowButton, rowOf, SECOND_WORD_MS, sectionOf, waitedOut, WRITE_WAIT_MS } from "./support/page";
 import type { Watched as Calls } from "./support/page";
 import { readEnv } from "./support/env";
 import { movedOver, onlyItsAge, watchPoint, watchRows } from "./support/still";
@@ -34,19 +35,13 @@ const MENU = "dev-menu", TYPED = "A typed answer: answer at the terminal";
 const MARK = "answer at the terminal", HEADING = "Answer at the terminal";
 // How long a case may take: the fleet's passes, a hold and its end.
 const TYPED_TEST_MS = 300_000;
-// How long hera may take to say twice what the fleet just did, and how long a list is read after what was awaited has come.
-const SECOND_WORD_MS = 12_000, AFTER_MS = 3_000;
+// How long a list is read after what was awaited has come.
+const AFTER_MS = 3_000;
 
 // A device of the case's own on which dev-menu's open question is a typed-answer question, at the list, under a hold of HOLD_S.
 async function typedDevice(fresh: Parameters<typeof ownDevice>[0]): Promise<{ page: Page; seen: Calls }> {
   await typedAnswers(fresh, MENU, TYPED);
   return ownDevice(fresh, HOLD_S);
-}
-
-// Every control of `root`: what it is, what it says it does, and whether it is disabled or says so.
-function controlsOf(root: Locator): Promise<[string | null, string | null, boolean][]> {
-  return root.locator("button, a, input, textarea, select").evaluateAll((all) => all.map((one): [string | null, string | null, boolean] =>
-    [one.getAttribute("data-testid"), one.getAttribute("data-action"), (one as HTMLButtonElement).disabled === true || one.getAttribute("aria-disabled") === "true"]));
 }
 
 // The statuses of hera's answers to the device's Mark reads.

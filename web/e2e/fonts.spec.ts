@@ -1,18 +1,14 @@
 // The page's own face in a browser (the Agenda look's plan, stage 1): the
 // gateway serves the bundled font as a file of the build under the policy,
 // the page waits for it before its first drawing, and a load is drawn whole
-// in that face or whole in its fallback, with nothing moved afterwards. No
-// rule of the page names the face yet (the look's tokens come in a later
-// stage), so each test applies the one rule that will: it sets `--font-ui`
-// on the root to the sheet's own `--face-ui`, from before the page's first
-// script, through the CSSOM, which the policy admits. Everything else is the
-// page as it is built: the sheet's faces, the wait at the start, the root's
-// mark, the gateway's answer.
+// in that face or whole in its fallback, with nothing moved afterwards. The
+// page is as it is built: the sheet's faces and its rule that names them,
+// the wait at the start, the root's mark, the gateway's answer.
 //
 // What is drawn is told by measuring: every digit of the bundled face is 0.6
 // em wide, and no local face's is (Helvetica Neue's is 0.556 em), so a line
 // of ten zeros is 6 em wide in the bundled face alone.
-import type { BrowserContext, Page, Response } from "@playwright/test";
+import type { Page, Response } from "@playwright/test";
 import { expect, paced, test } from "./fixtures";
 
 // The family and the face's request, as styles/fonts.css and the build have them.
@@ -23,24 +19,6 @@ const TEN_ZEROS_EM = 6;
 const NEAR = 0.02;
 
 interface Box { what: string; x: number; y: number; width: number; height: number }
-
-// Before any script of the page: the test's one rule, on the root as soon as there is one.
-async function withTheLooksRule(context: BrowserContext): Promise<void> {
-  await context.addInitScript(() => {
-    const apply = (): boolean => {
-      const root = document.documentElement;
-      if (root === null) return false;
-      root.style.setProperty("--font-ui", "var(--face-ui)");
-      return true;
-    };
-    if (!apply()) {
-      const seen = new MutationObserver(() => {
-        if (apply()) seen.disconnect();
-      });
-      seen.observe(document, { childList: true });
-    }
-  });
-}
 
 // Where every element of the app that is drawn stands now, to a hundredth of a pixel.
 function boxes(page: Page): Promise<Box[]> {
@@ -118,7 +96,6 @@ function shifts(page: Page): Promise<number | null> {
 }
 
 test("theBundledFaceIsServedUnderThePolicyAndThePageIsDrawnInItFromItsFirstFrame", async ({ fresh, browserName }) => {
-  await withTheLooksRule(fresh);
   const page = await fresh.newPage();
   const fonts: Response[] = [];
   page.on("response", (response) => {
@@ -160,7 +137,6 @@ test("theBundledFaceIsServedUnderThePolicyAndThePageIsDrawnInItFromItsFirstFrame
 });
 
 test("aFaceThatComesLateIsNotDrawnOnThatLoadAndNothingMovesWhenItComes", async ({ fresh, browserName }) => {
-  await withTheLooksRule(fresh);
   const page = await fresh.newPage();
   // The font is held back until the test has seen the page drawn without it.
   let release = (): void => undefined;

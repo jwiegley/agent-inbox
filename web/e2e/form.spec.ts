@@ -33,7 +33,7 @@ import { digestOf, HEX64, itemOf } from "./support/digest";
 import { readEnv } from "./support/env";
 import { answerMenuInThePane, menuOf, paneHolds, scan, settleMenu } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
-import { HAND_MS, itemWrites, member, open, openStream, option, question, ROW_WAIT_MS, watch, WRITE_WAIT_MS } from "./support/page";
+import { answerPath, HAND_MS, itemWrites, member, open, openStream, option, question, ROW_WAIT_MS, watch, WRITE_WAIT_MS } from "./support/page";
 import type { Watched } from "./support/page";
 
 // The session that asks, by its title.
@@ -60,11 +60,6 @@ const ARCHIVE_TAKEN = "Using Archive for the evaluation.";
 const FORMS_TEST_MS = 240_000;
 // How long nothing more is sent after an answer, before the test says that there was one.
 const NOTHING_SENT_MS = 1_500;
-
-// The path of the answer call of the item `id`.
-function answerPath(id: string): string {
-  return "/v1/items/" + id + "/answer";
-}
 
 // The item `id` as hera last served it whole to the page, with that answer: null until a read of it was answered.
 function served(seen: Watched, id: string): { answer: unknown; item: Item } | null {
@@ -161,7 +156,7 @@ test("aFormIsAnsweredStepByStepAndItsReviewSubmits", async ({ fresh, guard }) =>
         await expect(page.getByTestId("panel-question"), "the form's step " + String(step) + ", shown by itself").toHaveText(ask, { timeout: ROW_WAIT_MS });
         await expect(page.getByTestId("item")).toHaveAttribute("data-bar", "options");
         await expect(page.getByTestId("bar-changed")).toHaveCount(0);
-        await expect(page.locator('[data-testid="bar-next"], [data-testid="band-next"]'), "no Next between a form's questions").toHaveCount(0);
+        await expect(page.getByTestId("bar-next"), "no Next between a form's questions").toHaveCount(0);
       }
       const { answer, item } = await servedAt(seen, id, step), options = optionsOf(item), first = options[0];
       if (first === undefined) throw new Error("hera served step " + String(step) + " of the form with no option");

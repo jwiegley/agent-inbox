@@ -20,6 +20,11 @@ export function typedLines(pane: string): string[] {
   return pane.split("\n").map((line) => line.trimEnd()).filter((line) => line.startsWith("> "));
 }
 
+// The last line that a pane shows as typed into its session; undefined where it shows none.
+export function lastTyped(pane: string): string | undefined {
+  return pane.split("\n").filter((line) => line.startsWith("> ")).at(-1);
+}
+
 // Whether `now` is `before` with exactly one line typed after it, `line`: the
 // pane has changed, the last of `now` is `line`, and the lines before it are
 // the last lines of `before`, all of them or all but the oldest, which a full

@@ -1,6 +1,6 @@
 // The dashboard on a wide window (S11; the design's section 8; row 16 of
-// app/README.md's "Phase 2B's dashboard run"), against the fixture fleet, in
-// both engines: the Fleet beside its detail with a keyboard, and the
+// "Phase 2B's dashboard run" in the native app's runbook (tag native-final)),
+// against the fixture fleet, in both engines: the Fleet beside its detail with a keyboard, and the
 // inspector, the fourth pane of a wide window. The sidebar's four entries
 // under Fleet; J, K, Return and O over the list's rows, a held key moving one
 // row; the table's three sorts, the one by last activity held to the exact
@@ -27,13 +27,13 @@
 // test of C open, or open again, and write nothing into; the chat of
 // conductor-dev-ops, which the test of C opens as row 13 of fleet.spec.ts
 // does; and dev-menu's open menu.
-import type { Locator, Page, TestInfo } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { INSPECTOR_REST_MS } from "../src/core/side/inspector";
 import { PANE_EVERY_MS } from "../src/core/side/pane";
-import { expect, LIVE_WAIT_MS, test } from "./fixtures";
+import { expect, isPhone, LIVE_WAIT_MS, test } from "./fixtures";
 import { readEnv } from "./support/env";
 import { MENU_OPEN, openForm } from "./support/fleet";
-import { lastFleet, noteFleet, openFleet, openSession, paneRequests, sessionRow } from "./support/fleetPage";
+import { lastFleet, noteFleet, openFleet, openSession, paneRequests, section, SESSION_ID, sessionRow, state } from "./support/fleetPage";
 import {
   ACT_WAIT_MS, alter, backToTheStream, member, openItem, openStream, question, ROW_WAIT_MS, rowOf, SETTLE_MS, waitedOut, watch, WRITE_ID, WRITE_WAIT_MS,
 } from "./support/page";
@@ -54,8 +54,7 @@ const NAV: readonly (readonly [string, string])[] = [
 // The fixture sessions these tests read, each by its title: one whose pane and chat row 16 opens, one that asks a
 // question, and a second whose chat the dashboard's run opens already (row 13 of fleet.spec.ts).
 const PROSE = "dev-prose", MENU = "dev-menu", OPS = "conductor-dev-ops";
-// A session's id, as hera names one (C0.5), and the path of the read of one session's detail (C3.7).
-const SESSION_ID = /^[0-9a-f]{8}-\d+$/;
+// The path of the read of one session's detail (C3.7).
 const DETAIL_PATH = /^\/v1\/sessions\/([^/]+)$/;
 
 // What hera answers a read it serves.
@@ -99,20 +98,6 @@ const MINUTE_MS = 60_000;
 const INSPECTED = "e2eInspectedSteps";
 // And the name under which it keeps what the inspector showed in the drawing that opened an item.
 const OPENED = "e2eInspectedAtTheOpen";
-
-function isPhone(info: TestInfo): boolean {
-  return info.project.name.endsWith("-phone");
-}
-
-// What the entry in front holds.
-function state(page: Page): Promise<unknown> {
-  return page.evaluate((): unknown => history.state);
-}
-
-// The section of the Fleet's list whose `data-section` is `key`, as `topics` or `host:hera`.
-function section(page: Page, key: string): Locator {
-  return page.locator('[data-testid="fleet-section"][data-section="' + key + '"]');
-}
 
 // The rows of the Fleet's list that open something, each of which names what it opens (`data-row`).
 function rowsDrawn(page: Page): Locator {

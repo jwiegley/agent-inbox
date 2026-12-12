@@ -36,7 +36,7 @@ import { recordLines } from "./support/chat";
 import { readEnv } from "./support/env";
 import { openForm, paneHolds, STRICT_TAKEN } from "./support/fleet";
 import {
-  ACT_WAIT_MS, answersOf, answerWaits, backToTheStream, dump, goOnline, HAND_MS, live, member, open, openListAnew, openStream, option, outbox, question, queuedMark, ROW_WAIT_MS, rowOf,
+  ACT_WAIT_MS, answersOf, answerWaits, backToTheStream, dump, goOnline, HAND_MS, kept, live, member, open, openListAnew, openStream, option, outbox, question, ROW_WAIT_MS, rowOf, SECOND_WORD_MS,
   setVisibility, watch, WRITE_WAIT_MS,
 } from "./support/page";
 import { freshnessWords } from "./support/parity";
@@ -71,9 +71,6 @@ const WORD = "zebra";
 const NO_HOLD = 0;
 // A test pairs a browser, waits for the fleet and for a page that finds hera again, and the first ends once a pane holds its answer.
 const OFFLINE_TEST_MS = 300_000;
-// How long hera has to say a question just asked a second time: its card comes, goes and comes again within seconds,
-// in the runs seen within some ten of the menu's opening.
-const SECOND_WORD_MS = 12_000;
 // How long hera has to answer the review's read, which runs git (the time e2e/review.spec.ts gives it).
 const REVIEW_WAIT_MS = 30_000;
 
@@ -101,13 +98,6 @@ async function loadedOffline(page: Page, path?: string): Promise<void> {
   await expect(page.getByTestId("app")).toHaveAttribute("data-phase", "paired");
   // The line's words whole: on an item's page in one column they are the name of the dot and word in its bar (J116).
   await expect.poll(() => freshnessWords(page), { message: "the line says since when hera is not heard", timeout: LIVE_WAIT_MS }).toMatch(OFFLINE_SINCE);
-}
-
-// The record of the page's store `store` under `key`, as the page keeps it now; undefined for none.
-async function kept(page: Page, store: string, key: string): Promise<unknown> {
-  const records: unknown = member(member(JSON.parse(await dump(page)), "stores"), store);
-  if (!Array.isArray(records)) throw new Error("the dump names no store " + store);
-  return member(records.find((record: unknown) => member(record, "key") === key), "value");
 }
 
 // In the page: a wire time as the page's own zone reads its clock, HH:MM:SS.

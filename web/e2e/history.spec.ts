@@ -49,7 +49,7 @@ import type { Locator, Page, Route, TestInfo } from "@playwright/test";
 import { SEARCH_DEBOUNCE_MS } from "../src/core/history/search";
 import { STREAM_IDLE_MS } from "../src/core/net/stream";
 import { fixture } from "../test/support/node";
-import { expect, LIVE_WAIT_MS, paced, takeLines, test } from "./fixtures";
+import { expect, LIVE_WAIT_MS, NOT_FOUND_LINE, paced, takeLines, test } from "./fixtures";
 import { answered, declaredPoll, KEEP, LIMITED, noNotice, noticeRow, openHistory, PROSE, raiseNotice, syncNow, toTheStream } from "./support/appPage";
 import { chatRow, openChat, ownDevice } from "./support/chat";
 import { digestOf, objectOf } from "./support/digest";
@@ -118,8 +118,6 @@ const DONE_CODE = "done_for_now";
 // The kind a chat's row reads (C11), and the name of a row's Chat (C11.6).
 const CHAT_KIND = "CHAT";
 const CHAT = "Chat";
-// The browser's own line in the console for hera's 404.
-const NOT_FOUND_LINE = "Failed to load resource: the server responded with a status of 404 (Not Found)";
 
 // A device with no hold: what it writes takes effect at hera's next tick.
 const NO_HOLD = 0;
