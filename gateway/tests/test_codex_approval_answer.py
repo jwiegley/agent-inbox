@@ -11,7 +11,6 @@ import pytest
 
 from agent_inbox.api.app import build_app
 from agent_inbox.engine import Engine
-from agent_inbox.executors import native
 from agent_inbox.executors.native import key_argv, look_argv, target_of
 from agent_inbox.executors.nativecodex import approval_outcome, arrow_to
 from agent_inbox.readers.codexnative import APPROVAL_CALL, CodexRecords, result_of
@@ -37,10 +36,7 @@ TOUCH = {"cmd": "touch made-up-file.txt", "justification": "Make it?"}
 SCRIPT = {"cmd": "for n in 1 2 3; do\n  echo made-up $n\ndone"}     # several lines: a dialog of two rows
 
 
-@pytest.fixture(autouse=True)
-def no_waits(monkeypatch):
-    monkeypatch.setattr(native, "SETTLE_S", 0)
-    monkeypatch.setattr(native, "CONFIRM_EVERY_S", 0)
+pytestmark = pytest.mark.usefixtures("no_waits")
 
 
 def made(tmp_path, *calls, stands=1, **pane):

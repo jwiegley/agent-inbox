@@ -12,7 +12,7 @@ import pytest
 
 from agent_inbox.api.app import build_app
 from agent_inbox.engine import Engine
-from agent_inbox.executors import claudebox, native, ownsubmit, pibox
+from agent_inbox.executors import claudebox, ownsubmit, pibox
 from agent_inbox.formsteps import Progress, fit, read_forms, typed_of, write_form
 from agent_inbox.readers import claudenative, pinative
 from agent_inbox.readers.claudenative import Question
@@ -49,10 +49,7 @@ REPLY_OFF = {"enabled": False, "via": None, "reason": TYPED_ANSWER}
 REVIEW = {"step": 3, "steps": 3, "review": True}
 
 
-@pytest.fixture(autouse=True)
-def no_waits(monkeypatch):
-    monkeypatch.setattr(native, "SETTLE_S", 0)
-    monkeypatch.setattr(native, "CONFIRM_EVERY_S", 0)
+pytestmark = pytest.mark.usefixtures("no_waits")
 
 
 PLAIN_SIZE = {**SIZE, "options": [{"label": "Small", "description": "Compact."},

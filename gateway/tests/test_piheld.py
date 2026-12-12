@@ -782,12 +782,6 @@ class Elsewhere:
         return await self.machine.run_text(argv, timeout=timeout, env=env, **quiet)
 
 
-@pytest.fixture
-def no_waits(monkeypatch):
-    monkeypatch.setattr(native, "SETTLE_S", 0)
-    monkeypatch.setattr(native, "CONFIRM_EVERY_S", 0)
-
-
 def test_a_box_of_a_session_whose_record_is_elsewhere_becomes_an_item_and_is_answered_from_the_inbox(
         tmp_path, no_waits):
     there = Elsewhere(tmp_path)

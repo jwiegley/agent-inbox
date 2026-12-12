@@ -30,10 +30,7 @@ from tests.test_pinative import assistant, user
 ID = native_id(SID, CALL)
 
 
-@pytest.fixture(autouse=True)
-def no_waits(monkeypatch):
-    monkeypatch.setattr(native, "SETTLE_S", 0)
-    monkeypatch.setattr(native, "CONFIRM_EVERY_S", 0)
+pytestmark = pytest.mark.usefixtures("no_waits")
 
 
 def made(tmp_path, *, far=False, session=None, stands=1, **pane):

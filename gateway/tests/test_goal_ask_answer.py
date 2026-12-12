@@ -34,10 +34,7 @@ TASKS_ID = native_id(SID, TASKS_CALL + "s1")
 T0 = 1796004600.0
 
 
-@pytest.fixture(autouse=True)
-def no_waits(monkeypatch):
-    monkeypatch.setattr(native, "SETTLE_S", 0)
-    monkeypatch.setattr(native, "CONFIRM_EVERY_S", 0)
+pytestmark = pytest.mark.usefixtures("no_waits")
 
 
 def made(tmp_path, block, keys, at, *, far=False, session=None, tick=True, **more):

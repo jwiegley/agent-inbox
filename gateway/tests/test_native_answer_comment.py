@@ -35,10 +35,7 @@ OPTIONS = [{"title": "SQLite", "description": "One file. " + WORDS * 12},
 CONTEXT = "Point one. " * 60
 
 
-@pytest.fixture(autouse=True)
-def no_waits(monkeypatch):
-    monkeypatch.setattr(native, "SETTLE_S", 0)
-    monkeypatch.setattr(native, "CONFIRM_EVERY_S", 0)
+pytestmark = pytest.mark.usefixtures("no_waits")
 
 
 class Commenting(Editing):

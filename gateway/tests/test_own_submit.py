@@ -40,10 +40,7 @@ REVIEW = {"step": 3, "steps": 3, "review": True}
 OPEN_REVIEW = ("open", "blocking", REVIEW, REVIEW_ASK)
 
 
-@pytest.fixture(autouse=True)
-def no_waits(monkeypatch):
-    monkeypatch.setattr(native, "SETTLE_S", 0)
-    monkeypatch.setattr(native, "CONFIRM_EVERY_S", 0)
+pytestmark = pytest.mark.usefixtures("no_waits")
 
 
 def made(tmp_path, **over):

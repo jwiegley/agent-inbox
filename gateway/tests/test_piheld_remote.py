@@ -525,12 +525,6 @@ def far_made(tmp_path):
     return ctx, pane, get_item(ctx.db, ID)
 
 
-@pytest.fixture
-def no_waits(monkeypatch):
-    monkeypatch.setattr(native, "SETTLE_S", 0)
-    monkeypatch.setattr(native, "CONFIRM_EVERY_S", 0)
-
-
 def test_a_box_of_a_remote_session_whose_record_is_elsewhere_becomes_an_item_and_is_answered(tmp_path, no_waits):
     ctx, pane, item = far_made(tmp_path)
     assert item is not None and item["stream"] is not None and item["marks"]["needs_pane"] is None

@@ -42,10 +42,7 @@ FOOT = ("/work", " ctx 12%  model m")
 ONLY_TEXT = {"enabled": True, "via": "native-text", "reason": None}
 
 
-@pytest.fixture(autouse=True)
-def no_waits(monkeypatch):
-    monkeypatch.setattr(native, "SETTLE_S", 0)
-    monkeypatch.setattr(native, "CONFIRM_EVERY_S", 0)
+pytestmark = pytest.mark.usefixtures("no_waits")
 
 
 def said(call_id, text, question=ASKING, context=CONTEXT):

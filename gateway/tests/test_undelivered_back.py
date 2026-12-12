@@ -24,11 +24,7 @@ from tests.test_typed_answer import reply
 LINE = f"Not delivered: {SCROLLED}"
 
 
-@pytest.fixture(autouse=True)
-def no_waits(monkeypatch):
-    from agent_inbox.executors import native
-    monkeypatch.setattr(native, "SETTLE_S", 0)
-    monkeypatch.setattr(native, "CONFIRM_EVERY_S", 0)
+pytestmark = pytest.mark.usefixtures("no_waits")
 
 
 def read(ctx, pane, *, proves=True):
