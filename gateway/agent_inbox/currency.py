@@ -538,7 +538,7 @@ class Currency:
             self._boxes_noted[session_id] = (key, location)
             why = getattr(self, "_unclaimed", None)
             log_event("chat.box_unread", item=f"chat:{session_id}", note=note,
-                      why="not_read" if why is None else why({}, session, p.started_at, snap))
+                      why="not_read" if why is None else why(session, p.started_at, snap))
 
     def _under_question(self, chat: dict, now: float, *, entering: bool) -> bool:
         """Whether a question of its session keeps `chat` out of the stream (C1.8, "One row for one question"):

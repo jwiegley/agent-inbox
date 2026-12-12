@@ -372,7 +372,7 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
         await self._read_capabilities()
         snap = await self.sources.snapshot(self.ctx.clock.now(), self._named_rows())
         self._caps = copycaps.of(self.ctx.db)
-        self._routes = route.read(self.ctx, snap.now, self._caps)
+        self._routes = route.read(self.ctx, self._caps)
         self._read_reach(snap)
         if self._began_at is None:
             self._began_at = snap.now
@@ -726,7 +726,7 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
             return
         if own and stored is None:
             # A card that comes into the stream says in the log why no call's own item claims its box
-            log_event("card.unclaimed", item=item["id"], why=self._unclaimed(item, session, row.created, snap))
+            log_event("card.unclaimed", item=item["id"], why=self._unclaimed(session, row.created, snap))
             # A card asked again at its location keeps the place of the one before it (rule 2, UX-15): known here
             # already where that card has closed, so that this card's first version is the one it keeps (J91).
             item = self._continued(row, item, snap) or item

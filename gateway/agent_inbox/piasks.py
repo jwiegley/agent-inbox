@@ -405,10 +405,10 @@ class NativeAsks:
         native = self._calls_shaped(snap).get(session.id)
         return native is not None and not _card_is_row(native, [card])
 
-    def _unclaimed(self, card: dict, session: Session | None, since: float, snap: Snapshot) -> str:
-        """Why no call's own item claims the box of `card`, a new router card that the router made at `since` and
-        that is stored as an item of its own, in the stream: a code of CARD_WHY, read from this tick's reading of
-        its session as `_row_before` and `_call_claims` read it. For the log's line of such a card
+    def _unclaimed(self, session: Session | None, since: float, snap: Snapshot) -> str:
+        """Why no call's own item claims the box of a new router card of `session`, which the router made at `since`
+        and which is stored as an item of its own, in the stream: a code of CARD_WHY, read from this tick's reading
+        of its session as `_row_before` and `_call_claims` read it. For the log's line of such a card
         (`card.unclaimed`, with the item's id and this code and nothing else; the coordinator's ruling of
         2026-12-04): a card is often a question that John can meet only at the terminal, and nothing said
         whether its session had no call, or had one that the reader did not read in time."""
