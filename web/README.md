@@ -5832,11 +5832,10 @@ the plan's text wherever the two differ:
 The waits among them, with their constants, are under "The waits a spec
 respects" (above).
 
-**How it is held.** `npm test` runs 2,068 tests in 91 files, the Swift
-tests that W2 translated among them, each under its Swift name:
-`test/PORT-LEDGER.md` has a row for each Swift test file, and is closed for
-this phase, which is to say that every row still `part` names each test it
-owes and the plan that owes it. The end-to-end specs of W2 run against the
+**How it is held.** `npm test` runs 2,068 tests in 91 files, the native
+app's tests that W2 translated among them (the port's records, the ledger
+that held each to its Swift name and the table of the native runbooks'
+rows, are kept at the tag `native-final`). The end-to-end specs of W2 run against the
 fixture fleet in the four projects: the runbook's rows (`stream`, `item`,
 `dialog`), the digest judged by the gateway (`digest`, `zz-steward`), the
 waits, among whose cases are the thirteen that the closing pass added, and
@@ -7242,8 +7241,7 @@ own, held by `src/core/stream/stable.ts` (`StableStream`) and its tests,
   sort into. There is no pill and no holding of arrivals: the stream's
   model (`src/core/stream/model.ts`) holds nothing back either, its
   holding, its pill and the rows it awaited back having gone with the
-  tests that were theirs alone (the Swift names among them have their
-  reasons in `test/ledger/map.json`). The notice of an answer that was not
+  tests that were theirs alone. The notice of an answer that was not
   delivered, a question opened again, an unreachable host's group and the
   row of the answers not sent are arrivals as any.
 - **A row whose item changed reads the new words where it stands.** A
@@ -8735,13 +8733,9 @@ each; and `chat-positron.spec.ts` in `chromium-desktop`, 4 passed.
 `tabs.spec.ts` stages two tabs for an answer and none for a chat's
 message, and was not run. The round parked three matters by name.
 
-**How it is held.** `npm test` runs 2,713 tests in 112 files, the Swift
-chat cases that have a web counterpart among them, each under its Swift
-name: `test/PORT-LEDGER.md` has a row for every Swift chat test file, says
-which cases have none (the row `ChatModelContractTests.swift`), and marks
-`SessionChatContractTests.swift` `part`, one test of it owed to W4. The
-fix wave's unit cases, which are this client's own and no Swift file's,
-are noted in the rows whose blocks hold them. The scans and the type tests hold the handover and
+**How it is held.** `npm test` runs 2,713 tests in 112 files, the native
+app's chat cases that have a web counterpart among them, and the
+fix wave's unit cases, which are this client's own. The scans and the type tests hold the handover and
 the scroll as rules of the source. The end-to-end specs run against the
 fixture fleet, whose router copy must carry the handover (above, "The
 chat's harness"): the harness's own proof (`chat-harness`); the chat's rows
@@ -9406,11 +9400,8 @@ each on a pane, is John's to make by hand (the parity pass's Task 41).
 
 **How it is held.** `npm test` runs 3,366 tests in 136 files as the fix
 wave leaves it (3,229 in 133 as the phase's last task did, and 3,285 in
-136 with the main line merged in), the Swift
-dashboard cases that have a web counterpart among them, each under its
-Swift name: `test/PORT-LEDGER.md` has a row for every Swift test file of the
-dashboard, fourteen of them `done`, and says under its table what the
-phase left `part` and why. Three scans hold the phase's rules of the
+136 with the main line merged in), the native app's
+dashboard cases that have a web counterpart among them. Three scans hold the phase's rules of the
 source: `scanSideStore` (no module of the fleet reaches a store),
 `scanServedWords` (no file but `lines.ts` names a status word, and none
 reads a reason's code) and `scanPaneParser` (the pane's screen draws
@@ -10397,12 +10388,9 @@ pass's Task 4 a run finds a free port for the fake, and holds no fixed one).
 the fix wave's residual round (4,325 in 171 at the fix wave's own head; 4,257
 in 170 as this phase's ledger task left it; 4,253 in 170 as
 the fix slice left it; 3,366 in
-136 at the phase's base), the Swift cases that have a web counterpart among
-them, each under its Swift name, and the contracts' vector A1 for the audit
-chain. `test/PORT-LEDGER.md` has a row for every Swift test file that holds a
-test, 118 of them: 96 read `done`, 14 `none`, and 8 `part`, each of which
-names the parity pass (W7) and the tests it owes; the paragraph that ends the
-ledger says what that task closed, paid and made. Two scans hold the phase's
+136 at the phase's base), the native app's cases that have a web counterpart among
+them, and the contracts' vector A1 for the audit
+chain. Two scans hold the phase's
 rules of the source, beside the widened scan of the worker: `scanOneDoor`
 (only `src/core/net/client.ts` signs, and only it calls `fetch` for the page,
 so that the journal's write stands before every signature) and `scanTextOnly`
@@ -10843,10 +10831,12 @@ completes shows the inbox (below, "For John's record"). And its Task 61
 came beside that one, from the review of Task 50: an answer's or a
 message's id that hera accepted once is spent, whatever its first record
 was (above, "The security checks"). What the pass built
-is recorded where each thing stands: in the sections of the phases above; in
-`test/PORT-LEDGER.md`, closed, and `test/PARITY.md`, the native runbooks'
-rows each with the test that holds it; and under "John's rows" (below),
-which are his own and are run on the production name alone (J55).
+is recorded where each thing stands: in the sections of the phases above,
+and under "John's rows" (below),
+which are his own and are run on the production name alone (J55). Its two
+records of the port, the ledger of the native app's tests and the table of
+the native runbooks' rows, each with the test that holds it, are kept at
+the tag `native-final`.
 
 The pass's one whole run of every suite, its acceptance run
 (`sh scripts/acceptance.sh`), is the coordinator's, on a quiet hera. A first
@@ -10868,17 +10858,12 @@ tree as it was read again once every step was through (`commit-after`,
 its end being not green.
 
 What the pass built, by the plan's parts. Part A, the port ledger (Tasks 1 to
-3, closed by Task 43): `test/PORT-LEDGER.md`, whose last section, "The ledger
-closed", gives its numbers: 118 rows, one for each Swift test file that holds
-a test, 104 of them `done` and 14 `none`; of the 1,761 Swift tests in its
-snapshot, 1,245 have a web test of their own name, 95 are held by web tests
-under other names, and 421 have none, each with its reason; and 18 rows for
-the files of the UI tests, which hold 191 tests. Part B, the gateway and the
+3, closed by Task 43), which accounted for each of the native app's tests by
+name. Part B, the gateway and the
 fixture fleet (Tasks 4 to 8). Part C, the end-to-end harness (Tasks 9 to 11).
 Part D, the product mends (Tasks 12 to 30 and 46 to 49). Part E, the
 end-to-end cases (Tasks 31 to 40). Part F, the record (Tasks 41 to 45): John's
-rows, this section, and `test/PARITY.md`, which has 199 rows as this record is
-written, 128 that read `yes`, 27 `part` and 44 `no`. Part G, the fix wave
+rows, this section, and the table of the native runbooks' rows. Part G, the fix wave
 (Tasks 50 to 61).
 
 ### Acceptance run
@@ -10936,7 +10921,8 @@ and `e2e 1` (`steps`). Vitest ran 178 files. The gateway's suite without
 `hera` left out the 59 tests that carry the mark, and the `hera` step ran
 those 59. The end-to-end step ran 1,876 tests, 469 in each project: 1,476
 passed, 2 failed and 398 were skipped. The summary reads `green: false`. Its
-other marks: no parity row skipped; no file out of its order (`order` is
+other marks: no parity row skipped (a mark that the summary had while the
+parity table stood in the tree); no file out of its order (`order` is
 null); the tree clean; no process and no directory left; and the fixture
 fleet's loop alive at the teardown (`loop` reads `alive <pid>`).
 
@@ -11413,7 +11399,7 @@ the staging name or the fixture fleet could show is struck with its reason.
 No test and no session runs a row, opens the production name or pairs with
 it.
 
-How the tables read. `Id` is what `test/PARITY.md` names a row by, and no id
+How the tables read. `Id` is the row's own name, and no id
 is used again. `Result` and `Date` are John's to fill, with what he saw and
 the day: a cell is empty until he has run the row, and no session writes
 one. A struck row keeps its words and reads `Struck` in `Result`, with the
@@ -11665,7 +11651,7 @@ parity pass took, which stands until John's result says otherwise. `JD.1` to
 `JD.9` are the plan's own; `JD.10` to `JD.14` are what the pass's builders
 handed on while they built its cases; `JD.15` and `JD.16` are two acts of his
 that no id named until the pass's fix wave, and that rows of
-`test/PARITY.md` had left to nothing: Voice Control itself (its `FM.10`,
+the parity table had left to nothing: Voice Control itself (its `FM.10`,
 `ML.5` and `D.12`) and the installed app's badge on its icon (its `L.16`).
 Each uses real sessions and none is struck, but for the one clause of `JD.1`.
 
