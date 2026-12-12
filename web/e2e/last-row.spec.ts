@@ -47,8 +47,8 @@ import { glanceOf, ownList } from "./support/glancePage";
 import { HAND_MS, HOLD_S, LIST_SETTLE_MS, listedIds, open, openStream, option, ROW_WAIT_MS, rowOf, takeSelectReports, waitedOut } from "./support/page";
 import { holdBack, refuse } from "./support/parity";
 
-// The strip's line of the answer in its hold, and hera's of an answer she recorded.
-const ANSWERED = "Answered " + KEEP + " \u00B7 " + PROSE, RECORDED = "\u2713 Recorded";
+// The strip's line of the answer in its hold.
+const ANSWERED = "Answered " + KEEP + " \u00B7 " + PROSE;
 // How soon after his press the pane is the stream's: "at once" to a hand, a fifth of the hold and far under the six seconds it took, on a
 // machine that runs other work beside the test. What was measured is noted with each case.
 const AT_ONCE_MS = 1_000;

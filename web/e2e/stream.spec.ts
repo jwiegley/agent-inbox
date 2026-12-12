@@ -99,7 +99,7 @@ const STILLNESS_TEST_MS = 240_000;
 const STILL_HAND_MS = 400;
 // The options of a routine poll that a test declares, and what a session's pane shows once it has taken the first.
 const KEEP_OR_NOT: readonly string[] = ["--option", "A|Keep", "--option", "B|Let go"];
-const KEPT = "> Keep", LET_GO = "> Let go";
+const KEPT = "> Keep";
 // A row's own button as it is drawn while its row's writes wait, and once they wait no more.
 const WAITING = { disabled: true, busy: "true" }, LIVE = { disabled: false, busy: null };
 // The title of dev-menu's asker in the version that hera does not hold.
@@ -1844,10 +1844,6 @@ test("theNoticeLineMovesNoRowAsItComesAndGoes", async ({ page, guard }) => {
 // another, K must have brought into view from above before the case of the section heads is content.
 const LONG_ROWS = 30;
 const BROUGHT = 3;
-// The id of an item of the long list (support/page.ts, longStream).
-const LONG_ROW = /^page:0{16}[0-9a-f]{16}$/;
-// How far above a row's foot a test taps the row, in CSS pixels: under the row's own buttons, which lie over the end of its head.
-const ROW_FOOT_PX = 6;
 // The reason of a refusal of the test's own (C0.6), longer than the four lines a notice shows on a phone: the
 // notice of it is taller than a run's heading by more than a finger's reach.
 const TALL_LINE = "Too many requests: wait 30 s. The fixture's own refusal goes on from here for as long as the four lines of a notice are, "
@@ -1857,9 +1853,8 @@ const TALL_LINE = "Too many requests: wait 30 s. The fixture's own refusal goes 
 // And how far inside an edge of the notice or of the strip a tap at that edge is made.
 const REACH_PX = 16;
 const EDGE_PX = 1.5;
-// The stream's route, and an item's, under its tag.
+// The stream's route.
 const STREAM_URL = /\/stream$/;
-const ITEM_URL = /\/item\/[0-9a-f]{16}$/;
 // For how many steps of FRAMES_MS a test moves the stopped clock towards the end of a hold of HOLD_S: the hold's
 // length, the second by which the stopped clock stands ahead of hera's, and the session's tick, a second, that ends it.
 const HOLD_STEPS = (HOLD_S + 3) * 1_000 / FRAMES_MS;
@@ -1877,14 +1872,6 @@ function placeAt(page: Page, at: { x: number; y: number }): Promise<Place> {
       reached: hit !== null && strip?.contains(hit) === true ? "strip" : row?.getAttribute("data-item") ?? "other",
     };
   }, at);
-}
-
-// The row of the list whose box holds the point `at` of the window, whatever is laid over it there: its item's id, null where none does.
-function rowUnder(page: Page, at: { x: number; y: number }): Promise<string | null> {
-  return page.getByTestId("row").evaluateAll((rows, point) => rows.find((row) => {
-    const box = row.getBoundingClientRect();
-    return point.x >= box.left && point.x <= box.right && point.y >= box.top && point.y <= box.bottom;
-  })?.getAttribute("data-item") ?? null, at);
 }
 
 // In the page, from now on: what took each press, in order, as `<event>@<what>`, for a pointer or a finger coming

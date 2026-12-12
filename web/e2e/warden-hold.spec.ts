@@ -70,7 +70,7 @@ import { openHistory, takeSettingsReports, toTheStream } from "./support/appPage
 import { endWardenDialog, paneKeys, paneText, wardenHeld } from "./support/fleet";
 import { itemWrites, LIST_SETTLE_MS, member, open, option, waitedOut, watch } from "./support/page";
 import { endWardenHold, WARDEN, wardenHold, wardenReplies, wardenWaits } from "./support/warden";
-import { atTheStream, commandWhole, HOLD_WAIT_MS, inReach, leftOff, press, RECEIPT_WAIT_MS, recorded, tickAutoApprove, wardenRow, wardenRows } from "./support/wardenPage";
+import { atTheStream, commandWhole, HOLD_WAIT_MS, inReach, leftOff, press, recorded, tickAutoApprove, wardenRow, wardenRows } from "./support/wardenPage";
 import type { HeldCall } from "./support/warden";
 
 // The item's question, for one held call and for two (the gateway's shape/wardenhold.py, ASK and ASK_SEVERAL).

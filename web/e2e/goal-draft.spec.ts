@@ -39,7 +39,7 @@ import { openHistory, toTheStream } from "./support/appPage";
 import { endGoalDraft, goalDraft, paneKeys, paneText, times } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
 import {
-  backToTheStream, FRAMES_MS, letPass, listedIds, LIST_SETTLE_MS, live, loseAnswerOnce, member, open, openStream, option, pressAtRest, RECORDED_WAIT_MS, ROW_START, ROW_WAIT_MS,
+  backToTheStream, FRAMES_MS, letPass, listedIds, LIST_SETTLE_MS, live, loseAnswerOnce, member, open, openStream, option, pressAtRest, RECORDED_WAIT_MS, ROW_START,
   setVisibility, SETTLE_MS, stopClock, takeCutLines, watch,
 } from "./support/page";
 

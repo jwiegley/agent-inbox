@@ -45,7 +45,6 @@ import { isItemId, isSessionId } from "../src/core/wire/ids";
 import { expect, LIVE_WAIT_MS, paced, takeLines, test } from "./fixtures";
 import { ownDevice } from "./support/chat";
 import { objectOf, withItem } from "./support/digest";
-import { readEnv } from "./support/env";
 import { declare, paneText, scan } from "./support/fleet";
 import { openFleet, openSession, paneRequests, TOO_MANY_LINE } from "./support/fleetPage";
 import {

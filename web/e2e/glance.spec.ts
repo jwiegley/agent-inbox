@@ -12,7 +12,7 @@
 // sessions that work, that ask, that are limited or stale, two in error, and those at rest and stopped. A
 // conductor's session has no line (J160): the fixture has four, the director's and two stewards' among them.
 // The list of a case's own and the summary's locator are support/glancePage.ts's, which e2e/glance-links.spec.ts shares.
-import type { BrowserContext, Locator, Page } from "@playwright/test";
+import type { BrowserContext, Page } from "@playwright/test";
 import { expect, LIVE_WAIT_MS, pairIn, takeLines, test, UNAUTHORIZED_LINE } from "./fixtures";
 import { declaredPoll, KEEP, PROSE } from "./support/appPage";
 import { objectOf } from "./support/digest";

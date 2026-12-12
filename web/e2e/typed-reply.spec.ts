@@ -26,7 +26,6 @@ import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./fixtures";
 import { ASK, askedDevice, controlsOf, endAsk, pressReply } from "./support/ask";
 import { answersOf, HOLD_S, itemWrites, LIST_SETTLE_MS, ROW_START, ROW_WAIT_MS, rowButton, rowOf, SETTLE_MS, takeCutLines, waitedOut, WRITE_WAIT_MS } from "./support/page";
-import type { Watched as Calls } from "./support/page";
 import { readEnv } from "./support/env";
 
 // The row's mark, the line over the field, and the device's lines for a text that cannot be sent (src/core/lines.ts).

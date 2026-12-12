@@ -41,8 +41,7 @@ const PROSE = "dev-prose";
 // What John writes while the page is cut off (app/README.md, "The handover's run", row 2), and his own quick reply.
 const QUEUED_TEXT = "And the cache size?";
 const REPLY = "Noted, go on.";
-// The lines under the composer (C11.7): of a message that waits in the outbox, and of a chat that is not listed.
-const QUEUED = "Queued: sends when hera answers";
+// The line under the composer (C11.7) of a chat that is not listed.
 const OFFLINE_OPENS = "Offline: opens when hera answers";
 // How often a message is sent while one of the session's is on its way.
 const ROUNDS = 3;

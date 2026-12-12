@@ -35,7 +35,7 @@ import { MENU_OPEN, openForm, paneKeys, paneText, scan } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
 import {
   ACT_WAIT_MS, alter, answersOf, backToTheStream, HAND_MS, itemWrites, join, leaveTheList, member, middleOf, open, openItem, openStream, option, optionsStandInert, question,
-  RECORDED_WAIT_MS, ROW_START, ROW_WAIT_MS, rowButton, rowOf, takeCutLines, takeSelectReports, watch,
+  ROW_START, ROW_WAIT_MS, rowButton, rowOf, takeCutLines, takeSelectReports, watch,
 } from "./support/page";
 
 // Every opening of the page's stream.
