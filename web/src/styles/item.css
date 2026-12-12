@@ -3,9 +3,8 @@
    quote, a menu, the panel, its question, its command and its options look
    is base.css's, on the tokens; nothing here names a colour of its own, a
    size of type or a corner outside the tokens, and nothing is fetched. A
-   control's least size of 2.75rem is base.css's too (.btn), and so are the
-   panel's two columns for two options and its one column for any other
-   number and in large type (.panel-options). */
+   control's least size, --control-min, is base.css's too (.btn), and so is
+   the panel's one column of options (.panel-options). */
 
 /* The screen: the detail's whole, a column of its own. Its bar and what is
    pinned keep their height, its one scroller takes the rest, and the panel

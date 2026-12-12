@@ -221,8 +221,8 @@
 }
 
 /* A checkbox with its words: one thing to press. The box is the look's own
-   (.check of base.css), and the label is what a press lands on: 2.75rem tall
-   as every control is. A row's own checkbox has no words beside it, so its
+   (.check of base.css), and the label is what a press lands on: --control-min
+   tall as every control is. A row's own checkbox has no words beside it, so its
    label is that wide too, with the box at its middle. */
 .stream-check,
 .stream-pick {

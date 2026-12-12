@@ -965,13 +965,12 @@ time {
   }
 }
 
-/* A button (4.1): every act. A fill, a boundary and a label, at least 2.75rem
-   each way; where it has an icon, the icon is before the label. A label
-   wraps and is never cut: nothing here holds one to a line. Since the Agenda
-   look the least side is --control-min, which follows the pointer, and the
-   padding is small enough that a button of one line is exactly that tall
-   with either pointer: a room kept for a control at --control-min must not
-   grow when a button comes into it. */
+/* A button (4.1): every act. A fill, a boundary and a label, at least
+   --control-min each way, which follows the pointer; where it has an icon,
+   the icon is before the label. A label wraps and is never cut: nothing
+   here holds one to a line. The padding is small enough that a button of
+   one line is exactly that tall with either pointer: a room kept for a
+   control at --control-min must not grow when a button comes into it. */
 .btn {
   display: inline-flex;
   align-items: center;
@@ -1249,7 +1248,7 @@ time {
 }
 
 /* A chip (4.2): a short answer to tap. A button drawn as a pill, still
-   2.75rem tall, which keeps its width in its row. */
+   --control-min tall, which keeps its width in its row. */
 .chip {
   border-radius: var(--r-pill);
   padding: 0 var(--s-5);
@@ -1431,7 +1430,7 @@ time {
    A group of buttons joined under one edge, with a divider before each but
    the first. The pressed one has the soft fill and the ring of any pressed
    button and, alone of them, the heavier weight; the others are lighter than
-   a button is. Each is still 2.75rem tall. */
+   a button is. Each is still --control-min tall. */
 .seg {
   display: inline-flex;
   border: 1px solid var(--line-strong);
@@ -2195,7 +2194,7 @@ time {
 }
 
 /* A row (4.3): one thing in a list. A li whose main control is a row button;
-   at least 4rem tall, a rule under it and no frame. Its parts are these
+   at least --row-min tall, a rule under it and no frame. Its parts are these
    classes, and where each stands in the row is its screen's sheet's. A swipe
    across a row is the row's own, and a scroll along the list the browser's. */
 .row {
@@ -2400,7 +2399,7 @@ time {
 
 /* A table (4.8): a real table. As it stands its cells are laid one under
    another, a row of the table as a row of a list; from 700 it is a table,
-   its rows at least 2.75rem tall with a rule under each. */
+   its rows at least --control-min tall with a rule under each. */
 .table {
   display: block;
   width: 100%;
