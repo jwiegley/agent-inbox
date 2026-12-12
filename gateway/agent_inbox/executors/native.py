@@ -706,6 +706,21 @@ async def read_now(ctx: Context, session: Session, destination: str | None) -> t
         return pinative.unknown("read-failed"), []
 
 
+async def seen_gone(terminal: Terminal, read: Callable) -> bool:
+    """After Enter: whether the screen is seen with nothing in it that `read` reads, a dialog whole or a part
+    of one, at two looks in a row, within LOOKS_MOST looks SETTLE_S apart. One look can fall between two
+    drawings of the screen, so one proves nothing; nor does a look that could not be had. No key is sent."""
+    gone = 0
+    for look in range(LOOKS_MOST):
+        if look:
+            await asyncio.sleep(SETTLE_S)
+        screen = await terminal.look()
+        gone = gone + 1 if unseen(screen) is None and read(screen[1:]) is None else 0
+        if gone == 2:
+            return True
+    return False
+
+
 async def _read_claude(ctx: Context, session: Session, destination: str | None) -> tuple[pinative.Reading, list]:
     """`read_now` for a Claude session: the transcript that its listing names, read afresh, here from the file
     system and for another host by the reader's own command, the session named to it as the reader names it

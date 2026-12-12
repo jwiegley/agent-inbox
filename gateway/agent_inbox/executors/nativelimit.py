@@ -167,21 +167,6 @@ def _may_enter(last: limitbox.Box, rows: tuple[str, ...], wanted: int) -> str | 
     return None
 
 
-async def _closed(terminal: Terminal) -> bool:
-    """After Enter: whether the screen is seen with no menu in it at two looks in a row, within
-    `native.LOOKS_MOST` looks `native.SETTLE_S` apart (the module's step 5). One look can fall between two
-    drawings of the screen, so one proves nothing; nor does a look that could not be had."""
-    gone = 0
-    for look in range(native.LOOKS_MOST):
-        if look:
-            await asyncio.sleep(native.SETTLE_S)
-        screen = await terminal.look()
-        gone = gone + 1 if unseen(screen) is None and limitbox.read(screen[1:]) is None else 0
-        if gone == 2:
-            return True
-    return False
-
-
 async def send_choice(ctx: Context, item: dict, answer: dict, session: Session, terminal: Terminal,
                       destination: str | None) -> dict:
     """Carry `answer`, John's choice of a row of the menu's item `item`, to the menu of the Claude session
@@ -220,7 +205,7 @@ async def send_choice(ctx: Context, item: dict, answer: dict, session: Session, 
             if unfit is not None:  # with no arrow sent, a menu that is not as the first look showed it
                 raise _Stop(_NOT_SENT, unfit if terminal.arrows else "changed")
             await terminal.enter()
-            if await _closed(terminal):
+            if await native.seen_gone(terminal, limitbox.read):  # the module's step 5
                 outcome, done = _ANSWERED, DONE
             else:
                 outcome = _UNCERTAIN
