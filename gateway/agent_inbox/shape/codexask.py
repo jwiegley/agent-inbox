@@ -51,7 +51,6 @@ from agent_inbox.readers.catalog import Session
 from agent_inbox.readers.codexnative import APPROVAL_CALL, ASK_CALL, CodexApproval, CodexAsked
 from agent_inbox.shape.claudeask import PREVIEW_CUT, _listed, _ticks
 from agent_inbox.shape.piask import DIGITS_MOST, _served, _titled, shape_native
-from agent_inbox.shape.risk import assess
 from agent_inbox.vocab import ANSWER_IN_PANE, NO_TERMINAL, SEVERAL_QUESTIONS
 
 # The options of a question that is answered: its dialog has one row more, and an option's key is one digit
@@ -213,9 +212,5 @@ def shape_codex_approval(session: Session, asked: CodexApproval, *, positron_hos
                                               None if where is None else f"Directory: {_code(where)}"))) or None
     item = shape_native(session, asked.call_id, asked.asked_at, ASKS.get(asked.kind, ASKS["command"]), context,
                         [(YES_LABEL, None), (NO_LABEL, STOPS)], positron_hosts=positron_hosts, first_seen=first_seen,
-                        needs=needs)
-    item["command"] = command
-    item["risk"] = assess(ask=item["ask"], options=item["options"],
-                          command=None if command is None else command["text"], context=item["context"],
-                          floor="risky", floor_rule=APPROVAL_RULE)
+                        needs=needs, command=command, floor="risky", floor_rule=APPROVAL_RULE)
     return item

@@ -56,7 +56,6 @@ from agent_inbox.readers.catalog import Session
 from agent_inbox.readers.goaldialogs import QUEST_CALL, TASKS_CALLS, QuestAsked, ReviewAsked, TasksAsked
 from agent_inbox.shape.piask import REVIEW_ASK, served, shape_native
 from agent_inbox.sanitize import sanitize, strip_ansi
-from agent_inbox.shape.risk import assess
 from agent_inbox.vocab import ANSWER_IN_PANE, NO_TERMINAL, SUBMIT_ANSWERS
 
 TASKS_RULE = "goal-task-list"  # C1.2's rule of the risk that stands on the task list's own floor
@@ -134,11 +133,9 @@ def shape_tasks(session: Session, asked: TasksAsked, *, positron_hosts: tuple[st
         parts = (served(asked.summary), shown, "\n".join([PROPOSED, *listed]) if listed else None,
                  GATED if asked.gate else None)
     context = "\n\n".join(part for part in parts if part) or None
-    item = shape_native(session, asked.call_id, asked.asked_at, TASKS_ASK, context, list(tasksbox.rows_of(asked.last)),
-                        positron_hosts=positron_hosts, first_seen=first_seen, needs=_needs(session))
-    item["risk"] = assess(ask=item["ask"], options=item["options"], command=None, context=item["context"],
-                          floor="risky", floor_rule=TASKS_RULE)
-    return item
+    return shape_native(session, asked.call_id, asked.asked_at, TASKS_ASK, context, list(tasksbox.rows_of(asked.last)),
+                        positron_hosts=positron_hosts, first_seen=first_seen, needs=_needs(session),
+                        floor="risky", floor_rule=TASKS_RULE)
 
 
 def shape_review(session: Session, asked: ReviewAsked, *, positron_hosts: tuple[str, ...], first_seen: float,
@@ -152,8 +149,6 @@ def shape_review(session: Session, asked: ReviewAsked, *, positron_hosts: tuple[
     context = "\n\n".join(part for part in (served(asked.summary), text, TURNS.format(pages=pages)) if part)
     # A line that is not served as the dialog shows it: the item cannot stand for the pages (the reader makes none)
     needs = _needs(session) or (None if shown == list(asked.lines) else ANSWER_IN_PANE)
-    item = shape_native(session, asked.call_id, asked.asked_at, TASKS_ASK, context, list(tasksbox.rows_of(True)),
-                        positron_hosts=positron_hosts, first_seen=first_seen, needs=needs)
-    item["risk"] = assess(ask=item["ask"], options=item["options"], command=None, context=item["context"],
-                          floor="risky", floor_rule=TASKS_RULE)
-    return item
+    return shape_native(session, asked.call_id, asked.asked_at, TASKS_ASK, context, list(tasksbox.rows_of(True)),
+                        positron_hosts=positron_hosts, first_seen=first_seen, needs=needs,
+                        floor="risky", floor_rule=TASKS_RULE)

@@ -38,7 +38,6 @@ from agent_inbox.ids import TMUX_NAME
 from agent_inbox.readers.catalog import Session
 from agent_inbox.readers.claudenative import LIMIT_CALL, LimitAsked
 from agent_inbox.shape.piask import served, shape_native
-from agent_inbox.shape.risk import assess
 from agent_inbox.vocab import ANSWER_IN_PANE, NO_TERMINAL
 
 LIMIT_RULE = "limit-menu"  # C1.2's rule of the risk that stands on this item's own floor
@@ -135,11 +134,9 @@ def shape_limit_menu(session: Session, asked: LimitAsked, *, positron_hosts: tup
     needs = NO_TERMINAL if not named else None if any(pressed) and len(asked.rows) > 1 else ANSWER_IN_PANE
     item = shape_native(session, asked.call_id, asked.asked_at, served(asked.title), served(asked.said),
                         [(served(label) or "", None) for label in asked.rows], positron_hosts=positron_hosts,
-                        first_seen=first_seen, needs=needs)
+                        first_seen=first_seen, needs=needs, floor="protected", floor_rule=LIMIT_RULE)
     if needs is None:
         for option, label, is_pressed in zip(item["options"], asked.rows, pressed):
             if not is_pressed or option["label"] != label:
                 option.update(enabled=False, disabled_reason=ANSWER_IN_PANE)
-    item["risk"] = assess(ask=item["ask"], options=item["options"], command=None, context=item["context"],
-                          floor="protected", floor_rule=LIMIT_RULE)
     return item
