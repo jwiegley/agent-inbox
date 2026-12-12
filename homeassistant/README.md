@@ -23,7 +23,7 @@ When hera does not answer, or refuses an answer without having told John itself,
 - `Not sent: hera refused the answer`, for a 4xx without `"notified": true`;
 - nothing otherwise: a reply that says `"notified": true` means the gateway has sent its own line.
 
-Every pattern ends in `\Z`, not `$`, so a final newline is refused. The script and the two automations that carry nonces store no traces and run queued, in order. Both `rest_command`s verify the certificate that they are shown (`verify_ssl: true`), which is the gateway's name's in the web mode and hera's own with a gateway in the `addresses` mode (step 4), and time out after 20 s.
+Every pattern ends in `\Z`, not `$`, so a final newline is refused. The script and the two automations that carry nonces store no traces and run queued, in order. Both `rest_command`s verify the certificate that they are shown (`verify_ssl: true`), which is the gateway's name's (step 4), and time out after 20 s.
 
 The package holds one address, the origin in `link_re`: `https://inbox.hera.lan`, the gateway's `origin` in production, written into the pattern as a literal and read from no secret and from no call (C7.2). Every other address lives in `secrets.yaml`. A body whose link is any other address is refused.
 
@@ -221,7 +221,7 @@ The gateway's own setup takes five keys of its `gateway.toml` and one item of he
 4. **`ha_watch_id`**: the Watch's device id, the `sourceDeviceID` of an action tapped on the Watch, or the empty string where no Watch is told apart. The gateway records `watch` for that id and `iphone` for any other (CC-35).
 5. **`ha_iphone`**: the id that John's iPhone has in the gateway's roster, which `agent-inbox devices` prints at hera. It is hera's own and nothing of Home Assistant's: the notifier works only while that device is an active one, and the answers given from a notification spend its rate (C7.7).
 
-In the web mode `ha_host` and `ha_iphone` read otherwise: step 10 says how.
+Step 10 says more of `ha_host` and `ha_iphone`: the address is Home Assistant's as hera's nginx sees it, and the key may hold the name of the phone's pairing in place of its id.
 
 **The keychain item** holds the webhook's address: `https://<Home Assistant's LAN host>:8123/api/webhook/<agent_inbox_webhook_id>`, or `http://` on the LAN when Home Assistant serves no TLS. It is a secret, since it carries the id, so it is no key of `gateway.toml`: it is the generic-password item of hera's login keychain whose service is `agent-inbox-ha-webhook`, which the gateway reads once at its start through `/usr/bin/security find-generic-password -s agent-inbox-ha-webhook -w`, and which is therefore stored with `/usr/bin/security` on its access list, as the tag key is (C7.6; design §18). How the call travels is chosen there too, by two optional keys: `ha_webhook_pin`, the pin of this host's certificate for `https`, and `ha_webhook_http = true`, which plain `http` takes, with the risk that the gateway's README states.
 
