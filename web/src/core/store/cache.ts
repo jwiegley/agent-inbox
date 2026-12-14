@@ -348,6 +348,14 @@ export class Cache {
     return cursorOf(kept);
   }
 
+  // When a sync last confirmed the cache, by the page's clock: a page that
+  // reached hera's head, or a resync's replacement; null when none has, as
+  // in a new store and in one that was emptied.
+  async syncedAt(): Promise<number | null> {
+    const kept: unknown = await requested(this.#db.transaction(STORE).objectStore(STORE).get(SYNCED_AT));
+    return syncedAtOf(kept);
+  }
+
   // Where a writer that begins now stands: the cache's epoch and its cursor,
   // from one transaction. A store that holds no epoch, a new one or one that
   // was emptied, is given a new epoch here, so that no two caches ever have

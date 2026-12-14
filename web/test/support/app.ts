@@ -22,6 +22,9 @@ export const BUNDLE = "a".repeat(64);
 export const GONE = "a-page-that-is-gone";
 const DAY_MS = 86_400_000;
 
+// hera's answer to `GET /v1/items?state=open` while nothing is open and its log holds no event.
+export const NO_OPEN_ITEMS = { status: 200, json: { items: [], head: 0 } } as const;
+
 // What every app of a test stands on.
 export interface AppBench {
   f: ScriptedFetch;
@@ -58,6 +61,11 @@ export async function setUp(): Promise<AppBench> {
   const streams: StreamScript[] = [], streamOf: string[] = [];
   // hera takes every presence report (CC-16): a page that leaves the front says so.
   f.on("POST", "/v1/presence", { status: 204 });
+  // hera's open items, which an engine on a fresh cache reads before its
+  // first sync (net/sync.ts: no replay of the past): none, at a head of 0, so
+  // that the sync which follows is asked from 0 and brings whatever page a
+  // test scripts for it. A test that is about the open items scripts its own.
+  f.on("GET", "/v1/items", NO_OPEN_ITEMS);
   f.on("GET", "/v1/stream", (sent) => {
     const body = new StreamScript();
     streams.push(body);
