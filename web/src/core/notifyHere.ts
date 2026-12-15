@@ -24,27 +24,51 @@
 // after each update of its stream (`listed`: the stream model's
 // `listedItems`, the list's own rule for a row), and whether hera is heard
 // (`heard`: the engine's state is `live`). An item that is among the rows
-// now and was not at the update before has become a row. It raises ONE
+// now and was not at the update before has become a row. It raises a
 // notification when all of these hold:
 //
 // - the switch is on and the permission granted;
 // - the page has drawn its list before: the first rows the model is told
 //   of are what the page found at its load, and raise nothing;
-// - hera is heard as the row comes. The rows that a sync round brings, at
-//   the load, at a resync, and at a catch-up after the connection was lost
-//   or the page was hidden, come while the engine is not `live`: they are
-//   what the page found, however many, and raise nothing. Only an event of
-//   the live stream raises: the engine's while the page is shown, and while
-//   it is hidden the listener's (net/listen.ts), which the page follows the
-//   stream by for as long as the switch is on (below);
 // - the row did not come back by his own act within the page: an item this
 //   device had a write out to (the flow's `sending` and `queued` marks) no
 //   longer than OWN_ACT_MS before is his own: the next question of a form
 //   he answered a step of, a row his Undo gave back, one hera's refusal of
 //   his write gave back;
-// - he is not looking at the page (`looking` of the port: the document
-//   visible AND focused). A hidden tab, another window in front and the
-//   browser in the background are all not looking.
+// - he is looking at no page of the Inbox in this browser (below).
+//
+// When it raises. A row that comes while hera is heard, by an event of the
+// live stream, raises at once, ONE notification of its own. A row that a
+// catch-up brings, the sync after a connection that was lost or after the
+// page was hidden, is gathered until that round ends, when hera is heard
+// again (the lead's word of 2026-12-14: a background tab's stream is asked
+// anew often, and a row missed in a gap of two seconds is a hole). What the
+// round gathered and is a row still then raises: each a notification of its
+// own where they are CATCH_UP_MOST or fewer; and where they are more, ONE
+// notification for them all, of fixed words and their count and no word of
+// any session (`caughtUpCard`), under a tag of its own, so that a page
+// which finds twenty rows after a night raises one notification and not
+// twenty. Two rounds gather nothing: the first, before hera was ever heard
+// by this page, whose rows are what the page found at its load; and one
+// that went by a resync (`resynced`), whose rows are the open items anew.
+//
+// He is looking at no page. He looks at this page while its document is
+// visible AND has the focus (`looking` of the port). A hidden tab, another
+// window in front and the browser in the background are all not looking.
+// And he may be looking at another tab or window of the Inbox, where he
+// sees the row come: each page holds the lock `looking`, shared, for as
+// long as it is looked at (the port tells the model of each focus, blur and
+// change of visibility), and a page about to raise asks for that lock
+// alone, without waiting: it is free only while he looks at no page of
+// this browser, and only then does the page raise. Two pages that ask in the
+// same instant do not both find it free: the one that holds it for its
+// question raises, and the tag would have made one notification of the two.
+// A lock, and no word on
+// the tabs' channel, since a tab that is closed or dies says nothing, and
+// the browser lets its locks go for it. So with one tab looked at and one
+// hidden, nothing is raised; with none looked at, each tab that follows
+// the stream raises and the tag makes one notification of it; and when the
+// tab he looked at is closed, the next row raises.
 //
 // A hidden page. The engine gives its stream up while the page is hidden
 // (the design, 7.4), so a hidden page learned of no row. While the view is
@@ -52,14 +76,14 @@
 // to the stream (net/listen.ts; `InboxApp`), and hands the session each item
 // it brings (`InboxSession.peek`): the session keeps them, in their withheld
 // form and in memory alone, over the items it holds, and tells this model
-// the rows that come of the two. Nothing else of a hidden page changes: the
-// engine stands `hidden`, the session takes no change, nothing is read,
+// the rows that come of the two, with the listener's own word of whether
+// hera is heard: what its stream replays is gathered as a catch-up's rows
+// are, and what comes after is live. Nothing else of a hidden page changes:
+// the engine stands `hidden`, the session takes no change, nothing is read,
 // sent or stored. When the page is shown the engine syncs from where it
-// stood, and its events bring the session what the listener looked at: the
-// rows of that sync raise nothing, being a sync's, and the notifications
-// raised meanwhile stand until their items are opened or leave. A hidden
-// page raises nothing while another tab of the browser is shown, which is
-// then the one to raise or not (`elsewhere`).
+// stood, and its events bring the session what the listener looked at:
+// those rows are known already and raise nothing, and the notifications
+// raised meanwhile stand until their items are opened or leave.
 //
 // What it says (`hereCard`). For a personal item, what its row says: the
 // session's title, and the row's line as its body (`rowWords` of
@@ -84,8 +108,9 @@
 // more, answered here or elsewhere or gone, and when he opens the item
 // (`opened`). Each time hera is heard anew, those the page raised for items
 // that are rows no longer go too: a page loaded anew holds no memory of
-// what the page before it raised. And turning the switch off takes away
-// every one the page raised.
+// what the page before it raised. The one notification of a catch-up's many
+// rows goes when he looks at a page of the Inbox, this one or another. And
+// turning the switch off takes away every one the page raised.
 //
 // Nothing here is kept, logged or sent: a notification is handed to the
 // browser and to nothing else, and a fault of the browser's is handed to
@@ -93,6 +118,8 @@
 import { routePath } from "./app/routes";
 import * as L from "./lines";
 import { Cell } from "./observe";
+import { LOCK_LOOKING } from "./ports";
+import type { LockPort } from "./ports";
 import type { Permission } from "./push";
 import { rowWords } from "./stream/row";
 import type { Item } from "./wire/item";
@@ -117,6 +144,8 @@ export interface HerePort {
   requestPermission(): Promise<Permission>;
   // Whether he is looking at the page: the document is visible and has the focus.
   looking(): boolean;
+  // Tells `changed` each time that may have changed: a focus, a blur, a change of the document's visibility. The function returned ends it.
+  watch(changed: () => void): () => void;
   // Raises `card` through the page's registration.
   show(card: HereCard): Promise<void>;
   // Closes each notification the page raised (its data's mark) whose tag `gone` takes; a push's card is never closed.
@@ -128,12 +157,14 @@ export type HereView = "unsupported" | "off" | "on" | "blocked";
 
 // What the model is handed.
 // - port: the browser.
+// - locks: the browser's locks, shared by its tabs and windows: the lock `looking` says whether he looks at a page of the Inbox.
 // - kept: whether the switch is on, as this browser's settings now hold it.
 // - keep: keeps the switch, on or off, in those settings.
 // - now: the clock, in milliseconds.
 // - onFault: handed what a call of the port or a keep rejects with, and what a listener of the view throws.
 export interface HereDeps {
   port: HerePort;
+  locks: LockPort;
   kept: () => boolean;
   keep: (on: boolean) => Promise<void>;
   now: () => number;
@@ -146,6 +177,12 @@ export const OWN_ACT_MS = 60_000;
 // The most code points of a row's line that a notification's body carries.
 export const BODY_MAX = 500;
 
+// The most rows of one catch-up that raise a notification each: more raise one for them all.
+export const CATCH_UP_MOST = 3;
+
+// The tag of that one notification: the page's own word, which is no item's tag, so that it takes the place of none and of its own alone.
+export const CAUGHT_UP_TAG = "inbox-caught-up";
+
 // The notification of `item`, as the head of this file has it. A Positron
 // item's is made of the tag alone: nothing else of the item is read.
 export function hereCard(item: Item): HereCard {
@@ -156,23 +193,65 @@ export function hereCard(item: Item): HereCard {
   return { title, body: points.length > BODY_MAX ? points.slice(0, BODY_MAX).join("") : line ?? "", tag: item.tag, data };
 }
 
+// The one notification of the `count` rows a catch-up brought, where they
+// are more than CATCH_UP_MOST: the fixed title, the count in the client's
+// own words, and the stream's path, which a press on it opens. It holds no
+// word of any item or session, a Positron one's or another's.
+export function caughtUpCard(count: number): HereCard {
+  return { title: L.notificationTitle, body: L.newItemsWaiting(count), tag: CAUGHT_UP_TAG, data: { path: routePath({ name: "stream" }), by: BY_PAGE } };
+}
+
 export class HereNotifier {
   // What Settings draws. Only this model sets it.
   readonly view: Cell<HereView>;
 
   readonly #deps: HereDeps;
-  // The rows the model was last told of, each item's id with its tag; null before the first.
+  // The rows the model was last told of, each item's id with its tag; null before the first. And the items themselves, as the session
+  // holds them, a Positron item's withheld: what a round's end makes its notifications of.
   #rows: Map<string, string> | null = null;
+  #latest: readonly Item[] = [];
   // Whether hera is heard.
   #live = false;
+  // The ids of the items that became rows since hera was last heard, which the round's end raises for; null in a round that raises
+  // nothing: the first, before hera was ever heard by this page, and one that went by a resync.
+  #gathered: Set<string> | null = null;
   // When this device last had a write out to each item, by id, for OWN_ACT_MS. Memory only, ids alone.
   readonly #own = new Map<string, number>();
+  // Whether he is looking at this page, as the port last said; and what lets the lock `looking` go, null while the page asks for none.
+  #lookedAt = false;
+  #letGo: (() => void) | null = null;
+  // Settles once every hold of the lock this page asked for has ended.
+  #released: Promise<void> = Promise.resolve();
+  // The questions of whether he looks at another page, each after the one before it.
+  #asking: Promise<void> = Promise.resolve();
+  // Ends the port's telling of a look that changed.
+  #unwatch: () => void = () => undefined;
+  #closed = false;
 
   constructor(deps: HereDeps) {
     this.#deps = deps;
     this.view = new Cell(this.#viewNow());
     // The page's registration is known a moment after its start: the switch is drawn from then, where Settings stands open already.
     void deps.port.known.then(() => this.look(), () => undefined);
+    try {
+      this.#unwatch = deps.port.watch(() => this.#looked());
+    } catch (error) {
+      this.#fault(error);
+    }
+    this.#looked();
+  }
+
+  // The end of the model, with its session: the port is heard no more, the lock `looking` is let go, and nothing more is raised.
+  close(): void {
+    if (this.#closed) return;
+    this.#closed = true;
+    try {
+      this.#unwatch();
+    } catch (error) {
+      this.#fault(error);
+    }
+    this.#letGo?.();
+    this.#letGo = null;
   }
 
   // Turns the switch on. It is called from the press, and from nowhere
@@ -218,26 +297,41 @@ export class HereNotifier {
     }
   }
 
-  // Whether hera is heard, at each change of the engine's state. Heard
-  // anew, the notifications the page raised for items that are rows no
-  // longer are taken away.
+  // Whether hera is heard, at each change of the engine's state, and of a
+  // hidden page's listener. Heard no more, a round begins that gathers what
+  // becomes a row; the round before she was first heard gathers nothing.
+  // Heard anew, the
+  // notifications the page raised for items that are rows no longer are
+  // taken away, and what the round gathered raises, as the head of this
+  // file has it.
   heard(live: boolean): void {
     if (live === this.#live) return;
     this.#live = live;
+    if (!live) {
+      // She was heard until now: what the round that begins brings is a catch-up's.
+      this.#gathered = new Set();
+      return;
+    }
+    const gathered = this.#gathered;
+    this.#gathered = null;
     const rows = this.#rows;
-    if (!live || rows === null || !this.#raises()) return;
+    if (rows === null || !this.#raises()) return;
     const tags = new Set(rows.values());
-    this.#close((tag) => !tags.has(tag));
+    this.#close((tag) => tag !== CAUGHT_UP_TAG && !tags.has(tag));
+    if (gathered !== null && gathered.size > 0) this.#raiseCaughtUp(gathered);
+  }
+
+  // The round that runs went by a resync: its rows are the open items anew, and it raises nothing.
+  resynced(): void {
+    if (!this.#live) this.#gathered = null;
   }
 
   // The rows the Inbox lists now, after an update of the stream, and the
   // ids of the items this device has a write out to (`acting`). What became
-  // a row raises its notification, and what is a row no more loses its own,
-  // as the head of this file has it. `elsewhere` says that another tab of
-  // the browser is shown, which a hidden page learns as it listens (the
-  // session's `peek`): what comes is then that tab's to raise or not, and
-  // this page raises nothing for it.
-  listed(rows: readonly Item[], acting: Iterable<string>, elsewhere: boolean = false): void {
+  // a row raises its notification, at once while hera is heard and at the
+  // round's end otherwise, and what is a row no more loses its own, as the
+  // head of this file has it.
+  listed(rows: readonly Item[], acting: Iterable<string>): void {
     const now = this.#deps.now();
     for (const [id, at] of this.#own) if (now - at > OWN_ACT_MS) this.#own.delete(id);
     // His own acts are kept past the update that lets a write go: the row a write gives back comes in that update or seconds after it.
@@ -247,6 +341,7 @@ export class HereNotifier {
     const next = new Map<string, string>();
     for (const item of rows) next.set(item.id, item.tag);
     this.#rows = next;
+    this.#latest = rows;
     // The first rows are what the page found at its load.
     if (was === null || !this.#raises()) return;
 
@@ -254,15 +349,85 @@ export class HereNotifier {
     for (const [id, tag] of was) if (!next.has(id)) left.add(tag);
     if (left.size > 0) this.#close((tag) => left.has(tag));
 
-    if (!this.#live) return;
     const came = rows.filter((item) => !was.has(item.id) && !this.#own.has(item.id));
-    if (came.length === 0 || elsewhere || this.#looking()) return;
-    for (const item of came) this.#raise(item);
+    if (came.length === 0) return;
+    if (!this.#live) {
+      // A catch-up's rows wait for the round's end; a round that raises nothing gathers none.
+      if (this.#gathered !== null) for (const item of came) this.#gathered.add(item.id);
+      return;
+    }
+    this.#unlessSeen(() => came.filter((item) => this.#rows?.has(item.id) === true).flatMap((item) => this.#cardOf(item)));
   }
 
   // He opened the item whose tag is `tag`: its notification is taken away.
   opened(tag: string): void {
     if (this.#raises()) this.#close((one) => one === tag);
+  }
+
+  // What a round gathered raises at its end: for each that is a row still,
+  // a notification of its own; for more than CATCH_UP_MOST, one for them
+  // all. The rows are those the session last told: an item it holds, by the
+  // id it was gathered under.
+  #raiseCaughtUp(gathered: ReadonlySet<string>): void {
+    const items = this.#latest.filter((item) => gathered.has(item.id));
+    this.#unlessSeen(() => {
+      const rows = items.filter((item) => this.#rows?.has(item.id) === true);
+      return rows.length > CATCH_UP_MOST ? [caughtUpCard(rows.length)] : rows.flatMap((item) => this.#cardOf(item));
+    });
+  }
+
+  // Raises what `cards` makes, unless he is looking at a page of the Inbox:
+  // at this one, which the port says at once, or at another tab or window
+  // of the browser, which the lock `looking` says, asked without waiting. It
+  // is free only while no page is looked at. The cards are made once that
+  // is known, so that a row which left meanwhile raises nothing. A browser
+  // whose locks cannot be asked is taken as one with no other page.
+  #unlessSeen(cards: () => HereCard[]): void {
+    // His look is read again here, whatever the port told of it: a hold of this page's own that outlived his look would answer for another's.
+    this.#looked();
+    if (this.#lookedAt) return;
+    // One question at a time: a second one of this page's own would find the lock held by the first, and read that as another page's look.
+    this.#asking = this.#asking.then(async () => {
+      // Nor is it asked before this page's own hold, let go as he looked away, has ended.
+      await this.#released;
+      let unseen = true;
+      try {
+        unseen = await this.#deps.locks.request(LOCK_LOOKING, { mode: "exclusive", ifAvailable: true }, async (granted) => granted);
+      } catch {
+        // No other page is known of.
+      }
+      if (!unseen || this.#closed || !this.#raises() || this.#lookingNow()) return;
+      for (const card of cards()) this.#show(card);
+    }).catch((error: unknown) => this.#fault(error));
+  }
+
+  // The port's word that his look may have changed. While he looks at this
+  // page it holds the lock `looking`, shared, and lets it go when he looks
+  // away; and as he comes to look at it, the one notification of a
+  // catch-up's many rows is taken away.
+  #looked(): void {
+    if (this.#closed) return;
+    const at = this.#lookingNow();
+    if (at === this.#lookedAt) return;
+    this.#lookedAt = at;
+    if (!at) {
+      this.#letGo?.();
+      this.#letGo = null;
+      return;
+    }
+    let letGo: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      letGo = resolve;
+    });
+    this.#letGo = letGo;
+    try {
+      // Held until he looks away; a hold that is granted after that is let go as it is granted.
+      const request = this.#deps.locks.request(LOCK_LOOKING, { mode: "shared" }, () => held).catch((error: unknown) => this.#fault(error));
+      this.#released = Promise.all([this.#released, request]).then(() => undefined);
+    } catch (error) {
+      this.#fault(error);
+    }
+    if (this.#raises()) this.#close((tag) => tag === CAUGHT_UP_TAG);
   }
 
   // Whether the page raises notifications now: the browser has them, the switch is on, and the permission is granted.
@@ -285,7 +450,7 @@ export class HereNotifier {
   }
 
   // Whether he is looking at the page. A browser that cannot say is taken as one he is looking at: nothing is raised.
-  #looking(): boolean {
+  #lookingNow(): boolean {
     try {
       return this.#deps.port.looking();
     } catch (error) {
@@ -294,9 +459,19 @@ export class HereNotifier {
     }
   }
 
-  #raise(item: Item): void {
+  // The notification of `item`, as a list of one; of none where it cannot be made, an item whose tag is out of form, which is told.
+  #cardOf(item: Item): HereCard[] {
     try {
-      this.#deps.port.show(hereCard(item)).catch((error: unknown) => this.#fault(error));
+      return [hereCard(item)];
+    } catch (error) {
+      this.#fault(error);
+      return [];
+    }
+  }
+
+  #show(card: HereCard): void {
+    try {
+      this.#deps.port.show(card).catch((error: unknown) => this.#fault(error));
     } catch (error) {
       this.#fault(error);
     }

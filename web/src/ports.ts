@@ -618,10 +618,14 @@ export function browserPush(registration: Promise<WorkerRegistration | null> | n
 // visible and has the focus.
 interface HereWindow {
   readonly Notification?: { readonly permission: Permission; requestPermission(): Promise<Permission> } | undefined;
+  addEventListener?(type: string, listener: () => void): void;
+  removeEventListener?(type: string, listener: () => void): void;
 }
 interface HereDocument {
   readonly visibilityState: string;
   hasFocus(): boolean;
+  addEventListener?(type: string, listener: () => void): void;
+  removeEventListener?(type: string, listener: () => void): void;
 }
 
 // The browser's side of the notifications a loaded page raises by itself,
@@ -641,6 +645,9 @@ interface HereDocument {
 //   says it at that moment. A hidden tab is not visible; a window behind
 //   another, and a browser that is not the application in front, have no
 //   focus.
+// - watch: the model is told at the window's `focus` and `blur` and at the
+//   document's `visibilitychange`, the three at which `looking` may change;
+//   what is returned ends the telling.
 // - show: the card is raised by the page's registration
 //   (`showNotification`), with its body, its tag and its data and nothing
 //   else, so that a press on it is the worker's to answer, as a press on a
@@ -670,6 +677,17 @@ export function browserHere(registration: Promise<WorkerRegistration | null> | n
     permission: () => (notifications === undefined ? "default" : notifications.permission),
     requestPermission: () => (notifications === undefined ? Promise.resolve("default") : notifications.requestPermission()),
     looking: () => doc.visibilityState === "visible" && doc.hasFocus(),
+    watch: (changed) => {
+      const told = (): void => changed();
+      win.addEventListener?.("focus", told);
+      win.addEventListener?.("blur", told);
+      doc.addEventListener?.("visibilitychange", told);
+      return () => {
+        win.removeEventListener?.("focus", told);
+        win.removeEventListener?.("blur", told);
+        doc.removeEventListener?.("visibilitychange", told);
+      };
+    },
     show: async (card) => {
       const held = await made;
       if (held === null || held.showNotification === undefined) throw new Error("no service worker is registered");

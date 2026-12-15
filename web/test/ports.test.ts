@@ -1185,6 +1185,31 @@ describe("the page's own notifications as a port (J224)", () => {
     expect(port.looking()).toBe(false);
   });
 
+  // The model is told at each event that may change whether he looks: the window's focus and blur, and the document's change of visibility.
+  it("theModelIsToldAtAFocusABlurAndAChangeOfVisibilityUntilItEndsTheTelling", () => {
+    const heard = new Map<string, Set<() => void>>();
+    const target = (prefix: string) => ({
+      addEventListener: (type: string, listener: () => void): void => void (heard.get(prefix + type) ?? heard.set(prefix + type, new Set()).get(prefix + type)!).add(listener),
+      removeEventListener: (type: string, listener: () => void): void => void heard.get(prefix + type)?.delete(listener),
+    });
+    const fire = (name: string): void => {
+      for (const listener of [...heard.get(name) ?? []]) listener();
+    };
+    const port = browserHere(Promise.resolve(registrationOf().registration), { ...notifications(), ...target("window ") }, { ...doc("visible", true), ...target("document ") })!;
+    let told = 0;
+    const end = port.watch(() => {
+      told += 1;
+    });
+    expect([...heard.keys()].sort()).toEqual(["document visibilitychange", "window blur", "window focus"]);
+    for (const name of ["window focus", "window blur", "document visibilitychange"]) fire(name);
+    expect(told).toBe(3);
+    end();
+    for (const name of ["window focus", "window blur", "document visibilitychange"]) fire(name);
+    expect([told, [...heard.values()].map((listeners) => listeners.size)]).toEqual([3, [0, 0, 0]]);
+    // A window and a document that hear no events are watched by nothing, and end nothing.
+    expect(browserHere(Promise.resolve(registrationOf().registration), notifications(), doc("visible", true))!.watch(() => undefined)()).toBeUndefined();
+  });
+
   it("aCardIsRaisedByTheRegistrationWithItsBodyItsTagAndItsDataAndNothingElse", async () => {
     const { registration, shown } = registrationOf();
     const port = browserHere(Promise.resolve(registration), notifications(), doc("hidden", false))!;

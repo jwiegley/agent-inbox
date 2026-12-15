@@ -364,6 +364,8 @@ describe("the lines this client composes", () => {
     expect(L.documentTitle(null)).toBe("Inbox");
     expect(L.documentTitle(0)).toBe("Inbox");
     expect(L.documentTitle(9)).toBe("(9) Inbox");
+    // The one notification of a catch-up's many rows (J224): their count and the client's own words.
+    expect([L.newItemsWaiting(4), L.newItemsWaiting(120)]).toEqual(["4 new items are waiting", "120 new items are waiting"]);
     expect([L.documentTitle(9, L.positronItem), L.documentTitle(0, L.positronItem), L.documentTitle(null, L.positronItem)]).toEqual(["(9) Positron item", "Positron item", "Positron item"]);
     expect(L.notSentHeraRefused(502)).toBe("Not sent: hera refused (502)");
     // An answer that did not go, named as the strip named it in its hold, with why; and one whose call got no reply.

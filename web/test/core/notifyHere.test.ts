@@ -13,14 +13,14 @@
 import { describe, expect, it } from "vitest";
 import { routeToldByWorker } from "../../src/core/app/routes";
 import * as L from "../../src/core/lines";
-import { BODY_MAX, BY_PAGE, HereNotifier, OWN_ACT_MS, hereCard } from "../../src/core/notifyHere";
+import { BODY_MAX, BY_PAGE, CATCH_UP_MOST, CAUGHT_UP_TAG, HereNotifier, OWN_ACT_MS, caughtUpCard, hereCard } from "../../src/core/notifyHere";
 import type { HereCard, HerePort, HereView } from "../../src/core/notifyHere";
 import { DEFAULT_SETTINGS } from "../../src/core/store/settings";
 import type { Item } from "../../src/core/wire/item";
 import { FALLBACK_TITLE, onClick } from "../../src/sw/push";
 import { TestClock, settle } from "../support/clock";
 import { T0 } from "../support/keys";
-import { TestChannel, closableTab } from "../support/locks";
+import { TestChannel, TestLocks, closableTab } from "../support/locks";
 import { refusal } from "../support/pages";
 import { CONNECTION, COUNTS, H, H2, NOTICE, PERMISSION, POLL, POLL_TAG, POSITRON, STREAM, accepted, answerOf, answerOfDevice, bench, bodyOf, cancelled, change, displayed,
   fetchedPositron, frame, gate, hold, holdOf, live, page, queued, readOf, recordsOf, sample, sending, sentTo, show, until } from "../support/session";
@@ -66,6 +66,25 @@ class FakeHere implements HerePort {
     return this.atPage;
   }
 
+  // The model's own listener of a look that may have changed, and how many such listeners stand.
+  #changed: (() => void) | null = null;
+  watching = 0;
+
+  watch(changed: () => void): () => void {
+    this.#changed = changed;
+    this.watching += 1;
+    return () => {
+      this.#changed = null;
+      this.watching -= 1;
+    };
+  }
+
+  // He comes to look at the page, or looks away from it: the document says so, and the model is told, as at a focus or a blur.
+  look(at: boolean): void {
+    this.atPage = at;
+    this.#changed?.();
+  }
+
   show(card: HereCard): Promise<void> {
     this.calls.push("show " + card.tag);
     if (this.failShow) return Promise.reject(new Error("no active worker"));
@@ -95,14 +114,16 @@ function other(n: number, over: Partial<Item> = {}): Item {
 }
 
 // The model alone: its switch is a variable of the test's, and the clock the test's too.
-function alone(port: FakeHere = new FakeHere(), on: boolean = true): { model: HereNotifier; port: FakeHere; clock: TestClock; kept: boolean[]; faults: unknown[]; isOn: () => boolean } {
+// `locks` is the browser's: a second model made over the same ones is another tab of it.
+function alone(port: FakeHere = new FakeHere(), on: boolean = true, locks: TestLocks = new TestLocks()): { model: HereNotifier; port: FakeHere; clock: TestClock; kept: boolean[];
+  faults: unknown[]; isOn: () => boolean; locks: TestLocks } {
   const clock = new TestClock(T0), kept: boolean[] = [], faults: unknown[] = [];
   let held = on;
-  const model = new HereNotifier({ port, kept: () => held, keep: async (next) => {
+  const model = new HereNotifier({ port, locks: locks.port(), kept: () => held, keep: async (next) => {
     kept.push(next);
     held = next;
   }, now: clock.now, onFault: (error) => void faults.push(error) });
-  return { model, port, clock, kept, faults, isOn: () => held };
+  return { model, port, clock, kept, faults, isOn: () => held, locks };
 }
 
 // The model with the page's list drawn (`rows`) and hera heard.
@@ -171,7 +192,7 @@ describe("what a notification of the page says (J224)", () => {
 });
 
 describe("the switch (J224)", () => {
-  it("itIsOffUntilHeTurnsItOnAndItsSettingIsOffInARecordHeNeverChanged", () => {
+  it("itIsOffUntilHeTurnsItOnAndItsSettingIsOffInARecordHeNeverChanged", async () => {
     expect(DEFAULT_SETTINGS.notify_here).toBe(false);
     const { model, port } = alone(new FakeHere(), false);
     expect([model.view.get(), port.calls]).toEqual(["off", []]);
@@ -203,7 +224,9 @@ describe("the switch (J224)", () => {
     model.look();
     const asked = port.asked;
     model.listed([sample(POLL), other(1)], []);
+    await settle();
     model.listed([other(1)], []);
+    await settle();
     model.opened(other(1).tag);
     expect([model.view.get(), port.calls, port.asked - asked]).toEqual(["blocked", [], 0]);
     // And one that is asked for again (reset in the browser) reads off until he presses.
@@ -220,8 +243,10 @@ describe("the switch (J224)", () => {
     await model.turnOn();
     await model.turnOff();
     model.listed([sample(POLL)], []);
+    await settle();
     model.heard(true);
     model.listed([sample(POLL), other(1)], []);
+    await settle();
     model.opened(POLL_TAG);
     expect([model.view.get(), kept, port.calls, port.asked]).toEqual(["unsupported", [], [], 0]);
   });
@@ -237,14 +262,17 @@ describe("the switch (J224)", () => {
       });
       const { model } = alone(port, true);
       model.listed([sample(POLL)], []);
+      await settle();
       model.heard(true);
       model.listed([sample(POLL), other(1)], []);
+      await settle();
       expect([model.view.get(), port.calls], String(registered)).toEqual(["unsupported", []]);
       port.supported = registered;
       tell();
       await settle();
       expect(model.view.get(), String(registered)).toBe(registered ? "on" : "unsupported");
       model.listed([sample(POLL), other(1), other(2)], []);
+      await settle();
       expect(port.raised.map((card) => card.tag), String(registered)).toEqual(registered ? [other(2).tag] : []);
     }
   });
@@ -253,23 +281,28 @@ describe("the switch (J224)", () => {
     // Off: the rows are followed, and nothing is raised or closed.
     const off = alone(new FakeHere(), false);
     off.model.listed([sample(POLL)], []);
+    await settle();
     off.model.heard(true);
     off.model.listed([sample(POLL), other(1)], []);
+    await settle();
     off.model.listed([other(1)], []);
+    await settle();
     off.model.opened(other(1).tag);
     expect([off.port.calls, off.port.asked]).toEqual([[], 0]);
     // Turned on now, what is a row already raises nothing: only what comes from here on.
     await off.model.turnOn();
     off.model.listed([other(1), other(2)], []);
+    await settle();
     expect(off.port.tags).toEqual([other(2).tag]);
     // Turned off, the switch is kept off and every notification the page raised goes.
     await off.model.turnOff();
     expect([off.model.view.get(), off.kept, off.port.tags, off.port.calls.at(-1)]).toEqual(["off", [true, false], [], "close " + other(2).tag]);
     off.model.listed([other(1), other(2), other(3)], []);
+    await settle();
     expect(off.port.tags).toEqual([]);
   });
 
-  it("theViewFollowsTheSettingsAsAnotherTabWroteThem", () => {
+  it("theViewFollowsTheSettingsAsAnotherTabWroteThem", async () => {
     const made = alone(new FakeHere(), false);
     const views: HereView[] = [];
     made.model.view.subscribe((view) => void views.push(view));
@@ -282,64 +315,178 @@ describe("the switch (J224)", () => {
 });
 
 describe("what raises a notification, and what takes it away (J224)", () => {
-  it("aNewRowRaisesOneAndTheRowsFoundAtTheLoadRaiseNone", () => {
+  it("aNewRowRaisesOneAndTheRowsFoundAtTheLoadRaiseNone", async () => {
     const { model, port } = alone();
     // The first rows the page drew, of its cache and then of its first sync: none raises, hera heard or not.
     model.listed([sample(POLL), sample(NOTICE)], []);
+    await settle();
     model.listed([sample(POLL), sample(NOTICE), sample(PERMISSION)], []);
+    await settle();
     model.heard(true);
     expect(port.raised).toEqual([]);
     // A row that comes while hera is heard: one notification, of that item.
     const came = other(1);
     model.listed([sample(POLL), sample(NOTICE), sample(PERMISSION), came], []);
+    await settle();
     expect(port.raised).toEqual([hereCard(came)]);
     // The same rows told again, and a row that merely changes, raise nothing more.
     model.listed([sample(POLL), sample(NOTICE), sample(PERMISSION), came], []);
+    await settle();
     model.listed([sample(POLL), sample(NOTICE), sample(PERMISSION), { ...came, rev: came.rev + 1, ask: "Question 1, asked again?" }], []);
+    await settle();
     expect(port.raised).toHaveLength(1);
     // Two that come in one update raise one each.
     model.listed([sample(POLL), sample(NOTICE), sample(PERMISSION), came, other(2), other(3)], []);
+    await settle();
     expect(port.raised.map((card) => card.tag)).toEqual([came.tag, other(2).tag, other(3).tag]);
   });
 
-  it("aModelThatIsFirstToldItsRowsWhileHeraIsHeardRaisesNoneOfThem", () => {
+  it("aModelThatIsFirstToldItsRowsWhileHeraIsHeardRaisesNoneOfThem", async () => {
     const { model, port } = alone();
     model.heard(true);
     model.listed([sample(POLL), other(1)], []);
+    await settle();
     expect(port.calls).toEqual([]);
   });
 
-  it("theRowsOfAResyncAndOfACatchUpRaiseNone", () => {
+  // The lead's word of 2026-12-14: a row that a catch-up brings after a lost connection raises too, since a background tab's stream is asked
+  // anew often and a row missed in a gap of two seconds is a hole. It raises when the round ends, hera heard again, where it is a row still.
+  it("theRowsOfACatchUpRaiseWhenTheRoundEndsEachItsOwnWhereTheyAreThreeOrFewer", async () => {
     const { model, port } = drawn();
-    // hera is lost: what the next round brings is what the page found, however many.
     model.heard(false);
     model.listed([sample(POLL), other(1), other(2)], []);
-    model.listed([other(1), other(2), other(3)], []);
+    model.listed([sample(POLL), other(1), other(2), other(3), other(4)], []);
+    // One of them leaves before the round ends: it was a row for no moment he could have been told of.
+    model.listed([sample(POLL), other(1), other(2), other(3)], []);
+    await settle();
+    expect(port.raised, "while the round runs").toEqual([]);
     model.heard(true);
-    expect(port.raised).toEqual([]);
-    // Heard again, the next one raises.
-    model.listed([other(1), other(2), other(3), other(4)], []);
-    expect(port.raised.map((card) => card.tag)).toEqual([other(4).tag]);
+    await settle();
+    expect(port.raised).toEqual([hereCard(other(1)), hereCard(other(2)), hereCard(other(3))]);
+    expect(CATCH_UP_MOST).toBe(3);
+    // Heard again, the next one raises at once; and a round that brings nothing raises nothing.
+    model.listed([sample(POLL), other(1), other(2), other(3), other(5)], []);
+    await settle();
+    model.heard(false);
+    model.heard(true);
+    await settle();
+    expect(port.raised.map((card) => card.tag)).toEqual([other(1).tag, other(2).tag, other(3).tag, other(5).tag]);
   });
 
-  it("heIsLookingRaisesNoneAndAHiddenOrUnfocusedPageRaises", () => {
+  // More than three: ONE notification for them all, of fixed words and their count, with no word of any session, under a tag of its own.
+  it("moreThanThreeRowsOfOneCatchUpRaiseOneNotificationOfFixedWordsAndTheirCount", async () => {
+    const { model, port } = drawn();
+    model.heard(false);
+    model.listed([sample(POLL), other(1), other(2), sample(POSITRON), other(3), other(4)], []);
+    model.heard(true);
+    await settle();
+    expect(port.raised).toEqual([{ title: "Agent inbox", body: "5 new items are waiting", tag: "inbox-caught-up", data: { path: "/stream", by: "page" } }]);
+    expect([caughtUpCard(5), CAUGHT_UP_TAG, L.newItemsWaiting(12)]).toEqual([port.raised[0], "inbox-caught-up", "12 new items are waiting"]);
+    const spelt = JSON.stringify(port.raised);
+    for (const word of ["session-", "Question", "ares-pipeline", ...POSITRON_WORDS]) expect(spelt.includes(word), word).toBe(false);
+    // A press on it opens the stream, by the worker's one handler.
+    const posted: unknown[] = [];
+    await onClick(port.raised[0]!.data, { origin: "https://inbox.vulcan.lan", windows: async () => [{ url: "https://inbox.vulcan.lan/settings", focused: false, visible: true,
+      post: (message: unknown) => void posted.push(message), focus: async () => undefined }], open: () => Promise.reject(new Error("opened a window")) });
+    expect(routeToldByWorker(posted[0])).toEqual({ name: "stream" });
+    // It is no item's: hera heard anew does not take it for a row that left, and a row that leaves takes only its own.
+    model.heard(false);
+    model.listed([sample(POLL), other(1), other(2), sample(POSITRON), other(3)], []);
+    model.heard(true);
+    await settle();
+    expect(port.tags).toEqual(["inbox-caught-up"]);
+    // It goes when he looks at the page.
+    port.look(true);
+    expect(port.tags).toEqual([]);
+    // And the next catch-up of many raises one again, under the same tag.
+    port.look(false);
+    await settle();
+    model.heard(false);
+    model.listed([sample(POLL), other(1), other(2), sample(POSITRON), other(3), other(5), other(6), other(7), other(8)], []);
+    model.heard(true);
+    await settle();
+    expect(port.raised.map((card) => [card.tag, card.body])).toEqual([["inbox-caught-up", "5 new items are waiting"], ["inbox-caught-up", "4 new items are waiting"]]);
+  });
+
+  it("theFirstRoundAndOneThatWentByAResyncRaiseNothing", async () => {
+    // The first: hera was never heard by this page, and what its sync brings is what it found at its load, cache and all.
+    const { model, port } = alone();
+    model.listed([sample(POLL)], []);
+    model.heard(false);
+    model.listed([sample(POLL), other(1), other(2)], []);
+    model.heard(true);
+    await settle();
+    expect(port.raised).toEqual([]);
+    // A round that went by a resync: the open items anew, whatever a page of it had brought before the resync.
+    model.heard(false);
+    model.listed([sample(POLL), other(1), other(2), other(3)], []);
+    model.resynced();
+    model.listed([other(1), other(2), other(3), other(4), other(5)], []);
+    model.heard(true);
+    await settle();
+    expect(port.raised).toEqual([]);
+    // The round after it is a catch-up again; a resync told while hera is heard is of no round and changes nothing.
+    model.resynced();
+    model.heard(false);
+    model.listed([other(1), other(2), other(3), other(4), other(5), other(6)], []);
+    model.heard(true);
+    await settle();
+    expect(port.raised.map((card) => card.tag)).toEqual([other(6).tag]);
+  });
+
+  it("aCatchUpsRowsOfHisOwnActAndOnesHeIsLookingAtAsTheRoundEndsRaiseNothing", async () => {
+    const { model, port } = drawn([sample(POLL), other(1)]);
+    // His own answer, sent while hera was lost and refused as she is heard again: the row is back, and is his.
+    model.heard(false);
+    model.listed([sample(POLL)], [other(1).id]);
+    model.listed([sample(POLL), other(1), other(2)], []);
+    model.heard(true);
+    await settle();
+    expect(port.raised.map((card) => card.tag)).toEqual([other(2).tag]);
+    // He looks at the page as the round ends: he sees its rows come.
+    model.heard(false);
+    model.listed([sample(POLL), other(1), other(2), other(3)], []);
+    port.look(true);
+    model.heard(true);
+    await settle();
+    expect(port.raised).toHaveLength(1);
+    port.look(false);
+    await settle();
+    // A row that leaves in the moment between the round's end and the answer of whether he looks elsewhere raises nothing; nor does one
+    // that comes live and leaves in that moment.
+    model.heard(false);
+    model.listed([sample(POLL), other(1), other(2), other(3), other(4)], []);
+    model.heard(true);
+    model.listed([sample(POLL), other(1), other(2), other(3)], []);
+    await settle();
+    model.listed([sample(POLL), other(1), other(2), other(3), other(5)], []);
+    model.listed([sample(POLL), other(1), other(2), other(3)], []);
+    await settle();
+    expect([port.raised.length, port.tags]).toEqual([1, [other(2).tag]]);
+  });
+
+  it("heIsLookingRaisesNoneAndAHiddenOrUnfocusedPageRaises", async () => {
     const { model, port } = drawn();
     // Visible and focused: he sees the row come.
     port.atPage = true;
     model.listed([sample(POLL), other(1)], []);
+    await settle();
     expect(port.raised).toEqual([]);
     // Not looking, which is all the port says of a hidden tab, a window behind another and a browser in the background: the next one raises.
     port.atPage = false;
     model.listed([sample(POLL), other(1), other(2)], []);
+    await settle();
     expect(port.raised.map((card) => card.tag)).toEqual([other(2).tag]);
     // The row he saw come raises nothing later for having been seen.
     model.listed([sample(POLL), other(1), other(2)], []);
+    await settle();
     expect(port.raised).toHaveLength(1);
     // A browser that cannot say whether he looks is taken as one he looks at.
     port.looking = () => {
       throw new Error("no document");
     };
     model.listed([sample(POLL), other(1), other(2), other(3)], []);
+    await settle();
     expect(port.raised).toHaveLength(1);
   });
 
@@ -347,35 +494,46 @@ describe("what raises a notification, and what takes it away (J224)", () => {
     const { model, port, clock } = drawn([sample(POLL), other(1)]);
     // His press: the row leaves under this device's write.
     model.listed([other(1)], [POLL]);
+    await settle();
     // The write is let go and the row is back, as a new version, seconds later: his own act's.
     await clock.advance(5_000);
     model.listed([other(1), sample(POLL, { rev: 9, ask: "The form's next question?" })], []);
+    await settle();
     expect(port.raised).toEqual([]);
     // It leaves again, answered elsewhere, and comes back inside the minute of his write: still his.
     model.listed([other(1)], []);
+    await settle();
     await clock.advance(OWN_ACT_MS - 5_000);
     model.listed([other(1), sample(POLL)], []);
+    await settle();
     expect(port.raised).toEqual([]);
     // Past it, a coming back is news.
     model.listed([other(1)], []);
+    await settle();
     await clock.advance(1);
     model.listed([other(1), sample(POLL)], []);
+    await settle();
     expect(port.raised.map((card) => card.tag)).toEqual([POLL_TAG]);
     // A write that stays out, as an answer in the outbox, is his for as long as it is out, and a minute past it.
     model.listed([sample(POLL)], [other(1).id]);
+    await settle();
     await clock.advance(10 * OWN_ACT_MS);
     model.listed([sample(POLL)], [other(1).id]);
+    await settle();
     await clock.advance(OWN_ACT_MS);
     model.listed([sample(POLL), other(1)], []);
+    await settle();
     expect(port.raised).toHaveLength(1);
   });
 
-  it("itIsTakenAwayWhenItsItemIsARowNoMoreAndWhenHeOpensIt", () => {
+  it("itIsTakenAwayWhenItsItemIsARowNoMoreAndWhenHeOpensIt", async () => {
     const { model, port } = drawn();
     model.listed([sample(POLL), other(1), other(2)], []);
+    await settle();
     expect(port.tags).toEqual([other(1).tag, other(2).tag]);
     // The item is a row no more: answered here or elsewhere, or gone.
     model.listed([sample(POLL), other(2)], []);
+    await settle();
     expect([port.tags, port.calls.at(-1)]).toEqual([[other(2).tag], "close " + other(1).tag]);
     // He opens the other.
     model.opened(other(2).tag);
@@ -383,16 +541,18 @@ describe("what raises a notification, and what takes it away (J224)", () => {
     // Rows that stay ask for nothing to be closed.
     const asked = port.asked;
     model.listed([sample(POLL), other(2)], []);
+    await settle();
     expect(port.asked).toBe(asked);
   });
 
-  it("heardAnewItTakesAwayWhatAnEarlierPageRaisedForItemsThatAreRowsNoLonger", () => {
+  it("heardAnewItTakesAwayWhatAnEarlierPageRaisedForItemsThatAreRowsNoLonger", async () => {
     const port = new FakeHere();
     // What the page before this one raised, which this page has no memory of.
     port.shown.set(other(1).tag, hereCard(other(1)));
     port.shown.set(other(2).tag, hereCard(other(2)));
     const { model } = alone(port);
     model.listed([sample(POLL), other(2)], []);
+    await settle();
     expect(port.calls).toEqual([]);
     model.heard(true);
     expect([port.tags, port.calls]).toEqual([[other(2).tag], ["close " + other(1).tag]]);
@@ -407,17 +567,134 @@ describe("what raises a notification, and what takes it away (J224)", () => {
     port.failShow = true;
     model.listed([sample(POLL), other(1)], []);
     await settle();
+    await settle();
     expect(faults.map((error) => (error as Error).message)).toEqual(["no active worker"]);
     port.failShow = false;
     port.closeWhere = () => {
       throw new Error("no registration");
     };
     model.listed([sample(POLL)], []);
+    await settle();
     model.listed([sample(POLL), other(2)], []);
+    await settle();
     expect([faults.length, port.tags]).toEqual([2, [other(2).tag]]);
     // An item whose tag is out of form raises nothing, and tells.
     model.listed([sample(POLL), other(2), other(3, { tag: "not-a-tag" })], []);
+    await settle();
     expect([faults.length, faults[2] instanceof RangeError, port.tags]).toEqual([3, true, [other(2).tag]]);
+  });
+});
+
+// The lead's word of 2026-12-14: a notification is raised only when he is looking at NO page of the Inbox in this browser. Each page holds
+// the lock `looking` while it is looked at, and a page about to raise asks for it alone. Two models over one browser's locks are two tabs.
+describe("he is looking at no page of the Inbox in this browser (J224)", () => {
+  // Two tabs of one browser, each with its list drawn and hera heard.
+  function tabs(): { a: ReturnType<typeof alone>; b: ReturnType<typeof alone>; locks: TestLocks } {
+    const locks = new TestLocks();
+    const a = alone(new FakeHere(), true, locks), b = alone(new FakeHere(), true, locks);
+    for (const tab of [a, b]) {
+      tab.model.listed([sample(POLL)], []);
+      tab.model.heard(true);
+    }
+    return { a, b, locks };
+  }
+  // A row comes to both tabs, as hera's stream brings it to each.
+  async function comes(both: readonly ReturnType<typeof alone>[], rows: Item[]): Promise<void> {
+    for (const tab of both) tab.model.listed(rows, []);
+    await settle();
+  }
+
+  it("withOneTabLookedAtAndOneHiddenNothingIsRaised", async () => {
+    const { a, b, locks } = tabs();
+    a.port.look(true);
+    await settle();
+    expect(locks.held("looking")).toEqual({ exclusive: 0, shared: 1 });
+    await comes([a, b], [sample(POLL), other(1)]);
+    expect([a.port.raised, b.port.raised, locks.held("looking")]).toEqual([[], [], { exclusive: 0, shared: 1 }]);
+    // Nor at the end of a catch-up in the tab he does not look at.
+    b.model.heard(false);
+    b.model.listed([sample(POLL), other(1), other(2)], []);
+    b.model.heard(true);
+    await settle();
+    expect(b.port.raised).toEqual([]);
+  });
+
+  it("withNoTabLookedAtEachTabRaisesUnderTheOneTagAndNeitherKeepsTheLock", async () => {
+    const { a, b, locks } = tabs();
+    await comes([a], [sample(POLL), other(1)]);
+    await comes([b], [sample(POLL), other(1)]);
+    expect([a.port.raised, b.port.raised]).toEqual([[hereCard(other(1))], [hereCard(other(1))]]);
+    expect(locks.held("looking")).toEqual({ exclusive: 0, shared: 0 });
+    // Two rows in one turn of one tab: each of its questions waits for the one before it, and both raise.
+    a.model.listed([sample(POLL), other(1), other(2)], []);
+    a.model.listed([sample(POLL), other(1), other(2), other(3)], []);
+    await settle();
+    expect(a.port.raised.map((card) => card.tag)).toEqual([other(1).tag, other(2).tag, other(3).tag]);
+    // Both tabs told in the same instant: the one whose question holds the lock raises, which is one notification all the same.
+    await comes([a, b], [sample(POLL), other(1), other(2), other(3), other(4)]);
+    expect([...a.port.raised, ...b.port.raised].filter((card) => card.tag === other(4).tag).length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("whenTheTabHeLookedAtIsClosedOrLookedAwayFromTheNextRowRaises", async () => {
+    const { a, b, locks } = tabs();
+    a.port.look(true);
+    await settle();
+    await comes([a, b], [sample(POLL), other(1)]);
+    expect(b.port.raised).toEqual([]);
+    // He looks away from it, at another application: the next row raises, in each tab.
+    a.port.look(false);
+    await settle();
+    expect(locks.held("looking")).toEqual({ exclusive: 0, shared: 0 });
+    await comes([b], [sample(POLL), other(1), other(2)]);
+    expect(b.port.raised.map((card) => card.tag)).toEqual([other(2).tag]);
+    // He looks at it again, and the tab is closed: its model ends, the lock is let go, and the next row raises in the tab that is left.
+    a.port.look(true);
+    await settle();
+    await comes([b], [sample(POLL), other(1), other(2), other(3)]);
+    expect([b.port.raised.length, locks.held("looking").shared]).toEqual([1, 1]);
+    a.model.close();
+    await settle();
+    expect([locks.held("looking"), a.port.watching]).toEqual([{ exclusive: 0, shared: 0 }, 0]);
+    await comes([b], [sample(POLL), other(1), other(2), other(3), other(4)]);
+    expect(b.port.raised.map((card) => card.tag)).toEqual([other(2).tag, other(4).tag]);
+    // A model that is closed raises nothing more, and holds no lock whatever its port says.
+    a.port.atPage = false;
+    a.model.listed([sample(POLL), other(1), other(2), other(3), other(4), other(5)], []);
+    a.port.look(true);
+    await settle();
+    expect([a.port.raised, locks.held("looking").shared]).toEqual([[], 0]);
+  });
+
+  // A blur the port never told of: his look is read again as a row comes, and the page's own hold, let go then, does not answer for another page's.
+  it("aHoldThatOutlivedHisLookIsLetGoBeforeThePageAsks", async () => {
+    const { a, locks } = tabs();
+    a.port.look(true);
+    await settle();
+    expect(locks.held("looking").shared).toBe(1);
+    a.port.atPage = false;
+    a.model.listed([sample(POLL), other(1)], []);
+    await settle();
+    expect([a.port.raised.map((card) => card.tag), locks.held("looking")]).toEqual([[other(1).tag], { exclusive: 0, shared: 0 }]);
+  });
+
+  it("theLockIsHeldForAsLongAsHeLooksHoweverFastHisLookChanges", async () => {
+    const { a, locks } = tabs();
+    expect(a.port.watching).toBe(1);
+    a.port.look(true);
+    a.port.look(false);
+    a.port.look(true);
+    await settle();
+    expect(locks.held("looking")).toEqual({ exclusive: 0, shared: 1 });
+    a.port.look(true);
+    a.port.look(false);
+    await settle();
+    expect(locks.held("looking")).toEqual({ exclusive: 0, shared: 0 });
+    // A page he is looking at as its model is made holds it from the first.
+    const port = new FakeHere();
+    port.atPage = true;
+    alone(port, true, locks);
+    await settle();
+    expect(locks.held("looking")).toEqual({ exclusive: 0, shared: 1 });
   });
 });
 
@@ -430,6 +707,7 @@ describe("the session raises them of its own list (J224)", () => {
     b.session.setVisible(true);
     b.session.connectionChanged("syncing", CONNECTION);
     await b.session.changed(page(STREAM));
+    await settle();
     b.session.connectionChanged("live", CONNECTION);
     await settle();
     return b;
@@ -443,7 +721,9 @@ describe("the session raises them of its own list (J224)", () => {
     // Off: stream-basic synced and a row come live raise nothing.
     await live(b);
     await b.session.changed(page(STREAM));
+    await settle();
     await b.session.changed(frame(other(1)));
+    await settle();
     expect(port.calls).toEqual([]);
   });
 
@@ -453,9 +733,11 @@ describe("the session raises them of its own list (J224)", () => {
     expect([b.session.notify?.view.get(), port.raised]).toEqual(["on", []]);
     const came = other(1);
     await b.session.changed(frame(came));
+    await settle();
     expect(port.raised).toEqual([{ title: "session-1", body: "Question 1?", tag: came.tag, data: { path: "/item/" + came.tag, by: "page" } }]);
     // A later version of the row it is raises nothing more.
     await b.session.changed(frame({ ...came, seq: came.seq + 50, rev: came.rev + 1 }));
+    await settle();
     expect(port.raised).toHaveLength(1);
     expect(b.faults).toEqual([]);
   });
@@ -466,8 +748,11 @@ describe("the session raises them of its own list (J224)", () => {
     // What a steward says, a question for its terminal alone, and an item out of the stream: none is a row (J123, J125).
     const base = other(1);
     await b.session.changed(frame({ ...base, asker: { ...base.asker, steward: "nix-steward" } }));
+    await settle();
     await b.session.changed(frame(other(2, { marks: { ...other(2).marks, needs_pane: "Answer at the terminal" } })));
+    await settle();
     await b.session.changed(frame(other(3, { stream: null, state: "answered" })));
+    await settle();
     expect(port.calls).toEqual([]);
   });
 
@@ -478,12 +763,15 @@ describe("the session raises them of its own list (J224)", () => {
     b.session.connectionChanged("backoff", CONNECTION);
     b.session.connectionChanged("syncing", CONNECTION);
     await b.session.changed(page([other(1)]));
+    await settle();
     b.session.connectionChanged("resyncing", CONNECTION);
     await b.session.changed(page([...STREAM, other(1), other(2)], { resynced: true }));
+    await settle();
     b.session.connectionChanged("connecting", CONNECTION);
     b.session.connectionChanged("live", CONNECTION);
     expect(port.raised).toEqual([]);
     await b.session.changed(frame(other(3)));
+    await settle();
     expect(port.raised.map((card) => card.tag)).toEqual([other(3).tag]);
   });
 
@@ -492,9 +780,11 @@ describe("the session raises them of its own list (J224)", () => {
     const b = await notifying(port);
     port.atPage = true;
     await b.session.changed(frame(other(1)));
+    await settle();
     expect(port.raised).toEqual([]);
     port.atPage = false;
     await b.session.changed(frame(other(2)));
+    await settle();
     expect(port.raised.map((card) => card.tag)).toEqual([other(2).tag]);
   });
 
@@ -503,8 +793,10 @@ describe("the session raises them of its own list (J224)", () => {
     const b = await notifying(port);
     // The Positron poll leaves and comes again, live, served with its words as hera may serve one; the session keeps it withheld.
     await b.session.changed(frame(sample(POSITRON, { seq: 3000, rev: 2, stream: null, state: "answered" })));
+    await settle();
     await b.clock.advance(1);
     await b.session.changed(frame({ ...fetchedPositron("SHARD CONTEXT WORDS"), seq: 3001, rev: 3 }));
+    await settle();
     expect(port.raised).toEqual([{ title: "Agent inbox", body: "Positron item", tag: POSITRON_TAG, data: { path: "/item/" + POSITRON_TAG, by: "page" } }]);
     const spelt = JSON.stringify([port.raised, port.calls]);
     for (const word of POSITRON_WORDS) expect(spelt.includes(word), word).toBe(false);
@@ -519,6 +811,7 @@ describe("the session raises them of its own list (J224)", () => {
     await b.session.swipeAnswer(show(sample(POLL)), "1", false);
     const answerId = String(bodyOf(sentTo(b.f, "POST", answerOf(POLL))[0]!).answer_id);
     await b.session.changed(frame(sample(POLL, { seq: 3000, rev: 2, state: "held", stream: null })));
+    await settle();
     await b.clock.advance(4_000);
     await b.session.changed(change({ items: [POLL], snapshots: [sample(POLL, { seq: 3002, rev: 3, ask: "And the second file?", display_digest: "2".repeat(64),
       answer: answerOfDevice(answerId, { state: "sent", code: "chosen", text: "File (2) only", at: "2026-11-07T22:20:08.000Z" }) })],
@@ -547,6 +840,7 @@ describe("the session raises them of its own list (J224)", () => {
     expect([port.calls, b.faults]).toEqual([[], []]);
     // The same three while he is away prove the rule is of his act and not of his looking: a row that comes by no act of his raises.
     await b.session.changed(frame(other(1)));
+    await settle();
     expect(port.raised.map((card) => card.tag)).toEqual([other(1).tag]);
   });
 
@@ -554,10 +848,13 @@ describe("the session raises them of its own list (J224)", () => {
     const port = new FakeHere();
     const b = await notifying(port);
     await b.session.changed(frame(other(1)));
+    await settle();
     await b.session.changed(frame(other(2)));
+    await settle();
     expect(port.tags).toEqual([other(1).tag, other(2).tag]);
     // Answered elsewhere: out of the stream.
     await b.session.changed(frame(other(1, { seq: 4000, rev: 2, stream: null, state: "answered" })));
+    await settle();
     expect(port.tags).toEqual([other(2).tag]);
     // He opens the other on its screen.
     await b.session.markOpened(other(2).id);
@@ -579,17 +876,21 @@ describe("the session raises them of its own list (J224)", () => {
     for (const b of [a, second]) {
       b.session.setVisible(true);
       await b.session.changed(page(STREAM));
+      await settle();
       b.session.connectionChanged("live", CONNECTION);
     }
     expect([port.raised, other2.raised]).toEqual([[], []]);
     await a.session.changed(frame(other(1)));
+    await settle();
     await second.session.changed(frame(other(1)));
+    await settle();
     expect([port.raised.map((card) => card.tag), other2.raised.map((card) => card.tag)]).toEqual([[other(1).tag], [other(1).tag]]);
     // Off again, from the second tab: kept, and read by the first.
     await second.session.notify?.turnOff();
     await settle();
     expect([(await a.settings.read()).notify_here, a.session.notify?.view.get()]).toEqual([false, "off"]);
     await a.session.changed(frame(other(2)));
+    await settle();
     expect(port.raised).toHaveLength(1);
   });
 });
@@ -604,6 +905,7 @@ describe("a hidden page's peeked items raise and close its notifications (J224)"
     b.session.setVisible(true);
     b.session.connectionChanged("syncing", CONNECTION);
     await b.session.changed(page(STREAM));
+    await settle();
     b.session.connectionChanged("live", CONNECTION);
     await settle();
     b.session.setVisible(false);
@@ -624,20 +926,23 @@ describe("a hidden page's peeked items raise and close its notifications (J224)"
     const port = new FakeHere();
     const b = await hidden(port);
     const before = await standing(b), asked = askedOf(b);
-    // The replay of the listener's stream: what a sync would have found raises nothing.
-    b.session.peek(other(1), false);
+    // The replay of the listener's stream, what came in the gap since the engine gave its stream up: gathered until the replay is over, and
+    // raised then, as a catch-up's row is.
+    b.session.peek(other(1));
     await settle();
     expect(port.raised).toEqual([]);
-    // Heard live, a row that comes raises one, with its row's words.
     b.session.peekHeard(true);
-    b.session.peek(other(2), true);
     await settle();
-    expect(port.raised).toEqual([{ title: "session-2", body: "Question 2?", tag: other(2).tag, data: { path: "/item/" + other(2).tag, by: "page" } }]);
+    expect(port.raised.map((card) => card.tag)).toEqual([other(1).tag]);
+    // Heard live, a row that comes raises at once, with its row's words.
+    b.session.peek(other(2));
+    await settle();
+    expect(port.raised[1]).toEqual({ title: "session-2", body: "Question 2?", tag: other(2).tag, data: { path: "/item/" + other(2).tag, by: "page" } });
     // A later snapshot of the row it is raises nothing more; nor does an earlier one that comes late.
-    b.session.peek(other(2, { seq: other(2).seq + 9, rev: 5 }), true);
-    b.session.peek(other(2, { seq: other(2).seq - 1, stream: null }), true);
+    b.session.peek(other(2, { seq: other(2).seq + 9, rev: 5 }));
+    b.session.peek(other(2, { seq: other(2).seq - 1, stream: null }));
     await settle();
-    expect([port.raised.length, port.tags]).toEqual([1, [other(2).tag]]);
+    expect([port.raised.length, port.tags]).toEqual([2, [other(1).tag, other(2).tag]]);
     // The session holds, shows and stores what it did, and asked hera nothing: no cell moved, no item was read, nothing was written.
     expect(await standing(b)).toBe(before);
     expect([askedOf(b), b.session.stored(other(1).id), b.session.stored(other(2).id), b.faults]).toEqual([asked, null, null, []]);
@@ -648,24 +953,20 @@ describe("a hidden page's peeked items raise and close its notifications (J224)"
     const port = new FakeHere();
     const b = await hidden(port);
     b.session.peekHeard(true);
-    b.session.peek(other(1), true);
-    b.session.peek(other(2), true);
+    b.session.peek(other(1));
+    b.session.peek(other(2));
     await settle();
     expect(port.tags).toEqual([other(1).tag, other(2).tag]);
-    b.session.peek(other(1, { seq: other(1).seq + 50, rev: 2, stream: null, state: "answered" }), true);
+    b.session.peek(other(1, { seq: other(1).seq + 50, rev: 2, stream: null, state: "answered" }));
     await settle();
     expect([port.tags, port.calls.at(-1)]).toEqual([[other(2).tag], "close " + other(1).tag]);
     // And a row the page knew before it was hidden, answered elsewhere meanwhile, is a row no more for what comes after.
-    b.session.peek(sample(POLL, { seq: 5000, rev: 2, stream: null, state: "answered" }), true);
+    b.session.peek(sample(POLL, { seq: 5000, rev: 2, stream: null, state: "answered" }));
     await settle();
-    b.session.peek(sample(POLL, { seq: 5001, rev: 3 }), true);
+    b.session.peek(sample(POLL, { seq: 5001, rev: 3 }));
     await settle();
     expect(port.raised.map((card) => card.tag)).toEqual([other(1).tag, other(2).tag, POLL_TAG]);
-    // One that leaves and is back within one turn of the stream's frames was a row throughout: nothing is closed and nothing raised.
-    b.session.peek(other(2, { seq: other(2).seq + 60, rev: 3, stream: null, state: "answered" }), true);
-    b.session.peek(other(2, { seq: other(2).seq + 61, rev: 4 }), true);
-    await settle();
-    expect([port.raised.length, port.tags]).toEqual([3, [other(2).tag, POLL_TAG]]);
+    expect(port.tags).toEqual([other(2).tag, POLL_TAG]);
   });
 
   // Condition 2: a Positron item that arrives while hidden. Its row is known and its notification is the fixed one; nothing the page keeps
@@ -677,10 +978,10 @@ describe("a hidden page's peeked items raise and close its notifications (J224)"
     const before = await standing(b), asked = askedOf(b);
     b.session.peekHeard(true);
     // The Positron poll left, and comes anew with every word hera could send of it.
-    b.session.peek(sample(POSITRON, { seq: 6000, rev: 2, stream: null, state: "answered" }), true);
+    b.session.peek(sample(POSITRON, { seq: 6000, rev: 2, stream: null, state: "answered" }));
     await settle();
     const loud: Item = { ...fetchedPositron("SHARD CONTEXT WORDS"), seq: 6001, rev: 3, command: { text: "rm -rf shard", warning: null, clipped: false } };
-    b.session.peek(loud, true);
+    b.session.peek(loud);
     await settle();
     expect(port.raised).toEqual([{ title: "Agent inbox", body: "Positron item", tag: POSITRON_TAG, data: { path: "/item/" + POSITRON_TAG, by: "page" } }]);
     const after = await standing(b);
@@ -697,54 +998,68 @@ describe("a hidden page's peeked items raise and close its notifications (J224)"
     b.session.setVisible(true);
     b.session.connectionChanged("live", CONNECTION);
     b.session.peekHeard(true);
-    b.session.peek(other(1), true);
+    b.session.peek(other(1));
     await settle();
     expect(port.calls).toEqual([]);
     // Nor is it kept for later: the next update of the stream's own rows, live and looked away from, knows nothing of it.
     await b.session.changed(change({ counts: { ...COUNTS, unread: COUNTS.unread + 1 } }));
+    await settle();
     expect([port.calls, displayed(b).includes(other(1).id)]).toEqual([[], false]);
     // With the switch off a peek is followed and nothing is raised.
     const off = new FakeHere();
     const quiet = await bench({ here: off });
     quiet.session.setVisible(true);
     await quiet.session.changed(page(STREAM));
+    await settle();
     quiet.session.setVisible(false);
     quiet.session.peekHeard(true);
-    quiet.session.peek(other(1), true);
+    quiet.session.peek(other(1));
     await settle();
     expect([off.calls, off.asked]).toEqual([[], 0]);
     const bare = await bench();
     bare.session.peekHeard(true);
-    bare.session.peek(other(1), true);
+    bare.session.peek(other(1));
     bare.session.peekEnded();
     await settle();
     expect(bare.faults).toEqual([]);
   });
 
-  // With another tab of the browser shown, that tab is the one to raise or not: this hidden one raises nothing, and follows the rows.
-  it("aHiddenPageRaisesNothingWhileAnotherTabOfTheBrowserIsShown", async () => {
-    const port = new FakeHere();
-    const b = await hidden(port);
-    const tab = closableTab(b.locks);
-    // The other tab is shown: it holds the lock `front`, shared, as every visible tab does (net/presence.ts).
-    let hide: () => void = () => undefined;
-    const held = tab.port.request("front", { mode: "shared" }, () => new Promise<void>((resolve) => {
-      hide = resolve;
-    }));
+  // The lead's addition 8, over the session: with a page of the Inbox looked at in another tab or window of the browser, a hidden page
+  // raises nothing; once that page is looked at no more, the next row raises.
+  it("aHiddenPageRaisesNothingWhileHeLooksAtAnotherPageOfTheBrowser", async () => {
+    const port = new FakeHere(), channel = new TestChannel();
+    const b = await hidden(port, { channel });
+    // The other tab: a session of its own over the same browser's locks and database, shown, and looked at.
+    const front = new FakeHere();
+    const other2 = await bench({ db: b.db, here: front, channel, locks: b.locks });
+    other2.session.setVisible(true);
+    await other2.session.changed(page(STREAM));
+    other2.session.connectionChanged("live", CONNECTION);
+    front.look(true);
     await settle();
-    expect(b.locks.held("front")).toEqual({ exclusive: 0, shared: 1 });
+    expect(b.locks.held("looking")).toEqual({ exclusive: 0, shared: 1 });
     b.session.peekHeard(true);
-    b.session.peek(other(1), true);
+    b.session.peek(other(1));
+    await other2.session.changed(frame(other(1)));
     await settle();
-    expect([port.raised, b.locks.held("front")]).toEqual([[], { exclusive: 0, shared: 1 }]);
-    // That tab is hidden too: the next row is this one's to raise, and the one it followed meanwhile raises nothing late.
-    hide();
-    await held;
-    b.session.peek(other(2), true);
+    expect([port.raised, front.raised]).toEqual([[], []]);
+    // He looks away from that page: the next row is raised by both, under the one tag.
+    front.look(false);
     await settle();
-    expect(port.raised.map((card) => card.tag)).toEqual([other(2).tag]);
-    // The question held the lock no longer than it took to answer.
-    expect(b.locks.held("front")).toEqual({ exclusive: 0, shared: 0 });
+    b.session.peek(other(2));
+    await settle();
+    await other2.session.changed(frame(other(2)));
+    await settle();
+    expect([port.raised.map((card) => card.tag), front.raised.map((card) => card.tag)]).toEqual([[other(2).tag], [other(2).tag]]);
+    // That tab's session ends while he looks at it, as at its close: the lock is let go with it, and the hidden page raises again.
+    front.look(true);
+    await settle();
+    await other2.session.close();
+    await settle();
+    expect(b.locks.held("looking")).toEqual({ exclusive: 0, shared: 0 });
+    b.session.peek(other(3));
+    await settle();
+    expect(port.raised.map((card) => card.tag)).toEqual([other(2).tag, other(3).tag]);
   });
 
   // Condition 4: shown again, nothing is raised for a row the page knew or raised for, and the notifications raised meanwhile stand
@@ -753,9 +1068,9 @@ describe("a hidden page's peeked items raise and close its notifications (J224)"
     const port = new FakeHere();
     const b = await hidden(port);
     b.session.peekHeard(true);
-    b.session.peek(other(1), true);
-    b.session.peek(other(2), true);
-    b.session.peek(other(5), true);
+    b.session.peek(other(1));
+    b.session.peek(other(2));
+    b.session.peek(other(5));
     await settle();
     expect(port.tags).toEqual([other(1).tag, other(2).tag, other(5).tag]);
     // The page is shown: the listening ends, and the engine begins its sync from where it stood.
@@ -764,29 +1079,57 @@ describe("a hidden page's peeked items raise and close its notifications (J224)"
     b.session.connectionChanged("syncing", CONNECTION);
     // A change that brings no item, before the sync's page: the rows the listener made are not taken for rows that left.
     await b.session.changed(change({ counts: { ...COUNTS, unread: COUNTS.unread + 2 } }));
+    await settle();
     expect([port.tags, port.raised.length]).toEqual([[other(1).tag, other(2).tag, other(5).tag], 3]);
     // The sync's page brings what the listener looked at, one of them answered elsewhere since, and one not at all, as where the round went by
     // a resync and hera lists the item no longer: its rows raise nothing, being a sync's, and once the engine is heard the peeked items are
-    // let go, so that the one the sync never brought is a row no more.
+    // let go, so that the one the sync never brought is a row no more. A row the listener never saw, which the sync brings, is a catch-up's:
+    // it raises when the round ends, the page being shown and not looked at.
     await b.session.changed(page([other(1), other(2, { seq: other(2).seq + 20, rev: 2, stream: null, state: "answered" }), other(3)]));
+    await settle();
     b.session.connectionChanged("connecting", CONNECTION);
     b.session.connectionChanged("live", CONNECTION);
     await settle();
-    expect([port.tags, port.raised.length]).toEqual([[other(1).tag], 3]);
+    expect([port.tags, port.raised.map((card) => card.tag)]).toEqual([[other(1).tag, other(3).tag], [other(1).tag, other(2).tag, other(5).tag, other(3).tag]]);
     expect(displayed(b).filter((id) => [other(1).id, other(2).id, other(3).id].includes(id)).sort()).toEqual([other(1).id, other(3).id].sort());
     // Live again and looked away from, the next row raises as before; a peek that was still waiting when the listening ended is not told.
     await b.session.changed(frame(other(4)));
-    expect(port.raised.map((card) => card.tag)).toEqual([other(1).tag, other(2).tag, other(5).tag, other(4).tag]);
+    await settle();
+    expect(port.raised.map((card) => card.tag)).toEqual([other(1).tag, other(2).tag, other(5).tag, other(3).tag, other(4).tag]);
     expect(b.faults).toEqual([]);
   });
 
-  it("aPeekStillWaitingWhenTheListeningEndsIsNotTold", async () => {
+  // The listener's stream is asked anew often: what one of its streams replays, the rows of the gap, raises as a catch-up's rows do, three
+  // each of their own and more as one; and a page that opened hidden, which hera was never heard by, raises nothing for its first replay.
+  it("whatAListenersStreamReplaysRaisesAsACatchUpAndItsFirstReplayOnAPageNeverHeardRaisesNothing", async () => {
     const port = new FakeHere();
     const b = await hidden(port);
     b.session.peekHeard(true);
-    b.session.peek(other(1), true);
-    b.session.peekEnded();
+    // The stream ends, and the next one replays five rows of the gap before hera is heard again.
+    b.session.peekHeard(false);
+    for (const n of [1, 2, 3, 4, 5]) b.session.peek(other(n));
     await settle();
     expect(port.raised).toEqual([]);
+    b.session.peekHeard(true);
+    await settle();
+    expect(port.raised).toEqual([{ title: "Agent inbox", body: "5 new items are waiting", tag: "inbox-caught-up", data: { path: "/stream", by: "page" } }]);
+    // Shown and looked at, the one notification of them goes.
+    b.session.peekEnded();
+    b.session.setVisible(true);
+    port.look(true);
+    expect(port.tags).toEqual([]);
+
+    // A page that opened hidden on the cache of an earlier visit: its listener's first replay is what the page finds, and raises nothing.
+    const cold = new FakeHere();
+    const opened = await bench({ here: cold, snapshot: { cursor: 1001, items: STREAM, counts: COUNTS, health: null, roster: null, syncedAt: T0 - 60_000 } });
+    await opened.session.saveSettings({ ...opened.session.settings.get(), notify_here: true });
+    opened.session.connectionChanged("hidden", CONNECTION);
+    for (const n of [1, 2]) opened.session.peek(other(n));
+    opened.session.peekHeard(true);
+    await settle();
+    expect(cold.raised).toEqual([]);
+    opened.session.peek(other(3));
+    await settle();
+    expect(cold.raised.map((card) => card.tag)).toEqual([other(3).tag]);
   });
 });

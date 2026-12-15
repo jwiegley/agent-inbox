@@ -407,13 +407,14 @@ describe("the start (7.3, 7.4)", () => {
     expect(f.requests.slice(3).map((sent) => new TextDecoder().decode(sent.body))).toEqual(Array(2).fill('{"foreground":false,"touched_at":null}'));
   });
 
-  // J224, over the engine itself (core/notifyHere.ts): the page's own notifications are raised for what the live stream brings, and for nothing a sync
-  // round brings, the first one and the one that follows a hiding. The app hands each pairing's session the port the page's start made.
-  it("thePageRaisesANotificationForARowOfTheLiveStreamAndForNoneASyncBrings", async () => {
+  // J224, over the engine itself (core/notifyHere.ts): the page's own notifications are raised for what the live stream brings and, when
+  // the round ends, for what a catch-up brings after the page was away; and for nothing its first sync brings. The app hands each pairing's
+  // session the port the page's start made.
+  it("thePageRaisesANotificationForARowOfTheLiveStreamAndOfACatchUpAndForNoneItsFirstSyncBrings", async () => {
     await pairedAs(DEVICE, await testKey());
     await new SettingsStore(db).write({ ...DEFAULT_SETTINGS, quick_replies: [], notify_here: true });
     const raised: { title: string; body: string; tag: string; data: unknown }[] = [];
-    const herePort: HerePort = { supported: true, known: Promise.resolve(), permission: () => "granted", requestPermission: async () => "granted", looking: () => false,
+    const herePort: HerePort = { supported: true, known: Promise.resolve(), permission: () => "granted", requestPermission: async () => "granted", looking: () => false, watch: () => () => undefined,
       show: async (card) => void raised.push(card), closeWhere: async () => undefined };
     f.on("GET", "/v1/sync", ONE_ITEM());
     const app = makeApp({ herePort });
@@ -428,12 +429,14 @@ describe("the start (7.3, 7.4)", () => {
     const came = session.stored(YESNO)!;
     expect(session.stream.listedItems.map((item) => item.id).sort()).toEqual([POLL, YESNO]);
     expect(raised).toEqual([{ title: came.asker.title, body: came.ask, tag: came.tag, data: { path: "/item/" + came.tag, by: "page" } }]);
-    // Hidden, the engine gives its stream up (7.4): shown again, what its sync brings is what the page found, and raises nothing.
+    // Hidden, the engine gives its stream up (7.4), and the page's listener hears of nothing: shown again, what the engine's sync brings is
+    // a catch-up's row, which raises when the round ends, hera heard again (the page is shown and not looked at).
     app.setVisible(false);
     f.on("GET", "/v1/sync", page({ events: [itemEvent(1003, "clio-notice")], next: 1003, head: 1003 }));
     app.setVisible(true);
     await settle();
-    expect([app.syncState.get(), session.stream.listedItems.length, raised.length]).toEqual([{ name: "live" }, 3, 1]);
+    expect([app.syncState.get(), session.stream.listedItems.length, raised.map((card) => card.tag)])
+      .toEqual([{ name: "live" }, 3, [came.tag, decodeItem(parseJson(fixture("clio-notice"))).tag]]);
     // And a page that is handed no port has no model.
     await setUp();
     await pairedAs(DEVICE, await testKey());
@@ -453,7 +456,7 @@ describe("the start (7.3, 7.4)", () => {
     function browser(): { port: HerePort; standing: Map<string, unknown>; raised: string[]; permit: (state: "default" | "granted" | "denied") => void } {
       const standing = new Map<string, unknown>(), raised: string[] = [];
       let permission: "default" | "granted" | "denied" = "granted";
-      const port: HerePort = { supported: true, known: Promise.resolve(), permission: () => permission, requestPermission: async () => permission, looking: () => false,
+      const port: HerePort = { supported: true, known: Promise.resolve(), permission: () => permission, requestPermission: async () => permission, looking: () => false, watch: () => () => undefined,
         show: async (card) => {
           raised.push(card.tag);
           standing.set(card.tag, card);
@@ -523,6 +526,27 @@ describe("the start (7.3, 7.4)", () => {
       expect([[...session.stream.orderedIds].sort(), session.stored(YESNO)?.state]).toEqual([[POLL, notice.id].sort(), "answered"]);
       // Nothing was raised anew for what the sync brought, and the one that stood stands.
       expect([here.raised, [...here.standing.keys()], faults]).toEqual([[came.tag, notice.tag], [notice.tag], []]);
+    });
+
+    // A background tab's stream is asked anew often. What the next stream replays, the rows of the gap, raises once its replay is over
+    // (the lead's word of 2026-12-14: a row missed in a gap of two seconds is a hole).
+    it("aListenersStreamThatEndsIsAskedAgainAndTheRowsOfTheGapRaiseWhenItsReplayIsOver", async () => {
+      const here = browser();
+      const app = await liveWith(here.port, true);
+      app.setVisible(false);
+      await settle();
+      streams[1]!.push(COUNTS_FRAME);
+      await settle();
+      streams[1]!.end();
+      await settle();
+      await clock.advance(1_000);
+      expect(since()).toEqual(["/v1/stream?after=1001", "/v1/stream?after=1001"]);
+      streams[2]!.push(sseOf(itemEvent(1002, "prose-yesno")));
+      await settle();
+      expect(here.raised).toEqual([]);
+      streams[2]!.push(COUNTS_FRAME);
+      await settle();
+      expect([here.raised, app.syncState.get(), await cache.cursor()]).toEqual([[decodeItem(parseJson(fixture("prose-yesno"))).tag], { name: "hidden" }, 1001]);
     });
 
     // Condition 3: with the switch off, with the permission not granted, and with no port at all, hidden is what it is today: the one

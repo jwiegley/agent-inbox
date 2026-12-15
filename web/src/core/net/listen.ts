@@ -29,8 +29,9 @@
 // `_send_live`: the counts and the health "follow the replay"): so what
 // comes before a stream's first `counts` frame, or before its first comment,
 // is what the page would have found at a sync, and is reported as not live;
-// what comes after is reported as live. Only a live arrival raises a
-// notification, as only an event of the engine's live stream does.
+// what comes after is reported as live. A live arrival raises its
+// notification at once, and a replay's rows are gathered and raised when
+// the replay is over, as a catch-up's are (core/notifyHere.ts).
 //
 // A stream that ends is asked again after reconnect.ts's delay, as the
 // engine's is, with no sync between: nothing is kept that a sync would

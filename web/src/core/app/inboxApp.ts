@@ -935,7 +935,7 @@ export class InboxApp {
     // of the device's, and from the cursor the cache holds as it starts. It hands the session each item it brings, and nothing else.
     const listener = session.notify === null ? null : new StreamListener({
       client, now: this.#fn.now, setTimeout: this.#fn.setTimeout, clearTimeout: this.#fn.clearTimeout, sleep: this.#fn.sleep,
-      cursor: () => cache.cursor(), onItem: (item, live) => session.peek(item, live), onHeard: (live) => session.peekHeard(live),
+      cursor: () => cache.cursor(), onItem: (item) => session.peek(item), onHeard: (live) => session.peekHeard(live),
     });
     const mirrors = [
       // The switch of the page's own notifications, or the browser's permission as the session last read it, changed: a hidden page begins

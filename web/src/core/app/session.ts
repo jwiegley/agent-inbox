@@ -207,7 +207,6 @@ import type { Endpoint } from "../net/endpoints";
 import { PresenceVoice } from "../net/presence";
 import type { Connection, SyncChange, SyncState } from "../net/sync";
 import { Cell } from "../observe";
-import { LOCK_FRONT } from "../ports";
 import type { ChannelPort, LockPort } from "../ports";
 import { PositronRowFetch, ROW_FETCH_PACE_MS } from "../positron/rowFetch";
 import { PositronTextCache } from "../positron/textCache";
@@ -425,9 +424,6 @@ export class InboxSession {
   readonly #peeked = new PeekedItems();
   // The list's rule for a row, applied to the items held with the peeked ones over them: made at the first peek.
   #peekModel: StreamModel | null = null;
-  // The peeks told to `notify`, each after the one before it; and the count that ends those still waiting when the listening ends.
-  #peeking: Promise<void> = Promise.resolve();
-  #peekRound = 0;
   // The Positron copies of the rows on screen, with their text, by item id: memory only.
   readonly rowCopies = new Cell<ReadonlyMap<string, Item>>(new Map());
   // The stream's passing line, which whoever sets it shows for 2 s: `tick` ends it.
@@ -488,7 +484,6 @@ export class InboxSession {
   readonly #settingsStore: SettingsStore;
   // The channel between the browser's tabs, on which a write of the settings' record is told.
   readonly #channel: ChannelPort;
-  readonly #locks: LockPort;
   // How many writes of the settings' record this session has on their way.
   #keeping = 0;
   readonly #now: () => number;
@@ -588,7 +583,6 @@ export class InboxSession {
     this.#cache = deps.cache;
     this.#settingsStore = deps.settings;
     this.#channel = deps.channel;
-    this.#locks = deps.locks;
     this.#now = () => now();
     this.#deviceId = deps.deviceId;
     this.#timeZone = deps.timeZone;
@@ -617,7 +611,7 @@ export class InboxSession {
     this.stream.whole = (item) => this.#wholeOf(item);
     const here = deps.here ?? null;
     this.notify = here === null ? null : new HereNotifier({
-      port: here, kept: () => this.settings.get().notify_here, keep: (on) => this.saveSettings({ ...this.settings.get(), notify_here: on }),
+      port: here, locks: deps.locks, kept: () => this.settings.get().notify_here, keep: (on) => this.saveSettings({ ...this.settings.get(), notify_here: on }),
       now: this.#now, onFault: this.#fault,
     });
     this.#reads = new ItemReads({
@@ -772,6 +766,8 @@ export class InboxSession {
       this.#countsHeard = true;
     }
     if (change.health !== null) this.#health = change.health;
+    // A round that goes by a resync brings the open items anew: the page's own notifications are raised for none of its rows (notifyHere.ts).
+    if (change.resynced) this.notify?.resynced();
     if (change.resynced) this.#replace(change.snapshots);
     else for (const snapshot of change.snapshots) this.#take(snapshot);
     for (const id of change.unread) this.#supersede(id);
@@ -1478,55 +1474,36 @@ export class InboxSession {
   }
 
   // An item snapshot that the listener of a hidden page brought (J224;
-  // net/listen.ts), `live` unless it is of a stream's replay. The session
-  // takes nothing of it into what it holds of the stream, its cache or any
-  // store: it keeps the snapshot beside them, in memory, in the form it may
-  // keep one, a Positron item's withheld whatever hera sent (`kept`), and
-  // tells `notify` the rows the Inbox would list with it. So a row that
-  // comes while the page is hidden raises its notification, and one that
-  // leaves loses it. Nothing is read, sent or written for it, and no cell of
-  // the session changes. A page that is shown takes none: the engine's own
-  // events say its rows. Where another tab of the browser is shown, that tab
-  // is the one to raise or not, and this one raises nothing.
-  peek(item: Item, live: boolean): void {
+  // net/listen.ts). The session takes nothing of it into what it holds of
+  // the stream, its cache or any store: it keeps the snapshot beside them,
+  // in memory, in the form it may keep one, a Positron item's withheld
+  // whatever hera sent (app/peeked.ts), and tells `notify` the rows the
+  // Inbox would list with it. So a row that comes while the page is hidden
+  // raises its notification, and one that leaves loses it. Nothing is read,
+  // sent or written for it, and no cell of the session changes. A page that
+  // is shown takes none: the engine's own events say its rows.
+  peek(item: Item): void {
     if (this.#closed || this.#visible || this.notify === null) return;
     if (!this.#peeked.take(item, this.stored(item.id))) return;
-    const round = this.#peekRound;
-    this.#peeking = this.#peeking.then(async () => {
-      const elsewhere = live && !(await this.#noTabShown());
-      if (this.#closed || this.#visible || round !== this.#peekRound) return;
-      const marks = this.flow.marks.get();
-      this.notify?.listed(this.#notifierRows(), [...marks.sending, ...marks.queued], elsewhere);
-    }).catch(this.#fault);
+    const marks = this.flow.marks.get();
+    this.notify.listed(this.#notifierRows(), [...marks.sending, ...marks.queued]);
   }
 
-  // The listener of a hidden page hears hera live, a stream's replay being over, or hears her no more: told in the peeks' own order.
+  // The listener of a hidden page hears hera live, a stream's replay being
+  // over, or hears her no more, that stream having ended: the notifier's
+  // word of whether a row raises at once or is gathered for the round's end.
   peekHeard(live: boolean): void {
     if (this.#closed || this.#visible || this.notify === null) return;
-    const round = this.#peekRound;
-    this.#peeking = this.#peeking.then(() => {
-      if (!this.#closed && !this.#visible && round === this.#peekRound) this.notify?.heard(live);
-    }).catch(this.#fault);
+    this.notify.heard(live);
   }
 
   // The listening of a hidden page has ended, the page being shown again or
-  // its notifications off: no peek still waiting is told, and hera is heard
-  // by the engine's word alone from here. The peeked items stay until the
-  // engine is heard anew (`connectionChanged`), so that the rows they made
-  // are not taken for rows that left before its sync has brought them.
+  // its notifications off: hera is heard by the engine's word alone from
+  // here. The peeked items stay until the engine is heard anew
+  // (`connectionChanged`), so that the rows they made are not taken for rows
+  // that left before its sync has brought them.
   peekEnded(): void {
-    this.#peekRound += 1;
     if (this.#state !== "live") this.notify?.heard(false);
-  }
-
-  // Whether no tab of the browser is shown: each visible tab holds the lock `front` (net/presence.ts), so it is free only then. The question
-  // holds the lock for no longer than it takes to answer. A browser that cannot say is taken as one with no tab shown.
-  async #noTabShown(): Promise<boolean> {
-    try {
-      return await this.#locks.request(LOCK_FRONT, { mode: "exclusive", ifAvailable: true }, async (granted) => granted);
-    } catch {
-      return true;
-    }
   }
 
   // The rows told to `notify`: the stream's own, the ones the Inbox lists;
@@ -1683,6 +1660,7 @@ export class InboxSession {
     }
     this.#guarded(() => this.paneLease.stop());
     this.#voice.stop();
+    this.#guarded(() => this.notify?.close());
     this.#arrival.end();
     const waits = this.#waits;
     this.#waits = [];

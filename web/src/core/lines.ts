@@ -1954,6 +1954,12 @@ export const notificationsBlocked = "Notifications are blocked for this site in 
 // word of the item, of its session or of its host.
 export const notificationTitle = "Agent inbox";
 
+// The body of the one notification a page raises for the many rows a catch-up brought (core/notifyHere.ts; the lead's word of 2026-12-14):
+// their count and the client's own words, and no word of any item or session.
+export function newItemsWaiting(count: number): string {
+  return String(count) + " new items are waiting";
+}
+
 // Own (the lead's word of 2026-12-04). After hera's line that web push is not set up on her, in Settings: what sets it up, the four steps of the
 // gateway's README under "Web push", "Turning it on at hera", each by its own name there, and where they stand whole.
 export const webPushSetUp = "To set it up, at hera: make a key with agent-inbox vapid new, keep it in the login keychain as agent-inbox-vapid-key, "
