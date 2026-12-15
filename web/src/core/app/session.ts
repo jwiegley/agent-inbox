@@ -186,6 +186,7 @@ import { ItemCopies } from "../item/copies";
 import type { Shown } from "../item/copies";
 import { carriedFrom } from "../item/carried";
 import { Checks } from "../item/checks";
+import { FormAnswers } from "../item/wholeForm";
 import { FieldAsked } from "../item/fieldAsked";
 import { deviceCanAct } from "../item/canAct";
 import { submitOnly } from "../stream/submits";
@@ -408,6 +409,9 @@ export class InboxSession {
   readonly fieldAsked = new FieldAsked();
   // The boxes he has checked on each question that takes several of its options, for the question's screen (item/checks.ts).
   readonly checks = new Checks();
+  // His answers to the questions of each form that is answered whole, for the form's screen (item/wholeForm.ts; J221): in memory, and gone at a
+  // purge of Positron text and when the pairing ends (`purge`).
+  readonly forms = new FormAnswers();
   // Counts the purges: a screen that holds Positron text drops it when this moves.
   readonly purges = new Cell<number>(0);
   // What John chose and typed in a steward's letter sheet, by item id, while
@@ -1519,6 +1523,8 @@ export class InboxSession {
     this.flow.forgetPositronDrafts(entriesOf(this.#cache.takeTurnedPositron(), this.#deviceId));
     this.flow.withholdPositronTitles();
     this.letters.forgetPositron();
+    // What he has answered of a form not yet submitted is memory of the page alone, his typed words among it: it goes at every purge (the forms' design, A7).
+    this.#guarded(() => this.forms.forgetAll());
     if (this.rowCopies.get().size > 0) this.rowCopies.set(new Map());
     for (const open of [...this.#chats.values()]) this.#guarded(() => open.model.forgetPositronText());
     // The screens let their whole copies go at a purge (item/copies.ts), and so does the session.
@@ -1897,7 +1903,8 @@ export class InboxSession {
     if (this.#localOf === null || this.#localOf.marks !== marks || this.#localOf.opened !== this.#opened || this.#localOf.quiet !== this.#quiet) {
       this.#localOf = { marks, opened: this.#opened, quiet: this.#quiet };
       this.local.set({ sending: marks.sending, queued: marks.queued, notSent: marks.notSent, opened: this.#opened,
-        sendingLines: marks.sendingLines, reviewLines: marks.reviewLines, returned: marks.returned, quiet: this.#quiet });
+        sendingLines: marks.sendingLines, reviewLines: marks.reviewLines, returned: marks.returned, quiet: this.#quiet,
+        ...(marks.stepwise === undefined ? {} : { stepwise: marks.stepwise }) });
     }
     // The numbers at his press: an item a write of this device's has just
     // taken is out of them from now, and one given back is in them again.
