@@ -27,7 +27,9 @@ _SHA256 = re.compile(r"[0-9a-f]{64}")
 # What a stopped answer's line says of the last look that the answer had of its session's pane (CC-191;
 # `executors.native.looked`): `read`, the reader's verdict of that look, one word of READS; `cols` and `rows`, the
 # size of what it showed; `step`, the question of a form that the answer was at, from 1; and `blind`, whether the
-# stop was the record's, read again before Enter and no longer showing the call. The words:
+# stop was the record's, read again before Enter and no longer showing the call. And of the one Backspace that
+# takes back a digit which landed in a filter: `erased`, the Backspaces sent, and `cleared`, whether the look
+# after that one showed the filter empty. The words:
 #   no_look       no look was had, or it failed, or its pane is dead
 #   scrolled      the pane is in a mode of tmux's own
 #   no_frame      the screen shows no frame of the dialog, or for Claude Code's no dialog that is read
@@ -52,7 +54,8 @@ def _count(value: object) -> bool:
 # that there is nothing to say. Anything else under such a name, a word with a code's shape among it, as a session's
 # own word may have one, is written by its length and SHA-256 as any text is (`log_event`).
 HELD = {"read": lambda value: isinstance(value, str) and value in READS, "step": _count, "cols": _count,
-        "rows": _count, "blind": lambda value: isinstance(value, bool)}
+        "rows": _count, "erased": _count, "blind": lambda value: isinstance(value, bool),
+        "cleared": lambda value: isinstance(value, bool)}
 
 
 class Sha256(str):

@@ -505,7 +505,10 @@ class Terminal:
         self.digits = 0
         self.arrows = 0
         self.typed = 0  # the characters of John's own words that were typed (C8.19)
-        self.erased = 0  # and the Backspaces sent to take them out again
+        self.erased = 0  # the Backspaces sent: to take those out again, and the one that takes a digit back
+        # Whether the one look after the Backspace that took a digit back showed a filter that holds nothing
+        # (`_point`; CC-191): None while no such Backspace was sent.
+        self.cleared: bool | None = None
         self.pointer: int | None = None  # the option that the pointer was last seen on, in this question's box
         # A Pi box's comment row (CC-184): None while no look has said anything of one; OWED once a look showed
         # the call's box with a comment's row that its window hides (`pibox.UNSEEN`), whose state must be seen
@@ -590,9 +593,10 @@ class Terminal:
         return await self.look()
 
     async def erase(self) -> None:
-        """Send one Backspace."""
+        """Send one Backspace, and count it."""
         if self._pane is None:
             return
+        self.erased += 1
         if self._destination is not None:
             await self._step("erase")
         else:
@@ -906,7 +910,8 @@ async def _send(ctx: Context, item: dict, answer: dict) -> dict:
                 and terminal.pointer not in way.unnamed(stood, wanted):
             why, pointer = way.moved, terminal.pointer
         log_event("native.stopped", target=item["id"], answer=answer["answer_id"], outcome=stop.outcome,
-                  cause=why, digits=terminal.digits, arrows=terminal.arrows, step=None, blind=stop.blind,
+                  cause=why, digits=terminal.digits, arrows=terminal.arrows, erased=terminal.erased,
+                  cleared=terminal.cleared, step=None, blind=stop.blind,
                   **looked(terminal, None if asked is None else lambda lines: way.read(lines, asked)))
         return _write(ctx, item["id"], answer, stop.outcome, ctx.clock.now(), why=why, pointer=pointer,
                       digits=terminal.digits if called else None, arrows=way.arrows(terminal))
@@ -1069,11 +1074,16 @@ async def _point(terminal: Terminal, asked: Asked, number: int, read=pibox.read_
     `digit_typed` where the box is another, is gone, or could not be looked at, so that where the digit went is
     not known.
 
-    The one Backspace goes only where the last look shows a filter that holds exactly this digit, which is the
-    gateway's own: it sent the digit after a look that showed the filter empty. That is the box of this question
-    or of another, and a batch's page whichever it is, its list emptied by the digit or not: the digit is typed
-    text wherever the list shows fewer options than it when the key lands (`pibox`, "A filter that matches no
-    option"). A filter that holds anything else is left as it is."""
+    The one Backspace goes only where the last look shows a filter whose line holds this digit and nothing else
+    that a screen can show, which is the gateway's own: it sent the digit after a look that showed the filter
+    empty. That is the box of this question or of another, and a batch's page whichever it is, its list emptied by
+    the digit or not: the digit is typed text wherever the list shows fewer options than it when the key lands
+    (`pibox`, "A filter that matches no option"). A filter that shows anything else is left as it is.
+
+    What the line cannot show is white space after the digit, as a hand's Space within the settle leaves: the
+    Backspace then takes the space, and the digit stays. So ONE look follows the Backspace, for the record alone
+    (`Terminal.cleared`, the stop's line of the log; CC-191): whether the filter then holds nothing. No second
+    Backspace is sent whatever it shows, and the stop is `digit_typed` either way."""
     digit = str(number)
     screen = await terminal.digit(digit)
     box, held = None, None
@@ -1091,6 +1101,8 @@ async def _point(terminal: Terminal, asked: Asked, number: int, read=pibox.read_
             break  # the digit went into a filter: no later look shows the pointer on the option
     if held == digit:
         await terminal.erase()
+        await asyncio.sleep(SETTLE_S)
+        terminal.cleared = _filter_of(await terminal.look()) == ""
     raise _Stop(_NOT_SENT, "wrong_row" if box is not None and _pi_fits(terminal, box, asked) else "digit_typed")
 
 

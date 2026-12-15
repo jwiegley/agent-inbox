@@ -430,7 +430,8 @@ def test_a_digit_that_empties_the_list_of_another_box_is_taken_out_again(tmp_pat
     answer(ctx, item, "3")
     assert pane.keys == ["3", "BSpace"] and pane.query == ""
     shown = [call for call, _ in pane.calls if call[2] == "display-message"]
-    assert len(shown) == 2                                           # the look after the digit told it: no wait
+    assert len(shown) == 3                                           # before the digit, after it, after the Backspace
+    assert pane.calls[-1][0][2] == "display-message"                 # that last look is the last command: no key more
     assert native.box_on(pane.look())[0].unmatched is False          # the other box's list stands again
     pane.keys = []
     stopped(ctx, pane, "digit_typed")

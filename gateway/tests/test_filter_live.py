@@ -197,12 +197,16 @@ def test_the_gateways_own_digit_that_lands_in_another_real_box_is_taken_out_agai
         gateway.before = answered_meanwhile
         steps = gateway.tap(first, "3")
         assert gateway.before is None
-        # The digit, a look that shows it as the other box's filter with no option under it, and one Backspace.
+        # The digit, a look that shows it as the other box's filter with no option under it, one Backspace, and
+        # ONE look more, which shows that filter empty and the list whole (CC-191): the last command of all.
         assert did(steps) == ["3", "BSpace"], steps
-        after_digit = [step for step in steps if step["does"] == "look"][-1]["screen"]
+        at = next(index for index, step in enumerate(steps) if step["does"] == "key" and step["key"] == "BSpace")
+        assert [step["does"] for step in steps[at - 1:]] == ["look", "key", "look"]
+        after_digit, after_erase = steps[at - 1]["screen"], steps[-1]["screen"]
         seen = pibox.read_box([line.rstrip() for line in after_digit[1:]])
         assert (seen.query, seen.unmatched, [row.number for row in seen.rows]) == ("3", True, [None])
-        assert native._filter_of(after_digit) == "3"
+        assert native._filter_of(after_digit) == "3" and native._filter_of(after_erase) == ""
+        assert [row.number for row in pibox.read_box([line.rstrip() for line in after_erase[1:]]).rows] == [1, 2, None]
         assert (receipt(ctx)["state"], receipt(ctx)["code"]) == ("retrying", "digit_typed")
         # The other question's box is as it was before the digit: its filter empty, its list whole, no answer.
         pane.wait(lambda: shows(pane, TWO), "the other box with its filter empty again")

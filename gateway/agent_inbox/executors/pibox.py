@@ -201,7 +201,8 @@ def _column(line: str) -> int | None:
 def _wide(character: str) -> int:
     """The cells of a terminal that `character` takes: two for one that is wide or full width by its East Asian
     width, as an emoji and a CJK character are; none for a mark that combines with the character before it; and
-    else one."""
+    else one. Left so by decision: a sequence that a terminal draws otherwise than its characters' widths add up
+    to (an emoji joined to another, a flag) is miscounted, and its row is then not read, never read wrongly."""
     if unicodedata.combining(character) or unicodedata.category(character) in ("Mn", "Me"):
         return 0
     return 2 if unicodedata.east_asian_width(character) in ("W", "F") else 1
@@ -314,7 +315,9 @@ def _rows(lines: list[str], column: int | None,
         if any(kind == "option" for _, _, _, kind in found) or (label != wanted and not cut):
             return None
     elif cut or label != wanted:
-        return None  # and a comment's row whose label is not whole
+        # And a comment's row whose label is not whole. Left so by decision: a window of one row that shows the
+        # wrapped row's first line alone is not read, and is answered at the terminal.
+        return None
     return ([Row(number, text, selected) for number, text, selected, _ in found], comment, freeform, window, pointed,
             unmatched)
 

@@ -23,7 +23,12 @@ from agent_inbox.readers.pinative import _call
 from agent_inbox.store import get_item
 from tests.helpers import events
 from tests.piboxes import ARROW
+from agent_inbox.formsteps import Progress, read_forms
+from agent_inbox.readers import pinative
+from agent_inbox.redelivery import DELAYS_S
 from tests.test_form_answer import PI_ID, made_pi, tap
+from tests.test_form_submit import RECORDED, SENDING, entered, receipts, said, submit, turn
+from tests.test_pinative import lines as pi_lines
 from tests.test_native_answer import OPTIONS, answer, made
 from tests.test_pinative import batch_result, chosen
 from tests.test_typed_answer import ID as CLAUDE_ITEM
@@ -142,7 +147,7 @@ def test_a_stop_at_the_first_look_says_what_the_look_showed(tmp_path, caplog):
     (line,) = stopped_lines(caplog)
     assert (line["cause"], line["read"], line["cols"], line["rows"], line["step"], line["blind"]) == (
         "typed_into", "filter", 108, len(pane.shown()), None, False)
-    assert (line["digits"], line["arrows"]) == (0, 0)
+    assert (line["digits"], line["arrows"], line["erased"], line["cleared"]) == (0, 0, 0, None)   # no Backspace
 
 
 @pytest.mark.parametrize("how,cause,read", [
@@ -191,6 +196,101 @@ def test_a_digit_that_left_the_box_unread_is_not_blind_and_says_what_stood_there
     answer(ctx, item, "2")
     (line,) = stopped_lines(caplog)
     assert (line["cause"], line["read"], line["blind"], line["digits"]) == ("digit_typed", "no_frame", False, 1)
+
+
+# The Backspace that takes a digit back: counted, and looked at once.
+
+def test_a_digit_taken_back_is_counted_and_the_look_after_it_says_the_filter_is_empty(tmp_path, caplog):
+    caplog.set_level("INFO", logger="agent_inbox")
+    ctx, pane, item = made(tmp_path)
+
+    def swap(key):                                                   # between the look and the key: a box of two
+        if key == "3":
+            pane.options = OPTIONS[:2]
+    pane.on_key = swap
+    answer(ctx, item, "3")
+    assert pane.keys == ["3", "BSpace"] and pane.query == ""
+    (line,) = stopped_lines(caplog)
+    assert (line["cause"], line["digits"], line["erased"], line["cleared"], line["blind"]) == (
+        "digit_typed", 1, 1, True, False)
+    assert line["read"] == "options"                                 # what stood there after it: a box of two
+
+
+def test_a_space_typed_after_the_digit_is_what_the_backspace_takes_and_the_look_after_it_says_so(tmp_path, caplog):
+    # The review's case: the gateway's digit lands as text and a hand's Space follows within the settle. The
+    # filter's line shows the digit alone, since a line's end shows no space; the Backspace takes the space, and
+    # the digit stays. ONE look says so; no second Backspace follows, whatever it shows.
+    caplog.set_level("INFO", logger="agent_inbox")
+    ctx, pane, item = made(tmp_path)
+    pressed = pane.press
+
+    def press(key):
+        if key == "3":
+            pane.options = OPTIONS[:2]
+        pressed(key)
+        if key == "3":
+            pane.query += " "                                        # the hand's Space, before the gateway's look
+    pane.press = press
+    answer(ctx, item, "3")
+    assert pane.keys == ["3", "BSpace"] and pane.query == "3"        # one Backspace, and the digit is there still
+    looks = [call for call, _ in pane.calls if call[2] == "display-message"]
+    assert len(looks) == 3 and pane.calls[-1][0][2] == "display-message"
+    assert native._filter_of(pane.look()) == "3"
+    (line,) = stopped_lines(caplog)
+    assert (line["cause"], line["digits"], line["erased"], line["cleared"], line["read"]) == (
+        "digit_typed", 1, 1, False, "filter")
+
+
+def test_a_look_after_the_backspace_that_fails_is_not_a_filter_seen_empty(tmp_path, caplog):
+    caplog.set_level("INFO", logger="agent_inbox")
+    ctx, pane, item = made(tmp_path)
+
+    def swap(key):
+        if key == "3":
+            pane.options = OPTIONS[:2]
+        if key == "BSpace":
+            pane.fail = {"look"}
+    pane.on_key = swap
+    answer(ctx, item, "3")
+    (line,) = stopped_lines(caplog)
+    assert pane.keys == ["3", "BSpace"] and (line["erased"], line["cleared"], line["read"]) == (1, False, "no_look")
+
+
+THREE = [{"question": "Which colour for the self-test?", "options": [{"title": "Red"}, {"title": "Green"},
+                                                                    {"title": "Blue"}]},
+         {"question": "Which size for the self-test?", "options": [{"title": "Small"}, {"title": "Middling"},
+                                                                  {"title": "Large"}]},
+         {"question": "Which day for the self-test?", "options": [{"title": "Today"}, {"title": "Tomorrow"}]}]
+
+
+def test_a_digit_taken_back_in_the_middle_of_a_whole_form_is_gone_on_from_and_nothing_is_typed_twice(tmp_path, caplog):
+    caplog.set_level("INFO", logger="agent_inbox")
+    ctx, pane = made_pi(tmp_path, questions=THREE)
+    assert len(get_item(ctx.db, PI_ID)["form"]["questions"]) == 3
+
+    def fewer(key):                                                  # at the second question's digit its page
+        if key == "3" and pane.page == 1:                            # shows two options: the digit is typed text
+            pane.questions[1] = {**THREE[1], "options": THREE[1]["options"][:2]}
+    pane.on_key = fewer
+    assert submit(ctx, PI_ID, [{"choice": "2"}, {"choice": "3"}, {"choice": "1"}])[0] == 202
+    # The first question entered and proved; at the second the digit, seen as the filter's whole text, taken back.
+    assert pane.keys == ["2", "Enter", "3", "BSpace"] and pane.query == "" and pane.page == 1
+    assert said(ctx)[:2] == ("retrying", "digit_typed")
+    assert read_forms(ctx.db)[PI_ID] == Progress(2, ("Green", None, None))       # the first answer is kept
+    assert receipts(ctx, PI_ID)[1:3] == [SENDING, entered(1, 3)]
+    (line,) = stopped_lines(caplog)
+    assert (line["cause"], line["step"], line["digits"], line["erased"], line["cleared"], line["blind"]) == (
+        "digit_typed", 2, 1, 1, True, False)
+    assert line["read"] == "options"                                 # the page of two, which is not the call's of three
+
+    pane.questions[1], pane.on_key = THREE[1], None                  # the page as the call has it, at the next try
+    assert turn(ctx, DELAYS_S[0]) == [PI_ID]
+    # It goes on from the second question: no answer typed twice, the third proved by 2 and then 1, the review.
+    assert pane.keys == ["2", "Enter", "3", "BSpace", "3", "Enter", "2", "1", "Enter", "Enter"] and not pane.open
+    assert said(ctx) == RECORDED and len(stopped_lines(caplog)) == 1
+    assert pinative.batch_result_of(pi_lines(*pane.entries), "call_1") == {
+        "answers": (("Green",), ("Large",), ("Today",)), "typed": (None, None, None), "cancelled": False}
+    assert get_item(ctx.db, PI_ID)["state"] == "answered"
 
 
 def test_a_forms_stop_names_its_step_and_what_that_steps_look_showed(tmp_path, caplog):
@@ -250,7 +350,7 @@ def test_every_word_of_the_set_is_a_code_and_the_set_is_what_the_readers_say():
     assert all(safe_value(word) and logrule._CODE.fullmatch(word) for word in READS) and len(READS) == 15
     assert {"filter", "question", "options", "comment", "pointer", pibox.UNSEEN} < READS     # `pibox.fits`
     assert {"question", "options", "typed", "pointer"} < READS                                # `claudebox.fits`
-    assert set(HELD) == {"read", "step", "cols", "rows", "blind"}
+    assert set(HELD) == {"read", "step", "cols", "rows", "blind", "erased", "cleared"}
 
 
 def logged(tmp_path, **fields):
@@ -261,10 +361,12 @@ def logged(tmp_path, **fields):
 
 
 def test_the_fields_of_a_stop_are_logged_as_they_stand(tmp_path):
-    line, _ = logged(tmp_path, read="options", step=2, cols=108, rows=87, blind=True)
+    line, _ = logged(tmp_path, read="options", step=2, cols=108, rows=87, blind=True, erased=1, cleared=False)
     assert (line["read"], line["step"], line["cols"], line["rows"], line["blind"]) == ("options", 2, 108, 87, True)
-    line, _ = logged(tmp_path, read=None, step=None, cols=None, rows=None, blind=False)
+    assert (line["erased"], line["cleared"]) == (1, False)
+    line, _ = logged(tmp_path, read=None, step=None, cols=None, rows=None, blind=False, erased=0, cleared=None)
     assert (line["read"], line["step"], line["cols"], line["rows"], line["blind"]) == (None, None, None, None, False)
+    assert (line["erased"], line["cleared"]) == (0, None)
     for word in READS:
         assert logged(tmp_path, read=word)[0]["read"] == word
 
@@ -275,6 +377,8 @@ def test_the_fields_of_a_stop_are_logged_as_they_stand(tmp_path):
     ("cols", "108"), ("cols", "wide"), ("cols", -1), ("cols", 100000), ("cols", True), ("cols", 80.0),
     ("rows", "postgres"), ("rows", "24"), ("step", "two"), ("step", "neither"), ("step", False),
     ("blind", "yes"), ("blind", 1), ("blind", "keep"), ("blind", 0),
+    ("erased", "one"), ("erased", "1"), ("erased", -1), ("erased", True), ("cleared", "yes"), ("cleared", 1),
+    ("cleared", "green"),
 ], ids=repr)
 def test_a_text_under_a_stops_field_is_never_logged_as_it_stands(tmp_path, name, value):
     # A session's word may have a code's shape (`sqlite`), which the rule lets by under any other name: under

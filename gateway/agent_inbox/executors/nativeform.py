@@ -683,11 +683,14 @@ async def _entered(ctx: Context, session: Session, destination: str | None, term
 def _said_of(stop: _Stop, terminal: Terminal, form: _Form, asked: object, tried: _Tried) -> dict:
     """What the line of a form's stop says beside its cause (CC-191; `native.looked`): `step`, the question that
     the answer was at, from 1, the review the step after the last, None where it stopped before it knew; what
-    the last look of that step's terminal showed, read for that step; and `blind`. The counts of keys on the
-    same line are that step's terminal's alone, since each question is keyed through a terminal of its own."""
+    the last look of that step's terminal showed, read for that step; `blind`; and the Backspaces sent, with
+    whether the look after the one that took a digit back showed the filter empty (`native._point`). The counts
+    of keys on the same line are that step's terminal's alone, since each question is keyed through a terminal
+    of its own."""
     step = tried.counted[0] if tried.counted is not None else None
     word = None if asked is None or step is None else lambda lines: form.read(lines, asked, step - 1)
-    return {"step": step, "blind": stop.blind, **native.looked(terminal, word)}
+    return {"step": step, "blind": stop.blind, "erased": terminal.erased, "cleared": terminal.cleared,
+            **native.looked(terminal, word)}
 
 
 def _left(stop: _Stop, terminal: Terminal, way: native._Way, tried: _Tried, text: str | None,
