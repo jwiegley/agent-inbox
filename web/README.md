@@ -639,7 +639,9 @@ fixtures' option `pageWorker`, at the top of its file:
 `test.use({ pageWorker: "allow" })`, as `e2e/policy.spec.ts`,
 `e2e/spikes/s4-policy.spec.ts`, `e2e/look.spec.ts`, one test of which
 counts the worker's cache, `e2e/harness-app.spec.ts`, `e2e/install.spec.ts`,
-`e2e/offline.spec.ts`, `e2e/push.spec.ts`, `e2e/update.spec.ts` and `e2e/worker.spec.ts` do. One file more asks
+`e2e/offline.spec.ts`, `e2e/push.spec.ts`, `e2e/update.spec.ts` and `e2e/worker.spec.ts` do,
+and `e2e/notify-here.spec.ts`, whose page raises its notifications through
+its registration (J224). One file more asks
 for it with no worker for its subject, `e2e/zzzzz-gateway-log.spec.ts`
 (the parity pass's Task 39): it reads the gateway's log and the breaker
 once every other file is through, so it must be the run's last file, and
@@ -10374,6 +10376,106 @@ a Positron item's title carried none, which beside the list on the
 desktop was most of the time. A count is a number of rows and no word of
 any session, so the rule that keeps a session's words out of the title is
 as it was: the words after the count are one of the two fixed lines.
+
+**Notifications from the loaded page (J224).** John's word of 2026-12-14:
+"I also want you to use browser notifications so that when that page is
+loaded and running in Firefox, I will receive notifications about new
+inbox entries when they appear." Web push, above, needs a subscription at
+the browser vendor's push service, and no browser of his has held one. So
+a loaded page raises notifications by itself, of its own list: nothing is
+asked of hera or of a push service, and the gateway is unchanged
+(`src/core/notifyHere.ts`; the web design, 10.4).
+
+- *The switch.* `Notify here while this page is open`, in Settings under
+  web push's block (`src/ui/settings/NotifyHere.tsx`), off until he turns
+  it on, in each browser by itself: the boolean `notify_here` of the
+  settings record (`src/core/store/settings.ts`), the record's tenth key,
+  and nothing else of a notification is ever kept. A record kept before
+  J224 reads with it off. The press asks the browser's permission with
+  nothing awaited before the question (`HereNotifier.turnOn`). The view is
+  `on` only while the setting is on and the permission granted; a denied
+  permission reads `blocked`, with the line `Notifications are blocked for
+  this site in the browser's settings`; and a browser without
+  notifications or without service workers, or one that refused the page
+  its registration, draws no switch (`browserHere` of `src/ports.ts`:
+  `supported` is true only once the page's registration is known and can
+  show a notification). Another tab of the browser reads a change of the
+  switch as it reads every setting.
+- *What raises one.* After each update of its stream the session tells the
+  model the rows the Inbox lists (`StreamModel.listedItems`, the list's own
+  rule for a row and the rows the title counts) and what this device has a
+  write out to. An item that is among the rows now and was not at the
+  update before raises ONE notification when: the switch is on and the
+  permission granted; it is not among the first rows the model was told
+  of; the engine is `live` as it comes; this device had no write out to it
+  within the last minute (`OWN_ACT_MS`: a form's next question after his
+  answer, a row his Undo gave back, one hera's refusal of his write gave
+  back); and he is not looking at the page (`looking` of the port:
+  `document.visibilityState` is `visible` and `document.hasFocus()` is
+  true). The rows of a sync round raise nothing, however many: those of
+  the load, of a resync, and of a catch-up after the connection was lost.
+- *A hidden page raises nothing.* The engine gives its stream up while the
+  page is hidden (the web design, 7.4; `SyncEngine.setVisible`), so a
+  hidden tab learns of no row until it is shown again, and what it then
+  finds is a sync round's. As built, a notification is raised by a page
+  that is shown and not looked at: the visible tab of a window that lacks
+  the focus, as beside or partly behind another application's window. A
+  background tab, a minimised window and a window the system reports as
+  wholly covered raise none.
+- *What it says* (`hereCard`). A personal item's: the session's title and
+  the row's line (`rowWords` of `src/core/stream/row.ts`, which the row
+  itself reads), the line cut at 500 code points. A Positron item's: the
+  title `Agent inbox` and the body `Positron item`, the two lines a push's
+  card of such an item is shown with, and no word of the item, of its
+  session or of its host, whether or not the page holds its text: the card
+  is made of the item's tag alone. The tag is the item's own notification
+  tag (C7.1), so two tabs of one browser that both raise show one
+  notification, and a later one of the same item replaces its own.
+- *A press.* The notification is raised through the service worker's
+  registration (`registration.showNotification`), with the data a push's
+  card has, `{ path: "/item/<tag>" }`, so that the worker's one
+  `notificationclick` handler (`onClick` of `src/sw/push.ts`) serves both:
+  it tells an open window the path and brings it forward, and the page
+  opens the item after its own check (`routeToldByWorker`). A page's own
+  `new Notification` would have needed a second handler, and its click
+  dies with the page that raised it. The data says besides that the page
+  raised it (`by: "page"`), which the handler does not read: by that mark
+  the page closes its own notifications and never a push's card.
+- *Taken away.* When its item is a row no more, answered here or elsewhere
+  or gone; when he opens the item (`InboxSession.markOpened`); each time
+  hera is heard anew, for items that are rows no longer, since a page
+  loaded anew holds no memory of what the page before it raised; and every
+  one of them when the switch is turned off.
+- *Several tabs.* Each tab decides by itself, and the tag makes one
+  notification of it; a tab that loads raises nothing for the rows it
+  finds. There is no other coordination: with two windows of the Inbox
+  shown, the one he is not looking at raises for a row he sees come in the
+  other.
+- *Not built.* No sound setting, no choice by kind, no new endpoint. The
+  installed app's badge (`setAppBadge`) is as it was.
+
+| Test of `e2e/notify-here.spec.ts` | What it holds | Projects |
+|---|---|---|
+| `theSwitchIsOffUntilHePressesItAsksFromThePressAndIsKeptForTheBrowser` | on a device of the test's own, under its worker: the block reads `off` under its label, with no line and nothing asked of the browser; his press asks the permission once, the block reads `on` and the store's `notify_here` is true; a reload reads it on; pressed again it is off and kept off; and, with the spy's permission denied, the block reads `blocked` under its line and a press leaves it so | every project (run 2026-12-14 in `chromium-desktop` and `webkit-phone`), and Firefox by `e2e/flicker/flicker.config.ts` (the denied half in the spy's engines alone) |
+| `aRowThatComesWhileHeIsAwayRaisesOneNotificationWhichGoesWhenItsItemIsOpenedOrLeaves` | the switch on: the rows found raise nothing; a poll declared while he looks at the page raises nothing, and neither does his answer to it; with the document saying it has no focus, a poll of `dev-prose` raises one notification, `dev-prose` over its ask, under a tag of 16 hex digits, its data the item's path and `by: "page"`, raised with `body`, `data` and `tag` alone, and hera's second word of it raises no other; a poll of `dev-positron` raises one more, `Agent inbox` over `Positron item`, which holds no word of its ask, its options or its session; a second tab that loads the list raises nothing; a press on the first (Chromium, through the worker's own listener) or its row opened shows its item and takes its notification away; the Positron one goes when its item is answered from its row, never opened (on a phone, from its screen); and nothing the page keeps holds a notification | every project (run 2026-12-14 in `chromium-desktop` and `webkit-phone`), and Firefox |
+
+What a browser's notifications are in those tests is
+`e2e/support/notifyHere.ts`'s to say. Neither headless Chromium nor
+headless WebKit keeps a notification (Chromium refuses
+`showNotification` whatever a test grants), so in those two a spy stands
+in each page for the registration's `showNotification` and
+`getNotifications` and for the notifications' permission, and keeps in the
+test's process what the page asked the browser to show. Playwright's
+Firefox keeps them: there the permission is granted to the context and the
+test reads the browser's own `getNotifications()`, with no method of the
+page replaced (run 2026-12-14, both tests green). In every engine "not
+looking" is the document made to say it has no focus, since a headless
+engine gives every page the focus; and a press on a notification reaches
+the worker in Chromium alone, the one engine that hands a test its
+workers. So what no test here holds, and John's own Firefox on hera has to
+show: that the system draws the notification, that a real press brings
+the tab forward and opens the item, and what `visibilityState` and
+`hasFocus()` read there with another window in front.
 
 The browser's side of it (`browserPush` of `src/ports.ts`) stands on the
 registration the page's start made and keeps, and never waits for ever on a
