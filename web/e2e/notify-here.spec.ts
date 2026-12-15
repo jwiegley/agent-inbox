@@ -19,16 +19,21 @@
 // to answer, and only Chromium hands a test its workers: the press is held
 // there, and in the other engines the item is opened from its row.
 //
-// "Not looking" is held here as a page that is shown and has no focus (a
-// headless engine gives every page the focus, so the document is made to
-// say it has none). A page that is hidden follows no stream (7.4) and so
-// learns of no row while it is hidden.
+// "Not looking" is held here two ways. A page that is shown and has no
+// focus: a headless engine gives every page the focus, so the document is
+// made to say it has none. And a page that is hidden: no headless engine
+// hides a tab, so the page is told that it is hidden as every case of a
+// hidden page here tells it (setVisibility of support/page.ts, which sets
+// what `document.visibilityState` reads and dispatches `visibilitychange`).
+// A hidden page's engine follows no stream (7.4); while the switch is on the
+// page listens to the stream all the same, for its notifications alone
+// (src/core/net/listen.ts), and its line reads hidden throughout.
 //
 // The file allows the worker: a notification is raised through the page's
-// registration. What it types and leaves, in a project: three operations,
-// `> Keep` twice in dev-prose's pane and once in dev-positron's, each the
-// answer to a poll that a test declared; two devices paired, each revoked
-// with its profile; no declared question standing.
+// registration. What it types and leaves, in a project: five operations,
+// `> Keep` three times in dev-prose's pane and twice in dev-positron's, each
+// the answer to a poll that a test declared; three devices paired, each
+// revoked with its profile; no declared question standing.
 import type { Page } from "@playwright/test";
 import { expect, LIVE_WAIT_MS, paced, pairIn, test } from "./fixtures";
 import { answered, declaredPoll, keepRecorded, openSettings, PROSE, takeSettingsReports, toTheStream } from "./support/appPage";
@@ -37,8 +42,8 @@ import { declare, scan, typedIn, typedOnce } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
 import { lookAway, notificationsOf, press } from "./support/notifyHere";
 import type { Notifications, RaisedCard } from "./support/notifyHere";
-import { answerPath, dump, kept, LIST_SETTLE_MS, live, member, open, openStream, option, RECORDED_WAIT_MS, ROW_WAIT_MS, rowButton, rowOf, SECOND_WORD_MS, waitedOut, watch,
-  WRITE_WAIT_MS } from "./support/page";
+import { answerPath, dump, kept, LIST_SETTLE_MS, live, member, open, openStream, option, RECORDED_WAIT_MS, ROW_WAIT_MS, rowButton, rowOf, SECOND_WORD_MS, setVisibility,
+  waitedOut, watch, WRITE_WAIT_MS } from "./support/page";
 import { untilControlled } from "./support/worker";
 
 test.use({ pageWorker: "allow" });
@@ -50,6 +55,8 @@ test.beforeEach(() => {
 // The switch's label, the line of a refused permission, and the two fixed lines of a Positron item's notification.
 const LABEL = "Notify here while this page is open";
 const BLOCKED = "Notifications are blocked for this site in the browser's settings";
+// The line under the switch, in every view: what it costs while it is on.
+const SAYS = "While this is on, this tab stays connected to hera in the background, so that it can tell you when something new waits.";
 const FIXED_TITLE = "Agent inbox", POSITRON_ITEM = "Positron item";
 // A notification's tag (C7.1).
 const TAG = /^[0-9a-f]{16}$/;
@@ -98,6 +105,7 @@ test("theSwitchIsOffUntilHePressesItAsksFromThePressAndIsKeptForTheBrowser", asy
   await expect(box(page)).not.toBeChecked();
   await expect(page.locator("label", { has: box(page) })).toHaveText(LABEL);
   await expect(page.getByTestId("notify-here-line")).toHaveCount(0);
+  await expect(page.getByTestId("notify-here-says")).toHaveText(SAYS);
   const before = notes.prompts();
   expect(member(await kept(page, "settings", "settings"), "notify_here") ?? false, "the setting before his press").toBe(false);
   // His press asks the permission, once, and the switch is on and kept: the one boolean of this browser's settings.
@@ -234,5 +242,67 @@ test("aRowThatComesWhileHeIsAwayRaisesOneNotificationWhichGoesWhenItsItemIsOpene
   expect([dumped.includes('"by":"page"'), dumped.includes(FIXED_TITLE)], "what the page keeps holds a notification's data, or its fixed title").toEqual([false, false]);
   expect(member(await kept(page, "settings", "settings"), "notify_here")).toBe(true);
   await lookAway(page, false);
+  await takeSettingsReports(guard, browserName, 1);
+});
+
+// The design's 7.4 as amended for J224: a hidden page whose switch is on still learns of a row that comes. The page is told that it is
+// hidden; its line says so, and stays so; a personal question and a Positron one are declared, and each raises its notification, the
+// Positron one with no word of it. Shown again, the page syncs and draws both rows, raises nothing anew, and the two notifications stand
+// until their items are opened. Both are answered, so that no declared question is left standing.
+test("aHiddenPageIsToldOfTheRowsThatComeAndRaisesNothingAnewWhenItIsShownAgain", async ({ fresh, guard, browserName }) => {
+  test.setTimeout(420_000);
+  const seen = watch(fresh);
+  const { page, notes } = await paired(fresh, "notify");
+  await turnedOn(page);
+  expect(await notes.cards(page), "the notifications once the list is drawn").toEqual([]);
+  const line = page.getByTestId("freshness");
+
+  // The page is hidden: its engine gives the stream up, and its line says hidden.
+  await setVisibility(page, "hidden");
+  await expect(line).toHaveAttribute("data-state", "hidden");
+  const typed = typedIn(PROSE), typedPositron = typedIn("dev-positron");
+  const ask = "Does a hidden tab tell him of a row that comes?";
+  const personal = declaredPoll(ask);
+  const [card] = await standing(notes, page, 1);
+  if (card === undefined) throw new Error("no notification stands");
+  expect(card).toEqual({ title: PROSE, body: ask, tag: expect.stringMatching(TAG), data: { path: "/item/" + card.tag, by: "page" }, options: ["body", "data", "tag"] });
+  const positronAsk = "Keep the fixture shard quiet while the tab is hidden?";
+  const positron = "ask:" + declare("dev-positron", ["--ask", positronAsk, ...KEEP_OR_NOT]);
+  scan();
+  const both = await standing(notes, page, 2);
+  const fixed = both.find((one) => one.tag !== card.tag);
+  if (fixed === undefined) throw new Error("the second notification has the first one's tag");
+  expect(fixed).toEqual({ title: FIXED_TITLE, body: POSITRON_ITEM, tag: expect.stringMatching(TAG), data: { path: "/item/" + fixed.tag, by: "page" }, options: ["body", "data", "tag"] });
+  for (const word of ["dev-positron", positronAsk, "fixture", "shard", "Keep", "Let go"]) expect(JSON.stringify(fixed).includes(word), "the Positron notification holds: " + word).toBe(false);
+  // hera says each question a second time, seconds later: nothing more is raised, and the page is hidden still, its list as it was.
+  await page.waitForTimeout(SECOND_WORD_MS);
+  expect(await notes.cards(page), "the notifications once hera has said both twice").toEqual(both);
+  await expect(line).toHaveAttribute("data-state", "hidden");
+  await expect(page.locator('[data-testid="row"][data-item="' + personal + '"]'), "the hidden page draws no row of what it only listened to").toHaveCount(0);
+  // Nothing the hidden page keeps holds a word of the Positron question, which no store may hold; nor is a notification kept.
+  const hiddenDump = await dump(page);
+  expect([hiddenDump.includes(positronAsk), hiddenDump.includes('"by":"page"')], "what the hidden page keeps holds the Positron ask, or a notification").toEqual([false, false]);
+  const raised = notes.raises();
+
+  // Shown again: the page syncs, draws both rows, and raises nothing for them; the two notifications stand.
+  await setVisibility(page, "visible");
+  await live(page);
+  await expect(rowOf(page, personal)).toBeVisible({ timeout: ROW_WAIT_MS });
+  await expect(rowOf(page, positron)).toBeVisible({ timeout: ROW_WAIT_MS });
+  expect(await notes.cards(page), "the notifications once the page is shown again").toEqual(both);
+  if (raised !== null) expect([raised, notes.raises()], "the notifications raised while hidden, and once it is shown").toEqual([2, 2]);
+
+  // Each goes as its item is opened, and each item is answered.
+  await open(page, rowOf(page, personal));
+  expect(await standing(notes, page, 1)).toEqual([fixed]);
+  await option(page, "A").click();
+  await keepRecorded(page, typed, RECORDED_WAIT_MS);
+  await toTheStream(page);
+  await live(page);
+  await open(page, rowOf(page, positron));
+  expect(await standing(notes, page, 0)).toEqual([]);
+  await option(page, "A").click();
+  await expect.poll(() => seen.responses("POST", answerPath(positron)).map((answer) => answer.status), { timeout: WRITE_WAIT_MS }).toEqual([202]);
+  await typedOnce("dev-positron", typedPositron, KEPT);
   await takeSettingsReports(guard, browserName, 1);
 });

@@ -34,6 +34,8 @@ export interface Notifications {
   cards(page: Page): Promise<RaisedCard[]>;
   // How often a page asked for the permission; null where the browser's own prompt is not the test's to count.
   prompts(): number | null;
+  // How many notifications the pages raised so far, those since closed or replaced among them; null where the browser keeps no such count.
+  raises(): number | null;
   // What the permission reads in every page loaded from now on, and what a prompt then comes to; a spy's alone.
   permit(state: "default" | "granted" | "denied"): Promise<void>;
 }
@@ -80,7 +82,7 @@ function spy(names: { binding: string; permission: string }): void {
 // test's process (the head of this file). Called once for a context, before
 // its first page.
 export async function spyNotifications(context: BrowserContext): Promise<Notifications> {
-  let standing: RaisedCard[] = [], prompts = 0;
+  let standing: RaisedCard[] = [], prompts = 0, raises = 0;
   const permit = async (state: string): Promise<void> => {
     // A later init script's word is the last: every page loaded from now on reads this.
     await context.addInitScript(({ name, value }) => { Reflect.set(window, name, value); }, { name: PERMISSION, value: state });
@@ -98,6 +100,7 @@ export async function spyNotifications(context: BrowserContext): Promise<Notific
       const card: RaisedCard = { title: String(read(asked, "title")), body: String(read(options, "body") ?? ""), tag: String(read(options, "tag") ?? ""),
         data: read(options, "data") ?? null, options: typeof options === "object" && options !== null ? Object.keys(options).sort() : [] };
       standing = [...standing.filter((one) => card.tag === "" || one.tag !== card.tag), card];
+      raises += 1;
       return null;
     }
     if (act === "list") return JSON.stringify(standing);
@@ -108,7 +111,7 @@ export async function spyNotifications(context: BrowserContext): Promise<Notific
     throw new Error("the notification spy was asked for " + String(act));
   });
   await context.addInitScript(spy, { binding: BINDING, permission: PERMISSION });
-  return { cards: () => Promise.resolve(standing.map((card) => ({ ...card }))), prompts: () => prompts, permit };
+  return { cards: () => Promise.resolve(standing.map((card) => ({ ...card }))), prompts: () => prompts, raises: () => raises, permit };
 }
 
 // In the page: the notifications its registration lists, each by what a card is made of.
@@ -127,6 +130,7 @@ export async function realNotifications(context: BrowserContext): Promise<Notifi
   return {
     cards: async (page) => (await page.evaluate(listed)).map((card) => ({ ...card, options: ["body", "data", "tag"] })),
     prompts: () => null,
+    raises: () => null,
     permit: () => Promise.reject(new Error("the browser's own permission is not a test's to change after it was granted")),
   };
 }
