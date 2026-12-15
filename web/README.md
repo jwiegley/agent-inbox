@@ -10395,7 +10395,9 @@ asked of hera or of a push service, and the gateway is unchanged
   nothing awaited before the question (`HereNotifier.turnOn`). The view is
   `on` only while the setting is on and the permission granted; a denied
   permission reads `blocked`, with the line `Notifications are blocked for
-  this site in the browser's settings`; and a browser without
+  this site in the browser's settings`; under the box, in every view, the
+  line `While this is on, this tab stays connected to hera in the
+  background, so that it can tell you when something new waits.`; and a browser without
   notifications or without service workers, or one that refused the page
   its registration, draws no switch (`browserHere` of `src/ports.ts`:
   `supported` is true only once the page's registration is known and can
@@ -10414,14 +10416,49 @@ asked of hera or of a push service, and the gateway is unchanged
   `document.visibilityState` is `visible` and `document.hasFocus()` is
   true). The rows of a sync round raise nothing, however many: those of
   the load, of a resync, and of a catch-up after the connection was lost.
-- *A hidden page raises nothing.* The engine gives its stream up while the
-  page is hidden (the web design, 7.4; `SyncEngine.setVisible`), so a
-  hidden tab learns of no row until it is shown again, and what it then
-  finds is a sync round's. As built, a notification is raised by a page
-  that is shown and not looked at: the visible tab of a window that lacks
-  the focus, as beside or partly behind another application's window. A
-  background tab, a minimised window and a window the system reports as
-  wholly covered raise none.
+- *A hidden page listens.* The engine gives its stream up while the page
+  is hidden (the web design, 7.4; `SyncEngine.setVisible`), so a hidden
+  tab learned of no row. While the view is `on`, read again as the page
+  goes hidden (`InboxApp.#listen`: the switch and the browser's permission,
+  so a permission withdrawn since his press is found then), a hidden page
+  follows the stream by a listener of its own (`src/core/net/listen.ts`):
+  one signed `GET /v1/stream` from the cache's cursor, by the same reader
+  the engine uses (`followStream`), asked again after reconnect.ts's
+  delays, given up at a 410 or a 403 until the next hiding, and never
+  begun on a cache no sync has filled. It hands the session each `item`
+  snapshot (`InboxSession.peek`) and reads nothing else: no message, no
+  hold, no counts, no health. What comes before a stream's first `counts`
+  frame is that stream's replay, and raises nothing, as a sync's rows
+  raise nothing.
+- *What a hidden page keeps running, and what stays stopped.* Running:
+  that one stream, a signed read that names no id, so that the journal
+  records nothing of it and a hidden page writes to no store. Stopped,
+  as before: the engine, which stands `hidden`, so the cache and its
+  cursor do not move and the freshness line reads hidden; the session,
+  which takes no change, so no cell of it moves, nothing is read, sent or
+  stored, the outbox is not flushed and no review is submitted; presence,
+  which said he left; the time log; and the Positron text, purged at the
+  hiding. The session keeps the peeked snapshots in memory, beside what it
+  holds and never among it (`src/core/app/peeked.ts`), a Positron item's
+  in its withheld form whatever the stream carried, and makes of them the
+  rows it tells the notifier, by the list's own rule. Since the engine's
+  cursor did not move, the page that is shown again syncs from where it
+  stood, exactly as a page hidden before J224 does: hera's log brings it
+  every event the listener looked at, with the holds and the messages
+  between, and the session takes them by its one path. So no write the
+  page tracks is settled by anything but the engine's own events, and with
+  the switch off, the permission not granted or no port, a hidden page
+  asks hera what it asked before and nothing more. The peeked snapshots
+  are let go once the engine is heard live again.
+- *Shown again.* The rows of that sync raise nothing, being a sync's. The
+  notifications raised while hidden stand until their items are opened or
+  are rows no more; one whose item came and left while the page was hidden
+  was closed then.
+- *Another tab shown.* A hidden page raises nothing while another tab of
+  the browser is shown: each visible tab holds the lock `front`
+  (`src/core/net/presence.ts`), and the hidden one asks for it without
+  waiting before it raises. The shown tab is then the one to raise or not,
+  by whether he looks at it.
 - *What it says* (`hereCard`). A personal item's: the session's title and
   the row's line (`rowWords` of `src/core/stream/row.ts`, which the row
   itself reads), the line cut at 500 code points. A Positron item's: the
@@ -10448,9 +10485,9 @@ asked of hera or of a push service, and the gateway is unchanged
   one of them when the switch is turned off.
 - *Several tabs.* Each tab decides by itself, and the tag makes one
   notification of it; a tab that loads raises nothing for the rows it
-  finds. There is no other coordination: with two windows of the Inbox
-  shown, the one he is not looking at raises for a row he sees come in the
-  other.
+  finds. Beside the hidden tab's rule above there is no other
+  coordination: with two windows of the Inbox shown, the one he is not
+  looking at raises for a row he sees come in the other.
 - *Not built.* No sound setting, no choice by kind, no new endpoint. The
   installed app's badge (`setAppBadge`) is as it was.
 
@@ -10458,6 +10495,7 @@ asked of hera or of a push service, and the gateway is unchanged
 |---|---|---|
 | `theSwitchIsOffUntilHePressesItAsksFromThePressAndIsKeptForTheBrowser` | on a device of the test's own, under its worker: the block reads `off` under its label, with no line and nothing asked of the browser; his press asks the permission once, the block reads `on` and the store's `notify_here` is true; a reload reads it on; pressed again it is off and kept off; and, with the spy's permission denied, the block reads `blocked` under its line and a press leaves it so | every project (run 2026-12-14 in `chromium-desktop` and `webkit-phone`), and Firefox by `e2e/flicker/flicker.config.ts` (the denied half in the spy's engines alone) |
 | `aRowThatComesWhileHeIsAwayRaisesOneNotificationWhichGoesWhenItsItemIsOpenedOrLeaves` | the switch on: the rows found raise nothing; a poll declared while he looks at the page raises nothing, and neither does his answer to it; with the document saying it has no focus, a poll of `dev-prose` raises one notification, `dev-prose` over its ask, under a tag of 16 hex digits, its data the item's path and `by: "page"`, raised with `body`, `data` and `tag` alone, and hera's second word of it raises no other; a poll of `dev-positron` raises one more, `Agent inbox` over `Positron item`, which holds no word of its ask, its options or its session; a second tab that loads the list raises nothing; a press on the first (Chromium, through the worker's own listener) or its row opened shows its item and takes its notification away; the Positron one goes when its item is answered from its row, never opened (on a phone, from its screen); and nothing the page keeps holds a notification | every project (run 2026-12-14 in `chromium-desktop` and `webkit-phone`), and Firefox |
+| `aHiddenPageIsToldOfTheRowsThatComeAndRaisesNothingAnewWhenItIsShownAgain` | the switch on and the page told that it is hidden (`setVisibility`), its line reading `hidden` throughout: a poll of `dev-prose` raises its notification, and one of `dev-positron` the fixed one, with no word of it; hera's second word of each raises no other; the hidden page draws no row of either, and nothing it keeps holds the Positron ask or a notification; shown again it is live, draws both rows, and has raised two notifications and no third; each goes as its item is opened, and both are answered | every project (run 2026-12-14 in `chromium-desktop` and `webkit-phone`), and Firefox |
 
 What a browser's notifications are in those tests is
 `e2e/support/notifyHere.ts`'s to say. Neither headless Chromium nor
@@ -10468,14 +10506,20 @@ in each page for the registration's `showNotification` and
 test's process what the page asked the browser to show. Playwright's
 Firefox keeps them: there the permission is granted to the context and the
 test reads the browser's own `getNotifications()`, with no method of the
-page replaced (run 2026-12-14, both tests green). In every engine "not
-looking" is the document made to say it has no focus, since a headless
-engine gives every page the focus; and a press on a notification reaches
+page replaced (run 2026-12-14, all three tests green). In every engine
+"not looking" is the document made to say it has no focus, since a
+headless engine gives every page the focus, or the page told that it is
+hidden, as every case of a hidden page here tells one (`setVisibility`),
+since no headless engine hides a tab; and a press on a notification reaches
 the worker in Chromium alone, the one engine that hands a test its
 workers. So what no test here holds, and John's own Firefox on hera has to
 show: that the system draws the notification, that a real press brings
-the tab forward and opens the item, and what `visibilityState` and
-`hasFocus()` read there with another window in front.
+the tab forward and opens the item, what `visibilityState` and
+`hasFocus()` read there with another window in front, and that his
+Firefox lets a background tab's stream run on (a browser may throttle a
+hidden tab's timers, which only delays the 45 s watchdog and a
+reconnect, or unload the tab, which ends the page and its listening with
+it).
 
 The browser's side of it (`browserPush` of `src/ports.ts`) stands on the
 registration the page's start made and keeps, and never waits for ever on a
