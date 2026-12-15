@@ -18,14 +18,16 @@
 // - A fresh cache: the engine's place is the cursor 0 in a cache that no
 //   sync has confirmed (`Cache.syncedAt` null), as after a pairing, after the
 //   seven days, and after the cache was emptied. The round begins with the
-//   resync, and no page is asked from 0.
+//   resync, and no page is asked before it: the first is asked from the
+//   head the open items came with.
 // - Far behind: a page of a catch-up stops short of a head that is more
 //   than FAR_BEHIND_EVENTS past the place it was asked from. The page is not
 //   written, and the round goes on by the resync.
 //
-// Each is the round's one resync (below): a round that has resynced catches
-// up page by page, however far, and answers no 410 with another; and a
-// fresh cache whose resync failed is resynced again only after the delay.
+// Each counts as the round's resync (below): a round that has resynced
+// catches up page by page, however far, and answers no 410 with another;
+// and a fresh cache whose resync failed is resynced again only after the
+// delay.
 // A fresh cache is never walked, whatever its round has done: one that was
 // emptied under the engine after the round's resync is resynced once more,
 // and no further, since a round reloads once before a delay.
@@ -963,8 +965,8 @@ export class SyncEngine {
   }
 
   // After a 410 (C2.5; the design, 7.3), on a fresh cache and from a place
-  // far behind (the head of this file): the round's one resync, from the
-  // moment it begins, whatever it comes to. The open items hera lists replace
+  // far behind (the head of this file). The round has resynced from the
+  // moment this begins, whatever it comes to. The open items hera lists replace
   // the cache's snapshots, under a new epoch, and the cursor becomes the
   // `head` they were read with, so nothing falls between. No history is read,
   // since the page keeps none. The items that could not be read become the
