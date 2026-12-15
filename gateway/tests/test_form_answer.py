@@ -549,6 +549,47 @@ def test_a_pi_page_whose_filter_matches_no_option_is_told_as_typed_into_at_once(
     assert shape(ctx, PI_ID)[:2] == ("undelivered", None)
 
 
+def test_a_pi_pages_own_digit_that_empties_its_list_is_taken_out_again(tmp_path):
+    ctx, pane = made_pi(tmp_path)
+
+    def fewer(key):                                                  # between the look and the key: two options
+        if key == "3":
+            pane.questions[0] = {**BATCH[0], "options": BATCH[0]["options"][:2]}
+    pane.on_key = fewer
+    assert tap(ctx, "3", PI_ID) == 202
+    assert pane.keys == ["3", "BSpace"] and pane.query == "" and pane.page == 0
+    not_sent(ctx, "digit_typed")
+
+
+def test_a_digit_that_lands_on_another_page_of_the_batch_is_taken_out_of_that_pages_filter(tmp_path):
+    ctx, pane = made_pi(tmp_path)
+
+    def turned(key):                                                 # between the look and the key: the first
+        if key == "3":                                               # question answered at the terminal, and the
+            pane.pick(1)                                             # page of two options takes the digit as text
+    pane.on_key = turned
+    assert tap(ctx, "3", PI_ID) == 202
+    assert pane.page == 1 and pane.keys == ["3", "BSpace"] and pane.query == ""
+    not_sent(ctx, "digit_typed")
+    pane.keys.clear()
+    pane.on_key = None
+    pane.query = "z"                                                 # and a page whose filter holds another's text
+    assert native._filter_of(pane.look()) == "z"                     # is read, whichever page it is, and left alone
+
+
+def test_a_pi_pages_filter_that_holds_more_than_the_digit_gets_no_backspace(tmp_path):
+    ctx, pane = made_pi(tmp_path)
+
+    def typed(key):
+        if key == "3":
+            pane.pick(1)
+            pane.query = "z"
+    pane.on_key = typed
+    assert tap(ctx, "3", PI_ID) == 202
+    assert pane.keys == ["3"] and pane.query == "z3"
+    not_sent(ctx, "digit_typed")
+
+
 def test_a_pi_enter_that_does_not_turn_the_page_is_uncertain(tmp_path):
     ctx, pane = made_pi(tmp_path)
     pane.on_key = lambda key: key == "Enter"

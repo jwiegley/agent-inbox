@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from agent_inbox.executors import pibox
+from agent_inbox.executors import native, pibox
 from agent_inbox.executors.pibox import UNSEEN, fits, on_comment, on_freeform, read_batch, read_box
 from agent_inbox.readers.pinative import Asked, _call
 from tests.piboxes import ARROW, BAR, HELP_OPENED, batch_page, box, matching, screen
@@ -206,6 +206,7 @@ def test_a_real_box_with_text_in_its_filter_is_read_and_is_told_as_a_filter(name
     assert (got.query, [row.number for row in got.rows], got.highlighted(), got.comment, got.unmatched) == (
         query, rows, pointer, comment, unmatched)
     assert fits(got, CALLS["one"]) == says and got.window is None
+    assert native._filter_of([f"0 0 %7", *REAL["runs"][name]["screen"]]) == query    # as a look gives the screen
 
 
 def test_the_real_frames_are_cut_where_their_names_say():
@@ -252,3 +253,4 @@ def test_a_real_page_of_a_batch_is_read_the_same(name, page, query, rows, pointe
     assert (got.query, [row.number for row in got.rows], got.highlighted(), got.window, got.at, got.comment,
             got.unmatched) == (query, rows, pointer, window, at, comment, unmatched)
     assert fits(got, page_of(page)) == says
+    assert native._filter_of([f"0 0 %7", *REAL["runs"][name]["screen"]]) == query    # a page's filter, whichever

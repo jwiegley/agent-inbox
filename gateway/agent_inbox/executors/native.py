@@ -15,7 +15,9 @@ the session's lock, which every executor shares:
 2. **The session's terminal is looked at** (`Terminal.look`): the pane of the catalog's `tmux_session`, by one
    tmux command, here or over ssh. Not in a mode of tmux's own, and showing pi-ask-user's box for this question,
    with its opening words and its options under their numbers, nothing typed into its filter and no comment turned
-   on (`pibox.read_box`, `pibox.fits`). Anything else sends nothing. The look names the pane by its own id
+   on (`pibox.read_box`, `pibox.fits`). Anything else sends nothing. A box whose filter holds text is told as
+   that (`typed_into`), also where the text matches no option and the list shows none (CC-190), and is not
+   tried again: nothing changes there until someone clears it. The look names the pane by its own id
    (`#{pane_id}`), and every later look and key is aimed at that pane, whatever pane the session's window makes
    active meanwhile.
 3. **The option is chosen by its digit, and the box is proved live by it.** pi-ask-user's own handler moves the
@@ -28,8 +30,9 @@ the session's lock, which every executor shares:
    digit is sent first and the pointer seen there. A call of one option cannot prove it, and is not answered from
    the inbox. After each digit the screen is read again, and Enter may follow only where the box is still this
    question's and its pointer is on the option meant. Where it is not, nothing more is sent, but for one
-   Backspace where the box shows the digit as its filter's whole text, which is how the digit lands in a box of
-   fewer options; and the answer then says that a digit was typed, and, where the proving digit left the pointer
+   Backspace where the screen shows the digit as a filter's whole text, which is how the digit lands in a list
+   that shows fewer options, and which empties that list (`_point`; CC-190); and the answer then says that a
+   digit was typed, and, where the proving digit left the pointer
    on another option than it stood on, which option: no further digit is sent to put it back. Escape and Ctrl-C
    are never sent.
 4. **The record is read again before Enter**, since a screen cannot tell this call's box from the same question
@@ -1016,12 +1019,19 @@ async def _peek(terminal: Terminal, asked: Asked, read=pibox.read_box) -> None:
 
 async def _point(terminal: Terminal, asked: Asked, number: int, read=pibox.read_box) -> None:
     """Send the digit of the option `number`, and see the pointer on it in this question's box, within LOOKS_MOST
-    looks SETTLE_S apart; or stop `not_sent`, having taken the digit out of a filter that shows it alone:
-    `wrong_row` where the box is this question's still and its pointer is elsewhere, and `digit_typed` where the
-    box is another, is gone, or could not be looked at, so that where the digit went is not known."""
+    looks SETTLE_S apart; or stop `not_sent`, having taken the digit out of a filter that shows it alone
+    (`_filter_of`; CC-190): `wrong_row` where the box is this question's still and its pointer is elsewhere, and
+    `digit_typed` where the box is another, is gone, or could not be looked at, so that where the digit went is
+    not known.
+
+    The one Backspace goes only where the last look shows a filter that holds exactly this digit, which is the
+    gateway's own: it sent the digit after a look that showed the filter empty. That is the box of this question
+    or of another, and a batch's page whichever it is, its list emptied by the digit or not: the digit is typed
+    text wherever the list shows fewer options than it when the key lands (`pibox`, "A filter that matches no
+    option"). A filter that holds anything else is left as it is."""
     digit = str(number)
     screen = await terminal.digit(digit)
-    box = None
+    box, held = None, None
     for look in range(LOOKS_MOST):
         if look:
             await asyncio.sleep(SETTLE_S)
@@ -1031,11 +1041,23 @@ async def _point(terminal: Terminal, asked: Asked, number: int, read=pibox.read_
             terminal.pointer = box.highlighted()
             if terminal.pointer == number:
                 return
-        if box is not None and box.query:
+        held = _filter_of(screen)
+        if held:
             break  # the digit went into a filter: no later look shows the pointer on the option
-    if box is not None and box.query == digit:
+    if held == digit:
         await terminal.erase()
     raise _Stop(_NOT_SENT, "wrong_row" if box is not None and _pi_fits(terminal, box, asked) else "digit_typed")
+
+
+def _filter_of(screen: list[str] | None) -> str | None:
+    """What the filter of pi-ask-user's list on `screen`, a look's lines, holds: of the box of one question, or of
+    the page that a batch shows, whichever question's it is; the empty text for a filter that holds nothing. None
+    where the screen shows no such list that can be read."""
+    box, _ = box_on(screen, pibox.read_box)
+    if box is None:
+        batch, _ = box_on(screen, pibox.read_batch)
+        box = None if batch is None else batch.box
+    return None if box is None else box.query
 
 
 def _pi_fits(terminal: Terminal, box: pibox.Box, asked: Asked) -> bool:

@@ -417,6 +417,58 @@ def test_a_digit_that_lands_in_the_filter_of_another_box_is_taken_out_again(tmp_
 
 
 @pytest.mark.parametrize("width", [80, 96, 108])
+@pytest.mark.parametrize("comment", [None, False])
+def test_a_digit_that_empties_the_list_of_another_box_is_taken_out_again(tmp_path, width, comment):
+    # CC-190: the digit as a filter's whole text matches no option, and the list then shows none. Till then such a
+    # screen was not read, the Backspace never went, and the digit stayed in the other question's filter.
+    ctx, pane, item = made(tmp_path, width=width, comment=comment)
+
+    def swap(key):                                                   # between the look and the key: a box of two
+        if key == "3":
+            pane.options = OPTIONS[:2]
+    pane.on_key = swap
+    answer(ctx, item, "3")
+    assert pane.keys == ["3", "BSpace"] and pane.query == ""
+    shown = [call for call, _ in pane.calls if call[2] == "display-message"]
+    assert len(shown) == 2                                           # the look after the digit told it: no wait
+    assert native.box_on(pane.look())[0].unmatched is False          # the other box's list stands again
+    pane.keys = []
+    stopped(ctx, pane, "digit_typed")
+    assert [(one["status"], one["reason"], one.get("digits")) for one in records(ctx)] == [
+        ("calling", None, None), ("not_sent", "digit_typed", 1)]
+
+
+def test_the_emptied_list_that_the_digit_left_is_what_the_look_showed(tmp_path):
+    ctx, pane, item = made(tmp_path, comment=False)
+    seen = []
+
+    def swap(key):
+        if key == "3":
+            pane.options = OPTIONS[:2]
+        if key == "BSpace":                                          # what the gateway saw before it erased
+            seen.append(native.box_on(pane.look())[0])
+    pane.on_key = swap
+    answer(ctx, item, "3")
+    (box_seen,) = seen
+    assert (box_seen.query, box_seen.unmatched, [row.number for row in box_seen.rows]) == ("3", True, [None, None])
+    assert any("No matching options" in line for line in screen(box(QUESTION, [], query="3", comment=False)))
+
+
+@pytest.mark.parametrize("typed", ["z", " ", "33"])
+def test_a_filter_that_holds_anything_but_the_digit_alone_gets_no_backspace(tmp_path, typed):
+    ctx, pane, item = made(tmp_path)
+
+    def swap(key):                                                   # between the look and the key: a hand's own
+        if key == "3":                                               # key in the filter, in a box of two
+            pane.options, pane.query = OPTIONS[:2], typed
+    pane.on_key = swap
+    answer(ctx, item, "3")
+    assert pane.keys == ["3"] and pane.query == typed + "3"          # nothing of it is taken out: it is not ours
+    pane.keys = []
+    stopped(ctx, pane, "digit_typed")
+
+
+@pytest.mark.parametrize("width", [80, 96, 108])
 @pytest.mark.parametrize("comment", [None, False, True])
 def test_a_box_whose_filter_matches_no_option_is_told_as_typed_into_at_once(tmp_path, width, comment):
     # CC-190 (John's question of 2026-12-14): 34 characters stood in the filter and the list showed no option.
