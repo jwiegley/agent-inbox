@@ -15,6 +15,7 @@ from agent_inbox.devfleet import choicepanes, fleet, panes
 from agent_inbox.executors import claudebox, native
 from agent_inbox.clock import ts
 from agent_inbox.lifecycle import stream_of
+from agent_inbox.model import form_digest
 from agent_inbox.receipts import new_receipt
 from agent_inbox.readers import claudenative
 from agent_inbox.shape.claudeask import shape_claude_ask
@@ -229,5 +230,45 @@ def test_the_gateway_answers_the_fixtures_form_a_step_at_a_time_and_submits_its_
         assert claudenative.result_of(lines, call_id) == {
             "answers": {ASKS: "Beta ledger, Gamma index", BANNER: "Plain"}, "error": False}
         assert get_item(ctx.db, item_id)["state"] == "answered"
+    finally:
+        ctx.db.close()
+
+
+def test_the_gateway_answers_the_fixtures_form_whole_and_submits_its_review_itself(fleet_up, monkeypatch):
+    # C8.30, on a real tmux server: one answer for both questions, entered a question after the other by the keys
+    # of a step each, and the review submitted by that answer. The fixture's panes needed nothing new for it.
+    cfg = fleet_up
+    fleet.own_call(cfg, form="choice-form")
+    ctx, session = over(cfg, monkeypatch)
+    try:
+        (call_id,) = panes.open_calls(Path(row_of(cfg)["transcript_path"]))
+        item_id = native_id(session.id, call_id)
+        tick(ctx)
+        item = get_item(ctx.db, item_id)
+        assert [(one["select"], one["done"]) for one in item["form"]["questions"]] == [("many", False), (None, False)]
+        whole = {"from": 1, "digest": form_digest(item), "answers": [{"choices": ["2", "3"]}, {"choice": "1"}]}
+        now, answer_id = ctx.clock.now(), str(uuid.uuid4())
+        answer = {"answer_id": answer_id, "by": "app", "device_id": "a1b2c3d4e5f6", "via": None, "path": "screen",
+                  "choice": None, "choices": None, "condition": None, "text": None, "given_at": ts(now),
+                  "hold_id": None, "due_at": None, "receipt": new_receipt("sending", "answers", "Sending answers", now),
+                  "decision": None}                                  # as the item holds it: no option, no word
+        out = {**item, "state": "sending", "reason": None, "answer": answer}
+        out["stream"] = stream_of(out)
+        with txn(ctx.db):
+            stored = put_item(ctx.db, out, now, ctx.tag_key)
+        receipt = run(native.send_native_answer(ctx, stored, {**answer, "form": whole, "outbox": False,
+                                                              "signature": None}))
+        assert (receipt["state"], receipt["code"]) == ("recorded", None)
+        until_idle(cfg)
+        lines = Path(row_of(cfg)["transcript_path"]).read_text().splitlines()
+        assert claudenative.result_of(lines, call_id) == {
+            "answers": {ASKS: "Beta ledger, Gamma index", BANNER: "Plain"}, "error": False}
+        closed = get_item(ctx.db, item_id)
+        assert (closed["state"], stands(closed["form"])) == ("answered", {"step": 3, "steps": 3, "review": True})
+        assert closed["reason"]["text"].startswith("Answers submitted")
+        audit = [json.loads(row["body"]) for row in ctx.db.execute("SELECT body FROM audit ORDER BY seq")]
+        assert [(one["status"], one.get("step")) for one in audit if one["op"] == "native-answer"] == [
+            ("calling", None), ("chosen", 1), ("calling", None), ("chosen", 2), ("calling", None), ("answered", 3)]
+        assert not [one for one in audit if one["op"] == "own-submit"]   # the review was the answer's own to submit
     finally:
         ctx.db.close()
