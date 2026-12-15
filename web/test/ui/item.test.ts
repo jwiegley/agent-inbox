@@ -1638,7 +1638,12 @@ describe("the frame's place for the item (3.2)", () => {
     // And only while hera is in reach: out of reach, a write in its hold stays on its way for as long as she is, and so did the entry.
     expect(shell).toContain('const onItsWay = marksNow === null ? null : marksNow.sending.size > 0 && signalOf(app.syncState).value.name === "live";');
     expect(shell).toContain("    if (onItsWay) return undefined;\n");
-    expect(shell).toContain("  }, [session, onItsWay, layout.value, route.value.name, streamShowing, frontId, under.had, under.unsent]);");
+    expect(shell).toContain("  }, [session, onItsWay, layout.value, route.value.name, streamShowing, frontId, awaitsStep, under.had, under.unsent]);");
+    // But for the pane that waits for a lone form's next question (the lead's ruling of 2026-12-14 on the review of J223's change, F2): the item's screen
+    // says that it waits (the model's `view.awaits`), and the item's route is kept until it says that it waits no more. The check stands before the one
+    // that gives the pane to the stream.
+    expect(shell).toContain("    if (frontId === null && awaitsStep) return undefined;\n    if (frontId === null) {\n      toStream();");
+    expect(shell).toContain("onAwaits={(awaits) => { stepAwaited.value = awaits; }}");
     expect(shell).not.toContain("marksNow.queued");
     // And his writing is a text field with the focus that holds something (viewport.ts's isWriting, held by viewport.test.ts): an empty composer
     // with the caret in it, as a sent message leaves it, holds the screen no more, nor does a ticked checkbox.
@@ -2118,7 +2123,11 @@ describe("the undo strip (S6.5, S6.6; 4.11)", () => {
     // way back as the drawing of a pass that ended at his act is committed (J104; held whole above), and moves no focus. And in a fifth, before that one,
     // which tells the page that the pass ended by no press of his at that moment (held whole above too), and moves none. And in a sixth, after the one that
     // reads the heights, which puts the context's scroller back where he had it once a kept bar is drawn in the panel (CC-176), and names no focus.
-    expect(text.match(/useLayoutEffect/g)).toHaveLength(7);
+    // And in a seventh, before the one that tells the page what is in front, which tells it whether the screen waits for a lone form's next question
+    // (the model's `view.awaits`), held here whole: it moves no focus.
+    expect(text.match(/useLayoutEffect/g)).toHaveLength(8);
+    expect(text).toContain("  const awaits = view?.awaits === true;\n  useLayoutEffect(() => {\n    page.current.onAwaits?.(awaits);\n    return () => page.current.onAwaits?.(false);\n  }, [awaits]);\n"
+      + "  useLayoutEffect(() => {\n    page.current.onShows(");
     const keeping = text.slice(text.indexOf("  const scrolledTo = useRef"), text.indexOf("    keptBefore.current = keptNow;\n  });"));
     expect([keeping.length > 0, /useLayoutEffect\(\(\) => \{/.test(keeping), /focus/.test(keeping)]).toEqual([true, true, false]);
     const making = text.slice(text.indexOf("  useLayoutEffect(() => {\n    let gone = false;"), text.indexOf("}, [app, session, tag, pass, now, timeZone, model]);"));

@@ -1934,11 +1934,6 @@ export class InboxSession {
     return copy !== undefined && copy.rev >= item.rev && !copy.withheld ? copy : item;
   }
 
-  // The device this session answers as: an item's answer names it where a page of this device gave it.
-  get deviceId(): string {
-    return this.#deviceId;
-  }
-
   // Whether the session submitted the review of the form `id` by itself, lately, or is doing so now.
   autoSubmits(id: string): boolean {
     return this.#autoSubmitted.has(id) || this.#autoSubmitting.has(id);
