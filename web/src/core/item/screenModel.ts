@@ -453,6 +453,11 @@ export class ItemScreenModel {
   // The form whose question he answered on this screen, where that answer ended the pass at his press, no other row being
   // left; and when, by the screen's clock. Its next question takes the pane while it stands clear by that act (`refresh`).
   #stepCleared: { id: string; at: number } | null = null;
+  // The timer that looks again once that wait has had its time; null while none is set. It is cleared as the wait ends and as the screen goes.
+  #stepTimer: { id: unknown } | null = null;
+  // The item that took a pane so cleared, for as long as it is the item shown: its answers come by themselves, at its
+  // taking or, where its text had to be read first, when that has come (`refresh`).
+  #tookCleared: string | null = null;
   // The item on screen that John made a write on and that stands for it: the item a sheet's Send is out for.
   #stood: string | null = null;
   // The item a text sheet's Send is out for, from its press until the screen says what the Send came to (`sheetSending`).
@@ -563,6 +568,7 @@ export class ItemScreenModel {
     // a chat's is (`#undoneElsewhere`); and a form comes back all the same, as its next question, some seconds later.
     // That is an arrival, and no return: taken, it took the pane from the item he was reading, or the chat he was
     // typing in, for options he had not seen (the review of J223's change, F1). The return is owed no more then.
+    // (Where no version is held the return is taken under any digest still: left so, the review of the delta, 7.)
     const returns = move !== null && move.type === "back";
     if (move !== null && returns && this.#copies.versionOf(move.id) !== null && !this.#givenBack(move.id)) this.#pager.noReturn();
     else if (move !== null && (returns || (move.id === this.#written && this.#givenBack(move.id)))) {
@@ -574,15 +580,24 @@ export class ItemScreenModel {
     // clear by that act (the lead's ruling on the review's F2): the form is a row again, at another step. Its buttons
     // come by themselves where he last pressed, seconds after his press, and wait the rest time. The wait for it is
     // over with any item shown, with his own move among them, and once no next question is to come (`#stepOver`).
+    //
+    // Whether the wait is over is asked first, its time among it: a page that was frozen and is heard again, the stream
+    // before the timer, takes no pane long after his press. And a review whose text has not come is not taken: whether
+    // it has Submit answers alone, which the session then submits for him and no screen draws (stream/submits.ts), is
+    // known only once it is read, and until then it is a row like any; taken, it stood in the pane for the moment
+    // before the session submitted it (John, 2026-12-03: "I never want to see an Inbox entry whose only button is
+    // "Submit answers""). The wait goes on for it, and ends as the session takes it or with its time.
     const step = this.#stepCleared;
-    if (step !== null && (this.#pager.current !== null || !this.#closedOut)) this.#stepCleared = null;
+    if (step !== null && (this.#pager.current !== null || !this.#closedOut)) this.#endStepWait();
     else if (step !== null) {
       const held = this.#session.stored(step.id);
-      if (held !== null && held.form !== null && walk.order.includes(step.id)) {
+      if (this.#stepOver(step, held)) this.#endStepWait();
+      else if (held !== null && held.form !== null && !(held.withheld && held.form.review) && walk.order.includes(step.id)) {
+        this.#endStepWait();
         this.#pager.show(step.id);
         this.#cameBack = { id: step.id, at: this.#deps.now() };
-        this.#stepCleared = null;
-      } else if (this.#stepOver(step, held)) this.#stepCleared = null;
+        this.#tookCleared = step.id;
+      }
     }
     // A write made elsewhere on the page has the item shown: the screen goes on from it, as from one he closed here.
     const taken = this.#pager.current;
@@ -647,7 +662,12 @@ export class ItemScreenModel {
     // The answers of an item whose host is back, drawn in the place hera's line stood in (answerBar's `unreachable`): they come by themselves, by no
     // press of his, where a pointer may rest, and wait the rest time, as the list holds a row another hand brought.
     // The bar's own kind is asked, and not the face's word for it, which says more of an options bar than that: the question a form stands at.
-    if (id !== null && this.#face !== null && this.#face.id === id && this.#face.bar === "unreachable" && screen?.bar.type === "options")
+    // And those of a form's next question that took a pane his answer had cleared, where they come after it: a Positron
+    // question takes the pane withheld, under the line of its read, and its answers come with its text, which may be
+    // more than the rest time after the taking. They wait it from their own coming.
+    if (this.#tookCleared !== id) this.#tookCleared = null;
+    const before = this.#face !== null && this.#face.id === id ? this.#face.bar : null;
+    if (id !== null && screen?.bar.type === "options" && (before === "unreachable" || (this.#tookCleared === id && before !== null && before.startsWith("loading"))))
       this.#cameBack = { id, at: this.#deps.now() };
     this.#face = face;
     const waits = this.#waiting();
@@ -860,6 +880,14 @@ export class ItemScreenModel {
     if (this.#deps.now() - step.at >= STEP_WAIT_MS) return true;
     if (this.#session.autoSubmits(step.id) || this.#session.stream.submits.some((item) => item.id === step.id)) return true;
     return held !== null && held.stream === null && held.answer?.by === "policy";
+  }
+
+  // The pane's wait for a lone form's next question is over (`#stepCleared`),
+  // and its timer with it.
+  #endStepWait(): void {
+    this.#stepCleared = null;
+    if (this.#stepTimer !== null) this.#deps.clearTimeout(this.#stepTimer.id);
+    this.#stepTimer = null;
   }
 
   // Whether the item `id`, the one he last wrote on here, stands in the
@@ -1522,6 +1550,10 @@ export class ItemScreenModel {
     if (this.#settling !== null) this.#deps.clearTimeout(this.#settling.id);
     this.#settling = null;
     this.#dropLater();
+    // No timer of the pane's wait keeps a screen that has gone, and nothing it held of an item outlives it: the copies
+    // and the versions go, a Positron question's text among them, which no purge reaches here once the model hears none.
+    this.#endStepWait();
+    this.#copies.keepOnly([]);
   }
 
   // The item whose head said that an earlier answer of his did not go is on screen no more: the flow is told, and its next screen says nothing of it.
@@ -1724,8 +1756,13 @@ export class ItemScreenModel {
     const shown = this.view.get().shown;
     if (shown === null) return Promise.resolve(null);
     this.#armed = null;
+    // The pane waits for a form's next question only where one is to come: after its last question comes the review,
+    // which the session submits for him where it has Submit answers alone, so that the wait would keep the pane blank
+    // and the fleet's summary late for nothing (the lead's decision of 2026-12-14). A review that is a row costs him
+    // one press on it. `steps` counts the questions and the review (C1.2's Form).
     const form = shown.item.form;
-    return this.#made(shown.item.id, () => this.#session.flow.answer(shown, key, null, path, undefined, several), "answered", key, path, form !== null && !form.review);
+    return this.#made(shown.item.id, () => this.#session.flow.answer(shown, key, null, path, undefined, several), "answered", key, path,
+      form !== null && !form.review && form.step < form.steps - 1);
   }
 
   // The screen goes on from `id` where it is still the item shown, once hera
@@ -1753,8 +1790,9 @@ export class ItemScreenModel {
   // refusal that finds the item still on screen leaves its record open, and
   // its clock runs on with the next drawing.
   //
-  // With `step`, the answer to a form's question: where it ends the pass at
-  // this press, the pane waits for that form's next question (`#stepCleared`).
+  // With `step`, the answer to a form's question that is not its last: where
+  // it ends the pass at this press, the pane waits for that form's next
+  // question (`#stepCleared`).
   async #made(id: string, write: () => Promise<FlowResult>, outcome: TimingOutcome, key: string | null, path: AnswerPath | null, step: boolean = false): Promise<FlowResult> {
     this.#session.timing.leftScreen(id);
     this.#writing.add(id);
@@ -1773,8 +1811,14 @@ export class ItemScreenModel {
       this.#left.add(id);
       if (this.#pager.current === id) this.#onward(this.#walk(), true);
       if (step && this.#pager.current === null) {
+        this.#endStepWait();
         this.#stepCleared = { id, at: this.#deps.now() };
-        this.#deps.setTimeout(() => this.refresh(), STEP_WAIT_MS + 100);
+        const timer: { id: unknown } = { id: null };
+        timer.id = this.#deps.setTimeout(() => {
+          if (this.#stepTimer === timer) this.#stepTimer = null;
+          this.refresh();
+        }, STEP_WAIT_MS + 100);
+        this.#stepTimer = timer;
       }
     }
     this.refresh();
