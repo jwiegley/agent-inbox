@@ -1115,7 +1115,10 @@ test("anItemResolvedWhileReadKeepsItsTextUnderItsReason", async ({ page, profile
   expect(itemWrites(seen), "nothing was written from the page").toEqual([]);
 });
 
-test("aQuestionMarkedReadLeavesAndThePassEndsOnNoLine", async ({ page, guard, browserName }) => {
+// Until J223 (John's word of 2026-12-14, of a blank pane over four rows) the down chevron, taken through every question that
+// was left, ended the pass, and the pane stood clear over them, on no line since J126. Now the pass does not end while a row is
+// left: from the last question the chevron starts it again at the list's top, and the pane shows a question throughout.
+test("aQuestionMarkedReadLeavesAndTheChevronRoundThePassLeavesNoPaneClear", async ({ page, guard, browserName }) => {
   openForm("dev-permission");
   openForm("dev-menu");
   try {
@@ -1138,19 +1141,23 @@ test("aQuestionMarkedReadLeavesAndThePassEndsOnNoLine", async ({ page, guard, br
     await page.getByTestId("item-menu").click();
     await page.getByTestId("menu-read").click();
     await expect(page.getByTestId("strip-line")).toHaveText("Marked read \u00B7 dev-permission");
-    // The screen goes on from the question at his Mark read (J104): the down chevron skips each question that is left, to the end of the pass.
+    // The screen goes on from the question at his Mark read (J104), to the list's top row (J223): the down chevron then skips each question that is
+    // left, and from the last of them comes round to the first it showed, the pass begun again. On the one question left it shows that question still.
     await expect(page.locator('[data-testid="item"][data-item="' + id + '"]'), "the screen went on from the question marked read").toHaveCount(0);
     await expect(item, "another question is shown").toHaveAttribute("data-item", /./);
-    for (let skips = 0; skips < 40 && (await page.getByTestId("item-next").count()) > 0; skips += 1) {
-      const shown = (await item.count()) === 0 ? null : await item.getAttribute("data-item");
-      if (shown === null) break;
+    const walked: string[] = [];
+    for (let skips = 0; skips < 40; skips += 1) {
+      const shown = (await item.getAttribute("data-item")) ?? "";
+      if (walked.includes(shown)) break;
+      walked.push(shown);
       await page.getByTestId("item-next").click();
-      await expect(page.locator('[data-testid="item"][data-item="' + shown + '"]')).toHaveCount(0);
+      await page.waitForTimeout(HAND_MS);
+      // No pane is clear while a question is left: an item with its question stands after every press.
+      await expect(item, "a question is shown after the down chevron on " + shown).toHaveAttribute("data-item", /./);
+      await expect(page.getByTestId("panel-question")).not.toHaveText("");
     }
-    // The pass has ended, and the pane says nothing of it (J126, John's word of 2026-12-03: "If the inbox is empty, there should be no content on the
-    // right"): no question, no option and no line. Until that day a line stood there and counted the question, `1 marked read, still waiting`.
-    await expect(page.locator('[data-testid="item"][data-item]')).toHaveCount(0);
-    await expect(page.locator('[data-testid="panel-question"], [data-testid="option"]')).toHaveCount(0);
+    expect([walked.length > 0, walked.length < 40, walked.includes(id)], "the walk came round, and never to the question marked read: " + walked.join(" ")).toEqual([true, true, false]);
+    await expect(item, "round the pass, the first question it showed").toHaveAttribute("data-item", String(walked[0]));
     await takeSelectReports(guard, browserName, 1);
   } finally {
     // A question marked read is out of the stream for every test after this one: its dialog is answered in its pane.

@@ -724,7 +724,8 @@ export const AT_ONCE_MS = 300;
 // The time the item's screen takes to go on from the item `id` at a press on one of its options, measured in the
 // page by its own clock (`performance.now`): from the click as the document first hears it, before any handler of
 // the page's, to the change of the screen's `data-item` to another item, as a MutationObserver hears it, which is
-// before the browser paints it. An `expect` that polls for seconds says nothing of "at once"; this does. It is armed
+// before the browser paints it. The screen is the item's own or, where the pass comes to a chat, the chat's, which
+// is drawn in its place. An `expect` that polls for seconds says nothing of "at once"; this does. It is armed
 // before the press, and the function given back reads the time once the screen has gone on: null while no option
 // was pressed or the screen shows no other item.
 export async function timeTheAdvance(page: Page, id: string): Promise<() => Promise<number | null>> {
@@ -735,7 +736,7 @@ export async function timeTheAdvance(page: Page, id: string): Promise<() => Prom
       if (marks.pressed === null && event.target instanceof Element && event.target.closest('[data-testid="option"]') !== null) marks.pressed = performance.now();
     }, { capture: true });
     const seen = new MutationObserver(() => {
-      const shown = document.querySelector('[data-testid="item"]')?.getAttribute("data-item") ?? null;
+      const shown = document.querySelector('[data-testid="item"], [data-testid="chat"]')?.getAttribute("data-item") ?? null;
       if (marks.pressed === null || marks.went !== null || shown === null || shown === from) return;
       marks.went = performance.now();
       seen.disconnect();

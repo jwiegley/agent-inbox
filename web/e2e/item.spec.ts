@@ -198,6 +198,50 @@ test("anAnswerOnARowInTheMiddleShowsTheListsTopRowAtOnce", async ({ fresh }, inf
   }
 });
 
+// J223, where the row the screen comes to is a chat: a chat is an item of the pass, and its own screen is drawn in
+// the item's place (`chat`, of src/ui/chat/ChatScreen.tsx), so the item's route then draws no `item` and is not
+// blank. The list holds the fleet's questions and, under them, a chat. He opens the top question and takes the down
+// chevron from each question to the one under it, which sets each aside; his answer on the last of them finds every
+// question left set aside, so the first row he has not set aside is the chat: its screen stands at once, within
+// AT_ONCE_MS of the click by the page's own clock.
+test("aChatThatIsTheRowTheScreenComesToShowsOnItsOwnScreenAtOnce", async ({ fresh }, info) => {
+  test.setTimeout(WAIT_TEST_MS);
+  openForm("dev-menu");
+  openForm("dev-permission");
+  const { page } = await pairIn(fresh, uniqueName("chat-row"));
+  await openStream(page);
+  const item = page.getByTestId("item"), chat = page.getByTestId("chat");
+  await expect(question(page, "dev-menu")).toBeVisible({ timeout: ROW_WAIT_MS });
+  await expect(question(page, "dev-permission")).toBeVisible({ timeout: ROW_WAIT_MS });
+  await page.waitForTimeout(SECOND_WORD_MS);
+  await openListAnew(page);
+  await expect(question(page, "dev-menu")).toBeVisible({ timeout: ROW_WAIT_MS });
+  // The list: its questions, and then its chats.
+  const rows = (await listedIds(page)).filter((one) => one !== "");
+  const firstChat = rows.findIndex((one) => one.startsWith("chat:")), questions = rows.slice(0, firstChat < 0 ? 0 : firstChat), talk = rows[firstChat] ?? "";
+  expect([questions.length >= 2, questions.every((one) => !one.startsWith("page:")), talk.startsWith("chat:")],
+    "two questions and more, and a chat under the questions: " + rows.join(" ")).toEqual([true, true, true]);
+  // The top question, and the down chevron from each question to the one under it.
+  await open(page, rowOf(page, String(questions[0])));
+  for (const under of questions.slice(1)) {
+    await page.waitForTimeout(HAND_MS);
+    await page.getByTestId("item-next").click();
+    await expect(item, "the down chevron's next question").toHaveAttribute("data-item", under);
+  }
+  const last = String(questions.at(-1)), first = item.getByTestId("option").first();
+  await expect(first).toBeEnabled();
+  const took = await timeTheAdvance(page, last);
+  await first.click();
+  // Every question left is set aside: the chat is the first row he has not set aside, and its own screen stands in the item's place.
+  await expect(chat, "the chat's own screen").toHaveAttribute("data-item", talk);
+  await expect(item, "no item's screen beside the chat's").toHaveCount(0);
+  await expect(chat.getByTestId("chat-back"), "the chat's screen is drawn, with its way back").toBeVisible();
+  const ms = await took();
+  console.log("measured [" + info.project.name + "] a chat as the next row: its screen " + String(ms) + " ms after the click");
+  expect(ms, "the chat's screen stood after the click").not.toBeNull();
+  expect(ms ?? AT_ONCE_MS, "milliseconds from the click to the chat's screen").toBeLessThan(AT_ONCE_MS);
+});
+
 // The steward's question is no row of the Inbox since J125 (John's word of 2026-12-03: "Just omit all conductor and steward messages
 // altogether"): it is opened by the link to its tag. His Undo brings the screen back to it all the same, row or not (b134b5ee).
 test("anUndoInsideTheHoldSendsNothing", async ({ page, profile }, info) => {
