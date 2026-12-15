@@ -424,7 +424,7 @@ describe("the decision log (J172)", () => {
     expect(said(logged(viewOf([], { today, typed: "nix", search: { type: "asking" } })))[0]).toBeNull();
     expect(said(logged(viewOf([]), true))).toEqual([null, null, "Hidden while this page is idle"]);
     expect(said(logged(viewOf([], { line: "Nothing to show while hera is unreachable" })))).toEqual([null, null, "Nothing to show while hera is unreachable"]);
-    expect(said(logged(viewOf([], { today })))).toEqual([null, "Nothing answered yet.", null]);
+    expect(said(logged(viewOf([], { today })))).toEqual([null, "Nothing answered in the last 3 days.", null]);
     // Over rows of which none was answered it is the log's to say, and the list has no word of its own.
     expect(said(logged(viewOf([sample("history-read")], { today })))).toEqual(["No decisions in what is read so far.", null, null]);
     expect(readText("src/ui/history/HistoryScreen.tsx")).toContain("<DecisionLog days={decisions} timeZone={timeZone} quiet={quietLog(screen)} />");

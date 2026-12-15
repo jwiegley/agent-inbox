@@ -862,6 +862,7 @@ data: {"fleet_rev":13,"at":"2026-11-07T22:10:10.000Z"}
 - Events older than 30 days are compacted, except the latest event of every item not yet closed.
 - A cursor older than the oldest event kept gets **410** `resync`, with `args.oldest` and `args.head`, from `/v1/sync` and from `/v1/stream` before the stream starts.
 - The device then reads `GET /v1/items?state=open` and `GET /v1/history?since=<30 days ago>`, replaces its cache, and resumes `/v1/sync` from the `head` the open-items response carries. That `head` is read in the same transaction as the items, so nothing falls between.
+- The web page keeps no history, so it reads the open items alone (web design 7.3). It replaces its cache in the same way with no 410 in two cases, since the gateway serves a cursor of 0 the whole log, page after page, for as long as nothing is compacted: on a cache that no sync has confirmed, before it asks any page; and where a page of `/v1/sync` stops short of a `head` more than 2,000 past the cursor it was asked from, of which page it keeps nothing (John, 2026-12-14; web design 7.4).
 - The gateway's store decides every state. The device marks only "sending", and the next event replaces the mark.
 
 ### 2.6 Counts (§5.3, §9.8; CC-43)

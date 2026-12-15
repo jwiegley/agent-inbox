@@ -320,6 +320,7 @@ One IndexedDB database, `inbox`, with these stores. Nothing else is written anyw
 - The cache is what "opens on what it last showed" (D6). An entry that no sync has confirmed for 7 days is deleted at the next open, the design's content rule (13.7).
 - Chat messages are not cached. A chat whose messages the page has not listed takes no send: its composer reads `Offline: opens when hera answers`, and the draft is kept (Drafter, E15). This is the offline form of the first anti-goal.
 - After a 410 the page reads the open items and resumes from their `head`; it does not read 30 days of history as C2.5 has a device do, since it keeps none (C2.5 gains that sentence).
+- The page takes the same way with no 410 wherever a catch-up would walk the log's past, which brings nothing that the open items do not (John, 2026-12-14: an app opened for the first time read hera's whole log, 91,019 events of fifteen days, for about 30 s before it showed anything of today). A fresh cache, at cursor 0 with no sync confirmed, as after a pairing, after the 7 days and after the cache was emptied, begins with the open items and asks no page from 0. A catch-up whose page stops short of a `head` more than 2,000 past its cursor keeps nothing of that page and reads the open items (7.4).
 - All tabs of one browser share this database. 7.8 says what they coordinate, and what they do not.
 
 ### 7.4 The stream reader
@@ -343,6 +344,7 @@ One IndexedDB database, `inbox`, with these stores. Nothing else is written anyw
 ```
 
 - The delays are the native ones (`core/Net/ReconnectPolicy.swift:1-25`; C2.4). The watchdog is 45 s, three of the gateway's 15 s comments; the native app allowed 60 s (`PinnedTransport.swift:17`).
+- `syncing` goes to `resyncing` without a 410 in two cases (7.3; `core/net/sync.ts`): at a round's start on a fresh cache, before any page is asked; and on a page short of a `head` more than 2,000 past the cursor it was asked from (`FAR_BEHIND_EVENTS`, four pages of 500), which is not kept. A round that has resynced answers neither a 410 nor a page far behind with another resync before its backoff: the 410 is a refusal, and the page is taken as any other. A fresh cache whose resync failed is resynced again after the backoff.
 - Each frame with an `id:` advances the cursor after its event is applied and written to the cache in one transaction. `counts`, `health` and `fleet` frames carry no id and are never stored (C2.4).
 - The browser's `online` event skips the rest of a backoff; `offline` changes nothing by itself, since only a failed call proves anything.
 - **What the screen shows.** `live`: the freshness line's first segment reads live. Every other state: offline with the time of the last sync, the rows drawn from the cache, routine answers offered to the outbox and everything else refused as 7.5 says. A first open with an empty cache shows the freshness line and no rows until the first sync ends; it never shows the empty-stream line, which is true only after a sync.

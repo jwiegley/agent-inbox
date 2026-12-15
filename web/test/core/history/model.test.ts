@@ -16,7 +16,7 @@
 // "\u00B7".
 import { IDBFactory } from "fake-indexeddb";
 import { describe, expect, it, vi } from "vitest";
-import { HISTORY_PAGE, HISTORY_PAGES_AT_ONCE, HISTORY_REREAD_MS, HistoryModel, historyPlaces } from "../../../src/core/history/model";
+import { HISTORY_PAGE, HISTORY_PAGES_AT_ONCE, HISTORY_REACH_MS, HISTORY_REREAD_MS, HistoryModel, historyPlaces } from "../../../src/core/history/model";
 import type { HistoryView } from "../../../src/core/history/model";
 import { HistoryWrites } from "../../../src/core/history/screen";
 import { historyActions } from "../../../src/core/history/days";
@@ -46,7 +46,7 @@ import type { Answer as Scripted, SentRequest } from "../../support/scriptedFetc
 const DEVICE = "7c1e2b9a40d3";
 const LA = "America/Los_Angeles";
 const HISTORY = "/v1/history";
-const DAY_MS = 86_400_000;
+const DAY_MS = 86_400_000, HOUR_MS = 3_600_000;
 
 // The connection's line the fixture's model shows for a call that got no answer it could read.
 const OFFLINE_LINE = "Offline \u00B7 last synced 14:20";
@@ -131,9 +131,14 @@ async function shown(): Promise<Bench> {
   return b;
 }
 
-// Scripts `GET /v1/history` by its query: each query's answer, and a 500 of no body for a query the case did not name.
+// The query of a read of the pages made at `atMs`, the tests' T0 unless given: `since`, the three days before that
+// moment as the wire spells it, which every such read names first, and then `rest`. A search names no `since`.
+const q = (rest: string, atMs: number = T0): string => "since=" + formatWireTime(atMs - HISTORY_REACH_MS) + "&" + rest;
+
+// Scripts `GET /v1/history` by its query, less the `since` a read of the pages names first: each query's answer, and
+// a 500 of no body for a query the case did not name.
 function script(f: ScriptedFetch, answers: Record<string, Scripted>): void {
-  f.on("GET", HISTORY, (request) => answers[request.query] ?? { status: 500, text: "the case scripts no answer for " + request.query });
+  f.on("GET", HISTORY, (request) => answers[request.query.replace(/^since=[^&]*&/, "")] ?? { status: 500, text: "the case scripts no answer for " + request.query });
 }
 
 // The requests hera was sent for the history, and the query of each; and those of them that search.
@@ -177,7 +182,7 @@ describe("the history's model, the plan's cases (S5.4, 7.3, C3.2)", () => {
     const b = await bench();
     b.f.on("GET", HISTORY, THREE());
     await b.model.show();
-    expect(queries(b)).toEqual(["limit=100"]);
+    expect(queries(b)).toEqual(["since=2026-11-04T22:20:05.000Z&limit=100"]);
     expect(b.model.view.get().days.map((d) => [d.title, d.items.map((i) => i.id)])).toEqual([["Today",
       ["qna:e1e2e3e4e5e6", "stq:nix-steward:nix-3", "page:8899aabbccddeeff0011223344556677"]]]);
     expect(b.model.view.get().today).toBe("Today: 3 handled \u00B7 2 answered \u00B7 0 elsewhere \u00B7 1 read");
@@ -186,7 +191,7 @@ describe("the history's model, the plan's cases (S5.4, 7.3, C3.2)", () => {
     // Nothing of it is in any store: the history is memory only.
     const stored = await everythingStored(b.db);
     for (const word of ["mail-dev", "nix-steward", "ledger-sync", ANSWERED, DECISION, READ]) expect(stored, word).not.toContain(word);
-    expect([HISTORY_PAGE, HISTORY_REREAD_MS, HISTORY_PAGES_AT_ONCE]).toEqual([100, 60_000, 5]);
+    expect([HISTORY_PAGE, HISTORY_REREAD_MS, HISTORY_PAGES_AT_ONCE, HISTORY_REACH_MS]).toEqual([100, 60_000, 5, 72 * 3_600_000]);
   });
 
   it("theDaysLineWaitsUntilThePagesReachPastTodaysStart", async () => {
@@ -195,7 +200,7 @@ describe("the history's model, the plan's cases (S5.4, 7.3, C3.2)", () => {
     for (let n = 0; n < 5; n += 1) all[n === 0 ? "limit=100" : "limit=100&cursor=c" + n] = page(answeredRun(1 + n * 100, 100, T0 - 1000 - n * 100_000), "c" + (n + 1));
     script(busy.f, all);
     await busy.model.show();
-    expect(queries(busy)).toEqual(["limit=100", "limit=100&cursor=c1", "limit=100&cursor=c2", "limit=100&cursor=c3", "limit=100&cursor=c4"]);
+    expect(queries(busy)).toEqual([q("limit=100"), q("limit=100&cursor=c1"), q("limit=100&cursor=c2"), q("limit=100&cursor=c3"), q("limit=100&cursor=c4")]);
     expect([view(busy).today, view(busy).hasMore, ids(busy).length]).toEqual([null, true, 500]);
 
     // The second page ends with an item of yesterday: the reading stops there, and the day's count is whole.
@@ -204,12 +209,12 @@ describe("the history's model, the plan's cases (S5.4, 7.3, C3.2)", () => {
       "limit=100&cursor=c1": page([...answeredRun(101, 99, T0 - 200_000), rawLeft("qna:0000000000c8", "answered", T0 - DAY_MS)], "c2"),
       "limit=100&cursor=c2": page(answeredRun(201, 3, T0 - 2 * DAY_MS), null) });
     await b.model.show();
-    expect(queries(b)).toEqual(["limit=100", "limit=100&cursor=c1"]);
+    expect(queries(b)).toEqual([q("limit=100"), q("limit=100&cursor=c1")]);
     expect([view(b).today, view(b).hasMore]).toEqual(["Today: 199 handled \u00B7 199 answered \u00B7 0 elsewhere \u00B7 0 read", true]);
     expect(view(b).days.map((day) => [day.title, day.items.length])).toEqual([["Today", 199], ["Yesterday", 1]]);
     // `more()` reads the page after, and that one only.
     await b.model.more();
-    expect(queries(b).at(-1)).toBe("limit=100&cursor=c2");
+    expect(queries(b).at(-1)).toBe(q("limit=100&cursor=c2"));
     expect([ids(b).length, view(b).hasMore]).toEqual([203, false]);
     await b.model.more();
     expect(reads(b)).toHaveLength(3);
@@ -369,15 +374,37 @@ describe("the history's model, the plan's cases (S5.4, 7.3, C3.2)", () => {
     expect(ids(b), "the pages stay").toEqual([ANSWERED, DECISION, READ]);
     await b.clock.advance(HISTORY_REREAD_MS);
     await b.model.show();
-    expect([reads(b).length, searches(b).length, reads(b).at(-1)!.query]).toEqual([3, 1, "limit=100"]);
+    expect([reads(b).length, searches(b).length, reads(b).at(-1)!.query]).toEqual([3, 1, q("limit=100", b.clock.now())]);
   });
 
-  it("offlineWithNothingHeldSaysSoAndAsksNothing", async () => {
-    const b = await bench();
+  // Until 2026-12-14 this case was `offlineWithNothingHeldSaysSoAndAsksNothing`: no page was asked for while the
+  // engine was not live. John's word of that day replaces the rule: a showing asks hera at once, whatever the sync
+  // engine is doing, and says that there is nothing to show only once its own read has got no answer.
+  it("aShowingAsksAtOnceWhateverTheEngineHearsAndSaysNothingToShowOnlyWhenNoAnswerCame", async () => {
+    const b = await bench(), held = gate(b.f, { fail: true });
     b.knobs.offline = true;
-    await b.model.show();
-    expect(b.f.requests).toEqual([]);
-    expect([view(b).line, view(b).days, view(b).today]).toEqual([UNREACHABLE, [], null]);
+    const showing = b.model.show();
+    await settle();
+    // The page is on its way: nothing says that hera is unreachable while she is being asked.
+    expect([queries(b), view(b).line, view(b).loading, view(b).days]).toEqual([[q("limit=100")], null, true, []]);
+    held.open();
+    await showing;
+    expect([reads(b).length, view(b).line, view(b).loading, view(b).days, view(b).today]).toEqual([1, UNREACHABLE, false, [], null]);
+    // The engine still syncing, as in a device's first moments, and hera answers: the newest rows are drawn, under the connection's line.
+    const syncing = await bench();
+    syncing.f.on("GET", HISTORY, THREE());
+    syncing.knobs.offline = true;
+    await syncing.model.show();
+    expect([ids(syncing), view(syncing).line, reads(syncing).length]).toEqual([[ANSWERED, DECISION, READ], OFFLINE_LINE, 1]);
+    syncing.knobs.offline = false;
+    syncing.model.connectionChanged();
+    expect([ids(syncing), view(syncing).line, reads(syncing).length]).toEqual([[ANSWERED, DECISION, READ], null, 1]);
+    // A page hera answered with nothing in it is no unreachable hera: the connection's line stands alone.
+    const none = await bench();
+    none.f.on("GET", HISTORY, page([], null));
+    none.knobs.offline = true;
+    await none.model.show();
+    expect([view(none).line, view(none).days, reads(none).length]).toEqual([OFFLINE_LINE, [], 1]);
   });
 
   it("offlineKeepsTheRowsItHolds", async () => {
@@ -385,11 +412,24 @@ describe("the history's model, the plan's cases (S5.4, 7.3, C3.2)", () => {
     b.knobs.offline = true;
     b.model.refresh();
     expect([ids(b), view(b).line]).toEqual([[ANSWERED, DECISION, READ], "Offline \u00B7 last synced 14:20"]);
+    // A showing a minute on asks hera all the same (the case above); no answer comes, and the rows stay under the line.
+    b.f.on("GET", HISTORY, { fail: true });
     await b.clock.advance(HISTORY_REREAD_MS);
     await b.model.show();
-    expect([ids(b), view(b).line, reads(b).length]).toEqual([[ANSWERED, DECISION, READ], OFFLINE_LINE, 1]);
+    expect([ids(b), view(b).line, reads(b).length]).toEqual([[ANSWERED, DECISION, READ], OFFLINE_LINE, 2]);
+    // The last page is held: `more()` has nothing to ask for.
     await b.model.more();
-    expect(reads(b)).toHaveLength(1);
+    expect(reads(b)).toHaveLength(2);
+  });
+
+  // `more()` is John's own act: it asks for the page after whatever the engine hears (until 2026-12-14 it asked nothing while the engine was not live).
+  it("moreAsksForThePageAfterWhateverTheEngineHears", async () => {
+    const b = await bench();
+    script(b.f, { "limit=100": page([rawLeft("qna:000000000001", "answered", T0 - DAY_MS)], "c1"), "limit=100&cursor=c1": page([rawLeft("qna:000000000002", "answered", T0 - 2 * DAY_MS)], null) });
+    await b.model.show();
+    b.knobs.offline = true;
+    await b.model.more();
+    expect([queries(b), ids(b), view(b).hasMore, view(b).line]).toEqual([[q("limit=100"), q("limit=100&cursor=c1")], ["qna:000000000001", "qna:000000000002"], false, OFFLINE_LINE]);
   });
 
   // The fix wave's X11 (m47): a row's wait ends at hera's 202, and the row
@@ -427,20 +467,20 @@ describe("the history's model, the plan's cases (S5.4, 7.3, C3.2)", () => {
     await settle();
     // Nothing was owed: turning live reads nothing either.
     expect([ids(b), view(b).line, reads(b).length, times.mock.calls.length]).toEqual([[ANSWERED, DECISION, READ], null, 1, 0]);
-    // With nothing held it says so, and the read such a showing owes is not made by the publishing path: `wentLive()` makes it.
+    // With nothing held it says so, and the read a showing owes is not made by the publishing path: `wentLive()` makes it.
+    // (The showing is one of a page that may show no text, which is what leaves a read owed since 2026-12-14: until then
+    // a showing made while the engine was not live owed its read too, and `wentLive()` did not make it while hera was unheard.)
     const empty = await bench();
     empty.f.on("GET", HISTORY, THREE());
     empty.knobs.offline = true;
+    empty.knobs.mayRead = false;
     await empty.model.show();
-    // Not while hera is still unheard.
-    empty.model.wentLive();
+    expect([view(empty).line, reads(empty)]).toEqual([UNREACHABLE, []]);
     empty.knobs.offline = false;
-    expect(view(empty).line).toBe(UNREACHABLE);
     empty.model.connectionChanged();
     await settle();
     expect([view(empty).line, view(empty).days, reads(empty)]).toEqual([null, [], []]);
-    // Nor while the page may show no text, which leaves the read owed.
-    empty.knobs.mayRead = false;
+    // Nor by `wentLive()` while the page may show no text, which leaves the read owed.
     empty.model.wentLive();
     await settle();
     expect(reads(empty)).toEqual([]);
@@ -449,16 +489,17 @@ describe("the history's model, the plan's cases (S5.4, 7.3, C3.2)", () => {
     empty.model.wentLive();
     await settle();
     // Made at once, with no health and no minute waited for; and once: it is owed no longer.
-    expect([ids(empty), queries(empty), empty.clock.now() - at]).toEqual([[ANSWERED, DECISION, READ], ["limit=100"], 0]);
+    expect([ids(empty), queries(empty), empty.clock.now() - at]).toEqual([[ANSWERED, DECISION, READ], [q("limit=100")], 0]);
     empty.model.wentLive();
     await settle();
     expect(reads(empty)).toHaveLength(1);
     // A screen that has gone is owed nothing it could show.
     const gone = await bench();
     gone.f.on("GET", HISTORY, THREE());
-    gone.knobs.offline = true;
+    gone.knobs.mayRead = false;
     await gone.model.show();
     gone.model.hide();
+    gone.knobs.mayRead = true;
     gone.knobs.offline = false;
     gone.model.wentLive();
     await settle();
@@ -546,7 +587,7 @@ describe("the history's model, this client's own cases", () => {
     expect(reads(b)).toHaveLength(1);
     await b.clock.advance(1);
     await b.model.show();
-    expect(queries(b)).toEqual(["limit=100", "limit=100"]);
+    expect(queries(b)).toEqual([q("limit=100"), q("limit=100", T0 + HISTORY_REREAD_MS)]);
     // A clock set back behind the last read waits for nothing.
     await b.clock.advance(-600_000);
     await b.model.show();
@@ -584,11 +625,11 @@ describe("the history's model, this client's own cases", () => {
     // The first page ends yesterday, so a showing reads it alone; `More`, twice, reads two pages after it, each with one element that cannot be read.
     script(b.f, { "limit=100": page([...answeredRun(1, 2, T0 - 1000), rawLeft(y1, "answered", T0 - DAY_MS)], "c1"),
       "limit=100&cursor=c1": page([...answeredRun(101, 2, T0 - 2 * DAY_MS), 7], "c2"),
-      "limit=100&cursor=c2": page([...answeredRun(201, 2, T0 - 3 * DAY_MS), { id: "qna:not an item" }], "c3") });
+      "limit=100&cursor=c2": page([...answeredRun(201, 2, T0 - 2 * DAY_MS - HOUR_MS), { id: "qna:not an item" }], "c3") });
     await b.model.show();
     await b.model.more();
     await b.model.more();
-    expect(queries(b)).toEqual(["limit=100", "limit=100&cursor=c1", "limit=100&cursor=c2"]);
+    expect(queries(b)).toEqual([q("limit=100"), q("limit=100&cursor=c1"), q("limit=100&cursor=c2")]);
     expect([ids(b).length, view(b).hasMore, view(b).unreadable, view(b).today])
       .toEqual([7, true, 2, "Today: 2 handled \u00B7 2 answered \u00B7 0 elsewhere \u00B7 0 read"]);
 
@@ -596,17 +637,18 @@ describe("the history's model, this client's own cases", () => {
     // every page the showing reads now ends today: it reads its five, and comes nowhere near the pages held.
     const again: Record<string, Scripted> = { "limit=100": page([rawLeft(n1, "answered", T0 + 30_000), 7, ...answeredRun(1, 2, T0 - 1000)], "e1") };
     for (let n = 1; n < HISTORY_PAGES_AT_ONCE; n += 1) again["limit=100&cursor=e" + n] = page(answeredRun(2, 1, T0 - 2000), "e" + (n + 1));
-    script(b.f, { ...again, "limit=100&cursor=c3": page(answeredRun(301, 1, T0 - 4 * DAY_MS), null) });
+    script(b.f, { ...again, "limit=100&cursor=c3": page(answeredRun(301, 1, T0 - 2 * DAY_MS - 2 * HOUR_MS), null) });
     await b.clock.advance(HISTORY_REREAD_MS);
     await b.model.show();
-    expect(queries(b).slice(3)).toEqual(["limit=100", "limit=100&cursor=e1", "limit=100&cursor=e2", "limit=100&cursor=e3", "limit=100&cursor=e4"]);
-    // The reach is still the furthest page's, three days back, so the day's line stands, with the new item counted; the count is
+    const later = T0 + HISTORY_REREAD_MS;
+    expect(queries(b).slice(3)).toEqual([q("limit=100", later), q("limit=100&cursor=e1", later), q("limit=100&cursor=e2", later), q("limit=100&cursor=e3", later), q("limit=100&cursor=e4", later)]);
+    // The reach is still the furthest page's, two days and an hour back, so the day's line stands, with the new item counted; the count is
     // still that of the pages held, of which the re-read's one is no more than they had; and there is still a page after them.
     expect([ids(b).length, ids(b)[0], view(b).hasMore, view(b).unreadable, view(b).today])
       .toEqual([8, n1, true, 2, "Today: 3 handled \u00B7 3 answered \u00B7 0 elsewhere \u00B7 0 read"]);
     // `More` goes on from the furthest page held, not from where the re-read stopped.
     await b.model.more();
-    expect(queries(b).at(-1)).toBe("limit=100&cursor=c3");
+    expect(queries(b).at(-1)).toBe(q("limit=100&cursor=c3", later));
     expect([ids(b).length, view(b).hasMore, view(b).unreadable]).toEqual([9, false, 2]);
 
     // The last page is held: a re-read that stops at its first page, which ends yesterday, leaves no page to ask for.
@@ -850,7 +892,7 @@ describe("the history's model, this client's own cases", () => {
     await b.model.more();
     expect(searches(b)).toHaveLength(2);
     // The pages' own next page is not asked for while a search is on.
-    expect(queries(b).filter((query) => !query.includes("q="))).toEqual(["limit=100"]);
+    expect(queries(b).filter((query) => !query.includes("q="))).toEqual([q("limit=100")]);
   });
 
   it("a search's later page is on its way until it comes", async () => {
@@ -1020,7 +1062,7 @@ describe("the history's model, this client's own cases", () => {
     expect(reads(b)).toHaveLength(1);
     b.f.on("GET", HISTORY, THREE());
     await b.clock.advance(1);
-    expect([queries(b), view(b).line, ids(b).length]).toEqual([["limit=100", "limit=100"], null, 3]);
+    expect([queries(b), view(b).line, ids(b).length]).toEqual([[q("limit=100"), q("limit=100", T0 + 7_000)], null, 3]);
 
     // A second 429 is not waited for.
     const twice = await bench();
@@ -1044,16 +1086,22 @@ describe("the history's model, this client's own cases", () => {
     expect([reads(unnamed).length, view(unnamed).line, unnamed.clock.pending]).toEqual([1, "Too many requests: wait 7 s.", 0]);
   });
 
-  it("the read a showing owed is made once hera is heard again", async () => {
+  // Until 2026-12-14: `the read a showing owed is made once hera is heard again`, of a showing made while the engine
+  // was not live. Such a showing reads at once now; what leaves a read owed is a page that may show no text, and a read
+  // that got no answer, which is asked again at the next `refresh()` whatever the engine hears.
+  it("the read a showing owed is made once the page may show text again", async () => {
     const b = await bench();
-    b.knobs.offline = true;
+    b.knobs.mayRead = false;
     await b.model.show();
     b.model.refresh();
     expect(reads(b)).toHaveLength(0);
-    b.knobs.offline = false;
+    b.knobs.mayRead = true;
+    b.knobs.offline = true;
     b.f.on("GET", HISTORY, THREE());
     b.model.refresh();
     await settle();
+    b.knobs.offline = false;
+    b.model.connectionChanged();
     expect([reads(b).length, view(b).line, ids(b).length]).toEqual([1, null, 3]);
     b.model.refresh();
     await settle();
@@ -1073,10 +1121,10 @@ describe("the history's model, this client's own cases", () => {
     expect(reads(b)).toHaveLength(3);
     // Nothing is read for a screen that has gone.
     const gone = await bench();
-    gone.knobs.offline = true;
+    gone.knobs.mayRead = false;
     await gone.model.show();
     gone.model.hide();
-    gone.knobs.offline = false;
+    gone.knobs.mayRead = true;
     gone.model.refresh();
     await settle();
     expect(reads(gone)).toHaveLength(0);
@@ -1158,6 +1206,114 @@ describe("the history's model, this client's own cases", () => {
 // its results and the words typed beside that place, in memory alone, until
 // the History is shown again, a purge comes, or the screen goes with nothing
 // pushed. Nothing is asked of hera for the search at the return.
+// John's word of 2026-12-14: "It should always show me today first and then go into the past in that order, so I see
+// the most recent entry immediately, no matter whether I've run the app before or not. It should also age items out of
+// this list once they're more than three days past."
+describe("the history's model: three days, newest first", () => {
+  const A = "qna:00000000000a", B = "qna:00000000000b", C = "qna:00000000000c", OLD = "qna:0000000000f0";
+
+  it("everyReadOfThePagesNamesTheThreeDaysToHera, and a search names none", async () => {
+    const b = await bench();
+    script(b.f, { "limit=100": page([rawLeft(A, "answered", T0 - 1000), rawLeft(B, "answered", T0 - DAY_MS)], "c1"),
+      "limit=100&cursor=c1": page([rawLeft(C, "answered", T0 - 2 * DAY_MS)], null), "q=zebra&limit=200": page([], null) });
+    await b.model.show();
+    // 72 hours before the device's clock, to the millisecond, as the wire spells a time.
+    expect([HISTORY_REACH_MS, queries(b)]).toEqual([72 * 3_600_000, ["since=2026-11-04T22:20:05.000Z&limit=100"]]);
+    // A page after is asked with the bound of its own moment.
+    await b.clock.advance(1_500);
+    await b.model.more();
+    expect(queries(b).at(-1)).toBe("since=2026-11-04T22:20:06.500Z&limit=100&cursor=c1");
+    // The pages end where hera says no item follows within the bound: `more()` has nothing to ask for.
+    expect([ids(b), view(b).hasMore]).toEqual([[A, B, C], false]);
+    await b.model.more();
+    expect(reads(b)).toHaveLength(2);
+    // The search is over all hera keeps.
+    b.model.typed("zebra");
+    await b.clock.advance(400);
+    expect(searches(b)).toEqual(["q=zebra&limit=200"]);
+  });
+
+  it("theNewestIsFirstAndOlderOnesComeAfterItInThatOrder, however the pages and the stream bring them", async () => {
+    const b = await bench();
+    // hera's page in an order of its own, and items that left the stream since, handed in the order a catch-up brings them: oldest first.
+    b.f.on("GET", HISTORY, page([rawLeft(C, "answered", T0 - 2 * DAY_MS), rawLeft(A, "answered", T0 - 1000), rawLeft(B, "answered", T0 - DAY_MS)], null));
+    b.model.departed([leftWith("qna:0000000000d2", "answered", T0 - 2 * DAY_MS - 5000), leftWith("qna:0000000000d1", "answered", T0 - DAY_MS - 5000), leftWith("qna:0000000000d0", "answered", T0 - 500)]);
+    await b.model.show();
+    expect(days(b)).toEqual([["Today", ["qna:0000000000d0", A]], ["Yesterday", [B, "qna:0000000000d1"]], ["Thursday 5 November", [C, "qna:0000000000d2"]]]);
+  });
+
+  it("anItemThatLeftBeforeTheThreeDaysIsNeverHeldOrDrawn, whether a page or the stream brings it", async () => {
+    const b = await bench();
+    // hera serves one all the same, a millisecond before the bound, beside one at the bound itself.
+    b.f.on("GET", HISTORY, page([rawLeft(A, "answered", T0 - 1000), rawLeft(B, "answered", T0 - HISTORY_REACH_MS), rawLeft(OLD, "answered", T0 - HISTORY_REACH_MS - 1)], null));
+    await b.model.show();
+    expect(ids(b)).toEqual([A, B]);
+    // The stream brings the log's past, as the engine's catch-up may: fifteen days back, four, and just before the bound. None joins,
+    // and none has the view drawn anew or the day's times read: a walk of the past costs the screen nothing.
+    const drawn = view(b), times = vi.spyOn(b.timing, "todayAnswerDurationsMs");
+    b.model.departed([leftWith("qna:0000000000e0", "answered", T0 - 15 * DAY_MS), leftWith("qna:0000000000e1", "marked_read", T0 - 4 * DAY_MS),
+      leftWith("qna:0000000000e2", "answered_in_pane", T0 - HISTORY_REACH_MS - 1)]);
+    expect([ids(b), view(b) === drawn, times.mock.calls.length]).toEqual([[A, B], true, 0]);
+    // One that left within them joins, as it always did.
+    b.model.departed([leftWith(C, "answered", T0 - HISTORY_REACH_MS + 1)]);
+    expect(ids(b)).toEqual([A, C, B]);
+    // A later version of a held item that says it left before the bound takes it out of the list.
+    b.model.departed([{ ...leftWith(A, "answered", T0 - 5 * DAY_MS), rev: 99 }]);
+    expect(ids(b)).toEqual([C, B]);
+    // With nothing held, on a model that was never shown: the stream's past alone draws nothing.
+    const fresh = await bench();
+    fresh.model.departed(Array.from({ length: 50 }, (_, n) => leftWith("qna:" + (0xa000 + n).toString(16).padStart(12, "0"), "answered", T0 - 15 * DAY_MS + n * 3_600_000)));
+    expect([view(fresh).days, ids(fresh)]).toEqual([[], []]);
+  });
+
+  it("anItemIsDroppedAsItPassesTheThreeDays: at the minute's refresh, and at a showing", async () => {
+    const b = await bench();
+    // Three items: one of now, one that passes the bound in 30 s, one in 90 s.
+    b.f.on("GET", HISTORY, page([rawLeft(A, "answered", T0 - 1000), rawLeft(B, "answered", T0 - HISTORY_REACH_MS + 90_000), rawLeft(C, "answered", T0 - HISTORY_REACH_MS + 30_000)], null));
+    await b.model.show();
+    expect(ids(b)).toEqual([A, B, C]);
+    // hera would serve them no more; what is held is aged by the clock alone, with nothing asked.
+    b.f.on("GET", HISTORY, page([rawLeft(A, "answered", T0 - 1000)], null));
+    await b.clock.advance(30_000);
+    b.model.refresh();
+    expect([ids(b), reads(b).length]).toEqual([[A, B, C], 1]);
+    await b.clock.advance(1);
+    b.model.refresh();
+    expect([ids(b), reads(b).length]).toEqual([[A, B], 1]);
+    // And at a showing, before its re-read's answer comes.
+    b.model.hide();
+    await b.clock.advance(60_000);
+    const held = gate(b.f, page([rawLeft(A, "answered", T0 - 1000)], null));
+    const showing = b.model.show();
+    await settle();
+    expect([ids(b), view(b).loading]).toEqual([[A], true]);
+    held.open();
+    await showing;
+    expect(ids(b)).toEqual([A]);
+  });
+
+  it("theDaysLineAndRecentlyAnsweredKeepTheirRulesWithinTheThreeDays", async () => {
+    const b = await bench();
+    b.f.on("GET", HISTORY, page([rawLeft(A, "answered", T0 - 1000), rawLeft(B, "marked_read", T0 - 2000), rawLeft(C, "answered", T0 - 2 * DAY_MS)], null));
+    await b.model.show();
+    expect(view(b).today).toBe("Today: 2 handled \u00B7 1 answered \u00B7 0 elsewhere \u00B7 1 read");
+    b.model.setRecent(true);
+    expect(ids(b)).toEqual([A, C]);
+  });
+
+  it("aSearchsResultsAreNotBoundedByTheThreeDays", async () => {
+    const b = await bench();
+    script(b.f, { "limit=100": page([rawLeft(A, "answered", T0 - 1000)], null), "q=zebra&limit=200": page([rawLeft(OLD, "answered", T0 - 12 * DAY_MS), rawLeft(A, "answered", T0 - 1000)], null) });
+    await b.model.show();
+    b.model.typed("zebra");
+    await b.clock.advance(400);
+    expect(ids(b)).toEqual([A, OLD]);
+    // The search ended, the list is the pages' again: three days.
+    b.model.typed("");
+    expect(ids(b)).toEqual([A]);
+  });
+});
+
 describe("the history's model: a search kept while a screen pushed from the History is in front (J53)", () => {
   // The two items a search of `zebra` finds, as hera's one page of it: the decision, which is the newer, and the read notice.
   const TWO = (): Scripted => page([raw("history-read"), raw("history-decision")], null);
@@ -1243,7 +1399,7 @@ describe("the history's model: a search kept while a screen pushed from the Hist
     expect([view(b).typed, view(b).search, ids(b)]).toEqual(["", null, [ANSWERED, DECISION, READ]]);
     expect(b.model.takePlace()).toBeNull();
     // Nothing of the search is asked after the purge: the one search, and the pages read anew.
-    expect([searches(b), reads(b).at(-1)!.query]).toEqual([["q=zebra&limit=200"], "limit=100"]);
+    expect([searches(b), reads(b).at(-1)!.query]).toEqual([["q=zebra&limit=200"], q("limit=100", b.clock.now())]);
   });
 
   // The plan's decision 22: the memory is one, and J53's "place" covers a History with no search on.
@@ -1280,7 +1436,7 @@ describe("the history's model: a search kept while a screen pushed from the Hist
     await b.model.show();
     expect([view(b).search?.type, view(b).typed]).toEqual(["found", "zebra crossing"]);
     // The showing reads the pages, a minute on, and asks for no search: the one request that carried the words is the only one.
-    expect([reads(b).length, searches(b).length, reads(b).at(-1)!.query]).toEqual([3, 1, "limit=100"]);
+    expect([reads(b).length, searches(b).length, reads(b).at(-1)!.query]).toEqual([3, 1, q("limit=100", b.clock.now())]);
     expect(await everythingStored(b.db)).not.toContain("zebra");
     // The place holds an item's id and a number, and none of the words.
     const place = b.model.takePlace();

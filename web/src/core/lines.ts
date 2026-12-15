@@ -1542,8 +1542,10 @@ export function confirmUndoDecision(decision: string): string {
 export const searchFoundNothing = "Nothing found.";
 
 // Own (the lead's word of 2026-12-04). In the rows' place of a Read that was read through and lists nothing, and of Recently Answered where he has
-// answered nothing of what it lists: the screen stood there with its search field and no word.
-export const nothingAnsweredYet = "Nothing answered yet.";
+// answered nothing of what it lists: the screen stood there with its search field and no word. Read lists what left the stream in the last three
+// days (HISTORY_REACH_MS of history/model.ts; John's word of 2026-12-14), and the line says no more than that: until then it read
+// `Nothing answered yet.`, which an answer of four days ago would have made false.
+export const nothingAnsweredInThreeDays = "Nothing answered in the last 3 days.";
 
 // What the search shows when it could not be done and hera gave
 // no line of its own: here, for a search whose call was never sent

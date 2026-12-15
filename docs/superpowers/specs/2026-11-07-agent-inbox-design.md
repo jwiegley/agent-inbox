@@ -369,6 +369,7 @@ The clock button opens the history: every item that left the stream, newest firs
 - **One line at the top** gives the day so far, from the time-per-item log the device keeps: `Today: 63 handled · 41 answered (median 9.8 s) · 15 elsewhere · 7 read`. There are no charts and no streaks.
 - **The footer** shows the daily reconciliation: `Discord pages today: 142 · in the app: 142 · menus not read by the scanner: 1` (d3; UX-3; §12.10).
 - **Recently Answered**, a filter of the history, is the untimed alternative to the undo strip (r2, Undo).
+- **Three days.** In the web app the list holds what left the stream in the last three days, 72 hours before now, newest first: its page reads name that bound (`since`), an older item is not kept, and one that passes the bound leaves the list within the minute (John, 2026-12-14: "It should always show me today first and then go into the past in that order ... It should also age items out of this list once they're more than three days past."). The search is over everything hera keeps. A showing asks hera for its first page at once, whatever the sync is doing.
 
 ### 5.5 Filters, as secondary
 

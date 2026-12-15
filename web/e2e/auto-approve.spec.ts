@@ -470,9 +470,10 @@ test("untickedTheNextSuchQuestionIsARowAgain", async ({ fresh, guard, browserNam
 // back to Read from an item of the Inbox. At the phone's width a line is one line and nothing reaches past the window's edge.
 //
 // And the control for the page after stands under the log and brings lines as it brings rows. hera's history here is one short page, so the
-// page after is staged on its way to the page: her own first page is given a last item that left the stream days ago, at which a showing reads
-// no further by itself, and a cursor; the page that cursor asks for is the test's own, three answered items of older days, held until the test
-// has seen the control. hera holds none of the four, and nothing opens them.
+// page after is staged on its way to the page: her own first page is given a last item that left the stream a day ago, at which a showing reads
+// no further by itself, and a cursor; the page that cursor asks for is the test's own, three answered items of the day before that, held until the
+// test has seen the control. hera holds none of the four, and nothing opens them. All four are inside the three days that Read lists
+// (HISTORY_REACH_MS of src/core/history/model.ts; until 2026-12-14 the list had no bound, and they were three and four days old).
 const STAGED_CURSOR = "the-decision-logs-staged-page";
 // How long a row that hera brought is left to stand before his press on it: the list's rest time, twice over and more.
 const ROW_RESTS_MS = 1_500;
@@ -513,7 +514,7 @@ test("theDecisionLogListsHisAnswerAndHerasApprovalInOneFlowAndMarksHers", async 
     await expect.poll(() => paneText(OWN), "the pane takes his Approve too").toContain(APPROVED);
 
     // The page after, staged: hera's first page with one older item and a cursor, and the page of that cursor held until `release`.
-    const last = await olderAnswered(0, 3), after = await Promise.all([1, 2, 3].map((place) => olderAnswered(place, 4)));
+    const last = await olderAnswered(0, 1), after = await Promise.all([1, 2, 3].map((place) => olderAnswered(place, 2)));
     const held = new Promise<void>((go) => { release = go; });
     let askedAfter = 0;
     const staged = async (route: Route): Promise<void> => {

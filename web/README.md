@@ -2504,10 +2504,16 @@ Firefox; nothing of it is a project's own.
 **The fleet at a glance, in the browser** (`e2e/glance.spec.ts`; John's word
 of 2026-12-04, J158, and J160; below, "The fleet at a glance, since J158").
 Each case stands on a device of its own whose Inbox lists only what the case
-declares, of the stream's frames as of its syncs (`ownList`: the page's own
+declares, of the stream's frames as of its syncs and of the open items it
+reads before its first sync (`ownList`: the page's own
 `fetch` is wrapped before the client takes it, since a session's chat that
 hera pages after an answer comes by a frame and was a row under a list a
-case had just emptied). The fleet is hera's, read by the page as it stands:
+case had just emptied; and since 2026-12-14 a newly paired device fills its
+list from `GET /v1/items?state=open` and from no event of a sync, so a spec
+that says which of hera's items are a device's rows changes that read too,
+by `alterOpenItems` of `e2e/support/page.ts`: `ownList`, `listOnly` of
+`e2e/tools.spec.ts`, the emptied Inbox of `e2e/item.spec.ts` and the device
+with no row of `e2e/look.spec.ts`). The fleet is hera's, read by the page as it stands:
 the summary's lines are held against the snapshot hera served that page, by
 a table of colours that is the spec's own. Two cases set the fixture fleet
 (`dev-fleet set`) and put it back in a `finally`. Run in `chromium-desktop`,
@@ -2713,8 +2719,9 @@ declared for `dev-prose` and answered, a notice of `dev-limited`'s marked
 read, `dev-menu`'s menu answered in its pane; and a row's reason is held to
 the bytes that `GET /v1/history` served the page (`watch`).
 `AGENT_INBOX_DIALOG_COMMIT=<id> npm run e2e -- e2e/history.spec.ts
---project=<name>` runs the file for one project, fifteen tests in a desktop
-project and sixteen in a phone project, in five to six minutes at background
+--project=<name>` runs the file for one project, seventeen tests in a desktop
+project and eighteen in a phone project (2026-12-14: 3.1 minutes in
+`chromium-desktop` and 3.5 in `webkit-phone`, at loads of 10 and more), in five to six minutes at background
 priority (2026-11-27, at loads of 4 to 9: 4.7 minutes in `webkit-phone`, 6.0
 in `chromium-phone`, 5.7 in `webkit-desktop` and 5.5 in `chromium-desktop`,
 each on a gateway and a fleet of that run's own). The four of the kept
@@ -2730,11 +2737,12 @@ seventy seconds of that, and the other two of Task 40 some thirty.
 | `markUnreadPutsTheItemBackInItsRun` | under a hold of 5 s, Mark unread on a read notice's row: `Marked unread \u00B7 dev-limited` with Undo, the body `{"read":false,"reason":null,"hold_ms":5000}`; its Undo: hera's hold `cancelled`, and 8 s on the row stands and the stream holds no such notice; Mark unread left to its hold: the row leaves the History and the notice is back in the stream, in the run it stood in | all four; a tap in the phone projects |
 | `recentlyAnsweredKeepsHisOwnAnswers` | a poll answered by the device, a notice read and `dev-menu`'s menu answered in its pane are listed; under Recently Answered the poll alone of the three, and no row whose served `reason.code` is other than `answered`, `answered_text` or `answered_chat`; turned off, the three are back | all four |
 | `aRowOpensItsItemByItsTagAndBackReturns` | a row's own control: the path `/item/<16 hex>`, the tag hera serves for the item, its screen on the bar `resolved` under the row's reason; the browser's Back: `/history`, the History and the row | all four |
-| `theDecisionsUndoAsksFirstAndSendsOnlyAfterTheAnswer` | the sample `history-decision`, as an item of `dev-steward` decided `D-9`, the first item of each page of the history (`alter`): its row offers `Undo D-9`; the press asks `Confirm: undo decision D-9.`; Cancel sends nothing; the confirmation sends `POST /v1/decisions/dev-steward/D-9/undo` once, `{"confirmed":true,"hold_ms":5000}`, which hera refuses 404 `unknown_decision`, and the strip reads `No such decision.` | all four; a tap in the phone projects |
+| `theDecisionsUndoAsksFirstAndSendsOnlyAfterTheAnswer` | the sample `history-decision`, as an item of `dev-steward` decided `D-9` that left the stream now (the sample's own day is weeks back, and Read lists three days), the first item of each page of the history (`alter`): its row offers `Undo D-9`; the press asks `Confirm: undo decision D-9.`; Cancel sends nothing; the confirmation sends `POST /v1/decisions/dev-steward/D-9/undo` once, `{"confirmed":true,"hold_ms":5000}`, which hera refuses 404 `unknown_decision`, and the strip reads `No such decision.` | all four; a tap in the phone projects |
 | `aDoublePressOnUndoOfADecisionSendsOne` | the parity pass's Task 40, on a device of the test's own under a hold of 5 s, whose clock is the test's. The same sample, and its row's `Undo D-9` brought into view. Under the page's stopped clock the row's Undo is pressed, and 150 ms of that clock later the question stands, `Confirm: undo decision D-9.`, its act `Undo D-9` disabled and `aria-busy`: a press at the act's middle sends nothing, and the question stands; so too a millisecond short of the settle time's end. Once that time was let pass the act is enabled, and one press there sends `POST /v1/decisions/dev-steward/D-9/undo` once, `{"confirmed":true,"hold_ms":5000}`, which hera refuses 404 `unknown_decision`; the strip reads `No such decision.`, the question is gone, and 2 s on no second undo was sent | all four; a tap in the phone projects |
 | `aChatsRowReadsDoneForNowWithItsTime` | the parity pass's Task 40 (what W3 left to a browser), on a device of the test's own under no hold. `dev-prose` asks a question of its own with no prompt before it, and a pass pages it, so that its chat stands in the stream with that question its newest message; the chat is opened from its row and put down by Done for now, hera answers 202, and the row leaves the stream. The History lists the chat under `Today`: `CHAT`, `dev-prose`, its reason the `reason.text` that hera's page served, which reads `Done for now HH:MM` under the served code `done_for_now`, and no action. In a `finally` the session asks a second question, and the chat's row is back in the stream | all four |
 | `offlineItKeepsItsRowsAndSaysSo` | hera lost while the History is in front and the page not hidden: the freshness line reads `Offline`, and with the page's clock stopped from that moment, so that no minute begins, the History's own line begins `Offline` within the time one action has, over the rows as they stood, and no page was asked for; hera heard again, the line goes and the rows stay | all four |
-| `hiddenAndShownAgainOfflineItSaysNothingToShow` | the History in front and live, a notice's row in it; the page hidden, hera lost and the page shown (`goOffline`): with the page's clock stopped once the freshness line reads `Offline`, the History reads `Nothing to show while hera is unreachable`, draws no row and has asked for no page; hera heard again, the line is gone within the time a page has to go live, and the row is back | the phones |
+| `hiddenAndShownAgainOfflineItSaysNothingToShow` | the History in front and live, a notice's row in it; the page hidden, hera lost and the page shown (`goOffline`): with the page's clock stopped once the freshness line reads `Offline`, the History reads `Nothing to show while hera is unreachable` and draws no row; it has asked for its first page at the showing, one page at the least (since 2026-12-14; until then it asked for none while the engine was not live), and hera has answered none; hera heard again, the line is gone within the time a page has to go live, and the row is back | the phones |
+| `aDeviceThatNeverRanReadsNoLogAndShowsTheNewestOfThreeDaysFirst` | John's word of 2026-12-14. A profile paired for the test, every read it makes of hera noted from before the pairing: it reads the open items (`GET /v1/items?state=open`) before any sync of its engine's, its first sync is asked from the head that read came with, which is above 0, and no sync is asked from before that head (the pairing's own polls, `limit=1`, aside). A notice marked read; the History, shown for the first time on the device: every page it asks for names `since`, within two minutes of 72 hours before now; the rows of what hera served stand in the order she served them, her newest among them, and every item she served left the stream within the three days. Then, the History in front, the page hidden, which empties it, and shown again with its sync held on the way to hera: the notice's row is back while the freshness line's state is `syncing`, by a page asked for at the showing; the sync let through, the page is live, the row stands and the History draws no line | all four |
 | `backFromAResultReturnsToTheSameWordsResultsRowAndPlace` | J53. A notice of `dev-limited`'s marked read; `quagga foal` typed, which no item of the fleet holds, and hera's answer to the search joined (`alter`) by the notice as a page of the history served it and by 60 rows of the wire sample `history-read`'s form, each with an id and a tag of its own, 30 that left the stream in the milliseconds after it and 30 before: 61 rows, a list of at least twice its pane's height, with the notice's row brought to the middle of the pane and the scroller short of its end. The row's own control: its item's screen, with nothing the page keeps (`dump`) and no `history.state` holding `quagga`. The browser's Back: `history-search` holds the same words; the same 61 ids in the same order; the notice's row carries `data-selected="true"` and its `row-open` `aria-current`, and no other row is selected; the scroller within 2 px of where it stood; and from the press to the end, the search's pause waited out, the page made one request whose address holds the word, `GET /v1/history?q=quagga%20foal&limit=200`, the one of the typing | all four |
 | `backFromAChatThatARowOpenedReturnsToTheSameWordsResultsRowAndPlace` | J53, for the other screen that the History pushes over itself (what the parity pass's Task 48 left to Task 40). A poll declared for `dev-prose` and answered by the device, whose row of the History offers `Chat`; `quagga foal` typed, and hera's answer to the search joined by that poll and by the 60 rows, as above: 61 rows, the poll's row brought to the middle of the pane and selected, by the focus put on its own control. Its `Chat` is waited for until it is enabled, a mouse over the row by then, before the scroller's place is read, and is then pressed at its middle where it stands, whole in view (the fix wave's Task 56; the whole-branch review's E2a1: a row's `Chat` is drawn waiting for the list's settle time, and Playwright's own press of a control that is not enabled tries again and brings it into view by `scrollIntoView`, to the end, the middle or the start of its scroller in turn, so that the press moved the list and the page then kept the moved place; the three projects of the whole run of 2026-11-27 read 31, 312 and 335 px, and the 31 was made again in `webkit-phone` with the control held disabled for 750 ms under the old press): hera opens the session's chat, and the chat's screen stands at `/item/<16 hex>`, the History's gone, with nothing the page keeps and no `history.state` holding `quagga`. The browser's Back: `history-search` holds the same words; the same 61 ids in the same order; the poll's row carries `data-selected="true"` and no other row does; the scroller within 2 px of where it stood; and from the press to the end, the search's pause waited out, the page made one request whose address holds the word, the one of the typing | all four; a tap in the phone projects |
 | `aKeptSearchGoesWhenThePageWasHidden` | J53. The same to the item's screen; the page hidden and shown under it (`syncNow`), which purges what the History holds; Back: `history-search` is empty, the list is the pages', read from hera anew, with the notice's row and none of the 60 joined rows, no row selected and the scroller at its top; no second request holds the word, and nothing the page keeps does | all four |
@@ -9712,9 +9720,17 @@ words, results, selected row and scroll place (below, "What the parity
 pass's Task 48 built"). A showing reads hera's first page of 100 when
 nothing is held or the last read began 60 s ago or more, and goes on by the
 cursor while a page's last item still left the stream today, five pages at the
-most; `More` reads the page after. An item that leaves the stream while the
-page is open joins its day from the change that carried it, with no read of
-hera. The days are the local days on which the items left the stream, `Today`,
+most; `More` reads the page after. The list reaches three days back and no
+further (`HISTORY_REACH_MS`; John's word of 2026-12-14, "It should always
+show me today first and then go into the past in that order ... It should
+also age items out of this list once they're more than three days past"):
+every read of a page names the bound to hera (`since`, 72 hours before the
+device's clock), so `More` ends there; no older item is kept or joins from
+the stream; and an item that passes the bound leaves the list at the next
+drawing, a showing's or the minute's. The search is not bounded, and the
+decision log, which lists what the list does, is. An item that leaves the
+stream while the page is open joins its day from the change that carried it,
+with no read of hera. The days are the local days on which the items left the stream, `Today`,
 `Yesterday` and then the weekday, the day and the month, two items of one
 moment by id, the greater first, as hera pages them. The day's line (`Today:
 {n} handled`, and its counts) stands once the pages read reach before today's
@@ -9746,24 +9762,36 @@ hold, sends nothing and is refused with the first one's line, as a second
 Digest is (the fix wave's X11), so that one Undo is the whole of it. The list
 takes J, K, Return and O at every width.
 
-While hera cannot be heard no page is asked for: rows that are held stay
-under the connection's line, `Offline \u00B7 last synced {time}`, and with
-nothing held the History reads `Nothing to show while hera is unreachable`.
-That line follows the connection at once, at the change itself, by a path that
-publishes and reads nothing (the fix wave's X9). A History hidden while live
-and shown again offline therefore reads the unreachable line with no rows, the
-hide's purge having emptied it. Nor does the History ask hera for anything
-while the page may show no text: a hidden page's History is read when the
-page is shown again, with no minute waited for. (Until J208 the ten-minute
+A showing asks hera for its first page at once, whatever the sync engine is
+doing (since 2026-12-14; until then no page was asked for while the engine
+was not live, and on a device that had never run the list filled, for the
+30 s of the engine's first walk of hera's log, from what that walk said had
+left the stream, the oldest first). The engine's state decides the History's
+line alone: while it does not hear hera, rows that are held stay under the
+connection's line, `Offline \u00B7 last synced {time}`; a History that holds
+nothing, whose read got no answer, reads `Nothing to show while hera is
+unreachable`, and says nothing of it while that read is on its way; and one
+that hera answered with an empty page stands under the connection's line
+alone. That line follows the connection at once, at the change itself, by a
+path that publishes and reads nothing (the fix wave's X9). A History hidden
+while live and shown again offline therefore reads the unreachable line with
+no rows, the hide's purge having emptied it and its read having got no
+answer. A read that got no answer is asked again as the engine turns live
+and once a minute while the History is in front. The History asks hera for
+nothing while the page may show no text: a hidden page's History is read
+when the page is shown again, with no minute waited for. (Until J208 the ten-minute
 idle purge emptied a History that was still in front, which then stayed
 empty until a key or a pointer; a page on screen now keeps it.) On a return ONLINE after a hide the
-unreachable line stands until the engine is live, and the owed read is made
-as the engine turns live (the parity pass's Task 27; it used to wait for the
-stream's first `health` frame, which the gateway sends as each stream opens,
-or for the minute's tick, and was pinned so by
-`theOwedReadWaitsForTheStreamsHealthAfterLive`, in whose place
-`theOwedReadIsMadeWhenTheEngineTurnsLive` of
-`test/core/app/sessionApp.test.ts` now stands).
+read is made at the return, while the engine is still on its way to hera
+(since 2026-12-14; from the parity pass's Task 27 until then the
+unreachable line stood until the engine was live and the owed read was made
+as it turned live, and before that it waited for the stream's first `health`
+frame or for the minute's tick). The cases are
+`theHistoryReadsAtAShowingWhateverTheEngineAndMakesTheOwedReadAtAHealth` and
+`aShowingWhileTheEngineSyncsReadsAtOnceAndTurningLiveReadsOnlyWhatIsOwed` of
+`test/core/app/sessionApp.test.ts`, which stand in the place of
+`theHistoryReadsOnlyWhileHeraIsHeardAndMakesTheOwedReadAtAHealth` and
+`theOwedReadIsMadeWhenTheEngineTurnsLive`.
 
 **What the parity pass's Task 27 built.** Three rules of the History's model
 (`core/history/model.ts`), and four things written once that several files
@@ -9792,7 +9820,10 @@ had each written out. Nothing John reads changed, and no line was added.
   the minute: a sync's own health comes while the engine is still syncing,
   and C2.4 promises no frame after it. Going live reads nothing where
   nothing is owed, and nothing while the screen has gone or the page may show
-  no text, which leaves the read owed for John's return.
+  no text, which leaves the read owed for John's return. (Since 2026-12-14 a
+  showing reads whatever the engine hears, so what is owed as the engine
+  turns live is a read that got no answer, or one of a page that might show
+  no text.)
 - **A showing's re-read keeps the furthest page.** A minute on, a showing
   reads the first page again and goes on while a page still ends today, five
   pages at the most. Each of those pages used to set the cursor, the reach

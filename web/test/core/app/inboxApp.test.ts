@@ -79,7 +79,9 @@ const KEPT = { unread: 7, blocking: 3, rest: 4, badge: 3, check: 0, unreachable:
 // What the cells read while no pairing is in force.
 const NO_STATE = { name: "unpaired" };
 const NO_CONNECTION = { lastHeardMs: null, lastSyncedMs: null, refusalLine: null, clockOff: false, fault: null };
-// The first sync of an engine whose cache is empty, and the poll of a pairing that waits.
+// What an engine whose cache is fresh asks first, the open items, which the bench's hera answers with none at a head
+// of 0 (net/sync.ts: no replay of the past); the sync that follows it, from that head; and the poll of a pairing that waits.
+const OPEN_ITEMS = "/v1/items?state=open";
 const FIRST_SYNC = "/v1/sync?after=0&limit=500&audit_after=0&build=" + BUNDLE;
 const POLL_SYNC = "/v1/sync?after=0&limit=1&audit_after=0&build=" + BUNDLE;
 const DAY_MS = 86_400_000;
@@ -359,6 +361,24 @@ describe("the start (7.3, 7.4)", () => {
     expect((await cache.read()).items.map((kept) => kept.id).sort()).toEqual([POLL, YESNO]);
   });
 
+  // John's word of 2026-12-14, of the app opened for the first time: it "seemed to read every single item in the entire
+  // history from the beginning, one by one, and it took about 30 seconds". hera's log held 91,019 events of fifteen days.
+  it("aFirstOpenReadsTheOpenItemsAndWalksNothingOfTheLog", async () => {
+    await pairedAs(DEVICE, await testKey());
+    f.on("GET", "/v1/items", { status: 200, json: { items: [parseJson(fixture("c17-poll")), parseJson(fixture("prose-yesno"))], head: 91_019 } });
+    // A page from 0 would bring the log's oldest events, an item answered long ago among them.
+    f.on("GET", "/v1/sync", (sent) => (sent.query.startsWith("after=91019&") ? page({ next: 91_019, head: 91_019 }) : page({ events: [itemEvent(500, "answered")], next: 500, head: 91_019 })));
+    const app = makeApp();
+    await app.start(true);
+    await settle();
+    expect(asked()).toEqual([OPEN_ITEMS, "/v1/sync?after=91019&limit=500&audit_after=0&build=" + BUNDLE, "/v1/stream?after=91019"]);
+    const session = app.session.get()!;
+    expect([app.syncState.get(), [...session.stream.orderedIds].sort(), session.synced.get(), await cache.cursor()]).toEqual([{ name: "live" }, [POLL, YESNO], true, 91_019]);
+    // Nothing of the past was handed to the read history, which reads hera's own pages.
+    expect(session.history.view.get().days).toEqual([]);
+    expect(faults).toEqual([]);
+  });
+
   // InboxAppContractTests.theLiveLoopStopsWhenTheAppLeavesTheFront and aForegroundOvertakenByTheBackgroundSyncsNothing are its last two parts.
   it("aHiddenPageOpensWithoutAStream", async () => {
     await pairedAs(DEVICE, await testKey());
@@ -369,20 +389,20 @@ describe("the start (7.3, 7.4)", () => {
     expect([app.phase.get(), app.syncState.get(), f.requests, clock.pending]).toEqual(["paired", { name: "hidden" }, [], 0]);
     app.setVisible(true);
     await settle();
-    expect([asked(), app.syncState.get()]).toEqual([[FIRST_SYNC, "/v1/stream?after=1001"], { name: "live" }]);
+    expect([asked(), app.syncState.get()]).toEqual([[OPEN_ITEMS, FIRST_SYNC, "/v1/stream?after=1001"], { name: "live" }]);
     // Back out of the front: the stream is given up, and a frame hera sends after it moves nothing.
     app.setVisible(false);
     expect([streams[0]!.cancelled, app.syncState.get()]).toEqual([true, { name: "hidden" }]);
     streams[0]!.push(sseOf(itemEvent(1002, "prose-yesno")));
     await settle();
     // hera is told that the page left the front (CC-16), and nothing else is asked.
-    expect([await cache.cursor(), asked().slice(2)]).toEqual([1001, ["/v1/presence?"]]);
+    expect([await cache.cursor(), asked().slice(3)]).toEqual([1001, ["/v1/presence?"]]);
     // A page shown and hidden again before anything went asks nothing of the sync, and says again that it left.
     app.setVisible(true);
     app.setVisible(false);
     await settle();
-    expect([asked().slice(2), app.syncState.get(), clock.pending]).toEqual([["/v1/presence?", "/v1/presence?"], { name: "hidden" }, 0]);
-    expect(f.requests.slice(2).map((sent) => new TextDecoder().decode(sent.body))).toEqual(Array(2).fill('{"foreground":false,"touched_at":null}'));
+    expect([asked().slice(3), app.syncState.get(), clock.pending]).toEqual([["/v1/presence?", "/v1/presence?"], { name: "hidden" }, 0]);
+    expect(f.requests.slice(3).map((sent) => new TextDecoder().decode(sent.body))).toEqual(Array(2).fill('{"foreground":false,"touched_at":null}'));
   });
 
   // InboxAppContractTests.eachForegroundPrunesTheStore, at each open of the page as 7.3 has it.
@@ -395,8 +415,9 @@ describe("the start (7.3, 7.4)", () => {
     await app.start(true);
     await settle();
     expect([app.phase.get(), app.counts.get(), app.roster.get(), app.connection.get().lastSyncedMs]).toEqual(["paired", null, null, null]);
-    expect(asked()).toEqual([FIRST_SYNC]);
-    expect(await cache.read()).toEqual({ cursor: 0, items: [], counts: null, health: null, roster: null, syncedAt: null });
+    expect(asked()).toEqual([OPEN_ITEMS, FIRST_SYNC]);
+    // Nothing of the stale cache is left: what it holds is hera's open items, none, as they were read a moment ago.
+    expect(await cache.read()).toEqual({ cursor: 0, items: [], counts: null, health: null, roster: null, syncedAt: clock.now() });
   });
 
   it("aWaitInterruptedByAReloadResumesAtTheStart", async () => {
@@ -432,7 +453,7 @@ describe("the start (7.3, 7.4)", () => {
     await settle();
     // hera was asked once, as the pending device, and had taken it: the key is committed and the stream opens.
     expect([steps, app.phase.get(), app.device.get()?.deviceId, app.syncState.get()]).toEqual([["paired"], "paired", DEVICE, { name: "live" }]);
-    expect(asked()).toEqual([POLL_SYNC, FIRST_SYNC, "/v1/stream?after=1001"]);
+    expect(asked()).toEqual([POLL_SYNC, OPEN_ITEMS, FIRST_SYNC, "/v1/stream?after=1001"]);
     expect([(await keys.active())?.deviceId, await keys.pending()]).toEqual([DEVICE, null]);
 
     // Where hera still holds the device pending, the key is dropped with the lapse's line, after that one question.
@@ -468,7 +489,7 @@ describe("the start (7.3, 7.4)", () => {
     app.setVisible(true);
     await settle();
     expect([steps, app.phase.get(), app.device.get()?.deviceId, app.syncState.get()]).toEqual([["paired"], "paired", DEVICE, { name: "live" }]);
-    expect([asked().slice(2), (await keys.active())?.deviceId, await keys.pending()]).toEqual([[POLL_SYNC, FIRST_SYNC, "/v1/stream?after=1001"], DEVICE, null]);
+    expect([asked().slice(2), (await keys.active())?.deviceId, await keys.pending()]).toEqual([[POLL_SYNC, OPEN_ITEMS, FIRST_SYNC, "/v1/stream?after=1001"], DEVICE, null]);
   });
 
   // What stands where InboxAppContractTests.aStoreThatCannotOpenIsMovedAsideAndTheAppOpens stood: the page opens all the same.
@@ -952,15 +973,15 @@ describe("the key another window changed (7.8)", () => {
     const one = makeApp();
     await one.start(true);
     await settle();
-    expect([one.device.get()?.deviceId, one.syncState.get(), f.requests.length]).toEqual([EARLIER, { name: "syncing" }, 1]);
+    expect([one.device.get()?.deviceId, one.syncState.get(), asked()]).toEqual([EARLIER, { name: "syncing" }, [OPEN_ITEMS, FIRST_SYNC]]);
     // Another window's pairing is committed: every other store is emptied, and the later device's key is the active one.
     await pairedAs(DEVICE, await testKey());
     // The replaced device's page arrives.
     held.open(ONE_ITEM());
     await settle();
     expect([one.device.get()?.deviceId, one.syncState.get(), await cache.item(POLL), await cache.cursor()]).toEqual([DEVICE, { name: "live" }, null, 2001]);
-    expect(f.requests.slice(1).map((sent) => [keyId(sent), sent.path + "?" + sent.query]))
-      .toEqual([[DEVICE + ".sig", FIRST_SYNC], [DEVICE + ".sig", "/v1/stream?after=2001"]]);
+    expect(f.requests.slice(2).map((sent) => [keyId(sent), sent.path + "?" + sent.query]))
+      .toEqual([[DEVICE + ".sig", OPEN_ITEMS], [DEVICE + ".sig", FIRST_SYNC], [DEVICE + ".sig", "/v1/stream?after=2001"]]);
     expect(faults).toEqual([]);
   });
 });
@@ -978,8 +999,8 @@ describe("a pairing hera takes (5.2, 5.4)", () => {
     await clock.advance(POLL_MS);
     expect([app.phase.get(), app.pairing.step.get(), app.syncState.get()]).toEqual(["paired", { name: "paired" }, { name: "live" }]);
     expect(app.device.get()).toEqual({ deviceId: "7c1e2b9a40d3", fingerprint: GENERATOR_FINGERPRINT, bundle: BUNDLE });
-    // After the poll hera answered: a sync from cursor 0 and a stream, signed by the new key.
-    expect(asked()).toEqual(["/v1/pair?", POLL_SYNC, POLL_SYNC, FIRST_SYNC, "/v1/stream?after=1001"]);
+    // After the poll hera answered: the open items, a sync from their head and a stream, signed by the new key.
+    expect(asked()).toEqual(["/v1/pair?", POLL_SYNC, POLL_SYNC, OPEN_ITEMS, FIRST_SYNC, "/v1/stream?after=1001"]);
     for (const sent of f.requests.slice(3)) expect([keyId(sent), await verifies(sent)]).toEqual([DEVICE + ".sig", true]);
     expect([app.counts.get(), (await keys.active())?.deviceId, await keys.pending()]).toEqual([COUNTS, DEVICE, null]);
 
@@ -998,7 +1019,7 @@ describe("a pairing hera takes (5.2, 5.4)", () => {
     expect(f.requests.length).toBe(polled);
     hidden.setVisible(true);
     await settle();
-    expect([asked().slice(polled), hidden.syncState.get()]).toEqual([[FIRST_SYNC, "/v1/stream?after=1001"], { name: "live" }]);
+    expect([asked().slice(polled), hidden.syncState.get()]).toEqual([[OPEN_ITEMS, FIRST_SYNC, "/v1/stream?after=1001"], { name: "live" }]);
   });
 
   // PairingFlowContractTests.aLaterPairingEndsTheConnectionOfThePairingItReplaces, and the app's half of
@@ -1013,7 +1034,7 @@ describe("a pairing hera takes (5.2, 5.4)", () => {
       }),
     });
     await app.offerCode(CODE);
-    expect([app.pairing.step.get(), f.requests.length, app.phase.get()]).toEqual([{ name: "ready", replacing: true }, 2, "paired"]);
+    expect([app.pairing.step.get(), asked(), app.phase.get()]).toEqual([{ name: "ready", replacing: true }, [OPEN_ITEMS, FIRST_SYNC, "/v1/stream?after=1001"], "paired"]);
     await toConfirm(app);
     // While hera waits the pairing in force is as it was, its stream open.
     await clock.advance(POLL_MS);
@@ -1025,9 +1046,9 @@ describe("a pairing hera takes (5.2, 5.4)", () => {
     // At the commit the old stream had been given up, and the cache was not yet empty.
     expect([atTheWipe[0]!.cancelled, (await atTheWipe[0]!.cached) > 0]).toEqual([true, true]);
     expect([app.phase.get(), app.device.get(), app.syncState.get()]).toEqual(["paired", { deviceId: DEVICE, fingerprint: GENERATOR_FINGERPRINT, bundle: BUNDLE }, { name: "live" }]);
-    // The engine in force is the new pairing's, from cursor 0, over a cache that holds nothing of the old one.
+    // The engine in force is the new pairing's, from hera's open items, over a cache that holds nothing of the old one.
     const after = f.requests.slice(atTheWipe[0]!.sent);
-    expect(after.map((sent) => [keyId(sent), sent.path + "?" + sent.query])).toEqual([[DEVICE + ".sig", FIRST_SYNC], [DEVICE + ".sig", "/v1/stream?after=2001"]]);
+    expect(after.map((sent) => [keyId(sent), sent.path + "?" + sent.query])).toEqual([[DEVICE + ".sig", OPEN_ITEMS], [DEVICE + ".sig", FIRST_SYNC], [DEVICE + ".sig", "/v1/stream?after=2001"]]);
     expect([(await cache.read()).items.map((kept) => kept.id), streams.length, streams[1]!.cancelled]).toEqual([[YESNO], 2, false]);
     // Nothing is signed as the old device again, however long the page stays open.
     await clock.advance(120_000);
@@ -1059,7 +1080,7 @@ describe("a pairing hera takes (5.2, 5.4)", () => {
     expect([armed, app.phase.get(), app.device.get()?.deviceId, app.syncState.get()]).toEqual([false, "paired", DEVICE, { name: "live" }]);
     // The frame of the pairing that ended wrote nothing into the stores of the one hera took: its cursor is
     // 0 and its cache empty, as the commit left them.
-    expect(f.requests.slice(sent).map((asks) => [keyId(asks), asks.path + "?" + asks.query])).toEqual([[DEVICE + ".sig", FIRST_SYNC], [DEVICE + ".sig", "/v1/stream?after=0"]]);
+    expect(f.requests.slice(sent).map((asks) => [keyId(asks), asks.path + "?" + asks.query])).toEqual([[DEVICE + ".sig", OPEN_ITEMS], [DEVICE + ".sig", FIRST_SYNC], [DEVICE + ".sig", "/v1/stream?after=0"]]);
     expect(await cache.read()).toMatchObject({ cursor: 0, items: [] });
   });
 
@@ -1141,7 +1162,7 @@ describe("a pairing hera takes (5.2, 5.4)", () => {
     await settle();
     expect([two.pairing.step.get(), two.phase.get(), two.device.get()?.deviceId, two.syncState.get()]).toEqual([{ name: "paired" }, "paired", DEVICE, { name: "live" }]);
     expect([(await keys.active())?.deviceId, await keys.pending(), locks.held("pairing")]).toEqual([DEVICE, null, { exclusive: 0, shared: 0 }]);
-    expect(signedBy(DEVICE).slice(1).map((sent) => sent.path + "?" + sent.query)).toEqual([POLL_SYNC, FIRST_SYNC, "/v1/stream?after=1001"]);
+    expect(signedBy(DEVICE).slice(1).map((sent) => sent.path + "?" + sent.query)).toEqual([POLL_SYNC, OPEN_ITEMS, FIRST_SYNC, "/v1/stream?after=1001"]);
   });
 
   it("storageSaysWhetherItPersists", async () => {
@@ -1217,9 +1238,9 @@ describe("a cache that cannot be read, and a database a later build has taken (7
     const app = makeApp();
     await app.start(true);
     await settle();
-    // The page opens with nothing, as on an empty cache, and the first sync, from 0, brings the item again.
+    // The page opens with nothing, as on an empty cache, which is a fresh one: the open items are read, and the sync from their head brings the item again.
     expect([app.phase.get(), app.syncState.get().name, app.connection.get().fault]).toEqual(["paired", "live", null]);
-    expect(asked()[0]).toBe(FIRST_SYNC);
+    expect(asked().slice(0, 2)).toEqual([OPEN_ITEMS, FIRST_SYNC]);
     expect((await cache.read()).items.map((kept) => kept.id)).toEqual(["qna:2b3b5c56de32"]);
     // The key was no part of what was emptied.
     expect((await keys.active())?.deviceId).toBe(EARLIER);
@@ -1823,7 +1844,7 @@ describe("the watch of the pairing in force (5.5)", () => {
     await app.start(true);
     await settle();
     expect(await Promise.all(atTheWipe)).toEqual([{ seq: 1000, hash: records[999]!.hash }]);
-    expect([app.phase.get(), app.watch.get(), app.alarms.get(), asked()]).toEqual(["unpaired", null, [], [FIRST_SYNC, "/v1/stream?after=1001"]]);
+    expect([app.phase.get(), app.watch.get(), app.alarms.get(), asked()]).toEqual(["unpaired", null, [], [OPEN_ITEMS, FIRST_SYNC, "/v1/stream?after=1001"]]);
     expect(await recordCounts()).toEqual([0, 0, 0, 0, 0, 0, 0, 0, 0]);
   });
 
@@ -1850,7 +1871,7 @@ describe("the watch of the pairing in force (5.5)", () => {
     await clock.advance(POLL_MS);
     expect([app.phase.get(), app.device.get()?.deviceId, app.syncState.get()]).toEqual(["paired", DEVICE, { name: "live" }]);
     expect([app.watch.get() === null, app.watch.get() === old, old.alarms.get(), app.alarms.get()]).toEqual([false, false, [], []]);
-    expect(signedBy(DEVICE).map((sent) => sent.path + "?" + sent.query).filter((path) => !path.includes("limit=1&"))).toEqual([FIRST_SYNC, "/v1/stream?after=2001"]);
+    expect(signedBy(DEVICE).map((sent) => sent.path + "?" + sent.query).filter((path) => !path.includes("limit=1&"))).toEqual([OPEN_ITEMS, FIRST_SYNC, "/v1/stream?after=2001"]);
     expect([await auditKept("checkpoint"), await auditKept("floor"), await auditKept("acknowledged"), await auditKept("alarm:device:dddddddddddd")])
       .toEqual([{ seq: 0, hash: "0".repeat(64) }, 0, [DEVICE, EARLIER, "dddddddddddd"], undefined]);
     // What the old watch is still handed changes none of it.
@@ -1905,7 +1926,7 @@ describe("the watch of the pairing in force (5.5)", () => {
     expect([app.pairAgain.get(), app.alarms.get(), faults]).toEqual([false, [], []]);
     // The browser starts clean at the restored audit's head: nothing of the old pairing's checks is kept.
     expect([await auditKept("checkpoint"), await auditKept("floor"), await auditKept("alarm:rewind:4")]).toEqual([{ seq: 3, hash: records[2]!.hash }, 3, undefined]);
-    expect(signedBy(DEVICE).map((sent) => sent.path + "?" + sent.query).filter((path) => !path.includes("limit=1&"))[0]).toBe(FIRST_SYNC);
+    expect(signedBy(DEVICE).map((sent) => sent.path + "?" + sent.query).filter((path) => !path.includes("limit=1&")).slice(0, 2)).toEqual([OPEN_ITEMS, FIRST_SYNC]);
     expect(await alarmsKept()).toEqual([]);
   });
 
@@ -2163,12 +2184,13 @@ describe("InboxAppContractTests.swift", () => {
     const one = makeApp();
     await one.start(true);
     await settle();
-    expect([one.phase.get(), one.syncState.get(), f.requests.length]).toEqual(["paired", { name: "syncing" }, 1]);
-    // hera revokes the device: the second window's sync is refused, and it wipes the browser's stores.
+    expect([one.phase.get(), one.syncState.get(), asked()]).toEqual(["paired", { name: "syncing" }, [OPEN_ITEMS, FIRST_SYNC]]);
+    // hera revokes the device: the second window's sync is refused, and it wipes the browser's stores. Its cache is the
+    // one the first window's read of the open items confirmed, so it begins with a sync.
     const two = await secondWindow();
     await two.start(true);
     await settle();
-    expect([two.phase.get(), await recordCounts(), f.requests.length]).toEqual(["unpaired", [0, 0, 0, 0, 0, 0, 0, 0, 0], 2]);
+    expect([two.phase.get(), await recordCounts(), asked().slice(2)]).toEqual(["unpaired", [0, 0, 0, 0, 0, 0, 0, 0, 0], [FIRST_SYNC]]);
     // The first window's page arrives.
     held.open(ONE_ITEM());
     await settle();
@@ -2176,14 +2198,14 @@ describe("InboxAppContractTests.swift", () => {
     expect([await keys.active(), await keys.pending(), await cache.cursor(), await cache.item(POLL)]).toEqual([null, null, 0, null]);
     expect([one.phase.get(), one.device.get(), one.session.get(), one.syncState.get(), one.counts.get()]).toEqual(["unpaired", null, null, NO_STATE, null]);
     // No request after the revocation, and the stores are empty: the store `cache` holds no key, an engine's `epoch` least of all.
-    expect(f.requests.slice(2).map((sent) => [keyId(sent), sent.path + "?" + sent.query])).toEqual([]);
+    expect(f.requests.slice(3).map((sent) => [keyId(sent), sent.path + "?" + sent.query])).toEqual([]);
     expect([await requested(db.transaction("cache").objectStore("cache").getAllKeys()), await recordCounts()]).toEqual([[], [0, 0, 0, 0, 0, 0, 0, 0, 0]]);
     // Nothing of the old pairing asks again, whatever the page does, and nothing is written.
     one.setVisible(false);
     one.setVisible(true);
     one.online();
     await clock.advance(120_000);
-    expect([f.requests.length, await recordCounts(), faults]).toEqual([2, [0, 0, 0, 0, 0, 0, 0, 0, 0], []]);
+    expect([f.requests.length, await recordCounts(), faults]).toEqual([3, [0, 0, 0, 0, 0, 0, 0, 0, 0], []]);
   });
 });
 
