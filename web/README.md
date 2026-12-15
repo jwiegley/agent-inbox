@@ -6007,15 +6007,22 @@ where a form's steps ended (J138's reading for a form).
   pane waits for that form's next question (`#stepCleared`,
   `view.awaits`) and shows it when hera serves it, its controls waiting
   the rest time, 600 ms, since they come by themselves where he last
-  pressed. Only that form, and only while the pane stands clear by that
-  act: any item shown, a move of his among them, ends the wait, and so
-  do the form's end, its review submitted for him, and 15 s with no next
-  question (`STEP_WAIT_MS`). Beside a list the page keeps the item's
+  pressed; a Positron question, which takes the pane withheld, has
+  them wait that time from the coming of its text. Only that form, and
+  only while the pane stands clear by that act: any item shown, a move
+  of his among them, ends the wait, and so do the form's end, its review
+  submitted for him, and 15 s with no next question (`STEP_WAIT_MS`),
+  which is asked before any taking and whose timer goes with the wait
+  and with the screen. No wait is set at the form's last question: what
+  comes next is its review, which the session submits where it has
+  Submit answers alone, and which costs him one press on its row where
+  it has another button (the lead's decision of 2026-12-14); and a
+  review whose text has not come takes no pane. Beside a list the page keeps the item's
   route for as long (`onAwaits`; `App.tsx`), where it gives the pane of
   an ended pass to the stream at once (J206), so the fleet's summary
   (J201) comes that much later in this one case. In one pane the screen
   gave way to the list at his press, and the next question is a row
-  there: nothing navigates by itself. Held by four cases of `a form's
+  there: nothing navigates by itself. Held by eight cases of `a form's
   steps` in `test/core/item/screenModel.test.ts` and, in the browser, by
   `aLoneFormsNextQuestionTakesThePaneItsAnswerClearedAndInOnePaneIsARow`
   of `e2e/form.spec.ts`.
