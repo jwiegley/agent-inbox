@@ -6264,12 +6264,22 @@ C8.30, CC-187), and takes all the answers in one write. The page's side
   2026-12-14, on the review of this work: until then a purge took every
   form's, and a form half answered began again); a Positron form's go at
   it, his typed words among them (`forgetPositron`; C1.6), and so does
-  the question its screen had drawn, under whatever bar. Every form's go
+  the question its screen had drawn, under whatever bar, and so do the
+  boxes checked on its question of several, which are kept by the
+  question's words (`Checks.forgetPositron`, for any Positron question of
+  several, in a form or not; the second review's finding A). hera's
+  refusal that names a question opens no Positron form there once a purge
+  has come since his press (finding C). Every form's go
   when the pairing ends and with the page, and the tab does not reload by
   itself for an update over answers he has not submitted (the session's
   `loses`). An item's go once it has left the stream for good, answered
-  or gone, and not while his own write has it out, so that its Undo finds
-  them. They are of the form as he saw it: where hera serves it with
+  or gone, or a resync does not bring it, and not while his own write has
+  it out: `held`, `sending`, `delivering` and `undelivered`, from each of
+  which the question can come back under the same digest, so that its
+  Undo finds them, and so does a question that comes back because his
+  answers were not delivered (`OWN_WRITE_OUT` of
+  `src/core/app/session.ts`, which says why no other state is one). They
+  are of the form as he saw it: where hera serves it with
   other questions or at another step, they are let go, and the passing
   line says `The form changed: answer it again.`
 - **A Positron form** is asked once its item is read whole, in memory.
