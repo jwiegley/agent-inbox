@@ -60,6 +60,12 @@ describe("which items are answered whole (the forms' design, A1)", () => {
     // A `done` that does not say which questions are before the step.
     expect(wholeQuestions(withQuestion(claude(), 1, (question) => ({ ...question, done: true })))).toBeNull();
     expect(wholeQuestions(withQuestion(pi(), 1, (question) => ({ ...question, done: false })))).toBeNull();
+    // A question from the step on with no answer to offer, every option disabled and no words taken: he could not go on from it. One that
+    // takes words is answered by them, and one the dialog already holds an answer for is not asked.
+    const off = (question: FormQuestion): FormQuestion => ({ ...question, options: question.options.map((option) => ({ ...option, enabled: false, disabled_reason: "Closed" })) });
+    expect(wholeQuestions(withQuestion(claude(), 2, off))).toBeNull();
+    expect([wholeQuestions(withQuestion(claude(), 3, off))?.length, wholeQuestions(withQuestion(pi(), 1, off))?.length]).toEqual([3, 2]);
+    expect(wholeQuestions(withQuestion(claude(), 3, (question) => ({ ...off(question), typed: false })))).toBeNull();
     // A `select` or a level of risk this build does not know; `one` is known.
     expect(wholeQuestions(withQuestion(claude(), 2, (question) => ({ ...question, select: "ranked" })))).toBeNull();
     expect(wholeQuestions(withQuestion(claude(), 2, (question) => ({ ...question, risk: "grave" })))).toBeNull();
@@ -221,7 +227,35 @@ describe("his answers, kept for the session by the item's id (A7, A8)", () => {
     expect([forms.stand(disabled)?.question, forms.stand(disabled)?.answers.size, forms.changed(disabled)]).toEqual([1, 1, false]);
   });
 
-  it("aFormsAnswersAreForgottenByItsIdAndAllOfThemAtAPurge", () => {
+  it("aPurgeTakesAPositronFormsAnswersAndLeavesAPersonalForms", () => {
+    const forms = new FormAnswers(), positron = formItem("positron", "whole");
+    forms.answer(claude(), 1, { choice: "2" });
+    forms.answer(pi(), 2, { text: "Burn it" });
+    forms.answer(positron, 1, { text: "Ochre" });
+    expect(forms.any()).toBe(true);
+    forms.forgetPositron(() => false);
+    expect([forms.stand(claude())?.answers.size, forms.stand(pi())?.answers.size, forms.stand(positron)?.answers.size, forms.changed(positron)]).toEqual([1, 1, 0, false]);
+    // A form kept as a personal item's whose item the session holds as a Positron item now goes too; and one that turned Positron is kept as one from then on.
+    forms.forgetPositron((id) => id === pi().id);
+    expect([forms.stand(claude())?.answers.size, forms.stand(pi())?.answers.size]).toEqual([1, 0]);
+    forms.stand({ ...claude(), positron: true });
+    forms.forgetPositron(() => false);
+    expect([forms.stand(claude())?.answers.size, forms.any()]).toEqual([0, false]);
+    // A form he only went back in, with no answer kept, is nothing a reload would lose.
+    forms.open(claude(), 1);
+    expect(forms.any()).toBe(false);
+  });
+
+  it("theAnswersOfAnItemThatLeftAreLetGoWithNothingTold", () => {
+    const forms = new FormAnswers();
+    forms.answer(claude(), 1, { choice: "2" });
+    forms.answer(pi(), 2, { choice: "1" });
+    const before = forms.changes.get();
+    forms.left(claude().id);
+    expect([forms.stand(claude())?.answers.size, forms.stand(pi())?.answers.size, forms.changes.get() - before, forms.changed(claude())]).toEqual([0, 1, 0, false]);
+  });
+
+  it("aFormsAnswersAreForgottenByItsIdAndAllOfThemAtThePairingsEnd", () => {
     const forms = new FormAnswers();
     forms.answer(claude(), 1, { choice: "2" });
     forms.answer(pi(), 2, { text: "Burn it" });

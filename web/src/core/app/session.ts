@@ -356,6 +356,10 @@ interface OpenChat { model: ChatModel; screens: number }
 // A pane open in this tab: its screen's model, over the one model of the pane, and how many screens hold it.
 interface OpenPane { screen: PaneScreenModel; screens: number }
 
+// The states of an item that is out of the stream because a write of his own to it is held, is being sent or is kept to be tried again
+// (C1.4, C8.21): it may come back, as on his Undo, and what the page keeps for its coming back stays.
+const OWN_WRITE_OUT: ReadonlySet<string> = new Set(["held", "sending", "delivering"]);
+
 // The snapshot as the session may keep it: a Positron item's in its withheld
 // form, whatever hera sent (C1.6), as the cache keeps it.
 function kept(item: Item): Item {
@@ -409,8 +413,9 @@ export class InboxSession {
   readonly fieldAsked = new FieldAsked();
   // The boxes he has checked on each question that takes several of its options, for the question's screen (item/checks.ts).
   readonly checks = new Checks();
-  // His answers to the questions of each form that is answered whole, for the form's screen (item/wholeForm.ts; J221): in memory, and gone at a
-  // purge of Positron text and when the pairing ends (`purge`).
+  // His answers to the questions of each form that is answered whole, for the form's screen (item/wholeForm.ts; J221): in memory alone. A
+  // Positron form's go at a purge of Positron text (`purge`), an item's once it has left the stream for good (`#place`), and all of them when
+  // the pairing ends (`close`).
   readonly forms = new FormAnswers();
   // Counts the purges: a screen that holds Positron text drops it when this moves.
   readonly purges = new Cell<number>(0);
@@ -1523,8 +1528,9 @@ export class InboxSession {
     this.flow.forgetPositronDrafts(entriesOf(this.#cache.takeTurnedPositron(), this.#deviceId));
     this.flow.withholdPositronTitles();
     this.letters.forgetPositron();
-    // What he has answered of a form not yet submitted is memory of the page alone, his typed words among it: it goes at every purge (the forms' design, A7).
-    this.#guarded(() => this.forms.forgetAll());
+    // What he has answered of a Positron form not yet submitted, his typed words among it, is memory of the page alone and goes at every purge
+    // (the forms' design, A7); a personal form's stands, so that a page hidden a moment does not begin the form again.
+    this.#guarded(() => this.forms.forgetPositron((id) => this.stored(id)?.positron === true));
     if (this.rowCopies.get().size > 0) this.rowCopies.set(new Map());
     for (const open of [...this.#chats.values()]) this.#guarded(() => open.model.forgetPositronText());
     // The screens let their whole copies go at a purge (item/copies.ts), and so does the session.
@@ -1560,6 +1566,8 @@ export class InboxSession {
     this.timing.end();
     this.flow.close();
     this.#tellShows();
+    // The pairing has ended: every form's answers go, a personal form's too, which a purge leaves.
+    this.forms.forgetAll();
     this.purge();
     const panes = [...this.#panes.values()];
     this.#panes.clear();
@@ -1602,7 +1610,9 @@ export class InboxSession {
     const outboxEmpty = (await this.#outbox.all()).length === 0;
     const holdRunning = this.flow.strip.get()?.undoable === true || this.flow.marks.get().sending.size > 0;
     const composerHasText = [...this.#chats.values()].some((open) => open.model.view.get().draft !== "") || this.flow.keepsPositronWords()
-      || [...this.flow.sheetDrafts.get().values()].some((draft) => draft.text !== "") || this.letters.held().any || screen.typing === true;
+      || [...this.flow.sheetDrafts.get().values()].some((draft) => draft.text !== "") || this.letters.held().any || screen.typing === true
+      // And what he has answered of a form he has not yet submitted (item/wholeForm.ts; J221), which no store holds: the tab does not reload by itself over it.
+      || this.forms.any();
     return { route: screen.route, overRoot: screen.overRoot, sheetOpen: screen.sheetOpen, holdRunning, composerHasText, outboxEmpty };
   }
 
@@ -1762,6 +1772,9 @@ export class InboxSession {
     if (item.positron && held?.positron !== true) void this.#drafts.set(item.id, null, { positron: true }).catch(() => undefined);
     if (item.stream === null) {
       if (this.#inStream.delete(item.id)) this.letters.left(item.id);
+      // What he had answered of its form goes once the item is out of the stream for good, answered or gone. Not while his own write of those
+      // answers is held or on its way, when hera has the item out of the stream too (C1.4): its Undo gives the form back with them.
+      if (!OWN_WRITE_OUT.has(item.state)) this.forms.left(item.id);
       this.#leave(item);
     } else {
       this.#departed.delete(item.id);

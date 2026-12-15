@@ -94,12 +94,6 @@ export function formDigestDocument(item: Item): JsonValue | null {
   };
 }
 
-// The digest of the form's document, or null where the item says no questions.
-export async function formDigestOfItem(item: Item): Promise<string | null> {
-  const covered = formDigestDocument(item);
-  return covered === null ? null : digestOf(covered);
-}
-
 // The digest the gateway served with the item. This is the only read of it
 // under src (7.6 item 5), and it stays in this file: the two functions below
 // compare it and hand back a boolean, never the value. An answer carries the

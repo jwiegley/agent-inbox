@@ -435,7 +435,7 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   const formsWords = useMemo(() => {
     if (!fieldBar || !asksItself || shownId === null || current === null) return null;
     return formWords(() => versionOf.current(), current.keptWords(), (text) => current.answerWords(text));
-  }, [current, shownId, fieldBar, asksItself, place, fieldSends.value, purged]);
+  }, [current, shownId, fieldBar, asksItself, place, fieldSends.value, view?.positron === true ? purged : 0]);
   const typed = asksItself ? formsWords : itemsWords;
   useEffect(() => () => typed?.end(), [typed]);
   const typedNow = typed === null ? null : signalOf(typed.state).value;

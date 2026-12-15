@@ -6164,8 +6164,10 @@ C8.30, CC-187), and takes all the answers in one write. The page's side
   questions, one for each step but the review, while it stands at a
   question. Not a router card's form, a form at its review, a form from a
   gateway that sends no such key, nor a withheld item, whose questions
-  are words and come with the read of the item whole. Those are answered
-  a step at a time, by the code as it was (J223, above). And the screen
+  are words and come with the read of the item whole; nor a form of which
+  a question still to be answered has no answer to offer, every option
+  disabled and no words taken, at which he could not go on. Those are
+  answered a step at a time, by the code as it was (J223, above). And the screen
   asks the form itself only where it would offer the step's answers (the
   bar's `whole`, `src/core/item/answerBar.ts`): under hera's line that
   the item needs the pane, with its route closed or its host out of reach
@@ -6216,11 +6218,20 @@ C8.30, CC-187), and takes all the answers in one write. The page's side
   form he left half answered stands at the first question without an
   answer when he comes back. Nothing of them is stored: the field and
   the sheet of a typed answer to such a question keep no draft
-  (`formWords` of `src/core/item/sheets.ts`), and every form's answers go
-  at a purge of Positron text, when the pairing ends, and with the page.
-  They are of the form as he saw it: where hera serves it with other
-  questions or at another step, they are let go, and the passing line
-  says `The form changed: answer it again.`
+  (`formWords` of `src/core/item/sheets.ts`). A personal form's answers
+  stand through a purge of Positron text, which runs at every hide of the
+  page, on a phone at each switch of apps (the coordinator's ruling of
+  2026-12-14, on the review of this work: until then a purge took every
+  form's, and a form half answered began again); a Positron form's go at
+  it, his typed words among them (`forgetPositron`; C1.6), and so does
+  the question its screen had drawn, under whatever bar. Every form's go
+  when the pairing ends and with the page, and the tab does not reload by
+  itself for an update over answers he has not submitted (the session's
+  `loses`). An item's go once it has left the stream for good, answered
+  or gone, and not while his own write has it out, so that its Undo finds
+  them. They are of the form as he saw it: where hera serves it with
+  other questions or at another step, they are let go, and the passing
+  line says `The form changed: answer it again.`
 - **A Positron form** is asked once its item is read whole, in memory.
   Its stored and listed form holds no question (`withheldForm` of
   `src/core/wire/item.ts` nulls `form.questions`), and the cache keeps no
@@ -6234,7 +6245,8 @@ C8.30, CC-187), and takes all the answers in one write. The page's side
   the danger's outline.
 - **Its row** offers no option's button, no key and no swipe that
   answers, and opens the item, as the row of a question of several does
-  (`hasAnswerableQuestion` of `src/core/stream/rowActions.ts`). Whatever
+  (`hasAnswerableQuestion` of `src/core/stream/rowActions.ts`), and says
+  no `type an answer` of a step that takes his words. Whatever
   would send such a form one option from elsewhere is refused by the
   flow with `A form of several questions: open it to answer.`, and a
   screen that keeps no form, a chat's pinned panel, draws the step's

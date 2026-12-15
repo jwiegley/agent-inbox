@@ -510,6 +510,10 @@ export class ItemScreenModel {
       this.#about = null;
       // The bar kept of a Positron item holds its options' words, which a purge takes (C1.6): it is kept no longer, whatever the screen then lays out anew.
       if (this.#live !== null && this.#session.stored(this.#live.id)?.positron !== false) this.#live = null;
+      // And so the question of a Positron form that the screen asked itself at its last drawing, which holds the question's words, its
+      // options and its context, and at the review his answers: under the line that the item changed the screen would draw it again as it
+      // stood (`#formScreen`), and keep it again, at every drawing. It is kept no longer; the screen draws the withheld version.
+      if (this.#form !== null && this.#session.stored(this.#form.id)?.positron !== false) this.#form = null;
     }
     const live = this.#deps.live(), holding = this.#session.holdsText;
     if ((live && !this.#wasLive) || (holding && !this.#wasHolding)) this.#heardAnew += 1;
@@ -595,7 +599,8 @@ export class ItemScreenModel {
     if (faceChanged(this.#face, face)) this.#changedAt = this.#deps.now();
     // The answers of an item whose host is back, drawn in the place hera's line stood in (answerBar's `unreachable`): they come by themselves, by no
     // press of his, where a pointer may rest, and wait the rest time, as the list holds a row another hand brought.
-    if (id !== null && this.#face !== null && this.#face.id === id && this.#face.bar === "unreachable" && face.bar === "options")
+    // The bar's own kind is asked, and not the face's word for it, which says more of an options bar than that: the question a form stands at.
+    if (id !== null && this.#face !== null && this.#face.id === id && this.#face.bar === "unreachable" && screen?.bar.type === "options")
       this.#cameBack = { id, at: this.#deps.now() };
     this.#face = face;
     const waits = this.#waiting();

@@ -23,9 +23,13 @@
 // Memory only (the forms' design, A7 and A8). Nothing here is stored: an
 // answer is kept by the item's id for as long as the page lives, as the
 // boxes of a question of several are (item/checks.ts), and no longer than
-// the pairing or the next purge of Positron text, which takes every form's
-// answers, his typed words among them. A page loaded anew begins each form
-// again.
+// the pairing. A page loaded anew begins each form again. A purge of
+// Positron text takes the answers of every Positron form, his typed words
+// among them (C1.6), and leaves a personal form's (the coordinator's ruling
+// of 2026-12-14 on the review of this work: the page is purged at every
+// hide, a phone's at each switch of apps, and a form half answered there
+// would begin again each time). And the answers of a form that has left the
+// stream for good, answered or gone, are let go as hera says so.
 //
 // The answers are of the form as he saw it: its questions' words, their
 // options by key and label, which of them take several and which his words
@@ -61,7 +65,11 @@ export type FormAnswer = { choice: string } | { choices: readonly string[] } | {
 // describes, one question for each step but the review, the step among
 // them, each before the step `done` and no other, or holds a `select` or a
 // level of risk this build does not know: such a form is answered a step at
-// a time, by the item's own fields, and nothing is guessed.
+// a time, by the item's own fields, and nothing is guessed. And null where
+// a question from the step on has no answer to offer, every option of it
+// disabled and no words taken: he would come to it and could not go on, and
+// nothing he had answered before it could be sent, where a step at a time
+// sends each answer as it is given.
 export function wholeQuestions(item: Item): readonly FormQuestion[] | null {
   const form = item.form;
   if (form === null || form.review || item.withheld || form.questions === null) return null;
@@ -69,7 +77,8 @@ export function wholeQuestions(item: Item): readonly FormQuestion[] | null {
   if (questions.length === 0 || questions.length !== form.steps - 1 || !Number.isInteger(form.step) || form.step < 1 || form.step > questions.length) return null;
   const read = questions.every((question, at) => (question.select === null || isKnown(KNOWN.select, question.select)) && isKnown(KNOWN.riskLevel, question.risk)
     && question.done === (at + 1 < form.step));
-  return read ? questions : null;
+  const answerable = questions.every((question, at) => at + 1 < form.step || question.typed || question.options.some((option) => option.enabled));
+  return read && answerable ? questions : null;
 }
 
 // Whether `item` is answered whole on this page now: it is such a form
@@ -190,6 +199,8 @@ interface Kept {
   answers: Map<number, FormAnswer>;
   // The question he went back to from the review, or that hera's refusal named; null where the form goes on by itself.
   at: number | null;
+  // Whether the form is a Positron item's, as the item last handed in said: its answers go at a purge of Positron text.
+  positron: boolean;
 }
 
 // What `item`'s kept answers are of, null where it is no form answered whole.
@@ -214,6 +225,7 @@ export class FormAnswers {
   #of(item: Item): Kept | null {
     const kept = this.#kept.get(item.id);
     if (kept === undefined) return null;
+    if (item.positron) kept.positron = true;
     if (kept.of === formOf(item)) return kept;
     this.#kept.delete(item.id);
     if (kept.answers.size > 0) this.#changed.add(item.id);
@@ -248,7 +260,7 @@ export class FormAnswers {
   answer(item: Item, number: number, answer: FormAnswer): boolean {
     const question = wholeQuestions(item)?.[number - 1], of = formOf(item);
     if (question === undefined || of === null || number < (item.form?.step ?? 1) || !fits(question, answer)) return false;
-    const kept = this.#of(item) ?? { of, answers: new Map<number, FormAnswer>(), at: null };
+    const kept = this.#of(item) ?? { of, answers: new Map<number, FormAnswer>(), at: null, positron: item.positron };
     kept.answers.set(number, "choices" in answer ? { choices: [...answer.choices] } : answer);
     kept.at = null;
     this.#kept.set(item.id, kept);
@@ -262,7 +274,7 @@ export class FormAnswers {
   open(item: Item, number: number): boolean {
     const questions = wholeQuestions(item), of = formOf(item);
     if (questions === null || of === null || !Number.isInteger(number) || number < (item.form?.step ?? 1) || number > questions.length) return false;
-    const kept = this.#of(item) ?? { of, answers: new Map<number, FormAnswer>(), at: null };
+    const kept = this.#of(item) ?? { of, answers: new Map<number, FormAnswer>(), at: null, positron: item.positron };
     kept.at = number;
     this.#kept.set(item.id, kept);
     this.changes.set(this.changes.get() + 1);
@@ -311,8 +323,30 @@ export class FormAnswers {
     if (this.#kept.delete(id)) this.changes.set(this.changes.get() + 1);
   }
 
-  // Every form's answers are let go: a purge of Positron text, and the pairing's end. Nothing is told here: the purge's own count draws every
-  // screen again once it is whole (the session's `purges`).
+  // Whether an answer of his to any form is kept: what a page loaded anew would lose, which no store holds.
+  any(): boolean {
+    return [...this.#kept.values()].some((kept) => kept.answers.size > 0);
+  }
+
+  // A purge of Positron text (C1.6): the answers of every Positron form are let go, his typed words among them, a form kept as a Positron
+  // item's and one whose item the session holds as one now (`positronNow`, by the item's id). A personal form's stand. Nothing is told here:
+  // the purge's own count draws every screen again once it is whole (the session's `purges`).
+  forgetPositron(positronNow: (id: string) => boolean): void {
+    for (const [id, kept] of [...this.#kept]) {
+      if (!kept.positron && !positronNow(id)) continue;
+      this.#kept.delete(id);
+      this.#changed.delete(id);
+    }
+  }
+
+  // The item `id` has left the stream for good, answered or gone: what he had answered of its form is of nothing he can submit, and is let
+  // go, with nothing told: its screen draws no form of it.
+  left(id: string): void {
+    this.#kept.delete(id);
+    this.#changed.delete(id);
+  }
+
+  // Every form's answers are let go: the pairing's end.
   forgetAll(): void {
     this.#changed.clear();
     this.#kept.clear();

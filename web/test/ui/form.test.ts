@@ -165,7 +165,7 @@ describe("the form's lines, and the boxes of a question he returns to", () => {
     const screen = readText("src/ui/item/ItemScreen.tsx");
     // The field of a question the model asks itself is the form's own value, a new one for each question, and never the Reply's, which keeps a draft.
     expect(screen).toContain("const wordsBar = fieldBar && !asksItself;");
-    expect(screen).toContain("    return formWords(() => versionOf.current(), current.keptWords(), (text) => current.answerWords(text));\n  }, [current, shownId, fieldBar, asksItself, place, fieldSends.value, purged]);");
+    expect(screen).toContain("    return formWords(() => versionOf.current(), current.keptWords(), (text) => current.answerWords(text));\n  }, [current, shownId, fieldBar, asksItself, place, fieldSends.value, view?.positron === true ? purged : 0]);");
     expect(screen).toContain("const typed = asksItself ? formsWords : itemsWords;");
     // Its Reply opens the same, marked as the form's own, whose Send tells the model of no Send and goes on from no item.
     expect(screen).toContain("over.open(view, { kind: \"reply\", text: formWords(versionNow, current.keptWords(), (text) => current.answerWords(text)), local: true }, pressed(event));");

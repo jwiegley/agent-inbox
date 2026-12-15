@@ -19,6 +19,9 @@ import { formWords } from "../../../src/core/item/sheets";
 import { stepItem } from "../../../src/core/item/wholeForm";
 import * as L from "../../../src/core/lines";
 import { SETTLE_MS } from "../../../src/core/settle";
+import { REST_MS } from "../../../src/core/stream/stillness";
+import { decodeHealth } from "../../../src/core/wire/health";
+import { parseJson } from "../../../src/core/wire/json";
 import { STORES } from "../../../src/core/store/db";
 import type { Form, Item } from "../../../src/core/wire/item";
 import { formatWireTime, parseWireTime } from "../../../src/core/wire/time";
@@ -401,7 +404,7 @@ describe("keys and risk (point 7; S6.7)", () => {
 });
 
 describe("memory only (point 6; A7)", () => {
-  it("nothingOfHisAnswersReachesAStoreAndAPurgeTakesThem", async () => {
+  it("nothingOfHisAnswersReachesAStoreAndAPurgeLeavesAPersonalFormsAnswers", async () => {
     const s = await staged(), m = await opened(s);
     await answeredAll(s, m);
     await settle();
@@ -412,12 +415,52 @@ describe("memory only (point 6; A7)", () => {
     const words = formWords(() => m.view.get().shown, "", () => null);
     words.type("half a thought");
     expect([words.state.get().text, s.b.session.flow.sheetDrafts.get().size, await recordsOf(s.b.db, "drafts"), words.hint]).toEqual(["half a thought", 0, [], L.oneLineHintTyped]);
-    // A purge takes every answer: the form begins again.
-    s.b.session.purge();
+    // A purge of Positron text, as at every hide of the page, leaves a personal form's answers: the form stands at its review, as he left it
+    // (the coordinator's ruling of 2026-12-14: a phone's page is hidden at each switch of apps).
+    s.b.session.setVisible(false);
+    s.b.session.setVisible(true);
     m.refresh();
     await settle();
-    expect([shows(m)[1], s.b.session.forms.stand(s.form)?.answers.size]).toEqual(["Question 1 of 3", 0]);
+    expect([shows(m)[1], s.b.session.forms.stand(s.form)?.answers.size, m.view.get().whole?.review?.map((row) => row.said)]).toEqual(["Review", 3, ["Barn red", "Hammer, Tape measure", WORDS]]);
+    // And still nothing of them is in a store.
+    for (const name of STORES) expect(JSON.stringify(await recordsOf(s.b.db, name)).includes("by the window"), name).toBe(false);
     m.close(); await settle();
+  });
+
+  it("theTabDoesNotReloadByItselfOverAnswersHeHasNotSubmitted", async () => {
+    const s = await staged(), m = await opened(s);
+    const screen = { route: "item", overRoot: false, sheetOpen: false } as const;
+    expect((await s.b.session.loses(screen)).composerHasText).toBe(false);
+    await m.tapOption("2");
+    // One answer kept, which no store holds: a reload would lose it, as it would a text he began.
+    expect([s.b.session.forms.any(), (await s.b.session.loses(screen)).composerHasText]).toEqual([true, true]);
+    s.b.session.forms.forget(s.form.id);
+    expect([s.b.session.forms.any(), (await s.b.session.loses(screen)).composerHasText]).toEqual([false, false]);
+    m.close(); await settle();
+  });
+
+  it("theAnswersOfAFormThatHasLeftTheStreamForGoodAreLetGoAndNotWhileHisOwnWriteHasItOut", async () => {
+    const s = await staged(), m = await opened(s);
+    await answeredAll(s, m);
+    m.close();
+    const kept = (): number | undefined => s.b.session.forms.stand(s.form)?.answers.size;
+    const A = "3f2b8c1d-6a4e-4f7b-9c0d-5e1a2b3c4d5e";
+    // Held, on its way, and kept to be tried again: hera has the item out of the stream, and his answers stand for its coming back.
+    for (const [rev, now] of [[2, "held"], [3, "sending"], [4, "delivering"]] as const) {
+      await s.b.session.changed(change({ items: [s.form.id], snapshots: [withAnswer(s, rev, now, null, A, { state: now === "delivering" ? "retrying" : now, code: null, text: "On its way" })] }));
+      expect(kept(), now).toBe(3);
+    }
+    // Recorded: the item is closed, at its review, and nothing of what he answered lingers.
+    const closed = { ...withAnswer(s, 5, "answered", null, A, { state: "recorded", code: null, text: "Recorded" }), form: { step: 4, steps: 4, review: true, questions: null } };
+    await s.b.session.changed(change({ items: [s.form.id], snapshots: [closed] }));
+    expect([kept(), s.b.session.forms.any()]).toEqual([0, false]);
+    // And so for a form that left by another hand while he had answered some of it: answered at its terminal.
+    const again = await staged(), other = await opened(again);
+    await other.tapOption("2");
+    other.close();
+    await again.b.session.changed(change({ items: [again.form.id], snapshots: [{ ...again.form, rev: 2, seq: again.form.seq + 2, state: "resolved_elsewhere", stream: null }] }));
+    expect([again.b.session.forms.stand(again.form)?.answers.size, again.b.session.forms.any()]).toEqual([0, false]);
+    await settle();
   });
 
   it("aSessionAnewHoldsNoneOfThem", async () => {
@@ -425,7 +468,7 @@ describe("memory only (point 6; A7)", () => {
     await m.tapOption("2");
     m.close();
     await s.b.session.close();
-    // The pairing's end takes them, as a reload does: a page loaded anew has a session of its own, with nothing kept.
+    // The pairing's end takes them, a personal form's too, which a purge leaves; and a page loaded anew has a session of its own, with nothing kept.
     expect(s.b.session.forms.stand(s.form)).toEqual({ question: 1, answers: new Map() });
     const fresh = await staged();
     expect(fresh.b.session.forms.stand(fresh.form)).toEqual({ question: 1, answers: new Map() });
@@ -538,6 +581,58 @@ describe("a Positron form (A7)", () => {
     s.b.session.purge();
     m.refresh();
     expect([m.view.get().screen?.bar.type, m.view.get().whole, m.view.get().shown, s.b.session.forms.stand(formItem("positron", "whole"))?.answers.size]).toEqual(["loading", null, null, 0]);
+    m.close(); await settle();
+  });
+
+  // The review of this work, finding 1: under the line that the item changed the screen keeps the question it asked, and drew it again
+  // after a purge, with its words.
+  it("underTheLineThatItChangedNothingOfItStandsOnScreenAfterAPurge", async () => {
+    for (const at of ["a question", "the review"] as const) {
+      const s = await staged("positron"), m = await opened(s);
+      const words = [...questionWords(formVector("positron").whole), "by the window"];
+      if (at === "the review") await answeredAll(s, m);
+      else await m.tapOption("2");
+      expect(shows(m)[1], at).toBe(at === "the review" ? "Review" : "Question 2 of 3");
+      // Its digest changes under him, as at a step taken at the terminal: the question he was reading stays, under the bar that says so.
+      await s.b.session.changed(change({ items: [s.form.id], snapshots: [{ ...s.form, rev: 7, seq: s.form.seq + 7, display_digest: "7".repeat(64) }] }));
+      m.refresh();
+      const changed = m.view.get();
+      expect([changed.screen?.bar.type, changed.screen?.content.question, changed.whole !== null], at).toEqual(["changed", at === "the review" ? "Submit these answers?" : TOOLS, true]);
+      expect(words.some((word) => JSON.stringify(changed).includes(word)), at).toBe(true);
+      // The page is hidden: the purge takes the question, its options, its context and his answers from the view, and they do not come back with the page.
+      s.b.session.setVisible(false);
+      m.refresh();
+      s.b.session.setVisible(true);
+      m.refresh();
+      await settle();
+      const purged = m.view.get(), drawn = JSON.stringify(purged);
+      expect([purged.screen?.content.question ?? null, purged.whole, purged.kept, purged.shown], at).toEqual([null, null, null, null]);
+      for (const word of words) expect(drawn.includes(word), at + ": " + word).toBe(false);
+      expect(s.b.session.forms.any(), at).toBe(false);
+      m.close(); await settle();
+    }
+  });
+});
+
+// The review of this work, finding 2: the rest time of answers that come back by themselves held on a whole form too.
+describe("a form whose host comes back", () => {
+  it("itsFirstQuestionWaitsTheRestTimeAsAnyAnswersThatComeByThemselves", async () => {
+    const s = await staged(), hosts = (reachable: boolean) => change({ health: decodeHealth(parseJson(JSON.stringify({ hosts: [
+      { host: "hera", reachable, since: "2026-11-07T22:10:00.000Z", open_items: 2, blocking_items: 2 }] }))) });
+    await s.b.session.changed(hosts(false));
+    const m = await opened(s);
+    expect([m.view.get().screen?.bar.type, m.view.get().whole]).toEqual(["unreachable", null]);
+    // The host is back, by hera's word: the form's first question is drawn where her line stood, by no press of his.
+    await s.b.session.changed(hosts(true));
+    m.refresh();
+    expect([shows(m)[1], m.view.get().waits]).toEqual(["Question 1 of 3", true]);
+    expect(SETTLE_MS < REST_MS).toBe(true);
+    await s.b.clock.advance(SETTLE_MS);
+    expect([m.view.get().waits, await m.tapOption("2"), shows(m)[1]]).toEqual([true, null, "Question 1 of 3"]);
+    await s.b.clock.advance(REST_MS - SETTLE_MS);
+    expect(m.view.get().waits).toBe(false);
+    await m.tapOption("2");
+    expect(shows(m)[1]).toBe("Question 2 of 3");
     m.close(); await settle();
   });
 });

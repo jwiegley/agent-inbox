@@ -52,6 +52,9 @@ describe("the row of a form answered whole (point 8)", () => {
     expect([typesAnswer(words(stepwise()), NO_MARKS, false), typesAnswer(words(form()), NO_MARKS, false), typesAnswer(words(form()), refusedWhole(form().id), false)])
       .toEqual([true, false, true]);
     expect(rowActions(words(form()), NO_MARKS, true, false).leading).toEqual([{ type: "open" }]);
+    // Nor does its row say `type an answer`, which a row says where its Reply answers it.
+    const typed = (of: Item, local: LocalState): boolean => presentRow(of, local, T0, "UTC").marks.some((mark) => mark.kind === "typed");
+    expect([typed(words(stepwise()), NO_MARKS), typed(words(form()), NO_MARKS), typed(words(form()), refusedWhole(form().id))]).toEqual([true, false, true]);
   });
 });
 

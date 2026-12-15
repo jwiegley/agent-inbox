@@ -6,7 +6,7 @@
 // gateway computes it"), never made by the code under test.
 import { describe, expect, it } from "vitest";
 import { canonicalBytes } from "../../src/core/canonical";
-import { digestDocument, digestOf, digestOfItem, formDigestDocument, formDigestOfItem, sameServedDigest, servedDigestDiffers } from "../../src/core/digest";
+import { digestDocument, digestOf, digestOfItem, formDigestDocument, sameServedDigest, servedDigestDiffers } from "../../src/core/digest";
 import { toHex, utf8 } from "../../src/core/wire/hex";
 import { decodeItem } from "../../src/core/wire/item";
 import type { ChatInfo, Item } from "../../src/core/wire/item";
@@ -491,6 +491,12 @@ describe("the gateway's own documents (digest_differential.json)", () => {
 
 // The digest of a form answered whole (C8.30; the forms' design, A2), against the gateway's vector file: the canonical text and the digest are the file's.
 describe("the form's digest", () => {
+  // The digest of the form's document, as the flow takes it of the version he answered; null where the item says no questions.
+  async function formDigestOfItem(item: Item): Promise<string | null> {
+    const covered = formDigestDocument(item);
+    return covered === null ? null : digestOf(covered);
+  }
+
   it("theDocumentAndItsDigestAreTheGatewaysForAnEventAndForTheWholeRead", async () => {
     for (const name of ["claude", "pi"] as const) {
       const vector = formVector(name);
