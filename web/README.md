@@ -4109,8 +4109,10 @@ number of its own:
   of his holds every row for `REST_MS` from its first drawing with a row,
   against a tap, a click, the menu, a swipe and a key alike (`cameUnasked`;
   the lead's ruling of 2026-12-03): in one column, the list that an item's
-  page gives way to by itself, where a form's steps ended 15 s after his
-  last answer or hera's word on a write of his ended the pass
+  page gives way to by itself, where hera's word on a write of his, or a
+  write made elsewhere on the page, ended the pass (until J223 of
+  2026-12-14 also where a form's steps ended, 15 s after his last answer;
+  a form's question now goes on at his press like any other)
   (`view.unasked` of `src/core/item/screenModel.ts`, carried by the page's
   `ReturnPlace`). Measured on a phone before it: a tap 384 ms after such a
   list's first frame answered the row that stood where he had pressed. The
@@ -5284,7 +5286,7 @@ of `test/core/item/answerFlow.test.ts`,
 word of his; the lead's ruling of that day: a press either becomes an answer
 or the page tells him plainly that it did not; the lines of this and of the
 four paragraphs after it are entered in the contracts' C11.7, with CC-147). At his press the strip says
-`Answered` and the screen goes on to the next item (J104). What came when
+`Answered` and the screen goes on (J104), to the list's top row (J223). What came when
 the answer then did not go was hera's reason alone, or C11.2's uncertain
 line, of no item, in the neutral tone, for 2 s under an item it was not of:
 all that a taken answer shows, and a line he did not read. Now the strip
@@ -5665,8 +5667,10 @@ alone, under its epoch (C1.6). An answer is still given against the
 version on screen, by that version's digest, and hera judges it (C5.1): a
 copy that hera has since replaced costs a refused answer and never a wrong
 one. The reads kept, each by its rule: the item shown, whose context comes
-only with a whole read (the contracts' `context`); the item the pass comes to
-next, read ahead so that it shows at once (S6.5), once while nothing
+only with a whole read (the contracts' `context`); the items a move of his
+may come to, the list's top row, which an answer shows (J223), and the row
+under the item shown, which J shows, one item while he stands at the top,
+each read ahead so that it shows at once (S6.5), once while nothing
 changed; a Positron item for each asker once its read has landed (C1.6);
 and a read again after each of the events above. Counted on
 `thePaneTheChatAndTheSessionOpenTheirLaterScreens` of `e2e/item.spec.ts`,
@@ -5906,7 +5910,7 @@ questions, came behind it in the half hour he was away from the page.
   `theScreenDrawsTheListAsItStandsAndOpensItAnewOnlyWhereThatIsOwed` of
   `test/ui/stream.test.ts`, which holds the screen's code to the rule.
 
-### An item's screen goes on at his act, since J104
+### An item's screen goes on at his act, since J104, to the list's top row, since J223
 
 John's ruling J104 (2026-12-02): "when I answer a question by tapping on an
 option, I want it to instantly go to the next item for me to answer that
@@ -5917,11 +5921,25 @@ until his own Next, a button in a room of its own at the foot band's end.
 That room, its button and the state that kept an answered item on screen
 are gone.
 
+John's ruling J223 (2026-12-14) says where it goes, and that a form's
+question goes on too: "Sometimes when I choose a poll item and then answer
+the question on the right side, it holds me while it sends the answer until
+it shows me the next question. It should always instantly show me the next
+question. Right now I just answered a question and ended up with a blank
+pane on the right even though I have four outstanding items in the inbox.
+So the top item in the inbox should always be made visible the moment a
+question is answered on the right side." It replaces three rules: that the
+screen went on to the row under the one he acted on (J104's reading of
+"next"), that a form's step stayed on screen until hera served its next
+one (J129, "Stay on the box", 2026-12-03), and that the pane stayed clear
+where a form's steps ended (J138's reading for a form).
+
 - **An act that closes the item shown takes the screen on at the press**
   (`#made` of `src/core/item/screenModel.ts`): an answer by a tap or a
-  key, Mark read, Not a question and a confirmed Drop. The item that
-  follows is shown in the drawing the press itself makes: the model holds
-  it, read whole ahead of time (`view.ahead`), and the screen makes no
+  key, a form's question among them (J223), Mark read, Not a question
+  and a confirmed Drop. The item that
+  comes is shown in the drawing the press itself makes: the model holds
+  it, read whole ahead of time (`ItemPager.slots`), and the screen makes no
   second model for it. That is where the flow took the press, a write of
   the item on its way or entering the outbox, which the flow's marks say
   as its call begins. A press the flow refuses at the tap makes no write,
@@ -5931,8 +5949,12 @@ are gone.
   (`aPressTheFlowRefusesAtTheTapLeavesTheScreenOnItsItem` of
   `test/core/item/screenModel.test.ts`; `aRiskyAnswerOfflineIsRefusedAtTheTap`
   of `e2e/outbox.spec.ts`).
-- **What follows is the list's next row** (`ItemPager.next`, `onwardFrom`
-  of `src/core/stream/pass.ts`). The pass walks the stream in the order
+- **What comes is the list's top row** (J223; `ItemPager.top` and
+  `onward` of `src/core/item/pager.ts`): the first row of the list, as
+  the list shows it, that he has not set aside in this pass with J or the
+  down chevron. Until J223 it was the row under the item he acted on
+  (`ItemPager.next`, `onwardFrom` of `src/core/stream/pass.ts`), which is
+  where J and the down chevron still go. The pass walks the stream in the order
   the list shows it: the stream's screen tells the session the order of
   what it draws (`InboxSession.listed`, of `StableStream.places`), in a
   layout effect as the drawing is committed and only where the order is
@@ -5945,14 +5967,28 @@ are gone.
   `theStreamWithAnArrivalAndNothingOpenedStaysAnsweringForTenSeconds` of
   `e2e/stable.spec.ts`, in every project and in Firefox
   (`e2e/flicker/flicker.config.ts`, whose Firefox project runs the
-  suite's specs in a desktop Firefox as the four projects run them). From
-  the
-  item shown the pass goes to the row under it, and after the last to the
+  suite's specs in a desktop Firefox as the four projects run them). By J
+  and the down chevron the pass goes from the
+  item shown to the row under it, and after the last to the
   first that is left. The item shown keeps its place for that though the
   stream has it no more, as it has an item no longer once a write to it is
   on its way. An item on an unreachable host, a chat whose turn is its
   agent's, and one he passed with a chevron are passed over, as before.
-  The header's `3 of 4` counts in the same order.
+  The header's `3 of 4` counts in the same order. A chat that is the row
+  the screen comes to shows on its own screen, drawn in the item's place
+  (`ChatScreen`), as before.
+- **No pane is clear while a row is left** (J223). Where every row that
+  is left has been set aside in this pass, the pass starts again at his
+  act, an answer or a J alike, from the list's top (`Pass.startAgain`;
+  `onward` and `under` of the pager): the top row shows, and on the one
+  row left J shows that row still. Held by
+  `aRowSetAsideIsPassedOverAndThePassStartsAgainAtTheTopWhenEveryRowLeftIsSetAside`
+  and `aPassThatJTakesThroughItsLastRowStartsAgainAtTheTop` of
+  `test/core/item/screenModel.test.ts`. A row that arrives while the pane
+  stands clear, the next question of a form he answered among them, does
+  not come into it by itself (his word of 2026-12-03); only the item he
+  last wrote on comes back, where hera gives it back as he answered it,
+  under the same digest (`#givenBack`).
 - **With none left the pass ends at his act** (`view.closedOut`). Beside
   a list the detail read the line the pass ended on, the list's own
   empty line with the time of the sync or what is left, until John's
@@ -5965,7 +6001,8 @@ are gone.
   says that the pass has ended (`view.ended`), and the screen knows it
   by that. In one
   pane the screen gives way to the list, by the way back (`single`
-  there). A pass that a chevron ends draws no line either; in one pane
+  there). A chevron ends a pass only from an item that is no row any
+  more, with no row left; it draws no line either, and in one pane
   its bar stays, whose Back is the way out. Held by
   `theBarOfAPassThatEndedBesideTheListHoldsTheInspectorsButtonAloneAndNothingThatCannotBePressed`
   of `test/ui/reason.test.ts` and, in the browser, by
@@ -5989,12 +6026,17 @@ are gone.
   that nothing of the panel moves at his Send or at hera's answer. The
   two acts of the notice of an answer that was not delivered go on in the
   same way once hera has taken one (`redeliver`).
-- **Between a form's questions the item stays**, as John's word of
-  2026-11-30 has it: the question he answered stands under the line of
-  his answer, its options kept in their place, and the model takes the
-  next step by itself when hera serves it (`#stepping`), with no Next and
-  under no `Changed, show new version`. The review's tap, the form's last
-  step, goes on as any answer does.
+- **A form's question goes on like any other** (J223). Until then the
+  item stayed between a form's questions (John's word of 2026-11-30, and
+  J129): the question he answered stood under the line of his answer,
+  its options kept in their place, and the model took the next step by
+  itself when hera served it, 4 to 6 s later. Now the list's top row
+  shows at the press, the write goes in the background, and the form's
+  next question is a row of the list when hera serves it. The review
+  whose one button is Submit answers is still submitted by the session
+  (`src/core/stream/submits.ts`), and the Undo of that submit moves no
+  pane: the review is then a row, with its button. Held by the cases of
+  `a form's steps` in `test/core/item/screenModel.test.ts`.
 - **A chat pushed over the item leaves it beneath**: a No, then chat's
   chat and a held Chat about this. Their Undo comes back to the item.
   More, the pane and a copy leave the item open, and move nothing.
@@ -6025,7 +6067,9 @@ are gone.
   `aQuestionMarkedReadLeavesAndThePassEndsOnNoLine` of `e2e/states.spec.ts`.
 - **The chevrons and J, K move without answering**, in the list's order:
   down to the row under the item shown, round to the top, each item
-  passed once in a pass; up to the row over it.
+  passed once in a pass; up to the row over it. Where J has set every row
+  aside, the pass starts again from the list's top (J223, below): on the
+  one row left, J shows that row still.
 - **A Drop takes the screen on at the confirmed Drop**, as any answer
   does. The flow marks the question from the press (a Drop's write names
   its item, as a Mark read's does, in `src/core/item/answerFlow.ts`),
@@ -6544,11 +6588,11 @@ own, held by `src/core/stream/stable.ts` (`StableStream`) and its tests,
   one that needs its terminal among them (`unlisted` of the model, read
   by `src/core/chat/questions.ts`), and a Fleet detail's panels are of
   the fleet's own items and draw such an item still, under its
-  `needsPane` bar. A form's question stays on its screen once he has
-  answered it and its next step is taken there (J129, "Stay on the box",
-  after J126 had sent the screen on at every step); a step whose next one
-  does not come, because the session submitted the review or nothing
-  came within 15 s, ends the pass. An item's pane says no line where the
+  `needsPane` bar. A form's question leaves its screen at his answer like
+  any other, and its next question is a row of the list when hera serves
+  it (J223 of 2026-12-14; from J129, "Stay on the box", until that day it
+  stayed on its screen and its next step was taken there, and a step
+  whose next one did not come ended the pass). An item's pane says no line where the
   pass has ended, and beside the list a screen that still stands 1.5 s
   after the Inbox has emptied, with no write of his out, gives way to the
   empty pane (`src/ui/App.tsx`). Held by
@@ -7637,13 +7681,17 @@ offers are this client's.
   call. Its row and its panel say the step, `Question 1 of 2`, and
   `Review` at the last (`formStep`). On the item's screen a tap on a
   question's step is an answer as any other, under the hold with its
-  Undo, but the item stays on screen (`#answerStep` of
-  `src/core/item/screenModel.ts`): once hera serves it in its run again
-  under another digest, the next question, the review, or the step its
-  dialog was found at, the model takes that version by itself, and its
-  options wait their settle time as a new item's do. A step that moved by
-  no tap of John's reads `Changed, show new version` as before, and so
-  does one that moves after his Undo or after he went to another item.
+  Undo, and since J223 (2026-12-14) the screen goes on from it at the
+  press as from any other answer (`#answer` of
+  `src/core/item/screenModel.ts`): once hera serves the item in its run
+  again under another digest, the next question, the review, or the step
+  its dialog was found at, it is a row of the list, and the screen that
+  comes to it shows that version, not the question he answered under
+  `Changed, show new version` (`cameAgain` of `src/core/item/copies.ts`).
+  Until J223 the item stayed on screen and the model took that version by
+  itself. A step that moves by no tap of John's while he reads it reads
+  `Changed, show new version` as before, and so does one that moves after
+  his Undo has brought him back to it.
   The review's tap leaves the item as any answer does; where it has one
   option, the bar's button is filled as the step's one act, and so is
   the row's in the stream. A step's
@@ -7768,7 +7816,7 @@ actually 'need' me. Don't show them in the status list."
 - **Where it stands,** once: in one column under the line of an empty
   Inbox, in the list (`StreamScreen`); beside a detail, in two columns
   and in three, in the detail's pane, which the page clears once the
-  Inbox lists nothing (J138) and which is the blank he is left at there
+  Inbox lists nothing (J138; and only then, since J223) and which is the blank he is left at there
   (`App.tsx`, `beside`; `Frame.tsx`). The list's column is 319 px in two
   columns and 383 to 415 px in three, and at 319 px a title of 24
   characters is cut; the pane is 505 px at a window of 900, 657 at 1200
@@ -9067,8 +9115,9 @@ above wherever the two differ:
   `.item-bar[data-away]` of `item.css`), and the options are no block of
   what scrolls meanwhile, so that nothing moves when the host is back; the
   Context button, where the panel offers it, is live in that room. The
-  answers that come back wait the rest time, 600 ms, as a form's next step
-  does (`#stepped` of `screenModel.ts`); and where the host goes while he
+  answers that come back wait the rest time, 600 ms, as a row that another
+  hand brought to the list does (`#cameBack` of `screenModel.ts`; until
+  J223 a form's next step, drawn in place, waited so too); and where the host goes while he
   looks at the answers, they stand as he saw them, inert, with the line
   over the screen's head (`replaced`, `overTheHead`). The pinned questions
   of a chat and the panels of a detail take the same bar.
