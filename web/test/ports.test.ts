@@ -13,7 +13,7 @@
 // the badge over one for the browser; and what the page hears of its worker.
 import { describe, expect, it } from "vitest";
 import {
-  browserBadge, browserChannel, browserLocks, browserPush, browserWorker, copyText, hearWorker, hasKeys, installedWindow, keepRegistration, listOffset, pointerRests, putListAt, typedText,
+  browserBadge, browserChannel, browserHere, browserLocks, browserPush, browserWorker, copyText, hearWorker, hasKeys, installedWindow, keepRegistration, listOffset, pointerRests, putListAt, typedText,
   registerWorker, watchEveryInput, watchInput,
 } from "../src/ports";
 import { TestClock, settle } from "./support/clock";
@@ -1115,6 +1115,106 @@ describe("the app badge as a port (section 8)", () => {
   });
 });
 
+// The notifications a loaded page raises by itself (J224; core/notifyHere.ts): the browser's side of them.
+describe("the page's own notifications as a port (J224)", () => {
+  type Shown = { title: string; options: unknown };
+  // A registration that records each notification it is asked to show, and lists `cards`, each counting how often it was closed.
+  function registrationOf(cards: { tag?: string; data?: unknown }[] = []) {
+    const shown: Shown[] = [];
+    const listed = cards.map((card) => ({ ...card, closed: 0, close(): void { this.closed += 1; } }));
+    return { shown, listed, registration: { ...swRegistration(), getNotifications: async () => listed,
+      showNotification: async (title: string, options: unknown): Promise<void> => void shown.push({ title, options }) } };
+  }
+  const notifications = (permission: "default" | "granted" | "denied" = "granted", answer: "default" | "granted" | "denied" = "granted") => {
+    const state = { prompts: 0 };
+    return { state, Notification: { permission, requestPermission: async (): Promise<"default" | "granted" | "denied"> => { state.prompts += 1; return answer; } } };
+  };
+  const doc = (visibilityState: string, focused: boolean) => ({ visibilityState, hasFocus: () => focused });
+  const CARD = { title: "ares-pipeline", body: "Write the migration?", tag: "2805c8d5d9dfcc11", data: { path: "/item/2805c8d5d9dfcc11", by: "page" as const } };
+
+  it("whereThereIsNoWindowOrNoDocumentThereIsNoPort", () => {
+    // Node has neither: the port's own defaults are none.
+    expect(browserHere(null)).toBeNull();
+    expect(browserHere(null, undefined, doc("visible", true))).toBeNull();
+    expect(browserHere(null, {}, undefined)).toBeNull();
+  });
+
+  it("itIsSupportedOnlyWithNotificationsAndARegistrationToRaiseThemThrough", async () => {
+    const { registration } = registrationOf();
+    const { Notification } = notifications();
+    // Not before the page's registration is known; from then on, with a registration that can show one.
+    const port = browserHere(Promise.resolve(registration), { Notification }, doc("visible", true))!;
+    expect(port.supported).toBe(false);
+    await port.known;
+    expect(port.supported).toBe(true);
+    // No notifications: never, and nothing is asked.
+    const bare = browserHere(Promise.resolve(registration), {}, doc("visible", true))!;
+    await bare.known;
+    expect([bare.supported, bare.permission(), await bare.requestPermission()]).toEqual([false, "default", "default"]);
+    // No service workers, where the page keeps no registration at all; a registration the browser refused, by a rejection or by nothing; and one
+    // that can show no notification.
+    const none = [() => null, () => Promise.resolve(null), () => Promise.reject(new TypeError("the registration was refused")), () => Promise.resolve(swRegistration())];
+    for (const kept of none) {
+      const without = browserHere(kept(), { Notification }, doc("visible", true))!;
+      await without.known;
+      expect(without.supported).toBe(false);
+      await expect(without.show(CARD)).rejects.toThrow("no service worker is registered");
+      expect(await without.closeWhere(() => true)).toBeUndefined();
+    }
+  });
+
+  it("thePermissionIsTheNotificationsOwnAndThePromptIsAskedInTheCallItself", async () => {
+    const { Notification, state } = notifications("default", "denied");
+    const port = browserHere(Promise.resolve(registrationOf().registration), { Notification }, doc("visible", true))!;
+    expect([port.permission(), state.prompts]).toEqual(["default", 0]);
+    const asked = port.requestPermission();
+    expect(state.prompts).toBe(1);
+    expect(await asked).toBe("denied");
+  });
+
+  it("heIsLookingOnlyWhileTheDocumentIsVisibleAndHasTheFocus", () => {
+    const { Notification } = notifications();
+    const looking = (visibility: string, focused: boolean): boolean => browserHere(Promise.resolve(registrationOf().registration), { Notification }, doc(visibility, focused))!.looking();
+    // A hidden tab; a window behind another, or a browser in the background, which is visible and unfocused; and a tab in front of him.
+    expect([looking("hidden", false), looking("hidden", true), looking("visible", false), looking("visible", true), looking("prerender", true)]).toEqual([false, false, false, true, false]);
+    // Each is read at the moment it is asked.
+    const now = { visibilityState: "visible", focused: true, hasFocus(): boolean { return this.focused; } };
+    const port = browserHere(Promise.resolve(registrationOf().registration), { Notification }, now)!;
+    expect(port.looking()).toBe(true);
+    now.focused = false;
+    expect(port.looking()).toBe(false);
+  });
+
+  it("aCardIsRaisedByTheRegistrationWithItsBodyItsTagAndItsDataAndNothingElse", async () => {
+    const { registration, shown } = registrationOf();
+    const port = browserHere(Promise.resolve(registration), notifications(), doc("hidden", false))!;
+    expect(await port.show(CARD)).toBeUndefined();
+    expect(shown).toEqual([{ title: "ares-pipeline", options: { body: "Write the migration?", tag: "2805c8d5d9dfcc11", data: { path: "/item/2805c8d5d9dfcc11", by: "page" } } }]);
+    expect(Object.keys(shown[0]!.options as object).sort()).toEqual(["body", "data", "tag"]);
+    // A registration that failed, by a rejection or by nothing, raises none and says so; and what the browser rejects the showing with is the caller's.
+    for (const kept of [() => Promise.resolve(null), () => Promise.reject(new TypeError("the registration was refused"))])
+      await expect(browserHere(kept(), notifications(), doc("hidden", false))!.show(CARD)).rejects.toThrow("no service worker is registered");
+    const inactive = { ...registration, showNotification: () => Promise.reject(new TypeError("No active registration available")) };
+    await expect(browserHere(Promise.resolve(inactive), notifications(), doc("hidden", false))!.show(CARD)).rejects.toThrow("No active registration available");
+  });
+
+  it("onlyWhatThePageRaisedIsClosedAndOnlyUnderTheTagsAsked", async () => {
+    const A = "aaaaaaaaaaaaaaaa", B = "bbbbbbbbbbbbbbbb";
+    // Two the page raised; a push's card of the first item's tag, and one with no data, one with a mark that is not the page's, and one with no tag.
+    const { registration, listed } = registrationOf([{ tag: A, data: { path: "/item/" + A, by: "page" } }, { tag: B, data: { path: "/item/" + B, by: "page" } },
+      { tag: A, data: { path: "/item/" + A } }, { tag: A }, { tag: A, data: { path: "/item/" + A, by: "push" } }, { data: { path: "/stream", by: "page" } }, { tag: A, data: "page" },
+      { tag: A, data: null }]);
+    const port = browserHere(Promise.resolve(registration), notifications(), doc("hidden", false))!;
+    await port.closeWhere((tag) => tag === A);
+    expect(listed.map((card) => card.closed)).toEqual([1, 0, 0, 0, 0, 0, 0, 0]);
+    await port.closeWhere(() => true);
+    expect(listed.map((card) => card.closed)).toEqual([2, 1, 0, 0, 0, 0, 0, 0]);
+    // A registration that lists none closes none.
+    const bare = { ...swRegistration(), showNotification: async (): Promise<void> => undefined };
+    expect(await browserHere(Promise.resolve(bare), notifications(), doc("hidden", false))!.closeWhere(() => true)).toBeUndefined();
+  });
+});
+
 // The wiring, read from the text of the page's start and of its root: what
 // each hands to the ports above. What a port does with it is held by the
 // cases that run it.
@@ -1127,6 +1227,8 @@ describe("the browser's side of updates, push and the badge: its wiring", () => 
     expect(main).toContain("worker: registering === null ? null : browserWorker(registering.registration, { setTimeout: setTimer, clearTimeout: clearTimer }),");
     expect(main).toContain("pushPort: browserPush(registering === null ? null : registering.registration, { setTimeout: setTimer, clearTimeout: clearTimer }),");
     expect(main).toContain("badge: browserBadge(),");
+    // And the port of the notifications the page raises by itself (J224), over the same registration.
+    expect(main).toContain("herePort: browserHere(registering === null ? null : registering.registration),");
     // The reload is the browser's own, told once, after the list's place was put into the entry's state for the page that comes (2026-12-03).
     expect(main).toMatch(/reload: \(\) => \{\n\s+const offset = listOffset\(document\);\n\s+if \(offset !== null\) replaceWithPath\(history, location\.pathname, \{ \.\.\.cleanHistoryState\(history\.state\), scroll: offset \}\);\n\s+location\.reload\(\);\n\s+\},/);
     expect(main.match(/location\.reload\(/g)).toHaveLength(1);

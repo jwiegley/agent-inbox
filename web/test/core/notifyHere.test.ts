@@ -1,0 +1,595 @@
+// The notifications a loaded page raises by itself (J224; John, 2026-12-14:
+// "I also want you to use browser notifications so that when that page is
+// loaded and running in Firefox, I will receive notifications about new
+// inbox entries when they appear"): what a notification says, the switch,
+// and what raises one and takes it away. First the model alone, over a
+// browser the test writes; then the session's wiring of it, over the bench's
+// scripted hera, where the rows are the stream model's own and his acts are
+// the answer flow's.
+//
+// The browser is a port the test writes: it records each call the model
+// makes of it, in order, but for the readings of the permission and of
+// whether he is looking, which ask the browser nothing.
+import { describe, expect, it } from "vitest";
+import { routeToldByWorker } from "../../src/core/app/routes";
+import * as L from "../../src/core/lines";
+import { BODY_MAX, BY_PAGE, HereNotifier, OWN_ACT_MS, hereCard } from "../../src/core/notifyHere";
+import type { HereCard, HerePort, HereView } from "../../src/core/notifyHere";
+import { DEFAULT_SETTINGS } from "../../src/core/store/settings";
+import type { Item } from "../../src/core/wire/item";
+import { FALLBACK_TITLE, onClick } from "../../src/sw/push";
+import { TestClock, settle } from "../support/clock";
+import { T0 } from "../support/keys";
+import { TestChannel } from "../support/locks";
+import { refusal } from "../support/pages";
+import { CONNECTION, H, H2, NOTICE, PERMISSION, POLL, POLL_TAG, POSITRON, STREAM, accepted, answerOf, answerOfDevice, bench, bodyOf, cancelled, change, fetchedPositron, frame, gate,
+  hold, holdOf, live, page, readOf, sample, sending, sentTo, show, until } from "../support/session";
+import type { Bench } from "../support/session";
+
+type Permission = "default" | "granted" | "denied";
+
+// The Positron poll's tag, and the words its fetched copy carries (the sample `positron-text`), with its host and its group.
+const POSITRON_TAG = "6a1d9e3f0b7c2e45";
+const POSITRON_WORDS = ["pos-train", "Retry the shard on gpu-7?", "Retry", "gpu-7", "SHARD CONTEXT WORDS", "hera", "9b8a7c6d", "claude"];
+
+// The browser, as a test writes it. `calls` is every call the model made of
+// it but `permission()` and `looking()`, in order, a closing only where it
+// closed something; `asked` counts every closing asked for. `shown` is what
+// stands raised: a card raised under a tag takes the place of the one
+// before it under that tag, as a browser has it.
+class FakeHere implements HerePort {
+  readonly calls: string[] = [];
+  readonly shown = new Map<string, HereCard>();
+  asked = 0;
+  // Every card raised, in order, whatever was closed since.
+  readonly raised: HereCard[] = [];
+  supported = true;
+  // The page's registration is known from the first, unless a test says when.
+  known: Promise<void> = Promise.resolve();
+  state: Permission = "granted";
+  // What the prompt comes to.
+  answer: Permission = "granted";
+  atPage = false;
+  failShow = false;
+
+  permission(): Permission {
+    return this.state;
+  }
+
+  requestPermission(): Promise<Permission> {
+    this.calls.push("requestPermission");
+    this.state = this.answer;
+    return Promise.resolve(this.answer);
+  }
+
+  looking(): boolean {
+    return this.atPage;
+  }
+
+  show(card: HereCard): Promise<void> {
+    this.calls.push("show " + card.tag);
+    if (this.failShow) return Promise.reject(new Error("no active worker"));
+    this.raised.push(card);
+    this.shown.set(card.tag, card);
+    return Promise.resolve();
+  }
+
+  closeWhere(gone: (tag: string) => boolean): Promise<void> {
+    this.asked += 1;
+    const closed = [...this.shown.keys()].filter((tag) => gone(tag));
+    for (const tag of closed) this.shown.delete(tag);
+    if (closed.length > 0) this.calls.push("close " + closed.join(","));
+    return Promise.resolve();
+  }
+
+  get tags(): string[] {
+    return [...this.shown.keys()];
+  }
+}
+
+// A personal item that is no sample of stream-basic, as a row: the poll's, under another id and tag.
+function other(n: number, over: Partial<Item> = {}): Item {
+  const hex = n.toString(16).padStart(2, "0");
+  const base = sample(POLL);
+  return { ...base, id: "qna:" + hex.repeat(6), tag: hex.repeat(8), seq: 2000 + n, ask: "Question " + String(n) + "?", asker: { ...base.asker, title: "session-" + String(n) }, ...over };
+}
+
+// The model alone: its switch is a variable of the test's, and the clock the test's too.
+function alone(port: FakeHere = new FakeHere(), on: boolean = true): { model: HereNotifier; port: FakeHere; clock: TestClock; kept: boolean[]; faults: unknown[]; isOn: () => boolean } {
+  const clock = new TestClock(T0), kept: boolean[] = [], faults: unknown[] = [];
+  let held = on;
+  const model = new HereNotifier({ port, kept: () => held, keep: async (next) => {
+    kept.push(next);
+    held = next;
+  }, now: clock.now, onFault: (error) => void faults.push(error) });
+  return { model, port, clock, kept, faults, isOn: () => held };
+}
+
+// The model with the page's list drawn (`rows`) and hera heard.
+function drawn(rows: Item[] = [sample(POLL)], port: FakeHere = new FakeHere()): ReturnType<typeof alone> {
+  const made = alone(port);
+  made.model.listed(rows, []);
+  made.model.heard(true);
+  return made;
+}
+
+describe("what a notification of the page says (J224)", () => {
+  it("aPersonalItemsIsItsRowsTitleAndLineUnderItsOwnTagAndItsRoute", () => {
+    expect(hereCard(sample(POLL))).toEqual({ title: "ares-pipeline", body: "Write the migration for file (2) only, or both?", tag: POLL_TAG,
+      data: { path: "/item/" + POLL_TAG, by: "page" } });
+    // A guarded command's row reads the command, and so does its notification; an item with no title reads the gateway's word.
+    const guarded = sample(PERMISSION);
+    expect(hereCard(guarded).body).toBe(guarded.command?.text.split("\n").filter((line) => line.trim() !== "").join("\n"));
+    expect(hereCard(guarded).title).toBe("ingest-worker-2");
+    expect(hereCard(sample(POLL, { asker: { ...sample(POLL).asker, title: null } })).title).toBe("gateway");
+    // A personal item whose text was cut has its title and no line.
+    expect(hereCard(sample(POLL, { withheld: true, ask: null }))).toMatchObject({ title: "ares-pipeline", body: "" });
+    expect(BY_PAGE).toBe("page");
+  });
+
+  it("aLongLineIsCutAtItsBoundInCodePoints", () => {
+    const long = "\u{1D538}".repeat(BODY_MAX + 20);
+    const body = hereCard(sample(POLL, { ask: long })).body;
+    expect([Array.from(body).length, body]).toEqual([BODY_MAX, "\u{1D538}".repeat(BODY_MAX)]);
+    expect(hereCard(sample(POLL, { ask: "x".repeat(BODY_MAX) })).body).toBe("x".repeat(BODY_MAX));
+  });
+
+  // C1.6: no word of a Positron item reaches anything the system keeps. The card is made of the tag alone.
+  it("aPositronItemsHoldsNoWordOfTheItemItsSessionOrItsHostFetchedOrNot", () => {
+    const fixed = { title: "Agent inbox", body: "Positron item", tag: POSITRON_TAG, data: { path: "/item/" + POSITRON_TAG, by: "page" } };
+    const withheld = sample(POSITRON), fetched = fetchedPositron("SHARD CONTEXT WORDS");
+    expect(fetched.asker.title, "the fetched copy holds the session's title").toBe("pos-train");
+    for (const item of [withheld, fetched, { ...fetched, command: { text: "rm -rf shard", warning: null, clipped: false }, risk: { ...fetched.risk, level: "risky" } } as Item]) {
+      const card = hereCard(item);
+      expect(card).toEqual(fixed);
+      const spelt = JSON.stringify(card);
+      for (const word of [...POSITRON_WORDS, "rm -rf", item.id]) expect(spelt.includes(word), word).toBe(false);
+    }
+    // The title is the one a push's card of a Positron item is shown under, and the body the cards' fixed line.
+    expect([L.notificationTitle, L.positronItem]).toEqual([FALLBACK_TITLE, "Positron item"]);
+  });
+
+  it("aTagOutOfFormMakesNoCard", () => {
+    expect(() => hereCard(sample(POLL, { tag: "../../pair" }))).toThrow(RangeError);
+  });
+
+  // The press: the worker's one handler tells a window the card's path, and the page reads it as the item's route.
+  it("aPressOnItIsTheWorkersToAnswerAndOpensTheItemsRoute", async () => {
+    for (const item of [sample(POLL), sample(POSITRON)]) {
+      const posted: unknown[] = [], focused: string[] = [];
+      const page = { url: "https://inbox.vulcan.lan/stream", focused: false, visible: false, post: (message: unknown) => void posted.push(message),
+        focus: async () => void focused.push("focus") };
+      await onClick(hereCard(item).data, { origin: "https://inbox.vulcan.lan", windows: async () => [page], open: () => Promise.reject(new Error("opened a window")) });
+      expect([posted, focused]).toEqual([[{ t: "open", path: "/item/" + item.tag }], ["focus"]]);
+      expect(routeToldByWorker(posted[0])).toEqual({ name: "item", tag: item.tag });
+    }
+    // With no window of the page left, the worker opens that path in a new one.
+    const opened: string[] = [];
+    await onClick(hereCard(sample(POLL)).data, { origin: "https://inbox.vulcan.lan", windows: async () => [], open: async (path) => void opened.push(path) });
+    expect(opened).toEqual(["/item/" + POLL_TAG]);
+  });
+});
+
+describe("the switch (J224)", () => {
+  it("itIsOffUntilHeTurnsItOnAndItsSettingIsOffInARecordHeNeverChanged", () => {
+    expect(DEFAULT_SETTINGS.notify_here).toBe(false);
+    const { model, port } = alone(new FakeHere(), false);
+    expect([model.view.get(), port.calls]).toEqual(["off", []]);
+  });
+
+  it("thePermissionIsAskedFromThePressBeforeAnythingIsAwaited", async () => {
+    const port = new FakeHere();
+    port.state = "default";
+    const { model, kept } = alone(port, false);
+    const turning = model.turnOn();
+    // Asked in the call itself: nothing was awaited first, and nothing is kept yet.
+    expect([port.calls, kept]).toEqual([["requestPermission"], []]);
+    await turning;
+    expect([model.view.get(), kept, port.calls]).toEqual(["on", [true], ["requestPermission"]]);
+  });
+
+  it("deniedReadsBlockedAndAPromptLeftOpenReadsOffAndNeitherIsKept", async () => {
+    for (const [answer, view] of [["denied", "blocked"], ["default", "off"]] as const) {
+      const port = new FakeHere();
+      port.state = "default";
+      port.answer = answer;
+      const { model, kept, isOn } = alone(port, false);
+      await model.turnOn();
+      expect([model.view.get(), kept, isOn()], answer).toEqual([view, [], false]);
+    }
+    // A permission denied in the browser after he turned it on reads blocked too, and raises nothing.
+    const { model, port } = drawn();
+    port.state = "denied";
+    model.look();
+    const asked = port.asked;
+    model.listed([sample(POLL), other(1)], []);
+    model.listed([other(1)], []);
+    model.opened(other(1).tag);
+    expect([model.view.get(), port.calls, port.asked - asked]).toEqual(["blocked", [], 0]);
+    // And one that is asked for again (reset in the browser) reads off until he presses.
+    port.state = "default";
+    model.look();
+    expect(model.view.get()).toBe("off");
+  });
+
+  it("aBrowserWithoutNotificationsHasNoSwitchAndIsAskedNothing", async () => {
+    const port = new FakeHere();
+    port.supported = false;
+    const { model, kept } = alone(port, true);
+    expect(model.view.get()).toBe("unsupported");
+    await model.turnOn();
+    await model.turnOff();
+    model.listed([sample(POLL)], []);
+    model.heard(true);
+    model.listed([sample(POLL), other(1)], []);
+    model.opened(POLL_TAG);
+    expect([model.view.get(), kept, port.calls, port.asked]).toEqual(["unsupported", [], [], 0]);
+  });
+
+  // Whether the page has a registration is known a moment after its start: the switch is drawn from then, with no press and no change of the settings.
+  it("theSwitchIsDrawnOnceThePagesRegistrationIsKnownAndNeverWhereThereIsNone", async () => {
+    for (const registered of [true, false]) {
+      const port = new FakeHere();
+      port.supported = false;
+      let tell: () => void = () => undefined;
+      port.known = new Promise((resolve) => {
+        tell = resolve;
+      });
+      const { model } = alone(port, true);
+      model.listed([sample(POLL)], []);
+      model.heard(true);
+      model.listed([sample(POLL), other(1)], []);
+      expect([model.view.get(), port.calls], String(registered)).toEqual(["unsupported", []]);
+      port.supported = registered;
+      tell();
+      await settle();
+      expect(model.view.get(), String(registered)).toBe(registered ? "on" : "unsupported");
+      model.listed([sample(POLL), other(1), other(2)], []);
+      expect(port.raised.map((card) => card.tag), String(registered)).toEqual(registered ? [other(2).tag] : []);
+    }
+  });
+
+  it("offRaisesNothingAndTurningItOffTakesAwayWhatThePageRaised", async () => {
+    // Off: the rows are followed, and nothing is raised or closed.
+    const off = alone(new FakeHere(), false);
+    off.model.listed([sample(POLL)], []);
+    off.model.heard(true);
+    off.model.listed([sample(POLL), other(1)], []);
+    off.model.listed([other(1)], []);
+    off.model.opened(other(1).tag);
+    expect([off.port.calls, off.port.asked]).toEqual([[], 0]);
+    // Turned on now, what is a row already raises nothing: only what comes from here on.
+    await off.model.turnOn();
+    off.model.listed([other(1), other(2)], []);
+    expect(off.port.tags).toEqual([other(2).tag]);
+    // Turned off, the switch is kept off and every notification the page raised goes.
+    await off.model.turnOff();
+    expect([off.model.view.get(), off.kept, off.port.tags, off.port.calls.at(-1)]).toEqual(["off", [true, false], [], "close " + other(2).tag]);
+    off.model.listed([other(1), other(2), other(3)], []);
+    expect(off.port.tags).toEqual([]);
+  });
+
+  it("theViewFollowsTheSettingsAsAnotherTabWroteThem", () => {
+    const made = alone(new FakeHere(), false);
+    const views: HereView[] = [];
+    made.model.view.subscribe((view) => void views.push(view));
+    void made.model.turnOn();
+    return settle().then(async () => {
+      await made.model.turnOff();
+      expect(views).toEqual(["on", "off"]);
+    });
+  });
+});
+
+describe("what raises a notification, and what takes it away (J224)", () => {
+  it("aNewRowRaisesOneAndTheRowsFoundAtTheLoadRaiseNone", () => {
+    const { model, port } = alone();
+    // The first rows the page drew, of its cache and then of its first sync: none raises, hera heard or not.
+    model.listed([sample(POLL), sample(NOTICE)], []);
+    model.listed([sample(POLL), sample(NOTICE), sample(PERMISSION)], []);
+    model.heard(true);
+    expect(port.raised).toEqual([]);
+    // A row that comes while hera is heard: one notification, of that item.
+    const came = other(1);
+    model.listed([sample(POLL), sample(NOTICE), sample(PERMISSION), came], []);
+    expect(port.raised).toEqual([hereCard(came)]);
+    // The same rows told again, and a row that merely changes, raise nothing more.
+    model.listed([sample(POLL), sample(NOTICE), sample(PERMISSION), came], []);
+    model.listed([sample(POLL), sample(NOTICE), sample(PERMISSION), { ...came, rev: came.rev + 1, ask: "Question 1, asked again?" }], []);
+    expect(port.raised).toHaveLength(1);
+    // Two that come in one update raise one each.
+    model.listed([sample(POLL), sample(NOTICE), sample(PERMISSION), came, other(2), other(3)], []);
+    expect(port.raised.map((card) => card.tag)).toEqual([came.tag, other(2).tag, other(3).tag]);
+  });
+
+  it("aModelThatIsFirstToldItsRowsWhileHeraIsHeardRaisesNoneOfThem", () => {
+    const { model, port } = alone();
+    model.heard(true);
+    model.listed([sample(POLL), other(1)], []);
+    expect(port.calls).toEqual([]);
+  });
+
+  it("theRowsOfAResyncAndOfACatchUpRaiseNone", () => {
+    const { model, port } = drawn();
+    // hera is lost: what the next round brings is what the page found, however many.
+    model.heard(false);
+    model.listed([sample(POLL), other(1), other(2)], []);
+    model.listed([other(1), other(2), other(3)], []);
+    model.heard(true);
+    expect(port.raised).toEqual([]);
+    // Heard again, the next one raises.
+    model.listed([other(1), other(2), other(3), other(4)], []);
+    expect(port.raised.map((card) => card.tag)).toEqual([other(4).tag]);
+  });
+
+  it("heIsLookingRaisesNoneAndAHiddenOrUnfocusedPageRaises", () => {
+    const { model, port } = drawn();
+    // Visible and focused: he sees the row come.
+    port.atPage = true;
+    model.listed([sample(POLL), other(1)], []);
+    expect(port.raised).toEqual([]);
+    // Not looking, which is all the port says of a hidden tab, a window behind another and a browser in the background: the next one raises.
+    port.atPage = false;
+    model.listed([sample(POLL), other(1), other(2)], []);
+    expect(port.raised.map((card) => card.tag)).toEqual([other(2).tag]);
+    // The row he saw come raises nothing later for having been seen.
+    model.listed([sample(POLL), other(1), other(2)], []);
+    expect(port.raised).toHaveLength(1);
+    // A browser that cannot say whether he looks is taken as one he looks at.
+    port.looking = () => {
+      throw new Error("no document");
+    };
+    model.listed([sample(POLL), other(1), other(2), other(3)], []);
+    expect(port.raised).toHaveLength(1);
+  });
+
+  it("aRowHisOwnActGaveBackRaisesNoneAndOneThatComesBackLaterDoes", async () => {
+    const { model, port, clock } = drawn([sample(POLL), other(1)]);
+    // His press: the row leaves under this device's write.
+    model.listed([other(1)], [POLL]);
+    // The write is let go and the row is back, as a new version, seconds later: his own act's.
+    await clock.advance(5_000);
+    model.listed([other(1), sample(POLL, { rev: 9, ask: "The form's next question?" })], []);
+    expect(port.raised).toEqual([]);
+    // It leaves again, answered elsewhere, and comes back inside the minute of his write: still his.
+    model.listed([other(1)], []);
+    await clock.advance(OWN_ACT_MS - 5_000);
+    model.listed([other(1), sample(POLL)], []);
+    expect(port.raised).toEqual([]);
+    // Past it, a coming back is news.
+    model.listed([other(1)], []);
+    await clock.advance(1);
+    model.listed([other(1), sample(POLL)], []);
+    expect(port.raised.map((card) => card.tag)).toEqual([POLL_TAG]);
+    // A write that stays out, as an answer in the outbox, is his for as long as it is out, and a minute past it.
+    model.listed([sample(POLL)], [other(1).id]);
+    await clock.advance(10 * OWN_ACT_MS);
+    model.listed([sample(POLL)], [other(1).id]);
+    await clock.advance(OWN_ACT_MS);
+    model.listed([sample(POLL), other(1)], []);
+    expect(port.raised).toHaveLength(1);
+  });
+
+  it("itIsTakenAwayWhenItsItemIsARowNoMoreAndWhenHeOpensIt", () => {
+    const { model, port } = drawn();
+    model.listed([sample(POLL), other(1), other(2)], []);
+    expect(port.tags).toEqual([other(1).tag, other(2).tag]);
+    // The item is a row no more: answered here or elsewhere, or gone.
+    model.listed([sample(POLL), other(2)], []);
+    expect([port.tags, port.calls.at(-1)]).toEqual([[other(2).tag], "close " + other(1).tag]);
+    // He opens the other.
+    model.opened(other(2).tag);
+    expect(port.tags).toEqual([]);
+    // Rows that stay ask for nothing to be closed.
+    const asked = port.asked;
+    model.listed([sample(POLL), other(2)], []);
+    expect(port.asked).toBe(asked);
+  });
+
+  it("heardAnewItTakesAwayWhatAnEarlierPageRaisedForItemsThatAreRowsNoLonger", () => {
+    const port = new FakeHere();
+    // What the page before this one raised, which this page has no memory of.
+    port.shown.set(other(1).tag, hereCard(other(1)));
+    port.shown.set(other(2).tag, hereCard(other(2)));
+    const { model } = alone(port);
+    model.listed([sample(POLL), other(2)], []);
+    expect(port.calls).toEqual([]);
+    model.heard(true);
+    expect([port.tags, port.calls]).toEqual([[other(2).tag], ["close " + other(1).tag]]);
+    // The same word of the engine again asks nothing.
+    model.heard(true);
+    expect([port.calls.length, port.asked]).toEqual([1, 1]);
+  });
+
+  it("whatTheBrowserRejectsOrThrowsIsAFaultAndStopsNothing", async () => {
+    const port = new FakeHere();
+    const { model, faults } = drawn([sample(POLL)], port);
+    port.failShow = true;
+    model.listed([sample(POLL), other(1)], []);
+    await settle();
+    expect(faults.map((error) => (error as Error).message)).toEqual(["no active worker"]);
+    port.failShow = false;
+    port.closeWhere = () => {
+      throw new Error("no registration");
+    };
+    model.listed([sample(POLL)], []);
+    model.listed([sample(POLL), other(2)], []);
+    expect([faults.length, port.tags]).toEqual([2, [other(2).tag]]);
+    // An item whose tag is out of form raises nothing, and tells.
+    model.listed([sample(POLL), other(2), other(3, { tag: "not-a-tag" })], []);
+    expect([faults.length, faults[2] instanceof RangeError, port.tags]).toEqual([3, true, [other(2).tag]]);
+  });
+});
+
+// The session's wiring: the rows are the stream model's, by the list's own rule; hera heard is the engine's `live`; his acts are the flow's marks.
+describe("the session raises them of its own list (J224)", () => {
+  // A bench whose page is visible, hera heard and stream-basic synced, the switch on in its settings, over the browser `port`.
+  async function notifying(port: FakeHere = new FakeHere(), on: Parameters<typeof bench>[0] = {}): Promise<Bench> {
+    const b = await bench({ ...on, here: port });
+    await b.session.saveSettings({ ...b.session.settings.get(), notify_here: true });
+    b.session.setVisible(true);
+    b.session.connectionChanged("syncing", CONNECTION);
+    await b.session.changed(page(STREAM));
+    b.session.connectionChanged("live", CONNECTION);
+    await settle();
+    return b;
+  }
+
+  it("aSessionHandedNoPortHasNoModelAndOneHandedAPortHasItsSwitchOff", async () => {
+    expect((await bench()).session.notify).toBeNull();
+    const port = new FakeHere();
+    const b = await bench({ here: port });
+    expect(b.session.notify?.view.get()).toBe("off");
+    // Off: stream-basic synced and a row come live raise nothing.
+    await live(b);
+    await b.session.changed(page(STREAM));
+    await b.session.changed(frame(other(1)));
+    expect(port.calls).toEqual([]);
+  });
+
+  it("theRowsOfTheLoadRaiseNoneAndARowThatComesLiveRaisesOneWithItsRowsWords", async () => {
+    const port = new FakeHere();
+    const b = await notifying(port);
+    expect([b.session.notify?.view.get(), port.raised]).toEqual(["on", []]);
+    const came = other(1);
+    await b.session.changed(frame(came));
+    expect(port.raised).toEqual([{ title: "session-1", body: "Question 1?", tag: came.tag, data: { path: "/item/" + came.tag, by: "page" } }]);
+    // A later version of the row it is raises nothing more.
+    await b.session.changed(frame({ ...came, seq: came.seq + 50, rev: came.rev + 1 }));
+    expect(port.raised).toHaveLength(1);
+    expect(b.faults).toEqual([]);
+  });
+
+  it("anItemThatIsNoRowOfTheInboxRaisesNone", async () => {
+    const port = new FakeHere();
+    const b = await notifying(port);
+    // What a steward says, a question for its terminal alone, and an item out of the stream: none is a row (J123, J125).
+    const base = other(1);
+    await b.session.changed(frame({ ...base, asker: { ...base.asker, steward: "nix-steward" } }));
+    await b.session.changed(frame(other(2, { marks: { ...other(2).marks, needs_pane: "Answer at the terminal" } })));
+    await b.session.changed(frame(other(3, { stream: null, state: "answered" })));
+    expect(port.calls).toEqual([]);
+  });
+
+  it("aResyncAndACatchUpRaiseNoneAndTheNextLiveRowDoes", async () => {
+    const port = new FakeHere();
+    const b = await notifying(port);
+    // The stream ends: the engine waits, syncs, and the round resyncs.
+    b.session.connectionChanged("backoff", CONNECTION);
+    b.session.connectionChanged("syncing", CONNECTION);
+    await b.session.changed(page([other(1)]));
+    b.session.connectionChanged("resyncing", CONNECTION);
+    await b.session.changed(page([...STREAM, other(1), other(2)], { resynced: true }));
+    b.session.connectionChanged("connecting", CONNECTION);
+    b.session.connectionChanged("live", CONNECTION);
+    expect(port.raised).toEqual([]);
+    await b.session.changed(frame(other(3)));
+    expect(port.raised.map((card) => card.tag)).toEqual([other(3).tag]);
+  });
+
+  it("aPageHeIsLookingAtRaisesNoneAndOneHeIsNotLookingAtDoes", async () => {
+    const port = new FakeHere();
+    const b = await notifying(port);
+    port.atPage = true;
+    await b.session.changed(frame(other(1)));
+    expect(port.raised).toEqual([]);
+    port.atPage = false;
+    await b.session.changed(frame(other(2)));
+    expect(port.raised.map((card) => card.tag)).toEqual([other(2).tag]);
+  });
+
+  it("aPositronRowsNotificationHoldsNoWordOfItThoughTheSessionHasReadItsText", async () => {
+    const port = new FakeHere();
+    const b = await notifying(port);
+    // The Positron poll leaves and comes again, live, served with its words as hera may serve one; the session keeps it withheld.
+    await b.session.changed(frame(sample(POSITRON, { seq: 3000, rev: 2, stream: null, state: "answered" })));
+    await b.clock.advance(1);
+    await b.session.changed(frame({ ...fetchedPositron("SHARD CONTEXT WORDS"), seq: 3001, rev: 3 }));
+    expect(port.raised).toEqual([{ title: "Agent inbox", body: "Positron item", tag: POSITRON_TAG, data: { path: "/item/" + POSITRON_TAG, by: "page" } }]);
+    const spelt = JSON.stringify([port.raised, port.calls]);
+    for (const word of POSITRON_WORDS) expect(spelt.includes(word), word).toBe(false);
+    expect(b.faults).toEqual([]);
+  });
+
+  it("hisOwnAnswersNextQuestionHisUndoAndHerasRefusalRaiseNone", async () => {
+    const port = new FakeHere();
+    const b = await notifying(port);
+    // A form's step: his answer goes, hera holds it, and the item comes back open as its next question.
+    b.f.on("POST", answerOf(POLL), accepted(H, "answer", POLL));
+    await b.session.swipeAnswer(show(sample(POLL)), "1", false);
+    const answerId = String(bodyOf(sentTo(b.f, "POST", answerOf(POLL))[0]!).answer_id);
+    await b.session.changed(frame(sample(POLL, { seq: 3000, rev: 2, state: "held", stream: null })));
+    await b.clock.advance(4_000);
+    await b.session.changed(change({ items: [POLL], snapshots: [sample(POLL, { seq: 3002, rev: 3, ask: "And the second file?", display_digest: "2".repeat(64),
+      answer: answerOfDevice(answerId, { state: "sent", code: "chosen", text: "File (2) only", at: "2026-11-07T22:20:08.000Z" }) })],
+      holds: [hold(H, "answer", POLL, "applied")] }));
+    expect([b.session.stream.listedItems.some((item) => item.id === POLL), sending(b), port.raised]).toEqual([true, [], []]);
+
+    // hera's refusal of a write gives the row back.
+    const held = gate(b.f, "POST", readOf(NOTICE), { status: 409, json: refusal("item_changed", "This item changed.") });
+    const reading = b.session.flow.write({ type: "read" }, show(sample(NOTICE)));
+    await until(() => sending(b).includes(NOTICE));
+    expect(b.session.stream.listedItems.some((item) => item.id === NOTICE)).toBe(false);
+    held.open();
+    await reading;
+    await until(() => !sending(b).includes(NOTICE));
+    expect([b.session.stream.listedItems.some((item) => item.id === NOTICE), port.raised]).toEqual([true, []]);
+
+    // And his Undo of a held write does.
+    b.f.on("POST", readOf(NOTICE), accepted(H2, "read", NOTICE, { due_at: "2026-11-07T22:20:30.000Z" }));
+    b.f.on("DELETE", holdOf(H2), cancelled(H2, "read", NOTICE));
+    await b.session.flow.write({ type: "read" }, show(sample(NOTICE)));
+    expect([sending(b), b.session.stream.listedItems.some((item) => item.id === NOTICE)]).toEqual([[NOTICE], false]);
+    expect(await b.session.flow.undo()).toEqual({ type: "undone" });
+    await until(() => !sending(b).includes(NOTICE));
+    expect([b.session.stream.listedItems.some((item) => item.id === NOTICE), port.raised]).toEqual([true, []]);
+    // Nothing was raised, and nothing stood to be closed.
+    expect([port.calls, b.faults]).toEqual([[], []]);
+    // The same three while he is away prove the rule is of his act and not of his looking: a row that comes by no act of his raises.
+    await b.session.changed(frame(other(1)));
+    expect(port.raised.map((card) => card.tag)).toEqual([other(1).tag]);
+  });
+
+  it("itIsTakenAwayWhenTheItemLeavesTheRowsAndWhenHeOpensIt", async () => {
+    const port = new FakeHere();
+    const b = await notifying(port);
+    await b.session.changed(frame(other(1)));
+    await b.session.changed(frame(other(2)));
+    expect(port.tags).toEqual([other(1).tag, other(2).tag]);
+    // Answered elsewhere: out of the stream.
+    await b.session.changed(frame(other(1, { seq: 4000, rev: 2, stream: null, state: "answered" })));
+    expect(port.tags).toEqual([other(2).tag]);
+    // He opens the other on its screen.
+    await b.session.markOpened(other(2).id);
+    expect(port.tags).toEqual([]);
+  });
+
+  it("theSwitchIsOneBooleanOfThisBrowsersSettingsAndASecondTabReadsIt", async () => {
+    const port = new FakeHere(), channel = new TestChannel();
+    port.state = "default";
+    const a = await bench({ here: port, channel });
+    const other2 = new FakeHere();
+    const second = await bench({ db: a.db, here: other2, channel, locks: a.locks });
+    expect([a.session.notify?.view.get(), second.session.notify?.view.get()]).toEqual(["off", "off"]);
+    await a.session.notify?.turnOn();
+    await settle();
+    expect(await a.settings.read()).toEqual({ ...DEFAULT_SETTINGS, quick_replies: [], notify_here: true });
+    expect([a.session.notify?.view.get(), second.session.notify?.view.get(), second.session.settings.get().notify_here]).toEqual(["on", "on", true]);
+    // A second tab that loads raises nothing for the rows it finds, and one new row is one notification under one tag in both.
+    for (const b of [a, second]) {
+      b.session.setVisible(true);
+      await b.session.changed(page(STREAM));
+      b.session.connectionChanged("live", CONNECTION);
+    }
+    expect([port.raised, other2.raised]).toEqual([[], []]);
+    await a.session.changed(frame(other(1)));
+    await second.session.changed(frame(other(1)));
+    expect([port.raised.map((card) => card.tag), other2.raised.map((card) => card.tag)]).toEqual([[other(1).tag], [other(1).tag]]);
+    // Off again, from the second tab: kept, and read by the first.
+    await second.session.notify?.turnOff();
+    await settle();
+    expect([(await a.settings.read()).notify_here, a.session.notify?.view.get()]).toEqual([false, "off"]);
+    await a.session.changed(frame(other(2)));
+    expect(port.raised).toHaveLength(1);
+  });
+});

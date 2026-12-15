@@ -13,6 +13,7 @@ import { InboxSession } from "../../src/core/app/session";
 import { ItemCopies } from "../../src/core/item/copies";
 import type { Shown } from "../../src/core/item/copies";
 import { GatewayClient } from "../../src/core/net/client";
+import type { HerePort } from "../../src/core/notifyHere";
 import type { Connection, SyncChange } from "../../src/core/net/sync";
 import { Cache } from "../../src/core/store/cache";
 import type { CacheSnapshot } from "../../src/core/store/cache";
@@ -187,8 +188,10 @@ export interface Bench {
 // sleep are the clock's. Its locks and its channel are a browser's of its
 // own, unless `locks` and `channel` give another page's: the session is then
 // a second tab of that page's browser, with a port of its own on each.
+// `here` is the browser's side of the notifications the page raises by
+// itself (core/notifyHere.ts); left out, the session has no such model.
 export async function bench(on: { db?: IDBDatabase; snapshot?: CacheSnapshot; clock?: TestClock; prepare?: (db: IDBDatabase) => Promise<void>;
-  checkDigests?: () => boolean; timeZone?: string; locks?: TestLocks; channel?: TestChannel; rowsAtOnce?: boolean } = {}): Promise<Bench> {
+  checkDigests?: () => boolean; timeZone?: string; locks?: TestLocks; channel?: TestChannel; rowsAtOnce?: boolean; here?: HerePort } = {}): Promise<Bench> {
   const db = on.db ?? await openDb(new IDBFactory());
   const f = new ScriptedFetch(), clock = on.clock ?? new TestClock(T0), locks = on.locks ?? new TestLocks(), channel = on.channel ?? new TestChannel();
   f.on("POST", PRESENCE, { status: 204 });
@@ -202,7 +205,9 @@ export async function bench(on: { db?: IDBDatabase; snapshot?: CacheSnapshot; cl
     now: clock.now, sleep: clock.sleep, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout, checkDigests: on.checkDigests,
     onDigestMismatch: (itemId) => { mismatches.push(itemId); }, onFault: (error) => { faults.push(error); },
     // Only the rows on screen are asked for their Positron text, at the tick, unless a test says `rowsAtOnce`: a test of another matter scripts no read for rows it does not look at.
-    rowsAtOnce: on.rowsAtOnce === true });
+    rowsAtOnce: on.rowsAtOnce === true,
+    // The browser's side of the page's own notifications (J224), where a test hands one: without it the session raises nothing, as before.
+    here: on.here ?? null });
   await session.start(on.snapshot ?? NO_CACHE);
   return { db, f, clock, locks, channel, cache, settings, session, mismatches, faults };
 }

@@ -91,6 +91,7 @@ import type { ChannelPort, LockPort } from "../ports";
 import { PushModel } from "../push";
 import { AutoApproveModel } from "../settings/autoApprove";
 import type { PushPort } from "../push";
+import type { HerePort } from "../notifyHere";
 import type { DeviceAlarm } from "../security/alarms";
 import { Journal } from "../security/journal";
 import { SecurityState } from "../security/state";
@@ -148,6 +149,9 @@ export interface AppEnv {
   worker: WorkerPort | null;
   // The browser's side of web push (push.ts); null in a page that is handed none.
   pushPort: PushPort | null;
+  // The browser's side of the notifications the page raises by itself (J224; notifyHere.ts), which each pairing's session is handed; left out
+  // or null in a page that is handed none.
+  herePort?: HerePort | null;
   // The app badge, whose `set` is called as its own member with hera's count; null in a browser without one.
   badge: { set(count: number): void } | null;
   // Reloads the page.
@@ -372,6 +376,7 @@ export class InboxApp {
   readonly #channel: ChannelPort;
   readonly #storage: AppEnv["storage"];
   readonly #pushPort: PushPort | null;
+  readonly #herePort: HerePort | null;
   readonly #badge: AppEnv["badge"];
   readonly #served: ((signal?: AbortSignal) => Promise<string | null>) | null;
   readonly #fn: Functions;
@@ -415,6 +420,7 @@ export class InboxApp {
     this.#channel = env.channel;
     this.#storage = env.storage;
     this.#pushPort = env.pushPort;
+    this.#herePort = env.herePort ?? null;
     this.#badge = env.badge;
     const served = env.served ?? null;
     this.#served = served === null ? null : (signal) => served(signal);
@@ -819,7 +825,7 @@ export class InboxApp {
     const session: InboxSession = new InboxSession({ db: this.#db, client, cache, settings: new SettingsStore(this.#db), locks: this.#locks,
       channel: this.#channel, deviceId: key.deviceId, timeZone: this.#timeZone, now: this.#fn.now, sleep: this.#fn.sleep, setTimeout: this.#fn.setTimeout,
       clearTimeout: this.#fn.clearTimeout, onFault: sessionFault, checkDigests, onDigestMismatch: this.#fn.onDigestMismatch,
-      onDevice: (herasMs) => clock.onDevice(herasMs) });
+      onDevice: (herasMs) => clock.onDevice(herasMs), here: this.#herePort });
     await session.start(kept ?? NO_CACHE);
     // The device's checks for this pairing, over the store `audit` and the
     // app's journal, which this pairing's client writes. It is started

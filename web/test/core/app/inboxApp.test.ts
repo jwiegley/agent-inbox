@@ -29,12 +29,14 @@ import { ItemCopies } from "../../../src/core/item/copies";
 import { itemsCouldNotBeRead } from "../../../src/core/lines";
 import { AUDIT_PAGE_GAP_MS, faultReport } from "../../../src/core/net/sync";
 import type { SyncChange } from "../../../src/core/net/sync";
+import type { HerePort } from "../../../src/core/notifyHere";
 import type { PushPort } from "../../../src/core/push";
 import { autoApproveDrawn } from "../../../src/core/settings/autoApprove";
 import { chainBroken, chainRewound, newDevice, stranger } from "../../../src/core/security/alarms";
 import { START } from "../../../src/core/security/audit";
 import { SecurityState } from "../../../src/core/security/state";
 import type { Cache } from "../../../src/core/store/cache";
+import { DEFAULT_SETTINGS, SettingsStore } from "../../../src/core/store/settings";
 import { STORES, commitPairing, committed, openDb, requested } from "../../../src/core/store/db";
 import { connectionSegment, freshnessSegments, freshnessText } from "../../../src/core/stream/freshness";
 import { DecodeError } from "../../../src/core/wire/decode";
@@ -403,6 +405,43 @@ describe("the start (7.3, 7.4)", () => {
     await settle();
     expect([asked().slice(3), app.syncState.get(), clock.pending]).toEqual([["/v1/presence?", "/v1/presence?"], { name: "hidden" }, 0]);
     expect(f.requests.slice(3).map((sent) => new TextDecoder().decode(sent.body))).toEqual(Array(2).fill('{"foreground":false,"touched_at":null}'));
+  });
+
+  // J224, over the engine itself (core/notifyHere.ts): the page's own notifications are raised for what the live stream brings, and for nothing a sync
+  // round brings, the first one and the one that follows a hiding. The app hands each pairing's session the port the page's start made.
+  it("thePageRaisesANotificationForARowOfTheLiveStreamAndForNoneASyncBrings", async () => {
+    await pairedAs(DEVICE, await testKey());
+    await new SettingsStore(db).write({ ...DEFAULT_SETTINGS, quick_replies: [], notify_here: true });
+    const raised: { title: string; body: string; tag: string; data: unknown }[] = [];
+    const herePort: HerePort = { supported: true, known: Promise.resolve(), permission: () => "granted", requestPermission: async () => "granted", looking: () => false,
+      show: async (card) => void raised.push(card), closeWhere: async () => undefined };
+    f.on("GET", "/v1/sync", ONE_ITEM());
+    const app = makeApp({ herePort });
+    await app.start(true);
+    await settle();
+    const session = app.session.get()!;
+    // The row the first sync brought raises nothing.
+    expect([app.syncState.get(), session.notify?.view.get(), session.stream.listedItems.map((item) => item.id), raised]).toEqual([{ name: "live" }, "on", [POLL], []]);
+    // A frame of the live stream that brings a row raises one, with the row's words, under the item's own tag and route.
+    streams[0]!.push(sseOf(itemEvent(1002, "prose-yesno")));
+    await settle();
+    const came = session.stored(YESNO)!;
+    expect(session.stream.listedItems.map((item) => item.id).sort()).toEqual([POLL, YESNO]);
+    expect(raised).toEqual([{ title: came.asker.title, body: came.ask, tag: came.tag, data: { path: "/item/" + came.tag, by: "page" } }]);
+    // Hidden, the engine gives its stream up (7.4): shown again, what its sync brings is what the page found, and raises nothing.
+    app.setVisible(false);
+    f.on("GET", "/v1/sync", page({ events: [itemEvent(1003, "clio-notice")], next: 1003, head: 1003 }));
+    app.setVisible(true);
+    await settle();
+    expect([app.syncState.get(), session.stream.listedItems.length, raised.length]).toEqual([{ name: "live" }, 3, 1]);
+    // And a page that is handed no port has no model.
+    await setUp();
+    await pairedAs(DEVICE, await testKey());
+    f.on("GET", "/v1/sync", ONE_ITEM());
+    const bare = makeApp();
+    await bare.start(true);
+    await settle();
+    expect(bare.session.get()?.notify).toBeNull();
   });
 
   // InboxAppContractTests.eachForegroundPrunesTheStore, at each open of the page as 7.3 has it.

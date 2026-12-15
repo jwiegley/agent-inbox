@@ -1937,6 +1937,19 @@ export const installToTurnPushOn = "Install the app to the Home Screen to turn w
 // Own, 3. In place of that setting where the browser refuses the permission.
 export const webPushBlocked = "Web push is blocked for this site in the browser's settings";
 
+// John's word of 2026-12-14 (J224): "I also want you to use browser notifications so that when that page is loaded and running in Firefox, I
+// will receive notifications about new inbox entries when they appear". The setting that has a page of this browser raise them, off until he
+// turns it on (core/notifyHere.ts). Neither it nor the two after it is in Lines.swift.
+export const notifyHere = "Notify here while this page is open";
+
+// In that setting's place where the browser refuses the permission: web push's line of the same case (webPushBlocked), of notifications.
+export const notificationsBlocked = "Notifications are blocked for this site in the browser's settings";
+
+// The title of the notification the page raises for a Positron item, over the body `Positron item`: the title a push's card of such an item
+// is shown under (C11.11's summary title; the worker's FALLBACK_TITLE of sw/push.ts, which test/core/notifyHere.test.ts holds it to). No
+// word of the item, of its session or of its host.
+export const notificationTitle = "Agent inbox";
+
 // Own (the lead's word of 2026-12-04). After hera's line that web push is not set up on her, in Settings: what sets it up, the four steps of the
 // gateway's README under "Web push", "Turning it on at hera", each by its own name there, and where they stand whole.
 export const webPushSetUp = "To set it up, at hera: make a key with agent-inbox vapid new, keep it in the login keychain as agent-inbox-vapid-key, "

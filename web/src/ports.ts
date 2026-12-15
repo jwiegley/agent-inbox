@@ -13,6 +13,8 @@
 import type { WorkerPort } from "./core/app/update";
 import { CHANNEL_NAME } from "./core/ports";
 import type { ChannelPort, LockPort } from "./core/ports";
+import { BY_PAGE } from "./core/notifyHere";
+import type { HerePort } from "./core/notifyHere";
 import type { BrowserSubscription, Permission, PushPort } from "./core/push";
 import { fromBase64Url, toBase64Url } from "./core/wire/hex";
 import type { JsonValue } from "./core/wire/json";
@@ -324,13 +326,16 @@ interface SubscriptionManager {
 // none; the browser's look for a new worker; `updatefound`, the browser's
 // word that it found one, which is then the one installing; and, for web
 // push (browserPush), its push manager and the notifications it shows, each
-// absent in a browser that has none.
+// absent in a browser that has none; and, for the notifications the page
+// raises by itself (browserHere), the showing of one, and each shown one's
+// tag and data.
 export interface WorkerRegistration {
   readonly installing: RegisteredWorker | null;
   readonly waiting: RegisteredWorker | null;
   readonly active: RegisteredWorker | null;
   readonly pushManager?: SubscriptionManager | undefined;
-  getNotifications?(): Promise<readonly { close(): void }[]>;
+  getNotifications?(): Promise<readonly { close(): void; readonly tag?: string; readonly data?: unknown }[]>;
+  showNotification?(title: string, options: { body: string; tag: string; data: unknown }): Promise<void>;
   update(): Promise<unknown>;
   addEventListener(type: string, listener: () => void): void;
   removeEventListener(type: string, listener: () => void): void;
@@ -604,6 +609,77 @@ export function browserPush(registration: Promise<WorkerRegistration | null> | n
     },
     closeCards: async () => {
       for (const card of await (await made)?.getNotifications?.() ?? []) card.close();
+    },
+  };
+}
+
+// The window and the document, as much as the page's own notifications read
+// of them: the notifications' permission, and whether the document is
+// visible and has the focus.
+interface HereWindow {
+  readonly Notification?: { readonly permission: Permission; requestPermission(): Promise<Permission> } | undefined;
+}
+interface HereDocument {
+  readonly visibilityState: string;
+  hasFocus(): boolean;
+}
+
+// The browser's side of the notifications a loaded page raises by itself,
+// as their model takes it (HerePort of core/notifyHere.ts; J224).
+//
+// - supported: notifications exist, and the page has a registration to
+//   raise them through, with which a notification can be shown. It is false
+//   until the registration the page's start makes is known, and stays so
+//   where there is none: `registration` is null in a browser without service
+//   workers, and resolves with none where the browser refused it. There the
+//   page raises nothing and Settings draws no switch. `known` settles once
+//   that is known.
+// - permission, requestPermission: the notifications' own, as web push's
+//   (browserPush): the prompt is asked in the call itself, with nothing
+//   awaited before it, since a browser shows it only for a press.
+// - looking: the document is visible and has the focus, each as the browser
+//   says it at that moment. A hidden tab is not visible; a window behind
+//   another, and a browser that is not the application in front, have no
+//   focus.
+// - show: the card is raised by the page's registration
+//   (`showNotification`), with its body, its tag and its data and nothing
+//   else, so that a press on it is the worker's to answer, as a press on a
+//   push's card is (sw/push.ts, `onClick`): that works in a tab, and after
+//   the page that raised it is gone. A page with no registration, because
+//   the browser refused it, rejects, and so does a registration with no
+//   active worker yet, by the browser's own rule.
+// - closeWhere: of the notifications the registration shows, each whose
+//   data says the page raised it (BY_PAGE) and whose tag `gone` takes is
+//   closed. A push's card carries no such mark and is never closed here.
+//   Nothing where there is no registration, or none that lists them.
+export function browserHere(registration: Promise<WorkerRegistration | null> | null,
+  win: HereWindow | undefined = typeof window === "undefined" ? undefined : window,
+  doc: HereDocument | undefined = typeof document === "undefined" ? undefined : document): HerePort | null {
+  if (win === undefined || doc === undefined) return null;
+  const notifications = win.Notification;
+  const made: Promise<WorkerRegistration | null> = notifications === undefined || registration === null ? Promise.resolve(null) : registration.catch(() => null);
+  let registered = false;
+  const known = made.then((held) => {
+    registered = held !== null && held.showNotification !== undefined;
+  });
+  return {
+    get supported(): boolean {
+      return registered;
+    },
+    known,
+    permission: () => (notifications === undefined ? "default" : notifications.permission),
+    requestPermission: () => (notifications === undefined ? Promise.resolve("default") : notifications.requestPermission()),
+    looking: () => doc.visibilityState === "visible" && doc.hasFocus(),
+    show: async (card) => {
+      const held = await made;
+      if (held === null || held.showNotification === undefined) throw new Error("no service worker is registered");
+      await held.showNotification(card.title, { body: card.body, tag: card.tag, data: card.data });
+    },
+    closeWhere: async (gone) => {
+      for (const card of await (await made)?.getNotifications?.() ?? []) {
+        const { data, tag } = card;
+        if (typeof data === "object" && data !== null && "by" in data && data.by === BY_PAGE && typeof tag === "string" && gone(tag)) card.close();
+      }
     },
   };
 }

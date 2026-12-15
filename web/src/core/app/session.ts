@@ -197,6 +197,8 @@ import { HistoryModel } from "../history/model";
 import { holdMs } from "../item/hold";
 import { KeptLetters } from "../item/sheets";
 import * as L from "../lines";
+import { HereNotifier } from "../notifyHere";
+import type { HerePort } from "../notifyHere";
 import { GatewayError } from "../net/client";
 import type { GatewayClient } from "../net/client";
 import { postMessage, presence, readItem, readItemByTag, readItems } from "../net/endpoints";
@@ -285,7 +287,11 @@ export interface SessionDeps { db: IDBDatabase; client: Pick<GatewayClient, "cal
   // asked for, at the tick, as before the owner's word of 2026-11-30: a
   // test of another matter has it so, and scripts no read of hera's for
   // rows it does not look at.
-  rowsAtOnce?: boolean }
+  rowsAtOnce?: boolean;
+  // The browser's side of the notifications the page raises by itself
+  // (J224; core/notifyHere.ts). Left out or null, as in a page that was
+  // handed none, the session raises nothing and Settings draws no switch.
+  here?: HerePort | null }
 
 // What a link's tag came to (D14): the item it names; no item, for a tag out
 // of form and one hera does not hold; hera refused the read for its rate, a
@@ -402,6 +408,12 @@ export class InboxSession {
   // written (`settingsWritten`): the theme, which is no part of what the
   // session judges, follows it.
   readonly settingsHeard = new Cell<number>(0);
+  // The notifications this page raises by itself for a new row of the Inbox
+  // (J224; core/notifyHere.ts), whose switch is `notify_here` of the
+  // settings; null in a page that was handed no port for them. The session
+  // tells it the rows after each update of the stream, whether hera is
+  // heard, each item he opens, and each change of the settings.
+  readonly notify: HereNotifier | null;
   // The Positron copies of the rows on screen, with their text, by item id: memory only.
   readonly rowCopies = new Cell<ReadonlyMap<string, Item>>(new Map());
   // The stream's passing line, which whoever sets it shows for 2 s: `tick` ends it.
@@ -587,6 +599,11 @@ export class InboxSession {
     this.timing.paused();
     this.stream = new StreamModel(this.#now);
     this.stream.whole = (item) => this.#wholeOf(item);
+    const here = deps.here ?? null;
+    this.notify = here === null ? null : new HereNotifier({
+      port: here, kept: () => this.settings.get().notify_here, keep: (on) => this.saveSettings({ ...this.settings.get(), notify_here: on }),
+      now: this.#now, onFault: this.#fault,
+    });
     this.#reads = new ItemReads({
       read: (id) => this.#readWhole(id),
       // No Positron item, whose text the text cache alone holds (C1.6); nothing that came while hera was not heard; and no copy the snapshot held stands against.
@@ -660,6 +677,8 @@ export class InboxSession {
       this.line.subscribe((line) => {
         this.#lineUntilMs = line === null ? null : this.#now() + LINE_MS;
       }),
+      // The switch of the page's own notifications reads the settings, as kept here or as another tab wrote them.
+      this.settings.subscribe(() => this.notify?.look()),
       // Another tab wrote the settings' record; a message of any other shape is its own listener's: a touch the voice's, a
       // pane's taking and a pane's read told the lease's, and an Undo told from another tab the flow's.
       deps.channel.subscribe((message) => {
@@ -785,6 +804,8 @@ export class InboxSession {
     this.#connection = connection;
     // A press that waited for the engine goes on now, where it is on its way no longer (arrival.ts).
     this.#arrival.changed(state);
+    // The page's own notifications are raised only for what comes while hera is heard (notifyHere.ts).
+    this.notify?.heard(state === "live");
     // hera is heard no longer, or heard anew: an event may have been missed between, so no copy read before is hera's item for sure.
     if ((state === "live") !== (was === "live")) {
       this.#reads.forget();
@@ -1311,6 +1332,9 @@ export class InboxSession {
   async markOpened(id: string): Promise<void> {
     // And the row of an item an answer of his to which did not go says `Not sent` no more: he has the item before him (the flow's `reopened`).
     this.flow.reopened(id);
+    // And the notification the page raised for it is taken away (J224).
+    const tag = this.stored(id)?.tag;
+    if (tag !== undefined) this.notify?.opened(tag);
     if (!this.#opened.has(id)) {
       this.#opened = new Set([...this.#opened, id]);
       this.#refresh();
@@ -1920,6 +1944,8 @@ export class InboxSession {
     if (fed !== null && fed.counts === counts && fed.health === this.#health && fed.local === local && sameItems(fed.items, items)) return;
     this.#fed = { items, counts, health: this.#health, local };
     this.stream.update(items, counts, this.#health, local);
+    // The rows the Inbox lists now, and what this device has a write out to: what became a row may raise its notification (J224).
+    this.notify?.listed(this.stream.listedItems, [...marks.sending, ...marks.queued]);
     this.#rowsChanged();
     this.#autoSubmit();
   }
