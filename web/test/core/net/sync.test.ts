@@ -1149,6 +1149,31 @@ describe("no replay of the past (the head of sync.ts)", () => {
     expect([await cachedIds(), changes[0]]).toEqual([[POLL, YESNO], pageChange({ items: [POLL], snapshots: [shot(1001, "c17-poll")] })]);
   });
 
+  // The review of 2026-12-14: a desktop tab hidden overnight is some 2,000 events behind most mornings, and its page may still track a write of
+  // his, answered as he left, that only the log's events settle: a hold's end and the item's later versions, which a resync does not bring.
+  it("anEngineThatHasOnceReachedHeadWalksTheLogHoweverFarBehindItFindsItself", async () => {
+    await stored(1000, { item: item("prose-yesno") });
+    let head = 1000;
+    f.on("GET", "/v1/sync", (sent) => {
+      const after = Number(/^after=(\d+)&/.exec(sent.query)?.[1]);
+      return page({ events: after === 1000 && head > 1000 ? [itemEvent(1001, "c17-poll"), event(1002, "hold", HOLD)] : [], next: Math.min(after + 500, head), head });
+    });
+    engine.setVisible(true);
+    await settle();
+    expect([engine.state.get().name, syncsAfter()]).toEqual(["live", ["after=1000"]]);
+    // Hidden, and shown again 8,000 events on: four times what a first catch-up walks.
+    engine.setVisible(false);
+    head = 9000;
+    engine.setVisible(true);
+    await settle();
+    // Every page is asked, none is the open items', and what the log says of a hold and of an item is reported.
+    expect(states.slice(-3)).toEqual(["syncing", "connecting", "live"]);
+    expect(f.requests.some((r) => r.path === "/v1/items")).toBe(false);
+    expect(syncsAfter().slice(1)).toEqual(Array.from({ length: 16 }, (_, n) => "after=" + String(1000 + n * 500)));
+    expect(changes[1]).toEqual(pageChange({ items: [POLL], snapshots: [shot(1001, "c17-poll")], holds: [decodeHold(HOLD)] }));
+    expect([await cache.cursor(), await cachedIds(), changes.some((one) => one.resynced)]).toEqual([9000, [POLL, YESNO], false]);
+  });
+
   it("aPageThatReachesAHeadFarOnIsTakenAsItIs", async () => {
     // The seqs of the log need not be the page's events one by one: a page that reached head leaves nothing to walk, however far its head lies.
     await stored(1000, { item: item("prose-yesno") });
@@ -1187,7 +1212,8 @@ describe("no replay of the past (the head of sync.ts)", () => {
 
   it("aHiddenPageShownAgainMayResyncAgain", async () => {
     // The one resync is a round's, until its delay; a new visible spell begins anew, also where the last was hidden
-    // on the sync that followed its resync, before any delay.
+    // on the sync that followed its resync, before any delay. The engine has not yet reached head, so its place far
+    // behind still goes by the resync.
     await stored(1000, { item: item("prose-yesno") });
     let head = 9000;
     let hangs = true;
