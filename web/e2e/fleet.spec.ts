@@ -61,6 +61,8 @@ const PINS = "The fixture fleet's pins";
 const IDLE = "dev-idle", WORKFLOW = "dev-workflow";
 // The page's title while a Positron session's screen is on top.
 const POSITRON_ITEM = "Positron item";
+// A Positron item's title in the tab: the fixed words, after the count where there is one (J224; no count stood there until then).
+const POSITRON_TITLE = /^(?:\(\d+\) )?Positron item$/;
 // The item's route, under a tag.
 const ITEM_URL = /\/item\/[0-9a-f]{16}$/;
 // A row's last line, as C11.10 spells it: what the session said, with its time where the read gave one, or what it does.
@@ -480,14 +482,14 @@ test("row9APositronSessionsRowDetailAndTitle", async ({ page }) => {
   // Its detail's heading is its title, and the page's title names no Positron session.
   const id = await openSession(page, "dev-positron");
   await expect(page.getByTestId("detail-title")).toHaveText("dev-positron");
-  await expect(page).toHaveTitle(POSITRON_ITEM);
+  await expect(page).toHaveTitle(POSITRON_TITLE);
   expect(await state(page)).toEqual({ v: 1, session_id: id, view: "session" });
 
   // Its chat, from the detail's foot.
   await page.getByTestId("detail-chat").click();
   await expect(page.getByTestId("chat")).toHaveAttribute("data-item", "chat:" + id, { timeout: WRITE_WAIT_MS });
   await expect(page).toHaveURL(ITEM_URL);
-  await expect(page).toHaveTitle(POSITRON_ITEM);
+  await expect(page).toHaveTitle(POSITRON_TITLE);
 
   // Back to the Fleet, and the page hidden: the cover is over it. Shown again, the page is live, and the rows come
   // back, first without their last lines and then with them.

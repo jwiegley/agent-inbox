@@ -313,7 +313,7 @@ function watchInPage(asked: { name: string; title: string }): void {
       if (!seen.rows.includes(item)) seen.rows.push(item);
     }
     if (!seen.titles.includes(document.title)) seen.titles.push(document.title);
-    const counted = Number(/\((\d+)\)$/.exec(document.title)?.[1] ?? 0), now = performance.now();
+    const counted = Number(/^\((\d+)\) /.exec(document.title)?.[1] ?? 0), now = performance.now();
     if (counted > document.querySelectorAll('[data-testid="row"][data-item]').length) {
       since ??= now;
       seen.overMs = Math.max(seen.overMs, now - since);
@@ -330,9 +330,9 @@ async function watchOwnRows(page: Page): Promise<() => Promise<Seen>> {
   return () => page.evaluate((name) => Reflect.get(window, name) as Seen, WATCHED);
 }
 
-// The number the page's title counts: `Inbox (3)` is 3, and `Inbox` none.
+// The number the page's title counts: `(3) Inbox` is 3, and `Inbox` none (the count first since J224; `Inbox (3)` until then).
 function counted(title: string): number {
-  const found = /^Inbox(?: \((\d+)\))?$/.exec(title);
+  const found = /^(?:\((\d+)\) )?Inbox$/.exec(title);
   if (found === null) throw new Error("the page's title is not the Inbox's: " + title);
   return found[1] === undefined ? 0 : Number(found[1]);
 }

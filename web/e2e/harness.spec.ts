@@ -206,7 +206,7 @@ test("aPairedPagesDumpNamesWhatItKeeps", async ({ page, profile }) => {
     stores: { key: expect.arrayContaining([{ key: "active", value: expect.objectContaining({ private_key: "CryptoKey private", device_id: profile.deviceId }) }]) },
     // No worker stands over the page, so nothing has made a cache.
     caches: [],
-    title: expect.stringMatching(/^Inbox(?: \(\d+\))?$/),
+    title: expect.stringMatching(/^(?:\(\d+\) )?Inbox$/),                                       // the count first (J224)
     href: readEnv().origin + "/stream",
   });
   expect(dumped, "the dump names the state of the history's entry").toHaveProperty("state");

@@ -1549,7 +1549,7 @@ describe("what the screens leave to plain code (W7, Task 16)", () => {
   // front is X's, and the rows are not asked. That screen said what it shows in an effect, after the browser had painted P, and the root wrote the title in an
   // effect of its own, a paint later still: the tab read `Inbox (n)` beside a Positron item for those drawings. Both are done as the drawing is committed now,
   // before the browser paints it: the item's screen tells the root in the drawing that moves the pass, the root draws again in the same turn, and that drawing
-  // writes the title. A browser holds it (e2e/stream.spec.ts, noCountShowsInTheTitleAsThePassMovesToAPositronItem); here the judgement and the two wirings.
+  // writes the title. A browser holds it (e2e/stream.spec.ts, positronItemIsTheTitleAsThePassMovesToAPositronItem); here the judgement and the two wirings.
   it("theTitleKnowsOfAPositronItemInTheDrawingThatMovesThePassToIt", () => {
     const X: Route = { name: "item", tag: "fedcba9876543210" }, P: Route = { name: "item", tag: "0123456789abcdef" };
     const rows = [{ tag: X.tag, positron: false }, { tag: P.tag, positron: true }];
@@ -1583,7 +1583,7 @@ describe("what the screens leave to plain code (W7, Task 16)", () => {
   // still in the detail. The root's judgement for that drawing was the rows' alone, that X is personal, and since the title is written as the drawing is
   // committed the tab read `Inbox (n)` beside P for that frame. The judgement is handed what the screen stands at as well, its last word read raw, and holds
   // `Positron item` while that is a Positron item: the screen says null, or the item it came to, in the very drawing that lets P go, and the root draws again
-  // in the same turn. A browser holds it (e2e/stream.spec.ts, noCountShowsInTheTitleAsAPersonalItemOpensOverAPositronItem); here the judgement and the wiring.
+  // in the same turn. A browser holds it (e2e/stream.spec.ts, positronItemIsTheTitleAsAPersonalItemOpensOverAPositronItem); here the judgement and the wiring.
   it("theTitleHoldsPositronItemUntilTheScreenLetsGoOfThePositronItemOfTheEarlierPass", () => {
     const X: Route = { name: "item", tag: "fedcba9876543210" }, P: Route = { name: "item", tag: "0123456789abcdef" };
     const rows = [{ tag: X.tag, positron: false }, { tag: P.tag, positron: true }];

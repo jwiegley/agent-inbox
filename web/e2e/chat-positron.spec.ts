@@ -88,6 +88,8 @@ const RETRIED = "> Retry it";
 const REPLY = "Noted.";
 // What stands where a Positron chat's text is not held, and as its screen's and the page's title always (the design, section 8).
 const POSITRON_ITEM = "Positron item";
+// A Positron item's title in the tab: the fixed words, after the count where there is one (J224; no count stood there until then).
+const POSITRON_TITLE = /^(?:\(\d+\) )?Positron item$/;
 // The lines under the composer (C11.7): of a message that was not sent and stays in the composer, and of a chat that is not listed.
 const NOT_SENT = "Not sent \u00B7 Send";
 const OFFLINE_OPENS = "Offline: opens when hera answers";
@@ -393,7 +395,7 @@ test("noTextOfAPositronChatOutlivesItsScreen", async ({ fresh }) => {
   // The screen and the page are titled `Positron item`, and the screen says that the chat is a Positron one.
   await expect(screen).toHaveAttribute("data-positron", "true");
   await expect(title).toHaveText(POSITRON_ITEM);
-  await expect(page).toHaveTitle(POSITRON_ITEM);
+  await expect(page).toHaveTitle(POSITRON_TITLE);
 
   // A message: it shows, with one of hera's lines under it, and the session's reply joins after it, under the session's title.
   const lines = await recordLines(page);
@@ -405,7 +407,7 @@ test("noTextOfAPositronChatOutlivesItsScreen", async ({ fresh }) => {
   await expect.poll(() => agentsAfter(page, mine), { message: "an agent message joins after John's", timeout: REPLY_WAIT_MS }).toBeGreaterThan(0);
   await expect(newestAgent.getByTestId("message-name")).toHaveText(POSITRON);
   await expect(title).toHaveText(POSITRON_ITEM);
-  await expect(page).toHaveTitle(POSITRON_ITEM);
+  await expect(page).toHaveTitle(POSITRON_TITLE);
   await typedOnce(POSITRON, typed, "> " + STATUS_TEXT);
   await closedByJohnsWords(page, id);
 
@@ -429,14 +431,14 @@ test("noTextOfAPositronChatOutlivesItsScreen", async ({ fresh }) => {
   await expect(screen).not.toHaveAttribute("data-listed");
   await expect(screen).toHaveAttribute("data-positron", "true");
   await expect(title).toHaveText(POSITRON_ITEM);
-  await expect(page).toHaveTitle(POSITRON_ITEM);
+  await expect(page).toHaveTitle(POSITRON_TITLE);
   await expect(page.getByTestId("message")).toHaveCount(0);
   await expect(composer).toHaveValue("");
 
   // And nothing the page keeps holds a word of the messages, of the half-written one, of the question, of its
   // options, of its session or of that session's pane.
   const kept = await keepsNoWord(page, "after the reload", shown, [mine]);
-  expect(member(kept, "title")).toBe(POSITRON_ITEM);
+  expect(member(kept, "title")).toMatch(POSITRON_TITLE);
   expect(new URL(String(member(kept, "href"))).pathname).toMatch(ITEM_PATH);
   // The entry's state names the chat, and every string in it is the client's own word or has a form of C0.5's.
   const state = member(kept, "state");
@@ -452,7 +454,7 @@ test("noTextOfAPositronChatOutlivesItsScreen", async ({ fresh }) => {
   await expect(message(page, mine).getByTestId("message-text")).toHaveText(STATUS_TEXT);
   await expect(newestAgent.getByTestId("message-name")).toHaveText(POSITRON);
   await expect(title).toHaveText(POSITRON_ITEM);
-  await expect(page).toHaveTitle(POSITRON_ITEM);
+  await expect(page).toHaveTitle(POSITRON_TITLE);
   await expect(composer).toHaveValue("");
   // Of the chat the page keeps the mark of the last message seen, a number and a time, and still no word.
   await expect.poll(() => seenMark(page, chatId), "the mark of the last message seen").toEqual({ seq: expect.any(Number), at: expect.any(Number) });

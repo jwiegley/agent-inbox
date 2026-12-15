@@ -52,7 +52,8 @@ const DRAWN: readonly string[] = ["P", "H3", "H4", "H5", "H6", "PRE", "CODE", "U
 // What a link that leaves the page carries (src/core/markdown/links.ts).
 const OUTWARD = { target: "_blank", rel: "noopener noreferrer" };
 // The page's title while no Positron item is in front (the design, section 8).
-const INBOX_TITLE = /^Inbox(?: \(\d+\))?$/;
+// The count stands first since J224 (2026-12-14); until then the title read `Inbox (n)`.
+const INBOX_TITLE = /^(?:\(\d+\) )?Inbox$/;
 
 // Every read of a session's pane, and of the dashboard's snapshot.
 const PANE_READS = "**/v1/sessions/*/pane";
