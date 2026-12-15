@@ -90,7 +90,7 @@ typed row being entered: what the screen then shows is what proves it, and anyth
 import asyncio
 import dataclasses
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from types import SimpleNamespace
 
 from agent_inbox import piasks
@@ -420,12 +420,12 @@ def _shaper(ctx: Context, session: Session, asked: object, progress: Progress) -
                          progress=progress)
 
 
-async def _standing(ctx: Context, item: dict, session: Session, destination: str | None, answer: dict,
-                    form: _Form) -> tuple[object, Progress]:
-    """The item's call as the session's record now holds it, pending, and the step that the store keeps for it
-    (the module's step 1); or the stop: `gone` where the record shows it pending no more, and `not_sent` where
-    the record cannot be read, or the item is not what the call and the kept step shape now, with an enabled
-    option under John's key."""
+async def _pending(ctx: Context, item: dict, session: Session, destination: str | None,
+                   form: _Form) -> tuple[object, Progress]:
+    """The item's call as the session's record now holds it, pending, one that is answered as a form, and the
+    step that the store keeps for it (the module's step 1); or the stop: `gone` where the record shows it pending
+    no more, and `not_sent` where the record cannot be read (`no_record`) or the call is no such form
+    (`changed`)."""
     reading, _ = await read_now(ctx, session, destination)
     if reading.state == "unknown":
         raise _Stop(_NOT_SENT, "no_record")
@@ -434,7 +434,16 @@ async def _standing(ctx: Context, item: dict, session: Session, destination: str
     asked = reading.asked
     if not isinstance(asked, form.kind) or not form.ready(asked):
         raise _Stop(_NOT_SENT, "changed")
-    progress = fit(read_forms(ctx.db).get(item["id"]), len(form.labels(asked)))
+    return asked, fit(read_forms(ctx.db).get(item["id"]), len(form.labels(asked)))
+
+
+async def _standing(ctx: Context, item: dict, session: Session, destination: str | None, answer: dict,
+                    form: _Form) -> tuple[object, Progress]:
+    """The item's call as the session's record now holds it, pending, and the step that the store keeps for it
+    (the module's step 1; `_pending`); or the stop: `gone` where the record shows it pending no more, and
+    `not_sent` where the record cannot be read, or the item is not what the call and the kept step shape now,
+    with an enabled option under John's key."""
+    asked, progress = await _pending(ctx, item, session, destination, form)
     shaped = _shaper(ctx, session, asked, progress)
     if answer.get("text") is not None:  # his own words: by the step's Reply, enabled for a typed answer (C8.19)
         reply = shaped["escapes"]["reply"]
@@ -485,6 +494,143 @@ async def _advanced(terminal: Terminal, form: _Form, asked: object, index: int, 
     return None
 
 
+@dataclass
+class _Tried:
+    """What an answer has done at the step that it is at, for the line of a stop there: `called`, whether a
+    `calling` record of the answer stands open; `counted`, the step and how many questions the call asks; `stood`,
+    the row that the pointer stood on before a key, and `wanted`, the option meant; `sent`, what the keys of a
+    step of boxes have left in the dialog (CC-179)."""
+    called: bool = False
+    counted: tuple[int, int] | None = None
+    stood: int | None = None
+    wanted: int | None = None
+    sent: nativechecks.Sent = field(default_factory=nativechecks.Sent)
+
+
+async def _placed(terminal: Terminal, form: _Form, asked: object, progress: Progress) -> Seen:
+    """Look at the terminal, and hold the dialog to where the store keeps the form (the module's steps 2 and 3):
+    what the look shows, the dialog standing at the kept step, and at the review showing the answers kept. Or
+    the stop, with no key sent: what the look says of a screen that shows no such dialog; `_Moved` where the
+    dialog stands at another step, or its review shows other answers; `at_terminal` for a review that cannot be
+    read."""
+    count, texts = len(form.labels(asked)), progress.texts()
+    seen, why = box_on(await terminal.look(), lambda lines: form.seen(lines, asked, texts))
+    if seen is None:
+        raise _Stop(_NOT_SENT, why)
+    if not seen.on_review and seen.at is None:
+        raise _Stop(_NOT_SENT, seen.unfit or "other_box")
+    if (count if seen.on_review else seen.at) != progress.step - 1:
+        raise _Moved(_synced(progress, seen, count))
+    review = progress.step == count + 1
+    if review and seen.review is None:
+        raise _Stop(_NOT_SENT, "at_terminal")
+    if review and seen.review != progress.answers:
+        raise _Moved(_synced(progress, seen, count))
+    return seen
+
+
+async def _fit(ctx: Context, session: Session, destination: str | None, terminal: Terminal, form: _Form,
+               asked: object, progress: Progress, seen: Seen, text: str | None,
+               boxes: tuple[int, ...] | None) -> None:
+    """Before a key of a question's step: the box that `seen` shows must be one that this answer's keys are for,
+    his words `text`, the options `boxes` checked, or one option. Or the stop, with no key sent. A review has no
+    such box, and passes."""
+    if progress.step == len(form.labels(asked)) + 1:
+        return
+    # A page that stands in its editor, open and empty, takes his words as it is; one that holds words,
+    # and every other unfit, gets no key.
+    if seen.unfit is not None and not (text is not None and seen.editor == ""):
+        raise _Stop(_NOT_SENT, seen.unfit)
+    # And a box that shows no row of a typed answer, whatever the call says of it, takes none; but a
+    # Pi page that shows a window of its rows has the row where the call gives it one (CC-184).
+    if text is not None and seen.editor is None and not form.takes(seen.box, asked, progress.step - 1):
+        raise _Stop(_NOT_SENT, "at_terminal")
+    if form is _PI and isinstance(seen.box, pibox.Box):
+        # What this first look says of a comment's row: seen unticked, or hidden by the window and owed
+        native._noted(terminal, seen.box, pibox.fits(seen.box, _page(asked, progress.step - 1)))
+    if boxes is not None:
+        # A step of boxes whose tab is not drawn with boxes is no dialog that these keys are for
+        if not isinstance(seen.box, claudebox.Checks):
+            raise _Stop(_NOT_SENT, "other_box")
+        # Boxes found checked: someone is answering at the terminal, and nothing is sent
+        if seen.box.checked():
+            raise _Stop(_NOT_SENT, "boxes_checked")
+        # And the dialog must stand the same at a second look, the record read after it, before a key
+        await nativechecks.stands(ctx, session, destination, terminal, asked, progress.step - 1, seen.box)
+
+
+async def _submitted(ctx: Context, session: Session, destination: str | None, terminal: Terminal, form: _Form,
+                     asked: object, progress: Progress, seen: Seen, tried: _Tried, wanted: int) -> str:
+    """The review's step (the module's steps 5 and 6): its pointer proved on the row that submits, the record
+    read again, Enter, and what the record then says came of the call: `answered`, or `uncertain`."""
+    tried.wanted, tried.stood = wanted, seen.submit
+    await form.prove(terminal, asked, seen, progress)
+    await _still(ctx, session, destination, asked, terminal, form)
+    await terminal.enter()
+    return await native._confirmed(ctx, session, destination, asked, progress, form.said)
+
+
+async def _entered(ctx: Context, session: Session, destination: str | None, terminal: Terminal, form: _Form,
+                   asked: object, progress: Progress, seen: Seen, tried: _Tried, *, choice: int | None = None,
+                   boxes: tuple[int, ...] | None = None, text: str | None = None) -> tuple[str, Progress | None]:
+    """A question's step (the module's step 4, and its typed answer's and its boxes'): the answer brought into
+    the dialog as `seen` shows it, one option `choice`, the options `boxes` checked, or his words `text`; the
+    record read again; Enter; and the screen's proof (`_advanced`). `chosen` with where the dialog then stands,
+    the answer kept for its question, or `uncertain` with nothing."""
+    labels, way = form.labels(asked), form.way
+    count, index = len(labels), progress.step - 1
+    if boxes is not None:
+        # A step of boxes (`nativechecks`, whose steps 5 to 7 these are): each chosen option toggled
+        # by its digit and seen, the boxes seen once more, the pointer brought to `Next`
+        checks = await nativechecks.check_all(terminal, asked, index, boxes, tried.sent, seen.box)
+        await nativechecks.to_action(terminal, asked, index, checks, boxes, tried.sent)
+        await nativechecks.still(ctx, session, destination, asked)
+        chosen = claudebox.joined(labels[index][number - 1] for number in boxes)
+    elif text is None:
+        tried.wanted, tried.stood = choice, seen.box.highlighted()
+        await form.point(terminal, asked, index, choice, tried.stood)
+        await _still(ctx, session, destination, asked, terminal, form)
+        chosen = labels[index][choice - 1]
+    else:
+        holder = SimpleNamespace(holds=lambda screen, asked: form.holds(screen, asked, index))
+        tried.stood = await form.reach(ctx, session, destination, terminal, asked, index, seen)
+        await nativetext._typed(terminal, holder, asked, text)
+        # The screen cannot tell this call's dialog from the same questions asked again: the record can.
+        reading, _ = await read_now(ctx, session, destination)
+        if reading.state != "pending" or reading.asked.call_id != asked.call_id:
+            # The dialog may be gone with its call: as for a question of one (`nativetext.send_text`),
+            # the Backspaces go only where a look NOW shows this step's row holding the text still
+            shown = holder.holds(await terminal.look(), asked)
+            gone = shown == squeezed(text) and await nativetext._erased(terminal, holder, asked, text, shown)
+            raise _Stop(_NOT_SENT, way.blind if gone else "text_left")
+        chosen = text
+    await terminal.enter()
+    answers = tuple(chosen if at == index else kept for at, kept in enumerate(progress.answers))
+    typed = typed_of((text is not None) if at == index else flag for at, flag in enumerate(
+        progress.typed or (False,) * count))
+    given = Progress(progress.step, answers, typed)
+    shown = await _advanced(terminal, form, asked, index, given.texts())
+    return (_UNCERTAIN, None) if shown is None else (_CHOSEN, _synced(given, shown, count))
+
+
+def _left(stop: _Stop, terminal: Terminal, way: native._Way, tried: _Tried, text: str | None,
+          boxes: tuple[int, ...] | None) -> tuple[str | None, int | None]:
+    """The line of the stop `stop` and the row or the count that it names: a key that moved the pointer left it
+    on another row than the one it stood on (and, in a Pi box, than the one meant): a bare Enter at the terminal
+    would take that row, so the answer names it. For a typed answer, only a key of the walk to its row names
+    one, as for a box of one question (`nativetext`). A step of boxes names no row: after a digit boxes may
+    stand checked, and its line says how many were seen (`boxes_left`); an Up that brought the pointer to the
+    options checked none."""
+    why, pointer = stop.why, None
+    named = stop.why in nativetext._WALKED if text is not None else True
+    if boxes is not None:
+        pointer = tried.sent.checked if why == "boxes_left" else None
+    elif named and terminal.digits + terminal.arrows and stop.outcome == _NOT_SENT \
+            and terminal.pointer not in way.unnamed(tried.stood, tried.stood if text is not None else tried.wanted):
+        why, pointer = way.moved, terminal.pointer
+    return why, pointer
+
+
 async def send_step(ctx: Context, item: dict, answer: dict, session: Session, terminal: Terminal,
                     destination: str | None) -> dict:
     """Carry `answer`, John's tap on one step of the form `item`, or his own words as the answer to a question's
@@ -494,9 +640,8 @@ async def send_step(ctx: Context, item: dict, answer: dict, session: Session, te
     over."""
     form = _CLAUDE if session.tool == "claude" else _PI
     way, item_id, text = form.way, item["id"], answer.get("text")
-    called, stood, wanted, asked, counted = False, None, None, None, None
+    asked, tried = None, _Tried()
     boxes = None if answer.get("choices") is None else tuple(int(key) for key in answer["choices"])
-    sent = nativechecks.Sent()  # what the keys of a step of boxes have left in the dialog (CC-179)
     more = None if text is None else (lambda: {"typed": terminal.typed, "erased": terminal.erased})
     try:
         async with ctx.locks.lock(session.id):
@@ -504,122 +649,43 @@ async def send_step(ctx: Context, item: dict, answer: dict, session: Session, te
                 log_event("native.settled_elsewhere", target=item_id, answer=answer["answer_id"])
                 return native._kept(ctx.db, answer["device_id"], answer["answer_id"])
             asked, progress = await _standing(ctx, item, session, destination, answer, form)
-            labels, texts = form.labels(asked), progress.texts()
-            count = len(labels)
-            counted = (progress.step, count)
-            seen, why = box_on(await terminal.look(), lambda lines: form.seen(lines, asked, texts))
-            if seen is None:
-                raise _Stop(_NOT_SENT, why)
-            if not seen.on_review and seen.at is None:
-                raise _Stop(_NOT_SENT, seen.unfit or "other_box")
-            if (count if seen.on_review else seen.at) != progress.step - 1:
-                raise _Moved(_synced(progress, seen, count))
+            count = len(form.labels(asked))
+            tried.counted = (progress.step, count)
+            seen = await _placed(terminal, form, asked, progress)
             review = progress.step == count + 1
-            if review and seen.review is None:
-                raise _Stop(_NOT_SENT, "at_terminal")
-            if review and seen.review != progress.answers:
-                raise _Moved(_synced(progress, seen, count))
-            # A page that stands in its editor, open and empty, takes his words as it is; one that holds words,
-            # and every other unfit, gets no key.
-            if not review and seen.unfit is not None and not (text is not None and seen.editor == ""):
-                raise _Stop(_NOT_SENT, seen.unfit)
-            # And a box that shows no row of a typed answer, whatever the call says of it, takes none; but a
-            # Pi page that shows a window of its rows has the row where the call gives it one (CC-184).
-            if text is not None and not review and seen.editor is None \
-                    and not form.takes(seen.box, asked, progress.step - 1):
-                raise _Stop(_NOT_SENT, "at_terminal")
-            if form is _PI and not review and isinstance(seen.box, pibox.Box):
-                # What this first look says of a comment's row: seen unticked, or hidden by the window and owed
-                native._noted(terminal, seen.box, pibox.fits(seen.box, _page(asked, progress.step - 1)))
-            if boxes is not None and not review:
-                # A step of boxes whose tab is not drawn with boxes is no dialog that these keys are for
-                if not isinstance(seen.box, claudebox.Checks):
-                    raise _Stop(_NOT_SENT, "other_box")
-                # Boxes found checked: someone is answering at the terminal, and nothing is sent
-                if seen.box.checked():
-                    raise _Stop(_NOT_SENT, "boxes_checked")
-                # And the dialog must stand the same at a second look, the record read after it, before a key
-                await nativechecks.stands(ctx, session, destination, terminal, asked, progress.step - 1, seen.box)
+            await _fit(ctx, session, destination, terminal, form, asked, progress, seen, text, boxes)
             # Settled while this waited, as the tick settles an answer held past its bound: nothing is typed for it.
             if not native._unsettled(ctx.db, item_id, answer):
                 log_event("native.settled_elsewhere", target=item_id, answer=answer["answer_id"])
                 return native._kept(ctx.db, answer["device_id"], answer["answer_id"])
             if not native._calling(ctx, item_id, answer):
                 raise _Stop(_NOT_SENT, "unbegun")
-            called = True
+            tried.called = True
             if review:
-                wanted, stood = int(answer["choice"]), seen.submit
-                await form.prove(terminal, asked, seen, progress)
-                await _still(ctx, session, destination, asked, terminal, form)
-                await terminal.enter()
-                outcome = await native._confirmed(ctx, session, destination, asked, progress, form.said)
-                after = None
+                outcome, after = await _submitted(ctx, session, destination, terminal, form, asked, progress, seen,
+                                                  tried, int(answer["choice"])), None
             else:
-                index = progress.step - 1
-                if boxes is not None:
-                    # A step of boxes (`nativechecks`, whose steps 5 to 7 these are): each chosen option toggled
-                    # by its digit and seen, the boxes seen once more, the pointer brought to `Next`
-                    checks = await nativechecks.check_all(terminal, asked, index, boxes, sent, seen.box)
-                    await nativechecks.to_action(terminal, asked, index, checks, boxes, sent)
-                    await nativechecks.still(ctx, session, destination, asked)
-                    chosen = claudebox.joined(labels[index][number - 1] for number in boxes)
-                elif text is None:
-                    wanted, stood = int(answer["choice"]), seen.box.highlighted()
-                    await form.point(terminal, asked, index, wanted, stood)
-                    await _still(ctx, session, destination, asked, terminal, form)
-                    chosen = labels[index][wanted - 1]
-                else:
-                    holder = SimpleNamespace(holds=lambda screen, asked: form.holds(screen, asked, index))
-                    stood = await form.reach(ctx, session, destination, terminal, asked, index, seen)
-                    await nativetext._typed(terminal, holder, asked, text)
-                    # The screen cannot tell this call's dialog from the same questions asked again: the record can.
-                    reading, _ = await read_now(ctx, session, destination)
-                    if reading.state != "pending" or reading.asked.call_id != asked.call_id:
-                        # The dialog may be gone with its call: as for a question of one (`nativetext.send_text`),
-                        # the Backspaces go only where a look NOW shows this step's row holding the text still
-                        shown = holder.holds(await terminal.look(), asked)
-                        gone = shown == squeezed(text) and await nativetext._erased(terminal, holder, asked, text,
-                                                                                    shown)
-                        raise _Stop(_NOT_SENT, way.blind if gone else "text_left")
-                    chosen = text
-                await terminal.enter()
-                answers = tuple(chosen if at == index else kept for at, kept in enumerate(progress.answers))
-                typed = typed_of((text is not None) if at == index else flag for at, flag in enumerate(
-                    progress.typed or (False,) * count))
-                given = Progress(progress.step, answers, typed)
-                shown = await _advanced(terminal, form, asked, index, given.texts())
-                outcome, after = _UNCERTAIN, None
-                if shown is not None:
-                    outcome, after = _CHOSEN, _synced(given, shown, count)
+                outcome, after = await _entered(
+                    ctx, session, destination, terminal, form, asked, progress, seen, tried, boxes=boxes, text=text,
+                    choice=None if boxes is not None or text is not None else int(answer["choice"]))
     except nativetext._Done as done:
         log_event("native.stopped", target=item_id, answer=answer["answer_id"], outcome=done.outcome, cause=None,
                   digits=terminal.digits, arrows=terminal.arrows, typed=terminal.typed, erased=terminal.erased)
         return native._write(ctx, item_id, answer, done.outcome, ctx.clock.now(), digits=terminal.digits,
-                             arrows=way.arrows(terminal), step=counted, more=None if more is None else more())
+                             arrows=way.arrows(terminal), step=tried.counted, more=None if more is None else more())
     except _Moved as moved:
         log_event("native.other_step", target=item_id, answer=answer["answer_id"], step=moved.progress.step)
         return native._write(ctx, item_id, answer, _NOT_SENT, ctx.clock.now(), why="other_step",
                              progress=moved.progress,
                              shaped=lambda: _shaper(ctx, session, asked, moved.progress))
     except _Stop as stop:
-        why, pointer = stop.why, None
-        # A key that moved the pointer left it on another row than the one it stood on (and, in a Pi box, than
-        # the one meant): a bare Enter at the terminal would take that row, so the answer names it. For a typed
-        # answer, only a key of the walk to its row names one, as for a box of one question (`nativetext`).
-        named = stop.why in nativetext._WALKED if text is not None else True
-        if boxes is not None:
-            # A step of boxes: its stops name no row. After a digit boxes may stand checked, and the line says how
-            # many were seen (`boxes_left`); an Up that brought the pointer to the options checked none.
-            pointer = sent.checked if why == "boxes_left" else None
-        elif named and terminal.digits + terminal.arrows and stop.outcome == _NOT_SENT \
-                and terminal.pointer not in way.unnamed(stood, stood if text is not None else wanted):
-            why, pointer = way.moved, terminal.pointer
+        why, pointer = _left(stop, terminal, way, tried, text, boxes)
         log_event("native.stopped", target=item_id, answer=answer["answer_id"], outcome=stop.outcome, cause=why,
                   digits=terminal.digits, arrows=terminal.arrows)
         return native._write(ctx, item_id, answer, stop.outcome, ctx.clock.now(), why=why, pointer=pointer,
-                             digits=terminal.digits if called else None, arrows=way.arrows(terminal),
-                             step=counted if called else None, more=None if more is None else more())
+                             digits=terminal.digits if tried.called else None, arrows=way.arrows(terminal),
+                             step=tried.counted if tried.called else None, more=None if more is None else more())
     return native._write(ctx, item_id, answer, outcome, ctx.clock.now(), digits=terminal.digits,
-                         arrows=way.arrows(terminal), step=counted, progress=after,
+                         arrows=way.arrows(terminal), step=tried.counted, progress=after,
                          shaped=None if after is None else lambda: _shaper(ctx, session, asked, after),
                          more=None if more is None else more())
