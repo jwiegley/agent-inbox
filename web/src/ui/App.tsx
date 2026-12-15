@@ -305,6 +305,8 @@ export function App({ app, theme, nav, notices, screen, now, timeZone }: AppProp
   // by them a drawing tells what was said of the item's screen as it stands
   // from what was said of the one before (saidUnder of ui/keys.ts).
   const inFront = useSignal<{ id: string | null; tag: string | null; positron: boolean; under: SaidUnder } | null>(null);
+  // What the item's screen last said of its wait for a lone form's next question (`onAwaits`).
+  const stepAwaited = useSignal(false);
 
   // A screen pushed over the one shown, as a row's open does: a new entry at
   // the route's path, whose state is what may be kept of `state`, the
@@ -685,6 +687,9 @@ export function App({ app, theme, nav, notices, screen, now, timeZone }: AppProp
   // comes back to this pane meanwhile, and it is not waited for.
   const onItsWay = marksNow === null ? null : marksNow.sending.size > 0 && signalOf(app.syncState).value.name === "live";
   const frontId = inFront.value?.id ?? null;
+  // Whether the item's screen, its pass ended at his answer to a lone form's question, waits for that form's next question
+  // (the item screen's model, `view.awaits`; the lead's ruling of 2026-12-14 on the review of J223's change, F2).
+  const awaitsStep = stepAwaited.value;
   // Only a screen the Inbox emptied under: one that stood while the Inbox still listed something. A screen he opened
   // when it was already empty, a row of Read, a chat or an item from the Fleet, a link's item, is his to keep (found
   // in a browser by polish-b, 2026-12-03: such a screen was replaced by the stream 1.5 s after he opened it). The
@@ -711,6 +716,12 @@ export function App({ app, theme, nav, notices, screen, now, timeZone }: AppProp
     // for good where a new row came to the list meanwhile (the list then shows something, and nothing below runs). A
     // write that hera refuses gives its item back as a row of the list (J100), and the fleet's summary stands beside
     // a list that reads clear from this moment (J201).
+    // But for the pane that waits for a lone form's next question: he answered the one row the Inbox listed, a form's
+    // question, and that form's next question is to take this pane when hera serves it, some seconds on, so that a
+    // lone form does not cost him a press on its row at each question. The item's route is kept until the screen
+    // says that it waits no more: the question came, the form ended, or 15 s passed. The fleet's summary (J201) waits
+    // as long in that one case.
+    if (frontId === null && awaitsStep) return undefined;
     if (frontId === null) {
       toStream();
       return undefined;
@@ -731,7 +742,7 @@ export function App({ app, theme, nav, notices, screen, now, timeZone }: AppProp
     };
     timer = setTimeout(clear, INBOX_ZERO_CLEAR_MS);
     return () => clearTimeout(timer);
-  }, [session, onItsWay, layout.value, route.value.name, streamShowing, frontId, under.had, under.unsent]);
+  }, [session, onItsWay, layout.value, route.value.name, streamShowing, frontId, awaitsStep, under.had, under.unsent]);
   const passCount = walked.value.count;
   // The entry follows the pass (the parity plan's decision 7; John's J56).
   // What the item's screen has said of this pass tells which item is in
@@ -980,6 +991,7 @@ export function App({ app, theme, nav, notices, screen, now, timeZone }: AppProp
   const status = framed && single && <FreshnessLine app={app} now={now} timeZone={timeZone} onOpen={openHealth} bar />;
   const item = framed && session !== null && beganTag !== null && ((pinned: ComponentChildren, room?: ComponentChildren) => (
     <ItemScreen app={app} session={session} tag={beganTag} pass={handed.pass} state={handed.state} hidden={covered.value} now={now} timeZone={timeZone} push={push} over={pushOver} side={side} onBack={back} onGone={toStream} onGaveWay={() => place.gaveWay()}
+      onAwaits={(awaits) => { stepAwaited.value = awaits; }}
       onShows={(shown) => {
         inFront.value = shown === null ? null : { ...shown, under: { tag: beganTag, pass: handed.pass } };
       }} pinned={pinned} room={room} status={status} keys={itemKeys} size={type.value} inspector={inspectorToggle} single={single} />

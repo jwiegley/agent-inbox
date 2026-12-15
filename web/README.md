@@ -1841,6 +1841,7 @@ four, with the cases of the parity pass's Task 33 in them; and
 | `aRowHeAnsweredAtTheListsEndMovesNoRowOverItAndHisUndoPutsItBackAtTheEnd` | polish | the list keeps its extent when a row he dealt with leaves it (`src/ui/look/extent.ts`; the browser pass of 2026-12-02, where a list scrolled to its end was brought back by its browser at his answer, the rows over the answered one coming down, and his Undo put the row back into a list that stood elsewhere), on dev-menu's question answered from its row with the hold at 5 s, two joined polls above it, in a window made so short that the list is 48 pixels longer than its scroller, and scrolled to its end: at his answer the scroller stands where it stood and is scrolled by nothing, no row over the answered one moves, the row under it slides up a row's height and ends there (J114, which was skipped here before), the list is as long as what is shown of it by the room at its foot, `.stream-held`, in which nothing is drawn, and the foot band is where it was; his Undo puts the row back at the list's end, after every row that stood, and moves none of them (the hard rule, J117, John's word of 2026-12-03; until then it put every row where it had stood), and the page loaded anew, which opens the list sorted, and a scroll to the end put every row and the scroller where they stood, with no room held; answered again and scrolled up by hand, every row is drawn lower by exactly what was scrolled, the room is shorter by as much, and the list scrolls no further down than it stands, and at its top it fits its scroller; undone again; and the question answered at its terminal with the list at its end and a mouse at rest on the row under it, where its row stands as a row of what was (J147), holds nothing, the list as long as it was and the scroller where it stood | all four; Firefox |
 | `anOptionTapShowsTheNextItemAtOnceAndIsHeldThenRecorded` | item | "Task 40's steps", step 2, first half: an option's tap, its strip with Undo, the receipt, the pane moved on, to the list's top row since J223 (`nextOf` of `e2e/support/page.ts`) | all four |
 | `anAnswerOnARowInTheMiddleShowsTheListsTopRowAtOnce` | item | J223 (John's word of 2026-12-14: "the top item in the inbox should always be made visible the moment a question is answered on the right side"), on a device of the test's own: a question declared on `dev-prose` stands in the middle of the list opened anew, two questions that hera does not hold above it (`longStream`) and the fleet's own under it; its option tapped on its own screen, the screen shows the list's top row, not the row under the one answered, and the time from the click to the change of the screen's `data-item` is measured in the page by `performance.now` and a MutationObserver (`timeTheAdvance`) and is under 300 ms (`AT_ONCE_MS`; measured 14 ms in chromium-desktop and 10 ms in webkit-phone on 2026-12-14); the strip says the answer and then `Recorded`, and the screen stays on that item | all four |
+| `aLoneFormsNextQuestionTakesThePaneItsAnswerClearedAndInOnePaneIsARow` | form | the lead's ruling of 2026-12-14 (the review of J223's change, F2), on the fleet's form, a device of the test's own under no hold, the list filtered to its polls so that the form's row is the one: its first question answered on its own screen, no item stands in the pane; in the desktop projects the page stays at the item's route and the form's second question takes the pane by itself when hera serves it, under no `Changed, show new version`, its options his once they have stood; in the phone projects the list stands, the form's row comes at its second step, and no screen comes over the list by itself | all four |
 | `aChatThatIsTheRowTheScreenComesToShowsOnItsOwnScreenAtOnce` | item | J223, where the row the screen comes to is a chat, on a device of the test's own: the list opened anew holds the fleet's questions and a chat under them; the top question is opened and the down chevron taken from each question to the one under it, which sets each aside; the last question's first option tapped, the first row he has not set aside is the chat, whose own screen (`chat`) stands in the item's place with its way back, no `item` beside it, within 300 ms of the click by the page's clock (measured 9 ms in chromium-desktop and in webkit-phone on 2026-12-14) | all four |
 | `anUndoInsideTheHoldSendsNothing` | item | step 2, second half: Undo inside the hold, hera's `cancelled`, the steward's pane as it was; the steward's question is opened by the link to its tag (no row of the Inbox since J125), and the Undo brings the screen back to it all the same | all four; Z in the desktop projects |
 | `theItemScreenReadsAsTheDesignDrawsIt` | item | S6.1 to S6.4: the header, the status, the question, the default line, the options, the command of a permission dialog, its refusing option first, and its Chat as the router copy has it: `Chat (No, then chat)`, or no Chat at all where hera disables it (5b163848, John's word of 2026-12-03: a control he cannot use is not drawn; `Chat` disabled under hera's reason until then); and the screen's order on `dev-menu`'s item (J121, J124: title, metadata, buttons, description): right under the bar the question and then the header's lines, under them the panel with the answers, under the panel what scrolls with the description in it, and the same order in the document, which Tab follows | all four |
@@ -1856,7 +1857,7 @@ four, with the cases of the parity pass's Task 33 in them; and
 | `noLineMovesAnOptionAsItComesAndGoes` | item | the parity pass's Task 17, in a window 390 by 479 with `dev-menu`'s question open and its context behind: Chat about this is refused by the test in hera's own form (`refuse`, 422 `chat_unavailable`), and its line is the page's passing notice, laid over the top of the panel and gone 2 s on; then, with the stream's opening held, the page's syncs are given a health that says the scanner silent and the notifications down, and the freshness line, two segments longer, wraps past its one line. Every option is read before, while and after each line stands, in one reading with the line's own words, and stands where it stood; the one write to an item is the Chat that the test refused | phone |
 | `aRefusedAnswerHeWentOnFromLeavesTheItemHeIsOnAndItsSheetAsTheyAre` | item | J104's word on a refusal, on the ground of case 26 of the reviews' list (until J104 `aSheetIsNotDrawnOverTheItemTheStreamMovedToAndDoesNotReopen`, when a refusal brought the pass back), the list filtered to its polls: `dev-menu`'s question is answered by a tap, its call held by the test, and the screen goes on to another poll, the router's card of the wire sample joined to the syncs of a device of the test's own (the steward's question until J125), whose Reply is opened, a text sheet; the call is then refused in hera's own form (409 `item_changed`, staged, so that it reaches hera in no form): the strip reads hera's line, the screen is still the other poll's under the sheet he opened, and `dev-menu`'s question, a row of the list again, opened from that row takes an answer as before, with no sheet over it | all four |
 | `theCoverShutsEveryDialogAndNoneReopens` | item | the addendum's 4.15, case 33, the item's two sheets, by the parity pass's Task 33, on a device of the test's own with a poll of six options joined to its syncs: the Reply's sheet on `dev-menu`'s question, a text typed and never sent, and More options on the poll of six, each a modal dialog: the page hidden, no dialog is open under the cover; shown, none opens by itself; and Reply opened again by hand holds the text. Nothing is written to any item | all four |
-| `aColdItemGoesBackToTheStreamInItsOwnEntry` | item | D14 and J56, case 35, by the parity pass's Task 33, on a device of the test's own: `dev-menu`'s question opened from its row is one entry whose state names it, and the browser's Back leaves it, through a reload too; a move of the pass, by J or by the down chevron on a phone, writes no entry, the entry's path and state follow it, and a reload shows the item the pass moved to; and the question loaded cold at its own address has an entry that names no item, whose way back, and in the desktop projects Escape, at once and after the down chevron has taken the screen once round a pass that the list's filter holds to the polls (the walk writes no entry, and at its last row the pass starts again at the list's top, J223; until then the chevron ended the pass there, where a Review stood until J126 took the end's line and its button away), each put the stream in that entry's place, `history.length` as it was and with no load of the page | all four; Escape and the walk round the pass in the desktop projects |
+| `aColdItemGoesBackToTheStreamInItsOwnEntry` | item | D14 and J56, case 35, by the parity pass's Task 33, on a device of the test's own: `dev-menu`'s question opened from its row is one entry whose state names it, and the browser's Back leaves it, through a reload too; a move of the pass, by J or by the down chevron on a phone, writes no entry, the entry's path and state follow it, and a reload shows the item the pass moved to; and the question loaded cold at its own address has an entry that names no item, whose way back, and in the desktop projects Escape, at once and after the down chevron has taken the screen once round a pass that the list's filter holds to the polls (the walk writes no entry, and at its last row the pass starts again and comes round to the item it began at, J223; until then the chevron ended the pass there, where a Review stood until J126 took the end's line and its button away), each put the stream in that entry's place, `history.length` as it was and with no load of the page | all four; Escape and the walk round the pass in the desktop projects |
 | `aNewItemsDepthStartsAtItsOwn` | item | S6.12, the review's N15, by the parity pass's Task 33, on a device of the test's own, the list filtered to its polls: `dev-menu`'s question is served with a context of three hundred paragraphs and every other item with one line (the context is no part of a digest); the long context is scrolled to its end, the down chevron moves the pass on to a poll of one line joined to the page's syncs (the steward's question was the other poll until J125), and that poll's scroller stands at its own top with nothing to scroll; once its screen is left the time log holds the first item skipped at a depth of 99 or 100 and the second left at 0 | all four |
 | `aScreenOpenedAtAnEmptyInboxStandsAndOneTheInboxEmptiedUnderIsCleared` | item | John's word of 2026-12-03 on the pane at an empty Inbox (58b301de), in the desktop projects, on a device of the test's own whose Inbox is emptied for it alone (from a mark of the test's, every item hera serves that profile is one a conductor says, which is no row since J125; hera's own items are untouched): `dev-menu`'s item open beside the list, the page brought back to the front, the heading `Inbox` alone, the list reading that nothing waits (its rows of what was, the list's last, leave by themselves, 98875a4d), the path the stream's and no item shown; then the same item by its link, opened while the Inbox lists nothing, which stands three clearing times on. As first served the clearing took every item's route at an empty Inbox, a Read row's, a Fleet chat's and a link's, 1.5 s after he opened it: the case fails there, on the path |
 | `row2ReplyOnTheMenusCard` | dialog | "Phase 2A's dialog run", row 2 | all four |
@@ -5995,16 +5996,53 @@ where a form's steps ended (J138's reading for a form).
   (`ChatScreen`), as before.
 - **No pane is clear while a row is left** (J223). Where every row that
   is left has been set aside in this pass, the pass starts again at his
-  act, an answer or a J alike, from the list's top (`Pass.startAgain`;
-  `onward` and `under` of the pager): the top row shows, and on the one
-  row left J shows that row still. Held by
+  act (`Pass.startAgain`; `onward` and `under` of the pager): an answer
+  then shows the list's top row, and J goes on from the item shown, to
+  the row under it and after the last to the top, so that it shows the
+  item shown still only where that is the one row left, a press that
+  leaves no `skipped` record and lets an armed answer go (the review of
+  2026-12-14, F3). Held by
+  `jOnTheTopRowWithEveryRowSetAsideGoesOnToTheRowUnderIt`,
   `aRowSetAsideIsPassedOverAndThePassStartsAgainAtTheTopWhenEveryRowLeftIsSetAside`
   and `aPassThatJTakesThroughItsLastRowStartsAgainAtTheTop` of
   `test/core/item/screenModel.test.ts`. A row that arrives while the pane
-  stands clear, the next question of a form he answered among them, does
-  not come into it by itself (his word of 2026-12-03); only the item he
-  last wrote on comes back, where hera gives it back as he answered it,
-  under the same digest (`#givenBack`).
+  stands clear does not come into it by itself (his word of 2026-12-03);
+  the item he last wrote on comes back, where hera gives it back as he
+  answered it, under the same digest (`#givenBack`).
+- **A lone form's next question takes the pane its answer cleared** (the
+  lead's ruling of 2026-12-14 on the review of this change, F2: a lone
+  form must not cost a click a question). Where his answer to a form's
+  question ended the pass at that press, no other row being left, the
+  pane waits for that form's next question (`#stepCleared`,
+  `view.awaits`) and shows it when hera serves it, its controls waiting
+  the rest time, 600 ms, since they come by themselves where he last
+  pressed; a Positron question, which takes the pane withheld, has
+  them wait that time from the coming of its text. Only that form, and
+  only while the pane stands clear by that act: any item shown, a move
+  of his among them, ends the wait, and so do the form's end, its review
+  submitted for him, and 15 s with no next question (`STEP_WAIT_MS`),
+  which is asked before any taking and whose timer goes with the wait
+  and with the screen. No wait is set at the form's last question: what
+  comes next is its review, which the session submits where it has
+  Submit answers alone, and which costs him one press on its row where
+  it has another button (the lead's decision of 2026-12-14); and a
+  review whose text has not come takes no pane. Beside a list the page keeps the item's
+  route for as long (`onAwaits`; `App.tsx`), where it gives the pane of
+  an ended pass to the stream at once (J206), so the fleet's summary
+  (J201) comes that much later in this one case. In one pane the screen
+  gave way to the list at his press, and the next question is a row
+  there: nothing navigates by itself. Held by eight cases of `a form's
+  steps` in `test/core/item/screenModel.test.ts` and, in the browser, by
+  `aLoneFormsNextQuestionTakesThePaneItsAnswerClearedAndInOnePaneIsARow`
+  of `e2e/form.spec.ts`.
+- **A move back is taken only to the question he answered** (the review
+  of 2026-12-14, F1). An Undo that did not take, one pressed too late or
+  one told at its tap as a chat's is, left its return owed until his
+  next move; a form then came back as its next question and took the
+  pane from the item he was reading. The return is taken where the
+  screen holds no shown version of the item or hera serves it under that
+  version's digest, and is owed no more otherwise. Held by
+  `anUndoThatDidNotTakeBringsNoNextQuestionOfTheFormIntoThePane`.
 - **With none left the pass ends at his act** (`view.closedOut`). Beside
   a list the detail read the line the pass ended on, the list's own
   empty line with the time of the sync or what is left, until John's
@@ -6084,8 +6122,8 @@ where a form's steps ended (J138's reading for a form).
 - **The chevrons and J, K move without answering**, in the list's order:
   down to the row under the item shown, round to the top, each item
   passed once in a pass; up to the row over it. Where J has set every row
-  aside, the pass starts again from the list's top (J223, below): on the
-  one row left, J shows that row still.
+  aside, the pass starts again and J goes on down the list from the item
+  shown (J223, below): on the one row left, J shows that row still.
 - **A Drop takes the screen on at the confirmed Drop**, as any answer
   does. The flow marks the question from the press (a Drop's write names
   its item, as a Mark read's does, in `src/core/item/answerFlow.ts`),
@@ -6606,7 +6644,8 @@ own, held by `src/core/stream/stable.ts` (`StableStream`) and its tests,
   the fleet's own items and draw such an item still, under its
   `needsPane` bar. A form's question leaves its screen at his answer like
   any other, and its next question is a row of the list when hera serves
-  it (J223 of 2026-12-14; from J129, "Stay on the box", until that day it
+  it, which takes the pane by itself only where his answer to a lone form
+  had cleared it (J223 of 2026-12-14; from J129, "Stay on the box", until that day it
   stayed on its screen and its next step was taken there, and a step
   whose next one did not come ended the pass). An item's pane says no line where the
   pass has ended, and beside the list a screen that still stands 1.5 s

@@ -304,7 +304,15 @@ describe("ItemPagerContractTests.swift", () => {
     pager.leave(yesno);
     pager.onward(w());
     expect([pager.current, pager.pass.skipped, pager.hasEnded(w())]).toEqual([poll, new Set(), false]);
-    // J through the last row starts it again too: the top row, and on the one row left that row itself.
+    // J through the last row starts it again too, and goes on from the item shown as a new pass does: from the last row to the top one, from the top row
+    // to the row under it, though it was itself the last to be set aside (the review's F3), and on the one row left to that row itself.
+    const round = new ItemPager(positron);
+    const all = (): Walk => walk(round, { order });
+    round.skip(); round.under(all());
+    round.skip(); round.under(all());
+    expect([round.current, round.pass.skipped]).toEqual([poll, new Set([positron, yesno])]);
+    round.skip(); round.under(all());
+    expect([round.current, round.pass.skipped]).toEqual([positron, new Set()]);
     pager.skip(); pager.under(w());
     expect(pager.current).toBe(positron);
     pager.skip(); pager.under(w());
