@@ -24,6 +24,35 @@ _CODE = re.compile(r"[a-z][a-z0-9_.-]{0,39}")
 _LOGGABLE = (_CODE, *(pattern for pattern in ids.PATTERNS if pattern not in (ids.NONCE, ids.CHANNEL)),
              re.compile(r"[0-9a-f]{24}"))
 _SHA256 = re.compile(r"[0-9a-f]{64}")
+# What a stopped answer's line says of the last look that the answer had of its session's pane (CC-191;
+# `executors.native.looked`): `read`, the reader's verdict of that look, one word of READS; `cols` and `rows`, the
+# size of what it showed; `step`, the question of a form that the answer was at, from 1; and `blind`, whether the
+# stop was the record's, read again before Enter and no longer showing the call. The words:
+#   no_look       no look was had, or it failed, or its pane is dead
+#   scrolled      the pane is in a mode of tmux's own
+#   no_frame      the screen shows no frame of the dialog, or for Claude Code's no dialog that is read
+#   unread_frame  a frame of the dialog stands on the screen, and the reader made nothing of it
+#   editor        the frame stands at its editor of a typed answer
+#   review        a call of several questions stands at its review
+#   other_page    it stands at another question than the answer was at
+#   fits          the box is the call's, one that a key may be sent to
+#   unseen        the same, with a comment's row that its window hides (`pibox.UNSEEN`)
+#   filter, question, options, comment, pointer, typed
+#                 why the box is not the call's, the reader's own word (`pibox.fits`, `claudebox.fits`)
+READS = frozenset({"no_look", "scrolled", "no_frame", "unread_frame", "editor", "review", "other_page", "fits",
+                   "unseen", "filter", "question", "options", "comment", "pointer", "typed"})
+COUNT_MOST = 99999  # the most that a count of HELD's may be
+
+
+def _count(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= COUNT_MOST
+
+
+# The fields that take values of ONE kind, under whatever event: a word of a fixed set, a count, a flag. None says
+# that there is nothing to say. Anything else under such a name, a word with a code's shape among it, as a session's
+# own word may have one, is written by its length and SHA-256 as any text is (`log_event`).
+HELD = {"read": lambda value: isinstance(value, str) and value in READS, "step": _count, "cols": _count,
+        "rows": _count, "blind": lambda value: isinstance(value, bool)}
 
 
 class Sha256(str):
@@ -47,8 +76,10 @@ def safe_value(value: object) -> bool:
     return isinstance(value, str) and any(pattern.fullmatch(value) for pattern in _LOGGABLE)
 
 
-def _clean(value: object) -> object:
-    if safe_value(value):
+def _clean(value: object, name: str | None = None) -> object:
+    """`value` as a line holds it: as it stands where the rule lets it (`safe_value`), and where it is given under
+    a name of HELD's, only where it is of that name's own kind; else its length and SHA-256."""
+    if safe_value(value) and (name not in HELD or value is None or HELD[name](value)):
         return value
     if isinstance(value, (bytes, bytearray)):
         data, length = bytes(value), len(value)
@@ -61,7 +92,7 @@ def _clean(value: object) -> object:
 def log_event(event: str, **fields: object) -> None:
     record = {"at": ts(time.time()), "event": _clean(event)}
     for name, value in fields.items():
-        record.setdefault(name, _clean(value))  # a field never takes the place of the time or the event
+        record.setdefault(name, _clean(value, name))  # a field never takes the place of the time or the event
     logging.getLogger(LOGGER).info(json.dumps(record, separators=(",", ":")))
 
 

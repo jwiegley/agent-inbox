@@ -145,7 +145,7 @@ from agent_inbox.ids import TMUX_NAME, TMUX_SOCKET
 from agent_inbox.executors import claudebox, pibox
 from agent_inbox.launch import development_env
 from agent_inbox.lifecycle import close, reopen
-from agent_inbox.logrule import log_event
+from agent_inbox.logrule import READS, log_event
 from agent_inbox.model import SELECT_MANY, answer_key, answers_whole
 from agent_inbox.formsteps import Progress, write_form
 from agent_inbox.readers import claudenative, pinative
@@ -346,11 +346,14 @@ _SEEN_ONLY = ("menu_closed", "dialog_closed")
 
 
 class _Stop(Exception):
-    """The answer ends here, with nothing more sent: `outcome`, and for `not_sent` the key of its line."""
+    """The answer ends here, with nothing more sent: `outcome`, and for `not_sent` the key of its line. `blind`
+    says that it ends at the record, read again before Enter and no longer showing the call, whatever the screen
+    showed: the stop's line of the log says so, since that stop takes the line of a key that was not seen
+    (`_Way.blind`; CC-191)."""
 
-    def __init__(self, outcome: str, why: str | None = None) -> None:
+    def __init__(self, outcome: str, why: str | None = None, *, blind: bool = False) -> None:
         super().__init__(outcome)
-        self.outcome, self.why = outcome, why
+        self.outcome, self.why, self.blind = outcome, why, blind
 
 
 # The terminal.
@@ -508,14 +511,17 @@ class Terminal:
         # the call's box with a comment's row that its window hides (`pibox.UNSEEN`), whose state must be seen
         # before an Enter; SEEN_OFF once a look showed the row unticked.
         self.comment: str | None = None
+        self.last: list[str] | None = None  # the last look's lines, None for none yet and for one that failed
 
     def _seen(self, screen: list[str] | None) -> list[str] | None:
         """`screen`, a look's lines, where its flags name a pane: the pane, for the first of them, and the same
-        pane after it. None for a look that failed, and for one that names none or another."""
+        pane after it. None for a look that failed, and for one that names none or another. Either is kept as the
+        last look (`last`), for the line of a stop (`looked`)."""
         flags = screen[0].split() if screen else []
         if len(flags) != 3 or PANE_ID.fullmatch(flags[2]) is None or self._pane not in (None, flags[2]):
+            self.last = None
             return None
-        self._pane = flags[2]
+        self._pane, self.last = flags[2], screen
         return screen
 
     async def look(self) -> list[str] | None:
@@ -661,6 +667,44 @@ def box_on(screen: list[str] | None, read=pibox.read_box) -> tuple[object | None
         return None, why
     box = read([line.rstrip() for line in screen[1:]])
     return (box, None) if box is not None else (None, "no_box")
+
+
+def looked(terminal: Terminal, word: Callable[[list[str]], str] | None) -> dict:
+    """What a stopped answer's line of the log says of the LAST look that the answer had (`Terminal.last`;
+    CC-191): `read`, the reader's verdict of it, a word of `logrule.READS`, which `word` gives of a screen's
+    lines where the look shows one that may be read, None where the answer had no call to read it by; `rows`,
+    the pane's rows by the look's own lines; and `cols`, the width of pi-ask-user's frame on it, which is its
+    pane's, None where it shows none. Words and counts, and never a word of the screen's. The fields say what
+    stood there when the answer stopped: `other_box` and `digit_typed` do not say whether a frame stood unread,
+    showed other options, or was gone. A reader that fails at it costs the stop nothing: `read` is then None."""
+    screen = terminal.last
+    why = unseen(screen)
+    if why == "no_terminal":
+        return {"read": "no_look", "cols": None, "rows": None}
+    lines = [line.rstrip() for line in screen[1:]]
+    try:
+        read = "scrolled" if why is not None else None if word is None else word(lines)
+        cols = pibox.frame_width(lines)
+    except Exception as error:
+        log_event("native.read_unsaid", error=type(error).__name__.lower())
+        read, cols = None, None
+    return {"read": read if read in READS else None, "cols": cols, "rows": len(lines)}
+
+
+def _pi_read(lines: list[str], asked: Asked) -> str:
+    """The reader's verdict of a screen's `lines` for the box of the call `asked`, of one question (`looked`)."""
+    box = pibox.read_box(lines)
+    if box is None:
+        return "editor" if pibox.read_editor(lines) is not None else \
+            "unread_frame" if pibox.frame_width(lines) is not None else "no_frame"
+    return pibox.fits(box, asked) or "fits"
+
+
+def _claude_read(lines: list[str], asked: claudenative.Asked) -> str:
+    """The same for Claude Code's dialog of one question, which has no frame to stand unread: a dialog that is
+    read, or none."""
+    box = claudebox.read_box(lines)
+    return "no_frame" if box is None else claudebox.fits(box, asked.questions[0]) or "fits"
 
 
 def pi_editor(screen: list[str] | None, asked: Asked) -> str | None:
@@ -821,7 +865,7 @@ async def _send(ctx: Context, item: dict, answer: dict) -> dict:
         from agent_inbox.executors import nativeform  # which builds on this module
         return await nativeform.send_step(ctx, item, answer, session, terminal, destination)
     way = _CLAUDE if session.tool == "claude" else _PI
-    called, stood, wanted = False, None, None
+    called, stood, wanted, asked = False, None, None, None
     try:
         async with ctx.locks.lock(session.id):
             if not _unsettled(ctx.db, item["id"], answer):
@@ -851,7 +895,7 @@ async def _send(ctx: Context, item: dict, answer: dict) -> dict:
             # The screen cannot tell this call's box from the same question asked again: the record can.
             reading, _ = await read_now(ctx, session, destination)
             if reading.state != "pending" or reading.asked.call_id != asked.call_id:
-                raise _Stop(_NOT_SENT, way.blind)
+                raise _Stop(_NOT_SENT, way.blind, blind=True)
             await terminal.enter()
             outcome = await _confirmed(ctx, session, destination, asked, wanted, way.said)
     except _Stop as stop:
@@ -862,7 +906,8 @@ async def _send(ctx: Context, item: dict, answer: dict) -> dict:
                 and terminal.pointer not in way.unnamed(stood, wanted):
             why, pointer = way.moved, terminal.pointer
         log_event("native.stopped", target=item["id"], answer=answer["answer_id"], outcome=stop.outcome,
-                  cause=why, digits=terminal.digits, arrows=terminal.arrows)
+                  cause=why, digits=terminal.digits, arrows=terminal.arrows, step=None, blind=stop.blind,
+                  **looked(terminal, None if asked is None else lambda lines: way.read(lines, asked)))
         return _write(ctx, item["id"], answer, stop.outcome, ctx.clock.now(), why=why, pointer=pointer,
                       digits=terminal.digits if called else None, arrows=way.arrows(terminal))
     return _write(ctx, item["id"], answer, outcome, ctx.clock.now(), digits=terminal.digits,
@@ -1170,8 +1215,8 @@ class _Way:
     pointer to the option and prove the box live; `said`, what the record says came of the call; `blind`, the
     line of an answer stopped after its keys because the record no longer shows the call; `moved`, the line that
     names where a key left the pointer, and `unnamed`, where it names none, of the row that the pointer stood
-    on and the one meant; and `arrows`, the count of arrows that the audit keeps, None for a tool that sends
-    none."""
+    on and the one meant; `arrows`, the count of arrows that the audit keeps, None for a tool that sends
+    none; and `read`, the reader's verdict of a screen for the line of a stop (`looked`)."""
     read_box: Callable
     shown: Callable
     unfit: Callable
@@ -1181,12 +1226,13 @@ class _Way:
     moved: str
     unnamed: Callable
     arrows: Callable
+    read: Callable
 
 
 _PI = _Way(pibox.read_box, _pi_shown, _pi_unfit, _choose, _pi_said, "digit_typed", "moved",
-           lambda stood, wanted: (None, stood, wanted), lambda terminal: terminal.arrows or None)
+           lambda stood, wanted: (None, stood, wanted), lambda terminal: terminal.arrows or None, _pi_read)
 _CLAUDE = _Way(claudebox.read_box, _claude_shown, _claude_unfit, _walk, _claude_said, "arrow_sent", "arrow_moved",
-               lambda stood, wanted: (None, stood), lambda terminal: terminal.arrows)
+               lambda stood, wanted: (None, stood), lambda terminal: terminal.arrows, _claude_read)
 
 
 # What is written.

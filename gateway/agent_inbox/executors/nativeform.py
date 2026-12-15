@@ -284,6 +284,26 @@ def _claude_said(lines: list, asked: claudenative.Asked, progress: Progress) -> 
     return result["answers"] == wanted and not result["error"]
 
 
+def _claude_read(lines: list[str], asked: claudenative.Asked, index: int) -> str:
+    """The reader's verdict of a screen's `lines` for the step `index` of the call `asked`, from 0, its review
+    the step after its last question, as a word of `logrule.READS` (`native.looked`; CC-191)."""
+    seen = _claude_seen(lines, asked)
+    if seen is None:
+        return "no_frame"
+    if seen.on_review:
+        return "review"
+    if seen.at is None:
+        return "unread_frame"  # tabs that are not this call's, or a tab that cannot be told
+    if seen.at != index:
+        return "other_page"
+    box, question = seen.box, asked.questions[seen.at]
+    if isinstance(box, claudebox.Checks):
+        return claudebox.fits_checks(box, question) or "fits"
+    if isinstance(box, claudebox.Box):
+        return claudebox.fits(box, question) or "fits"
+    return "typed" if seen.unfit == "typed_into" else "unread_frame"
+
+
 # pi-ask-user's batch.
 
 def _page(asked: pinative.Asked, index: int) -> pinative.Asked:
@@ -313,6 +333,23 @@ def _pi_seen(lines: list[str], asked: pinative.Asked, texts: tuple = ()) -> Seen
     # A page whose window hides a comment's row is the call's, its row's state owed before an Enter (CC-184)
     return Seen(batch.answered, batch.page, batch.box, None if unfit in (None, pibox.UNSEEN)
                 else "typed_into" if unfit in ("filter", "comment") else "other_box")
+
+
+def _pi_read(lines: list[str], asked: pinative.Asked, index: int) -> str:
+    """The reader's verdict of a screen's `lines` for the step `index` of the batch `asked`, from 0, its review
+    the step after its last question, as a word of `logrule.READS` (`native.looked`; CC-191)."""
+    batch = pibox.read_batch(lines)
+    if batch is None:
+        return "unread_frame" if pibox.frame_width(lines) is not None else "no_frame"
+    if len(batch.answered) != len(asked.batch):
+        return "question"  # a batch of another count of questions: not this call's
+    if batch.page is None:
+        return "review"
+    if batch.page != index:
+        return "other_page"
+    if batch.box is None:
+        return "editor" if batch.editor is not None else "unread_frame"
+    return pibox.fits(batch.box, _page(asked, batch.page)) or "fits"
 
 
 def _pi_tab(lines: list[str], asked: pinative.Asked, index: int) -> pibox.Box | None:
@@ -404,7 +441,7 @@ class _Form:
     the review before its Enter; `said`, what the record says came of the call; `way`, the tool's lines of a
     stop (`native._Way`); and for a typed answer (C8.19), `takes`, whether the box of the question shown has the
     row of one, `reach`, the keys that bring that row or its editor up, empty, and `holds`, the words that a
-    screen shows in it."""
+    screen shows in it; and `read`, the reader's verdict of a screen at a step, for the line of a stop."""
     kind: type
     ready: Callable
     labels: Callable
@@ -416,16 +453,17 @@ class _Form:
     takes: Callable
     reach: Callable
     holds: Callable
+    read: Callable
 
 
 _CLAUDE = _Form(claudenative.Asked, claudeask.as_form,
                 lambda asked: [[label for label, _ in question.options] for question in asked.questions],
                 _claude_seen, _claude_point, _claude_prove, _claude_said, native._CLAUDE,
-                lambda box, asked, index: box.typed is not None, _claude_reach, _claude_holds)
+                lambda box, asked, index: box.typed is not None, _claude_reach, _claude_holds, _claude_read)
 _PI = _Form(pinative.Asked, piask.as_form,
             lambda asked: [[title for title, _ in options] for _, _, options in asked.batch],
             _pi_seen, _pi_point, _pi_prove, _pi_said, native._PI,
-            lambda box, asked, index: pibox.typed_row(box, _page(asked, index)), _pi_reach, _pi_holds)
+            lambda box, asked, index: pibox.typed_row(box, _page(asked, index)), _pi_reach, _pi_holds, _pi_read)
 
 
 # The step.
@@ -507,7 +545,7 @@ async def _still(ctx: Context, session: Session, destination: str | None, asked:
     any was sent, and else `no_record`."""
     reading, _ = await read_now(ctx, session, destination)
     if reading.state != "pending" or reading.asked.call_id != asked.call_id:
-        raise _Stop(_NOT_SENT, form.way.blind if terminal.digits + terminal.arrows else "no_record")
+        raise _Stop(_NOT_SENT, form.way.blind if terminal.digits + terminal.arrows else "no_record", blind=True)
 
 
 async def _advanced(terminal: Terminal, form: _Form, asked: object, index: int, texts: tuple = ()) -> Seen | None:
@@ -631,7 +669,7 @@ async def _entered(ctx: Context, session: Session, destination: str | None, term
             # the Backspaces go only where a look NOW shows this step's row holding the text still
             shown = holder.holds(await terminal.look(), asked)
             gone = shown == squeezed(text) and await nativetext._erased(terminal, holder, asked, text, shown)
-            raise _Stop(_NOT_SENT, way.blind if gone else "text_left")
+            raise _Stop(_NOT_SENT, way.blind if gone else "text_left", blind=True)
         chosen = text
     await terminal.enter()
     answers = tuple(chosen if at == index else kept for at, kept in enumerate(progress.answers))
@@ -640,6 +678,16 @@ async def _entered(ctx: Context, session: Session, destination: str | None, term
     given = Progress(progress.step, answers, typed)
     shown = await _advanced(terminal, form, asked, index, given.texts())
     return (_UNCERTAIN, None) if shown is None else (_CHOSEN, _synced(given, shown, count))
+
+
+def _said_of(stop: _Stop, terminal: Terminal, form: _Form, asked: object, tried: _Tried) -> dict:
+    """What the line of a form's stop says beside its cause (CC-191; `native.looked`): `step`, the question that
+    the answer was at, from 1, the review the step after the last, None where it stopped before it knew; what
+    the last look of that step's terminal showed, read for that step; and `blind`. The counts of keys on the
+    same line are that step's terminal's alone, since each question is keyed through a terminal of its own."""
+    step = tried.counted[0] if tried.counted is not None else None
+    word = None if asked is None or step is None else lambda lines: form.read(lines, asked, step - 1)
+    return {"step": step, "blind": stop.blind, **native.looked(terminal, word)}
 
 
 def _left(stop: _Stop, terminal: Terminal, way: native._Way, tried: _Tried, text: str | None,
@@ -710,7 +758,7 @@ async def send_step(ctx: Context, item: dict, answer: dict, session: Session, te
     except _Stop as stop:
         why, pointer = _left(stop, terminal, way, tried, text, boxes)
         log_event("native.stopped", target=item_id, answer=answer["answer_id"], outcome=stop.outcome, cause=why,
-                  digits=terminal.digits, arrows=terminal.arrows)
+                  digits=terminal.digits, arrows=terminal.arrows, **_said_of(stop, terminal, form, asked, tried))
         return native._write(ctx, item_id, answer, stop.outcome, ctx.clock.now(), why=why, pointer=pointer,
                              digits=terminal.digits if tried.called else None, arrows=way.arrows(terminal),
                              step=tried.counted if tried.called else None, more=None if more is None else more())
@@ -880,7 +928,7 @@ async def send_form(ctx: Context, item: dict, answer: dict, session: Session, de
     except _Stop as stop:
         why, pointer = _left(stop, terminal, way, tried, *text_and_boxes())
         log_event("native.stopped", target=item_id, answer=answer["answer_id"], outcome=stop.outcome, cause=why,
-                  digits=terminal.digits, arrows=terminal.arrows)
+                  digits=terminal.digits, arrows=terminal.arrows, **_said_of(stop, terminal, form, asked, tried))
         return native._write(ctx, item_id, answer, stop.outcome, ctx.clock.now(), why=why, pointer=pointer,
                              digits=terminal.digits if tried.called else None, arrows=way.arrows(terminal),
                              step=tried.counted if tried.called else None, more=more())

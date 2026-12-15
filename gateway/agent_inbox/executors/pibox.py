@@ -225,6 +225,14 @@ def _place(line: str, cell: int) -> int | None:
     return None
 
 
+def frame_width(screen: list[str]) -> int | None:
+    """The cells that the last frame titled `ask_user` on `screen` is wide, by its top line, which begins its line:
+    the frame of one question or of a batch, whatever stands in it and whether or not it can be read. None where
+    the screen shows none. An inline box is as wide as its pane."""
+    tops = [line for line in screen if line.startswith(TOP[:-2]) and line.endswith(TOP_END)]
+    return _cells(tops[-1]) if tops else None
+
+
 def _keys(left: str) -> bool:
     """Whether `left`, a body line, begins the list's line of keys: one column in, KEYS, or on a batch's page the
     page's own hint (BATCH_HINT). The line stands right under the list where the box's height is limited."""
