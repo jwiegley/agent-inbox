@@ -1,0 +1,320 @@
+// A form answered whole (C8.30; J221, the owner's choice of 2026-12-14: "The
+// page gets all of a form's questions up front: you tap through them with no
+// wait, and one Submit sends them all in the background while you go on to
+// the next item, with one Undo for the whole form").
+//
+// Until that day each question of a form was one answer of its own, held on
+// hera, typed into the session's dialog, and only then did she serve the
+// next: 4 to 6 s from his press to the next question, measured over five days
+// of his forms. Now hera says every question on the item (`form.questions`),
+// and the item's own screen asks them one after another from what it holds:
+// each answer is kept here, in memory, and the next question shows at once,
+// with no request. After the last comes the page's own review, which lists
+// what he chose and has the one Submit; that press is the one write
+// (`AnswerFlow.answerForm`), and the screen goes on from it as from any
+// answer (J104, J223).
+//
+// What is here: which items are such forms (`wholeQuestions`); an answer to
+// one question and whether it fits it (`FormAnswer`, `fits`); the item of one
+// question, and of the review, as the screen draws them with the code that
+// draws a step (`stepItem`, `reviewItem`); and what he has answered, by the
+// item's id, for the session (`FormAnswers`).
+//
+// Memory only (the forms' design, A7 and A8). Nothing here is stored: an
+// answer is kept by the item's id for as long as the page lives, as the
+// boxes of a question of several are (item/checks.ts), and no longer than
+// the pairing or the next purge of Positron text, which takes every form's
+// answers, his typed words among them. A page loaded anew begins each form
+// again.
+//
+// The answers are of the form as he saw it: its questions' words, their
+// options by key and label, which of them take several and which his words
+// (the form's own digest document, digest.ts), and the step the dialog
+// stands at. Where hera serves the item with other questions or at another
+// step, his answers are of a form that is no more, and are let go
+// (`FormAnswers.of`): the screen then begins at the form's step.
+import { formDigestDocument } from "../digest";
+import * as L from "../lines";
+import { Cell } from "../observe";
+import { KNOWN, isKnown } from "../wire/enums";
+import type { Escape, FormQuestion, Item } from "../wire/item";
+import { typedRefusal } from "./replyText";
+
+// The `select` of a question of which several options may be chosen.
+const MANY = "many";
+
+// The key and the label of the review's one option, as hera's own review has them (the gateway's vocab.SUBMIT_ANSWERS; stream/submits.ts).
+const SUBMIT_KEY = "1";
+
+// An answer to one question of a form, as the one write carries it (the
+// forms' design, A3): an option's key; the keys of the options checked, in
+// the options' order, for a question that takes several; or his own words,
+// as he typed them, where the question takes words.
+export type FormAnswer = { choice: string } | { choices: readonly string[] } | { text: string };
+
+// The questions of `item` where it is a form whose answers hera takes whole,
+// and that this build can answer so; null for every other item, which is
+// answered as it ever was: one that is no form, a form that says no
+// questions (a router card's, one from an older gateway), a form at its
+// review, and a withheld item, whose questions are not known until it is
+// read whole. Null too where what hera sent is not the form the contract
+// describes, one question for each step but the review, the step among
+// them, each before the step `done` and no other, or holds a `select` or a
+// level of risk this build does not know: such a form is answered a step at
+// a time, by the item's own fields, and nothing is guessed.
+export function wholeQuestions(item: Item): readonly FormQuestion[] | null {
+  const form = item.form;
+  if (form === null || form.review || item.withheld || form.questions === null) return null;
+  const questions = form.questions;
+  if (questions.length === 0 || questions.length !== form.steps - 1 || !Number.isInteger(form.step) || form.step < 1 || form.step > questions.length) return null;
+  const read = questions.every((question, at) => (question.select === null || isKnown(KNOWN.select, question.select)) && isKnown(KNOWN.riskLevel, question.risk)
+    && question.done === (at + 1 < form.step));
+  return read ? questions : null;
+}
+
+// Whether `item` is answered whole on this page now: it is such a form
+// (`wholeQuestions`), and hera has not refused a whole answer to it as a
+// body she cannot read (`stepwise`, the flow's own record of those items:
+// a gateway that does not know the write, after a rollback; A4), after which
+// the item is answered a step at a time for the rest of the session.
+export function answersWhole(item: Item, stepwise: ReadonlySet<string> | undefined): boolean {
+  return wholeQuestions(item) !== null && stepwise?.has(item.id) !== true;
+}
+
+// Whether `question` takes several of its options.
+function takesMany(question: FormQuestion): boolean {
+  return question.select === MANY;
+}
+
+// Whether `answer` is one that `question` takes, as hera judges it at the
+// door (A2 of the forms' design): an enabled option's key for a question of
+// one; at least one key, each an enabled option's, each once and in the
+// options' order, for a question that takes several; his words, where the
+// question takes words and they are a typed answer's (`typedRefusal`: one
+// line, 1 to 500 characters once hera's sanitizer has read them).
+export function fits(question: FormQuestion, answer: FormAnswer): boolean {
+  const enabled = question.options.filter((option) => option.enabled).map((option) => option.key);
+  if ("text" in answer) return question.typed && typedRefusal(answer.text) === null;
+  if ("choice" in answer) return !takesMany(question) && enabled.includes(answer.choice);
+  const chosen = new Set(answer.choices);
+  return takesMany(question) && answer.choices.length > 0 && chosen.size === answer.choices.length
+    && enabled.filter((key) => chosen.has(key)).join("\n") === answer.choices.join("\n");
+}
+
+// What the review says he answered `question` with: the option's label, its
+// key where it has none; of several their labels, joined as an answer of
+// several is said (item/several.ts); his words as he typed them.
+export function answerSaid(question: FormQuestion, answer: FormAnswer): string {
+  if ("text" in answer) return answer.text;
+  const labelOf = (key: string): string => question.options.find((option) => option.key === key)?.label ?? key;
+  return "choice" in answer ? labelOf(answer.choice) : answer.choices.map(labelOf).join(", ");
+}
+
+// The Reply of a question's item: enabled, as a typed answer's is (C8.19), where the question takes his words; else the
+// item's own where that is disabled, with hera's reason, and a disabled one with none.
+function replyOf(item: Item, question: FormQuestion): Escape {
+  if (question.typed) return { enabled: true, via: "native-text", reason: null };
+  const own = item.escapes.reply;
+  return own !== null && !own.enabled ? own : { enabled: false, via: null, reason: null };
+}
+
+// The item of the question `number`, from 1, of the form `item`, as hera
+// would serve the form at that question's step: the item with that
+// question's words, context, options and `select`, its level of risk, its
+// Reply where it takes his words, and the form at that step. The screen
+// draws it with the code that draws a step (itemScreen.ts, answerBar.ts).
+// Its `form` says no questions: it is one question, and is drawn as one.
+//
+// It is drawn and never answered: it keeps the id and the served digest of
+// `item`, by which the screen knows it for that item, and no write is made
+// on it. A write carries the version the screen showed of `item` itself
+// (`ItemView.shown`), which the screen's copies alone make. Null where
+// `item` is no such form or has no such question.
+export function stepItem(item: Item, number: number): Item | null {
+  const form = item.form, question = wholeQuestions(item)?.[number - 1];
+  if (form === null || question === undefined) return null;
+  return {
+    ...item, ask: question.ask, context: question.context, context_format: question.context === null ? null : item.context_format,
+    options: question.options, select: question.select,
+    // The rule and the context's word are the item's own, of the step it stands at; any other question says its level alone.
+    risk: number === form.step ? { ...item.risk, level: question.risk } : { level: question.risk, rule: null, context_word: null },
+    escapes: { ...item.escapes, reply: replyOf(item, question) },
+    form: { step: number, steps: form.steps, review: false, questions: null },
+  };
+}
+
+// The levels of risk, from the least: a form's write is as risky as the riskiest question it answers (A4).
+const LEVELS: readonly string[] = ["routine", "risky", "protected"];
+
+// The level of risk of the one write that answers the questions of `item` from its step on: the highest of theirs.
+export function riskOfAnswers(item: Item): string {
+  const questions = wholeQuestions(item) ?? [], from = item.form?.step ?? 1;
+  return questions.slice(from - 1).reduce((level, question) => (LEVELS.indexOf(question.risk) > LEVELS.indexOf(level) ? question.risk : level), "routine");
+}
+
+// The item of the page's own review of the form `item`: `Submit these
+// answers?` over the one option `Submit answers`, as hera's review of a
+// form reads (the gateway's vocab.py), at the form's last step, at the
+// level of risk of the write that Submit makes (`riskOfAnswers`). It has no
+// context: what he chose is the screen's to list (`ReviewRow`). Drawn and
+// never answered, as a question's item (`stepItem`). Null where `item` is
+// no such form.
+export function reviewItem(item: Item): Item | null {
+  const form = item.form;
+  if (form === null || wholeQuestions(item) === null) return null;
+  return {
+    ...item, ask: L.submitTheseAnswers, context: null, context_format: null,
+    options: [{ key: SUBMIT_KEY, label: L.submitAnswers, description: null, recommended: false, enabled: true, disabled_reason: null }],
+    select: null, risk: { level: riskOfAnswers(item), rule: null, context_word: null },
+    escapes: { ...item.escapes, reply: { enabled: false, via: null, reason: null } },
+    form: { step: form.steps, steps: form.steps, review: true, questions: null },
+  };
+}
+
+// One line of the review: the question `number`, from 1, its words, and
+// what was answered. `his` says that the answer is one he gave on this page,
+// which a press on it goes back to; a question the dialog already held an
+// answer for is said as hera kept it, `said` null where she kept none, one
+// answered at the terminal unseen.
+export interface ReviewRow { number: number; ask: string; said: string | null; his: boolean }
+
+// Where the screen of a form stands: the question it asks, from 1, or null
+// at the review; and the answers he has given, by the question's number,
+// those that still fit their questions.
+export interface FormStand { question: number | null; answers: ReadonlyMap<number, FormAnswer> }
+
+// What is kept of one form.
+interface Kept {
+  // What the answers are of: the form's digest document and its step, as one text.
+  of: string;
+  answers: Map<number, FormAnswer>;
+  // The question he went back to from the review, or that hera's refusal named; null where the form goes on by itself.
+  at: number | null;
+}
+
+// What `item`'s kept answers are of, null where it is no form answered whole.
+function formOf(item: Item): string | null {
+  const covered = formDigestDocument(item);
+  return wholeQuestions(item) === null || covered === null || item.form === null ? null : JSON.stringify([item.form.step, covered]);
+}
+
+// His answers to the forms he has begun, by the item's id: the session's,
+// for its life (above).
+export class FormAnswers {
+  // Counts the changes of a form's answers, and of the question its screen opens at, that no answer of his on its screen made, for a screen
+  // that draws a form to draw again: hera's refusal of a form's write, and his press on an answer in its review.
+  readonly changes = new Cell<number>(0);
+  readonly #kept = new Map<string, Kept>();
+  // The items whose answers were let go because hera serves another form under the id, each until its screen has said so (`changed`).
+  readonly #changed = new Set<string>();
+
+  // What is kept of `item` as it stands now: nothing where it is no form
+  // answered whole, and where what was kept is of other questions or of
+  // another step, which is then let go.
+  #of(item: Item): Kept | null {
+    const kept = this.#kept.get(item.id);
+    if (kept === undefined) return null;
+    if (kept.of === formOf(item)) return kept;
+    this.#kept.delete(item.id);
+    if (kept.answers.size > 0) this.#changed.add(item.id);
+    return null;
+  }
+
+  // Where the screen of the form `item` stands. The question shown is the
+  // one he went back to or that a refusal named, while it is one the form
+  // still asks; else the first, from the form's step on, that has no answer
+  // of his that fits it; and the review once each has one. Null where
+  // `item` is no form answered whole.
+  stand(item: Item): FormStand | null {
+    const questions = wholeQuestions(item), form = item.form;
+    if (questions === null || form === null) return null;
+    const kept = this.#of(item);
+    const answers = new Map<number, FormAnswer>();
+    for (const [number, answer] of kept?.answers ?? []) {
+      const question = questions[number - 1];
+      if (number >= form.step && question !== undefined && fits(question, answer)) answers.set(number, answer);
+    }
+    let first: number | null = null;
+    for (let number = form.step; number <= questions.length && first === null; number += 1) if (!answers.has(number)) first = number;
+    const at = kept?.at ?? null;
+    return { question: at !== null && at >= form.step && at <= questions.length ? at : first, answers };
+  }
+
+  // He answered the question `number` of `item` with `answer`: it is kept,
+  // in place of any he gave that question before, and the form goes on by
+  // itself from here, to the first question without an answer or to the
+  // review. False, with nothing kept, where `item` has no such question to
+  // answer or the answer does not fit it.
+  answer(item: Item, number: number, answer: FormAnswer): boolean {
+    const question = wholeQuestions(item)?.[number - 1], of = formOf(item);
+    if (question === undefined || of === null || number < (item.form?.step ?? 1) || !fits(question, answer)) return false;
+    const kept = this.#of(item) ?? { of, answers: new Map<number, FormAnswer>(), at: null };
+    kept.answers.set(number, "choices" in answer ? { choices: [...answer.choices] } : answer);
+    kept.at = null;
+    this.#kept.set(item.id, kept);
+    this.#changed.delete(item.id);
+    return true;
+  }
+
+  // The screen of `item` shows the question `number` next, whatever he has
+  // answered: one he pressed on the review, or one that hera's refusal of
+  // the whole write named. False where the form asks no such question.
+  open(item: Item, number: number): boolean {
+    const questions = wholeQuestions(item), of = formOf(item);
+    if (questions === null || of === null || !Number.isInteger(number) || number < (item.form?.step ?? 1) || number > questions.length) return false;
+    const kept = this.#of(item) ?? { of, answers: new Map<number, FormAnswer>(), at: null };
+    kept.at = number;
+    this.#kept.set(item.id, kept);
+    this.changes.set(this.changes.get() + 1);
+    return true;
+  }
+
+  // The answers of `item` in the order of its questions, from the form's
+  // step to the last, as the one write carries them; null while a question
+  // among them has no answer that fits it.
+  whole(item: Item): FormAnswer[] | null {
+    const stand = this.stand(item), questions = wholeQuestions(item), form = item.form;
+    if (stand === null || questions === null || form === null) return null;
+    const answers: FormAnswer[] = [];
+    for (let number = form.step; number <= questions.length; number += 1) {
+      const answer = stand.answers.get(number);
+      if (answer === undefined) return null;
+      answers.push(answer);
+    }
+    return answers;
+  }
+
+  // The review's lines for `item`: every question of the form in order, one
+  // the dialog holds an answer for as hera kept it, any other with his own
+  // answer. Empty where `item` is no form answered whole.
+  review(item: Item): ReviewRow[] {
+    const stand = this.stand(item), questions = wholeQuestions(item) ?? [];
+    return questions.map((question, at): ReviewRow => {
+      const number = at + 1, answer = stand?.answers.get(number);
+      if (question.done || answer === undefined) return { number, ask: question.ask, said: question.done ? question.answered : null, his: false };
+      return { number, ask: question.ask, said: answerSaid(question, answer), his: true };
+    });
+  }
+
+  // Whether the answers he had given `item` were let go because hera serves
+  // another form under its id, and the screen has not yet said so: asked
+  // once, by the screen that then says it.
+  changed(item: Item): boolean {
+    this.#of(item);
+    return this.#changed.delete(item.id);
+  }
+
+  // The answers of the item `id` are let go: hera said that the item
+  // changed, is gone, is answered already or takes no such answer (A4).
+  forget(id: string): void {
+    this.#changed.delete(id);
+    if (this.#kept.delete(id)) this.changes.set(this.changes.get() + 1);
+  }
+
+  // Every form's answers are let go: a purge of Positron text, and the pairing's end. Nothing is told here: the purge's own count draws every
+  // screen again once it is whole (the session's `purges`).
+  forgetAll(): void {
+    this.#changed.clear();
+    this.#kept.clear();
+  }
+}
