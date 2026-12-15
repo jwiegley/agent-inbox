@@ -192,6 +192,9 @@ export interface ItemScreenProps {
   onGone: () => void;
   // This screen, the page's one pane, gives way to the list by itself: its pass ended by no press of his here at that moment (the model's `view.unasked`). Said before `onBack` is asked for.
   onGaveWay?: () => void;
+  // Whether this screen, its pass ended at his answer to a lone form's question, waits for that form's next question (the model's `view.awaits`): the page
+  // keeps its route beside an empty list meanwhile. Said as the drawing is committed, before the page is told what the screen shows, and false as the screen goes.
+  onAwaits?: (awaits: boolean) => void;
   // Tells the page what the screen shows: the id and the tag of the item in front, each null once the pass has ended, and whether it is a Positron item; null once the
   // screen has gone. The page has the history's entry follow what is said here.
   onShows: (shown: { id: string | null; tag: string | null; positron: boolean } | null) => void;
@@ -382,6 +385,11 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   // to under what the page knew of the one before: the title that names a
   // count beside a Positron item (P9; C11.7's title rule; the whole-branch
   // review's C11), the list's selected row, the inspector's item.
+  const awaits = view?.awaits === true;
+  useLayoutEffect(() => {
+    page.current.onAwaits?.(awaits);
+    return () => page.current.onAwaits?.(false);
+  }, [awaits]);
   useLayoutEffect(() => {
     page.current.onShows(current === null ? null : { id: shownId, tag: shownId === null ? null : session.stored(shownId)?.tag ?? null, positron });
   }, [current, shownId, positron, session]);

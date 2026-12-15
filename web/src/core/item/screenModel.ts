@@ -126,6 +126,19 @@
 // on the screen alone (S6.7). Any other form is asked a step at a time by
 // hera, as above.
 //
+// A lone form (the lead's ruling of 2026-12-14 on the review of that change,
+// F2: a lone form must not cost a click a question). Where his answer to a
+// form's question ended the pass at that press, no other row being left for
+// the pane, that form's next question takes the pane when hera serves it
+// (`#stepCleared`), its controls waiting the rest time, REST_MS, since they
+// come by themselves where he last pressed. Only that item, and only while
+// the pane still stands clear by that act: a move of his, or any item
+// shown, ends it, and so does the form's end, its review submitted for him,
+// or STEP_WAIT_MS with no next question. The view says meanwhile that the
+// screen waits (`awaits`), by which the page keeps the item's route beside
+// an empty list. In one pane the screen gave way to the list at his press,
+// and its model went with it: the next question is a row there.
+//
 // A move the stream calls for is taken at each `refresh`: back to the item
 // whose write he undid, once the stream has it again (S6.6), and, after the
 // pass had ended, on to the item he last wrote on where hera gave it back
@@ -214,6 +227,10 @@ import type { Walk } from "./pager";
 import { reviewItem, riskOfAnswers, stepItem } from "./wholeForm";
 import type { FormAnswer, ReviewRow } from "./wholeForm";
 
+// How long a clear pane waits for the next question of the lone form he answered a question of (`#stepCleared`): hera
+// serves one within 4 to 9 s where there is one.
+const STEP_WAIT_MS = 15_000;
+
 // What the item screen draws, as one value.
 export interface ItemView {
   // The item shown; null once the pass has ended.
@@ -257,6 +274,9 @@ export interface ItemView {
   // Whether the pass ended at an act of John's that closed the item it showed (J104): a screen that is the page's one
   // pane then gives way to the list. False while an item shows, and for a pass that ended by a move of his or of the stream's.
   closedOut: boolean;
+  // Whether the pass ended at his answer to a question of a lone form, and the pane, clear, still waits for that form's
+  // next question, which takes it by itself (`#stepCleared`): the page keeps this screen's route meanwhile.
+  awaits: boolean;
   // Whether such a pass ended by no press of his made on this screen at that moment: where hera's word on a write of
   // his took the screen on, a sheet's Send held, a
   // press the flow took late or a chat's Send and next, and where a write made elsewhere on the page took the item shown. The list that the
@@ -320,7 +340,7 @@ export interface ScreenDeps {
 const ANSWERS_GONE: ReadonlySet<string> = new Set(["item_changed", "not_found", "already_answered", "not_answerable"]);
 
 const NOTHING_SHOWN: ItemView = { id: null, position: null, hasPrevious: false, screen: null, shown: null, armedKey: null,
-  ended: false, positron: false, waits: false, away: false, earlier: null, notDelivered: null, closedOut: false, unasked: false, kept: null, whole: null };
+  ended: false, positron: false, waits: false, away: false, earlier: null, notDelivered: null, closedOut: false, awaits: false, unasked: false, kept: null, whole: null };
 
 // What can be answered on a screen, as far as a change of it begins the wait:
 // the item, the version of it on screen, and which bar stands under it.
@@ -427,8 +447,12 @@ export class ItemScreenModel {
   #covered = false;
   // The item on screen whose record is closed as answered while it stays there, a chat held on it: it is not opened again while it shows.
   #answered: string | null = null;
-  // The item whose answers the screen drew by themselves in the place hera's line for its host stood in, and when (`#waiting`); null before any.
+  // The item whose answers the screen drew by themselves, in the place hera's line for its host stood in or in a pane his answer
+  // to a lone form's question had cleared, and when (`#waiting`); null before any.
   #cameBack: { id: string; at: number } | null = null;
+  // The form whose question he answered on this screen, where that answer ended the pass at his press, no other row being
+  // left; and when, by the screen's clock. Its next question takes the pane while it stands clear by that act (`refresh`).
+  #stepCleared: { id: string; at: number } | null = null;
   // The item on screen that John made a write on and that stands for it: the item a sheet's Send is out for.
   #stood: string | null = null;
   // The item a text sheet's Send is out for, from its press until the screen says what the Send came to (`sheetSending`).
@@ -532,10 +556,33 @@ export class ItemScreenModel {
     // took whatever arrived next; beside a list at inbox
     // zero the page left the item's route first, which hid it, until that was narrowed to a screen the Inbox emptied
     // under (App.tsx), and an ended pass is no such screen.
-    if (move !== null && (move.type === "back" || (move.id === this.#written && this.#givenBack(move.id)))) {
+    //
+    // And the move back to an item whose write he undid is taken only to the question he answered: one the screen
+    // holds no shown version of, or one hera serves under the digest of that version. An Undo that did not take leaves
+    // its return owed until his next move, one pressed too late, or one told at its tap, before hera's word on it, as
+    // a chat's is (`#undoneElsewhere`); and a form comes back all the same, as its next question, some seconds later.
+    // That is an arrival, and no return: taken, it took the pane from the item he was reading, or the chat he was
+    // typing in, for options he had not seen (the review of J223's change, F1). The return is owed no more then.
+    const returns = move !== null && move.type === "back";
+    if (move !== null && returns && this.#copies.versionOf(move.id) !== null && !this.#givenBack(move.id)) this.#pager.noReturn();
+    else if (move !== null && (returns || (move.id === this.#written && this.#givenBack(move.id)))) {
       const left = this.#pager.current;
       this.#pager.show(move.id);
-      if (move.type === "back") this.#close(left, "left");
+      if (returns) this.#close(left, "left");
+    }
+    // The next question of the lone form whose question he answered takes the pane that answer cleared, while it stands
+    // clear by that act (the lead's ruling on the review's F2): the form is a row again, at another step. Its buttons
+    // come by themselves where he last pressed, seconds after his press, and wait the rest time. The wait for it is
+    // over with any item shown, with his own move among them, and once no next question is to come (`#stepOver`).
+    const step = this.#stepCleared;
+    if (step !== null && (this.#pager.current !== null || !this.#closedOut)) this.#stepCleared = null;
+    else if (step !== null) {
+      const held = this.#session.stored(step.id);
+      if (held !== null && held.form !== null && walk.order.includes(step.id)) {
+        this.#pager.show(step.id);
+        this.#cameBack = { id: step.id, at: this.#deps.now() };
+        this.#stepCleared = null;
+      } else if (this.#stepOver(step, held)) this.#stepCleared = null;
     }
     // A write made elsewhere on the page has the item shown: the screen goes on from it, as from one he closed here.
     const taken = this.#pager.current;
@@ -655,6 +702,7 @@ export class ItemScreenModel {
       screen, shown, armedKey: armed,
       ended: this.#pager.hasEnded(walk) && !(walk.order.length === 0 && this.#syncedMs() === null),
       positron: item?.positron === true, waits, away, earlier, notDelivered: back, closedOut: id === null && this.#closedOut,
+      awaits: id === null && this.#stepCleared !== null,
       unasked: id === null && this.#closedOut && !this.#pressed, kept, whole,
     });
     // The item shown is free once it is drawn with no write of this device's out to it, and for as long.
@@ -796,6 +844,18 @@ export class ItemScreenModel {
     if (code !== undefined && (ANSWERS_GONE.has(code) || (code === "malformed" && result.question === undefined))) this.#session.forms.forget(item.id);
     else if (result.question !== undefined) this.#openQuestion(item, result.question);
     return result;
+  }
+
+  // Whether no next question is to come of the form `step`, whose question
+  // he answered as the Inbox's one row, `held` being what the session holds
+  // of it: the session submits its review for him, or has (stream/submits.ts),
+  // hera submitted it herself as she took his answer (an answer by `policy`,
+  // executors/ownsubmit.py), or STEP_WAIT_MS have passed since his press.
+  // The pane's wait for it ends then, and the page has the pane again.
+  #stepOver(step: { id: string; at: number }, held: Item | null): boolean {
+    if (this.#deps.now() - step.at >= STEP_WAIT_MS) return true;
+    if (this.#session.autoSubmits(step.id) || this.#session.stream.submits.some((item) => item.id === step.id)) return true;
+    return held !== null && held.stream === null && held.answer?.by === "policy";
   }
 
   // Whether the item `id`, the one he last wrote on here, stands in the
@@ -1162,11 +1222,17 @@ export class ItemScreenModel {
 
   // The item `id`, the one shown, is skipped for the rest of the pass, and
   // the row under it shows. Where it was the last row not set aside, the
-  // pass starts again from the list's top (J223; the pager's `under`).
+  // pass starts again and goes on down the list (J223; the pager's `under`),
+  // which comes to that item itself where it is the one row left: so an
+  // answer a key armed on it is let go here, as it went with the item when
+  // the screen showed another, and Return sends nothing of an item he set
+  // aside. Such a press moved nothing: the item stays open in the time log,
+  // and no record says that he skipped it.
   #skip(id: string): void {
-    this.#close(id, "skipped");
+    this.#armed = null;
     this.#pager.skip();
     this.#pager.under(this.#walk());
+    if (this.#pager.current !== id) this.#close(id, "skipped");
     this.refresh();
   }
 
@@ -1371,10 +1437,10 @@ export class ItemScreenModel {
     // The item whose held chat is undone is on screen to be answered again: it is timed again.
     if (target === this.#answered) this.#answered = null;
     // Whether this screen went on from the item of the write: the pass comes back to no other. Nor to a form whose
-    // review the session submitted by itself (stream/submits.ts): the write undone is then that submit, of a review
+    // review the session submitted by itself (`#submittedForHim`): the write undone is then that submit, of a review
     // he never saw on this screen, and the review is a row of the list from now, with its button. Until
     // 2026-12-03's browser run the pane came back to the form's last question, long answered, under `Changed`.
-    const mine = (target === this.#written || this.#left.has(target)) && !this.#session.autoSubmits(target);
+    const mine = (target === this.#written || this.#left.has(target)) && !this.#submittedForHim(target);
     // The walk takes an item he went on from again as the stream gives it.
     if (this.#left.delete(target)) this.#pager.settled(target);
     // And the item he acted on is his to answer again where it stands: from the drawing in which it is, and not from this one. hera's cancelling of the hold
@@ -1385,6 +1451,20 @@ export class ItemScreenModel {
     if (mine && item !== null && item.kind !== "chat") this.#pager.returnTo(target);
     this.refresh();
     return outcome;
+  }
+
+  // Whether the write of the form `id` that an Undo takes is the submit the
+  // session made of its review by itself (stream/submits.ts), and not a write
+  // of his on this screen. The session says that it submitted the review of
+  // that form lately, and remembers so for a minute; within that time he may
+  // open the review, which came back as a row, and submit it himself, and
+  // the Undo of that is his own write's, which brings him back to it (S6.6;
+  // the review of J223's change, F4). The two are told apart by what this
+  // screen last showed of the form: the session submits a review this
+  // screen never showed, so the version kept is a question of the form's, or
+  // none; where it is the review itself, he pressed its button here.
+  #submittedForHim(id: string): boolean {
+    return this.#session.autoSubmits(id) && this.#copies.versionOf(id)?.item.form?.review !== true;
   }
 
   // An Undo took a write to `target`, pressed where the model's own `undo`
@@ -1398,7 +1478,7 @@ export class ItemScreenModel {
     if (this.#closed || this.#undoing || (target !== this.#written && !this.#left.has(target))) return;
     if (this.#left.delete(target)) this.#pager.settled(target);
     const item = this.#session.stored(target);
-    if (item !== null && item.kind !== "chat" && !this.#session.autoSubmits(target)) this.#pager.returnTo(target);
+    if (item !== null && item.kind !== "chat" && !this.#submittedForHim(target)) this.#pager.returnTo(target);
     this.refresh();
   }
 
@@ -1640,7 +1720,8 @@ export class ItemScreenModel {
     const shown = this.view.get().shown;
     if (shown === null) return Promise.resolve(null);
     this.#armed = null;
-    return this.#made(shown.item.id, () => this.#session.flow.answer(shown, key, null, path, undefined, several), "answered", key, path);
+    const form = shown.item.form;
+    return this.#made(shown.item.id, () => this.#session.flow.answer(shown, key, null, path, undefined, several), "answered", key, path, form !== null && !form.review);
   }
 
   // The screen goes on from `id` where it is still the item shown, once hera
@@ -1667,7 +1748,10 @@ export class ItemScreenModel {
   // the strip says why, and the item is a row of the list again (J100). A
   // refusal that finds the item still on screen leaves its record open, and
   // its clock runs on with the next drawing.
-  async #made(id: string, write: () => Promise<FlowResult>, outcome: TimingOutcome, key: string | null, path: AnswerPath | null): Promise<FlowResult> {
+  //
+  // With `step`, the answer to a form's question: where it ends the pass at
+  // this press, the pane waits for that form's next question (`#stepCleared`).
+  async #made(id: string, write: () => Promise<FlowResult>, outcome: TimingOutcome, key: string | null, path: AnswerPath | null, step: boolean = false): Promise<FlowResult> {
     this.#session.timing.leftScreen(id);
     this.#writing.add(id);
     this.#written = id;
@@ -1684,6 +1768,10 @@ export class ItemScreenModel {
       this.#pager.leave(id);
       this.#left.add(id);
       if (this.#pager.current === id) this.#onward(this.#walk(), true);
+      if (step && this.#pager.current === null) {
+        this.#stepCleared = { id, at: this.#deps.now() };
+        this.#deps.setTimeout(() => this.refresh(), STEP_WAIT_MS + 100);
+      }
     }
     this.refresh();
     const result = await making;

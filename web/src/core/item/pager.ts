@@ -22,8 +22,8 @@
 // he acted on. The down chevron and J keep their meaning: `next`, the row
 // under the item shown, and after the last the first that is left (`under`).
 // And the pass never ends while a row is left that it could show: where
-// every such row has been set aside, the pass starts again at that move, and
-// the list's top row shows. Both items a move of his may come to are drawn
+// every such row has been set aside, the pass starts again at that move: an
+// answer then shows the list's top row, and J goes on down the list. Both items a move of his may come to are drawn
 // ahead of time (`slots`).
 //
 // A change of the stream can call for a move of the pager's own (`due`):
@@ -234,13 +234,18 @@ export class ItemPager {
   // The down chevron or J took the screen on from the item shown: to the
   // row under it (`next`). Where every row left has been set aside in this
   // pass, the item he has just set aside among them, the pass starts again
-  // here from the list's top (J223: no pane is clear while a row is left),
-  // and the top row shows, which is the item shown itself where it is the
-  // one row.
+  // here (J223: no pane is clear while a row is left) and goes on from the
+  // item shown as a new pass does: to the row under it, and after the last
+  // to the list's top. So the item shown shows still only where it is the
+  // one row left, and J is a dead press nowhere else (the review of J223's
+  // change, F3: from the list's top row the pass began again at that row).
   under(walk: Walk): void {
-    const to = this.next(walk);
-    if (to === null) this.#pass.startAgain();
-    this.show(to ?? advanceNext(walk.order, walk.items, this.#pass, downHosts(walk), walk.excluded));
+    let to = this.next(walk);
+    if (to === null) {
+      this.#pass.startAgain();
+      to = this.next(walk);
+    }
+    this.show(to);
   }
 
   // John answered the item `id`, or marked it read, on its screen: the walk
@@ -261,6 +266,13 @@ export class ItemPager {
   // unread, skipped for the rest of the pass (S5.7).
   skip(): void {
     if (this.#current !== null) this.#pass.skip(this.#current);
+  }
+
+  // The return to an undone item is owed no more: the item came back as
+  // another question than the one he took his answer from (screenModel.ts,
+  // `refresh`), which is an arrival and no return.
+  noReturn(): void {
+    this.#returning = null;
   }
 
   // Undo on the strip undid John's write to `id`: the pager goes back to it
