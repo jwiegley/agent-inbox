@@ -29,6 +29,12 @@ export class Pass {
     this.#skipped.add(id);
   }
 
+  // The pass starts again (J223): nothing is set aside any more. What every row that was left had been set aside
+  // for, John has gone through to its end, and the screen stands at the list's top again.
+  startAgain(): void {
+    this.#skipped.clear();
+  }
+
   // A pass that holds what this one holds now, and changes apart from it.
   copy(): Pass {
     const copy = new Pass();
@@ -50,8 +56,10 @@ export function unreachableHosts(unreachable: Readonly<Record<string, number>>):
 // queued), whose host is not in `unreachable`, and that is not a chat whose
 // turn is the agent's.
 //
-// It starts from the top of `order`, which the pager gives it turned so that
-// its top is the item after the one shown (onwardFrom). An id that `items`
+// It starts from the top of `order`: the list's own top where an act of
+// John's has closed the item shown (J223), and for the chevron and J the
+// order turned so that its top is the item after the one shown (onwardFrom).
+// An id that `items`
 // lacks, or whose item holds a turn this build does not know, is not passed
 // over: nothing known about it makes it unreachable or the agent's, and the
 // item screen shows what it cannot answer as "needs the pane". Null when
@@ -68,10 +76,12 @@ export function advanceNext(
   return null;
 }
 
-// `order` as the pass goes on from the item `from` (J104, the owner's word
-// of 2026-12-02: after his answer the screen shows "the next item", the one
-// that follows in the list as it is shown, and after the last the first that
-// is left): the ids of `order` that stand after `from` in `places`, then
+// `order` as the pass goes on from the item `from` by the down chevron or J:
+// to the row under it in the list as it is shown, and after the last the
+// first that is left. (From J104, the owner's word of 2026-12-02, until J223,
+// his word of 2026-12-14, an answer went on in this order too; since J223 an
+// answer goes to the list's top, the pager's `top`.) The ids of `order` that
+// stand after `from` in `places`, then
 // those that stand before it, and `from` itself last where `order` has it.
 // `places` is the list's own order with every id of `order` in it, and with
 // `from` where it stood though `order` has it no more, as an item he has

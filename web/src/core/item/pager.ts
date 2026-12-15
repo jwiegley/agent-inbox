@@ -12,15 +12,27 @@
 // order the list shows them (J104; the list's own order as its screen last
 // drew it, and after it, in the stream's true order, StreamModel.orderedIds,
 // what the list has not drawn), without the items whose write is on its way
-// or queued. After each move John makes on through the stream it shows
-// `next`, the item that follows the one shown in that order, and after the
-// last the first that is left; and it draws `ahead`, that same item, ahead
-// of time. A change of the stream can call for a move of the pager's own
-// (`due`): back to the item whose write John undid, once the stream has it
-// again (S6.6), and, after the pass has ended, on to the item the pass comes
-// to now, one that arrived or that hera refused and returned to the stream
-// among them (S4.7, S6.5). So the pass has ended only while advanceNext has
-// no item to give (`hasEnded`).
+// or queued.
+//
+// Where it goes (J223, the owner's word of 2026-12-14: "the top item in the
+// inbox should always be made visible the moment a question is answered on
+// the right side"). After an act of John's that closes the item shown it
+// shows `top`, the first row of the list that he has not set aside in this
+// pass (`onward`); until that day it showed the row that followed the item
+// he acted on. The down chevron and J keep their meaning: `next`, the row
+// under the item shown, and after the last the first that is left (`under`).
+// And the pass never ends while a row is left that it could show: where
+// every such row has been set aside, the pass starts again at that move, and
+// the list's top row shows. Both items a move of his may come to are drawn
+// ahead of time (`slots`).
+//
+// A change of the stream can call for a move of the pager's own (`due`):
+// back to the item whose write John undid, once the stream has it again
+// (S6.6), and, after the pass has ended, on to the item the pass comes to
+// now, one that arrived or that hera refused and returned to the stream
+// among them (S4.7, S6.5); which of those the screen takes is its own to say
+// (screenModel.ts). So the pass has ended only while advanceNext has no item
+// to give (`hasEnded`).
 //
 // Each move, John's or the stream's, is shown at once (`show`).
 import { Pass, advanceNext, advancePrevious, onwardFrom, unreachableHosts } from "../stream/pass";
@@ -125,15 +137,16 @@ export class ItemPager {
       offList: new Set(unlisted.filter((id) => !excluded.has(id))) };
   }
 
-  // The item the pass comes to now (advanceNext with the pass as it stands,
-  // from the place of the item shown on, and round to the list's top): once
-  // John has set the item shown aside. After the pass has ended, from the
-  // top. Null when every item left is passed over.
+  // The item the pass comes to by the down chevron or J (advanceNext with
+  // the pass as it stands, from the place of the item shown on, and round to
+  // the list's top): once John has set the item shown aside. After the pass
+  // has ended, from the top. Null when every item left is passed over.
   next(walk: Walk): string | null {
     return advanceNext(onwardFrom(this.#current, walk.places, walk.order), walk.items, this.#pass, downHosts(walk), walk.excluded);
   }
 
-  // The item drawn ahead of time: the one the pass comes to once the item
+  // The row under the item shown, which is drawn ahead of time: the one the
+  // pass comes to once the item
   // shown is set aside, found on a copy of the pass that skips it, since
   // advanceNext gives the item shown itself while no other item is left.
   // Null once the pass has ended, and when no other item is left.
@@ -144,12 +157,29 @@ export class ItemPager {
     return advanceNext(onwardFrom(this.#current, walk.places, walk.order), walk.items, pass, downHosts(walk), walk.excluded);
   }
 
-  // The items whose screens are drawn: the item shown, then the one ahead of
-  // it when there is one; none once the pass has ended.
+  // The first row of the list, as the list shows it, that `pass` does not
+  // pass over, the item shown apart (advanceNext from the list's top).
+  #first(walk: Walk, pass: Pass): string | null {
+    return advanceNext(walk.order.filter((id) => id !== this.#current), walk.items, pass, downHosts(walk), walk.excluded);
+  }
+
+  // The item the screen shows once an act of John's has closed the item
+  // shown (J223): the first row of the list that he has not set aside in
+  // this pass; and where every row left has been set aside, the first of
+  // them, since the pass then starts again (`onward`). Null when no row is
+  // left but the item shown: every other is passed over, its write on its
+  // way, its host out of hera's reach or its turn the agent's.
+  top(walk: Walk): string | null {
+    return this.#first(walk, this.#pass) ?? this.#first(walk, new Pass());
+  }
+
+  // The items whose screens are drawn: the item shown, then the two a move
+  // of his may come to, the list's top (`top`) and the row under the item
+  // shown (`ahead`), which are one item while he stands at the list's top;
+  // none once the pass has ended.
   slots(walk: Walk): string[] {
     if (this.#current === null) return [];
-    const ahead = this.ahead(walk);
-    return ahead === null ? [this.#current] : [this.#current, ahead];
+    return [...new Set([this.#current, this.top(walk), this.ahead(walk)].filter((id) => id !== null))];
   }
 
   // The item the up chevron shows: the one before the item shown in the
@@ -190,6 +220,27 @@ export class ItemPager {
   show(id: string | null): void {
     this.#current = id;
     this.#returning = null;
+  }
+
+  // An act of John's closed the item shown (J223): the list's top row shows
+  // (`top`). Where every row left has been set aside in this pass, the pass
+  // starts again here, and the top row is the first of them; the pass ends
+  // only where no row is left.
+  onward(walk: Walk): void {
+    if (this.#first(walk, this.#pass) === null) this.#pass.startAgain();
+    this.show(this.#first(walk, this.#pass));
+  }
+
+  // The down chevron or J took the screen on from the item shown: to the
+  // row under it (`next`). Where every row left has been set aside in this
+  // pass, the item he has just set aside among them, the pass starts again
+  // here from the list's top (J223: no pane is clear while a row is left),
+  // and the top row shows, which is the item shown itself where it is the
+  // one row.
+  under(walk: Walk): void {
+    const to = this.next(walk);
+    if (to === null) this.#pass.startAgain();
+    this.show(to ?? advanceNext(walk.order, walk.items, this.#pass, downHosts(walk), walk.excluded));
   }
 
   // John answered the item `id`, or marked it read, on its screen: the walk

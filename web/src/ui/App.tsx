@@ -128,8 +128,6 @@ import { isWriting, watchViewport } from "./viewport";
 
 // How long the Inbox lists nothing, with nothing of his on its way, before a screen that still stands beside it is cleared (J126).
 const INBOX_ZERO_CLEAR_MS = 1_500;
-// The same for a form's step, which waits for its next one up to 15 s on its own screen first.
-const INBOX_ZERO_FORM_CLEAR_MS = 16_000;
 
 export interface AppProps {
   app: InboxApp;
@@ -677,9 +675,8 @@ export function App({ app, theme, nav, notices, screen, now, timeZone }: AppProp
   const beganTag = walked.value.tag;
   // John, 2026-12-03 (J126, said again at about 13:25): once he has answered all the Inbox lists, "the screen should
   // be likewise clear." Beside the list, an item's or a chat's screen that still stands when the Inbox lists nothing, with no
-  // write of his on its way, is left for the stream's own route, whose pane is empty. A form's steps are
-  // the item's own screen's to end (screenModel's `#endStep`), and nothing is taken from under what he is writing or from
-  // under a screen that covers the item.
+  // write of his on its way, is left for the stream's own route, whose pane is empty. Nothing is taken from under
+  // what he is writing or from under a screen that covers the item.
   const marksNow = session === null ? null : signalOf(session.flow.marks).value;
   // Whether a write of his is on its way to a hera that is in reach: read as one word, so that the wait below is
   // begun anew only when that changes (the marks are made anew at each try of an answer that waits in the outbox).
@@ -721,11 +718,8 @@ export function App({ app, theme, nav, notices, screen, now, timeZone }: AppProp
     // A write on its way may yet be refused and its item given back to this pane (S5.7), so it is waited for. One that
     // waits in the outbox is not: hera may be out of reach for hours, and the entry stood for as long.
     if (onItsWay) return undefined;
-    // A form's step waits for its next one on its own screen (screenModel's `#endStep`, 15 s at the most): the screen
-    // is given that long and a second, and is cleared then all the same. It was left alone for good, and a form he
-    // answered from its row while the pane showed it stood there over an empty Inbox (John, 2026-12-03: "I'm still
-    // seeing an entry on the right even when the Inbox has nothing left in it to click on").
-    const wait = frontId !== null && session.stored(frontId)?.form != null ? INBOX_ZERO_FORM_CLEAR_MS : INBOX_ZERO_CLEAR_MS;
+    // A form's question is cleared like any other item (J223): its screen goes on at his answer, and waits for no next
+    // step. From 2026-12-03 until that word a form in front was given 16 s, the time its step stood on its own screen.
     let timer: ReturnType<typeof setTimeout>;
     const clear = (): void => {
       // His writing is a text field that has the focus and holds something (viewport.ts, `isWriting`). Until 2026-12-03
@@ -735,7 +729,7 @@ export function App({ app, theme, nav, notices, screen, now, timeZone }: AppProp
       if (typing) timer = setTimeout(clear, INBOX_ZERO_CLEAR_MS);
       else toStream();
     };
-    timer = setTimeout(clear, wait);
+    timer = setTimeout(clear, INBOX_ZERO_CLEAR_MS);
     return () => clearTimeout(timer);
   }, [session, onItsWay, layout.value, route.value.name, streamShowing, frontId, under.had, under.unsent]);
   const passCount = walked.value.count;

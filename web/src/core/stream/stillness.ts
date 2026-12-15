@@ -119,8 +119,9 @@
 // And the whole list can come under a finger by no press of his (the browser
 // run of 2026-12-03, and the lead's ruling of that day). In one column an
 // item's screen stands in the list's place, and gives way to it by itself
-// where a form's steps ended, 15 s after his last answer, or where hera's
-// word ended the pass: the list is drawn where the item's options stood,
+// where hera's word, or a write made elsewhere on the page, ended the pass
+// (until J223 also where a form's steps ended, 15 s after his last answer):
+// the list is drawn where the item's options stood,
 // with a row's answer where he last pressed, and a tap is a pointer moved
 // onto its row (touched), which the settle time alone held. Measured on a
 // phone: a tap 384 ms after the list's first frame answered a row he had

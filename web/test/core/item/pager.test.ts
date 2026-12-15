@@ -175,10 +175,12 @@ describe("ItemPagerContractTests.swift", () => {
   });
 
   // The Swift's nextStartsFromTheTopAndTheItemAheadSkipsTheOneShownOnACopyOfThePass,
-  // under J104's rule (the owner's word of 2026-12-02): the pass goes on to
-  // the item that follows the one shown in the list as it is shown, and
-  // after the last to the first that is left, where the Swift's started from
-  // the top each time.
+  // under J104's rule (the owner's word of 2026-12-02) as J223 left it (his
+  // word of 2026-12-14): the down chevron and J go on to the item that
+  // follows the one shown in the list as it is shown, and after the last to
+  // the first that is left, where the Swift's started from the top each
+  // time. An act that closes the item shown goes to the list's top (the
+  // cases of `top` below), and both items are drawn ahead.
   it("nextIsTheItemAfterTheOneShownRoundToTheTopAndTheItemAheadIsThatItemOnACopyOfThePass", () => {
     const top = new ItemPager(poll);
     const w = walk(top);
@@ -190,11 +192,12 @@ describe("ItemPagerContractTests.swift", () => {
     expect(top.slots(w)).toEqual([poll, positron]);
     expect(top.pass).toEqual(new Pass());
 
-    // An item opened further down has the one under it ahead, not the top.
+    // An item opened further down has the one under it ahead, and the list's top row is drawn too, which his answer would show (J223).
     const lower = new ItemPager(permission);
     expect(lower.next(walk(lower))).toBe(ingest);
     expect(lower.ahead(walk(lower))).toBe(ingest);
-    expect(lower.slots(walk(lower))).toEqual([permission, ingest]);
+    expect(lower.top(walk(lower))).toBe(poll);
+    expect(lower.slots(walk(lower))).toEqual([permission, poll, ingest]);
 
     // From the last item John can act on the pass goes round to the top; and the item shown is the last it comes to.
     const last = new ItemPager(pageChat);
@@ -246,12 +249,78 @@ describe("ItemPagerContractTests.swift", () => {
     }
     pager.show(pageChat);
     expect(pager.ahead(walk(pager))).toBeNull();
-    expect(pager.slots(walk(pager))).toEqual([pageChat]);
+    // Every other row is set aside: the one drawn beside it is the list's top row, which the pass would start again at (J223).
+    expect(pager.slots(walk(pager))).toEqual([pageChat, poll]);
+    expect(pager.slots(walk(pager, { order: [pageChat] }))).toEqual([pageChat]);
     pager.skip();
     expect(pager.next(walk(pager))).toBeNull();
     pager.show(null);
     expect(pager.ahead(walk(pager))).toBeNull();
     expect(pager.slots(walk(pager))).toEqual([]);
+  });
+
+  // J223 (the owner's word of 2026-12-14): "the top item in the inbox should always be made visible the moment a question is
+  // answered on the right side." `top` is the first row of the list, as the list shows it, that he has not set aside in this
+  // pass, the item shown apart; `onward` shows it, and starts the pass again where every row left is set aside.
+  it("anActThatClosesTheItemShownGoesToTheListsTopRowThatIsNotSetAside", () => {
+    // An item in the middle, which he answers: the top row, not the row under it.
+    const pager = new ItemPager(permission);
+    expect([pager.top(walk(pager)), pager.next(walk(pager))]).toEqual([poll, ingest]);
+    pager.leave(permission);
+    pager.onward(walk(pager));
+    expect([pager.current, pager.pass]).toEqual([poll, new Pass()]);
+    // On the top row itself the row under it is the top of what is left.
+    expect(pager.top(walk(pager))).toBe(positron);
+    // A row he set aside with J is passed over: the first from the top that he has not set aside.
+    pager.skip();
+    pager.under(walk(pager));
+    expect(pager.current).toBe(positron);
+    pager.leave(positron);
+    expect(pager.top(walk(pager))).toBe(yesno);
+    pager.onward(walk(pager));
+    expect([pager.current, pager.pass.skipped]).toEqual([yesno, new Set([poll])]);
+    // A row whose write is on its way, one on a host out of hera's reach and a chat whose turn is the agent's are no rows it shows.
+    const passing = new ItemPager(permission);
+    const agents = ITEMS.map((one) => (one.id === chat ? withTurn(one, "agent") : one));
+    expect(passing.top(walk(passing, { order: [poll, positron, chat, clioPoll, permission, ingest], sending: [poll], queued: [positron], items: agents }))).toBe(ingest);
+    expect(passing.top(walk(passing, { order: [clioPoll, permission, clioNotice] }))).toBeNull();
+    // In the list's own order, where its screen has said one.
+    const listed = new ItemPager(poll);
+    expect(listed.top(listed.walk(ORDER, ITEMS, new Set(), new Set(), UNREACHABLE, [notice, poll, permission]))).toBe(notice);
+  });
+
+  // J223: "Right now I just answered a question and ended up with a blank pane on the right even though I have four outstanding
+  // items in the inbox." Where every row left has been set aside in this pass, the pass starts again at his act, from the list's
+  // top; it ends only where no row is left.
+  it("thePassStartsAgainAtTheTopWhereEveryRowLeftIsSetAsideAndEndsOnlyWithNoneLeft", () => {
+    const order = [poll, positron, yesno];
+    const pager = new ItemPager(poll);
+    const w = (sending: string[] = []): Walk => walk(pager, { order, sending });
+    // J, J: the two rows above are set aside, and he stands on the last.
+    pager.skip(); pager.under(w());
+    pager.skip(); pager.under(w());
+    expect([pager.current, pager.pass.skipped, pager.top(w())]).toEqual([yesno, new Set([poll, positron]), poll]);
+    // His answer there: every row left is set aside, so the pass starts again and the top row shows.
+    pager.leave(yesno);
+    pager.onward(w());
+    expect([pager.current, pager.pass.skipped, pager.hasEnded(w())]).toEqual([poll, new Set(), false]);
+    // J through the last row starts it again too: the top row, and on the one row left that row itself.
+    pager.skip(); pager.under(w());
+    expect(pager.current).toBe(positron);
+    pager.skip(); pager.under(w());
+    expect([pager.current, pager.pass.skipped]).toEqual([poll, new Set()]);
+    const alone = new ItemPager(poll);
+    alone.skip(); alone.under(walk(alone, { order: [poll] }));
+    expect([alone.current, alone.pass.skipped]).toEqual([poll, new Set()]);
+    // No row left: the pass ends, and nothing is set aside any more for the rows that come later.
+    pager.skip();
+    pager.leave(poll);
+    pager.onward(w([positron]));
+    expect([pager.current, pager.pass.skipped, pager.hasEnded(w([positron]))]).toEqual([null, new Set(), true]);
+    // The down chevron from an item out of the stream, with no row left, ends it likewise.
+    const gone = new ItemPager("qna:gone");
+    gone.under(walk(gone, { order: [] }));
+    expect(gone.current).toBeNull();
   });
 
   it("skippingThroughThePassVisitsEveryItemJohnCanActOnAndThenThePassHasEnded", () => {

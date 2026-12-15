@@ -1095,7 +1095,7 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
     // Kept in its place, the bar he typed on draws the field as it stood, inert: no name, no hand, nothing typed into it.
     const after = screenOf({ ...words, stream: null, reason: { code: "answered", text: "Replied \u00B7 4 s", at: "2026-11-07T22:20:06.000Z" } });
     const held = expand(Panel({ screen: after, armedKey: null, contextOffered: false, contextFront: false, busy: false, collapsed: null, actions: { ...actions, next: null }, headed: true,
-      kept: { bar: screen.bar, armedKey: null, offlineLine: null, seen: true, step: false }, field: fieldOf("Use the staging lock.") }));
+      kept: { bar: screen.bar, armedKey: null, offlineLine: null, seen: true }, field: fieldOf("Use the staging lock.") }));
     const keptBar = all(held, (el) => el.props.class === "panel-kept-bar")[0]!;
     const keptBox = all([keptBar], (el) => el.tag === "textarea"), keptSend = all([keptBar], (el) => el.tag === "button");
     expect([ids([keptBar]), keptBox.map((el) => [el.props.value, el.props.readOnly, el.props.onInput, el.props.onKeyDown, el.props["aria-describedby"]]), keptSend.map((el) => textOf(el)),
@@ -1104,7 +1104,7 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
     expect(done).toEqual([]);
     // With no field handed to the panel there is none to keep: the kept bar is the plain one.
     expect(all(expand(Panel({ screen: after, armedKey: null, contextOffered: false, contextFront: false, busy: false, collapsed: null, actions: { ...actions, next: null }, headed: true,
-      kept: { bar: screen.bar, armedKey: null, offlineLine: null, seen: true, step: false } })), (el) => el.tag === "textarea")).toEqual([]);
+      kept: { bar: screen.bar, armedKey: null, offlineLine: null, seen: true } })), (el) => el.tag === "textarea")).toEqual([]);
 
     // A host out of reach: hera's line, and under it the field's own room, unseen and inert, so that its coming back moves nothing.
     const awayScreen = shownScreen({ item: words, version: words, nowMs: T0, timeZone: "UTC", size: "standard", local: NO_MARKS, offline: false, hostDown: true });
@@ -1141,7 +1141,7 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
     const before = screenOf(poll);
     const reason = { code: "answered", text: "Answered 1 \u00B7 4 s", at: "2026-11-07T22:20:06.000Z" };
     const after = screenOf({ ...poll, stream: null, reason });
-    const kept = { bar: before.bar, armedKey: null, offlineLine: null, seen: false, step: false };
+    const kept = { bar: before.bar, armedKey: null, offlineLine: null, seen: false };
     const panel = (keptBar: typeof kept | null): Node[] => expand(Panel({ screen: after, armedKey: null, contextOffered: false, contextFront: false, busy: false, collapsed: null,
       actions, headed: true, kept: keptBar }));
     // Without it, the item's own bar: its line, and nothing kept.
@@ -1301,7 +1301,7 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
     const before = screenOf(poll);
     const after = screenOf({ ...poll, stream: null, reason: { code: "answered", text: "Answered 1 \u00B7 4 s", at: "2026-11-07T22:20:06.000Z" } });
     const held = expand(Panel({ screen: after, armedKey: null, contextOffered: false, contextFront: false, busy: false, collapsed: null, actions, headed: true,
-      kept: { bar: before.bar, armedKey: null, offlineLine: null, seen: true, step: false } }));
+      kept: { bar: before.bar, armedKey: null, offlineLine: null, seen: true } }));
     const wrapper = byTestId(held, "panel-kept"), parts = wrapper.children as El[];
     expect([wrapper.props["data-seen"], parts.filter((part) => typeof part === "object" && part !== null).map((part) => [part.props.class, part.props["aria-hidden"], part.props.inert])])
       .toEqual(["true", [["panel-kept-bar", "true", true]]]);
@@ -1314,12 +1314,12 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
     expect(done).toEqual([]);
     // A bar kept under his own act says nothing of it, and is not shown.
     const his = byTestId(expand(Panel({ screen: after, armedKey: null, contextOffered: false, contextFront: false, busy: false, collapsed: null, actions, headed: true,
-      kept: { bar: before.bar, armedKey: null, offlineLine: null, seen: false, step: false } })), "panel-kept");
+      kept: { bar: before.bar, armedKey: null, offlineLine: null, seen: false } })), "panel-kept");
     expect(his.props["data-seen"]).toBeUndefined();
     // The screen draws what the bar is now over its head, only for such a bar, with its own hands: Next and Show new version are his to press there.
     const text = readText("src/ui/item/ItemScreen.tsx");
     expect(text).toContain('{screen !== null && kept !== null && kept.seen && (\n        <div key="was" class="item-was" data-testid="item-was">\n          <AnswerBar bar={overTheHead(screen.bar)} itemId={screen.item.id} '
-      + "offlineLine={screen.offlineLine} armedKey={null} contextOffered={false} contextFront={false} busy={holds}\n            actions={kept.step ? { ...actions, next: null } : actions} />");
+      + "offlineLine={screen.offlineLine} armedKey={null} contextOffered={false} contextFront={false} busy={holds}\n            actions={actions} />");
     // It stands directly under the screen's own bar, before everything else of the screen: what is pinned, the title and its lines, the panel, and what scrolls.
     const at = text.indexOf('class="item-was"');
     expect([at > text.indexOf("<ItemBar position="), at < text.indexOf("{props.pinned}\n"), at < text.indexOf('<Context part="top"')]).toEqual([true, true, true]);
@@ -1332,20 +1332,21 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
     expect([sheet[2]?.[0], (sheet[2]?.[1] as Record<string, string>)["position"], (sheet[2]?.[1] as Record<string, string>)["top"]]).toEqual([".item-was > .item-bar", "absolute", "0"]);
   });
 
-  // A form's step he answered, whose next step the screen waits for (`KeptBar.step`): between hera's taking of the
-  // answer and its serving of the next question the item is out of the stream, and its bar is the line of a closed
-  // item, which offers Next. For those seconds a Next stood over the kept options and went again when the next
-  // question was drawn there (the browser run of 2026-12-03, about 3 s each step). The line of such a step offers
-  // none; the line of any other item whose bar is kept, one a sheet's Send is out for, offers it as before.
-  it("theLineOverAFormsStepInFlightOffersNoNext", () => {
+  // Until J223 (the owner's word of 2026-12-14) a form's step he answered stood on its screen until its next step came, and
+  // the line over its kept options offered no Next for those seconds (`KeptBar.step`, the browser run of 2026-12-03). Now a
+  // form's question leaves the screen at his answer like any other, and no step stands in flight: the line over a kept
+  // bar offers Next on a form as on any item whose bar is kept, one a sheet's Send is out for.
+  it("theLineOverAKeptBarOffersNextOnAFormAsOnAnyItem", () => {
     const made = recorder();
-    const poll = item("c17-poll", { form: { step: 1, steps: 3, review: false } });
-    const before = screenOf(poll);
-    const after = screenOf({ ...poll, stream: null, reason: { code: "answered", text: "Answered 1 \u00B7 4 s", at: "2026-11-07T22:20:06.000Z" } });
-    const nexts = (step: boolean): number => withId(expand(Panel({ screen: after, armedKey: null, contextOffered: false, contextFront: false, busy: false, collapsed: null,
-      actions: made.actions, headed: true, kept: { bar: before.bar, armedKey: null, offlineLine: null, seen: false, step } })), "bar-next").length;
+    const nexts = (poll: Item): number => {
+      const before = screenOf(poll);
+      const after = screenOf({ ...poll, stream: null, reason: { code: "answered", text: "Answered 1 \u00B7 4 s", at: "2026-11-07T22:20:06.000Z" } });
+      expect(after.bar.type).toBe("resolved");
+      return withId(expand(Panel({ screen: after, armedKey: null, contextOffered: false, contextFront: false, busy: false, collapsed: null,
+        actions: made.actions, headed: true, kept: { bar: before.bar, armedKey: null, offlineLine: null, seen: false } })), "bar-next").length;
+    };
     expect(made.actions.next).not.toBeNull();
-    expect([after.bar.type, nexts(true), nexts(false)]).toEqual(["resolved", 0, 1]);
+    expect([nexts(item("c17-poll", { form: { step: 1, steps: 3, review: false } })), nexts(item("c17-poll"))]).toEqual([1, 1]);
   });
 
   // J90 (C8.21): the notice of an answer that was not delivered draws the
@@ -1643,13 +1644,13 @@ describe("the frame's place for the item (3.2)", () => {
     // with the caret in it, as a sent message leaves it, holds the screen no more, nor does a ticked checkbox.
     expect(shell).toContain("const typing = isWriting(document.activeElement);\n      if (typing) timer = setTimeout(clear, INBOX_ZERO_CLEAR_MS);");
     expect(shell).not.toMatch(/at instanceof HTML(TextArea|Input)Element/);
-    expect(shell).toContain("    const wait = frontId !== null && session.stored(frontId)?.form != null ? INBOX_ZERO_FORM_CLEAR_MS : INBOX_ZERO_CLEAR_MS;\n");
-    expect(shell).not.toContain("session.stored(frontId)?.form != null) return undefined;");
+    // A form in front is cleared after the same time as any item (J223): until that word it was given 16 s, the time its step stood on its own screen.
+    expect(shell).not.toContain("session.stored(frontId)?.form");
     expect(shell).toContain("const INBOX_ZERO_CLEAR_MS = 1_500;");
-    expect(shell).toContain("const INBOX_ZERO_FORM_CLEAR_MS = 16_000;");
+    expect(shell).not.toContain("INBOX_ZERO_FORM_CLEAR_MS");
     expect(shell).toContain("if (typing) timer = setTimeout(clear, INBOX_ZERO_CLEAR_MS);\n      else toStream();");
-    expect(shell).toContain("timer = setTimeout(clear, wait);\n    return () => clearTimeout(timer);");
-    expect([shell.match(/INBOX_ZERO_CLEAR_MS/g)?.length, shell.match(/INBOX_ZERO_FORM_CLEAR_MS/g)?.length]).toEqual([3, 2]);
+    expect(shell).toContain("timer = setTimeout(clear, INBOX_ZERO_CLEAR_MS);\n    return () => clearTimeout(timer);");
+    expect([shell.match(/INBOX_ZERO_CLEAR_MS/g)?.length, shell.match(/INBOX_ZERO_FORM_CLEAR_MS/g)]).toEqual([3, null]);
     // And only where the Inbox listed something while the item in front stood: a screen opened at an empty Inbox, from the Read list, the Fleet
     // or a link, is not taken from him (in the browser: aScreenOpenedAtAnEmptyInboxStandsAndOneTheInboxEmptiedUnderIsCleared of e2e/item.spec.ts).
     // Whether the list emptied under the screen in front, and whether that screen is a chat he opened from an item and has not yet sent from, are

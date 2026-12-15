@@ -507,8 +507,8 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   // (J104; the model's `closedOut`): beside a list the detail stands empty,
   // and in one pane the screen gives way to the list, by the way back, asked
   // for as that drawing is committed.
-  // Where that pass ended by no press of his on this screen at that moment (`view.unasked`: a form's steps ended, or
-  // hera's word came some time after his press), the page is told first, in the effect before the one that asks for
+  // Where that pass ended by no press of his on this screen at that moment (`view.unasked`: hera's word came some
+  // time after his press, or a write made elsewhere on the page took the item), the page is told first, in the effect before the one that asks for
   // the way back, so that the list which comes holds its rows as one that came by itself (stream/stillness.ts).
   const givesWay = props.single === true && view?.closedOut === true && view.unasked;
   useLayoutEffect(() => {
@@ -982,12 +982,11 @@ export function ItemScreen(props: ItemScreenProps): VNode {
         ended={ended}
         menu={screen === null ? [] : itemMenu(screen.item)} menuOpen={menuShown} onMenu={toggleMenu} busy={holds} onAct={act} inspector={props.inspector} status={props.status} />
       {/* What the item's bar says now, while the bar he saw is kept in its place, seen and inert (`kept.seen`): laid over
-          the screen's head, a part of no height, where no option of the panel stands. It draws no Next on a form's step
-          in flight (`kept.step`), as the panel draws none: the two marks are not set together today, and are read alike. */}
+          the screen's head, a part of no height, where no option of the panel stands. */}
       {screen !== null && kept !== null && kept.seen && (
         <div key="was" class="item-was" data-testid="item-was">
           <AnswerBar bar={overTheHead(screen.bar)} itemId={screen.item.id} offlineLine={screen.offlineLine} armedKey={null} contextOffered={false} contextFront={false} busy={holds}
-            actions={kept.step ? { ...actions, next: null } : actions} />
+            actions={actions} />
         </div>
       )}
       {props.pinned}

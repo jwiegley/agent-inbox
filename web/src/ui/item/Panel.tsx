@@ -26,9 +26,9 @@
 // It draws no default line, no step and no slot for a proposal.
 //
 // On an item's own screen, while the item stands for a write of John's
-// (`ItemView.kept`), a form's question he answered until its next step
-// comes, and an item a sheet's Send is out for (since J104 any other item he
-// acts on leaves the screen at his press): the bar he pressed on is kept in
+// (`ItemView.kept`), an item a sheet's Send is out for (since J104 any other
+// item he acts on leaves the screen at his press, and since J223 a form's
+// question too): the bar he pressed on is kept in
 // its place, drawn as it was and neither seen nor reachable, so that every
 // part of the panel and of the screen over it stands where it stood at his
 // press; and the bar the item has now, a line, is laid over that place and
@@ -87,9 +87,8 @@ export interface PanelProps {
 export function Panel({ screen, armedKey, contextOffered, contextFront, busy, collapsed, actions, headed, flows, kept = null, field, boxes }: PanelProps): VNode {
   // The bar whose boxes the panel is laid out by: the one he pressed on while it is kept, else the item's own.
   const laid = kept === null ? screen.bar : kept.bar;
-  // A form's step he answered, whose next step the screen waits for, offers no Next under its line (`KeptBar.step`).
   const own = <AnswerBar bar={screen.bar} itemId={screen.item.id} offlineLine={screen.offlineLine} armedKey={armedKey} contextOffered={contextOffered} contextFront={contextFront}
-    busy={busy} actions={kept !== null && kept.step ? { ...actions, next: null } : actions} field={field} boxes={boxes} />;
+    busy={busy} actions={actions} field={field} boxes={boxes} />;
   const content = screen.content, whole = collapsed === null;
   const command = collapsed === null ? content.command : collapsed.command;
   // A collapsed panel's question is cut to one line, unless it is kept whole.

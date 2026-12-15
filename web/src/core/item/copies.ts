@@ -136,6 +136,14 @@ export class ItemCopies {
     for (const id of [...this.#versions.keys()]) if (!kept.has(id)) this.#versions.delete(id);
   }
 
+  // The screen comes to the form `id`, which it did not show at its last
+  // drawing: a version it showed of it at an earlier showing is let go, so
+  // that it opens on the question the form asks now (J223), as an item
+  // drawn again after `keepOnly` let go of it does. The copy stays.
+  cameAgain(id: string): void {
+    this.#versions.delete(id);
+  }
+
   // The version of `id` the screen shows, null before it has shown one.
   versionOf(id: string): Shown<Item> | null {
     return this.#versions.get(id) ?? null;

@@ -296,4 +296,15 @@ describe("a pass's copy", () => {
     original.skip(clioNotice);
     expect(copy.skipped).toEqual(new Set([heraA, heraB]));
   });
+
+  // J223 (2026-12-14): where every row left has been set aside, the pass starts again, and nothing is set aside any more.
+  it("aPassThatStartsAgainHasSetNothingAsideAndItsCopyKeepsWhatItHeld", () => {
+    const pass = passOf({ skipping: [heraA, heraB] });
+    const copy = pass.copy();
+    pass.startAgain();
+    expect([pass.skipped, copy.skipped]).toEqual([new Set(), new Set([heraA, heraB])]);
+    expect(pass).toEqual(new Pass());
+    pass.skip(heraB);
+    expect(pass.skipped).toEqual(new Set([heraB]));
+  });
 });
