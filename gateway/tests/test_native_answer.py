@@ -28,7 +28,7 @@ from agent_inbox.store import get_item, meta_set, put_item, txn
 from agent_inbox.vocab import NATIVE_NOT_SENT
 from tests.fakes import FakeSources
 from tests.helpers import CTX_NOW, client_for, enrol, kept_as, make_ctx, run, settled, signed
-from tests.piboxes import box, screen
+from tests.piboxes import box, matching, screen
 from tests.test_pinative import assistant, ask, chosen, entry, header, lines
 from tests.test_pinative import write as write_file
 from tests.test_piasks import PI, SID
@@ -100,10 +100,14 @@ class Pane:
     def titles(self):
         return [(one["title"], one.get("description")) for one in self.options]
 
+    def listed(self):
+        """The options that the list shows: those that the filter matches, all of them while it is empty."""
+        return matching(self.titles(), self.query)
+
     def shown(self):
         if not self.open:
             return ["pi 1.6  ~/work", "", "> Pick a store for me.", "", " ask_user  SQLite"]
-        return screen(box(self.question, self.titles(), selected=self.selected, query=self.query, width=self.width,
+        return screen(box(self.question, self.listed(), selected=self.selected, query=self.query, width=self.width,
                           **self.drawn))
 
     def press(self, key):
@@ -119,9 +123,9 @@ class Pane:
                 self.save()
                 self.open = False
         elif key == "BSpace":
-            self.query = self.query[:-1]
-        elif key in "123456789" and not self.query and int(key) <= len(self.options):
-            self.selected = int(key) - 1
+            self.query, self.selected = self.query[:-1], 0 if self.query else self.selected
+        elif key in "123456789" and int(key) <= len(self.listed()):   # a digit moves the pointer only to an
+            self.selected = int(key) - 1                              # option that the list shows; else it is text
         else:
             self.query, self.selected = self.query + key, 0
         assert self.selected < rows
@@ -410,6 +414,86 @@ def test_a_digit_that_lands_in_the_filter_of_another_box_is_taken_out_again(tmp_
     assert pane.keys == ["3", "BSpace"] and pane.query == ""         # the filter is as it was, and no Enter went
     pane.keys = []
     stopped(ctx, pane, "digit_typed")
+
+
+@pytest.mark.parametrize("width", [80, 96, 108])
+@pytest.mark.parametrize("comment", [None, False])
+def test_a_digit_that_empties_the_list_of_another_box_is_taken_out_again(tmp_path, width, comment):
+    # CC-190: the digit as a filter's whole text matches no option, and the list then shows none. Till then such a
+    # screen was not read, the Backspace never went, and the digit stayed in the other question's filter.
+    ctx, pane, item = made(tmp_path, width=width, comment=comment)
+
+    def swap(key):                                                   # between the look and the key: a box of two
+        if key == "3":
+            pane.options = OPTIONS[:2]
+    pane.on_key = swap
+    answer(ctx, item, "3")
+    assert pane.keys == ["3", "BSpace"] and pane.query == ""
+    shown = [call for call, _ in pane.calls if call[2] == "display-message"]
+    assert len(shown) == 3                                           # before the digit, after it, after the Backspace
+    assert pane.calls[-1][0][2] == "display-message"                 # that last look is the last command: no key more
+    assert native.box_on(pane.look())[0].unmatched is False          # the other box's list stands again
+    pane.keys = []
+    stopped(ctx, pane, "digit_typed")
+    assert [(one["status"], one["reason"], one.get("digits")) for one in records(ctx)] == [
+        ("calling", None, None), ("not_sent", "digit_typed", 1)]
+
+
+def test_the_emptied_list_that_the_digit_left_is_what_the_look_showed(tmp_path):
+    ctx, pane, item = made(tmp_path, comment=False)
+    seen = []
+
+    def swap(key):
+        if key == "3":
+            pane.options = OPTIONS[:2]
+        if key == "BSpace":                                          # what the gateway saw before it erased
+            seen.append(native.box_on(pane.look())[0])
+    pane.on_key = swap
+    answer(ctx, item, "3")
+    (box_seen,) = seen
+    assert (box_seen.query, box_seen.unmatched, [row.number for row in box_seen.rows]) == ("3", True, [None, None])
+    assert any("No matching options" in line for line in screen(box(QUESTION, [], query="3", comment=False)))
+
+
+@pytest.mark.parametrize("typed", ["z", " ", "33"])
+def test_a_filter_that_holds_anything_but_the_digit_alone_gets_no_backspace(tmp_path, typed):
+    ctx, pane, item = made(tmp_path)
+
+    def swap(key):                                                   # between the look and the key: a hand's own
+        if key == "3":                                               # key in the filter, in a box of two
+            pane.options, pane.query = OPTIONS[:2], typed
+    pane.on_key = swap
+    answer(ctx, item, "3")
+    assert pane.keys == ["3"] and pane.query == typed + "3"          # nothing of it is taken out: it is not ours
+    pane.keys = []
+    stopped(ctx, pane, "digit_typed")
+
+
+@pytest.mark.parametrize("width", [80, 96, 108])
+@pytest.mark.parametrize("comment", [None, False, True])
+def test_a_box_whose_filter_matches_no_option_is_told_as_typed_into_at_once(tmp_path, width, comment):
+    # CC-190 (John's question of 2026-12-14): 34 characters stood in the filter and the list showed no option.
+    # The answer read `the question is not on the session's screen` and was tried 21 times over ten minutes.
+    ctx, pane, item = made(tmp_path, width=width, comment=comment)
+    pane.query = "none-of-these-made-up-options-zzqx"
+    assert any("No matching options" in line for line in pane.shown())
+    answer(ctx, item, "2")
+    assert pane.keys == [] and records(ctx) == []                    # no key, and nothing reached the terminal
+    assert (receipt(ctx)["state"], receipt(ctx)["code"]) == ("undelivered", "typed_into")
+    assert receipt(ctx)["text"] == "Not delivered: something is typed in the box; clear it at the terminal"
+    assert state(ctx) == ("undelivered", None, "not_delivered")      # its tries ended with the first: none follows
+    assert len([call for call, _ in pane.calls if call[2] == "display-message"]) == 1
+    assert pane.query == "none-of-these-made-up-options-zzqx"        # and the filter is as it was
+
+
+def test_a_filter_of_white_space_alone_gets_no_key(tmp_path):
+    ctx, pane, item = made(tmp_path)
+    pane.query = " "                                                 # every option still, and a line that shows none
+    assert not any("type to filter" in line for line in pane.shown())
+    assert sum(f". {one['title']}" in line for one in OPTIONS for line in pane.shown()) == 3
+    answer(ctx, item, "2")
+    stopped(ctx, pane, "typed_into")
+    assert records(ctx) == []
 
 
 def test_another_questions_box_that_takes_the_digit_gets_no_enter(tmp_path):

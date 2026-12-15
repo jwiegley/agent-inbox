@@ -19,7 +19,7 @@ from agent_inbox.vocab import NATIVE_NOT_SENT, REVIEW_ASK, SUBMIT_ANSWERS
 from tests.claudeboxes import dialog, review, screen, tabbed
 from tests.fakes import FakeSources
 from tests.helpers import CTX_NOW, enrol, kept_as, make_ctx, run, stands
-from tests.piboxes import batch_page, batch_review
+from tests.piboxes import batch_page, batch_review, matching
 from tests.piboxes import screen as pi_screen
 from tests.test_claude_answer import FAR_PATH, NAME, Dialog, Reader, said
 from tests.test_claudenative import BASE, CLAUDE_ID, SID, ask, asst, lines, prompt
@@ -422,7 +422,10 @@ class Batch(Pane):
             return ["pi 1.6  ~/work", "", "> Ask me.", "", " ask_user  2 questions"]
         if self.page is None:
             return pi_screen(batch_review(self.drawable(), self.answered(), self.answers, width=self.width))
-        return pi_screen(batch_page(self.drawable(), self.answered(), self.page, selected=self.selected,
+        drawable = self.drawable()
+        question, options = drawable[self.page]                      # the list shows what the filter matches
+        drawable[self.page] = (question, matching(options, self.query))
+        return pi_screen(batch_page(drawable, self.answered(), self.page, selected=self.selected,
                                     width=self.width, query=self.query))
 
     def pick(self, number):
@@ -447,9 +450,9 @@ class Batch(Pane):
             if self.selected < len(options) and not self.query:
                 self.pick(self.selected + 1)
         elif key == "BSpace":
-            self.query = self.query[:-1]
-        elif key in "123456789" and not self.query and int(key) <= len(options):
-            self.selected = int(key) - 1
+            self.query, self.selected = self.query[:-1], 0 if self.query else self.selected
+        elif key in "123456789" and int(key) <= len(matching(self.drawable()[self.page][1], self.query)):
+            self.selected = int(key) - 1                              # only to an option that the list shows
         else:
             self.query, self.selected = self.query + key, 0
 
@@ -532,6 +535,59 @@ def test_a_pi_page_with_something_typed_into_its_filter_gets_no_key(tmp_path):
     assert tap(ctx, "2", PI_ID) == 202
     assert pane.keys == []
     not_sent(ctx, "typed_into")
+
+
+@pytest.mark.parametrize("width", [80, 96, 120])
+def test_a_pi_page_whose_filter_matches_no_option_is_told_as_typed_into_at_once(tmp_path, width):
+    # CC-190: such a page was not read, and its answer said that the screen showed another question, try after try.
+    ctx, pane = made_pi(tmp_path, width=width)
+    pane.query = "zzqx"
+    assert any("No matching options" in line for line in pane.shown())
+    assert tap(ctx, "2", PI_ID) == 202
+    assert pane.keys == [] and records(ctx) == []
+    assert (receipt(ctx)["state"], receipt(ctx)["code"]) == ("undelivered", "typed_into")   # and no try follows
+    assert shape(ctx, PI_ID)[:2] == ("undelivered", None)
+
+
+def test_a_pi_pages_own_digit_that_empties_its_list_is_taken_out_again(tmp_path):
+    ctx, pane = made_pi(tmp_path)
+
+    def fewer(key):                                                  # between the look and the key: two options
+        if key == "3":
+            pane.questions[0] = {**BATCH[0], "options": BATCH[0]["options"][:2]}
+    pane.on_key = fewer
+    assert tap(ctx, "3", PI_ID) == 202
+    assert pane.keys == ["3", "BSpace"] and pane.query == "" and pane.page == 0
+    not_sent(ctx, "digit_typed")
+
+
+def test_a_digit_that_lands_on_another_page_of_the_batch_is_taken_out_of_that_pages_filter(tmp_path):
+    ctx, pane = made_pi(tmp_path)
+
+    def turned(key):                                                 # between the look and the key: the first
+        if key == "3":                                               # question answered at the terminal, and the
+            pane.pick(1)                                             # page of two options takes the digit as text
+    pane.on_key = turned
+    assert tap(ctx, "3", PI_ID) == 202
+    assert pane.page == 1 and pane.keys == ["3", "BSpace"] and pane.query == ""
+    not_sent(ctx, "digit_typed")
+    pane.keys.clear()
+    pane.on_key = None
+    pane.query = "z"                                                 # and a page whose filter holds another's text
+    assert native._filter_of(pane.look()) == "z"                     # is read, whichever page it is, and left alone
+
+
+def test_a_pi_pages_filter_that_holds_more_than_the_digit_gets_no_backspace(tmp_path):
+    ctx, pane = made_pi(tmp_path)
+
+    def typed(key):
+        if key == "3":
+            pane.pick(1)
+            pane.query = "z"
+    pane.on_key = typed
+    assert tap(ctx, "3", PI_ID) == 202
+    assert pane.keys == ["3"] and pane.query == "z3"
+    not_sent(ctx, "digit_typed")
 
 
 def test_a_pi_enter_that_does_not_turn_the_page_is_uncertain(tmp_path):

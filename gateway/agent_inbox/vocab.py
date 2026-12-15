@@ -174,7 +174,9 @@ NATIVE_NOT_SENT = {
     "scrolled": "Not sent: the session's terminal is scrolled back",
     "no_box": "Not sent: the question is not on the session's screen",
     "other_box": "Not sent: the screen shows another question",
-    "typed_into": "Not sent: something is typed in the question's box",
+    # words in the box's filter, in the row or the editor of a typed answer, or a comment turned on: they are
+    # cleared at the terminal, or the question finished there, and no try is made again meanwhile (CC-190)
+    "typed_into": "Not sent: something is typed in the box; clear it at the terminal",
     "wrong_row": "Not sent: the pointer did not reach the option; a digit was typed",
     "digit_typed": "Not sent: the box could not be checked; a digit may have been typed",
     # the digit that proves a box live moved the pointer off the option meant, and the answer stopped after it
@@ -347,10 +349,12 @@ NOT_DELIVERED: dict[str, str] = {
 }
 NOT_DELIVERED_PLAIN = "nothing was sent"
 # C8.21: the causes that no waiting mends, or under which nothing is typed again unseen: the answer is not tried
-# again, and its notice is raised at once.
+# again, and its notice is raised at once. `typed_into` is one since CC-190: what is typed in a question's box
+# stays there until someone at the terminal clears it, and a try that came the moment he had would type under
+# his hands, as `boxes_checked` has it.
 NOT_DELIVERED_FINAL = frozenset({"at_terminal", "draft_mismatch", "text_left", "label_mismatch", "copy_lacks_r1",
                                  "always_allow", "no_text_path", "at_editor", "boxes_left", "box_unseen",
-                                 "boxes_checked", "dialog_moved"})
+                                 "boxes_checked", "dialog_moved", "typed_into"})
 # C11.0's `held` lines without their title, keyed by the held receipt's code as RECEIPTS is: a strip for a Positron
 # item, whose title no stored or pushed form carries (C1.6; the ruling self3140-5), and for an item whose asker has
 # none to show.

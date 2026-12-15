@@ -20,6 +20,20 @@ def wrapped(text, width):
     return textwrap.wrap(text, max(1, width), break_long_words=True) or [""]
 
 
+def matching(options, query):
+    """`fuzzyFilter` (pi-tui's `fuzzy.js`) as far as a test needs it: the `options`, each a title and a description
+    or None, that `query` matches, in their order: every word of it found letter after letter, in that order and
+    whatever the case, in the title and the description; all of them for a query of white space alone. The list
+    shows those, numbered anew from 1."""
+    words = query.lower().replace("/", " ").split()
+
+    def found(word, text):
+        rest = iter(text)
+        return all(letter in rest for letter in word)
+    return [(title, description) for title, description in options
+            if all(found(word, f"{title} {description or ''}".lower()) for word in words)]
+
+
 def rows_of(options, selected, width, *, freeform=True, comment=None, max_rows=None, hide=False):
     """`renderSingleSelectRows`: the rows of the list, the window about the selected one where they do not fit."""
     width = max(12, width)
@@ -64,9 +78,12 @@ def box(question, options, *, selected=0, width=80, query="", comment=None, free
     description or None; `selected` the row the pointer is on, from 0; a wide box is drawn in two columns, as
     the box itself chooses; `query` what was typed into the filter; `comment` the comment row's
     state, None for none; `indent` put before every line, as an overlay's box stands in from the left; `keys` the
-    words of its line of keys. `opened` is the rows of the pane where the box's context was opened (ctrl+e): the
-    box is then the height-limited one (`renderOverlayLayout`; CC-183), its prompt cut to what room it has, its
-    list within a budget of rows and its keys right under the list, on two lines at the most."""
+    words of its line of keys. `options` are the ones that the list SHOWS: for a `query` that matches none
+    (`matching`) there are none, and the list then says so, with the comment's row and the typed answer's under
+    that line where the box has them (`buildListLines`). `opened` is the rows of the pane where the box's context
+    was opened (ctrl+e): the box is then the height-limited one (`renderOverlayLayout`; CC-183), its prompt cut
+    to what room it has, its list within a budget of rows and its keys right under the list, on two lines at the
+    most."""
     inner = width - 4
     prompt = [" " + line for line in wrapped(question, inner - 2)]
     if context is not None:
@@ -97,9 +114,11 @@ def box(question, options, *, selected=0, width=80, query="", comment=None, free
     def listed(list_width, hide):
         head = ["Filter: " + (query or "type to filter")]
         if query and not options:
-            return head + ["No matching options"]
+            head.append("No matching options")
+            if comment is None and not freeform:
+                return head[:max_rows]                             # no row at all: the two lines alone
         return (head + rows_of(options, selected, list_width, freeform=freeform, comment=comment,
-                               max_rows=max(1, max_rows - 1), hide=hide))[:max_rows]
+                               max_rows=max(1, max_rows - len(head)), hide=hide))[:max_rows]
     if split:
         left = max(32, min(math.floor((inner - 3) * 0.42), inner - 3 - 28))
         mode, chosen = listed(left, True), options[selected] if selected < len(options) else None

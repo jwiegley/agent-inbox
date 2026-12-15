@@ -15,7 +15,9 @@ the session's lock, which every executor shares:
 2. **The session's terminal is looked at** (`Terminal.look`): the pane of the catalog's `tmux_session`, by one
    tmux command, here or over ssh. Not in a mode of tmux's own, and showing pi-ask-user's box for this question,
    with its opening words and its options under their numbers, nothing typed into its filter and no comment turned
-   on (`pibox.read_box`, `pibox.fits`). Anything else sends nothing. The look names the pane by its own id
+   on (`pibox.read_box`, `pibox.fits`). Anything else sends nothing. A box whose filter holds text is told as
+   that (`typed_into`), also where the text matches no option and the list shows none (CC-190), and is not
+   tried again: nothing changes there until someone clears it. The look names the pane by its own id
    (`#{pane_id}`), and every later look and key is aimed at that pane, whatever pane the session's window makes
    active meanwhile.
 3. **The option is chosen by its digit, and the box is proved live by it.** pi-ask-user's own handler moves the
@@ -28,8 +30,9 @@ the session's lock, which every executor shares:
    digit is sent first and the pointer seen there. A call of one option cannot prove it, and is not answered from
    the inbox. After each digit the screen is read again, and Enter may follow only where the box is still this
    question's and its pointer is on the option meant. Where it is not, nothing more is sent, but for one
-   Backspace where the box shows the digit as its filter's whole text, which is how the digit lands in a box of
-   fewer options; and the answer then says that a digit was typed, and, where the proving digit left the pointer
+   Backspace where the screen shows the digit as a filter's whole text, which is how the digit lands in a list
+   that shows fewer options, and which empties that list (`_point`; CC-190); and the answer then says that a
+   digit was typed, and, where the proving digit left the pointer
    on another option than it stood on, which option: no further digit is sent to put it back. Escape and Ctrl-C
    are never sent.
 4. **The record is read again before Enter**, since a screen cannot tell this call's box from the same question
@@ -142,7 +145,7 @@ from agent_inbox.ids import TMUX_NAME, TMUX_SOCKET
 from agent_inbox.executors import claudebox, pibox
 from agent_inbox.launch import development_env
 from agent_inbox.lifecycle import close, reopen
-from agent_inbox.logrule import log_event
+from agent_inbox.logrule import READS, log_event
 from agent_inbox.model import SELECT_MANY, answer_key, answers_whole
 from agent_inbox.formsteps import Progress, write_form
 from agent_inbox.readers import claudenative, pinative
@@ -343,11 +346,14 @@ _SEEN_ONLY = ("menu_closed", "dialog_closed")
 
 
 class _Stop(Exception):
-    """The answer ends here, with nothing more sent: `outcome`, and for `not_sent` the key of its line."""
+    """The answer ends here, with nothing more sent: `outcome`, and for `not_sent` the key of its line. `blind`
+    says that it ends at the record, read again before Enter and no longer showing the call, whatever the screen
+    showed: the stop's line of the log says so, since that stop takes the line of a key that was not seen
+    (`_Way.blind`; CC-191)."""
 
-    def __init__(self, outcome: str, why: str | None = None) -> None:
+    def __init__(self, outcome: str, why: str | None = None, *, blind: bool = False) -> None:
         super().__init__(outcome)
-        self.outcome, self.why = outcome, why
+        self.outcome, self.why, self.blind = outcome, why, blind
 
 
 # The terminal.
@@ -499,20 +505,26 @@ class Terminal:
         self.digits = 0
         self.arrows = 0
         self.typed = 0  # the characters of John's own words that were typed (C8.19)
-        self.erased = 0  # and the Backspaces sent to take them out again
+        self.erased = 0  # the Backspaces sent: to take those out again, and the one that takes a digit back
+        # Whether the one look after the Backspace that took a digit back showed a filter that holds nothing
+        # (`_point`; CC-191): None while no such Backspace was sent.
+        self.cleared: bool | None = None
         self.pointer: int | None = None  # the option that the pointer was last seen on, in this question's box
         # A Pi box's comment row (CC-184): None while no look has said anything of one; OWED once a look showed
         # the call's box with a comment's row that its window hides (`pibox.UNSEEN`), whose state must be seen
         # before an Enter; SEEN_OFF once a look showed the row unticked.
         self.comment: str | None = None
+        self.last: list[str] | None = None  # the last look's lines, None for none yet and for one that failed
 
     def _seen(self, screen: list[str] | None) -> list[str] | None:
         """`screen`, a look's lines, where its flags name a pane: the pane, for the first of them, and the same
-        pane after it. None for a look that failed, and for one that names none or another."""
+        pane after it. None for a look that failed, and for one that names none or another. Either is kept as the
+        last look (`last`), for the line of a stop (`looked`)."""
         flags = screen[0].split() if screen else []
         if len(flags) != 3 or PANE_ID.fullmatch(flags[2]) is None or self._pane not in (None, flags[2]):
+            self.last = None
             return None
-        self._pane = flags[2]
+        self._pane, self.last = flags[2], screen
         return screen
 
     async def look(self) -> list[str] | None:
@@ -581,9 +593,10 @@ class Terminal:
         return await self.look()
 
     async def erase(self) -> None:
-        """Send one Backspace."""
+        """Send one Backspace, and count it."""
         if self._pane is None:
             return
+        self.erased += 1
         if self._destination is not None:
             await self._step("erase")
         else:
@@ -658,6 +671,44 @@ def box_on(screen: list[str] | None, read=pibox.read_box) -> tuple[object | None
         return None, why
     box = read([line.rstrip() for line in screen[1:]])
     return (box, None) if box is not None else (None, "no_box")
+
+
+def looked(terminal: Terminal, word: Callable[[list[str]], str] | None) -> dict:
+    """What a stopped answer's line of the log says of the LAST look that the answer had (`Terminal.last`;
+    CC-191): `read`, the reader's verdict of it, a word of `logrule.READS`, which `word` gives of a screen's
+    lines where the look shows one that may be read, None where the answer had no call to read it by; `rows`,
+    the pane's rows by the look's own lines; and `cols`, the width of pi-ask-user's frame on it, which is its
+    pane's, None where it shows none. Words and counts, and never a word of the screen's. The fields say what
+    stood there when the answer stopped: `other_box` and `digit_typed` do not say whether a frame stood unread,
+    showed other options, or was gone. A reader that fails at it costs the stop nothing: `read` is then None."""
+    screen = terminal.last
+    why = unseen(screen)
+    if why == "no_terminal":
+        return {"read": "no_look", "cols": None, "rows": None}
+    lines = [line.rstrip() for line in screen[1:]]
+    try:
+        read = "scrolled" if why is not None else None if word is None else word(lines)
+        cols = pibox.frame_width(lines)
+    except Exception as error:
+        log_event("native.read_unsaid", error=type(error).__name__.lower())
+        read, cols = None, None
+    return {"read": read if read in READS else None, "cols": cols, "rows": len(lines)}
+
+
+def _pi_read(lines: list[str], asked: Asked) -> str:
+    """The reader's verdict of a screen's `lines` for the box of the call `asked`, of one question (`looked`)."""
+    box = pibox.read_box(lines)
+    if box is None:
+        return "editor" if pibox.read_editor(lines) is not None else \
+            "unread_frame" if pibox.frame_width(lines) is not None else "no_frame"
+    return pibox.fits(box, asked) or "fits"
+
+
+def _claude_read(lines: list[str], asked: claudenative.Asked) -> str:
+    """The same for Claude Code's dialog of one question, which has no frame to stand unread: a dialog that is
+    read, or none."""
+    box = claudebox.read_box(lines)
+    return "no_frame" if box is None else claudebox.fits(box, asked.questions[0]) or "fits"
 
 
 def pi_editor(screen: list[str] | None, asked: Asked) -> str | None:
@@ -818,7 +869,7 @@ async def _send(ctx: Context, item: dict, answer: dict) -> dict:
         from agent_inbox.executors import nativeform  # which builds on this module
         return await nativeform.send_step(ctx, item, answer, session, terminal, destination)
     way = _CLAUDE if session.tool == "claude" else _PI
-    called, stood, wanted = False, None, None
+    called, stood, wanted, asked = False, None, None, None
     try:
         async with ctx.locks.lock(session.id):
             if not _unsettled(ctx.db, item["id"], answer):
@@ -848,7 +899,7 @@ async def _send(ctx: Context, item: dict, answer: dict) -> dict:
             # The screen cannot tell this call's box from the same question asked again: the record can.
             reading, _ = await read_now(ctx, session, destination)
             if reading.state != "pending" or reading.asked.call_id != asked.call_id:
-                raise _Stop(_NOT_SENT, way.blind)
+                raise _Stop(_NOT_SENT, way.blind, blind=True)
             await terminal.enter()
             outcome = await _confirmed(ctx, session, destination, asked, wanted, way.said)
     except _Stop as stop:
@@ -859,7 +910,9 @@ async def _send(ctx: Context, item: dict, answer: dict) -> dict:
                 and terminal.pointer not in way.unnamed(stood, wanted):
             why, pointer = way.moved, terminal.pointer
         log_event("native.stopped", target=item["id"], answer=answer["answer_id"], outcome=stop.outcome,
-                  cause=why, digits=terminal.digits, arrows=terminal.arrows)
+                  cause=why, digits=terminal.digits, arrows=terminal.arrows, erased=terminal.erased,
+                  cleared=terminal.cleared, step=None, blind=stop.blind,
+                  **looked(terminal, None if asked is None else lambda lines: way.read(lines, asked)))
         return _write(ctx, item["id"], answer, stop.outcome, ctx.clock.now(), why=why, pointer=pointer,
                       digits=terminal.digits if called else None, arrows=way.arrows(terminal))
     return _write(ctx, item["id"], answer, outcome, ctx.clock.now(), digits=terminal.digits,
@@ -1016,12 +1069,24 @@ async def _peek(terminal: Terminal, asked: Asked, read=pibox.read_box) -> None:
 
 async def _point(terminal: Terminal, asked: Asked, number: int, read=pibox.read_box) -> None:
     """Send the digit of the option `number`, and see the pointer on it in this question's box, within LOOKS_MOST
-    looks SETTLE_S apart; or stop `not_sent`, having taken the digit out of a filter that shows it alone:
-    `wrong_row` where the box is this question's still and its pointer is elsewhere, and `digit_typed` where the
-    box is another, is gone, or could not be looked at, so that where the digit went is not known."""
+    looks SETTLE_S apart; or stop `not_sent`, having taken the digit out of a filter that shows it alone
+    (`_filter_of`; CC-190): `wrong_row` where the box is this question's still and its pointer is elsewhere, and
+    `digit_typed` where the box is another, is gone, or could not be looked at, so that where the digit went is
+    not known.
+
+    The one Backspace goes only where the last look shows a filter whose line holds this digit and nothing else
+    that a screen can show, which is the gateway's own: it sent the digit after a look that showed the filter
+    empty. That is the box of this question or of another, and a batch's page whichever it is, its list emptied by
+    the digit or not: the digit is typed text wherever the list shows fewer options than it when the key lands
+    (`pibox`, "A filter that matches no option"). A filter that shows anything else is left as it is.
+
+    What the line cannot show is white space after the digit, as a hand's Space within the settle leaves: the
+    Backspace then takes the space, and the digit stays. So ONE look follows the Backspace, for the record alone
+    (`Terminal.cleared`, the stop's line of the log; CC-191): whether the filter then holds nothing. No second
+    Backspace is sent whatever it shows, and the stop is `digit_typed` either way."""
     digit = str(number)
     screen = await terminal.digit(digit)
-    box = None
+    box, held = None, None
     for look in range(LOOKS_MOST):
         if look:
             await asyncio.sleep(SETTLE_S)
@@ -1031,11 +1096,25 @@ async def _point(terminal: Terminal, asked: Asked, number: int, read=pibox.read_
             terminal.pointer = box.highlighted()
             if terminal.pointer == number:
                 return
-        if box is not None and box.query:
+        held = _filter_of(screen)
+        if held:
             break  # the digit went into a filter: no later look shows the pointer on the option
-    if box is not None and box.query == digit:
+    if held == digit:
         await terminal.erase()
+        await asyncio.sleep(SETTLE_S)
+        terminal.cleared = _filter_of(await terminal.look()) == ""
     raise _Stop(_NOT_SENT, "wrong_row" if box is not None and _pi_fits(terminal, box, asked) else "digit_typed")
+
+
+def _filter_of(screen: list[str] | None) -> str | None:
+    """What the filter of pi-ask-user's list on `screen`, a look's lines, holds: of the box of one question, or of
+    the page that a batch shows, whichever question's it is; the empty text for a filter that holds nothing. None
+    where the screen shows no such list that can be read."""
+    box, _ = box_on(screen, pibox.read_box)
+    if box is None:
+        batch, _ = box_on(screen, pibox.read_batch)
+        box = None if batch is None else batch.box
+    return None if box is None else box.query
 
 
 def _pi_fits(terminal: Terminal, box: pibox.Box, asked: Asked) -> bool:
@@ -1148,8 +1227,8 @@ class _Way:
     pointer to the option and prove the box live; `said`, what the record says came of the call; `blind`, the
     line of an answer stopped after its keys because the record no longer shows the call; `moved`, the line that
     names where a key left the pointer, and `unnamed`, where it names none, of the row that the pointer stood
-    on and the one meant; and `arrows`, the count of arrows that the audit keeps, None for a tool that sends
-    none."""
+    on and the one meant; `arrows`, the count of arrows that the audit keeps, None for a tool that sends
+    none; and `read`, the reader's verdict of a screen for the line of a stop (`looked`)."""
     read_box: Callable
     shown: Callable
     unfit: Callable
@@ -1159,12 +1238,13 @@ class _Way:
     moved: str
     unnamed: Callable
     arrows: Callable
+    read: Callable
 
 
 _PI = _Way(pibox.read_box, _pi_shown, _pi_unfit, _choose, _pi_said, "digit_typed", "moved",
-           lambda stood, wanted: (None, stood, wanted), lambda terminal: terminal.arrows or None)
+           lambda stood, wanted: (None, stood, wanted), lambda terminal: terminal.arrows or None, _pi_read)
 _CLAUDE = _Way(claudebox.read_box, _claude_shown, _claude_unfit, _walk, _claude_said, "arrow_sent", "arrow_moved",
-               lambda stood, wanted: (None, stood), lambda terminal: terminal.arrows)
+               lambda stood, wanted: (None, stood), lambda terminal: terminal.arrows, _claude_read)
 
 
 # What is written.

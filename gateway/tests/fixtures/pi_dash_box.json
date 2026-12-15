@@ -1,0 +1,303 @@
+{
+ "about": [
+  "Real screens of a Pi with pi-ask-user under the scripted provider (CC-183), made by tests/fixtures/record_pi_tall_box.py: a question's box whose options' titles hold the dashes of U+2010 to U+2015, each drawn one cell wide, so that the line down the middle of a wide box stands at one place in every line's text (CC-190). Each run is the pane's size, columns by rows, and its lines as tmux captures them, their trailing spaces taken off.",
+  "pi 1.10.0, pi-ask-user 0.17.2; Pi's settings its defaults (tuiMode fullscreen), its foot two lines."
+ ],
+ "asked": {
+  "dashes": {
+   "question": "Which fixture store shall the notes go to, of these six?",
+   "options": [
+    {
+     "title": "Now \u2014 keep the store",
+     "description": "The em dash, U+2014."
+    },
+    {
+     "title": "Later \u2013 move the store",
+     "description": "The en dash, U+2013."
+    },
+    {
+     "title": "A two\u2010store plan"
+    },
+    {
+     "title": "A non\u2011breaking plan"
+    },
+    {
+     "title": "Store 1\u20122 of the fixture"
+    },
+    {
+     "title": "Neither \u2015 keep the flat file"
+    }
+   ]
+  }
+ },
+ "runs": {
+  "dashes": {
+   "about": "108x40: six titles, a dash in each, in a wide box",
+   "size": [
+    108,
+    40
+   ],
+   "screen": [
+    " \u2588\u2580 \u2588 escape interrupt \u00b7 ctrl+c/ctrl+d clear/exit \u00b7 / commands \u00b7 ! bash \u00b7 ctrl+o more",
+    " Press ctrl+o to show full startup help and loaded resources.",
+    "",
+    " Pi can explain its own features and look up its docs. Ask it how to use or extend Pi.",
+    "",
+    "[Extensions]",
+    "  ask_user_faux.ts, pi-ask-user",
+    "",
+    " This project is not trusted. Project .pi resources and packages are ignored. Use /trust to save a trust",
+    " decision, then restart pi.",
+    "",
+    "",
+    " Ask me.",
+    "",
+    "",
+    "",
+    " ask_user Which fixture store shall the notes go to, of these six?",
+    "   6 option(s): Now \u2014 keep the store, Later \u2013 move the store, A two\u2010store plan, A non\u2011breaking plan, Store",
+    " 1\u20122 of the fixture, Neither \u2015 keep the flat file",
+    " Waiting for user input...",
+    "",
+    "",
+    "\u256d\u2500 ask_user \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
+    "\u2502  Which fixture store shall the notes go to, of these six?                                                \u2502",
+    "\u2502                                                                                                          \u2502",
+    "\u2502 Filter: type to filter                     \u2502 Now \u2014 keep the store                                        \u2502",
+    "\u2502 \u2192 1. Now \u2014 keep the store                  \u2502                                                             \u2502",
+    "\u2502   2. Later \u2013 move the store                \u2502 The em dash, U+2014.                                        \u2502",
+    "\u2502   3. A two\u2010store plan                      \u2502                                                             \u2502",
+    "\u2502   4. A non\u2011breaking plan                   \u2502 \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 \u2502",
+    "\u2502   5. Store 1\u20122 of the fixture              \u2502                                                             \u2502",
+    "\u2502   6. Neither \u2015 keep the flat file          \u2502 Press Enter to select this option.                          \u2502",
+    "\u2502     Type something. \u2014 Enter a custom       \u2502                                                             \u2502",
+    "\u2502     response                               \u2502                                                             \u2502",
+    "\u2502                                                                                                          \u2502",
+    "\u2502  type filter \u2022 backspace/shift+backspace erase \u2022 \u2191\u2193 navigate \u2022 enter select \u2022 esc clear/cancel \u2022 ctrl+c  \u2502",
+    "\u2502  cancel                                                                                                  \u2502",
+    "\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 v0.17.2 \u2500\u256f",
+    "/Users/dev/scratch/proj",
+    "\u219394 W2.3k CH0.0% 1.2%/200k (auto)                                                                     faux-1"
+   ]
+  },
+  "dashes-digit-2": {
+   "about": "after the digit 2",
+   "size": [
+    108,
+    40
+   ],
+   "screen": [
+    " \u2588\u2580 \u2588 escape interrupt \u00b7 ctrl+c/ctrl+d clear/exit \u00b7 / commands \u00b7 ! bash \u00b7 ctrl+o more",
+    " Press ctrl+o to show full startup help and loaded resources.",
+    "",
+    " Pi can explain its own features and look up its docs. Ask it how to use or extend Pi.",
+    "",
+    "[Extensions]",
+    "  ask_user_faux.ts, pi-ask-user",
+    "",
+    " This project is not trusted. Project .pi resources and packages are ignored. Use /trust to save a trust",
+    " decision, then restart pi.",
+    "",
+    "",
+    " Ask me.",
+    "",
+    "",
+    "",
+    " ask_user Which fixture store shall the notes go to, of these six?",
+    "   6 option(s): Now \u2014 keep the store, Later \u2013 move the store, A two\u2010store plan, A non\u2011breaking plan, Store",
+    " 1\u20122 of the fixture, Neither \u2015 keep the flat file",
+    " Waiting for user input...",
+    "",
+    "",
+    "\u256d\u2500 ask_user \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
+    "\u2502  Which fixture store shall the notes go to, of these six?                                                \u2502",
+    "\u2502                                                                                                          \u2502",
+    "\u2502 Filter: type to filter                     \u2502 Later \u2013 move the store                                      \u2502",
+    "\u2502   1. Now \u2014 keep the store                  \u2502                                                             \u2502",
+    "\u2502 \u2192 2. Later \u2013 move the store                \u2502 The en dash, U+2013.                                        \u2502",
+    "\u2502   3. A two\u2010store plan                      \u2502                                                             \u2502",
+    "\u2502   4. A non\u2011breaking plan                   \u2502 \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 \u2502",
+    "\u2502   5. Store 1\u20122 of the fixture              \u2502                                                             \u2502",
+    "\u2502   6. Neither \u2015 keep the flat file          \u2502 Press Enter to select this option.                          \u2502",
+    "\u2502     Type something. \u2014 Enter a custom       \u2502                                                             \u2502",
+    "\u2502     response                               \u2502                                                             \u2502",
+    "\u2502                                                                                                          \u2502",
+    "\u2502  type filter \u2022 backspace/shift+backspace erase \u2022 \u2191\u2193 navigate \u2022 enter select \u2022 esc clear/cancel \u2022 ctrl+c  \u2502",
+    "\u2502  cancel                                                                                                  \u2502",
+    "\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 v0.17.2 \u2500\u256f",
+    "/Users/dev/scratch/proj",
+    "\u219394 W2.3k CH0.0% 1.2%/200k (auto)                                                                     faux-1"
+   ]
+  },
+  "dashes-digit-6": {
+   "about": "after the digit 6",
+   "size": [
+    108,
+    40
+   ],
+   "screen": [
+    " \u2588\u2580 \u2588 escape interrupt \u00b7 ctrl+c/ctrl+d clear/exit \u00b7 / commands \u00b7 ! bash \u00b7 ctrl+o more",
+    " Press ctrl+o to show full startup help and loaded resources.",
+    "",
+    " Pi can explain its own features and look up its docs. Ask it how to use or extend Pi.",
+    "",
+    "[Extensions]",
+    "  ask_user_faux.ts, pi-ask-user",
+    "",
+    " This project is not trusted. Project .pi resources and packages are ignored. Use /trust to save a trust",
+    " decision, then restart pi.",
+    "",
+    "",
+    " Ask me.",
+    "",
+    "",
+    "",
+    " ask_user Which fixture store shall the notes go to, of these six?",
+    "   6 option(s): Now \u2014 keep the store, Later \u2013 move the store, A two\u2010store plan, A non\u2011breaking plan, Store",
+    " 1\u20122 of the fixture, Neither \u2015 keep the flat file",
+    " Waiting for user input...",
+    "",
+    "",
+    "\u256d\u2500 ask_user \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
+    "\u2502  Which fixture store shall the notes go to, of these six?                                                \u2502",
+    "\u2502                                                                                                          \u2502",
+    "\u2502 Filter: type to filter                     \u2502 Neither \u2015 keep the flat file                                \u2502",
+    "\u2502   1. Now \u2014 keep the store                  \u2502                                                             \u2502",
+    "\u2502   2. Later \u2013 move the store                \u2502 No additional details provided for this option.             \u2502",
+    "\u2502   3. A two\u2010store plan                      \u2502                                                             \u2502",
+    "\u2502   4. A non\u2011breaking plan                   \u2502 \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 \u2502",
+    "\u2502   5. Store 1\u20122 of the fixture              \u2502                                                             \u2502",
+    "\u2502 \u2192 6. Neither \u2015 keep the flat file          \u2502 Press Enter to select this option.                          \u2502",
+    "\u2502     Type something. \u2014 Enter a custom       \u2502                                                             \u2502",
+    "\u2502     response                               \u2502                                                             \u2502",
+    "\u2502                                                                                                          \u2502",
+    "\u2502  type filter \u2022 backspace/shift+backspace erase \u2022 \u2191\u2193 navigate \u2022 enter select \u2022 esc clear/cancel \u2022 ctrl+c  \u2502",
+    "\u2502  cancel                                                                                                  \u2502",
+    "\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 v0.17.2 \u2500\u256f",
+    "/Users/dev/scratch/proj",
+    "\u219394 W2.3k CH0.0% 1.2%/200k (auto)                                                                     faux-1"
+   ]
+  },
+  "dashes-96": {
+   "about": "96x30: the same, the list narrower",
+   "size": [
+    96,
+    30
+   ],
+   "screen": [
+    "",
+    "",
+    " Ask me.",
+    "",
+    "",
+    "",
+    " ask_user Which fixture store shall the notes go to, of these six?",
+    "   6 option(s): Now \u2014 keep the store, Later \u2013 move the store, A two\u2010store plan, A non\u2011breaking",
+    " plan, Store 1\u20122 of the fixture, Neither \u2015 keep the flat file",
+    " Waiting for user input...",
+    "",
+    "",
+    "\u256d\u2500 ask_user \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
+    "\u2502  Which fixture store shall the notes go to, of these six?                                    \u2502",
+    "\u2502                                                                                              \u2502",
+    "\u2502 Filter: type to filter                \u2502 Neither \u2015 keep the flat file                         \u2502",
+    "\u2502   1. Now \u2014 keep the store             \u2502                                                      \u2502",
+    "\u2502   2. Later \u2013 move the store           \u2502 No additional details provided for this option.      \u2502",
+    "\u2502   3. A two\u2010store plan                 \u2502                                                      \u2502",
+    "\u2502   4. A non\u2011breaking plan              \u2502 \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 \u2502",
+    "\u2502   5. Store 1\u20122 of the fixture         \u2502                                                      \u2502",
+    "\u2502 \u2192 6. Neither \u2015 keep the flat file     \u2502 Press Enter to select this option.                   \u2502",
+    "\u2502     Type something. \u2014 Enter a custom  \u2502                                                      \u2502",
+    "\u2502     response                          \u2502                                                      \u2502",
+    "\u2502                                                                                              \u2502",
+    "\u2502  type filter \u2022 backspace/shift+backspace erase \u2022 \u2191\u2193 navigate \u2022 enter select \u2022 esc            \u2502",
+    "\u2502  clear/cancel \u2022 ctrl+c cancel                                                                \u2502",
+    "\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 v0.17.2 \u2500\u256f",
+    "/Users/dev/scratch/proj",
+    "\u219394 W2.3k CH0.0% 1.2%/200k (auto)                                                         faux-1"
+   ]
+  },
+  "dashes-160": {
+   "about": "160x40",
+   "size": [
+    160,
+    40
+   ],
+   "screen": [
+    "",
+    " \u2580\u2580\u2588  v1.10.0",
+    " \u2588\u2580 \u2588 escape interrupt \u00b7 ctrl+c/ctrl+d clear/exit \u00b7 / commands \u00b7 ! bash \u00b7 ctrl+o more",
+    " Press ctrl+o to show full startup help and loaded resources.",
+    "",
+    " Pi can explain its own features and look up its docs. Ask it how to use or extend Pi.",
+    "",
+    "[Extensions]",
+    "  ask_user_faux.ts, pi-ask-user",
+    "",
+    " This project is not trusted. Project .pi resources and packages are ignored. Use /trust to save a trust decision, then restart pi.",
+    "",
+    "",
+    " Ask me.",
+    "",
+    "",
+    "",
+    " ask_user Which fixture store shall the notes go to, of these six?",
+    "   6 option(s): Now \u2014 keep the store, Later \u2013 move the store, A two\u2010store plan, A non\u2011breaking plan, Store 1\u20122 of the fixture, Neither \u2015 keep the flat file",
+    " Waiting for user input...",
+    "",
+    "",
+    "",
+    "",
+    "\u256d\u2500 ask_user \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
+    "\u2502  Which fixture store shall the notes go to, of these six?                                                                                                    \u2502",
+    "\u2502                                                                                                                                                              \u2502",
+    "\u2502 Filter: type to filter                                           \u2502 Neither \u2015 keep the flat file                                                              \u2502",
+    "\u2502   1. Now \u2014 keep the store                                        \u2502                                                                                           \u2502",
+    "\u2502   2. Later \u2013 move the store                                      \u2502 No additional details provided for this option.                                           \u2502",
+    "\u2502   3. A two\u2010store plan                                            \u2502                                                                                           \u2502",
+    "\u2502   4. A non\u2011breaking plan                                         \u2502 \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500          \u2502",
+    "\u2502   5. Store 1\u20122 of the fixture                                    \u2502                                                                                           \u2502",
+    "\u2502 \u2192 6. Neither \u2015 keep the flat file                                \u2502 Press Enter to select this option.                                                        \u2502",
+    "\u2502     Type something. \u2014 Enter a custom response                    \u2502                                                                                           \u2502",
+    "\u2502                                                                                                                                                              \u2502",
+    "\u2502  type filter \u2022 backspace/shift+backspace erase \u2022 \u2191\u2193 navigate \u2022 enter select \u2022 esc clear/cancel \u2022 ctrl+c cancel                                               \u2502",
+    "\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 v0.17.2 \u2500\u256f",
+    "/Users/dev/scratch/proj",
+    "\u219394 W2.3k CH0.0% 1.2%/200k (auto)                                                                                                                         faux-1"
+   ]
+  },
+  "dashes-narrow": {
+   "about": "80x24: the list has the box's width",
+   "size": [
+    80,
+    24
+   ],
+   "screen": [
+    "   6 option(s): Now \u2014 keep the store, Later \u2013 move the store, A two\u2010store plan,",
+    " A non\u2011breaking plan, Store 1\u20122 of the fixture, Neither \u2015 keep the flat file",
+    " Waiting for user input...",
+    "",
+    "",
+    "\u256d\u2500 ask_user \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
+    "\u2502  Which fixture store shall the notes go to, of these six?                    \u2502",
+    "\u2502                                                                              \u2502",
+    "\u2502 Filter: type to filter                                                       \u2502",
+    "\u2502   1. Now \u2014 keep the store                                                    \u2502",
+    "\u2502       The em dash, U+2014.                                                   \u2502",
+    "\u2502   2. Later \u2013 move the store                                                  \u2502",
+    "\u2502       The en dash, U+2013.                                                   \u2502",
+    "\u2502   3. A two\u2010store plan                                                        \u2502",
+    "\u2502   4. A non\u2011breaking plan                                                     \u2502",
+    "\u2502   5. Store 1\u20122 of the fixture                                                \u2502",
+    "\u2502 \u2192 6. Neither \u2015 keep the flat file                                            \u2502",
+    "\u2502     Type something. \u2014 Enter a custom response                                \u2502",
+    "\u2502                                                                              \u2502",
+    "\u2502  type filter \u2022 backspace/shift+backspace erase \u2022 \u2191\u2193 navigate \u2022 enter select  \u2502",
+    "\u2502  \u2022 esc clear/cancel \u2022 ctrl+c cancel                                          \u2502",
+    "\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 v0.17.2 \u2500\u256f",
+    "/Users/dev/scratch/proj",
+    "\u219394 W2.3k CH0.0% 1.2%/200k (auto)                                         faux-1"
+   ]
+  }
+ }
+}
