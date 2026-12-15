@@ -102,7 +102,9 @@ from the first look to the review's proof. Before each question, as before a ste
   by what was kept when it was entered: the option's label, the labels of the boxes joined, his words with
   their mark (`_holds`). So a try that follows a stop goes on from the question where the dialog stands and
   types none twice, and a dialog that stands anywhere else, or holds another answer, gets no key: the kept step
-  is put where the dialog is, and the answer ends `other_step`.
+  is put where the dialog is, and the answer ends `other_step`. Within one try every question entered is at a
+  later step than the one before it: a dialog that a proved question leaves at that question or before it, as
+  Tab at the terminal brings one back, gets no key more, so that the try ends by its own rule.
 
 Then the question's own keys, the record read again, Enter and the screen's proof, each as above. What was proved
 is written at once, with what the answer begins next, in one transaction (`native.stepped`): the kept step, the
@@ -798,6 +800,7 @@ async def send_form(ctx: Context, item: dict, answer: dict, session: Session, de
     a question and a last one for the review, and it ends as a step ends, by the same write (`native._write`):
     the review's `recorded`; `uncertain` after an Enter that was not proved; `other_step`, the item put where the
     dialog is; and every stop that sent nothing more, kept for another try or ended as its cause has it (C8.21).
+    Its rounds are bounded by its own rule: each is at a later step than the one before it.
     Between two questions `native.stepped` writes what was proved and what begins. A `calling` record of the
     answer stands open from its first key on, so a stop in a later round that sends no key writes its outcome's
     record all the same, with the keys of that round, none."""
@@ -805,6 +808,7 @@ async def send_form(ctx: Context, item: dict, answer: dict, session: Session, de
     way, item_id, whole = form.way, item["id"], answer["form"]
     first = whole["from"] - 1
     asked, tried, one, after = None, _Tried(), None, None
+    entered = None  # the last question that this run entered, from 0: every round after it is at a later step
     terminal = Terminal(ctx, session, destination)
 
     def kept() -> dict:
@@ -829,8 +833,11 @@ async def send_form(ctx: Context, item: dict, answer: dict, session: Session, de
                 seen = await _placed(terminal, form, asked, progress)
                 at = progress.step - 1
                 # The dialog stands where the store keeps the form. It is this answer's to go on with only where
-                # that is at or after its first question, every question between holding what it carries.
-                if at < first or not _holds(progress, carried, first):
+                # that is at or after its first question, every question between holding what it carries; and
+                # only after every question that this run has entered, so that no question is typed twice by
+                # this rule and not by the dialog's going on: a dialog that a proved step left at that question
+                # or before it, as Tab at the terminal brings one back, gets no key.
+                if at < first or not _holds(progress, carried, first) or (entered is not None and at <= entered):
                     raise _Moved(_synced(progress, seen, count))
                 one = None if at == count else carried[at - first]
                 await _fit(ctx, session, destination, terminal, form, asked, progress, seen, *text_and_boxes())
@@ -853,8 +860,11 @@ async def send_form(ctx: Context, item: dict, answer: dict, session: Session, de
                                       digits=terminal.digits, arrows=way.arrows(terminal), more=more()):
                     return native._kept(ctx.db, answer["device_id"], answer["answer_id"])
                 # The next question is looked at and keyed through a terminal of its own: the arrows of one answer
-                # are counted a terminal (ARROWS_MOST), and a form's questions are not one answer's rows.
-                terminal, one = Terminal(ctx, session, destination), None
+                # are counted a terminal (ARROWS_MOST), and a form's questions are not one answer's rows. The
+                # `calling` record that stands open is that step's from here, whatever stops it, its record's
+                # read among them.
+                terminal, one, entered = Terminal(ctx, session, destination), None, at
+                tried.counted, tried.stood, tried.wanted = (after.step, count), None, None
     except nativetext._Done as done:
         log_event("native.stopped", target=item_id, answer=answer["answer_id"], outcome=done.outcome, cause=None,
                   digits=terminal.digits, arrows=terminal.arrows, typed=terminal.typed, erased=terminal.erased)

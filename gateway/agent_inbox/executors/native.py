@@ -124,7 +124,8 @@ with the status `calling` before the first key, in a transaction of its own, and
 stopped and how many digits had been sent (`digits`). An answer whose
 executor was cut off, by a stop or a failure, is settled from them (`settle_cut_off`): no `calling` record, nothing
 was typed, `Not sent` and the item back in its run; a `calling` record with no outcome after it, `Uncertain: check
-the session`. Nothing is ever sent again.
+the session`. A later try of a kept answer, cut off before its own `calling` record, typed nothing either: its
+newest call is an earlier try's, ended, and it stays kept (`settle_cut_off`). Nothing is ever sent again.
 """
 import asyncio
 import contextvars
@@ -1391,14 +1392,28 @@ def settle_cut_off(ctx: Context, item: dict, now: float) -> str | None:
     process holds it, its executor cut off; and return the state of the receipt that the answer then has, None
     where nothing was settled. By the audit alone (the module's docstring): no `calling` record of the answer,
     `Not sent`, nothing having been typed, the item back `open` in its run; a `calling` record with no outcome
-    after it, `Uncertain: check the session`. Nothing is sent."""
+    after it, `Uncertain: check the session`. Nothing is sent.
+
+    A try that follows a kept answer's stop (C8.21) may be cut off before its own first key, and so before its
+    own `calling` record, while the audit's newest call of the answer is an earlier try's, ended: a step that
+    stopped after a key, and every stop of a form answered whole at a later question or at its review, whose
+    `calling` record was written with the outcome of the question before it (`stepped`). Such an answer is one
+    that this try typed nothing for: where the newest call's outcome is one that kept the answer, `not_sent` or
+    `draft_mismatch`, and the answer is kept still (`redelivery.read_waits` names it for this item), it is
+    settled as `Not sent`, which keeps it for another try. Without that it would stay `sending` for good, in no
+    row, since the tries pass over an item that is being sent. Any other outcome under a `sending` item is
+    another's write to make, and nothing is settled."""
     own = item["answer"]
     answer = None if own is None else as_write(own)
     if answer is None or item["state"] != "sending" or at_work(ctx, answer):
         return None
     call = last_call(ctx.db, AUDIT_OP, answer["device_id"], answer_id=answer["answer_id"])
     if call is not None and call.outcome is not None:
-        return None  # its outcome is written: the item's own write is another's to make
+        wait = redelivery.read_waits(ctx.db).get(item["id"]) or {}
+        kept = (wait.get("device_id"), wait.get("answer_id")) == (answer["device_id"], answer["answer_id"])
+        if not kept or call.outcome.get("status") not in (_NOT_SENT, _MISMATCH):
+            return None  # its outcome is written: the item's own write is another's to make
+        call = None  # an earlier try's call, ended with nothing entered: this try sent no key
     outcome = _NOT_SENT if call is None else _UNCERTAIN
     log_event("native.cut_off", target=item["id"], answer=answer["answer_id"], outcome=outcome)
     return _write(ctx, item["id"], answer, outcome, now, why="unbegun", digits=None if call is None else -1)["state"]
