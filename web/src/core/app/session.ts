@@ -152,7 +152,9 @@
 // handed each change's snapshots, so that what leaves the stream joins it
 // with no read, and is told to compose itself anew at each change that
 // carries a health and once for each minute of the clock, by which a day's
-// title turns at midnight. Both are emptied at every purge, and so when the
+// title turns at midnight and an item that has passed its three days leaves
+// the list. Its reads wait for no state of the engine: a showing asks hera
+// at once, and the engine's state decides its line alone. Both are emptied at every purge, and so when the
 // pairing ends: nothing hera served for them outlives one.
 //
 // What a reload would lose (the design, 9.3). The page reloads by itself for
@@ -629,7 +631,7 @@ export class InboxSession {
       corrected: (itemId) => this.#correct(itemId),
       // The last one heard, or the cache's at the start.
       health: () => this.#health,
-      // Offline is every state of the engine but `live`.
+      // Offline is every state of the engine but `live`: what the History's line says, and no condition of its reads.
       offline: () => this.#state !== "live",
       // While the page may show text: not hidden, so that nothing is read onto a page that is put away.
       mayRead: () => this.#mayHoldText(),
@@ -1462,8 +1464,9 @@ export class InboxSession {
     // At every tick, whatever read is on its way and whether or not the page may read: the ages and the grey go on (C3.7).
     this.#guarded(() => this.fleet.clockMoved());
     // At the first tick of each minute of the clock, so that a day's title
-    // turns at midnight: the history composes itself anew, reads the day's
-    // median again, and makes the read a showing owed.
+    // turns at midnight: the history composes itself anew, drops what has
+    // passed its three days, reads the day's median again, and makes the
+    // read a showing owed.
     const minute = Math.floor(nowMs / MINUTE_MS);
     if (minute !== this.#historyMinute) {
       this.#historyMinute = minute;
@@ -1646,8 +1649,8 @@ export class InboxSession {
   // turns true, the fleet reads its snapshot again while a fleet view is
   // shown (C2.4: the page came to the front), the history makes the read
   // its showing owed, as it does
-  // after the purge that emptied it while John was away (while hera is
-  // heard: `refresh`), and the Positron chats that a screen shows are read
+  // after the purge that emptied it while John was away (at once, whatever
+  // the engine hears: `refresh`), and the Positron chats that a screen shows are read
   // again: a model kept for its hold alone reads nothing until a screen
   // takes it.
   #tellShows(): void {

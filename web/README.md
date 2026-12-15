@@ -9663,9 +9663,17 @@ words, results, selected row and scroll place (below, "What the parity
 pass's Task 48 built"). A showing reads hera's first page of 100 when
 nothing is held or the last read began 60 s ago or more, and goes on by the
 cursor while a page's last item still left the stream today, five pages at the
-most; `More` reads the page after. An item that leaves the stream while the
-page is open joins its day from the change that carried it, with no read of
-hera. The days are the local days on which the items left the stream, `Today`,
+most; `More` reads the page after. The list reaches three days back and no
+further (`HISTORY_REACH_MS`; John's word of 2026-12-14, "It should always
+show me today first and then go into the past in that order ... It should
+also age items out of this list once they're more than three days past"):
+every read of a page names the bound to hera (`since`, 72 hours before the
+device's clock), so `More` ends there; no older item is kept or joins from
+the stream; and an item that passes the bound leaves the list at the next
+drawing, a showing's or the minute's. The search is not bounded, and the
+decision log, which lists what the list does, is. An item that leaves the
+stream while the page is open joins its day from the change that carried it,
+with no read of hera. The days are the local days on which the items left the stream, `Today`,
 `Yesterday` and then the weekday, the day and the month, two items of one
 moment by id, the greater first, as hera pages them. The day's line (`Today:
 {n} handled`, and its counts) stands once the pages read reach before today's
@@ -9697,24 +9705,36 @@ hold, sends nothing and is refused with the first one's line, as a second
 Digest is (the fix wave's X11), so that one Undo is the whole of it. The list
 takes J, K, Return and O at every width.
 
-While hera cannot be heard no page is asked for: rows that are held stay
-under the connection's line, `Offline \u00B7 last synced {time}`, and with
-nothing held the History reads `Nothing to show while hera is unreachable`.
-That line follows the connection at once, at the change itself, by a path that
-publishes and reads nothing (the fix wave's X9). A History hidden while live
-and shown again offline therefore reads the unreachable line with no rows, the
-hide's purge having emptied it. Nor does the History ask hera for anything
-while the page may show no text: a hidden page's History is read when the
-page is shown again, with no minute waited for. (Until J208 the ten-minute
+A showing asks hera for its first page at once, whatever the sync engine is
+doing (since 2026-12-14; until then no page was asked for while the engine
+was not live, and on a device that had never run the list filled, for the
+30 s of the engine's first walk of hera's log, from what that walk said had
+left the stream, the oldest first). The engine's state decides the History's
+line alone: while it does not hear hera, rows that are held stay under the
+connection's line, `Offline \u00B7 last synced {time}`; a History that holds
+nothing, whose read got no answer, reads `Nothing to show while hera is
+unreachable`, and says nothing of it while that read is on its way; and one
+that hera answered with an empty page stands under the connection's line
+alone. That line follows the connection at once, at the change itself, by a
+path that publishes and reads nothing (the fix wave's X9). A History hidden
+while live and shown again offline therefore reads the unreachable line with
+no rows, the hide's purge having emptied it and its read having got no
+answer. A read that got no answer is asked again as the engine turns live
+and once a minute while the History is in front. The History asks hera for
+nothing while the page may show no text: a hidden page's History is read
+when the page is shown again, with no minute waited for. (Until J208 the ten-minute
 idle purge emptied a History that was still in front, which then stayed
 empty until a key or a pointer; a page on screen now keeps it.) On a return ONLINE after a hide the
-unreachable line stands until the engine is live, and the owed read is made
-as the engine turns live (the parity pass's Task 27; it used to wait for the
-stream's first `health` frame, which the gateway sends as each stream opens,
-or for the minute's tick, and was pinned so by
-`theOwedReadWaitsForTheStreamsHealthAfterLive`, in whose place
-`theOwedReadIsMadeWhenTheEngineTurnsLive` of
-`test/core/app/sessionApp.test.ts` now stands).
+read is made at the return, while the engine is still on its way to hera
+(since 2026-12-14; from the parity pass's Task 27 until then the
+unreachable line stood until the engine was live and the owed read was made
+as it turned live, and before that it waited for the stream's first `health`
+frame or for the minute's tick). The cases are
+`theHistoryReadsAtAShowingWhateverTheEngineAndMakesTheOwedReadAtAHealth` and
+`aShowingWhileTheEngineSyncsReadsAtOnceAndTurningLiveReadsOnlyWhatIsOwed` of
+`test/core/app/sessionApp.test.ts`, which stand in the place of
+`theHistoryReadsOnlyWhileHeraIsHeardAndMakesTheOwedReadAtAHealth` and
+`theOwedReadIsMadeWhenTheEngineTurnsLive`.
 
 **What the parity pass's Task 27 built.** Three rules of the History's model
 (`core/history/model.ts`), and four things written once that several files
@@ -9743,7 +9763,10 @@ had each written out. Nothing John reads changed, and no line was added.
   the minute: a sync's own health comes while the engine is still syncing,
   and C2.4 promises no frame after it. Going live reads nothing where
   nothing is owed, and nothing while the screen has gone or the page may show
-  no text, which leaves the read owed for John's return.
+  no text, which leaves the read owed for John's return. (Since 2026-12-14 a
+  showing reads whatever the engine hears, so what is owed as the engine
+  turns live is a read that got no answer, or one of a page that might show
+  no text.)
 - **A showing's re-read keeps the furthest page.** A minute on, a showing
   reads the first page again and goes on while a page still ends today, five
   pages at the most. Each of those pages used to set the cursor, the reach

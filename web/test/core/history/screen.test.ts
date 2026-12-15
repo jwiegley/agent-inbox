@@ -275,8 +275,8 @@ describe("the History's screen as one value: the plan's own cases", () => {
   it("aHistoryReadThroughThatListsNothingSaysSo", () => {
     const today = "Today: 0 handled \u00B7 0 answered \u00B7 0 elsewhere \u00B7 0 read";
     const read = historyScreen(viewOf([], { today }), T0, LA);
-    expect([read.nothing, read.days, read.line, read.progress, read.searchLine]).toEqual(["Nothing answered yet.", [], null, null, null]);
-    expect(historyScreen(viewOf([], { today, recent: true }), T0, LA).nothing).toBe("Nothing answered yet.");
+    expect([read.nothing, read.days, read.line, read.progress, read.searchLine]).toEqual(["Nothing answered in the last 3 days.", [], null, null, null]);
+    expect(historyScreen(viewOf([], { today, recent: true }), T0, LA).nothing).toBe("Nothing answered in the last 3 days.");
     // Nothing is said before a read has gone back past today's start, while one is out, or while hera has a page after.
     expect([historyScreen(viewOf([]), T0, LA).nothing, historyScreen(viewOf([], { today, loading: true }), T0, LA).nothing, historyScreen(viewOf([], { today, hasMore: true }), T0, LA).nothing])
       .toEqual([null, null, null]);
