@@ -1488,7 +1488,8 @@ export class InboxSession {
   // on its way keeps anything; the rows' fetch forgets its visit; the flow
   // drops its Positron drafts and withholds the titles in its lines, the
   // strip's among them; the words kept of a Positron item's letter sheet go;
-  // the rows' copies go; every chat's model drops what hera served of a
+  // the boxes checked on a Positron question that takes several go, which
+  // are kept by its words (item/checks.ts); the rows' copies go; every chat's model drops what hera served of a
   // Positron chat, John's own words in the composer of a chat on screen
   // staying, in memory (chat/model.ts); and `purges` moves on, for the
   // screens that hold text.
@@ -1526,6 +1527,8 @@ export class InboxSession {
     this.flow.forgetPositronDrafts(entriesOf(this.#cache.takeTurnedPositron(), this.#deviceId));
     this.flow.withholdPositronTitles();
     this.letters.forgetPositron();
+    // The boxes he checked on a Positron question that takes several are kept by its words and its options' labels (item/checks.ts).
+    this.#guarded(() => this.checks.forgetPositron((id) => this.stored(id)));
     if (this.rowCopies.get().size > 0) this.rowCopies.set(new Map());
     for (const open of [...this.#chats.values()]) this.#guarded(() => open.model.forgetPositronText());
     // The screens let their whole copies go at a purge (item/copies.ts), and so does the session.
