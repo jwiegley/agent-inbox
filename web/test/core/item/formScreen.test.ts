@@ -277,6 +277,23 @@ describe("Submit (points 5 and 10)", () => {
     m.close(); await settle();
   });
 
+  it("theSubmitOfALoneFormLeavesNoPaneWaitingForANextQuestion", async () => {
+    const s = await staged(), m = await opened(s);
+    await answeredAll(s, m);
+    // The form is the Inbox's one row: the poll under it is answered elsewhere.
+    const gone = s.b.session.stream.rows.filter((row) => row.id !== s.form.id).map((row): Item => ({ ...row, rev: row.rev + 1, stream: null, state: "answered" }));
+    await s.b.session.changed(change({ items: gone.map((one) => one.id), snapshots: gone }));
+    await settle();
+    m.refresh();
+    expect([gone.length > 0, s.b.session.stream.orderedIds]).toEqual([true, [s.form.id]]);
+    s.b.f.on("POST", s.path, held(s));
+    await m.tapOption("1");
+    // The pass ended at his Submit, and the pane waits for nothing: no next question of the form is to come, as one comes of a form's step (`awaits`).
+    const view = m.view.get();
+    expect([view.id, view.closedOut, view.awaits, view.unasked]).toEqual([null, true, false, false]);
+    m.close(); await settle();
+  });
+
   // The design's review focus 6.
   it("undoInsideTheHoldGivesTheFormBackAtItsReviewWithHisAnswers", async () => {
     const s = await staged(), m = await opened(s);

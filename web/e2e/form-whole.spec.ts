@@ -18,8 +18,11 @@
 // - going back from the review to change an answer, and Undo inside the
 //   hold: the form is back at its review with his answers, and nothing was
 //   typed into the pane;
+// - a double tap, two presses 150 ms apart at one point, on the boxes' Next
+//   and on the second question's option: each answers its own question and
+//   never the one that came, nor presses the review's Submit;
 // - a page loaded anew in the middle begins the form again.
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { formStep } from "../src/core/lines";
 import { expect, test } from "./fixtures";
 import { readEnv } from "./support/env";
@@ -188,6 +191,133 @@ test("anAnswerIsChangedFromTheReviewAndUndoBringsTheFormBackWithHisAnswers", asy
   }
 });
 
+// The design's review focus 5, in a browser: he taps twice where he meant to tap once. The question that comes at the
+// first press stands where the one he answered stood, and its controls wait their settle time (SETTLE_MS): the second
+// press, SECOND_PRESS_MS after the first and at the same point, answers nothing of it. On the boxes' Next that leaves
+// the second question unanswered; on the second question's option it leaves the review standing, its Submit not
+// pressed, and nothing sent. So that the second press meets a control of what came wherever the layout puts one
+// there, the form is first walked once, a press at a time, for the places of its controls, and the page loaded anew,
+// which begins the form again; each double tap is then made at a point that the control he answers by shares with
+// one of what comes, or at its middle where they share none. Each press is read in the page as it comes down: its
+// time, the question on screen, and the control under it.
+interface Placed { readonly key: string | null; readonly kind: string; readonly x: number; readonly y: number; readonly width: number; readonly height: number }
+
+function placed(controls: Locator): Promise<Placed[]> {
+  return controls.evaluateAll((all) => all.map((one) => {
+    const box = one.getBoundingClientRect();
+    return { key: one.getAttribute("data-key"), kind: one.getAttribute("data-testid") ?? "", x: box.x, y: box.y, width: box.width, height: box.height };
+  }));
+}
+
+// A point of `mine` that one of `coming` holds too, the middle of what they share where that is ROOM px or more each way, and which of them; the middle of `mine` when none does.
+function sharedPoint(mine: Placed, coming: readonly Placed[]): { x: number; y: number; with: string | null } {
+  const ROOM = 6;
+  for (const other of coming) {
+    const left = Math.max(mine.x, other.x), right = Math.min(mine.x + mine.width, other.x + other.width);
+    const top = Math.max(mine.y, other.y), bottom = Math.min(mine.y + mine.height, other.y + other.height);
+    if (right - left >= ROOM && bottom - top >= ROOM) return { x: (left + right) / 2, y: (top + bottom) / 2, with: other.kind };
+  }
+  return { x: mine.x + mine.width / 2, y: mine.y + mine.height / 2, with: null };
+}
+
+test("aDoubleTapAnswersOneQuestionOfTheFormAndNotTheOneThatComes", async ({ fresh }, info) => {
+  test.setTimeout(FORM_TEST_MS);
+  const phone = info.project.name.includes("phone");
+  // From his press to the second press at the same point: inside the settle time of the question that came.
+  const SECOND_PRESS_MS = 150;
+  const { page, seen } = await atTheStream(fresh, "form-twice");
+  try {
+    const id = await openTheForm(page);
+    const item = page.getByTestId("item"), next = item.getByTestId("bar-submit"), second = item.locator('[data-testid="check-row"][data-key="2"]');
+    // The form walked once for where its controls stand: the boxes' Next, the second question's options, and the review's listed answers and Submit.
+    await waitedOut(page, SETTLE_MS);
+    await second.click();
+    await expect(next).toBeEnabled();
+    const [nextAt] = await placed(next);
+    await next.click();
+    await expect(page.getByTestId("panel-question")).toHaveText(BANNER_ASK);
+    const optionsAt = await placed(item.getByTestId("option"));
+    await waitedOut(page, SETTLE_MS);
+    await option(page, "1").click();
+    await expect(page.getByTestId("panel-question")).toHaveText(REVIEW_ASK);
+    const reviewAt = await placed(item.locator('[data-testid="option"], [data-testid="review-answer"]'));
+    if (nextAt === undefined || optionsAt.length !== BANNERS.length || reviewAt.length !== 3) throw new Error("the form's controls were not found: " + JSON.stringify([nextAt, optionsAt, reviewAt]));
+    // The page loaded anew begins the form again, nothing answered.
+    await page.reload();
+    await expect(page.getByTestId("item"), "the form's screen after the reload").toHaveAttribute("data-item", id, { timeout: ROW_WAIT_MS });
+    await expect(page.getByTestId("panel-question"), "the first question again").toHaveText(NOTES_ASK, { timeout: ROW_WAIT_MS });
+    await waitedOut(page, SETTLE_MS);
+    await second.click();
+    await expect(next).toBeEnabled();
+    expect((await placed(next))[0], "Next stands where it stood").toEqual(nextAt);
+    // In the page: each press as it comes down, with its time, the question on screen, and what stood under it.
+    await page.evaluate(() => {
+      const kept: [number, string][] = [];
+      Reflect.set(window, "__formTaps", kept);
+      window.addEventListener("pointerdown", (event) => {
+        const control = document.elementFromPoint(event.clientX, event.clientY)?.closest("button, label") ?? null;
+        const asked = document.querySelector('[data-testid="panel-step"]')?.textContent ?? "no step";
+        const off = control instanceof HTMLButtonElement && control.disabled;
+        kept.push([performance.now(), asked + ": " + (control?.getAttribute("data-testid") ?? "no control") + (off ? " disabled" : "")]);
+      }, { capture: true });
+    });
+    const taps = (): Promise<[number, string][]> => page.evaluate(() => Reflect.get(window, "__formTaps") as [number, string][]);
+    // Two presses at one point, the second SECOND_PRESS_MS after the first: a finger's on a phone, a mouse's elsewhere.
+    const twice = async (x: number, y: number): Promise<void> => {
+      const press = async (): Promise<void> => {
+        if (phone) await page.touchscreen.tap(x, y);
+        else {
+          await page.mouse.move(x, y);
+          await page.mouse.down();
+          await page.mouse.up();
+        }
+      };
+      await press();
+      await page.waitForTimeout(SECOND_PRESS_MS);
+      await press();
+    };
+
+    // Twice on the boxes' Next: the second question stands, and stays: the second press answered nothing of it.
+    const onNext = sharedPoint(nextAt, optionsAt);
+    await twice(onNext.x, onNext.y);
+    await expect(page.getByTestId("panel-question"), "the second question, at his first press").toHaveText(BANNER_ASK);
+    let made = await taps();
+    const first = Math.round((made[1]?.[0] ?? 0) - (made[0]?.[0] ?? 0));
+    expect(made[0]?.[1], "what his first press landed on").toBe(formStep(1, STEPS, false) + ": bar-submit");
+    test.skip(first >= SETTLE_MS - 40, "the second press came " + String(first) + " ms after the first: this machine cannot press inside the settle time now");
+    console.log("measured [" + info.project.name + "] a double tap on Next" + (onNext.with === null ? ", which shares no point with an option of the question that comes" : "") + ": the second press " + String(first) + " ms after the first, on " + String(made[1]?.[1]));
+    // The second press met the question that came, its option waiting, or nothing of it under the point.
+    expect(made[1]?.[1], "what a second press " + String(first) + " ms after his Next landed on").toBe(formStep(2, STEPS, false) + (onNext.with === null ? ": no control" : ": option disabled"));
+    await page.waitForTimeout(NOTHING_SENT_MS);
+    await expect(page.getByTestId("panel-step"), "the second question still, unanswered").toHaveText(formStep(2, STEPS, false));
+    await expect(page.getByTestId("panel-question")).toHaveText(BANNER_ASK);
+
+    // Twice on an option of the second question, one that a control of the review will stand under where there is one: the review stands, and stays.
+    const chosen = optionsAt.find((one) => sharedPoint(one, reviewAt).with !== null) ?? optionsAt[0];
+    const label = BANNERS.find(([key]) => key === chosen?.key)?.[1];
+    if (chosen === undefined || chosen.key === null || label === undefined) throw new Error("no option of the second question to press");
+    const onOption = sharedPoint(chosen, reviewAt);
+    await expect(option(page, chosen.key)).toBeEnabled();
+    await twice(onOption.x, onOption.y);
+    await expect(page.getByTestId("panel-question"), "the review, at his first press").toHaveText(REVIEW_ASK);
+    made = await taps();
+    const then = Math.round((made[3]?.[0] ?? 0) - (made[2]?.[0] ?? 0));
+    expect(made[2]?.[1], "what his third press landed on").toBe(formStep(2, STEPS, false) + ": option");
+    test.skip(then >= SETTLE_MS - 40, "the second press came " + String(then) + " ms after the first: this machine cannot press inside the settle time now");
+    console.log("measured [" + info.project.name + "] a double tap on the option " + chosen.key + (onOption.with === null ? ", which shares no point with a control of the review" : "") + ": the second press " + String(then) + " ms after the first, on " + String(made[3]?.[1]));
+    // The second press met the review, its Submit or its listed answer waiting, or nothing of it under the point.
+    expect(made[3]?.[1], "what a second press " + String(then) + " ms after his answer landed on").toBe(formStep(STEPS, STEPS, true) + (onOption.with === null ? ": no control" : ": " + onOption.with + " disabled"));
+    await page.waitForTimeout(NOTHING_SENT_MS);
+    await expect(page.getByTestId("panel-step"), "the review still").toHaveText(formStep(STEPS, STEPS, true));
+    await expect(page.locator('[data-testid="item"]'), "the screen is the form's still").toHaveCount(1);
+    // One answer for each question, each the one he pressed on, and nothing was sent.
+    expect(await reviewed(page), "what the four presses answered").toEqual([["1. " + NOTES_ASK, "Beta ledger", true], ["2. " + BANNER_ASK, label, true]]);
+    expect(answersSent(seen), "nothing was sent").toEqual([]);
+  } finally {
+    endOwnCall();
+  }
+});
+
 test("aPageLoadedAnewInTheMiddleBeginsTheFormAgain", async ({ fresh }) => {
   test.setTimeout(FORM_TEST_MS);
   const { page, seen } = await atTheStream(fresh, "form-reload");
@@ -209,9 +339,9 @@ test("aPageLoadedAnewInTheMiddleBeginsTheFormAgain", async ({ fresh }) => {
     await expect(page.getByTestId("panel-step")).toHaveText(formStep(1, STEPS, false));
     expect(await boxes(page), "no box checked").toEqual(NOTES.map(([key]) => [key, false]));
     expect(answersSent(seen), "nothing was sent").toEqual([]);
-    // Nothing of his answer is in the browser's storage.
-    const stored = await page.evaluate(() => JSON.stringify([Object.entries(localStorage), Object.entries(sessionStorage)]));
-    expect(stored.includes("Beta ledger"), "his answer in the page's storage").toBe(false);
+    // That nothing of his answers reaches a store is the unit cases' to hold, over every store of the page's database
+    // (test/core/item/formScreen.test.ts, `memory only`): the cache holds this form's item with its options' words, as
+    // of any personal item, so that no reading of the stores from here could tell an answer of his from them.
   } finally {
     endOwnCall();
   }
