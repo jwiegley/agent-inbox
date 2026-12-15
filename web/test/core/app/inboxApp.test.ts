@@ -444,6 +444,171 @@ describe("the start (7.3, 7.4)", () => {
     expect(bare.session.get()?.notify).toBeNull();
   });
 
+  // J224 and the design's 7.4 as amended on 2026-12-14: while the page's own notifications are on, a hidden page listens to the stream
+  // (net/listen.ts), for its notifications alone. The engine stands hidden as it does today, and its cursor where it stood: shown again,
+  // it syncs from there, and its events bring the session what the listener looked at.
+  describe("a hidden page whose notifications are on", () => {
+    const COUNTS_FRAME = 'event: counts\ndata: {"unread": 2, "blocking": 1, "rest": 1, "badge": 1, "check": 0, "unreachable": {}}\n\n';
+    // The browser's notifications, as a test writes them: what stands raised, by tag, every raise in order, and the permission, which a test changes.
+    function browser(): { port: HerePort; standing: Map<string, unknown>; raised: string[]; permit: (state: "default" | "granted" | "denied") => void } {
+      const standing = new Map<string, unknown>(), raised: string[] = [];
+      let permission: "default" | "granted" | "denied" = "granted";
+      const port: HerePort = { supported: true, known: Promise.resolve(), permission: () => permission, requestPermission: async () => permission, looking: () => false,
+        show: async (card) => {
+          raised.push(card.tag);
+          standing.set(card.tag, card);
+        },
+        closeWhere: async (gone) => {
+          for (const tag of [...standing.keys()]) if (gone(tag)) standing.delete(tag);
+        } };
+      return { port, standing, raised, permit: (state) => { permission = state; } };
+    }
+    // The page paired, its switch as `on` in the settings, started shown and live on the one poll: what hera was asked so far is three calls.
+    async function liveWith(port: HerePort | null, on: boolean): Promise<InboxApp> {
+      await pairedAs(DEVICE, await testKey());
+      await new SettingsStore(db).write({ ...DEFAULT_SETTINGS, quick_replies: [], notify_here: on });
+      f.on("GET", "/v1/sync", ONE_ITEM());
+      const app = port === null ? makeApp() : makeApp({ herePort: port });
+      await app.start(true);
+      await settle();
+      expect([asked(), app.syncState.get()]).toEqual([[OPEN_ITEMS, FIRST_SYNC, "/v1/stream?after=1001"], { name: "live" }]);
+      return app;
+    }
+    // What hera was asked after those three, in order, a presence report left out.
+    const since = (): string[] => asked().slice(3).filter((call) => call !== "/v1/presence?");
+
+    it("itListensToTheStreamFromTheCachesCursorAndTheEngineStandsHiddenWhereItStood", async () => {
+      const here = browser();
+      const app = await liveWith(here.port, true);
+      const session = app.session.get()!;
+      app.setVisible(false);
+      await settle();
+      // The engine has given its stream up, as today, and says hidden; hera is told that he left; and one stream more is asked, from the cursor.
+      expect([app.syncState.get(), streams[0]!.cancelled, asked().slice(3).sort(), clock.pending > 0]).toEqual([{ name: "hidden" }, true, ["/v1/presence?", "/v1/stream?after=1001"], true]);
+      expect(f.requests.slice(3).filter((sent) => sent.path === "/v1/presence").map((sent) => new TextDecoder().decode(sent.body))).toEqual(['{"foreground":false,"touched_at":null}']);
+      // Its replay over, a row comes: one notification. A chat's message and a hold beside it are read by nobody.
+      const before = JSON.stringify([session.stream.view.get(), session.changes.get(), app.counts.get(), app.connection.get(), app.unreadable.get()]);
+      // Every record of every store, the journal's among them: a hidden page that listens writes to none.
+      const kept = async (): Promise<string> => JSON.stringify(await Promise.all(STORES.map(async (name) => {
+        const store = db.transaction(name).objectStore(name);
+        return [name, await requested(store.getAllKeys()), (await requested(store.getAll())).map((record) => (record instanceof CryptoKey ? "key" : record))];
+      })), (_key, value: unknown) => (value instanceof CryptoKey ? "key" : value));
+      const stored = await kept();
+      streams[1]!.push(COUNTS_FRAME + sseOf(itemEvent(1002, "prose-yesno"))
+        + sseOf({ seq: 1003, at: "2026-11-07T22:20:05.000Z", type: "hold", data: { hold_id: "6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b" } }));
+      await settle();
+      const came = decodeItem(parseJson(fixture("prose-yesno")));
+      expect([here.raised, [...here.standing.values()]]).toEqual([[came.tag], [{ title: came.asker.title, body: came.ask, tag: came.tag, data: { path: "/item/" + came.tag, by: "page" } }]]);
+      // Nothing of it reached the cache, the cursor, the session or the app's cells; and hera was asked nothing more.
+      expect([await cache.cursor(), session.stored(YESNO), session.stream.orderedIds, app.syncState.get(), since()]).toEqual([1001, null, [POLL], { name: "hidden" }, ["/v1/stream?after=1001"]]);
+      expect(JSON.stringify([session.stream.view.get(), session.changes.get(), app.counts.get(), app.connection.get(), app.unreadable.get()])).toBe(before);
+      // It leaves while the page is hidden: its notification is closed. Another comes: one more.
+      streams[1]!.push(sseOf(itemEvent(1004, "prose-yesno", { stream: null, state: "answered" })));
+      await settle();
+      expect([...here.standing.keys()]).toEqual([]);
+      streams[1]!.push(sseOf(itemEvent(1005, "clio-notice")));
+      await settle();
+      const notice = decodeItem(parseJson(fixture("clio-notice")));
+      expect([here.raised, [...here.standing.keys()]]).toEqual([[came.tag, notice.tag], [notice.tag]]);
+      expect(await kept(), "what the stores hold once the hidden page has listened").toBe(stored);
+
+      // Shown again: the listening ends, and the engine syncs from its own cursor, which never moved, exactly as a page hidden today does.
+      // hera's log brings it what the listener looked at, the hold between them, and the session takes it by its one path.
+      f.on("GET", "/v1/sync", page({ events: [itemEvent(1002, "prose-yesno"), itemEvent(1004, "prose-yesno", { stream: null, state: "answered" }), itemEvent(1005, "clio-notice")],
+        next: 1005, head: 1005 }));
+      app.setVisible(true);
+      await settle();
+      expect([streams[1]!.cancelled, since().slice(1), app.syncState.get(), await cache.cursor()])
+        .toEqual([true, ["/v1/sync?after=1001&limit=500&audit_after=0&build=" + BUNDLE, "/v1/stream?after=1005"], { name: "live" }, 1005]);
+      expect([[...session.stream.orderedIds].sort(), session.stored(YESNO)?.state]).toEqual([[POLL, notice.id].sort(), "answered"]);
+      // Nothing was raised anew for what the sync brought, and the one that stood stands.
+      expect([here.raised, [...here.standing.keys()], faults]).toEqual([[came.tag, notice.tag], [notice.tag], []]);
+    });
+
+    // Condition 3: with the switch off, with the permission not granted, and with no port at all, hidden is what it is today: the one
+    // report of his leaving, and nothing else, however long.
+    it("withTheSwitchOffOrThePermissionNotGrantedAHiddenPageAsksHeraNothingAsToday", async () => {
+      for (const [name, on, permission] of [["the switch off", false, "granted"], ["the permission withdrawn", true, "denied"], ["the permission never given", true, "default"],
+        ["no port", true, null]] as const) {
+        await setUp();
+        const here = browser();
+        const app = await liveWith(permission === null ? null : here.port, on);
+        // Withdrawn in the browser since the page was loaded: it is read as the page goes hidden, not only at his press.
+        if (permission !== null) here.permit(permission);
+        app.setVisible(false);
+        await settle();
+        await clock.advance(120_000);
+        expect([asked().slice(3), app.syncState.get(), streams.length, clock.pending], name).toEqual([["/v1/presence?"], { name: "hidden" }, 1, 0]);
+        expect(app.session.get()?.notify?.view.get() ?? null, name).toBe(permission === null ? null : on && permission === "denied" ? "blocked" : "off");
+        app.setVisible(true);
+        await settle();
+        expect([since(), app.syncState.get()], name).toEqual([["/v1/sync?after=1001&limit=500&audit_after=0&build=" + BUNDLE, "/v1/stream?after=1001"], { name: "live" }]);
+      }
+    });
+
+    it("theListeningFollowsTheSwitchWhileThePageIsHiddenAndEndsAsThePageIsUnloaded", async () => {
+      const here = browser();
+      const app = await liveWith(here.port, true);
+      const session = app.session.get()!;
+      app.setVisible(false);
+      await settle();
+      expect([since(), streams[1]!.cancelled]).toEqual([["/v1/stream?after=1001"], false]);
+      // Turned off, as another tab of the browser may turn it: the stream is given up, and nothing more is asked.
+      await session.notify!.turnOff();
+      await settle();
+      await clock.advance(60_000);
+      expect([streams[1]!.cancelled, since(), clock.pending]).toEqual([true, ["/v1/stream?after=1001"], 0]);
+      // Turned on again while hidden, it listens again.
+      await session.saveSettings({ ...session.settings.get(), notify_here: true });
+      await settle();
+      expect([since(), streams[2]!.cancelled]).toEqual([["/v1/stream?after=1001", "/v1/stream?after=1001"], false]);
+      // The page is on its way out: the unload would cut the request, so it is given up first, and none is begun.
+      app.leaving();
+      await settle();
+      await clock.advance(60_000);
+      expect([streams[2]!.cancelled, since().length, clock.pending]).toEqual([true, 2, 0]);
+      // A page whose pairing ends while it listens gives the stream up with the rest: here its database is taken by a later build's tab.
+      app.setVisible(true);
+      await settle();
+      app.setVisible(false);
+      await settle();
+      const last = streams.at(-1)!;
+      expect(last.cancelled).toBe(false);
+      factory.open("inbox", 9_999);
+      await settle();
+      expect([last.cancelled, app.session.get()]).toEqual([true, null]);
+    });
+
+    it("aPageThatOpensHiddenListensWithoutASyncAndRaisesNothingForWhatItsStreamReplays", async () => {
+      await pairedAs(DEVICE, await testKey());
+      await new SettingsStore(db).write({ ...DEFAULT_SETTINGS, quick_replies: [], notify_here: true });
+      const here = browser();
+      f.on("GET", "/v1/sync", ONE_ITEM());
+      // On a cache no sync has filled it listens to nothing: hera would answer the cursor 0 with her whole log.
+      const fresh = makeApp({ herePort: here.port });
+      await fresh.start(false);
+      await settle();
+      expect([fresh.syncState.get(), asked(), clock.pending]).toEqual([{ name: "hidden" }, [], 0]);
+      // On the cache of an earlier visit, which holds the poll, it listens from that cache's cursor.
+      await setUp();
+      await pairedAs(DEVICE, await testKey());
+      await new SettingsStore(db).write({ ...DEFAULT_SETTINGS, quick_replies: [], notify_here: true });
+      await plantCache(T0 - 60_000);
+      const app = makeApp({ herePort: here.port });
+      await app.start(false);
+      await settle();
+      expect([app.syncState.get(), asked(), app.session.get()?.stream.orderedIds]).toEqual([{ name: "hidden" }, ["/v1/stream?after=1001"], [POLL]]);
+      // What the stream replays is what a sync would find: nothing is raised for it. What comes after its counts is live.
+      streams[0]!.push(sseOf(itemEvent(1002, "prose-yesno")) + COUNTS_FRAME);
+      await settle();
+      expect(here.raised).toEqual([]);
+      streams[0]!.push(sseOf(itemEvent(1003, "clio-notice")));
+      await settle();
+      expect(here.raised).toEqual([decodeItem(parseJson(fixture("clio-notice"))).tag]);
+      expect([await cache.cursor(), app.session.get()?.stream.orderedIds]).toEqual([1001, [POLL]]);
+    });
+  });
+
   // InboxAppContractTests.eachForegroundPrunesTheStore, at each open of the page as 7.3 has it.
   it("aStaleCacheIsEmptiedBeforeAnythingIsShown", async () => {
     await pairedAs(DEVICE, await testKey());

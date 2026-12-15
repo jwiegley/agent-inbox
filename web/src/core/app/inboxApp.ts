@@ -84,6 +84,7 @@ import type { ActiveKey } from "../crypto/key";
 import { GatewayClient } from "../net/client";
 import type { Identity } from "../net/client";
 import { HerasClock } from "../net/herasClock";
+import { StreamListener } from "../net/listen";
 import { SyncEngine } from "../net/sync";
 import type { Connection, FaultKind, FaultSource, SyncChange, SyncState } from "../net/sync";
 import { Cell } from "../observe";
@@ -300,6 +301,9 @@ interface InForce {
   readonly client: GatewayClient;
   readonly cache: PairingCache;
   readonly engine: SyncEngine;
+  // What a hidden page follows the stream by while its own notifications are on (net/listen.ts; J224); null where the page was handed no
+  // port for them.
+  readonly listener: StreamListener | null;
   // What the stream's and the item's screens stand on (app/session.ts).
   readonly session: InboxSession;
   // The device's three checks for this pairing (security/watch.ts).
@@ -523,13 +527,44 @@ export class InboxApp {
     this.#unseen.setVisible(visible);
     // A page that is shown was not unloaded, whatever it was told on its way to the background.
     if (visible) this.#leaving = false;
+    // A page that is shown listens no longer: the engine's own sync and stream say everything from here (`#listen`).
+    if (visible && this.#inForce !== null) this.#listen(this.#inForce);
     // The session first, so that a change the engine reports as it starts finds the page visible.
     this.#inForce?.session.setVisible(visible);
     this.#inForce?.engine.setVisible(visible);
+    // A page that is hidden, the engine's stream given up, listens where its own notifications are on.
+    if (!visible && this.#inForce !== null) this.#listen(this.#inForce);
     if (visible && this.#inForce === null) void this.#follow();
     if (visible && this.phase.get() !== "starting") void this.pairing.resume();
     this.pairing.wake();
     if (visible !== was) this.#updatesAt(visible);
+  }
+
+  // Whether a hidden page listens to the stream, set to what holds now
+  // (J224; net/listen.ts). It does while the page is hidden, is not on its
+  // way out, and the page's own notifications are on: the switch on AND the
+  // browser's permission granted, each read again here, so that a
+  // permission withdrawn in the browser since his press is found as the
+  // page goes hidden, and not only at the press. A page that is shown, one
+  // whose switch is off, and one the browser refuses never listen: for them
+  // hidden is what it always was, and nothing is asked of hera. The
+  // listening is ended before the engine begins again, and begun after the
+  // engine has given its stream up, so the two never run together. The
+  // session is told when one ends (`peekEnded`).
+  #listen(inForce: InForce): void {
+    const { listener, session } = inForce;
+    if (listener === null) return;
+    let on = false;
+    if (!this.#visible && !this.#leaving && !this.#closed) {
+      const notify = session.notify;
+      this.#guarded(() => notify?.look(), (error) => this.#tell(error));
+      on = notify !== null && notify.view.get() === "on";
+    }
+    if (on) listener.start();
+    else if (listener.listening) {
+      listener.stop();
+      session.peekEnded();
+    }
   }
 
   // An input of John's, of any kind, a pointer that only moves over the
@@ -597,6 +632,8 @@ export class InboxApp {
   // again from that showing (setVisible).
   leaving(): void {
     this.#leaving = true;
+    // Nor does a page on its way out listen to the stream: the unload would cut that request too.
+    if (this.#inForce !== null) this.#listen(this.#inForce);
     if (this.#lookTimer !== null) this.#fn.clearTimeout(this.#lookTimer);
     this.#lookTimer = null;
     if (this.#aloneTimer !== null) this.#fn.clearTimeout(this.#aloneTimer);
@@ -894,7 +931,18 @@ export class InboxApp {
       onDigestMismatch: this.#fn.onDigestMismatch,
       onFault: (kind, error) => this.#fn.onFault(kind, error, "sync"),
     });
+    // A hidden page's listener, where the page raises its own notifications: over the pairing's client, which signs its request as any read
+    // of the device's, and from the cursor the cache holds as it starts. It hands the session each item it brings, and nothing else.
+    const listener = session.notify === null ? null : new StreamListener({
+      client, now: this.#fn.now, setTimeout: this.#fn.setTimeout, clearTimeout: this.#fn.clearTimeout, sleep: this.#fn.sleep,
+      cursor: () => cache.cursor(), onItem: (item, live) => session.peek(item, live), onHeard: (live) => session.peekHeard(live),
+    });
     const mirrors = [
+      // The switch of the page's own notifications, or the browser's permission as the session last read it, changed: a hidden page begins
+      // to listen, or listens no longer.
+      ...(session.notify === null ? [] : [session.notify.view.subscribe(() => {
+        if (this.#inForce === inForce) this.#listen(inForce);
+      })]),
       engine.state.subscribe((state) => {
         this.syncState.set(state);
         session.connectionChanged(state.name, engine.connection.get());
@@ -914,7 +962,8 @@ export class InboxApp {
       watch.alarms.subscribe((alarms) => this.alarms.set(alarms)),
       watch.acknowledged.subscribe((alarms) => this.acknowledgedAlarms.set(alarms)),
     ];
-    const inForce: InForce = { deviceId: key.deviceId, point: key.point, client, cache, engine, session, watch, unmirror: () => mirrors.forEach((end) => end()) };
+    const inForce: InForce = { deviceId: key.deviceId, point: key.point, client, cache, engine, listener, session, watch,
+      unmirror: () => mirrors.forEach((end) => end()) };
     this.#inForce = inForce;
     this.session.set(session);
     this.#guarded(() => this.watch.set(watch), sessionFault);
@@ -935,6 +984,8 @@ export class InboxApp {
     session.connectionChanged(engine.state.get().name, engine.connection.get());
     session.setVisible(this.#visible);
     engine.setVisible(this.#visible);
+    // A page that opens hidden listens where its own notifications are on, as one that goes hidden does.
+    this.#listen(inForce);
   }
 
   // The active key and its device's summary; null when the page keeps no
@@ -1157,6 +1208,7 @@ export class InboxApp {
   // make among them.
   #end(inForce: InForce): void {
     inForce.unmirror();
+    inForce.listener?.stop();
     inForce.engine.stop();
     inForce.watch.stop();
     void inForce.session.close();

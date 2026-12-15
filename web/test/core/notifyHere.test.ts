@@ -20,10 +20,10 @@ import type { Item } from "../../src/core/wire/item";
 import { FALLBACK_TITLE, onClick } from "../../src/sw/push";
 import { TestClock, settle } from "../support/clock";
 import { T0 } from "../support/keys";
-import { TestChannel } from "../support/locks";
+import { TestChannel, closableTab } from "../support/locks";
 import { refusal } from "../support/pages";
-import { CONNECTION, H, H2, NOTICE, PERMISSION, POLL, POLL_TAG, POSITRON, STREAM, accepted, answerOf, answerOfDevice, bench, bodyOf, cancelled, change, fetchedPositron, frame, gate,
-  hold, holdOf, live, page, readOf, sample, sending, sentTo, show, until } from "../support/session";
+import { CONNECTION, COUNTS, H, H2, NOTICE, PERMISSION, POLL, POLL_TAG, POSITRON, STREAM, accepted, answerOf, answerOfDevice, bench, bodyOf, cancelled, change, displayed,
+  fetchedPositron, frame, gate, hold, holdOf, live, page, queued, readOf, recordsOf, sample, sending, sentTo, show, until } from "../support/session";
 import type { Bench } from "../support/session";
 
 type Permission = "default" | "granted" | "denied";
@@ -591,5 +591,202 @@ describe("the session raises them of its own list (J224)", () => {
     expect([(await a.settings.read()).notify_here, a.session.notify?.view.get()]).toEqual([false, "off"]);
     await a.session.changed(frame(other(2)));
     expect(port.raised).toHaveLength(1);
+  });
+});
+
+// A hidden page (J224; the design, 7.4's note): the engine has given its stream up, the app's listener follows it (net/listen.ts), and
+// hands the session each item it brings (`peek`). The session keeps them beside what it holds and takes nothing of them.
+describe("a hidden page's peeked items raise and close its notifications (J224)", () => {
+  // A bench as `notifying` makes one, then hidden as the app hides a page: the session first, then the engine's word.
+  async function hidden(port: FakeHere = new FakeHere(), on: Parameters<typeof bench>[0] = {}): Promise<Bench> {
+    const b = await bench({ ...on, here: port });
+    await b.session.saveSettings({ ...b.session.settings.get(), notify_here: true });
+    b.session.setVisible(true);
+    b.session.connectionChanged("syncing", CONNECTION);
+    await b.session.changed(page(STREAM));
+    b.session.connectionChanged("live", CONNECTION);
+    await settle();
+    b.session.setVisible(false);
+    b.session.connectionChanged("hidden", CONNECTION);
+    await settle();
+    return b;
+  }
+
+  // What the session holds and shows of itself, and what its stores keep: none of it may move for a peek.
+  async function standing(b: Bench): Promise<string> {
+    const stores = await Promise.all(["cache", "drafts", "marks", "outbox", "settings", "timing"].map((name) => recordsOf(b.db, name)));
+    return JSON.stringify({ rows: displayed(b), view: b.session.stream.view.get(), changes: b.session.changes.get(), counts: b.session.shownCounts.get(), copies: [...b.session.rowCopies.get()],
+      holdsText: b.session.holdsText, line: b.session.line.get(), strip: b.session.flow.strip.get(), marks: [sending(b), queued(b)], stores });
+  }
+  const askedOf = (b: Bench): string[] => b.f.requests.map((request) => request.method + " " + request.path);
+
+  it("aRowThatComesWhileThePageIsHiddenRaisesOneAndTheSessionTakesNothingOfIt", async () => {
+    const port = new FakeHere();
+    const b = await hidden(port);
+    const before = await standing(b), asked = askedOf(b);
+    // The replay of the listener's stream: what a sync would have found raises nothing.
+    b.session.peek(other(1), false);
+    await settle();
+    expect(port.raised).toEqual([]);
+    // Heard live, a row that comes raises one, with its row's words.
+    b.session.peekHeard(true);
+    b.session.peek(other(2), true);
+    await settle();
+    expect(port.raised).toEqual([{ title: "session-2", body: "Question 2?", tag: other(2).tag, data: { path: "/item/" + other(2).tag, by: "page" } }]);
+    // A later snapshot of the row it is raises nothing more; nor does an earlier one that comes late.
+    b.session.peek(other(2, { seq: other(2).seq + 9, rev: 5 }), true);
+    b.session.peek(other(2, { seq: other(2).seq - 1, stream: null }), true);
+    await settle();
+    expect([port.raised.length, port.tags]).toEqual([1, [other(2).tag]]);
+    // The session holds, shows and stores what it did, and asked hera nothing: no cell moved, no item was read, nothing was written.
+    expect(await standing(b)).toBe(before);
+    expect([askedOf(b), b.session.stored(other(1).id), b.session.stored(other(2).id), b.faults]).toEqual([asked, null, null, []]);
+  });
+
+  // Condition 5 of the lead's word: a row that came AND left while the page was hidden has its notification closed.
+  it("aRowThatCameAndLeftWhileHiddenHasItsNotificationClosed", async () => {
+    const port = new FakeHere();
+    const b = await hidden(port);
+    b.session.peekHeard(true);
+    b.session.peek(other(1), true);
+    b.session.peek(other(2), true);
+    await settle();
+    expect(port.tags).toEqual([other(1).tag, other(2).tag]);
+    b.session.peek(other(1, { seq: other(1).seq + 50, rev: 2, stream: null, state: "answered" }), true);
+    await settle();
+    expect([port.tags, port.calls.at(-1)]).toEqual([[other(2).tag], "close " + other(1).tag]);
+    // And a row the page knew before it was hidden, answered elsewhere meanwhile, is a row no more for what comes after.
+    b.session.peek(sample(POLL, { seq: 5000, rev: 2, stream: null, state: "answered" }), true);
+    await settle();
+    b.session.peek(sample(POLL, { seq: 5001, rev: 3 }), true);
+    await settle();
+    expect(port.raised.map((card) => card.tag)).toEqual([other(1).tag, other(2).tag, POLL_TAG]);
+    // One that leaves and is back within one turn of the stream's frames was a row throughout: nothing is closed and nothing raised.
+    b.session.peek(other(2, { seq: other(2).seq + 60, rev: 3, stream: null, state: "answered" }), true);
+    b.session.peek(other(2, { seq: other(2).seq + 61, rev: 4 }), true);
+    await settle();
+    expect([port.raised.length, port.tags]).toEqual([3, [other(2).tag, POLL_TAG]]);
+  });
+
+  // Condition 2: a Positron item that arrives while hidden. Its row is known and its notification is the fixed one; nothing the page keeps
+  // or stores holds a word of it, though the stream carried its words; and the purge of the hiding still holds.
+  it("aPositronItemThatComesWhileHiddenRaisesTheFixedLineAndNoWordOfItIsHeldOrStored", async () => {
+    const port = new FakeHere();
+    const b = await hidden(port);
+    expect([b.session.holdsText, b.session.rowCopies.get().size]).toEqual([false, 0]);
+    const before = await standing(b), asked = askedOf(b);
+    b.session.peekHeard(true);
+    // The Positron poll left, and comes anew with every word hera could send of it.
+    b.session.peek(sample(POSITRON, { seq: 6000, rev: 2, stream: null, state: "answered" }), true);
+    await settle();
+    const loud: Item = { ...fetchedPositron("SHARD CONTEXT WORDS"), seq: 6001, rev: 3, command: { text: "rm -rf shard", warning: null, clipped: false } };
+    b.session.peek(loud, true);
+    await settle();
+    expect(port.raised).toEqual([{ title: "Agent inbox", body: "Positron item", tag: POSITRON_TAG, data: { path: "/item/" + POSITRON_TAG, by: "page" } }]);
+    const after = await standing(b);
+    expect(after).toBe(before);
+    const spelt = JSON.stringify([port.raised, port.calls, after]);
+    for (const word of [...POSITRON_WORDS.filter((one) => one !== "hera" && one !== "claude" && one !== "9b8a7c6d"), "rm -rf"]) expect(spelt.includes(word), word).toBe(false);
+    // Nothing was asked of hera for it: no read of the item, of its row or of its text.
+    expect([askedOf(b), b.session.holdsText, b.session.rowCopies.get().size, b.session.stored(POSITRON)?.rev, b.faults]).toEqual([asked, false, 0, sample(POSITRON).rev, []]);
+  });
+
+  it("aPageThatIsShownAndASessionWithNoNotifierTakeNoPeek", async () => {
+    const port = new FakeHere();
+    const b = await hidden(port);
+    b.session.setVisible(true);
+    b.session.connectionChanged("live", CONNECTION);
+    b.session.peekHeard(true);
+    b.session.peek(other(1), true);
+    await settle();
+    expect(port.calls).toEqual([]);
+    // Nor is it kept for later: the next update of the stream's own rows, live and looked away from, knows nothing of it.
+    await b.session.changed(change({ counts: { ...COUNTS, unread: COUNTS.unread + 1 } }));
+    expect([port.calls, displayed(b).includes(other(1).id)]).toEqual([[], false]);
+    // With the switch off a peek is followed and nothing is raised.
+    const off = new FakeHere();
+    const quiet = await bench({ here: off });
+    quiet.session.setVisible(true);
+    await quiet.session.changed(page(STREAM));
+    quiet.session.setVisible(false);
+    quiet.session.peekHeard(true);
+    quiet.session.peek(other(1), true);
+    await settle();
+    expect([off.calls, off.asked]).toEqual([[], 0]);
+    const bare = await bench();
+    bare.session.peekHeard(true);
+    bare.session.peek(other(1), true);
+    bare.session.peekEnded();
+    await settle();
+    expect(bare.faults).toEqual([]);
+  });
+
+  // With another tab of the browser shown, that tab is the one to raise or not: this hidden one raises nothing, and follows the rows.
+  it("aHiddenPageRaisesNothingWhileAnotherTabOfTheBrowserIsShown", async () => {
+    const port = new FakeHere();
+    const b = await hidden(port);
+    const tab = closableTab(b.locks);
+    // The other tab is shown: it holds the lock `front`, shared, as every visible tab does (net/presence.ts).
+    let hide: () => void = () => undefined;
+    const held = tab.port.request("front", { mode: "shared" }, () => new Promise<void>((resolve) => {
+      hide = resolve;
+    }));
+    await settle();
+    expect(b.locks.held("front")).toEqual({ exclusive: 0, shared: 1 });
+    b.session.peekHeard(true);
+    b.session.peek(other(1), true);
+    await settle();
+    expect([port.raised, b.locks.held("front")]).toEqual([[], { exclusive: 0, shared: 1 }]);
+    // That tab is hidden too: the next row is this one's to raise, and the one it followed meanwhile raises nothing late.
+    hide();
+    await held;
+    b.session.peek(other(2), true);
+    await settle();
+    expect(port.raised.map((card) => card.tag)).toEqual([other(2).tag]);
+    // The question held the lock no longer than it took to answer.
+    expect(b.locks.held("front")).toEqual({ exclusive: 0, shared: 0 });
+  });
+
+  // Condition 4: shown again, nothing is raised for a row the page knew or raised for, and the notifications raised meanwhile stand
+  // until the engine's own sync has said the rows.
+  it("shownAgainNothingIsRaisedAnewAndWhatWasRaisedStandsUntilTheEnginesSyncSaysOtherwise", async () => {
+    const port = new FakeHere();
+    const b = await hidden(port);
+    b.session.peekHeard(true);
+    b.session.peek(other(1), true);
+    b.session.peek(other(2), true);
+    b.session.peek(other(5), true);
+    await settle();
+    expect(port.tags).toEqual([other(1).tag, other(2).tag, other(5).tag]);
+    // The page is shown: the listening ends, and the engine begins its sync from where it stood.
+    b.session.peekEnded();
+    b.session.setVisible(true);
+    b.session.connectionChanged("syncing", CONNECTION);
+    // A change that brings no item, before the sync's page: the rows the listener made are not taken for rows that left.
+    await b.session.changed(change({ counts: { ...COUNTS, unread: COUNTS.unread + 2 } }));
+    expect([port.tags, port.raised.length]).toEqual([[other(1).tag, other(2).tag, other(5).tag], 3]);
+    // The sync's page brings what the listener looked at, one of them answered elsewhere since, and one not at all, as where the round went by
+    // a resync and hera lists the item no longer: its rows raise nothing, being a sync's, and once the engine is heard the peeked items are
+    // let go, so that the one the sync never brought is a row no more.
+    await b.session.changed(page([other(1), other(2, { seq: other(2).seq + 20, rev: 2, stream: null, state: "answered" }), other(3)]));
+    b.session.connectionChanged("connecting", CONNECTION);
+    b.session.connectionChanged("live", CONNECTION);
+    await settle();
+    expect([port.tags, port.raised.length]).toEqual([[other(1).tag], 3]);
+    expect(displayed(b).filter((id) => [other(1).id, other(2).id, other(3).id].includes(id)).sort()).toEqual([other(1).id, other(3).id].sort());
+    // Live again and looked away from, the next row raises as before; a peek that was still waiting when the listening ended is not told.
+    await b.session.changed(frame(other(4)));
+    expect(port.raised.map((card) => card.tag)).toEqual([other(1).tag, other(2).tag, other(5).tag, other(4).tag]);
+    expect(b.faults).toEqual([]);
+  });
+
+  it("aPeekStillWaitingWhenTheListeningEndsIsNotTold", async () => {
+    const port = new FakeHere();
+    const b = await hidden(port);
+    b.session.peekHeard(true);
+    b.session.peek(other(1), true);
+    b.session.peekEnded();
+    await settle();
+    expect(port.raised).toEqual([]);
   });
 });

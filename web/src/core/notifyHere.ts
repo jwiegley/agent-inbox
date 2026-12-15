@@ -34,7 +34,9 @@
 //   the load, at a resync, and at a catch-up after the connection was lost
 //   or the page was hidden, come while the engine is not `live`: they are
 //   what the page found, however many, and raise nothing. Only an event of
-//   the live stream raises;
+//   the live stream raises: the engine's while the page is shown, and while
+//   it is hidden the listener's (net/listen.ts), which the page follows the
+//   stream by for as long as the switch is on (below);
 // - the row did not come back by his own act within the page: an item this
 //   device had a write out to (the flow's `sending` and `queued` marks) no
 //   longer than OWN_ACT_MS before is his own: the next question of a form
@@ -43,6 +45,21 @@
 // - he is not looking at the page (`looking` of the port: the document
 //   visible AND focused). A hidden tab, another window in front and the
 //   browser in the background are all not looking.
+//
+// A hidden page. The engine gives its stream up while the page is hidden
+// (the design, 7.4), so a hidden page learned of no row. While the view is
+// `on`, read again as the page goes hidden, the app has a hidden page listen
+// to the stream (net/listen.ts; `InboxApp`), and hands the session each item
+// it brings (`InboxSession.peek`): the session keeps them, in their withheld
+// form and in memory alone, over the items it holds, and tells this model
+// the rows that come of the two. Nothing else of a hidden page changes: the
+// engine stands `hidden`, the session takes no change, nothing is read,
+// sent or stored. When the page is shown the engine syncs from where it
+// stood, and its events bring the session what the listener looked at: the
+// rows of that sync raise nothing, being a sync's, and the notifications
+// raised meanwhile stand until their items are opened or leave. A hidden
+// page raises nothing while another tab of the browser is shown, which is
+// then the one to raise or not (`elsewhere`).
 //
 // What it says (`hereCard`). For a personal item, what its row says: the
 // session's title, and the row's line as its body (`rowWords` of
@@ -216,8 +233,11 @@ export class HereNotifier {
   // The rows the Inbox lists now, after an update of the stream, and the
   // ids of the items this device has a write out to (`acting`). What became
   // a row raises its notification, and what is a row no more loses its own,
-  // as the head of this file has it.
-  listed(rows: readonly Item[], acting: Iterable<string>): void {
+  // as the head of this file has it. `elsewhere` says that another tab of
+  // the browser is shown, which a hidden page learns as it listens (the
+  // session's `peek`): what comes is then that tab's to raise or not, and
+  // this page raises nothing for it.
+  listed(rows: readonly Item[], acting: Iterable<string>, elsewhere: boolean = false): void {
     const now = this.#deps.now();
     for (const [id, at] of this.#own) if (now - at > OWN_ACT_MS) this.#own.delete(id);
     // His own acts are kept past the update that lets a write go: the row a write gives back comes in that update or seconds after it.
@@ -236,7 +256,7 @@ export class HereNotifier {
 
     if (!this.#live) return;
     const came = rows.filter((item) => !was.has(item.id) && !this.#own.has(item.id));
-    if (came.length === 0 || this.#looking()) return;
+    if (came.length === 0 || elsewhere || this.#looking()) return;
     for (const item of came) this.#raise(item);
   }
 
