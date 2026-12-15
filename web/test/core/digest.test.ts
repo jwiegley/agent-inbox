@@ -6,12 +6,13 @@
 // gateway computes it"), never made by the code under test.
 import { describe, expect, it } from "vitest";
 import { canonicalBytes } from "../../src/core/canonical";
-import { digestDocument, digestOf, digestOfItem, sameServedDigest, servedDigestDiffers } from "../../src/core/digest";
+import { digestDocument, digestOf, digestOfItem, formDigestDocument, formDigestOfItem, sameServedDigest, servedDigestDiffers } from "../../src/core/digest";
 import { toHex, utf8 } from "../../src/core/wire/hex";
 import { decodeItem } from "../../src/core/wire/item";
 import type { ChatInfo, Item } from "../../src/core/wire/item";
 import { parseJson } from "../../src/core/wire/json";
 import type { JsonObject, JsonValue } from "../../src/core/wire/json";
+import { formItem, formVector } from "../support/formVectors";
 import { fixture, listFiles, readText } from "../support/node";
 
 // C12's three digests.
@@ -485,5 +486,61 @@ describe("the gateway's own documents (digest_differential.json)", () => {
       "the options null on an item that is not withheld", "the withheld flag alone", "the gateway's own withheld form"])
       expect(changes.has(change), change).toBe(true);
     expect(rows.filter((row) => row.refused === "TypeError").every((row) => row.change === "the options null on an item that is not withheld")).toBe(true);
+  });
+});
+
+// The digest of a form answered whole (C8.30; the forms' design, A2), against the gateway's vector file: the canonical text and the digest are the file's.
+describe("the form's digest", () => {
+  it("theDocumentAndItsDigestAreTheGatewaysForAnEventAndForTheWholeRead", async () => {
+    for (const name of ["claude", "pi"] as const) {
+      const vector = formVector(name);
+      for (const served of ["event", "whole"] as const) {
+        const item = decodeItem(vector[served]), document = formDigestDocument(item);
+        expect(document, name + " " + served).not.toBeNull();
+        expect(new TextDecoder().decode(canonicalBytes(document as JsonValue)), name + " " + served).toBe(vector.canonical);
+        expect(await formDigestOfItem(item), name + " " + served).toBe(vector.digest);
+      }
+      // The write the file holds for it carries that digest, and the display digest the page computes of the item.
+      const write = vector.write as JsonObject, form = write["form"] as JsonObject;
+      expect([form["digest"], write["display_digest"]]).toEqual([vector.digest, await digestOfItem(decodeItem(vector.whole))]);
+    }
+  });
+
+  it("everyOptionIsCoveredADisabledOneTooAndNoContextRiskOrAnswer", async () => {
+    const pi = formItem("pi", "whole"), questions = pi.form?.questions ?? [];
+    const digest = await formDigestOfItem(pi);
+    const withQuestions = (changed: typeof questions): Item => ({ ...pi, form: { step: 2, steps: 3, review: false, questions: changed } });
+    const first = questions[0], second = questions[1];
+    if (first === undefined || second === undefined) throw new Error("the vector has two questions");
+    // Not covered: a context, a risk, what was answered, a description, the step.
+    const same = withQuestions([{ ...first, context: "OTHER", risk: "risky", done: false, answered: null, options: first.options.map((option) => ({ ...option, description: "OTHER" })) }, second]);
+    expect(await formDigestOfItem(same)).toBe(digest);
+    expect(await formDigestOfItem({ ...pi, form: { step: 1, steps: 3, review: false, questions } })).toBe(digest);
+    // Covered: a question's words, a label, a key, the order, `select`, `typed`, the id; and a disabled option is in it as an enabled one is.
+    const others: Item[] = [
+      withQuestions([{ ...first, ask: "Which basket?" }, second]),
+      withQuestions([first, { ...second, options: second.options.map((option, at) => (at === 1 ? { ...option, label: "Burn it" } : option)) }]),
+      withQuestions([first, { ...second, options: second.options.map((option, at) => (at === 1 ? { ...option, key: "3" } : option)) }]),
+      withQuestions([first, { ...second, options: [...second.options].reverse() }]),
+      withQuestions([second, first]),
+      withQuestions([{ ...first, select: "many" }, second]),
+      withQuestions([first, { ...second, typed: false }]),
+      { ...pi, id: "page:" + "0".repeat(32) },
+      withQuestions([first, { ...second, options: second.options.slice(0, 1) }]),
+    ];
+    for (const [at, other] of others.entries()) expect(await formDigestOfItem(other), String(at)).not.toBe(digest);
+    const disabled = withQuestions([first, { ...second, options: second.options.map((option) => ({ ...option, enabled: false, disabled_reason: "Answer at the terminal" })) }]);
+    expect(await formDigestOfItem(disabled)).toBe(digest);
+  });
+
+  it("anItemThatSaysNoQuestionsHasNoSuchDocument", async () => {
+    // A withheld Positron form, one at its review, one answered a step at a time, and an item that is no form.
+    expect(formDigestDocument(formItem("positron", "event"))).toBeNull();
+    expect(formDigestDocument({ ...formItem("positron", "whole"), withheld: true })).toBeNull();
+    expect(formDigestDocument(formItem("pi", "whole", { form: { step: 3, steps: 3, review: true, questions: null } }))).toBeNull();
+    expect(formDigestDocument(decodeItem(parseJson(fixture("c17-poll"))))).toBeNull();
+    expect(await formDigestOfItem(formItem("positron", "event"))).toBeNull();
+    // The Positron form read whole has the file's digest, as the gateway computes it of the record.
+    expect(await formDigestOfItem(formItem("positron", "whole"))).toBe(formVector("positron").digest);
   });
 });

@@ -62,6 +62,44 @@ export async function digestOfItem(item: Item): Promise<string | null> {
   return covered === null ? null : digestOf(covered);
 }
 
+// The document of a form that is answered whole (C8.30; the forms' design,
+// A2): what the one write of all its answers is bound to beside the display
+// digest, every question of the form and every option he could have chosen,
+// as the page drew them. It is the gateway's form_doc
+// (gateway/agent_inbox/model.py):
+//
+// - v: 1, and the item's id.
+// - questions: for every question of the form, those the dialog already
+//   holds an answer for among them, in order: its `ask`; {key, label} for
+//   every option in the order listed, a disabled one too; `select`, null or
+//   `many` as served; and `typed`.
+//
+// A question's context, its risk and what was answered are not in it, so the
+// document is the same in an event and in the fetch of the one item, and at
+// every step of the form: where the answers begin goes beside it (`from`).
+// Null where the item says no questions: a form answered a step at a time,
+// an item that is no form, and a withheld item, whose questions are words.
+export function formDigestDocument(item: Item): JsonValue | null {
+  const questions = item.form === null || item.withheld ? null : item.form.questions;
+  if (questions === null) return null;
+  return {
+    v: 1,
+    id: item.id,
+    questions: questions.map((question) => ({
+      ask: question.ask,
+      options: question.options.map((option) => ({ key: option.key, label: option.label })),
+      select: question.select,
+      typed: question.typed,
+    })),
+  };
+}
+
+// The digest of the form's document, or null where the item says no questions.
+export async function formDigestOfItem(item: Item): Promise<string | null> {
+  const covered = formDigestDocument(item);
+  return covered === null ? null : digestOf(covered);
+}
+
 // The digest the gateway served with the item. This is the only read of it
 // under src (7.6 item 5), and it stays in this file: the two functions below
 // compare it and hand back a boolean, never the value. An answer carries the
