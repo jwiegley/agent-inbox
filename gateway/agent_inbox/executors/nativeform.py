@@ -108,9 +108,11 @@ Then the question's own keys, the record read again, Enter and the screen's proo
 is written at once, with what the answer begins next, in one transaction (`native.stepped`): the kept step, the
 question's `chosen` record, the `calling` record of the next, and the receipt `sending`, `entered`. After the
 last question the review is read as a step reads it: it must show, for every question from the answer's first,
-the answer entered, and is then submitted by this answer itself, never by the gateway's own (`ownsubmit`), and
-confirmed by the record: `recorded`, the item closed at its review. Every stop is the step's own, at the question
-where it happens: what was entered before it stays entered in the dialog, as at the terminal.
+the answer entered, and for a question before that the answer that was kept for it (`_still_kept`; where none was
+kept, one answered at the terminal, the review's own word is taken, as a step takes it). It is then submitted by
+this answer itself, never by the gateway's own (`ownsubmit`), and confirmed by the record: `recorded`, the item
+closed at its review. Every stop is the step's own, at the question where it happens: what was entered before it
+stays entered in the dialog, as at the terminal.
 """
 import asyncio
 import dataclasses
@@ -773,6 +775,20 @@ def _holds(progress: Progress, carried: tuple[_One, ...], first: int) -> bool:
                for index, one in enumerate(carried, first) if index < progress.step - 1)
 
 
+def _still_kept(progress: Progress, after: Progress, first: int) -> Progress:
+    """`after`, where the dialog was seen to stand once a question was entered, with each question before the
+    answer's first, `first` from 0, holding still what `progress` kept for it, where it kept an answer. A review's
+    own word of such a question is taken only where nothing was kept, a question answered at the terminal, as a
+    step takes it; where an answer was kept, John was shown that one, so a review that shows another there is
+    one that shows other answers than are kept, and is not submitted (`_placed`)."""
+    was = progress.typed or (False,) * len(progress.answers)
+    now = after.typed or (False,) * len(after.answers)
+    held = [index < first and kept is not None for index, kept in enumerate(progress.answers)]
+    return Progress(after.step,
+                    tuple(kept if stays else seen for stays, kept, seen in zip(held, progress.answers, after.answers)),
+                    typed_of(flag if stays else seen for stays, flag, seen in zip(held, was, now)))
+
+
 async def send_form(ctx: Context, item: dict, answer: dict, session: Session, destination: str | None) -> dict:
     """Carry `answer`, the one answer to the form `item` that answers it whole (its `form`; the module's "A form
     answered whole"), to the dialog of `session`, and return the receipt that the answer then has. `destination`
@@ -832,6 +848,7 @@ async def send_form(ctx: Context, item: dict, answer: dict, session: Session, de
                                                 tried, choice=one.choice, boxes=one.boxes, text=one.text)
                 if outcome != _CHOSEN:
                     break
+                after = _still_kept(progress, after, first)
                 if not native.stepped(ctx, item_id, answer, ctx.clock.now(), progress=after, step=tried.counted,
                                       digits=terminal.digits, arrows=way.arrows(terminal), more=more()):
                     return native._kept(ctx.db, answer["device_id"], answer["answer_id"])

@@ -1048,8 +1048,9 @@ async def _apply_answer(ctx: Context, hold: dict, *, state: str = "held") -> Not
         item = put_item(db, _sending(item, receipt), now, ctx.tag_key)
         record_receipt(db, device_id, answer_id, receipt)
     ctx.bus.notify()
+    whole = given.get("form")  # the answer of a whole form (C8.30) hands its form on; no other answer has the key
     await send(ctx, item, {"answer_id": answer_id, "device_id": device_id, "choice": given["choice"],
-                           "choices": given.get("choices"), "form": given.get("form"),
+                           "choices": given.get("choices"), **({} if whole is None else {"form": whole}),
                            "condition": given["condition"], "path": given["path"], "given_at": given["given_at"],
                            "outbox": given["outbox"], "hold_id": hold["hold_id"],
                            "signature": json.loads(stored["signature"])})

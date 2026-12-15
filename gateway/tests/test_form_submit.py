@@ -32,7 +32,8 @@ from agent_inbox.lifecycle import close
 from agent_inbox.redelivery import DELAYS_S, NOTICE_AFTER_S, Redelivery, read_waits
 from agent_inbox.shape.piask import native_id
 from agent_inbox.store import get_item, open_items, put_item, txn
-from agent_inbox.vocab import FORM_KEY, FORM_LINES, NATIVE_NOT_SENT, NOT_DELIVERED, REASONS, RECEIPTS, REVIEW_ASK
+from agent_inbox.vocab import (FORM_KEY, FORM_LINES, NATIVE_NOT_SENT, NO_TERMINAL, NOT_DELIVERED, REASONS, RECEIPTS,
+                               REVIEW_ASK)
 from tests.claudechecks import Boxes, result
 from tests.fakes import FakeSources
 from tests.helpers import (CTX_NOW, client_for, contract_section, enrol, make_ctx, roster_of, run, settled, signed,
@@ -521,6 +522,24 @@ def test_a_form_that_says_no_questions_takes_no_whole_answer(shed):
     assert held(shed, SHED_ID) == ("open", None)
 
 
+def test_a_form_under_a_mark_of_its_shaper_is_answered_at_the_terminal(shed):
+    body = body_of(shed, SHED_ID, SHED)
+    stored = get_item(shed.db, SHED_ID)
+    with txn(shed.db):                                               # as a session with no terminal is marked
+        shed.db.execute("UPDATE items SET data = ? WHERE id = ?", (json.dumps(
+            {**stored, "marks": {**stored["marks"], "needs_pane": NO_TERMINAL}}), SHED_ID))
+    status, got = post(shed, SHED_ID, body)
+    assert (status, got["error"]["code"]) == (422, "needs_pane") and held(shed, SHED_ID) == ("open", None)
+
+
+def test_a_whole_answer_to_no_item_and_one_with_a_hold_out_of_its_range_are_refused_as_any_answer(shed):
+    body = body_of(shed, SHED_ID, SHED)
+    status, got = post(shed, "page:" + "0" * 32, body)
+    assert (status, got["error"]["code"]) == (404, "not_found")
+    status, got = post(shed, SHED_ID, {**body_of(shed, SHED_ID, SHED), "hold_ms": 10001})
+    assert (status, got["error"]["code"]) == (422, "invalid_hold")
+
+
 def test_a_form_at_its_review_takes_no_whole_answer(tmp_path, monkeypatch):
     monkeypatch.setattr(ownsubmit, "submit_only", lambda item: None)   # the review left standing, for the test
     ctx, pane = made(tmp_path)
@@ -912,6 +931,19 @@ def test_a_review_that_lists_another_answer_than_was_entered_is_not_submitted(tm
     pane.on_key = None
     assert tap(ctx, "1") == 202 and not pane.open
     assert pane.entries[-1]["toolUseResult"]["answers"] == {**ASKED, PAINT["question"]: "Slate grey"}
+
+
+def test_a_review_that_shows_another_answer_for_a_question_before_the_writes_first_is_not_submitted(tmp_path):
+    ctx, pane = made(tmp_path)
+    assert tap(ctx, "2") == 202 and done(ctx)[0] == (True, "Barn red")   # by its step: kept, and shown to him so
+    body = body_of(ctx, ID, ANSWERS[1:])
+    pane.dialog.taken[0] = 3                                         # Slate grey, chosen at the terminal since
+    pane.keys.clear()
+    assert post(ctx, ID, body)[0] == 202
+    assert pane.keys == [*Q2, *Q3] and pane.open and said(ctx) == OTHER_STEP   # entered, read, and not submitted
+    assert shape(ctx) == ("open", "blocking", {"step": 4, "steps": 4, "review": True}, REVIEW_ASK)
+    assert f"1. {PAINT['question']} **Slate grey**" in get_item(ctx.db, ID)["context"]   # the dialog's word, for him
+    assert records(ctx, "own-submit") == []
 
 
 def test_a_review_that_cannot_be_read_is_left_to_the_terminal(tmp_path):
