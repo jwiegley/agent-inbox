@@ -14,12 +14,13 @@ import dataclasses
 import hashlib
 import json
 import re
+import sqlite3
 import uuid
 
 import pytest
 
 from agent_inbox.api.app import build_app
-from agent_inbox.api.writes import _given, binding_sha256
+from agent_inbox.api.writes import _check_form, _given, binding_sha256
 from agent_inbox.clock import ts
 from agent_inbox.devfleet import choicepanes
 from agent_inbox.engine import Engine
@@ -27,13 +28,14 @@ from agent_inbox.executors import native, nativechecks, ownsubmit
 from agent_inbox.formsteps import Progress, read_forms, write_form
 from agent_inbox.model import form_digest
 from agent_inbox.readers import claudenative, pinative
+from agent_inbox.readers.claudenative import Question
 from agent_inbox.readers.pinative import judge
 from agent_inbox.lifecycle import close
-from agent_inbox.redelivery import DELAYS_S, NOTICE_AFTER_S, Redelivery, read_waits
+from agent_inbox.redelivery import DELAYS_S, NOTICE_AFTER_S, WAITS, Redelivery, read_waits
 from agent_inbox.shape.piask import native_id
-from agent_inbox.store import get_item, open_items, put_item, txn
+from agent_inbox.store import get_item, meta_set, open_items, put_item, txn
 from agent_inbox.vocab import (FORM_KEY, FORM_LINES, NATIVE_NOT_SENT, NO_TERMINAL, NOT_DELIVERED, REASONS, RECEIPTS,
-                               REVIEW_ASK)
+                               REVIEW_ASK, SEVERAL_QUESTIONS)
 from tests.claudechecks import Boxes, result
 from tests.fakes import FakeSources
 from tests.helpers import (CTX_NOW, client_for, contract_section, enrol, make_ctx, roster_of, run, settled, signed,
@@ -45,6 +47,7 @@ from tests.test_form_typed import TypedBatch, reply
 from tests.test_form_whole import CLAUDE_ID as SHED_ID
 from tests.test_form_whole import PI_ID as PICNIC_ID
 from tests.test_form_whole import VECTORS, served
+from tests.test_form_whole import claude as shaped_claude
 from tests.test_native_answer import Catalog
 from tests.test_native_answer import Reader as PiReader
 from tests.test_own_submit import tap
@@ -614,19 +617,27 @@ GUESTS = [BASKET[0], {"question": "Shall I drop the old list of guests?",
                       "options": [{"title": "Keep it"}, {"title": "Drop it"}]}]
 
 
-def test_the_writes_risk_is_the_highest_of_the_questions_that_it_answers(tmp_path):
+def test_the_writes_level_is_the_highest_of_the_questions_that_it_answers(tmp_path):
     ctx, pane = made_pi(tmp_path, questions=GUESTS)
     item = get_item(ctx.db, PI_ID)
     assert item["risk"]["level"] == "routine"                        # the item's own risk is its first step's
     assert [question["risk"] for question in item["form"]["questions"]] == ["routine", "protected"]
-    both = [{"choice": "1"}, {"choice": "1"}]
-    assert refusal(ctx, PI_ID, both, path="swipe", hold_ms=3000)[:2] == (422, "risky_path")
-    assert pane.keys == [] and held(ctx, PI_ID) == ("open", None)
-    assert submit(ctx, PI_ID, both, path="keyboard", hold_ms=3000)[0] == 202   # by a key or a press: taken
+    both = body_of(ctx, PI_ID, [{"choice": "1"}, {"choice": "1"}])
+    assert _check_form(ctx, item, _given(both), None, None, ctx.clock.now())[1] == "protected"
+    first = {**both, "form": {**both["form"], "answers": [{"choice": "1"}]}}   # were it the first alone: routine
+    questions = item["form"]["questions"][:1]
+    assert _check_form(ctx, {**item, "form": {**item["form"], "questions": questions}},
+                       _given({**first, "form": {**first["form"], "digest": form_digest(
+                           {**item, "form": {**item["form"], "questions": questions}})}}),
+                       None, None, ctx.clock.now())[1] == "routine"
 
 
-def test_a_whole_form_by_a_swipe_is_taken_where_every_question_is_routine(shed):
-    assert submit(shed, SHED_ID, SHED, path="swipe", hold_ms=3000)[0] == 202
+@pytest.mark.parametrize("item_id,answers", [(SHED_ID, SHED), (PICNIC_ID, [{"choice": "1"}])])
+def test_a_whole_form_is_never_answered_by_a_swipe_whatever_its_questions_risk(shed, item_id, answers):
+    # every question routine, or one protected: a swipe is no path of this answer's (C8.30)
+    assert refusal(shed, item_id, answers, path="swipe", hold_ms=3000)[:2] == (400, "malformed")
+    assert held(shed, item_id) == ("open", None)
+    assert submit(shed, item_id, answers, path="keyboard", hold_ms=3000)[0] == 202   # a key, as a press: taken
 
 
 # One hold: its replay, its Undo, and the item meanwhile.
@@ -651,18 +662,21 @@ def test_a_form_that_a_write_holds_takes_no_other(shed):
     assert got["error"]["reason"] == "Already answered on iPhone."   # no key to name
 
 
+async def undo(ctx, hold_id):
+    """The Undo of the hold `hold_id` by the context's device: the call's status."""
+    async with client_for(build_app(ctx)) as client:
+        reply = await signed(client, "DELETE", f"/v1/holds/{hold_id}", keyid=ctx.device + ".sig", scalar=1,
+                             created=int(ctx.clock.now()))
+        return reply.status
+
+
 def test_undo_inside_the_hold_types_nothing_and_gives_the_form_back(tmp_path):
     ctx, pane = made(tmp_path)
     status, got = submit(ctx, hold_ms=3000)
     assert status == 202 and receipts(ctx) == [HELD]
     assert shape(ctx)[:3] == ("held", None, {"step": 1, "steps": 4, "review": False})
 
-    async def undo():
-        async with client_for(build_app(ctx)) as client:
-            reply = await signed(client, "DELETE", f"/v1/holds/{got['hold_id']}", keyid=ctx.device + ".sig",
-                                 scalar=1, created=int(ctx.clock.now()))
-            return reply.status
-    assert run(undo()) == 200
+    assert run(undo(ctx, got["hold_id"])) == 200
     ctx.clock.advance(60)
     run(ctx.holds.tick(ctx.clock.now()))
     assert pane.calls == [] and pane.keys == [] and calls(ctx) == []
@@ -1018,8 +1032,17 @@ def test_each_question_has_the_bound_of_a_step_and_a_long_form_is_not_settled_un
 WORDS = (TEXT, "Barn red", "Hammer", "Tape measure", "garden shed", "crate", "jars", "Top shelf", "claude-work")
 
 
-def rows(ctx, table, column):
-    return [row[column] for row in ctx.db.execute(f"SELECT {column} FROM {table} ORDER BY seq")]
+def rows(ctx, table, column, order="seq"):
+    return [row[column] for row in ctx.db.execute(f"SELECT {column} FROM {table} ORDER BY {order}")]
+
+
+def kept_answers(ctx):
+    """The answers that the write's own row of `answers` keeps for its applier."""
+    row = ctx.db.execute("SELECT payload FROM answers WHERE answer_id = ?", (ctx.answer_id,)).fetchone()
+    return json.loads(row["payload"])["form"]["answers"]
+
+
+HASHED = [ANSWERS[0], ANSWERS[1], {"text_sha256": hashlib.sha256(TEXT.encode("utf-8")).hexdigest()}]
 
 
 def answer_record(ctx):
@@ -1037,9 +1060,9 @@ def test_the_audit_keeps_the_writes_body_with_each_typed_answer_as_its_hash_and_
     assert kept == {**body, "form": {**body["form"], "answers": [ANSWERS[0], ANSWERS[1], {"text": hashed}]}}
     assert record["text_sha256"] is True                             # so that no one takes it for the signed body
     assert TEXT not in json.dumps(rows(ctx, "audit", "body"))        # in no record of the audit, of any op
-    # And the answers themselves are in the write's own row alone, until they are entered.
-    row = ctx.db.execute("SELECT payload FROM answers WHERE answer_id = ?", (ctx.answer_id,)).fetchone()
-    assert json.loads(row["payload"])["form"]["answers"] == ANSWERS
+    # And once the answers are entered his words leave the write's own row too: their hash, and no word.
+    assert kept_answers(ctx) == [ANSWERS[0], ANSWERS[1], {"text_sha256": hashed}]
+    assert TEXT not in json.dumps(rows(ctx, "answers", "payload", "created_at"))
 
 
 def test_a_whole_form_with_no_typed_answer_keeps_its_body_as_it_was_signed(tmp_path):
@@ -1091,7 +1114,7 @@ def test_the_contracts_say_the_whole_forms_lines_its_receipts_and_its_refusals()
              RECEIPTS[("sending", "entered")], REASONS["answered"][3], NATIVE_NOT_SENT["other_step"])
     assert [text for text in lines if f"`{text}`" not in section] == []
     codes = ("malformed", "item_changed", "invalid_choice", "page_outdated", "not_answerable", "empty_text",
-             "text_too_long", "one_line", "unseen_text", "secret_text", "placeholder_text", "risky_path",
+             "text_too_long", "one_line", "unseen_text", "secret_text", "placeholder_text",
              "idempotency_mismatch", "other_step", "changed", "form", "answers", "entered", "recorded", "retrying",
              "undelivered", "uncertain")
     assert [code for code in codes if f"`{code}`" not in section] == []
@@ -1101,3 +1124,328 @@ def test_the_contracts_say_the_whole_forms_lines_its_receipts_and_its_refusals()
     (example,) = re.findall(r"^```\n(\{\"answer_id\".*?)^```$", section, re.M | re.S)
     body = json.loads(example.replace("<the item's, C5.1>", "0" * 64).replace("<the form's digest>", "1" * 64))
     assert _given(body)["form"] == {"from": 1, "digest": "1" * 64, "answers": ANSWERS[:2] + [{"text": "his words"}]}
+
+
+def test_his_words_stay_in_the_writes_row_only_while_it_may_still_be_entered(tmp_path):
+    ctx, pane = made(tmp_path)
+    status, got = submit(ctx, hold_ms=3000)
+    assert status == 202 and kept_answers(ctx) == ANSWERS            # held: the applier will need them
+    run(undo(ctx, got["hold_id"]))
+    assert said(ctx)[0] == "cancelled" and kept_answers(ctx) == HASHED   # undone: no word is left of it
+
+    scrolled_at_the_second_question(ctx, pane)
+    assert submit(ctx)[0] == 202 and said(ctx)[0] == "retrying"
+    assert kept_answers(ctx) == ANSWERS                              # kept for another try: with its words
+    pane.on_look, pane.on_key = None, lambda key: key == "Enter"     # the next try's Enter is not proved
+    pane.mode = "0"
+    assert turn(ctx, DELAYS_S[0]) == [ID] and said(ctx)[0] == "uncertain"
+    assert kept_answers(ctx) == HASHED                               # never sent again: no word is left of it
+
+
+def test_the_words_of_a_write_that_found_the_dialog_elsewhere_leave_its_row(tmp_path):
+    ctx, pane = made(tmp_path)
+    pane.dialog.key("3")
+    assert submit(ctx)[0] == 202 and said(ctx) == OTHER_STEP and kept_answers(ctx) == HASHED
+    assert TEXT not in json.dumps(rows(ctx, "answers", "payload", "created_at"))
+
+
+def test_the_words_of_a_positron_forms_write_leave_its_row_as_any_others(tmp_path):
+    ctx, pane = made(tmp_path, positron=True)
+    assert submit(ctx)[0] == 202 and said(ctx) == RECORDED and kept_answers(ctx) == HASHED
+
+
+def test_an_undelivered_whole_form_keeps_its_words_and_redeliver_enters_them(tmp_path):
+    ctx, pane = made(tmp_path)
+    pane.mangle = lambda text: text[:-3]                             # his words do not go in: its tries end
+    assert submit(ctx)[0] == 202 and said(ctx)[:2] == ("undelivered", "draft_mismatch")
+    assert kept_answers(ctx) == ANSWERS                              # Redeliver needs them
+    assert turn(ctx, NOTICE_AFTER_S) == []
+    [notice] = [item for item in open_items(ctx.db) if item["id"].startswith("pipe:not-delivered:")]
+    pane.mangle = None
+
+    async def redeliver():
+        async with client_for(build_app(ctx)) as client:
+            reply = await signed(client, "POST", f"/v1/items/{notice['id']}/redeliver", keyid=ctx.device + ".sig",
+                                 body=json.dumps({"write_id": str(uuid.uuid4())}).encode(), scalar=1,
+                                 created=int(ctx.clock.now()))
+            return reply.status, await reply.json()
+    assert run(redeliver()) == (200, {"item_id": ID, "state": "delivering"})
+    pane.keys.clear()
+    assert turn(ctx) == [ID]
+    # from the third question's typed row, where the pointer stood: seen to move off it and back, as a step's is
+    assert pane.keys == ["Down", "Up", ("type", TEXT), "Enter", *REVIEW]
+    assert said(ctx) == RECORDED and pane.entries[-1]["toolUseResult"]["answers"] == ASKED
+    assert kept_answers(ctx) == HASHED
+
+
+def test_answer_differently_takes_the_old_words_out_of_the_row(tmp_path):
+    ctx, pane = made(tmp_path)
+    pane.mangle = lambda text: text[:-3]
+    assert submit(ctx)[0] == 202 and said(ctx)[0] == "undelivered"
+    turn(ctx, NOTICE_AFTER_S)
+    [notice] = [item for item in open_items(ctx.db) if item["id"].startswith("pipe:not-delivered:")]
+
+    async def reanswer():
+        async with client_for(build_app(ctx)) as client:
+            reply = await signed(client, "POST", f"/v1/items/{notice['id']}/reanswer", keyid=ctx.device + ".sig",
+                                 body=json.dumps({"write_id": str(uuid.uuid4())}).encode(), scalar=1,
+                                 created=int(ctx.clock.now()))
+            return reply.status
+    assert kept_answers(ctx) == ANSWERS and run(reanswer()) == 200
+    assert shape(ctx)[0] == "open" and kept_answers(ctx) == HASHED
+
+
+def test_a_question_that_comes_back_after_the_tries_ended_takes_the_old_words_out_of_the_row(tmp_path):
+    ctx, pane = made(tmp_path)
+    pane.mangle = lambda text: text[:-3]
+    assert submit(ctx)[0] == 202 and said(ctx)[0] == "undelivered" and kept_answers(ctx) == ANSWERS
+    run(ctx.engine.tick())                                           # the call stands: the question is his again
+    assert shape(ctx)[0] == "open" and read_waits(ctx.db) == {}      # and that answer is kept for no further try
+    assert kept_answers(ctx) == HASHED
+
+
+# A try cut off before its first key (C8.15's settle), and the loop's own bound.
+
+def test_a_later_try_cut_off_before_its_first_key_is_kept_and_not_left_sending(tmp_path):
+    ctx, pane = made(tmp_path)
+    scrolled_at_the_second_question(ctx, pane)
+    assert submit(ctx)[0] == 202 and said(ctx)[:2] == ("retrying", "scrolled") and pane.keys == Q1
+    assert calls(ctx)[-2:] == [("calling", None), ("not_sent", 2)]   # the newest call of the answer has its outcome
+
+    def cut_off():                                                   # the next try's first look fails the executor
+        raise RuntimeError("cut off")
+    pane.mode, pane.on_look = "0", cut_off
+    assert turn(ctx, DELAYS_S[0]) == [ID]
+    assert shape(ctx)[0] == "sending" and pane.keys == Q1            # as a stop of the gateway would leave it
+    assert (ctx.device, ctx.answer_id) not in native._SENDING
+    pane.on_look = None
+    run(ctx.engine.tick())                                           # the tick's settle of answers cut off
+    reason = NOT_DELIVERED["unbegun"]
+    assert said(ctx) == ("retrying", "unbegun", said_retrying(reason))   # nothing was typed: kept, and tried again
+    assert shape(ctx)[0] == "delivering" and read_waits(ctx.db)[ID]["tries"] == 2
+    assert calls(ctx)[-2:] == [("calling", None), ("not_sent", 2)]   # no record of a call that never began
+    assert kept_answers(ctx) == ANSWERS
+    assert turn(ctx, DELAYS_S[1]) == [ID]
+    assert pane.keys == [*Q1, *Q2, *Q3, *REVIEW] and said(ctx) == RECORDED
+    assert pane.entries[-1]["toolUseResult"]["answers"] == ASKED
+
+
+def test_an_ended_call_under_a_sending_item_is_settled_only_for_an_answer_that_is_kept(tmp_path):
+    ctx, pane = made(tmp_path)
+    scrolled_at_the_second_question(ctx, pane)
+    assert submit(ctx)[0] == 202 and said(ctx)[0] == "retrying"
+
+    def cut_off():
+        raise RuntimeError("cut off")
+    pane.mode, pane.on_look = "0", cut_off
+    assert turn(ctx, DELAYS_S[0]) == [ID] and shape(ctx)[0] == "sending"
+    item = get_item(ctx.db, ID)
+    with txn(ctx.db):                                                # were nothing kept of it: not this rule's
+        meta_set(ctx.db, WAITS, "{}")
+    assert native.settle_cut_off(ctx, item, ctx.clock.now()) is None and shape(ctx)[0] == "sending"
+
+
+def test_a_first_try_cut_off_after_its_calling_record_is_uncertain_still(tmp_path):
+    ctx, pane = made(tmp_path)
+
+    def cut_off(key):                                                # at the first key of the first question
+        raise RuntimeError("cut off")
+    pane.on_key = cut_off
+    assert submit(ctx)[0] == 202
+    assert said(ctx)[0] == "uncertain" and shape(ctx)[0] == "uncertain" and read_waits(ctx.db) == {}
+
+
+def test_a_dialog_that_a_proved_question_leaves_at_an_earlier_one_gets_no_key_more(tmp_path):
+    ctx, pane = made(tmp_path)
+
+    def tabbed_back():                                               # as the second question's Enter has landed,
+        if pane.dialog.tab == 2 and pane.dialog.review is None:      # Tab at the terminal shows the first again
+            pane.dialog.tab, pane.dialog.pointer = 0, 1
+    pane.on_look = tabbed_back
+    assert submit(ctx)[0] == 202
+    assert pane.keys == [*Q1, *Q2] and pane.open                     # no question is typed twice, by this rule
+    assert said(ctx) == OTHER_STEP
+    assert calls(ctx) == [("calling", None), ("chosen", 1), ("calling", None), ("chosen", 2), ("calling", None),
+                          ("not_sent", 1)]
+    assert shape(ctx) == ("open", "blocking", {"step": 1, "steps": 4, "review": False}, PAINT["question"])
+
+
+def test_a_call_found_gone_at_a_later_questions_read_is_recorded_under_that_questions_step(tmp_path):
+    ctx, pane = made(tmp_path)
+
+    def answered_meanwhile(key):                                     # as the first question's Enter lands
+        if key == "Enter" and pane.dialog.tab == 0:
+            pane.entries += [result("toolu_q", pane.questions, ASKED)]
+            pane.save()
+        return False
+    pane.on_key = answered_meanwhile
+    assert submit(ctx)[0] == 202
+    assert pane.keys == Q1 and said(ctx) == ("refused", "changed", RECEIPTS[("refused", "changed")])
+    assert calls(ctx) == [("calling", None), ("chosen", 1), ("calling", None), ("gone", 2)]
+    assert records(ctx)[-1]["digits"] == 0 and shape(ctx)[0] == "resolved_elsewhere"
+
+
+# One transaction a proved question.
+
+def test_what_a_question_proved_and_the_record_of_the_next_call_are_written_together_or_not_at_all(
+        tmp_path, monkeypatch):
+    ctx, pane = made(tmp_path)
+    append = native.append_audit
+
+    def failing(db, body, now):                                      # the store refuses the second `calling` record
+        if body.get("status") == "calling" and calls(ctx):
+            raise sqlite3.OperationalError("disk I/O error")
+        return append(db, body, now)
+    monkeypatch.setattr(native, "append_audit", failing)
+    assert submit(ctx)[0] == 202
+    assert pane.keys == Q1
+    # Neither the first question's outcome nor its kept step is written without it: one transaction, undone whole.
+    assert calls(ctx) == [("calling", None)] and read_forms(ctx.db).get(ID) is None
+    assert said(ctx)[0] == "uncertain" and shape(ctx)[0] == "uncertain"   # and the answer is never left sending
+
+
+# A Pi batch: where its dialog must stand, a stop, and its review.
+
+class Pages(TypedBatch):
+    """`TypedBatch`, with `on_look`, called before each look of the pane."""
+    on_look = None
+
+    def look(self):
+        if self.on_look is not None:
+            self.on_look()
+        return super().look()
+
+
+PAGES = [{"choice": "2"}, {"text": TEXT}]
+PAGE1 = ["2", "Enter"]                                           # Canvas by its digit, and on
+PAGE2 = ["2", "1", "Up", "Enter", ("type", TEXT), "Enter"]       # the typed row reached, its editor, his words
+
+
+def made_pages(tmp_path):
+    ctx, pane = made_pi(tmp_path)
+    pane.__class__ = Pages
+    return ctx, pane
+
+
+def test_a_pi_batch_that_stands_at_another_page_gets_no_key(tmp_path):
+    ctx, pane = made_pages(tmp_path)
+    pane.pick(1)                                                     # Wicker, at the terminal meanwhile
+    assert submit(ctx, PI_ID, PAGES)[0] == 202
+    assert pane.keys == [] and said(ctx) == OTHER_STEP and calls(ctx) == []
+    assert shape(ctx, PI_ID) == ("open", "blocking", {"step": 2, "steps": 3, "review": False}, BASKET[1]["question"])
+    assert done(ctx, PI_ID) == [(True, None), (False, None)]
+
+
+def test_a_pi_batch_stopped_at_its_second_page_is_gone_on_with_from_there(tmp_path):
+    ctx, pane = made_pages(tmp_path)
+
+    def look():
+        if calls(ctx) == [("calling", None), ("chosen", 1), ("calling", None)]:
+            pane.mode = "1"
+    pane.on_look = look
+    assert submit(ctx, PI_ID, PAGES)[0] == 202
+    assert pane.keys == PAGE1 and said(ctx) == ("retrying", "scrolled", said_retrying(SCROLLED))
+    assert read_forms(ctx.db)[PI_ID] == Progress(2, ("Canvas", None))
+    pane.mode, pane.on_look = "0", None
+    assert turn(ctx, DELAYS_S[0]) == [PI_ID]
+    assert pane.keys == [*PAGE1, *PAGE2, "Enter"] and not pane.open   # no page typed twice
+    assert said(ctx) == RECORDED
+    assert pinative.batch_result_of(pi_lines(*pane.entries), "call_1") == {
+        "answers": (("Canvas",), None), "typed": (None, TEXT), "cancelled": False}
+
+
+def test_a_pi_review_that_lists_another_answer_than_was_entered_is_not_submitted(tmp_path):
+    ctx, pane = made_pages(tmp_path)
+
+    def changed_at_the_terminal(key):                                # as his words' Enter lands in the editor
+        if key == "Enter" and pane.editing:
+            pane.answers[0] = "Wicker"
+        return False
+    pane.on_key = changed_at_the_terminal
+    assert submit(ctx, PI_ID, PAGES)[0] == 202
+    assert pane.keys == [*PAGE1, *PAGE2] and pane.open and pane.page is None   # at its review, and no Enter there
+    assert said(ctx) == OTHER_STEP
+    assert shape(ctx, PI_ID) == ("open", "blocking", {"step": 3, "steps": 3, "review": True}, REVIEW_ASK)
+    assert f"1. {BASKET[0]['question']} **Wicker**" in get_item(ctx.db, PI_ID)["context"]
+
+
+# Two questions that read the same; a later question's number; an id of another kind; the kill switch; a stop
+# between the keys of one question.
+
+def test_a_call_whose_questions_read_the_same_is_no_form_and_gets_no_key(tmp_path):
+    twin = {**PAINT, "header": "Again"}                              # the same words, the same options
+    asked = claudenative.Asked("toolu_q", CTX_NOW, tuple(
+        Question(one["question"], one["header"], tuple((o["label"], o["description"]) for o in one["options"]),
+                 one["multiSelect"]) for one in (PAINT, TOOLS, twin)))
+    item = shaped_claude(asked=asked)                                # as the shaper makes it: no tab of such a
+    assert item["form"] is None and item["marks"]["needs_pane"] == SEVERAL_QUESTIONS   # dialog is known for its own
+    assert shaped_claude(asked=dataclasses.replace(asked, questions=asked.questions[:2]))["form"] is not None
+    # And a form that reads so by the time its hold falls due is the form that he answered no more: no key.
+    ctx, pane = made(tmp_path)
+    assert submit(ctx, hold_ms=3000)[0] == 202
+    asked_again(pane, (PAINT, TOOLS, twin))
+    pane.dialog = Worded([PAINT, TOOLS, twin], width=200)
+    due(ctx)
+    assert pane.keys == [] and said(ctx)[:2] == ("retrying", "changed") and calls(ctx) == []
+
+
+def test_a_refused_answers_question_is_numbered_from_the_calls_first_whatever_the_step(shed):
+    assert get_item(shed.db, PICNIC_ID)["form"]["step"] == 2
+    got = refusal(shed, PICNIC_ID, [{"choice": "7"}])
+    assert got[:2] == (422, "invalid_choice") and got[2]["question"] == 2
+
+
+def test_a_whole_forms_id_is_no_steps_and_a_steps_id_no_whole_forms(shed):
+    item = get_item(shed.db, SHED_ID)
+    whole = {**body_of(shed, SHED_ID, SHED), "hold_ms": 3000}
+    step = {key: value for key, value in whole.items() if key != "form"} | {"choice": "2"}
+    assert post(shed, SHED_ID, whole)[0] == 202
+    status, got = post(shed, SHED_ID, step)                          # the same id, as one option's answer
+    assert (status, got["error"]["code"]) == (422, "idempotency_mismatch")
+    other = get_item(shed.db, PICNIC_ID)
+    step = {"answer_id": str(uuid.uuid4()), "given_at": ts(shed.clock.now()), "hold_ms": 3000, "outbox": False,
+            "path": "screen", "display_digest": other["display_digest"], "choice": "1", "condition": None}
+    assert post(shed, PICNIC_ID, step)[0] == 202 and item["id"] != other["id"]
+    whole = {**body_of(shed, SHED_ID, SHED), "answer_id": step["answer_id"], "hold_ms": 3000}
+    whole["display_digest"] = other["display_digest"]
+    status, got = post(shed, PICNIC_ID, {**whole, "form": {"from": 2, "digest": form_digest(other),
+                                                           "answers": [{"choice": "1"}]}})
+    assert (status, got["error"]["code"]) == (422, "idempotency_mismatch")   # the step's id, as a whole form's
+    assert shed.db.execute("SELECT COUNT(*) FROM holds").fetchone()[0] == 2
+
+
+def test_a_whole_form_that_falls_due_under_the_kill_switch_types_nothing_and_is_kept(tmp_path):
+    ctx, pane = made(tmp_path)
+    assert submit(ctx, hold_ms=3000)[0] == 202
+    ctx.cfg.kill_switch_path.write_text("")                          # `agent-inbox disable`, inside the hold
+    ctx.clock.advance(6)
+    run(ctx.holds.tick(ctx.clock.now()))
+    assert pane.calls == [] and pane.keys == [] and calls(ctx) == []
+    off = NOT_DELIVERED["writes_disabled"]
+    assert said(ctx) == ("retrying", "writes_disabled", said_retrying(off)) and shape(ctx)[0] == "delivering"
+    assert turn(ctx, DELAYS_S[0]) == [ID] and pane.keys == []        # tried, and refused by the switch again
+    ctx.cfg.kill_switch_path.unlink()
+    assert turn(ctx, DELAYS_S[1]) == [ID]
+    assert pane.keys == [*Q1, *Q2, *Q3, *REVIEW] and said(ctx) == RECORDED
+
+
+def test_a_stop_between_the_keys_of_one_question_is_gone_on_from_within_that_question(tmp_path):
+    ctx, pane = made(tmp_path)
+    lost = []
+
+    def second_down_lost(key):                                       # on the way to the third question's typed row
+        if key == "Down" and pane.dialog.tab == 2 and pane.dialog.pointer == 2 and not lost:
+            lost.append(key)
+            return True
+        return False
+    pane.on_key = second_down_lost
+    assert submit(ctx)[0] == 202
+    assert pane.keys == [*Q1, *Q2, "Down", "Down"] and pane.dialog.pointer == 2   # one arrow took, one did not
+    moved = NOT_DELIVERED["arrow_moved"].format(n=2)
+    assert said(ctx) == ("retrying", "arrow_moved", said_retrying(moved))   # it says where the pointer was left
+    assert calls(ctx)[-2:] == [("calling", None), ("not_sent", 3)] and records(ctx)[-1]["arrows"] == 2
+    assert read_forms(ctx.db)[ID] == Progress(3, ("Barn red", BOXES, None))
+    pane.keys.clear()
+    assert turn(ctx, DELAYS_S[0]) == [ID]
+    assert pane.keys == ["Down", ("type", TEXT), "Enter", *REVIEW]   # from the row where the pointer stands
+    assert said(ctx) == RECORDED and pane.entries[-1]["toolUseResult"]["answers"] == ASKED
