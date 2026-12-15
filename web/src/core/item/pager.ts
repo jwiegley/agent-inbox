@@ -263,6 +263,13 @@ export class ItemPager {
     if (this.#current !== null) this.#pass.skip(this.#current);
   }
 
+  // The return to an undone item is owed no more: the item came back as
+  // another question than the one he took his answer from (screenModel.ts,
+  // `refresh`), which is an arrival and no return.
+  noReturn(): void {
+    this.#returning = null;
+  }
+
   // Undo on the strip undid John's write to `id`: the pager goes back to it
   // once the walk has it again (`due`), unless he moves first. An item
   // already shown needs no move.
