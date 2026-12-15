@@ -230,7 +230,7 @@ What this does not stop: a process on hera. It connects to the loopback listener
 | `answer` | Answer | yes | the latest answer given in the app or from a notification (C7.3), with its receipt, kept when another surface then decides the item; `null` when none was given in either. It never carries the winner of an item decided elsewhere, which travels in `reason` and in C3.1's 409 | 4.2, 12.5 |
 | `marks` | Marks | no | C1.2 | 5.2 |
 | `notice_action` | string | yes | `review-router` on the notice of §12.1; `undelivered` on the notice of an answer that was not delivered, whose two acts are `redeliver` and `reanswer` (C8.21) | 12.1 |
-| `about` | About | yes | on the notice of an answer that was not delivered, the question it is about and the answer's key, `{"item_id", "key"}` (C8.21): `item_id` the id of the item that was answered, by which the app reads the question's own words and the chosen option's label under that item's own rules (C1.6), and `key` the option's key, or `(text)` for John's own words; `null` on every other item | 4.2 |
+| `about` | About | yes | on the notice of an answer that was not delivered, the question it is about and the answer's key, `{"item_id", "key"}` (C8.21): `item_id` the id of the item that was answered, by which the app reads the question's own words and the chosen option's label under that item's own rules (C1.6), and `key` the option's key, `(text)` for John's own words, or `answers` for the answer of a whole form (C8.30); `null` on every other item | 4.2 |
 | `tag` | string | no | C7.1 | 4.9 |
 | `notified` | Notified | yes | the item's notification, through Home Assistant or by web push (C1.2, C7.5); `null` until one is sent for it or it joins the summary (C7.8) | 4.2, 9 |
 
@@ -339,7 +339,7 @@ An escape that the form offers and no route carries is present and disabled, wit
 | `device_id` | string | yes | for `app` |
 | `via` | string | yes | `iphone` or `watch`, for `ha` |
 | `path` | string | yes | `screen`, `swipe`, `keyboard`, `text` (a Reply), `chat` (a held Chat), `notification`, `watch` |
-| `choice` | string | yes | an option key; for a Reply or a held Chat, the number of the row the router chooses, as the router row's snapshot marks it at acceptance (C3.3); `null` for an answer of several options |
+| `choice` | string | yes | an option key; for a Reply or a held Chat, the number of the row the router chooses, as the router row's snapshot marks it at acceptance (C3.3); `null` for an answer of several options, and for the answer of a whole form (C8.30), whose `choices` and `text` are `null` too: that answer's own answers are never on the item |
 | `choices` | [string] | yes | for an answer to an item whose `select` is `many` (CC-179): the keys of the options checked, in the options' order, one at least; `null` for every other answer. Where a line of C11 names such an answer's `{key}`, it is these keys joined by `, ` (`Answered 1, 3 · {title} · Undo`): keys, and never labels, since the lines go where a session's words do not (C1.6) |
 | `condition`, `text` | string | yes | a steward's condition, a reply's text or a No, then chat's; `null` when withheld |
 | `given_at` | timestamp | no | the tap, by the device's clock; for an answer from Home Assistant, its arrival at the gateway; for a Reply or a held Chat, whose bodies carry none, the gateway's acceptance (C3.3) |
@@ -401,7 +401,7 @@ An escape that the form offers and no route carries is present and disabled, wit
 
 | `code` | `text` |
 |---|---|
-| `answered` | `Answered {key} · {secs} s`; from a notification: `Answered {key} from the {iPhone or Watch}`; by Auto-approve (C8.22), with hera's local time of the approval: `Auto-approved {key} · {time}` |
+| `answered` | `Answered {key} · {secs} s`; from a notification: `Answered {key} from the {iPhone or Watch}`; by Auto-approve (C8.22), with hera's local time of the approval: `Auto-approved {key} · {time}`; of a form answered whole (C8.30), which names no key: `Answers submitted · {secs} s` |
 | `answered_text` | `Answered (text)` |
 | `answered_chat` | `Continued in the chat`; for No, then chat: `Answered {key}, then chat` |
 | `answered_on_discord` | `Answered on Discord` |
@@ -903,7 +903,7 @@ data: {"fleet_rev":13,"at":"2026-11-07T22:10:10.000Z"}
   - `answer_id`, `message_id` and `resend_id` are keyed by device and id.
   - An *accepted* request (202) binds an id for its replay. A refusal that the gateway records binds the id too, to what it refused ("The first record binds", below): the app sends the same request again under the same id, as it must after `confirm_control` or `confirm_command`, whose answer changes `confirm` or `as_command` and no part of the binding tuple, and as its outbox does after a pause's 503 or the rate's 429. A request that it corrects in a part of the tuple, another choice, another text or a later digest, is another request and goes under a new id (amended 2026-11-27: until then a refusal bound nothing, and a corrected request went again under the same id).
   - Once bound, a request with the same id and the same binding tuple replays: 202, the call's own 202 body with `"replayed": true`. An answer's, a reply's and a held chat's carry their current receipt (C3.3), and a held chat's its `chat_id` again, so that an app whose first 202 was lost still opens the chat; a message's carries none, since a message's 202 has none (C3.4). The same id with a different tuple gets **422** `idempotency_mismatch`. Idempotency is checked after the body's shape and the switches (§12.7 check 3 before check 4): the kill switch, the breaker and the copy's pause of the call's path, and for an answer, a Reply and a held Chat the session's pause and its host's reach. So a replay while one of them stands gets that refusal, its 503, and its 202 only once it is lifted.
-  - The binding tuples are: for an answer, item id, `choice`, `condition`, `display_digest` and `path`, and for an answer of several options (C3.3) the array `choices` in the place of `choice`; for a message, chat id and `text`; for a reply, item id, `text` and `display_digest`; for a held chat, item id, `text` and `display_digest`; for a resend, chat id and the original `message_id`. A reply's and a held chat's `message_id` share the device's id space with its messages.
+  - The binding tuples are: for an answer, item id, `choice`, `condition`, `display_digest` and `path`, for an answer of several options (C3.3) the array `choices` in the place of `choice`, and for the answer of a whole form (C3.3, C8.30) the object `form` there, as the body gives it; for a message, chat id and `text`; for a reply, item id, `text` and `display_digest`; for a held chat, item id, `text` and `display_digest`; for a resend, chat id and the original `message_id`. A reply's and a held chat's `message_id` share the device's id space with its messages.
   - Every transmission is signed afresh, with a new `nonce` and `created`, even when it repeats a body.
   - **The first record binds** (the fix wave of the web client's parity pass, 2026-11-27; the whole-branch review's G1). An `answer_id`, a `message_id` and a `resend_id` are bound by the first record of the audit that names the id in the signing device's name, whatever that record's verdict. Each refusal of one of the five calls by its handler is recorded (§12.9), and from the moment the body is read in its form the refusal's record keeps the hash of the binding tuple it refused, `binding_sha256` (CC-18), a hash and never text, in its body, which stays on hera (C4.5). Where the gateway holds no accepted request under a request's id, it looks for that first record, in idempotency's place in the order of the checks, after the body's shape and the switches:
     - no record names the id: the id is new, and the request goes on to its checks;
@@ -1009,6 +1009,7 @@ data: {"fleet_rev":13,"at":"2026-11-07T22:10:10.000Z"}
 
 - `choice` is an enabled option's key.
 - **`choices`** (CC-179) is the answer to an item whose `select` is `many`, in the place of `choice`, which is then `null` or absent: an array of the keys of the options that he checked, one at least, each an enabled option's, no key twice, in the options' order. Both given, neither, an empty array, a key twice, keys out of the options' order, or anything but an array of strings: 400 `malformed`. `choices` sent to an item whose `select` is not `many` is 400 `malformed` too. A `choice` sent to an item whose `select` is `many` is 422 `page_outdated`, whose line tells him to reload the page: it is a page from before the item's boxes were served. A key that is none of the item's options is `invalid_choice`, and a disabled one is refused by its reason, as a lone choice is. An answer from a notification names one option only, and no `page:` item has an answer button there (C7.2).
+- **`form`** (CC-187) is the answer to a whole form, every question from the form's step on at once, in the place of `choice` and `choices`, which are then `null` or absent: `{"from", "digest", "answers"}`. Its shape, its checks, its refusals and what the gateway then types are C8.30's. With a `form`, `condition` is `null` and `outbox` is `false`.
 - `condition` is only for a steward question: one line of at most 300 characters, which may only narrow the option. Anywhere else it must be `null` (422 `condition_not_allowed`).
 - `path` is `screen` (the item screen, or an answer bar pinned in a chat), `swipe` or `keyboard`. A risky or protected item refuses `swipe` (422 `risky_path`).
 - `outbox` is `true` when the answer waited offline (§9.5). A risky or protected item refuses `outbox: true` (422 `risky_outbox`).
@@ -1479,6 +1480,7 @@ A device has one key, `sig` (C6.2; CC-79; the design of 2026-11-16, 5.1): a P-25
 
 - `hash_0` is 32 zero bytes. Each record's `hash_n = SHA-256(hash_(n−1) ‖ body_sha256_n)`, over the raw 32-byte values, written as lowercase hex.
 - `body_sha256` is the SHA-256 of the record body's canonical JSON (C5.2). The body itself stays on hera.
+- A body holds ids, codes, hashes and whole signature headers, and no word of an item, a chat or John. The record of an accepted answer keeps the request's body as it was signed, in base64 (`body_base64`), so that its digest and its signature can be checked again: an option's key and ids. The answer of a whole form that carries words of his (C8.30) is kept otherwise: the body with each such `text` replaced by the SHA-256 of its UTF-8, in lowercase hex, as compact JSON in base64, and `text_sha256` true beside it. That body is not the one that was signed, and its signature cannot be checked from the record, as a Reply's cannot, whose record keeps ids alone.
 - Vector A1 in C12 is two links.
 
 ### 4.6 Development and production (§13.3, §18; CC-32)
@@ -3109,6 +3111,8 @@ A call that asks several questions together, a Claude session's `AskUserQuestion
 5. **The review's step.** In Claude Code's review the pointer must be on `Submit answers`, and is seen to move first, Down to `Cancel` and Up again; a stop between the two is `arrow_moved` with row 2, and Enter is never sent there. pi-ask-user's review has no pointer: it takes Enter alone, and only while it shows every question answered. The record is read again; then Enter.
 6. **The record confirms the submit, not the screen**: the call's result must give every question the label that the review showed and nothing else, within C8.15's 10 s. Claude Code's `toolUseResult.answers`, each question's text with its label, and no `is_error`; pi-ask-user's `details` `{kind: "batch", answers, cancelled: false}`, an entry a question in order, each `{status: "answered", response: {kind: "selection", selections: [<title>]}}` with no comment. That is `recorded`, the item `answered`. Any other result, or none in time: `uncertain`.
 
+**The whole form at once** (C8.30). One answer may carry an answer for every question from the item's step on. It is entered by the steps above and by no other key, each question proved before the next, and it submits the review itself. Nothing of "One tap" changes by it: an answer of one step is taken, held and entered as it was.
+
 **Never sent:** a digit to Claude Code's dialog; Tab or an arrow between tabs; Escape; Ctrl-C; Enter on `Cancel`; Enter on a pi-ask-user review that would submit with a question skipped. A dialog half answered and then left is as it would be at the terminal: the session waits on it, and the item stays open at its step.
 
 **The audit** is C8.15's `native-answer`, two records an answer that reaches the terminal, the outcome's with `step`, the step answered, and the status `chosen` for a question's step.
@@ -3139,7 +3143,7 @@ What was typed is kept with the step (`meta.native_forms`: beside the answers, `
 
 A question box takes words of John's own beside its options: Claude Code's dialog of one question has the row `<n>. Type something.` after the last option, and pi-ask-user's box has `Type something.` as its list's last row. The item's **Reply** carries them: C3.3's Reply call, unchanged, held, signed and undone as any, and after its hold the gateway types the text into that row itself, by C8.15's executor, with nothing of the director's.
 
-**Which items.** A question of a call of several takes his words by these same steps, on its own tab or page (C8.18, "A typed answer on a step"); what follows is the call of one. `escapes.reply` is `{"enabled": true, "via": "native-text", "reason": null}` on the item of a call of ONE question that the inbox answers (C8.15, C8.16) and whose box has the row: a Claude question whose options have no previews (the dialog with previews has no such row), and a Pi call with options whose `allowFreeform` is not false. It is the same on the item of a Pi call with a question and no option, which has no box of pi-ask-user's at all and is asked in Pi's own input form ("A Pi question with no options", below; CC-166). On every other item of a session's own call Reply stays disabled with its reason: a call of several questions (C8.18), and a call that the inbox does not answer.
+**Which items.** A question of a call of several takes his words by these same steps, on its own tab or page (C8.18, "A typed answer on a step"); where its form is answered whole, the words come in that answer's `form` and not by the Reply call, held to the Reply's own checks of them (C8.30); what follows is the call of one. `escapes.reply` is `{"enabled": true, "via": "native-text", "reason": null}` on the item of a call of ONE question that the inbox answers (C8.15, C8.16) and whose box has the row: a Claude question whose options have no previews (the dialog with previews has no such row), and a Pi call with options whose `allowFreeform` is not false. It is the same on the item of a Pi call with a question and no option, which has no box of pi-ask-user's at all and is asked in Pi's own input form ("A Pi question with no options", below; CC-166). On every other item of a session's own call Reply stays disabled with its reason: a call of several questions (C8.18), and a call that the inbox does not answer.
 
 **The text** is C3.3's for `native-text`: one line, 1 to 500 characters, as John wrote it but for its ends and its runs of spaces; a text that the sanitizer would alter is refused at the call (`unseen_text`, `secret_text`) and never typed altered. The item's `answer.text` is that line while it is held and sent; no audit record holds a word of it.
 
@@ -3245,7 +3249,7 @@ John: "I only want to ever answer a question on my phone once. I do not want an 
 
 **No waiting mends** `at_terminal`, a typed answer that the box did not show as typed or that may still stand in it (`draft_mismatch`, `text_left`), a question of boxes that a key of the gateway's left half checked or unseen (`boxes_left`, `box_unseen`; C8.16, CC-179: a dialog half checked is never walked again by itself) or that someone was answering at the terminal (`boxes_checked`, `dialog_moved`: an answer kept past that would press its digits under his hands once the boxes were clear), a card whose labels differ (`label_mismatch`), a copy without R1, and R8's `always_allow` and R6's `no_text_path`: such an answer is not tried again, and nothing is typed again unseen. Its tries end at once.
 
-**When the tries end**, by the 600 s or at once, the item is `undelivered` (C1.4): out of the stream, its reason `not_delivered`, `Not delivered: {reason}` (C1.5), its answer's receipt `undelivered` with the cause's code and the same line. And ONE notice is raised, `pipe:not-delivered:<n>` (C0.5, C11.8), an event's notice, which never expires: `Your answer {key} to {title} was not delivered: {reason}`, with no title for a session whose title is not shown. It names the answer by its key, `(text)` for John's own words, and holds no word of the question. Its `notice_action` is `undelivered` (C1.1), and it has two acts, each John's own, a signed write on the notice's own id with the body `{"write_id"}` and nothing else, unheld, since neither types anything by itself (C3.3):
+**When the tries end**, by the 600 s or at once, the item is `undelivered` (C1.4): out of the stream, its reason `not_delivered`, `Not delivered: {reason}` (C1.5), its answer's receipt `undelivered` with the cause's code and the same line. The answer of a whole form (C8.30) is kept and tried as any answer is, each try going on from the question where the dialog stands; it names no key, so its lines say its answers in words (C8.30's "The lines"), and its notice's `about.key` is `answers`. And ONE notice is raised, `pipe:not-delivered:<n>` (C0.5, C11.8), an event's notice, which never expires: `Your answer {key} to {title} was not delivered: {reason}`, with no title for a session whose title is not shown. It names the answer by its key, `(text)` for John's own words, and holds no word of the question. Its `notice_action` is `undelivered` (C1.1), and it has two acts, each John's own, a signed write on the notice's own id with the body `{"write_id"}` and nothing else, unheld, since neither types anything by itself (C3.3):
 
 - **`POST /v1/items/{notice_id}/redeliver`**: 200 `{"item_id", "state": "delivering"}`, the question's id. The same answer is kept again, its first try at once and its 600 s begun anew.
 - **`POST /v1/items/{notice_id}/reanswer`**: 200 `{"item_id", "state": "open"}`. The question is open again in its run, by his act, to be answered differently; the earlier answer's receipt stands.
@@ -3714,6 +3718,95 @@ Nothing else of the item changes with it. `ask`, `options`, `select`, `escapes`,
 - The gateway computes it from the item as it stands, the page from the questions that it drew. It is served nowhere. An item whose `form.questions` is `null` has none.
 - It stands beside the display digest (C5.1), which covers the step that the item shows, and replaces nothing of it.
 
+**The answer of the whole form** is one call of `POST /v1/items/{id}/answer` (C3.3), with `form` in the place of `choice` and `choices`:
+
+```
+{"answer_id": "8a1c2e3f-4b5d-4c6e-8f70-1a2b3c4d5e6f", "given_at": "2026-11-07T22:20:22.000Z", "hold_ms": 3000,
+ "outbox": false, "path": "screen", "display_digest": "<the item's, C5.1>", "choice": null, "condition": null,
+ "form": {"from": 1, "digest": "<the form's digest>",
+          "answers": [{"choice": "2"}, {"choices": ["1", "3"]}, {"text": "his words"}]}}
+```
+
+| Key | Value |
+|---|---|
+| `form.from` | the question that the answers begin at, from 1: the item's `form.step` |
+| `form.digest` | the form's digest, as the page took it over the questions that it drew |
+| `form.answers` | one object for each question from `from` to the last, in order, each with exactly one key: `choice`, the key of an option, for a question of one option; `choices`, the keys of the options checked, as C3.3's `choices`, for a question whose `select` is `many`; `text`, his own words, for a question whose `typed` is true |
+| `choice`, `choices` | `null`, or absent |
+| `condition` | `null` |
+| `outbox` | `false`: this answer never waits in the outbox |
+| `path` | where he gave it, as for any answer: `screen` for a press, `keyboard` for a key |
+| `display_digest`, `answer_id`, `given_at`, `hold_ms` | as for any answer (C3.1, C3.3) |
+
+It is ONE answer: one id, one hold of `hold_ms`, the item `held` with it, one Undo, which cancels the hold and with it every answer, nothing typed; one receipt; one replay. Its binding tuple is the item's id, the object `form` as the body gives it, `condition`, `display_digest` and `path` (C3.1): the same body again under its id is its replay, and another `from`, `digest` or `answers` under that id is `idempotency_mismatch`. It takes one token of the device's rate, as one answer (C3.1).
+
+**Its checks** are the answer call's, in the answer call's order where the two share a check, the first failure its refusal:
+
+| Check | Refusal |
+|---|---|
+| the body's shape: a `form` of exactly `from`, an integer from 1 to 9, `digest`, 64 lowercase hex, and `answers`, an array of 1 to 9 objects of exactly one key each, `choice` a string, `choices` an array of one or more strings, `text` a string; with it `choice` and `choices` null or absent, `condition` null and `outbox` false; and the rest of an answer's body | 400 `malformed`; `hold_ms` out of its range, 422 `invalid_hold` |
+| the switches, the idempotency and the item: unknown; held, being sent or decided; a kind that takes no answer | as for any answer (C3.1, C3.3): `writes_disabled`, `breaker_tripped`, `target_paused`, `host_unreachable`; `idempotency_mismatch`; `not_found`, `already_answered`, `not_answerable` |
+| a mark of the item's shaper (`marks.needs_pane`) | 409 `labels_differ` for the labels' mark, else 422 `needs_pane` |
+| the item is a form whose `questions` is an array, not at its review | 400 `malformed` otherwise: such an item takes one answer a step |
+| `display_digest` is the item's | 409 `item_changed`, counted toward the breaker as for any answer (C3.1) |
+| `from` is the item's `form.step`, and `digest` is the form's digest as the gateway computes it | 409 `item_changed`, NOT counted toward the breaker: no check that this answer adds can pause the inbox's answers |
+| `answers` has one entry for each question from `from` on | 400 `malformed` |
+| each answer fits its question, in order | the refusal that such an answer to that question alone has, with `question`, the question's number from 1, in the error's `args` (C0.6): see below |
+| the path: the answer's level of risk is the highest `risk` of the questions that it answers, and one that is not `routine` refuses `swipe` | 422 `risky_path` |
+| the device's rate, last | 429 `device_rate` |
+
+**One answer's refusals**, each with `args.question`:
+
+| The answer | Refusal |
+|---|---|
+| `choice`: a key that is none of the question's options | 422 `invalid_choice` |
+| `choice` or `choices`: a disabled option | by the reason that disables it, as for a lone choice (C3.3): `needs_pane`, `labels_differ`, `editor_open`, `editor_holds`, `steward_not_ready`, else `choice_needs_pane` |
+| `choice` for a question whose `select` is `many` | 422 `page_outdated` |
+| `choices` for a question that takes one option; keys out of the options' order; a key twice | 400 `malformed` |
+| `choices`: a key that is none of the question's options | 422 `invalid_choice` |
+| `text` for a question whose `typed` is false | 422 `not_answerable` |
+| `text` that is no line the gateway types, by the Reply's own checks of his words (C8.19): 1 to 500 characters once its ends are trimmed and each run of spaces made one, on one line, with nothing that the sanitizer would take out or mask, and not the row's own placeholder; and, for a steward's own session, the steward's grammar (C3.3) | 422 `empty_text`, `text_too_long` with `n` 500, `one_line`, `unseen_text`, `secret_text`, `placeholder_text`; `use_answer_bar`, `confirm_control` |
+
+**What is kept of it.** The answers are kept with the answer itself, in the gateway's own row of it, each typed answer as the one line that will be typed, until they are entered; they are never on the item. The item's `answer` is `by` `app`, with its device, its `path`, its `given_at`, its hold and its receipt, and `choice`, `choices`, `text` and `condition` all `null`: no key, and no word of his, a personal item's as a Positron item's. The audit's record of the accepted answer keeps the body as it was signed where no answer of it is his own words, and otherwise the body with each `text` replaced by its SHA-256 (C4.5): no record holds a word of his. A refusal's record keeps its code and the hash of the binding tuple that it refused, as any answer's does.
+
+**Typed in the background.** When the hold falls due the gateway enters the answers into the session's dialog by C8.18's steps and by no other key, under ONE hold of the session's lock, from the first look to the proof of the review's submit. For each question in turn, from where the dialog stands:
+
+1. **The record is read afresh**, as a step reads it (C8.18's step 1). The call must be pending still, else `refused`, `changed`, the item `Answered at the terminal`. The form that the call shapes now must have the digest that the answer names, and each answer must be one that its question takes now, an enabled option's key, the keys of enabled options in their order, or words where the question takes words: else nothing is sent, `not_sent`, `changed`.
+2. **The terminal is looked at**, through a terminal of its own for each question, and the dialog read as C8.18's step 2 reads it. It must stand where the gateway keeps the form (C8.18's "Where the dialog stands").
+3. **The dialog must hold what this answer carries.** Where the kept step is the answer's first question, `from`, nothing is entered yet and the answer begins there. Where it is a later question, or the review, every question from `from` up to it must hold the answer that this answer carries for it, by what was kept when it was entered: the option's label, the labels of the boxes joined (C8.18's "A step of boxes"), or his words with their mark that they were typed. Then the answer goes on from there, and no question is typed twice. A dialog that stands at another step than the kept one, a kept step before `from`, and a question between that holds another answer or none: nothing is sent, the kept step is put where the dialog is, the item is written anew there, and the receipt is `refused`, `not_sent`, `other_step`, as for a step (C8.18's step 3).
+4. **The question is entered** as its step enters it (C8.18's step 4, "A typed answer on a step", "A step of boxes"), the record read again before Enter, and proved by the screen: its tab or mark ticked, and another step shown. What was proved is written at once, in ONE transaction: the kept step with the answer entered; the question's `native-answer` record, `chosen` with its `step`; the `calling` record of the question that follows, or of the review; and the receipt `sending`, `entered`, `Entered {n} of {m}`. The answer is then the executor's for another 180 s (C8.15): each question has a step's bound, and the form no sum of them.
+5. **After the last question the review is read** as C8.18's step 3 reads one. It must show, for every question from `from` on, the answer that was entered, a typed one and boxes among them, and for a question before `from` the answer that was kept for it; one that it cannot read so is `Not sent: answer at the terminal`, and one that shows another answer is `other_step`, the item put at its review with the answers that the dialog shows, for John to look at and to submit. Then it is submitted by this answer itself, as C8.18's step 5 submits one, and confirmed by the record (step 6): `recorded`, the item `answered`. The gateway's own submit (C8.18, "The review is the gateway's own") is not used for it.
+
+**Where it stops**, it stops as a step stops at the question where that happens, and what was entered before stays entered in the dialog, as at the terminal:
+
+- a stop that sent nothing more, for a cause that waiting may mend, keeps the answer for another try (C8.21): the item `delivering`, the receipt `retrying` with the cause's code. Each try is the whole of the above, so it goes on from the question where the dialog stands, by rule 3;
+- a cause that no waiting mends ends it `undelivered` at once (C8.21): `at_terminal`, a typed answer that did not go in as typed (`draft_mismatch`, `text_left`), boxes left half checked or found checked;
+- `other_step` and `changed` end it as they end a step;
+- an Enter that the screen or the record does not prove is `uncertain`, and nothing is sent again;
+- a gateway that stops while the answer is on its way settles it at its next start, by the audit alone, as it settles a step (C8.15): no `calling` record, nothing was typed and the answer is kept for another try; a `calling` record with no outcome after it, `uncertain`. Since a question's outcome and the next `calling` record are one transaction, an answer that stopped between two questions reads `uncertain` there, and is never left `sending`.
+
+**The receipt** of the answer, on its row and on the item, moves:
+
+| `state` | `code` | Line (C11.2) |
+|---|---|---|
+| `held` | `form` | `Submitting answers · {title} · Undo`; with no title for a Positron item, `Submitting answers · Undo` |
+| `sending` | `answers` | `Sending answers` |
+| `sending` | `entered` | `Entered {n} of {m}`, once for each question proved: `n` the question, `m` how many the call asks |
+| `recorded` | | `✓ Recorded` |
+| `retrying` | the cause's | `Answers not delivered yet: {reason}; trying again` |
+| `undelivered` | the cause's | `Not delivered: {reason}` |
+| `undelivered` | `resolved` | `Not delivered: the question was answered or changed; your answers were not applied` |
+| `refused` | `not_sent` | `Not sent: the dialog is at another step, which is shown here now` |
+| `refused` | `changed` | C11.2's line |
+| `uncertain` | | C11.2's line |
+| `cancelled`, `dropped` | as for any answer | as for any answer |
+
+It never reads `sent`, `chosen`, which is the receipt of one step and is final.
+
+**The lines.** This answer names no key. Where a line of C11 names an answer's `{key}`, this answer's says its answers in words: the `held`, `sending`, `retrying` and `undelivered`, `resolved` lines above; the reason of the item that it answered, `Answers submitted · {secs} s` (C1.5); the notice of its tries' end, `Your answers to {title} were not delivered: {reason}`, and for a session whose title is not shown `Your answers were not delivered: {reason}` (C11.8), whose `about.key` is `answers` (C1.1). A line that names the winner of an item which this answer holds names no key either (C11.1).
+
+**The item after it.** While the answer is held, sent or kept for another try the item stays shaped at `from`, as an item whose answer is on its way does. `recorded` closes it shaped at its review, whose context lists every answer (C8.18's "The item"). After `other_step` it is open at the dialog's step, and after `undelivered` it comes back open at the kept step while its call still stands (C8.21): at a question with `questions` as above, the questions before it `done` with the answers kept; at the review with `questions` `null`.
+
 **The vectors** are `gateway/tests/fixtures/form_whole.json`, which the gateway's tests make from what the gateway serves and hold the file to, and which the page's tests read. Every word in it is made up. It holds three sets:
 
 | Set | The form | Keys | The form's digest |
@@ -3812,7 +3905,7 @@ A tap on the line opens the health view, which shows the whole snapshot.
 - The dashboard's device-composed times (`as of`, `said`, `Last response`, `unreachable since`) are in the device's zone, while `reason.text` carries hera's; away from hera's zone the two differ, and this stands until the gateway names its zone.
 - `{key}` is an option key, `{default}` a default's words (never for a Positron item), `{host}` a host, `{title}` a session's title as shown, `{n}` a number: in `text_too_long`, the limit that refused the text, 4000 for a message, 2000 for a Reply or a No, then chat's text, and 300 for a condition.
 - A winner's line (C11.1's `already_answered`) names a device by the roster's name for it, `{device name}`, and as `another device` when the roster holds none; it leaves out `: {key}` or ` ({key})` when the winner's choice is not known, and for a Reply or a Chat on a menu, which chose no option of the card (C3.1).
-- C11.2's `held` line for an item whose title is not shown, a Positron item's (C1.6) or one whose asker has none, leaves out its title: `Answered {key} · Undo`; a Reply's reads `Replied · Undo`, a Chat's `Chat · Undo`, and a No, then chat's `No, then chat · Undo`.
+- C11.2's `held` line for an item whose title is not shown, a Positron item's (C1.6) or one whose asker has none, leaves out its title: `Answered {key} · Undo`; a Reply's reads `Replied · Undo`, a Chat's `Chat · Undo`, and a No, then chat's `No, then chat · Undo`. That of the answer of a whole form (C8.30) reads `Submitting answers · Undo`.
 - A Reply's and a held Chat's `sending` receipt has no key to name, and reads `Sending`, C11.4's line.
 
 ### 11.1 Refusals
@@ -3911,8 +4004,11 @@ A tap on the line opens the health view, which shows the whole snapshot.
 | `held` | `reply` (a Reply's hold) | `Replied · {title} · Undo` |
 | `held` | `chat` (a held Chat's hold, via `router-chat`) | `Chat · {title} · Undo` |
 | `held` | `no_then_chat` (a held Chat's hold, via `no-then-chat`) | `No, then chat · {title} · Undo` |
+| `held` | `form` (the hold of the one answer that answers a whole form, which names no key; C8.30) | `Submitting answers · {title} · Undo` |
 | `sending` | | `Sending {key}`; from the outbox: `Sending {key}, given {time} offline` |
 | `sending` | `turning` (the gateway's Confirm of a task list's whole review, while it turns the pages: the page that it is at, of how many; C8.29, CC-176) | `Confirming: page {n} of {m}` |
+| `sending` | `answers` (the answer of a whole form, handed to the session's dialog; C8.30) | `Sending answers` |
+| `sending` | `entered` (that answer on its way: the question that was last entered and seen ticked, of how many the call asks; its `recorded` follows, or what stopped it; C8.30) | `Entered {n} of {m}` |
 | `recorded` | | `✓ Recorded` |
 | `recorded` | `goal_created` (a goal draft's Confirm, by the session's own record; C8.23) | `✓ Goal created` |
 | `recorded` | `goal_changed` (a tweak's Confirm) | `✓ Goal changed` |
@@ -3945,9 +4041,9 @@ A tap on the line opens the health view, which shows the whole snapshot.
 | `dropped` | `restart` (a hold that a start drops, but an answer's or a Reply's, whose answer is kept and reads `retrying`, C8.21; a chat message whose hold a start drops shows the line as its delivery's, C11.4) | `Not sent: gateway restarted` |
 | `dropped` | `revoked` (the hold of a device that the roster no longer holds active when the hold falls due: a revocation voids the device's writes, C3.6) | `Not sent` |
 | `dropped` | `not_sent` (a hold that falls due while the kill switch or the breaker stands, or whose op has no applier; and one whose applier sent nothing, as for an answer its item no longer holds, which leaves `applied` for `dropped`, C2.3; an answer to a session whose answers were paused while its hold waited takes C11.1's `target_paused` line without its period) | `Not sent` |
-| `retrying` | (the code is the cause's, C8.21: an answer of John's that was not delivered is kept, and the gateway tries again by itself; `{reason}` is the cause's line, and `{key}` reads `(text)` for a typed answer) | `Answered {key}, not delivered yet: {reason}; trying again` |
+| `retrying` | (the code is the cause's, C8.21: an answer of John's that was not delivered is kept, and the gateway tries again by itself; `{reason}` is the cause's line, and `{key}` reads `(text)` for a typed answer; the answer of a whole form names no key, and its line is C8.30's) | `Answered {key}, not delivered yet: {reason}; trying again` |
 | `undelivered` | (the code is the cause's: the tries ended, and the answer's notice was raised, or, for a session's own call that still stands, the question came back with this receipt on it; C8.21) | `Not delivered: {reason}` |
-| `undelivered` | `resolved` (the question was answered at the terminal, went or changed while the answer waited: the item closes with its own reason, as it would have) | `Not delivered: the question was answered or changed; your answer {key} was not applied` |
+| `undelivered` | `resolved` (the question was answered at the terminal, went or changed while the answer waited: the item closes with its own reason, as it would have; the answer of a whole form names no key, and its line is C8.30's) | `Not delivered: the question was answered or changed; your answer {key} was not applied` |
 | `cancelled` | | (the strip closes) |
 
 While the strip offers Undo for a held write, the app may draw the line's trailing ` · Undo` segment as the Undo button: it drops exactly that segment, from `receipt.text` as from its own templates, and trims nothing else of any line the gateway composes.
@@ -4100,7 +4196,7 @@ The item's `ask`, by check:
 | `ha-unsent` | `Gateway restarted with {n} unsent notifications`; for one, `Gateway restarted with 1 unsent notification` |
 | `push-down` | `Web push down since {time}` |
 | `pi-unread-<host>` | `Pi and Claude sessions on {host} unread since {time}: ssh failed` (not time-sensitive) |
-| `not-delivered` | `Your answer {key} to {title} was not delivered: {reason}`; for a session whose title is not shown, `Your answer {key} was not delivered: {reason}` (C8.21; its `notice_action` is `undelivered`) |
+| `not-delivered` | `Your answer {key} to {title} was not delivered: {reason}`; for a session whose title is not shown, `Your answer {key} was not delivered: {reason}`; for the answer of a whole form, which names no key (C8.30), `Your answers to {title} were not delivered: {reason}` and `Your answers were not delivered: {reason}` (C8.21; its `notice_action` is `undelivered`) |
 
 `router-drift`'s `{what}` (CC-113) names what is answered at the terminal while a path is paused for want of an approved copy, by the paths paused, in C10.1's order: `cards` for `router`, `declared polls` for `conductor`, `replies to a discussion` for `discussion`, joined as `cards, declared polls and replies to a discussion`. John's chat messages and his answers to a steward's question are not among them: the gateway carries those itself (C8.17). The command is the terminal's approval of the copy (C3.2), which shows the commits and files changed and asks before it approves.
 
@@ -4612,4 +4708,4 @@ Each of these settles a shape the design left to the builder (§18). Each sectio
 
 - **CC-186.** A case's own Pi starts at its composer in every version (CC-171's real-program cases; Pi 1.9.1, checked on 2026-12-11 before any host had it). Pi 1.9.1 plays a full-screen intro at its first interactive start in an agent directory whose settings do not say `radiusIntroShown`: it does not end by itself, it swallows the keys typed into it, Enter leaves the session at a sign-in selector, and Escape closes it. Each live case and the recorder of the tall box's screens make a new agent directory for their Pi, so against 1.9.1 each of the nine live cases lost its first prompt and failed. They now take that directory from one place (`tests.livebuilds.pi_agent_dir`), which makes it and writes `radiusIntroShown` true into its `settings.json` over whatever that holds, before the Pi starts; `tests/test_pi_agent_dir.py` holds every file that names a Pi's agent directory to that place, with no real program. Nothing of the gateway changed. With the key set, the nine cases pass against 1.9.1 and against 1.9.0, and the recorders' screens against 1.9.1 are the committed ones but for the banner's version and one count in Pi's foot, which no reader reads; pi-tui's own files differ between the two versions in the Markdown lexer and in a fast path of the width measurement for box-drawing characters, which gives the same widths. What the intro does to a session of the fleet at its first start under 1.9.1, and to a first send of the gateway's that meets it, is the rollout's to settle, not this entry's.
 
-- **CC-187.** A form says all its questions, and a digest of its own binds them (C8.30, C1.2, C1.6, C2.1, C3.2, C5.1, C8.18, C12's F1; John's J221 of 2026-12-14). `form.questions` is one Question a question of a session's own call of several, of eight keys: `ask`, `context`, `options`, `select`, `typed`, `risk`, `done` and `answered`; `null` on a router card's form, at a review and on a withheld item. It is of C1.6's text set, and a Question's `context` is served by the read of one item alone. The form's digest is the SHA-256 of the canonical JSON of `{"v": 1, "id", "questions": [{"ask", "options": [{"key", "label"}], "select", "typed"}]}`, every option in order, a disabled one too; it is served nowhere. Nothing else of the item changes: a reader that does not know `questions` answers the form a step at a time.
+- **CC-187.** A form says all its questions, and a digest of its own binds them (C8.30, C1.2, C1.6, C2.1, C3.2, C5.1, C8.18, C12's F1; John's J221 of 2026-12-14). `form.questions` is one Question a question of a session's own call of several, of eight keys: `ask`, `context`, `options`, `select`, `typed`, `risk`, `done` and `answered`; `null` on a router card's form, at a review and on a withheld item. It is of C1.6's text set, and a Question's `context` is served by the read of one item alone. The form's digest is the SHA-256 of the canonical JSON of `{"v": 1, "id", "questions": [{"ask", "options": [{"key", "label"}], "select", "typed"}]}`, every option in order, a disabled one too; it is served nowhere. Nothing else of the item changes: a reader that does not know `questions` answers the form a step at a time. And one answer answers the whole form (C3.1, C3.3, C4.5, C8.18, C8.19, C8.21, C11): `POST /v1/items/{id}/answer` with `form`, `{"from", "digest", "answers"}`, in the place of `choice`, one hold and one Undo, bound to all three; `from` or the digest other than the item's is `item_changed` and is not counted toward the breaker, and one answer that does not fit its question is refused as alone, with `args.question`. The gateway enters the answers by C8.18's steps under one hold of the session's lock, each question proved and written, with the `calling` record of the next, before the next begins, goes on from where the dialog stands only where it holds what the answer carries, and submits the review itself once it lists the answers entered. Its receipt moves `held` (`form`), `sending` (`answers`, `entered`), `recorded`; its lines name no key; its words are in no event, no item and no record of the audit.
