@@ -833,6 +833,14 @@ describe("the item screen's model: the plan's own cases", () => {
     alone.skip();
     expect([alone.view.get().id, alone.view.get().ended, alone.view.get().screen!.bar.type]).toEqual([POLL, false, "options"]);
     alone.close(); await settle();
+    // An answer a key armed on the one row left is let go by J, though the screen shows that row still: Return sends nothing of an item he set aside.
+    await synced([item("permission-r8", { context: null })]);
+    const risky = await opened(PERMISSION);
+    await risky.key({ type: "yes" });
+    expect(risky.view.get().armedKey).toBe("1");
+    risky.skip();
+    expect([risky.view.get().id, risky.view.get().armedKey, await risky.key({ type: "confirm" }), posts()]).toEqual([PERMISSION, null, null, []]);
+    risky.close(); await settle();
   });
 
   // J104: a confirmed Drop takes the screen on as an answer does. The flow marks the question from the press, so that its row
