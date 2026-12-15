@@ -249,7 +249,8 @@ def test_a_row_that_already_holds_words_gets_no_key(tmp_path):
     assert reply(ctx, TEXT)[0] == 202
     assert pane.keys == [] and pane.typed == "left here"
     not_sent(ctx, "typed_into")
-    assert state(ctx) == ("delivering", None, None) and records(ctx) == []
+    # Not kept for another try since CC-190: the words stand there until someone at the terminal clears them
+    assert state(ctx) == ("undelivered", None, "not_delivered") and records(ctx) == []
 
 
 def test_an_option_is_not_chosen_while_the_typed_row_holds_words(tmp_path):

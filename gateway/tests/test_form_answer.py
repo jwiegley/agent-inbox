@@ -537,6 +537,18 @@ def test_a_pi_page_with_something_typed_into_its_filter_gets_no_key(tmp_path):
     not_sent(ctx, "typed_into")
 
 
+@pytest.mark.parametrize("width", [80, 96, 120])
+def test_a_pi_page_whose_filter_matches_no_option_is_told_as_typed_into_at_once(tmp_path, width):
+    # CC-190: such a page was not read, and its answer said that the screen showed another question, try after try.
+    ctx, pane = made_pi(tmp_path, width=width)
+    pane.query = "zzqx"
+    assert any("No matching options" in line for line in pane.shown())
+    assert tap(ctx, "2", PI_ID) == 202
+    assert pane.keys == [] and records(ctx) == []
+    assert (receipt(ctx)["state"], receipt(ctx)["code"]) == ("undelivered", "typed_into")   # and no try follows
+    assert shape(ctx, PI_ID)[:2] == ("undelivered", None)
+
+
 def test_a_pi_enter_that_does_not_turn_the_page_is_uncertain(tmp_path):
     ctx, pane = made_pi(tmp_path)
     pane.on_key = lambda key: key == "Enter"

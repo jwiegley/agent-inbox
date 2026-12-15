@@ -152,7 +152,7 @@ def test_a_ticked_row_seen_after_up_gets_no_further_key(tmp_path):
     answer(ctx, item, "2")
     assert seen(pane) == ([None, None], 6, 6, True) and pane.ticked and pane.open
     stopped(ctx, pane, "typed_into", keys=["1", "Up"])               # no digit of the option, and no Enter
-    assert "something is typed in the question's box" in receipt(ctx)["text"]
+    assert "something is typed in the box; clear it at the terminal" in receipt(ctx)["text"]   # CC-190's words
     assert [(one["status"], one["reason"], one.get("digits"), one.get("arrows")) for one in records(ctx)] == [
         ("calling", None, None, None), ("not_sent", "typed_into", 1, 1)]
 

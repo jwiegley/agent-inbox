@@ -416,6 +416,23 @@ def test_a_digit_that_lands_in_the_filter_of_another_box_is_taken_out_again(tmp_
     stopped(ctx, pane, "digit_typed")
 
 
+@pytest.mark.parametrize("width", [80, 96, 108])
+@pytest.mark.parametrize("comment", [None, False, True])
+def test_a_box_whose_filter_matches_no_option_is_told_as_typed_into_at_once(tmp_path, width, comment):
+    # CC-190 (John's question of 2026-12-14): 34 characters stood in the filter and the list showed no option.
+    # The answer read `the question is not on the session's screen` and was tried 21 times over ten minutes.
+    ctx, pane, item = made(tmp_path, width=width, comment=comment)
+    pane.query = "none-of-these-made-up-options-zzqx"
+    assert any("No matching options" in line for line in pane.shown())
+    answer(ctx, item, "2")
+    assert pane.keys == [] and records(ctx) == []                    # no key, and nothing reached the terminal
+    assert (receipt(ctx)["state"], receipt(ctx)["code"]) == ("undelivered", "typed_into")
+    assert receipt(ctx)["text"] == "Not delivered: something is typed in the box; clear it at the terminal"
+    assert state(ctx) == ("undelivered", None, "not_delivered")      # its tries ended with the first: none follows
+    assert len([call for call, _ in pane.calls if call[2] == "display-message"]) == 1
+    assert pane.query == "none-of-these-made-up-options-zzqx"        # and the filter is as it was
+
+
 def test_another_questions_box_that_takes_the_digit_gets_no_enter(tmp_path):
     ctx, pane, item = made(tmp_path)
 
