@@ -698,8 +698,9 @@ describe("the title", () => {
     expect(positronInFront(P, { positron: true }, [], { positron: true })).toBe(true);
     // On every other route no item is on screen, whatever a screen that is going said last.
     for (const name of ["stream", "history", "fleet", "health", "settings", "pair"] as const) expect(positronInFront({ name }, { positron: true }, rows, { positron: true }), name).toBe(false);
-    // So the title of the drawing that opens the Positron item names no count, where the count was read while the personal item was in front.
-    expect([pageTitle(5, positronInFront(X, { positron: false }, rows, { positron: false })), pageTitle(5, positronInFront(P, null, rows, null))]).toEqual(["Inbox (5)", "Positron item"]);
+    // So the title of the drawing that opens the Positron item reads `Positron item`, where `Inbox` was read while the personal item was in front; the
+    // count stands before both (J224; until then it came last, and the Positron item's title had none).
+    expect([pageTitle(5, positronInFront(X, { positron: false }, rows, { positron: false })), pageTitle(5, positronInFront(P, null, rows, null))]).toEqual(["(5) Inbox", "(5) Positron item"]);
   });
 
   // The fix wave's Task 54, its second fix round (P9; C11.7's title rule). The item's screen is one screen through every pass, and it lets go of the item
@@ -714,12 +715,12 @@ describe("the title", () => {
     // The drawing that begins a new pass at the personal item X while the screen shows the Positron item P: nothing is said of this pass, the rows say X
     // is personal, and the screen stands at P.
     expect(positronInFront(X, null, rows, { positron: true })).toBe(true);
-    expect(pageTitle(5, positronInFront(X, null, rows, { positron: true }))).toBe("Positron item");
+    expect(pageTitle(5, positronInFront(X, null, rows, { positron: true }))).toBe("(5) Positron item");
     // The same of an item the rows do not hold, as one opened by its link.
     expect(positronInFront(X, null, [], { positron: true })).toBe(true);
-    // The screen has let P go, and says that it shows nothing: the rows answer for X, and the count shows.
+    // The screen has let P go, and says that it shows nothing: the rows answer for X, and the title is the Inbox's.
     expect(positronInFront(X, null, rows, null)).toBe(false);
-    expect(pageTitle(5, positronInFront(X, null, rows, null))).toBe("Inbox (5)");
+    expect(pageTitle(5, positronInFront(X, null, rows, null))).toBe("(5) Inbox");
     // The other way is as it was: a personal item on the screen of the pass before holds nothing, and the rows say that P, just opened, is a Positron item.
     expect(positronInFront(P, null, rows, { positron: false })).toBe(true);
     expect(positronInFront(X, null, rows, { positron: false })).toBe(false);
@@ -728,12 +729,19 @@ describe("the title", () => {
   });
 
 
-  it("the title is the client's own words and a count", () => {
-    expect([pageTitle(null, false), pageTitle(9, false), pageTitle(9, true)]).toEqual(["Inbox", "Inbox (9)", "Positron item"]);
+  // J224 (John, 2026-12-14: "Add inbox count badges to the web app so that I see it in the tab title"): the count comes first, on every route, a Positron
+  // item's screen too. Until then it came last, `Inbox (9)`, and `Positron item` carried none.
+  it("the title is a count and the client's own words, the count first", () => {
+    expect([pageTitle(null, false), pageTitle(9, false), pageTitle(9, true)]).toEqual(["Inbox", "(9) Inbox", "(9) Positron item"]);
+    expect([pageTitle(1, false), pageTitle(120, false), pageTitle(120, true)]).toEqual(["(1) Inbox", "(120) Inbox", "(120) Positron item"]);
   });
 
-  it("a Positron item's screen has its title before any count is known, and no count reads without one", () => {
-    expect([pageTitle(null, true), pageTitle(0, true), pageTitle(0, false)]).toEqual(["Positron item", "Positron item", "Inbox"]);
+  it("a Positron item's screen has its title before any count is known, and no parentheses read at 0 or before a count", () => {
+    expect([pageTitle(null, true), pageTitle(0, true), pageTitle(0, false), pageTitle(null, false)]).toEqual(["Positron item", "Positron item", "Inbox", "Inbox"]);
+  });
+
+  it("the title's words after the count are one of the two fixed lines, whatever the count", () => {
+    for (const n of [null, 0, 1, 9, 44]) for (const positron of [false, true]) expect(pageTitle(n, positron)).toMatch(/^(?:\([1-9][0-9]*\) )?(?:Inbox|Positron item)$/);
   });
 });
 

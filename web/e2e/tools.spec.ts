@@ -26,27 +26,30 @@ import { declaredPoll, KEEP, noNotice, noticeRow, PROSE, raiseNotice } from "./s
 import { objectOf } from "./support/digest";
 import { scan } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
-import { HAND_MS, openStream, rowButton, rowOf, ROW_WAIT_MS, takeSelectReports } from "./support/page";
+import { alterOpenItems, HAND_MS, openStream, rowButton, rowOf, ROW_WAIT_MS, takeSelectReports } from "./support/page";
 
 // How long a state that must not change is looked at: longer than the list's own settle times.
 const STANDS_MS = 2_000;
 // A test of the tools: a pairing, the fleet's items read, and what hera sends at a pass of the scanner's stand-in.
 const TOOLS_TEST_MS = 240_000;
 
-// For every page of `context`: of the items a sync brings, only those `keeps` says are rows of the Inbox. Each other is served as one a conductor
+// For every page of `context`: of the items a sync brings, and of the open items that a newly paired device reads before its first sync
+// (`alterOpenItems`), only those `keeps` says are rows of the Inbox. Each other is served as one a conductor
 // says. An event that is no item's, and one that could not be read, is passed on as it is.
 async function listOnly(context: BrowserContext, keeps: (item: Record<string, unknown>) => boolean): Promise<void> {
+  const servedAs = (data: Record<string, unknown>): Record<string, unknown> => (keeps(data) ? data : { ...data, asker: { ...objectOf(data["asker"]), conductor: "director" } });
   await context.route("**/v1/sync*", async (route) => {
     const response = await route.fetch();
     if (!response.ok()) return route.fulfill({ response });
     const sync = objectOf(await response.json());
     const events = (Array.isArray(sync["events"]) ? sync["events"] as unknown[] : []).map((one) => {
       if (typeof one !== "object" || one === null || objectOf(one)["type"] !== "item") return one;
-      const event = objectOf(one), data = objectOf(event["data"]);
-      return keeps(data) ? event : { ...event, data: { ...data, asker: { ...objectOf(data["asker"]), conductor: "director" } } };
+      const event = objectOf(one);
+      return { ...event, data: servedAs(objectOf(event["data"])) };
     });
     return route.fulfill({ status: response.status(), contentType: "application/json", body: JSON.stringify({ ...sync, events }) });
   });
+  await alterOpenItems(context, servedAs);
 }
 
 const filterOf = (page: Page): Locator => page.getByTestId("filter-open");

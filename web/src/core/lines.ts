@@ -168,9 +168,13 @@ export const health = "Health";
 
 export const settings = "Settings";
 
-// The design, section 8 (E16): the count in the title only when it is above 0, and none before the first sync.
-export function documentTitle(unread: number | null): string {
-  return unread !== null && unread > 0 ? inbox + " (" + unread + ")" : inbox;
+// The design, section 8 (E16), and John's word of 2026-12-14 (J224: "Add inbox count badges to the web app so that I
+// see it in the tab title"): the count stands first, in parentheses, before the title's own words, so that a tab cut
+// short still shows it; only when it is above 0, and none before the first sync. The words are `Inbox`, or the fixed
+// line of a Positron item's screen (pageTitle of app/routes.ts). Until J224 the count came last, `Inbox (9)`, and a
+// Positron item's title carried none.
+export function documentTitle(unread: number | null, words: string = inbox): string {
+  return unread !== null && unread > 0 ? "(" + unread + ") " + words : words;
 }
 
 // The design, section 8 (E16).
@@ -1577,8 +1581,10 @@ export function confirmUndoDecision(decision: string): string {
 export const searchFoundNothing = "Nothing found.";
 
 // Own (the lead's word of 2026-12-04). In the rows' place of a Read that was read through and lists nothing, and of Recently Answered where he has
-// answered nothing of what it lists: the screen stood there with its search field and no word.
-export const nothingAnsweredYet = "Nothing answered yet.";
+// answered nothing of what it lists: the screen stood there with its search field and no word. Read lists what left the stream in the last three
+// days (HISTORY_REACH_MS of history/model.ts; John's word of 2026-12-14), and the line says no more than that: until then it read
+// `Nothing answered yet.`, which an answer of four days ago would have made false.
+export const nothingAnsweredInThreeDays = "Nothing answered in the last 3 days.";
 
 // What the search shows when it could not be done and hera gave
 // no line of its own: here, for a search whose call was never sent

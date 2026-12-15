@@ -47,7 +47,7 @@ import { declare, fleet, openForm, paneHolds, paneText, scan, STEWARD_QUESTION, 
 import { uniqueName } from "./support/gateway";
 import {
   ACT_WAIT_MS, alter, AT_ONCE_MS, backToTheStream, chatNeedsThePane, dump, FRAMES_MS, goOffline, goOnline, HAND_MS, HOLD_S, itemWrites, join, letPass, listedIds, live, longStream,
-  member, middleOf, nextOf, noticeSaid, onlyPolls, onlyQuestions, open, openByLink, openItem, openListAnew, openStream, option, question, RECORDED_WAIT_MS, ROW_START, ROW_WAIT_MS, rowOf, saidBy, SECOND_WORD_MS, SETTLE_MS, setVisibility,
+  member, middleOf, nextOf, noticeSaid, ofOpenItems, onlyPolls, onlyQuestions, open, openByLink, openItem, openListAnew, openStream, option, question, RECORDED_WAIT_MS, ROW_START, ROW_WAIT_MS, rowOf, saidBy, SECOND_WORD_MS, SETTLE_MS, setVisibility,
   standInClipboard,
   stopClock, takeCutLines, takeSelectReports, timeTheAdvance, watch, WRITE_WAIT_MS,
 } from "./support/page";
@@ -56,7 +56,8 @@ import { movedSince, noticeInTheBand, outsideTheWindow, refuse, SCANNER_SILENT, 
 // How long after an Undo the steward's pane is read again: longer than the hold that was undone.
 const AFTER_UNDO_MS = 8_000;
 // The page's title while no Positron item, and no session that may be a Positron one, is in front (the design, section 8).
-const INBOX_TITLE = /^Inbox(?: \(\d+\))?$/;
+// The count stands first since J224 (2026-12-14); until then the title read `Inbox (n)`.
+const INBOX_TITLE = /^(?:\(\d+\) )?Inbox$/;
 
 // A tag in form that names no item.
 const NO_SUCH_TAG = "0000000000000000";
@@ -1380,7 +1381,8 @@ const ZERO_CLEAR_MS = 1_500;
 // taken from him 1.5 s after he opened it. A screen opened while the Inbox is already empty stands.
 //
 // The Inbox is emptied for this profile alone, and hera's items are left as they are: from `hidden.on` every item hera serves it is one a
-// conductor says, which is no row of the Inbox (J125), the ones the page already holds served again so.
+// conductor says, which is no row of the Inbox (J125), the ones the page already holds served again so. The page holds what its syncs'
+// events brought and, as a newly paired device, what its read of the open items brought before its first sync (net/sync.ts): both are noted.
 test("aScreenOpenedAtAnEmptyInboxStandsAndOneTheInboxEmptiedUnderIsCleared", async ({ fresh }, info) => {
   test.skip(info.project.name.endsWith("-phone"), "the desktop projects: the list beside the item");
   test.skip(!readEnv().fleet, "the run has no fixture fleet (INBOX_E2E_NO_FLEET=1)");
@@ -1399,6 +1401,14 @@ test("aScreenOpenedAtAnEmptyInboxStandsAndOneTheInboxEmptiedUnderIsCleared", asy
     const again = [...known.values()].filter((item) => !brought.has(String(item["id"])))
       .map((item, place) => ({ seq: next + 1 + place, at: sync["server_time"], type: "item", data: { ...theirs(item), rev: Number(item["rev"]) + 1, seq: next + 1 + place, context: null } }));
     return json(route, response.status(), { ...sync, events: [...own, ...again] });
+  });
+  await fresh.route(ofOpenItems, async (route) => {
+    const response = await route.fetch();
+    if (!response.ok()) return route.fulfill({ response });
+    const open = objectOf(await response.json());
+    const items = (Array.isArray(open["items"]) ? open["items"] as unknown[] : []).map((one) => (typeof one === "object" && one !== null ? objectOf(one) : one));
+    for (const item of items) if (typeof item === "object" && item !== null) known.set(String(objectOf(item)["id"]), objectOf(item));
+    return json(route, response.status(), hidden.on ? { ...open, items: items.map((item) => (typeof item === "object" && item !== null ? theirs(objectOf(item)) : item)) } : open);
   });
   await fresh.route("**/v1/items/*", async (route) => {
     if (route.request().method() !== "GET" || !hidden.on) return route.continue();

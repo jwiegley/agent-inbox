@@ -233,7 +233,7 @@ describe("the decision log: when a log with no line says so (J172)", () => {
     expect([quiet(viewOf([]), true), historyScreen(viewOf([]), T0, LA, true).line]).toEqual([true, "Hidden while this page is idle"]);
     expect(quiet(viewOf([], { line: "Nothing to show while hera is unreachable" }))).toBe(true);
     // Before the first read has ended; and a Read that is read through and empty, which says its own.
-    expect([quiet(viewOf([])), quiet(viewOf([], { today })), historyScreen(viewOf([], { today }), T0, LA).nothing]).toEqual([true, true, "Nothing answered yet."]);
+    expect([quiet(viewOf([])), quiet(viewOf([], { today })), historyScreen(viewOf([], { today }), T0, LA).nothing]).toEqual([true, true, "Nothing answered in the last 3 days."]);
   });
 
   it("overLinesTheQuestionDoesNotArise", () => {

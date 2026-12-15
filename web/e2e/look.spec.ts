@@ -49,7 +49,7 @@ import {
   atRest, backgroundAlpha, BOUNDARY_FLOOR, consoleIs, contrast, cssomAdmitted, drawn, fits, focusKept, idle, leastTarget, phone, ring, screen, SCREENS, screensFor, setTheme, shoot,
   shooting, shotFile, SHOT_REFUSAL, SHOT_THEMES, SHOT_WINDOWS, SHOTS_DIR, stores,
 } from "./support/look";
-import { live, longStream, member, openStream, ROW_WAIT_MS, SELECT_REPORT } from "./support/page";
+import { live, longStream, member, ofOpenItems, openStream, ROW_WAIT_MS, SELECT_REPORT } from "./support/page";
 import { armFaults, provokeFault } from "./support/parity";
 
 // The five entries of the one navigation, in their order: each one's test id, the path it leads to and the label it shows.
@@ -450,7 +450,8 @@ const LISTED = '[data-testid="stream"] [data-testid="row"][data-item]';
 // lists, where they were hera's badge count, which counts an item answered and held, one that needs its terminal and
 // what a steward says. So the three agree whatever hera counts: her counts are replaced on the way to the page, and
 // the title and the badge say the number of the list's rows; and a device of the test's own, to which her syncs
-// carry her counts and no item, has the word alone for its title, and no badge.
+// carry her counts and no item, and her list of the open items none either, which a newly paired device reads before
+// its first sync (net/sync.ts), has the word alone for its title, and no badge.
 test("theTitleTheBadgeAndTheCountsAgree", async ({ page, fresh }) => {
   const badge = page.getByTestId("nav-badge-stream");
   await screen("stream").open(page);
@@ -462,7 +463,7 @@ test("theTitleTheBadgeAndTheCountsAgree", async ({ page, fresh }) => {
     await expect(page.locator(LISTED).first()).toBeVisible({ timeout: LIVE_WAIT_MS });
     const listed = await page.locator(LISTED).count();
     expect([44, 9], "the fixture lists another number of rows than the two hera's counts were made to say").not.toContain(listed);
-    await expect(page).toHaveTitle("Inbox (" + String(listed) + ")");
+    await expect(page).toHaveTitle("(" + String(listed) + ") Inbox");                    // the count first (J224; `Inbox (n)` until then)
     await expect(badge).toHaveText(new RegExp("^" + String(listed) + " "));
   } finally {
     await unheld(page);
@@ -481,9 +482,21 @@ test("theTitleTheBadgeAndTheCountsAgree", async ({ page, fresh }) => {
     emptied += 1;
     await route.fulfill({ response, json: { ...body, events: [], counts: { ...(typeof had === "object" ? had : null), unread: 44, badge: 9 } } });
   });
+  let listedNone = 0;
+  await fresh.route(ofOpenItems, async (route) => {
+    const response = await route.fetch();
+    const body: unknown = response.status() === 200 ? await response.json() : null;
+    if (typeof body !== "object" || body === null) {
+      await route.fulfill({ response });
+      return;
+    }
+    listedNone += 1;
+    await route.fulfill({ response, json: { ...body, items: [] } });
+  });
   const { page: own } = await pairIn(fresh, uniqueName("look"));
   await openStream(own);
   await expect.poll(() => emptied, "the device's syncs, each answered with hera's counts made nine and with no item").toBeGreaterThan(0);
+  expect(listedNone, "the device's reads of the open items, each answered with none").toBeGreaterThan(0);
   await expect(own.locator(LISTED)).toHaveCount(0);
   await expect(own).toHaveTitle("Inbox");
   await expect(own.getByTestId("nav-badge-stream")).toHaveCount(0);

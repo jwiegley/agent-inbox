@@ -217,6 +217,37 @@ export async function alter(page: Page, urlGlob: string, change: (json: unknown)
   return () => page.unroute(urlGlob, answer);
 }
 
+// The read of the open items, among the requests of a page (`GET /v1/items?state=open`): what a page whose cache is
+// fresh fills its list from before its first sync, as every newly paired device does, and what one far behind hera's
+// head reads in the place of the log's past (src/core/net/sync.ts, "No replay of the past"; John's word of
+// 2026-12-14). The rows on screen and the item of a tag are read at the same path, under other queries.
+export function ofOpenItems(url: URL): boolean {
+  return url.pathname === "/v1/items" && url.searchParams.get("state") === "open";
+}
+
+// From now on, for every page of `where`, a context or one page: hera's answer to the read of the open items is her
+// own with each item given to `change` and what that makes of it in its place; an element that is no object, and an
+// answer that is no success or holds no list, as hera gave it. A spec that changes the items a page takes of its
+// syncs' events, so as to say which of hera's items are rows of a device's Inbox, changes them here in the same way:
+// a newly paired device has its first rows of this read, and a sync from the head it gives brings no event of them.
+export async function alterOpenItems(where: Page | BrowserContext, change: (item: Record<string, unknown>) => Record<string, unknown>): Promise<void> {
+  await where.route(ofOpenItems, async (route) => {
+    if (route.request().method() !== "GET") return route.continue();
+    const response = await route.fetch();
+    let heras: unknown;
+    try {
+      heras = response.ok() ? await response.json() : undefined;
+    } catch {
+      heras = undefined;
+    }
+    const items: unknown = typeof heras === "object" && heras !== null ? Reflect.get(heras, "items") : undefined;
+    if (!Array.isArray(items)) return route.fulfill({ response });
+    const made = items.map((one: unknown) => (typeof one === "object" && one !== null ? change(objectOf(one)) : one));
+    const headers = Object.fromEntries(Object.entries(response.headers()).filter(([name]) => !["content-length", "content-encoding"].includes(name.toLowerCase())));
+    return route.fulfill({ status: response.status(), headers, body: JSON.stringify({ ...objectOf(heras), items: made }) });
+  });
+}
+
 // Every sync of a page, whatever its query; and where an item is read whole: its id follows.
 const SYNCS = "**/v1/sync*";
 const ITEM_PATH = "/v1/items/";

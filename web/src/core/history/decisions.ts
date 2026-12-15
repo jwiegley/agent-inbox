@@ -88,7 +88,7 @@ export function decisionDays(view: HistoryView, nowMs: number, timeZone: string,
 // off; a search that found nothing says `Nothing found.`; a page that was
 // hidden or stood idle holds nothing, under `Hidden while this page is
 // idle`, and one that cannot hear hera nothing, under her line; and a Read
-// that is read through and empty says `Nothing answered yet.`
+// that is read through and empty says `Nothing answered in the last 3 days.`
 export function quietLog(screen: Pick<HistoryScreenModel, "loading" | "more" | "days">): boolean {
   return screen.loading || screen.more || screen.days.length === 0;
 }

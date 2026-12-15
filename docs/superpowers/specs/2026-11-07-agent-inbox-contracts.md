@@ -863,6 +863,7 @@ data: {"fleet_rev":13,"at":"2026-11-07T22:10:10.000Z"}
 - Events older than 30 days are compacted, except the latest event of every item not yet closed.
 - A cursor older than the oldest event kept gets **410** `resync`, with `args.oldest` and `args.head`, from `/v1/sync` and from `/v1/stream` before the stream starts.
 - The device then reads `GET /v1/items?state=open` and `GET /v1/history?since=<30 days ago>`, replaces its cache, and resumes `/v1/sync` from the `head` the open-items response carries. That `head` is read in the same transaction as the items, so nothing falls between.
+- The web page keeps no history, so it reads the open items alone (web design 7.3). It replaces its cache in the same way with no 410 in two cases, since the gateway serves a cursor of 0 the whole log, page after page, for as long as nothing is compacted: on a cache that no sync has confirmed, before it asks any page; and, in the first catch-up of a page loaded anew, where a page of `/v1/sync` stops short of a `head` more than 2,000 past the cursor it was asked from, of which page it keeps nothing (John, 2026-12-14; web design 7.4).
 - The gateway's store decides every state. The device marks only "sending", and the next event replaces the mark.
 
 ### 2.6 Counts (§5.3, §9.8; CC-43)
@@ -4140,7 +4141,7 @@ These are the app's own (§5.3, §5.7, §9.5, §13.3, §14.3):
 - `Pairing lapsed: run agent-inbox pair again.`, a pairing not confirmed within 600 s (web design 5.2);
 - `This device's clock differs from hera's by more than a minute.`, in the freshness line's place after 401 `signature_stale` (web design 7.4);
 - `Storage: persistent` and `Storage: the browser may clear it, and this browser would then be paired again`, in Settings, by `navigator.storage.persisted()` (web design 5.4);
-- `Inbox` and `Inbox ({n})`, the page's title, `{n}` C2.6's `badge` when it is above 0 (the open blocking and time-sensitive items of the unread stream on reachable hosts), not the unread count; `Positron item` on a Positron item's screen (web design, section 8, E16);
+- `Inbox` and `({n}) Inbox`, the page's title, `{n}` C2.6's `badge` when it is above 0 (the open blocking and time-sensitive items of the unread stream on reachable hosts), not the unread count, and under a pairing the number of rows the Inbox lists (J126); `Positron item` and `({n}) Positron item` on a Positron item's screen (web design, section 8, E16). The count stands first since J224 (2026-12-14); until then the title read `Inbox ({n})`, and a Positron item's carried no count;
 - `No item for that link.` and `Offline: that item opens when hera answers.`, at `/item/<tag>` for a tag hera does not hold, and for one the page cannot ask about (web design, section 8, D14);
 - `Offline: opens when hera answers`, the composer of a chat whose messages the page has not listed (web design 7.3, E15);
 - `New device paired: {name} ({platform}), {time}`, the web device's alarm `device:<id>`, for a device that reads active and that this browser has not acknowledged, cleared by Acknowledge (web design 5.5); `{time}` is the device's pairing time, with its date when that is not today;

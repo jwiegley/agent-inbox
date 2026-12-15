@@ -408,7 +408,7 @@ test("aPanesHeadingNamesItsSessionAndAPositronSessionsReadsPositronItem", async 
   await expect(title).toHaveText("Terminal view Positron item");
   await expect(named).toHaveText("Positron item");
   await expect(pane(page).locator("header.bar"), "the pane's bar names nothing of the session").not.toContainText(POSITRON);
-  await expect(page).toHaveTitle("Positron item");
+  await expect(page).toHaveTitle(/^(?:\(\d+\) )?Positron item$/);                                     // after the count, where there is one (J224)
   await page.getByTestId("pane-back").click();
   await expect(pane(page)).toHaveCount(0);
 });

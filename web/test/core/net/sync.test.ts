@@ -12,7 +12,7 @@ import { itemsCouldNotBeRead } from "../../../src/core/lines";
 import { GatewayClient, GatewayError } from "../../../src/core/net/client";
 import type { Identity } from "../../../src/core/net/client";
 import { HerasClock } from "../../../src/core/net/herasClock";
-import { AUDIT_PAGE_GAP_MS, SyncEngine, faultReport } from "../../../src/core/net/sync";
+import { AUDIT_PAGE_GAP_MS, FAR_BEHIND_EVENTS, SyncEngine, faultReport } from "../../../src/core/net/sync";
 import type { FaultKind, SyncChange, SyncDeps } from "../../../src/core/net/sync";
 import { Cache, cachedForm } from "../../../src/core/store/cache";
 import type { Found, PageWrite, Stand } from "../../../src/core/store/cache";
@@ -89,6 +89,19 @@ let mismatches: string[];
 // Every fault onFault was told, in order: its kind, and what the page's console is given for it.
 let faults: [FaultKind, string][];
 
+// When the bench's cache was last confirmed, a minute before the tests' clock starts.
+const CONFIRMED_AT = T0 - 60_000;
+
+// Makes `of`, a cache that holds nothing, one that a sync has confirmed at
+// hera's head of then, 0, as a resync leaves it there. Every bench begins on
+// such a cache, so that its engine's first round is the catch-up from 0 that
+// most tests here are about. A fresh cache, which no sync has confirmed, goes
+// by the resync and asks no page from 0 (the head of sync.ts): the tests of
+// that empty the bench's cache first (`cache.empty()`).
+async function confirmed(of: Cache): Promise<void> {
+  if ((await of.replaceAll([], 0, CONFIRMED_AT, await of.stand())) === null) throw new Error("the bench's cache was not confirmed");
+}
+
 // A bench of its own for a test, or for a second part of one: nothing of the last is kept.
 async function setUp(): Promise<void> {
   f = new ScriptedFetch();
@@ -96,6 +109,7 @@ async function setUp(): Promise<void> {
   factory = new IDBFactory();
   db = await openDb(factory);
   cache = new Cache(db);
+  await confirmed(cache);
   identity = { deviceId: OWN, privateKey: await scalarOneKey(), point: GENERATOR_B64URL };
   client = new GatewayClient({ fetch: f.fetch, origin: ORIGIN, identity: async () => identity, now: clock.now, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout });
   s = new StreamScript();
@@ -478,7 +492,8 @@ describe("a page (C2.4)", () => {
     expect(engine.state.get()).toEqual({ name: "backoff", untilMs: T0 + 1_000 });
     expect(changes).toEqual([pageChange({ items: [POLL], snapshots: [shot(1, "c17-poll")] })]);
     const kept = await cache.read();
-    expect([kept.cursor, kept.items.length, kept.syncedAt]).toEqual([1, 1, null]);
+    // The time kept is still the one the bench's cache was confirmed at: the page gave it none.
+    expect([kept.cursor, kept.items.length, kept.syncedAt]).toEqual([1, 1, CONFIRMED_AT]);
     expect(engine.connection.get()).toEqual({ lastHeardMs: null, lastSyncedMs: null, refusalLine: null, clockOff: false, fault: null });
     // The sync after the delay goes on from where the first came to, and the page that reaches head is the sync.
     await clock.advance(1_000);
@@ -1005,6 +1020,244 @@ describe("the resync (C2.5; 7.3)", () => {
   });
 });
 
+// John's word of 2026-12-14: the app, opened for the first time, "seemed to read every single item in the entire
+// history from the beginning, one by one, and it took about 30 seconds". hera's log is seldom compacted, so a cursor
+// of 0 was answered with every event it ever wrote. The engine goes by the resync in two places (the head of sync.ts).
+describe("no replay of the past (the head of sync.ts)", () => {
+  const SYNC_FROM = (after: number): string => "/v1/sync?after=" + String(after) + "&limit=500&audit_after=0&build=" + BUILD;
+  const OPEN: Answer = { status: 200, json: { items: [sample("c17-poll"), sample("answered"), { id: 7 }], head: 91_019 } };
+
+  it("aFreshCacheBeginsByTheResyncAndAsksNoPageFrom0", async () => {
+    // A cache that no sync has confirmed, at 0: a new pairing's, or one the seven days emptied.
+    await cache.empty();
+    expect([await cache.cursor(), await cache.syncedAt()]).toEqual([0, null]);
+    f.on("GET", "/v1/items", OPEN);
+    f.on("GET", "/v1/sync", (sent) => (sent.query.startsWith("after=91019&") ? page({ next: 91_019, head: 91_019 }) : page({ events: [itemEvent(500, "prose-yesno")], next: 500, head: 91_019 })));
+    engine.setVisible(true);
+    await settle();
+    expect(states).toEqual(["syncing", "resyncing", "syncing", "connecting", "live"]);
+    // The open items first, then one page from their head: the log's 91,019 events are never walked.
+    expect(asked()).toEqual(["/v1/items?state=open", SYNC_FROM(91_019), "/v1/stream?after=91019"]);
+    expect(changes).toEqual([
+      change({ items: [POLL, ANSWERED], snapshots: [item("c17-poll"), item("answered")], resynced: true }),
+      pageChange({ serverTime: "2026-11-07T22:20:05.311Z" }),
+    ]);
+    expect([await cache.cursor(), await cachedIds(), await cache.syncedAt(), engine.unreadable.get(), faults]).toEqual([91_019, [POLL], T0, 1, []]);
+    expect(engine.connection.get()).toEqual({ lastHeardMs: T0, lastSyncedMs: T0, refusalLine: null, clockOff: false, fault: null });
+  });
+
+  it("aFreshCacheOfAnEngineThatWasHandedItsPlaceResyncsToo", async () => {
+    // The app hands the engine the place its page read the cache at (SyncDeps.at): a fresh cache's is the cursor 0 under the epoch that read gave it.
+    await cache.empty();
+    makeEngine({ at: await cache.stand() });
+    f.on("GET", "/v1/items", OPEN);
+    f.on("GET", "/v1/sync", page({ next: 91_019, head: 91_019 }));
+    engine.setVisible(true);
+    await settle();
+    expect([states, asked()]).toEqual([["syncing", "resyncing", "syncing", "connecting", "live"], ["/v1/items?state=open", SYNC_FROM(91_019), "/v1/stream?after=91019"]]);
+  });
+
+  it("aHeraWhoseHeadIs0IsResyncedOnceAndNotRoundAfterRound", async () => {
+    await cache.empty();
+    f.on("GET", "/v1/items", { status: 200, json: { items: [], head: 0 } });
+    f.on("GET", "/v1/sync", page({ next: 0, head: 0 }));
+    engine.setVisible(true);
+    await settle();
+    expect(states).toEqual(["syncing", "resyncing", "syncing", "connecting", "live"]);
+    expect([await cache.cursor(), await cache.syncedAt()]).toEqual([0, T0]);
+    // The stream ends, round after round: the cache at 0 is one a sync has confirmed, and each round is a catch-up from 0.
+    for (const delay of [1_000, 2_000, 4_000]) {
+      s.end();
+      await settle();
+      await clock.advance(delay);
+      expect(engine.state.get().name).toBe("live");
+    }
+    expect(asked().filter((sent) => !sent.startsWith("/v1/stream"))).toEqual(["/v1/items?state=open", SYNC_FROM(0), SYNC_FROM(0), SYNC_FROM(0), SYNC_FROM(0)]);
+    expect(states.filter((name) => name === "resyncing")).toHaveLength(1);
+    // And so for an engine made anew over that cache, as at the page's next open.
+    makeEngine({ lastSyncedMs: T0 });
+    engine.setVisible(true);
+    await settle();
+    expect(states).toEqual(["syncing", "connecting", "live"]);
+  });
+
+  it("aFreshCachesResyncThatFailsBacksOffAndIsMadeAgainOnlyAfterEachDelay", async () => {
+    await cache.empty();
+    f.on("GET", "/v1/items", inTurn({ fail: true }, NOT_FOUND, { fail: true }, OPEN));
+    f.on("GET", "/v1/sync", page({ next: 91_019, head: 91_019 }));
+    engine.setVisible(true);
+    await settle();
+    // hera gave no answer: the delay, with nothing replaced, nothing reported, and no page asked from 0.
+    expect([states, engine.state.get(), asked(), changes, await cache.syncedAt()]).toEqual([["syncing", "resyncing", "backoff"], { name: "backoff", untilMs: T0 + 1_000 }, ["/v1/items?state=open"], [], null]);
+    await clock.advance(999);
+    expect(asked()).toHaveLength(1);
+    await clock.advance(1);
+    // hera's refusal: its line, and the next delay of the climb.
+    expect([states.slice(3), engine.state.get(), asked().length, engine.connection.get().refusalLine]).toEqual([["syncing", "resyncing", "backoff"], { name: "backoff", untilMs: T0 + 3_000 }, 2, "Item not found."]);
+    await clock.advance(2_000);
+    expect([engine.state.get(), asked().length]).toEqual([{ name: "backoff", untilMs: T0 + 7_000 }, 3]);
+    await clock.advance(4_000);
+    // One resync for each round, and never a walk: the fourth comes, and the engine is live from its head.
+    expect([engine.state.get().name, asked()]).toEqual(["live", ["/v1/items?state=open", "/v1/items?state=open", "/v1/items?state=open", "/v1/items?state=open", SYNC_FROM(91_019), "/v1/stream?after=91019"]]);
+    expect(faults).toEqual([]);
+  });
+
+  it("aFreshCachesResyncIsItsRoundsOne: a 410 after it is a refusal, and waits the delay", async () => {
+    await cache.empty();
+    f.on("GET", "/v1/items", { status: 200, json: { items: [], head: 3000 } });
+    f.on("GET", "/v1/sync", RESYNC);
+    engine.setVisible(true);
+    await settle();
+    expect(states).toEqual(["syncing", "resyncing", "syncing", "backoff"]);
+    expect([f.requests.map((r) => r.path), engine.connection.get().refusalLine]).toEqual([["/v1/items", "/v1/sync"], "Too far behind: reloading."]);
+    // The round after the delay stands at the open items' head, in a cache that is fresh no longer: its 410 is answered by a resync, once.
+    await clock.advance(1_000);
+    expect(states.slice(4)).toEqual(["syncing", "resyncing", "syncing", "backoff"]);
+    expect(f.requests.map((r) => r.path).slice(2)).toEqual(["/v1/sync", "/v1/items", "/v1/sync"]);
+  });
+
+  it("aCatchUpThatFindsItselfFarBehindGoesByTheResyncAndKeepsNothingOfThePage", async () => {
+    // A device that ran before: the poll at cursor 1000, confirmed. hera's head is 2,001 events on, one more than a catch-up walks.
+    await stored(1000, { item: item("prose-yesno") });
+    const head = 1000 + FAR_BEHIND_EVENTS + 1;
+    f.on("GET", "/v1/sync", (sent) => (sent.query.startsWith("after=1000&")
+      ? page({ events: [itemEvent(1001, "answered"), event(1002, "message", MESSAGE), event(1003, "hold", HOLD), { seq: 1004, type: "item", data: { id: 7 } }], next: 1500, head })
+      : page({ next: head, head })));
+    f.on("GET", "/v1/items", { status: 200, json: { items: [sample("c17-poll")], head } });
+    engine.setVisible(true);
+    await settle();
+    expect(states).toEqual(["syncing", "resyncing", "syncing", "connecting", "live"]);
+    // One page says how far the head is; then the open items, and one page from their head.
+    expect(asked()).toEqual([SYNC_FROM(1000), "/v1/items?state=open", SYNC_FROM(head), "/v1/stream?after=" + String(head)]);
+    // Nothing of the page that was not kept is reported, counted or written: no snapshot, message or hold of the past.
+    expect(changes).toEqual([change({ items: [POLL], snapshots: [item("c17-poll")], resynced: true }), pageChange({ serverTime: "2026-11-07T22:20:05.311Z" })]);
+    expect([await cache.cursor(), await cachedIds(), engine.unreadable.get(), faults]).toEqual([head, [POLL], 0, []]);
+    expect(engine.connection.get()).toEqual({ lastHeardMs: T0, lastSyncedMs: T0, refusalLine: null, clockOff: false, fault: null });
+  });
+
+  it("aCatchUpNoFurtherBehindThanTheBoundWalksTheLog", async () => {
+    await stored(1000, { item: item("prose-yesno") });
+    const head = 1000 + FAR_BEHIND_EVENTS;
+    f.on("GET", "/v1/sync", (sent) => {
+      const after = Number(/^after=(\d+)&/.exec(sent.query)?.[1]);
+      return page({ events: after === 1000 ? [itemEvent(1001, "c17-poll")] : [], next: Math.min(after + 500, head), head });
+    });
+    engine.setVisible(true);
+    await settle();
+    expect(states).toEqual(["syncing", "connecting", "live"]);
+    expect(asked()).toEqual([SYNC_FROM(1000), SYNC_FROM(1500), SYNC_FROM(2000), SYNC_FROM(2500), "/v1/stream?after=3000"]);
+    expect([await cachedIds(), changes[0]]).toEqual([[POLL, YESNO], pageChange({ items: [POLL], snapshots: [shot(1001, "c17-poll")] })]);
+  });
+
+  // The review of 2026-12-14: a desktop tab hidden overnight is some 2,000 events behind most mornings, and its page may still track a write of
+  // his, answered as he left, that only the log's events settle: a hold's end and the item's later versions, which a resync does not bring.
+  it("anEngineThatHasOnceReachedHeadWalksTheLogHoweverFarBehindItFindsItself", async () => {
+    await stored(1000, { item: item("prose-yesno") });
+    let head = 1000;
+    f.on("GET", "/v1/sync", (sent) => {
+      const after = Number(/^after=(\d+)&/.exec(sent.query)?.[1]);
+      return page({ events: after === 1000 && head > 1000 ? [itemEvent(1001, "c17-poll"), event(1002, "hold", HOLD)] : [], next: Math.min(after + 500, head), head });
+    });
+    engine.setVisible(true);
+    await settle();
+    expect([engine.state.get().name, syncsAfter()]).toEqual(["live", ["after=1000"]]);
+    // Hidden, and shown again 8,000 events on: four times what a first catch-up walks.
+    engine.setVisible(false);
+    head = 9000;
+    engine.setVisible(true);
+    await settle();
+    // Every page is asked, none is the open items', and what the log says of a hold and of an item is reported.
+    expect(states.slice(-3)).toEqual(["syncing", "connecting", "live"]);
+    expect(f.requests.some((r) => r.path === "/v1/items")).toBe(false);
+    expect(syncsAfter().slice(1)).toEqual(Array.from({ length: 16 }, (_, n) => "after=" + String(1000 + n * 500)));
+    expect(changes[1]).toEqual(pageChange({ items: [POLL], snapshots: [shot(1001, "c17-poll")], holds: [decodeHold(HOLD)] }));
+    expect([await cache.cursor(), await cachedIds(), changes.some((one) => one.resynced)]).toEqual([9000, [POLL, YESNO], false]);
+  });
+
+  it("aPageThatReachesAHeadFarOnIsTakenAsItIs", async () => {
+    // The seqs of the log need not be the page's events one by one: a page that reached head leaves nothing to walk, however far its head lies.
+    await stored(1000, { item: item("prose-yesno") });
+    f.on("GET", "/v1/sync", page({ events: [itemEvent(90_000, "c17-poll")], next: 90_000, head: 90_000 }));
+    engine.setVisible(true);
+    await settle();
+    expect([states, asked(), await cachedIds()]).toEqual([["syncing", "connecting", "live"], [SYNC_FROM(1000), "/v1/stream?after=90000"], [POLL, YESNO]]);
+  });
+
+  it("aRoundThatHasResyncedWalksHoweverFar: a second resync waits for the delay", async () => {
+    // hera answers the stored cursor 410, and the page asked from the open items' head finds the head far on already.
+    await stored(12, { item: item("prose-yesno") });
+    f.on("GET", "/v1/items", { status: 200, json: { items: [sample("c17-poll")], head: 2000 } });
+    f.on("GET", "/v1/sync", (sent) => {
+      const after = Number(/^after=(\d+)&/.exec(sent.query)?.[1]);
+      return after === 12 ? RESYNC : page({ next: Math.min(after + 500, 4500), head: 4500 });
+    });
+    engine.setVisible(true);
+    await settle();
+    expect(states).toEqual(["syncing", "resyncing", "syncing", "connecting", "live"]);
+    expect(asked()).toEqual([SYNC_FROM(12), "/v1/items?state=open", SYNC_FROM(2000), SYNC_FROM(2500), SYNC_FROM(3000), SYNC_FROM(3500), SYNC_FROM(4000), "/v1/stream?after=4500"]);
+  });
+
+  it("aResyncFromFarBehindThatFailsBacksOffWithTheCacheAsItWas", async () => {
+    await stored(1000, { item: item("prose-yesno") });
+    f.on("GET", "/v1/sync", (sent) => (sent.query.startsWith("after=1000&") ? page({ events: [itemEvent(1001, "c17-poll")], next: 1500, head: 9000 }) : page({ next: 9000, head: 9000 })));
+    f.on("GET", "/v1/items", inTurn({ fail: true }, { status: 200, json: { items: [sample("c17-poll")], head: 9000 } }));
+    engine.setVisible(true);
+    await settle();
+    expect([states, engine.state.get(), await cache.cursor(), await cachedIds(), changes, faults]).toEqual([["syncing", "resyncing", "backoff"], { name: "backoff", untilMs: T0 + 1_000 }, 1000, [YESNO], [], []]);
+    // After the delay the catch-up finds itself far behind again, and the resync comes.
+    await clock.advance(1_000);
+    expect([engine.state.get().name, asked()]).toEqual(["live", [SYNC_FROM(1000), "/v1/items?state=open", SYNC_FROM(1000), "/v1/items?state=open", SYNC_FROM(9000), "/v1/stream?after=9000"]]);
+    expect([await cache.cursor(), await cachedIds()]).toEqual([9000, [POLL]]);
+  });
+
+  it("aHiddenPageShownAgainMayResyncAgain", async () => {
+    // The one resync is a round's, until its delay; a new visible spell begins anew, also where the last was hidden
+    // on the sync that followed its resync, before any delay. The engine has not yet reached head, so its place far
+    // behind still goes by the resync.
+    await stored(1000, { item: item("prose-yesno") });
+    let head = 9000;
+    let hangs = true;
+    f.on("GET", "/v1/sync", (sent) => {
+      const after = Number(/^after=(\d+)&/.exec(sent.query)?.[1]);
+      if (after === 9000 && hangs) return { hang: true };
+      return page({ next: after === head ? head : after + 500, head });
+    });
+    f.on("GET", "/v1/items", () => ({ status: 200, json: { items: [], head } }));
+    engine.setVisible(true);
+    await settle();
+    expect([engine.state.get().name, await cache.cursor(), syncsAfter()]).toEqual(["syncing", 9000, ["after=1000", "after=9000"]]);
+    engine.setVisible(false);
+    head = 20_000;
+    hangs = false;
+    engine.setVisible(true);
+    await settle();
+    expect([engine.state.get().name, await cache.cursor(), syncsAfter()]).toEqual(["live", 20_000, ["after=1000", "after=9000", "after=9000", "after=20000"]]);
+  });
+
+  it("aCacheEmptiedAfterTheRoundsResyncIsResyncedOnceMoreAndNeverWalked", async () => {
+    // hera answers the stored cursor 410; and as the page that follows the resync is written, another window empties the stores.
+    await stored(12, { item: item("prose-yesno") });
+    class EmptiedOnce extends Cache {
+      #done = false;
+      override async applyPage(write: PageWrite, at: Stand): Promise<Found> {
+        if (!this.#done) {
+          this.#done = true;
+          await wipeAll(db);
+        }
+        return super.applyPage(write, at);
+      }
+    }
+    makeEngine({ cache: new EmptiedOnce(db) });
+    f.on("GET", "/v1/sync", (sent) => (sent.query.startsWith("after=12&") ? RESYNC : sent.query.startsWith("after=3000&") ? page({ next: 3000, head: 3000 }) : page({ events: [itemEvent(1, "answered")], next: 500, head: 3000 })));
+    f.on("GET", "/v1/items", { status: 200, json: { items: [sample("c17-poll")], head: 3000 } });
+    engine.setVisible(true);
+    await settle();
+    // The emptied cache is a fresh one: it is read from the open items again, with no delay, and no page is asked from 0.
+    expect(asked()).toEqual([SYNC_FROM(12), "/v1/items?state=open", SYNC_FROM(3000), "/v1/items?state=open", SYNC_FROM(3000), "/v1/stream?after=3000"]);
+    expect([engine.state.get().name, await cache.cursor(), await cachedIds(), faults]).toEqual(["live", 3000, [POLL], []]);
+  });
+});
+
 describe("the stream's messages (C2.4)", () => {
   it("theLiveLoopAppliesEachFrameAndReportsIt", async () => {
     const counts = { unread: 0, blocking: 0, rest: 0, badge: 2, check: 0, unreachable: {} };
@@ -1500,16 +1753,20 @@ describe("two tabs on one database (7.8)", () => {
     expect([a.engine.state.get().name, await cachedIds()]).toEqual(["live", [POLL]]);
     // Another window empties the stores, as a revocation it read or a later pairing's commit does; the cursor reads 0.
     await wipeAll(db);
-    a.f.on("GET", "/v1/sync", (sent) => page({ events: sent.query.startsWith("after=0&") ? [itemEvent(1001, "c17-poll"), itemEvent(1002, "prose-yesno")] : [], next: 1002, head: 1002 }));
+    a.f.on("GET", "/v1/items", { status: 200, json: { items: [sample("c17-poll"), sample("prose-yesno")], head: 1002 } });
+    a.f.on("GET", "/v1/sync", page({ next: 1002, head: 1002 }));
     // The next event of A's stream would have set the cursor to 1002 over a cache without the poll, for good.
     a.stream().push(sseOf(itemEvent(1002, "prose-yesno")));
     await settle();
-    // Nothing was written into the emptied cache by the old place: A took its place again, said so, and read on from 0.
-    expect(a.changes.slice(1, 3)).toEqual([
+    // Nothing was written into the emptied cache by the old place: A took its place again, and said so. The emptied
+    // cache is a fresh one, which no sync has confirmed: A read the open items, and asked no page from 0 (the head of sync.ts).
+    expect(a.changes.slice(1, 4)).toEqual([
       change({ resynced: true }),
-      pageChange({ items: [POLL, YESNO], snapshots: [shot(1001, "c17-poll"), shot(1002, "prose-yesno")], serverTime: "2026-11-07T22:20:05.311Z" }),
+      change({ items: [POLL, YESNO], snapshots: [item("c17-poll"), item("prose-yesno")], resynced: true }),
+      pageChange({ serverTime: "2026-11-07T22:20:05.311Z" }),
     ]);
-    expect(a.syncsAfter()).toEqual(["after=0", "after=0"]);
+    expect(a.syncsAfter()).toEqual(["after=0", "after=1002"]);
+    expect(a.f.requests.filter((r) => r.path === "/v1/items").map((r) => r.query)).toEqual(["state=open"]);
     expect([await cache.cursor(), await cachedIds(), a.engine.state.get().name]).toEqual([1002, [POLL, YESNO], "live"]);
     expect(faults).toEqual([]);
   });
@@ -1532,10 +1789,12 @@ describe("two tabs on one database (7.8)", () => {
       onDigestMismatch: () => {},
     });
     a.f.on("GET", "/v1/sync", page({ next: 5, head: 5 }));
+    // The emptied cache is a fresh one, and the round that reloads on it reads the open items before its sync.
+    a.f.on("GET", "/v1/items", { status: 200, json: { items: [], head: 5 } });
     made.setVisible(true);
     await settle();
     // One reload without a delay, and then the delay: two syncs, and no more until it has passed.
-    expect([a.syncsAfter().length, made.state.get()]).toEqual([2, { name: "backoff", untilMs: T0 + 1_000 }]);
+    expect([a.syncsAfter(), made.state.get()]).toEqual([["after=0", "after=5"], { name: "backoff", untilMs: T0 + 1_000 }]);
     made.stop();
   });
 
@@ -1582,15 +1841,19 @@ describe("two tabs on one database (7.8)", () => {
     await settle();
     expect([engine.state.get().name, asked().length]).toEqual(["live", 2]);
     await wipeAll(db);
-    f.on("GET", "/v1/sync", (sent) => page({ events: sent.query.startsWith("after=0&") ? [itemEvent(1001, "c17-poll"), itemEvent(1002, "prose-yesno")] : [], next: 1002, head: 1002 }));
+    // The emptied cache is a fresh one: once the place is taken, the open items are read, and no page from 0.
+    const OPEN: Answer = { status: 200, json: { items: [sample("c17-poll"), sample("prose-yesno")], head: 1002 } };
+    f.on("GET", "/v1/items", OPEN);
+    f.on("GET", "/v1/sync", page({ next: 1002, head: 1002 }));
     s.push(sseOf(itemEvent(1002, "prose-yesno")));
     await settle();
     expect(found).toEqual([["live", 1, 2, []]]);
     expect(changes.slice(1)).toEqual([
       change({ resynced: true }),
-      pageChange({ items: [POLL, YESNO], snapshots: [shot(1001, "c17-poll"), shot(1002, "prose-yesno")], serverTime: "2026-11-07T22:20:05.311Z" }),
+      change({ items: [POLL, YESNO], snapshots: [item("c17-poll"), item("prose-yesno")], resynced: true }),
+      pageChange({ serverTime: "2026-11-07T22:20:05.311Z" }),
     ]);
-    expect([syncsAfter(), await cache.cursor(), await cachedIds(), engine.state.get().name, faults]).toEqual([["after=0", "after=0"], 1002, [POLL, YESNO], "live", []]);
+    expect([syncsAfter(), await cache.cursor(), await cachedIds(), engine.state.get().name, faults]).toEqual([["after=0", "after=1002"], 1002, [POLL, YESNO], "live", []]);
 
     // What the owner rejects with is the `internal` fault: no place is taken and nothing is asked before the delay, after which the owner is asked again.
     await setUp();
@@ -1600,15 +1863,17 @@ describe("two tabs on one database (7.8)", () => {
       if (asks === 1) throw new Error("the owner could not say");
     } });
     f.on("GET", "/v1/sync", page({ events: [itemEvent(1001, "c17-poll")], next: 1001, head: 1001 }));
+    f.on("GET", "/v1/items", OPEN);
     engine.setVisible(true);
     await settle();
     await wipeAll(db);
     s.push(sseOf(itemEvent(1002, "prose-yesno")));
     await settle();
-    expect([asks, engine.state.get(), syncsAfter(), await cacheKeys(), faults])
-      .toEqual([1, { name: "backoff", untilMs: T0 + 1_000 }, ["after=0"], [], [["internal", "sync fault (internal): Error"]]]);
+    expect([asks, engine.state.get(), asked().slice(2), await cacheKeys(), faults])
+      .toEqual([1, { name: "backoff", untilMs: T0 + 1_000 }, [], [], [["internal", "sync fault (internal): Error"]]]);
+    f.on("GET", "/v1/sync", page({ next: 1002, head: 1002 }));
     await clock.advance(1_000);
-    expect([asks, syncsAfter(), changes[1], engine.state.get().name]).toEqual([2, ["after=0", "after=0"], change({ resynced: true }), "live"]);
+    expect([asks, syncsAfter(), changes[1], engine.state.get().name]).toEqual([2, ["after=0", "after=1002"], change({ resynced: true }), "live"]);
   });
 });
 
@@ -2401,15 +2666,18 @@ describe("what the review left open in the engine (7.3, 7.4)", () => {
       await plant(key, value);
       makeEngine();
       f.requests.length = 0;
-      f.on("GET", "/v1/sync", page({ events: [itemEvent(1001, "c17-poll"), itemEvent(1002, "prose-yesno")], next: 1002, head: 1002 }));
+      f.on("GET", "/v1/items", { status: 200, json: { items: [sample("c17-poll"), sample("prose-yesno")], head: 1002 } });
+      f.on("GET", "/v1/sync", page({ next: 1002, head: 1002 }));
       engine.setVisible(true);
       await settle();
-      // The cache was emptied, which the engine says as a resync's change, and built again from 0 with no delay and no fault.
-      expect(states, key).toEqual(["syncing", "connecting", "live"]);
-      expect(syncsAfter(), key).toEqual(["after=0"]);
+      // The cache was emptied, which the engine says as a resync's change, and built again with no delay and no fault:
+      // from hera's open items, the emptied cache being a fresh one, and by no page from 0 (the head of sync.ts).
+      expect(states, key).toEqual(["syncing", "resyncing", "syncing", "connecting", "live"]);
+      expect(asked().slice(0, 2), key).toEqual(["/v1/items?state=open", "/v1/sync?after=1002&limit=500&audit_after=0&build=" + BUILD]);
       expect(changes, key).toEqual([
         change({ resynced: true }),
-        pageChange({ items: [POLL, YESNO], snapshots: [shot(1001, "c17-poll"), shot(1002, "prose-yesno")], serverTime: "2026-11-07T22:20:05.311Z" }),
+        change({ items: [POLL, YESNO], snapshots: [item("c17-poll"), item("prose-yesno")], resynced: true }),
+        pageChange({ serverTime: "2026-11-07T22:20:05.311Z" }),
       ]);
       expect([await cache.cursor(), await cachedIds(), faults], key).toEqual([1002, [POLL, YESNO], []]);
       // The key is never the cache's to empty.
@@ -2421,14 +2689,15 @@ describe("what the review left open in the engine (7.3, 7.4)", () => {
   it("aRosterThatCannotBeReadUnderTheStreamEmptiesTheCacheToo", async () => {
     await goLive();
     await plant("roster", { not: "a roster" });
-    f.on("GET", "/v1/sync", (sent) => page({ events: sent.query.startsWith("after=0&") ? [itemEvent(1001, "c17-poll")] : [], next: 1002, head: 1002, roster: [device("bbbbbbbbbbbb", "iPad")] }));
+    f.on("GET", "/v1/items", { status: 200, json: { items: [sample("c17-poll")], head: 1002 } });
+    f.on("GET", "/v1/sync", page({ next: 1002, head: 1002, roster: [device("bbbbbbbbbbbb", "iPad")] }));
     const first = s;
     s.push(sseOf(event(1002, "roster", device("bbbbbbbbbbbb", "iPad"))));
     await settle();
-    // The stream is given up, the cache emptied and read again from 0, and the roster is the page's.
+    // The stream is given up, the cache emptied and built again from hera's open items, and the roster is the page's.
     expect(first.cancelled).toBe(true);
-    expect(states.slice(-3)).toEqual(["syncing", "connecting", "live"]);
-    expect(syncsAfter()).toEqual(["after=0", "after=0"]);
+    expect(states.slice(-4)).toEqual(["resyncing", "syncing", "connecting", "live"]);
+    expect(syncsAfter()).toEqual(["after=0", "after=1002"]);
     expect([(await cache.read()).roster?.map((entry) => entry.device_id), await cachedIds(), faults]).toEqual([["bbbbbbbbbbbb"], [POLL], []]);
   });
 
@@ -2464,9 +2733,13 @@ describe("what the review left open in the engine (7.3, 7.4)", () => {
 
   it("everyPageOfACatchUpKeepsTheTimeItWasRead", async () => {
     // A page short of head carries the time it was read, by which the cache of a catch-up that never reached head is aged (cache.ts).
+    // Such a cache is past 0 with no sync confirmed: what a build before the resync of a fresh cache left of a first catch-up.
+    await cache.empty();
+    await stored(100, {});
     f.on("GET", "/v1/sync", inTurn(page({ events: [itemEvent(500, "c17-poll")], next: 500, head: 1012 }), { hang: true }));
     engine.setVisible(true);
     await settle();
+    expect(syncsAfter()).toEqual(["after=100", "after=500"]);
     expect([await cache.cursor(), (await cache.read()).syncedAt]).toEqual([500, null]);
     // The page is closed before the catch-up reaches head, and opened the next day: the page it applied is kept.
     engine.stop();

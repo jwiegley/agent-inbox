@@ -181,7 +181,7 @@ export function historyScreen(view: HistoryView, nowMs: number, timeZone: string
     // read, that nothing stands against (`line`), and that lists no row, his own filter to what he answered among it. Then it says so, where the
     // screen stood with its field and no word. While a read is out, and before the first has ended, nothing is said.
     nothing: results !== null ? (hasNothing(results) ? L.searchFoundNothing : null)
-      : search === null && days.length === 0 && view.today !== null && !view.loading && !view.hasMore && unreadable === 0 && view.line === null && !idle ? L.nothingAnsweredYet : null,
+      : search === null && days.length === 0 && view.today !== null && !view.loading && !view.hasMore && unreadable === 0 && view.line === null && !idle ? L.nothingAnsweredInThreeDays : null,
     // The footer stands under the rows: while the first read is out, no row held yet and the day's line not known, it is not drawn where the rows
     // will come, to be moved down by them. Once a read has ended it stands through every later one, with rows over it or with none.
     days, pageLine: results?.pageLine ?? null, more: view.hasMore, loading: view.loading,

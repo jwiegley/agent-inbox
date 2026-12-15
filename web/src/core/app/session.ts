@@ -152,7 +152,9 @@
 // handed each change's snapshots, so that what leaves the stream joins it
 // with no read, and is told to compose itself anew at each change that
 // carries a health and once for each minute of the clock, by which a day's
-// title turns at midnight. Both are emptied at every purge, and so when the
+// title turns at midnight and an item that has passed its three days leaves
+// the list. Its reads wait for no state of the engine: a showing asks hera
+// at once, and the engine's state decides its line alone. Both are emptied at every purge, and so when the
 // pairing ends: nothing hera served for them outlives one.
 //
 // What a reload would lose (the design, 9.3). The page reloads by itself for
@@ -638,7 +640,7 @@ export class InboxSession {
       corrected: (itemId) => this.#correct(itemId),
       // The last one heard, or the cache's at the start.
       health: () => this.#health,
-      // Offline is every state of the engine but `live`.
+      // Offline is every state of the engine but `live`: what the History's line says, and no condition of its reads.
       offline: () => this.#state !== "live",
       // While the page may show text: not hidden, so that nothing is read onto a page that is put away.
       mayRead: () => this.#mayHoldText(),
@@ -725,7 +727,9 @@ export class InboxSession {
   //
   // The history is handed the change's snapshots as soon as the session has
   // taken them, before any step whose listener may throw: one that left the
-  // stream with a reason joins it, and any other leaves it (`departed`). A
+  // stream with a reason joins it, and any other leaves it (`departed`); a
+  // resync's change, whose missed events were handed to nobody, has it read
+  // hera's first page again (`resynced`). A
   // change that carries a health has it compose its lines anew, the
   // reconciliation's footer among them, and make the read a showing owed
   // (`refresh`). Nothing of either is awaited.
@@ -746,6 +750,8 @@ export class InboxSession {
     else for (const snapshot of change.snapshots) this.#take(snapshot);
     for (const id of change.unread) this.#supersede(id);
     this.history.departed(change.snapshots);
+    // A resync brought none of the events between: the History reads hera's first page again, at once while it is in front.
+    if (change.resynced) this.history.resynced();
     if (change.health !== null) this.history.refresh();
     try {
       if (change.serverTime !== null) {
@@ -1471,8 +1477,9 @@ export class InboxSession {
     // At every tick, whatever read is on its way and whether or not the page may read: the ages and the grey go on (C3.7).
     this.#guarded(() => this.fleet.clockMoved());
     // At the first tick of each minute of the clock, so that a day's title
-    // turns at midnight: the history composes itself anew, reads the day's
-    // median again, and makes the read a showing owed.
+    // turns at midnight: the history composes itself anew, drops what has
+    // passed its three days, reads the day's median again, and makes the
+    // read a showing owed.
     const minute = Math.floor(nowMs / MINUTE_MS);
     if (minute !== this.#historyMinute) {
       this.#historyMinute = minute;
@@ -1490,7 +1497,8 @@ export class InboxSession {
   // on its way keeps anything; the rows' fetch forgets its visit; the flow
   // drops its Positron drafts and withholds the titles in its lines, the
   // strip's among them; the words kept of a Positron item's letter sheet go;
-  // the rows' copies go; every chat's model drops what hera served of a
+  // the boxes checked on a Positron question that takes several go, which
+  // are kept by its words (item/checks.ts); the rows' copies go; every chat's model drops what hera served of a
   // Positron chat, John's own words in the composer of a chat on screen
   // staying, in memory (chat/model.ts); and `purges` moves on, for the
   // screens that hold text.
@@ -1531,6 +1539,8 @@ export class InboxSession {
     // What he has answered of a Positron form not yet submitted, his typed words among it, is memory of the page alone and goes at every purge
     // (the forms' design, A7); a personal form's stands, so that a page hidden a moment does not begin the form again.
     this.#guarded(() => this.forms.forgetPositron((id) => this.stored(id)?.positron === true));
+    // The boxes he checked on a Positron question that takes several are kept by its words and its options' labels (item/checks.ts).
+    this.#guarded(() => this.checks.forgetPositron((id) => this.stored(id)));
     if (this.rowCopies.get().size > 0) this.rowCopies.set(new Map());
     for (const open of [...this.#chats.values()]) this.#guarded(() => open.model.forgetPositronText());
     // The screens let their whole copies go at a purge (item/copies.ts), and so does the session.
@@ -1662,8 +1672,8 @@ export class InboxSession {
   // turns true, the fleet reads its snapshot again while a fleet view is
   // shown (C2.4: the page came to the front), the history makes the read
   // its showing owed, as it does
-  // after the purge that emptied it while John was away (while hera is
-  // heard: `refresh`), and the Positron chats that a screen shows are read
+  // after the purge that emptied it while John was away (at once, whatever
+  // the engine hears: `refresh`), and the Positron chats that a screen shows are read
   // again: a model kept for its hold alone reads nothing until a screen
   // takes it.
   #tellShows(): void {

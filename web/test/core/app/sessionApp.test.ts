@@ -36,6 +36,7 @@ import { nothingToLose } from "../../../src/core/app/update";
 import type { WorkerPort } from "../../../src/core/app/update";
 import type { NewKey } from "../../../src/core/crypto/key";
 import { ReloadAsked } from "../../../src/core/health/controls";
+import { HISTORY_REACH_MS } from "../../../src/core/history/model";
 import { ConditionSheet } from "../../../src/core/item/sheets";
 import * as L from "../../../src/core/lines";
 import type { BrowserSubscription, PushPort } from "../../../src/core/push";
@@ -845,6 +846,8 @@ describe("the history and the router review of a pairing (S5.4, S12.1; 7.3)", ()
     reason: { code: "answered", text: "Answered 1 \u00B7 9 s", at: "2026-11-07T22:20:06.000Z" } });
   // One page of the history that holds `items` and has no page after it.
   const historyPage = (items: Item[]): Answer => ({ status: 200, json: { items, next_cursor: null, head: 1013 } });
+  // The query of a read of the first page made at `atMs`: what left the stream in the three days before it, 100 at most.
+  const firstPage = (atMs: number): string => "since=" + formatWireTime(atMs - HISTORY_REACH_MS) + "&limit=100";
 
   // InboxAppContractTests.eachChangeTheStoreTakesIsAnUpdateTheHistoryReadsAgainOn, the session's half.
   it("theHistoryHearsWhatLeftTheStreamAndForgetsAtAPurge", async () => {
@@ -878,27 +881,32 @@ describe("the history and the router review of a pairing (S5.4, S12.1; 7.3)", ()
 
   // The history's `offline` is every state of the engine but `live`, its
   // line the session's, and a change that carries a health makes the read a
-  // showing owed. Since W7's Task 27 the read owed for hera's being unheard
-  // is made as the engine turns live; here that read gets no answer, so it
-  // is owed again while live, and the health's change makes it.
-  it("theHistoryReadsOnlyWhileHeraIsHeardAndMakesTheOwedReadAtAHealth", async () => {
+  // showing owed. Until 2026-12-14 (`theHistoryReadsOnlyWhileHeraIsHeardAndMakesTheOwedReadAtAHealth`)
+  // a showing asked nothing while the engine was not live. It asks at once
+  // now, whatever the engine is doing (John's word of that day); here that
+  // read gets no answer, so it is owed, and is made as the engine turns
+  // live (W7's Task 27); that one gets none either, so it is owed again
+  // while live, and the health's change makes it.
+  it("theHistoryReadsAtAShowingWhateverTheEngineAndMakesTheOwedReadAtAHealth", async () => {
     const b = await bench({ timeZone: LA });
+    const at = b.clock.now();
     b.f.on("GET", "/v1/history", { fail: true });
     b.session.setVisible(true);
     await b.session.history.show();
-    expect([b.session.history.view.get().line, sentTo(b.f, "GET", "/v1/history")]).toEqual([L.nothingToShowWhileUnreachable, []]);
+    // Asked at once, before any sync: no answer came, and only then does the line say that there is nothing to show.
+    expect([b.session.history.view.get().line, sentTo(b.f, "GET", "/v1/history").map((request) => request.query)]).toEqual([L.nothingToShowWhileUnreachable, [firstPage(at)]]);
     b.session.connectionChanged("live", CONNECTION);
     await settle();
-    expect([sentTo(b.f, "GET", "/v1/history").length, days(b), b.session.history.view.get().line]).toEqual([1, [], b.session.offlineLine()]);
+    expect([sentTo(b.f, "GET", "/v1/history").length, days(b), b.session.history.view.get().line]).toEqual([2, [], b.session.offlineLine()]);
     b.f.on("GET", "/v1/history", historyPage([answered()]));
     // A change with no health composes nothing anew and reads nothing.
     await b.session.changed(change({ counts: null }));
     await settle();
-    expect(sentTo(b.f, "GET", "/v1/history")).toHaveLength(1);
+    expect(sentTo(b.f, "GET", "/v1/history")).toHaveLength(2);
     await b.session.changed(pageOf(STREAM));
     await settle();
     expect([sentTo(b.f, "GET", "/v1/history").map((request) => request.query), days(b), b.session.history.view.get().line])
-      .toEqual([["limit=100", "limit=100"], [["Today", [POLL, ANSWERED]]], null]);
+      .toEqual([[firstPage(at), firstPage(at), firstPage(at)], [["Today", [POLL, ANSWERED]]], null]);
     // The footer is the reconciliation of the health last heard.
     expect(b.session.history.view.get().footer).toBe(L.reconciliation(142, 142, 1));
     const later = { ...HEALTH, reconciliation: { ...HEALTH.reconciliation!, discord_pages: 143 } };
@@ -938,12 +946,14 @@ describe("the history and the router review of a pairing (S5.4, S12.1; 7.3)", ()
     // The engine follows, and hera is not heard: the History says so at once.
     b.session.connectionChanged("hidden", CONNECTION);
     expect([days(b), b.session.history.view.get().line]).toEqual([[], L.nothingToShowWhileUnreachable]);
-    // Shown again with hera unreachable: no rows, the same line, and nothing asked of hera.
+    // Shown again with hera unreachable: hera is asked at once (since 2026-12-14: until then nothing was asked while
+    // the engine was not live), no answer comes, and there are no rows under the same line.
+    b.f.on("GET", "/v1/history", { fail: true });
     b.session.setVisible(true);
     b.session.connectionChanged("syncing", CONNECTION);
     b.session.connectionChanged("backoff", CONNECTION);
     await settle();
-    expect([days(b), b.session.history.view.get().line, sentTo(b.f, "GET", "/v1/history").length]).toEqual([[], L.nothingToShowWhileUnreachable, 1]);
+    expect([days(b), b.session.history.view.get().line, sentTo(b.f, "GET", "/v1/history").length]).toEqual([[], L.nothingToShowWhileUnreachable, 2]);
   });
 
   // Until J208 (John's choice of 2026-12-09, "Never drop it while visible") ten idle minutes emptied a History that was in front, and it
@@ -979,47 +989,72 @@ describe("the history and the router review of a pairing (S5.4, S12.1; 7.3)", ()
     expect([b.session.shows.get(), days(b), sentTo(b.f, "GET", "/v1/history").length, b.clock.now() - at]).toEqual([true, [["Today", [POLL]]], read + 1, 0]);
   });
 
-  // W7's Task 27, in place of `theOwedReadWaitsForTheStreamsHealthAfterLive`,
-  // which stated W5 as built and parked the mend by the name `the History's
-  // owed read follows the engine turning live`. In the engine's real order a
-  // sync page's change with its health comes while the state is still
-  // `syncing`, and `live` follows it. Going live used to publish the line and
-  // read nothing (W5's Task 22), so the read a showing owed waited for the
-  // stream's first `health` frame, which the gateway sends as each stream
-  // opens and C2.4 does not promise, or for the minute's tick. It is made as
-  // the engine turns live.
-  it("theOwedReadIsMadeWhenTheEngineTurnsLive", async () => {
+  // W7's Task 27, in place of `theOwedReadWaitsForTheStreamsHealthAfterLive`:
+  // the read a showing owed is made as the engine turns live, and waits for
+  // neither the stream's first `health` frame, which C2.4 does not promise,
+  // nor the minute's tick. Until 2026-12-14 a showing made while the engine
+  // was syncing owed its read, and this case began with one
+  // (`theOwedReadIsMadeWhenTheEngineTurnsLive`, whose first half read: hera is
+  // not yet heard, and nothing is read). Such a showing reads at once now
+  // (John's word of that day), so nothing is owed as the engine turns live;
+  // the read that is owed here is the one a hidden page's purge leaves, and
+  // one that got no answer (the case above).
+  it("aShowingWhileTheEngineSyncsReadsAtOnceAndTurningLiveReadsOnlyWhatIsOwed", async () => {
     const b = await bench({ timeZone: LA });
     const sent = (): string[] => sentTo(b.f, "GET", "/v1/history").map((request) => request.query);
+    const at = b.clock.now();
     b.f.on("GET", "/v1/history", historyPage([answered()]));
     b.session.setVisible(true);
     b.session.connectionChanged("syncing", CONNECTION);
     await b.session.history.show();
-    expect([b.session.history.view.get().line, sent()]).toEqual([L.nothingToShowWhileUnreachable, []]);
-    // The sync's page, with its health, comes before the engine is live: hera is not yet heard, and nothing is read.
+    // In a device's first moments, the engine still on its way to hera: her newest rows are read and drawn, under the connection's line.
+    expect([b.session.history.view.get().line, sent(), days(b)]).toEqual([b.session.offlineLine(), [firstPage(at)], [["Today", [POLL]]]]);
+    // The sync's page, with its health, comes before the engine is live: nothing is owed, and nothing is read.
     await b.session.changed(pageOf(STREAM));
     await settle();
-    expect(sent()).toEqual([]);
-    const at = b.clock.now();
+    expect(sent()).toEqual([firstPage(at)]);
     b.session.connectionChanged("live", CONNECTION);
     await settle();
-    // Live: the unreachable line is gone and hera's page is read, with no health frame and no minute waited for.
-    expect([b.session.history.view.get().line, sent(), days(b), b.clock.now() - at]).toEqual([null, ["limit=100"], [["Today", [POLL, ANSWERED]]], 0]);
-    // Once: the health frame that follows finds nothing owed, and neither does the engine's next turn to live.
+    // Live: the connection's line is gone, with no read, no health frame and no minute waited for.
+    expect([b.session.history.view.get().line, sent(), days(b), b.clock.now() - at]).toEqual([null, [firstPage(at)], [["Today", [POLL, ANSWERED]]], 0]);
+    // The health frame that follows finds nothing owed, and neither does the engine's next turn to live.
     await b.session.changed(change({ health: HEALTH }));
     b.session.connectionChanged("backoff", CONNECTION);
     b.session.connectionChanged("live", CONNECTION);
     await settle();
-    expect(sent()).toEqual(["limit=100"]);
+    expect(sent()).toEqual([firstPage(at)]);
     // A page that is hidden reads nothing as the engine turns live: the hide's purge left the read owed, and John's return makes it.
     b.session.setVisible(false);
     b.session.connectionChanged("hidden", CONNECTION);
     b.session.connectionChanged("live", CONNECTION);
     await settle();
-    expect([sent(), days(b)]).toEqual([["limit=100"], []]);
+    expect([sent(), days(b)]).toEqual([[firstPage(at)], []]);
     b.session.setVisible(true);
     await settle();
-    expect([sent(), days(b)]).toEqual([["limit=100", "limit=100"], [["Today", [POLL]]]]);
+    expect([sent(), days(b)]).toEqual([[firstPage(at), firstPage(at)], [["Today", [POLL]]]]);
+  });
+
+  // The review of 2026-12-14: a resync brings none of the events between, so what left the stream in them is handed to nobody, and Read,
+  // in front, stood as it was until he left it and came back.
+  it("aResyncHasTheHistoryInFrontReadHerasFirstPageAgainAtOnce", async () => {
+    const b = await following({ timeZone: LA });
+    const sent = (): number => sentTo(b.f, "GET", "/v1/history").length;
+    b.f.on("GET", "/v1/history", historyPage([]));
+    await b.session.history.show();
+    expect([days(b), sent()]).toEqual([[["Today", [ANSWERED]]], 1]);
+    // The poll was answered while the page was away; the resync's open items say nothing of it, and hera's page does.
+    b.f.on("GET", "/v1/history", historyPage([answered()]));
+    const at = b.clock.now();
+    await b.session.changed(change({ resynced: true }));
+    await settle();
+    expect([days(b), sent(), b.clock.now() - at]).toEqual([[["Today", [POLL, ANSWERED]]], 2, 0]);
+    // With Read not in front nothing is asked at the resync: the read is owed, and the next showing makes it, inside the minute too.
+    b.session.history.hide();
+    await b.session.changed(change({ resynced: true }));
+    await settle();
+    expect(sent()).toBe(2);
+    await b.session.history.show();
+    expect(sent()).toBe(3);
   });
 
   it("theHistoryIsComposedAnewOnceForEachMinuteOfTheClock", async () => {

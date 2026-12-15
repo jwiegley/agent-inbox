@@ -113,6 +113,8 @@ const SKIP_MEANS = "the shard is left out of the fixture report";
 const POSITRON_POLL: readonly string[] = ["--ask", POSITRON_ASK, "--option", "A|" + RETRY + "|" + RETRY_MEANS, "--option", "B|" + SKIP + "|" + SKIP_MEANS];
 // What stands where a Positron item's text is not held: a row's title, and the page's title (the design, section 8).
 const POSITRON_ITEM = "Positron item";
+// A Positron item's title in the tab: the fixed words, after the count where there is one (J224; no count stood there until then).
+const POSITRON_TITLE = /^(?:\(\d+\) )?Positron item$/;
 // What dev-positron's pane shows once it has taken option A.
 const RETRY_TYPED = "> " + RETRY;
 
@@ -859,13 +861,13 @@ test("row13APositronPollIsFetchedAndFetchedAgain", async ({ fresh }) => {
   // Its screen stands under the title `Positron item`, with its text.
   await open(page, row);
   await expect(item).toHaveAttribute("data-positron", "true");
-  await expect(page).toHaveTitle(POSITRON_ITEM);
+  await expect(page).toHaveTitle(POSITRON_TITLE);
   await expect(page.getByTestId("panel-question")).toHaveText(POSITRON_ASK);
   await expect(page.getByTestId("item-asker")).toHaveText(POSITRON);
 
   // Hidden and visible again: the text is fetched again, under the same title.
   await hiddenAndShownAgain(page, seen, id);
-  await expect(page).toHaveTitle(POSITRON_ITEM);
+  await expect(page).toHaveTitle(POSITRON_TITLE);
 
   // The row's question is answered, so that no declaration of it stands: the pane takes A's label.
   const typed = typedIn(POSITRON);

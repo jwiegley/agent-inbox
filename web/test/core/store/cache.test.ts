@@ -584,6 +584,24 @@ describe("a resync, a search by tag, and the seven days", () => {
     }
   });
 
+  // What the sync engine asks before its first page (net/sync.ts: a fresh cache is resynced, and never walked from 0).
+  it("theTimeASyncConfirmedTheCacheIsReadByItself", async () => {
+    // None in a new store, and none from a page short of head, whatever cursor and time of its reading it keeps.
+    expect(await cache.syncedAt()).toBeNull();
+    await applyPage({ ...page([item("c17-poll")], 500), at: T0 }, 0);
+    expect([await cache.cursor(), await cache.syncedAt()]).toEqual([500, null]);
+    // A page that reached head keeps its time, and so does a resync's replacement, also at a head of 0.
+    await applyPage(page([], 1043, { syncedAt: T0 + 1 }), 500);
+    expect(await cache.syncedAt()).toBe(T0 + 1);
+    await replaceAll([], 0, T0 + 2);
+    expect([await cache.cursor(), await cache.syncedAt()]).toEqual([0, T0 + 2]);
+    // An emptied cache keeps none; and a time no call here wrote fails the read, as every record does.
+    await cache.empty();
+    expect(await cache.syncedAt()).toBeNull();
+    await plant(db, "synced_at", "then");
+    await expect(cache.syncedAt()).rejects.toThrow(DecodeError);
+  });
+
   // InboxStoreTests.wipeLeavesNothing, for the cache's part; the wipe itself is db.test.ts's.
   it("wipeLeavesNothing", async () => {
     await applyPage(page([item("c17-poll")], 7, { syncedAt: T0 }), 0);

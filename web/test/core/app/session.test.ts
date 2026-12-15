@@ -564,7 +564,7 @@ describe("one session for a pairing: the plan's own cases", () => {
   // Review Focus 4.
   it("thePositronScreenIsTitledPositronItemAndItsStateHoldsItsIdAlone", () => {
     const fetched = fetchedPositron("SHARD CONTEXT WORDS");
-    expect(pageTitle(9, true)).toBe("Positron item");
+    expect(pageTitle(9, true)).toBe("(9) Positron item");                                 // the count before it since J224, and no word of the item
     expect(navigationTitle(fetched)).toBe("Positron item");                              // its text fetched or not
     expect(navigationTitle(sample(POSITRON))).toBe("Positron item");
     expect(cleanHistoryState({ v: 1, item_id: "qna:7d0e4b1c9a2f", title: "pos-train", ask: "Retry the shard on gpu-7?" })).toEqual({ v: 1, item_id: "qna:7d0e4b1c9a2f" });
