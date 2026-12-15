@@ -92,7 +92,15 @@
 //   item's question, unless John has put it somewhere outside this screen;
 // - whether it is the page's one pane (`single`): a pass that ended at an
 //   act of John's that closed its item then gives way to the list, where
-//   beside a list the detail stands empty (J104, J126).
+//   beside a list the detail stands empty (J104, J126);
+// - a form that the model asks itself, question after question, and then
+//   reviews (core's item/wholeForm.ts; J221; the model's `view.whole`). The
+//   model draws each question as an item and takes every press; what the
+//   screen keeps for it is the value of a typed answer's field and sheet,
+//   which hands his words to the model and keeps no draft (core's
+//   `formWords`), a scroller of its own for each question, and the
+//   review's list of what he chose (FormReview.tsx), a press on an answer
+//   of which goes back to its question.
 //
 // The strip is the page's: the frame hands it in with what it pins, and its
 // Undo comes back here as the key map's `undo`.
@@ -114,10 +122,10 @@ import { chatAction, chatPush, replyAction } from "../../core/item/escapeAction"
 import { keepsScroll } from "../../core/item/layout";
 import { ItemOver } from "../../core/item/over";
 import type { OpenSheet as Open } from "../../core/item/over";
-import { ItemScreenModel } from "../../core/item/screenModel";
+import { ItemScreenModel, formPlace } from "../../core/item/screenModel";
 import { wordsLost } from "../../core/item/notDelivered";
 import { typedState } from "../../core/item/replyText";
-import { ConditionSheet as Condition, TextSheet } from "../../core/item/sheets";
+import { ConditionSheet as Condition, TextSheet, formWords } from "../../core/item/sheets";
 import * as L from "../../core/lines";
 import { detailAskedBy } from "../../core/side/detailScreens";
 import { screenOf, sideScreenOf, stateFor } from "../../core/side/screens";
@@ -128,7 +136,7 @@ import type { JsonValue } from "../../core/wire/json";
 import { copyText } from "../../ports";
 import { signalOf } from "../cells";
 import { ChatScreen, useChatKept } from "../chat/ChatScreen";
-import { detailTaker, itemKeyState, itemScreenKey, takerOf, typedFieldKey, waitDrawn } from "../keys";
+import { detailTaker, itemKeyState, itemScreenKey, reviewSubmits, takerOf, typedFieldKey, waitDrawn } from "../keys";
 import type { ChatTaker, ItemKeyState, KeyTaker } from "../keys";
 import { lastHand } from "../look/hand";
 import { menuKeys } from "../look/menuKeys";
@@ -138,6 +146,7 @@ import type { BarActions, Boxes, TypedField } from "./AnswerBar";
 import { ConditionSheet } from "./ConditionSheet";
 import { Context } from "./Context";
 import { DropConfirm } from "./DropConfirm";
+import { FormReview } from "./FormReview";
 import { opensWithTheFocus } from "./focusHome";
 import { ItemBar, itemMenu } from "./ItemBar";
 import { flowsNow, watchFit } from "./itemFit";
@@ -203,6 +212,9 @@ export interface ItemScreenProps {
   // Whether this screen is the page's one pane, with no list beside it: a pass that ended at John's own act then goes back to the list (J104).
   single?: boolean;
 }
+
+// Where the question of the item on screen stands, which takes the focus when a form the model asks itself goes on to its next question.
+const ASKED = '[data-testid="panel-question"]';
 
 // The controls R, C and P press, each by its test id: the bar's Reply, its Chat, and the Pane button of the screen's bar.
 const PRESSED: Readonly<Record<"reply" | "chat" | "pane", string>> = { reply: "escape-reply", chat: "escape-chat", pane: "item-pane" };
@@ -401,18 +413,30 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   // field's: the field is then drawn as it stands, inert (AnswerBar's `room`), and nothing under it moves. And a
   // Positron item's value goes at a purge of Positron text (C1.6), as its sheet goes (core/item/over.ts): what he
   // typed is not left standing in a field, and the new value opens on what the flow keeps, which is nothing.
-  const wordsBar = view !== null && view.screen !== null && (takesField(view.screen.bar) || (view.kept !== null && takesField(view.kept.bar)));
+  const fieldBar = view !== null && view.screen !== null && (takesField(view.screen.bar) || (view.kept !== null && takesField(view.kept.bar)));
+  // Where the screen stands in a form that its model asks itself (`view.whole`; J221): the question's number or the review, null on any other
+  // item. And whether it asks a question of such a form now, whose field and sheet are the form's own (core's `formWords`): what he types there
+  // is that question's answer, kept by the model in the session's memory, sent nowhere and kept as no draft (the forms' design, A7). The
+  // Reply's own value, below, is then none.
+  const place = formPlace(view), asksItself = view?.whole != null && view.whole.question !== null;
+  const wordsBar = fieldBar && !asksItself;
   const fieldSends = useSignal(0);
   const versionOf = useRef<() => Shown<Item> | null>(() => null);
   versionOf.current = () => current?.view.get().shown ?? null;
   const purged = signalOf(session.purges).value;
-  const typed = useMemo(() => {
+  const itemsWords = useMemo(() => {
     if (!wordsBar || shownId === null) return null;
     // His words follow a question that its session asks again (core/item/carried.ts): they are this item's before its draft is read.
     const asked = versionOf.current()?.item ?? null;
     if (asked !== null) session.carryWords(asked);
     return new TextSheet(session.flow, "reply", () => versionOf.current());
   }, [session, shownId, wordsBar, fieldSends.value, view?.positron === true ? purged : 0]);
+  // The value of the field of a question that the model asks itself: a new one for each question, opened on the words he had answered it with.
+  const formsWords = useMemo(() => {
+    if (!fieldBar || !asksItself || shownId === null || current === null) return null;
+    return formWords(() => versionOf.current(), current.keptWords(), (text) => current.answerWords(text));
+  }, [current, shownId, fieldBar, asksItself, place, fieldSends.value, purged]);
+  const typed = asksItself ? formsWords : itemsWords;
   useEffect(() => () => typed?.end(), [typed]);
   const typedNow = typed === null ? null : signalOf(typed.state).value;
   // The list asked for this item's field, by its row's Reply or by R (core's FieldAsked): the field takes the focus,
@@ -440,6 +464,10 @@ export function ItemScreen(props: ItemScreenProps): VNode {
     void session.markOpened(shownId);
     contextFront.value = false;
   }, [shownId, session, contextFront]);
+  // And each question of a form that the model asks itself: its context is behind its button as at first.
+  useEffect(() => {
+    contextFront.value = false;
+  }, [place, contextFront]);
 
   // The menu takes the focus as it opens, on the entry its bar marks for it,
   // one that starts no write (ItemBar's menuFocus), and is shut by a press
@@ -502,6 +530,20 @@ export function ItemScreen(props: ItemScreenProps): VNode {
     }
     root.current?.querySelector<HTMLElement>('[data-testid="panel-question"]')?.focus({ preventScroll: true });
   }, [current, shownId]);
+  // And so once a form that the model asks itself has gone on to its next
+  // question, or to its review (J221): the question that comes takes the
+  // focus as the question of an item that comes does, the control that had
+  // it having gone with the question before, and under the same rule: not
+  // where he has put the focus outside this screen.
+  const placed = useRef<{ id: string | null; place: string | null }>({ id: null, place: null });
+  useEffect(() => {
+    const before = placed.current;
+    placed.current = { id: shownId, place };
+    if (shownId === null || before.id !== shownId || before.place === null || place === null || before.place === place) return;
+    const active = document.activeElement;
+    if (active !== null && active !== document.body && root.current?.contains(active) !== true) return;
+    root.current?.querySelector<HTMLElement>(ASKED)?.focus({ preventScroll: true });
+  }, [shownId, place]);
 
   // A pass that ended at an act of John's that closed the item it showed
   // (J104; the model's `closedOut`): beside a list the detail stands empty,
@@ -592,11 +634,19 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   // as the sheet's send key, Cmd-Return or Ctrl-Return (section 8); it says
   // whether the sheet has one: a text sheet's and a steward's letter sheet's.
   // More options and Drop's confirmation have none.
+  // The Send of the sheet of a typed answer to a question of a form that the model asks itself (`local`): the words go to the model, which
+  // keeps them as that question's answer and shows the next, and the sheet closes where they were kept. Nothing was sent: the model is told
+  // of no Send, and does not go on from the item.
+  const sendLocal = async (open: OpenText): Promise<void> => {
+    await open.text.send();
+    if (open.text.state.get().closed !== null && over.isOpen(open)) over.close();
+  };
   const send = (which: OpenSheet): boolean => {
     switch (which.kind) {
       case "reply":
       case "no-then-chat":
-        void afterText(which, textOut(which), which.text.send());
+        if (which.kind === "reply" && which.local === true) void sendLocal(which);
+        else void afterText(which, textOut(which), which.text.send());
         return true;
       case "condition":
         void sendLetter(which);
@@ -631,6 +681,13 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   const sendField = (): boolean => {
     const item = view?.screen?.item ?? null;
     if (typed === null || item === null || shownId === null) return false;
+    // The field of a question that the model asks itself: its Send keeps his words as that question's answer, and nothing is sent.
+    if (asksItself) {
+      void typed.send().then(() => {
+        if (typed.state.get().closed !== null) fieldSends.value += 1;
+      });
+      return true;
+    }
     const open: OpenText = { kind: "reply", text: typed, itemId: shownId, positron: item.positron, opener: null };
     void afterText(open, textOut(open), typed.send()).then(() => {
       if (typed.state.get().closed !== null) fieldSends.value += 1;
@@ -725,6 +782,12 @@ export function ItemScreen(props: ItemScreenProps): VNode {
     send: () => {
       const standing = over.standing;
       if (standing !== null) return send(standing);
+      // Return at the review of a form that the model asks itself, all of whose questions are routine (J221; S6.7): the model's Submit, by the
+      // keyboard's path. The model takes it or refuses it, as it does the press on Submit answers.
+      if (view?.whole?.returns === true && !stood.menu && holds === false) {
+        void current?.key({ type: "confirm" });
+        return true;
+      }
       // With no sheet over the item, the send key made on a box of a question that takes several (keyStep of keys.ts) submits its checked
       // boxes, where Submit takes a press.
       if (!livesBoxes || boxes === undefined || boxes.checked.length === 0 || holds !== false || stood.menu) return false;
@@ -741,11 +804,19 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   // while it takes no key of its row. While a chat's screen stands in this
   // one's place the taker is that screen's (detailTaker): the keys are a
   // chat's, and what lies over the screen is what stands over the chat.
+  // And while the screen shows the review of a form that its model asks
+  // itself, all of whose questions are routine, it says so (`submits`, which
+  // plain code judges: reviewSubmits of keys.ts): a bare Return is then the
+  // key map's `send`, which this screen takes for that review's Submit
+  // (above), where no control has the focus.
   const taking = useRef({ onKey, armed: false });
   taking.current = { onKey, armed: stands().armed };
+  const submitting = useRef(false);
+  submitting.current = reviewSubmits(stands(), view?.whole?.returns === true);
   const keys = props.keys;
   useEffect(() => {
-    const taker = detailTaker(takerOf(over, { armed: () => taking.current.armed, act: (action) => taking.current.onKey(action) }), () => chatKeys.current);
+    const taker = detailTaker(takerOf(over, { armed: () => taking.current.armed, submits: () => submitting.current, act: (action) => taking.current.onKey(action) }),
+      () => chatKeys.current);
     keys.current = taker;
     return () => {
       if (keys.current === taker) keys.current = null;
@@ -864,6 +935,11 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   const reply = (event: MouseEvent): void => {
     const shown = versionNow();
     if (shown === null || current === null) return;
+    // On a question of a form that the model asks itself, the Reply's sheet takes his words as that question's answer (core's `formWords`).
+    if (asksItself) {
+      over.open(view, { kind: "reply", text: formWords(versionNow, current.keptWords(), (text) => current.answerWords(text)), local: true }, pressed(event));
+      return;
+    }
     switch (replyAction(shown.item)) {
       case "letterSheet": {
         const condition = new Condition({ answer: (version, key, letterCondition) => current.answerWithCondition(version, key, letterCondition) }, versionNow, session.letters);
@@ -993,10 +1069,13 @@ export function ItemScreen(props: ItemScreenProps): VNode {
       {/* John's words of 2026-12-03 (J121, J124): the title, its metadata, the answers, and then what the question says. */}
       {screen !== null && !paged && <Context part="top" screen={screen} earlier={view?.earlier ?? null} notDelivered={view?.notDelivered ?? null} keptBar={kept?.bar ?? null} timeZone={timeZone} origin={location.origin} onSession={asker} captureOpen={false} onCapture={() => undefined} />}
       {screen !== null && !paged && panel}
-      <div key={shownId ?? "none"} class={screen === null ? "scroll scroll--last item-scroll" : "scroll item-scroll"} ref={scroller} onScroll={scrolled}>
+      {/* A scroller of its own for each item, and for each question of a form that the model asks itself, so that each opens at its own top. */}
+      <div key={(shownId ?? "none") + (place === null ? "" : " " + place)} class={screen === null ? "scroll scroll--last item-scroll" : "scroll item-scroll"} ref={scroller} onScroll={scrolled}>
         {/* One page: the title and its metadata, then the panel, in what scrolls. */}
         {screen !== null && paged && <Context part="top" screen={screen} earlier={view?.earlier ?? null} notDelivered={view?.notDelivered ?? null} keptBar={kept?.bar ?? null} timeZone={timeZone} origin={location.origin} onSession={asker} captureOpen={false} onCapture={() => undefined} />}
         {screen !== null && paged && panel}
+        {/* The review of a form that the model asks itself: every question with what he chose, each answer of his a way back to its question. */}
+        {screen !== null && view?.whole != null && view.whole.review !== null && <FormReview rows={view.whole.review} busy={holds} onChange={(question) => void current?.changeAnswer(question)} />}
         {screen !== null && <Context part="body" screen={screen} keptBar={kept?.bar ?? null} timeZone={timeZone} origin={location.origin} onSession={asker} captureOpen={shownId !== null && captureOf.value === shownId}
           onCapture={() => { captureOf.value = captureOf.value === shownId ? null : shownId; }} />}
       </div>

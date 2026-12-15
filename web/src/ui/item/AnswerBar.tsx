@@ -239,7 +239,7 @@ function NotDelivered({ about }: { about: Undelivered }): VNode | null {
   return (
     <div class="quote" data-testid="bar-undelivered">
       {about.question !== null && <p data-testid="bar-undelivered-question">{about.question}</p>}
-      {about.key !== null && <p class="label" data-testid="bar-undelivered-answer">{L.yourAnswer(about.key, about.label)}</p>}
+      {about.key !== null && <p class="label" data-testid="bar-undelivered-answer">{about.key === L.formAnswers ? L.yourAnswers : L.yourAnswer(about.key, about.label)}</p>}
     </div>
   );
 }
@@ -439,6 +439,21 @@ function Several({ bar, itemId, boxes, busy }: { bar: OptionsBar; itemId: string
 export function AnswerBar({ bar, itemId, offlineLine, armedKey, contextOffered, contextFront, busy, actions, field, boxes }: AnswerBarProps): VNode {
   switch (bar.type) {
     case "options": {
+      // A form whose answers hera takes whole (the bar's `whole`; J221): its own screen asks its questions itself, in this bar's place, and
+      // never draws this bar. On a screen that keeps no form, a chat's pinned panel, the step's options are words that no press answers,
+      // under the line that says where the form is answered, and it has no Reply: one answer of one step is not how such a form is answered.
+      if (bar.whole === true) {
+        return (
+          <div class="item-bar" data-testid="bar" data-whole="true">
+            <OfflineRoom line={null} />
+            <p class="quote" data-testid="bar-reason">{L.formOnItsScreen}</p>
+            <Options buttons={bar.buttons} layout={bar.style} itemId={itemId} risky={false} armedKey={null} disabled busy={false} onAnswer={() => undefined} />
+            <div class="item-escapes">
+              {contextOffered && <Button variants={["quiet"]} testid="context-button" pressed={contextFront} onClick={actions.context}>{L.context}</Button>}
+            </div>
+          </div>
+        );
+      }
       // A question that takes several of its options: its boxes and Submit, on the screen that keeps them; on any other, its
       // options as words that no press answers, under the line that says where it is answered.
       if (bar.several === true) {

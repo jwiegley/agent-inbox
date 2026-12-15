@@ -774,7 +774,8 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
     const text = readText("src/ui/item/ItemScreen.tsx");
     expect(text).toContain("const holds = waitDrawn(busy.value, view?.waits === true);");
     expect(text).not.toMatch(/busy\.value \|\|/);
-    expect(text.match(/busy=\{holds\}/g)).toHaveLength(4);
+    // The fifth is the review's list of a form that the model asks itself, whose answers wait as the panel's controls do (FormReview.tsx; J221).
+    expect(text.match(/busy=\{holds\}/g)).toHaveLength(5);
     expect(text).not.toMatch(/settling|SETTLE_MS|first\.current/);
   });
 
@@ -2048,7 +2049,10 @@ describe("the undo strip (S6.5, S6.6; 4.11)", () => {
     expect(shell).toContain("state={handed.state} hidden={covered.value}");
     // The taker the listener finds is made of that record (takerOf, held by keys.test.ts and by the case above): the screen spells no sheetOpen. It is the detail's one taker
     // (detailTaker, held by keys.test.ts): while a chat's screen stands in this one's place, which puts itself where this screen handed it, the keys are that screen's.
-    expect(text).toContain("const taker = detailTaker(takerOf(over, { armed: () => taking.current.armed, act: (action) => taking.current.onKey(action) }), () => chatKeys.current);");
+    // It says besides whether a bare Return submits, at the review of a form the model asks itself (reviewSubmits, held by keys.test.ts; J221).
+    expect(text).toContain("const taker = detailTaker(takerOf(over, { armed: () => taking.current.armed, submits: () => submitting.current, act: (action) => taking.current.onKey(action) }),\n"
+      + "      () => chatKeys.current);");
+    expect(text).toContain("submitting.current = reviewSubmits(stands(), view?.whole?.returns === true);");
     expect(text).toContain("const chatKeys = useRef<ChatTaker | null>(null);");
     expect(text.match(/chatKeys/g)).toHaveLength(3);
     // The chat goes on through this screen's pass, late where hera's answer and not his press takes it on.
@@ -2096,7 +2100,8 @@ describe("the undo strip (S6.5, S6.6; 4.11)", () => {
     expect(text).not.toMatch(/^\s+opener\.current\?\.focus\(\);$/m);
     // And the context's scroller is its item's own, a new element for each item by its key, which opens at its own top: the screen moves no scroller to its top, so no
     // item is first drawn at the offset of the one before, and none is told of a depth that was the other's (N15; its case in a browser is Task 33's).
-    expect(text).toContain('<div key={shownId ?? "none"} class={screen === null ? "scroll scroll--last item-scroll" : "scroll item-scroll"} ref={scroller} onScroll={scrolled}>');
+    // And so each question of a form that the model asks itself, by the place the screen stands at in it (J221): the question that comes opens at its own top.
+    expect(text).toContain('<div key={(shownId ?? "none") + (place === null ? "" : " " + place)} class={screen === null ? "scroll scroll--last item-scroll" : "scroll item-scroll"} ref={scroller} onScroll={scrolled}>');
     // It writes a scroller's place once, and in one case: back where he had it, in the drawing that puts a kept bar in the panel (CC-176; `keepsScroll` of
     // core/item/layout.ts, held by test/core/item/layout.test.ts). That is no move to a top and none between items: it is of the item whose scroll was heard.
     expect(text.match(/scrollTo\(|scrollTop\s*=/g)).toEqual(["scrollTop ="]);
