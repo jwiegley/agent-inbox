@@ -17,6 +17,7 @@ import { BODY_MAX, BY_PAGE, CATCH_UP_MOST, CAUGHT_UP_TAG, HereNotifier, OWN_ACT_
 import type { HereCard, HerePort, HereView } from "../../src/core/notifyHere";
 import { PeekedItems } from "../../src/core/app/peeked";
 import { DEFAULT_SETTINGS } from "../../src/core/store/settings";
+import { withheldForm } from "../../src/core/wire/item";
 import type { Item } from "../../src/core/wire/item";
 import { formatWireTime, parseWireTime } from "../../src/core/wire/time";
 import { FALLBACK_TITLE, onClick } from "../../src/sw/push";
@@ -493,40 +494,104 @@ describe("what raises a notification, and what takes it away (J224)", () => {
     expect(port.raised).toHaveLength(1);
   });
 
-  it("aRowHisOwnActGaveBackRaisesNoneAndOneThatComesBackLaterDoes", async () => {
+  // The review of 2026-12-15: at 60 s the window swallowed a session's own word. He Replies on a question, switches tab, and the session
+  // asks again 40 s later: the same item is a row again, and it is news. The window is the 5 s of an Undo, of hera's refusal, and of a
+  // press he looks away from; it runs from when the write was let go, since an answer hera holds is his for as long as it is out. (A
+  // chat's own message marks no item at all, flowMessages.test.ts: its session's reply was news at 60 s too.)
+  it("aRowHisOwnActGaveBackInsideFiveSecondsRaisesNoneAndOneThatReturnsSixSecondsOnRaises", async () => {
+    expect(OWN_ACT_MS).toBe(5_000);
     const { model, port, clock } = drawn([sample(POLL), other(1)]);
-    // His press: the row leaves under this device's write.
+    // His press: the row leaves under this device's write, which hera holds for three seconds and then lets go.
     model.listed([other(1)], [POLL]);
     await settle();
-    // The write is let go and the row is back, as a new version, seconds later: his own act's.
+    await clock.advance(3_000);
+    model.listed([other(1)], []);
+    await settle();
+    // Back inside five seconds of the write's letting go, as his Undo or hera's refusal gives it back: his own act's.
     await clock.advance(5_000);
-    model.listed([other(1), sample(POLL, { rev: 9, ask: "The form's next question?" })], []);
+    model.listed([other(1), sample(POLL, { rev: 9, ask: "Asked again?" })], []);
     await settle();
     expect(port.raised).toEqual([]);
-    // It leaves again, answered elsewhere, and comes back inside the minute of his write: still his.
+    // He writes to it again, a Reply, and the write is let go; the session asks again and it is a row six seconds on: news.
+    model.listed([other(1)], [POLL]);
     model.listed([other(1)], []);
     await settle();
-    await clock.advance(OWN_ACT_MS - 5_000);
-    model.listed([other(1), sample(POLL)], []);
+    await clock.advance(6_000);
+    model.listed([other(1), sample(POLL, { rev: 10, ask: "The session's reply?" })], []);
     await settle();
-    expect(port.raised).toEqual([]);
-    // Past it, a coming back is news.
+    expect(port.raised).toEqual([hereCard(sample(POLL, { rev: 10, ask: "The session's reply?" }))]);
+    // And forty seconds on, as the review had it: news too.
+    model.listed([other(1)], [POLL]);
     model.listed([other(1)], []);
     await settle();
-    await clock.advance(1);
-    model.listed([other(1), sample(POLL)], []);
+    await clock.advance(40_000);
+    model.listed([other(1), sample(POLL, { rev: 11 })], []);
     await settle();
-    expect(port.raised.map((card) => card.tag)).toEqual([POLL_TAG]);
-    // A write that stays out, as an answer in the outbox, is his for as long as it is out, and a minute past it.
+    expect(port.raised.map((card) => card.tag)).toEqual([POLL_TAG, POLL_TAG]);
+    // The row that comes back in the very telling that lets its write go is his, though the write went out long before: an answer in
+    // the outbox is his for as long as it is out.
     model.listed([sample(POLL)], [other(1).id]);
     await settle();
-    await clock.advance(10 * OWN_ACT_MS);
-    model.listed([sample(POLL)], [other(1).id]);
-    await settle();
-    await clock.advance(OWN_ACT_MS);
+    await clock.advance(20 * OWN_ACT_MS);
     model.listed([sample(POLL), other(1)], []);
     await settle();
-    expect(port.raised).toHaveLength(1);
+    expect(port.raised).toHaveLength(2);
+    // Past the five seconds from there, a coming back is news.
+    model.listed([sample(POLL)], []);
+    await settle();
+    await clock.advance(OWN_ACT_MS + 1);
+    model.listed([sample(POLL), other(1)], []);
+    await settle();
+    expect(port.raised.map((card) => card.tag)).toEqual([POLL_TAG, POLL_TAG, other(1).tag]);
+  });
+
+  // The review's second must: a card raised with a personal item's words may not stand once the item has turned Positron while it is a
+  // row still (C1.6: its earlier text is withheld from the turn on).
+  it("aRowThatTurnsPositronLosesTheNotificationRaisedWithItsWords", async () => {
+    const { model, port } = drawn();
+    model.listed([sample(POLL), other(1), other(2)], []);
+    await settle();
+    expect(port.tags).toEqual([other(1).tag, other(2).tag]);
+    // The session of the first turns Positron: hera serves the item anew, withheld, the same row under the same tag.
+    const turned = withheldForm(other(1, { positron: true, rev: 3 }));
+    model.listed([sample(POLL), turned, other(2)], []);
+    await settle();
+    expect([port.tags, port.calls.at(-1), port.raised.length]).toEqual([[other(2).tag], "close " + other(1).tag, 2]);
+    // A row that was a Positron one already, and one that stays personal, lose nothing at a later telling.
+    model.listed([sample(POLL), { ...turned, rev: 4 }, other(2, { rev: 5 })], []);
+    await settle();
+    expect(port.tags).toEqual([other(2).tag]);
+    // It is taken away whether or not hera is heard, and whether or not he looks at the page.
+    model.heard(false);
+    port.look(true);
+    model.listed([sample(POLL), turned, withheldForm(other(2, { positron: true }))], []);
+    await settle();
+    expect(port.tags).toEqual([]);
+  });
+
+  // And a card is made of the item as the session holds it when the question of his look is answered, never of the item as it came:
+  // one that turned Positron in that moment is carded as the Positron item it is.
+  it("aCardIsMadeOfTheNewestStateHeldAndNotOfTheItemAsItCame", async () => {
+    const { model, port } = drawn();
+    const turned = withheldForm(other(1, { positron: true, rev: 3 }));
+    // Live: the row comes with its words, and turns before the lock has answered.
+    model.listed([sample(POLL), other(1)], []);
+    model.listed([sample(POLL), turned], []);
+    await settle();
+    expect(port.raised).toEqual([{ title: "Agent inbox", body: "Positron item", tag: other(1).tag, data: { path: "/item/" + other(1).tag, by: "page" } }]);
+    expect(JSON.stringify([port.raised, port.calls]).includes("session-1")).toBe(false);
+    // A personal row's later words are the ones its card says.
+    model.listed([sample(POLL), turned, other(2)], []);
+    model.listed([sample(POLL), turned, other(2, { rev: 8, ask: "Question 2, as it reads now?" })], []);
+    await settle();
+    expect(port.raised[1]?.body).toBe("Question 2, as it reads now?");
+    // The same at a round's end.
+    model.heard(false);
+    model.listed([sample(POLL), turned, other(2), other(3)], []);
+    model.heard(true);
+    model.listed([sample(POLL), turned, other(2), withheldForm(other(3, { positron: true }))], []);
+    await settle();
+    expect(port.raised[2]).toEqual({ title: "Agent inbox", body: "Positron item", tag: other(3).tag, data: { path: "/item/" + other(3).tag, by: "page" } });
   });
 
   it("itIsTakenAwayWhenItsItemIsARowNoMoreAndWhenHeOpensIt", async () => {
@@ -1017,6 +1082,28 @@ describe("a hidden page's peeked items raise and close its notifications (J224)"
     for (const word of [...POSITRON_WORDS.filter((one) => one !== "hera" && one !== "claude" && one !== "9b8a7c6d"), "rm -rf"]) expect(spelt.includes(word), word).toBe(false);
     // Nothing was asked of hera for it: no read of the item, of its row or of its text.
     expect([askedOf(b), b.session.holdsText, b.session.rowCopies.get().size, b.session.stored(POSITRON)?.rev, b.faults]).toEqual([asked, false, 0, sample(POSITRON).rev, []]);
+  });
+
+  // The review of 2026-12-15, its finding 5: under a hidden page the engine has no stream, and whether hera is heard is the listener's
+  // to say. A change of the engine's connection that comes late, of any kind, neither unsays what the listener heard nor says it for it.
+  it("aChangeOfTheEnginesConnectionUnderAHiddenPageNeitherUnsaysNorSaysWhatTheListenerHears", async () => {
+    const port = new FakeHere();
+    const b = await hidden(port);
+    b.session.peekHeard(true);
+    for (const state of ["connecting", "syncing", "hidden"] as const) b.session.connectionChanged(state, CONNECTION);
+    // Heard live by the listener still: a row raises at once, and is not kept for a round's end.
+    b.session.peek(other(1));
+    await settle();
+    expect(port.raised.map((card) => card.tag)).toEqual([other(1).tag]);
+    // The listener's stream ends, and the engine's word says live, late: the row of the gap waits for the listener's own word.
+    b.session.peekHeard(false);
+    b.session.connectionChanged("live", CONNECTION);
+    b.session.peek(other(2));
+    await settle();
+    expect(port.raised).toHaveLength(1);
+    b.session.peekHeard(true);
+    await settle();
+    expect([port.raised.map((card) => card.tag), b.faults]).toEqual([[other(1).tag, other(2).tag], []]);
   });
 
   it("aPageThatIsShownAndASessionWithNoNotifierTakeNoPeek", async () => {

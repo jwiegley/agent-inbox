@@ -32,9 +32,10 @@
 //   of are what the page found at its load, and raise nothing;
 // - the row did not come back by his own act within the page: an item this
 //   device had a write out to (the flow's `sending` and `queued` marks) no
-//   longer than OWN_ACT_MS before is his own: the next question of a form
-//   he answered a step of, a row his Undo gave back, one hera's refusal of
-//   his write gave back;
+//   longer than OWN_ACT_MS before is his own: a row his Undo gave back, one
+//   hera's refusal of his write gave back, one that comes back as he looks
+//   away from his press. The time is short on purpose: a session that asks
+//   again after his Reply is the same item, a row again, and raises;
 // - he is looking at no page of the Inbox in this browser (below).
 //
 // When it raises. A row that comes while hera is heard, by an event of the
@@ -115,7 +116,9 @@
 //
 // Taken away. The notification of an item goes when the item is a row no
 // more, answered here or elsewhere or gone, and when he opens the item
-// (`opened`). Each time hera is heard anew, those the page raised for items
+// (`opened`). It goes too when a row turns Positron while it is a row
+// still: what was raised with its session's title and its question's line
+// may not stand in what the system keeps from the turn on (C1.6). Each time hera is heard anew, those the page raised for items
 // that are rows no longer go too: a page loaded anew holds no memory of
 // what the page before it raised. The one notification of a catch-up's many
 // rows goes when he looks at a page of the Inbox, this one or another. And
@@ -180,8 +183,15 @@ export interface HereDeps {
   onFault?: (error: unknown) => void;
 }
 
-// How long after this device last had a write out to an item its coming back as a row is his own act, and raises nothing.
-export const OWN_ACT_MS = 60_000;
+// How long after this device last had a write out to an item its coming back as a row is his own act, and raises nothing: the time
+// of an Undo, of hera's refusal, and of a press he looks away from at once. No longer: a session that asks again after his Reply
+// makes the same item a row again, and that is news (the review of 2026-12-15: at 60 s it raised nothing). What marks its item, by
+// the flow's `sending` and `queued`: an answer, a form's Submit, a Reply and a No-then-chat on a question, Mark read, Not a
+// question, Drop and a chat's Done for now. A chat's own message marks nothing, nor do More, Digest, Mark unread and `D-n undo`.
+export const OWN_ACT_MS = 5_000;
+
+// A row as the model keeps it: its item's tag, and whether the item is a Positron one.
+interface Row { tag: string; positron: boolean }
 
 // The most code points of a row's line that a notification's body carries.
 export const BODY_MAX = 500;
@@ -217,15 +227,17 @@ export class HereNotifier {
   readonly #deps: HereDeps;
   // The rows the model was last told of, each item's id with its tag; null before the first. And the items themselves, as the session
   // holds them, a Positron item's withheld: what a round's end makes its notifications of.
-  #rows: Map<string, string> | null = null;
+  #rows: Map<string, Row> | null = null;
   #latest: readonly Item[] = [];
   // Whether hera is heard.
   #live = false;
   // The ids of the items that became rows since hera was last heard, which the round's end raises for; null in a round that raises
   // nothing: the first, before hera was ever heard by this page, and one that went by a resync.
   #gathered: Set<string> | null = null;
-  // When this device last had a write out to each item, by id, for OWN_ACT_MS. Memory only, ids alone.
+  // When this device last had a write out to each item, by id, for OWN_ACT_MS; and the ids it had one out to when the model was
+  // last told. Memory only, ids alone.
   readonly #own = new Map<string, number>();
+  #acting: ReadonlySet<string> = new Set();
   // Whether he is looking at this page, as the port last said; and what lets the lock `looking` go, null while the page asks for none.
   #lookedAt = false;
   #letGo: (() => void) | null = null;
@@ -325,9 +337,9 @@ export class HereNotifier {
     this.#gathered = null;
     const rows = this.#rows;
     if (rows === null || !this.#raises()) return;
-    const tags = new Set(rows.values());
+    const tags = new Set([...rows.values()].map((row) => row.tag));
     this.#close((tag) => tag !== CAUGHT_UP_TAG && !tags.has(tag));
-    if (gathered !== null && gathered.size > 0) this.#raiseCaughtUp(gathered);
+    if (gathered !== null && gathered.size > 0) this.#raiseRows(gathered, true);
   }
 
   // The round that runs raises nothing: it went by a resync, whose rows are
@@ -355,29 +367,45 @@ export class HereNotifier {
   listed(rows: readonly Item[], acting: Iterable<string>): void {
     const now = this.#deps.now();
     for (const [id, at] of this.#own) if (now - at > OWN_ACT_MS) this.#own.delete(id);
-    // His own acts are kept past the update that lets a write go: the row a write gives back comes in that update or seconds after it.
-    for (const id of acting) this.#own.set(id, now);
+    // His own acts: an item this device has a write out to is his from now, and so is one whose write was let go since the model was
+    // last told, which is his for OWN_ACT_MS from this telling. The row a write gives back comes in that update or a moment after it.
+    const out = new Set(acting);
+    for (const id of this.#acting) if (!out.has(id)) this.#own.set(id, now);
+    for (const id of out) this.#own.set(id, now);
+    this.#acting = out;
 
     const was = this.#rows;
-    const next = new Map<string, string>();
-    for (const item of rows) next.set(item.id, item.tag);
+    const next = new Map<string, Row>();
+    for (const item of rows) next.set(item.id, { tag: item.tag, positron: item.positron });
     this.#rows = next;
     this.#latest = rows;
+    if (!this.#raises()) {
+      // The switch reads on and the page raises nothing: the permission was withdrawn in the browser since. The view says so from
+      // here, by which a hidden page that listens for its notifications alone stops listening (the app's `#listen`).
+      if (this.view.get() === "on") this.look();
+      return;
+    }
     // The first rows are what the page found at its load.
-    if (was === null || !this.#raises()) return;
+    if (was === null) return;
 
-    const left = new Set<string>();
-    for (const [id, tag] of was) if (!next.has(id)) left.add(tag);
-    if (left.size > 0) this.#close((tag) => left.has(tag));
+    // What is a row no more loses its notification. And so does a row that has turned Positron (C1.6: an item's earlier text is
+    // withheld from the turn on): a notification raised with its session's title and its question's line must not stand in what the
+    // system keeps, whoever looks at the page.
+    const gone = new Set<string>();
+    for (const [id, row] of was) {
+      const held = next.get(id);
+      if (held === undefined || (held.positron && !row.positron)) gone.add(row.tag);
+    }
+    if (gone.size > 0) this.#close((tag) => gone.has(tag));
 
-    const came = rows.filter((item) => !was.has(item.id) && !this.#own.has(item.id));
+    const came = rows.filter((item) => !was.has(item.id) && !this.#own.has(item.id)).map((item) => item.id);
     if (came.length === 0) return;
     if (!this.#live) {
       // A catch-up's rows wait for the round's end; a round that raises nothing gathers none.
-      if (this.#gathered !== null) for (const item of came) this.#gathered.add(item.id);
+      if (this.#gathered !== null) for (const id of came) this.#gathered.add(id);
       return;
     }
-    this.#unlessSeen(() => came.filter((item) => this.#rows?.has(item.id) === true).flatMap((item) => this.#cardOf(item)));
+    this.#raiseRows(new Set(came), false);
   }
 
   // He opened the item whose tag is `tag`: its notification is taken away.
@@ -385,15 +413,17 @@ export class HereNotifier {
     if (this.#raises()) this.#close((one) => one === tag);
   }
 
-  // What a round gathered raises at its end: for each that is a row still,
-  // a notification of its own; for more than CATCH_UP_MOST, one for them
-  // all. The rows are those the session last told: an item it holds, by the
-  // id it was gathered under.
-  #raiseCaughtUp(gathered: ReadonlySet<string>): void {
-    const items = this.#latest.filter((item) => gathered.has(item.id));
+  // Raises for the items `ids`, once it is known that he looks at no page:
+  // for each that is a row then, a notification of its own; and, of a
+  // round's gathered rows (`capped`), one for them all where they are more
+  // than CATCH_UP_MOST. Each card is made of the item as the session holds
+  // it at that moment, the newest told (`#latest`), and never of the item as
+  // it was when it came: one that turned Positron while the question of his
+  // look was out is carded as the Positron item it is.
+  #raiseRows(ids: ReadonlySet<string>, capped: boolean): void {
     this.#unlessSeen(() => {
-      const rows = items.filter((item) => this.#rows?.has(item.id) === true);
-      return rows.length > CATCH_UP_MOST ? [caughtUpCard(rows.length)] : rows.flatMap((item) => this.#cardOf(item));
+      const rows = this.#latest.filter((item) => ids.has(item.id) && this.#rows?.has(item.id) === true);
+      return capped && rows.length > CATCH_UP_MOST ? [caughtUpCard(rows.length)] : rows.flatMap((item) => this.#cardOf(item));
     });
   }
 

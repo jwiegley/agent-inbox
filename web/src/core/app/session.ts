@@ -841,8 +841,11 @@ export class InboxSession {
       const marks = this.flow.marks.get();
       this.notify?.listed(this.stream.listedItems, [...marks.sending, ...marks.queued]);
     }
-    // The page's own notifications are raised only for what comes while hera is heard (notifyHere.ts).
-    this.notify?.heard(state === "live");
+    // The page's own notifications are raised at once only for what comes while hera is heard (notifyHere.ts). The engine's word is
+    // taken while the page is shown alone: a hidden page's engine has no stream, its last word was said as the page was hidden
+    // (`setVisible`), and whether hera is heard there is the listener's to say (`peekHeard`), which no late change of the engine's
+    // connection may unsay.
+    if (this.#visible) this.notify?.heard(state === "live");
     // hera is heard no longer, or heard anew: an event may have been missed between, so no copy read before is hera's item for sure.
     if ((state === "live") !== (was === "live")) {
       this.#reads.forget();
@@ -1487,6 +1490,8 @@ export class InboxSession {
       this.timing.paused();
       this.#tellShows();
       this.purge();
+      // The engine gives its stream up as the page is hidden: hera is heard by it no more.
+      this.notify?.heard(false);
     }
     void this.#voice.setVisible(visible);
   }
