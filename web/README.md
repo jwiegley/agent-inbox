@@ -6243,7 +6243,13 @@ Held by `test/core/item/wholeForm.test.ts`, `flowForm.test.ts` and
 `test/core/wire/formQuestions.test.ts`, `test/ui/form.test.ts` and the
 form's cases of `test/core/digest.test.ts`, against the gateway's vector
 file (`gateway/tests/fixtures/form_whole.json`); in a browser by
-`e2e/form.spec.ts` (CC-189).
+`e2e/form-whole.spec.ts` and the form's case of `e2e/choice.spec.ts`
+(CC-189), against the fixture fleet's own call of two questions
+(`dev-fleet own-call --choice-form`): each question that follows a press
+is timed in the page, from the click to the change of the question's
+words (`timeTheQuestion` of `e2e/support/wholeForm.ts`), and must stand
+within 300 ms. `e2e/form.spec.ts` keeps the form of the router's cards,
+which says no questions and is answered a step at a time.
 
 ### An answer hera keeps since J90
 
