@@ -29,7 +29,7 @@ import { oneAskedAsBefore, SEVERAL_ASK, SEVERAL_OPTIONS, severalAsked } from "./
 import { readEnv } from "./support/env";
 import { endOwnCall, ownCall, paneKeys, paneText } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
-import { HOLD_S, loseAnswerOnce, openStream, option, RECORDED_WAIT_MS, ROW_START, ROW_WAIT_MS, SETTLE_MS, takeCutLines, waitedOut, watch, WRITE_WAIT_MS } from "./support/page";
+import { backToTheStream, HOLD_S, loseAnswerOnce, openStream, option, RECORDED_WAIT_MS, ROW_START, ROW_WAIT_MS, SETTLE_MS, takeCutLines, waitedOut, watch, WRITE_WAIT_MS } from "./support/page";
 import type { Watched } from "./support/page";
 
 // The fleet's session that asks, and whose question stands in for what its own cannot draw.
@@ -261,12 +261,12 @@ test("aChoiceOfSeveralOfTheFleetsSessionIsCheckedBoxByBoxSubmittedUndoneAndDeliv
 });
 
 // The fleet's form: a step of boxes, a step of one option, and the review. The step of boxes is drawn as the question of boxes is, with
-// the step's Next where that has Submit; its answer names the checked keys and the form stays on screen. The next step is a question of
-// one option, drawn with its buttons and no box; its answer names one option and no `choices`. hera submits the review, and the pane
-// says both answers.
-test("aFormsStepOfBoxesSendsItsCheckedOptionsAndItsStepOfOneOptionOneAndTheReviewIsSubmitted", async ({ fresh }, info) => {
+// the step's Next where that has Submit; its answer names the checked keys, and the screen goes on from the form at that press, as from
+// any answer (J223, the owner's word of 2026-12-14; until then the form stayed on screen and its next step was drawn there by itself).
+// The next step is a row of the list when hera serves it: a question of one option, drawn with its buttons and no box; its answer names
+// one option and no `choices`. hera submits the review, and the pane says both answers.
+test("aFormsStepOfBoxesSendsItsCheckedOptionsAndItsStepOfOneOptionOneAndTheReviewIsSubmitted", async ({ fresh }) => {
   test.setTimeout(CHOICE_TEST_MS);
-  const phone = info.project.name.endsWith("-phone");
   const { page, seen } = await atTheStream(fresh);
   try {
     ownCall({ choice: "form" });
@@ -287,32 +287,42 @@ test("aFormsStepOfBoxesSendsItsCheckedOptionsAndItsStepOfOneOptionOneAndTheRevie
     await expect(next).toHaveText("Next 1");
     await expect(next).toHaveAccessibleName("Next: 1 option chosen");
     await next.click();
+    // At his Next the screen left the form: for the list's top row, or, where the form's was the one row, for the empty pane and on a phone the list.
+    const formsScreen = page.locator('[data-testid="item"][data-item="' + id + '"]'), stream = page.getByTestId("stream");
+    await expect(formsScreen, "the screen went on from the step of boxes at his Next").toHaveCount(0);
     await expect.poll(() => answersTaken(seen), { message: "hera's word on the step of boxes", timeout: WRITE_WAIT_MS }).toEqual([202]);
     expect([Reflect.get(Object(answersSent(seen)[0]), "choices"), Reflect.get(Object(answersSent(seen)[0]), "choice")], "the step's choices and its choice").toEqual([["2"], null]);
 
-    // The same item, on the same screen, at its next step: a question of one option, with its two buttons and no box.
-    await expect(page.getByTestId("panel-question"), "the form's second step, shown by itself").toHaveText(BANNER_ASK, { timeout: ROW_WAIT_MS + DELIVERED_MS });
+    // The same item at its next step is a row of the list once hera serves it, which he opens: a question of one option, with its two buttons and no
+    // box, under no `Changed, show new version`. In one pane the list is come back to first, from whatever screen the pass went on to.
+    if (!(await stream.isVisible())) await backToTheStream(page);
+    await expect(row.getByTestId("row-line"), "the form's second step, a row of the list").toHaveText(BANNER_ASK, { timeout: ROW_WAIT_MS + DELIVERED_MS });
+    await expect(row.getByTestId("row-mark").first()).toHaveText(formStep(2, 3, false));
+    await row.getByTestId("row-open").click({ position: ROW_START });
     await expect(item).toHaveAttribute("data-item", id);
+    await expect(page.getByTestId("panel-question"), "the form's second step, on its own screen").toHaveText(BANNER_ASK);
+    await expect(page.getByTestId("bar-changed")).toHaveCount(0);
     await expect(page.getByTestId("panel-step")).toHaveText(formStep(2, 3, false));
     await expect(item.getByTestId("bar-checks")).toHaveCount(0);
     await expect(item.getByTestId("option")).toHaveText([/Plain/, /Striped/]);
     await expect(option(page, "2")).toBeEnabled({ timeout: ROW_WAIT_MS });
     await option(page, "2").click();
+    await expect(formsScreen, "the screen went on from the step of one option at his tap").toHaveCount(0);
     await expect.poll(() => answersTaken(seen), { message: "hera's word on the step of one option", timeout: WRITE_WAIT_MS }).toEqual([202, 202]);
     const second = Object(answersSent(seen)[1]);
     expect([Reflect.get(second, "choice"), "choices" in second], "the second step's choice, and whether its body names choices").toEqual(["2", false]);
 
-    // hera submits the review: the pane says both answers, and the screen has gone on from the form.
+    // hera submits the review: the pane says both answers, and no screen has come back to the form.
     await expect.poll(() => paneText(OWN), { message: "the pane says what was chosen", timeout: ROW_WAIT_MS + DELIVERED_MS }).toContain("Noted: Beta ledger; Striped.");
-    await expect(page.locator('[data-testid="item"][data-item="' + id + '"]'), "the screen went on from the form").toHaveCount(0, { timeout: ROW_WAIT_MS });
+    await expect(formsScreen, "the screen stayed away from the form").toHaveCount(0);
     expect(answersSent(seen).length, "one answer for each step, and none of his for the review").toBe(2);
     // The fixture's call is ended two seconds after the pane's word, not at once: the pane says it up to half a second before hera has
     // read the submit in the session's record, and ending the call takes that record away, which would leave the review unconfirmed
     // (a real record only gains lines). The strip has no receipt to wait for here: it stays at the last step's `Chosen`.
     await page.waitForTimeout(2_000);
-    // The form is answered, and is no row any more: nothing of it is left for him to check. On a phone the list is come back to first.
-    if (phone && await page.getByTestId("item-back").isVisible()) await page.getByTestId("item-back").click();
-    await expect(page.getByTestId("stream")).toBeVisible({ timeout: ROW_WAIT_MS });
+    // The form is answered, and is no row any more: nothing of it is left for him to check. In one pane the list is come back to first.
+    if (!(await stream.isVisible())) await backToTheStream(page);
+    await expect(stream).toBeVisible({ timeout: ROW_WAIT_MS });
     await expect(page.locator('[data-testid="row"][data-item="' + id + '"]'), "the form's row, its review submitted").toHaveCount(0, { timeout: ROW_WAIT_MS });
   } finally {
     endOwnCall();
