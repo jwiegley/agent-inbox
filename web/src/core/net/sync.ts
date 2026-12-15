@@ -20,9 +20,17 @@
 //   seven days, and after the cache was emptied. The round begins with the
 //   resync, and no page is asked before it: the first is asked from the
 //   head the open items came with.
-// - Far behind: a page of a catch-up stops short of a head that is more
-//   than FAR_BEHIND_EVENTS past the place it was asked from. The page is not
-//   written, and the round goes on by the resync.
+// - Far behind, before the engine has once reached hera's head: a page of
+//   a catch-up stops short of a head that is more than FAR_BEHIND_EVENTS
+//   past the place it was asked from. The page is not written, and the
+//   round goes on by the resync. So it is for a page opened anew on a cache
+//   of days ago, whose memory holds nothing yet. An engine that has reached
+//   head since it was made walks the log however far behind it finds
+//   itself, as a desktop tab does that was hidden overnight: its page may
+//   still track a write of his whose settling only the log's events carry,
+//   a hold's end and the item's later versions, which a resync does not
+//   bring (item/answerFlow.ts), and its replacement of the cache would move
+//   it under another tab whose stream is live (7.8).
 //
 // Each counts as the round's resync (below): a round that has resynced
 // catches up page by page, however far, and answers no 410 with another;
@@ -40,8 +48,8 @@
 //   aborted, the stream included; `hidden`.
 // - `syncing`, on a page short of head: the next page is asked; unless the
 //   head is more than FAR_BEHIND_EVENTS past the place the page was asked
-//   from and the round has not resynced, when the page is not kept:
-//   `resyncing`.
+//   from, the engine has not yet reached head since it was made and the
+//   round has not resynced, when the page is not kept: `resyncing`.
 // - `syncing`, on a page that reaches head: `connecting`; unless its audit
 //   page has more, when the device's own check of it decides (C2.4;
 //   #catchUp): it verified none, `connecting` all the same, under the
@@ -351,9 +359,9 @@ export interface AuditStand { seq: number; verified: boolean }
 // long the audit is.
 export const AUDIT_PAGE_GAP_MS = 150;
 
-// How far behind hera's head a catch-up may find its place and still walk
-// the log, counted in seqs, of which the log gives each event the next:
-// past this many it goes by the resync. C2.4 serves 500 events a page, so a
+// How far behind hera's head the first catch-up of an engine may find its
+// place and still walk the log, counted in seqs, of which the log gives each
+// event the next: past this many it goes by the resync. C2.4 serves 500 events a page, so a
 // walk is four pages at most after the one that says how far the head is,
 // and a device that was away for longer reads the open items in one call.
 // At the rate hera's log grew in its first fifteen days, some 6,000 events
@@ -383,9 +391,10 @@ class SyncStalled extends Error {}
 class AuditStalled extends Error {}
 
 // A page of a catch-up that stops short of a `head` more than
-// FAR_BEHIND_EVENTS past the place it was asked from, in a round that has
-// not resynced: the page is not written, and the round goes on by the
-// resync. It is no failure and shows nothing.
+// FAR_BEHIND_EVENTS past the place it was asked from, of an engine that has
+// not yet reached head, in a round that has not resynced: the page is not
+// written, and the round goes on by the resync. It is no failure and shows
+// nothing.
 class FarBehind extends Error {}
 
 // The cache failed: `cause` is what it rejected with.
@@ -573,6 +582,10 @@ export class SyncEngine {
   // True from a resync begun until the next delay, and until the next
   // visible spell: no 410 and no place far behind brings the round another.
   #resynced = false;
+  // True once a catch-up of this engine has reached hera's head, and from
+  // then on: only before that does a place far behind go by the resync (the
+  // head of this file).
+  #reachedHead = false;
 
   constructor(deps: SyncDeps) {
     const { client, cache, build, lastSyncedMs, now, setTimeout, clearTimeout } = deps;
@@ -805,7 +818,7 @@ export class SyncEngine {
         return "backoff";
       }
     }
-    // Thrown only in a round that has not resynced (#catchUp).
+    // Thrown only by an engine that has not yet reached head, in a round that has not resynced (#catchUp).
     if (error instanceof FarBehind) return "resync";
     if (error instanceof GatewayError && error.kind === "refused" && error.refusal !== null) {
       const { code, reason } = error.refusal.error;
@@ -870,11 +883,14 @@ export class SyncEngine {
   // `head` nor moved past the place is not written, and ends the sync.
   //
   // Nor is a page written that is short of a `head` more than
-  // FAR_BEHIND_EVENTS past the place it was asked from, while the round has
-  // not resynced: the round goes on by the resync (FarBehind; the head of
-  // this file), and nothing of the page is kept, reported or counted. A page
-  // that reached head is taken however far its head lies, there being
-  // nothing left to walk; and so is any page of a round that has resynced.
+  // FAR_BEHIND_EVENTS past the place it was asked from, while the engine has
+  // not yet reached head since it was made and the round has not resynced:
+  // the round goes on by the resync (FarBehind; the head of this file), and
+  // nothing of the page is kept, reported or counted. A page that reached
+  // head is taken however far its head lies, there being nothing left to
+  // walk; so is any page of a round that has resynced; and so is every page
+  // of an engine that has once reached head, whose page may hold what only
+  // the log's events settle.
   //
   // A page that reached head is the last unless its audit page has more.
   // Then, once the page is kept and reported, the device is asked again
@@ -915,7 +931,7 @@ export class SyncEngine {
       const herasMs = atHead ? parseWireTime(page.server_time) : null;
       if (herasMs !== null) this.clock.measured(asked, answered, herasMs);
       if (!atHead && page.next <= at.cursor) throw new SyncStalled();
-      if (!atHead && !this.#resynced && page.head - at.cursor > FAR_BEHIND_EVENTS) throw new FarBehind();
+      if (!atHead && !this.#reachedHead && !this.#resynced && page.head - at.cursor > FAR_BEHIND_EVENTS) throw new FarBehind();
       const { items: brought, messages, holds, unreadable } = readEvents(page.events, page.next);
       const { items, superseded: unread } = writesOf(brought);
       const now = this.#fn.now();
@@ -928,6 +944,7 @@ export class SyncEngine {
       });
       signal.throwIfAborted();
       if (atHead) {
+        this.#reachedHead = true;
         // A fault of the sync's own half is over; one of the stream's half stands until a stream opens (#opened).
         this.#faults.sync = null;
         this.#connect({ lastHeardMs: now, lastSyncedMs: now, refusalLine: null, clockOff: false, fault: this.#faults.stream });
@@ -965,7 +982,7 @@ export class SyncEngine {
   }
 
   // After a 410 (C2.5; the design, 7.3), on a fresh cache and from a place
-  // far behind (the head of this file). The round has resynced from the
+  // far behind at an engine's first catch-up (the head of this file). The round has resynced from the
   // moment this begins, whatever it comes to. The open items hera lists replace
   // the cache's snapshots, under a new epoch, and the cursor becomes the
   // `head` they were read with, so nothing falls between. No history is read,

@@ -1034,6 +1034,29 @@ describe("the history and the router review of a pairing (S5.4, S12.1; 7.3)", ()
     expect([sent(), days(b)]).toEqual([[firstPage(at), firstPage(at)], [["Today", [POLL]]]]);
   });
 
+  // The review of 2026-12-14: a resync brings none of the events between, so what left the stream in them is handed to nobody, and Read,
+  // in front, stood as it was until he left it and came back.
+  it("aResyncHasTheHistoryInFrontReadHerasFirstPageAgainAtOnce", async () => {
+    const b = await following({ timeZone: LA });
+    const sent = (): number => sentTo(b.f, "GET", "/v1/history").length;
+    b.f.on("GET", "/v1/history", historyPage([]));
+    await b.session.history.show();
+    expect([days(b), sent()]).toEqual([[["Today", [ANSWERED]]], 1]);
+    // The poll was answered while the page was away; the resync's open items say nothing of it, and hera's page does.
+    b.f.on("GET", "/v1/history", historyPage([answered()]));
+    const at = b.clock.now();
+    await b.session.changed(change({ resynced: true }));
+    await settle();
+    expect([days(b), sent(), b.clock.now() - at]).toEqual([[["Today", [POLL, ANSWERED]]], 2, 0]);
+    // With Read not in front nothing is asked at the resync: the read is owed, and the next showing makes it, inside the minute too.
+    b.session.history.hide();
+    await b.session.changed(change({ resynced: true }));
+    await settle();
+    expect(sent()).toBe(2);
+    await b.session.history.show();
+    expect(sent()).toBe(3);
+  });
+
   it("theHistoryIsComposedAnewOnceForEachMinuteOfTheClock", async () => {
     const b = await following();
     await b.session.changed(frame(answered()));
