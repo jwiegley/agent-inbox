@@ -136,7 +136,7 @@ describe("a row of the history: the plan's own cases", () => {
       // His own answer of the same option, and a form's review that the gateway submitted for him (`by` `policy`, and a form): no label is put into either.
       const his = sample("answered", { reason: { code: "answered", text, at: "2026-11-07T22:02:00.000Z" } });
       expect(historyRow(his, T0, LA).reason).toBe(text);
-      const submitted = approved(["Submit answers"], { form: { step: 3, steps: 3, review: true } });
+      const submitted = approved(["Submit answers"], { form: { step: 3, steps: 3, review: true, questions: null } });
       expect(historyRow(submitted, T0, LA).reason).toBe(text);
     });
   });
@@ -192,7 +192,7 @@ describe("a row of the history: the plan's own cases", () => {
       const both = his("1", "Answered 1 \u00B7 9 s", ["Keep", "Drop"], { answer: { ...sent.answer!, choice: "1", text: "Keep, and say why" } });
       expect(historyRow(both, T0, LA).reason).toBe("Answered 1 \u00B7 9 s");
       // A form: a question's step and the review that submits its answers are no one option's of the item as it closed.
-      for (const form of [{ step: 1, steps: 3, review: false }, { step: 3, steps: 3, review: true }])
+      for (const form of [{ step: 1, steps: 3, review: false, questions: null }, { step: 3, steps: 3, review: true, questions: null }])
         expect(historyRow(his("1", "Answered 1 \u00B7 9 s", ["Submit answers", "Cancel"], { form }), T0, LA).reason, JSON.stringify(form)).toBe("Answered 1 \u00B7 9 s");
       // An item with no answer of his at all, closed under a line of that form: as sent.
       expect(historyRow(his("1", "Answered 1 \u00B7 9 s", ["Keep"], { answer: null }), T0, LA).reason).toBe("Answered 1 \u00B7 9 s");

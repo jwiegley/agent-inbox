@@ -4134,7 +4134,7 @@ describe("one session for a pairing: a read refused for its rate is asked once m
 // What a browser run of that day found, held here: which of his pages makes the submit, what becomes of a review
 // whose submit came to nothing, and a Positron form's review, whose options are not in the snapshot the stream keeps.
 describe("a form's review with Submit answers alone", () => {
-  const REVIEW = { step: 3, steps: 3, review: true };
+  const REVIEW = { step: 3, steps: 3, review: true, questions: null };
   const SUBMIT = { key: "1", label: "Submit answers", description: null, recommended: false, enabled: true, disabled_reason: null };
   // The routine poll as that review, with the keys of `over` in place of its own.
   const review = (over: Partial<Item> = {}): Item => sample(POLL, { ask: "Submit these answers?", form: REVIEW, options: [SUBMIT], ...over });
@@ -4172,7 +4172,7 @@ describe("a form's review with Submit answers alone", () => {
   it("thePageHeAnsweredTheLastQuestionOnSubmitsAtOnce", async () => {
     const b = await bench();
     await live(b);
-    const SECOND = { step: 2, steps: 3, review: false };
+    const SECOND = { step: 2, steps: 3, review: false, questions: null };
     const question = sample(POLL, { form: SECOND });
     await b.session.changed(page([question, sample(PERMISSION)]));
     await settle();

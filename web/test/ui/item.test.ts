@@ -466,7 +466,7 @@ describe("what scrolls: the header, the context and the Options block (S6.2)", (
     // The review of a form: every question with its answer, plainly, as a list.
     const answers = "**All 2 questions**\n\n1. Which lanes should the evaluation cover? **All lanes**\n2. Which records should the evaluation keep? **Failures only**";
     const review = expand(Context({ screen: screenOf(item("c17-poll", { ask: "Submit these answers?", context: answers, context_format: "markdown",
-      form: { step: 3, steps: 3, review: true } })), timeZone: "UTC", origin: ORIGIN, onSession: null }));
+      form: { step: 3, steps: 3, review: true, questions: null } })), timeZone: "UTC", origin: ORIGIN, onSession: null }));
     const listed = byTestId(review, "item-context");
     expect([textOf(byTestId(review, "panel-question")), (listed.children as El[]).map((el) => el.tag), all([listed], (el) => el.tag === "li").map(textOf),
       all([listed], (el) => el.tag === "strong").map(textOf)]).toEqual(["Submit these answers?", ["p", "ul"],
@@ -630,7 +630,7 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
       "Deletes build/", "No deadline. The session waits."]);
     // The proposal's slot holds nothing; a line with a deadline is in the attention's colour, beside its words.
     expect([byTestId([panel], "panel-proposal").children, byTestId([panel], "panel-default").props["data-tone"]]).toEqual([[], undefined]);
-    const due = expand(Panel({ screen: screenOf(item("c17-poll", { deadline: "2026-11-07T23:00:00.000Z", form: { step: 2, steps: 3, review: false } })),
+    const due = expand(Panel({ screen: screenOf(item("c17-poll", { deadline: "2026-11-07T23:00:00.000Z", form: { step: 2, steps: 3, review: false, questions: null } })),
       armedKey: null, contextOffered: false, contextFront: false, busy: false, collapsed: null, actions }));
     expect([byTestId(due, "panel-default").props["data-tone"], textOf(byTestId(due, "panel-default")), textOf(byTestId(due, "panel-step"))]).toEqual(
       ["attention", "Deadline 23:00 \u00B7 in 39 min", "Question 2 of 2"]);
@@ -649,7 +649,7 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
       (expand(Panel({ screen, armedKey: null, contextOffered: false, contextFront: false, busy: false, collapsed, actions })) as [El])[0];
     const parts = (panel: El): unknown[] => (panel.children as El[]).map((el) => el.props["data-testid"]);
     // A routine poll with a deadline and a step: whole, the panel has them; collapsed, its question's one line and the bar.
-    const poll = screenOf(item("c17-poll", { deadline: "2026-11-07T23:00:00.000Z", form: { step: 2, steps: 3, review: false } }));
+    const poll = screenOf(item("c17-poll", { deadline: "2026-11-07T23:00:00.000Z", form: { step: 2, steps: 3, review: false, questions: null } }));
     expect(parts(drawPanel(poll, null))).toEqual(["panel-question", "panel-default", "panel-step", "panel-proposal", "bar"]);
     expect(byTestId([drawPanel(poll, null)], "panel-question").props["data-cut"]).toBeUndefined();
     const collapsed = drawPanel(poll, { command: null, wholeQuestion: false });
@@ -679,7 +679,7 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
   it("aReviewsOneOptionIsFilledAsTheStepsOneAct", () => {
     const { done, actions } = recorder();
     const submit = { key: "1", label: "Submit answers", description: null, recommended: false, enabled: true, disabled_reason: null };
-    const review = screenOf(item("c17-poll", { ask: "Submit these answers?", form: { step: 3, steps: 3, review: true }, options: [submit] }));
+    const review = screenOf(item("c17-poll", { ask: "Submit these answers?", form: { step: 3, steps: 3, review: true, questions: null }, options: [submit] }));
     const options = withId(barOf(review, actions), "option");
     expect(options.map((el) => [el.props.class, el.props["data-key"], el.props["data-recommended"], el.props["aria-label"], textOf(el)]))
       .toEqual([["btn btn--primary", "1", "false", "Answer 1: Submit answers", "1Submit answers"]]);
@@ -688,7 +688,7 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
     const panel = expand(Panel({ screen: review, armedKey: null, contextOffered: false, contextFront: false, busy: false, collapsed: null, actions, headed: true }));
     expect([textOf(byTestId(panel, "panel-step")), ids(panel).indexOf("panel-step") < ids(panel).indexOf("option")]).toEqual(["Review", true]);
     // A question's step fills nothing that is not recommended.
-    const question = screenOf(item("c17-poll", { form: { step: 1, steps: 3, review: false }, options: [submit, { ...submit, key: "2", label: "Another" }] }));
+    const question = screenOf(item("c17-poll", { form: { step: 1, steps: 3, review: false, questions: null }, options: [submit, { ...submit, key: "2", label: "Another" }] }));
     expect(withId(barOf(question, actions), "option").map((el) => el.props.class)).toEqual(["btn", "btn"]);
   });
 
@@ -1346,7 +1346,7 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
         actions: made.actions, headed: true, kept: { bar: before.bar, armedKey: null, offlineLine: null, seen: false } })), "bar-next").length;
     };
     expect(made.actions.next).not.toBeNull();
-    expect([nexts(item("c17-poll", { form: { step: 1, steps: 3, review: false } })), nexts(item("c17-poll"))]).toEqual([1, 1]);
+    expect([nexts(item("c17-poll", { form: { step: 1, steps: 3, review: false, questions: null } })), nexts(item("c17-poll"))]).toEqual([1, 1]);
   });
 
   // J90 (C8.21): the notice of an answer that was not delivered draws the

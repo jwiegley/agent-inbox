@@ -204,13 +204,44 @@ export interface Native {
 }
 
 // Where a multi-question form stands (C1.2). The item's ask, options and
-// native.router_id describe the current step, and only it can be answered.
+// native.router_id describe the current step, and only it can be answered
+// by an answer of one question.
 export interface Form {
   // 1-based.
   step: number;
   // The questions plus the review.
   steps: number;
   review: boolean;
+  // Every question of the form at once, in order, where hera takes the
+  // form's answers whole, in one write (C8.30; J221, the owner's word of
+  // 2026-12-14: "The page gets all of a form's questions up front"). Null
+  // where the form is answered a step at a time: a router card's, any form
+  // at its review, and from a gateway that sends no such key (C0.2). Null
+  // too on every withheld item, where it means that the questions are not
+  // known yet: they are words, and the fetch of the one item tells
+  // (`withheldForm`).
+  questions: FormQuestion[] | null;
+}
+
+// One question of a form that is answered whole (C1.2, C8.30), as the
+// item's own fields would say it at that question's step.
+export interface FormQuestion {
+  // The question's words.
+  ask: string;
+  // The call's heading and the question's own context, without the list of the answers so far. Only a fetch of the one item has it, as an item's context.
+  context: string | null;
+  // The question's options as an item's, every one, a disabled one too.
+  options: ItemOption[];
+  // `many` for a question of which he may choose several; null for one that takes one option.
+  select: string | null;
+  // Whether the question takes his own words.
+  typed: boolean;
+  // The question's level of risk, one of an item's `risk.level` values.
+  risk: string;
+  // True exactly for a question before the form's step: the dialog holds an answer for it.
+  done: boolean;
+  // For a `done` question the answer hera keeps, an option's label, several labels joined or his words; null where she keeps none, and for every other question.
+  answered: string | null;
 }
 
 // The chat part of a `chat` item (C1.2).
@@ -369,10 +400,23 @@ const decodeNative: Read<Native> = (raw, at) => ({
   location: strOrNull(raw, "location", at),
 });
 
+const decodeQuestion: Read<FormQuestion> = (raw, at) => ({
+  ask: str(raw, "ask", at),
+  context: strOrNull(raw, "context", at),
+  options: partsOrNull(raw, "options", at, decodeOption) ?? [],
+  select: strOrNull(raw, "select", at),
+  typed: bool(raw, "typed", at),
+  risk: str(raw, "risk", at),
+  done: bool(raw, "done", at),
+  answered: strOrNull(raw, "answered", at),
+});
+
 const decodeForm: Read<Form> = (raw, at) => ({
   step: int(raw, "step", at),
   steps: int(raw, "steps", at),
   review: bool(raw, "review", at),
+  // Each question named by its index; null for a null and for no key, an older gateway's form and an older stored item's.
+  questions: partsOrNull(raw, "questions", at, decodeQuestion),
 });
 
 const decodeChat: Read<ChatInfo> = (raw, at) => ({
@@ -555,8 +599,10 @@ export function hasUnknownValues(item: Item): boolean {
 // The form a stored or pushed copy of a Positron item takes (C1.6): withheld
 // is true and the text set is gone. That set is asker.title, ask, context,
 // options (null, not []), default, command, risk.rule, risk.context_word,
-// native.location, answer.text, answer.condition, chat.live_line and
-// chat.quick_replies ([]). The ids, the hashes and every field that is not
+// native.location, answer.text, answer.condition, chat.live_line,
+// chat.quick_replies ([]) and form.questions (null: every question's words,
+// its options, its context and the answer kept for it; A7 of the forms'
+// design). The ids, the hashes and every field that is not
 // words stay, among them risk.level, state, stream, the marks, the
 // fingerprint, the digest and the tag. The result is a copy that shares
 // nothing with `item`, which is left as it was.
@@ -580,6 +626,7 @@ export function withheldForm(item: Item): Item {
     copy.chat.live_line = null;
     copy.chat.quick_replies = [];
   }
+  if (copy.form !== null) copy.form.questions = null;
   return copy;
 }
 
