@@ -845,6 +845,25 @@ describe("the stream's model: this client's own", () => {
     expect(new StreamModel(() => T0).unfiltered).toEqual([]);
   });
 
+  // What the page's own notifications read (J224; core/notifyHere.ts): the items the Inbox lists, the ones `listed` counts, whatever the filter hides.
+  it("theListedItemsAreTheRowsTheTitleCountsWhateverTheFilterHides", () => {
+    const counts = decodeCounts(BASIC.counts);
+    const m = modelOf({ counts });
+    expect([m.listedItems.map((one) => one.id), m.listedItems.length]).toEqual([ORDER, view(m).listed]);
+    m.setFilter(f({ kinds: ["no-such-kind"] }));
+    expect([m.rows, m.listedItems.map((one) => one.id), view(m).showing]).toEqual([[], ORDER, 0]);
+    m.setFilter(null);
+    // An item being sent is no row, and neither is one whose answer waits in the outbox, which the title does not count either (J100).
+    update(m, basicItems(), { counts, local: marks({ sending: ["qna:2b3b5c56de32"], queued: ["qna:4a5b6c7d8e9f"] }) });
+    const left = ORDER.filter((id) => id !== "qna:2b3b5c56de32" && id !== "qna:4a5b6c7d8e9f");
+    expect([m.listedItems.map((one) => one.id), view(m).listed, m.unfiltered.some((one) => one.id === "qna:4a5b6c7d8e9f")]).toEqual([left, left.length, true]);
+    // What the Inbox does not list is none of them: a steward's word, and an item out of the stream.
+    const base = basicItems()[0]!;
+    update(m, [{ ...base, asker: { ...base.asker, steward: "nix-steward" } }, { ...basicItems()[1]!, stream: null }], { counts });
+    expect(m.listedItems).toEqual([]);
+    expect(new StreamModel(() => T0).listedItems).toEqual([]);
+  });
+
   it("theIdleTimeAndTheDeparturesKeptAreTheDesignsNumbers", () => {
     expect([FILTER_IDLE_MS, DEPARTURES_KEPT]).toEqual([600_000, 100]);
   });

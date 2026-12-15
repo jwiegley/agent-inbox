@@ -357,6 +357,17 @@ export class StreamModel {
     return itemsOf(inOrder(this.#latest.sections));
   }
 
+  // The items the Inbox lists, whatever the filter hides, in the stream's true
+  // order: the ones `listed` counts, so one whose answer waits in the outbox
+  // is not among them (J100). What the page's own notifications read (J224;
+  // core/notifyHere.ts): an item that comes to be among them has become a
+  // row of the Inbox by the list's own rule, and one that is among them no
+  // more has left it.
+  get listedItems(): Item[] {
+    const waiting = this.#latest.waiting;
+    return this.unfiltered.filter((item) => !waiting.has(item.id));
+  }
+
   // The items of the newest update that wait on John and are no rows of the
   // Inbox by his rule of what it lists: what a steward or a conductor asks or
   // says, and a question or a chat that needs its terminal. His rule is of

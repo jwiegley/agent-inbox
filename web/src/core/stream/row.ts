@@ -186,6 +186,19 @@ function marksOf(item: Item, queued: boolean, timeZone: string): RowMark[] {
   return marks;
 }
 
+// The two texts a row draws of `item`: its title and, under it, its line.
+// The title is `Positron item` only for a Positron item whose text is
+// withheld: a personal item whose text was cut keeps its title. The line is
+// none for an item whose text is withheld; a guarded command's own text; and
+// else the ask, each without its blank lines. The row reads them here
+// (presentRow), and so does the notification the page raises for a personal
+// item (core/notifyHere.ts, J224), which says what its row says.
+export function rowWords(item: Item): { title: string; line: string | null } {
+  const title = item.withheld && item.positron ? positronItem : item.asker.title ?? gatewayTitle;
+  if (item.withheld) return { title, line: null };
+  return { title, line: withoutBlankLines(item.risk.level !== "routine" && item.command !== null ? item.command.text : item.ask) };
+}
+
 // The row of `item` as of `nowMs`, with the device's own marks `local`.
 // `timeZone` is the zone of the clock times it shows.
 //
@@ -194,12 +207,7 @@ function marksOf(item: Item, queued: boolean, timeZone: string): RowMark[] {
 // blocking, ares-pipeline, on hera, 11 minutes ago. Write the migration for
 // file (2) only, or both?`.
 export function presentRow(item: Item, local: LocalState, nowMs: number, timeZone: string): RowPresentation {
-  // `Positron item` only for a Positron item whose text is withheld: a personal item whose text was cut keeps its title.
-  const title = item.withheld && item.positron ? positronItem : item.asker.title ?? gatewayTitle;
-  let line: string | null;
-  if (item.withheld) line = null;
-  else if (item.risk.level !== "routine" && item.command !== null) line = withoutBlankLines(item.command.text);
-  else line = withoutBlankLines(item.ask);
+  const { title, line } = rowWords(item);
   const marks = marksOf(item, local.queued.has(item.id), timeZone);
 
   // An item built by hand whose `since` is no time counts as asked now.
