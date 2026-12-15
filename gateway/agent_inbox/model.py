@@ -95,6 +95,15 @@ def answer_key(answer: dict | None) -> str | None:
     return ", ".join(choices) if choices else answer.get("choice")
 
 
+def answers_whole(item: dict) -> bool:
+    """Whether the answer that `item` holds is the one write that answers its form whole (C8.30): an answer of the
+    app's to a form, which names no option and carries no word. Its answers are its write's own, kept with the
+    write until they are entered, and never the item's (C1.2)."""
+    answer = item.get("answer")
+    return (item.get("form") is not None and answer is not None and answer.get("by") == "app"
+            and answer.get("choice") is None and not answer.get("choices") and answer.get("text") is None)
+
+
 def display_doc(item: dict) -> dict:
     """The object C5.1 takes the digest over, built from the item as it stands. A withheld item has lost the words
     the digest covers, so it has no such object (a ValueError): its digest is the one stored beside it."""

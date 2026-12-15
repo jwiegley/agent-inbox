@@ -57,11 +57,11 @@ from agent_inbox.lifecycle import close, delivering, reopen, stream_of
 from agent_inbox.logrule import log_event
 from agent_inbox.receipts import holds_answer, new_receipt, record_receipt, with_receipt
 from agent_inbox.shape import escapes
-from agent_inbox.model import answer_key
+from agent_inbox.model import answer_key, answers_whole
 from agent_inbox.shape.pages import shape_pipe
 from agent_inbox.store import get_item, meta_get, meta_set, put_item, txn
-from agent_inbox.vocab import (NOT_DELIVERED, NOT_DELIVERED_FINAL, NOT_DELIVERED_PLAIN, NOT_DELIVERED_UNTITLED,
-                               NOTICE_ASKS, RECEIPTS, TEXT_KEY, GatewayError, line)
+from agent_inbox.vocab import (FORM_KEY, FORM_LINES, NOT_DELIVERED, NOT_DELIVERED_FINAL, NOT_DELIVERED_PLAIN,
+                               NOT_DELIVERED_UNTITLED, NOTICE_ASKS, RECEIPTS, TEXT_KEY, GatewayError, line)
 
 if TYPE_CHECKING:  # the context's own module needs nothing of this one
     from agent_inbox.context import Context
@@ -108,10 +108,30 @@ def reason_of(cause: str, n: int | None = None) -> str:
 
 
 def _key(item: dict) -> str:
-    """What the lines call the item's answer: its option's key, or `(text)` for John's own words."""
+    """What the lines call the item's answer: its option's key, or `(text)` for John's own words; and for the
+    one write that answers a form whole (C8.30), which names no option, `answers`, which is what the notice's
+    `about.key` then reads: that write's lines take no key, and say its answers in words (`_retrying`,
+    `_resolved`, `_raise`)."""
+    if answers_whole(item):
+        return FORM_KEY
     answer = item["answer"] or {}
     key = answer_key(answer)  # of several options, their keys together (CC-179)
     return TEXT_KEY if answer.get("text") is not None or key is None else str(key)
+
+
+def _retrying(item: dict, tz: str, reason: str) -> str:
+    """C11.2's `retrying` line of the answer that `item` holds, kept for `reason`: by its key, or, for the answer
+    of a whole form, in words (`vocab.FORM_LINES`)."""
+    if answers_whole(item):
+        return line(FORM_LINES["retrying"], tz, reason=reason)
+    return line(RECEIPTS[("retrying", None)], tz, key=_key(item), reason=reason)
+
+
+def _resolved(item: dict, tz: str) -> str:
+    """C11.2's line of `undelivered`, `resolved`, of the answer that `item` holds, by the same rule."""
+    if answers_whole(item):
+        return line(FORM_LINES["resolved"], tz)
+    return line(RECEIPTS[("undelivered", "resolved")], tz, key=_key(item))
 
 
 def _op(item: dict) -> str:
@@ -155,8 +175,7 @@ def keep(ctx: "Context", item: dict, answer: dict, cause: str, now: float, *, n:
                     notice_at=now + NOTICE_AFTER_S if late else None)
     else:
         out = delivering(item)
-        receipt = new_receipt("retrying", cause,
-                              line(RECEIPTS[("retrying", None)], tz, key=key, reason=reason), now)
+        receipt = new_receipt("retrying", cause, _retrying(item, tz, reason), now)
     waits[item["id"]] = wait
     _save(db, waits)
     put_item(db, with_receipt(out, device_id, answer_id, receipt), now, ctx.tag_key)
@@ -171,11 +190,16 @@ def keep(ctx: "Context", item: dict, answer: dict, cause: str, now: float, *, n:
 def _raise(ctx: "Context", item: dict, key: str, reason: str, now: float) -> str:
     """The notice of an answer whose tries ended, raised in the caller's transaction as an event's notice is
     (`health.Notices.once`): a new episode of CHECK, which ends as it begins. Its id is returned. It names the
-    answer by its key and the session by its title, where the item shows one; never a word of the question."""
+    answer by its key and the session by its title, where the item shows one; never a word of the question. The
+    answer of a whole form (C8.30) names no key: its notice says `Your answers`, and its `about.key` is `answers`."""
     db = ctx.db
     title = None if item["positron"] else item["asker"]["title"]
-    ask = (line(NOT_DELIVERED_UNTITLED, ctx.cfg.tz, key=key, reason=reason) if not title
-           else line(NOTICE_ASKS[CHECK], ctx.cfg.tz, key=key, title=title, reason=reason))
+    if answers_whole(item):
+        ask = (line(FORM_LINES["notice_untitled"], ctx.cfg.tz, reason=reason) if not title
+               else line(FORM_LINES["notice"], ctx.cfg.tz, title=title, reason=reason))
+    else:
+        ask = (line(NOT_DELIVERED_UNTITLED, ctx.cfg.tz, key=key, reason=reason) if not title
+               else line(NOTICE_ASKS[CHECK], ctx.cfg.tz, key=key, title=title, reason=reason))
     row = db.execute("SELECT episode FROM checks WHERE name = ?", (CHECK,)).fetchone()
     episode = 1 if row is None else row["episode"] + 1
     notice = shape_pipe(CHECK, episode, ask, now, ctx.cfg.name, ACTION)
@@ -211,8 +235,7 @@ def _let_go(ctx: "Context", item_id: str, wait: dict, item: dict | None, now: fl
         device_id, answer_id = wait["device_id"], wait["answer_id"]
         receipt = None if item is None or not holds_answer(item, device_id, answer_id) else item["answer"]["receipt"]
         if receipt is not None and receipt.get("state") in ("retrying", "undelivered") and item["state"] != "open":
-            told = new_receipt("undelivered", "resolved",
-                               line(RECEIPTS[("undelivered", "resolved")], ctx.cfg.tz, key=_key(item)), now)
+            told = new_receipt("undelivered", "resolved", _resolved(item, ctx.cfg.tz), now)
             put_item(db, with_receipt(item, device_id, answer_id, told), now, ctx.tag_key)
             record_receipt(db, device_id, answer_id, told)
     log_event("answer.wait_ended", target=item_id, answer=wait["answer_id"],
@@ -286,8 +309,7 @@ def redeliver(ctx: "Context", notice_id: str, sig: dict, now: float) -> dict:
         waits[item_id] = {**wait, "tries": 0, "first_at": now, "next_at": now, "notice": None}
         _save(ctx.db, waits)
         _clear(ctx, notice_id, now)
-        receipt = new_receipt("retrying", wait["cause"], line(RECEIPTS[("retrying", None)], ctx.cfg.tz,
-                                                              key=_key(item), reason=wait["reason"]), now)
+        receipt = new_receipt("retrying", wait["cause"], _retrying(item, ctx.cfg.tz, wait["reason"]), now)
         put_item(ctx.db, with_receipt(delivering(item), device_id, answer_id, receipt), now, ctx.tag_key)
         record_receipt(ctx.db, device_id, answer_id, receipt)
         append_audit(ctx.db, audit_body(AUDIT_ACT, now, request_sig=sig, device_id=sig["device_id"], target=item_id,
