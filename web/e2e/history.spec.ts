@@ -9,7 +9,10 @@
 // steward's decision is undone; the rows that stay while hera cannot be
 // heard, under the connection's line, which follows the connection at once;
 // the line of a History that was hidden and is shown again with hera out
-// of reach, which has no row to show; and the search that is kept while a
+// of reach, which has no row to show; a device that never ran, which reads
+// hera's open items and walks none of her log, and whose History draws her
+// newest entries first, of the last three days, whatever its sync is doing
+// (John's word of 2026-12-14); and the search that is kept while a
 // screen pushed from the History is in front (John's decision J53): Back
 // from a result returns to the same words, results, selected row and scroll
 // place, with nothing asked of hera, and a hidden page or a History left by
@@ -49,15 +52,15 @@ import type { Locator, Page, Route, TestInfo } from "@playwright/test";
 import { SEARCH_DEBOUNCE_MS } from "../src/core/history/search";
 import { STREAM_IDLE_MS } from "../src/core/net/stream";
 import { fixture } from "../test/support/node";
-import { expect, LIVE_WAIT_MS, NOT_FOUND_LINE, paced, takeLines, test } from "./fixtures";
+import { expect, historyPaced, LIVE_WAIT_MS, NOT_FOUND_LINE, paced, takeLines, test } from "./fixtures";
 import { answered, declaredPoll, KEEP, LIMITED, noNotice, noticeRow, openHistory, PROSE, raiseNotice, syncNow, toTheStream } from "./support/appPage";
 import { chatRow, openChat, ownDevice } from "./support/chat";
 import { digestOf, objectOf } from "./support/digest";
 import { readEnv } from "./support/env";
 import { answerMenuInThePane, later, openForm, scan, typedIn } from "./support/fleet";
 import {
-  ACT_WAIT_MS, alter, dump, FRAMES_MS, goOffline, goOnline, HOLD_S, letPass, member, middleOf, open, openStream, question, RECORDED_WAIT_MS, ROW_WAIT_MS, rowOf, SETTLE_MS,
-  stopClock, takeCutLines, waitedOut, WRITE_ID, WRITE_WAIT_MS,
+  ACT_WAIT_MS, alter, dump, FRAMES_MS, goOffline, goOnline, HOLD_S, letPass, member, middleOf, ofOpenItems, open, openStream, question, RECORDED_WAIT_MS, ROW_WAIT_MS, rowOf, SETTLE_MS,
+  setVisibility, stopClock, takeCutLines, waitedOut, WRITE_ID, WRITE_WAIT_MS,
 } from "./support/page";
 import type { Watched } from "./support/page";
 
@@ -129,6 +132,12 @@ const RECEIPT_WAIT_MS = HOLD_S * 1_000 + RECORDED_WAIT_MS;
 const AFTER_HOLD_MS = 8_000;
 // How long the test looks for a request that must not have gone.
 const NOTHING_SENT_MS = 2_000;
+// How far back the list of Read reaches (HISTORY_REACH_MS of src/core/history/model.ts): 72 hours; and how far the
+// bound that a read names may stand from 72 hours before the test's own clock, the page's clock being the machine's.
+const REACH_MS = 72 * 3_600_000;
+const CLOCKS_APART_MS = 120_000;
+// Every sync of a page, whatever its query.
+const SYNCS = "**/v1/sync*";
 // Every call of a browser to hera, the sync and the stream among them, and what each meets while hera is lost:
 // what a device without a network has (`goOffline` of support/page.ts, which hides the page besides).
 const CALLS = "**/v1/**";
@@ -278,14 +287,16 @@ async function untilTheDayIsWhole(page: Page): Promise<void> {
 }
 
 // The sample `history-decision`, a steward's question that John answered and the steward decided, as an item of
-// the fleet's own steward under the decision DECISION, with the digest that is that version's own.
+// the fleet's own steward under the decision DECISION, with the digest that is that version's own. It left the
+// stream now: the sample's own day is weeks back, and Read lists the last three days (HISTORY_REACH_MS of
+// src/core/history/model.ts).
 async function decidedSample(): Promise<Record<string, unknown>> {
   const sample = objectOf(JSON.parse(fixture("history-decision")));
   const answer = objectOf(sample["answer"]);
   const item = {
     ...sample,
     asker: { ...objectOf(sample["asker"]), title: STEWARD, conductor: STEWARD, steward: STEWARD },
-    reason: { ...objectOf(sample["reason"]), text: "Answered A \u00B7 " + DECISION },
+    reason: { ...objectOf(sample["reason"]), text: "Answered A \u00B7 " + DECISION, at: new Date().toISOString() },
     answer: { ...answer, decision: DECISION, receipt: { ...objectOf(answer["receipt"]), text: "\u2713 Applied \u00B7 " + DECISION } },
   };
   return { ...item, display_digest: await digestOf({ item }) };
@@ -896,16 +907,20 @@ test("hiddenAndShownAgainOfflineItSaysNothingToShow", async ({ fresh, guard }, i
 
     // The page is hidden, which purges what the History holds (the design, 7.3); hera is lost; and the page is
     // shown (`goOffline`, which cuts every call, tells the page that it is hidden and then that it is shown, and
-    // awaits the freshness line's Offline). The History has no row to show and reads none, and says so at once:
+    // awaits the freshness line's Offline). The History asks hera for its first page as it is shown, whatever the
+    // engine hears (since 2026-12-14; until then it asked for nothing while the engine was not live), gets no
+    // answer, has no row to show, and says so:
     // the page's clock is stopped as soon as the freshness line reads Offline, so that no minute begins while the
     // line is looked for, at whose first tick the History would compose its lines anew whatever came before.
+    const answered = seen.responses("GET", "/v1/history").length;
     await goOffline(page);
     try {
       await stopClock(page);
       await expect(page.getByTestId("history")).toBeVisible();
       await expect(line).toHaveText(NOTHING_TO_SHOW, { timeout: ACT_WAIT_MS });
       await expect(page.getByTestId("history-row")).toHaveCount(0);
-      expect(pagesAsked(seen), "the pages of the history asked for, as before the page was hidden").toBe(pages);
+      expect(pagesAsked(seen), "the pages of the history asked for: one more at the least, at the showing").toBeGreaterThan(pages);
+      expect(seen.responses("GET", "/v1/history").length, "the pages of the history that hera answered, as before the page was hidden").toBe(answered);
     } finally {
       await page.clock.resume();
     }
@@ -919,6 +934,117 @@ test("hiddenAndShownAgainOfflineItSaysNothingToShow", async ({ fresh, guard }, i
   }
   // What the engine wrote of the requests that were cut is the test's own doing.
   takeCutLines(guard);
+});
+
+// John's word of 2026-12-14: "I opened the Agent Inbox app on my phone as a home screen app, so it hadn't been
+// initialized before. When I went to the Read tab, it seemed to read every single item in the entire history from the
+// beginning, one by one, and it took about 30 seconds before it finally showed me today's entries. It should always
+// show me today first and then go into the past in that order, so I see the most recent entry immediately, no matter
+// whether I've run the app before or not. It should also age items out of this list once they're more than three
+// days past."
+//
+// A device that never ran walked hera's whole log from cursor 0 before it was live, and meanwhile its History asked
+// for no page and filled from what that walk said had left the stream, the oldest first. Here a profile is paired,
+// and what its device asks of hera is read from its first request on: her open items, and then a sync from the head
+// they came with, never one from 0 (src/core/net/sync.ts). Its History, shown for the first time, names the three
+// days to hera in each page it asks for, and draws her entries in the order she serves them, the newest first. And
+// with the History in front the page is put away and shown again while hera leaves its sync unanswered: the rows are
+// back at once, the engine still on its way.
+test("aDeviceThatNeverRanReadsNoLogAndShowsTheNewestOfThreeDaysFirst", async ({ fresh }, info) => {
+  test.setTimeout(HISTORY_TEST_MS);
+  const reason = reasonOf(info);
+  raiseNotice(reason);
+  try {
+    // Every read the profile makes of hera, from before its pairing: its address, query and all, in the order sent.
+    const asked: URL[] = [];
+    fresh.on("request", (request) => {
+      if (request.method() === "GET" && URL.canParse(request.url())) asked.push(new URL(request.url()));
+    });
+    const { page, seen } = await ownDevice(fresh, NO_HOLD);
+
+    // No walk of the log. The pairing's own polls ask one event from 0 (`limit=1`), as the pending device; every
+    // other sync is the engine's. The first of them follows a read of the open items and is asked from the head
+    // that read came with, which is no beginning of a log; and none is asked from before it.
+    const syncs = asked.filter((url) => url.pathname === "/v1/sync" && url.searchParams.get("limit") !== "1");
+    const heads = seen.responses("GET", "/v1/items").map((answer) => member(answer.json, "head")).filter((head): head is number => typeof head === "number");
+    const afters = syncs.map((url) => Number(url.searchParams.get("after")));
+    expect(asked.filter(ofOpenItems).length, "the device's reads of the open items").toBeGreaterThan(0);
+    expect(heads.length, "hera's answers to them, each with its head").toBeGreaterThan(0);
+    expect(heads[0], "the head of hera's log, which holds what the fleet has done so far").toBeGreaterThan(0);
+    expect(afters.length, "the engine's syncs").toBeGreaterThan(0);
+    expect(asked.findIndex(ofOpenItems), "the open items are read before any sync of the engine's").toBeLessThan(asked.indexOf(syncs[0] ?? new URL("http://none")));
+    expect(afters[0], "the first sync is asked from the open items' head").toBe(heads[0]);
+    expect(afters.filter((after) => after < (heads[0] ?? 0)), "the syncs asked from before that head: none, and none from 0").toEqual([]);
+
+    // Something leaves the stream now: hera's newest entry of the history, or nearly, as the fleet goes on.
+    const notice = await readNotice(page, seen, reason);
+
+    // The History, shown for the first time on this device.
+    const reads = historyAsks(page), before = seen.responses("GET", "/v1/history").length;
+    await openHistory(page);
+    const row = today(page).locator(listed(page, notice));
+    await expect(row).toBeVisible({ timeout: ROW_WAIT_MS });
+    await historyRead(seen);
+    // Each page it asked for names the three days: `since`, 72 hours before now.
+    expect(reads.all().length, "the pages the History asked for").toBeGreaterThan(0);
+    for (const one of reads.all()) {
+      const since = new URL(one, "http://hera").searchParams.get("since");
+      expect(Math.abs(Date.now() - REACH_MS - Date.parse(since ?? "")), "the bound that " + one + " names, against 72 hours before now").toBeLessThan(CLOCKS_APART_MS);
+    }
+    // Newest first: hera serves her newest entry first (C3.2), and the rows drawn of what she served stand in her
+    // order, her first among them; a row that she did not serve left the stream since, and stands where its time puts it.
+    const servedIds = [...new Set(seen.responses("GET", "/v1/history").slice(before).flatMap((answer) => {
+      const items: unknown = member(answer.json, "items");
+      return (Array.isArray(items) ? items : []).map((one: unknown) => String(member(one, "id")));
+    }))];
+    const rows = await drawn(page);
+    expect(servedIds.length, "the entries hera served").toBeGreaterThan(0);
+    expect(rows, "hera's newest entry is drawn").toContain(servedIds[0]);
+    expect(rows.filter((id) => servedIds.includes(id)), "the rows of what hera served, in the order she served them").toEqual(servedIds.filter((id) => rows.includes(id)));
+    // And every entry she served left the stream within the three days.
+    for (const answer of seen.responses("GET", "/v1/history").slice(before)) {
+      const items: unknown = member(answer.json, "items");
+      for (const one of Array.isArray(items) ? items as unknown[] : []) {
+        const at = Date.parse(String(member(member(one, "reason"), "at")));
+        expect(Date.now() - at, "how long ago " + String(member(one, "id")) + " left the stream").toBeLessThan(REACH_MS + CLOCKS_APART_MS);
+      }
+    }
+
+    // Whatever the sync is doing. The page is put away, which empties the History (the design, 7.3), and shown
+    // again while hera leaves its sync unanswered: the History asks for its first page at the showing, and the
+    // notice's row is back while the engine is still on its way to hera.
+    let give: () => void = () => undefined;
+    const given = new Promise<void>((go) => {
+      give = go;
+    });
+    const kept = async (route: Route): Promise<void> => {
+      await given;
+      await route.continue();
+    };
+    const freshness = page.getByTestId("freshness");
+    await setVisibility(page, "hidden");
+    await expect(freshness).toHaveAttribute("data-state", "hidden");
+    await expect(page.getByTestId("history-row")).toHaveCount(0);
+    await historyPaced(page);
+    const pages = pagesAsked(seen);
+    await page.route(SYNCS, kept);
+    try {
+      await setVisibility(page, "visible");
+      await expect(row).toBeVisible({ timeout: ROW_WAIT_MS });
+      expect(await freshness.getAttribute("data-state"), "the engine, whose sync hera has not answered").toBe("syncing");
+      expect(pagesAsked(seen), "the pages of the history asked for at the showing").toBeGreaterThan(pages);
+      // The sync is let through: the engine goes live, the connection's line leaves the rows, and they stand.
+      give();
+      await expect(freshness).toHaveAttribute("data-state", "live", { timeout: LIVE_WAIT_MS });
+      await expect(row).toBeVisible();
+      await expect(page.getByTestId("history-line")).toHaveCount(0);
+    } finally {
+      give();
+      await page.unroute(SYNCS, kept);
+    }
+  } finally {
+    noNotice();
+  }
 });
 
 // John's decision J53, "Keep the search" (W7's Task 48). The words are the page's memory alone the whole time: in

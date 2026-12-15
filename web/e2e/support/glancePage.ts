@@ -20,28 +20,35 @@ import { join } from "node:path";
 import type { BrowserContext, Locator, Page } from "@playwright/test";
 import { objectOf } from "./digest";
 import { readEnv } from "./env";
-import { alter } from "./page";
+import { alter, alterOpenItems } from "./page";
 
 // For every page of `context`, loaded from now on: only the items whose `ask` begins with `mine` are rows of the
 // Inbox, and the chats of the sessions titled as `chatsOf` names; each other is served as one a conductor says,
-// which the Inbox does not list. Of a sync's events by a route (as e2e/tools.spec.ts has it, `listOnly`), and of
+// which the Inbox does not list. Of a sync's events by a route (as e2e/tools.spec.ts has it, `listOnly`), of the
+// open items that a newly paired device reads before its first sync (`alterOpenItems`), and of
 // the stream's frames too, by the page's own `fetch` wrapped before the client takes it: a session that answers a
 // poll says more, hera pages its chat, and that frame would else make a row of the fleet's own under a list a test
 // has just emptied (seen 2026-12-04, once in Firefox, as the line of an empty Inbox that never came). Nothing else
 // of a frame is touched, and no other call is read.
 export async function ownList(context: BrowserContext, mine: string, chatsOf: readonly string[] = []): Promise<void> {
+  // An item as the page is served it: the test's own as it is, each other as one a conductor says.
+  const servedAs = (data: Record<string, unknown>): Record<string, unknown> => {
+    const asker = objectOf(data["asker"]);
+    const own = String(data["ask"]).startsWith(mine) || (data["kind"] === "chat" && chatsOf.includes(String(asker["title"])));
+    return own ? data : { ...data, asker: { ...asker, conductor: "director" } };
+  };
   await context.route("**/v1/sync*", async (route) => {
     const response = await route.fetch();
     if (!response.ok()) return route.fulfill({ response });
     const sync = objectOf(await response.json());
     const events = (Array.isArray(sync["events"]) ? sync["events"] as unknown[] : []).map((one) => {
       if (typeof one !== "object" || one === null || objectOf(one)["type"] !== "item") return one;
-      const event = objectOf(one), data = objectOf(event["data"]), asker = objectOf(data["asker"]);
-      const own = String(data["ask"]).startsWith(mine) || (data["kind"] === "chat" && chatsOf.includes(String(asker["title"])));
-      return own ? event : { ...event, data: { ...data, asker: { ...asker, conductor: "director" } } };
+      const event = objectOf(one);
+      return { ...event, data: servedAs(objectOf(event["data"])) };
     });
     return route.fulfill({ status: response.status(), contentType: "application/json", body: JSON.stringify({ ...sync, events }) });
   });
+  await alterOpenItems(context, servedAs);
   await context.addInitScript(({ prefix, chats }) => {
     const real = window.fetch.bind(window);
     // A frame's `data:` line, an item's made a conductor's unless it is the test's own.
