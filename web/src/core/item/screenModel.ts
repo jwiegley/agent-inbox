@@ -827,8 +827,8 @@ export class ItemScreenModel {
   #submitForm(shown: Shown<Item>, path: "screen" | "keyboard"): Promise<FlowResult | null> {
     const answers = this.#session.forms.whole(shown.item);
     if (answers === null) return Promise.resolve(null);
-    const item = shown.item, purges = this.#session.purges.get();
-    return this.#made(item.id, async () => this.#formRefused(item, await this.#session.flow.answerForm(shown, answers, path), purges), "answered", null, path);
+    const item = shown.item;
+    return this.#made(item.id, async () => this.#formRefused(item, await this.#session.flow.answerForm(shown, answers, path)), "answered", null, path);
   }
 
   // What hera's refusal of a form's one write does to his answers (the
@@ -837,16 +837,12 @@ export class ItemScreenModel {
   // takes no such answer, and where she does not take the write at all, the
   // form being answered a step at a time from then on; they stand at any
   // other refusal, hers or the device's own, and where hers names a question
-  // the form opens at that question when its screen is next drawn. Not a
-  // Positron form's once a purge has come since his press, `purges` being
-  // the session's count at the press: `item` is the form with its text, as
-  // he pressed on it, the purge took what he had answered of it, and to
-  // open it at a question would keep its questions' words in memory again.
-  #formRefused(item: Item, result: FlowResult, purges: number): FlowResult {
+  // the form opens at that question when its screen is next drawn.
+  #formRefused(item: Item, result: FlowResult): FlowResult {
     if (result.type !== "refused") return result;
     const code = result.code;
     if (code !== undefined && (ANSWERS_GONE.has(code) || (code === "malformed" && result.question === undefined))) this.#session.forms.forget(item.id);
-    else if (result.question !== undefined && !(item.positron && this.#session.purges.get() !== purges)) this.#openQuestion(item, result.question);
+    else if (result.question !== undefined) this.#openQuestion(item, result.question);
     return result;
   }
 
