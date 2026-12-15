@@ -178,6 +178,38 @@ describe("the boxes he has checked", () => {
     expect([checks.checked(item), checks.checked(other)]).toEqual([[], ["2"]]);
   });
 
+  // The purge of Positron text (C1.6): the boxes are kept by the question's words and its options' labels, which of a Positron item are
+  // Positron text, and a purge had never touched them, so that they stood checked again when he came back to the page.
+  it("ofAPositronQuestionGoAtAPurgeWithItsWordsAndAPersonalQuestionsStay", () => {
+    const checks = new Checks();
+    const personal = several(), secret = several({ id: "qna:0000000000aa", positron: true });
+    const turned = several({ id: "qna:0000000000bb" }), was = several({ id: "qna:0000000000cc", positron: true }), lost = several({ id: "qna:0000000000dd" });
+    for (const one of [personal, secret, turned, was, lost]) checks.toggle(one, "2");
+    const held = new Map<string, Item>([personal, secret, { ...turned, positron: true }, { ...was, positron: false }].map((one) => [one.id, one]));
+    const before = checks.changes.get();
+    checks.forgetPositron((id) => held.get(id) ?? null);
+    // A Positron question's go; those of one the session holds as a Positron one now; those of one that was a Positron one when its box
+    // was checked; and those of one the session holds no more. The personal question's stay. The screens that draw boxes are told once.
+    expect([personal, secret, turned, was, lost].map((one) => checks.checked(one))).toEqual([["2"], [], [], [], []]);
+    expect([secret, turned, was, lost].map((one) => checks.cleared(one))).toEqual([false, false, false, false]);
+    expect(checks.changes.get()).toBe(before + 1);
+    // With no Positron question's boxes kept, a purge changes nothing and tells no screen.
+    checks.forgetPositron((id) => held.get(id) ?? null);
+    expect([checks.checked(personal), checks.changes.get()]).toEqual([["2"], before + 1]);
+    // Boxes that were cleared for a Positron question's other options are kept by its words too, and go likewise.
+    const others = several({ id: secret.id, positron: true, options: [option("1", "Only the index"), option("2", "Both")] });
+    checks.toggle(secret, "1");
+    expect(checks.cleared(others)).toBe(true);
+    checks.forgetPositron((id) => held.get(id) ?? null);
+    expect([checks.cleared(others), checks.checked(others)]).toEqual([false, []]);
+    // And so where the question whose boxes were cleared is held as a personal one by then: its box was checked on a Positron one.
+    const since = { ...others, id: was.id, positron: false };
+    checks.toggle(was, "1");
+    expect(checks.cleared(since)).toBe(true);
+    checks.forgetPositron((id) => held.get(id) ?? null);
+    expect([checks.cleared(since), checks.checked(since), checks.checked(personal)]).toEqual([false, [], ["2"]]);
+  });
+
   it("areClearedAndSaidSoWhereTheOptionsAreOthersAndClearedSilentlyForAnotherQuestionUnderTheId", () => {
     const checks = new Checks(), item = several();
     checks.toggle(item, "1");

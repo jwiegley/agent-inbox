@@ -358,9 +358,18 @@ interface OpenChat { model: ChatModel; screens: number }
 // A pane open in this tab: its screen's model, over the one model of the pane, and how many screens hold it.
 interface OpenPane { screen: PaneScreenModel; screens: number }
 
-// The states of an item that is out of the stream because a write of his own to it is held, is being sent or is kept to be tried again
-// (C1.4, C8.21): it may come back, as on his Undo, and what the page keeps for its coming back stays.
-const OWN_WRITE_OUT: ReadonlySet<string> = new Set(["held", "sending", "delivering"]);
+// The states of an item that is out of the stream because a write of his own to it is held, is being sent, is kept to be tried again or
+// was not delivered when the tries ended (C1.4, C8.21): it may come back under the same digest, and what the page keeps for its coming back
+// stays. Held: his Undo, of his answers or of a Mark read. Sending: hera's refusal. Delivering: a try that ends the tries. Undelivered: the
+// notice's Answer again, or the session's call that is pending still (CC-167); hera has let his answers' words go by then, and the page's
+// are the only ones.
+//
+// The other states that hera serves out of the stream (the gateway's lifecycle.py, `stream_of`: every state but open, uncertain,
+// not_applied and a refused one whose question is open, which keep the item in its run, where nothing here lets anything go):
+// awaiting_confirmation is a router card's answer alone (executors/router.py), and a router card says no questions of a form; answered,
+// policy, defaulted, resolved_elsewhere, answered_on_discord, cleared and done_for_now close the item; marked_read is his own putting
+// away of the question, which comes back four hours on and is then answered from its first question.
+const OWN_WRITE_OUT: ReadonlySet<string> = new Set(["held", "sending", "delivering", "undelivered"]);
 
 // The snapshot as the session may keep it: a Positron item's in its withheld
 // form, whatever hera sent (C1.6), as the cache keeps it.
@@ -1497,7 +1506,8 @@ export class InboxSession {
   // on its way keeps anything; the rows' fetch forgets its visit; the flow
   // drops its Positron drafts and withholds the titles in its lines, the
   // strip's among them; the words kept of a Positron item's letter sheet go;
-  // the rows' copies go; every chat's model drops what hera served of a
+  // the boxes checked on a Positron question that takes several go, which
+  // are kept by its words (item/checks.ts); the rows' copies go; every chat's model drops what hera served of a
   // Positron chat, John's own words in the composer of a chat on screen
   // staying, in memory (chat/model.ts); and `purges` moves on, for the
   // screens that hold text.
@@ -1538,6 +1548,8 @@ export class InboxSession {
     // What he has answered of a Positron form not yet submitted, his typed words among it, is memory of the page alone and goes at every purge
     // (the forms' design, A7); a personal form's stands, so that a page hidden a moment does not begin the form again.
     this.#guarded(() => this.forms.forgetPositron((id) => this.stored(id)?.positron === true));
+    // The boxes he checked on a Positron question that takes several are kept by its words and its options' labels (item/checks.ts).
+    this.#guarded(() => this.checks.forgetPositron((id) => this.stored(id)));
     if (this.rowCopies.get().size > 0) this.rowCopies.set(new Map());
     for (const open of [...this.#chats.values()]) this.#guarded(() => open.model.forgetPositronText());
     // The screens let their whole copies go at a purge (item/copies.ts), and so does the session.
@@ -1780,7 +1792,8 @@ export class InboxSession {
     if (item.stream === null) {
       if (this.#inStream.delete(item.id)) this.letters.left(item.id);
       // What he had answered of its form goes once the item is out of the stream for good, answered or gone. Not while his own write of those
-      // answers is held or on its way, when hera has the item out of the stream too (C1.4): its Undo gives the form back with them.
+      // answers is held, on its way or not delivered, when hera has the item out of the stream too (C1.4): its Undo gives the form back with
+      // them, and so does a question that comes back because they were not delivered (`OWN_WRITE_OUT`).
       if (!OWN_WRITE_OUT.has(item.state)) this.forms.left(item.id);
       this.#leave(item);
     } else {
@@ -1804,7 +1817,7 @@ export class InboxSession {
   // the page can tell, in a state hera has not said, so its snapshot is kept
   // marked as superseded; the cache holds it no longer, and the condition
   // stored of its letter sheet goes, as where a snapshot takes an item out
-  // (`place`).
+  // (`place`), and with it what he had answered of a form asked whole.
   #replace(snapshots: readonly Item[]): void {
     this.#reads.forget();
     const brought = new Set(snapshots.map((snapshot) => snapshot.id));
@@ -1814,6 +1827,8 @@ export class InboxSession {
       this.#leave({ ...item, superseded: true });
       this.#outdate(item.id);
       this.letters.left(item.id);
+      // And what he answered of a form that he had not submitted: it was in the stream, with no write of his out, and is in it no more.
+      this.forms.left(item.id);
     }
     this.#inStream = new Map();
     for (const snapshot of snapshots) this.#place(kept(snapshot), before.get(snapshot.id) ?? this.stored(snapshot.id));

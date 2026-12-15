@@ -462,22 +462,57 @@ describe("memory only (point 6; A7)", () => {
     m.close();
     const kept = (): number | undefined => s.b.session.forms.stand(s.form)?.answers.size;
     const A = "3f2b8c1d-6a4e-4f7b-9c0d-5e1a2b3c4d5e";
-    // Held, on its way, and kept to be tried again: hera has the item out of the stream, and his answers stand for its coming back.
-    for (const [rev, now] of [[2, "held"], [3, "sending"], [4, "delivering"]] as const) {
+    // Held, on its way, kept to be tried again, and not delivered when the tries ended (the second review, finding D): hera has the item out
+    // of the stream, and his answers stand for its coming back.
+    for (const [rev, now] of [[2, "held"], [3, "sending"], [4, "delivering"], [5, "undelivered"]] as const) {
       await s.b.session.changed(change({ items: [s.form.id], snapshots: [withAnswer(s, rev, now, null, A, { state: now === "delivering" ? "retrying" : now, code: null, text: "On its way" })] }));
       expect(kept(), now).toBe(3);
     }
+    // The question comes back because his answers were not delivered, as hera gives it back: open, in its run, under the digest it had, the
+    // answer that was not delivered on it. Its screen stands at the review, with what he answered.
+    const back = { ...withAnswer(s, 6, "open", s.form.stream, A, { state: "undelivered", code: "at_terminal", text: "Not delivered: answer at the terminal" }) };
+    await s.b.session.changed(change({ items: [s.form.id], snapshots: [back] }));
+    await settle();
+    const again = await opened(s);
+    expect([kept(), shows(again)[1], again.view.get().whole?.review?.map((row) => row.said)]).toEqual([3, "Review", ["Barn red", "Hammer, Tape measure", WORDS]]);
+    again.close();
     // Recorded: the item is closed, at its review, and nothing of what he answered lingers.
-    const closed = { ...withAnswer(s, 5, "answered", null, A, { state: "recorded", code: null, text: "Recorded" }), form: { step: 4, steps: 4, review: true, questions: null } };
+    const closed = { ...withAnswer(s, 7, "answered", null, A, { state: "recorded", code: null, text: "Recorded" }), form: { step: 4, steps: 4, review: true, questions: null } };
     await s.b.session.changed(change({ items: [s.form.id], snapshots: [closed] }));
     expect([kept(), s.b.session.forms.any()]).toEqual([0, false]);
     // And so for a form that left by another hand while he had answered some of it: answered at its terminal.
+    // And for one that he marked read, once its hold is over: he put the question away, and it is asked from its first question when it comes back.
+    for (const left of ["resolved_elsewhere", "marked_read"] as const) {
+      const half = await staged(), other = await opened(half);
+      await other.tapOption("2");
+      other.close();
+      await half.b.session.changed(change({ items: [half.form.id], snapshots: [{ ...half.form, rev: 2, seq: half.form.seq + 2, state: left, stream: null }] }));
+      expect([half.b.session.forms.stand(half.form)?.answers.size, half.b.session.forms.any()], left).toEqual([0, false]);
+    }
+    await settle();
+  });
+
+  // The second review, finding B: a resync that does not bring the form let the words of its letter sheet go and kept his answers, so that
+  // the tab held itself back from every reload until the page closed.
+  it("theAnswersOfAFormThatAResyncDoesNotBringAreLetGo", async () => {
+    const s = await staged(), m = await opened(s);
+    const screen = { route: "item", overRoot: false, sheetOpen: false } as const;
+    await m.tapOption("2");
+    m.close();
+    expect([s.b.session.forms.any(), (await s.b.session.loses(screen)).composerHasText]).toEqual([true, true]);
+    // The form was answered at its terminal while the page heard nothing; the page's cursor is too old, and hera's list is read anew, the poll alone.
+    const poll = s.b.session.stored(POLL)!;
+    await s.b.session.changed(change({ resynced: true, items: [POLL], snapshots: [poll] }));
+    await settle();
+    expect([s.b.session.stream.orderedIds, s.b.session.forms.stand(s.form)?.answers.size, s.b.session.forms.any(), (await s.b.session.loses(screen)).composerHasText]).toEqual(
+      [[POLL], 0, false, false]);
+    // A resync that brings the form leaves what he answered of it.
     const again = await staged(), other = await opened(again);
     await other.tapOption("2");
     other.close();
-    await again.b.session.changed(change({ items: [again.form.id], snapshots: [{ ...again.form, rev: 2, seq: again.form.seq + 2, state: "resolved_elsewhere", stream: null }] }));
-    expect([again.b.session.forms.stand(again.form)?.answers.size, again.b.session.forms.any()]).toEqual([0, false]);
+    await again.b.session.changed(change({ resynced: true, items: [again.form.id, POLL], snapshots: [again.b.session.stored(again.form.id)!, again.b.session.stored(POLL)!] }));
     await settle();
+    expect([again.b.session.stream.orderedIds.length, again.b.session.forms.stand(again.form)?.answers.size, again.b.session.forms.any()]).toEqual([2, 1, true]);
   });
 
   it("aSessionAnewHoldsNoneOfThem", async () => {
@@ -599,6 +634,63 @@ describe("a Positron form (A7)", () => {
     m.refresh();
     expect([m.view.get().screen?.bar.type, m.view.get().whole, m.view.get().shown, s.b.session.forms.stand(formItem("positron", "whole"))?.answers.size]).toEqual(["loading", null, null, 0]);
     m.close(); await settle();
+  });
+
+  // The second review, finding A: the boxes of a question that takes several are kept by its words and its options' labels
+  // (item/checks.ts), which no purge touched. In a Positron form they go with what he answered; in a personal form they stand.
+  it("theBoxesOfItsQuestionOfSeveralGoAtAPurgeAndAPersonalFormsStand", async () => {
+    for (const name of ["positron", "claude"] as const) {
+      const s = await staged(name), m = await opened(s);
+      const boxes = (): string[] => s.b.session.checks.checked(m.view.get().screen!.item);
+      await m.tapOption("2");
+      await s.b.clock.advance(SETTLE_MS);
+      const asked = m.view.get().screen!.item;
+      expect([shows(m)[2], m.toggleOption("1"), m.toggleOption("3"), boxes()], name).toEqual([TOOLS, true, true, ["1", "3"]]);
+      // The page is hidden, with two boxes checked and no Next pressed, and shown again.
+      s.b.session.setVisible(false);
+      m.refresh();
+      const hidden = s.b.session.checks.checked(asked);
+      s.b.session.setVisible(true);
+      m.refresh();
+      await settle();
+      await s.b.clock.advance(SETTLE_MS);
+      if (name === "claude") {
+        // A personal form: the question he was at, his boxes as he left them.
+        expect([hidden, shows(m)[2], boxes()], name).toEqual([["1", "3"], TOOLS, ["1", "3"]]);
+      } else {
+        // A Positron form: nothing was kept of the boxes while the page was hidden; it begins again, and its question of several has no box checked.
+        expect([hidden, shows(m)[2], s.b.session.forms.any()], name).toEqual([[], PAINT, false]);
+        await m.tapOption("2");
+        await s.b.clock.advance(SETTLE_MS);
+        expect([shows(m)[2], boxes(), s.b.session.checks.cleared(m.view.get().screen!.item), await m.submitChecked(), shows(m)[2]], name).toEqual([TOOLS, [], false, null, TOOLS]);
+      }
+      m.close(); await settle();
+    }
+  });
+
+  // The second review, finding C: hera's refusal that names a question opens the form there, by the form as he pressed on it, with its
+  // text. Where the page was hidden since his press, that kept a Positron form's questions in memory again, after the purge.
+  it("aRefusalThatComesAfterAPurgeKeepsNothingOfItAgain", async () => {
+    for (const [name, hides] of [["positron", true], ["positron", false], ["claude", true]] as const) {
+      const s = await staged(name), m = await opened(s), said = name + (hides ? ", hidden" : "");
+      await answeredAll(s, m);
+      let reply: (answer: Scripted) => void = () => undefined;
+      s.b.f.on("POST", s.path, () => new Promise<Scripted>((resolve) => {
+        reply = resolve;
+      }));
+      const pressed = m.tapOption("1");
+      await settle();
+      // The write is out. The page is hidden, and hera's refusal comes then.
+      if (hides) s.b.session.setVisible(false);
+      reply({ status: 422, json: { error: { code: "invalid_choice", reason: "Not an option of this question.", args: { question: 2 }, retry_after_s: null } } });
+      expect(await pressed, said).toEqual({ type: "refused", line: "Not an option of this question.", code: "invalid_choice", question: 2 });
+      await settle();
+      // What the session keeps of the form, asked by the form with its text: of a Positron form hidden meanwhile nothing, neither an answer nor
+      // the question to open at; of any other his three answers, and the question hera named.
+      const stand = s.b.session.forms.stand(formItem(name, "whole"));
+      expect([stand?.question, stand?.answers.size], said).toEqual(name === "positron" && hides ? [1, 0] : [2, 3]);
+      m.close(); await settle();
+    }
   });
 
   // The review of this work, finding 1: under the line that the item changed the screen keeps the question it asked, and drew it again

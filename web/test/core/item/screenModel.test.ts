@@ -3365,6 +3365,40 @@ describe("the item screen's model: a question that takes several of its options"
     m.close();
   });
 
+  // The purge of Positron text (C1.6): the boxes of a question are kept by its words and its options' labels (item/checks.ts), and no
+  // purge touched them, so that a Positron question's words stayed in the page's memory while it was hidden and its boxes stood checked
+  // when he came back. They go at the purge, as its sheet's words do; a personal question's boxes are his still.
+  it("aPositronQuestionsBoxesGoWhenThePageIsHiddenAndAPersonalQuestionsStay", async () => {
+    await synced([item("c17-positron"), item("c17-poll", { context: null, select: "many" })]);
+    const text = JSON.parse(fixture("positron-text")) as { title: string; ask: string; options: ItemOption[] };
+    const sample = JSON.parse(fixture("c17-positron")) as { asker: Record<string, unknown> };
+    f.on("GET", wholeOf(POLL), whole("c17-poll", "More than one option may be chosen.", { select: "many" }));
+    f.on("GET", wholeOf(POSITRON), whole("c17-positron", "SHARD CONTEXT WORDS", { withheld: false, ask: text.ask, options: text.options, select: "many",
+      asker: { ...sample.asker, title: text.title } }));
+    session.setVisible(true);
+    const m = await opened(POSITRON);
+    await settle();
+    await clock.advance(SETTLE_MS);
+    const read = m.view.get().shown!.item, bar = m.view.get().screen!.bar;
+    expect([read.positron, read.ask, bar.type === "options" && bar.several]).toEqual([true, text.ask, true]);
+    expect([m.toggleOption("1"), m.toggleOption("2"), session.checks.checked(read)]).toEqual([true, true, ["1", "2"]]);
+    session.checks.toggle(session.stored(POLL)!, "3");
+    const told = session.checks.changes.get();
+    // Hidden, which purges: nothing is kept of the Positron question's boxes, so that the same question, were it given again, has none
+    // checked and none said to be cleared; the screens that draw boxes are told. The personal question's box stands.
+    session.setVisible(false); m.refresh();
+    await settle();
+    expect([session.checks.checked(read), session.checks.cleared(read), checked(), session.checks.changes.get()]).toEqual([[], false, ["3"], told + 1]);
+    // He comes back: the question is read whole again, no box of it is checked, and Submit sends nothing.
+    session.setVisible(true);
+    await settle();
+    await clock.advance(SETTLE_MS);
+    const again = m.view.get().shown!.item;
+    f.on("POST", "/v1/items/" + POSITRON + "/answer", { status: 202, json: ACCEPTED });
+    expect([again.ask, session.checks.checked(again), await m.submitChecked(), posts().filter((r) => r.path.endsWith("/answer")), checked()]).toEqual([text.ask, [], null, [], ["3"]]);
+    m.close(); await settle();
+  });
+
   it("submitSendsWhatIsCheckedOnceAndItsUndoBringsTheQuestionBackWithHisBoxes", async () => {
     const m = await opened(POLL);
     f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
