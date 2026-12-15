@@ -369,15 +369,17 @@ describe("what the block of the page's own notifications draws of each view (J22
   });
 
   // The lead's word of 2026-12-14: the line under the switch says in plain words that this tab stays connected in the background while
-  // the switch is on (net/listen.ts). It stands in every view, so that he reads it before he presses.
-  it("everyViewSaysThatTheTabStaysConnectedInTheBackgroundWhileTheSwitchIsOn", () => {
-    for (const view of ["off", "on", "blocked"] as const) expect(hereDrawn(view)!.says, view).toBe(SAYS);
+  // the switch is on (net/listen.ts). It stands where he can have the switch on, so that he reads it before he presses; and not under
+  // `blocked` (the review of 2026-12-15), where the tab does not stay connected and the line would say what is not so.
+  it("theLineSaysThatTheTabStaysConnectedWhereTheSwitchCanBeOnAndIsNotDrawnWhereItIsBlocked", () => {
+    for (const view of ["off", "on"] as const) expect(hereDrawn(view)!.says, view).toBe(SAYS);
+    expect(hereDrawn("blocked")!.says).toBeNull();
     expect(SAYS).toBe(L.notifyHereSays);
     expect(SAYS).toMatch(/this tab stays connected to hera in the background/);
   });
 
   it("aRefusedPermissionSaysWhereItIsAsWebPushsBlockDoesOfItsOwn", () => {
-    expect(hereDrawn("blocked")).toEqual({ view: "blocked", on: false, says: SAYS, line: "Notifications are blocked for this site in the browser's settings" });
+    expect(hereDrawn("blocked")).toEqual({ view: "blocked", on: false, says: null, line: "Notifications are blocked for this site in the browser's settings" });
     // The same sentence as web push's line of the same case, of notifications.
     expect(L.notificationsBlocked.replace(/^Notifications are/, "Web push is")).toBe(L.webPushBlocked);
     expect(L.notifyHere).toBe("Notify here while this page is open");

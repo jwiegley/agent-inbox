@@ -10581,9 +10581,11 @@ asked of hera or of a push service, and the gateway is unchanged
   nothing awaited before the question (`HereNotifier.turnOn`). The view is
   `on` only while the setting is on and the permission granted; a denied
   permission reads `blocked`, with the line `Notifications are blocked for
-  this site in the browser's settings`; under the box, in every view, the
-  line `While this is on, this tab stays connected to hera in the
-  background, so that it can tell you when something new waits.`; and a browser without
+  this site in the browser's settings`; under the box, in the views `off`
+  and `on`, the line `While this is on, this tab stays connected to hera in
+  the background, so that it can tell you when something new waits.`, and
+  not under `blocked`, where the tab does not stay connected (the review
+  of 2026-12-15; `hereDrawn`'s `says` is null there); and a browser without
   notifications or without service workers, or one that refused the page
   its registration, draws no switch (`browserHere` of `src/ports.ts`:
   `supported` is true only once the page's registration is known and can
@@ -10595,10 +10597,23 @@ asked of hera or of a push service, and the gateway is unchanged
   write out to. An item that is among the rows now and was not at the
   update before raises a notification when: the switch is on and the
   permission granted; it is not among the first rows the model was told
-  of; this device had no write out to it within the last minute
-  (`OWN_ACT_MS`: a form's next question after his answer, a row his Undo
-  gave back, one hera's refusal of his write gave back); and he is looking
-  at no page of the Inbox in this browser. A row that comes while the
+  of; this device had no write out to it within the last 5 s
+  (`OWN_ACT_MS`: a row his Undo gave back, one hera's refusal of his
+  write gave back, one that returns as he looks away from his press); and
+  he is looking at no page of the Inbox in this browser. The window was
+  60 s until the review of 2026-12-15: a session that asks again 40 s
+  after his Reply makes the same item a row again, and at 60 s that
+  raised nothing. It runs from the update in which the write is let go,
+  so an answer the outbox holds is his for as long as it is out. The
+  writes that mark their item (the flow's `sending` and `queued`, by
+  `TrackedWrite.marks` and `marksOf` of `src/core/item/answerFlow.ts`): an
+  answer (a tap, a swipe, a form's Submit, an answer in the outbox), a
+  Reply and a No-then-chat on a question, Mark read, Not a question, a
+  batch's Mark read, Drop, and a chat's Done for now; an Undo lets the
+  mark go in the update that gives the row back. A chat's own message
+  marks nothing (`#trackMessage`), nor do More, Digest, Mark unread and
+  `D-n undo`: the chat that is a row again at its session's reply was new
+  at 60 s too, and a row those bring back is new. A row that comes while the
   engine is `live` raises at once, ONE notification of its own.
 - *A catch-up's rows raise when the round ends.* A row that the sync after
   a lost connection brings, or the sync after the page was hidden, is
@@ -10636,7 +10651,15 @@ asked of hera or of a push service, and the gateway is unchanged
   tab learned of no row. While the view is `on`, read again as the page
   goes hidden (`InboxApp.#listen`: the switch and the browser's permission,
   so a permission withdrawn since his press is found then), a hidden page
-  follows the stream by a listener of its own (`src/core/net/listen.ts`):
+  follows the stream by a listener of its own, begun as a shown page goes
+  hidden and as a page opens hidden, and at no other moment: where the
+  switch is turned on in another tab in the middle of this page's hiding,
+  the shared cache's cursor may have moved since this page's rows were
+  last said, a row between would be raised as new, and so the page
+  listens from its next hiding (the review of 2026-12-15). A permission
+  withdrawn while it listens is read again at the next item the stream
+  brings (`HereNotifier.listed`), the view reads `blocked`, and the stream
+  is given up then. The listener is `src/core/net/listen.ts`:
   one signed `GET /v1/stream` from the cache's cursor, by the same reader
   the engine uses (`followStream`), asked again after reconnect.ts's
   delays, given up at a 410 or a 403 until the next hiding, and never
@@ -10696,7 +10719,11 @@ asked of hera or of a push service, and the gateway is unchanged
   raised it (`by: "page"`), which the handler does not read: by that mark
   the page closes its own notifications and never a push's card.
 - *Taken away.* When its item is a row no more, answered here or elsewhere
-  or gone; when he opens the item (`InboxSession.markOpened`); each time
+  or gone; when its item turns Positron while it is a row still (the
+  notifier keeps each row's `positron` beside its tag: a card raised with
+  a personal item's words does not outlive the turn, and one raised after
+  it is made of the newest item held, `#latest`, never of the item as it
+  came); when he opens the item (`InboxSession.markOpened`); each time
   hera is heard anew, for items that are rows no longer, since a page
   loaded anew holds no memory of what the page before it raised; and every
   one of them when the switch is turned off.

@@ -55,7 +55,7 @@ test.beforeEach(() => {
 // The switch's label, the line of a refused permission, and the two fixed lines of a Positron item's notification.
 const LABEL = "Notify here while this page is open";
 const BLOCKED = "Notifications are blocked for this site in the browser's settings";
-// The line under the switch, in every view: what it costs while it is on.
+// The line under the switch, wherever it can be on: what it costs while it is on. Not drawn where the permission is refused.
 const SAYS = "While this is on, this tab stays connected to hera in the background, so that it can tell you when something new waits.";
 const FIXED_TITLE = "Agent inbox", POSITRON_ITEM = "Positron item";
 // A notification's tag (C7.1).
@@ -135,6 +135,7 @@ test("theSwitchIsOffUntilHePressesItAsksFromThePressAndIsKeptForTheBrowser", asy
     drawings += 1;
     await expect(block(page)).toHaveAttribute("data-view", "blocked", { timeout: LIVE_WAIT_MS });
     await expect(page.getByTestId("notify-here-line")).toHaveText(BLOCKED);
+    await expect(page.getByTestId("notify-here-says")).toHaveCount(0);
     await box(page).click();
     await expect(block(page)).toHaveAttribute("data-view", "blocked");
     await expect(box(page)).not.toBeChecked();

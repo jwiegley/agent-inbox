@@ -1977,7 +1977,7 @@ export const webPushBlocked = "Web push is blocked for this site in the browser'
 // turns it on (core/notifyHere.ts). Neither it nor the three after it is in Lines.swift.
 export const notifyHere = "Notify here while this page is open";
 
-// Under that checkbox: what the switch costs, in his terms. While it is on, a hidden tab still follows hera's stream, by which alone it can
+// Under that checkbox, where the browser lets him have it on: what the switch costs, in his terms. While it is on, a hidden tab still follows hera's stream, by which alone it can
 // tell him of a row that comes while he is elsewhere (the lead's word of 2026-12-14; net/listen.ts).
 export const notifyHereSays = "While this is on, this tab stays connected to hera in the background, so that it can tell you when something new waits.";
 
