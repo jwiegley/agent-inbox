@@ -1,6 +1,8 @@
 // The page's own notifications, in Settings (J224; core/notifyHere.ts): the
-// checkbox `Notify here while this page is open` and, where the browser
-// refuses the permission, the line that says so. A browser with no
+// checkbox `Notify here while this page is open`, under it the line that
+// says what the switch does while it is on, that this tab stays connected
+// in the background, and, where the browser refuses the permission, the
+// line that says so. A browser with no
 // notifications or no service worker has no block.
 //
 // Whether the switch is on and what a tap does are the session's model's
@@ -22,6 +24,9 @@ import { hereDrawn } from "../../core/settings/screen";
 import type { HereDrawn } from "../../core/settings/screen";
 import { signalOf } from "../cells";
 
+// The id by which the box names the line that says what it does.
+const SAYS_ID = "settings-notify-here-says";
+
 export interface NotifyHereBlockProps {
   // The block, as core drew it of the model.
   drawn: HereDrawn;
@@ -33,13 +38,14 @@ export function NotifyHereBlock({ drawn, onToggle }: NotifyHereBlockProps): VNod
   return (
     <section class="setting" data-testid="notify-here" data-view={drawn.view}>
       <label class="settings-check">
-        <input type="checkbox" class="check" data-testid="notify-here-toggle" checked={drawn.on}
+        <input type="checkbox" class="check" data-testid="notify-here-toggle" checked={drawn.on} aria-describedby={SAYS_ID}
           onChange={(event) => {
             onToggle();
             event.currentTarget.checked = drawn.on;
           }} />
         <span>{L.notifyHere}</span>
       </label>
+      <p class="field-status" id={SAYS_ID} data-testid="notify-here-says">{drawn.says}</p>
       <div role="status">
         {drawn.line !== null && <p class="quote" data-tone="attention" data-testid="notify-here-line">{drawn.line}</p>}
       </div>

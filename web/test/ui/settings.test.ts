@@ -496,7 +496,17 @@ describe("the block of the page's own notifications (J224)", () => {
       expect([box.tag, box.props.type, box.props.class, box.props.checked, label!.props.class, textOf(label!)], view).toEqual(["input", "checkbox", "check", on, "settings-check",
         "Notify here while this page is open"]);
     }
-    expect(ids(blockOf("on").nodes)).toEqual(["notify-here", "notify-here-toggle"]);
+    expect(ids(blockOf("on").nodes)).toEqual(["notify-here", "notify-here-toggle", "notify-here-says"]);
+  });
+
+  // The line under the box, in every view: that this tab stays connected in the background while the switch is on. The box names it.
+  it("theLineUnderTheBoxSaysThatTheTabStaysConnectedAndTheBoxIsDescribedByIt", () => {
+    for (const view of ["off", "on", "blocked"] as const) {
+      const { nodes } = blockOf(view);
+      const says = byTestId(nodes, "notify-here-says"), box = byTestId(nodes, "notify-here-toggle");
+      expect([says.tag, says.props.class, textOf(says), box.props["aria-describedby"] === says.props.id], view).toEqual(["p", "field-status",
+        "While this is on, this tab stays connected to hera in the background, so that it can tell you when something new waits.", true]);
+    }
   });
 
   it("aRefusedPermissionIsSaidInTheBlocksStatusAndNoOtherViewHasALine", () => {

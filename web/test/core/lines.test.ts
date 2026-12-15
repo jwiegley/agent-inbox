@@ -341,6 +341,7 @@ const constants: [string, string][] = [
   // John's word of 2026-12-14 (J224): the switch of the notifications a loaded page raises by itself, its line where the browser refuses the
   // permission, and the title of the notification of a Positron item, which is a push card's (sw/push.ts). The words are this client's.
   ["notifyHere", "Notify here while this page is open"],
+  ["notifyHereSays", "While this is on, this tab stays connected to hera in the background, so that it can tell you when something new waits."],
   ["notificationsBlocked", "Notifications are blocked for this site in the browser's settings"],
   ["notificationTitle", "Agent inbox"],
 ];

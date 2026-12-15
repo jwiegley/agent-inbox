@@ -1939,8 +1939,12 @@ export const webPushBlocked = "Web push is blocked for this site in the browser'
 
 // John's word of 2026-12-14 (J224): "I also want you to use browser notifications so that when that page is loaded and running in Firefox, I
 // will receive notifications about new inbox entries when they appear". The setting that has a page of this browser raise them, off until he
-// turns it on (core/notifyHere.ts). Neither it nor the two after it is in Lines.swift.
+// turns it on (core/notifyHere.ts). Neither it nor the three after it is in Lines.swift.
 export const notifyHere = "Notify here while this page is open";
+
+// Under that checkbox: what the switch costs, in his terms. While it is on, a hidden tab still follows hera's stream, by which alone it can
+// tell him of a row that comes while he is elsewhere (the lead's word of 2026-12-14; net/listen.ts).
+export const notifyHereSays = "While this is on, this tab stays connected to hera in the background, so that it can tell you when something new waits.";
 
 // In that setting's place where the browser refuses the permission: web push's line of the same case (webPushBlocked), of notifications.
 export const notificationsBlocked = "Notifications are blocked for this site in the browser's settings";

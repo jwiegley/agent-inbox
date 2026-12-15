@@ -360,14 +360,24 @@ describe("the quick replies' editor (the addendum, section 8)", () => {
 
 // J224: the switch of the notifications the page raises by itself (core/notifyHere.ts).
 describe("what the block of the page's own notifications draws of each view (J224)", () => {
+  const SAYS = "While this is on, this tab stays connected to hera in the background, so that it can tell you when something new waits.";
+
   it("anUnsupportedBrowserHasNoBlockAndTheBoxIsOnOnlyWhereThePageRaisesThem", () => {
     expect(hereDrawn("unsupported")).toBeNull();
-    expect(hereDrawn("off")).toEqual({ view: "off", on: false, line: null });
-    expect(hereDrawn("on")).toEqual({ view: "on", on: true, line: null });
+    expect(hereDrawn("off")).toEqual({ view: "off", on: false, says: SAYS, line: null });
+    expect(hereDrawn("on")).toEqual({ view: "on", on: true, says: SAYS, line: null });
+  });
+
+  // The lead's word of 2026-12-14: the line under the switch says in plain words that this tab stays connected in the background while
+  // the switch is on (net/listen.ts). It stands in every view, so that he reads it before he presses.
+  it("everyViewSaysThatTheTabStaysConnectedInTheBackgroundWhileTheSwitchIsOn", () => {
+    for (const view of ["off", "on", "blocked"] as const) expect(hereDrawn(view)!.says, view).toBe(SAYS);
+    expect(SAYS).toBe(L.notifyHereSays);
+    expect(SAYS).toMatch(/this tab stays connected to hera in the background/);
   });
 
   it("aRefusedPermissionSaysWhereItIsAsWebPushsBlockDoesOfItsOwn", () => {
-    expect(hereDrawn("blocked")).toEqual({ view: "blocked", on: false, line: "Notifications are blocked for this site in the browser's settings" });
+    expect(hereDrawn("blocked")).toEqual({ view: "blocked", on: false, says: SAYS, line: "Notifications are blocked for this site in the browser's settings" });
     // The same sentence as web push's line of the same case, of notifications.
     expect(L.notificationsBlocked.replace(/^Notifications are/, "Web push is")).toBe(L.webPushBlocked);
     expect(L.notifyHere).toBe("Notify here while this page is open");

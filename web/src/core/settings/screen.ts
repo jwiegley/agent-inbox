@@ -411,11 +411,13 @@ export function pushTurnsOff(view: PushView): boolean {
 
 // What the block of the page's own notifications draws of its model (J224;
 // core/notifyHere.ts): the view's name, which the block says of itself;
-// whether the checkbox `Notify here while this page is open` is on; and the
-// block's one line.
+// whether the checkbox `Notify here while this page is open` is on; what the
+// switch does while it is on, said under the box in every view, so that he
+// reads it before he presses; and the block's one line.
 export interface HereDrawn {
   view: HereView;
   on: boolean;
+  says: string;
   line: string | null;
 }
 
@@ -429,9 +431,9 @@ export interface HereDrawn {
 export function hereDrawn(view: HereView): HereDrawn | null {
   switch (view) {
     case "unsupported": return null;
-    case "blocked": return { view, on: false, line: L.notificationsBlocked };
-    case "off": return { view, on: false, line: null };
-    case "on": return { view, on: true, line: null };
+    case "blocked": return { view, on: false, says: L.notifyHereSays, line: L.notificationsBlocked };
+    case "off": return { view, on: false, says: L.notifyHereSays, line: null };
+    case "on": return { view, on: true, says: L.notifyHereSays, line: null };
   }
 }
 
