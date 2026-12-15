@@ -36,7 +36,8 @@ where another's holds the choice. Its checks are `_check_form`'s, in `_check_ite
 be a form that says its questions and is not at its review; `from` its step and `digest` the form's own, a mismatch
 of either `item_changed` and not counted toward the breaker; and each answer one that its question takes
 (`_fitting`), his own words by the checks of a Reply's to a session's own question. What is accepted is kept in the
-answer's row alone, each typed answer as the line that will be typed; the item's `answer` names no option and
+answer's row alone, each typed answer as the line that will be typed, and only while the answer may still be
+entered: once it has ended, its words leave the row (`receipts.forget_words`). The item's `answer` names no option and
 carries no word, and the record keeps a typed answer as its hash (`_recorded_body`). Its applier is the answer's own,
 which hands the `form` on with the answer (`executors.nativeform.send_form`).
 
@@ -150,6 +151,7 @@ from agent_inbox.vocab import (ANSWER_IN_PANE, EDITOR_HOLDS, EDITOR_OPEN, FORM_L
 from agent_inbox.withdrawal import OPEN_ROWS, steward_outcome
 
 ANSWER_PATHS = ("screen", "swipe", "keyboard")  # C3.3: where on the device the answer was given
+FORM_PATHS = ("screen", "keyboard")  # C8.30: and the answer of a whole form, which no swipe gives
 CONDITION_MOST = 300  # C3.3: a steward's condition is one line of at most 300 characters
 READ_REASONS = ("read", "noise")  # C3.3: Mark read, and Not a question (§6.10)
 READ_BATCH_MOST = 200  # C3.3: the most notices that one batch marks read
@@ -454,8 +456,10 @@ def _given(body: dict) -> dict:
     check (`_check_item`).
 
     The answer of a whole form (C8.30) gives `form` in the place of both, which are then null: `{"from", "digest",
-    "answers"}` and nothing else (`_form_given`), with `condition` null and `outbox` false, since such an answer
-    never waits in the outbox. Anything else beside a `form`, or a `form` in any other shape: `malformed`. Whether
+    "answers"}` and nothing else (`_form_given`), with `condition` null, `outbox` false, since such an answer
+    never waits in the outbox, and `path` `screen` or `keyboard`, since it is given by a press or a key on the
+    form's own screen and never by a swipe. Anything else beside a `form`, or a `form` in any other shape:
+    `malformed`. Whether
     the item is a form that says its questions, and whether each answer fits its question, is the item's check
     (`_check_form`)."""
     answer_id, choice, condition = body.get("answer_id"), body.get("choice"), body.get("condition")
@@ -463,7 +467,8 @@ def _given(body: dict) -> dict:
     outbox, path, form = body.get("outbox"), body.get("path"), body.get("form")
     several = (choice is None and isinstance(choices, list) and bool(choices)
                and all(isinstance(key, str) for key in choices))
-    whole = form is not None and choice is None and choices is None and condition is None and outbox is False
+    whole = (form is not None and choice is None and choices is None and condition is None and outbox is False
+             and path in FORM_PATHS)
     if not (isinstance(answer_id, str) and ids.UUID4.fullmatch(answer_id)
             and (whole or (form is None and (several or (isinstance(choice, str) and choices is None))))
             and (condition is None or isinstance(condition, str)) and isinstance(digest, str)
@@ -711,9 +716,9 @@ def _check_form(ctx: Context, item: dict | None, given: dict, row: RouterRow | N
     the form's own (`model.form_digest`), each `item_changed` and neither counted, so that no check that this
     answer adds can trip the breaker. The answers (7): as many as the questions from `from` on, else `malformed`;
     and each as its question takes it (`_fitting`), else the refusal that such an answer to that question alone
-    has, with `question`, the question's number from 1. The path (8): the answer's level is the highest of the
-    questions that it answers, and one that is not routine refuses `swipe` (`risky_path`); from the outbox it is
-    `malformed` already (`_given`)."""
+    has, with `question`, the question's number from 1. The path (8) refuses nothing here: by a swipe and from
+    the outbox such an answer is `malformed` already (`_given`), whatever its questions' risk. Its level, which
+    its rate is counted by, is the highest of the questions that it answers."""
     _check_open(ctx, item, row, files, now)
     mark = item["marks"]["needs_pane"]
     if mark is not None:
@@ -734,8 +739,6 @@ def _check_form(ctx: Context, item: dict | None, given: dict, row: RouterRow | N
                for number, (question, answer) in enumerate(zip(asked, whole["answers"]), whole["from"])]
     level = max((question["risk"] for question in asked),
                 key=lambda one: _LEVELS.index(one) if one in _LEVELS else len(_LEVELS))
-    if level != "routine" and given["path"] == "swipe":
-        raise GatewayError("risky_path")
     return {**whole, "answers": answers}, level
 
 
@@ -918,7 +921,8 @@ def _accept(ctx: Context, request: web.Request, device_id: str, item: dict, give
     and a steward's condition, never an item's text (§12.9).
 
     The answer of a whole form (C8.30), `given["form"]` as its checks made it: its answers are kept in its row of
-    `answers` alone, with what its applier sends, until they are entered, and the item's `answer` names no option
+    `answers` alone, with what its applier sends, while it may still be entered (`receipts.record_receipt` takes
+    his words out of the row with the receipt that ends it), and the item's `answer` names no option
     and carries no word of his. Its record keeps the body as it was signed only where no answer of it is his own
     words; where one is, the body with each such `text` replaced by the SHA-256 of its UTF-8, in lowercase hex, and
     `text_sha256` true beside it, so that the audit holds no word of his: that body's digest is then not the

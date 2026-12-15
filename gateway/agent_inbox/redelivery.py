@@ -55,7 +55,7 @@ from typing import TYPE_CHECKING
 from agent_inbox.audit import append_audit, audit_body
 from agent_inbox.lifecycle import close, delivering, reopen, stream_of
 from agent_inbox.logrule import log_event
-from agent_inbox.receipts import holds_answer, new_receipt, record_receipt, with_receipt
+from agent_inbox.receipts import forget_words, holds_answer, new_receipt, record_receipt, with_receipt
 from agent_inbox.shape import escapes
 from agent_inbox.model import answer_key, answers_whole
 from agent_inbox.shape.pages import shape_pipe
@@ -256,6 +256,8 @@ def returned(ctx: "Context", item: dict, now: float) -> None:
         if wait is None:
             return
         _save(ctx.db, waits)
+        # Kept for no further try, though its receipt stands: a whole form's words leave its row (C8.30)
+        forget_words(ctx.db, wait["device_id"], wait["answer_id"])
         # He is told once that the tries ended (C7.8): by the notice where it fell due, and else by the question
         # itself, which arrives again as it comes back, with its line in its body (`notify.compose`)
         told = wait.get("notice") is not None and ctx.db.execute(
@@ -328,6 +330,7 @@ def reanswer(ctx: "Context", notice_id: str, sig: dict, now: float) -> dict:
         waits.pop(item_id, None)
         _save(ctx.db, waits)
         _clear(ctx, notice_id, now)
+        forget_words(ctx.db, wait["device_id"], wait["answer_id"])  # he answers differently: the old words go
         put_item(ctx.db, reopen(item, returned=item["marks"]["returned"]), now, ctx.tag_key)
         append_audit(ctx.db, audit_body(AUDIT_ACT, now, request_sig=sig, device_id=sig["device_id"], target=item_id,
                                         answer_id=wait["answer_id"], verdict="reanswer"), now)
