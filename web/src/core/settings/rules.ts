@@ -88,14 +88,14 @@ export function fullSwipeTripLine(settings: Settings): string | null {
   return L.fullSwipeTripped(corrected, answers);
 }
 
-// Whether `a` and `b` are the same settings: each of the nine keys the same,
+// Whether `a` and `b` are the same settings: each of the ten keys the same,
 // and the quick replies the same texts in the same order. The session asks it
 // of the record the store held and the one it writes, so that only a write
 // that changed the record is told to the other tabs.
 export function sameSettings(a: Settings, b: Settings): boolean {
   return a.hold_seconds === b.hold_seconds && a.full_swipe === b.full_swipe && a.double_hold === b.double_hold
     && a.full_swipe_tripped_at === b.full_swipe_tripped_at && a.full_swipe_trip_corrected === b.full_swipe_trip_corrected
-    && a.full_swipe_trip_answers === b.full_swipe_trip_answers && a.theme === b.theme && a.why_question === b.why_question
+    && a.full_swipe_trip_answers === b.full_swipe_trip_answers && a.theme === b.theme && a.why_question === b.why_question && a.notify_here === b.notify_here
     && a.quick_replies.length === b.quick_replies.length && a.quick_replies.every((reply, at) => reply === b.quick_replies[at]);
 }
 
