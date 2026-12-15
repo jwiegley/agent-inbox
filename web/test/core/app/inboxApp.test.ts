@@ -585,15 +585,25 @@ describe("the start (7.3, 7.4)", () => {
       await settle();
       await clock.advance(60_000);
       expect([streams[1]!.cancelled, since(), clock.pending]).toEqual([true, ["/v1/stream?after=1001"], 0]);
-      // Turned on again while hidden, it listens again.
+      // Turned on again while hidden, as in another tab: it does NOT begin to listen in the middle of its hiding (the review of
+      // 2026-12-15). The shared cache's cursor may have been moved by that tab's engine since this page's rows were last said, and a row
+      // that came between would be raised as new. It listens from its next hiding.
       await session.saveSettings({ ...session.settings.get(), notify_here: true });
       await settle();
-      expect([since(), streams[2]!.cancelled]).toEqual([["/v1/stream?after=1001", "/v1/stream?after=1001"], false]);
+      await clock.advance(60_000);
+      expect([session.notify?.view.get(), since(), clock.pending]).toEqual(["on", ["/v1/stream?after=1001"], 0]);
+      app.setVisible(true);
+      await settle();
+      const shown = since().length;
+      app.setVisible(false);
+      await settle();
+      expect([since().slice(shown), streams.at(-1)!.cancelled]).toEqual([["/v1/stream?after=1001"], false]);
       // The page is on its way out: the unload would cut the request, so it is given up first, and none is begun.
+      const listening = streams.at(-1)!, calls = since().length;
       app.leaving();
       await settle();
       await clock.advance(60_000);
-      expect([streams[2]!.cancelled, since().length, clock.pending]).toEqual([true, 2, 0]);
+      expect([listening.cancelled, since().length, clock.pending]).toEqual([true, calls, 0]);
       // A page whose pairing ends while it listens gives the stream up with the rest: here its database is taken by a later build's tab.
       app.setVisible(true);
       await settle();
@@ -633,6 +643,123 @@ describe("the start (7.3, 7.4)", () => {
       await settle();
       expect(here.raised).toEqual([decodeItem(parseJson(fixture("clio-notice"))).tag]);
       expect([await cache.cursor(), app.session.get()?.stream.orderedIds]).toEqual([1001, [POLL]]);
+    });
+
+    // The review of 2026-12-15, its finding 4: the permission is read as the page goes hidden and at his press. Withdrawn in the browser
+    // while the page listens, it is read again at the next item the stream brings: nothing is raised, the switch reads blocked, and the
+    // stream, which was open for the notifications alone, is given up then and not at the next hiding.
+    it("aPermissionWithdrawnWhileItListensEndsTheListeningAtTheNextItemAndRaisesNothing", async () => {
+      const here = browser();
+      const app = await liveWith(here.port, true);
+      const session = app.session.get()!;
+      app.setVisible(false);
+      await settle();
+      streams[1]!.push(COUNTS_FRAME + sseOf(itemEvent(1002, "prose-yesno")));
+      await settle();
+      const came = decodeItem(parseJson(fixture("prose-yesno")));
+      expect([here.raised, session.notify?.view.get(), streams[1]!.cancelled]).toEqual([[came.tag], "on", false]);
+      here.permit("denied");
+      streams[1]!.push(sseOf(itemEvent(1003, "clio-notice")));
+      await settle();
+      await clock.advance(120_000);
+      expect([here.raised, session.notify?.view.get(), streams[1]!.cancelled, since(), clock.pending]).toEqual([[came.tag], "blocked", true, ["/v1/stream?after=1001"], 0]);
+      // Shown again, it is the page it is today; given back in the browser, the next hiding listens again.
+      f.on("GET", "/v1/sync", page({ events: [itemEvent(1002, "prose-yesno"), itemEvent(1003, "clio-notice")], next: 1003, head: 1003 }));
+      app.setVisible(true);
+      await settle();
+      expect([app.syncState.get(), here.raised, faults]).toEqual([{ name: "live" }, [came.tag], []]);
+      here.permit("granted");
+      const calls = since().length;
+      app.setVisible(false);
+      await settle();
+      expect([since().slice(calls), session.notify?.view.get()]).toEqual([["/v1/stream?after=1003"], "on"]);
+    });
+
+    // The review's missing case of order: as the page is shown the listener's stream is given up BEFORE the engine is told of the
+    // showing, so that the engine's first word, and the sync it asks, never stand beside a stream of the listener's that still tells
+    // rows. The order is read at the engine's first word of the showing. What follows from the listening's end is held beside it: the
+    // engine's sync is a catch-up to the notifier, even where the listener's first stream had not ended its replay, whose round raises
+    // nothing, and five rows the listener never saw raise ONE card of their count.
+    it("shownAgainTheListeningIsEndedBeforeTheEngineIsToldSoThatItsSyncIsACatchUp", async () => {
+      const here = browser();
+      const app = await liveWith(here.port, true);
+      app.setVisible(false);
+      await settle();
+      expect(streams[1]!.cancelled).toBe(false);
+      const order: string[] = [];
+      // The engine's first word of the showing, said as it is told of it, and its request, which follows.
+      const unsubscribe = app.syncState.subscribe((state) => void order.push("the engine says " + state.name + " with the listener's stream " + (streams[1]!.cancelled ? "given up" : "open")));
+      f.on("GET", "/v1/sync", () => {
+        order.push("the sync is asked with the listener's stream " + (streams[1]!.cancelled ? "given up" : "open"));
+        return page({ events: [1, 2, 3, 4, 5].map((n) => itemEvent(1001 + n, "prose-yesno", { id: "qna:4a5b6c7d8e0" + n, tag: "4a5b6c7d8e9f000" + n })), next: 1006, head: 1006 });
+      });
+      app.setVisible(true);
+      order.push("shown, the listener's stream is " + (streams[1]!.cancelled ? "given up" : "open"));
+      // An item that comes in the very moment of the showing, on the stream the listener had: a stopped listener tells none of it.
+      streams[1]!.push(sseOf(itemEvent(1002, "clio-notice")));
+      await settle();
+      unsubscribe();
+      expect(order.slice(0, 3)).toEqual(["the engine says syncing with the listener's stream given up", "shown, the listener's stream is given up",
+        "the sync is asked with the listener's stream given up"]);
+      expect([here.raised, [...here.standing.values()], app.syncState.get(), app.session.get()?.stream.orderedIds.length, faults]).toEqual([["inbox-caught-up"],
+        [{ title: "Agent inbox", body: "5 new items are waiting", tag: "inbox-caught-up", data: { path: "/stream", by: "page" } }], { name: "live" }, 6, []]);
+    });
+
+    // The review's missing case: hidden, shown and hidden again with nothing between. One stream of the listener's is open at the end,
+    // every other is given up, and a row is raised once.
+    it("hiddenShownAndHiddenAgainAtOnceItListensOnOneStreamAndRaisesARowOnce", async () => {
+      const here = browser();
+      const app = await liveWith(here.port, true);
+      const came = decodeItem(parseJson(fixture("prose-yesno")));
+      for (const settled of [false, true]) {
+        const from = streams.length;
+        app.setVisible(false);
+        if (settled) await settle();
+        app.setVisible(true);
+        if (settled) await settle();
+        app.setVisible(false);
+        await settle();
+        await clock.advance(5_000);
+        const open = streams.slice(from).filter((body) => !body.cancelled);
+        expect([open.length, app.syncState.get()], settled ? "settled between" : "at once").toEqual([1, { name: "hidden" }]);
+        // Every open stream is told the row, were there more than one: it is raised once.
+        const before = here.raised.length;
+        for (const body of open) body.push(COUNTS_FRAME + sseOf(itemEvent(settled ? 1004 : 1002, "prose-yesno", { rev: settled ? 4 : 2 })));
+        await settle();
+        expect(here.raised.slice(before), settled ? "settled between" : "at once").toEqual([came.tag]);
+        // It leaves again, so that the next round's is a row anew; and the page is shown, its sync finding the same.
+        for (const body of open) body.push(sseOf(itemEvent(settled ? 1005 : 1003, "prose-yesno", { stream: null, state: "answered" })));
+        await settle();
+        expect([...here.standing.keys()]).toEqual([]);
+        const head = settled ? 1005 : 1003;
+        f.on("GET", "/v1/sync", page({ events: [itemEvent(head, "prose-yesno", { stream: null, state: "answered" })], next: head, head }));
+        app.setVisible(true);
+        await settle();
+        expect([app.syncState.get(), streams.slice(from).filter((body) => !body.cancelled).length, faults]).toEqual([{ name: "live" }, 1, []]);
+      }
+      expect(here.raised).toEqual([came.tag, came.tag]);
+    });
+
+    // The review's missing case: hera refuses the listener's stream with a 401 or a 429. It is asked again at the delays that climb to
+    // the bound of thirty seconds (the review's finding 6, which stands), nothing is raised, and hera is asked nothing else: no sync, no
+    // pairing call, and the pairing stands.
+    it("a401AndA429FromTheListenersStreamAreAskedAgainAtTheBoundAndNothingElseIsAsked", async () => {
+      for (const refused of [{ status: 401, json: refusal("bad_signature", "The request's signature was not taken.") },
+        { status: 429, json: { error: { code: "rate_limited", reason: "Too many requests: wait 60 s.", args: {}, retry_after_s: 60 } } }]) {
+        await setUp();
+        const here = browser();
+        const app = await liveWith(here.port, true);
+        f.on("GET", "/v1/stream", refused);
+        app.setVisible(false);
+        await settle();
+        for (const wait of [1_000, 2_000, 4_000, 8_000, 16_000, 30_000, 30_000, 30_000]) await clock.advance(wait);
+        expect(since(), String(refused.status)).toEqual(new Array(9).fill("/v1/stream?after=1001"));
+        await clock.advance(29_999);
+        expect(since(), String(refused.status)).toHaveLength(9);
+        await clock.advance(1);
+        expect(since(), String(refused.status)).toHaveLength(10);
+        expect([here.raised, app.phase.get(), app.syncState.get(), app.session.get()?.notify?.view.get(), faults], String(refused.status)).toEqual([[], "paired", { name: "hidden" }, "on", []]);
+      }
     });
   });
 

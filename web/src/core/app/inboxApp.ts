@@ -528,12 +528,13 @@ export class InboxApp {
     // A page that is shown was not unloaded, whatever it was told on its way to the background.
     if (visible) this.#leaving = false;
     // A page that is shown listens no longer: the engine's own sync and stream say everything from here (`#listen`).
-    if (visible && this.#inForce !== null) this.#listen(this.#inForce);
+    if (visible && this.#inForce !== null) this.#listen(this.#inForce, false);
     // The session first, so that a change the engine reports as it starts finds the page visible.
     this.#inForce?.session.setVisible(visible);
     this.#inForce?.engine.setVisible(visible);
-    // A page that is hidden, the engine's stream given up, listens where its own notifications are on.
-    if (!visible && this.#inForce !== null) this.#listen(this.#inForce);
+    // A page that is hidden, the engine's stream given up, listens where its own notifications are on: begun as it goes hidden, by a
+    // page that was shown until now, and at no other moment of its hiding.
+    if (!visible && this.#inForce !== null) this.#listen(this.#inForce, was);
     if (visible && this.#inForce === null) void this.#follow();
     if (visible && this.phase.get() !== "starting") void this.pairing.resume();
     this.pairing.wake();
@@ -551,7 +552,16 @@ export class InboxApp {
   // listening is ended before the engine begins again, and begun after the
   // engine has given its stream up, so the two never run together. The
   // session is told when one ends (`peekEnded`).
-  #listen(inForce: InForce): void {
+  //
+  // A listening begins only where `mayBegin` says so: as the page goes
+  // hidden, and as a page opens hidden. Never in the middle of a hiding, as
+  // where the switch is turned on in another tab meanwhile: the listener
+  // would start from the cursor of the shared cache, which that tab's engine
+  // has moved since this page's rows were last said, and a row that came in
+  // between, unknown here, would be raised as new at its next event (the
+  // review of 2026-12-15). Such a page listens from its next hiding. One
+  // that listens goes on, and is ended as soon as it may listen no longer.
+  #listen(inForce: InForce, mayBegin: boolean): void {
     const { listener, session } = inForce;
     if (listener === null) return;
     let on = false;
@@ -561,8 +571,9 @@ export class InboxApp {
       on = notify !== null && notify.view.get() === "on";
     }
     if (on) {
+      if (listener.listening || !mayBegin) return;
       // Told as the listening begins, not as each of its streams does: only its first stream's replay raises nothing.
-      if (!listener.listening) session.peekBegan();
+      session.peekBegan();
       listener.start();
     } else if (listener.listening) {
       listener.stop();
@@ -636,7 +647,7 @@ export class InboxApp {
   leaving(): void {
     this.#leaving = true;
     // Nor does a page on its way out listen to the stream: the unload would cut that request too.
-    if (this.#inForce !== null) this.#listen(this.#inForce);
+    if (this.#inForce !== null) this.#listen(this.#inForce, false);
     if (this.#lookTimer !== null) this.#fn.clearTimeout(this.#lookTimer);
     this.#lookTimer = null;
     if (this.#aloneTimer !== null) this.#fn.clearTimeout(this.#aloneTimer);
@@ -944,7 +955,7 @@ export class InboxApp {
       // The switch of the page's own notifications, or the browser's permission as the session last read it, changed: a hidden page begins
       // to listen, or listens no longer.
       ...(session.notify === null ? [] : [session.notify.view.subscribe(() => {
-        if (this.#inForce === inForce) this.#listen(inForce);
+        if (this.#inForce === inForce) this.#listen(inForce, false);
       })]),
       engine.state.subscribe((state) => {
         this.syncState.set(state);
@@ -988,7 +999,7 @@ export class InboxApp {
     session.setVisible(this.#visible);
     engine.setVisible(this.#visible);
     // A page that opens hidden listens where its own notifications are on, as one that goes hidden does.
-    this.#listen(inForce);
+    this.#listen(inForce, true);
   }
 
   // The active key and its device's summary; null when the page keeps no

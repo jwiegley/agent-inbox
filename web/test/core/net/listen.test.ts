@@ -212,6 +212,31 @@ describe("a hidden page's listener (J224)", () => {
     waiting.stop();
   });
 
+  // The review of 2026-12-15, its finding 6, which stands as built: a 401, a 429 and a 5xx are waited out by the same delays that
+  // climb to thirty seconds, and the wait hera names on a 429 is not read. Nothing is told, and nothing but the stream is asked.
+  it("a401A429AndA503AreAskedAgainByTheDelaysThatClimbToTheBoundAndTellNothing", async () => {
+    for (const refused of [{ status: 401, json: refusal("bad_signature", "The request's signature was not taken.") },
+      { status: 429, json: { error: { code: "rate_limited", reason: "Too many requests: wait 60 s.", args: {}, retry_after_s: 60 } } },
+      { status: 503, text: "" }]) {
+      f = new ScriptedFetch();
+      f.on("GET", STREAM, refused);
+      const one = listenerOf();
+      one.start();
+      await settle();
+      for (const [wait, count] of [[1_000, 2], [2_000, 3], [4_000, 4], [8_000, 5], [16_000, 6], [30_000, 7], [30_000, 8], [30_000, 9]] as const) {
+        await clock.advance(wait - 1);
+        expect(asked(), refused.status + " " + wait).toHaveLength(count - 1);
+        await clock.advance(1);
+        expect(asked(), refused.status + " " + wait).toHaveLength(count);
+      }
+      expect([told, new Set(asked()), f.requests.every((request) => request.method === "GET" && request.path === STREAM), one.listening], String(refused.status))
+        .toEqual([[], new Set(["after=1001"]), true, true]);
+      one.stop();
+      await settle();
+      expect(clock.pending).toBe(0);
+    }
+  });
+
   it("stoppedItReportsNothingMoreAndLeavesNoTimer", async () => {
     listener.start();
     await settle();
