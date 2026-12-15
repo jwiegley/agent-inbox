@@ -31,9 +31,10 @@ import type { Item, ItemOption } from "../src/core/wire/item";
 import { expect, pairIn, test } from "./fixtures";
 import { digestOf, HEX64, itemOf } from "./support/digest";
 import { readEnv } from "./support/env";
-import { answerMenuInThePane, menuOf, paneHolds, scan, settleMenu } from "./support/fleet";
+import { answerMenuInThePane, menuOf, openForm, paneHolds, scan, settleMenu } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
-import { answerPath, HAND_MS, itemWrites, member, open, openStream, option, question, ROW_WAIT_MS, watch, WRITE_WAIT_MS } from "./support/page";
+import { answerPath, AT_ONCE_MS, backToTheStream, HAND_MS, itemWrites, listedIds, member, nextOf, open, openStream, option, question, ROW_WAIT_MS, timeTheAdvance, watch,
+  WRITE_WAIT_MS } from "./support/page";
 import type { Watched } from "./support/page";
 
 // The session that asks, by its title.
@@ -128,36 +129,49 @@ test.beforeEach(() => {
 });
 
 // The form, walked: at each of its three steps the screen shows the step as hera served it, and a tap on its first
-// option is one answer that hera takes, with the digest of that step. After a question's tap the screen stays on the
-// item, and a pass later shows its next step by itself, with live options, and with no Next to press (J104). The
-// review's first option submits and leaves the item as any answer does, the pane says what the two tabs took, and
-// the form's row in the stream said which step it asked.
-test("aFormIsAnsweredStepByStepAndItsReviewSubmits", async ({ fresh, guard }) => {
+// option is one answer that hera takes, with the digest of that step. A question's tap leaves the item at the press,
+// as any answer does (J223, the owner's word of 2026-12-14: "it holds me while it sends the answer until it shows me
+// the next question. It should always instantly show me the next question"): the list's top row stands in its place
+// within AT_ONCE_MS of the click, by the page's own clock, and the form's next question is a row of the list when
+// hera serves it, which he opens. Until J223 the screen stayed on the item and showed its next step by itself, some
+// seconds later (J129). The review's first option submits and leaves the item likewise, the pane says what the two
+// tabs took, and the form's row in the stream said which step it asked.
+test("aFormIsAnsweredStepByStepAndItsReviewSubmits", async ({ fresh, guard }, info) => {
   test.setTimeout(FORMS_TEST_MS);
   // dev-menu's menu, where a test before left one open, is answered in its pane: the form opens only then.
   await answerMenuInThePane();
   const seen = watch(fresh);
   try {
     menuOf("form");
+    // Another question stands in the list beside the form's, for the screen to go on to.
+    openForm("dev-permission");
     const page = await ownPage(fresh);
+    await expect(question(page, "dev-permission")).toBeVisible({ timeout: ROW_WAIT_MS });
     // The form's row says which of its steps it asks, before any other mark.
     const asked = question(page, MENU);
     await expect(asked.getByTestId("row-line")).toHaveText(FORM_ASKS[0], { timeout: ROW_WAIT_MS });
     await expect(asked.getByTestId("row-mark").first()).toHaveText(formStep(1, FORM_STEPS, false));
-    const id = await openAsked(page, FORM_ASKS[0]);
+    // The questions are the list's first section: with another question in it, the list's top row is a question's, whose screen is the item's own.
+    let id = "";
     const digests: unknown[] = [];
     for (let step = 1; step <= FORM_STEPS; step += 1) {
       const ask = FORM_ASKS[step - 1] ?? "";
-      if (step > 1) {
-        // The same item, on the same screen, back in its run at this step: the page took the step that his own tap brought
-        // by itself (John's word of 2026-11-30), so it stands on the step's question with its options, with no press of
-        // his, on no other item and under no `Changed, show new version`.
-        await expect(page.getByTestId("item"), "the screen is still the form's").toHaveAttribute("data-item", id);
-        await expect(page.getByTestId("panel-question"), "the form's step " + String(step) + ", shown by itself").toHaveText(ask, { timeout: ROW_WAIT_MS });
-        await expect(page.getByTestId("item")).toHaveAttribute("data-bar", "options");
-        await expect(page.getByTestId("bar-changed")).toHaveCount(0);
-        await expect(page.getByTestId("bar-next"), "no Next between a form's questions").toHaveCount(0);
-      }
+      // In one pane the screen of the item it went on to stands in the list's place: his way back to the list.
+      if (!(await page.getByTestId("stream").isVisible())) await backToTheStream(page);
+      // The form's row at this step, the same item under the same id, and the list as it stands at his press on it.
+      const row = question(page, MENU);
+      await expect(row.getByTestId("row-line"), "the form's row at its step " + String(step)).toHaveText(ask, { timeout: ROW_WAIT_MS });
+      await expect(row.getByTestId("row-mark").first()).toHaveText(formStep(step, FORM_STEPS, step === FORM_STEPS));
+      const rows = await listedIds(page);
+      const opened = await open(page, row);
+      if (step === 1) id = opened;
+      expect(opened, "the form is one item at each of its steps").toBe(id);
+      const follows = nextOf(rows, id);
+      expect(follows, "the list holds another question: " + rows.join(" ")).not.toBeNull();
+      // It shows the step's question with its options, under no `Changed, show new version`, and with no Next.
+      await expect(page.getByTestId("panel-question"), "the form's step " + String(step)).toHaveText(ask, { timeout: ROW_WAIT_MS });
+      await expect(page.getByTestId("bar-changed")).toHaveCount(0);
+      await expect(page.getByTestId("bar-next"), "no Next on a form's question").toHaveCount(0);
       const { answer, item } = await servedAt(seen, id, step), options = optionsOf(item), first = options[0];
       if (first === undefined) throw new Error("hera served step " + String(step) + " of the form with no option");
       expect([item.ask, item.form], "what hera serves at step " + String(step)).toEqual([ask, { step, steps: FORM_STEPS, review: step === FORM_STEPS }]);
@@ -171,18 +185,26 @@ test("aFormIsAnsweredStepByStepAndItsReviewSubmits", async ({ fresh, guard }) =>
 
       // Its first option, tapped once it takes a press: one answer more, which hera takes, with the served key and the client's digest of the served item.
       await expect(option(page, first.key)).toBeEnabled();
+      const took = await timeTheAdvance(page, id);
       await option(page, first.key).click();
+      // At the tap the screen left the form for the list's top row, a question's as a review's: no call to hera was waited for.
+      await expect(page.getByTestId("item"), "the screen went on from the form's step " + String(step)).toHaveAttribute("data-item", String(follows));
+      const ms = await took();
+      console.log("measured [" + info.project.name + "] a form's step " + String(step) + ": the next item " + String(ms) + " ms after the click");
+      expect(ms, "the next item stood on screen after the click on step " + String(step)).not.toBeNull();
+      expect(ms ?? AT_ONCE_MS, "milliseconds from the click on step " + String(step) + " to the next item").toBeLessThan(AT_ONCE_MS);
+      await expect(page.getByTestId("bar-next"), "no Next after a form's answer").toHaveCount(0);
       await expect.poll(() => saidTo(seen, id), { message: "hera's word on each step's answer so far", timeout: WRITE_WAIT_MS }).toEqual(Array.from({ length: step }, () => 202));
       const sent = sentTo(seen, id)[step - 1];
       expect(sent?.digest, "the digest of the answer to step " + String(step)).toEqual(expect.stringMatching(HEX64));
       expect(sent, "the answer to step " + String(step)).toEqual({ choice: first.key, path: "screen", digest: await digestOf(answer) });
       digests.push(sent?.digest);
-      // The review's tap leaves the item, as any answer does: the pass goes on, or ends.
-      if (step === FORM_STEPS) await expect(page.locator('[data-testid="item"][data-item="' + id + '"]'), "the screen went on from the form").toHaveCount(0);
 
       // The pane has taken it: it stands at the next tab, at the review, or at what Claude says of the answers; and the pass that pages it.
       await paneHolds(MENU, FORM_ASKS[step] ?? FORM_TAKEN);
       scan();
+      // Whatever hera says of the form meanwhile, the screen stays on the item his press took it to.
+      await expect(page.getByTestId("item"), "the screen is where his press on step " + String(step) + " took it").toHaveAttribute("data-item", String(follows));
     }
     expect(sentTo(seen, id), "one answer for each step, and no more").toHaveLength(FORM_STEPS);
     expect(new Set(digests).size, "each step was answered under a digest of its own").toBe(FORM_STEPS);

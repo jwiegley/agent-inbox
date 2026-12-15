@@ -46,10 +46,10 @@ import { readEnv } from "./support/env";
 import { declare, fleet, openForm, paneHolds, paneText, scan, STEWARD_QUESTION, typedIn, typedOnce } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
 import {
-  ACT_WAIT_MS, alter, backToTheStream, chatNeedsThePane, dump, FRAMES_MS, goOffline, goOnline, HAND_MS, HOLD_S, itemWrites, join, letPass, listedIds, live, longStream,
-  member, middleOf, nextOf, noticeSaid, onlyPolls, onlyQuestions, open, openByLink, openItem, openStream, option, question, RECORDED_WAIT_MS, ROW_START, ROW_WAIT_MS, rowOf, saidBy, SECOND_WORD_MS, SETTLE_MS, setVisibility,
+  ACT_WAIT_MS, alter, AT_ONCE_MS, backToTheStream, chatNeedsThePane, dump, FRAMES_MS, goOffline, goOnline, HAND_MS, HOLD_S, itemWrites, join, letPass, listedIds, live, longStream,
+  member, middleOf, nextOf, noticeSaid, onlyPolls, onlyQuestions, open, openByLink, openItem, openListAnew, openStream, option, question, RECORDED_WAIT_MS, ROW_START, ROW_WAIT_MS, rowOf, saidBy, SECOND_WORD_MS, SETTLE_MS, setVisibility,
   standInClipboard,
-  stopClock, takeCutLines, takeSelectReports, watch, WRITE_WAIT_MS,
+  stopClock, takeCutLines, takeSelectReports, timeTheAdvance, watch, WRITE_WAIT_MS,
 } from "./support/page";
 import { movedSince, noticeInTheBand, outsideTheWindow, refuse, SCANNER_SILENT, standsAtRest, unheardFreshness, whatStands } from "./support/parity";
 
@@ -119,8 +119,9 @@ test.beforeEach(() => {
 
 // J104 (the owner's word of 2026-12-02): "when I answer a question by tapping on an option, I want it to instantly
 // go to the next item for me to answer that one (rather than prompting me to click a Next button, which really has
-// no purpose being there)". The item that follows in the list as it is shown takes the answered one's place at the
-// tap; what he did is the strip's to say, with its Undo, through the hold; and no Next stands on either item.
+// no purpose being there)". The list's top row takes the answered one's place at the tap (J223, his word of
+// 2026-12-14; until then the item that followed it in the list as it is shown); what he did is the strip's to say,
+// with its Undo, through the hold; and no Next stands on either item.
 test("anOptionTapShowsTheNextItemAtOnceAndIsHeldThenRecorded", async ({ page, guard, browserName }) => {
   openForm("dev-menu");
   openForm("dev-permission");
@@ -136,7 +137,7 @@ test("anOptionTapShowsTheNextItemAtOnceAndIsHeldThenRecorded", async ({ page, gu
   const line = page.getByTestId("strip-line"), item = page.getByTestId("item"), nexts = page.getByTestId("bar-next");
   await expect(nexts, "an item that takes an answer offers no Next").toHaveCount(0);
   await page.getByTestId("option").and(page.locator('[data-key="2"]')).click();
-  // At the tap: the item under it in the list, with its own question, and the strip of the answer he gave, with its Undo.
+  // At the tap: the list's top row, with its own question, and the strip of the answer he gave, with its Undo.
   await expect(item).toHaveAttribute("data-item", String(follows));
   await expect(page.getByTestId("panel-question")).not.toHaveText("");
   await expect(line).toHaveText("Answered Permissive \u00B7 dev-menu");
@@ -149,6 +150,52 @@ test("anOptionTapShowsTheNextItemAtOnceAndIsHeldThenRecorded", async ({ page, gu
   await expect(item).toHaveAttribute("data-item", String(follows));
   await expect(nexts).toHaveCount(0);
   await takeSelectReports(guard, browserName, 1);
+});
+
+// J223 (the owner's word of 2026-12-14): "It should always instantly show me the next question. ... the top item in
+// the inbox should always be made visible the moment a question is answered on the right side." A question of the
+// test's own stands in the middle of the list, two questions that hera does not hold above it (`longStream`) and
+// the fleet's own under it. His answer on its screen shows the list's top row, not the row under the one he
+// answered, and at once: within AT_ONCE_MS of the click by the page's own clock, measured in the page
+// (`timeTheAdvance`), where an `expect` that polls for seconds would say nothing of it.
+test("anAnswerOnARowInTheMiddleShowsTheListsTopRowAtOnce", async ({ fresh }, info) => {
+  test.setTimeout(WAIT_TEST_MS);
+  openForm("dev-menu");
+  const { page } = await pairIn(fresh, uniqueName("top"));
+  const end = await longStream(page, 0, 2);
+  try {
+    const asked = "ask:" + declare("dev-prose", ["--ask", "Show the list's top row next?", "--option", "A|The top row", "--option", "B|The row under"]);
+    scan();
+    await openStream(page);
+    const row = rowOf(page, asked), item = page.getByTestId("item");
+    await expect(row).toBeVisible({ timeout: ROW_WAIT_MS });
+    await expect(question(page, "dev-menu")).toBeVisible({ timeout: ROW_WAIT_MS });
+    // hera says a question just declared at one revision and then at the next, seconds later: the item is left until hera has said both.
+    await page.waitForTimeout(SECOND_WORD_MS);
+    // The list opened anew stands sorted, a section's newest first: the two that are an hour ahead, the question just declared, and the fleet's own under it.
+    await openListAnew(page);
+    await expect(row).toBeVisible({ timeout: ROW_WAIT_MS });
+    const rows = await listedIds(page);
+    const at = rows.indexOf(asked), top = nextOf(rows, asked), under = rows.slice(at + 1).find((one) => one !== "") ?? null;
+    expect([at > 0, top === rows[0], under !== null && under !== top], "the question stands under the list's top row and over another: " + rows.join(" ")).toEqual([true, true, true]);
+    await open(page, row);
+    await expect(option(page, "A")).toBeEnabled();
+    const took = await timeTheAdvance(page, asked);
+    await option(page, "A").click();
+    await expect(item, "the list's top row, not the row under the one he answered").toHaveAttribute("data-item", String(top));
+    await expect(item).toHaveAttribute("data-bar", "options");
+    await expect(page.getByTestId("panel-question")).not.toHaveText("");
+    const ms = await took();
+    console.log("measured [" + info.project.name + "] a plain question: the next item " + String(ms) + " ms after the click");
+    expect(ms, "the next item stood on screen after the click").not.toBeNull();
+    expect(ms ?? AT_ONCE_MS, "milliseconds from the click to the next item").toBeLessThan(AT_ONCE_MS);
+    await expect(page.getByTestId("strip-line")).toHaveText("Answered The top row \u00B7 dev-prose");
+    // And it stays there while hera takes the answer and records it.
+    await expect(page.getByTestId("strip-line")).toHaveText("\u2713 Recorded", { timeout: RECORDED_WAIT_MS });
+    await expect(item).toHaveAttribute("data-item", String(top));
+  } finally {
+    await end();
+  }
 });
 
 // The steward's question is no row of the Inbox since J125 (John's word of 2026-12-03: "Just omit all conductor and steward messages
@@ -1184,26 +1231,25 @@ test("aColdItemGoesBackToTheStreamInItsOwnEntry", async ({ fresh, guard, browser
     await page.keyboard.press("Escape");
     await inItsOwnEntry(were, "Escape");
 
-    // The end of the pass, which the list's filter holds to the polls: every move of the walk is the entry's own. Until J126 a line
-    // stood at the end with a Review that went back in the entry; since John's word of 2026-12-03 ("If the inbox is empty, there
-    // should be no content on the right") the pane says nothing there, and the way back is the bar's in one pane and Escape beside the list.
+    // The whole pass, which the list's filter holds to the polls: every move of the walk is the entry's own. Until J126 a line
+    // stood at the pass's end with a Review that went back in the entry, and until J223 (John's word of 2026-12-14, of a blank
+    // pane over four rows) the down chevron on the last row ended the pass and left the pane clear. Now the pass starts again
+    // there, at the list's top: once round, the screen shows the list's top row, and Escape is the way back as from any item.
     were = await cold();
     await onlyPolls(page);
-    for (let skips = 0; skips < 40 && (await page.getByTestId("item-next").count()) > 0; skips += 1) {
-      const at = await item.getAttribute("data-item");
-      if (at === null) break;
+    const polls = (await listedIds(page)).filter((one) => one !== "");
+    expect(polls, "the list, held to its polls, has the item opened cold").toContain(id);
+    for (const _ of polls) {
+      const at = (await item.getAttribute("data-item")) ?? "";
       await page.getByTestId("item-next").click();
-      await expect(item).not.toHaveAttribute("data-item", at);
+      if (polls.length > 1) await expect(item, "the down chevron shows another poll").not.toHaveAttribute("data-item", at);
+      await expect(item).toHaveAttribute("data-item", /./);
+      await page.waitForTimeout(HAND_MS);
     }
-    await expect(page.locator('[data-testid="item"][data-item]')).toHaveCount(0);
-    expect([await entries(), member(await state(), "item_id")], "the walk to the pass's end wrote no entry, and the entry gained no item").toEqual([were, undefined]);
-    // Beside the list the bar of an ended pass holds no Back, nor any control over the empty pane: Escape is the way back there. In one pane the bar's Back is.
-    if (info.project.name.endsWith("-phone")) await page.getByTestId("item-back").click();
-    else {
-      await expect(page.getByTestId("item-back")).toHaveCount(0);
-      await page.keyboard.press("Escape");
-    }
-    await inItsOwnEntry(were, "the way back from the pass's end");
+    await expect(item, "once round the list, the pass has started again at the list's top row").toHaveAttribute("data-item", String(polls[0]));
+    expect([await entries(), member(await state(), "item_id")], "the walk round the pass wrote no entry, and the entry gained no item").toEqual([were, undefined]);
+    await page.keyboard.press("Escape");
+    await inItsOwnEntry(were, "the way back after the walk round the pass");
     await takeSelectReports(guard, browserName, 1);
   }
   expect(itemWrites(seen), "nothing was written to any item").toEqual([]);
