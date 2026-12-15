@@ -10407,15 +10407,42 @@ asked of hera or of a push service, and the gateway is unchanged
   model the rows the Inbox lists (`StreamModel.listedItems`, the list's own
   rule for a row and the rows the title counts) and what this device has a
   write out to. An item that is among the rows now and was not at the
-  update before raises ONE notification when: the switch is on and the
+  update before raises a notification when: the switch is on and the
   permission granted; it is not among the first rows the model was told
-  of; the engine is `live` as it comes; this device had no write out to it
-  within the last minute (`OWN_ACT_MS`: a form's next question after his
-  answer, a row his Undo gave back, one hera's refusal of his write gave
-  back); and he is not looking at the page (`looking` of the port:
+  of; this device had no write out to it within the last minute
+  (`OWN_ACT_MS`: a form's next question after his answer, a row his Undo
+  gave back, one hera's refusal of his write gave back); and he is looking
+  at no page of the Inbox in this browser. A row that comes while the
+  engine is `live` raises at once, ONE notification of its own.
+- *A catch-up's rows raise when the round ends.* A row that the sync after
+  a lost connection brings, or the sync after the page was hidden, is
+  gathered until hera is heard again (`heard`), and raises then where it is
+  a row still: a background tab's stream is asked anew often, and a row
+  missed in a gap of two seconds would be a hole (the lead's word of
+  2026-12-14). Three or fewer (`CATCH_UP_MOST`) raise one each; more raise
+  ONE notification for them all (`caughtUpCard`): `Agent inbox` over `{n}
+  new items are waiting`, no word of any session, under the tag
+  `inbox-caught-up`, its data the stream's path, so a press on it opens
+  the stream. It goes when he looks at a page of the Inbox. Two rounds
+  raise nothing: the first, before hera was ever heard by the page, whose
+  rows are what the page found at its load; and one that went by a resync
+  (`resynced`, from the change's own flag), whose rows are the open items
+  anew.
+- *Looking at no page.* He looks at a page while
   `document.visibilityState` is `visible` and `document.hasFocus()` is
-  true). The rows of a sync round raise nothing, however many: those of
-  the load, of a resync, and of a catch-up after the connection was lost.
+  true (`looking` of the port, which tells the model at each `focus`,
+  `blur` and `visibilitychange`). Each page holds the Web Lock `looking`
+  (`LOCK_LOOKING` of `src/core/ports.ts`), shared, for as long as it is
+  looked at, and a page about to raise asks for it exclusively, without
+  waiting: it is free only while he looks at no page of this browser. So
+  with one tab looked at and another hidden, or shown in a second window,
+  nothing is raised; with none looked at each tab that follows the stream
+  raises, and the tag makes one notification of it; and when the tab he
+  looked at is closed, the browser lets its lock go and the next row
+  raises. A lock, and no message on the tabs' channel: a tab that is
+  closed or dies says nothing. A page's own questions go one at a time, and
+  its look is read again before each, so that a hold that outlived a blur
+  the browser never told of answers for no other page.
 - *A hidden page listens.* The engine gives its stream up while the page
   is hidden (the web design, 7.4; `SyncEngine.setVisible`), so a hidden
   tab learned of no row. While the view is `on`, read again as the page
@@ -10428,8 +10455,9 @@ asked of hera or of a push service, and the gateway is unchanged
   begun on a cache no sync has filled. It hands the session each `item`
   snapshot (`InboxSession.peek`) and reads nothing else: no message, no
   hold, no counts, no health. What comes before a stream's first `counts`
-  frame is that stream's replay, and raises nothing, as a sync's rows
-  raise nothing.
+  frame is that stream's replay: its rows are gathered and raise when the
+  replay is over, as a catch-up's do, and the first replay of a page that
+  opened hidden raises nothing.
 - *What a hidden page keeps running, and what stays stopped.* Running:
   that one stream, a signed read that names no id, so that the journal
   records nothing of it and a hidden page writes to no store. Stopped,
@@ -10450,15 +10478,12 @@ asked of hera or of a push service, and the gateway is unchanged
   the switch off, the permission not granted or no port, a hidden page
   asks hera what it asked before and nothing more. The peeked snapshots
   are let go once the engine is heard live again.
-- *Shown again.* The rows of that sync raise nothing, being a sync's. The
-  notifications raised while hidden stand until their items are opened or
-  are rows no more; one whose item came and left while the page was hidden
-  was closed then.
-- *Another tab shown.* A hidden page raises nothing while another tab of
-  the browser is shown: each visible tab holds the lock `front`
-  (`src/core/net/presence.ts`), and the hidden one asks for it without
-  waiting before it raises. The shown tab is then the one to raise or not,
-  by whether he looks at it.
+- *Shown again.* The rows the engine's sync brings are known to the page
+  already, by its listener, and raise nothing; one the listener never saw
+  is a catch-up's and raises when the round ends, unless he looks at the
+  page by then. The notifications raised while hidden stand until their
+  items are opened or are rows no more; one whose item came and left while
+  the page was hidden was closed then.
 - *What it says* (`hereCard`). A personal item's: the session's title and
   the row's line (`rowWords` of `src/core/stream/row.ts`, which the row
   itself reads), the line cut at 500 code points. A Positron item's: the
@@ -10483,11 +10508,9 @@ asked of hera or of a push service, and the gateway is unchanged
   hera is heard anew, for items that are rows no longer, since a page
   loaded anew holds no memory of what the page before it raised; and every
   one of them when the switch is turned off.
-- *Several tabs.* Each tab decides by itself, and the tag makes one
-  notification of it; a tab that loads raises nothing for the rows it
-  finds. Beside the hidden tab's rule above there is no other
-  coordination: with two windows of the Inbox shown, the one he is not
-  looking at raises for a row he sees come in the other.
+- *Several tabs.* Each tab decides by itself, by the lock above, and the
+  tag makes one notification of what two raise; a tab that loads raises
+  nothing for the rows it finds.
 - *Not built.* No sound setting, no choice by kind, no new endpoint. The
   installed app's badge (`setAppBadge`) is as it was.
 

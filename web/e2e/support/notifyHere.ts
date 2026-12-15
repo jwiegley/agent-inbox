@@ -181,5 +181,7 @@ export async function lookAway(page: Page, away: boolean): Promise<void> {
   await page.evaluate((gone) => {
     if (gone) Object.defineProperty(document, "hasFocus", { configurable: true, value: (): boolean => false });
     else Reflect.deleteProperty(document, "hasFocus");
+    // The window is told, as a window that loses or takes the focus is.
+    window.dispatchEvent(new Event(gone ? "blur" : "focus"));
   }, away);
 }
