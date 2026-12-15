@@ -193,7 +193,7 @@ test("onAPhoneAnItemsPageHasNoTabBarAndNothingMovesWhileItStands", async ({ page
   await expect(status).toHaveText("Live");
   expect(moved(item, await boxesOf(page, ITEM_PARTS)), "every part while the line counts").toEqual([]);
 
-  // An answer: the question under it in the list takes its place at the tap, and every part stands, while hera holds the answer and once it is recorded.
+  // An answer: the list's top row takes its place at the tap (J223; until then the question under it in the list), and every part stands, while hera holds the answer and once it is recorded.
   await page.getByTestId("option").and(page.locator('[data-key="2"]')).click();
   await expect(page.getByTestId("item")).toHaveAttribute("data-item", String(follows));
   await expect(page.getByTestId("strip-line")).toHaveText("Answered Permissive \u00B7 dev-menu");

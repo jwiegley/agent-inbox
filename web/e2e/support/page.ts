@@ -736,18 +736,56 @@ export function listedIds(page: Page): Promise<string[]> {
 }
 
 // The item an item's screen goes on to once John has closed the item `id`
-// on it (J104): the one whose row stands under that item's row in `rows`,
-// the list as it was shown at his press, and after the last the first; null
-// where the list has no other row, when the pass ends.
+// on it (J223, his word of 2026-12-14: "the top item in the inbox should
+// always be made visible the moment a question is answered on the right
+// side"): the one whose row is the first of `rows`, the list as it was shown
+// at his press, that is not that item's own; null where the list has no
+// other row, when the pass ends. From J104 until J223 it was the row under
+// the item's own, and after the last the first.
 export function nextOf(rows: readonly string[], id: string): string | null {
-  const at = rows.indexOf(id), others = rows.filter((one) => one !== id);
-  if (others.length === 0) return null;
-  return rows.slice(at + 1).find((one) => one !== id) ?? others[0] ?? null;
+  return rows.find((one) => one !== "" && one !== id) ?? null;
+}
+
+// The name, on the page's window, of what `timeTheAdvance` keeps there.
+const ADVANCE_MARK = "inboxE2eAdvance";
+// How long the item's screen may take, from a press on an option to the next item standing in its place (J223: "It
+// should always instantly show me the next question"): no call to hera is waited for, so it is the time of a drawing.
+export const AT_ONCE_MS = 300;
+
+// The time the item's screen takes to go on from the item `id` at a press on one of its options, measured in the
+// page by its own clock (`performance.now`): from the click as the document first hears it, before any handler of
+// the page's, to the change of the screen's `data-item` to another item, as a MutationObserver hears it, which is
+// before the browser paints it. The screen is the item's own or, where the pass comes to a chat, the chat's, which
+// is drawn in its place. An `expect` that polls for seconds says nothing of "at once"; this does. It is armed
+// before the press, and the function given back reads the time once the screen has gone on: null while no option
+// was pressed or the screen shows no other item.
+export async function timeTheAdvance(page: Page, id: string): Promise<() => Promise<number | null>> {
+  await page.evaluate(({ name, from }) => {
+    const marks: { pressed: number | null; went: number | null } = { pressed: null, went: null };
+    Reflect.set(window, name, marks);
+    document.addEventListener("click", (event) => {
+      if (marks.pressed === null && event.target instanceof Element && event.target.closest('[data-testid="option"]') !== null) marks.pressed = performance.now();
+    }, { capture: true });
+    const seen = new MutationObserver(() => {
+      const shown = document.querySelector('[data-testid="item"], [data-testid="chat"]')?.getAttribute("data-item") ?? null;
+      if (marks.pressed === null || marks.went !== null || shown === null || shown === from) return;
+      marks.went = performance.now();
+      seen.disconnect();
+    });
+    seen.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-item"] });
+  }, { name: ADVANCE_MARK, from: id });
+  return () => page.evaluate((name): number | null => {
+    const marks: unknown = Reflect.get(window, name);
+    const pressed: unknown = typeof marks === "object" && marks !== null ? Reflect.get(marks, "pressed") : null;
+    const went: unknown = typeof marks === "object" && marks !== null ? Reflect.get(marks, "went") : null;
+    return typeof pressed === "number" && typeof went === "number" ? went - pressed : null;
+  }, ADVANCE_MARK);
 }
 
 // The stream filtered to its questions, polls and yes/no, its filter's bar
 // standing: a pass then walks no chat, whose screen is its own, and no
-// notice, so that the item it goes on to is the row under the one shown.
+// notice, so that the item it goes on to is a question's row: the list's top
+// row (J223; until then the row under the one shown).
 export async function onlyQuestions(page: Page): Promise<void> {
   await page.getByTestId("filter-open").click();
   await page.locator('[data-testid="filter-kind"][data-kind="poll"]').check();

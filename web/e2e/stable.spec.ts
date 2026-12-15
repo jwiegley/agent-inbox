@@ -531,7 +531,7 @@ test("answerDifferentlyOnTheNoticeOpensTheQuestionAgainAsAnArrival", async ({ fr
     const { page, id, asked } = await answeredUndelivered(fresh);
     const notice = await openNotDelivered(page, id, asked);
     // Answer differently: the question is open again by his act, and the screen goes on from the notice once hera has
-    // taken the act, as after any act of his that closes an item (J104), to the row the list has under it at that moment.
+    // taken the act, as after any act of his that closes an item (J104), to the list's top row at that moment (J223).
     await page.getByTestId("bar-reanswer").click();
     await expect(page.getByTestId("stream-line")).toHaveText(L.openAgain, { timeout: ACT_WAIT_MS });
     await expect(page.locator('[data-testid="item"][data-item="' + notice + '"]'), "the screen went on from the notice").toHaveCount(0, { timeout: ACT_WAIT_MS });
@@ -761,7 +761,8 @@ test("aPagePutAwayForTenMinutesDropsItsPositronTextAtOnceAndReadsItAgainWhenShow
 // answer that one (rather than prompting me to click a Next button, which
 // really has no purpose being there)." dev-menu's question is answered from
 // its own screen, under a hold, by the first press of a double click: the
-// question under it in the list takes its place at the press, and the second
+// list's top row takes its place at the press (J223, his word of 2026-12-14;
+// until then the question under it in the list), and the second
 // press, which lands where an option of that question may stand, answers
 // nothing, since the item that has just come takes no press for its settle
 // time. Every part of the frame stands where it stood, of the size it had,
@@ -775,7 +776,7 @@ test("anAnswerOnTheItemsScreenShowsTheNextItemAndASecondPressAnswersNothing", as
   const seen = watch(fresh);
   const { page } = await ownDevice(fresh, HOLD_S);
   await expect(question(page, "dev-menu")).toBeVisible({ timeout: ROW_WAIT_MS });
-  // The pass walks the list under its filter, here the questions alone: the item it goes on to is the row under dev-menu's, and after the last the first.
+  // The pass walks the list under its filter, here the questions alone: the item it goes on to is the list's top row, the first that is not dev-menu's (J223).
   await onlyQuestions(page);
   const rows = await listedIds(page);
   const id = await open(page, question(page, "dev-menu"));
@@ -799,7 +800,7 @@ test("anAnswerOnTheItemsScreenShowsTheNextItemAndASecondPressAnswersNothing", as
     await expect(line).toHaveText("Answered Strict \u00B7 dev-menu");
     await expect(page.locator('[data-testid="item"][data-item="' + id + '"]'), "the screen went on from the question at the press").toHaveCount(0);
     if (follows !== null) {
-      await expect(item, "the question under it in the list").toHaveAttribute("data-item", follows);
+      await expect(item, "the list's top row").toHaveAttribute("data-item", follows);
       expect(moved(before, await frame()), "every part of the frame while hera holds the answer").toEqual([]);
     }
     await expect(nexts, "no Next after an answer").toHaveCount(0);
