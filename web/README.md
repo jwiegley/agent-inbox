@@ -6036,7 +6036,10 @@ where a form's steps ended (J138's reading for a form).
   whose one button is Submit answers is still submitted by the session
   (`src/core/stream/submits.ts`), and the Undo of that submit moves no
   pane: the review is then a row, with its button. Held by the cases of
-  `a form's steps` in `test/core/item/screenModel.test.ts`.
+  `a form's steps` in `test/core/item/screenModel.test.ts`. Since J221
+  (below) that is the rule for a form that says no questions; a form
+  that says them all is asked by its own screen, and goes on at its
+  Submit.
 - **A chat pushed over the item leaves it beneath**: a No, then chat's
   chat and a held Chat about this. Their Undo comes back to the item.
   More, the pane and a copy leave the item open, and move nothing.
@@ -6131,6 +6134,116 @@ where a form's steps ended (J138's reading for a form).
   `anUndoOfAnAnswerFromAnotherRowPutsTheRowBackAndLeavesTheItemBesideIt`
   of `e2e/stable.spec.ts`, where the row comes back at the list's end
   since the hard rule (J117), and no longer where it stood.
+
+### A form answered whole, since J221
+
+John, 2026-12-14: "When I'm using the inbox on my phone and I click on an
+item to see it on the full page, I've noticed that when I answer a
+question, it stays on that page until the answer is sent, then takes me to
+the next item. I want it to take me to the next item instantly and send in
+the background." It was the form of several questions: each question was
+one answer, held on hera, typed into the session's dialog, and only then
+did she serve the next, 4.3 s from his press for a session on hera and
+5.8 s for Pi on a remote host, measured over five days of his forms. He
+chose (J221): "The page gets all of a form's questions up front: you tap
+through them with no wait, and one Submit sends them all in the background
+while you go on to the next item, with one Undo for the whole form."
+
+hera says every question of such a form on its item (`form.questions`;
+C8.30, CC-187), and takes all the answers in one write. The page's side
+(CC-188) is `src/core/item/wholeForm.ts` and what reads it:
+
+- **Which forms** (`wholeQuestions`). A form whose item says its
+  questions, one for each step but the review, while it stands at a
+  question. Not a router card's form, a form at its review, a form from a
+  gateway that sends no such key, nor a withheld item, whose questions
+  are words and come with the read of the item whole. Those are answered
+  a step at a time, by the code as it was (J223, above). And the screen
+  asks the form itself only where it would offer the step's answers (the
+  bar's `whole`, `src/core/item/answerBar.ts`): under hera's line that
+  the item needs the pane, with its route closed or its host out of reach
+  it draws the item's own fields, as before.
+- **The questions, asked by the screen** (`#formScreen` of
+  `src/core/item/screenModel.ts`). The screen draws one question at a
+  time, as a step is drawn: `Question 2 of 3`, the question's words, its
+  own context, its options, the boxes of one that takes several with
+  their `Next 2`, the field or the Reply of one that takes his words.
+  The item drawn is made of the form's item and that question
+  (`stepItem`), and is never answered: a write carries the version of
+  the form's own item (`ItemView.shown`). A tap, a digit, the boxes'
+  Next or his typed words keep that question's answer and show the next
+  at once. Nothing is sent and no request is made.
+- **Each question that comes waits its settle time** (`SETTLE_MS`,
+  300 ms), as any item that comes to the screen: the second tap of a
+  double tap answers one question and never the next, checks no box of
+  it, and presses neither Submit nor an answer listed in the review.
+- **The review is the page's own**: `Review`, `Submit these answers?`,
+  every question with what he chose (`src/ui/item/FormReview.tsx`), and
+  the one filled button `Submit answers`. A question the dialog already
+  held an answer for is listed as hera kept it, and one answered at the
+  terminal says so. A press on an answer of his goes back to its
+  question, the boxes or the words as he had them, and answering there
+  returns to the review.
+- **Submit is one write** (`AnswerFlow.answerForm`): every answer from
+  the form's step on, bound to the display digest of the version on
+  screen and to the form's own digest of every question and option he
+  saw (`formDigestDocument` of `src/core/digest.ts`; the body is
+  `formAnswerBody` of `src/core/net/endpoints.ts`). The screen goes on at
+  the press as from any answer (`#made`), to the list's top row. The
+  strip reads `Submitting answers \u00B7 <title> \u00B7 Undo` through the hold,
+  and the item's line `Sending answers`, then hera's word of each
+  question she has entered. One Undo takes the whole write back, and
+  brings the form back at its review with his answers.
+- **hera's refusal** brings the item back as a row, as any refused answer
+  (J100), and the strip says that the answers were not sent and why. His
+  answers stand, except where she says that the item changed, is gone,
+  is answered already or takes no such answer (`item_changed`,
+  `not_found`, `already_answered`, `not_answerable`). Where her refusal
+  names a question (`error.args.question`), the form opens at that
+  question. A refusal as `malformed` that names none is a gateway that
+  does not take the write, as after a rollback: the item is answered a
+  step at a time for the rest of the session (the flow's
+  `marks.stepwise`).
+- **Memory only** (`FormAnswers`). His answers are kept by the item's id
+  for the session, as the boxes of a question of several are, so that a
+  form he left half answered stands at the first question without an
+  answer when he comes back. Nothing of them is stored: the field and
+  the sheet of a typed answer to such a question keep no draft
+  (`formWords` of `src/core/item/sheets.ts`), and every form's answers go
+  at a purge of Positron text, when the pairing ends, and with the page.
+  They are of the form as he saw it: where hera serves it with other
+  questions or at another step, they are let go, and the passing line
+  says `The form changed: answer it again.`
+- **A Positron form** is asked once its item is read whole, in memory.
+  Its stored and listed form holds no question (`withheldForm` of
+  `src/core/wire/item.ts` nulls `form.questions`), and the cache keeps no
+  question's context of any item.
+- **Keys and risk** (S6.7). A digit chooses a question's answer whatever
+  the question's risk, and arms nothing: nothing is sent. At the review
+  Return submits a form whose questions are all routine, where no control
+  has the focus (the key map's `send`; `reviewSubmits` of
+  `src/ui/keys.ts`); a form with a risky or protected question is
+  submitted by his press on the screen alone, and its Submit is drawn in
+  the danger's outline.
+- **Its row** offers no option's button, no key and no swipe that
+  answers, and opens the item, as the row of a question of several does
+  (`hasAnswerableQuestion` of `src/core/stream/rowActions.ts`). Whatever
+  would send such a form one option from elsewhere is refused by the
+  flow with `A form of several questions: open it to answer.`, and a
+  screen that keeps no form, a chat's pinned panel, draws the step's
+  options as words under that line.
+- **Offline** Submit is refused with `Offline: answer it when hera is
+  reachable.`, and nothing waits in the outbox, whose entry holds one
+  option's key.
+- **The time log** takes one record for the form, as answered, with no
+  option's key.
+
+Held by `test/core/item/wholeForm.test.ts`, `flowForm.test.ts` and
+`formScreen.test.ts`, `test/core/stream/formRows.test.ts`,
+`test/core/wire/formQuestions.test.ts`, `test/ui/form.test.ts` and the
+form's cases of `test/core/digest.test.ts`, against the gateway's vector
+file (`gateway/tests/fixtures/form_whole.json`); in a browser by
+`e2e/form.spec.ts` (CC-189).
 
 ### An answer hera keeps since J90
 
@@ -7704,6 +7817,12 @@ offers are this client's.
   option (`chosenStep`, `submittingAnswers`); a review of several
   options reads hera's `Answered` line as any answer does. A form pinned over a chat's composer
   is not changed by this: it steps as it did.
+  Since J221 (2026-12-14; "A form answered whole", above) all of this is
+  the rule for a form whose item says no questions, a router card's among
+  them. A session's own call of several says them all: its screen asks
+  them itself and sends one write, and such a form pinned over a chat's
+  composer takes no answer there, under the line that says where it is
+  answered.
 - **A typed answer (2026-11-30; C8.19, C3.3).** An item whose Reply hera
   enables via `native-text` takes John's own answer, typed by the gateway
   into the session's question. It is the Reply's own sheet, call and
