@@ -13,7 +13,7 @@ import { describe, expect, it } from "vitest";
 import * as L from "../../../src/core/lines";
 import type { PushView } from "../../../src/core/push";
 import { deviceRows, homeAssistantPath, TIME_LOG_FILE } from "../../../src/core/settings/rules";
-import { HOLD_RANGE, LogExport, ReplyEditor, TIME_LOG_TYPE, doubleChosen, holdChosen, pushDrawn, pushTurnsOff, settingsScreen, swipeChosen,
+import { HOLD_RANGE, LogExport, ReplyEditor, TIME_LOG_TYPE, doubleChosen, hereDrawn, holdChosen, pushDrawn, pushTurnsOff, settingsScreen, swipeChosen,
   themeChosen } from "../../../src/core/settings/screen";
 import type { SettingsShown } from "../../../src/core/settings/screen";
 import { SETTLE_MS } from "../../../src/core/settle";
@@ -355,6 +355,22 @@ describe("the quick replies' editor (the addendum, section 8)", () => {
     expect(saved).toEqual([["a", "b"]]);
     expect(faults).toContain(failed);
     expect(faults.length).toBeGreaterThan(1);
+  });
+});
+
+// J224: the switch of the notifications the page raises by itself (core/notifyHere.ts).
+describe("what the block of the page's own notifications draws of each view (J224)", () => {
+  it("anUnsupportedBrowserHasNoBlockAndTheBoxIsOnOnlyWhereThePageRaisesThem", () => {
+    expect(hereDrawn("unsupported")).toBeNull();
+    expect(hereDrawn("off")).toEqual({ view: "off", on: false, line: null });
+    expect(hereDrawn("on")).toEqual({ view: "on", on: true, line: null });
+  });
+
+  it("aRefusedPermissionSaysWhereItIsAsWebPushsBlockDoesOfItsOwn", () => {
+    expect(hereDrawn("blocked")).toEqual({ view: "blocked", on: false, line: "Notifications are blocked for this site in the browser's settings" });
+    // The same sentence as web push's line of the same case, of notifications.
+    expect(L.notificationsBlocked.replace(/^Notifications are/, "Web push is")).toBe(L.webPushBlocked);
+    expect(L.notifyHere).toBe("Notify here while this page is open");
   });
 });
 

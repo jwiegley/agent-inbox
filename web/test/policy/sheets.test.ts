@@ -534,9 +534,10 @@ describe("base.css", () => {
     // Every checkbox the page draws is that box, and its label a control's height: no sheet sizes a checkbox itself.
     const sources = listFiles("src").filter((file) => file.endsWith(".tsx")).map((file) => readText("src/" + file)).join("\n");
     // The sixth is the disabled one of a row of what was, in the place of the row's own while the rows are picked (Row.tsx's WasRow);
-    // the seventh hera's Auto-approve, in Settings (AutoApprove.tsx); the eighth a box of a choice of several, on an item's bar (AnswerBar.tsx; CC-179).
-    expect(sources.match(/type="checkbox"/g)).toHaveLength(8);
-    expect(sources.match(/<input type="checkbox" class="check" /g)).toHaveLength(8);
+    // the seventh hera's Auto-approve, in Settings (AutoApprove.tsx); the eighth a box of a choice of several, on an item's bar (AnswerBar.tsx; CC-179);
+    // the ninth the switch of the notifications the page raises by itself, in Settings (NotifyHere.tsx; J224).
+    expect(sources.match(/type="checkbox"/g)).toHaveLength(9);
+    expect(sources.match(/<input type="checkbox" class="check" /g)).toHaveLength(9);
     expectDecls(readText("src/styles/item.css"), ".item-check", { "min-height": "var(--control-min)" });
     for (const file of listFiles("src/styles").filter((one) => one.endsWith(".css")))
       expect(rules(readText("src/styles/" + file)).filter((rule) => /(?<![\w.#-])input(?![\w-])/.test(rule.selector) && !rule.selector.includes('[type="range"]')
