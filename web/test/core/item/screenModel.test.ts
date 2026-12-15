@@ -468,6 +468,34 @@ describe("the item screen's model: the plan's own cases", () => {
       m.close(); await settle();
     });
 
+    // The review of J223's change, F1. An Undo that did not take leaves its return owed until his next move: one pressed too late, and one told at its
+    // tap, before hera's word on it, as the Undo of a chat's screen is (the session's `undoInChat`, which asks the flow and not this model). An answered
+    // item never came back, so that return was inert; a form does, as its next question, and the pane left the item he was reading for options he had
+    // not seen. The move back is taken only to the question he answered: the next question is a row, and the return is owed no more.
+    it("anUndoThatDidNotTakeBringsNoNextQuestionOfTheFormIntoThePane", async () => {
+      const m = await onTheForm(FIRST, POLL_ASK);
+      f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
+      await m.tapOption("1");
+      expect(m.view.get().id).toBe(PERMISSION);
+      const chosen = answer(String(sentBody().answer_id), { state: "sent", code: "chosen", text: CHOSEN });
+      // Too late: hera has applied the hold. The Undo is the flow's own, as a chat's screen asks it, and this model hears of it at its tap.
+      f.on("DELETE", "/v1/holds/" + H, { status: 409, json: refusal("hold_applied", "Too late to undo: already sent.") });
+      expect(await session.flow.undo()).toEqual({ type: "refused", line: "Too late to undo: already sent." });
+      m.refresh();
+      expect(m.view.get().id).toBe(PERMISSION);
+      await clock.advance(3000);
+      await settled(m, step(SECOND, SECOND_ASK, { answer: chosen }), "C");
+      expect([m.view.get().id, m.view.get().waits, session.stream.orderedIds]).toEqual([PERMISSION, false, [POLL, PERMISSION, NOTICE]]);
+      // Nor at any later drawing: the return is owed no more, though the form changes again.
+      await session.changed(page([step(REVIEW, REVIEW_ASK, { rev: 4, answer: chosen }), ...others()]));
+      await settle(); m.refresh();
+      expect(m.view.get().id).toBe(PERMISSION);
+      // An Undo that takes still brings the pass back to the question he answered (the cases above), and his own way to the form shows what it asks now.
+      m.previous();
+      expect([m.view.get().id, m.view.get().screen!.content.question]).toEqual([POLL, REVIEW_ASK]);
+      m.close(); await settle();
+    });
+
     // Until J223 a step hera refused at the tap left the screen on the form. Now it is refused as any answer he went on from (J100): the screen stays where
     // it went, the strip says why, and the form is a row of the list again.
     it("aStepHeraRefusesIsARowAgainAndTheScreenStaysWhereItWent", async () => {

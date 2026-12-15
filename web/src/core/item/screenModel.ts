@@ -462,10 +462,19 @@ export class ItemScreenModel {
     // took whatever arrived next; beside a list at inbox
     // zero the page left the item's route first, which hid it, until that was narrowed to a screen the Inbox emptied
     // under (App.tsx), and an ended pass is no such screen.
-    if (move !== null && (move.type === "back" || (move.id === this.#written && this.#givenBack(move.id)))) {
+    //
+    // And the move back to an item whose write he undid is taken only to the question he answered: one the screen
+    // holds no shown version of, or one hera serves under the digest of that version. An Undo that did not take leaves
+    // its return owed until his next move, one pressed too late, or one told at its tap, before hera's word on it, as
+    // a chat's is (`#undoneElsewhere`); and a form comes back all the same, as its next question, some seconds later.
+    // That is an arrival, and no return: taken, it took the pane from the item he was reading, or the chat he was
+    // typing in, for options he had not seen (the review of J223's change, F1). The return is owed no more then.
+    const returns = move !== null && move.type === "back";
+    if (move !== null && returns && this.#copies.versionOf(move.id) !== null && !this.#givenBack(move.id)) this.#pager.noReturn();
+    else if (move !== null && (returns || (move.id === this.#written && this.#givenBack(move.id)))) {
       const left = this.#pager.current;
       this.#pager.show(move.id);
-      if (move.type === "back") this.#close(left, "left");
+      if (returns) this.#close(left, "left");
     }
     // A write made elsewhere on the page has the item shown: the screen goes on from it, as from one he closed here.
     const taken = this.#pager.current;
