@@ -9728,7 +9728,11 @@ path that publishes and reads nothing (the fix wave's X9). A History hidden
 while live and shown again offline therefore reads the unreachable line with
 no rows, the hide's purge having emptied it and its read having got no
 answer. A read that got no answer is asked again as the engine turns live
-and once a minute while the History is in front. The History asks hera for
+and once a minute while the History is in front. A resync of the engine's
+owes a read as well, made at once while the History is in front
+(`HistoryModel.resynced()`): the events between were not brought, and what
+left the stream in them would otherwise join the list only at his return to
+it. The History asks hera for
 nothing while the page may show no text: a hidden page's History is read
 when the page is shown again, with no minute waited for. (Until J208 the ten-minute
 idle purge emptied a History that was still in front, which then stayed

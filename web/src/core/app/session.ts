@@ -718,7 +718,9 @@ export class InboxSession {
   //
   // The history is handed the change's snapshots as soon as the session has
   // taken them, before any step whose listener may throw: one that left the
-  // stream with a reason joins it, and any other leaves it (`departed`). A
+  // stream with a reason joins it, and any other leaves it (`departed`); a
+  // resync's change, whose missed events were handed to nobody, has it read
+  // hera's first page again (`resynced`). A
   // change that carries a health has it compose its lines anew, the
   // reconciliation's footer among them, and make the read a showing owed
   // (`refresh`). Nothing of either is awaited.
@@ -739,6 +741,8 @@ export class InboxSession {
     else for (const snapshot of change.snapshots) this.#take(snapshot);
     for (const id of change.unread) this.#supersede(id);
     this.history.departed(change.snapshots);
+    // A resync brought none of the events between: the History reads hera's first page again, at once while it is in front.
+    if (change.resynced) this.history.resynced();
     if (change.health !== null) this.history.refresh();
     try {
       if (change.serverTime !== null) {

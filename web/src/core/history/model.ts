@@ -126,6 +126,11 @@
 // read that got no answer is asked again once a minute while the History
 // is in front, and at once when the engine turns live. `more()` is John's
 // own act, and asks whatever `mayRead()` and `offline()` say.
+//
+// A resync of the engine's (`resynced()`) owes a read too: the events
+// between were not brought, so what left the stream meanwhile joined
+// nothing here, and a list in front would stand as it was. The read is made
+// at once where it may be, and at the next showing otherwise.
 import { failedLine } from "../item/answerFlow";
 import type { AnswerFlow, CallResult, FlowResult } from "../item/answerFlow";
 import * as L from "../lines";
@@ -480,6 +485,17 @@ export class HistoryModel {
   // engine has turned live.
   connectionChanged(): void {
     this.#publish();
+  }
+
+  // The engine replaced the cache by a resync, its own or another tab's
+  // (net/sync.ts): events were missed, and what left the stream in them was
+  // never handed to `departed`. A read from the first page is owed, and is
+  // made now where the screen is shown, the page may show text and no read
+  // is on its way; else by whatever next makes an owed read, a showing
+  // among them. It brings what hera lists now; what is held stays.
+  resynced(): void {
+    this.#owed = true;
+    this.#readOwed();
   }
 
   // The engine turned live: the read a showing owed is made now, where the

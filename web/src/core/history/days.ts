@@ -285,7 +285,10 @@ export function historyActions(item: Item): HistoryAction[] {
 
 // Recently Answered, the history's untimed alternative to the undo strip
 // (S5.4): the items whose reason is `answered`, `answered_text` or
-// `answered_chat`, in the history's order, with no limit of age.
+// `answered_chat`, in the history's order. It is a filter of what it is
+// handed and sets no limit of age by itself: of Read's list, which reaches
+// three days back (HISTORY_REACH_MS of model.ts), it keeps three days; of a
+// search's results, whatever hera found.
 export function recentlyAnswered(items: readonly Item[]): Item[] {
   return newestFirst(items).map((left) => left.item).filter((item) => item.reason !== null && ANSWERED.has(item.reason.code) && !autoApproved(item));
 }
