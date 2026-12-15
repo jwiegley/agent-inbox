@@ -3088,8 +3088,9 @@ What the tests found of the page and of the engines:
   the test holds two things. While a word stands in the palette's field,
   before Return, none of the three holds it, whatever its case. And after
   each choice the path is the chosen screen's own, with no query and no
-  fragment; the title is the app's own, `Inbox` with its count or
-  `Positron item`; and the entry's state is exactly the screen's:
+  fragment; the title is the app's own, `Inbox` or `Positron item`, each
+  after its count where there is one (J224); and the entry's state is
+  exactly the screen's:
   `{"v":1}` for the Fleet, the session's id with the client's word
   `session` for a detail, and the item's id for an item.
 - **The heading takes the focus it is owed a frame after the click.** From
@@ -10358,6 +10359,22 @@ lower than the Inbox entry's number, which counts every row since J126);
 where the browser has none there is only the count in the page's title,
 which is the Inbox entry's number.
 
+**The count in the tab's title (J224).** John's word of 2026-12-14: "Add
+inbox count badges to the web app so that I see it in the tab title in,
+for example, Firefox". The count stands first, in parentheses, on every
+route: `(9) Inbox`, and `(9) Positron item` while a Positron item's screen
+or a side screen that may be a Positron session's is in front; `Inbox` and
+`Positron item` alone while the count is 0 or not yet known
+(`documentTitle` of `src/core/lines.ts`, `pageTitle` of
+`src/core/app/routes.ts`; written in `src/ui/App.tsx` alone). The number
+is the one the title carried before: the rows the Inbox lists
+(`StreamView.listed`), and hera's `badge` on a page with no pairing. Until
+J224 the count came last, `Inbox (9)`, where a narrow tab cut it off, and
+a Positron item's title carried none, which beside the list on the
+desktop was most of the time. A count is a number of rows and no word of
+any session, so the rule that keeps a session's words out of the title is
+as it was: the words after the count are one of the two fixed lines.
+
 The browser's side of it (`browserPush` of `src/ports.ts`) stands on the
 registration the page's start made and keeps, and never waits for ever on a
 worker that does not come (the fix wave's X8). `current` and `unsubscribe` read
@@ -11329,9 +11346,11 @@ What the fix wave did, beside the lines it added to the bullets above:
   | `aPairingThatCompletesShowsTheStreamInThePairingsEntry` | on a device of the test's own, which pairs by its link over the entry of the unpaired page at `/` and presses nothing after the terminal's yes: the address is `/stream` with no fragment, `data-route` reads `stream`, the first line is live, the heading reads `Inbox <n>`, a row of the stream is visible, no control of the pairing screen is drawn, and `history.length` is what it was while the page showed the code. Back loads the entry before the link's, the paired page at `/` with no pairing screen; Forward shows the entry that was the pairing's, which is the stream's. Then a second link in the same profile, `Replace`, and nothing pressed after the terminal's yes: the stream again, in a history one entry longer than the first, the second link's own; and only then Health is pressed, which reads the second device. Seen to fail in `chromium-desktop` before the root asked the rule, the address reading `/pair` 30 s after the terminal's yes | all four |
 - **Not in the runbook**, each being a single drawing or a rare race between
   two windows that he could meet only by looking for it. The page's title
-  shows no count for the one drawing in which a Positron item opens over a
-  personal one, the pass moves to one, or a personal item opens over a
-  Positron one (Task 54; the whole-branch review's C11; P9). Every order of
+  reads `Positron item`, and not the Inbox's, for the one drawing in which
+  a Positron item opens over a personal one, the pass moves to one, or a
+  personal item opens over a Positron one (Task 54; the whole-branch
+  review's C11; P9; since J224 the count stands before either title, so
+  what the rule holds is the words after it). Every order of
   records that ends on a tie-break by an id takes the one comparison of two
   names (`byCodeUnit`; Task 53, from Task 15). The messages that a chat's
   model awaits hera's page for are judged together when it lands, so that two
