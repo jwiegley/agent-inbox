@@ -10423,11 +10423,13 @@ asked of hera or of a push service, and the gateway is unchanged
   ONE notification for them all (`caughtUpCard`): `Agent inbox` over `{n}
   new items are waiting`, no word of any session, under the tag
   `inbox-caught-up`, its data the stream's path, so a press on it opens
-  the stream. It goes when he looks at a page of the Inbox. Two rounds
-  raise nothing: the first, before hera was ever heard by the page, whose
-  rows are what the page found at its load; and one that went by a resync
-  (`resynced`, from the change's own flag), whose rows are the open items
-  anew.
+  the stream. It goes when he looks at a page of the Inbox. Three rounds
+  raise nothing (`quietRound`): the first, before hera was ever heard by
+  the page, whose rows are what the page found at its load; one that went
+  by a resync (from the change's own flag), whose rows are the open items
+  anew; and the replay of the first stream a hidden page's listener asks
+  (below). New is by what the model was told: a row it had not known as a
+  row, never one the page knew when it was hidden.
 - *Looking at no page.* He looks at a page while
   `document.visibilityState` is `visible` and `document.hasFocus()` is
   true (`looking` of the port, which tells the model at each `focus`,
@@ -10455,9 +10457,13 @@ asked of hera or of a push service, and the gateway is unchanged
   begun on a cache no sync has filled. It hands the session each `item`
   snapshot (`InboxSession.peek`) and reads nothing else: no message, no
   hold, no counts, no health. What comes before a stream's first `counts`
-  frame is that stream's replay: its rows are gathered and raise when the
-  replay is over, as a catch-up's do, and the first replay of a page that
-  opened hidden raises nothing.
+  frame is that stream's replay. The replay of the listener's first stream
+  raises nothing (`InboxSession.peekBegan`): the page knew those rows as
+  it was hidden, or meets them as known when it is shown. The replay of a
+  later stream is the gap's: a background tab's stream is asked anew often
+  (throttled timers, the watchdog, a change of network, the machine's
+  sleep), and its new rows are gathered and raise when that replay is
+  over, by the catch-up's cap, three each or one for them all.
 - *What a hidden page keeps running, and what stays stopped.* Running:
   that one stream, a signed read that names no id, so that the journal
   records nothing of it and a hidden page writes to no store. Stopped,

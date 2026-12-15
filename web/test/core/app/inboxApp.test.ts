@@ -535,13 +535,16 @@ describe("the start (7.3, 7.4)", () => {
       const app = await liveWith(here.port, true);
       app.setVisible(false);
       await settle();
-      streams[1]!.push(COUNTS_FRAME);
+      // The replay of its first stream raises nothing, then or when it is over: the page meets those rows as known when it is shown.
+      streams[1]!.push(sseOf(itemEvent(1002, "clio-notice")) + COUNTS_FRAME);
       await settle();
+      expect(here.raised).toEqual([]);
       streams[1]!.end();
       await settle();
       await clock.advance(1_000);
-      expect(since()).toEqual(["/v1/stream?after=1001", "/v1/stream?after=1001"]);
-      streams[2]!.push(sseOf(itemEvent(1002, "prose-yesno")));
+      expect(since()).toEqual(["/v1/stream?after=1001", "/v1/stream?after=1002"]);
+      // The next stream's replay is the gap's: its row raises once the replay is over.
+      streams[2]!.push(sseOf(itemEvent(1003, "prose-yesno")));
       await settle();
       expect(here.raised).toEqual([]);
       streams[2]!.push(COUNTS_FRAME);

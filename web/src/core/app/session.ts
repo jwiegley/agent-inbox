@@ -767,7 +767,7 @@ export class InboxSession {
     }
     if (change.health !== null) this.#health = change.health;
     // A round that goes by a resync brings the open items anew: the page's own notifications are raised for none of its rows (notifyHere.ts).
-    if (change.resynced) this.notify?.resynced();
+    if (change.resynced) this.notify?.quietRound();
     if (change.resynced) this.#replace(change.snapshots);
     else for (const snapshot of change.snapshots) this.#take(snapshot);
     for (const id of change.unread) this.#supersede(id);
@@ -1489,9 +1489,19 @@ export class InboxSession {
     this.notify.listed(this.#notifierRows(), [...marks.sending, ...marks.queued]);
   }
 
+  // The listening of a hidden page begins: what its first stream replays,
+  // the events between the engine's stream and its own, raises nothing. The
+  // page knew those rows as it was hidden, or meets them as known when it is
+  // shown.
+  peekBegan(): void {
+    if (this.#closed || this.#visible || this.notify === null) return;
+    this.notify.quietRound();
+  }
+
   // The listener of a hidden page hears hera live, a stream's replay being
   // over, or hears her no more, that stream having ended: the notifier's
-  // word of whether a row raises at once or is gathered for the round's end.
+  // word of whether a row raises at once or is gathered for the round's
+  // end, as the rows of a later stream's replay are.
   peekHeard(live: boolean): void {
     if (this.#closed || this.#visible || this.notify === null) return;
     this.notify.heard(live);
@@ -1499,11 +1509,15 @@ export class InboxSession {
 
   // The listening of a hidden page has ended, the page being shown again or
   // its notifications off: hera is heard by the engine's word alone from
-  // here. The peeked items stay until the engine is heard anew
+  // here, and its sync is a catch-up, whose new rows raise when it ends.
+  // The peeked items stay until the engine is heard anew
   // (`connectionChanged`), so that the rows they made are not taken for rows
   // that left before its sync has brought them.
   peekEnded(): void {
-    if (this.#state !== "live") this.notify?.heard(false);
+    if (this.#state === "live") return;
+    this.notify?.heard(false);
+    // What the engine's sync brings from here that the listener never saw is a catch-up's row.
+    this.notify?.catchUpBegins();
   }
 
   // The rows told to `notify`: the stream's own, the ones the Inbox lists;

@@ -48,9 +48,10 @@
 // notification for them all, of fixed words and their count and no word of
 // any session (`caughtUpCard`), under a tag of its own, so that a page
 // which finds twenty rows after a night raises one notification and not
-// twenty. Two rounds gather nothing: the first, before hera was ever heard
-// by this page, whose rows are what the page found at its load; and one
-// that went by a resync (`resynced`), whose rows are the open items anew.
+// twenty. Three rounds gather nothing (`quietRound`): the first, before
+// hera was ever heard by this page, whose rows are what the page found at
+// its load; one that went by a resync, whose rows are the open items anew;
+// and the replay of the first stream a hidden page's listener asks (below).
 //
 // He is looking at no page. He looks at this page while its document is
 // visible AND has the focus (`looking` of the port). A hidden tab, another
@@ -77,8 +78,16 @@
 // it brings (`InboxSession.peek`): the session keeps them, in their withheld
 // form and in memory alone, over the items it holds, and tells this model
 // the rows that come of the two, with the listener's own word of whether
-// hera is heard: what its stream replays is gathered as a catch-up's rows
-// are, and what comes after is live. Nothing else of a hidden page changes:
+// hera is heard. What its first stream replays, the events of the moment
+// between the engine's stream and its own, raises nothing: those rows the
+// page knew as it was hidden, or will meet as known when it is shown. What
+// comes after is live. And a background tab's stream is asked anew often
+// (throttled timers, the watchdog, a change of network, the machine's
+// sleep): what a later stream replays, the rows of the gap, is gathered as
+// a catch-up's rows are and raises when that replay is over, by the same
+// cap, since a row that came in the gap would else be lost for good. New
+// is what the model had not been told of as a row. Nothing else of a hidden
+// page changes:
 // the engine stands `hidden`, the session takes no change, nothing is read,
 // sent or stored. When the page is shown the engine syncs from where it
 // stood, and its events bring the session what the listener looked at:
@@ -321,9 +330,21 @@ export class HereNotifier {
     if (gathered !== null && gathered.size > 0) this.#raiseCaughtUp(gathered);
   }
 
-  // The round that runs went by a resync: its rows are the open items anew, and it raises nothing.
-  resynced(): void {
+  // The round that runs raises nothing: it went by a resync, whose rows are
+  // the open items anew; or it is the replay of the first stream a hidden
+  // page's listener asks, whose rows the page knew as it was hidden or will
+  // meet as known when it is shown. Told while hera is heard, it is of no
+  // round and changes nothing.
+  quietRound(): void {
     if (!this.#live) this.#gathered = null;
+  }
+
+  // A round begins that gathers, whatever the one before it did: the sync of
+  // a page that is shown again after it listened hidden, which is a
+  // catch-up's whether or not its listener ever heard hera. Told while she
+  // is heard, it changes nothing.
+  catchUpBegins(): void {
+    if (!this.#live) this.#gathered ??= new Set();
   }
 
   // The rows the Inbox lists now, after an update of the stream, and the

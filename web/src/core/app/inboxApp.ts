@@ -560,8 +560,11 @@ export class InboxApp {
       this.#guarded(() => notify?.look(), (error) => this.#tell(error));
       on = notify !== null && notify.view.get() === "on";
     }
-    if (on) listener.start();
-    else if (listener.listening) {
+    if (on) {
+      // Told as the listening begins, not as each of its streams does: only its first stream's replay raises nothing.
+      if (!listener.listening) session.peekBegan();
+      listener.start();
+    } else if (listener.listening) {
       listener.stop();
       session.peekEnded();
     }
