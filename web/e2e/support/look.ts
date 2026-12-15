@@ -850,13 +850,14 @@ export async function fits(page: Page): Promise<void> {
 }
 
 // The one database, its nine stores (the design, 7.3) in the order of their
-// names, the one key of its store `settings`, and the nine keys that record
-// may hold (store/settings.ts).
+// names, the one key of its store `settings`, and the ten keys that record
+// may hold (store/settings.ts; the tenth, `notify_here`, since J224).
 const DATABASE = "inbox";
 const STORES: readonly string[] = ["audit", "cache", "drafts", "journal", "key", "marks", "outbox", "settings", "timing"];
 const SETTINGS = "settings";
 const SETTINGS_KEYS: readonly string[] = [
   "hold_seconds", "full_swipe", "double_hold", "full_swipe_tripped_at", "full_swipe_trip_corrected", "full_swipe_trip_answers", "theme", "quick_replies", "why_question",
+  "notify_here",
 ];
 
 interface Kept { local: number; session: number; cookie: string; databases: string[]; caches: string[] }
@@ -912,7 +913,7 @@ export async function stores(page: Page): Promise<void> {
   const inside = await page.evaluate(stored, { database: DATABASE, settings: SETTINGS });
   expect(inside.stores, "the stores of the database").toEqual(STORES);
   expect(inside.keys.filter((key) => key !== SETTINGS), "the keys of the store `settings` beyond its one").toEqual([]);
-  expect(inside.fields.filter((field) => !SETTINGS_KEYS.includes(field)), "the keys of the settings beyond the nine").toEqual([]);
+  expect(inside.fields.filter((field) => !SETTINGS_KEYS.includes(field)), "the keys of the settings beyond the ten").toEqual([]);
 }
 
 // The console is what the test provoked (10.2): the guard holds no violation
