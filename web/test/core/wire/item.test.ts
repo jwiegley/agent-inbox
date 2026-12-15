@@ -171,7 +171,7 @@ function full(): Item {
     native: { router_id: "2b3b5c56de32", question_index: 2, tool_use_id: "toolu_01HxQ3sV9cK2mN8bR4tY7wZp",
       steward: "nix-steward", q_id: "nix-4", discussion_ids: ["9a8b7c6d5e4f3a2b1c0d9e8f", "0f1e2d3c4b5a69788796a5b4"],
       location: "local/ingest-worker-3" },
-    form: { step: 2, steps: 3, review: true },
+    form: { step: 2, steps: 3, review: true, questions: null },
     chat: { session_id: "48d63b54-1793914207", route: "conductor", binding: "9a8b7c6d5e4f3a2b1c0d9e8f", turn: "john", parked: true,
       live_line: "Reading the schema", quick_replies: ["Yes", "No"], last_agent_at: "2026-11-07T22:29:50.000Z" },
     state: "answered", stream: "rest",

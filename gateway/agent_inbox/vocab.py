@@ -248,10 +248,16 @@ RECEIPTS: dict[tuple[str, str | None], str] = {
     ("held", "reply"): "Replied · {title} · Undo",
     ("held", "chat"): "Chat · {title} · Undo",
     ("held", "no_then_chat"): "No, then chat · {title} · Undo",
+    # the one write that answers a whole form (C8.30): it names no key, and its lines say its answers in words
+    ("held", "form"): "Submitting answers \u00b7 {title} \u00b7 Undo",
     ("sending", None): "Sending {key}",
     ("sending", "outbox"): "Sending {key}, given {time} offline",
     # the gateway's Confirm of a task list's whole review, while it turns the pages: the page that it is at (C8.29)
     ("sending", "turning"): "Confirming: page {n} of {m}",
+    # a whole form's write as the gateway enters it (C8.30): begun, and then the question that was last entered
+    # and seen ticked, of how many the call asks. Neither is final: its `recorded` follows, or what stopped it
+    ("sending", "answers"): "Sending answers",
+    ("sending", "entered"): "Entered {n} of {m}",
     ("recorded", None): "✓ Recorded",
     # A goal draft's dialog, answered (C8.23): what the session's own record says the row did
     ("recorded", "goal_created"): "✓ Goal created",
@@ -359,7 +365,8 @@ HELD_UNTITLED: dict[str | None, str] = {
 }
 
 # C1.5, each code's texts in the table's order, chosen by the index a caller passes. `answered` 1 is a
-# notification's line and 2 Auto-approve's (C8.22); `answered_chat` 1 is a No, then chat's; `answered_in_pane` 0 is
+# notification's line, 2 Auto-approve's (C8.22) and 3 that of a form answered whole (C8.30); `answered_chat` 1 is a
+# No, then chat's; `answered_in_pane` 0 is
 # a chat's and 1 carries the key;
 # `cleared` 0 was a stall page's, which nothing writes since J92 (a stall is no item), 1 is an error page's, 2 a stale
 # steward page's and 3 a held page's, whose hold ended (C8.10). `moved_on`, `nothing_asked` and `expired` are those of
@@ -367,7 +374,7 @@ HELD_UNTITLED: dict[str | None, str] = {
 # which the first of those rules shares.
 REASONS: dict[str, tuple[str, ...]] = {
     "answered": ("Answered {key} · {secs} s", "Answered {key} from the {via}",
-                 "Auto-approved {key} · {time}"),
+                 "Auto-approved {key} · {time}", "Answers submitted \u00b7 {secs} s"),
     "answered_text": ("Answered (text)",),
     "answered_chat": ("Continued in the chat", "Answered {key}, then chat"),
     "answered_on_discord": ("Answered on Discord",),
@@ -472,6 +479,21 @@ NOTICE_ASKS: dict[str, str] = {
 NOT_DELIVERED_UNTITLED = "Your answer {key} was not delivered: {reason}"
 # C8.21: what stands for `{key}` in the lines of a typed answer that was not delivered, as C1.5's `Answered (text)`.
 TEXT_KEY = "(text)"
+# C8.30: what stands for the key of the one write that answers a whole form, which names no option: in the notice's
+# `about.key` (C1.1). Its lines take no `{key}`: where the line of an answer names its key, this write's says its
+# answers in words (FORM_LINES), and its coded receipts are RECEIPTS' (`held`, `form`; `sending`, `answers` and
+# `entered`).
+FORM_KEY = "answers"
+# C8.30, C11.2, C11.8: the lines of that write which have no code of their own, by what each stands in for: the
+# `held` line without its title (HELD_UNTITLED), the `retrying` line, the line of `undelivered`, `resolved`, and the
+# notice's ask with and without the session's title (NOTICE_ASKS' `not-delivered`, NOT_DELIVERED_UNTITLED).
+FORM_LINES: dict[str, str] = {
+    "held_untitled": "Submitting answers \u00b7 Undo",
+    "retrying": "Answers not delivered yet: {reason}; trying again",
+    "resolved": "Not delivered: the question was answered or changed; your answers were not applied",
+    "notice": "Your answers to {title} were not delivered: {reason}",
+    "notice_untitled": "Your answers were not delivered: {reason}",
+}
 # C11.8: the ask of a notice whose `{n}` is 1, for each check whose row gives that form.
 NOTICE_ASKS_ONE: dict[str, str] = {
     "ha-unsent": "Gateway restarted with 1 unsent notification",

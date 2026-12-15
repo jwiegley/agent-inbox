@@ -806,8 +806,8 @@ describe("GatewayClientContractTests.swift", () => {
 });
 
 describe("the journal's id of every call (the design, 5.5; Review Focus 3)", () => {
-  // The exports of endpoints.ts that build no call: the four limits, and the three builders of a body.
-  const NO_CALL = ["IDS_LIMIT", "MESSAGES_LIMIT", "PAGE_LIMIT", "SESSIONS_LIMIT", "answerBody", "heldChatBody", "replyBody"];
+  // The exports of endpoints.ts that build no call: the four limits, and the four builders of a body, that of a form's one write among them (C8.30; J221).
+  const NO_CALL = ["IDS_LIMIT", "MESSAGES_LIMIT", "PAGE_LIMIT", "SESSIONS_LIMIT", "answerBody", "formAnswerBody", "heldChatBody", "replyBody"];
 
   // One call of every other export, built from sample arguments. A call a
   // later plan adds to endpoints.ts joins this table in that plan's commit:
@@ -889,7 +889,7 @@ describe("the journal's id of every call (the design, 5.5; Review Focus 3)", () 
 
   it("everyWriteThatCarriesAnIdNamesItForTheJournal", () => {
     const exported = Object.keys(endpoints).sort();
-    // Every export is a call with its row, or one of the seven named: none goes unlisted, and no row outlives its export.
+    // Every export is a call with its row, or one of the eight named: none goes unlisted, and no row outlives its export.
     expect([...Object.keys(SAMPLES), ...NO_CALL].sort()).toEqual(exported);
     for (const name of NO_CALL) expect(SAMPLES[name], name).toBeUndefined();
     const journalled: string[] = [];

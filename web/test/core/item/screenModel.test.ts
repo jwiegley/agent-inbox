@@ -17,7 +17,7 @@
 // Every character outside ASCII is written as its escape: the middle dot is
 // "\u00B7".
 import { IDBFactory } from "fake-indexeddb";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ARRIVAL_MS } from "../../../src/core/app/arrival";
 import { InboxSession } from "../../../src/core/app/session";
 import { digestOfItem } from "../../../src/core/digest";
@@ -35,8 +35,8 @@ import { Cache } from "../../../src/core/store/cache";
 import { openDb } from "../../../src/core/store/db";
 import { SettingsStore } from "../../../src/core/store/settings";
 import { decodeHealth } from "../../../src/core/wire/health";
-import { decodeItem } from "../../../src/core/wire/item";
-import type { Item, ItemOption } from "../../../src/core/wire/item";
+import { decodeItem, withheldForm } from "../../../src/core/wire/item";
+import type { Form, Item, ItemOption } from "../../../src/core/wire/item";
 import { parseJson } from "../../../src/core/wire/json";
 import { decodeCounts } from "../../../src/core/wire/sync";
 import { formatWireTime, parseWireTime } from "../../../src/core/wire/time";
@@ -274,14 +274,14 @@ describe("the item screen's model: the plan's own cases", () => {
   // the pane stayed clear where the form's steps ended; each case here
   // stated that rule, and states J223's now.
   describe("a form's steps", () => {
-    const FIRST = { step: 1, steps: 3, review: false }, SECOND = { step: 2, steps: 3, review: false }, REVIEW = { step: 3, steps: 3, review: true };
+    const FIRST = { step: 1, steps: 3, review: false, questions: null }, SECOND = { step: 2, steps: 3, review: false, questions: null }, REVIEW = { step: 3, steps: 3, review: true, questions: null };
     const SECOND_ASK = "Which records should the evaluation keep?", REVIEW_ASK = "Submit these answers?";
     const CHOSEN = "\u2713 Chosen 1 of 2";
     const G = "7a2d1b4f-3c5e-4f60-9b0c-1d2e3f4a5b6c";
     const SUBMIT: ItemOption[] = [{ key: "1", label: "Submit answers", description: null, recommended: false, enabled: true, disabled_reason: null }];
 
     // The poll as a form at `form`, asking `ask`, under a digest of its step's own, with the keys of `over` in place of its own.
-    function step(form: { step: number; steps: number; review: boolean }, ask: string, over: Partial<Item> = {}): Item {
+    function step(form: Form, ask: string, over: Partial<Item> = {}): Item {
       return mirrored(item("c17-poll", { context: null, rev: form.step, ask, display_digest: String(form.step).repeat(64), form, ...over }));
     }
     // The app's answer `answerId` on an item, standing at `receipt`.
@@ -296,7 +296,7 @@ describe("the item screen's model: the plan's own cases", () => {
     // The two rows under the form, as a sync's page serves them.
     const others = (): Item[] => [item("permission-r8", { context: null }), item("notice-stall", { context: null })].map(mirrored);
     // hera serves the form at `form`, the list's top row, over the dialog and the notice, or with `alone` as the Inbox's one row; and a model stands on it, its controls waiting no more.
-    async function onTheForm(form: { step: number; steps: number; review: boolean }, ask: string, alone: boolean = false): Promise<ItemScreenModel> {
+    async function onTheForm(form: Form, ask: string, alone: boolean = false): Promise<ItemScreenModel> {
       const formed = item("c17-poll", { context: null, rev: form.step, ask, display_digest: String(form.step).repeat(64), form });
       await synced(alone ? [formed] : [formed, item("permission-r8", { context: null }), item("notice-stall", { context: null })]);
       f.on("GET", wholeOf(POLL), served(step(form, ask), "THE STEP'S CONTEXT"));
@@ -550,6 +550,18 @@ describe("the item screen's model: the plan's own cases", () => {
       await session.changed(page([undone, ...others()]));
       await settle(); m.refresh();
       expect([m.view.get().id, session.stream.orderedIds.includes(POLL), session.stream.submits, posts().filter((r) => r.path === ANSWER).length]).toEqual([PERMISSION, true, [], 2]);
+      // The review of J223's change, F4. The session still remembers that submit, for a minute. Within it he goes to the review himself and presses its
+      // button: that write is his own, made on this screen, and its Undo brings him back to the review (S6.6), as the Undo of any answer does.
+      m.previous();
+      expect([m.view.get().id, m.view.get().screen!.content.step, m.view.get().screen!.bar.type, session.autoSubmits(POLL)]).toEqual([POLL, "Review", "options", true]);
+      await clock.advance(SETTLE_MS);
+      const K = "9c4f3d6b-5e7a-4b82-9d2e-3f4a5b6c7d8e";
+      f.on("POST", ANSWER, { status: 202, json: { ...ACCEPTED, hold_id: K, due_at: "2026-11-07T22:20:14.000Z" } });
+      expect(await m.tapOption("1")).toEqual({ type: "held", holdId: K });
+      expect([m.view.get().id, posts().filter((r) => r.path === ANSWER).length]).toEqual([PERMISSION, 3]);
+      f.on("DELETE", "/v1/holds/" + K, { status: 200, json: { hold_id: K, state: "cancelled", op: "answer", target: POLL } });
+      expect(await m.undo()).toEqual({ type: "undone" });
+      expect([m.view.get().id, m.view.get().screen!.content.step, m.view.get().screen!.bar.type]).toEqual([POLL, "Review", "options"]);
       m.close(); await settle();
     });
 
@@ -613,24 +625,256 @@ describe("the item screen's model: the plan's own cases", () => {
     });
 
     // Until J223 a step whose next one did not come stood 15 s and then ended the pass, and the step served late took no pane. Now a form that is the
-    // Inbox's one row ends the pass at his press, in its turn (`unasked` false), since no row is left; and its next question, the item he last wrote on
-    // under another digest, is an arrival like any: a row of the list, which does not come into the clear pane by itself (his word of 2026-12-03).
-    it("aStepOnTheOneRowEndsThePassAtThePressAndItsNextQuestionTakesNoPaneByItself", async () => {
+    // Inbox's one row ends the pass at his press, in its turn (`unasked` false), since no row is left. And by the lead's ruling of 2026-12-14 on the
+    // review of that change (F2: a lone form must not cost a click a question), that form's next question takes the pane his answer cleared when hera
+    // serves it, as the question it is by then; the view says meanwhile that the pane waits (`awaits`), by which the page keeps the item's route.
+    it("aStepOnTheOneRowEndsThePassAtThePressAndItsNextQuestionTakesThePaneItCleared", async () => {
       const m = await onTheForm(FIRST, POLL_ASK, true);
       f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
       await m.tapOption("1");
-      expect([m.view.get().id, m.view.get().screen, m.view.get().closedOut, m.view.get().unasked]).toEqual([null, null, true, false]);
+      expect([m.view.get().id, m.view.get().screen, m.view.get().closedOut, m.view.get().unasked, m.view.get().awaits]).toEqual([null, null, true, false, true]);
       const chosen = answer(String(sentBody().answer_id), { state: "sent", code: "chosen", text: CHOSEN });
       await clock.advance(3000);
-      await settled(m, step(SECOND, SECOND_ASK, { answer: chosen }), "C");
-      expect([m.view.get().id, m.view.get().closedOut, session.stream.orderedIds]).toEqual([null, true, [POLL]]);
+      // hera took the answer, and the form is out of the stream for a moment: the pane waits on.
+      await session.changed(page([step(FIRST, POLL_ASK, { rev: 2, stream: null, state: "answered", answer: chosen })]));
+      await settle(); m.refresh();
+      expect([m.view.get().id, m.view.get().awaits]).toEqual([null, true]);
+      await clock.advance(2000);
+      await settled(m, step(SECOND, SECOND_ASK, { rev: 3, answer: chosen }), "THE SECOND STEP'S CONTEXT");
+      const v = m.view.get();
+      expect([v.id, v.screen!.bar.type, v.screen!.content.question, v.screen!.content.step, v.shown!.item.ask, v.kept, v.closedOut, v.awaits, session.stream.orderedIds])
+        .toEqual([POLL, "options", SECOND_ASK, "Question 2 of 2", SECOND_ASK, null, false, false, [POLL]]);
+      m.close(); await settle();
+    });
+
+    // That question's buttons come by themselves where he last pressed, seconds after his press: they wait the rest time, the list's REST_MS for a row
+    // that another hand brought under a pointer at rest, and not the settle time alone (a browser, 2026-12-03: a press at rest 292 ms after a step was
+    // drawn in place answered it). A tap and a key are refused until then, by the model's own timer.
+    it("theNextQuestionThatTakesAClearedPaneIsNotAnsweredUntilItHasStoodTheRestTime", async () => {
+      const m = await onTheForm(FIRST, POLL_ASK, true);
+      f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
+      await m.tapOption("1");
+      const next = step(SECOND, SECOND_ASK, { answer: answer(String(sentBody().answer_id), { state: "sent", code: "chosen", text: CHOSEN }) });
+      await clock.advance(3000);
+      f.on("GET", wholeOf(POLL), served(next, "C"));
+      await session.changed(change({ items: [POLL], snapshots: [next], holds: [{ hold_id: H, device_id: DEVICE, op: "answer", target: POLL, targets: null, state: "applied",
+        due_at: "2026-11-07T22:20:08.000Z", reason: null }] }));
+      m.refresh();
+      expect([m.view.get().screen!.content.question, m.view.get().waits, await m.tapOption("1"), posts().length]).toEqual([SECOND_ASK, true, null, 1]);
+      expect([SETTLE_MS < REST_MS, REST_MS]).toEqual([true, 600]);
+      await clock.advance(SETTLE_MS);
+      expect([m.view.get().waits, await m.tapOption("1"), await m.key({ type: "choose", index: 0 }), posts().length]).toEqual([true, null, null, 1]);
+      await clock.advance(REST_MS - SETTLE_MS - 1);
+      expect([m.view.get().waits, await m.tapOption("1"), posts().length]).toEqual([true, null, 1]);
+      await clock.advance(1);
+      expect(m.view.get().waits).toBe(false);
+      f.on("POST", ANSWER, { status: 202, json: { ...ACCEPTED, hold_id: G } });
+      // The second question's tap is the lone row's again, and the pass ends at it. It is the form's last question: the pane waits for nothing.
+      expect([await m.tapOption("1"), posts().length, m.view.get().id, m.view.get().awaits]).toEqual([{ type: "held", holdId: G }, 2, null, false]);
+      m.close(); await settle();
+    });
+
+    // Only that form, and only while the pane still stands clear by that act. Another item that arrives meanwhile is a row of the list and takes no pane
+    // (his word of 2026-12-03), and the form's next question takes it all the same when it comes; a move of his own ends the wait, and the form's next
+    // question is then a row like any.
+    it("onlyTheFormsNextQuestionTakesTheClearedPaneAndNotAfterAMoveOfHis", async () => {
+      const dialog = (): Item => mirrored(item("permission-r8", { context: null }));
+      // His answer as hera holds it, on the form out of the stream and then at its second question; and hera's word that the hold was applied.
+      const taken = (): Item["answer"] => answer(String(sentBody().answer_id), { state: "sent", code: "chosen", text: CHOSEN });
+      const answered = (): Item => step(FIRST, POLL_ASK, { rev: 2, stream: null, state: "answered", answer: taken() });
+      const second = (): Item => step(SECOND, SECOND_ASK, { rev: 3, answer: taken() });
+      const applied = (): Promise<void> => session.changed(change({ items: [POLL], snapshots: [answered()], holds: [{ hold_id: H, device_id: DEVICE, op: "answer", target: POLL,
+        targets: null, state: "applied", due_at: "2026-11-07T22:20:08.000Z", reason: null }] }));
+      const m = await onTheForm(FIRST, POLL_ASK, true);
+      f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
+      await m.tapOption("1");
+      await clock.advance(3000);
+      await applied();
+      // Another session's question arrives: a row, and the pane stays clear, waiting for the form still.
+      await session.changed(page([answered(), dialog()]));
+      await settle(); m.refresh();
       await clock.advance(10 * SETTLE_MS);
       m.refresh();
-      expect(m.view.get().id).toBeNull();
-      // His own move shows it, at the question it asks now.
-      m.previous();
-      expect([m.view.get().id, m.view.get().screen!.bar.type, m.view.get().screen!.content.question]).toEqual([POLL, "options", SECOND_ASK]);
+      expect([m.view.get().id, m.view.get().closedOut, m.view.get().awaits, session.stream.orderedIds]).toEqual([null, true, true, [PERMISSION]]);
+      // The form's next question takes it, though another row stands in the list.
+      f.on("GET", wholeOf(POLL), served(second(), "C"));
+      await session.changed(page([second(), dialog()]));
+      await settle(); m.refresh();
+      expect([m.view.get().id, m.view.get().screen?.content.question, m.view.get().awaits]).toEqual([POLL, SECOND_ASK, false]);
       m.close(); await settle();
+
+      // Again, and this time he moves himself before the next question comes: to the row that arrived.
+      const moved = await onTheForm(FIRST, POLL_ASK, true);
+      f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
+      await moved.tapOption("1");
+      await clock.advance(3000);
+      await applied();
+      await session.changed(page([answered(), dialog()]));
+      await settle(); moved.refresh();
+      moved.previous();
+      expect([moved.view.get().id, moved.view.get().awaits]).toEqual([PERMISSION, false]);
+      await session.changed(page([second(), dialog()]));
+      await settle(); moved.refresh();
+      expect([moved.view.get().id, session.stream.orderedIds]).toEqual([PERMISSION, [POLL, PERMISSION]]);
+      moved.close(); await settle();
+    });
+
+    // The re-review of that wait, 1. A Positron form's next question takes the pane withheld, under the line of its read, and its answers come with its
+    // text: they are the buttons that come by themselves, and they wait the rest time from their own coming, though the taking was longer ago than that.
+    // Until then the rest time was counted from the taking alone, and a read of 300 ms or more left them live 300 ms after they were drawn.
+    it("aWithheldNextQuestionsAnswersWaitTheRestTimeFromTheirOwnComing", async () => {
+      const m = await onTheForm(FIRST, POLL_ASK, true);
+      session.setVisible(true);
+      f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
+      await m.tapOption("1");
+      const next = step(SECOND, SECOND_ASK, { positron: true, answer: answer(String(sentBody().answer_id), { state: "sent", code: "chosen", text: CHOSEN }) });
+      await clock.advance(3000);
+      const read = gate(f, "GET", wholeOf(POLL), served(next, "C"));
+      await session.changed(change({ items: [POLL], snapshots: [withheldForm(next)], holds: [{ hold_id: H, device_id: DEVICE, op: "answer", target: POLL, targets: null,
+        state: "applied", due_at: "2026-11-07T22:20:08.000Z", reason: null }] }));
+      m.refresh();
+      expect([m.view.get().id, m.view.get().screen!.bar.type, m.view.get().shown]).toEqual([POLL, "loading", null]);
+      // The read takes longer than the rest time.
+      await clock.advance(REST_MS + 200);
+      expect(m.view.get().screen!.bar.type).toBe("loading");
+      read.open();
+      await settle(); m.refresh();
+      expect([m.view.get().screen!.bar.type, m.view.get().screen!.content.question, m.view.get().waits, await m.tapOption("1"), posts().filter((r) => r.path === ANSWER).length])
+        .toEqual(["options", SECOND_ASK, true, null, 1]);
+      await clock.advance(SETTLE_MS);
+      expect([m.view.get().waits, await m.tapOption("1"), await m.key({ type: "choose", index: 0 }), posts().filter((r) => r.path === ANSWER).length]).toEqual([true, null, null, 1]);
+      await clock.advance(REST_MS - SETTLE_MS - 1);
+      expect(m.view.get().waits).toBe(true);
+      await clock.advance(1);
+      expect(m.view.get().waits).toBe(false);
+      m.close(); await settle();
+    });
+
+    // The re-review, 2. A review whose text has not come is a row like any until the session has read it: whether it has Submit answers alone, which the
+    // session then submits and no screen draws, is not known yet. The wait takes no pane for it, where it took it and the review stood there for the
+    // moment before the session submitted it; it goes on, and ends with its time.
+    it("aWithheldReviewTakesNoClearedPane", async () => {
+      const m = await onTheForm(FIRST, POLL_ASK, true);
+      f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
+      await m.tapOption("1");
+      const review = step(REVIEW, REVIEW_ASK, { positron: true, options: SUBMIT, answer: answer(String(sentBody().answer_id), { state: "sent", code: "chosen", text: CHOSEN }) });
+      await clock.advance(3000);
+      await session.changed(change({ items: [POLL], snapshots: [withheldForm(review)], holds: [{ hold_id: H, device_id: DEVICE, op: "answer", target: POLL, targets: null,
+        state: "applied", due_at: "2026-11-07T22:20:08.000Z", reason: null }] }));
+      await settle(); m.refresh();
+      // The page is not shown, so the session reads no Positron text and submits nothing: the review is a row, withheld, and the pane waits on.
+      expect([session.stream.orderedIds, session.stored(POLL)?.withheld, m.view.get().id, m.view.get().awaits, posts().length]).toEqual([[POLL], true, null, true, 1]);
+      await clock.advance(13_000);
+      expect([m.view.get().id, m.view.get().closedOut, m.view.get().awaits]).toEqual([null, true, false]);
+      m.close(); await settle();
+    });
+
+    // The re-review, 3 and 5. The wait's timer is the model's own to clear: as the wait ends, by the next question's coming, and as the screen goes, when
+    // the model lets go of every copy and version it held too, so that no timer keeps a screen that has gone and nothing of a question outlives it. And
+    // the wait's time is asked before the taking: on a page that was frozen and is heard again, the stream before the timer, a question served long
+    // after his press takes no pane.
+    it("theWaitsTimerGoesWithTheWaitAndWithTheScreenAndALateQuestionTakesNoPaneOnAPageHeardAgain", async () => {
+      // The model's timers that have neither run nor been cleared, each by how long it was set for.
+      const timers = new Map<unknown, number>();
+      const watchTimers = (): void => {
+        const { setTimeout, clearTimeout } = deps;
+        deps.setTimeout = (fn, ms) => {
+          const id = setTimeout(() => { timers.delete(id); fn(); }, ms);
+          timers.set(id, ms);
+          return id;
+        };
+        deps.clearTimeout = (id) => { timers.delete(id); clearTimeout(id); };
+      };
+      const taken = (): Item => step(SECOND, SECOND_ASK, { answer: answer(String(sentBody().answer_id), { state: "sent", code: "chosen", text: CHOSEN }) });
+      const m = await onTheForm(FIRST, POLL_ASK, true);
+      watchTimers();
+      f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
+      await m.tapOption("1");
+      expect([m.view.get().awaits, [...timers.values()].includes(15_100)]).toEqual([true, true]);
+      // The next question comes: the wait is over, and its timer is cleared.
+      await clock.advance(3000);
+      await settled(m, taken(), "C");
+      expect([m.view.get().id, [...timers.values()].includes(15_100)]).toEqual([POLL, false]);
+      m.close(); await settle();
+
+      // The screen goes while the pane waits, as in one pane at every such press: no timer of the model's is left, and it holds no copy and no version.
+      timers.clear();
+      const gone = await onTheForm(FIRST, POLL_ASK, true);
+      watchTimers();
+      f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
+      await gone.tapOption("1");
+      expect([gone.view.get().awaits, [...timers.values()].includes(15_100)]).toEqual([true, true]);
+      const kept = vi.spyOn(ItemCopies.prototype, "keepOnly");
+      try {
+        gone.close();
+        expect([timers.size, kept.mock.calls.at(-1)]).toEqual([0, [[]]]);
+      } finally {
+        kept.mockRestore();
+      }
+      await settle();
+
+      // A page frozen for 16 s: its clock has gone on and no timer of its has run. The stream is heard first, and brings the next question.
+      timers.clear();
+      const frozen = await onTheForm(FIRST, POLL_ASK, true);
+      f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
+      await frozen.tapOption("1");
+      expect(frozen.view.get().awaits).toBe(true);
+      const now = deps.now;
+      deps.now = () => now() + 16_000;
+      await settled(frozen, taken(), "C");
+      expect([frozen.view.get().id, frozen.view.get().closedOut, frozen.view.get().awaits, session.stream.orderedIds]).toEqual([null, true, false, [POLL]]);
+      frozen.close(); await settle();
+    });
+
+    // The lead's decision of 2026-12-14 on the re-review, 6. After a form's last question comes its review, which the session submits for him where it has
+    // Submit answers alone: a wait there would keep the pane blank and the fleet's summary late for nothing. So his answer to the last question of a
+    // lone form sets no wait, and a review that is a row, with another button beside its Submit, takes no pane: it costs him one press on its row.
+    it("theLastQuestionOfALoneFormSetsNoWaitAndAReviewThatIsARowTakesNoPane", async () => {
+      const m = await onTheForm(SECOND, SECOND_ASK, true);
+      f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
+      await m.tapOption("1");
+      expect([m.view.get().id, m.view.get().closedOut, m.view.get().unasked, m.view.get().awaits]).toEqual([null, true, false, false]);
+      const cancel: ItemOption = { key: "2", label: "Cancel", description: null, recommended: false, enabled: true, disabled_reason: null };
+      const review = step(REVIEW, REVIEW_ASK, { options: [...SUBMIT, cancel], answer: answer(String(sentBody().answer_id), { state: "sent", code: "chosen", text: CHOSEN }) });
+      await clock.advance(3000);
+      await settled(m, review, "C");
+      await clock.advance(REST_MS);
+      m.refresh();
+      expect([m.view.get().id, m.view.get().awaits, session.stream.orderedIds, session.stream.submits]).toEqual([null, false, [POLL], []]);
+      m.close(); await settle();
+    });
+
+    // The wait has an end where no next question comes: 15 s after his press the pane waits no more, the page has it again (the fleet's summary beside
+    // an empty list), and a question served later is a row that takes no pane. In one pane the screen gave way to the list at his press and its model
+    // went with it: nothing navigates by itself when the next question comes there.
+    it("theClearedPaneWaitsFifteenSecondsAndInOnePaneTheScreenThatGaveWayIsMovedByNothing", async () => {
+      const m = await onTheForm(FIRST, POLL_ASK, true);
+      f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
+      await m.tapOption("1");
+      await clock.advance(14_000);
+      m.refresh();
+      expect([m.view.get().id, m.view.get().awaits]).toEqual([null, true]);
+      await clock.advance(1_200);
+      expect([m.view.get().id, m.view.get().closedOut, m.view.get().awaits]).toEqual([null, true, false]);
+      await settled(m, step(SECOND, SECOND_ASK, { answer: answer(String(sentBody().answer_id), { state: "sent", code: "chosen", text: CHOSEN }) }), "C");
+      await clock.advance(10 * SETTLE_MS);
+      m.refresh();
+      expect([m.view.get().id, m.view.get().awaits, session.stream.orderedIds]).toEqual([null, false, [POLL]]);
+      m.close(); await settle();
+
+      // One pane: the view says that the pass ended at his act, in the turn of his press, by which the screen gives way to the list (`closedOut`, and
+      // `unasked` false); the screen then goes, and closes its model. The next question arrives as a row, and the model that went is moved by nothing.
+      const phone = await onTheForm(FIRST, POLL_ASK, true);
+      f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
+      await phone.tapOption("1");
+      expect([phone.view.get().id, phone.view.get().closedOut, phone.view.get().unasked]).toEqual([null, true, false]);
+      phone.close();
+      const gone = phone.view.get();
+      await clock.advance(3000);
+      await settled(phone, step(SECOND, SECOND_ASK, { answer: answer(String(sentBody().answer_id), { state: "sent", code: "chosen", text: CHOSEN }) }), "C");
+      await clock.advance(REST_MS);
+      expect([phone.view.get() === gone, phone.view.get().id, session.stream.orderedIds]).toEqual([true, null, [POLL]]);
+      await settle();
     });
 
     // What 2026-12-03 added: "I never want to see an Inbox entry whose only button is "Submit answers"" (3aa75d6e): a review with that one option is no
@@ -793,6 +1037,24 @@ describe("the item screen's model: the plan's own cases", () => {
     alone.close(); await settle();
   });
 
+  // The review of J223's change, F3. J on the list's top row, every row set aside, began the pass again at that very row: a press that moved nothing,
+  // though two rows were left. The pass that starts again goes on from the item shown, as a new pass does, so J comes round the list for good, and
+  // each J that moved leaves its record.
+  it("jOnTheTopRowWithEveryRowSetAsideGoesOnToTheRowUnderIt", async () => {
+    const m = await opened(PERMISSION);
+    m.skip(); m.skip();
+    expect([m.view.get().id, m.view.get().position]).toEqual([POLL, "1 of 3"]);
+    m.skip();
+    expect([m.view.get().id, m.view.get().closedOut, m.view.get().ended]).toEqual([PERMISSION, false, false]);
+    m.skip(); m.skip();
+    expect(m.view.get().id).toBe(POLL);
+    m.skip();
+    expect(m.view.get().id).toBe(PERMISSION);
+    m.close(); await settle();
+    expect((await session.timing.records(0)).map((record) => [record.item_id, record.outcome])).toEqual([[PERMISSION, "skipped"], [NOTICE, "skipped"], [POLL, "skipped"],
+      [PERMISSION, "skipped"], [NOTICE, "skipped"], [POLL, "skipped"], [PERMISSION, "left"]]);
+  });
+
   // J223 (2026-12-14): "the top item in the inbox should always be made visible the moment a question is answered on the right
   // side." From J104 until that day an answer showed the item under the one he answered in the list's order as shown, and after
   // the last the first that was left; this case stated that. Now each act that closes an item shows the list's top row; with none
@@ -861,6 +1123,7 @@ describe("the item screen's model: the plan's own cases", () => {
     alone.skip();
     expect([alone.view.get().id, alone.view.get().ended, alone.view.get().screen!.bar.type]).toEqual([POLL, false, "options"]);
     alone.close(); await settle();
+    expect((await session.timing.records(0)).map((record) => [record.item_id, record.outcome]), "a J that moved nothing left no record of a skip").toEqual([[POLL, "left"]]);
     // An answer a key armed on the one row left is let go by J, though the screen shows that row still: Return sends nothing of an item he set aside.
     await synced([item("permission-r8", { context: null })]);
     const risky = await opened(PERMISSION);
@@ -882,7 +1145,8 @@ describe("the item screen's model: the plan's own cases", () => {
     f.on("POST", wholeOf(STEWARD) + "/drop", { status: 202, json: { ...ACCEPTED, op: "drop", target: STEWARD } });
     expect((await m.drop())!.type).toBe("held");
     expect([m.view.get().id, session.stream.orderedIds.includes(STEWARD), [...session.local.get().sending], session.flow.strip.get()?.undoable]).toEqual([NOTICE, false, [STEWARD], true]);
-    // The question has no row, and the pass does not come to it again: J on the notice, the one row left, shows the notice still (J223).
+    // The question has no row, and the pass does not come to it again: J on the notice, the one row left, shows the notice still (J223), and
+    // leaves no record that he skipped it.
     m.skip();
     expect([m.view.get().id, m.view.get().ended]).toEqual([NOTICE, false]);
     await clock.advance(SETTLE_MS);
@@ -892,7 +1156,7 @@ describe("the item screen's model: the plan's own cases", () => {
     expect(await m.undo()).toEqual({ type: "undone" });
     expect([m.view.get().id, m.view.get().screen!.bar.type]).toEqual([STEWARD, "options"]);
     m.close(); await settle();
-    expect((await session.timing.records(0)).map((record) => [record.item_id, record.outcome])).toEqual([[STEWARD, "left"], [NOTICE, "skipped"], [NOTICE, "left"], [STEWARD, "left"]]);
+    expect((await session.timing.records(0)).map((record) => [record.item_id, record.outcome])).toEqual([[STEWARD, "left"], [NOTICE, "left"], [STEWARD, "left"]]);
   });
 
   // Until J223 the pass ended after J on its last item. Now it ends only once no row is left, at his act on the last of them; rows
@@ -3226,6 +3490,40 @@ describe("the item screen's model: a question that takes several of its options"
     m.close();
   });
 
+  // The purge of Positron text (C1.6): the boxes of a question are kept by its words and its options' labels (item/checks.ts), and no
+  // purge touched them, so that a Positron question's words stayed in the page's memory while it was hidden and its boxes stood checked
+  // when he came back. They go at the purge, as its sheet's words do; a personal question's boxes are his still.
+  it("aPositronQuestionsBoxesGoWhenThePageIsHiddenAndAPersonalQuestionsStay", async () => {
+    await synced([item("c17-positron"), item("c17-poll", { context: null, select: "many" })]);
+    const text = JSON.parse(fixture("positron-text")) as { title: string; ask: string; options: ItemOption[] };
+    const sample = JSON.parse(fixture("c17-positron")) as { asker: Record<string, unknown> };
+    f.on("GET", wholeOf(POLL), whole("c17-poll", "More than one option may be chosen.", { select: "many" }));
+    f.on("GET", wholeOf(POSITRON), whole("c17-positron", "SHARD CONTEXT WORDS", { withheld: false, ask: text.ask, options: text.options, select: "many",
+      asker: { ...sample.asker, title: text.title } }));
+    session.setVisible(true);
+    const m = await opened(POSITRON);
+    await settle();
+    await clock.advance(SETTLE_MS);
+    const read = m.view.get().shown!.item, bar = m.view.get().screen!.bar;
+    expect([read.positron, read.ask, bar.type === "options" && bar.several]).toEqual([true, text.ask, true]);
+    expect([m.toggleOption("1"), m.toggleOption("2"), session.checks.checked(read)]).toEqual([true, true, ["1", "2"]]);
+    session.checks.toggle(session.stored(POLL)!, "3");
+    const told = session.checks.changes.get();
+    // Hidden, which purges: nothing is kept of the Positron question's boxes, so that the same question, were it given again, has none
+    // checked and none said to be cleared; the screens that draw boxes are told. The personal question's box stands.
+    session.setVisible(false); m.refresh();
+    await settle();
+    expect([session.checks.checked(read), session.checks.cleared(read), checked(), session.checks.changes.get()]).toEqual([[], false, ["3"], told + 1]);
+    // He comes back: the question is read whole again, no box of it is checked, and Submit sends nothing.
+    session.setVisible(true);
+    await settle();
+    await clock.advance(SETTLE_MS);
+    const again = m.view.get().shown!.item;
+    f.on("POST", "/v1/items/" + POSITRON + "/answer", { status: 202, json: ACCEPTED });
+    expect([again.ask, session.checks.checked(again), await m.submitChecked(), posts().filter((r) => r.path.endsWith("/answer")), checked()]).toEqual([text.ask, [], null, [], ["3"]]);
+    m.close(); await settle();
+  });
+
   it("submitSendsWhatIsCheckedOnceAndItsUndoBringsTheQuestionBackWithHisBoxes", async () => {
     const m = await opened(POLL);
     f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
@@ -3349,7 +3647,7 @@ describe("the item screen's model: a question that takes several of its options"
   // C8.18: a step of a form that takes several is answered the same way. Until J223 it stayed on screen for its next step, as any step did; now the
   // screen goes on from it at Submit, as from any answer.
   it("aFormsStepThatTakesSeveralSendsItsCheckedOptionsAndTheScreenGoesOn", async () => {
-    const form = { step: 1, steps: 3, review: false };
+    const form = { step: 1, steps: 3, review: false, questions: null };
     await synced([item("c17-poll", { context: null, select: "many", form }), item("permission-r8", { context: null }), item("notice-stall", { context: null })]);
     f.on("GET", wholeOf(POLL), whole("c17-poll", "More than one option may be chosen.", { select: "many", form }));
     const m = await opened(POLL);

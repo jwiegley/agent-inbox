@@ -131,7 +131,7 @@ describe("a question that takes several of its options", () => {
     expect(answerSaid(item, "Answered 1, 3 \u00B7 9 s")).toBe("Answered: " + L.optionSaid("1, 3", both) + " \u00B7 9 s");
     // Her line as sent: for an item whose options the page does not hold, for a form, and where the line names other keys.
     expect(answerSaid({ ...item, options: null, withheld: true }, "Answered 1, 3 \u00B7 9 s")).toBe("Answered 1, 3 \u00B7 9 s");
-    expect(answerSaid({ ...item, form: { step: 2, steps: 3, review: false } }, "Answered 1, 3 \u00B7 9 s")).toBe("Answered 1, 3 \u00B7 9 s");
+    expect(answerSaid({ ...item, form: { step: 2, steps: 3, review: false, questions: null } }, "Answered 1, 3 \u00B7 9 s")).toBe("Answered 1, 3 \u00B7 9 s");
     expect(answerSaid(item, "Answered 1, 2 \u00B7 9 s")).toBe("Answered 1, 2 \u00B7 9 s");
     // An answer of one option, as before.
     expect(answerSaid({ ...item, answer: answer({ choice: "2", choices: null }) }, "Answered 2 \u00B7 9 s")).toBe("Answered: " + L.optionSaid("2", labels[1]!) + " \u00B7 9 s");
@@ -178,6 +178,38 @@ describe("the boxes he has checked", () => {
     expect([checks.checked(item), checks.checked(other)]).toEqual([[], ["2"]]);
   });
 
+  // The purge of Positron text (C1.6): the boxes are kept by the question's words and its options' labels, which of a Positron item are
+  // Positron text, and a purge had never touched them, so that they stood checked again when he came back to the page.
+  it("ofAPositronQuestionGoAtAPurgeWithItsWordsAndAPersonalQuestionsStay", () => {
+    const checks = new Checks();
+    const personal = several(), secret = several({ id: "qna:0000000000aa", positron: true });
+    const turned = several({ id: "qna:0000000000bb" }), was = several({ id: "qna:0000000000cc", positron: true }), lost = several({ id: "qna:0000000000dd" });
+    for (const one of [personal, secret, turned, was, lost]) checks.toggle(one, "2");
+    const held = new Map<string, Item>([personal, secret, { ...turned, positron: true }, { ...was, positron: false }].map((one) => [one.id, one]));
+    const before = checks.changes.get();
+    checks.forgetPositron((id) => held.get(id) ?? null);
+    // A Positron question's go; those of one the session holds as a Positron one now; those of one that was a Positron one when its box
+    // was checked; and those of one the session holds no more. The personal question's stay. The screens that draw boxes are told once.
+    expect([personal, secret, turned, was, lost].map((one) => checks.checked(one))).toEqual([["2"], [], [], [], []]);
+    expect([secret, turned, was, lost].map((one) => checks.cleared(one))).toEqual([false, false, false, false]);
+    expect(checks.changes.get()).toBe(before + 1);
+    // With no Positron question's boxes kept, a purge changes nothing and tells no screen.
+    checks.forgetPositron((id) => held.get(id) ?? null);
+    expect([checks.checked(personal), checks.changes.get()]).toEqual([["2"], before + 1]);
+    // Boxes that were cleared for a Positron question's other options are kept by its words too, and go likewise.
+    const others = several({ id: secret.id, positron: true, options: [option("1", "Only the index"), option("2", "Both")] });
+    checks.toggle(secret, "1");
+    expect(checks.cleared(others)).toBe(true);
+    checks.forgetPositron((id) => held.get(id) ?? null);
+    expect([checks.cleared(others), checks.checked(others)]).toEqual([false, []]);
+    // And so where the question whose boxes were cleared is held as a personal one by then: its box was checked on a Positron one.
+    const since = { ...others, id: was.id, positron: false };
+    checks.toggle(was, "1");
+    expect(checks.cleared(since)).toBe(true);
+    checks.forgetPositron((id) => held.get(id) ?? null);
+    expect([checks.cleared(since), checks.checked(since), checks.checked(personal)]).toEqual([false, [], ["2"]]);
+  });
+
   it("areClearedAndSaidSoWhereTheOptionsAreOthersAndClearedSilentlyForAnotherQuestionUnderTheId", () => {
     const checks = new Checks(), item = several();
     checks.toggle(item, "1");
@@ -191,7 +223,7 @@ describe("the boxes he has checked", () => {
     const fresh = new Checks();
     expect([fresh.checked(others), fresh.cleared(others)]).toEqual([[], false]);
     // A form's next step is another question under the same id: the boxes of the step before are let go, and nothing is said of them.
-    const step = (at: number, ask: string): Item => several({ ask, form: { step: at, steps: 3, review: false } });
+    const step = (at: number, ask: string): Item => several({ ask, form: { step: at, steps: 3, review: false, questions: null } });
     const form = new Checks();
     form.toggle(step(1, "Which checks?"), "1");
     expect([form.checked(step(2, "Which hosts?")), form.cleared(step(2, "Which hosts?"))]).toEqual([[], false]);

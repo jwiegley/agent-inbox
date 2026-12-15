@@ -166,10 +166,15 @@ function listed(page: Page): Locator {
 // a word by one, come under the mouse left where it pressed (row 10, the chip's case, and the case after row 10).
 // Nothing in a phone project: on a device that says nothing of it hovers, no pointer rests, whatever a test's
 // click is made of.
+//
+// The screen may be another by then. A reply made in a chat that stands in the pass parks the chat and takes the
+// screen on (J210), since J223 (John's word of 2026-12-14) to the list's top row, a question's own screen where the
+// list has a question: until then the row under the chat was shown, another chat's as the fleet's list stands, and
+// these cases read its list. The mouse leaves for the head of whichever screen stands, the chat's list or the item.
 async function mouseLeavesTheBottom(page: Page): Promise<void> {
   if (test.info().project.name.endsWith("-phone")) return;
-  const list = await box(page.getByTestId("chat-list"));
-  await page.mouse.move(list.x + list.width / 2, list.y + 24);
+  const head = await box(page.getByTestId("chat-list").or(page.getByTestId("item")).first());
+  await page.mouse.move(head.x + head.width / 2, head.y + 24);
 }
 
 // The paths of the Done for nows that the context's pages sent so far.
@@ -1712,7 +1717,8 @@ test("aChipAndAPinnedOptionTakeNoTapForTheSettleTimeAfterTheBottomChanged", asyn
   await mouseLeavesTheBottom(page);
   await expect.poll(() => pinnedOf(page, poll).evaluateAll((panels) => (panels.length === 0 ? "gone" : panels[0]?.getAttribute("data-bar") ?? "none")),
     { message: "the declared question has left, or is resolved", timeout: ROW_WAIT_MS }).toMatch(/^(?:resolved|gone)$/);
-  // And the session's reply to the word has brought the chat back into the stream, for the tests that open it from its row.
-  await page.getByTestId("chat-back").click();
+  // And the session's reply to the word has brought the chat back into the stream, for the tests that open it from its row. The way back is that of
+  // the screen the pass went on to at his word, an item's or a chat's.
+  await page.getByTestId("item-back").or(page.getByTestId("chat-back")).click();
   await expect(chatRow(page, PROSE), "the chat is a row of the stream again").toBeVisible({ timeout: ROW_WAIT_MS });
 });

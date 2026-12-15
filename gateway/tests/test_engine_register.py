@@ -210,7 +210,7 @@ def test_a_review_step_is_joined_as_a_review(tmp_path):
                                 question=FORM)).tick())
     item = get_item(ctx.db, "qna:2b3b5c56de32")
     assert (item["source"], item["form"], item["marks"]["needs_pane"]) == (
-        "review", {"step": 3, "steps": 3, "review": True}, None)
+        "review", {"step": 3, "steps": 3, "review": True, "questions": None}, None)
 
 def test_a_body_that_moves_under_one_fingerprint_changes_nothing(tmp_path):
     ctx = make_ctx(tmp_path)
@@ -302,7 +302,7 @@ def test_a_forms_tabs_are_one_item_at_the_step_of_its_newest_row(tmp_path):
     engine.listeners.append(lambda item_id, winner: heard.append((item_id, winner)))
     run(engine.tick())
     first = get_item(ctx.db, "qna:2b3b5c56de32")
-    assert (first["form"], first["native"]["question_index"]) == ({"step": 1, "steps": 3, "review": False}, 0)
+    assert (first["form"], first["native"]["question_index"]) == ({"step": 1, "steps": 3, "review": False, "questions": None}, 0)
     put_item(ctx.db, {**first, "state": "sending", "stream": None}, T0 + 1, ctx.tag_key)
     answered = router_row(status="recorded", reply="app:7c1e2b9a40d3:screen:0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10")
     engine.sources = form_sources([answered, TAB2], T0 + 5)
@@ -311,7 +311,7 @@ def test_a_forms_tabs_are_one_item_at_the_step_of_its_newest_row(tmp_path):
     assert get_item(ctx.db, "qna:2b3b5c56de33") is None and report.updated == 1
     assert (step["state"], step["stream"], step["since"], step["form"], step["native"]["router_id"],
             [o["label"] for o in step["options"]]) == ("open", "blocking", first["since"],
-                                                       {"step": 2, "steps": 3, "review": False}, "2b3b5c56de33",
+                                                       {"step": 2, "steps": 3, "review": False, "questions": None}, "2b3b5c56de33",
                                                        ["Fast", "Slow"])
     assert heard == [("qna:2b3b5c56de32", None)]
     seq = head_seq(ctx.db)
@@ -321,7 +321,7 @@ def test_a_forms_tabs_are_one_item_at_the_step_of_its_newest_row(tmp_path):
     run(engine.tick())
     review = get_item(ctx.db, "qna:2b3b5c56de32")
     assert (review["source"], review["form"], review["native"]["router_id"]) == (
-        "review", {"step": 3, "steps": 3, "review": True}, "2b3b5c56de34")
+        "review", {"step": 3, "steps": 3, "review": True, "questions": None}, "2b3b5c56de34")
     assert heard == [("qna:2b3b5c56de32", None)]  # it was open, so it left nothing
 
 def test_a_tab_asked_again_is_its_own_item(tmp_path):
@@ -424,7 +424,7 @@ def test_a_held_read_of_the_forms_current_step_keeps_the_step_in_its_form(tmp_pa
     run(engine.tick())
     step = get_item(ctx.db, "qna:2b3b5c56de32")
     assert (step["form"], step["since"], step["marks"]["needs_pane"], [o["label"] for o in step["options"]]) == (
-        {"step": 2, "steps": 3, "review": False}, held["since"], None, ["Fast", "Slow"])
+        {"step": 2, "steps": 3, "review": False, "questions": None}, held["since"], None, ["Fast", "Slow"])
     assert [item["id"] for item in open_items(ctx.db)] == ["qna:2b3b5c56de32"]
 
 # Steward questions (§4.3 row 11, §12.4 B).
@@ -1018,13 +1018,13 @@ def test_a_steps_re_read_that_joins_nothing_keeps_its_place_so_the_review_finds_
     run(engine.tick())
     held = get_item(ctx.db, "qna:2b3b5c56de32")
     assert (held["form"], held["native"]["question_index"], held["native"]["tool_use_id"]) == (
-        {"step": 2, "steps": 3, "review": False}, 1, "toolu_01FormFormFormFormFormFo")
+        {"step": 2, "steps": 3, "review": False, "questions": None}, 1, "toolu_01FormFormFormFormFormFo")
     assert held["marks"]["needs_pane"] == LABELS_DIFFER  # it joined nothing: the pane meanwhile
     engine.sources = form_sources([answered, {**moved, "status": "resolved_elsewhere"}, REVIEW], T0 + 15)
     run(engine.tick())
     review = get_item(ctx.db, "qna:2b3b5c56de32")
     assert (get_item(ctx.db, "qna:2b3b5c56de34"), review["native"]["router_id"], review["form"]) == (
-        None, "2b3b5c56de34", {"step": 3, "steps": 3, "review": True})
+        None, "2b3b5c56de34", {"step": 3, "steps": 3, "review": True, "questions": None})
 
 def test_a_held_re_read_of_the_review_keeps_a_passed_tab_out_of_the_stream(tmp_path):
     # Task 25's re-review, N1 (its probe P4): tab 2 still pending at the review, then the review's fingerprint moves
@@ -1045,7 +1045,7 @@ def test_a_held_re_read_of_the_review_keeps_a_passed_tab_out_of_the_stream(tmp_p
     assert [item["id"] for item in open_items(ctx.db)] == ["qna:2b3b5c56de32"]
     form = get_item(ctx.db, "qna:2b3b5c56de32")
     assert (form["native"]["router_id"], form["form"], form["native"]["tool_use_id"]) == (
-        "2b3b5c56de34", {"step": 3, "steps": 3, "review": True}, "toolu_01FormFormFormFormFormFo")
+        "2b3b5c56de34", {"step": 3, "steps": 3, "review": True, "questions": None}, "toolu_01FormFormFormFormFormFo")
 
 def test_a_held_re_read_of_the_first_tab_keeps_its_place_so_tab_2_finds_its_form(tmp_path):
     # Task 25c's review, I3: the form's first tab is its own item and its form's current step, at step 1. Its read held
@@ -1061,13 +1061,13 @@ def test_a_held_re_read_of_the_first_tab_keeps_its_place_so_tab_2_finds_its_form
     run(engine.tick())
     held = get_item(ctx.db, "qna:2b3b5c56de32")
     assert (held["fingerprint"], held["form"], held["native"]["question_index"], held["native"]["tool_use_id"]) == (
-        "9" * 64, {"step": 1, "steps": 3, "review": False}, 0, "toolu_01FormFormFormFormFormFo")
+        "9" * 64, {"step": 1, "steps": 3, "review": False, "questions": None}, 0, "toolu_01FormFormFormFormFormFo")
     assert held["marks"]["needs_pane"] == LABELS_DIFFER  # it joined nothing: the pane meanwhile
     engine.sources = form_sources([{**moved, "status": "recorded", "reply": "1"}, TAB2], T0 + 10)
     run(engine.tick())
     form = get_item(ctx.db, "qna:2b3b5c56de32")
     assert (get_item(ctx.db, "qna:2b3b5c56de33"), form["native"]["router_id"], form["form"]) == (
-        None, "2b3b5c56de33", {"step": 2, "steps": 3, "review": False})
+        None, "2b3b5c56de33", {"step": 2, "steps": 3, "review": False, "questions": None})
     assert [item["id"] for item in open_items(ctx.db)] == ["qna:2b3b5c56de32"]
 
 def test_an_item_a_later_tab_takes_out_of_sending_is_counted_as_closed(tmp_path):

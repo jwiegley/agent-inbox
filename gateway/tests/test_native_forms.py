@@ -16,7 +16,7 @@ from agent_inbox.shape.piask import shape_pi_ask
 from agent_inbox.store import get_item, meta_get, meta_set, txn
 from agent_inbox.vocab import (ANSWER_IN_PANE, NO_TERMINAL, REVIEW_ASK, SEVERAL_QUESTIONS, SUBMIT_ANSWERS,
                                TYPED_ANSWER)
-from tests.helpers import make_ctx
+from tests.helpers import make_ctx, stands
 from tests.test_claudeasks import CLAUDE
 from tests.test_piasks import PI, SID, T0, engine_of, tick
 
@@ -86,7 +86,7 @@ def test_progress_that_does_not_fit_the_calls_questions_starts_again():
 def test_a_claude_call_of_several_questions_is_a_form_whose_first_step_is_its_first_question():
     item = claude()
     assert item["id"] == ID and (item["kind"], item["source"]) == ("poll", "menu")
-    assert item["form"] == {"step": 1, "steps": 3, "review": False}
+    assert stands(item["form"]) == {"step": 1, "steps": 3, "review": False}
     assert item["native"]["question_index"] == 0 and item["native"]["tool_use_id"] == "toolu_q"
     assert item["ask"] == "Which colour?" and item["marks"]["needs_pane"] is None
     assert options(item) == [("1", "Red", "Warm.", True), ("2", "Green", None, True), ("3", "Blue", "Cool.", True)]
@@ -100,7 +100,7 @@ def test_a_claude_call_of_several_questions_is_a_form_whose_first_step_is_its_fi
 
 def test_its_next_step_shows_the_next_question_with_its_previews_and_the_answers_so_far():
     item = claude(Progress(2, ("Green", None)))
-    assert item["form"] == {"step": 2, "steps": 3, "review": False} and item["native"]["question_index"] == 1
+    assert stands(item["form"]) == {"step": 2, "steps": 3, "review": False} and item["native"]["question_index"] == 1
     assert item["ask"] == "Which size?"
     assert options(item) == [("1", "Small", None, True), ("2", "Large", "The full size.", True)]
     assert item["context"] == (
@@ -113,7 +113,8 @@ def test_its_next_step_shows_the_next_question_with_its_previews_and_the_answers
 
 def test_its_last_step_is_the_review_with_one_option_that_submits():
     item = claude(Progress(3, ("Green", "Large")))
-    assert item["form"] == {"step": 3, "steps": 3, "review": True} and item["native"]["question_index"] == 2
+    assert item["form"] == {"step": 3, "steps": 3, "review": True, "questions": None}
+    assert item["native"]["question_index"] == 2
     assert item["ask"] == REVIEW_ASK == "Submit these answers?"
     assert options(item) == [("1", SUBMIT_ANSWERS, None, True)] and SUBMIT_ANSWERS == "Submit answers"
     assert item["context"] == "**All 2 questions**\n\n1. Which colour? **Green**\n2. Which size? **Large**"
@@ -121,7 +122,7 @@ def test_its_last_step_is_the_review_with_one_option_that_submits():
 
 
 def test_the_step_of_another_count_of_questions_starts_at_the_first():
-    assert claude(Progress(4, ("a", "b", "c")))["form"] == {"step": 1, "steps": 3, "review": False}
+    assert stands(claude(Progress(4, ("a", "b", "c")))["form"]) == {"step": 1, "steps": 3, "review": False}
 
 
 @pytest.mark.parametrize("questions,why", [
@@ -145,7 +146,8 @@ def test_a_claude_call_of_several_is_answered_only_where_each_question_is_one_th
 
 def test_a_form_of_a_session_with_no_terminal_is_shown_as_a_form_and_disabled():
     item = claude(session=dataclasses.replace(CLAUDE, tmux_session=None))
-    assert item["marks"]["needs_pane"] == NO_TERMINAL and item["form"] == {"step": 1, "steps": 3, "review": False}
+    assert item["marks"]["needs_pane"] == NO_TERMINAL
+    assert stands(item["form"]) == {"step": 1, "steps": 3, "review": False}
     assert [one["enabled"] for one in item["options"]] == [False, False, False]
 
 
@@ -153,7 +155,7 @@ def test_a_form_of_a_session_with_no_terminal_is_shown_as_a_form_and_disabled():
 
 def test_a_pi_batch_is_a_form_whose_steps_are_its_questions_each_with_its_own_context():
     item = pi()
-    assert item["form"] == {"step": 1, "steps": 3, "review": False} and item["native"]["question_index"] == 0
+    assert stands(item["form"]) == {"step": 1, "steps": 3, "review": False} and item["native"]["question_index"] == 0
     assert item["ask"] == "Which colour?" and item["marks"]["needs_pane"] is None
     assert options(item) == [("1", "Red", "Warm.", True), ("2", "Green", None, True), ("3", "Blue", "Cool.", True)]
     assert item["context"] == (
@@ -165,7 +167,7 @@ def test_a_pi_batch_is_a_form_whose_steps_are_its_questions_each_with_its_own_co
         "Before the release:\n\nTwo things.\n\n**All 2 questions**\n\n1. Which colour? **Green**\n"
         "2. Which size? *this question*")
     review = pi(Progress(3, ("Green", "Small")))
-    assert review["form"] == {"step": 3, "steps": 3, "review": True} and review["ask"] == REVIEW_ASK
+    assert review["form"] == {"step": 3, "steps": 3, "review": True, "questions": None} and review["ask"] == REVIEW_ASK
     assert options(review) == [("1", SUBMIT_ANSWERS, None, True)]
 
 
@@ -201,7 +203,7 @@ def test_the_engine_registers_the_form_at_the_step_that_the_store_keeps(tmp_path
     item_id = piask.native_id(SID, "call_1")
     item = get_item(ctx.db, item_id)
     assert (item["state"], item["stream"]) == ("open", "blocking")
-    assert item["form"] == {"step": 1, "steps": 3, "review": False} and item["ask"] == "Which colour?"
+    assert stands(item["form"]) == {"step": 1, "steps": 3, "review": False} and item["ask"] == "Which colour?"
     with txn(ctx.db):
         write_form(ctx.db, item_id, Progress(2, ("Green", None)))
     tick(ctx, engine, T0 + 5, Reading("pending", BATCH))

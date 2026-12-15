@@ -16,6 +16,7 @@
 import { deviceCanAct, isRefusing, optionAtDigit, paneSession } from "../item/canAct";
 import { takesWords } from "../item/replyText";
 import { takesSeveral } from "../item/several";
+import { answersWhole } from "../item/wholeForm";
 import { optionsReason } from "../item/itemScreen";
 import { chatAction } from "../item/escapeAction";
 import * as L from "../lines";
@@ -126,9 +127,13 @@ function buttonsMayAct(item: Item, local: LocalState, hostUnreachable: boolean):
 // while it is still in the stream; that is not being re-read; and that has an
 // enabled option. A steward that has not read S2 and S3 disables every
 // option, so a row never answers its items (S6.4, C1.7). Nor a question that
-// takes several of its options, which no one option answers.
-function hasAnswerableQuestion(item: Item): boolean {
+// takes several of its options, which no one option answers; nor a form
+// that is answered whole on its own screen, by the device's marks `local`.
+function hasAnswerableQuestion(item: Item, local: LocalState): boolean {
   if (item.kind !== "poll" && item.kind !== "yesno") return false;
+  // Nor a form whose answers hera takes whole (item/wholeForm.ts; J221): its own screen asks every question of it, and one Submit there sends
+  // them all. A row's button, its swipe and its key each answer one step, which such a form is not answered by: the row opens the item.
+  if (answersWhole(item, local.stepwise)) return false;
   // A question that takes several of its options is answered on its own screen, by its boxes and Submit (item/several.ts; CC-179,
   // J202): a row's button, its swipe and its key each name one option, and would send that one alone.
   if (takesSeveral(item)) return false;
@@ -140,9 +145,12 @@ function hasAnswerableQuestion(item: Item): boolean {
 // question is open, or refused and in the stream still, and is not being read again, and its buttons may act
 // (buttonsMayAct): the device holds what it needs, no answer of his is on its way or queued, and its host is not
 // out of reach. A key and a button read this one rule (stream/selection.ts).
+//
+// Not a form whose answers hera takes whole (item/wholeForm.ts; J221): the question its screen asks next is the first he has
+// not answered, which need not be the one whose words the item's own fields ask for, and its row opens the item alone.
 export function typesAnswer(item: Item, local: LocalState, hostUnreachable: boolean): boolean {
   const waits = item.state === "open" || (item.state === "refused" && item.stream !== null);
-  return takesWords(item) && waits && !item.marks.rereading && buttonsMayAct(item, local, hostUnreachable);
+  return takesWords(item) && !answersWhole(item, local.stepwise) && waits && !item.marks.rereading && buttonsMayAct(item, local, hostUnreachable);
 }
 
 // The actions of `item`'s row, given the device's own marks in `local`.
@@ -160,7 +168,7 @@ export function rowActions(item: Item, local: LocalState, fullSwipeEnabled: bool
   // The row's option buttons: on a risky or protected item too (John, 2026-12-03: a row never lists options it gives
   // no button for; J123). Its button is the deliberate tap that the item's own screen takes, by the path `screen`,
   // and is drawn in the danger's outline (`danger`); a swipe and a key still answer a routine item only.
-  if (buttonsMayAct(item, local, hostUnreachable) && hasAnswerableQuestion(item)) {
+  if (buttonsMayAct(item, local, hostUnreachable) && hasAnswerableQuestion(item, local)) {
     const enabled = (item.options ?? []).filter((option) => option.enabled);
     // The row's option buttons keep the producer's order, the order a digit
     // answers in, whatever the full swipe puts first on its edge.
@@ -178,7 +186,7 @@ export function rowActions(item: Item, local: LocalState, fullSwipeEnabled: bool
   // its leading edge and in its menu, wherever the device may act on the item, whatever its risk, as a row's option
   // buttons are. It opens the item with the field ready and writes nothing, so no swipe is a full one for it.
   if (typesAnswer(item, local, hostUnreachable)) leading = [{ type: "reply" }, { type: "open" }];
-  if (may && hasAnswerableQuestion(item)) {
+  if (may && hasAnswerableQuestion(item, local)) {
     const options = (item.options ?? []).filter((option) => option.enabled);
     // Only the full swipe commits the recommended option, so only then does
     // it go first; the producer's order is kept for everything else.
@@ -291,7 +299,7 @@ export type RowKey = { type: "choose"; index: number } | { type: "yes" } | { typ
 // map reads one (KeyMap.option). null for an option that is disabled or not
 // there.
 export function rowKeyAnswer(item: Item, local: LocalState, hostUnreachable: boolean, key: RowKey): string | null {
-  if (!mayAct(item, local, hostUnreachable) || !hasAnswerableQuestion(item)) return null;
+  if (!mayAct(item, local, hostUnreachable) || !hasAnswerableQuestion(item, local)) return null;
   const options = item.options ?? [];
   let option: ItemOption | null | undefined;
   if (key.type === "choose") {

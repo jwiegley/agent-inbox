@@ -101,7 +101,7 @@ def shape_quest(session: Session, asked: QuestAsked, *, positron_hosts: tuple[st
     item = shape_native(session, asked.call_id, asked.asked_at, ask, context, titled, positron_hosts=positron_hosts,
                         first_seen=first_seen, needs=no_terminal(session))
     if asked.question is None:  # C1.2's Form at its review: `executors.ownsubmit` knows it by this, and submits it
-        item["form"] = {"step": asked.step, "steps": asked.step, "review": True}
+        item["form"] = {"step": asked.step, "steps": asked.step, "review": True, "questions": None}
         item["native"]["question_index"] = asked.step - 1
     return item
 

@@ -101,13 +101,18 @@ export class TextSheet {
   #chatId: string | null = null;
   // Ends the wait for a draft the flow looks for; null while none is awaited.
   #stopWaiting: (() => void) | null = null;
+  // Whether the text is a typed answer's whatever the version's Reply says: the words of a question of a form that the screen asks itself (`formWords`).
+  readonly #alwaysTyped: boolean;
 
   // A sheet of `form` on the version `version` gives now, opened on the
   // draft the flow keeps for its item. `version` is asked again at each Send.
-  constructor(flow: TextFlow, form: SheetForm, version: () => Shown<Item> | null) {
+  // With `typed`, its text is judged and hinted as a typed answer's, 500
+  // characters on one line, whatever the Reply of that version is.
+  constructor(flow: TextFlow, form: SheetForm, version: () => Shown<Item> | null, typed: boolean = false) {
     this.#flow = flow;
     this.#form = form;
     this.#version = version;
+    this.#alwaysTyped = typed;
     const item = version()?.item ?? null;
     this.#itemId = item?.id ?? null;
     const draft = item === null ? null : flow.sheetDraft(item, form);
@@ -162,7 +167,7 @@ export class TextSheet {
   // Whether the sheet is a typed answer's into a session's own question: a Reply via `native-text` (C8.19), by the version on screen now.
   #typed(): boolean {
     const item = this.#version()?.item ?? null;
-    return this.#form === "reply" && item !== null && isTypedAnswer(item);
+    return this.#alwaysTyped || (this.#form === "reply" && item !== null && isTypedAnswer(item));
   }
 
   // The line under the field, which says the text's limit: a typed answer's 500, else a Reply's 2,000 (C11.7).
@@ -226,6 +231,33 @@ export class TextSheet {
         return this.state.set({ ...sending, sending: false });
     }
   }
+}
+
+// The value of the field, and of the Reply's sheet, of a typed answer to a
+// question of a form that the item's screen asks itself (item/wholeForm.ts;
+// J221): a text sheet whose Send hands the words to `answer`, which keeps
+// them as that question's answer in the session's memory and sends nothing,
+// and gives the line that says why where it kept none. It opens on `kept`,
+// the words he had answered that question with where he has come back to
+// it, empty for none. It keeps no draft (the forms' design, A7): nothing he
+// types here reaches the flow's drafts or the store, whatever the item, and
+// what is typed and not sent goes with the sheet. A Send that kept the
+// words closes the sheet as one that was sent.
+export function formWords(version: () => Shown<Item> | null, kept: string, answer: (text: string) => string | null): TextSheet {
+  const none = new Cell<ReadonlyMap<string, SheetDraft>>(new Map());
+  const flow: TextFlow = {
+    sheetDrafts: none,
+    sheetDraft: () => (kept === "" ? null : { form: "reply", text: kept, messageId: "", digest: "", line: null, positron: false }),
+    keepTyping: () => undefined,
+    clearSheetLine: () => undefined,
+    reply: (_shown, text) => {
+      const line = answer(text);
+      // Kept, with nothing held on hera: the sheet reads it as a Send that hera took, and closes.
+      return Promise.resolve<FlowResult>(line === null ? { type: "held", holdId: "" } : { type: "refused", line });
+    },
+    heldChat: () => Promise.resolve({ result: { type: "refused", line: "" }, chatId: null, asksCommand: false }),
+  };
+  return new TextSheet(flow, "reply", version, true);
 }
 
 // What a steward's letter sheet shows.

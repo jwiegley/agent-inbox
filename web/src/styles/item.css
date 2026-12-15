@@ -340,6 +340,26 @@
   list-style: none;
 }
 
+/* The review of a form that the screen asks itself (J221): each question,
+   and under it what was answered. An answer of his is a button of the
+   look's, in the accent's ink as an escape's is, words that can be pressed;
+   it begins where the question's words begin. */
+.form-review-row {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.form-review-row + .form-review-row {
+  margin-top: var(--s-3);
+}
+
+.form-review-row .btn--quiet {
+  padding-inline: 0;
+  color: var(--accent);
+  text-align: start;
+}
+
 .item-context hr {
   border: 0;
   border-top: 1px solid var(--line);

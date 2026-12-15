@@ -460,7 +460,7 @@ describe("HistoryContractTests.swift", () => {
       one.form = form;
       Object.assign(answerOf(one), { answer_id: null, by: "policy", device_id: null, via: null, path: null, hold_id: null, due_at: null });
     });
-    const approved = byPolicy(1, null), submitted = byPolicy(2, { step: 3, steps: 3, review: true }), his = left("answered", "2026-11-07T21:53:00.000Z", 3);
+    const approved = byPolicy(1, null), submitted = byPolicy(2, { step: 3, steps: 3, review: true, questions: null }), his = left("answered", "2026-11-07T21:53:00.000Z", 3);
     expect([autoApproved(approved), autoApproved(submitted), autoApproved(his), autoApproved(left("policy", LEFT_AT, 4)),
       autoApproved(left("answered", LEFT_AT, 5, (one) => { one.answer = null; }))]).toEqual([true, false, false, false, false]);
     const items = [approved, submitted, his];

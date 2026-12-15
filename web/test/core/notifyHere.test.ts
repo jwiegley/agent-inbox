@@ -15,10 +15,13 @@ import { routeToldByWorker } from "../../src/core/app/routes";
 import * as L from "../../src/core/lines";
 import { BODY_MAX, BY_PAGE, CATCH_UP_MOST, CAUGHT_UP_TAG, HereNotifier, OWN_ACT_MS, caughtUpCard, hereCard } from "../../src/core/notifyHere";
 import type { HereCard, HerePort, HereView } from "../../src/core/notifyHere";
+import { PeekedItems } from "../../src/core/app/peeked";
 import { DEFAULT_SETTINGS } from "../../src/core/store/settings";
 import type { Item } from "../../src/core/wire/item";
+import { formatWireTime, parseWireTime } from "../../src/core/wire/time";
 import { FALLBACK_TITLE, onClick } from "../../src/sw/push";
 import { TestClock, settle } from "../support/clock";
+import { formItem, formVector, questionWords } from "../support/formVectors";
 import { T0 } from "../support/keys";
 import { TestChannel, TestLocks, closableTab } from "../support/locks";
 import { refusal } from "../support/pages";
@@ -1121,6 +1124,84 @@ describe("a hidden page's peeked items raise and close its notifications (J224)"
     await settle();
     expect(port.raised.map((card) => card.tag)).toEqual([other(1).tag, other(2).tag, other(5).tag, other(3).tag, other(4).tag]);
     expect(b.faults).toEqual([]);
+  });
+
+  // What the merge of the whole form's page joins with a hidden page that listens (J221 with J224). A personal form's kept answers are
+  // the session's, in memory, and a peek moves none of them. A Positron form's next state arriving while hidden raises the fixed card,
+  // and nothing kept of it holds a question's words. And a personal form whose row comes back after his own Submit, as its Undo or
+  // hera's refusal gives it back, raises nothing inside the window of his own act.
+  it("aWholeFormsKeptAnswersStandAndAPositronFormHoldsNoTextUnderAHiddenPageThatListens", async () => {
+    const port = new FakeHere();
+    const b = await bench({ here: port });
+    await b.session.saveSettings({ ...b.session.settings.get(), notify_here: true });
+    b.session.setVisible(true);
+    b.session.connectionChanged("syncing", CONNECTION);
+    const personal = formItem("claude", "event"), secret = formItem("positron", "event");
+    await b.session.changed(page([...STREAM, personal]));
+    b.session.connectionChanged("live", CONNECTION);
+    await settle();
+    // He has answered the personal form's first question on its screen: kept in memory, for the review.
+    expect(b.session.forms.answer(formItem("claude", "whole"), 1, { choice: "2" })).toBe(true);
+    const keptAnswers = (): unknown => JSON.stringify([b.session.forms.stand(formItem("claude", "whole")), b.session.forms.any(), b.session.forms.changes.get()]);
+    b.session.setVisible(false);
+    b.session.connectionChanged("hidden", CONNECTION);
+    b.session.peekBegan();
+    b.session.peekHeard(true);
+    await settle();
+    // A personal form's answers outlive the hiding (the forms' design, A8), and a peek of that form's later snapshot moves none of them.
+    const answers = keptAnswers(), before = await standing(b);
+    b.session.peek({ ...personal, seq: personal.seq + 40 });
+    await settle();
+    expect([keptAnswers(), await standing(b), port.raised]).toEqual([answers, before, []]);
+
+    // A Positron form comes while hidden, hera serving every question's words: the fixed card, and nothing of the words anywhere.
+    const loud = formItem("positron", "whole", { seq: secret.seq + 100 });
+    expect([loud.positron, loud.form?.questions === null], "the vector's Positron form, served whole, carries its questions").toEqual([true, false]);
+    b.session.peek(loud);
+    await settle();
+    expect(port.raised).toEqual([{ title: "Agent inbox", body: "Positron item", tag: loud.tag, data: { path: "/item/" + loud.tag, by: "page" } }]);
+    const words = questionWords(formVector("positron").whole);
+    expect(words.length).toBeGreaterThan(3);
+    const spelt = JSON.stringify([port.raised, port.calls]);
+    for (const word of words) expect(spelt.includes(word), word).toBe(false);
+    // And what the session holds, shows and stores is what it was (the personal form of this page shares the vector's words, so the
+    // sameness is what is held here, and the words where the peek keeps them, next).
+    expect(await standing(b)).toBe(before);
+    // What the peek itself keeps of it holds no question: the withheld form, whatever was served.
+    const peeked = new PeekedItems();
+    peeked.take(loud, null);
+    expect([peeked.get(loud.id)?.form?.questions, peeked.get(loud.id)?.withheld]).toEqual([null, true]);
+    for (const word of words) expect(JSON.stringify(peeked.get(loud.id)).includes(word), word).toBe(false);
+    // Its next question, as hera serves the item again: no second card, and still no word.
+    b.session.peek({ ...loud, seq: loud.seq + 5, rev: loud.rev + 1 });
+    await settle();
+    expect([port.raised.length, await standing(b)]).toEqual([1, before]);
+    expect([keptAnswers(), b.session.forms.stand(loud)?.answers.size ?? 0]).toEqual([answers, 0]);
+  });
+
+  it("aPersonalFormsRowThatReturnsAfterHisOwnSubmitRaisesNothingInsideTheWindow", async () => {
+    const port = new FakeHere();
+    const form = formItem("claude", "whole");
+    const b = await bench({ here: port, clock: new TestClock(parseWireTime(String(formVector("claude").write?.["given_at"])) ?? T0) });
+    await b.session.saveSettings({ ...b.session.settings.get(), notify_here: true });
+    b.session.setVisible(true);
+    b.session.connectionChanged("syncing", CONNECTION);
+    await b.session.changed(page([...STREAM, formItem("claude", "event")], { serverTime: formatWireTime(b.clock.now()) }));
+    b.session.connectionChanged("live", CONNECTION);
+    await settle();
+    // His Submit: the one write, held; the form's row leaves at his press.
+    const answerId = String(formVector("claude").write?.["answer_id"]);
+    b.f.on("POST", answerOf(form.id), { status: 202, json: { hold_id: H2, due_at: formatWireTime(b.clock.now() + 3000), op: "answer", target: form.id, answer_id: answerId,
+      message_id: null, replayed: false, receipt: { state: "held", code: "form", text: "Submitting answers \u00B7 shed-notes \u00B7 Undo", at: formatWireTime(b.clock.now()) } } });
+    b.f.on("DELETE", holdOf(H2), cancelled(H2, "answer", form.id));
+    expect((await b.session.flow.answerForm(show(form), [{ choice: "2" }, { choices: ["1", "3"] }, { text: "The top one, by the window" }], "screen", answerId)).type).toBe("held");
+    await settle();
+    expect(b.session.stream.listedItems.some((item) => item.id === form.id)).toBe(false);
+    // He looks away at once, and his Undo's word comes back: the row is his own act's, and raises nothing.
+    expect(await b.session.flow.undo()).toEqual({ type: "undone" });
+    await until(() => !sending(b).includes(form.id));
+    await settle();
+    expect([b.session.stream.listedItems.some((item) => item.id === form.id), port.raised, b.faults]).toEqual([true, [], []]);
   });
 
   // The lead's word of 2026-12-14: a background tab's stream is asked anew often (throttled timers, the watchdog, a change of network, the
