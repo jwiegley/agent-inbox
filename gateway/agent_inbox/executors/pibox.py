@@ -105,7 +105,8 @@ class Row:
 @dataclass(frozen=True)
 class Box:
     """The single-select box on a screen: `prompt`, the words above its list, squeezed, which begin with its
-    question's; `query`, what its filter holds, empty while nothing was typed; `rows`, in the screen's order;
+    question's; `query`, what its filter holds, empty while nothing was typed, and one space for a filter that
+    holds white space alone, which its line cannot show; `rows`, in the screen's order;
     `comment`, None where it has no comment row, and else whether the comment is turned on; `freeform`, whether it
     has the typed answer's row; and `window`, None while every row is shown, and else the number of rows that the
     box says it has, of which the screen shows some, with `at`, the row that its line says the pointer is on,
@@ -175,8 +176,10 @@ def _box(body: list[str], whole: bool) -> Box | None:
         return None
     query = (body[at] if column is None else body[at][:column]).rstrip()[len(FILTER):]
     found, comment, freeform, window, pointed, unmatched = rows
-    return Box(squeezed("".join(body[:at])), "" if query == NO_FILTER else query, tuple(found), comment, freeform,
-               window, pointed, unmatched)
+    # While nothing was typed the line shows NO_FILTER. One that shows nothing holds white space, which matches
+    # every option and is typed text all the same: such a filter is in use, and is read as one space (CC-190).
+    return Box(squeezed("".join(body[:at])), "" if query == NO_FILTER else query or " ", tuple(found), comment,
+               freeform, window, pointed, unmatched)
 
 
 def _column(line: str) -> int | None:

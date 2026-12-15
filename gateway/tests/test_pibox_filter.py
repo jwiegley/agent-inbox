@@ -105,6 +105,19 @@ def test_a_batchs_page_with_an_emptied_list_is_read_as_that_page():
         assert fits(batch.box, ASKED) == "filter"
 
 
+# A filter's line that shows nothing: white space was typed, which matches every option.
+
+def test_a_filter_that_holds_white_space_alone_is_a_filter_in_use():
+    lines = [line.replace("Filter: type to filter", "Filter:               ") for line in box(QUESTION, list(OPTIONS))]
+    got = read_box(screen(lines))
+    assert got.query == " " and [row.number for row in got.rows] == [1, 2, 3, None] and not got.unmatched
+    assert fits(got, ASKED) == "filter"
+    assert read_box(screen(box(QUESTION, list(OPTIONS)))).query == ""             # the line that says none was typed
+    wide = [line.replace("Filter: type to filter", "Filter:               ")
+            for line in box(QUESTION, list(OPTIONS), width=WIDE)]
+    assert read_box(screen(wide)).query == " " and fits(read_box(screen(wide)), ASKED) == "filter"
+
+
 # The comment's row in a list that is narrower than it: a wide box in a pane of 88 to 104 columns.
 
 @pytest.mark.parametrize("width", [88, 92, WRAPS, 100, 104])
@@ -187,6 +200,7 @@ def test_the_fixture_is_what_it_says():
     ("wide-digit-4", "4", [None, None], None, False, True, "filter"),  # a digit greater than the options shown
     ("wide-digit-erased", "", [1, 2, 3, None, None], 1, False, False, None),         # one Backspace: as it was
     ("wide-some", "ar", [1, 2, None, None], 1, False, False, "filter"),             # two options, numbered anew
+    ("wide-space", " ", [1, 2, 3, None, None], 1, False, False, "filter"),          # a space: the line shows none
     ("wrapped", "", [1, 2, 3, None, None], 1, False, False, None),   # 96x30: the comment's row on two lines
     ("wrapped-unmatched", SHORT, [None, None], None, False, True, "filter"),
     ("wrapped-digit-4", "4", [None, None], None, False, True, "filter"),

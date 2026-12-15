@@ -485,6 +485,16 @@ def test_a_box_whose_filter_matches_no_option_is_told_as_typed_into_at_once(tmp_
     assert pane.query == "none-of-these-made-up-options-zzqx"        # and the filter is as it was
 
 
+def test_a_filter_of_white_space_alone_gets_no_key(tmp_path):
+    ctx, pane, item = made(tmp_path)
+    pane.query = " "                                                 # every option still, and a line that shows none
+    assert not any("type to filter" in line for line in pane.shown())
+    assert sum(f". {one['title']}" in line for one in OPTIONS for line in pane.shown()) == 3
+    answer(ctx, item, "2")
+    stopped(ctx, pane, "typed_into")
+    assert records(ctx) == []
+
+
 def test_another_questions_box_that_takes_the_digit_gets_no_enter(tmp_path):
     ctx, pane, item = made(tmp_path)
 
