@@ -29,6 +29,17 @@ question, a `page:` item that its shaper left answerable, the option's digit and
 gateway itself, with no router copy (`executors.native.send_native_answer`; C8.15);
 the hold manager wakes the event streams once the executor is done.
 
+**The answer of a whole form** (C8.30; John's J221) is the same call with `form` in the place of `choice`: an answer
+for every question of a session's own call of several from the item's step on, `{"from", "digest", "answers"}`. It is
+one answer in everything, its id, its hold, its Undo, its replay and its rate, and its binding tuple holds the `form`
+where another's holds the choice. Its checks are `_check_form`'s, in `_check_item`'s place and order: the item must
+be a form that says its questions and is not at its review; `from` its step and `digest` the form's own, a mismatch
+of either `item_changed` and not counted toward the breaker; and each answer one that its question takes
+(`_fitting`), his own words by the checks of a Reply's to a session's own question. What is accepted is kept in the
+answer's row alone, each typed answer as the line that will be typed; the item's `answer` names no option and
+carries no word, and the record keeps a typed answer as its hash (`_recorded_body`). Its applier is the answer's own,
+which hands the `form` on with the answer (`executors.nativeform.send_form`).
+
 `DELETE /v1/holds/{hold_id}` (C3.3) undoes a hold for the device that placed it, while it is held. Its record keeps the
 request's signature and names its verdict: `Holds.cancel` writes the accepted one in the cancel's transaction, and a
 refusal is recorded under the same op, `hold-cancel`, with its code (`api.app._refusal_recorded`).
@@ -99,6 +110,7 @@ signed under it.
 """
 import base64
 import copy
+import hashlib
 import json
 import re
 import sqlite3
@@ -122,7 +134,8 @@ from agent_inbox.executors.steward import send_steward_answer
 from agent_inbox.holds import HOLD_MS_MOST
 from agent_inbox.lifecycle import mark_read, reopen, stream_of
 from agent_inbox.logrule import log_event
-from agent_inbox.model import SELECT_MANY, answer_key
+from agent_inbox.formsteps import QUESTIONS_MOST
+from agent_inbox.model import SELECT_MANY, answer_key, form_digest
 from agent_inbox.readers.catalog import Session
 from agent_inbox.readers.routerstore import RouterRow
 from agent_inbox.readers.stewards import StewardFiles, ready
@@ -132,8 +145,8 @@ from agent_inbox.shape import escapes
 from agent_inbox.shape.steward import GATE_LINE
 from agent_inbox.store import (accepted_under, first_record_naming, get_item, items_by_ids, put_item, return_at,
                                set_return_at, txn)
-from agent_inbox.vocab import (ANSWER_IN_PANE, EDITOR_HOLDS, EDITOR_OPEN, HELD_UNTITLED, REASONS, RECEIPTS,
-                               GatewayError, error_body, line, not_answerable)
+from agent_inbox.vocab import (ANSWER_IN_PANE, EDITOR_HOLDS, EDITOR_OPEN, FORM_LINES, HELD_UNTITLED, REASONS,
+                               RECEIPTS, GatewayError, error_body, line, not_answerable)
 from agent_inbox.withdrawal import OPEN_ROWS, steward_outcome
 
 ANSWER_PATHS = ("screen", "swipe", "keyboard")  # C3.3: where on the device the answer was given
@@ -160,12 +173,15 @@ _DECIDED_ELSEWHERE = ("not_applied", "resolved_elsewhere", "answered_on_discord"
 _LABELS_DIFFER = RECEIPTS[("refused", "label_mismatch")]
 _DISABLED = {_LABELS_DIFFER: "labels_differ", ANSWER_IN_PANE: "needs_pane", GATE_LINE: "steward_not_ready",
              EDITOR_OPEN: "editor_open", EDITOR_HOLDS: "editor_holds"}
+_LEVELS = ("routine", "risky", "protected")  # C1.2's levels of a Risk, the least first
 
 
 def binding_sha256(*parts: object) -> str:
     """CC-18: the SHA-256, in lowercase hex, of the canonical JSON (C5.2) of a binding tuple, its parts an array in
-    their order: for an answer, the item id, `choice`, `condition`, `display_digest` and `path`; and for an answer
-    of several options (C3.3's `choices`; CC-179), the array of their keys in the place of `choice`."""
+    their order: for an answer, the item id, `choice`, `condition`, `display_digest` and `path`; for an answer
+    of several options (C3.3's `choices`; CC-179), the array of their keys in the place of `choice`; and for the
+    answer of a whole form (C3.3's `form`; C8.30), that object there, its `from`, its `digest` and its `answers`
+    as the body gave them."""
     return sha256_hex(canonical_json(list(parts)))
 
 
@@ -405,8 +421,9 @@ async def _answer(ctx: Context, request: web.Request, device_id: str, item_id: s
     that `answers` holds no row for is held to the first record that names it (`held_to_its_first_record`), where a
     replay is held to its row: after the switches and before the item's checks."""
     given = _given(body)
-    binding = binding_sha256(item_id, given["choice"] if given["choices"] is None else given["choices"],
-                             given["condition"], given["display_digest"], given["path"])
+    whole = given["form"]
+    binding = binding_sha256(item_id, whole if whole is not None else given["choice"] if given["choices"] is None
+                             else given["choices"], given["condition"], given["display_digest"], given["path"])
     noted["binding_sha256"] = binding
     row, files = await _evidence(ctx, item_id)
     now = ctx.clock.now()
@@ -417,9 +434,12 @@ async def _answer(ctx: Context, request: web.Request, device_id: str, item_id: s
     if bound is not None:
         return _replay(ctx, request, bound, binding, given, now)
     held_to_its_first_record(ctx.db, device_id, given["answer_id"], "answer", binding)
-    condition = _check_item(ctx, item, given, row, files, now)
-    ctx.switches.take_typed(device_id, item["risk"]["level"] == "risky", now)  # a protected answer counts only once
-    return _accept(ctx, request, device_id, item, {**given, "condition": condition}, binding, now)
+    if whole is not None:  # the answer of a whole form (C8.30): each answer as it will be entered, and its level
+        condition, (whole, level) = None, _check_form(ctx, item, given, row, files, now)
+    else:
+        condition, level = _check_item(ctx, item, given, row, files, now), item["risk"]["level"]
+    ctx.switches.take_typed(device_id, level == "risky", now)  # a protected answer counts only once
+    return _accept(ctx, request, device_id, item, {**given, "condition": condition, "form": whole}, binding, now)
 
 
 def _given(body: dict) -> dict:
@@ -431,21 +451,53 @@ def _given(body: dict) -> dict:
     An answer of several options (CC-179) gives `choices` in the place of `choice`, which is then null: an array
     of one or more keys, each text. Both given, neither, or `choices` in any other form: `malformed`. Whether the
     item takes such an answer, and whether the keys are its options' in their order, none twice, is the item's
-    check (`_check_item`)."""
+    check (`_check_item`).
+
+    The answer of a whole form (C8.30) gives `form` in the place of both, which are then null: `{"from", "digest",
+    "answers"}` and nothing else (`_form_given`), with `condition` null and `outbox` false, since such an answer
+    never waits in the outbox. Anything else beside a `form`, or a `form` in any other shape: `malformed`. Whether
+    the item is a form that says its questions, and whether each answer fits its question, is the item's check
+    (`_check_form`)."""
     answer_id, choice, condition = body.get("answer_id"), body.get("choice"), body.get("condition")
     digest, given_at, choices = body.get("display_digest"), body.get("given_at"), body.get("choices")
-    outbox, path = body.get("outbox"), body.get("path")
+    outbox, path, form = body.get("outbox"), body.get("path"), body.get("form")
     several = (choice is None and isinstance(choices, list) and bool(choices)
                and all(isinstance(key, str) for key in choices))
+    whole = form is not None and choice is None and choices is None and condition is None and outbox is False
     if not (isinstance(answer_id, str) and ids.UUID4.fullmatch(answer_id)
-            and (several or (isinstance(choice, str) and choices is None))
+            and (whole or (form is None and (several or (isinstance(choice, str) and choices is None))))
             and (condition is None or isinstance(condition, str)) and isinstance(digest, str)
             and _DIGEST.fullmatch(digest) and is_timestamp(given_at) and isinstance(outbox, bool)
             and path in ANSWER_PATHS):
         raise GatewayError("malformed")
     return {"answer_id": answer_id, "choice": choice, "choices": choices, "condition": condition,
             "display_digest": digest, "given_at": given_at, "hold_ms": _hold_ms(body), "outbox": outbox,
-            "path": path}
+            "path": path, "form": _form_given(form) if whole else None}
+
+
+def _form_given(form: object) -> dict:
+    """C3.3's `form` of the answer of a whole form (C8.30), as a copy: an object of exactly `from`, an integer from
+    1 to the most questions that a form has, `digest`, of C5.1's form, and `answers`, an array of one to that many
+    objects, each with exactly one key: `choice`, text; `choices`, an array of one or more keys, each text; or
+    `text`, text. Anything else is `malformed`."""
+    if not isinstance(form, dict) or set(form) != {"from", "digest", "answers"}:
+        raise GatewayError("malformed")
+    start, digest, answers = form["from"], form["digest"], form["answers"]
+    if (isinstance(start, bool) or not isinstance(start, int) or not 1 <= start <= QUESTIONS_MOST
+            or not isinstance(digest, str) or not _DIGEST.fullmatch(digest)
+            or not isinstance(answers, list) or not 1 <= len(answers) <= QUESTIONS_MOST):
+        raise GatewayError("malformed")
+    for one in answers:
+        if not isinstance(one, dict) or len(one) != 1:
+            raise GatewayError("malformed")
+        (kind, value), = one.items()
+        if not ((kind in ("choice", "text") and isinstance(value, str))
+                or (kind == "choices" and isinstance(value, list) and bool(value)
+                    and all(isinstance(key, str) for key in value))):
+            raise GatewayError("malformed")
+    return {"from": start, "digest": digest,
+            "answers": [{kind: list(value) if isinstance(value, list) else value for kind, value in one.items()}
+                        for one in answers]}
 
 
 async def _evidence(ctx: Context, item_id: str) -> tuple[RouterRow | None, StewardFiles | None]:
@@ -590,13 +642,7 @@ def _check_item(ctx: Context, item: dict | None, given: dict, row: RouterRow | N
     (C3.3, C0.6: C11.1 has no line for more).
     The path (8): a risky
     or protected item refuses `swipe` (`risky_path`) and an answer from the outbox (`risky_outbox`)."""
-    if item is None:
-        raise GatewayError("not_found")
-    row = _row_of(item, row)
-    if _taken(item, row, files, now, db=ctx.db):
-        raise _already_answered(ctx.db, item, row, files, now)
-    if item["kind"] not in _ANSWERABLE:
-        raise not_answerable(item)
+    _check_open(ctx, item, row, files, now)
     mark = item["marks"]["needs_pane"]
     choices = given.get("choices")  # an answer of several options (CC-179); a notification's answer has no such key
     served = {option["key"]: option for option in item["options"] or ()}
@@ -636,6 +682,101 @@ def _check_item(ctx: Context, item: dict | None, given: dict, row: RouterRow | N
         if given["outbox"]:
             raise GatewayError("risky_outbox")
     return condition
+
+
+def _check_open(ctx: Context, item: dict | None, row: RouterRow | None, files: StewardFiles | None,
+                now: float) -> None:
+    """Check 5's first part, which every answer to an item meets alike (`_check_item`, `_check_form`):
+    `not_found`; `already_answered` with the winner, for an item that is held, being sent or decided (`_taken`);
+    `not_answerable` for a kind but poll and yes/no."""
+    if item is None:
+        raise GatewayError("not_found")
+    row = _row_of(item, row)
+    if _taken(item, row, files, now, db=ctx.db):
+        raise _already_answered(ctx.db, item, row, files, now)
+    if item["kind"] not in _ANSWERABLE:
+        raise not_answerable(item)
+
+
+def _check_form(ctx: Context, item: dict | None, given: dict, row: RouterRow | None, files: StewardFiles | None,
+                now: float) -> tuple[dict, str]:
+    """The checks of `given`, the answer of a whole form (C8.30), on `item`, in the place of `_check_item`'s and in
+    its order where the two share a check; and what they make: the `form` as it will be entered, each typed answer
+    the one line that will be typed, and the answer's level of risk.
+
+    The item (5), as for any answer (`_check_open`); then a mark of its shaper's, `labels_differ` or `needs_pane`;
+    then `malformed` for an item that is no form, a form that says no questions and one at its review, since such
+    an item takes one answer a step. The binding (6): a display digest other than the item's, `item_changed`, which
+    counts toward the breaker as for any answer; then `from` other than the form's step, and a `digest` other than
+    the form's own (`model.form_digest`), each `item_changed` and neither counted, so that no check that this
+    answer adds can trip the breaker. The answers (7): as many as the questions from `from` on, else `malformed`;
+    and each as its question takes it (`_fitting`), else the refusal that such an answer to that question alone
+    has, with `question`, the question's number from 1. The path (8): the answer's level is the highest of the
+    questions that it answers, and one that is not routine refuses `swipe` (`risky_path`); from the outbox it is
+    `malformed` already (`_given`)."""
+    _check_open(ctx, item, row, files, now)
+    mark = item["marks"]["needs_pane"]
+    if mark is not None:
+        raise GatewayError("labels_differ" if mark == _LABELS_DIFFER else "needs_pane")
+    whole, form = given["form"], item["form"] or {}
+    questions = form.get("questions")
+    if questions is None or form.get("review") is not False:
+        raise GatewayError("malformed")
+    if given["display_digest"] != item["display_digest"]:
+        ctx.switches.note_digest_mismatch(now)
+        raise GatewayError("item_changed")
+    if whole["from"] != form["step"] or whole["digest"] != form_digest(item):
+        raise GatewayError("item_changed")  # not counted: only the display digest's mismatch is (13.9)
+    asked = questions[whole["from"] - 1:]
+    if len(whole["answers"]) != len(asked):
+        raise GatewayError("malformed")
+    answers = [_fitting(ctx, item, question, answer, number)
+               for number, (question, answer) in enumerate(zip(asked, whole["answers"]), whole["from"])]
+    level = max((question["risk"] for question in asked),
+                key=lambda one: _LEVELS.index(one) if one in _LEVELS else len(_LEVELS))
+    if level != "routine" and given["path"] == "swipe":
+        raise GatewayError("risky_path")
+    return {**whole, "answers": answers}, level
+
+
+def _fitting(ctx: Context, item: dict, question: dict, answer: dict, number: int) -> dict:
+    """One answer of a whole form (C8.30) as it will be entered, where it fits `question`, the Question of
+    `item`'s form that it answers; else the refusal that such an answer to that question alone has today, with
+    `question`, the question's `number` from 1, among its args.
+
+    `choice`, for a question of one option: one of its options, else `invalid_choice`, and an enabled one, else
+    refused by the reason that disables it (`_DISABLED`); for a question that takes several, `page_outdated`.
+    `choices`, for a question that takes several: each such a key, in the options' order and none twice, else
+    `malformed`, as it is for a question of one option. `text`, for a question that takes his own words
+    (`typed`), else `not_answerable`: the one line that the gateway will type, by the checks of a Reply's text to
+    a session's own question (`dialog._own_line`, `dialog._check_steward`; C8.19) and with their refusals."""
+    from agent_inbox.api import dialog  # imported here, so that `dialog`, which imports this module, meets it whole
+    try:
+        (kind, value), = answer.items()
+        if kind == "text":
+            if question["typed"] is not True:
+                raise not_answerable(item)
+            sent = dialog._own_line(value)
+            dialog._check_steward(ctx, item, None, sent)
+            return {"text": sent}
+        many = question["select"] == SELECT_MANY
+        if kind == "choices" and not many:
+            raise GatewayError("malformed")  # several options named for a question that takes one
+        if kind == "choice" and many:
+            raise GatewayError("page_outdated")  # one option for a question of boxes
+        served = {option["key"]: option for option in question["options"]}
+        picked = [served.get(key) for key in ([value] if kind == "choice" else value)]
+        if None in picked:
+            raise GatewayError("invalid_choice")
+        for chosen in picked:
+            if not chosen["enabled"]:
+                raise GatewayError(_DISABLED.get(chosen["disabled_reason"], "choice_needs_pane"))
+        if kind == "choices" and [key for key in served if key in value] != value:
+            raise GatewayError("malformed")  # not in the options' order, or a key twice
+        return {kind: value}
+    except GatewayError as refusal:
+        refusal.args_["question"] = number
+        raise
 
 
 def _row_of(item: dict, row: RouterRow | None) -> RouterRow | None:
@@ -774,23 +915,48 @@ def _accept(ctx: Context, request: web.Request, device_id: str, item: dict, give
     with the request's signature, `replayed` false, as a replay's says true, the tap's time and the outbox flag, which
     the row of `answers` holds only until prune, and the body as it was signed, in base64, so that its digest, and then
     its signature, can be checked off hera against the answer it carried: ids, an option's key, a display digest, a time
-    and a steward's condition, never an item's text (§12.9). C3.1's 202 body."""
-    sig, db = request_sig(request), ctx.db
+    and a steward's condition, never an item's text (§12.9).
+
+    The answer of a whole form (C8.30), `given["form"]` as its checks made it: its answers are kept in its row of
+    `answers` alone, with what its applier sends, until they are entered, and the item's `answer` names no option
+    and carries no word of his. Its record keeps the body as it was signed only where no answer of it is his own
+    words; where one is, the body with each such `text` replaced by the SHA-256 of its UTF-8, in lowercase hex, and
+    `text_sha256` true beside it, so that the audit holds no word of his: that body's digest is then not the
+    request's, and its signature cannot be checked from the record, as a Reply's cannot (`_recorded_body`).
+    C3.1's 202 body."""
+    sig, db, whole = request_sig(request), ctx.db, given.get("form")
     with txn(db):
         hold = ctx.holds.place(device_id, "answer", item["id"], given["hold_ms"], now, answer_id=given["answer_id"],
                                request_sig=sig)
-        receipt = _held_receipt(item, answer_key(given), now, ctx.cfg.tz)
+        receipt = _held_receipt(item, answer_key(given), now, ctx.cfg.tz, whole=whole is not None)
         put_item(db, _held(item, device_id, given, hold, receipt), now, ctx.tag_key)
         payload = {name: given[name] for name in ("choice", "choices", "condition", "display_digest", "given_at",
                                                   "hold_ms", "outbox", "path")}
+        if whole is not None:
+            payload["form"] = whole
         bind_write(db, device_id, given["answer_id"], "answer", item["id"], binding, hold["hold_id"], receipt, payload,
                    sig, now)
         append_audit(db, audit_body("answer", now, request_sig=sig, device_id=device_id, answer_id=given["answer_id"],
                                     target=item["id"], path=given["path"], given_at=given["given_at"],
-                                    outbox=given["outbox"], body_base64=base64.b64encode(request[BODY]).decode("ascii"),
+                                    outbox=given["outbox"], **_recorded_body(request[BODY], whole),
                                     verdict="accepted", replayed=False), now)
     ctx.bus.notify()
     return _accepted(hold["hold_id"], hold["due_at"], item["id"], given["answer_id"], receipt, replayed=False)
+
+
+def _recorded_body(signed: bytes, whole: dict | None) -> dict:
+    """What the record of an accepted answer keeps of its body, `signed`, the bytes that the request signed:
+    `body_base64`, those bytes in base64. For the answer of a whole form `whole` that carries words of John's own
+    (C8.30), the body is kept with the `text` of each answer of its `form` replaced by the SHA-256 of that text's
+    UTF-8, in lowercase hex, as compact JSON, and `text_sha256` true says so: no word of his is in the audit."""
+    if whole is None or not any("text" in one for one in whole["answers"]):
+        return {"body_base64": base64.b64encode(signed).decode("ascii")}
+    body = json.loads(signed)
+    for one in body["form"]["answers"]:
+        if "text" in one:
+            one["text"] = hashlib.sha256(one["text"].encode("utf-8")).hexdigest()
+    kept = json.dumps(body, separators=(",", ":"), ensure_ascii=True).encode("ascii")
+    return {"body_base64": base64.b64encode(kept).decode("ascii"), "text_sha256": True}
 
 
 def _accepted(hold_id: str, due_at: str | None, target: str, answer_id: str, receipt: dict, *,
@@ -799,11 +965,17 @@ def _accepted(hold_id: str, due_at: str | None, target: str, answer_id: str, rec
     return {**_hold_body(hold_id, due_at, "answer", target, answer_id=answer_id, replayed=replayed), "receipt": receipt}
 
 
-def _held_receipt(item: dict, key: str, now: float, tz: str) -> dict:
+def _held_receipt(item: dict, key: str | None, now: float, tz: str, *, whole: bool = False) -> dict:
     """C11.2's `held` receipt, `Answered {key} · {title} · Undo`; for a Positron item, and for one whose asker shows no
     title, `Answered {key} · Undo` (C1.6), so that the receipt that the 202, the answer's row and the item carry, and
-    every event that pushes the item, names no Positron title. The app's strip keeps the title in memory alone."""
+    every event that pushes the item, names no Positron title. The app's strip keeps the title in memory alone.
+    With `whole`, the answer of a whole form (C8.30), which names no key: the receipt's code is `form`, and its
+    line says the answers in words, with the title or without it by the same rule."""
     title = item["asker"]["title"]
+    if whole and (item["positron"] or title is None):
+        return new_receipt("held", "form", line(FORM_LINES["held_untitled"], tz), now)
+    if whole:
+        return line_receipt("held", "form", now, tz, title=title)
     if item["positron"] or title is None:
         return new_receipt("held", None, line(HELD_UNTITLED[None], tz, key=key), now)
     return line_receipt("held", None, now, tz, key=key, title=title)
@@ -877,7 +1049,7 @@ async def _apply_answer(ctx: Context, hold: dict, *, state: str = "held") -> Not
         record_receipt(db, device_id, answer_id, receipt)
     ctx.bus.notify()
     await send(ctx, item, {"answer_id": answer_id, "device_id": device_id, "choice": given["choice"],
-                           "choices": given.get("choices"),
+                           "choices": given.get("choices"), "form": given.get("form"),
                            "condition": given["condition"], "path": given["path"], "given_at": given["given_at"],
                            "outbox": given["outbox"], "hold_id": hold["hold_id"],
                            "signature": json.loads(stored["signature"])})
@@ -925,7 +1097,11 @@ def _paused_line(ctx: Context, item: dict, session_id: str) -> str:
 
 def _sending_receipt(given: dict, now: float, tz: str) -> dict:
     """C11.2's `sending` receipt: `Sending {key}`, or from the outbox `Sending {key}, given {time} offline`, the time
-    of the tap in hera's zone; its code stays null either way (vocab.RECEIPTS)."""
+    of the tap in hera's zone; its code stays null either way (vocab.RECEIPTS). For the answer of a whole form
+    (C8.30), which names no key: `Sending answers`, under the code `answers`, the first of the receipts that say how
+    far its entering has come (`executors.native.stepped`)."""
+    if given.get("form") is not None:
+        return line_receipt("sending", "answers", now, tz)
     template = RECEIPTS[("sending", "outbox" if given["outbox"] else None)]
     return new_receipt("sending", None, line(template, tz, key=answer_key(given), time=given["given_at"]), now)
 
