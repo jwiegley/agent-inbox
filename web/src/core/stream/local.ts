@@ -41,6 +41,11 @@ export interface LocalState {
   // she never had, and which he has neither opened nor answered since: the
   // row each came back as bears `Not sent` (row.ts; the flow's `returned`).
   returned: ReadonlySet<string>;
+  // The forms that say all their questions and are answered a step at a
+  // time all the same, for the rest of the session, hera having refused the
+  // one write of their answers as a body she cannot read (the flow's
+  // `stepwise`; item/wholeForm.ts). Left out while there is none.
+  stepwise?: ReadonlySet<string>;
   // The sessions whose chat a press of the fleet's summary is writing into
   // now (J198; `InboxSession.quickSay`), by the session's id: such a chat is
   // no row of the Inbox while the press's calls are out (model.ts, `arrange`).

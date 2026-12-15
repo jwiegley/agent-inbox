@@ -375,7 +375,9 @@ def shape_card(row: RouterRow, *, join: JoinResult | None, session: Session | No
                           question_index=0 if step is None else step.question_index,
                           tool_use_id=None if step is None else step.tool_use_id, location=location)
     if step is not None and step.steps is not None:  # a review step's index is the questions' number: the last step
-        item["form"] = {"step": step.question_index + 1, "steps": step.steps, "review": source == "review"}
+        # (`questions` is null: a card holds one step's row, and its form is answered a step at a time; C8.30)
+        item["form"] = {"step": step.question_index + 1, "steps": step.steps, "review": source == "review",
+                        "questions": None}
     # A permission dialog that R8 cannot answer is refused by the answer call's needs_pane check (§4.3 rows 7 and 8).
     item["marks"]["needs_pane"] = (NEEDS_PANE_FOR_NOW if not caps.r1 else ANSWER_IN_PANE if in_pane
                                    else unjoined if failed else None)

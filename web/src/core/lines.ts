@@ -958,6 +958,41 @@ export const severalMark = "choose several";
 export const severalOnItsScreen = "More than one option may be chosen: open the question to choose.";
 export const severalChanged = "The options changed: choose again.";
 
+// J221, CC-188 (the owner's choice of 2026-12-14: "The page gets all of a form's questions up front: you tap through them with
+// no wait, and one Submit sends them all in the background while you go on to the next item, with one Undo for the whole
+// form"). A form that hera takes whole is asked by its own screen, question after question, from what the item says, and
+// then reviewed there: the review's question and its one button, in the words hera's own review of a form has (the
+// gateway's vocab.py, `REVIEW_ASK` and `SUBMIT_ANSWERS`); the line over its list of the questions, and what it says of a
+// question that was answered at the terminal, in the words of her list (shape/piask.py); the line of whatever would send
+// such a form one option from elsewhere, a press or a key that the flow refuses, and of its options on a screen that
+// keeps no form; and the line that says his answers were let go because hera serves the form with other questions or at
+// another step.
+export const submitTheseAnswers = "Submit these answers?";
+export const submitAnswers = "Submit answers";
+export const answeredAtTheTerminal = "answered at the terminal";
+export const formOnItsScreen = "A form of several questions: open it to answer.";
+export const formChanged = "The form changed: answer it again.";
+export function allQuestions(n: number): string {
+  return "All " + String(n) + " questions";
+}
+
+// J221, CC-188. What the one write of a form's answers is named by wherever an answer is named by its key or its label
+// (the forms' design, A5): the strip's lines that say a write is waiting, is sent again or did not go, the bar's
+// `Sending answers`, which is hera's own line for it too, and the `about.key` of the notice that such a write was not
+// delivered. And what a question that came back says he had answered, in the place of `Your answer: {key}`.
+export const formAnswers = "answers";
+export const yourAnswers = "Your answers";
+
+// J221, CC-188. A question in the review's list, under its number, as hera's own list of a form's questions writes it.
+export function reviewQuestion(number: number, ask: string): string {
+  return String(number) + ". " + ask;
+}
+
+// J221, CC-188. An answer of his in the review's list, as a reader of the page hears its button: what a press does, and to which question.
+export function changeAnswer(number: number, said: string): string {
+  return "Change the answer to question " + String(number) + ": " + said;
+}
+
 // J202, CC-179. The one button under the boxes, which sends what is checked: `Submit` while nothing is, which it then
 // cannot, and `Submit 2` with two checked. On a step of a form (`step`) the button is the step's Next, `Next 2`.
 export function submitSeveral(count: number, step: boolean): string {

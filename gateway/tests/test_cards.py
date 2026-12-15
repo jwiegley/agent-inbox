@@ -98,13 +98,13 @@ def test_form_steps_and_review():
           "options": [{"label": "All", "description": ""}, {"label": "New", "description": ""}]}
     two["pending_questions"][0]["questions"].append(q2)
     first = shape_card(row(), join=join_claude(row().snapshot, two), session=SESSION, positron_hosts=(), caps=R1R2)
-    assert first["form"] == {"step": 1, "steps": 3, "review": False}
+    assert first["form"] == {"step": 1, "steps": 3, "review": False, "questions": None}
     review = row(id="3c4d5e6f7a8b", snapshot={"body": "", "question": "Ready to submit your answers?",
                  "options": {"1": "Submit answers", "2": "Cancel"}, "selected": 1, "confirmation": True, "fingerprint": "d" * 64})
     item = shape_card(review, join=join_claude(review.snapshot, two, review=True), session=SESSION, positron_hosts=(), caps=R1R2,
                       first_id="2b3b5c56de32", first_created=1794089290.0)
     assert item["id"] == "qna:2b3b5c56de32" and item["native"]["router_id"] == "3c4d5e6f7a8b"
-    assert item["form"] == {"step": 3, "steps": 3, "review": True} and item["native"]["question_index"] == 2
+    assert item["form"] == {"step": 3, "steps": 3, "review": True, "questions": None} and item["native"]["question_index"] == 2
 
 
 # Beyond the brief's tests: the rules of its Step 3 that those leave unpinned.
@@ -169,7 +169,7 @@ def test_a_later_tab_joins_by_its_own_question():
                       first_created=1794089290.0)
     assert (item["id"], item["native"]["router_id"], item["since"]) == ("qna:2b3b5c56de32", "4d5e6f7a8b9c",
                                                                          "2026-11-07T22:08:10.000Z")
-    assert item["form"] == {"step": 2, "steps": 3, "review": False}
+    assert item["form"] == {"step": 2, "steps": 3, "review": False, "questions": None}
     # A call of one question is no form.
     single = join_claude(row().snapshot, TRANSCRIPT)
     assert single.steps is None and shape_card(row(), join=single, session=SESSION, positron_hosts=(), caps=R1R2)["form"] is None
@@ -420,7 +420,7 @@ def test_a_refused_multi_select_tab_keeps_its_place_in_its_form():
     assert (item["id"], item["kind"], item["marks"]["needs_pane"], item["native"]["router_id"]) == (
         "qna:2b3b5c56de32", "poll", "Answer at the terminal", "4d5e6f7a8b9c")
     assert (item["native"]["tool_use_id"], item["native"]["question_index"], item["form"]) == (
-        "toolu_01HxQ3sV9cK2mN8bR4tY7wZp", 1, {"step": 2, "steps": 3, "review": False})
+        "toolu_01HxQ3sV9cK2mN8bR4tY7wZp", 1, {"step": 2, "steps": 3, "review": False, "questions": None})
     assert [(o["enabled"], o["disabled_reason"]) for o in item["options"]] == [(False, "Answer at the terminal")] * 2
     # Only a menu takes its place from such a join: a card that needs no join, and a review step, take none from it.
     codex = {"body": "", "question": "Apply these?", "options": {"1": "Yes", "2": "No"}, "selected": 1,
@@ -435,7 +435,7 @@ def test_a_refused_multi_select_tab_keeps_its_place_in_its_form():
     assert (join.ok, join.multi_select, join.question_index, join.steps, join.tool_use_id) == (
         False, True, 0, 3, "toolu_01HxQ3sV9cK2mN8bR4tY7wZp")
     item = shape_card(row(), join=join, session=SESSION, positron_hosts=(), caps=R1R2)
-    assert (item["native"]["question_index"], item["form"]) == (0, {"step": 1, "steps": 3, "review": False})
+    assert (item["native"]["question_index"], item["form"]) == (0, {"step": 1, "steps": 3, "review": False, "questions": None})
 
 
 @pytest.mark.parametrize("tool", ["pi", "codex"])

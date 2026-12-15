@@ -174,7 +174,8 @@ test("aFormIsAnsweredStepByStepAndItsReviewSubmits", async ({ fresh, guard }, in
       await expect(page.getByTestId("bar-next"), "no Next on a form's question").toHaveCount(0);
       const { answer, item } = await servedAt(seen, id, step), options = optionsOf(item), first = options[0];
       if (first === undefined) throw new Error("hera served step " + String(step) + " of the form with no option");
-      expect([item.ask, item.form], "what hera serves at step " + String(step)).toEqual([ask, { step, steps: FORM_STEPS, review: step === FORM_STEPS }]);
+      // A router card's form says no questions (C8.30): it is answered a step at a time, as here.
+      expect([item.ask, item.form], "what hera serves at step " + String(step)).toEqual([ask, { step, steps: FORM_STEPS, review: step === FORM_STEPS, questions: null }]);
       expect(asInThePane(options), "the options hera serves at step " + String(step) + ", as the pane draws them").toEqual(FORM_ROWS[step - 1]);
 
       // The screen shows the step as served: its question, its place in the form, and its options in their order.

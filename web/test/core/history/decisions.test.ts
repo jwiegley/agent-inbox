@@ -116,7 +116,7 @@ describe("the decision log's line (J172)", () => {
 describe("the decision log: hera's own approvals (J172; C8.22)", () => {
   it("anApprovalOfHerasIsMarkedAndSaidByItsOptionAndAFormsReviewIsNot", () => {
     const approved = answered("qna:000000000001", (one, answer) => { answer.choice = "1"; byPolicy(one, answer); });
-    const submitted = answered("qna:000000000002", (one, answer) => { answer.choice = "1"; byPolicy(one, answer); one.form = { step: 3, steps: 3, review: true }; });
+    const submitted = answered("qna:000000000002", (one, answer) => { answer.choice = "1"; byPolicy(one, answer); one.form = { step: 3, steps: 3, review: true, questions: null }; });
     const his = sample("answered");
     expect([autoApproved(approved), autoApproved(submitted), autoApproved(his)]).toEqual([true, false, false]);
     expect(linesOf([approved, submitted, his]).map((line) => [line.id, line.answer, line.auto])).toEqual([
@@ -126,7 +126,7 @@ describe("the decision log: hera's own approvals (J172; C8.22)", () => {
       [approved.id, "Full suite", true],
     ]);
     // His own step of a form says the reason too.
-    const step = answered(ANSWERED, (one) => { one.form = { step: 1, steps: 3, review: false }; });
+    const step = answered(ANSWERED, (one) => { one.form = { step: 1, steps: 3, review: false, questions: null }; });
     expect([lineOf(step).answer, lineOf(step).auto]).toEqual(["Answered 2 \u00B7 9 s", false]);
     // An approval of an option with no label is said by its key, marked.
     const keyed = answered(ANSWERED, (one, answer) => { answer.choice = "1"; byPolicy(one, answer); one.options = null; });
@@ -188,7 +188,7 @@ describe("the decision log's head: how many hera approved by herself", () => {
     expect([days.length, decisionCounts(days)]).toEqual([2, { answers: 6, auto: 3 }]);
     expect(decisionCounts(days)).toEqual({ answers: days.flatMap((day) => day.lines).length, auto: days.flatMap((day) => day.lines).filter((line) => line.auto).length });
     // A form's review that the gateway submits is his, and counts as an answer and no approval.
-    const submitted = answered("qna:0000000003aa", (one, answer) => { byPolicy(one, answer); one.form = { step: 3, steps: 3, review: true }; });
+    const submitted = answered("qna:0000000003aa", (one, answer) => { byPolicy(one, answer); one.form = { step: 3, steps: 3, review: true, questions: null }; });
     expect(counts([submitted, his(1)])).toEqual({ answers: 2, auto: 0 });
   });
 

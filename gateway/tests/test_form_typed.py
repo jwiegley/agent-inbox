@@ -25,7 +25,8 @@ from agent_inbox.vocab import NATIVE_NOT_SENT, TYPED_ANSWER
 from tests.claudeboxes import review as claude_review
 from tests.claudeboxes import screen, tabbed
 from tests.fakes import FakeSources
-from tests.helpers import CTX_NOW, client_for, enrol, kept_as, make_ctx, run, settled, signed, until, typed
+from tests.helpers import (CTX_NOW, client_for, enrol, kept_as, make_ctx, run, settled, signed, stands, until,
+                           typed)
 from tests.piboxes import BATCH_EDITOR_KEYS, batch_review, batch_title, box, editor
 from tests.piboxes import screen as pi_screen
 from tests.test_claude_answer import NAME, Reader, said
@@ -329,7 +330,7 @@ def test_his_words_on_the_last_question_bring_the_review_which_shows_them_and_is
     assert pane.keys == ["Down", "Down", ("type", TEXT), "Enter", "Down", "Up", "Enter"]   # and the review's proof
     chosen(ctx, 2, 2)
     item = get_item(ctx.db, ID)
-    assert (item["state"], item["form"], item["answer"]["by"]) == ("answered", REVIEW, "policy")
+    assert (item["state"], stands(item["form"]), item["answer"]["by"]) == ("answered", REVIEW, "policy")
     assert item["context"].endswith(f"**Green**\n2. Which size for the self-test? **{TEXT}**")
     assert pane.entries[-1]["toolUseResult"]["answers"] == {COLOUR["question"]: "Green", SIZE["question"]: TEXT}
     assert read_forms(ctx.db)[ID] == Progress(3, ("Green", TEXT), (False, True))

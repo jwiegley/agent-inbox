@@ -376,9 +376,9 @@ describe("ItemScreenContractTests.swift", () => {
 
   it("aFormShowsItsStep", () => {
     // The steps count the questions and the review (C1.2): a question's step is said among the questions, and the review as itself.
-    expect(screen(poll({ form: { step: 2, steps: 3, review: false } })).step).toBe("Question 2 of 2");
-    expect(screen(poll({ form: { step: 1, steps: 4, review: false } })).step).toBe("Question 1 of 3");
-    expect(screen(poll({ form: { step: 4, steps: 4, review: true } })).step).toBe("Review");
+    expect(screen(poll({ form: { step: 2, steps: 3, review: false, questions: null } })).step).toBe("Question 2 of 2");
+    expect(screen(poll({ form: { step: 1, steps: 4, review: false, questions: null } })).step).toBe("Question 1 of 3");
+    expect(screen(poll({ form: { step: 4, steps: 4, review: true, questions: null } })).step).toBe("Review");
     expect(screen(poll()).step).toBeNull();
     expect(L.formStep(1, 3, false)).toBe("Question 1 of 2");
   });
@@ -388,10 +388,10 @@ describe("ItemScreenContractTests.swift", () => {
   // options, as the router's own form has, and a question's step say no such thing.
   it("aReviewOfOneOptionIsABarThatSubmits", () => {
     const submit = { key: "1", label: "Submit answers", description: null, recommended: false, enabled: true, disabled_reason: null };
-    const review = options(bar(poll({ ask: "Submit these answers?", form: { step: 3, steps: 3, review: true }, options: [submit] })));
+    const review = options(bar(poll({ ask: "Submit these answers?", form: { step: 3, steps: 3, review: true, questions: null }, options: [submit] })));
     expect([review.submit, review.buttons.map((button) => [button.key, button.label, button.enabled]), review.style]).toEqual([true, [["1", "Submit answers", true]], "stacked"]);
-    expect(options(bar(poll({ form: { step: 3, steps: 3, review: true }, options: [submit, { ...submit, key: "2", label: "Cancel" }] }))).submit).toBeUndefined();
-    expect(options(bar(poll({ form: { step: 1, steps: 3, review: false }, options: [submit] }))).submit).toBeUndefined();
+    expect(options(bar(poll({ form: { step: 3, steps: 3, review: true, questions: null }, options: [submit, { ...submit, key: "2", label: "Cancel" }] }))).submit).toBeUndefined();
+    expect(options(bar(poll({ form: { step: 1, steps: 3, review: false, questions: null }, options: [submit] }))).submit).toBeUndefined();
     expect(options(bar(poll({ options: [submit] }))).submit).toBeUndefined();
   });
 
@@ -491,7 +491,7 @@ describe("ItemScreenContractTests.swift", () => {
       expect([bar(without), historyRow(without, T0, LA).reason]).toEqual([{ type: "resolved", line: text }, text]);
     // His own answer of the same option, and a form's review the gateway submitted for him, read as hera sent them.
     expect(bar(approved({ answer: { ...hers, by: "app" } }))).toEqual({ type: "resolved", line: text });
-    expect(bar(approved({ form: { step: 3, steps: 3, review: true } }))).toEqual({ type: "resolved", line: text });
+    expect(bar(approved({ form: { step: 3, steps: 3, review: true, questions: null } }))).toEqual({ type: "resolved", line: text });
     // What Read's row offers on it beside: its Chat, where the item has one. No Mark unread, since he read nothing, and no Undo, since no hold of his
     // stands behind hera's answer and no decision of a steward's was made.
     for (const item of [one, escaping(one, { chat: escape(true, "router-chat") })]) {
@@ -519,7 +519,7 @@ describe("ItemScreenContractTests.swift", () => {
     const asSent: [Item, string][] = [[withheldForm(closed({ positron: true })), text], [withOptions(closed(), (option) => ({ ...option, label: null })), text], [closed({ options: null }), text],
       [closed({ reason: { ...reason, text: "Answered 1 from the iPhone" } }), "Answered 1 from the iPhone"],
       [closed({ reason: { ...reason, code: "answered_text", text: "Answered (text)" }, answer: { ...his, choice: null, text: "Neither of them" } }), "Answered (text)"],
-      [closed({ answer: { ...his, text: "The first, and say why" } }), text], [closed({ form: { step: 3, steps: 3, review: true } }), text]];
+      [closed({ answer: { ...his, text: "The first, and say why" } }), text], [closed({ form: { step: 3, steps: 3, review: true, questions: null } }), text]];
     for (const [item, line] of asSent) expect([bar(item), historyRow(item, T0, LA).reason], line).toEqual([{ type: "resolved", line }, line]);
   });
 

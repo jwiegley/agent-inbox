@@ -131,7 +131,7 @@ describe("a question that takes several of its options", () => {
     expect(answerSaid(item, "Answered 1, 3 \u00B7 9 s")).toBe("Answered: " + L.optionSaid("1, 3", both) + " \u00B7 9 s");
     // Her line as sent: for an item whose options the page does not hold, for a form, and where the line names other keys.
     expect(answerSaid({ ...item, options: null, withheld: true }, "Answered 1, 3 \u00B7 9 s")).toBe("Answered 1, 3 \u00B7 9 s");
-    expect(answerSaid({ ...item, form: { step: 2, steps: 3, review: false } }, "Answered 1, 3 \u00B7 9 s")).toBe("Answered 1, 3 \u00B7 9 s");
+    expect(answerSaid({ ...item, form: { step: 2, steps: 3, review: false, questions: null } }, "Answered 1, 3 \u00B7 9 s")).toBe("Answered 1, 3 \u00B7 9 s");
     expect(answerSaid(item, "Answered 1, 2 \u00B7 9 s")).toBe("Answered 1, 2 \u00B7 9 s");
     // An answer of one option, as before.
     expect(answerSaid({ ...item, answer: answer({ choice: "2", choices: null }) }, "Answered 2 \u00B7 9 s")).toBe("Answered: " + L.optionSaid("2", labels[1]!) + " \u00B7 9 s");
@@ -223,7 +223,7 @@ describe("the boxes he has checked", () => {
     const fresh = new Checks();
     expect([fresh.checked(others), fresh.cleared(others)]).toEqual([[], false]);
     // A form's next step is another question under the same id: the boxes of the step before are let go, and nothing is said of them.
-    const step = (at: number, ask: string): Item => several({ ask, form: { step: at, steps: 3, review: false } });
+    const step = (at: number, ask: string): Item => several({ ask, form: { step: at, steps: 3, review: false, questions: null } });
     const form = new Checks();
     form.toggle(step(1, "Which checks?"), "1");
     expect([form.checked(step(2, "Which hosts?")), form.cleared(step(2, "Which hosts?"))]).toEqual([[], false]);

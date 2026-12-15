@@ -73,6 +73,16 @@ export class Checks {
     return true;
   }
 
+  // The boxes of `item` are those of the options `keys`, as he had checked them: where he comes back to a question of a form that the
+  // screen asks itself, which he answered on this page (item/wholeForm.ts). Keys that are no options of `item` are left out.
+  put(item: Item, keys: readonly string[]): void {
+    const own = new Set((item.options ?? []).map((option) => option.key));
+    const kept = new Set(keys.filter((key) => own.has(key)));
+    if (kept.size === 0) this.#boxes.delete(item.id);
+    else this.#boxes.set(item.id, { question: questionOf(item), options: optionsOf(item), keys: kept, cleared: false, positron: item.positron });
+    this.changes.set(this.changes.get() + 1);
+  }
+
   // The boxes of the item `id` are let go: the pairing ended, or the question is gone for good.
   forget(id: string): void {
     if (this.#boxes.delete(id)) this.changes.set(this.changes.get() + 1);

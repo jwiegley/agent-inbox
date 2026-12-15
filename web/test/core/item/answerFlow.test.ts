@@ -1614,13 +1614,13 @@ describe("SettledAnswerContractTests.swift", () => {
     };
     const title = stripTitle(from(FLEET, POLL));
     const chosen = "Chosen Both files \u2014 one migration \u00B7 question 1 of 2 \u00B7 " + title + " \u00B7 Undo", submitting = "Submitting answers \u00B7 " + title + " \u00B7 Undo";
-    expect(await stripOf(from(FLEET, POLL, { form: { step: 1, steps: 3, review: false } }), "2")).toEqual([chosen, chosen, true, POLL + ",Sending 2"]);
+    expect(await stripOf(from(FLEET, POLL, { form: { step: 1, steps: 3, review: false, questions: null } }), "2")).toEqual([chosen, chosen, true, POLL + ",Sending 2"]);
     const submit = { key: "1", label: "Submit answers", description: null, recommended: false, enabled: true, disabled_reason: null };
-    expect(await stripOf(from(FLEET, POLL, { form: { step: 3, steps: 3, review: true }, options: [submit] }), "1")).toEqual([submitting, submitting, true, POLL + ",Sending 1"]);
+    expect(await stripOf(from(FLEET, POLL, { form: { step: 3, steps: 3, review: true, questions: null }, options: [submit] }), "1")).toEqual([submitting, submitting, true, POLL + ",Sending 1"]);
     // A review of several options and an item that is no form read `Answered`, with the option's label, and that line stands through the hold
     // too, since hera's names the key (the owner's word of 2026-12-02); hera's line takes its place only where the device's names the key itself.
     const cancelled = "Answered Cancel \u00B7 " + title + " \u00B7 Undo", both = "Answered Both files \u2014 one migration \u00B7 " + title + " \u00B7 Undo";
-    expect(await stripOf(from(FLEET, POLL, { form: { step: 3, steps: 3, review: true }, options: [submit, { ...submit, key: "2", label: "Cancel" }] }), "2"))
+    expect(await stripOf(from(FLEET, POLL, { form: { step: 3, steps: 3, review: true, questions: null }, options: [submit, { ...submit, key: "2", label: "Cancel" }] }), "2"))
       .toEqual([cancelled, cancelled, true, POLL + ",Sending 2"]);
     expect(await stripOf(from(FLEET, POLL), "2")).toEqual([both, both, true, POLL + ",Sending 2"]);
     expect(await stripOf(unlabelled(from(FLEET, POLL)), "2")).toEqual(["Answered 2 \u00B7 " + title + " \u00B7 Undo", heras.text, true, POLL + ",Sending 2"]);
@@ -1634,12 +1634,12 @@ describe("SettledAnswerContractTests.swift", () => {
   // takes an answer of its own.
   it("aChosenStepOfAFormShowsItsLineAndAwaitsNothing", async () => {
     const w = await world();
-    const read = from(FLEET, POLL, { form: { step: 1, steps: 3, review: false } });
+    const read = from(FLEET, POLL, { form: { step: 1, steps: 3, review: false, questions: null } });
     w.f.on("POST", ANSWER, accepted(H));
     expect(held(await w.flow.answer(show(read), "1", null, "screen"))).toBe(true);
     const line = "\u2713 Chosen 1 of 2";
     const next = withAnswer(from(FLEET, POLL, { state: "open", reason: null, rev: read.rev + 1, ask: "Which records should the evaluation keep?",
-      display_digest: "1".repeat(64), form: { step: 2, steps: 3, review: false } }), { state: "sent", code: "chosen", text: line, at: "2026-11-07T22:20:08.000Z" },
+      display_digest: "1".repeat(64), form: { step: 2, steps: 3, review: false, questions: null } }), { state: "sent", code: "chosen", text: line, at: "2026-11-07T22:20:08.000Z" },
       firstAnswerId(w.f));
     await w.clock.advance(3000);
     w.flow.holdsChanged([hold(w, H, POLL, "applied")], null);

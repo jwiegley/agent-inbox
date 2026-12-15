@@ -264,6 +264,31 @@ export interface AnswerBody extends Omit<AnswerParts, "choice" | "choices"> {
   display_digest: string;
 }
 
+// What the one write of a form's answers says beside its digests (C3.3, C8.30; the forms' design, A3): an answer's id,
+// time, hold and path, and the answers, one for each question from the form's step to its last, each an option's key
+// (`choice`), the keys of the options checked (`choices`) or his words (`text`), and exactly one of them.
+export interface FormParts {
+  answer_id: string;
+  given_at: string;
+  hold_ms: number;
+  // The Submit's: `screen` for a press, `keyboard` for Return. No swipe submits a form.
+  path: "screen" | "keyboard";
+  // The question the answers begin at, from 1: the form's step.
+  from: number;
+  answers: readonly ({ choice: string } | { choices: readonly string[] } | { text: string })[];
+}
+
+// The body of `POST /v1/items/{item_id}/answer` for a form answered whole (C8.30): an answer's body with, in the place
+// of its `choice` or `choices`, a `form`. `choice` and `condition` are null and `outbox` false, since such a write never
+// waits offline, and there is no `choices` key at all.
+export interface FormAnswerBody extends Omit<AnswerBody, "choice" | "choices" | "condition" | "outbox" | "path"> {
+  choice: null;
+  condition: null;
+  outbox: false;
+  path: "screen" | "keyboard";
+  form: { from: number; digest: string; answers: ({ choice: string } | { choices: string[] } | { text: string })[] };
+}
+
 // What a Reply says beside its digest (C3.3).
 export interface ReplyParts {
   // A new lowercase UUID v4, of the id space of the device's messages (C3.1).
@@ -312,6 +337,22 @@ export function answerBody(parts: AnswerParts, digest: string): AnswerBody {
     hold_ms: parts.hold_ms,
     outbox: parts.outbox,
     path: parts.path,
+  };
+}
+
+// The body of a form's one write: `parts`, `digest`, the digest of the version he answered, as an answer's body has it,
+// and `formDigest`, the digest of every question of the form as the page drew them (digest.ts, `formDigestDocument`).
+// Each answer holds its one key and no other, whatever else the object handed in holds.
+export function formAnswerBody(parts: FormParts, digest: string, formDigest: string): FormAnswerBody {
+  const { answer_id, given_at, hold_ms, path } = parts;
+  return {
+    ...answerBody({ answer_id, given_at, hold_ms, path, choice: "", condition: null, outbox: false }, digest),
+    choice: null,
+    condition: null,
+    outbox: false,
+    path,
+    form: { from: parts.from, digest: formDigest,
+      answers: parts.answers.map((answer) => ("text" in answer ? { text: answer.text } : "choices" in answer ? { choices: [...answer.choices] } : { choice: answer.choice })) },
   };
 }
 
@@ -380,8 +421,8 @@ function heldWrite(itemId: string, verb: string, body: JsonValue, journal: Endpo
 
 // `POST /v1/items/{item_id}/answer` (C3.3). The body goes whole, as it was
 // built, and `journalId` is its answer id, handed in beside it and refused
-// where it differs.
-export function answer(itemId: string, body: AnswerBody, journalId: string): Endpoint<HoldAccepted> {
+// where it differs. A form's one write goes by the same call (C8.30).
+export function answer(itemId: string, body: AnswerBody | FormAnswerBody, journalId: string): Endpoint<HoldAccepted> {
   return heldWrite(itemId, "answer", { ...body }, journalOf(journalId, body.answer_id, "answer"));
 }
 

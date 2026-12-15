@@ -384,7 +384,7 @@ describe("a row's own buttons, its menu and its checkbox (S5.6)", () => {
     // The one option of a form's review, which submits, is the look's primary button too, as on the item's own screen, with no word of a recommendation.
     // Such a review is no row while the session submits it for him (John, 2026-12-03: "I never want to see an Inbox entry whose only button is
     // "Submit answers""); it is one, with its button, where that submit was refused or undone (stream/submits.ts).
-    const review = item("c17-poll", { form: { step: 3, steps: 3, review: true },
+    const review = item("c17-poll", { form: { step: 3, steps: 3, review: true, questions: null },
       options: [{ key: "1", label: "Submit answers", description: null, recommended: false, enabled: true, disabled_reason: null }] });
     expect(rowsOf([review])).toEqual([]);
     const [submits] = expand(Row({ ...PLAIN, row: itemRow([review], POLL, NO_MARKS, [POLL]), controls: controlsOf(review) })) as [El];

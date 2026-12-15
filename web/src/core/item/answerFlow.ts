@@ -172,14 +172,14 @@
 // every write with C11.1's `device_revoked` line before anything is signed,
 // sends and keeps nothing, and drops every reply that comes back for a call
 // made before.
-import { digestDocument, digestOf } from "../digest";
+import { digestDocument, digestOf, formDigestDocument } from "../digest";
 import * as L from "../lines";
 import { GatewayError } from "../net/client";
 import type { GatewayClient } from "../net/client";
-import { answer as answerCall, answerBody, cancelHold, chatDone, drop as dropCall, heldChat as heldChatCall, heldChatBody, markRead, markReadBatch,
+import { answer as answerCall, answerBody, cancelHold, chatDone, drop as dropCall, formAnswerBody, heldChat as heldChatCall, heldChatBody, markRead, markReadBatch,
   more as moreCall, openChat as openChatCall, postMessage, readItem, redeliver as redeliverCall, reply as replyCall, replyBody, typeDigest,
   undoDecision } from "../net/endpoints";
-import type { AnswerParts, AnswerPath, Endpoint } from "../net/endpoints";
+import type { AnswerParts, AnswerPath, Endpoint, FormParts } from "../net/endpoints";
 import { Cell } from "../observe";
 import { LOCK_OUTBOX } from "../ports";
 import type { ChannelPort, LockPort } from "../ports";
@@ -205,6 +205,8 @@ import { notDelivered } from "./notDelivered";
 import { conditionRefusal, looksLikeCommand, replyRefusal, replyRefusalOn } from "./replyText";
 import type { SheetDraft, SheetForm } from "./sheetDraft";
 import { AFTER_HOLD_MS, OUTCOME_MS, stripRests, withoutUndo } from "./strip";
+import { answersWhole, fits, wholeQuestions } from "./wholeForm";
+import type { FormAnswer } from "./wholeForm";
 import type { Strip, StripTone } from "./strip";
 
 // What became of a tap (S6.5, S6.6, S9.5).
@@ -219,7 +221,15 @@ import type { Strip, StripTone } from "./strip";
 //   replay of a Reply or a held Chat whose receipt is final and does not put
 //   the text back, as `recorded`, `unconfirmed` or `uncertain`: nothing is
 //   held to undo, the text may be in the pane, and `line` is the receipt's.
-export type FlowResult = { type: "held"; holdId: string } | { type: "queued" } | { type: "refused"; line: string } | { type: "uncertain"; line: string };
+//
+// A refusal of hera's own of a form's one write (`answerForm`) says besides
+// what she refused it as, `code`, her `error.code`, and where the refusal is
+// of one answer the number of its question, from 1, `question`
+// (`error.args.question`; C8.30): by these the form's screen knows whether
+// his answers stand and at which question it opens again. Neither is there
+// for any other write, nor for a refusal of the device's own.
+export type FlowResult = { type: "held"; holdId: string } | { type: "queued" } | { type: "refused"; line: string; code?: string; question?: number }
+  | { type: "uncertain"; line: string };
 
 // What became of John's Undo.
 // - undone: hera dropped the write, or the answer left the outbox with no window having sent it.
@@ -315,7 +325,10 @@ interface KeptText extends TextBack { positron: boolean }
 export interface FlowMarks { sending: ReadonlySet<string>; queued: ReadonlySet<string>; sendingLines: ReadonlyMap<string, string>;
   reviewLines: ReadonlyMap<string, string>; notSent: number;
   // The items an answer of his to which did not go, and which he has neither opened nor answered since (`returned`, below).
-  returned: ReadonlySet<string> }
+  returned: ReadonlySet<string>;
+  // The forms that say all their questions and are answered a step at a time all the same, for the rest of the session: hera refused the one
+  // write of their answers as a body she cannot read (`answerForm`). Left out while there is none.
+  stepwise?: ReadonlySet<string> }
 
 // What the flow is given. `holdMs` and `offline` are read at every tap;
 // `arriving` is asked before a tap is taken, and gives what the tap waits
@@ -810,6 +823,10 @@ const NOTHING_WAITS: Waiting = { answers: [], review: [], messages: [] };
 type Tap = { type: "done"; result: FlowResult } | { type: "entering"; entered: Promise<FlowResult> }
   | { type: "begun"; write: TrackedWrite; covered: JsonValue; parts: AnswerParts };
 
+// What the tap of a form's Submit came to before its first wait (`answerForm`): an outcome there and then, or a write
+// begun, with the two documents its digests are of, the display's and the form's, and what its body says beside them.
+type FormTap = { type: "done"; result: FlowResult } | { type: "begun"; write: TrackedWrite; covered: JsonValue; form: JsonValue; parts: FormParts };
+
 // A tap that is not taken yet: the device has nothing against it, hera is
 // not heard, and the page is on its way to her. It is taken once `until`
 // has ended, as it then stands (`#arrived`).
@@ -895,9 +912,12 @@ function sameMap(a: ReadonlyMap<string, string>, b: ReadonlyMap<string, string>)
   return true;
 }
 
+const NO_IDS: ReadonlySet<string> = new Set();
+
 function sameMarks(a: FlowMarks, b: FlowMarks): boolean {
   return sameSet(a.sending, b.sending) && sameSet(a.queued, b.queued) && sameMap(a.sendingLines, b.sendingLines)
-    && sameMap(a.reviewLines, b.reviewLines) && a.notSent === b.notSent && sameSet(a.returned, b.returned);
+    && sameMap(a.reviewLines, b.reviewLines) && a.notSent === b.notSent && sameSet(a.returned, b.returned)
+    && sameSet(a.stepwise ?? NO_IDS, b.stepwise ?? NO_IDS);
 }
 
 function sameDraft(a: SheetDraft | undefined, b: SheetDraft | undefined): boolean {
@@ -927,6 +947,19 @@ function namedOf(item: Item, key: string, several: readonly string[] | null = nu
   const said = (of: Item): string => L.optionSaid(key, labelOfKey(of, key, several));
   return { said: said(item), title: stripTitle(item),
     withheld: item.positron && !item.withheld ? { said: said(withheldForm(item)), title: stripTitle(withheldForm(item)) } : null };
+}
+
+// What the one write of a form's answers to `item` is named by on those lines: `answers`, and the item's title (the forms' design, A5).
+function namedForm(item: Item): Named {
+  return { said: L.formAnswers, title: stripTitle(item), withheld: item.positron && !item.withheld ? { said: L.formAnswers, title: stripTitle(withheldForm(item)) } : null };
+}
+
+// The number of the question that hera's refusal of a form's write names, from 1 (`error.args.question`; C8.30); null where it names none.
+function questionNamed(refusal: Refusal): number | null {
+  const args = refusal.error.args;
+  if (args === null || typeof args !== "object" || Array.isArray(args)) return null;
+  const named = args["question"];
+  return typeof named === "number" && Number.isInteger(named) && named >= 1 ? named : null;
 }
 
 // A line that says an answer did not go, which waits for the strip: what it reads of the names it is given, and the answer's item and names.
@@ -1012,6 +1045,8 @@ export class AnswerFlow {
   readonly #awaitingSteward = new Map<string, string>();
   // What the outbox held when the flow last read it.
   #waiting: Waiting = NOTHING_WAITS;
+  // The forms hera refused a whole answer to as a body she cannot read: each is answered a step at a time from then on (`answerForm`).
+  readonly #stepwise = new Set<string>();
   // The items whose answer, queued at the tap, is on its way into the outbox.
   readonly #entering = new Set<string>();
   // The taps that wait for the page's arrival at hera (`#arrived`), in the order they were made.
@@ -1260,13 +1295,14 @@ export class AnswerFlow {
   // Meanwhile the strip says which, in the hold's form and with its Undo
   // (`answerSendingAgain`, `answerWaitingToSend`), and the write's own line
   // is back in it before the reply is read.
-  async #again(write: TrackedWrite, item: Item, first: CallResult<HoldAccepted>, send: (signal?: AbortSignal) => Promise<CallResult<HoldAccepted>>): Promise<CallResult<HoldAccepted>> {
+  async #again(write: TrackedWrite, item: Item, first: CallResult<HoldAccepted>, send: (signal?: AbortSignal) => Promise<CallResult<HoldAccepted>>,
+    waits: boolean = mayWait(item)): Promise<CallResult<HoldAccepted>> {
     const sleep = this.#deps.sleep;
     const mayGo = (): boolean => !this.#closed && !write.undoRequested && this.#isTracked(write);
     if (!mayGo()) return first;
     let second: Promise<CallResult<HoldAccepted>>;
     if (first.type === "lost") {
-      if (mayWait(item) || write.requestedAtMs === null || this.#deps.now() - write.requestedAtMs > RESEND_WITHIN_MS) return first;
+      if (waits || write.requestedAtMs === null || this.#deps.now() - write.requestedAtMs > RESEND_WITHIN_MS) return first;
       this.#changing(() => this.#sayOfItsWay(write, L.answerSendingAgain));
       const given = new AbortController();
       let over = false;
@@ -1299,6 +1335,135 @@ export class AnswerFlow {
   #sayItsOwnLine(write: TrackedWrite): void {
     const shown = this.#shown;
     if (this.#stripOwner === write && shown !== null && shown.undoable && shown.text !== write.line) this.#show({ ...shown, text: write.line }, write);
+  }
+
+  // A form answered whole (C8.30; J221)
+
+  // Answers every question of the form that the version `shown` is, from the
+  // step it stands at to its last, in one write (J221, the owner's choice of
+  // 2026-12-14: "one Submit sends them all in the background while you go on
+  // to the next item, with one Undo for the whole form"): `answers`, one for
+  // each of those questions in order, by `path`, `screen` for his press on
+  // Submit and `keyboard` for Return. One answer's id, one hold and one Undo;
+  // hera types the answers into the session's dialog once the hold is due,
+  // a question at a time, and says how far she has come (`progressed`).
+  //
+  // The write is bound twice: to the display digest of the version, as every
+  // answer is, and to the form's own digest, of every question and option he
+  // saw (`formDigestDocument`), with the step the answers begin at (`from`).
+  //
+  // The device refuses, before anything is sent and in an answer's order
+  // (`answer`): a closed flow; an item that holds a value this build does not
+  // know, or that the device cannot act on (`Answer in the pane.`); an item
+  // that is no form answered whole, or answers that are not one for each
+  // question from its step, each fitting its question (`fits`), with the
+  // line that the questions changed; an item whose answer waits in the
+  // outbox or that has a write on its way, with that write's line and no
+  // strip. A tap made while the page is on its way to hera waits for its
+  // arrival, as an answer's does. And while hera cannot be reached it is
+  // refused with C11.1's `risky_outbox` line, whatever the form's risk:
+  // such a write never waits in the outbox, whose entry holds one option's
+  // key.
+  //
+  // Otherwise the strip reads `Submitting answers \u00B7 {title} \u00B7 Undo` at
+  // once, the device's own line, which stands through the hold, and the item
+  // is `sending` under `Sending answers`. hera's refusal ends the write, and
+  // the strip says that the answers were not sent and why; the result says
+  // her code, and the question her refusal names where it is of one answer.
+  // A refusal as `malformed` that names no question is a gateway that does
+  // not take the write, as after a rollback (A4): the item is answered a
+  // step at a time from then on (`marks.stepwise`). A call that got no
+  // reply is tried once more under the same id, as an answer that may not
+  // wait is (`again`), and is then uncertain until a sync settles it.
+  async answerForm(shown: Shown<Item>, answers: readonly FormAnswer[], path: "screen" | "keyboard", answerId?: string): Promise<FlowResult> {
+    const item = shown.item, said = L.sending(L.formAnswers);
+    let tap: FormTap | Waits = this.#changing(() => this.#formTap(shown, answers, path, answerId, true));
+    if (tap.type === "waits") {
+      tap = await this.#arrived(tap.until, [item.id], said, () => this.#formTap(shown, answers, path, answerId, false),
+        { named: namedForm(item), undone: (): FormTap => ({ type: "done", result: refused(said) }) });
+      if (tap.type === "done" && tap.result.type === "refused") {
+        const line = tap.result.line;
+        this.#changing(() => this.#notSentAfterItsWait(item, L.formAnswers, line, null, namedForm(item)));
+      }
+    }
+    if (tap.type === "done") return tap.result;
+    const { write, covered, form, parts } = tap;
+
+    let digest: string, formDigest: string;
+    try {
+      [digest, formDigest] = await Promise.all([digestOf(covered), digestOf(form)]);
+    } catch {
+      return this.#changing(() => this.#unsent(write, NOT_BUILT));
+    }
+    const send = (signal?: AbortSignal): Promise<CallResult<HoldAccepted>> =>
+      this.call(() => answerCall(item.id, formAnswerBody(parts, digest, formDigest), parts.answer_id), signal);
+    const reply = await this.#again(write, item, await send(), send, false);
+    switch (reply.type) {
+      case "accepted": {
+        const undoNow = this.#changing(() => this.#accept(write, reply.value));
+        if (undoNow) await this.#cancel(write);
+        return { type: "held", holdId: reply.value.hold_id };
+      }
+      case "refused": {
+        const line = reply.refusal.error.reason, code = reply.refusal.error.code, question = questionNamed(reply.refusal);
+        const result = this.#changing((): FlowResult => {
+          this.#end(write);
+          // hera does not take the write at all: the form is answered a step at a time from here on.
+          if (isHerasOwn(reply.refusal) && code === "malformed" && question === null) this.#stepwise.add(item.id);
+          if (!write.undoRequested) this.#showNotSent(write, (name, title) => L.answerNotSent(name, title, line), true);
+          return { type: "refused", line, ...(isHerasOwn(reply.refusal) ? { code } : {}), ...(question === null ? {} : { question }) };
+        });
+        this.#tellIfChanged(reply, item.id);
+        return result;
+      }
+      case "unreadable":
+        return this.#changing(() => this.#unreadable(write));
+      case "lost":
+        if (write.undoRequested) return this.#changing(() => this.#awaitSync(write, OFFLINE_LINE, "neutral"));
+        return this.#changing(() => this.#lostUncertain(write));
+      case "unsent":
+        return this.#changing(() => this.#unsent(write, reply));
+      case "dropped":
+        return this.#changing(() => {
+          this.#end(write);
+          return refused(L.deviceRevoked);
+        });
+    }
+  }
+
+  // The tap of a form's Submit, up to its line on the strip: `answerForm` says in which order.
+  #formTap(shown: Shown<Item>, answers: readonly FormAnswer[], path: "screen" | "keyboard", answerId: string | undefined, wait: false): FormTap;
+  #formTap(shown: Shown<Item>, answers: readonly FormAnswer[], path: "screen" | "keyboard", answerId: string | undefined, wait: true): FormTap | Waits;
+  #formTap(shown: Shown<Item>, answers: readonly FormAnswer[], path: "screen" | "keyboard", answerId: string | undefined, wait: boolean): FormTap | Waits {
+    const item = shown.item;
+    const done = (result: FlowResult): FormTap => ({ type: "done", result });
+    if (this.#closed) return done(refused(L.deviceRevoked));
+    if (hasUnknownValues(item)) return done(this.#refuse(L.answerInThePane, item.id));
+    const covered = deviceCanAct(item) ? digestDocument(item) : null;
+    if (covered === null) return done(this.#refuse(L.answerInThePane, item.id));
+    const questions = wholeQuestions(item), form = formDigestDocument(item), from = item.form?.step ?? 0;
+    const asked = questions === null ? [] : questions.slice(from - 1);
+    if (questions === null || form === null || answers.length !== asked.length || !asked.every((question, at) => { const answer = answers[at]; return answer !== undefined && fits(question, answer); }))
+      return done(this.#refuse(L.formChanged, item.id));
+    const waits = this.#queuedLine(item.id);
+    if (waits !== null) return done(refused(waits));
+    const first = this.#onTheirWay.find((write) => write.marks.includes(item.id)) ?? this.#arrivingAt(item.id);
+    if (first !== undefined) return done(refused(first.line));
+    const until = wait ? this.#arriving() : null;
+    if (until !== null) return { type: "waits", until };
+    // Such a write never waits in the outbox, whose entry holds one option's key: it is his to give when hera is heard.
+    if (this.#deps.offline()) return done(this.#refuse(L.riskyOutbox, item.id));
+
+    const parts: FormParts = { answer_id: answerId ?? this.#newId(), given_at: formatWireTime(this.#deps.now()), hold_ms: this.#deps.holdMs(), path, from,
+      answers: answers.map((answer): FormAnswer => ("choices" in answer ? { choices: [...answer.choices] } : answer)) };
+    const line = (of: Item): string => L.submittingAnswers(stripTitle(of));
+    const write = new TrackedWrite([item.id], parts.answer_id, L.formAnswers, item.id);
+    // The device's line stands through the hold: it is hera's own for this write, with the title as the strip says it.
+    write.ownLine = true;
+    write.withheldLine = withheldLineOf(item, line);
+    write.named = namedForm(item);
+    this.#begin(write, line(item));
+    return { type: "begun", write, covered, form, parts };
   }
 
   // Reply and held Chat (C3.3, "A Reply's and a held Chat's text in the app"; S9.5)
@@ -2576,6 +2741,10 @@ export class AnswerFlow {
     // A question that takes several is answered by its checked options alone, and no other question is (item/several.ts): whatever
     // would send one option to it sends nothing, and says where it is answered. The keys are the version's own enabled options, each once.
     if (takesSeveral(item) && several === undefined) return done(this.#refuse(L.severalOnItsScreen, item.id));
+    // Nor does one option answer a form that hera takes whole (item/wholeForm.ts; J221): its questions are asked by its own screen, and one
+    // Submit there sends them all. A press or a key that would send it one option from elsewhere sends nothing, and says where it is
+    // answered; but a form that hera refused whole is answered a step at a time (`answerForm`), by this very path.
+    if (answersWhole(item, this.#stepwise)) return done(this.#refuse(L.formOnItsScreen, item.id));
     if (several !== undefined && (!takesSeveral(item) || several.length === 0 || severalKey(chosenOf(item, several)) !== severalKey(several) || condition !== null))
       return done(this.#refuse(L.severalChanged, item.id));
     const waits = this.#queuedLine(item.id);
@@ -3954,14 +4123,14 @@ export class AnswerFlow {
   // not go takes its place, and the item's row says so (`returned`). A
   // refusal that the tap said on no strip, of an item that another write
   // has, is left as it is.
-  #notSentAfterItsWait(item: Item, key: string, line: string, several: readonly string[] | null = null): void {
+  #notSentAfterItsWait(item: Item, key: string, line: string, several: readonly string[] | null = null, named: Named = namedOf(item, key, several)): void {
     const shown = this.#shown;
     if (shown === null || shown.text !== line || shown.undoable || shown.opens !== undefined || this.#stripOwner !== null) return;
     this.#clearStrip();
     this.#returned.add(item.id);
     this.#toSay.add(item.id);
     this.#letGoNotSent(item.id);
-    this.#owed.push({ target: item.id, named: namedOf(item, key, several), compose: (said, title) => L.answerNotSent(said, title, line) });
+    this.#owed.push({ target: item.id, named, compose: (said, title) => L.answerNotSent(said, title, line) });
     this.#showOwed();
   }
 
@@ -4176,7 +4345,8 @@ export class AnswerFlow {
       const line = this.#reviewLine(entry);
       if (line !== null) reviewLines.set(entry.target, line);
     }
-    return { sending, queued, sendingLines, reviewLines, notSent: this.#waiting.review.length, returned: new Set(this.#returned) };
+    return { sending, queued, sendingLines, reviewLines, notSent: this.#waiting.review.length, returned: new Set(this.#returned),
+      ...(this.#stepwise.size === 0 ? {} : { stepwise: new Set(this.#stepwise) }) };
   }
 
   // The line of an answer that waits for John's review, `Answer 1, given 14:02 offline`; null for an entry without its key or its time.

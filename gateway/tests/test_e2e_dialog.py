@@ -941,11 +941,11 @@ def test_a_two_question_form_is_answered_step_by_step_through_the_approved_copy(
         assert [(i["ask"], [o["label"] for o in i["options"]], i["form"], i["kind"])
                 for i in (first, second, review)] == [
             ("Which lanes should the evaluation cover?", ["All lanes", "Changed lanes only"],
-             {"step": 1, "steps": 3, "review": False}, "poll"),
+             {"step": 1, "steps": 3, "review": False, "questions": None}, "poll"),
             ("Which records should the evaluation keep?", ["Every record", "Failures only", "No records"],
-             {"step": 2, "steps": 3, "review": False}, "poll"),
+             {"step": 2, "steps": 3, "review": False, "questions": None}, "poll"),
             ("Ready to submit your answers?", ["Submit answers", "Cancel"],
-             {"step": 3, "steps": 3, "review": True}, "yesno")]
+             {"step": 3, "steps": 3, "review": True, "questions": None}, "yesno")]
         assert [o["recommended"] for o in first["options"]] == [True, False]
         assert [i["native"]["question_index"] for i in (first, second, review)] == [0, 1, 2]
         rows = [i["native"]["router_id"] for i in (first, second, review)]

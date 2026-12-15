@@ -36,7 +36,7 @@ import { openDb } from "../../../src/core/store/db";
 import { SettingsStore } from "../../../src/core/store/settings";
 import { decodeHealth } from "../../../src/core/wire/health";
 import { decodeItem, withheldForm } from "../../../src/core/wire/item";
-import type { Item, ItemOption } from "../../../src/core/wire/item";
+import type { Form, Item, ItemOption } from "../../../src/core/wire/item";
 import { parseJson } from "../../../src/core/wire/json";
 import { decodeCounts } from "../../../src/core/wire/sync";
 import { formatWireTime, parseWireTime } from "../../../src/core/wire/time";
@@ -274,14 +274,14 @@ describe("the item screen's model: the plan's own cases", () => {
   // the pane stayed clear where the form's steps ended; each case here
   // stated that rule, and states J223's now.
   describe("a form's steps", () => {
-    const FIRST = { step: 1, steps: 3, review: false }, SECOND = { step: 2, steps: 3, review: false }, REVIEW = { step: 3, steps: 3, review: true };
+    const FIRST = { step: 1, steps: 3, review: false, questions: null }, SECOND = { step: 2, steps: 3, review: false, questions: null }, REVIEW = { step: 3, steps: 3, review: true, questions: null };
     const SECOND_ASK = "Which records should the evaluation keep?", REVIEW_ASK = "Submit these answers?";
     const CHOSEN = "\u2713 Chosen 1 of 2";
     const G = "7a2d1b4f-3c5e-4f60-9b0c-1d2e3f4a5b6c";
     const SUBMIT: ItemOption[] = [{ key: "1", label: "Submit answers", description: null, recommended: false, enabled: true, disabled_reason: null }];
 
     // The poll as a form at `form`, asking `ask`, under a digest of its step's own, with the keys of `over` in place of its own.
-    function step(form: { step: number; steps: number; review: boolean }, ask: string, over: Partial<Item> = {}): Item {
+    function step(form: Form, ask: string, over: Partial<Item> = {}): Item {
       return mirrored(item("c17-poll", { context: null, rev: form.step, ask, display_digest: String(form.step).repeat(64), form, ...over }));
     }
     // The app's answer `answerId` on an item, standing at `receipt`.
@@ -296,7 +296,7 @@ describe("the item screen's model: the plan's own cases", () => {
     // The two rows under the form, as a sync's page serves them.
     const others = (): Item[] => [item("permission-r8", { context: null }), item("notice-stall", { context: null })].map(mirrored);
     // hera serves the form at `form`, the list's top row, over the dialog and the notice, or with `alone` as the Inbox's one row; and a model stands on it, its controls waiting no more.
-    async function onTheForm(form: { step: number; steps: number; review: boolean }, ask: string, alone: boolean = false): Promise<ItemScreenModel> {
+    async function onTheForm(form: Form, ask: string, alone: boolean = false): Promise<ItemScreenModel> {
       const formed = item("c17-poll", { context: null, rev: form.step, ask, display_digest: String(form.step).repeat(64), form });
       await synced(alone ? [formed] : [formed, item("permission-r8", { context: null }), item("notice-stall", { context: null })]);
       f.on("GET", wholeOf(POLL), served(step(form, ask), "THE STEP'S CONTEXT"));
@@ -3647,7 +3647,7 @@ describe("the item screen's model: a question that takes several of its options"
   // C8.18: a step of a form that takes several is answered the same way. Until J223 it stayed on screen for its next step, as any step did; now the
   // screen goes on from it at Submit, as from any answer.
   it("aFormsStepThatTakesSeveralSendsItsCheckedOptionsAndTheScreenGoesOn", async () => {
-    const form = { step: 1, steps: 3, review: false };
+    const form = { step: 1, steps: 3, review: false, questions: null };
     await synced([item("c17-poll", { context: null, select: "many", form }), item("permission-r8", { context: null }), item("notice-stall", { context: null })]);
     f.on("GET", wholeOf(POLL), whole("c17-poll", "More than one option may be chosen.", { select: "many", form }));
     const m = await opened(POLL);
