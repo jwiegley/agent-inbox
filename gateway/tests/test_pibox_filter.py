@@ -268,3 +268,31 @@ def test_a_real_page_of_a_batch_is_read_the_same(name, page, query, rows, pointe
             got.unmatched) == (query, rows, pointer, window, at, comment, unmatched)
     assert fits(got, page_of(page)) == says
     assert native._filter_of([f"0 0 %7", *REAL["runs"][name]["screen"]]) == query    # a page's filter, whichever
+
+
+# A title with a character two cells wide, in a wide box.
+
+@pytest.mark.parametrize("name,pointer", [("cells", 1), ("cells-digit-3", 3), ("cells-digit-4", 4),
+                                          ("cells-narrow", 4)])
+def test_a_real_wide_box_whose_titles_hold_characters_of_two_cells_is_read(name, pointer):
+    got = read_box(real(name))
+    assert [row.number for row in got.rows] == [1, 2, 3, 4, None] and got.highlighted() == pointer
+    assert fits(got, CALLS["cells"]) is None
+    titles = [title for title, _ in CALLS["cells"].options]
+    assert [row.text for row in got.rows[:4]] == [pibox.squeezed(title) for title in titles]
+
+
+def test_the_line_down_the_middle_is_found_by_cells():
+    rocket, both = "\U0001F680", "\u4e24\u4e2a"
+    assert (pibox._cells("abc"), pibox._cells(rocket), pibox._cells(both), pibox._cells("e\u0301")) == (3, 2, 4, 1)
+    assert pibox._place("abcdef", 3) == 3 and pibox._place(f"a{rocket}cdef", 3) == 2
+    assert pibox._place(f"a{rocket}cdef", 2) is None                 # the rocket lies across that cell
+    assert pibox._place("abc", 3) is None and pibox._place("abc", 7) is None        # the line is shorter
+    assert pibox._place("e\u0301x", 1) == 2                          # a mark that combines takes no cell
+    lines = real("cells-digit-3")
+    bars = {line.index(f" {BAR} ", 2) for line in lines if line.startswith(f"{BAR} ") and f" {BAR} " in line[2:]}
+    assert len(bars) == 3                                            # three places in the text, and one cell
+    (row,) = [line for line in lines if "3. Both stores" in line]
+    (plain,) = [line for line in lines if "2. The archive store" in line]
+    assert rocket in row and row.index(f" {BAR} ", 2) == plain.index(f" {BAR} ", 2) - 1
+    assert pibox._cells(row[:row.index(f" {BAR} ", 2)]) == pibox._cells(plain[:plain.index(f" {BAR} ", 2)]) == 44

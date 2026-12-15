@@ -40,6 +40,9 @@ and held to real captures (`tests/fixtures/pi_tall_box.json` among them):
   (`Box.unmatched`), and is never one that a key is sent to (`fits`: `filter`). A digit lands so, as the
   filter's whole text, wherever the list shows fewer options than the digit when the key arrives (`handleInput`:
   a digit moves the pointer only to an option that the list shows, and is typed text otherwise).
+  The line stands in the same CELL of each of the list's lines. A title with a character two cells wide, an
+  emoji or a CJK character, is one character fewer in the captured text of its line, so the line down the
+  middle is found by cells and not by its place in the text (`_place`; CC-190).
 - **The two layouts** (`renderInlineLayout`, `renderOverlayLayout`): the first is prompt, a blank line, the list,
   a blank line, the keys, and is as tall as they are. The second is the one of a box whose context was OPENED
   (ctrl+e, or the setting that opens it), held to 85 lines in a hundred of the pane's rows: the prompt cut to the
@@ -55,6 +58,7 @@ Every comparison of words is made with all white space taken out of both sides, 
 at the width it has (`squeezed`).
 """
 import re
+import unicodedata
 from dataclasses import dataclass
 
 from agent_inbox.readers.pinative import Asked
@@ -171,7 +175,9 @@ def _box(body: list[str], whole: bool) -> Box | None:
     column = _column(body[at])
     if column == 0:
         return None
-    rows = _rows(body[at + 1:], column, whole)
+    # The line down the middle stands in one CELL of every line of the list, which is not one place in every
+    # line's text: a character two cells wide before it is one character of a capture (`_place`; CC-190)
+    rows = _rows(body[at + 1:], None if column is None else _cells(body[at][:column]), whole)
     if rows is None:
         return None
     query = (body[at] if column is None else body[at][:column]).rstrip()[len(FILTER):]
@@ -192,6 +198,33 @@ def _column(line: str) -> int | None:
     return column if line[column + len(SPLIT):column + len(SPLIT) + 1] in ("", " ") else 0
 
 
+def _wide(character: str) -> int:
+    """The cells of a terminal that `character` takes: two for one that is wide or full width by its East Asian
+    width, as an emoji and a CJK character are; none for a mark that combines with the character before it; and
+    else one."""
+    if unicodedata.combining(character) or unicodedata.category(character) in ("Mn", "Me"):
+        return 0
+    return 2 if unicodedata.east_asian_width(character) in ("W", "F") else 1
+
+
+def _cells(text: str) -> int:
+    """The cells that `text` takes on a terminal's line (`_wide`)."""
+    return sum(_wide(character) for character in text)
+
+
+def _place(line: str, cell: int) -> int | None:
+    """Where in `line`, a captured line's text, the character stands that begins at the cell `cell`, from 0: a
+    capture gives a character of two cells once, so the place is fewer than `cell` by the wide characters before
+    it. None where no character begins there: the line is shorter, or one of two cells lies across it."""
+    at = 0
+    for index, character in enumerate(line):
+        width = _wide(character)
+        if at >= cell and width:
+            return index if at == cell else None
+        at += width
+    return None
+
+
 def _keys(left: str) -> bool:
     """Whether `left`, a body line, begins the list's line of keys: one column in, KEYS, or on a batch's page the
     page's own hint (BATCH_HINT). The line stands right under the list where the box's height is limited."""
@@ -204,7 +237,8 @@ def _rows(lines: list[str], column: int | None,
           whole: bool) -> tuple[list[Row], bool | None, bool, int | None, int | None, bool] | None:
     """The rows of the list in `lines`, the body after the filter's line, read up to the list's END: a blank line;
     the first line of the list's keys, which stands right under the list in the height-limited layout (`_keys`);
-    or in a wide box the first line that the line down the middle does not cross. With them: the comment row's
+    or in a wide box the first line that the line down the middle does not cross: `column` is the cell of that
+    line, None for a box with none (`_place`). With them: the comment row's
     state, whether the typed answer's row is there, the window and the row that its line names, and whether the
     list's first line says that the filter matches no option (NO_MATCH; CC-190), which is then a list of no
     option. None for a line in no form of the list's:
@@ -227,10 +261,11 @@ def _rows(lines: list[str], column: int | None,
                 ended = True
                 break
         else:
-            if line[column:column + len(SPLIT)] != SPLIT:
+            place = _place(line, column)
+            if place is None or line[place:place + len(SPLIT)] != SPLIT:
                 ended = True
                 break
-            left = line[:column].rstrip()
+            left = line[:place].rstrip()
             if not left:
                 ended = True  # the list's lines are over, and the description at the right is longer
                 continue
