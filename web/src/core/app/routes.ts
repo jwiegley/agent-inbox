@@ -420,7 +420,8 @@ export function replaceWhenPaired(history: HistoryPort, shown: Route): Route | n
 // screen of an earlier pass said, which is of an item that is in front no
 // more. Until that screen has said, the rows answer for the item the path
 // names, so that a Positron item opened over a personal one is known in the
-// drawing that opens it, and no count shows in the title for that drawing.
+// drawing that opens it, and the title reads `Positron item` in that drawing
+// (its count before the words since J224; until then it carried none there).
 // From then the screen's word is the judgement, whatever the rows say of the
 // path's item: the pass moves on from it, and the entry's path follows a
 // drawing later. A move of the pass begins no new pass, so the rows are not
@@ -435,8 +436,8 @@ export function replaceWhenPaired(history: HistoryPort, shown: Route): Route | n
 // been painted. So while what it stands at is a Positron item, the judgement
 // holds, whatever the rows say of the item the new pass begins at: a
 // personal item opened over a Positron one, from its row, by a card or by
-// the browser's Back, shows no count for the drawing in which the Positron
-// item's screen still stands. That screen says what it shows as each drawing
+// the browser's Back, is titled `Positron item` still for the drawing in
+// which the Positron item's screen still stands. That screen says what it shows as each drawing
 // of its own is committed, so the hold ends in the drawing that lets the
 // Positron item go. The hold is to `Positron item` alone: a personal item
 // that still stands hides nothing of what the rows say of a Positron item
@@ -451,8 +452,9 @@ export function positronInFront(shown: Route, said: { positron: boolean } | null
 }
 
 // The page's title: `Positron item` while a Positron item's screen is shown,
-// whose title would be agent text; else `Inbox`, with the unread count once
-// hera has sent one above 0.
+// whose title would be agent text; else `Inbox`. Before either stands the
+// count, once there is one above 0 (J224): `(9) Inbox`, `(9) Positron item`.
+// The count is a number of rows and no word of any session.
 export function pageTitle(unread: number | null, positronOnScreen: boolean): string {
-  return positronOnScreen ? positronItem : documentTitle(unread);
+  return documentTitle(unread, positronOnScreen ? positronItem : undefined);
 }

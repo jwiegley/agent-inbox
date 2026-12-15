@@ -168,9 +168,13 @@ export const health = "Health";
 
 export const settings = "Settings";
 
-// The design, section 8 (E16): the count in the title only when it is above 0, and none before the first sync.
-export function documentTitle(unread: number | null): string {
-  return unread !== null && unread > 0 ? inbox + " (" + unread + ")" : inbox;
+// The design, section 8 (E16), and John's word of 2026-12-14 (J224: "Add inbox count badges to the web app so that I
+// see it in the tab title"): the count stands first, in parentheses, before the title's own words, so that a tab cut
+// short still shows it; only when it is above 0, and none before the first sync. The words are `Inbox`, or the fixed
+// line of a Positron item's screen (pageTitle of app/routes.ts). Until J224 the count came last, `Inbox (9)`, and a
+// Positron item's title carried none.
+export function documentTitle(unread: number | null, words: string = inbox): string {
+  return unread !== null && unread > 0 ? "(" + unread + ") " + words : words;
 }
 
 // The design, section 8 (E16).

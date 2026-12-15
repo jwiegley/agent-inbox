@@ -56,7 +56,8 @@ import { movedSince, noticeInTheBand, outsideTheWindow, refuse, SCANNER_SILENT, 
 // How long after an Undo the steward's pane is read again: longer than the hold that was undone.
 const AFTER_UNDO_MS = 8_000;
 // The page's title while no Positron item, and no session that may be a Positron one, is in front (the design, section 8).
-const INBOX_TITLE = /^Inbox(?: \(\d+\))?$/;
+// The count stands first since J224 (2026-12-14); until then the title read `Inbox (n)`.
+const INBOX_TITLE = /^(?:\(\d+\) )?Inbox$/;
 
 // A tag in form that names no item.
 const NO_SUCH_TAG = "0000000000000000";

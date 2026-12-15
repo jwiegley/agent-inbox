@@ -767,20 +767,23 @@ export function App({ app, theme, nav, notices, screen, now, timeZone }: AppProp
   const fleetKept = useMemo(() => new FleetKept(), [session]);
 
   // The title carries the count the Inbox entry's badge carries, so that the
-  // two agree; and while the item on screen is a Positron item, as its
-  // screen has said of the pass in front, and before that as far as the
-  // stream's rows say, it names no count and no item (P9): core's judgement
-  // (positronInFront of routes.ts), which takes nothing that the screen of
-  // an earlier pass said for a word of the item in front, so that no count
-  // shows for the one drawing that opens a Positron item over a personal
-  // one. Nor does it under a side screen whose title may name nothing of its
-  // session: a session's detail, a steward's and a pane, each from its first
-  // drawing and until the fleet has said that the session is no Positron
-  // one. The judgement is core's, whole (positronTitled); it follows the
-  // fleet's model, and the root is drawn again when the judgement changes,
-  // not at each move of the fleet's clock.
+  // two agree, first and in parentheses on every route (J224: `(9) Inbox`,
+  // `(9) Positron item`; until then it came last, and a Positron item's
+  // title had none). After it the words are `Inbox`; and while the item on
+  // screen is a Positron item, as its screen has said of the pass in front,
+  // and before that as far as the stream's rows say, they are `Positron
+  // item` and name no item (P9): core's judgement (positronInFront of
+  // routes.ts), which takes nothing that the screen of an earlier pass said
+  // for a word of the item in front, so that `Inbox` is not read for the one
+  // drawing that opens a Positron item over a personal one. Nor is it under
+  // a side screen whose title may name nothing of its session: a session's
+  // detail, a steward's and a pane, each from its first drawing and until
+  // the fleet has said that the session is no Positron one. The judgement is
+  // core's, whole (positronTitled); it follows the fleet's model, and the
+  // root is drawn again when the judgement changes, not at each move of the
+  // fleet's clock.
   //
-  // Nor does a count show as the pass moves to a Positron item, by Next, J,
+  // Nor is `Inbox` read as the pass moves to a Positron item, by Next, J,
   // K or an answer. Such a move begins no new pass and draws the item's
   // screen alone, so the root knows of it only once that screen has said so:
   // it says so as its drawing is committed (ItemScreen.tsx), the root draws
@@ -788,7 +791,7 @@ export function App({ app, theme, nav, notices, screen, now, timeZone }: AppProp
   // drawing is committed, not in an effect after the paint. The browser then
   // paints the Positron item under its title (the whole-branch review's C11).
   //
-  // Nor does a count show as a personal item is opened over a Positron one,
+  // Nor is it as a personal item is opened over a Positron one,
   // from its row, by a card or by the browser's Back. The item's screen is
   // one screen through every pass, and it lets go of the Positron item only
   // after the drawing that begins the new pass has been painted: for that
@@ -798,7 +801,7 @@ export function App({ app, theme, nav, notices, screen, now, timeZone }: AppProp
   // the pass in front, and holds while that is a Positron item; the screen
   // says that it shows none in the very drawing that lets the item go, and
   // the root draws again in that turn. By the two, an item's screen that
-  // has said it shows a Positron item is painted under no count, whether
+  // has said it shows a Positron item is painted under `Positron item`, whether
   // the page comes to that item or leaves it (held in a browser by
   // e2e/stream.spec.ts: a move of the pass to one, and a row pressed each
   // way between one and a personal item).

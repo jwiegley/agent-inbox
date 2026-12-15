@@ -369,7 +369,7 @@ test("theFixtureStreamShowsAfterPairing", async ({ page }) => {
   }
   await expect(page.getByTestId("stream-title")).toHaveText(/^Inbox \d+/);
   await expect(page.getByTestId("freshness")).toHaveText(/^Live \u00B7 synced/);
-  await expect(page).toHaveTitle(/^Inbox \(\d+\)$/);
+  await expect(page).toHaveTitle(/^\(\d+\) Inbox$/);                                                    // the count first (J224; `Inbox (n)` until then)
   // The dot of an item not opened shows until the item is opened, and is gone after Back.
   await expect(menu.getByTestId("row-dot")).toBeVisible();
   const id = await open(page, menu);
@@ -3220,12 +3220,14 @@ test("oneClickOnTheRowOfTheItemUnderAPaneShowsItWhereThePassMovedOnBeneath", asy
 
 // The name, on a page's `window`, of what the watcher of the title keeps.
 const TITLES = "e2eTitlesBesideAPositronItem";
+// A Positron item's title in the tab: the fixed words, after the count where there is one (J224).
+const POSITRON_TITLE = /^(?:\(\d+\) )?Positron item$/;
 // The most presses of the down chevron by which a pass comes to an item of the fixture's stream.
 const MOST_SKIPS = 40;
 
 // In the page, from now on, at every change of the document, the title's among them: while the item's screen is
 // marked as a Positron item's, the title is read. `beside` counts those readings, and `others` keeps each title
-// read there that was not `Positron item`. A change is told once the script that made it has run to its end, before
+// read there that was not `Positron item` after the count or after none (J224 puts the count first, there too). A change is told once the script that made it has run to its end, before
 // the browser paints: what is read is the page as one turn of its drawing left it.
 async function watchTheTitleBesideAPositronItem(page: Page): Promise<() => Promise<{ beside: number; others: string[] }>> {
   await page.evaluate((name) => {
@@ -3234,7 +3236,7 @@ async function watchTheTitleBesideAPositronItem(page: Page): Promise<() => Promi
     new MutationObserver(() => {
       if (document.querySelector('[data-testid="item"]')?.getAttribute("data-positron") !== "true") return;
       kept.beside += 1;
-      if (document.title !== "Positron item") kept.others.push(document.title);
+      if (!/^(?:\(\d+\) )?Positron item$/.test(document.title)) kept.others.push(document.title);
     }).observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
   }, TITLES);
   return async () => {
@@ -3244,8 +3246,10 @@ async function watchTheTitleBesideAPositronItem(page: Page): Promise<() => Promi
   };
 }
 
-// The fix wave's Task 54, the second half of the whole-branch review's C11 (P9; C11.7's title rule): no count shows
-// in the title as the pass moves to a Positron item. A move of the pass, by the down chevron, J, K or an answer,
+// The fix wave's Task 54, the second half of the whole-branch review's C11 (P9; C11.7's title rule): the title is
+// `Positron item`, and never the Inbox's, as the pass moves to a Positron item. (Until J224, 2026-12-14, the rule read
+// "no count shows": the Inbox's title alone carried one. The count stands first in both titles now, so what is held
+// is the title's words.) A move of the pass, by the down chevron, J, K or an answer,
 // begins no new pass and draws the item's screen alone: the root knew of the item in front only once that screen
 // had said so, in an effect after the browser had painted the Positron item, and wrote the title in an effect of its
 // own, a paint later. For those drawings the tab read `Inbox (n)` beside a Positron item. The item's screen says
@@ -3258,7 +3262,7 @@ async function watchTheTitleBesideAPositronItem(page: Page): Promise<() => Promi
 // at each press, so the item before the Positron one is whichever the stream holds there, and none of them is
 // written to. The watcher has then read the title beside the Positron item's screen, and every reading was
 // `Positron item`. The question is answered as it reads, so that it stands for no later test.
-test("noCountShowsInTheTitleAsThePassMovesToAPositronItem", async ({ fresh, guard, browserName }, info) => {
+test("positronItemIsTheTitleAsThePassMovesToAPositronItem", async ({ fresh, guard, browserName }, info) => {
   test.skip(info.project.name.endsWith("-phone"), "the desktop projects: a window whose tab shows the title, with the item beside its list");
   test.setTimeout(STILLNESS_TEST_MS);
   openForm("dev-menu");
@@ -3280,7 +3284,7 @@ test("noCountShowsInTheTitleAsThePassMovesToAPositronItem", async ({ fresh, guar
   // dev-menu's question, a personal one, beside the list: the title is the Inbox's, with its count or without.
   await openItem(page, "dev-menu");
   await expect(item).not.toHaveAttribute("data-positron", "true");
-  await expect(page).toHaveTitle(/^Inbox( \(\d+\))?$/);
+  await expect(page).toHaveTitle(/^(?:\(\d+\) )?Inbox$/);
 
   // The pass is moved on, under the watcher, until it has come to dev-positron's question.
   const titles = await watchTheTitleBesideAPositronItem(page);
@@ -3293,7 +3297,7 @@ test("noCountShowsInTheTitleAsThePassMovesToAPositronItem", async ({ fresh, guar
   }
   await expect(item).toHaveAttribute("data-item", id);
   await expect(item).toHaveAttribute("data-positron", "true");
-  await expect(page).toHaveTitle("Positron item");
+  await expect(page).toHaveTitle(POSITRON_TITLE);
   const read = await titles();
   expect(read.beside, "the title was read beside the Positron item's screen").toBeGreaterThan(0);
   expect(read.others, "every title read beside a Positron item's screen").toEqual([]);
@@ -3308,12 +3312,12 @@ test("noCountShowsInTheTitleAsThePassMovesToAPositronItem", async ({ fresh, guar
   await takeSelectReports(guard, browserName, 1);
 });
 
-// The fix wave's Task 54, its second fix round (P9; C11.7's title rule): no count shows in the title as a personal
-// item is opened over a Positron item. The item's screen is one screen through every pass, and lets go of the item
+// The fix wave's Task 54, its second fix round (P9; C11.7's title rule): the title stays `Positron item` as a
+// personal item is opened over a Positron item, until the Positron item's screen is let go (the count before it since J224). The item's screen is one screen through every pass, and lets go of the item
 // of the pass before only once the drawing that begins the next has been painted: a personal item's row pressed
 // beside an open Positron item is drawn once with the Positron item's screen still in the detail. The root judged
 // that drawing by the rows alone, that the item opened is a personal one, and wrote `Inbox (n)` as it was committed:
-// the tab read a count beside a Positron item for that frame. The title holds `Positron item` now while the item's
+// the tab read the Inbox's title beside a Positron item for that frame. The title holds `Positron item` now while the item's
 // screen, as it last said, shows a Positron item, and the screen says that it shows none in the very drawing that
 // lets the item go.
 //
@@ -3323,7 +3327,7 @@ test("noCountShowsInTheTitleAsThePassMovesToAPositronItem", async ({ fresh, guar
 // detail for a drawing, and at each press on the Positron item's row the screen comes to show it, which the watcher
 // reads. Every title it read beside the Positron item's screen was `Positron item`, and once the personal item
 // shows the title is the Inbox's. The question is answered as it reads, so that it stands for no later test.
-test("noCountShowsInTheTitleAsAPersonalItemOpensOverAPositronItem", async ({ fresh }, info) => {
+test("positronItemIsTheTitleAsAPersonalItemOpensOverAPositronItem", async ({ fresh }, info) => {
   test.skip(info.project.name.endsWith("-phone"), "the desktop projects: a window whose tab shows the title, with the item beside its list");
   test.setTimeout(STILLNESS_TEST_MS);
   openForm("dev-menu");
@@ -3345,7 +3349,7 @@ test("noCountShowsInTheTitleAsAPersonalItemOpensOverAPositronItem", async ({ fre
     await row.getByTestId("row-open").click({ position: ROW_START });
     await expect(item).toHaveAttribute("data-item", id, { timeout: ROW_WAIT_MS });
     await expect(item).toHaveAttribute("data-positron", "true");
-    await expect(page).toHaveTitle("Positron item");
+    await expect(page).toHaveTitle(POSITRON_TITLE);
   };
   await openPositron();
 
@@ -3355,7 +3359,7 @@ test("noCountShowsInTheTitleAsAPersonalItemOpensOverAPositronItem", async ({ fre
     await menu.getByTestId("row-open").click({ position: ROW_START });
     await expect(item, "the personal item shows, round " + String(round)).toHaveAttribute("data-item", menuId, { timeout: ROW_WAIT_MS });
     await expect(item).not.toHaveAttribute("data-positron", "true");
-    await expect(page).toHaveTitle(/^Inbox( \(\d+\))?$/);
+    await expect(page).toHaveTitle(/^(?:\(\d+\) )?Inbox$/);
     await openPositron();
   }
   const read = await titles();

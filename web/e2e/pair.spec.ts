@@ -33,7 +33,7 @@ test("aBrowserPairsAndItsFirstSyncGoesLive", async ({ page, profile }) => {
   await expect(freshness).toHaveAttribute("data-state", "live");
   // The line begins with what the page hears of hera; what hera's health and counts report amiss follows it.
   await expect(freshness).toHaveText(/^Live \u00B7 synced \d+ s ago/);
-  await expect(page).toHaveTitle(/^Inbox( \(\d+\))?$/);
+  await expect(page).toHaveTitle(/^(?:\(\d+\) )?Inbox$/);                                             // the count first (J224)
   // This device stands at Health's foot (section 8): its id, its key's fingerprint, the storage line and the bundle.
   await page.getByTestId("nav-health").click();
   await expect(page).toHaveURL(/\/health$/);

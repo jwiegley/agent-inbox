@@ -53,7 +53,8 @@ const HOSTILE_DIFF = "+<img src=x onerror=\"document.title='x'\">\n+[the fixture
 // How long the test looks for a request that must not have gone, and for an effect that must not come.
 const NOTHING_SENT_MS = 2_000;
 // The page's title on every screen but a Positron item's: the word, with hera's count once there is one to show.
-const TITLE = /^Inbox( \(\d+\))?$/;
+// The count stands first since J224 (2026-12-14); until then the title read `Inbox (n)`.
+const TITLE = /^(?:\(\d+\) )?Inbox$/;
 // How long hera has to answer the review's read, which runs git.
 const REVIEW_WAIT_MS = 30_000;
 // How long after a press a hurried second one follows it, by the page's clock: inside the settle time of what the

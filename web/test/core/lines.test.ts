@@ -357,7 +357,8 @@ describe("the lines this client composes", () => {
     expect(L.groupCode("000353")).toBe("000 353");
     expect(L.documentTitle(null)).toBe("Inbox");
     expect(L.documentTitle(0)).toBe("Inbox");
-    expect(L.documentTitle(9)).toBe("Inbox (9)");
+    expect(L.documentTitle(9)).toBe("(9) Inbox");
+    expect([L.documentTitle(9, L.positronItem), L.documentTitle(0, L.positronItem), L.documentTitle(null, L.positronItem)]).toEqual(["(9) Positron item", "Positron item", "Positron item"]);
     expect(L.notSentHeraRefused(502)).toBe("Not sent: hera refused (502)");
     // An answer that did not go, named as the strip named it in its hold, with why; and one whose call got no reply.
     expect(L.answerNotSent("Birch", "inbox-selftest-live", "Too many requests: wait 1 s.")).toBe("Not sent \u00B7 Birch \u00B7 inbox-selftest-live \u00B7 Too many requests: wait 1 s.");

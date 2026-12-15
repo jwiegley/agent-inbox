@@ -64,6 +64,8 @@ const WORDS: readonly string[] = ["lane seven", "Retry it", "Skip it", "dev-posi
 const RETRIED = "> Retry it";
 // What stands where a Positron item's text is not held: a row's title, the item's bar, and the page's title (the design, section 8).
 const POSITRON_ITEM = "Positron item";
+// A Positron item's title in the tab: the fixed words, after the count where there is one (J224; no count stood there until then).
+const POSITRON_TITLE = /^(?:\(\d+\) )?Positron item$/;
 
 // How long a row or a screen has to read its text once the read that brings it is let go.
 const TEXT_WAIT_MS = 10_000;
@@ -266,7 +268,7 @@ test("noTextOfAPositronItemOutlivesItsScreen", async ({ page, profile }) => {
   await expect(item).toHaveAttribute("data-positron", "true");
   await expect(question).toHaveText(ASK);
   await expect(page.getByTestId("item-asker")).toHaveText("dev-positron");
-  await expect(page).toHaveTitle(POSITRON_ITEM);
+  await expect(page).toHaveTitle(POSITRON_TITLE);
   expect(await page.evaluate(() => history.state as unknown)).toEqual({ v: 1, item_id: id });
 
   // After a reload the screen reads `Positron item` where the text will be, until the item is read whole again.
@@ -279,14 +281,14 @@ test("noTextOfAPositronItemOutlivesItsScreen", async ({ page, profile }) => {
   await expect(page.getByTestId("bar-loading")).toHaveText(POSITRON_ITEM);
   await expect(question).toHaveCount(0);
   await expect(page.getByTestId("option")).toHaveCount(0);
-  await expect(page).toHaveTitle(POSITRON_ITEM);
+  await expect(page).toHaveTitle(POSITRON_TITLE);
   await expect.poll(wholeReads.asked, { message: "the item is asked for whole again", timeout: LIVE_WAIT_MS }).toBeGreaterThan(0);
 
   // And nothing the page keeps holds a word of the question, of its options, of its session or of that session's pane.
   const kept = await dump(page);
   for (const text of [...WORDS, ...linesOf(paneText("dev-positron"))]) expect(kept.includes(text), "what the page keeps holds: " + text).toBe(false);
   const parsed: unknown = JSON.parse(kept);
-  expect(member(parsed, "title")).toBe(POSITRON_ITEM);
+  expect(member(parsed, "title")).toMatch(POSITRON_TITLE);
   expect(new URL(String(member(parsed, "href"))).pathname).toMatch(/^\/item\/[0-9a-f]{16}$/);
   // The entry's state is the identifier it was given, and every string in it has a form of C0.5's.
   const state = member(parsed, "state");
@@ -715,7 +717,7 @@ test("aPositronSessionsDetailAndPaneLeaveNothingBehind", async ({ page }) => {
   const pane = page.getByTestId("pane"), text = page.getByTestId("pane-text");
 
   // The detail is titled `Positron item`, and shows the session's last response: the head of its first block is kept.
-  await expect(page).toHaveTitle(POSITRON_ITEM);
+  await expect(page).toHaveTitle(POSITRON_TITLE);
   await expect(response).not.toBeEmpty({ timeout: LIVE_WAIT_MS });
   const said = (await response.evaluate(firstBlock)).slice(0, SAID_HEAD);
   expect(said, "the head of the last response").toMatch(/\S/);
@@ -728,7 +730,7 @@ test("aPositronSessionsDetailAndPaneLeaveNothingBehind", async ({ page }) => {
   await expect(text).toHaveText(/[\p{L}\p{Nd}]/u);
   const lines = linesOf((await text.textContent()) ?? "").map((line) => line.replace(PANE_PREFIX, "")).filter((line) => line.length >= LONG_TEXT);
   expect(lines.length, "the lines of the pane that say something").toBeGreaterThanOrEqual(1);
-  await expect(page).toHaveTitle(POSITRON_ITEM);
+  await expect(page).toHaveTitle(POSITRON_TITLE);
   // The entry's state is the session's id and the client's own word, and every string in it has a form of C0.5's or is that word.
   const state: unknown = await page.evaluate((): unknown => history.state);
   expect(state).toEqual({ v: 1, session_id: id, view: "pane" });
@@ -739,10 +741,10 @@ test("aPositronSessionsDetailAndPaneLeaveNothingBehind", async ({ page }) => {
   await paced(page);
   await page.reload();
   await expect(pane).toHaveAttribute("data-session", id, { timeout: LIVE_WAIT_MS });
-  await expect(page).toHaveTitle(POSITRON_ITEM);
+  await expect(page).toHaveTitle(POSITRON_TITLE);
   await expect.poll(paneReads.asked, { message: "the pane is asked for again", timeout: LIVE_WAIT_MS }).toBeGreaterThan(0);
   await expect(text).toHaveCount(0);
-  await expect(page).toHaveTitle(POSITRON_ITEM);
+  await expect(page).toHaveTitle(POSITRON_TITLE);
   // The read, held back here for the title's sake alone, is let through as it stands: the page just loaded asked
   // for its pane no sooner than a hand-over after its lease was made (src/core/side/paneLease.ts), so hera serves it.
   paneReads.letGo();
@@ -754,7 +756,7 @@ test("aPositronSessionsDetailAndPaneLeaveNothingBehind", async ({ page }) => {
   expect(kept.includes("dev-positron"), "what the page keeps holds the session's title").toBe(false);
   expect(keeps(kept, strings, said), "what the page keeps holds the last response's head: " + said).toBe(false);
   for (const line of lines) expect(keeps(kept, strings, line), "what the page keeps holds the pane's line: " + line).toBe(false);
-  expect(member(parsed, "title")).toBe(POSITRON_ITEM);
+  expect(member(parsed, "title")).toMatch(POSITRON_TITLE);
   expect(new URL(String(member(parsed, "href"))).pathname).toBe("/fleet");
   expect(member(parsed, "state")).toEqual({ v: 1, session_id: id, view: "pane" });
 
@@ -785,7 +787,7 @@ test("aPositronSessionsDetailAndPaneLeaveNothingBehind", async ({ page }) => {
   await expect(cover).toBeHidden();
   await expect.poll(detailReads.asked, { message: "the detail is asked for again", timeout: LIVE_WAIT_MS }).toBeGreaterThan(hidden);
   await expect(response).toHaveCount(0);
-  await expect(page).toHaveTitle(POSITRON_ITEM);
+  await expect(page).toHaveTitle(POSITRON_TITLE);
   detailReads.letGo();
   await expect(response).not.toBeEmpty({ timeout: TEXT_WAIT_MS });
   expect((await response.evaluate(firstBlock)).slice(0, SAID_HEAD)).toBe(said);

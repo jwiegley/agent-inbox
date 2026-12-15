@@ -463,7 +463,7 @@ test("theTitleTheBadgeAndTheCountsAgree", async ({ page, fresh }) => {
     await expect(page.locator(LISTED).first()).toBeVisible({ timeout: LIVE_WAIT_MS });
     const listed = await page.locator(LISTED).count();
     expect([44, 9], "the fixture lists another number of rows than the two hera's counts were made to say").not.toContain(listed);
-    await expect(page).toHaveTitle("Inbox (" + String(listed) + ")");
+    await expect(page).toHaveTitle("(" + String(listed) + ") Inbox");                    // the count first (J224; `Inbox (n)` until then)
     await expect(badge).toHaveText(new RegExp("^" + String(listed) + " "));
   } finally {
     await unheld(page);

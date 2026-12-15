@@ -82,7 +82,8 @@ const NEXT_ITEM = "Next item";
 const MARKED_READ = "Marked read \u00B7 " + LIMITED;
 const REPLIED = "Replied \u00B7 " + MENU;
 // The page's title is the app's own (E16): the Inbox with its count, or `Positron item`, and no word of anything else.
-const OWN_TITLE = /^(Inbox( \(\d+\))?|Positron item)$/;
+// The count stands first since J224 (2026-12-14); until then the title read `Inbox (n)`.
+const OWN_TITLE = /^(?:\(\d+\) )?(?:Inbox|Positron item)$/;
 
 // The three lists, each by its route's name, which is its screen's test id and its path's one word.
 type List = "stream" | "history" | "fleet";

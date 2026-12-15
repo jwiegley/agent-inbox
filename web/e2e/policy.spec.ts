@@ -37,7 +37,8 @@ const REQUIRE_TRUSTED_TYPES = "require-trusted-types-for 'script'";
 const ONE_POLICY = "trusted-types inbox";
 
 // The title: the client's own word, and the count of what is unread once hera has sent one above 0.
-const TITLE = /^Inbox( \(\d+\))?$/;
+// The count stands first since J224 (2026-12-14); until then the title read `Inbox (n)`.
+const TITLE = /^(?:\(\d+\) )?Inbox$/;
 
 const CLEAN: Guard = { violations: [], foreign: [], errors: [], console: [] };
 
