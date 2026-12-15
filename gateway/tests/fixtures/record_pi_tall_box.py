@@ -3,10 +3,11 @@ taller than the room its pane has, and when its context is opened. And `pi_comme
 with the row that turns a comment on, which pi-ask-user's own settings file gives every box (`ask-user.json` in
 the made-up agent directory, `allowComment` true; no call names it). And `pi_filter_box.json` (CC-190): a box
 whose filter holds text, the list emptied by text that matches no option and by a digit greater than its options,
-the comment's row wrapped in a wide box's list, and titles with characters two cells wide. Run by hand and never
-by the suite:
+the comment's row wrapped in a wide box's list, and titles with characters two cells wide. And
+`pi_dash_box.json`: titles with the dashes of U+2010 to U+2015, which a terminal draws one cell wide though some
+are of the East Asian width class A, ambiguous. Run by hand and never by the suite:
 
-    cd gateway && env -u TMUX .venv/bin/python -B tests/fixtures/record_pi_tall_box.py OUT.json [comment|filter]
+    cd gateway && env -u TMUX .venv/bin/python -B tests/fixtures/record_pi_tall_box.py OUT.json [comment|filter|dashes]
 
 The Pi is the one on PATH, pi-ask-user the build that the running system installs (`tests.livebuilds`), the model
 the scripted provider of `ask_user_faux.ts`: no model, no network. It runs in a tmux session on a server of this
@@ -246,13 +247,33 @@ FILTER_STEPS = [
     ("size", 80, 24), ("shot", "cells-narrow", "80x24: the same"),
     ("key", "Escape"), ("gone",),
 ]
+# The dashes: an em dash as the fifth character of a first title, as an agent's options often have one, and each
+# of the other dashes of U+2010 to U+2015 in a title of its own. U+2010, U+2013, U+2014 and U+2015 are of the East
+# Asian width class A (ambiguous), U+2011 and U+2012 of N; all are one cell here, in pi-tui's count and in tmux's.
+DASHES = {"question": "Which fixture store shall the notes go to, of these six?",
+          "options": [{"title": "Now \u2014 keep the store", "description": "The em dash, U+2014."},
+                      {"title": "Later \u2013 move the store", "description": "The en dash, U+2013."},
+                      {"title": "A two\u2010store plan"}, {"title": "A non\u2011breaking plan"},
+                      {"title": "Store 1\u20122 of the fixture"}, {"title": "Neither \u2015 keep the flat file"}]}
+DASH_STEPS = [
+    ("size", 108, 40), ("ask", DASHES), ("shot", "dashes", "108x40: six titles, a dash in each, in a wide box"),
+    ("key", "2"), ("shot", "dashes-digit-2", "after the digit 2"),
+    ("key", "6"), ("shot", "dashes-digit-6", "after the digit 6"),
+    ("size", 96, 30), ("shot", "dashes-96", "96x30: the same, the list narrower"),
+    ("size", 160, 40), ("shot", "dashes-160", "160x40"),
+    ("size", 80, 24), ("shot", "dashes-narrow", "80x24: the list has the box's width"),
+    ("key", "Escape"), ("gone",),
+]
 SCENARIOS = {
     "tall": (None, None, None),
+    "dashes": (DASH_STEPS, None, {"dashes": DASHES}),
     "comment": (COMMENT_STEPS, {"allowComment": True},
                 {"four": FOUR, "closed": CLOSED, "plain": PLAIN, "pages": PAGES}),
     "filter": (FILTER_STEPS, None, {"one": ONE, "neither": NEITHER, "listed": LISTED, "cells": CELLS}),
 }
 WHAT = {
+    "dashes": "a question's box whose options' titles hold the dashes of U+2010 to U+2015, each drawn one cell wide, "
+              "so that the line down the middle of a wide box stands at one place in every line's text (CC-190)",
     "tall": "a question's box in a pane that has less room than the box is tall, and with its context opened",
     "comment": "a question's box with the row that turns a comment on, which a window of the list may not show, "
                "and the keys that move the pointer to it and that tick it (CC-184); ask-user.json says allowComment "

@@ -296,3 +296,47 @@ def test_the_line_down_the_middle_is_found_by_cells():
     (plain,) = [line for line in lines if "2. The archive store" in line]
     assert rocket in row and row.index(f" {BAR} ", 2) == plain.index(f" {BAR} ", 2) - 1
     assert pibox._cells(row[:row.index(f" {BAR} ", 2)]) == pibox._cells(plain[:plain.index(f" {BAR} ", 2)]) == 44
+
+
+# The dashes of U+2010 to U+2015 (`fixtures/pi_dash_box.json`): some are of the East Asian width class A,
+# ambiguous, and a terminal draws each of them ONE cell wide, as pi-tui counts them. An agent's options often
+# hold one, and the typed answer's row always does. Counted as two, every such row of a wide box would be unread.
+
+DASHES = json.loads((Path(__file__).parent / "fixtures" / "pi_dash_box.json").read_text())
+DASHED = _call("call_d", None, DASHES["asked"]["dashes"])
+
+
+@pytest.mark.parametrize("character,cells", [
+    ("\u2010", 1), ("\u2013", 1), ("\u2014", 1), ("\u2015", 1),     # class A, ambiguous: hyphen, en and em dash, bar
+    ("\u2011", 1), ("\u2012", 1), ("\u2192", 1), ("\u2502", 1), ("\u2022", 1), ("\u2713", 1),   # N and A: the box's own
+    ("a", 1), ("\uff71", 1),                                         # Na, and H: a halfwidth katakana
+    ("\u4e24", 2), ("\U0001F680", 2), ("\uff21", 2), ("\u3000", 2),  # W and F: CJK, an emoji, fullwidth A, its space
+    ("\u0301", 0), ("\ufe0f", 0),                                    # a mark that combines, a variation selector
+])
+def test_a_character_takes_two_cells_only_where_its_width_is_wide_or_full(character, cells):
+    assert pibox._wide(character) == cells
+
+
+def test_the_fixture_of_dashes_is_what_it_says():
+    titles = [title for title, _ in DASHED.options]
+    assert len(DASHES["runs"]) == 6 and len(titles) == 6 and titles[0][4] == "\u2014" and len(titles[0]) == 20
+    assert [next(character for character in title if ord(character) > 127) for title in titles] == [
+        "\u2014", "\u2013", "\u2010", "\u2011", "\u2012", "\u2015"]
+    assert all(ord(character) < 128 for character in json.dumps(DASHES))
+
+
+@pytest.mark.parametrize("name,pointer,wide", [("dashes", 1, True), ("dashes-digit-2", 2, True),
+                                               ("dashes-digit-6", 6, True), ("dashes-96", 6, True),
+                                               ("dashes-160", 6, True), ("dashes-narrow", 6, False)])
+def test_a_real_box_whose_titles_hold_dashes_is_read_and_its_middle_line_stands_at_one_place(name, pointer, wide):
+    lines = [line.rstrip() for line in DASHES["runs"][name]["screen"]]
+    got = read_box(lines)
+    assert [row.number for row in got.rows] == [1, 2, 3, 4, 5, 6, None] and got.highlighted() == pointer
+    assert fits(got, DASHED) is None
+    assert all(row.text.startswith(pibox.squeezed(title)) for row, (title, _) in zip(got.rows, DASHED.options))
+    # A dash is one character of the capture and one cell: the line down the middle is at one place in the text
+    # of every row, and the count of cells says the same as the count of characters.
+    rows = [line for line in lines if line.startswith(BAR) and any(f". {title}" in line for title, _ in DASHED.options)]
+    assert len(rows) == 6
+    bars = {line.index(f" {BAR} ", 2) for line in rows if f" {BAR} " in line[2:]}
+    assert len(bars) == wide and all(pibox._cells(line) == len(line) for line in rows)
