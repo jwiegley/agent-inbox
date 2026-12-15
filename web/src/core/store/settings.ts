@@ -1,7 +1,9 @@
 // What John sets in the page (the design, 7.3 and section 8; the look's
 // addendum, 2.2 and section 8): the hold, the full swipe with the trip that
 // turned it off, whether the hold is doubled, the theme, his own quick
-// replies, and his own question for the Why link of the fleet's summary. It
+// replies, his own question for the Why link of the fleet's summary, and
+// whether this browser raises a notification for a new row of the Inbox
+// while the page is open (J224). It
 // is one record, under the key `settings` of the store `settings`, with the
 // keys below. It holds nothing secret and no text of an item: the quick
 // replies and that question are John's own words, the two texts of his a
@@ -54,6 +56,14 @@ export interface Settings {
   // one line or several; null while he has written none, when the build's own
   // is sent (WHY_TEXT of stream/glance.ts), whatever a later build makes of it.
   why_question: string | null;
+  // `Notify here while this page is open` (John, 2026-12-14, J224: "when
+  // that page is loaded and running in Firefox, I will receive
+  // notifications about new inbox entries when they appear"): whether a
+  // page of this browser raises a notification for each new row of the
+  // Inbox while he is not looking at it (core/notifyHere.ts). Off until he
+  // turns it on, in each browser by itself. A boolean and nothing else:
+  // nothing of a notification is ever kept.
+  notify_here: boolean;
 }
 
 // The quick replies of the settings John has not changed: none. The list is
@@ -62,8 +72,8 @@ const NO_QUICK_REPLIES: string[] = [];
 Object.freeze(NO_QUICK_REPLIES);
 
 // The settings John has not changed: a hold of 3 s, the full swipe on
-// automatic, the hold not doubled, no trip, the system's theme, no quick reply
-// and no question of his own for the Why link.
+// automatic, the hold not doubled, no trip, the system's theme, no quick reply,
+// no question of his own for the Why link, and no notification raised by the page.
 export const DEFAULT_SETTINGS: Settings = Object.freeze({
   hold_seconds: 3,
   full_swipe: "automatic",
@@ -74,6 +84,7 @@ export const DEFAULT_SETTINGS: Settings = Object.freeze({
   theme: "system",
   quick_replies: NO_QUICK_REPLIES,
   why_question: null,
+  notify_here: false,
 });
 
 // The store, and its one record's key.
@@ -138,7 +149,8 @@ export function quickReplyRefusal(list: readonly string[], text: string): "empty
 
 // The settings that a kept record spells. A key that is missing, or kept with
 // no value, takes its default, and so does one of the first six kept as null,
-// and the Why link's question, whose default is null; the theme and the quick
+// the Why link's question, whose default is null, and the page's
+// notifications, off for a record kept before J224; the theme and the quick
 // replies kept as null are not read. A key kept with a
 // value it cannot read throws a DecodeError, and so does anything that is no
 // record. A key the settings do not have is passed over. The result is a new
@@ -171,6 +183,8 @@ export function readSettings(stored: unknown): Settings {
   if (!isQuickReplies(replies)) throw unreadable("quick_replies");
   const why = under("why_question");
   if (!isWhyQuestion(why)) throw unreadable("why_question");
+  const notify = under("notify_here");
+  if (typeof notify !== "boolean") throw unreadable("notify_here");
 
   return {
     hold_seconds: hold,
@@ -182,6 +196,7 @@ export function readSettings(stored: unknown): Settings {
     theme,
     quick_replies: [...replies],
     why_question: why,
+    notify_here: notify,
   };
 }
 
@@ -199,7 +214,7 @@ export class SettingsStore {
     return readSettings(kept === undefined ? {} : kept);
   }
 
-  // Keeps the settings, in place of the ones kept before: their nine keys and
+  // Keeps the settings, in place of the ones kept before: their ten keys and
   // nothing else. Settings that could not be read back are not written, and reject.
   async write(settings: Settings): Promise<void> {
     const record = readSettings(settings);

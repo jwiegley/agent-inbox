@@ -5,7 +5,8 @@
 // the full swipe comes to (holdChosen, doubleChosen, swipeChosen); a choice
 // of theme, told to the other tabs once it is kept (themeChosen); the quick
 // replies' editor (ReplyEditor); what the web push block draws of each view
-// of its model (pushDrawn, pushTurnsOff); and the time log's export
+// of its model (pushDrawn, pushTurnsOff), and the block of the page's own
+// notifications of its own (hereDrawn); and the time log's export
 // (LogExport). The components draw these and decide nothing. The rules of
 // the settings themselves, the hold's range and the trip, are the session's
 // to apply (rules.ts), and the rules of the list quickReplies.ts's.
@@ -21,6 +22,7 @@ import type { ThemeController } from "../app/theme";
 import { BottomStill } from "../chat/still";
 import * as L from "../lines";
 import { Cell } from "../observe";
+import type { HereView } from "../notifyHere";
 import type { PushView } from "../push";
 import type { Settings, Theme } from "../store/settings";
 import type { Device } from "../wire/device";
@@ -405,6 +407,36 @@ export function pushDrawn(view: PushView, line: string | null, busy: boolean): P
 // Whether a tap on the checkbox turns push off: only where it is on. Any other tap asks to turn it on.
 export function pushTurnsOff(view: PushView): boolean {
   return view.name === "on";
+}
+
+// What the block of the page's own notifications draws of its model (J224;
+// core/notifyHere.ts): the view's name, which the block says of itself;
+// whether the checkbox `Notify here while this page is open` is on; what the
+// switch does while it is on, said under the box where he can have it on, so
+// that he reads it before he presses, and null under `blocked`, where the
+// tab does not stay connected and the line would say what is not so; and
+// the block's one line.
+export interface HereDrawn {
+  view: HereView;
+  on: boolean;
+  says: string | null;
+  line: string | null;
+}
+
+// The block of `view`; null for a browser that has no notifications or no
+// service worker, which has no block. Else the checkbox, on only where the
+// page raises them; and under `blocked` the line that says where the
+// permission is, as web push's block says it of its own. A tap on the box
+// turns the switch off where it is on, and asks to turn it on anywhere else:
+// under `blocked` too, where the browser answers the question by itself, as
+// it does for web push.
+export function hereDrawn(view: HereView): HereDrawn | null {
+  switch (view) {
+    case "unsupported": return null;
+    case "blocked": return { view, on: false, says: null, line: L.notificationsBlocked };
+    case "off": return { view, on: false, says: L.notifyHereSays, line: null };
+    case "on": return { view, on: true, says: L.notifyHereSays, line: null };
+  }
 }
 
 // What the export is handed.

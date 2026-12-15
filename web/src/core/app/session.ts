@@ -198,6 +198,9 @@ import { HistoryModel } from "../history/model";
 import { holdMs } from "../item/hold";
 import { KeptLetters } from "../item/sheets";
 import * as L from "../lines";
+import { HereNotifier } from "../notifyHere";
+import { PeekedItems } from "./peeked";
+import type { HerePort } from "../notifyHere";
 import { GatewayError } from "../net/client";
 import type { GatewayClient } from "../net/client";
 import { postMessage, presence, readItem, readItemByTag, readItems } from "../net/endpoints";
@@ -286,7 +289,11 @@ export interface SessionDeps { db: IDBDatabase; client: Pick<GatewayClient, "cal
   // asked for, at the tick, as before the owner's word of 2026-11-30: a
   // test of another matter has it so, and scripts no read of hera's for
   // rows it does not look at.
-  rowsAtOnce?: boolean }
+  rowsAtOnce?: boolean;
+  // The browser's side of the notifications the page raises by itself
+  // (J224; core/notifyHere.ts). Left out or null, as in a page that was
+  // handed none, the session raises nothing and Settings draws no switch.
+  here?: HerePort | null }
 
 // What a link's tag came to (D14): the item it names; no item, for a tag out
 // of form and one hera does not hold; hera refused the read for its rate, a
@@ -416,6 +423,21 @@ export class InboxSession {
   // written (`settingsWritten`): the theme, which is no part of what the
   // session judges, follows it.
   readonly settingsHeard = new Cell<number>(0);
+  // The notifications this page raises by itself for a new row of the Inbox
+  // (J224; core/notifyHere.ts), whose switch is `notify_here` of the
+  // settings; null in a page that was handed no port for them. The session
+  // tells it the rows after each update of the stream, whether hera is
+  // heard, each item he opens, and each change of the settings.
+  readonly notify: HereNotifier | null;
+  // The items a hidden page's listener brought (`peek`; net/listen.ts), each
+  // the latest of its id, as the session may keep one: a Positron item's in
+  // its withheld form. Memory only. They are no part of what the session
+  // holds of the stream: nothing reads them but the rows told to `notify`,
+  // and they go once the engine is heard anew, whose own events have brought
+  // them by then.
+  readonly #peeked = new PeekedItems();
+  // The list's rule for a row, applied to the items held with the peeked ones over them: made at the first peek.
+  #peekModel: StreamModel | null = null;
   // The Positron copies of the rows on screen, with their text, by item id: memory only.
   readonly rowCopies = new Cell<ReadonlyMap<string, Item>>(new Map());
   // The stream's passing line, which whoever sets it shows for 2 s: `tick` ends it.
@@ -605,6 +627,11 @@ export class InboxSession {
     this.timing.paused();
     this.stream = new StreamModel(this.#now);
     this.stream.whole = (item) => this.#wholeOf(item);
+    const here = deps.here ?? null;
+    this.notify = here === null ? null : new HereNotifier({
+      port: here, locks: deps.locks, kept: () => this.settings.get().notify_here, keep: (on) => this.saveSettings({ ...this.settings.get(), notify_here: on }),
+      now: this.#now, onFault: this.#fault,
+    });
     this.#reads = new ItemReads({
       read: (id) => this.#readWhole(id),
       // No Positron item, whose text the text cache alone holds (C1.6); nothing that came while hera was not heard; and no copy the snapshot held stands against.
@@ -678,6 +705,8 @@ export class InboxSession {
       this.line.subscribe((line) => {
         this.#lineUntilMs = line === null ? null : this.#now() + LINE_MS;
       }),
+      // The switch of the page's own notifications reads the settings, as kept here or as another tab wrote them.
+      this.settings.subscribe(() => this.notify?.look()),
       // Another tab wrote the settings' record; a message of any other shape is its own listener's: a touch the voice's, a
       // pane's taking and a pane's read told the lease's, and an Undo told from another tab the flow's.
       deps.channel.subscribe((message) => {
@@ -755,6 +784,8 @@ export class InboxSession {
       this.#countsHeard = true;
     }
     if (change.health !== null) this.#health = change.health;
+    // A round that goes by a resync brings the open items anew: the page's own notifications are raised for none of its rows (notifyHere.ts).
+    if (change.resynced) this.notify?.quietRound();
     if (change.resynced) this.#replace(change.snapshots);
     else for (const snapshot of change.snapshots) this.#take(snapshot);
     for (const id of change.unread) this.#supersede(id);
@@ -803,6 +834,18 @@ export class InboxSession {
     this.#connection = connection;
     // A press that waited for the engine goes on now, where it is on its way no longer (arrival.ts).
     this.#arrival.changed(state);
+    // The engine is heard anew: its sync has brought what a hidden page's listener looked at, so the peeked items go, and the rows are the
+    // stream's own again. They are told before the word that hera is heard, as a sync's rows are: nothing is raised for them.
+    if (state === "live" && was !== "live" && this.#peeked.size > 0) {
+      this.#peeked.clear();
+      const marks = this.flow.marks.get();
+      this.notify?.listed(this.stream.listedItems, [...marks.sending, ...marks.queued]);
+    }
+    // The page's own notifications are raised at once only for what comes while hera is heard (notifyHere.ts). The engine's word is
+    // taken while the page is shown alone: a hidden page's engine has no stream, its last word was said as the page was hidden
+    // (`setVisible`), and whether hera is heard there is the listener's to say (`peekHeard`), which no late change of the engine's
+    // connection may unsay.
+    if (this.#visible) this.notify?.heard(state === "live");
     // hera is heard no longer, or heard anew: an event may have been missed between, so no copy read before is hera's item for sure.
     if ((state === "live") !== (was === "live")) {
       this.#reads.forget();
@@ -1329,6 +1372,9 @@ export class InboxSession {
   async markOpened(id: string): Promise<void> {
     // And the row of an item an answer of his to which did not go says `Not sent` no more: he has the item before him (the flow's `reopened`).
     this.flow.reopened(id);
+    // And the notification the page raised for it is taken away (J224).
+    const tag = this.stored(id)?.tag;
+    if (tag !== undefined) this.notify?.opened(tag);
     if (!this.#opened.has(id)) {
       this.#opened = new Set([...this.#opened, id]);
       this.#refresh();
@@ -1444,8 +1490,71 @@ export class InboxSession {
       this.timing.paused();
       this.#tellShows();
       this.purge();
+      // The engine gives its stream up as the page is hidden: hera is heard by it no more.
+      this.notify?.heard(false);
     }
     void this.#voice.setVisible(visible);
+  }
+
+  // An item snapshot that the listener of a hidden page brought (J224;
+  // net/listen.ts). The session takes nothing of it into what it holds of
+  // the stream, its cache or any store: it keeps the snapshot beside them,
+  // in memory, in the form it may keep one, a Positron item's withheld
+  // whatever hera sent (app/peeked.ts), and tells `notify` the rows the
+  // Inbox would list with it. So a row that comes while the page is hidden
+  // raises its notification, and one that leaves loses it. Nothing is read,
+  // sent or written for it, and no cell of the session changes. A page that
+  // is shown takes none: the engine's own events say its rows.
+  peek(item: Item): void {
+    if (this.#closed || this.#visible || this.notify === null) return;
+    if (!this.#peeked.take(item, this.stored(item.id))) return;
+    const marks = this.flow.marks.get();
+    this.notify.listed(this.#notifierRows(), [...marks.sending, ...marks.queued]);
+  }
+
+  // The listening of a hidden page begins: what its first stream replays,
+  // the events between the engine's stream and its own, raises nothing. The
+  // page knew those rows as it was hidden, or meets them as known when it is
+  // shown.
+  peekBegan(): void {
+    if (this.#closed || this.#visible || this.notify === null) return;
+    this.notify.quietRound();
+  }
+
+  // The listener of a hidden page hears hera live, a stream's replay being
+  // over, or hears her no more, that stream having ended: the notifier's
+  // word of whether a row raises at once or is gathered for the round's
+  // end, as the rows of a later stream's replay are.
+  peekHeard(live: boolean): void {
+    if (this.#closed || this.#visible || this.notify === null) return;
+    this.notify.heard(live);
+  }
+
+  // The listening of a hidden page has ended, the page being shown again or
+  // its notifications off: hera is heard by the engine's word alone from
+  // here, and its sync is a catch-up, whose new rows raise when it ends.
+  // The peeked items stay until the engine is heard anew
+  // (`connectionChanged`), so that the rows they made are not taken for rows
+  // that left before its sync has brought them.
+  peekEnded(): void {
+    if (this.#state === "live") return;
+    this.notify?.heard(false);
+    // What the engine's sync brings from here that the listener never saw is a catch-up's row.
+    this.notify?.catchUpBegins();
+  }
+
+  // The rows told to `notify`: the stream's own, the ones the Inbox lists;
+  // and while a hidden page's peeked items stand, the rows the list's rule
+  // makes of the items held with each peeked one over the one of its id,
+  // where it is the later of the two.
+  #notifierRows(): Item[] {
+    if (this.#peeked.size === 0) return this.stream.listedItems;
+    const items = this.#peeked.over(this.#inStream, (id) => this.stored(id));
+    const model = this.#peekModel ??= new StreamModel(this.#now);
+    model.unsubmitted.clear();
+    for (const id of this.stream.unsubmitted) model.unsubmitted.add(id);
+    model.update(items, this.counts, this.#health, this.local.get());
+    return model.listedItems;
   }
 
   // A key or a pointer went down: presence's touch, reported at most every
@@ -1596,6 +1705,7 @@ export class InboxSession {
     }
     this.#guarded(() => this.paneLease.stop());
     this.#voice.stop();
+    this.#guarded(() => this.notify?.close());
     this.#arrival.end();
     const waits = this.#waits;
     this.#waits = [];
@@ -1955,6 +2065,8 @@ export class InboxSession {
     if (fed !== null && fed.counts === counts && fed.health === this.#health && fed.local === local && sameItems(fed.items, items)) return;
     this.#fed = { items, counts, health: this.#health, local };
     this.stream.update(items, counts, this.#health, local);
+    // The rows the Inbox lists now, and what this device has a write out to: what became a row may raise its notification (J224).
+    this.notify?.listed(this.#notifierRows(), [...marks.sending, ...marks.queued]);
     this.#rowsChanged();
     this.#autoSubmit();
   }

@@ -31,6 +31,11 @@ export const LOCK_OUTBOX = "outbox";
 // this lock in shared mode, and a tab that hides asks for it exclusively to
 // learn whether it was the last (7.8; net/presence.ts).
 export const LOCK_FRONT = "front";
+// He is looking at a page of the Inbox: each page whose document is visible
+// and has the focus holds this lock in shared mode, and a page about to
+// raise a notification of its own asks for it exclusively, without waiting,
+// to learn whether he looks at none (core/notifyHere.ts; J224).
+export const LOCK_LOOKING = "looking";
 // One view of the device reads a pane: the view that polls holds this lock,
 // exclusively, for as long as it does (7.8).
 export const LOCK_PANE = "pane";

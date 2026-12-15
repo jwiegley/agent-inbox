@@ -591,6 +591,23 @@ describe("The flow's part in a chat: the plan's own cases", () => {
     expect(closed.flow.takeTextsBack(CHAT)).toEqual([]);
   });
 
+  // What the page's own notifications read of his writes (J224; core/notifyHere.ts, the review of 2026-12-15): a chat's own message
+  // marks no item, held by hera or undone, as a More and a Digest mark none. So the chat that is a row again at its session's reply is
+  // never taken for a row his own act gave back, however soon the reply comes.
+  it("aChatsOwnMessageMarksNoItemWhileHeraHoldsItNorAtItsUndo", async () => {
+    await queue(tapOf(handover), w.outbox);
+    f.on("POST", POST, { status: 202, json: { ...ACCEPTED, due_at: "2026-11-07T22:20:08.000Z" } });
+    f.on("DELETE", holdOf(H), cancelled(H, "message", CHAT));
+    const seen: string[][] = [];
+    const unsubscribe = flow.marks.subscribe((marks) => void seen.push([...marks.sending, ...marks.queued]));
+    await flow.flush();
+    expect([await outbox.all(), flow.strip.get()?.text, flow.strip.get()?.undoable, sending(w), queued(w)]).toEqual([[], TO_ARCHIVE, true, [], []]);
+    expect(await flow.undo()).toEqual({ type: "undone" });
+    await settle();
+    unsubscribe();
+    expect([sending(w), queued(w), seen.flat(), w.faults]).toEqual([[], [], [], []]);
+  });
+
   it("aMessageWithNoTextLeavesTheOutboxAndTheFlushGoesOn", async () => {
     await plant(w.db, B, record(B, CHAT, null, clock.now()));
     await queue(tapOf(handover));

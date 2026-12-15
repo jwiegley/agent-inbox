@@ -193,14 +193,15 @@ describe("Settings' rules: this client's own", () => {
     expect(settingsChanged(own, { ...own, why_question: " ", hold_seconds: 9, full_swipe: "on" })).toEqual({ ...DEFAULT_SETTINGS, hold_seconds: 5, full_swipe: "on" });
   });
 
-  it("twoSettingsAreTheSameWhenEachOfTheirNineKeysIs", () => {
+  it("twoSettingsAreTheSameWhenEachOfTheirTenKeysIs", () => {
     const chosen: Settings = { ...TRIPPED, hold_seconds: 1, double_hold: true, theme: "dark", quick_replies: ["On it", "Later"] };
-    expect(Object.keys(DEFAULT_SETTINGS)).toHaveLength(9);
+    expect(Object.keys(DEFAULT_SETTINGS)).toHaveLength(10);
     expect(sameSettings(chosen, { ...chosen, quick_replies: ["On it", "Later"] })).toBe(true);
     expect(sameSettings(DEFAULT_SETTINGS, { ...DEFAULT_SETTINGS, quick_replies: [] })).toBe(true);
     const others: Partial<Settings>[] = [{ hold_seconds: 2 }, { full_swipe: "off" }, { double_hold: false }, { full_swipe_tripped_at: null },
       { full_swipe_tripped_at: "2026-11-07T22:20:05.001Z" }, { full_swipe_trip_corrected: 3 }, { full_swipe_trip_answers: null }, { theme: "system" },
-      { quick_replies: ["On it"] }, { quick_replies: ["Later", "On it"] }, { quick_replies: ["On it", "Later", "Now"] }, { quick_replies: [] }, { why_question: "What stops you?" }];
+      { quick_replies: ["On it"] }, { quick_replies: ["Later", "On it"] }, { quick_replies: ["On it", "Later", "Now"] }, { quick_replies: [] }, { why_question: "What stops you?" },
+      { notify_here: true }];
     expect(sameSettings({ ...chosen, why_question: "Why?" }, { ...chosen, why_question: "Why?" })).toBe(true);
     expect(sameSettings({ ...chosen, why_question: "Why?" }, { ...chosen, why_question: "Why? " })).toBe(false);
     for (const other of others) {

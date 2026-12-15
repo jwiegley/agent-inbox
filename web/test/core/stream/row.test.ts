@@ -12,7 +12,7 @@ import * as L from "../../../src/core/lines";
 import { ageLong, ageShort, ageShortSeconds, ageSpoken, ageSpokenSeconds, ageWithin } from "../../../src/core/stream/ages";
 import { NO_MARKS, runOf } from "../../../src/core/stream/local";
 import type { LocalState } from "../../../src/core/stream/local";
-import { firstLine, markText, navigationTitle, presentRow } from "../../../src/core/stream/row";
+import { firstLine, markText, navigationTitle, presentRow, rowWords } from "../../../src/core/stream/row";
 import type { RowMark, RowPresentation } from "../../../src/core/stream/row";
 import { hasUnknownValues, withheldForm } from "../../../src/core/wire/item";
 import type { Asker, Item, Marks } from "../../../src/core/wire/item";
@@ -89,6 +89,20 @@ describe("RowTests.swift", () => {
     // The Swift's own two moments.
     expect(ageShort(ago(30_000), T0)).toBe("now");
     expect([ageShort(ago(715_000), T0), ageSpoken(ago(715_000), T0)]).toEqual(["11m", "11 minutes ago"]);
+  });
+
+  // The row's two texts, which its notification says too (J224; core/notifyHere.ts): one reading for both.
+  it("theRowsWordsAreItsTitleAndItsLine", () => {
+    const sample = item("c17-poll");
+    expect(rowWords(sample)).toEqual({ title: "ares-pipeline", line: "Write the migration for file (2) only, or both?" });
+    for (const one of [sample, item("d3-permission"), item("c17-positron"), item("prose-chat"), item("notice-stall"), { ...sample, withheld: true, ask: null },
+      { ...sample, ask: "One\n\n  \nTwo" }, { ...sample, asker: { ...sample.asker, title: null } }]) {
+      const row = presentRow(one, NO_MARKS, T0, "UTC");
+      expect(rowWords(one), one.id).toEqual({ title: row.title, line: row.line });
+    }
+    expect(rowWords(item("c17-positron"))).toEqual({ title: "Positron item", line: null });
+    expect(rowWords({ ...sample, ask: "One\n\n  \nTwo" }).line).toBe("One\nTwo");
+    expect(rowWords(item("d3-permission")).line).toBe(presentRow(item("d3-permission"), NO_MARKS, T0, "UTC").line);
   });
 
   it("presentations", () => {

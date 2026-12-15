@@ -22,7 +22,7 @@ import type { Route } from "../../src/core/app/routes";
 import { NoticeBoard } from "../../src/core/notice";
 import type { PushView } from "../../src/core/push";
 import { autoApproveDrawn } from "../../src/core/settings/autoApprove";
-import { pushDrawn, settingsScreen } from "../../src/core/settings/screen";
+import { hereDrawn, pushDrawn, settingsScreen } from "../../src/core/settings/screen";
 import type { RepliesDrawn, SettingsScreenModel, SettingsShown } from "../../src/core/settings/screen";
 import { DEFAULT_SETTINGS } from "../../src/core/store/settings";
 import type { Settings } from "../../src/core/store/settings";
@@ -31,6 +31,7 @@ import { parseJson } from "../../src/core/wire/json";
 import { Frame } from "../../src/ui/Frame";
 import { AutoApproveBlock } from "../../src/ui/settings/AutoApprove";
 import { Devices } from "../../src/ui/settings/Devices";
+import { NotifyHereBlock } from "../../src/ui/settings/NotifyHere";
 import { PushBlock } from "../../src/ui/settings/PushControl";
 import { QuickReplies } from "../../src/ui/settings/QuickReplies";
 import type { QuickRepliesProps } from "../../src/ui/settings/QuickReplies";
@@ -475,6 +476,81 @@ describe("web push's block (10.2)", () => {
   });
 });
 
+// J224: the switch of the notifications a loaded page raises by itself (core/notifyHere.ts), under web push's block.
+describe("the block of the page's own notifications (J224)", () => {
+  const source = readText("src/ui/settings/NotifyHere.tsx"), screen = readText("src/ui/settings/SettingsScreen.tsx");
+
+  // The block of `view`, with what its hand was handed noted.
+  function blockOf(view: "off" | "on" | "blocked"): { nodes: El[]; noted: string[] } {
+    const noted: string[] = [];
+    return { nodes: expand(NotifyHereBlock({ drawn: hereDrawn(view)!, onToggle: () => void noted.push("toggle") })) as El[], noted };
+  }
+
+  it("theBlockSaysItsViewAndIsOneCheckboxUnderItsLabel", () => {
+    for (const [view, on] of [["off", false], ["on", true], ["blocked", false]] as const) {
+      const { nodes } = blockOf(view);
+      const [block] = nodes;
+      expect([nodes.length, block!.tag, block!.props.class, block!.props["data-testid"], block!.props["data-view"]], view).toEqual([1, "section", "setting", "notify-here", view]);
+      const box = byTestId(nodes, "notify-here-toggle");
+      const [label] = all(nodes, (el) => el.tag === "label" && el.children.includes(box));
+      expect([box.tag, box.props.type, box.props.class, box.props.checked, label!.props.class, textOf(label!)], view).toEqual(["input", "checkbox", "check", on, "settings-check",
+        "Notify here while this page is open"]);
+    }
+    expect(ids(blockOf("on").nodes)).toEqual(["notify-here", "notify-here-toggle", "notify-here-says"]);
+  });
+
+  // The line under the box, where the switch can be on: that this tab stays connected in the background while it is. The box names it.
+  // Under `blocked` it is not drawn (the review of 2026-12-15): the tab does not stay connected there, and the box names no line.
+  it("theLineUnderTheBoxSaysThatTheTabStaysConnectedAndIsNotDrawnWhereItIsBlocked", () => {
+    for (const view of ["off", "on"] as const) {
+      const { nodes } = blockOf(view);
+      const says = byTestId(nodes, "notify-here-says"), box = byTestId(nodes, "notify-here-toggle");
+      expect([says.tag, says.props.class, textOf(says), box.props["aria-describedby"] === says.props.id], view).toEqual(["p", "field-status",
+        "While this is on, this tab stays connected to hera in the background, so that it can tell you when something new waits.", true]);
+    }
+    const { nodes } = blockOf("blocked");
+    expect([ids(nodes), byTestId(nodes, "notify-here-toggle").props["aria-describedby"]]).toEqual([["notify-here", "notify-here-toggle", "notify-here-line"], undefined]);
+  });
+
+  it("aRefusedPermissionIsSaidInTheBlocksStatusAndNoOtherViewHasALine", () => {
+    const { nodes } = blockOf("blocked");
+    const line = byTestId(nodes, "notify-here-line");
+    const [status] = all(nodes, (el) => el.props.role === "status");
+    expect([textOf(line), line.props["data-tone"], status!.children.includes(line)]).toEqual(["Notifications are blocked for this site in the browser's settings", "attention", true]);
+    for (const view of ["off", "on"] as const) expect(ids(blockOf(view).nodes), view).not.toContain("notify-here-line");
+    // The status region stands in every view, so that a line that comes is said.
+    for (const view of ["off", "on", "blocked"] as const) expect(all(blockOf(view).nodes, (el) => el.props.role === "status"), view).toHaveLength(1);
+  });
+
+  it("aTapReachesTheModelFirstAndTheBoxThenSaysWhatTheModelSays", () => {
+    for (const [view, on] of [["on", true], ["off", false], ["blocked", false]] as const) {
+      const box = { checked: !on };
+      const seen: boolean[] = [];
+      const block = expand(NotifyHereBlock({ drawn: hereDrawn(view)!, onToggle: () => void seen.push(box.checked) })) as El[];
+      (byTestId(block, "notify-here-toggle").props.onChange as (event: unknown) => void)({ currentTarget: box });
+      expect([seen, box.checked], view).toEqual([[!on], on]);
+    }
+  });
+
+  it("theTapCallsTheModelAsItsFirstStatementWithNothingAwaitedAndTheBlockStandsUnderWebPushs", () => {
+    // In the block, the change's handler calls the hand first; that hand is the model's own call, made at once, so that the browser's prompt is the tap's own.
+    expect(source).toMatch(/onChange=\{\(event\) => \{\n\s+onToggle\(\);\n\s+event\.currentTarget\.checked = drawn\.on;\n\s+\}\}/);
+    expect(source).toMatch(/onToggle=\{\(\) => \{\n\s+void \(drawn\.on \? model\.turnOff\(\) : model\.turnOn\(\)\);\n\s+\}\}/);
+    expect(source).not.toMatch(/\bawait\b|\.then\(|setTimeout|requestPermission|Notification\b|showNotification/);
+    expect([source.match(/model\.turnOn\(\)/g), source.match(/model\.turnOff\(\)/g)].map((found) => found?.length)).toEqual([1, 1]);
+    // The model is the session's, and says again what it reads when the block mounts: the permission may have changed in the browser meanwhile.
+    expect(source).toContain("const model = session === null ? null : session.notify;");
+    expect(source).toMatch(/useEffect\(\(\) => \{\n\s+model\?\.look\(\);\n\s+\}, \[model\]\);/);
+    expect(source).toContain("const drawn = hereDrawn(signalOf(model.view).value);");
+    expect(source).toMatch(/if \(model === null\) return null;\n\s+const drawn = hereDrawn\(signalOf\(model\.view\)\.value\);\n\s+if \(drawn === null\) return null;/);
+    // The screen draws it right under web push's block, and the view places the two in that order.
+    expect(screen).toContain("notify={<NotifyHereControl session={session} />}");
+    expect(screen).toMatch(/\{push\}\n\s+\{notify\}\n/);
+    expect(source).toMatch(/<label class="settings-check">\n\s+<input type="checkbox" class="check" /);
+    expect(source).not.toMatch(/dangerouslySetInnerHTML|innerHTML|<Markdown|href|setAttribute/);
+  });
+});
+
 // John's word of 2026-12-03: "a global checkbox labelled 'Auto-approve'". The box is hera's setting, drawn as she has it.
 describe("hera's Auto-approve, in Settings", () => {
   const ON = { enabled: true, changed_at: "2026-11-07T22:20:06.000Z", changed_by: "7c1e2b9a40d3" };
@@ -640,7 +716,7 @@ describe("Settings' sheet (section 8; the addendum, 12.2)", () => {
     expect(sheet).not.toMatch(/url\(|@import/);
     // Every class it lays out is one the screen's own files draw, and each of those that is no class of the base has its rule here.
     const files = ["src/ui/settings/SettingsScreen.tsx", "src/ui/settings/Devices.tsx", "src/ui/settings/QuickReplies.tsx", "src/ui/settings/PushControl.tsx",
-      "src/ui/settings/AutoApprove.tsx", "src/ui/settings/WhyQuestion.tsx"];
+      "src/ui/settings/AutoApprove.tsx", "src/ui/settings/WhyQuestion.tsx", "src/ui/settings/NotifyHere.tsx"];
     const drawn = files.map((file) => readText(file)).join("\n");
     const laid = [...new Set(rules(sheet).flatMap((rule) => [...rule.selector.matchAll(/\.(settings[\w-]*)/g)].map((match) => match[1]!)))].sort();
     expect(laid).toEqual(["settings", "settings-check", "settings-device", "settings-devices", "settings-replies", "settings-said", "settings-status"]);
@@ -740,7 +816,7 @@ describe("Settings' screen and its push control: their wiring", () => {
   });
 
   it("noFileOfTheScreenMakesMarkupOfAStringOrSetsAnAddressButTheSave", () => {
-    for (const file of ["SettingsScreen.tsx", "Devices.tsx", "QuickReplies.tsx", "PushControl.tsx", "WhyQuestion.tsx"])
+    for (const file of ["SettingsScreen.tsx", "Devices.tsx", "QuickReplies.tsx", "PushControl.tsx", "WhyQuestion.tsx", "NotifyHere.tsx"])
       expect(readText("src/ui/settings/" + file), file).not.toMatch(/dangerouslySetInnerHTML|innerHTML|<Markdown|href|setAttribute/);
     expect(readText("src/ui/settings/saveFile.ts").match(/setAttribute\("href"/g)).toHaveLength(1);
   });

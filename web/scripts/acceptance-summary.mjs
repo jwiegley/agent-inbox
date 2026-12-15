@@ -91,7 +91,7 @@ const TEST_DIR = "e2e";
 // this list to the specs as they stand.
 /** @type {readonly string[]} */
 export const ALLOWING = Object.freeze([
-  "e2e/harness-app.spec.ts", "e2e/install.spec.ts", "e2e/look.spec.ts", "e2e/offline.spec.ts", "e2e/policy.spec.ts", "e2e/push.spec.ts",
+  "e2e/harness-app.spec.ts", "e2e/install.spec.ts", "e2e/look.spec.ts", "e2e/notify-here.spec.ts", "e2e/offline.spec.ts", "e2e/policy.spec.ts", "e2e/push.spec.ts",
   "e2e/spikes/s4-policy.spec.ts", "e2e/update.spec.ts", "e2e/worker.spec.ts", "e2e/zzzzz-gateway-log.spec.ts",
 ]);
 

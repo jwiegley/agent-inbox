@@ -36,7 +36,7 @@ import { browserFaces, facesInTime, markBundled } from "./fonts";
 import { makeInboxPolicy } from "./policy";
 import type { TrustedTypesLike } from "./policy";
 import {
-  browserBadge, browserChannel, browserLocks, browserPush, browserWorker, keepRegistration, listOffset, pointerRests, putListAt, registerWorker, typedText, watchEveryInput, watchInput,
+  browserBadge, browserChannel, browserHere, browserLocks, browserPush, browserWorker, keepRegistration, listOffset, pointerRests, putListAt, registerWorker, typedText, watchEveryInput, watchInput,
 } from "./ports";
 import "./styles/base.css";
 import "./styles/chat.css";
@@ -168,6 +168,8 @@ async function boot(bundle: string, policy: { scriptUrl(): unknown }): Promise<v
     // which is the browser's own.
     worker: registering === null ? null : browserWorker(registering.registration, { setTimeout: setTimer, clearTimeout: clearTimer }),
     pushPort: browserPush(registering === null ? null : registering.registration, { setTimeout: setTimer, clearTimeout: clearTimer }),
+    // And of the notifications the page raises by itself for a new row of the Inbox (J224), through the same registration.
+    herePort: browserHere(registering === null ? null : registering.registration),
     badge: browserBadge(),
     // Before the page goes, the list's place is put into the entry's state,
     // which the browser keeps through a reload: the page that comes puts the
