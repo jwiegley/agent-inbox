@@ -86,6 +86,31 @@ response of the kind `freeform` with the text. Pi's part rests on its source as 
 editor; Claude Code's on the captures of a tab and of the typed row of a dialog of one question, and on real
 records of calls of several questions that give one of them words that are no option's. No capture holds a tab's
 typed row being entered: what the screen then shows is what proves it, and anything else is `uncertain`.
+
+**A form answered whole** (C8.30; John's J221 of 2026-12-14). One answer of the app's may carry an answer for
+every question from the form's step on (`send_form`; the answer's `form`: `from`, `digest`, `answers`). It is
+entered by the steps above and by no other key, a question after another, under ONE hold of the session's lock,
+from the first look to the review's proof. Before each question, as before a step:
+
+- the record is read afresh, and the form that the call shapes now must have the digest that the answer names,
+  each answer one that its question takes now (`_carried`): a call that is gone ends it `changed`, and other
+  words, another option under a key, a question that takes no words any more send nothing (`not_sent`,
+  `changed`);
+- the terminal is looked at, through a terminal of its own for each question, and the dialog must stand where
+  the store keeps the form (`_placed`), as for a step;
+- and every question from the answer's first up to there must hold the answer that this answer carries for it,
+  by what was kept when it was entered: the option's label, the labels of the boxes joined, his words with
+  their mark (`_holds`). So a try that follows a stop goes on from the question where the dialog stands and
+  types none twice, and a dialog that stands anywhere else, or holds another answer, gets no key: the kept step
+  is put where the dialog is, and the answer ends `other_step`.
+
+Then the question's own keys, the record read again, Enter and the screen's proof, each as above. What was proved
+is written at once, with what the answer begins next, in one transaction (`native.stepped`): the kept step, the
+question's `chosen` record, the `calling` record of the next, and the receipt `sending`, `entered`. After the
+last question the review is read as a step reads it: it must show, for every question from the answer's first,
+the answer entered, and is then submitted by this answer itself, never by the gateway's own (`ownsubmit`), and
+confirmed by the record: `recorded`, the item closed at its review. Every stop is the step's own, at the question
+where it happens: what was entered before it stays entered in the dialog, as at the terminal.
 """
 import asyncio
 import dataclasses
@@ -96,11 +121,11 @@ from types import SimpleNamespace
 from agent_inbox import piasks
 from agent_inbox.context import Context
 from agent_inbox.executors import claudebox, native, nativechecks, nativetext, pibox
-from agent_inbox.executors.native import (_CHOSEN, _GONE, _NOT_SENT, _UNCERTAIN, ARROWS_MOST, LOOKS_MOST, Terminal,
-                                          _Stop, box_on, read_now)
+from agent_inbox.executors.native import (_ANSWERED, _CHOSEN, _GONE, _NOT_SENT, _UNCERTAIN, ARROWS_MOST, LOOKS_MOST,
+                                          Terminal, _Stop, box_on, read_now)
 from agent_inbox.executors.pibox import squeezed
 from agent_inbox.logrule import log_event
-from agent_inbox.model import SELECT_MANY
+from agent_inbox.model import SELECT_MANY, form_digest
 from agent_inbox.formsteps import Progress, fit, read_forms, typed_of
 from agent_inbox.readers import claudenative, pinative
 from agent_inbox.readers.catalog import Session
@@ -689,3 +714,150 @@ async def send_step(ctx: Context, item: dict, answer: dict, session: Session, te
                          arrows=way.arrows(terminal), step=tried.counted, progress=after,
                          shaped=None if after is None else lambda: _shaper(ctx, session, asked, after),
                          more=None if more is None else more())
+
+
+# A form answered whole (C8.30).
+
+@dataclass(frozen=True)
+class _One:
+    """One answer of a form answered whole, as it is entered: exactly one of `choice`, its option's number,
+    `boxes`, the numbers of the options checked, ascending, and `text`, his own words; and `kept`, what the store
+    keeps of it once it is entered (`Progress.answers`): the option's label as the record names it, the labels
+    joined as the review joins them, or the words."""
+    kept: str
+    choice: int | None = None
+    boxes: tuple[int, ...] | None = None
+    text: str | None = None
+
+
+def _carried(ctx: Context, session: Session, asked: object, form: _Form, whole: dict) -> tuple[_One, ...]:
+    """The answers that `whole` carries, the `form` of an answer of a whole form, one for each question from its
+    `from` on, held to the call `asked` as the record holds it NOW; or the stop `changed`, with no key sent. The
+    form that the call shapes now, one that the inbox answers, must have the digest that the answer names
+    (`model.form_digest`: every question's words, its options' keys and labels, whether it takes several and
+    whether it takes his words), and as many questions from `from` on as there are answers. And each answer must
+    be one that its question takes now: one enabled option's key for a question of one; the keys of enabled
+    options, in their order and none twice, for a question that takes several; words where it takes words."""
+    labels = form.labels(asked)
+    shaped = _shaper(ctx, session, asked, Progress(1, (None,) * len(labels)))
+    questions, first = (shaped["form"] or {}).get("questions"), whole["from"] - 1
+    if questions is None or shaped["marks"]["needs_pane"] is not None or form_digest(shaped) != whole["digest"] \
+            or len(whole["answers"]) != len(questions) - first:
+        raise _Stop(_NOT_SENT, "changed")
+    carried = []
+    for index, (question, answer) in enumerate(zip(questions[first:], whole["answers"]), first):
+        enabled = [option["key"] for option in question["options"] if option["enabled"]]
+        many, one = question["select"] == SELECT_MANY, None
+        if answer.get("text") is not None:
+            if question["typed"] is True:
+                one = _One(answer["text"], text=answer["text"])
+        elif answer.get("choices") is not None:
+            keys = answer["choices"]
+            if many and keys and [key for key in enabled if key in keys] == keys:
+                boxes = tuple(int(key) for key in keys)
+                one = _One(claudebox.joined(labels[index][number - 1] for number in boxes), boxes=boxes)
+        elif not many and answer.get("choice") in enabled:
+            one = _One(labels[index][int(answer["choice"]) - 1], choice=int(answer["choice"]))
+        if one is None:
+            raise _Stop(_NOT_SENT, "changed")
+        carried.append(one)
+    return tuple(carried)
+
+
+def _holds(progress: Progress, carried: tuple[_One, ...], first: int) -> bool:
+    """Whether every question from the answer's first, `first` from 0, up to the kept step holds the answer that
+    the answer carries for it, as the store keeps one: the label, the joined labels, or his words with their
+    mark that they were typed."""
+    typed = progress.typed or (False,) * len(progress.answers)
+    return all(progress.answers[index] == one.kept and typed[index] is (one.text is not None)
+               for index, one in enumerate(carried, first) if index < progress.step - 1)
+
+
+async def send_form(ctx: Context, item: dict, answer: dict, session: Session, destination: str | None) -> dict:
+    """Carry `answer`, the one answer to the form `item` that answers it whole (its `form`; the module's "A form
+    answered whole"), to the dialog of `session`, and return the receipt that the answer then has. `destination`
+    is the native executor's, which checked the item and the session before it handed the answer over.
+
+    It is a loop around what a step is made of (`_pending`, `_placed`, `_fit`, `_entered`, `_submitted`), a round
+    a question and a last one for the review, and it ends as a step ends, by the same write (`native._write`):
+    the review's `recorded`; `uncertain` after an Enter that was not proved; `other_step`, the item put where the
+    dialog is; and every stop that sent nothing more, kept for another try or ended as its cause has it (C8.21).
+    Between two questions `native.stepped` writes what was proved and what begins. A `calling` record of the
+    answer stands open from its first key on, so a stop in a later round that sends no key writes its outcome's
+    record all the same, with the keys of that round, none."""
+    form = _CLAUDE if session.tool == "claude" else _PI
+    way, item_id, whole = form.way, item["id"], answer["form"]
+    first = whole["from"] - 1
+    asked, tried, one, after = None, _Tried(), None, None
+    terminal = Terminal(ctx, session, destination)
+
+    def kept() -> dict:
+        log_event("native.settled_elsewhere", target=item_id, answer=answer["answer_id"])
+        return native._kept(ctx.db, answer["device_id"], answer["answer_id"])
+
+    def more() -> dict | None:  # of a typed answer, the characters typed and the Backspaces: counts, never words
+        return None if one is None or one.text is None else {"typed": terminal.typed, "erased": terminal.erased}
+
+    def text_and_boxes() -> tuple:
+        return (None, None) if one is None else (one.text, one.boxes)
+    try:
+        async with ctx.locks.lock(session.id):
+            while True:
+                if not native._unsettled(ctx.db, item_id, answer):
+                    return kept()
+                asked, progress = await _pending(ctx, item, session, destination, form)
+                count = len(form.labels(asked))
+                tried.counted, tried.stood, tried.wanted = (progress.step, count), None, None
+                tried.sent = nativechecks.Sent()
+                carried = _carried(ctx, session, asked, form, whole)
+                seen = await _placed(terminal, form, asked, progress)
+                at = progress.step - 1
+                # The dialog stands where the store keeps the form. It is this answer's to go on with only where
+                # that is at or after its first question, every question between holding what it carries.
+                if at < first or not _holds(progress, carried, first):
+                    raise _Moved(_synced(progress, seen, count))
+                one = None if at == count else carried[at - first]
+                await _fit(ctx, session, destination, terminal, form, asked, progress, seen, *text_and_boxes())
+                # Settled while this waited, as the tick settles an answer held past its bound: nothing is typed.
+                if not native._unsettled(ctx.db, item_id, answer):
+                    return kept()
+                if not tried.called and not native._calling(ctx, item_id, answer):
+                    raise _Stop(_NOT_SENT, "unbegun")
+                tried.called = True
+                if one is None:  # the review, which lists what was entered: submitted by this answer itself
+                    outcome, after = await _submitted(ctx, session, destination, terminal, form, asked, progress,
+                                                      seen, tried, 1), progress
+                    break
+                outcome, after = await _entered(ctx, session, destination, terminal, form, asked, progress, seen,
+                                                tried, choice=one.choice, boxes=one.boxes, text=one.text)
+                if outcome != _CHOSEN:
+                    break
+                if not native.stepped(ctx, item_id, answer, ctx.clock.now(), progress=after, step=tried.counted,
+                                      digits=terminal.digits, arrows=way.arrows(terminal), more=more()):
+                    return native._kept(ctx.db, answer["device_id"], answer["answer_id"])
+                # The next question is looked at and keyed through a terminal of its own: the arrows of one answer
+                # are counted a terminal (ARROWS_MOST), and a form's questions are not one answer's rows.
+                terminal, one = Terminal(ctx, session, destination), None
+    except nativetext._Done as done:
+        log_event("native.stopped", target=item_id, answer=answer["answer_id"], outcome=done.outcome, cause=None,
+                  digits=terminal.digits, arrows=terminal.arrows, typed=terminal.typed, erased=terminal.erased)
+        return native._write(ctx, item_id, answer, done.outcome, ctx.clock.now(), digits=terminal.digits,
+                             arrows=way.arrows(terminal), step=tried.counted, more=more())
+    except _Moved as moved:
+        stands = moved.progress
+        log_event("native.other_step", target=item_id, answer=answer["answer_id"], step=stands.step)
+        return native._write(ctx, item_id, answer, _NOT_SENT, ctx.clock.now(), why="other_step", progress=stands,
+                             digits=terminal.digits if tried.called else None, arrows=way.arrows(terminal),
+                             step=tried.counted if tried.called else None,
+                             shaped=lambda: _shaper(ctx, session, asked, stands))
+    except _Stop as stop:
+        why, pointer = _left(stop, terminal, way, tried, *text_and_boxes())
+        log_event("native.stopped", target=item_id, answer=answer["answer_id"], outcome=stop.outcome, cause=why,
+                  digits=terminal.digits, arrows=terminal.arrows)
+        return native._write(ctx, item_id, answer, stop.outcome, ctx.clock.now(), why=why, pointer=pointer,
+                             digits=terminal.digits if tried.called else None, arrows=way.arrows(terminal),
+                             step=tried.counted if tried.called else None, more=more())
+    # The review's submit, confirmed by the record or not; or a question's Enter that the screen did not prove.
+    return native._write(ctx, item_id, answer, outcome, ctx.clock.now(), digits=terminal.digits,
+                         arrows=way.arrows(terminal), step=tried.counted, more=more(),
+                         shaped=(lambda: _shaper(ctx, session, asked, after)) if outcome == _ANSWERED else None)
