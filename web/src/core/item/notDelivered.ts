@@ -14,7 +14,7 @@
 // a typed answer, `(text)`, as the notice of an undelivered answer names
 // it. An answer made again is an ordinary answer, and replaces the receipt.
 import { answerKey, answerLabel } from "./several";
-import { notDeliveredLine, yourAnswer } from "../lines";
+import { notDeliveredLine, yourAnswer, yourAnswers } from "../lines";
 import type { Answer, Item } from "../wire/item";
 
 // The key hera gives a typed answer where an answer is named by its key (the gateway's `vocab.TEXT_KEY`).
@@ -22,7 +22,7 @@ export const TEXT_KEY = "(text)";
 
 // What a question that came back says of the answer that was not delivered.
 // - line: hera's line for the receipt, as it stands.
-// - yours: what he had answered, `Your answer: 1 \u00B7 File (2) only` or `Your answer: (text)`.
+// - yours: what he had answered, `Your answer: 1 \u00B7 File (2) only` or `Your answer: (text)`; of a form answered whole, `Your answers`.
 // - said: the two as the row's one line and the head's.
 // - answerId: the answer's id, by which a screen tells this answer from a later one; null for one that names none.
 export interface NotDelivered { line: string; yours: string; said: string; answerId: string | null }
@@ -51,6 +51,8 @@ export function notDelivered(item: Item): NotDelivered | null {
   // An answer of several options is said by their keys and their labels, joined (item/several.ts).
   const key = wereWords(answer) ? null : answerKey(answer);
   const label = key === null ? null : answerLabel(item, answer);
-  const yours = yourAnswer(key ?? TEXT_KEY, label);
+  // The one write of a form's answers names no option and carries no text (C8.30; the forms' design, A5): it is said as his answers, and by no key.
+  const whole = key === null && !wereWords(answer) && item.form !== null;
+  const yours = whole ? yourAnswers : yourAnswer(key ?? TEXT_KEY, label);
   return { line, yours, said: notDeliveredLine(line, yours), answerId: answer.answer_id };
 }
