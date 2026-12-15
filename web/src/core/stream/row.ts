@@ -11,6 +11,7 @@ import { underQuestion } from "../chat/underQuestion";
 import { notDelivered } from "../item/notDelivered";
 import { takesWords } from "../item/replyText";
 import { takesSeveral } from "../item/several";
+import { answersWhole } from "../item/wholeForm";
 import { hasUnknownValues } from "../wire/item";
 import type { Item } from "../wire/item";
 import { parseWireTime } from "../wire/time";
@@ -165,7 +166,10 @@ function clockTime(wireTime: string, timeZone: string): string | null {
 // does not know shows too; or, of a question that only his words answer and
 // that hera types for him, `type an answer`, and never both: such an item
 // needs no terminal and holds no unknown value.
-function marksOf(item: Item, queued: boolean, timeZone: string): RowMark[] {
+//
+// `whole` says that the item is a form which its own screen asks whole (item/wholeForm.ts; J221): its row offers no
+// Reply, and so says no `type an answer` of the step it stands at.
+function marksOf(item: Item, queued: boolean, timeZone: string, whole: boolean): RowMark[] {
   const marks: RowMark[] = [];
   if (item.form !== null) marks.push({ kind: "step", text: formStep(item.form.step, item.form.steps, item.form.review) });
   const when = item.default?.by_text ?? (item.deadline === null ? null : clockTime(item.deadline, timeZone));
@@ -180,7 +184,7 @@ function marksOf(item: Item, queued: boolean, timeZone: string): RowMark[] {
   // A chat marked while its session stands in a question (chat/underQuestion.ts; CC-170) reads as it read: the mark
   // comes and goes by no act of his, the question is a row of its own, and nothing of it is answered at a terminal.
   if ((item.marks.needs_pane !== null && !underQuestion(item)) || hasUnknownValues(item)) marks.push({ kind: "needsPane" });
-  else if (takesWords(item) && item.stream !== null) marks.push({ kind: "typed" });
+  else if (takesWords(item) && item.stream !== null && !whole) marks.push({ kind: "typed" });
   // A question that takes several of its options (item/several.ts; CC-179, J202), which its row never answers: `choose several`.
   else if (takesSeveral(item) && item.stream !== null) marks.push({ kind: "several" });
   return marks;
@@ -200,7 +204,7 @@ export function presentRow(item: Item, local: LocalState, nowMs: number, timeZon
   if (item.withheld) line = null;
   else if (item.risk.level !== "routine" && item.command !== null) line = withoutBlankLines(item.command.text);
   else line = withoutBlankLines(item.ask);
-  const marks = marksOf(item, local.queued.has(item.id), timeZone);
+  const marks = marksOf(item, local.queued.has(item.id), timeZone, answersWhole(item, local.stepwise));
 
   // An item built by hand whose `since` is no time counts as asked now.
   const sinceMs = parseWireTime(item.since) ?? nowMs;

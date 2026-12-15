@@ -17,6 +17,7 @@ values for an answer that John's standing word gave, with no device; its audit r
 keyed by the gateway's own pseudo device (GATEWAY_DEVICE), and it has no row of `answers`, since no device replays
 it."""
 import copy
+import hashlib
 import json
 import sqlite3
 
@@ -26,6 +27,10 @@ from agent_inbox.vocab import RECEIPTS, line
 # The receipts of an answer still on its way, which `record_receipt` may be kept to: `retrying` is that of one kept
 # for another try (C8.21).
 _UNSETTLED = ("held", "sending", "retrying")
+# The receipts under which an answer of a whole form may still be entered (C8.30): on its way, or not delivered,
+# which John's Redeliver tries again (C8.21). Under any other, and under `undelivered`, `resolved`, the question
+# answered or changed meanwhile, the answer has ended, and the words that it carried leave its row (`forget_words`).
+_WORDS_KEPT = ("held", "sending", "retrying", "undelivered")
 
 # The pseudo device (C0.5, C7.7): the `device_id` under which `answers` keeps an answer or a reply that John gave from
 # a notification, which no enrolled device signed. It is never a row of `devices`.
@@ -114,8 +119,35 @@ def record_receipt(db: sqlite3.Connection, device_id: str | None, answer_id: str
     if unsettled_only:
         where += f" AND json_extract(receipt, '$.state') IN ({', '.join('?' for _ in _UNSETTLED)})"
         params += _UNSETTLED
-    db.execute(f"UPDATE answers SET state = ?, receipt = ? WHERE {where}",
-               (receipt["state"], json.dumps(receipt, ensure_ascii=False), *params))
+    done = db.execute(f"UPDATE answers SET state = ?, receipt = ? WHERE {where}",
+                      (receipt["state"], json.dumps(receipt, ensure_ascii=False), *params))
+    if done.rowcount and (receipt["state"] not in _WORDS_KEPT or receipt.get("code") == "resolved"):
+        forget_words(db, device_id, answer_id)
+
+
+def forget_words(db: sqlite3.Connection, device_id: str | None, answer_id: str | None) -> None:
+    """Take John's own words out of what the answer `answer_id` of `device_id` keeps for its applier, in the
+    caller's transaction: the answers of a whole form live in the answer's row of `answers` only until the answer
+    has ended (C8.30), entered, refused, undone, dropped or uncertain, or is kept for no further try. Each
+    answer of its `form` that is words, `{"text": <words>}`, becomes `{"text_sha256": <the SHA-256 of their
+    UTF-8, lowercase hex>}`, so that the row says that words were given and holds none; a second call finds
+    nothing to do. A row that keeps no such answer, any other write's among them, is left as it is."""
+    if answer_id is None:
+        return
+    row = db.execute("SELECT payload FROM answers WHERE device_id IS ? AND answer_id = ?",
+                     (device_id, answer_id)).fetchone()
+    try:
+        payload = None if row is None or row["payload"] is None else json.loads(row["payload"])
+    except ValueError:
+        return
+    form = payload.get("form") if isinstance(payload, dict) else None
+    answers = form.get("answers") if isinstance(form, dict) else None
+    if not isinstance(answers, list) or not any(isinstance(one, dict) and "text" in one for one in answers):
+        return
+    form["answers"] = [{"text_sha256": hashlib.sha256(str(one["text"]).encode("utf-8")).hexdigest()}
+                       if isinstance(one, dict) and "text" in one else one for one in answers]
+    db.execute("UPDATE answers SET payload = ? WHERE device_id IS ? AND answer_id = ?",
+               (json.dumps(payload, ensure_ascii=False), device_id, answer_id))
 
 
 def kept_receipt(db: sqlite3.Connection, device_id: str, answer_id: str) -> dict | None:

@@ -115,8 +115,8 @@ describe("RowTests.swift", () => {
     expect(navigationTitle({ ...item("c17-poll"), positron: true })).toBe("Positron item");
     // A form's row says which of its steps it asks, before every other mark (C1.2's Form, C8.18): the item comes back under the same
     // id with another question, and the row says that it is one of several.
-    expect(row({ ...sample, form: { step: 1, steps: 3, review: false } }).marks).toEqual([{ kind: "step", text: "Question 1 of 2" }]);
-    expect(row({ ...sample, form: { step: 3, steps: 3, review: true }, deadline: "2026-11-07T23:00:00.000Z" }, NO_MARKS, "UTC").marks)
+    expect(row({ ...sample, form: { step: 1, steps: 3, review: false, questions: null } }).marks).toEqual([{ kind: "step", text: "Question 1 of 2" }]);
+    expect(row({ ...sample, form: { step: 3, steps: 3, review: true, questions: null }, deadline: "2026-11-07T23:00:00.000Z" }, NO_MARKS, "UTC").marks)
       .toEqual([{ kind: "step", text: "Review" }, deadline("23:00")]);
     expect(markText({ kind: "step", text: "Question 1 of 2" })).toBe("Question 1 of 2");
     // The Swift's own rows of its stream.

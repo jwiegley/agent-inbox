@@ -28,19 +28,24 @@
 // that draws without the sheet. Every other change moves `changes` on, by
 // which a screen that reads it is drawn again.
 import { Cell } from "../observe";
-import { sheetStands } from "./screenModel";
+import { formPlace, sheetStands } from "./screenModel";
 import type { ItemView } from "./screenModel";
 import type { ConditionSheet, TextSheet } from "./sheets";
 
 // A sheet as it is opened: a text sheet with its value, a Reply's or a No,
 // then chat's; a steward's letter sheet with its value; every option; Drop's
 // confirmation.
-export type SheetOf = { kind: "reply" | "no-then-chat"; text: TextSheet } | { kind: "condition"; condition: ConditionSheet } | { kind: "more-options" | "drop" };
+// `local` is set, and only then present, on the sheet of a typed answer to a question of a form that the screen asks itself
+// (item/wholeForm.ts; J221): its Send keeps his words as that question's answer and sends nothing, so the screen neither tells its
+// model of a Send nor goes on from the item when the sheet has ended.
+export type SheetOf = { kind: "reply" | "no-then-chat"; text: TextSheet; local?: true } | { kind: "condition"; condition: ConditionSheet } | { kind: "more-options" | "drop" };
 
 // The sheet that is open: with the id of the item it was opened on, whether
 // that is a Positron item, and the control that opened it, which takes the
 // focus back, as the screen names it (`O`, an element of the page).
-export type OpenSheet<O> = SheetOf & { itemId: string; positron: boolean; opener: O | null };
+// And where the item's screen asked a question of a form by itself as the sheet opened, or showed that form's review, the place it
+// stood at (`at`; screenModel's `formPlace`), left out on any other screen: the sheet is that question's, and goes when the screen asks another.
+export type OpenSheet<O> = SheetOf & { itemId: string; positron: boolean; opener: O | null; at?: string };
 
 // What a drawing shows of what stands over the item: the sheet, null for none, and whether the menu is open.
 export interface OverDrawn<O> { sheet: OpenSheet<O> | null; menu: boolean }
@@ -68,13 +73,13 @@ export class ItemOver<O> {
   // and says whether it did: not where the view shows no item, or does not
   // offer the sheet. A text sheet that is not opened awaits no draft.
   open(view: ItemView | null, sheet: SheetOf, opener: O | null): boolean {
-    const itemId = view?.id ?? null;
-    if (view === null || itemId === null || !sheetStands({ kind: sheet.kind, itemId }, view, false)) {
+    const itemId = view?.id ?? null, at = formPlace(view);
+    if (view === null || itemId === null || !sheetStands({ kind: sheet.kind, itemId, ...(at === null ? {} : { at }) }, view, false)) {
       if (sheet.kind === "reply" || sheet.kind === "no-then-chat") sheet.text.end();
       return false;
     }
     this.#let();
-    this.#sheet = { ...sheet, itemId, positron: view.positron, opener };
+    this.#sheet = { ...sheet, itemId, positron: view.positron, opener, ...(at === null ? {} : { at }) };
     this.#moved();
     return true;
   }

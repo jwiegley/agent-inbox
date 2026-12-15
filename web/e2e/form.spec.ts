@@ -33,8 +33,8 @@ import { digestOf, HEX64, itemOf } from "./support/digest";
 import { readEnv } from "./support/env";
 import { answerMenuInThePane, menuOf, openForm, paneHolds, scan, settleMenu } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
-import { answerPath, AT_ONCE_MS, backToTheStream, HAND_MS, itemWrites, listedIds, member, nextOf, open, openStream, option, question, ROW_WAIT_MS, timeTheAdvance, watch,
-  WRITE_WAIT_MS } from "./support/page";
+import { answerPath, AT_ONCE_MS, backToTheStream, HAND_MS, itemWrites, listedIds, member, nextOf, onlyPolls, open, openStream, option, question, ROW_WAIT_MS, takeSelectReports,
+  timeTheAdvance, watch, WRITE_WAIT_MS } from "./support/page";
 import type { Watched } from "./support/page";
 
 // The session that asks, by its title.
@@ -174,7 +174,8 @@ test("aFormIsAnsweredStepByStepAndItsReviewSubmits", async ({ fresh, guard }, in
       await expect(page.getByTestId("bar-next"), "no Next on a form's question").toHaveCount(0);
       const { answer, item } = await servedAt(seen, id, step), options = optionsOf(item), first = options[0];
       if (first === undefined) throw new Error("hera served step " + String(step) + " of the form with no option");
-      expect([item.ask, item.form], "what hera serves at step " + String(step)).toEqual([ask, { step, steps: FORM_STEPS, review: step === FORM_STEPS }]);
+      // A router card's form says no questions (C8.30): it is answered a step at a time, as here.
+      expect([item.ask, item.form], "what hera serves at step " + String(step)).toEqual([ask, { step, steps: FORM_STEPS, review: step === FORM_STEPS, questions: null }]);
       expect(asInThePane(options), "the options hera serves at step " + String(step) + ", as the pane draws them").toEqual(FORM_ROWS[step - 1]);
 
       // The screen shows the step as served: its question, its place in the form, and its options in their order.
@@ -210,6 +211,57 @@ test("aFormIsAnsweredStepByStepAndItsReviewSubmits", async ({ fresh, guard }, in
     expect(new Set(digests).size, "each step was answered under a digest of its own").toBe(FORM_STEPS);
     // The development assertion held for every step shown: no served digest differed from the page's own (C5.1).
     expect(guard.violations).toEqual([]);
+  } finally {
+    settleMenu();
+  }
+});
+
+// A lone form (the lead's ruling of 2026-12-14 on the review of J223's change, F2: a lone form must not cost a click
+// a question). The list is filtered to its polls, of which the form's row is the one: his answer to its first
+// question ends the pass at that press, since no other row is left for the pane. Beside the list the pane stands
+// clear on the item's own route, and the form's next question takes it by itself when hera serves it, the same
+// item at its second step, under no `Changed, show new version`, its options his once they have stood. In one pane
+// the screen gave way to the list at his press: the next question is a row there, and no screen comes by itself.
+test("aLoneFormsNextQuestionTakesThePaneItsAnswerClearedAndInOnePaneIsARow", async ({ fresh, guard, browserName }, info) => {
+  test.setTimeout(FORMS_TEST_MS);
+  const phone = info.project.name.endsWith("-phone");
+  await answerMenuInThePane();
+  const seen = watch(fresh);
+  try {
+    menuOf("form");
+    const page = await ownPage(fresh);
+    await expect(question(page, MENU).getByTestId("row-line")).toHaveText(FORM_ASKS[0], { timeout: ROW_WAIT_MS });
+    await onlyPolls(page);
+    const rows = (await listedIds(page)).filter((one) => one !== "");
+    expect(rows, "under its filter the list shows the form's row alone").toHaveLength(1);
+    const id = await open(page, question(page, MENU));
+    expect(id).toBe(rows[0]);
+    const shown = page.locator('[data-testid="item"][data-item], [data-testid="chat"]'), item = page.getByTestId("item");
+    await expect(option(page, "1")).toBeEnabled();
+    await option(page, "1").click();
+    // The pass ended at his press: no item is on screen.
+    await expect(shown, "no item stands in the pane after his answer to the lone form's question").toHaveCount(0);
+    await expect.poll(() => saidTo(seen, id), { message: "hera's word on his answer", timeout: WRITE_WAIT_MS }).toEqual([202]);
+    await paneHolds(MENU, FORM_ASKS[1]);
+    scan();
+    if (phone) {
+      // One pane: the list stands in the screen's place, the form's row comes to it at its second step, and no screen comes over it by itself.
+      await expect(page.getByTestId("stream")).toBeVisible();
+      await expect(question(page, MENU).getByTestId("row-line"), "the form's row at its second step").toHaveText(FORM_ASKS[1], { timeout: ROW_WAIT_MS });
+      await page.waitForTimeout(NOTHING_SENT_MS);
+      await expect(shown, "no screen came over the list by itself").toHaveCount(0);
+      await expect(page.getByTestId("stream")).toBeVisible();
+    } else {
+      // Beside the list: the pane kept the item's route, and the form's next question stands in it by no press of his.
+      await expect(item, "the form's next question took the pane").toHaveAttribute("data-item", id, { timeout: ROW_WAIT_MS });
+      await expect(page.getByTestId("panel-question")).toHaveText(FORM_ASKS[1]);
+      await expect(page.getByTestId("panel-step")).toHaveText(formStep(2, FORM_STEPS, false));
+      await expect(page.getByTestId("bar-changed")).toHaveCount(0);
+      expect(new URL(page.url()).pathname, "the page stands at the item's route").toMatch(/^\/item\//);
+      await expect(option(page, "1"), "its options are his once they have stood").toBeEnabled();
+    }
+    expect(sentTo(seen, id), "one answer, and no more").toHaveLength(1);
+    await takeSelectReports(guard, browserName, 1);
   } finally {
     settleMenu();
   }

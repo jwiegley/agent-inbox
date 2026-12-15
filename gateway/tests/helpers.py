@@ -1450,6 +1450,12 @@ def argvs(pane) -> list:
     return [argv for argv, _ in pane.calls]
 
 
+def stands(form: dict) -> dict:
+    """Where the Form `form` stands (C1.2): its `step`, its `steps` and its `review`. What it says of all its
+    questions at once, `questions` (C8.30), is left out: `tests/test_form_whole.py` holds that."""
+    return {key: form[key] for key in ("step", "steps", "review")}
+
+
 def typed(pane) -> list:
     """What was typed into the scripted pane `pane` as text, each piece, in order."""
     return [key[1] for key in pane.keys if isinstance(key, tuple)]

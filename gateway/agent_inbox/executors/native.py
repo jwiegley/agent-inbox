@@ -99,7 +99,11 @@ arrow at the most and Enter. `_send` hands it every answer to that dialog's item
 
 **A call of several questions** (C8.18) is answered a question a tap by `executors.nativeform`, with this
 module's terminal, its keys, its record reads and its write: `_send` hands it every answer to an item that is a
-form.
+form. **A form answered whole** (C8.30) is one answer that carries an answer for every question from the form's
+step on (its `form`): `nativeform.send_form` enters them one after another under one hold of the session's lock,
+each proved as a step is, and submits the review itself. Between two questions it writes what was proved and what
+it begins next in one transaction (`stepped`), so that the audit never shows such an answer finished while keys
+are still to come.
 
 **The outcome** is written in one transaction, on the item while it still holds the answer in `sending`, on the
 answer's row of `answers` while that is unsettled, and as the audit's record:
@@ -120,7 +124,8 @@ with the status `calling` before the first key, in a transaction of its own, and
 stopped and how many digits had been sent (`digits`). An answer whose
 executor was cut off, by a stop or a failure, is settled from them (`settle_cut_off`): no `calling` record, nothing
 was typed, `Not sent` and the item back in its run; a `calling` record with no outcome after it, `Uncertain: check
-the session`. Nothing is ever sent again.
+the session`. A later try of a kept answer, cut off before its own `calling` record, typed nothing either: its
+newest call is an earlier try's, ended, and it stays kept (`settle_cut_off`). Nothing is ever sent again.
 """
 import asyncio
 import contextvars
@@ -138,7 +143,7 @@ from agent_inbox.executors import claudebox, pibox
 from agent_inbox.launch import development_env
 from agent_inbox.lifecycle import close, reopen
 from agent_inbox.logrule import log_event
-from agent_inbox.model import SELECT_MANY, answer_key
+from agent_inbox.model import SELECT_MANY, answer_key, answers_whole
 from agent_inbox.formsteps import Progress, write_form
 from agent_inbox.readers import claudenative, pinative
 from agent_inbox.readers.catalog import REMOTE_TIMEOUT_S, Session
@@ -773,6 +778,9 @@ async def _send(ctx: Context, item: dict, answer: dict) -> dict:
     except _Stop as stop:
         log_event("native.not_sent", target=item["id"], answer=answer["answer_id"], cause=stop.why)
         return _write(ctx, item["id"], answer, stop.outcome, ctx.clock.now(), why=stop.why)
+    if answer.get("form") is not None:  # a form answered whole (C8.30): every question from its step on, and the review
+        from agent_inbox.executors import nativeform  # which builds on this module
+        return await nativeform.send_form(ctx, item, answer, session, destination)
     if goaldraft.is_goal(item):  # a goal draft's dialog (C8.23): arrows and Enter, by what the screen shows
         from agent_inbox.executors import nativegoal  # which builds on this module
         return await nativegoal.send_choice(ctx, item, answer, session, terminal, destination)
@@ -863,11 +871,18 @@ def _terminal(ctx: Context, item: dict, session: Session | None, answer: dict) -
     that says why no key may be sent at all: an item that is not a session's own call's, or not one that the
     inbox answers, as its shaper marked it; a choice past the ninth option; a session that is neither Pi's nor
     Claude's, that the
-    catalog lacks, or with no tmux session's name in its form, or on a host with no destination in its form."""
+    catalog lacks, or with no tmux session's name in its form, or on a host with no destination in its form.
+
+    The answer of a whole form (C8.30), which names no option of the item's own, is one that the item takes while
+    it is a form that says its questions; each of its answers is held to the session's record, read afresh, by
+    its own executor before a key (`nativeform.send_form`). That executor looks at each question through a
+    terminal of its own, so the one returned here is not used for it."""
     choice, several = answer["choice"], answer.get("choices")
     served = {option["key"]: option for option in item["options"] or ()}
     reply = item["escapes"]["reply"] or {}
-    if answer.get("text") is not None:  # a typed answer goes by the item's Reply (C8.19), and by no option
+    if answer.get("form") is not None:  # every question's answer at once: by the form's own questions (C8.30)
+        asked = (item["form"] or {}).get("questions") is not None
+    elif answer.get("text") is not None:  # a typed answer goes by the item's Reply (C8.19), and by no option
         asked = reply.get("enabled") is True and reply.get("via") == NATIVE_TEXT
     else:  # an option's key, or for a question that takes several (CC-179) the keys of those checked, ascending
         keys = [choice] if several is None else several
@@ -1225,7 +1240,11 @@ def _write(ctx: Context, item_id: str, answer: dict, outcome: str, now: float, *
     in its run. Not where the outcome is a refusal, an `other_step` that puts the item at the review among them:
     the answer's receipt is on the item before it is judged, and a review whose own answer came to nothing is
     left for John. And an answer of the gateway's own that was not sent is not kept for another try, which C8.21
-    gives to an answer of John's: its item goes back `open` with its button, an ordinary question."""
+    gives to an answer of John's: its item goes back `open` with its button, an ordinary question.
+
+    A form answered whole (C8.30) ends here too, once: where its review was submitted and the record confirms it,
+    the item is first written as `shaped` shapes it, at its review, which lists every answer, and then closed, so
+    that the history shows what was answered. Its questions before that are `stepped`'s."""
     from agent_inbox.executors import ownsubmit  # which builds on this module
     device_id, answer_id, db = answer["device_id"], answer["answer_id"], ctx.db
     receipt = _receipt(ctx, outcome, why, now, pointer, step, done)
@@ -1240,10 +1259,12 @@ def _write(ctx: Context, item_id: str, answer: dict, outcome: str, now: float, *
                 receipt = redelivery.keep(ctx, stored, answer, _MISMATCH if outcome == _MISMATCH else why or "unbegun",
                                           now, n=pointer)
             else:
+                from agent_inbox.engine import merge  # the engine's module, which reads this one
                 reach = escapes.reach(db, ctx.catalog, stored["asker"]["session_id"])
+                if shaped is not None and outcome == _ANSWERED:  # a form answered whole closes at its review
+                    stored = merge(stored, shaped())
                 moved = _moved(stored, outcome, answer, now, ctx.cfg.tz, reach, why)
                 if shaped is not None and moved["state"] == "open":
-                    from agent_inbox.engine import merge  # the engine's module, which reads this one
                     moved = merge(moved, shaped())
                 moved = with_receipt(moved, device_id, answer_id, receipt)
                 own = ownsubmit.take(ctx, moved, now)
@@ -1283,6 +1304,45 @@ def progress(ctx: Context, item_id: str, answer: dict, code: str, **args: object
     ctx.bus.notify()
 
 
+def stepped(ctx: Context, item_id: str, answer: dict, now: float, *, progress: Progress, step: tuple[int, int],
+            digits: int, arrows: int | None, more: dict | None = None) -> bool:
+    """One question of a form answered whole (C8.30) was entered and seen ticked, and its answer goes on to the
+    question after it, or to the review. In ONE transaction: where the dialog was seen to stand (`progress`), kept
+    as a step's `chosen` keeps it (`formsteps.write_form`); the outcome's record of that question, `chosen` with
+    its `step` and the counts of its keys, as a step's own; and, only while the item still holds the answer in
+    `sending`, the `calling` record of what the answer begins next, and on the item and the answer's row the
+    receipt `sending`, `entered`, with the question entered and how many the call asks (`step`). Whether the
+    item still holds the answer: where it does not, nothing more may be typed for it.
+
+    The two records are one transaction's so that the audit never shows this answer with its last call ended
+    while keys are still to come: a gateway that stops between two questions leaves a `calling` record with no
+    outcome, which the settle of a cut-off answer reads as `uncertain` (`settle_cut_off`). An answer left
+    `sending` with its last call's outcome written would be settled by no one. And the answer is this
+    process's from now for another SENDING_BOUND_S (`_SENDING`): each question has that long, and the form no
+    sum of them."""
+    device_id, answer_id, db = answer["device_id"], answer["answer_id"], ctx.db
+    receipt = line_receipt("sending", "entered", now, ctx.cfg.tz, n=step[0], m=step[1])
+    with txn(db):
+        write_form(db, item_id, progress)
+        append_audit(db, audit_body(AUDIT_OP, now, device_id=device_id, answer_id=answer_id, target=item_id,
+                                    status=_CHOSEN, reason=None, digits=digits, pointer=None,
+                                    **({} if arrows is None else {"arrows": arrows}), step=step[0],
+                                    **(more or {})), now)
+        stored = get_item(db, item_id)
+        going = stored is not None and stored["state"] == "sending" and holds_answer(stored, device_id, answer_id)
+        if going:
+            put_item(db, with_receipt(stored, device_id, answer_id, receipt), now, ctx.tag_key)
+            record_receipt(db, device_id, answer_id, receipt, unsettled_only=True)
+            append_audit(db, audit_body(AUDIT_OP, now, device_id=device_id, answer_id=answer_id, target=item_id,
+                                        status=CALLING, reason=None), now)
+    if going:
+        _SENDING[(device_id, answer_id)] = ctx.clock.monotonic()
+    else:
+        log_event("native.settled_elsewhere", target=item_id, answer=answer_id)
+    ctx.bus.notify()
+    return going
+
+
 def _kept_for_another_try(outcome: str, why: str | None) -> bool:
     """Whether an answer that ended `outcome`, for `why`, is kept and tried again (C8.21; `redelivery.keep`):
     nothing was entered, and the question is the one that was answered. Not a step of a call of several whose
@@ -1305,6 +1365,8 @@ def _moved(item: dict, outcome: str, answer: dict, now: float, tz: str, reach: d
     if outcome == _ANSWERED:
         given = answer.get("given_at")
         secs = 0 if given is None else max(0, round(now - parse_ts(given)))
+        if answers_whole(item):  # a form answered whole names no key (C8.30): its line says so in words
+            return close(item, "answered", "answered", now, tz, variant=3, secs=secs, reach=reach)
         return close(item, "answered", "answered", now, tz, key=answer_key(answer), secs=secs, reach=reach)
     if outcome in (_GONE, _FINISHED):
         return close(item, "resolved_elsewhere", "answered_in_pane", now, tz, reach=reach)
@@ -1330,14 +1392,28 @@ def settle_cut_off(ctx: Context, item: dict, now: float) -> str | None:
     process holds it, its executor cut off; and return the state of the receipt that the answer then has, None
     where nothing was settled. By the audit alone (the module's docstring): no `calling` record of the answer,
     `Not sent`, nothing having been typed, the item back `open` in its run; a `calling` record with no outcome
-    after it, `Uncertain: check the session`. Nothing is sent."""
+    after it, `Uncertain: check the session`. Nothing is sent.
+
+    A try that follows a kept answer's stop (C8.21) may be cut off before its own first key, and so before its
+    own `calling` record, while the audit's newest call of the answer is an earlier try's, ended: a step that
+    stopped after a key, and every stop of a form answered whole at a later question or at its review, whose
+    `calling` record was written with the outcome of the question before it (`stepped`). Such an answer is one
+    that this try typed nothing for: where the newest call's outcome is one that kept the answer, `not_sent` or
+    `draft_mismatch`, and the answer is kept still (`redelivery.read_waits` names it for this item), it is
+    settled as `Not sent`, which keeps it for another try. Without that it would stay `sending` for good, in no
+    row, since the tries pass over an item that is being sent. Any other outcome under a `sending` item is
+    another's write to make, and nothing is settled."""
     own = item["answer"]
     answer = None if own is None else as_write(own)
     if answer is None or item["state"] != "sending" or at_work(ctx, answer):
         return None
     call = last_call(ctx.db, AUDIT_OP, answer["device_id"], answer_id=answer["answer_id"])
     if call is not None and call.outcome is not None:
-        return None  # its outcome is written: the item's own write is another's to make
+        wait = redelivery.read_waits(ctx.db).get(item["id"]) or {}
+        kept = (wait.get("device_id"), wait.get("answer_id")) == (answer["device_id"], answer["answer_id"])
+        if not kept or call.outcome.get("status") not in (_NOT_SENT, _MISMATCH):
+            return None  # its outcome is written: the item's own write is another's to make
+        call = None  # an earlier try's call, ended with nothing entered: this try sent no key
     outcome = _NOT_SENT if call is None else _UNCERTAIN
     log_event("native.cut_off", target=item["id"], answer=answer["answer_id"], outcome=outcome)
     return _write(ctx, item["id"], answer, outcome, now, why="unbegun", digits=None if call is None else -1)["state"]

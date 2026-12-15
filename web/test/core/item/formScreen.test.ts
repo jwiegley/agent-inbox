@@ -1,0 +1,677 @@
+// A form answered whole on the item's screen (C8.30; J221, the owner's
+// choice of 2026-12-14: "The page gets all of a form's questions up front:
+// you tap through them with no wait, and one Submit sends them all in the
+// background while you go on to the next item, with one Undo for the whole
+// form"): the screen's model asks the questions itself, keeps each answer in
+// the session's memory and shows the next at once, with no request; reviews
+// them; and Submit is one write, from which the screen goes on at the press.
+//
+// The forms are the gateway's own, from its vector file. hera is scripted: a
+// case's page is visible, she is heard, and the list holds the form over one
+// other row, the router's poll, which a move of the screen comes to. Every
+// character outside ASCII is written as its escape.
+import { describe, expect, it } from "vitest";
+import type { AnswerBar } from "../../../src/core/item/answerBar";
+import { ItemOver } from "../../../src/core/item/over";
+import { ItemScreenModel, formPlace, sheetStands } from "../../../src/core/item/screenModel";
+import type { ItemView } from "../../../src/core/item/screenModel";
+import { formWords } from "../../../src/core/item/sheets";
+import { stepItem } from "../../../src/core/item/wholeForm";
+import * as L from "../../../src/core/lines";
+import { SETTLE_MS } from "../../../src/core/settle";
+import { REST_MS } from "../../../src/core/stream/stillness";
+import { decodeHealth } from "../../../src/core/wire/health";
+import { parseJson } from "../../../src/core/wire/json";
+import { STORES } from "../../../src/core/store/db";
+import type { Form, Item } from "../../../src/core/wire/item";
+import { formatWireTime, parseWireTime } from "../../../src/core/wire/time";
+import { TestClock, settle } from "../../support/clock";
+import { formItem, formVector, questionWords } from "../../support/formVectors";
+import type { VectorName } from "../../support/formVectors";
+import { refusal } from "../../support/pages";
+import type { Answer as Scripted } from "../../support/scriptedFetch";
+import { CONNECTION, COUNTS, DEVICE, H, HEALTH, POLL, answerOf, bench, bodiesTo, change, holdOf, live, logged, recordsOf, sample, sentTo, wholeOf } from "../../support/session";
+import type { Bench } from "../../support/session";
+
+const SUBMITTING = "Submitting answers \u00B7 shed-notes \u00B7 Undo";
+const PAINT = "Which paint for the garden shed?", TOOLS = "Which tools go in the crate?", SHELF = "Which shelf takes the jars?";
+const WORDS = "The top one, by the window";
+
+// The moment the vector's writes were given at, which the clock stands at.
+function givenAt(): number {
+  const at = parseWireTime(String(formVector("claude").write?.["given_at"]));
+  if (at === null) throw new Error("the vector's write has no time");
+  return at;
+}
+
+// The item `of` as `GET /v1/items/<id>` serves it.
+function served(of: Item | Record<string, unknown>): Scripted {
+  return { status: 200, json: { item: JSON.parse(JSON.stringify(of)) as Record<string, unknown> } };
+}
+
+// What a case stands on: the page, the form as the stream holds it, and a model's own dependencies.
+interface Stage { b: Bench; form: Item; path: string; deps: ConstructorParameters<typeof ItemScreenModel>[2] }
+
+// A page that is visible, hera heard, whose list holds `given`, the form of the vector `name` as an event serves it unless another is handed
+// in, over the router's poll; hera serves the form whole as `whole`, the vector's own unless given.
+async function staged(name: VectorName = "claude", on: { given?: Item; whole?: Item | Record<string, unknown> } = {}): Promise<Stage> {
+  const b = await bench({ clock: new TestClock(givenAt()) });
+  await live(b);
+  const form = on.given ?? formItem(name, "event");
+  const poll = sample(POLL, { context: null });
+  b.f.on("GET", wholeOf(form.id), served(on.whole ?? formVector(name).whole));
+  b.f.on("GET", wholeOf(POLL), served({ ...poll, context: "THE POLL'S CONTEXT" }));
+  // The form is the newer of the two, and so the list's top row.
+  const items = [{ ...form, since: formatWireTime(b.clock.now() - 1000) }, { ...poll, since: formatWireTime(b.clock.now() - 60_000) }];
+  await b.session.changed(change({ items: items.map((one) => one.id), snapshots: items, counts: COUNTS, health: HEALTH, roster: [], serverTime: formatWireTime(b.clock.now()) }));
+  await settle();
+  const deps = { now: b.clock.now, timeZone: "UTC", size: () => "standard" as const, live: () => state.live, lastSyncedMs: () => b.clock.now(),
+    setTimeout: b.clock.setTimeout, clearTimeout: b.clock.clearTimeout };
+  return { b, form: items[0] ?? form, path: answerOf(form.id), deps };
+}
+
+// Whether hera is heard, as a model's dependencies say it: a case that takes her away says so here and to the session.
+const state = { live: true };
+
+// A model on a new pass at the form, read whole, whose first question has stood for the settle time.
+async function opened(s: Stage): Promise<ItemScreenModel> {
+  state.live = true;
+  const m = new ItemScreenModel(s.b.session, s.form.id, s.deps);
+  m.refresh();
+  await settle();
+  await s.b.clock.advance(SETTLE_MS);
+  return m;
+}
+
+// What the view shows of the form: the item, the step's line, the question, the bar's kind, and where the form stands.
+function shows(m: ItemScreenModel): [string | null, string | null, string | null, string | undefined, string | null] {
+  const view = m.view.get();
+  return [view.id, view.screen?.content.step ?? null, view.screen?.content.question ?? null, view.screen?.bar.type, formPlace(view)];
+}
+
+// The labels of the bar's option buttons.
+function labels(m: ItemScreenModel): string[] {
+  const bar = m.view.get().screen?.bar;
+  return bar !== undefined && bar.type === "options" ? bar.buttons.map((button) => button.label) : [];
+}
+
+// The options bar on screen.
+function optionsBar(m: ItemScreenModel): Extract<AnswerBar, { type: "options" }> {
+  const bar = m.view.get().screen?.bar;
+  if (bar === undefined || bar.type !== "options") throw new Error("no options bar");
+  return bar;
+}
+
+// He answers the claude form's three questions on its screen: the second paint, the first and third tools, and his words for the shelf.
+async function answeredAll(s: Stage, m: ItemScreenModel): Promise<void> {
+  await m.tapOption("2");
+  await s.b.clock.advance(SETTLE_MS);
+  m.toggleOption("1");
+  m.toggleOption("3");
+  await m.submitChecked();
+  await s.b.clock.advance(SETTLE_MS);
+  expect(m.answerWords(WORDS)).toBeNull();
+  await s.b.clock.advance(SETTLE_MS);
+}
+
+// hera's 202 for the form's write, held 3 s.
+function held(s: Stage): Scripted {
+  return { status: 202, json: { hold_id: H, due_at: formatWireTime(s.b.clock.now() + 3000), op: "answer", target: s.form.id, answer_id: null, message_id: null, replayed: false,
+    receipt: { state: "held", code: "form", text: SUBMITTING, at: formatWireTime(s.b.clock.now()) } } };
+}
+
+// The form as hera serves it at `stateNow` with the app's answer `answerId` at `receipt`, in the stream or out of it.
+function withAnswer(s: Stage, rev: number, stateNow: string, stream: string | null, answerId: string, receipt: { state: string; code: string | null; text: string }): Item {
+  return { ...s.form, rev, seq: s.form.seq + rev, state: stateNow, stream,
+    answer: { answer_id: answerId, by: "app", device_id: DEVICE, via: null, path: "screen", choice: null, choices: null, condition: null, text: null,
+      given_at: formatWireTime(s.b.clock.now()), hold_id: stateNow === "held" ? H : null, due_at: null, receipt: { ...receipt, at: formatWireTime(s.b.clock.now()) }, decision: null } };
+}
+
+describe("the form's questions, asked by its screen (the brief's point 3; the design, 4)", () => {
+  it("eachAnswerIsKeptAndTheNextQuestionShowsAtOnceWithNoRequest", async () => {
+    const s = await staged(), m = await opened(s);
+    // The first question, drawn as a step is: its line, its words, its options, and its own context, with no list of answers.
+    expect(shows(m)).toEqual([s.form.id, "Question 1 of 3", PAINT, "options", "1"]);
+    expect(labels(m)).toEqual(["Moss green", "Barn red", "Slate grey"]);
+    const first = m.view.get();
+    expect([first.screen?.content.context, first.screen?.content.context?.includes("All 3 questions"), first.whole, first.waits]).toEqual(
+      [formItem("claude", "whole").form?.questions?.[0]?.context, false, { question: 1, review: null, returns: false }, false]);
+    // What a write would carry is the item's own version, at the step hera has it at: the question's item is drawn and never answered.
+    expect([first.shown?.item.form?.step, first.shown?.item.form?.questions?.length, first.screen?.item.form?.questions]).toEqual([1, 3, null]);
+    const before = s.b.f.requests.length;
+    // A tap: no result, nothing sent, and the second question is on screen in the same turn, its controls waiting.
+    expect(await m.tapOption("2")).toBeNull();
+    expect(shows(m)).toEqual([s.form.id, "Question 2 of 3", TOOLS, "options", "2"]);
+    expect([optionsBar(m).several, m.view.get().waits, s.b.f.requests.length - before, s.b.session.flow.strip.get(), [...s.b.session.local.get().sending]])
+      .toEqual([true, true, 0, null, []]);
+    // The boxes of a question that takes several, and their Next.
+    await s.b.clock.advance(SETTLE_MS);
+    expect([m.toggleOption("1"), m.toggleOption("3"), s.b.session.checks.checked(m.view.get().screen!.item)]).toEqual([true, true, ["1", "3"]]);
+    expect(await m.submitChecked()).toBeNull();
+    expect(shows(m)).toEqual([s.form.id, "Question 3 of 3", SHELF, "options", "3"]);
+    // The third takes one option or his words: its Reply is a typed answer's.
+    expect([optionsBar(m).reply, optionsBar(m).moreSheet?.length]).toEqual([{ title: L.reply, enabled: true }, 10]);
+    await s.b.clock.advance(SETTLE_MS);
+    expect(m.answerWords(WORDS)).toBeNull();
+    // Then the review, of the page's own.
+    expect(shows(m)).toEqual([s.form.id, "Review", "Submit these answers?", "options", "review"]);
+    expect([labels(m), optionsBar(m).submit, optionsBar(m).armed, m.view.get().whole]).toEqual([["Submit answers"], true, false, { question: null, returns: true, review: [
+      { number: 1, ask: PAINT, said: "Barn red", his: true }, { number: 2, ask: TOOLS, said: "Hammer, Tape measure", his: true }, { number: 3, ask: SHELF, said: WORDS, his: true }] }]);
+    // Through all of it nothing was sent, and nothing asked of hera.
+    expect([s.b.f.requests.length - before, sentTo(s.b.f, "POST", s.path)]).toEqual([0, []]);
+    m.close(); await settle();
+  });
+
+  // The design's review focus 5.
+  it("aDoubleTapAnswersOneQuestionAndNeverTheOneThatComes", async () => {
+    const s = await staged(), m = await opened(s);
+    await m.tapOption("1");
+    // The second tap lands where the first question's option stood, on the second question: a box there, and its Next. Neither is taken.
+    expect([m.toggleOption("1"), await m.tapOption("1"), await m.submitChecked(), await m.key({ type: "choose", index: 0 }), m.answerWords("words")]).toEqual(
+      [false, null, null, null, L.notTaken]);
+    expect([shows(m)[1], s.b.session.checks.checked(m.view.get().screen!.item), s.b.session.forms.stand(s.form)?.answers.size]).toEqual(["Question 2 of 3", [], 1]);
+    await s.b.clock.advance(SETTLE_MS - 1);
+    expect([m.view.get().waits, m.toggleOption("1")]).toEqual([true, false]);
+    await s.b.clock.advance(1);
+    expect([m.view.get().waits, m.toggleOption("1")]).toEqual([false, true]);
+    // And the last question's second tap presses neither Submit nor an answer listed in the review.
+    await m.submitChecked();
+    await s.b.clock.advance(SETTLE_MS);
+    await m.tapOption("4");
+    expect([shows(m)[1], m.view.get().waits, await m.tapOption("1"), m.changeAnswer(1), await m.key({ type: "confirm" })]).toEqual(["Review", true, null, false, null]);
+    expect([shows(m)[1], sentTo(s.b.f, "POST", s.path)]).toEqual(["Review", []]);
+    m.close(); await settle();
+  });
+
+  it("hisWordsAreJudgedAsATypedAnswersAndAQuestionThatTakesNoneKeepsNone", async () => {
+    const s = await staged(), m = await opened(s);
+    // The first question takes his words: what cannot be sent is refused with the text's own line, and the question stays.
+    expect([m.answerWords("   "), m.answerWords("two\nlines"), m.answerWords("x".repeat(501)), shows(m)[1]]).toEqual([L.nothingToSend, L.oneLine, L.typedTooLong, "Question 1 of 3"]);
+    expect(m.answerWords("Ochre, two coats")).toBeNull();
+    // The second takes none: its bar has no Reply, and words handed it are not kept.
+    await s.b.clock.advance(SETTLE_MS);
+    expect([shows(m)[1], optionsBar(m).reply?.enabled, m.answerWords("A mallet"), shows(m)[1]]).toEqual(["Question 2 of 3", false, L.notTaken, "Question 2 of 3"]);
+    m.close(); await settle();
+  });
+
+  it("aFormAtALaterStepAsksFromThereAndListsWhatTheDialogHolds", async () => {
+    const s = await staged("pi"), m = await opened(s);
+    expect(shows(m)).toEqual([s.form.id, "Question 2 of 2", "Shall I drop the old list of guests?", "options", "2"]);
+    await m.tapOption("2");
+    expect(m.view.get().whole).toEqual({ question: null, returns: false, review: [{ number: 1, ask: "Which basket for the picnic?", said: "Wicker", his: false },
+      { number: 2, ask: "Shall I drop the old list of guests?", said: "Drop it", his: true }] });
+    // An answer the dialog holds is no way back.
+    await s.b.clock.advance(SETTLE_MS);
+    expect([m.changeAnswer(1), shows(m)[1]]).toEqual([false, "Review"]);
+    m.close(); await settle();
+  });
+});
+
+describe("the review (point 4)", () => {
+  it("aPressOnAnAnswerGoesBackToItsQuestionAndAnsweringThereReturnsToTheReview", async () => {
+    const s = await staged(), m = await opened(s);
+    await answeredAll(s, m);
+    expect(m.changeAnswer(1)).toBe(true);
+    expect([shows(m)[1], shows(m)[2], m.view.get().waits]).toEqual(["Question 1 of 3", PAINT, true]);
+    await s.b.clock.advance(SETTLE_MS);
+    await m.tapOption("3");
+    expect([shows(m)[1], m.view.get().whole?.review?.map((row) => row.said)]).toEqual(["Review", ["Slate grey", "Hammer, Tape measure", WORDS]]);
+    // A question of several comes back with the boxes he had checked; another choice of them returns to the review.
+    await s.b.clock.advance(SETTLE_MS);
+    expect(m.changeAnswer(2)).toBe(true);
+    expect([shows(m)[1], s.b.session.checks.checked(m.view.get().screen!.item)]).toEqual(["Question 2 of 3", ["1", "3"]]);
+    await s.b.clock.advance(SETTLE_MS);
+    m.toggleOption("1");
+    await m.submitChecked();
+    expect(m.view.get().whole?.review?.map((row) => row.said)).toEqual(["Slate grey", "Tape measure", WORDS]);
+    // A typed answer's question comes back with his words for its field to open on.
+    await s.b.clock.advance(SETTLE_MS);
+    expect([m.changeAnswer(3), m.keptWords()]).toEqual([true, WORDS]);
+    await s.b.clock.advance(SETTLE_MS);
+    expect([m.answerWords("Shelf nine"), m.view.get().whole?.review?.[2]?.said, m.keptWords()]).toEqual([null, "Shelf nine", ""]);
+    // No question that the review lists no answer of his for.
+    await s.b.clock.advance(SETTLE_MS);
+    expect([m.changeAnswer(0), m.changeAnswer(4), shows(m)[1]]).toEqual([false, false, "Review"]);
+    m.close(); await settle();
+  });
+
+  it("leavingAHalfAnsweredFormAndComingBackResumesAtTheFirstQuestionWithoutAnAnswer", async () => {
+    const s = await staged(), m = await opened(s);
+    await m.tapOption("2");
+    await s.b.clock.advance(SETTLE_MS);
+    m.skip();
+    expect(m.view.get().id).toBe(POLL);
+    await s.b.clock.advance(SETTLE_MS);
+    m.previous();
+    expect(shows(m)).toEqual([s.form.id, "Question 2 of 3", TOOLS, "options", "2"]);
+    m.close();
+    // And on another pass of the same session, as from its row.
+    const again = await opened(s);
+    expect([shows(again)[1], s.b.session.forms.stand(s.form)?.answers.get(1)]).toEqual(["Question 2 of 3", { choice: "2" }]);
+    again.close(); await settle();
+  });
+});
+
+describe("Submit (points 5 and 10)", () => {
+  it("isOneWriteOfTheVectorsBodyAndTheScreenGoesOnAtThePress", async () => {
+    const s = await staged(), m = await opened(s);
+    await answeredAll(s, m);
+    let open: () => void = () => undefined;
+    const answered = new Promise<void>((resolve) => { open = resolve; });
+    s.b.f.on("POST", s.path, () => answered.then(() => held(s)));
+    const submitting = m.tapOption("1");
+    // At the press, hera not yet heard from: the list's top row that is left shows, and the strip says the write, with its Undo.
+    expect([m.view.get().id, m.view.get().whole, m.view.get().closedOut]).toEqual([POLL, null, false]);
+    expect(s.b.session.flow.strip.get()).toMatchObject({ text: SUBMITTING, undoable: true, target: s.form.id });
+    expect(s.b.session.local.get().sendingLines.get(s.form.id)).toBe("Sending answers");
+    open();
+    expect(await submitting).toEqual({ type: "held", holdId: H });
+    // One write, and its body is the vector file's but for the id and the moment, which are the press's own.
+    const sent = bodiesTo(s.b.f, s.path), expected = formVector("claude").write;
+    expect(sent).toHaveLength(1);
+    expect([/^[0-9a-f-]{36}$/.test(String(sent[0]?.["answer_id"])), sent[0]?.["given_at"]]).toEqual([true, formatWireTime(s.b.clock.now())]);
+    expect({ ...sent[0], answer_id: expected?.["answer_id"], given_at: expected?.["given_at"] }).toEqual(expected);
+    // One record of the time log for the form, as answered, with no option's key.
+    await settle();
+    expect((await logged(s.b)).filter((record) => record.item_id === s.form.id).map((record) => [record.outcome, record.key, record.path])).toEqual([["answered", null, "screen"]]);
+    m.close(); await settle();
+  });
+
+  it("theSubmitOfALoneFormLeavesNoPaneWaitingForANextQuestion", async () => {
+    const s = await staged(), m = await opened(s);
+    await answeredAll(s, m);
+    // The form is the Inbox's one row: the poll under it is answered elsewhere.
+    const gone = s.b.session.stream.rows.filter((row) => row.id !== s.form.id).map((row): Item => ({ ...row, rev: row.rev + 1, stream: null, state: "answered" }));
+    await s.b.session.changed(change({ items: gone.map((one) => one.id), snapshots: gone }));
+    await settle();
+    m.refresh();
+    expect([gone.length > 0, s.b.session.stream.orderedIds]).toEqual([true, [s.form.id]]);
+    s.b.f.on("POST", s.path, held(s));
+    await m.tapOption("1");
+    // The pass ended at his Submit, and the pane waits for nothing: no next question of the form is to come, as one comes of a form's step (`awaits`).
+    const view = m.view.get();
+    expect([view.id, view.closedOut, view.awaits, view.unasked]).toEqual([null, true, false, false]);
+    m.close(); await settle();
+  });
+
+  // The design's review focus 6.
+  it("undoInsideTheHoldGivesTheFormBackAtItsReviewWithHisAnswers", async () => {
+    const s = await staged(), m = await opened(s);
+    await answeredAll(s, m);
+    s.b.f.on("POST", s.path, held(s));
+    await m.tapOption("1");
+    const answerId = String(bodiesTo(s.b.f, s.path)[0]?.["answer_id"]);
+    // hera holds it: the item is out of the stream meanwhile.
+    await s.b.session.changed(change({ items: [s.form.id], snapshots: [withAnswer(s, 2, "held", null, answerId, { state: "held", code: "form", text: SUBMITTING })] }));
+    expect(m.view.get().id).toBe(POLL);
+    s.b.f.on("DELETE", holdOf(H), { status: 200, json: { hold_id: H, state: "cancelled", op: "answer", target: s.form.id } });
+    expect(await m.undo()).toEqual({ type: "undone" });
+    await s.b.session.changed(change({ items: [s.form.id], snapshots: [withAnswer(s, 3, "open", "blocking", answerId, { state: "cancelled", code: null, text: "Undone" })] }));
+    m.refresh();
+    await settle();
+    // The pass is back on the form, at its review, with what he chose; nothing more was sent.
+    expect(shows(m)).toEqual([s.form.id, "Review", "Submit these answers?", "options", "review"]);
+    expect([m.view.get().whole?.review?.map((row) => row.said), sentTo(s.b.f, "POST", s.path).length]).toEqual([["Barn red", "Hammer, Tape measure", WORDS], 1]);
+    // And it is his to submit again, under another id.
+    await s.b.clock.advance(SETTLE_MS);
+    await m.tapOption("1");
+    const again = bodiesTo(s.b.f, s.path);
+    expect([again.length, again[1]?.["answer_id"] !== answerId, again[1]?.["form"]]).toEqual([2, true, again[0]?.["form"]]);
+    m.close(); await settle();
+  });
+
+  it("aRefusalThatNamesAQuestionOpensTheFormThereWithHisAnswersKept", async () => {
+    const s = await staged(), m = await opened(s);
+    await answeredAll(s, m);
+    s.b.f.on("POST", s.path, { status: 422, json: { error: { code: "invalid_choice", reason: "Not an option of this question.", args: { question: 2 }, retry_after_s: null } } });
+    expect(await m.tapOption("1")).toEqual({ type: "refused", line: "Not an option of this question.", code: "invalid_choice", question: 2 });
+    // The item is a row again, as after any refused answer (J100), and the strip says that the answers were not sent.
+    expect([s.b.session.stream.orderedIds.includes(s.form.id), s.b.session.flow.strip.get()?.text]).toEqual([true, "Not sent \u00B7 answers \u00B7 shed-notes \u00B7 Not an option of this question."]);
+    m.close();
+    // Opened again, its screen asks the question hera named, the boxes as he had them; answering it returns to the review, the other answers standing.
+    const again = await opened(s);
+    expect([shows(again)[1], s.b.session.checks.checked(again.view.get().screen!.item)]).toEqual(["Question 2 of 3", ["1", "3"]]);
+    again.toggleOption("3");
+    await again.submitChecked();
+    expect(again.view.get().whole?.review?.map((row) => row.said)).toEqual(["Barn red", "Hammer", WORDS]);
+    again.close(); await settle();
+  });
+
+  it("hisAnswersAreLetGoWhereHeraSaysTheItemChangedIsGoneIsAnsweredOrTakesNoSuchAnswerAndKeptOtherwise", async () => {
+    const outcomes: [number, string, boolean][] = [[409, "item_changed", false], [404, "not_found", false], [409, "already_answered", false], [409, "not_answerable", false],
+      [503, "session_working", true], [429, "rate_limited", true], [422, "secret_text", true]];
+    for (const [status, code, kept] of outcomes) {
+      const s = await staged(), m = await opened(s);
+      await answeredAll(s, m);
+      s.b.f.on("POST", s.path, { status, json: refusal(code, "hera's line for " + code) });
+      const result = await m.tapOption("1");
+      expect(result?.type, code).toBe("refused");
+      expect(s.b.session.forms.stand(s.form)?.answers.size, code).toBe(kept ? 3 : 0);
+      m.close(); await settle();
+    }
+    // `not_answerable` of one answer, with its question, lets them go too (A4).
+    const s = await staged(), m = await opened(s);
+    await answeredAll(s, m);
+    s.b.f.on("POST", s.path, { status: 409, json: { error: { code: "not_answerable", reason: "This question takes no typed answer.", args: { question: 3 }, retry_after_s: null } } });
+    await m.tapOption("1");
+    expect(s.b.session.forms.stand(s.form)).toEqual({ question: 1, answers: new Map() });
+    m.close(); await settle();
+  });
+
+  it("atMalformedTheItemIsAnsweredAStepAtATimeForTheRestOfTheSession", async () => {
+    const s = await staged(), m = await opened(s);
+    await answeredAll(s, m);
+    s.b.f.on("POST", s.path, { status: 400, json: refusal("malformed", "Could not read the request.") });
+    expect(await m.tapOption("1")).toEqual({ type: "refused", line: "Could not read the request.", code: "malformed" });
+    m.close();
+    // The screen draws the item's own step, as hera has it, and a tap is one answer of one step, as before.
+    const again = await opened(s);
+    expect([shows(again), again.view.get().whole, "whole" in optionsBar(again)]).toEqual([[s.form.id, "Question 1 of 3", PAINT, "options", null], null, false]);
+    s.b.f.on("POST", s.path, held(s));
+    expect((await again.tapOption("2"))?.type).toBe("held");
+    const step = bodiesTo(s.b.f, s.path).at(-1) ?? {};
+    expect([step["choice"], "form" in step, again.view.get().id]).toEqual(["2", false, POLL]);
+    again.close(); await settle();
+  });
+});
+
+describe("keys and risk (point 7; S6.7)", () => {
+  it("aDigitChoosesALocalAnswerAndReturnSubmitsARoutineForm", async () => {
+    const s = await staged(), m = await opened(s);
+    expect(await m.key({ type: "choose", index: 1 })).toBeNull();
+    expect([shows(m)[1], s.b.session.forms.stand(s.form)?.answers.get(1)]).toEqual(["Question 2 of 3", { choice: "2" }]);
+    await s.b.clock.advance(SETTLE_MS);
+    // On the boxes a digit checks its box, and the keyboard's send key is their Next.
+    await m.key({ type: "choose", index: 0 });
+    await m.key({ type: "choose", index: 2 });
+    await m.submitChecked("keyboard");
+    await s.b.clock.advance(SETTLE_MS);
+    await m.key({ type: "choose", index: 3 });
+    expect([shows(m)[1], m.view.get().whole?.returns, m.view.get().armedKey]).toEqual(["Review", true, null]);
+    await s.b.clock.advance(SETTLE_MS);
+    // At the review a digit presses nothing; Return submits, by the keyboard's path.
+    expect([await m.key({ type: "choose", index: 0 }), sentTo(s.b.f, "POST", s.path).length]).toEqual([null, 0]);
+    s.b.f.on("POST", s.path, held(s));
+    expect(await m.key({ type: "confirm" })).toEqual({ type: "held", holdId: H });
+    const sent = bodiesTo(s.b.f, s.path)[0] ?? {};
+    expect([sent["path"], (sent["form"] as { answers: unknown[] }).answers, m.view.get().id]).toEqual(["keyboard", [{ choice: "2" }, { choices: ["1", "3"] }, { choice: "4" }], POLL]);
+    await settle();
+    expect((await logged(s.b)).filter((record) => record.item_id === s.form.id).map((record) => [record.outcome, record.key, record.path])).toEqual([["answered", null, "keyboard"]]);
+    m.close(); await settle();
+  });
+
+  it("aProtectedQuestionIsChosenByAKeyAndItsFormIsSubmittedByHisPressAlone", async () => {
+    const s = await staged("pi"), m = await opened(s);
+    // The question is protected: its options are drawn so, and a key chooses all the same, arming nothing: nothing is sent.
+    expect([optionsBar(m).armed, m.view.get().screen?.item.risk.level]).toEqual([true, "protected"]);
+    expect(await m.key({ type: "choose", index: 0 })).toBeNull();
+    expect([shows(m)[1], m.view.get().armedKey, m.view.get().whole?.returns, optionsBar(m).armed, sentTo(s.b.f, "POST", s.path).length]).toEqual(["Review", null, false, true, 0]);
+    await s.b.clock.advance(SETTLE_MS);
+    // No key submits it, and none arms its Submit.
+    for (const action of [{ type: "confirm" }, { type: "choose", index: 0 }, { type: "yes" }] as const) expect(await m.key(action), action.type).toBeNull();
+    expect([m.view.get().armedKey, sentTo(s.b.f, "POST", s.path).length]).toEqual([null, 0]);
+    // His press on the screen does, as the vector's write.
+    s.b.f.on("POST", s.path, { status: 202, json: { hold_id: H, due_at: formatWireTime(s.b.clock.now() + 3000), op: "answer", target: s.form.id, answer_id: null, message_id: null,
+      replayed: false, receipt: null } });
+    expect((await m.tapOption("1"))?.type).toBe("held");
+    const sent = bodiesTo(s.b.f, s.path)[0] ?? {}, expected = formVector("pi").write;
+    expect({ ...sent, answer_id: expected?.["answer_id"], given_at: expected?.["given_at"] }).toEqual(expected);
+    m.close(); await settle();
+  });
+});
+
+describe("memory only (point 6; A7)", () => {
+  it("nothingOfHisAnswersReachesAStoreAndAPurgeLeavesAPersonalFormsAnswers", async () => {
+    const s = await staged(), m = await opened(s);
+    await answeredAll(s, m);
+    await settle();
+    // His typed words are in no store of the device, the drafts' among them, and no draft of the item is kept by the flow.
+    for (const name of STORES) expect(JSON.stringify(await recordsOf(s.b.db, name)).includes("by the window"), name).toBe(false);
+    expect([await recordsOf(s.b.db, "drafts"), s.b.session.flow.sheetDrafts.get().size]).toEqual([[], 0]);
+    // The field of a typed answer to a local question is a value of its own that keeps nothing with the flow.
+    const words = formWords(() => m.view.get().shown, "", () => null);
+    words.type("half a thought");
+    expect([words.state.get().text, s.b.session.flow.sheetDrafts.get().size, await recordsOf(s.b.db, "drafts"), words.hint]).toEqual(["half a thought", 0, [], L.oneLineHintTyped]);
+    // A purge of Positron text, as at every hide of the page, leaves a personal form's answers: the form stands at its review, as he left it
+    // (the coordinator's ruling of 2026-12-14: a phone's page is hidden at each switch of apps).
+    s.b.session.setVisible(false);
+    s.b.session.setVisible(true);
+    m.refresh();
+    await settle();
+    expect([shows(m)[1], s.b.session.forms.stand(s.form)?.answers.size, m.view.get().whole?.review?.map((row) => row.said)]).toEqual(["Review", 3, ["Barn red", "Hammer, Tape measure", WORDS]]);
+    // And still nothing of them is in a store.
+    for (const name of STORES) expect(JSON.stringify(await recordsOf(s.b.db, name)).includes("by the window"), name).toBe(false);
+    m.close(); await settle();
+  });
+
+  it("theTabDoesNotReloadByItselfOverAnswersHeHasNotSubmitted", async () => {
+    const s = await staged(), m = await opened(s);
+    const screen = { route: "item", overRoot: false, sheetOpen: false } as const;
+    expect((await s.b.session.loses(screen)).composerHasText).toBe(false);
+    await m.tapOption("2");
+    // One answer kept, which no store holds: a reload would lose it, as it would a text he began.
+    expect([s.b.session.forms.any(), (await s.b.session.loses(screen)).composerHasText]).toEqual([true, true]);
+    s.b.session.forms.forget(s.form.id);
+    expect([s.b.session.forms.any(), (await s.b.session.loses(screen)).composerHasText]).toEqual([false, false]);
+    m.close(); await settle();
+  });
+
+  it("theAnswersOfAFormThatHasLeftTheStreamForGoodAreLetGoAndNotWhileHisOwnWriteHasItOut", async () => {
+    const s = await staged(), m = await opened(s);
+    await answeredAll(s, m);
+    m.close();
+    const kept = (): number | undefined => s.b.session.forms.stand(s.form)?.answers.size;
+    const A = "3f2b8c1d-6a4e-4f7b-9c0d-5e1a2b3c4d5e";
+    // Held, on its way, and kept to be tried again: hera has the item out of the stream, and his answers stand for its coming back.
+    for (const [rev, now] of [[2, "held"], [3, "sending"], [4, "delivering"]] as const) {
+      await s.b.session.changed(change({ items: [s.form.id], snapshots: [withAnswer(s, rev, now, null, A, { state: now === "delivering" ? "retrying" : now, code: null, text: "On its way" })] }));
+      expect(kept(), now).toBe(3);
+    }
+    // Recorded: the item is closed, at its review, and nothing of what he answered lingers.
+    const closed = { ...withAnswer(s, 5, "answered", null, A, { state: "recorded", code: null, text: "Recorded" }), form: { step: 4, steps: 4, review: true, questions: null } };
+    await s.b.session.changed(change({ items: [s.form.id], snapshots: [closed] }));
+    expect([kept(), s.b.session.forms.any()]).toEqual([0, false]);
+    // And so for a form that left by another hand while he had answered some of it: answered at its terminal.
+    const again = await staged(), other = await opened(again);
+    await other.tapOption("2");
+    other.close();
+    await again.b.session.changed(change({ items: [again.form.id], snapshots: [{ ...again.form, rev: 2, seq: again.form.seq + 2, state: "resolved_elsewhere", stream: null }] }));
+    expect([again.b.session.forms.stand(again.form)?.answers.size, again.b.session.forms.any()]).toEqual([0, false]);
+    await settle();
+  });
+
+  it("aSessionAnewHoldsNoneOfThem", async () => {
+    const s = await staged(), m = await opened(s);
+    await m.tapOption("2");
+    m.close();
+    await s.b.session.close();
+    // The pairing's end takes them, a personal form's too, which a purge leaves; and a page loaded anew has a session of its own, with nothing kept.
+    expect(s.b.session.forms.stand(s.form)).toEqual({ question: 1, answers: new Map() });
+    const fresh = await staged();
+    expect(fresh.b.session.forms.stand(fresh.form)).toEqual({ question: 1, answers: new Map() });
+    await settle();
+  });
+});
+
+describe("offline (point 9)", () => {
+  it("submitIsRefusedWithTheOfflineLineAndNothingWaitsInTheOutbox", async () => {
+    const s = await staged(), m = await opened(s);
+    await answeredAll(s, m);
+    state.live = false;
+    s.b.session.connectionChanged("backoff", CONNECTION);
+    m.refresh();
+    await s.b.clock.advance(SETTLE_MS);
+    // The review says that Submit waits in no outbox; a question says nothing of the outbox, since nothing of it is sent.
+    expect([shows(m)[1], m.view.get().screen?.offlineLine]).toEqual(["Review", "Offline: answer it when hera is reachable."]);
+    expect(await m.tapOption("1")).toEqual({ type: "refused", line: "Offline: answer it when hera is reachable." });
+    expect([shows(m)[1], sentTo(s.b.f, "POST", s.path), await recordsOf(s.b.db, "outbox"), [...s.b.session.local.get().queued], s.b.session.forms.stand(s.form)?.answers.size])
+      .toEqual(["Review", [], [], [], 3]);
+    await s.b.clock.advance(SETTLE_MS);
+    expect(m.changeAnswer(1)).toBe(true);
+    expect([shows(m)[1], m.view.get().screen?.offlineLine]).toEqual(["Question 1 of 3", null]);
+    m.close(); await settle();
+  });
+});
+
+describe("where the screen draws the item's own fields (point 11; A1's last)", () => {
+  // The design's review focus 8.
+  it("aFormWithoutQuestionsIsAnsweredAStepAtATimeAsBefore", async () => {
+    const stepwise = (of: Item): Item => ({ ...of, form: { ...(of.form as Form), questions: null } });
+    const s = await staged("claude", { given: stepwise(formItem("claude", "event")), whole: stepwise(formItem("claude", "whole")) });
+    const m = await opened(s);
+    expect([shows(m), m.view.get().whole, "whole" in optionsBar(m)]).toEqual([[s.form.id, "Question 1 of 3", PAINT, "options", null], null, false]);
+    // Its context is the step's own, with the list of the answers so far.
+    expect(m.view.get().screen?.content.context?.includes("All 3 questions")).toBe(true);
+    s.b.f.on("POST", s.path, held(s));
+    expect(await m.tapOption("2")).toEqual({ type: "held", holdId: H });
+    const sent = bodiesTo(s.b.f, s.path);
+    expect([sent.length, sent[0]?.["choice"], "form" in (sent[0] ?? {}), m.view.get().id, s.b.session.flow.strip.get()?.text])
+      .toEqual([1, "2", false, POLL, "Chosen Barn red \u00B7 question 1 of 3 \u00B7 shed-notes \u00B7 Undo"]);
+    m.close(); await settle();
+  });
+
+  it("underTheLineThatItNeedsThePaneOrWithNoAnswerToOfferItDrawsWhatItDrewBefore", async () => {
+    // hera's mark: the item needs the pane, and its questions' options are all disabled.
+    const marked = (of: Item): Item => ({ ...of, marks: { ...of.marks, needs_pane: "Answer at the terminal: shed-notes on hera" } });
+    let s = await staged("claude", { given: marked(formItem("claude", "event")), whole: marked(formItem("claude", "whole")) });
+    let m = await opened(s);
+    expect([shows(m), m.view.get().whole]).toEqual([[s.form.id, "Question 1 of 3", PAINT, "needsPane", null], null]);
+    m.close();
+    // A closed route: the item's own options are disabled and it takes no words; nothing is offered, and the screen asks nothing itself.
+    const closed = (of: Item): Item => ({ ...of, options: (of.options ?? []).map((option) => ({ ...option, enabled: false, disabled_reason: "The session's dialog is closed" })),
+      escapes: { ...of.escapes, reply: { enabled: false, via: null, reason: "The session's dialog is closed" } } });
+    s = await staged("claude", { given: closed(formItem("claude", "event")), whole: closed(formItem("claude", "whole")) });
+    m = await opened(s);
+    expect([shows(m), m.view.get().whole, "whole" in optionsBar(m), await m.tapOption("2"), s.b.session.forms.stand(s.form)?.answers.size])
+      .toEqual([[s.form.id, "Question 1 of 3", PAINT, "options", null], null, false, null, 0]);
+    m.close(); await settle();
+  });
+
+  it("aFormThatChangesUnderHimKeepsTheQuestionHeWasReadingUnderTheLineThatItChangedAndThenBeginsAgain", async () => {
+    const s = await staged(), m = await opened(s);
+    await m.tapOption("2");
+    await s.b.clock.advance(SETTLE_MS);
+    expect(shows(m)[1]).toBe("Question 2 of 3");
+    // The dialog went on at the terminal: hera serves the form at its second step, the first question answered there, under another digest.
+    const moved = (of: Item): Item => {
+      const form = of.form as Form, questions = form.questions ?? [];
+      return { ...of, rev: 4, seq: of.seq + 4, ask: TOOLS, options: questions[1]?.options ?? [], select: "many", display_digest: "4".repeat(64),
+        form: { ...form, step: 2, questions: questions.map((question, at) => (at === 0 ? { ...question, done: true, answered: "Slate grey" } : question)) } };
+    };
+    s.b.f.on("GET", wholeOf(s.form.id), served(moved(formItem("claude", "whole"))));
+    await s.b.session.changed(change({ items: [s.form.id], snapshots: [moved(s.form)] }));
+    m.refresh();
+    await settle();
+    // The question he was reading stays, under the bar that says the item changed, its options kept inert; no press is taken as an answer.
+    const view = m.view.get();
+    expect([view.screen?.bar.type, view.screen?.content.question, view.screen?.content.step, view.kept?.seen, view.kept?.bar.type]).toEqual(["changed", TOOLS, "Question 2 of 3", true, "options"]);
+    expect([m.toggleOption("1"), await m.submitChecked(), m.answerWords("words")]).toEqual([false, null, L.notTaken]);
+    // He takes the new version: his answer was of the form as it stood, and is let go; the passing line says so, and the form asks from its step.
+    m.takeNewVersion();
+    await settle();
+    expect([shows(m), s.b.session.line.get(), s.b.session.forms.stand(moved(s.form))?.answers.size]).toEqual([[s.form.id, "Question 2 of 3", TOOLS, "options", "2"], "The form changed: answer it again.", 0]);
+    expect(m.view.get().whole).toEqual({ question: 2, review: null, returns: false });
+    m.close(); await settle();
+  });
+});
+
+// The design's review focus 7.
+describe("a Positron form (A7)", () => {
+  it("isAskedOnceItIsReadWholeAndNothingOfItIsStored", async () => {
+    const s = await staged("positron");
+    const words = questionWords(formVector("positron").whole);
+    // As the stream holds it: withheld, no questions. Its screen waits for its text, and the session's snapshot stays without a question.
+    expect([s.b.session.stored(s.form.id)?.withheld, s.b.session.stored(s.form.id)?.form?.questions]).toEqual([true, null]);
+    const m = await opened(s);
+    // Read whole, in memory, it is asked as any form.
+    expect(shows(m)).toEqual([s.form.id, "Question 1 of 3", PAINT, "options", "1"]);
+    await answeredAll(s, m);
+    expect(shows(m)[1]).toBe("Review");
+    await settle();
+    // No store of the device holds a word of its questions or of his answer, and the session's snapshot none.
+    for (const name of STORES) {
+      const stored = JSON.stringify(await recordsOf(s.b.db, name));
+      for (const word of [...words, "by the window"]) expect(stored.includes(word), name + ": " + word).toBe(false);
+    }
+    expect(JSON.stringify(s.b.session.stored(s.form.id)).includes("garden shed")).toBe(false);
+    // At a purge its text goes, and what he answered with it: the screen waits for the text again.
+    s.b.session.purge();
+    m.refresh();
+    expect([m.view.get().screen?.bar.type, m.view.get().whole, m.view.get().shown, s.b.session.forms.stand(formItem("positron", "whole"))?.answers.size]).toEqual(["loading", null, null, 0]);
+    m.close(); await settle();
+  });
+
+  // The review of this work, finding 1: under the line that the item changed the screen keeps the question it asked, and drew it again
+  // after a purge, with its words.
+  it("underTheLineThatItChangedNothingOfItStandsOnScreenAfterAPurge", async () => {
+    for (const at of ["a question", "the review"] as const) {
+      const s = await staged("positron"), m = await opened(s);
+      const words = [...questionWords(formVector("positron").whole), "by the window"];
+      if (at === "the review") await answeredAll(s, m);
+      else await m.tapOption("2");
+      expect(shows(m)[1], at).toBe(at === "the review" ? "Review" : "Question 2 of 3");
+      // Its digest changes under him, as at a step taken at the terminal: the question he was reading stays, under the bar that says so.
+      await s.b.session.changed(change({ items: [s.form.id], snapshots: [{ ...s.form, rev: 7, seq: s.form.seq + 7, display_digest: "7".repeat(64) }] }));
+      m.refresh();
+      const changed = m.view.get();
+      expect([changed.screen?.bar.type, changed.screen?.content.question, changed.whole !== null], at).toEqual(["changed", at === "the review" ? "Submit these answers?" : TOOLS, true]);
+      expect(words.some((word) => JSON.stringify(changed).includes(word)), at).toBe(true);
+      // The page is hidden: the purge takes the question, its options, its context and his answers from the view, and they do not come back with the page.
+      s.b.session.setVisible(false);
+      m.refresh();
+      s.b.session.setVisible(true);
+      m.refresh();
+      await settle();
+      const purged = m.view.get(), drawn = JSON.stringify(purged);
+      expect([purged.screen?.content.question ?? null, purged.whole, purged.kept, purged.shown], at).toEqual([null, null, null, null]);
+      for (const word of words) expect(drawn.includes(word), at + ": " + word).toBe(false);
+      expect(s.b.session.forms.any(), at).toBe(false);
+      m.close(); await settle();
+    }
+  });
+});
+
+// The review of this work, finding 2: the rest time of answers that come back by themselves held on a whole form too.
+describe("a form whose host comes back", () => {
+  it("itsFirstQuestionWaitsTheRestTimeAsAnyAnswersThatComeByThemselves", async () => {
+    const s = await staged(), hosts = (reachable: boolean) => change({ health: decodeHealth(parseJson(JSON.stringify({ hosts: [
+      { host: "hera", reachable, since: "2026-11-07T22:10:00.000Z", open_items: 2, blocking_items: 2 }] }))) });
+    await s.b.session.changed(hosts(false));
+    const m = await opened(s);
+    expect([m.view.get().screen?.bar.type, m.view.get().whole]).toEqual(["unreachable", null]);
+    // The host is back, by hera's word: the form's first question is drawn where her line stood, by no press of his.
+    await s.b.session.changed(hosts(true));
+    m.refresh();
+    expect([shows(m)[1], m.view.get().waits]).toEqual(["Question 1 of 3", true]);
+    expect(SETTLE_MS < REST_MS).toBe(true);
+    await s.b.clock.advance(SETTLE_MS);
+    expect([m.view.get().waits, await m.tapOption("2"), shows(m)[1]]).toEqual([true, null, "Question 1 of 3"]);
+    await s.b.clock.advance(REST_MS - SETTLE_MS);
+    expect(m.view.get().waits).toBe(false);
+    await m.tapOption("2");
+    expect(shows(m)[1]).toBe("Question 2 of 3");
+    m.close(); await settle();
+  });
+});
+
+describe("a sheet over a question is that question's", () => {
+  it("itGoesWhenTheScreenAsksAnotherQuestionOfTheForm", async () => {
+    const s = await staged(), m = await opened(s);
+    const over = new ItemOver<string>(s.b.session.purges);
+    const sheet = formWords(() => m.view.get().shown, "", (text) => m.answerWords(text));
+    expect(over.open(m.view.get(), { kind: "reply", text: sheet, local: true }, "the Reply")).toBe(true);
+    expect([over.drawn(m.view.get(), false).sheet?.at, formPlace(m.view.get())]).toEqual(["1", "1"]);
+    sheet.type("Ochre");
+    await sheet.send();
+    // His words are the question's answer, the sheet has ended, and the second question's screen draws none.
+    expect([sheet.state.get().closed, shows(m)[1], s.b.session.forms.stand(s.form)?.answers.get(1), over.drawn(m.view.get(), false).sheet]).toEqual(["sent", "Question 2 of 3", { text: "Ochre" }, null]);
+    // By the rule itself: a sheet opened at one place of the form stands at no other, and one that names no place on no form's own screen.
+    const at = (question: number | null): ItemView => ({ ...m.view.get(), whole: { question, review: null, returns: false } });
+    const open = { kind: "reply" as const, itemId: s.form.id };
+    expect([sheetStands({ ...open, at: "2" }, at(2), false), sheetStands({ ...open, at: "2" }, at(3), false), sheetStands({ ...open, at: "3" }, at(null), false),
+      sheetStands(open, at(2), false), sheetStands({ kind: "reply", itemId: s.form.id, at: "review" }, at(null), false)]).toEqual([true, false, false, false, true]);
+    expect([formPlace(null), formPlace({ ...m.view.get(), whole: null }), stepItem(s.form, 2)?.ask]).toEqual([null, null, TOOLS]);
+    over.gone();
+    m.close(); await settle();
+  });
+});

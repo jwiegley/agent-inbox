@@ -95,6 +95,15 @@ def answer_key(answer: dict | None) -> str | None:
     return ", ".join(choices) if choices else answer.get("choice")
 
 
+def answers_whole(item: dict) -> bool:
+    """Whether the answer that `item` holds is the one write that answers its form whole (C8.30): an answer of the
+    app's to a form, which names no option and carries no word. Its answers are its write's own, kept with the
+    write until they are entered, and never the item's (C1.2)."""
+    answer = item.get("answer")
+    return (item.get("form") is not None and answer is not None and answer.get("by") == "app"
+            and answer.get("choice") is None and not answer.get("choices") and answer.get("text") is None)
+
+
 def display_doc(item: dict) -> dict:
     """The object C5.1 takes the digest over, built from the item as it stands. A withheld item has lost the words
     the digest covers, so it has no such object (a ValueError): its digest is the one stored beside it."""
@@ -119,6 +128,30 @@ def display_doc(item: dict) -> dict:
 def display_digest(item: dict) -> str:
     """C5.1: the SHA-256, as 64 lowercase hex, of the canonical JSON of the item's display doc."""
     return sha256_hex(canonical_json(display_doc(item)))
+
+
+def form_doc(item: dict) -> dict:
+    """The object that the digest of a form answered whole is taken over (C8.30), built from the item as it stands:
+    every question of `form.questions` in order, each its `ask`, its options' keys and labels, every option in
+    order, a disabled one too, its `select` and its `typed`. An item that says no questions has no such object (a
+    ValueError): a form that is answered a step at a time, a form at its review, an item that is no form, and a
+    withheld item, which has lost them."""
+    questions = (item.get("form") or {}).get("questions")
+    if item["withheld"] or questions is None:
+        raise ValueError(f"{item['id']} says no questions of a form")
+    return {
+        "v": 1,
+        "id": item["id"],
+        "questions": [{"ask": question["ask"],
+                       "options": [{"key": o["key"], "label": o["label"]} for o in question["options"]],
+                       "select": question["select"], "typed": question["typed"]} for question in questions],
+    }
+
+
+def form_digest(item: dict) -> str:
+    """C8.30: the SHA-256, as 64 lowercase hex, of the canonical JSON of the item's form doc. It is served nowhere:
+    the page takes it over the questions that it drew, and a write of the whole form names it."""
+    return sha256_hex(canonical_json(form_doc(item)))
 
 
 def tag_of(item_id: str, key: bytes) -> str:
@@ -150,7 +183,8 @@ def summary_group(key: bytes) -> str:
 def withhold(item: dict) -> dict:
     """The item with C1.6's text set removed and `withheld` set: the form C1.6 gives a Positron item wherever it is
     pushed or listed. What remains is ids, hashes and the fields that are not words, `display_digest` and `tag`
-    among them. It is a copy; the item keeps its text."""
+    among them. The questions of a form answered whole are words, and go: `form.questions` is null (C8.30). It is
+    a copy; the item keeps its text."""
     out = copy.deepcopy(item)
     out["withheld"] = True
     for key in ("ask", "context", "options", "default", "command"):
@@ -162,6 +196,8 @@ def withhold(item: dict) -> dict:
         out["answer"].update(text=None, condition=None)
     if out["chat"] is not None:
         out["chat"].update(live_line=None, quick_replies=[])
+    if out["form"] is not None and out["form"].get("questions") is not None:
+        out["form"]["questions"] = None  # every question's words (C8.30); the form's steps are numbers, and stay
     return out
 
 
@@ -172,9 +208,18 @@ def withhold_message(message: dict) -> dict:
     return out
 
 
+def contextless(item: dict) -> dict:
+    """The item with no context, as a copy: its own left out, and that of each question of a form that says its
+    questions (C8.30). Only the read of one item whole serves a context (C3.2)."""
+    out = copy.deepcopy(item)
+    out["context"] = None
+    for question in (out["form"] or {}).get("questions") or ():
+        question["context"] = None
+    return out
+
+
 def snapshot(item: dict) -> dict:
-    """The form of an item that an event carries (C2.1): the context left out and, for a Positron item, the text
-    set as well (C1.6). The item itself is left as it was."""
-    snap = copy.deepcopy(item)
-    snap["context"] = None
+    """The form of an item that an event carries (C2.1): the context left out, a form's questions' too
+    (`contextless`), and, for a Positron item, the text set as well (C1.6). The item itself is left as it was."""
+    snap = contextless(item)
     return withhold(snap) if snap["positron"] else snap

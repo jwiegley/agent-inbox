@@ -466,7 +466,7 @@ describe("what scrolls: the header, the context and the Options block (S6.2)", (
     // The review of a form: every question with its answer, plainly, as a list.
     const answers = "**All 2 questions**\n\n1. Which lanes should the evaluation cover? **All lanes**\n2. Which records should the evaluation keep? **Failures only**";
     const review = expand(Context({ screen: screenOf(item("c17-poll", { ask: "Submit these answers?", context: answers, context_format: "markdown",
-      form: { step: 3, steps: 3, review: true } })), timeZone: "UTC", origin: ORIGIN, onSession: null }));
+      form: { step: 3, steps: 3, review: true, questions: null } })), timeZone: "UTC", origin: ORIGIN, onSession: null }));
     const listed = byTestId(review, "item-context");
     expect([textOf(byTestId(review, "panel-question")), (listed.children as El[]).map((el) => el.tag), all([listed], (el) => el.tag === "li").map(textOf),
       all([listed], (el) => el.tag === "strong").map(textOf)]).toEqual(["Submit these answers?", ["p", "ul"],
@@ -630,7 +630,7 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
       "Deletes build/", "No deadline. The session waits."]);
     // The proposal's slot holds nothing; a line with a deadline is in the attention's colour, beside its words.
     expect([byTestId([panel], "panel-proposal").children, byTestId([panel], "panel-default").props["data-tone"]]).toEqual([[], undefined]);
-    const due = expand(Panel({ screen: screenOf(item("c17-poll", { deadline: "2026-11-07T23:00:00.000Z", form: { step: 2, steps: 3, review: false } })),
+    const due = expand(Panel({ screen: screenOf(item("c17-poll", { deadline: "2026-11-07T23:00:00.000Z", form: { step: 2, steps: 3, review: false, questions: null } })),
       armedKey: null, contextOffered: false, contextFront: false, busy: false, collapsed: null, actions }));
     expect([byTestId(due, "panel-default").props["data-tone"], textOf(byTestId(due, "panel-default")), textOf(byTestId(due, "panel-step"))]).toEqual(
       ["attention", "Deadline 23:00 \u00B7 in 39 min", "Question 2 of 2"]);
@@ -649,7 +649,7 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
       (expand(Panel({ screen, armedKey: null, contextOffered: false, contextFront: false, busy: false, collapsed, actions })) as [El])[0];
     const parts = (panel: El): unknown[] => (panel.children as El[]).map((el) => el.props["data-testid"]);
     // A routine poll with a deadline and a step: whole, the panel has them; collapsed, its question's one line and the bar.
-    const poll = screenOf(item("c17-poll", { deadline: "2026-11-07T23:00:00.000Z", form: { step: 2, steps: 3, review: false } }));
+    const poll = screenOf(item("c17-poll", { deadline: "2026-11-07T23:00:00.000Z", form: { step: 2, steps: 3, review: false, questions: null } }));
     expect(parts(drawPanel(poll, null))).toEqual(["panel-question", "panel-default", "panel-step", "panel-proposal", "bar"]);
     expect(byTestId([drawPanel(poll, null)], "panel-question").props["data-cut"]).toBeUndefined();
     const collapsed = drawPanel(poll, { command: null, wholeQuestion: false });
@@ -679,7 +679,7 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
   it("aReviewsOneOptionIsFilledAsTheStepsOneAct", () => {
     const { done, actions } = recorder();
     const submit = { key: "1", label: "Submit answers", description: null, recommended: false, enabled: true, disabled_reason: null };
-    const review = screenOf(item("c17-poll", { ask: "Submit these answers?", form: { step: 3, steps: 3, review: true }, options: [submit] }));
+    const review = screenOf(item("c17-poll", { ask: "Submit these answers?", form: { step: 3, steps: 3, review: true, questions: null }, options: [submit] }));
     const options = withId(barOf(review, actions), "option");
     expect(options.map((el) => [el.props.class, el.props["data-key"], el.props["data-recommended"], el.props["aria-label"], textOf(el)]))
       .toEqual([["btn btn--primary", "1", "false", "Answer 1: Submit answers", "1Submit answers"]]);
@@ -688,7 +688,7 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
     const panel = expand(Panel({ screen: review, armedKey: null, contextOffered: false, contextFront: false, busy: false, collapsed: null, actions, headed: true }));
     expect([textOf(byTestId(panel, "panel-step")), ids(panel).indexOf("panel-step") < ids(panel).indexOf("option")]).toEqual(["Review", true]);
     // A question's step fills nothing that is not recommended.
-    const question = screenOf(item("c17-poll", { form: { step: 1, steps: 3, review: false }, options: [submit, { ...submit, key: "2", label: "Another" }] }));
+    const question = screenOf(item("c17-poll", { form: { step: 1, steps: 3, review: false, questions: null }, options: [submit, { ...submit, key: "2", label: "Another" }] }));
     expect(withId(barOf(question, actions), "option").map((el) => el.props.class)).toEqual(["btn", "btn"]);
   });
 
@@ -774,7 +774,8 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
     const text = readText("src/ui/item/ItemScreen.tsx");
     expect(text).toContain("const holds = waitDrawn(busy.value, view?.waits === true);");
     expect(text).not.toMatch(/busy\.value \|\|/);
-    expect(text.match(/busy=\{holds\}/g)).toHaveLength(4);
+    // The fifth is the review's list of a form that the model asks itself, whose answers wait as the panel's controls do (FormReview.tsx; J221).
+    expect(text.match(/busy=\{holds\}/g)).toHaveLength(5);
     expect(text).not.toMatch(/settling|SETTLE_MS|first\.current/);
   });
 
@@ -1346,7 +1347,7 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
         actions: made.actions, headed: true, kept: { bar: before.bar, armedKey: null, offlineLine: null, seen: false } })), "bar-next").length;
     };
     expect(made.actions.next).not.toBeNull();
-    expect([nexts(item("c17-poll", { form: { step: 1, steps: 3, review: false } })), nexts(item("c17-poll"))]).toEqual([1, 1]);
+    expect([nexts(item("c17-poll", { form: { step: 1, steps: 3, review: false, questions: null } })), nexts(item("c17-poll"))]).toEqual([1, 1]);
   });
 
   // J90 (C8.21): the notice of an answer that was not delivered draws the
@@ -1638,7 +1639,12 @@ describe("the frame's place for the item (3.2)", () => {
     // And only while hera is in reach: out of reach, a write in its hold stays on its way for as long as she is, and so did the entry.
     expect(shell).toContain('const onItsWay = marksNow === null ? null : marksNow.sending.size > 0 && signalOf(app.syncState).value.name === "live";');
     expect(shell).toContain("    if (onItsWay) return undefined;\n");
-    expect(shell).toContain("  }, [session, onItsWay, layout.value, route.value.name, streamShowing, frontId, under.had, under.unsent]);");
+    expect(shell).toContain("  }, [session, onItsWay, layout.value, route.value.name, streamShowing, frontId, awaitsStep, under.had, under.unsent]);");
+    // But for the pane that waits for a lone form's next question (the lead's ruling of 2026-12-14 on the review of J223's change, F2): the item's screen
+    // says that it waits (the model's `view.awaits`), and the item's route is kept until it says that it waits no more. The check stands before the one
+    // that gives the pane to the stream.
+    expect(shell).toContain("    if (frontId === null && awaitsStep) return undefined;\n    if (frontId === null) {\n      toStream();");
+    expect(shell).toContain("onAwaits={(awaits) => { stepAwaited.value = awaits; }}");
     expect(shell).not.toContain("marksNow.queued");
     // And his writing is a text field with the focus that holds something (viewport.ts's isWriting, held by viewport.test.ts): an empty composer
     // with the caret in it, as a sent message leaves it, holds the screen no more, nor does a ticked checkbox.
@@ -2048,7 +2054,10 @@ describe("the undo strip (S6.5, S6.6; 4.11)", () => {
     expect(shell).toContain("state={handed.state} hidden={covered.value}");
     // The taker the listener finds is made of that record (takerOf, held by keys.test.ts and by the case above): the screen spells no sheetOpen. It is the detail's one taker
     // (detailTaker, held by keys.test.ts): while a chat's screen stands in this one's place, which puts itself where this screen handed it, the keys are that screen's.
-    expect(text).toContain("const taker = detailTaker(takerOf(over, { armed: () => taking.current.armed, act: (action) => taking.current.onKey(action) }), () => chatKeys.current);");
+    // It says besides whether a bare Return submits, at the review of a form the model asks itself (reviewSubmits, held by keys.test.ts; J221).
+    expect(text).toContain("const taker = detailTaker(takerOf(over, { armed: () => taking.current.armed, submits: () => submitting.current, act: (action) => taking.current.onKey(action) }),\n"
+      + "      () => chatKeys.current);");
+    expect(text).toContain("submitting.current = reviewSubmits(stands(), view?.whole?.returns === true);");
     expect(text).toContain("const chatKeys = useRef<ChatTaker | null>(null);");
     expect(text.match(/chatKeys/g)).toHaveLength(3);
     // The chat goes on through this screen's pass, late where hera's answer and not his press takes it on.
@@ -2096,7 +2105,8 @@ describe("the undo strip (S6.5, S6.6; 4.11)", () => {
     expect(text).not.toMatch(/^\s+opener\.current\?\.focus\(\);$/m);
     // And the context's scroller is its item's own, a new element for each item by its key, which opens at its own top: the screen moves no scroller to its top, so no
     // item is first drawn at the offset of the one before, and none is told of a depth that was the other's (N15; its case in a browser is Task 33's).
-    expect(text).toContain('<div key={shownId ?? "none"} class={screen === null ? "scroll scroll--last item-scroll" : "scroll item-scroll"} ref={scroller} onScroll={scrolled}>');
+    // And so each question of a form that the model asks itself, by the place the screen stands at in it (J221): the question that comes opens at its own top.
+    expect(text).toContain('<div key={(shownId ?? "none") + (place === null ? "" : " " + place)} class={screen === null ? "scroll scroll--last item-scroll" : "scroll item-scroll"} ref={scroller} onScroll={scrolled}>');
     // It writes a scroller's place once, and in one case: back where he had it, in the drawing that puts a kept bar in the panel (CC-176; `keepsScroll` of
     // core/item/layout.ts, held by test/core/item/layout.test.ts). That is no move to a top and none between items: it is of the item whose scroll was heard.
     expect(text.match(/scrollTo\(|scrollTop\s*=/g)).toEqual(["scrollTop ="]);
@@ -2118,7 +2128,11 @@ describe("the undo strip (S6.5, S6.6; 4.11)", () => {
     // way back as the drawing of a pass that ended at his act is committed (J104; held whole above), and moves no focus. And in a fifth, before that one,
     // which tells the page that the pass ended by no press of his at that moment (held whole above too), and moves none. And in a sixth, after the one that
     // reads the heights, which puts the context's scroller back where he had it once a kept bar is drawn in the panel (CC-176), and names no focus.
-    expect(text.match(/useLayoutEffect/g)).toHaveLength(7);
+    // And in a seventh, before the one that tells the page what is in front, which tells it whether the screen waits for a lone form's next question
+    // (the model's `view.awaits`), held here whole: it moves no focus.
+    expect(text.match(/useLayoutEffect/g)).toHaveLength(8);
+    expect(text).toContain("  const awaits = view?.awaits === true;\n  useLayoutEffect(() => {\n    page.current.onAwaits?.(awaits);\n    return () => page.current.onAwaits?.(false);\n  }, [awaits]);\n"
+      + "  useLayoutEffect(() => {\n    page.current.onShows(");
     const keeping = text.slice(text.indexOf("  const scrolledTo = useRef"), text.indexOf("    keptBefore.current = keptNow;\n  });"));
     expect([keeping.length > 0, /useLayoutEffect\(\(\) => \{/.test(keeping), /focus/.test(keeping)]).toEqual([true, true, false]);
     const making = text.slice(text.indexOf("  useLayoutEffect(() => {\n    let gone = false;"), text.indexOf("}, [app, session, tag, pass, now, timeZone, model]);"));

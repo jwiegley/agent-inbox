@@ -16,6 +16,7 @@ import { chatAction, replyAction } from "./escapeAction";
 import { walkEndedOf } from "./goalReview";
 import { isTypedAnswer, takesWords } from "./replyText";
 import { answerKey, takesSeveral } from "./several";
+import { answersWhole } from "./wholeForm";
 
 // One option as a button: on the answer bar, in its "More options" sheet, and
 // in the scrolling Options block (S6.2 to S6.4).
@@ -71,6 +72,12 @@ export function typeSizeFor(rootFontPx: number): TypeSize {
 //   option, however many, with no sheet of the rest, and none of them is a
 //   button that answers: the item's own screen draws a box for each and one
 //   Submit, and a screen that keeps no boxes draws them as words.
+//   `whole` is set, and only then present, for a form whose answers hera
+//   takes whole and whose bar offers the step's answers (item/wholeForm.ts;
+//   J221): the item's own screen asks the form's questions itself, one after
+//   another, in this bar's place, and no button of this bar answers: a
+//   screen that keeps no form draws its options as words, under the line
+//   that says where the form is answered.
 // - stewardNotReady: a steward question whose steward has not read S2 and S3:
 //   its options disabled under `reason`, laid out in `style` as the options'
 //   bar would lay them out, with More, which answers nothing (S6.4, C1.2).
@@ -107,7 +114,7 @@ export function typeSizeFor(rootFontPx: number): TypeSize {
 //   on its way and he would wait for nothing (the audit of 2026-12-04, 18).
 export type AnswerBar =
   | { type: "options"; buttons: OptionButton[]; moreSheet: OptionButton[] | null; reply: EscapeButton | null; chat: EscapeButton | null;
-      more: EscapeButton | null; style: PanelStyle; armed: boolean; submit?: true; words?: true; several?: true }
+      more: EscapeButton | null; style: PanelStyle; armed: boolean; submit?: true; words?: true; several?: true; whole?: true }
   | { type: "stewardNotReady"; reason: string; buttons: OptionButton[]; more: EscapeButton | null; style: PanelStyle }
   | { type: "needsPane"; reason: string } | { type: "notice"; chat: EscapeButton | null; undelivered?: Undelivered }
   | { type: "settled"; line: string; toSession?: true }
@@ -124,7 +131,7 @@ export type OptionsBar = Extract<AnswerBar, { type: "options" }>;
 export interface Undelivered {
   // The question's words; null where the device holds no copy of the question with its text, and the notice's own line is then all there is.
   question: string | null;
-  // The key of the answer that was not delivered, `(text)` for John's own words; null for a notice that names none.
+  // The key of the answer that was not delivered, `(text)` for John's own words and `answers` for the one write of a form's answers (C8.30); null for a notice that names none.
   key: string | null;
   // The label of the option of that key, where the question's copy has one.
   label: string | null;
@@ -335,9 +342,13 @@ export function answerBar(item: Item, shownVersion: Item | null, size: TypeSize,
   // (ui/item/AnswerBar.tsx). A screen that hands the bar no field, a chat's pinned panel and a detail's, draws its
   // Reply as before, which opens the sheet there.
   const words = takesWords(item) && reply !== null && reply.enabled;
+  // A form that hera takes whole, where this bar offers an answer of its step, an option to choose or his words to type: its own screen
+  // asks its questions in this bar's place (`whole`). Not once hera has refused the form whole, after which its steps answer it.
+  const typed = reply !== null && reply.enabled && isTypedAnswer(item);
+  const whole = answersWhole(item, local.stepwise) && (buttons.some((button) => button.enabled) || typed);
   const answers: OptionsBar = { type: "options", buttons, moreSheet: options.length > 4 && !several ? options.map(barButton) : null, reply, chat: chatShown,
     more, style: styleOf(buttons, size), armed: isRiskyOrProtected(item), ...(submits ? { submit: true as const } : {}), ...(words ? { words: true as const } : {}),
-    ...(several ? { several: true as const } : {}) };
+    ...(several ? { several: true as const } : {}), ...(whole ? { whole: true as const } : {}) };
   return hostDown ? { type: "unreachable", line: L.unreachableAnswerWhenBack(item.asker.host), answers } : answers;
 }
 

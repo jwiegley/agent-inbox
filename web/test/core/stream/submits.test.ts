@@ -20,7 +20,7 @@ import { fixture } from "../../support/node";
 
 const SUBMIT: ItemOption = { key: "1", label: "Submit answers", description: null, recommended: false, enabled: true, disabled_reason: null };
 const CANCEL: ItemOption = { key: "2", label: "Cancel", description: null, recommended: false, enabled: true, disabled_reason: null };
-const REVIEW = { step: 3, steps: 3, review: true };
+const REVIEW = { step: 3, steps: 3, review: true, questions: null };
 
 // The review the session submits, with the keys of `over` in place of its own.
 function review(over: Partial<Item> = {}): Item {
@@ -64,7 +64,7 @@ describe("the review the session submits by itself", () => {
       ["Submit answers disabled", review({ options: [{ ...SUBMIT, enabled: false, disabled_reason: "Needs the pane for now" }] })],
       ["Submit answers and Cancel", review({ options: [SUBMIT, CANCEL] })],
       ["no option", review({ options: [] })],
-      ["a question's step, not the review", review({ form: { step: 2, steps: 3, review: false } })],
+      ["a question's step, not the review", review({ form: { step: 2, steps: 3, review: false, questions: null } })],
       ["no form", review({ form: null })],
     ];
     for (const [what, item] of misses) expect([what, submitOnly(item), arranged(item)]).toEqual([what, null, { row: true, submit: false }]);

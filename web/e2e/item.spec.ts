@@ -1279,7 +1279,7 @@ test("aColdItemGoesBackToTheStreamInItsOwnEntry", async ({ fresh, guard, browser
     // The whole pass, which the list's filter holds to the polls: every move of the walk is the entry's own. Until J126 a line
     // stood at the pass's end with a Review that went back in the entry, and until J223 (John's word of 2026-12-14, of a blank
     // pane over four rows) the down chevron on the last row ended the pass and left the pane clear. Now the pass starts again
-    // there, at the list's top: once round, the screen shows the list's top row, and Escape is the way back as from any item.
+    // there and goes on down the list: once round, the screen shows the item the walk began at, and Escape is the way back as from any item.
     were = await cold();
     await onlyPolls(page);
     const polls = (await listedIds(page)).filter((one) => one !== "");
@@ -1291,7 +1291,7 @@ test("aColdItemGoesBackToTheStreamInItsOwnEntry", async ({ fresh, guard, browser
       await expect(item).toHaveAttribute("data-item", /./);
       await page.waitForTimeout(HAND_MS);
     }
-    await expect(item, "once round the list, the pass has started again at the list's top row").toHaveAttribute("data-item", String(polls[0]));
+    await expect(item, "once round the list, the pass has started again and come to the item it began at").toHaveAttribute("data-item", id);
     expect([await entries(), member(await state(), "item_id")], "the walk round the pass wrote no entry, and the entry gained no item").toEqual([were, undefined]);
     await page.keyboard.press("Escape");
     await inItsOwnEntry(were, "the way back after the walk round the pass");
