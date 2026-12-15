@@ -1,9 +1,12 @@
 """Makes `pi_tall_box.json` (CC-183): what a real Pi with the real pi-ask-user draws when a question's box is
 taller than the room its pane has, and when its context is opened. And `pi_comment_box.json` (CC-184): the same
 with the row that turns a comment on, which pi-ask-user's own settings file gives every box (`ask-user.json` in
-the made-up agent directory, `allowComment` true; no call names it). Run by hand and never by the suite:
+the made-up agent directory, `allowComment` true; no call names it). And `pi_filter_box.json` (CC-190): a box
+whose filter holds text, the list emptied by text that matches no option and by a digit greater than its options,
+the comment's row wrapped in a wide box's list, and titles with characters two cells wide. Run by hand and never
+by the suite:
 
-    cd gateway && env -u TMUX .venv/bin/python -B tests/fixtures/record_pi_tall_box.py OUT.json [comment]
+    cd gateway && env -u TMUX .venv/bin/python -B tests/fixtures/record_pi_tall_box.py OUT.json [comment|filter]
 
 The Pi is the one on PATH, pi-ask-user the build that the running system installs (`tests.livebuilds`), the model
 the scripted provider of `ask_user_faux.ts`: no model, no network. It runs in a tmux session on a server of this
@@ -173,10 +176,91 @@ COMMENT_STEPS = [
     ("key", "3"), ("shot", "page-digit-3", "the page, after the digit 3"),
     ("key", "Escape"), ("gone",),
 ]
+# CC-190: the filter. Three options with the comment's row (the call's own `allowComment`) and the typed row;
+# the same with neither row; a batch whose titles wrap in a wide box's list, so that the list shows a window of
+# its rows; and titles with characters two cells wide. UNMATCHED is 34 characters that match no option, with no
+# space in it: while the list is emptied the pointer stands on the comment's row, where a space ticks it.
+UNMATCHED = "none-of-these-made-up-options-zzqx"
+STORES = [{"title": "The scratch store", "description": "Where drafts go"}, {"title": "The archive store"},
+          {"title": "Both stores"}]
+ONE = {"question": "Which fixture store shall the notes go to?", "context": "Only one store is indexed.",
+       "options": STORES, "allowComment": True}
+NEITHER = {"question": "And which store shall hold the fixture's log?", "options": STORES, "allowFreeform": False}
+TAIL = ", which is the one that the made-up notes of the fixture speak for"
+LISTED = {"allowComment": True, "questions": [
+    {"question": ONE["question"], "context": ONE["context"],
+     "options": [{"title": title + TAIL} for title in ("The scratch store", "The archive store", "Both stores",
+                                                       "Neither store")]},
+    {"question": "Which page shall the fixture's index list first?",
+     "options": [{"title": title + TAIL} for title in ("The notes page", "The plans page", "The lists page")]},
+    {"question": "What shall the fixture's index page be called?",
+     "options": [{"title": "Index"}, {"title": "Contents"}, {"title": "Register"}]}]}
+CELLS = {"question": "Which fixture store shall the notes go to, of these four?",
+         "options": [{"title": "The scratch store"}, {"title": "The archive store"},
+                     {"title": "Both stores \U0001F680 at once"}, {"title": "\u4e24\u4e2a\u90fd\u8981 the two"}]}
+FILTER_STEPS = [
+    ("size", 108, 87), ("ask", ONE),
+    ("shot", "wide", "108x87: three options, the comment's row and the typed row; the list at the left of a line"),
+    ("type", UNMATCHED), ("shot", "wide-unmatched", "34 characters typed that match no option"),
+    ("key", "Escape"), ("shot", "wide-cleared", "Escape: the filter empty, the list again"),
+    ("type", "4"), ("shot", "wide-digit-4", "the digit 4 where three options stand: the filter's whole text"),
+    ("key", "BSpace"), ("shot", "wide-digit-erased", "one Backspace: the list again"),
+    ("type", "ar"), ("shot", "wide-some", "two letters that match two options, numbered anew"),
+    ("key", "Escape"),
+    ("type", " "), ("shot", "wide-space", "one space: every option still, and the line of the filter shows none"),
+    ("key", "Escape"),
+    ("size", 96, 30), ("shot", "wrapped", "96x30: the wide box's list is narrower than the comment's row"),
+    ("type", UNMATCHED), ("shot", "wrapped-unmatched", "96x30: the same characters"),
+    ("key", "Escape"), ("type", "4"), ("shot", "wrapped-digit-4", "96x30: the digit 4"),
+    ("key", "BSpace"), ("key", "1"), ("key", "Up"), ("key", "Up"),
+    ("shot", "wrapped-on-comment", "96x30: the pointer on the comment's row"),
+    ("key", "Space"), ("shot", "wrapped-ticked", "96x30: Space there: ticked"),
+    ("key", "Space"), ("key", "1"),
+    ("size", 80, 24), ("shot", "narrow", "80x24: the list has the box's width"),
+    ("type", UNMATCHED), ("shot", "narrow-unmatched", "80x24: the same characters"),
+    ("size", 80, 16), ("shot", "narrow-unmatched-16", "80x16"),
+    ("size", 80, 14), ("shot", "narrow-unmatched-14", "80x14"),
+    ("size", 80, 12), ("shot", "narrow-unmatched-12", "80x12"),
+    ("size", 80, 10), ("shot", "narrow-unmatched-10", "80x10"),
+    ("size", 80, 9), ("shot", "narrow-unmatched-9", "80x9"),
+    ("size", 80, 24), ("key", "Escape"), ("type", "4"), ("shot", "narrow-digit-4", "80x24: the digit 4"),
+    ("key", "BSpace"), ("key", "Escape"), ("gone",),
+    ("ask", NEITHER), ("shot", "neither", "80x24: neither the comment's row nor the typed one"),
+    ("type", UNMATCHED), ("shot", "neither-unmatched", "the characters: no row at all under the line"),
+    ("size", 120, 40), ("shot", "neither-unmatched-wide", "120x40: the same in a wide box"),
+    ("size", 80, 24), ("key", "Escape"), ("key", "Escape"), ("gone",),
+    ("size", 96, 30), ("ask", LISTED),
+    ("shot", "page", "96x30: a batch's first page; four options of two lines each, a window with no comment's row"),
+    ("key", "3"), ("shot", "page-digit-3", "after the digit 3: the window shows the comment's row, wrapped"),
+    ("key", "1"), ("key", "Up"), ("shot", "page-up", "1 and Up: the typed row, the comment's row over it"),
+    ("key", "1"), ("type", UNMATCHED), ("shot", "page-unmatched", "the characters, on the page"),
+    ("key", "Escape"), ("size", 108, 87), ("shot", "page-108", "108x87: the page"),
+    ("key", "2"), ("key", "Enter"), ("shot", "page-2", "the second page, of three options"),
+    ("type", "4"), ("shot", "page-2-digit-4", "the digit 4 on a page of three options"),
+    ("key", "BSpace"), ("shot", "page-2-digit-erased", "one Backspace: the page's list again"),
+    ("key", "Escape"), ("gone",),
+    ("size", 108, 40), ("ask", CELLS),
+    ("shot", "cells", "108x40: two titles with characters two cells wide, in a wide box"),
+    ("key", "3"), ("shot", "cells-digit-3", "after the digit 3"),
+    ("key", "4"), ("shot", "cells-digit-4", "after the digit 4"),
+    ("size", 80, 24), ("shot", "cells-narrow", "80x24: the same"),
+    ("key", "Escape"), ("gone",),
+]
 SCENARIOS = {
     "tall": (None, None, None),
     "comment": (COMMENT_STEPS, {"allowComment": True},
                 {"four": FOUR, "closed": CLOSED, "plain": PLAIN, "pages": PAGES}),
+    "filter": (FILTER_STEPS, None, {"one": ONE, "neither": NEITHER, "listed": LISTED, "cells": CELLS}),
+}
+WHAT = {
+    "tall": "a question's box in a pane that has less room than the box is tall, and with its context opened",
+    "comment": "a question's box with the row that turns a comment on, which a window of the list may not show, "
+               "and the keys that move the pointer to it and that tick it (CC-184); ask-user.json says allowComment "
+               "true",
+    "filter": "a question's box whose filter holds text: text that matches no option, a digit greater than the "
+              "options shown, text that matches some; the comment's row wrapped in a wide box's list; a batch's "
+              "page the same; and titles with characters two cells wide (CC-190); the calls of the comment's row "
+              "say allowComment themselves",
 }
 
 
@@ -265,10 +349,7 @@ def main() -> None:
     finally:
         subprocess.run(["tmux", "-L", SOCKET, "kill-server"], env=env, capture_output=True, timeout=20)
         shutil.rmtree(base, ignore_errors=True)
-    what = ("a question's box in a pane that has less room than the box is tall, and with its context opened"
-            if scenario == "tall" else
-            "a question's box with the row that turns a comment on, which a window of the list may not show, and "
-            "the keys that move the pointer to it and that tick it (CC-184); ask-user.json says allowComment true")
+    what = WHAT[scenario]
     about = ["Real screens of a Pi with pi-ask-user under the scripted provider (CC-183), made by "
              f"tests/fixtures/record_pi_tall_box.py: {what}. Each run is the pane's size, columns by rows, and its "
              "lines as tmux captures them, their trailing spaces taken off.",

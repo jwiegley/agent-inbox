@@ -83,12 +83,19 @@ def test_a_list_that_shows_a_window_of_its_rows_is_read_by_those_it_shows():
     box(QUESTION, list(OPTIONS))[:-4],                                         # cut off before its list's end
     ["> " + box(QUESTION, list(OPTIONS))[0], *box(QUESTION, list(OPTIONS))[1:]],   # a frame not at the line's beginning
     [line for line in box(QUESTION, list(OPTIONS)) if "Filter:" not in line],  # no single-select list
-    box(QUESTION, [], query="zz"),                                             # no matching options
     [line.replace(f"{BAR} {ARROW} 1.", f"{BAR} *  1.") for line in box(QUESTION, list(OPTIONS))],
     [line[:-1] + "x" if "Postgres" in line else line for line in box(QUESTION, list(OPTIONS))],
 ])
 def test_what_is_no_whole_single_select_box_at_the_lines_beginning_is_not_read(lines):
     assert read_box(screen(lines)) is None
+
+
+def test_a_list_that_its_filter_emptied_is_read_and_is_no_box_for_a_key():
+    # Till CC-190 this was not read at all, and an answer said that the question was not on the screen
+    # (`tests/test_pibox_filter.py`).
+    got = read_box(screen(box(QUESTION, [], query="zz")))
+    assert got.query == "zz" and got.unmatched and [row.number for row in got.rows] == [None]
+    assert fits(got, ASKED) == "filter"
 
 
 def test_a_box_with_no_bottom_line_is_read_only_where_its_list_was_seen_to_end():

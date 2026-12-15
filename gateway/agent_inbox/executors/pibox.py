@@ -24,13 +24,22 @@ and held to real captures (`tests/fixtures/pi_tall_box.json` among them):
   typed, or `type to filter` while nothing was; then a row for each option, `<pointer> <number>. <title>`, the
   pointer an arrow on the highlighted row and a space on the others, a title's later lines and, where the list
   shows them, its description's under it, indented; then, where the call allows them, the row that turns a comment
-  on, `[ ]` or the same with a tick, and the row `Type something.`; and, where the rows do not all fit, the
+  on, `[ ]` or the same with a tick, and the row `Type something.`, each wrapped onto more lines where the list
+  is narrower than its words (the list of a wide box in a pane of 88 to 104 columns wraps the comment's; CC-190);
+  and, where the rows do not all fit, the
   highlighted one's neighbours alone and a last line `(<row>/<rows>)`: the row that the pointer is on, from 1,
   and how many rows the list has. The window is the pointer's row, then the rows after it that fit, then those
   before it: so it may show no option at all, the pointer standing on one of the two rows after them, and it
   mostly shows neither of those rows while the pointer stands on an option (CC-184; `fits`, `UNSEEN`). A wide box
   shows the list at the left of a line down the middle (`SPLIT`) and the highlighted option's description at its
   right, which is not read.
+- **A filter that matches no option** (CC-190; `buildListLines`): the list shows the options that what was typed
+  matches, numbered anew from 1, and where it matches none the line `No matching options` (`NO_MATCH`) stands
+  under the filter's in their place, the comment's row and the typed answer's after it where the box has them,
+  the pointer on the first of those. It is read as that box, with its filter's text and no option
+  (`Box.unmatched`), and is never one that a key is sent to (`fits`: `filter`). A digit lands so, as the
+  filter's whole text, wherever the list shows fewer options than the digit when the key arrives (`handleInput`:
+  a digit moves the pointer only to an option that the list shows, and is typed text otherwise).
 - **The two layouts** (`renderInlineLayout`, `renderOverlayLayout`): the first is prompt, a blank line, the list,
   a blank line, the keys, and is as tall as they are. The second is the one of a box whose context was OPENED
   (ctrl+e, or the setting that opens it), held to 85 lines in a hundred of the pane's rows: the prompt cut to the
@@ -58,6 +67,7 @@ SPLIT = " \u2502"  # the line down the middle of a wide box, after the list's co
 POINTER = "\u2192"
 FILTER = "Filter: "
 NO_FILTER = "type to filter"  # what the filter's line shows while nothing was typed
+NO_MATCH = "No matching options"  # the list's first line while what was typed matches no option (CC-190)
 KEYS = "type filter \u2022"  # how the line of the list's keys begins (`updateHelpText`, a single-select list's)
 BATCH_HINT = "tab/shift+tab questions \u2022 "  # what a batch's page puts before the keys of every mode
 COMMENT = "Add extra context after selection"  # the comment row's label (COMMENT_TOGGLE_LABEL)
@@ -65,7 +75,7 @@ FREEFORM = "Type something."  # the typed answer's row
 OPENING_MOST = 60  # the characters of a question, white space apart, that its box must begin with
 _ROW = re.compile(rf"({POINTER}| ) (\d{{1,2}})\. (.*)")
 _SPECIAL = re.compile(rf"({POINTER}| ) {{3}}(\S.*)")
-_COMMENT = re.compile(rf"\[( |\u2713)\] {re.escape(COMMENT)}")
+_COMMENT = re.compile(r"\[( |\u2713)\] (\S.*)")  # the comment row's tick and the first line of its label
 _WINDOW = re.compile(r" {2}\((\d+)/(\d+)\)")
 _WHITE = re.compile(r"\s+")
 # The dialog that an extension of John's Pi puts in the composer's place when a line is entered into a session that
@@ -99,7 +109,9 @@ class Box:
     `comment`, None where it has no comment row, and else whether the comment is turned on; `freeform`, whether it
     has the typed answer's row; and `window`, None while every row is shown, and else the number of rows that the
     box says it has, of which the screen shows some, with `at`, the row that its line says the pointer is on,
-    from 1 (`(<at>/<window>)`; CC-184)."""
+    from 1 (`(<at>/<window>)`; CC-184). `unmatched` says that the list shows `No matching options` where its
+    options would stand: what its filter holds matches none, and its rows are then the comment's and the typed
+    answer's alone, or none at all (CC-190)."""
     prompt: str
     query: str
     rows: tuple[Row, ...]
@@ -107,6 +119,7 @@ class Box:
     freeform: bool
     window: int | None
     at: int | None = None
+    unmatched: bool = False
 
     def highlighted(self) -> int | None:
         """The number of the option that the pointer is on; None where it is on no option, or on more than one
@@ -119,8 +132,10 @@ def read_box(screen: list[str]) -> Box | None:
     """The single-select box that `screen` shows, a pane's lines top to bottom as tmux captures them: the last
     frame titled `ask_user` that begins its line, whole, top to bottom, on the screen; or cut off below, with no
     bottom line, where the prompt, the one line of the filter and the list up to its END stand in it above the
-    cut (`_framed`, `_rows`). None where there is none, and where it is there and cannot be read as one: no
-    filter's line, a row in no form of the list's, or a frame cut off before its list was seen to end."""
+    cut (`_framed`, `_rows`). A box whose filter matches no option is read too, with no option (`Box.unmatched`;
+    CC-190), and cut off wherever its frame is under the line that says so. None where there is none, and where
+    it is there and cannot be read as one: no filter's line, a row in no form of the list's, or a frame cut off
+    before its list was seen to end."""
     tops = [index for index, line in enumerate(screen) if line.startswith(TOP) and line.endswith(TOP_END)]
     if not tops:
         return None
@@ -159,9 +174,9 @@ def _box(body: list[str], whole: bool) -> Box | None:
     if rows is None:
         return None
     query = (body[at] if column is None else body[at][:column]).rstrip()[len(FILTER):]
-    found, comment, freeform, window, pointed = rows
+    found, comment, freeform, window, pointed, unmatched = rows
     return Box(squeezed("".join(body[:at])), "" if query == NO_FILTER else query, tuple(found), comment, freeform,
-               window, pointed)
+               window, pointed, unmatched)
 
 
 def _column(line: str) -> int | None:
@@ -183,19 +198,26 @@ def _keys(left: str) -> bool:
 
 
 def _rows(lines: list[str], column: int | None,
-          whole: bool) -> tuple[list[Row], bool | None, bool, int | None, int | None] | None:
+          whole: bool) -> tuple[list[Row], bool | None, bool, int | None, int | None, bool] | None:
     """The rows of the list in `lines`, the body after the filter's line, read up to the list's END: a blank line;
     the first line of the list's keys, which stands right under the list in the height-limited layout (`_keys`);
     or in a wide box the first line that the line down the middle does not cross. With them: the comment row's
-    state, whether the typed answer's row is there, the window and the row that its line names. None for a line
-    in no form of the list's:
+    state, whether the typed answer's row is there, the window and the row that its line names, and whether the
+    list's first line says that the filter matches no option (NO_MATCH; CC-190), which is then a list of no
+    option. None for a line in no form of the list's:
     under the window's line too, which is the list's last, nothing stands but what ends the list. And None for a
     frame cut off below (`whole` false) whose lines stop before the list was seen to end: at its window's line,
-    or at one of the ends above. A whole frame's list may run to the frame's bottom."""
+    or at one of the ends above. A whole frame's list may run to the frame's bottom. A list of no option is read
+    cut off too, wherever its lines stop under the line that says so: no key is sent to it, whatever its rows.
+
+    The comment's row is its tick and its label, whole, on one line or wrapped onto more by words, as a list
+    narrower than the row draws it (`buildItemBlocks`; CC-190): its later lines stand under it, indented as the
+    row is, and it is the comment's row only once the label is whole."""
     found: list[list] = []  # each [number, squeezed text, selected, kind]
-    comment, freeform, window, pointed = None, False, None, None
+    comment, freeform, window, pointed, unmatched = None, False, None, None, False
+    label = wanted = squeezed(COMMENT)  # the comment row's label as read so far, whole while no row is half read
     ended = whole
-    for line in lines:
+    for index, line in enumerate(lines):
         if column is None:
             left = line.rstrip()
             if not left or _keys(left):
@@ -211,12 +233,20 @@ def _rows(lines: list[str], column: int | None,
                 continue
         if window is not None:
             return None  # nothing follows the window's line
-        if (row := _ROW.fullmatch(left)) is not None:
+        if index == 0 and left == NO_MATCH:
+            unmatched = True  # the filter matches no option: the rows after the options follow, or nothing
+            continue
+        later = _SPECIAL.fullmatch(left) if label != wanted else None
+        if label != wanted and (later is None or later[1] != " " or not wanted.startswith(label + squeezed(later[2]))):
+            return None  # a comment's row whose label is not whole, and no later line of it
+        if later is not None:
+            label += squeezed(later[2])  # the comment row's label, wrapped
+        elif (row := _ROW.fullmatch(left)) is not None:
             found.append([int(row[2]), squeezed(row[3]), row[1] == POINTER, "option"])
         elif (special := _SPECIAL.fullmatch(left)) is not None:
             toggle = _COMMENT.fullmatch(special[2])
-            if toggle is not None and comment is None and not freeform:
-                comment = toggle[1] != " "
+            if toggle is not None and comment is None and not freeform and wanted.startswith(squeezed(toggle[2])):
+                comment, label = toggle[1] != " ", squeezed(toggle[2])
                 found.append([None, "", special[1] == POINTER, "comment"])
             elif special[2].startswith(FREEFORM) and not freeform:
                 freeform = True
@@ -231,9 +261,16 @@ def _rows(lines: list[str], column: int | None,
             found[-1][1] += squeezed(left)  # a title's later line, or its description's
         else:
             return None
-    if not ended and window is None:
-        return None  # a cut frame, and nothing that ends its list above the cut
-    return [Row(number, text, selected) for number, text, selected, _ in found], comment, freeform, window, pointed
+    cut = not ended and window is None  # a cut frame, and nothing that ends its list above the cut
+    if unmatched:
+        # No key is ever sent to such a list, so the rows under its line need not all be seen: it is read cut
+        # off anywhere under that line. But an option under the line that says none matches is no list's form.
+        if any(kind == "option" for _, _, _, kind in found) or (label != wanted and not cut):
+            return None
+    elif cut or label != wanted:
+        return None  # and a comment's row whose label is not whole
+    return ([Row(number, text, selected) for number, text, selected, _ in found], comment, freeform, window, pointed,
+            unmatched)
 
 
 def on_freeform(box: Box) -> bool:
@@ -534,7 +571,8 @@ UNSEEN = "unseen"  # `fits`: the call's box, with a comment's row that its windo
 
 def fits(box: Box, asked: Asked) -> str | None:
     """Why `box` is not the box of the call `asked`, as it must be before a key is sent; None where it is. In
-    order: `filter`, something was typed into its filter, so its numbers are not the call's; `question`, it does
+    order: `filter`, something was typed into its filter, so its numbers are not the call's, or it shows no
+    option at all for it (`Box.unmatched`; CC-190); `question`, it does
     not begin with the question's opening words, OPENING_MOST characters of them at the most; `options`, its rows
     are not the call's options, each under its own number with its own title, in order and all of them, or, where
     the box shows a window of them, those it shows, with as many rows in all as the call gives it (below); `comment`,
@@ -544,7 +582,7 @@ def fits(box: Box, asked: Asked) -> str | None:
     Enter (CC-184; `executors.native._peek`). An option that a window shows ALONE may be cut off at the list's room
     (`renderSingleSelectRows`: the highlighted one's own lines, as many as fit): it is the call's by its number,
     its whole title, and a beginning of its description."""
-    if box.query:
+    if box.query or box.unmatched:
         return "filter"
     question = squeezed(asked.question or "")
     if not question or not box.prompt.startswith(question[:OPENING_MOST]):

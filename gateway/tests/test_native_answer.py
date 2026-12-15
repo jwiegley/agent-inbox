@@ -28,7 +28,7 @@ from agent_inbox.store import get_item, meta_set, put_item, txn
 from agent_inbox.vocab import NATIVE_NOT_SENT
 from tests.fakes import FakeSources
 from tests.helpers import CTX_NOW, client_for, enrol, kept_as, make_ctx, run, settled, signed
-from tests.piboxes import box, screen
+from tests.piboxes import box, matching, screen
 from tests.test_pinative import assistant, ask, chosen, entry, header, lines
 from tests.test_pinative import write as write_file
 from tests.test_piasks import PI, SID
@@ -100,10 +100,14 @@ class Pane:
     def titles(self):
         return [(one["title"], one.get("description")) for one in self.options]
 
+    def listed(self):
+        """The options that the list shows: those that the filter matches, all of them while it is empty."""
+        return matching(self.titles(), self.query)
+
     def shown(self):
         if not self.open:
             return ["pi 1.6  ~/work", "", "> Pick a store for me.", "", " ask_user  SQLite"]
-        return screen(box(self.question, self.titles(), selected=self.selected, query=self.query, width=self.width,
+        return screen(box(self.question, self.listed(), selected=self.selected, query=self.query, width=self.width,
                           **self.drawn))
 
     def press(self, key):
@@ -119,9 +123,9 @@ class Pane:
                 self.save()
                 self.open = False
         elif key == "BSpace":
-            self.query = self.query[:-1]
-        elif key in "123456789" and not self.query and int(key) <= len(self.options):
-            self.selected = int(key) - 1
+            self.query, self.selected = self.query[:-1], 0 if self.query else self.selected
+        elif key in "123456789" and int(key) <= len(self.listed()):   # a digit moves the pointer only to an
+            self.selected = int(key) - 1                              # option that the list shows; else it is text
         else:
             self.query, self.selected = self.query + key, 0
         assert self.selected < rows
