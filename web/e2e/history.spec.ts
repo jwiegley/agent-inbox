@@ -138,6 +138,10 @@ const REACH_MS = 72 * 3_600_000;
 const CLOCKS_APART_MS = 120_000;
 // Every sync of a page, whatever its query.
 const SYNCS = "**/v1/sync*";
+// The entry from before the three days that a test joins to hera's pages: the number its id, its tag and its dedupe
+// key are made of, which no other row of a run is made under, and how long ago it is said to have left the stream.
+const OLD_ENTRY = 0x4900_0000;
+const OLD_ENTRY_AGE_MS = 4 * 86_400_000;
 // Every call of a browser to hera, the sync and the stream among them, and what each meets while hera is lost:
 // what a device without a network has (`goOffline` of support/page.ts, which hides the page besides).
 const CALLS = "**/v1/**";
@@ -979,6 +983,19 @@ test("aDeviceThatNeverRanReadsNoLogAndShowsTheNewestOfThreeDaysFirst", async ({ 
     // Something leaves the stream now: hera's newest entry of the history, or nearly, as the fleet goes on.
     const notice = await readNotice(page, seen, reason);
 
+    // An entry of four days ago is joined to the end of each page of the history on its way to the page: the fixture's
+    // hera is hours old and holds none, and would give the three days nothing to leave out. hera holds no such item,
+    // and nothing opens it.
+    const sample = objectOf(JSON.parse(fixture(JOINED_SAMPLE)));
+    const number = OLD_ENTRY.toString(16);
+    const old = { ...sample, id: "page:" + number.padStart(32, "0"), tag: number.padStart(16, "0"), native: { ...objectOf(sample["native"]), dedupe_key: number.padStart(64, "0") },
+      reason: { ...objectOf(sample["reason"]), at: new Date(Date.now() - OLD_ENTRY_AGE_MS).toISOString() } };
+    const stale = { ...old, display_digest: await digestOf({ item: old }) };
+    await alter(page, HISTORY_READS, (answer) => {
+      const heras = objectOf(answer), items: unknown = heras["items"];
+      return { ...heras, items: [...(Array.isArray(items) ? items as unknown[] : []), stale] };
+    });
+
     // The History, shown for the first time on this device.
     const reads = historyAsks(page), before = seen.responses("GET", "/v1/history").length;
     await openHistory(page);
@@ -1001,10 +1018,18 @@ test("aDeviceThatNeverRanReadsNoLogAndShowsTheNewestOfThreeDaysFirst", async ({ 
     expect(servedIds.length, "the entries hera served").toBeGreaterThan(0);
     expect(rows, "hera's newest entry is drawn").toContain(servedIds[0]);
     expect(rows.filter((id) => servedIds.includes(id)), "the rows of what hera served, in the order she served them").toEqual(servedIds.filter((id) => rows.includes(id)));
-    // And every entry she served left the stream within the three days.
+    // The entry of four days ago came with her page, and is no row: the list holds nothing from before the three days.
+    expect(servedIds, "the entries the page was served, the joined one among them").toContain(stale.id);
+    expect(rows, "the rows drawn").not.toContain(stale.id);
+    await expect(listed(page, stale.id)).toHaveCount(0);
+    // And every entry of her own left the stream within the three days. On a hera as young as the fixture's that holds of
+    // itself: that she leaves out what is older for the `since` asked is her own tests' to hold
+    // (gateway/tests/test_reads.py), and that the page names it and keeps nothing older, the unit cases'
+    // (test/core/history/model.test.ts, "three days, newest first").
     for (const answer of seen.responses("GET", "/v1/history").slice(before)) {
       const items: unknown = member(answer.json, "items");
       for (const one of Array.isArray(items) ? items as unknown[] : []) {
+        if (member(one, "id") === stale.id) continue;
         const at = Date.parse(String(member(member(one, "reason"), "at")));
         expect(Date.now() - at, "how long ago " + String(member(one, "id")) + " left the stream").toBeLessThan(REACH_MS + CLOCKS_APART_MS);
       }
