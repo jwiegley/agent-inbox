@@ -18,7 +18,7 @@ from agent_inbox.store import get_item
 from agent_inbox.vocab import NATIVE_NOT_SENT, REVIEW_ASK, SUBMIT_ANSWERS
 from tests.claudeboxes import dialog, review, screen, tabbed
 from tests.fakes import FakeSources
-from tests.helpers import CTX_NOW, enrol, kept_as, make_ctx, run
+from tests.helpers import CTX_NOW, enrol, kept_as, make_ctx, run, stands
 from tests.piboxes import batch_page, batch_review
 from tests.piboxes import screen as pi_screen
 from tests.test_claude_answer import FAR_PATH, NAME, Dialog, Reader, said
@@ -142,7 +142,7 @@ def tap(ctx, choice, item_id=ID):
 
 def shape(ctx, item_id=ID):
     item = get_item(ctx.db, item_id)
-    return item["state"], item["stream"], item["form"], item["ask"]
+    return item["state"], item["stream"], stands(item["form"]), item["ask"]
 
 
 def chosen(ctx, n, m):

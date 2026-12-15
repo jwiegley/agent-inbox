@@ -408,8 +408,11 @@ def _same(item: dict, shaped: dict) -> bool:
 
     def many(one: dict) -> bool:
         return one.get("select") == SELECT_MANY
-    return (item["ask"], item["form"], rows(item), many(item), item["marks"]["needs_pane"]) == (
-        shaped["ask"], shaped["form"], rows(shaped), many(shaped), None)
+
+    def stands(one: dict) -> tuple:  # where the form stands; what `form.questions` says is not this step's (C8.30)
+        return tuple(one["form"].get(key) for key in ("step", "steps", "review"))
+    return (item["ask"], stands(item), rows(item), many(item), item["marks"]["needs_pane"]) == (
+        shaped["ask"], stands(shaped), rows(shaped), many(shaped), None)
 
 
 def _shaper(ctx: Context, session: Session, asked: object, progress: Progress) -> dict:

@@ -28,7 +28,7 @@ from agent_inbox.store import get_item, put_item, txn
 from agent_inbox.vocab import NATIVE_NOT_SENT, REVIEW_ASK, SUBMIT_ANSWERS
 from tests import claudeboxes
 from tests.fakes import FakeSources
-from tests.helpers import CTX_NOW, client_for, enrol, make_ctx, run, settled, signed, until
+from tests.helpers import CTX_NOW, client_for, enrol, make_ctx, run, settled, signed, stands, until
 from tests.test_claude_answer import NAME, Reader
 from tests.test_claudenative import BASE, CLAUDE_ID, SID, lines
 from tests.test_form_answer import COLOUR, ID, PI_ID, SIZE, Tabbed, made_pi, shape
@@ -123,8 +123,8 @@ def test_the_last_questions_tap_submits_the_form_and_its_review_is_never_in_the_
     assert his_receipt(ctx) == {**his_receipt(ctx), "state": "sent", "code": "chosen",
                                 "text": "\u2713 Chosen 2 of 2"}    # his own answer ended as it always did
     item = get_item(ctx.db, ID)
-    assert (item["state"], item["stream"], item["reason"]["code"], item["form"]) == ("answered", None, "answered",
-                                                                                     REVIEW)
+    assert (item["state"], item["stream"], item["reason"]["code"], stands(item["form"])) == (
+        "answered", None, "answered", REVIEW)
     # The review was never a row: no version of the item stood at it in a run, and nothing counted it.
     at_review = [(state, stream) for state, stream, review in versions(ctx) if review]
     assert at_review and all(stream is None for _, stream in at_review)
