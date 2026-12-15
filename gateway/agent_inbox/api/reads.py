@@ -53,7 +53,7 @@ from agent_inbox.ids import TAG
 from agent_inbox.lifecycle import counts
 from agent_inbox.limits import ReadPacer
 from agent_inbox.logrule import log_event
-from agent_inbox.model import snapshot, withhold, withhold_message
+from agent_inbox.model import contextless, snapshot, withhold, withhold_message
 from agent_inbox.pairing import build_report, lookup_key, roster
 from agent_inbox.sanitize import sanitize, strip_ansi
 from agent_inbox.sources import capture_pane
@@ -125,10 +125,11 @@ def routes(ctx: Context) -> list[web.RouteDef]:
         """C3.2: the open items (`state=open`), the rows on screen (`ids=`), or the item of a tag (`tag=`; CC-84),
         whichever one the query names: none of them, more than one, or one given twice is `malformed`. The rows on
         screen are at most 50, served in the order asked, each once, an unknown id left out; with C1.6's text set,
-        since this is one of its four calls, and no context. A tag is 16 lowercase hex (C7.1), else `malformed`; its
-        item is served in any state, as a snapshot (`model.snapshot`), so no context and never a Positron item's
-        words, since this is none of C1.6's six calls; and a tag that is no stored item's, the summary's among them,
-        is `unknown_tag`, once the read is spent."""
+        since this is one of its four calls, and no context, a form's questions' neither (`model.contextless`). A
+        tag is 16 lowercase hex (C7.1), else `malformed`; its item is served in any state, as a snapshot
+        (`model.snapshot`), so no context and never a Positron item's words, since this is none of C1.6's six
+        calls; and a tag that is no stored item's, the summary's among them, is `unknown_tag`, once the read is
+        spent."""
         state, ids, tag = _one(request, "state"), _one(request, "ids"), _one(request, "tag")
         if sum(given is not None for given in (state, ids, tag)) != 1 or state not in (None, "open"):
             raise GatewayError("malformed")
@@ -145,7 +146,7 @@ def routes(ctx: Context) -> list[web.RouteDef]:
             return json_response({"item": snapshot(found)})
         if wanted is None:
             return json_response(_open_items_body(ctx.db))
-        return json_response({"items": [{**item, "context": None} for item in items_by_ids(ctx.db, wanted)]})
+        return json_response({"items": [contextless(item) for item in items_by_ids(ctx.db, wanted)]})
 
     async def one_item(request: web.Request) -> web.Response:
         """C3.2: the item whole, its context and a Positron item's text included (C1.6); else `not_found`."""
