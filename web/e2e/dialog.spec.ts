@@ -517,7 +517,7 @@ test("aDigitOnAProtectedPollSendsNothingUntilReturn", async ({ page, profile, gu
   await expect(asked).toBeVisible({ timeout: ROW_WAIT_MS });
   await expect(asked.getByTestId("row-title")).toHaveText("dev-prose");
   // The pass walks the stream under its filter: here the polls that are risky or protected, of which the fleet has
-  // this one. So J, which skips it, ends the pass, and K comes back to it.
+  // this one. So J, which sets it aside, starts the pass again on it (J223): it is the one row left.
   await page.getByTestId("filter-open").click();
   await page.locator('[data-testid="filter-kind"][data-kind="poll"]').check();
   await page.getByTestId("filter-risky").check();
@@ -532,16 +532,18 @@ test("aDigitOnAProtectedPollSendsNothingUntilReturn", async ({ page, profile, gu
   await expect(option("A")).toHaveAttribute("data-armed", "true");
   await page.waitForTimeout(ARMED_FOR_MS);
   expect(seen.bodies("POST", "/answer")).toEqual([]);
-  // Away and back, nothing is armed.
-  // The filter leaves the pass this one row: J ends it, and the pane shows no item and says no line of the end (J126, John's word of 2026-12-03: "If the
-  // inbox is empty, there should be no content on the right"; it read `End of stream \u00B7 1 skipped` there until then). K comes back from the end.
+  // Set aside, nothing is armed.
+  // The filter leaves the pass this one row. Until J223 (John's word of 2026-12-14, of a blank pane over rows that were left) J ended the pass there, the
+  // pane showed no item, and K came back from the end. Now no pane is clear while a row is left: J sets the row aside, the pass starts again, and the
+  // pane shows the row still. The answer a key armed on it is let go at J all the same, and Return then sends nothing.
   await page.keyboard.press("j");
-  await expect(page.locator('[data-testid="item"][data-item]')).toHaveCount(0);
-  await page.keyboard.press("k");
-  await expect(item).toHaveAttribute("data-item", id);
-  await page.waitForTimeout(HAND_MS);
   await expect(item.locator("[data-armed]")).toHaveCount(0);
+  await expect(item).toHaveAttribute("data-item", id);
   await expect(page.getByTestId("bar-confirm")).toHaveCount(0);
+  await page.waitForTimeout(HAND_MS);
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(ARMED_FOR_MS);
+  expect(seen.bodies("POST", "/answer"), "Return after J sent nothing").toEqual([]);
   // Another digit arms its own option, and Return sends that one, once.
   await page.keyboard.press("2");
   await expect(option("B")).toHaveAttribute("data-armed", "true");

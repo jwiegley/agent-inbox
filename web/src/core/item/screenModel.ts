@@ -930,8 +930,12 @@ export class ItemScreenModel {
 
   // The item `id`, the one shown, is skipped for the rest of the pass, and
   // the row under it shows. Where it was the last row not set aside, the
-  // pass starts again from the list's top (J223; the pager's `under`).
+  // pass starts again from the list's top (J223; the pager's `under`),
+  // which is that item itself where it is the one row left: so an answer a
+  // key armed on it is let go here, as it went with the item when the
+  // screen showed another, and Return sends nothing of an item he set aside.
   #skip(id: string): void {
+    this.#armed = null;
     this.#close(id, "skipped");
     this.#pager.skip();
     this.#pager.under(this.#walk());
