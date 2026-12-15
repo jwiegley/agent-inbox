@@ -245,21 +245,47 @@ def shape_form(session: Session, call_id: str, asked_at: float | None, heading: 
     context and its options, as they are served. At a question's step the item's ask and options are that
     question's; at the last, the review, its ask is REVIEW_ASK and its one option SUBMIT_ANSWERS. Its context is
     `heading`, the call's own words over them all, then the step's own context, then every question with the
-    answer chosen so far (`_listing`). `form` is `{step, steps, review}`, the steps one more than the questions,
+    answer chosen so far (`_listing`). `form` has `step`, `steps` and `review`, the steps one more than the questions,
     and `native.question_index` the step from 0, as a card's of a form has them. `typed` says of each question
     whether its own page or tab has the row of a typed answer: at such a question's step the item's Reply is
     enabled, via NATIVE_TEXT, as a box of one question's is (C8.19); at any other, and at the review, it is not.
     An answer that he typed stands in the list of questions as an option's label does. `many` says of each
     question whether it takes several options: at such a question's step the item's `select` is `many` (CC-179),
-    and its answer stands in the list as the labels chosen, joined as the dialog's review joins them."""
+    and its answer stands in the list as the labels chosen, joined as the dialog's review joins them.
+
+    `form.questions` says all the call's questions at once, so that the form can be answered whole (C8.30): one
+    entry a question, in order (`_question`), while the item stands at a question; null at the review, where
+    nothing is left to choose."""
     progress = fit(progress, len(steps))
     review = progress.step > len(steps)
+    typed = typed if len(typed) == len(steps) else (False,) * len(steps)
+    many = many if len(many) == len(steps) else (False,) * len(steps)
+
+    def shaped(ask: str | None, context: str | None, titled: list[tuple[str, str | None]], number: int) -> dict:
+        return shape_native(session, call_id, asked_at, ask, context, titled, positron_hosts=positron_hosts,
+                            first_seen=first_seen, needs=needs, typed=number > 0 and typed[number - 1],
+                            many=number > 0 and many[number - 1])
     ask, own, titled = (REVIEW_ASK, None, [(SUBMIT_ANSWERS, None)]) if review else steps[progress.step - 1]
     context = "\n\n".join(filter(None, (heading, own, _listing([step[0] for step in steps], progress))))
-    item = shape_native(session, call_id, asked_at, ask, context, titled, positron_hosts=positron_hosts,
-                        first_seen=first_seen, needs=needs,
-                        typed=not review and len(typed) == len(steps) and typed[progress.step - 1],
-                        many=not review and len(many) == len(steps) and many[progress.step - 1])
-    item["form"] = {"step": progress.step, "steps": len(steps) + 1, "review": review}
+    item = shaped(ask, context, titled, 0 if review else progress.step)
+    questions = None if review else [
+        _question(shaped(words, "\n\n".join(filter(None, (heading, its))) or None, rows, number),
+                  _served(progress.answers[number - 1]) if number < progress.step else None, number < progress.step)
+        for number, (words, its, rows) in enumerate(steps, 1)]
+    item["form"] = {"step": progress.step, "steps": len(steps) + 1, "review": review, "questions": questions}
     item["native"]["question_index"] = progress.step - 1
     return item
+
+
+def _question(step: dict, answered: str | None, done: bool) -> dict:
+    """One entry of `form.questions` (C1.2, C8.30), of `step`, the item that `shape_native` makes of that question
+    alone, its context the call's heading and the question's own with no list of answers: `ask`, `context` and
+    `options` are that item's, every option as it stands there, a disabled one too; `select` is `many` for a
+    question that takes several options and else null; `typed`, whether the question takes his own words, as
+    that item's Reply is enabled via NATIVE_TEXT; `risk`, that item's level. `done` says that the question is
+    before the form's step, and `answered` is then the answer kept for it, null where none is kept and for
+    every question that is not `done`."""
+    reply = step["escapes"]["reply"]
+    return {"ask": step["ask"], "context": step["context"], "options": step["options"], "select": step["select"],
+            "typed": reply["enabled"] is True and reply["via"] == NATIVE_TEXT, "risk": step["risk"]["level"],
+            "done": done, "answered": answered}

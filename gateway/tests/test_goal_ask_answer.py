@@ -363,7 +363,8 @@ def test_the_review_is_the_gateways_own_to_submit_and_is_never_shown(tmp_path):
     ctx, pane, item = made(tmp_path, quest("q2", *MANY), MANY_KEYS, "many-submit", tick=False)
     review = native_id(SID, QUEST_CALL + "q2#4")
     shaped = goalask.shape_quest(PI, ctx.pinative.readings()[SID][0].asked, positron_hosts=(), first_seen=T0)
-    assert shaped["form"] == {"step": 4, "steps": 4, "review": True} and shaped["native"]["question_index"] == 3
+    assert shaped["form"] == {"step": 4, "steps": 4, "review": True, "questions": None}
+    assert shaped["native"]["question_index"] == 3
     assert [(one["key"], one["label"]) for one in shaped["options"]] == [("1", SUBMIT_ANSWERS)]
     assert ownsubmit.submit_only({**shaped, "state": "open"}) == "1"
 

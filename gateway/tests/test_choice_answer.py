@@ -32,7 +32,8 @@ from agent_inbox.vocab import (NATIVE_NOT_SENT, NOT_DELIVERED, NOT_DELIVERED_FIN
                                SEVERAL_CHOICES, SEVERAL_QUESTIONS)
 from tests.claudechecks import MANY, ONE, Boxes, result
 from tests.fakes import FakeSources
-from tests.helpers import CTX_NOW, client_for, enrol, kept_as, make_ctx, router_row, run, settled, signed, until
+from tests.helpers import (CTX_NOW, client_for, enrol, kept_as, make_ctx, router_row, run, settled, signed, stands,
+                           until)
 from tests.test_claude_answer import FAR_PATH, NAME, Reader, prompt
 from tests.test_claudenative import BASE, CLAUDE_ID, SID, ask, asst, lines, text
 from tests.test_native_answer import Catalog, answer, receipt, records
@@ -722,7 +723,7 @@ NEXT = ["Down", "Down", "Down", "Down", "Enter"]                   # to `Next` f
 
 def shape(ctx):
     item = get_item(ctx.db, ID)
-    return item["state"], item["form"], item["select"], item["ask"]
+    return item["state"], stands(item["form"]), item["select"], item["ask"]
 
 
 def test_a_forms_step_of_boxes_is_checked_and_passed_and_the_review_submits_the_labels_joined(tmp_path):

@@ -20,7 +20,7 @@ from agent_inbox.readers import claudenative
 from agent_inbox.shape.claudeask import shape_claude_ask
 from agent_inbox.shape.piask import native_id
 from agent_inbox.store import get_item, put_item, txn
-from tests.helpers import run, until, until_sync
+from tests.helpers import run, stands, until, until_sync
 from tests.test_claudenative import BASE
 from tests.test_devfleet import decoy_tmux, fleet_up, last_response  # noqa: F401  (the fixtures)
 from tests.test_devfleet_own_call import TITLE, gateway_over, keys, reading, records, row_of, tick, until_idle
@@ -219,7 +219,7 @@ def test_the_gateway_answers_the_fixtures_form_a_step_at_a_time_and_submits_its_
         item_id = native_id(session.id, call_id)
         tick(ctx)
         item = get_item(ctx.db, item_id)
-        assert (item["select"], item["form"]) == ("many", {"step": 1, "steps": 3, "review": False})
+        assert (item["select"], stands(item["form"])) == ("many", {"step": 1, "steps": 3, "review": False})
         assert sent(ctx, item, choices=["2", "3"])["code"] == "chosen"
         item = get_item(ctx.db, item_id)
         assert (item["select"], item["form"]["step"], item["ask"]) == ("one", 2, BANNER)
