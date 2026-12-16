@@ -185,7 +185,8 @@ def held_reader(gateway):
 
 @pytest.mark.parametrize('case', ['ok', 'lost-ack', 'late-record', 'undo', 'lost-race', 'restart-held',
                                   'restart-before-call', 'restart-after-call', 'lost-transport', 'stale-client',
-                                  'rediscovery', 'two-devices', 'expired', 'record-unavailable', 'private-rename'])
+                                  'rediscovery', 'two-devices', 'expired', 'record-unavailable', 'private-rename',
+                                  'risk-raised'])
 def test_signed_hold_to_pi_and_back(tmp_path, managed_pane, case, monkeypatch):
     import uuid
     from agent_inbox.clock import ts
@@ -294,6 +295,12 @@ def test_signed_hold_to_pi_and_back(tmp_path, managed_pane, case, monkeypatch):
         assert gateway.due() == []
         assert receipt(ctx)['state'] == 'refused' and 'submit' not in calls and not pane.results('ask_user')
         return
+    if case == 'risk-raised':
+        from agent_inbox.store import put_item
+        held = get_item(ctx.db, item['id'])
+        held['risk']['level'] = 'protected'
+        changed = put_item(ctx.db, held, ctx.clock.now(), ctx.tag_key)
+        assert changed['display_digest'] != body['display_digest']
     if case == 'record-unavailable':
         from agent_inbox.readers import piheld
 
@@ -359,7 +366,7 @@ assert db.execute('PRAGMA integrity_check').fetchone()[0] == 'ok'
 db.close()
 ''', prior, str(restarted.cfg.store_path), item['id'], ctx.device, ctx.answer_id], check=True)
         return
-    if case in ('lost-race', 'expired', 'record-unavailable'):
+    if case in ('lost-race', 'expired', 'record-unavailable', 'risk-raised'):
         assert receipt(ctx)['state'] == 'refused' and 'submit' not in calls
         return
     if case == 'late-record':
@@ -468,7 +475,10 @@ def test_owner_round_trip(managed_pane, tmp_path, name, picks, outcome):
     assert post(ctx, item['id'], body)[1]['replayed'] and calls.count('submit') == 1
 
 
-def test_ssh_to_disposable_pi(tmp_path):
+@pytest.mark.parametrize('fault', ['none', 'listing', 'record', 'describe', 'expired'])
+def test_ssh_to_disposable_pi(tmp_path, fault):
+    from agent_inbox import redelivery
+    from agent_inbox.readers.run import RunResult
     import dataclasses
     import uuid
     from agent_inbox.clock import ts
@@ -494,7 +504,7 @@ def test_ssh_to_disposable_pi(tmp_path):
              'single-select-layout.ts', 'broker.ts', 'question.ts', 'question_client.py')}
     files['goal_state_faux.ts'] = (fixtures/'goal_state_faux.ts').read_text()
     files['livebuilds.py'] = (fixtures.parent/'livebuilds.py').read_text()
-    config = dict(host=host, files=files, deck=SID,
+    config = dict(host=host, files=files, deck=SID, expires=fault == 'expired',
                   params={'question': 'Pick a fixture', 'options': [{'title': 'Alpha'}, {'title': 'Beta'}]})
     argv = [pinative.SSH, *pinative.SSH_OPTIONS, host, 'python3', '-I', '-c',
             shlex.quote((fixtures/'question_ssh.py').read_text())]
@@ -516,12 +526,21 @@ def test_ssh_to_disposable_pi(tmp_path):
 
         submissions = []
         reads = []
+        offline = False
+        failed = []
 
         async def run(argv, **kwargs):
             # Run production commands against the isolated home, server and helper only.
             prefix = [pinative.SSH, *pinative.SSH_OPTIONS, host]
             assert argv[:len(prefix)] == prefix
-            if argv == [*prefix, 'agent-deck', 'list', '--json']:
+            listing = argv == [*prefix, 'agent-deck', 'list', '--json']
+            if offline and ((listing and fault in ('listing', 'expired'))
+                            or (fault == 'record' and kwargs.get('stdin') == pinative.REMOTE_SCRIPT)
+                            or (fault == 'describe' and argv[-1] == 'pi-question-client'
+                                and json.loads(kwargs['stdin'])['op'] == 'describe')):
+                failed.append(fault)
+                return RunResult(255, None, 0, '', False)
+            if listing:
                 return await run_json([*prefix, directory+'/agent-deck', 'list', '--json'], **kwargs)
             if argv[-1] == 'pi-question-client':
                 payload = json.loads(kwargs['stdin'])
@@ -564,7 +583,29 @@ def test_ssh_to_disposable_pi(tmp_path):
             await ctx.holds.tick(ctx.clock.now())
             await settled(ctx, ctx.device, ctx.answer_id, timeout_s=30)
 
+        offline = fault != 'none'
         asyncio.run(deliver())
+        if offline:
+            assert failed == [fault] and not submissions
+            assert receipt(ctx)['state'] == 'retrying', receipt(ctx)
+            offline = False
+            assert post(ctx, item['id'], body)[1]['replayed']
+            retry = redelivery.Redelivery(ctx)
+            assert asyncio.run(retry.tick()) == []
+            expired = fault == 'expired'
+            ctx.clock.advance(redelivery.WINDOW_S + 1 if expired else redelivery.DELAYS_S[0])
+
+            async def wake():
+                worker = redelivery.Redelivery(ctx) if expired else retry
+                assert await worker.tick() == ([] if expired else [item['id']])
+                await worker.settled()
+
+            asyncio.run(wake())
+            if expired:
+                assert not submissions and receipt(ctx)['state'] == 'undelivered'
+                remote.stdin.close()
+                assert remote.wait(timeout=10) == 0
+                return
         assert receipt(ctx)['state'] == 'recorded', (reads, receipt(ctx))
         assert post(ctx, item['id'], body)[1]['replayed']
         (payload, reply), = submissions

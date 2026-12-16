@@ -57,7 +57,7 @@ from agent_inbox.lifecycle import close, delivering, reopen, stream_of
 from agent_inbox.logrule import log_event
 from agent_inbox.receipts import forget_words, holds_answer, new_receipt, record_receipt, with_receipt
 from agent_inbox.shape import escapes
-from agent_inbox.model import answer_key, answers_whole
+from agent_inbox.model import answer_key, answers_whole, broker_owned
 from agent_inbox.shape.pages import shape_pipe
 from agent_inbox.store import get_item, meta_get, meta_set, put_item, txn
 from agent_inbox.vocab import (FORM_KEY, FORM_LINES, NOT_DELIVERED, NOT_DELIVERED_FINAL, NOT_DELIVERED_PLAIN,
@@ -363,13 +363,20 @@ class Redelivery:
                         and wait.get("notice_at") is not None and now >= wait["notice_at"]:
                     _notice_late(self.ctx, item_id, item, now)  # its question did not come back (CC-167)
                     continue
-                if first and item["state"] == "delivering" and wait["next_at"] is not None \
+                if item["state"] == "delivering" and wait["next_at"] is not None \
                         and now > wait["first_at"] + WINDOW_S:
-                    wait = {**wait, "first_at": now - WINDOW_S + EVERY_S}  # a start past its window: one try more
-                    with txn(db):
-                        waits = read_waits(db)
-                        waits[item_id] = wait
-                        _save(db, waits)
+                    if broker_owned(item):
+                        # A restart must not extend consent for a Pi opening.
+                        with txn(db):
+                            keep(self.ctx, item, wait, wait["cause"], now)
+                        self.ctx.bus.notify()
+                        continue
+                    if first:
+                        wait = {**wait, "first_at": now - WINDOW_S + EVERY_S}  # a start past its window: one try more
+                        with txn(db):
+                            waits = read_waits(db)
+                            waits[item_id] = wait
+                            _save(db, waits)
                 if item["state"] != "delivering" or wait["next_at"] is None or wait["next_at"] > now \
                         or item_id in self._trying or wait["op"] not in SENDERS:
                     continue

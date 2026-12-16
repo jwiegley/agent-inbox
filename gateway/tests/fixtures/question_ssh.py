@@ -2,6 +2,7 @@
 import json
 import os
 import runpy
+import select
 import shlex
 import shutil
 import subprocess
@@ -49,24 +50,39 @@ def exercise(root, config):
             time.sleep(.2)
         raise AssertionError('isolated remote Pi did not reach the expected state')
 
+    pid = None
     try:
         tmux('new-session', '-d', '-s', 'fixture', '-x', '120', '-y', '50', 'pi', '--offline', '--no-approve',
              '--no-context-files', '--no-extensions', '--no-skills', '--no-prompt-templates', '--no-mcp',
              '-e', str(root/'index.ts'), '-e', str(root/'goal_state_faux.ts'), '--provider', 'faux', '--model',
              'faux-1', '--session-dir', str(record))
         until(lambda: 'faux-1' in tmux('capture-pane', '-p', '-t', '=fixture:'))
+        pid = int(tmux('display-message', '-p', '-t', '=fixture:', '#{pane_pid}'))
         tmux('send-keys', '-t', '=fixture:', '-l', 'Ask the fixture question')
         time.sleep(.6)
         tmux('send-keys', '-t', '=fixture:', 'Enter')
         until(lambda: any(e.get('customType') == 'agent-inbox.open.v1' for e in entries()))
         print(json.dumps([str(root), entries()]), flush=True)
+        if config.get('expires'):
+            assert select.select([sys.stdin], [], [], 45)[0]
+            assert not any(e.get('message', {}).get('role') == 'toolResult' for e in entries())
+            return
         until(lambda: any(e.get('message', {}).get('role') == 'toolResult' for e in entries()))
         print(json.dumps(entries()), flush=True)
         # Keep Pi's record held until the gateway has independently read the result.
-        import select
         select.select([sys.stdin], [], [], 45)
     finally:
         subprocess.run(['tmux', 'kill-server'], env=env, timeout=10, capture_output=True)
+        # Pi may still be appending the close marker after tmux acknowledges shutdown.
+        if pid is not None:
+            for _ in range(80):
+                try:
+                    os.kill(pid, 0)
+                except ProcessLookupError:
+                    break
+                time.sleep(.05)
+            else:
+                raise AssertionError('fixture Pi still running after server shutdown')
 
 
 with tempfile.TemporaryDirectory(dir='/tmp', prefix='aq-') as tmp:

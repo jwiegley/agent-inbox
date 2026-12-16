@@ -12,6 +12,10 @@ from agent_inbox.shape.piask import native_id
 from agent_inbox.store import get_item, meta_get, txn
 
 
+class _RemoteUnavailable(ValueError):
+    """A read-only probe failed. Never retry a possibly dispatched submission."""
+
+
 def destination(ctx, session):
     if (not session or session.tool != 'pi' or not session.title or 'huquq' in session.title.casefold()
             or session.host not in ctx.question_hosts or session.archived or native.pinative.halted(session)):
@@ -23,8 +27,11 @@ def destination(ctx, session):
         raise ValueError('changed destination')
     host_state = ctx.catalog.hosts().get(session.host)
     age_limit = STALE_AFTER_S if session.host == native.HERA else 3 * REMOTE_PERIOD_S
-    if (not host_state or not host_state.reachable or host_state.listed_at is None
-            or ctx.clock.now() - host_state.listed_at > age_limit):
+    if not host_state or host_state.listed_at is None:
+        raise ValueError('unknown host')
+    if not host_state.reachable or ctx.clock.now() - host_state.listed_at > age_limit:
+        if session.host != native.HERA:
+            raise _RemoteUnavailable('stale authorization')
         raise ValueError('stale authorization')
     if session.host == native.HERA:
         return None
@@ -46,12 +53,17 @@ async def live_record(ctx, session, host):
         result = await ctx.run([reader.SSH, *reader.SSH_OPTIONS, host, 'agent-deck', 'list', '--json'],
                                timeout=reader.REMOTE_TIMEOUT_S)
     if result.code != 0 or result.timed_out:
+        if host is not None:
+            raise _RemoteUnavailable('no live listing')
         raise ValueError('no live listing')
     rows = catalog._listing(result.data, session.host, session.remote)
     current = rows and rows.get(session.id)
     if not current or current.group != session.group or destination(ctx, current) != host:
         raise ValueError('ineligible session')
-    return await native.read_now(ctx, session, host, require_held=True)
+    reading, lines = await native.read_now(ctx, session, host, require_held=True)
+    if host is not None and reading.cause in ('remote-failed', 'remote-timeout'):
+        raise _RemoteUnavailable(reading.cause)
+    return reading, lines
 
 
 async def reconcile(ctx):
@@ -107,7 +119,8 @@ async def send(ctx, session, item: dict, answer: dict) -> dict:
     def settle(outcome):
         return native._write(ctx, item_id, answer, outcome, ctx.clock.now(), digits=0 if called else None)
 
-    if not session or not direct or form.get('opening') != direct['opening'] or form.get('v') != 1:
+    if (not session or not direct or form.get('opening') != direct['opening'] or form.get('v') != 1
+            or answer.get('display_digest') != item['display_digest']):
         return settle(native._GONE)
     async with ctx.locks.lock(session.id):
         try:
@@ -122,6 +135,8 @@ async def send(ctx, session, item: dict, answer: dict) -> dict:
                     or native_id(session.id, 'broker:' + direct['opening']) != item_id):
                 return settle(native._GONE)
             description = await bridge.exchange(ctx.run, host, bound, 'describe')
+            if host is not None and description is None:
+                raise _RemoteUnavailable('no description')
             if (not description or description.get('state') != 'open' or description.get('binding') != bound
                     or description.get('spec') != direct['spec'] or not bridge.agrees(
                         reading.asked, direct['spec'], reading.opening_call)):
@@ -131,7 +146,7 @@ async def send(ctx, session, item: dict, answer: dict) -> dict:
             stored = get_item(ctx.db, item_id)
             display = display_digest(stored)
             now = ctx.clock.now()
-            if (display != item['display_digest'] or destination(ctx, session) != host
+            if (display != answer['display_digest'] or destination(ctx, session) != host
                     or ctx.switches.target_paused(session.id, now) or ctx.holds.write_refusal(writer, now)
                     or (bound['owner'] == 'warden' and session.host not in ctx.warden_question_hosts)):
                 return settle(native._NOT_SENT)
@@ -159,6 +174,9 @@ async def send(ctx, session, item: dict, answer: dict) -> dict:
                 _, lines = await live_record(ctx, session, host)
                 if bridge.witness(lines, bound, row['expected']):
                     return settle(native._ANSWERED)
+        except _RemoteUnavailable:
+            if not called:
+                return native._write(ctx, item_id, answer, native._NOT_SENT, ctx.clock.now(), why='no_record')
         except (ValueError, TypeError, KeyError, OSError, RecursionError):
             pass
         return settle(native._UNCERTAIN if called else native._GONE)

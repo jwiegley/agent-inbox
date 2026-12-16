@@ -1363,7 +1363,10 @@ def _write(ctx: Context, item_id: str, answer: dict, outcome: str, now: float, *
                            or stored["state"] != "uncertain" or not holds_answer(stored, device_id, answer_id)):
             raise ValueError("no matching uncertain Pi answer")
         if stored is not None and (late_proof or stored["state"] == "sending") and holds_answer(stored, device_id, answer_id):
-            if not broker_owned(stored) and _kept_for_another_try(outcome, why) and device_id != GATEWAY_DEVICE:
+            # Only a failed read-only remote preflight can queue a broker retry.
+            # Local refusals, crash settlement and uncertain writes are final here.
+            if (not broker_owned(stored) or why == "no_record") and _kept_for_another_try(outcome, why) \
+                    and device_id != GATEWAY_DEVICE:
                 # Nothing was entered: the answer is John's still, and is tried again (C8.21)
                 receipt = redelivery.keep(ctx, stored, answer, _MISMATCH if outcome == _MISMATCH else why or "unbegun",
                                           now, n=pointer)

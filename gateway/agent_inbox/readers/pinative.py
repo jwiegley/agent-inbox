@@ -1803,6 +1803,8 @@ class PiNative:
         result = await self._ctx.run(argv, stdin=REMOTE_SCRIPT, timeout=REMOTE_TIMEOUT_S,
                                      max_stdout=REMOTE_OUTPUT_MOST)
         reading, tail = await asyncio.to_thread(remote_record, result, session.id)
+        if require_held and reading.cause in ("remote-timeout", "remote-failed"):
+            return reading, []
         if self._held is None or not isinstance(result.data, dict):
             return (unknown("held-unseen"), []) if require_held else (reading, tail)
         part = result.data.get(session.id)
