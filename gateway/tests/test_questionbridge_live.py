@@ -32,7 +32,7 @@ def managed_pane(tmp_path, request):
     if owner == 'goal':
         from tests.test_goal_dialogs_live import parts as goal_parts
         found = goal_parts()
-    elif owner == 'warden':
+    elif owner in ('warden', 'warden-deadline'):
         from tests.test_warden_live import parts as warden_parts
         found = warden_parts()
         rule = dict(id='fixture', pattern='question_fixture', severity='confirm', action='dialog')
@@ -51,6 +51,15 @@ def managed_pane(tmp_path, request):
     with tempfile.TemporaryDirectory(dir='/tmp', prefix='aq-') as td:
         env = dict(PATH=str(commands)+os.pathsep+os.environ['PATH'], TMUX_TMPDIR=td,
                    PI_QUESTION_HOST='hera', AGENTDECK_INSTANCE_ID=SID, PI_QUESTION_WARDEN='1')
+        if owner == 'warden-deadline':
+            # Advance only the isolated Pi process's monotonic clock, after
+            # the modal opens. No change to the installed Warden or broker.
+            clock = commands/'clock.cjs'
+            clock.write_text("""const now = performance.now.bind(performance);
+const expired = () => require('node:fs').existsSync(__dirname + '/advance');
+Object.defineProperty(performance, 'now', {value: () => now() + (expired() ? 301000 : 0)});
+""")
+            env['NODE_OPTIONS'] = f'--require={clock}'
         try:
             yield Pane(tmp_path/'pi', td, found, extra_env=env, warden=warden), str(commands/'pi-question-client')
         finally:
@@ -67,6 +76,26 @@ def request(helper, op, bound, **more):
     wire = canonical_json(dict(op=op, binding=bound, **more))
     proc = subprocess.run([helper], input=wire, capture_output=True, timeout=6, check=True)
     return bridge.decode(proc.stdout)
+
+
+@pytest.mark.parametrize('managed_pane', ['warden-deadline'], indirect=True)
+def test_remote_deadline_does_not_deny_terminal_allow(managed_pane):
+    pane, helper = managed_pane
+    counted = pane.base/'proj/question_fixture'
+    pane.arm(('bash', {'command': 'printf x >> question_fixture'}))
+    pane.say('Count the fixture')
+    pane.wait(lambda: opening(pane), 'Warden opening', within=15)
+    bound = opening(pane)
+    before = request(helper, 'describe', bound)
+    assert 0 < before['remaining'] <= 300000
+    Path(helper).with_name('advance').touch()
+    reply = request(helper, 'submit', bound, attempt='a'*32, display='b'*64, answers=[{'choices': ['1']}])
+    assert reply['state'] == 'expired' and not counted.exists()
+    # The test's terminal user, not a gateway executor, takes Yes.
+    pane.tmux('send-keys', '-t', f'={NAME}:', 'Enter')
+    pane.wait(lambda: pane.results('bash'), 'terminal allow', within=12)
+    assert counted.read_text() == 'x'
+    assert not any(e.get('customType') == 'agent-inbox.decision.v1' for e in bridge.ancestry(tail(pane)))
 
 
 def test_controlled_send_loses_after_inspection(managed_pane, monkeypatch):
