@@ -92,9 +92,17 @@ def test_controlled_send_loses_after_inspection(managed_pane, monkeypatch):
     pane.wait(lambda: opening(pane), 'broker opening', within=15)
     asyncio.run(dispatch())
     assert sent == [] and not pane.results('ask_user')
+    # Pi has already reaped the one-shot lock helper. An unchanged widget
+    # still excludes scanner registration until the owner disposes it.
+    def inspect():
+        return subprocess.run([helper, 'inspect', SID], input=b'', timeout=6, capture_output=True)
+    before = inspect()
+    assert before.returncode != 0 and before.stdout == b''
     assert request(helper, 'describe', opening(pane))['state'] == 'open'
     pane.tmux('send-keys', '-t', f'={NAME}:', 'Escape')
     pane.wait(lambda: pane.results('ask_user'), 'terminal cancellation')
+    after = inspect()
+    assert after.returncode == 0 and after.stdout == b'ready\n'
     asyncio.run(dispatch())
     assert sent == ['Enter']
 

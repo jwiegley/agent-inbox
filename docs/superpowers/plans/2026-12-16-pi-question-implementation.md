@@ -64,6 +64,20 @@ Run the following against the actual release inputs. Record the tested SHAs, bui
 
 **Rollback.** Stop expansion at first failure. Freeze new enrollment, block new submissions, visibly cancel only proven unsent writes and drain or reconcile the others. Keep the route fence while any opening survives. Revert only the affected release components to verified prior versions at safe boundaries. Remove direct-capable surfaces before reverting the gateway. Do not overwrite mutable state or restore a stale database. Check health and an isolated legacy session; retain audit and uncertainty. If isolation of the rollback cannot be guaranteed, stop and ask before changing anything else.
 
+### Operating limits clarified 2026-12-16
+
+John chose “Keep existing scope and title checks.” Agent Deck stays unchanged.
+The gateway excludes titles containing `huquq` (case-insensitive), refreshes
+eligibility before direct record reads, and Pi checks the live session before
+serving or accepting a socket request. These are checks at a point in time,
+not a lock on renaming. A concurrent rename can take effect between a check
+and access. Close pending dialogs before renaming a session private. Never
+use a private session as a test fixture.
+
+Pi retains its own file descriptor for the opening lock. The helper verifies
+the descriptor and acquires the lock, then exits. Its exit cannot release the
+dialog for scanner registration or keyboard writes while Pi holds that descriptor.
+
 ## Review traceability
 
 | `mail-dev` objection | Implementation and proof |
