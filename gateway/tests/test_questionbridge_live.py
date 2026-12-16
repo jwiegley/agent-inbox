@@ -43,7 +43,8 @@ def managed_pane(tmp_path, request):
     program = shlex.join([sys.executable, '-I', str(helper)])
     for name, command in [('agent-deck', f'if [ "$1" = list ]; then echo {shlex.quote("["+catalog+"]")}; '
                                            f'else echo {shlex.quote(catalog)}; fi'),
-                          ('pi-question-client', f'exec {program} "$@"')]:
+                          ('pi-question-client', f'if [ "$1" = lock-fd ]; then echo $$ > "${{0%/*}}/lock.pid"; fi\n'
+                                                 f'exec {program} "$@"')]:
         script = commands/name
         script.write_text(f'#!/bin/sh\n{command}\n')
         script.chmod(0o700)
@@ -94,6 +95,11 @@ def test_controlled_send_loses_after_inspection(managed_pane, monkeypatch):
     assert sent == [] and not pane.results('ask_user')
     # Pi has already reaped the one-shot lock helper. An unchanged widget
     # still excludes scanner registration until the owner disposes it.
+    pid = int(Path(helper).with_name('lock.pid').read_text())
+    assert pid > 0
+    with pytest.raises(ProcessLookupError):
+        os.kill(pid, 0)
+
     def inspect():
         return subprocess.run([helper, 'inspect', SID], input=b'', timeout=6, capture_output=True)
     before = inspect()
@@ -105,6 +111,11 @@ def test_controlled_send_loses_after_inspection(managed_pane, monkeypatch):
     assert after.returncode == 0 and after.stdout == b'ready\n'
     asyncio.run(dispatch())
     assert sent == ['Enter']
+    # Without a broker lock, the title alone must still exclude recapture.
+    deck = Path(helper).with_name('agent-deck')
+    deck.write_text(deck.read_text().replace('pi-work', 'Huquq'))
+    private = inspect()
+    assert private.returncode != 0 and private.stdout == b''
 
 
 def test_local_edit_claims_dialog(managed_pane):
