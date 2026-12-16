@@ -37,8 +37,9 @@ import type { JsonValue } from "./wire/json";
 export function digestDocument(item: Item): JsonValue | null {
   if (item.withheld || item.options === null) return null;
   const native = item.native;
+  if (native.tool_use_id?.startsWith("broker:") && !item.direct) return null;
   return {
-    v: 1,
+    ...(item.direct ? { v: 2, direct: item.direct, risk: item.risk.level, enabled: item.marks.needs_pane === null } : { v: 1 }),
     id: item.id,
     kind: item.kind,
     ask: item.ask,

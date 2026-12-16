@@ -205,7 +205,8 @@ import { notDelivered } from "./notDelivered";
 import { conditionRefusal, looksLikeCommand, replyRefusal, replyRefusalOn } from "./replyText";
 import type { SheetDraft, SheetForm } from "./sheetDraft";
 import { AFTER_HOLD_MS, OUTCOME_MS, stripRests, withoutUndo } from "./strip";
-import { answersWhole, fits, wholeQuestions } from "./wholeForm";
+import { answersWhole, fits, fitsDirect, wholeQuestions } from "./wholeForm";
+import type { Submission } from "./wholeForm";
 import type { FormAnswer } from "./wholeForm";
 import type { Strip, StripTone } from "./strip";
 
@@ -1375,7 +1376,7 @@ export class AnswerFlow {
   // step at a time from then on (`marks.stepwise`). A call that got no
   // reply is tried once more under the same id, as an answer that may not
   // wait is (`again`), and is then uncertain until a sync settles it.
-  async answerForm(shown: Shown<Item>, answers: readonly FormAnswer[], path: "screen" | "keyboard", answerId?: string): Promise<FlowResult> {
+  async answerForm(shown: Shown<Item>, answers: Submission, path: "screen" | "keyboard", answerId?: string): Promise<FlowResult> {
     const item = shown.item, said = L.sending(L.formAnswers);
     let tap: FormTap | Waits = this.#changing(() => this.#formTap(shown, answers, path, answerId, true));
     if (tap.type === "waits") {
@@ -1409,7 +1410,7 @@ export class AnswerFlow {
         const result = this.#changing((): FlowResult => {
           this.#end(write);
           // hera does not take the write at all: the form is answered a step at a time from here on.
-          if (isHerasOwn(reply.refusal) && code === "malformed" && question === null) this.#stepwise.add(item.id);
+          if (!item.direct && isHerasOwn(reply.refusal) && code === "malformed" && question === null) this.#stepwise.add(item.id);
           if (!write.undoRequested) this.#showNotSent(write, (name, title) => L.answerNotSent(name, title, line), true);
           return { type: "refused", line, ...(isHerasOwn(reply.refusal) ? { code } : {}), ...(question === null ? {} : { question }) };
         });
@@ -1432,19 +1433,25 @@ export class AnswerFlow {
   }
 
   // The tap of a form's Submit, up to its line on the strip: `answerForm` says in which order.
-  #formTap(shown: Shown<Item>, answers: readonly FormAnswer[], path: "screen" | "keyboard", answerId: string | undefined, wait: false): FormTap;
-  #formTap(shown: Shown<Item>, answers: readonly FormAnswer[], path: "screen" | "keyboard", answerId: string | undefined, wait: true): FormTap | Waits;
-  #formTap(shown: Shown<Item>, answers: readonly FormAnswer[], path: "screen" | "keyboard", answerId: string | undefined, wait: boolean): FormTap | Waits {
+  #formTap(shown: Shown<Item>, answers: Submission, path: "screen" | "keyboard", answerId: string | undefined, wait: false): FormTap;
+  #formTap(shown: Shown<Item>, answers: Submission, path: "screen" | "keyboard", answerId: string | undefined, wait: true): FormTap | Waits;
+  #formTap(shown: Shown<Item>, answers: Submission, path: "screen" | "keyboard", answerId: string | undefined, wait: boolean): FormTap | Waits {
     const item = shown.item;
     const done = (result: FlowResult): FormTap => ({ type: "done", result });
     if (this.#closed) return done(refused(L.deviceRevoked));
     if (hasUnknownValues(item)) return done(this.#refuse(L.answerInThePane, item.id));
     const covered = deviceCanAct(item) ? digestDocument(item) : null;
     if (covered === null) return done(this.#refuse(L.answerInThePane, item.id));
-    const questions = wholeQuestions(item), form = formDigestDocument(item), from = item.form?.step ?? 0;
-    const asked = questions === null ? [] : questions.slice(from - 1);
-    if (questions === null || form === null || answers.length !== asked.length || !asked.every((question, at) => { const answer = answers[at]; return answer !== undefined && fits(question, answer); }))
-      return done(this.#refuse(L.formChanged, item.id));
+    const form = item.direct ?? formDigestDocument(item), from = item.form?.step ?? 0;
+    if (form === null) return done(this.#refuse(L.formChanged, item.id));
+    if ("direct" in answers) {
+      if (!item.direct || answers.direct.opening !== item.direct.opening || !fitsDirect(item.direct, answers.direct.answers))
+        return done(this.#refuse(L.formChanged, item.id));
+    } else {
+      const asked = wholeQuestions(item)?.slice(from - 1);
+      if (item.direct || !asked || answers.length !== asked.length || !asked.every((question, at) => { const answer = answers[at]; return answer !== undefined && fits(question, answer); }))
+        return done(this.#refuse(L.formChanged, item.id));
+    }
     const waits = this.#queuedLine(item.id);
     if (waits !== null) return done(refused(waits));
     const first = this.#onTheirWay.find((write) => write.marks.includes(item.id)) ?? this.#arrivingAt(item.id);
@@ -1454,8 +1461,10 @@ export class AnswerFlow {
     // Such a write never waits in the outbox, whose entry holds one option's key: it is his to give when hera is heard.
     if (this.#deps.offline()) return done(this.#refuse(L.riskyOutbox, item.id));
 
-    const parts: FormParts = { answer_id: answerId ?? this.#newId(), given_at: formatWireTime(this.#deps.now()), hold_ms: this.#deps.holdMs(), path, from,
-      answers: answers.map((answer): FormAnswer => ("choices" in answer ? { choices: [...answer.choices] } : answer)) };
+    const parts: FormParts = { answer_id: answerId ?? this.#newId(), given_at: formatWireTime(this.#deps.now()),
+      hold_ms: item.direct ? Math.max(3000, this.#deps.holdMs()) : this.#deps.holdMs(), path, from,
+      ...("direct" in answers ? { direct: structuredClone(answers.direct), answers: [] } :
+        { answers: answers.map((answer): FormAnswer => ("choices" in answer ? { choices: [...answer.choices] } : answer)) }) };
     const line = (of: Item): string => L.submittingAnswers(stripTitle(of));
     const write = new TrackedWrite([item.id], parts.answer_id, L.formAnswers, item.id);
     // The device's line stands through the hold: it is hera's own for this write, with the title as the strip says it.

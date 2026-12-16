@@ -1,0 +1,90 @@
+import type { VNode } from "preact";
+import { useState } from "preact/hooks";
+import type { Direct, DirectAnswer } from "../../core/wire/direct";
+import { fitsDirect } from "../../core/item/wholeForm";
+import { direct as L, reviewQuestion } from "../../core/lines";
+import { Button } from "../look/Button";
+import type { Busy } from "../look/Button";
+
+// Never journal drafts. The parent keys this editor by the complete opening,
+// and unmounts it when the item is withdrawn, withheld or no longer actionable.
+export function DirectQuestions({ direct, busy, risk, submit }: {
+  direct: Direct; busy: Busy; risk: string; submit: (answers: DirectAnswer[]) => void;
+}): VNode {
+  const { questions, heading } = direct.spec;
+  const [answers, setAnswers] = useState<DirectAnswer[]>(() => questions.map(() => ({})));
+  const [review, setReview] = useState(false);
+  const bytes = new TextEncoder().encode(JSON.stringify({ v: 1, opening: direct.opening, answers })).length;
+  const valid = fitsDirect(direct, answers) && bytes < 65536;
+  const change = (i: number, answer: DirectAnswer): void => {
+    setReview(false);
+    setAnswers(old => old.map((a, n) => n === i ? answer : a));
+  };
+  return <section class="item-context direct-questions" data-testid="direct-questions">
+    {heading && <h3>{heading}</h3>}
+    {direct.spec.review && <p class="direct-description" dir="ltr">{direct.spec.review}</p>}
+    {questions.map((q, i) => {
+      const answer = answers[i] ?? {};
+      const keys = answer.choices ?? [];
+      const toggle = (key: string): void => {
+        if (!q.allowMultiple) {
+          change(i, keys.includes(key) ? {} : { choices: [key] });
+          return;
+        }
+        const picks = new Set(keys);
+        if (!picks.delete(key)) picks.add(key);
+        const selections = q.options.map((_, n) => String(n + 1)).filter(k => picks.has(k));
+        change(i, { ...(selections.length ? { choices: selections } : {}),
+          ...(answer.text ? { text: answer.text } : {}), ...(selections.length && answer.comment ? { comment: answer.comment } : {}) });
+      };
+      const field = (kind: "text" | "comment"): VNode => {
+        const value = answer[kind] ?? "", limit = kind === "text" ? direct.textLimit : direct.commentLimit;
+        const label = kind === "comment" ? L.comment : keys.length && q.allowMultiple ? L.additional : L.answer;
+        return <label class="direct-field">{label}
+          <textarea value={value} rows={kind === "comment" ? 2 : 4} autoComplete="off" spellcheck={false}
+            onInput={event => {
+              const text = event.currentTarget.value.replace(/\r\n?/g, "\n");
+              const updated = kind === "text" && !q.allowMultiple ? {} as DirectAnswer : { ...answer };
+              if (text) updated[kind] = text;
+              else delete updated[kind];
+              change(i, updated);
+            }} />
+          <small>{L.count(value, limit)}</small>
+        </label>;
+      };
+      return <fieldset key={i} disabled={busy !== false}>
+        <legend data-testid={i === 0 ? "panel-question" : undefined}>{questions.length > 1 ? reviewQuestion(i + 1, q.question) : q.question}</legend>
+        {q.context && <p>{q.context}</p>}
+        {review ? <div class="direct-review">
+          {answer.skip && <em>{L.skip}</em>}
+          {q.options.map((o, n) => keys.includes(String(n + 1)) && <p key={n}><strong>{o.title}</strong>{o.description && L.detail(o.description)}</p>)}
+          {answer.text && <p>{answer.text}</p>}
+          {answer.comment && <p>{L.note(answer.comment)}</p>}
+        </div> : <>
+          {q.allowMultiple && q.options.length > 0 && <p>{L.many}</p>}
+          {!answer.skip && q.options.map((o, n) => {
+            const key = String(n + 1);
+            return <Button key={key} busy={busy} pressed={keys.includes(key)} onClick={() => toggle(key)}>
+              <strong>{o.title}</strong>{o.description && <span class="direct-description">{o.description}</span>}
+            </Button>;
+          })}
+          {q.allowFreeform && !answer.skip && field("text")}
+          {q.allowComment && keys.length > 0 && field("comment")}
+          {q.allowSkip && <Button variants={["quiet"]} busy={busy} pressed={!!answer.skip}
+            onClick={() => change(i, answer.skip ? {} : { skip: true })}>{answer.skip ? L.instead : L.skip}</Button>}
+        </>}
+      </fieldset>;
+    })}
+    <small>{L.size(bytes)}</small>
+    {risk !== "routine" && <p role="alert"><strong>{L.risk(risk)}</strong></p>}
+    <div class="direct-actions">
+      <Button busy={busy} variants={["quiet"]} onClick={() => {
+        if (review) setReview(false);
+        else setAnswers(questions.map(() => ({})));
+      }}>{review ? L.edit : L.clear}</Button>
+      {review ? <Button key="send" busy={busy} variants={[risk === "routine" ? "primary" : "danger"]} disabled={!valid}
+        testid="send-direct" onClick={() => submit(answers)}>{L.send}</Button>
+        : <Button key="review" busy={busy} variants={["primary"]} disabled={!valid} testid="review-direct" onClick={() => setReview(true)}>{L.review}</Button>}
+    </div>
+  </section>;
+}

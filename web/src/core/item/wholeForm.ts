@@ -70,6 +70,26 @@ export type FormAnswer = { choice: string } | { choices: readonly string[] } | {
 // disabled and no words taken: he would come to it and could not go on, and
 // nothing he had answered before it could be sent, where a step at a time
 // sends each answer as it is given.
+import type { Direct, DirectAnswer, DirectForm } from "../wire/direct";
+
+export type Submission = readonly FormAnswer[] | { direct: DirectForm };
+
+export function fitsDirect(direct: Direct, answers: DirectAnswer[]): boolean {
+  const words = (s: string, max: number) => s.trim() === s && !!s && [...s].length <= max
+    && !/[\p{Cc}\p{Cs}\p{Bidi_Control}]/u.test(s.replaceAll("\n", ""));
+  return answers.length === direct.spec.questions.length && direct.spec.questions.every((q, i) => {
+    const a = answers[i];
+    if (!a) return false;
+    if (a.skip) return q.allowSkip && Object.keys(a).length === 1;
+    if (a.text !== undefined && (!q.allowFreeform || !words(a.text, direct.textLimit))) return false;
+    if (!a.choices) return a.text !== undefined && a.comment === undefined;
+    if (a.comment !== undefined && (!q.allowComment || !words(a.comment, direct.commentLimit))) return false;
+    if (!q.allowMultiple && (a.choices.length !== 1 || a.text !== undefined)) return false;
+    const keys = q.options.map((_, n) => String(n + 1)).filter(key => a.choices?.includes(key));
+    return keys.length > 0 && keys.length === a.choices.length && keys.every((key, n) => a.choices?.[n] === key);
+  });
+}
+
 export function wholeQuestions(item: Item): readonly FormQuestion[] | null {
   const form = item.form;
   if (form === null || form.review || item.withheld || form.questions === null) return null;

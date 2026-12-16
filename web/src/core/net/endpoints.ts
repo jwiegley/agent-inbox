@@ -267,7 +267,10 @@ export interface AnswerBody extends Omit<AnswerParts, "choice" | "choices"> {
 // What the one write of a form's answers says beside its digests (C3.3, C8.30; the forms' design, A3): an answer's id,
 // time, hold and path, and the answers, one for each question from the form's step to its last, each an option's key
 // (`choice`), the keys of the options checked (`choices`) or his words (`text`), and exactly one of them.
+import type { DirectForm } from "../wire/direct";
+
 export interface FormParts {
+  direct?: DirectForm;
   answer_id: string;
   given_at: string;
   hold_ms: number;
@@ -286,7 +289,7 @@ export interface FormAnswerBody extends Omit<AnswerBody, "choice" | "choices" | 
   condition: null;
   outbox: false;
   path: "screen" | "keyboard";
-  form: { from: number; digest: string; answers: ({ choice: string } | { choices: string[] } | { text: string })[] };
+  form: DirectForm | { from: number; digest: string; answers: ({ choice: string } | { choices: string[] } | { text: string })[] };
 }
 
 // What a Reply says beside its digest (C3.3).
@@ -351,7 +354,7 @@ export function formAnswerBody(parts: FormParts, digest: string, formDigest: str
     condition: null,
     outbox: false,
     path,
-    form: { from: parts.from, digest: formDigest,
+    form: parts.direct ?? { from: parts.from, digest: formDigest,
       answers: parts.answers.map((answer) => ("text" in answer ? { text: answer.text } : "choices" in answer ? { choices: [...answer.choices] } : { choice: answer.choice })) },
   };
 }

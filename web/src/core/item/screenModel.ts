@@ -226,6 +226,7 @@ import { severalKey } from "./several";
 import type { Walk } from "./pager";
 import { reviewItem, riskOfAnswers, stepItem } from "./wholeForm";
 import type { FormAnswer, ReviewRow } from "./wholeForm";
+import type { DirectAnswer } from "../wire/direct";
 
 // How long a clear pane waits for the next question of the lone form he answered a question of (`#stepCleared`): hera
 // serves one within 4 to 9 s where there is one.
@@ -844,6 +845,14 @@ export class ItemScreenModel {
   // (`AnswerFlow.answerForm`), and the screen goes on at the press as from
   // any answer (`#made`). The time log closes the item as answered, with no
   // option's key. Null, with nothing sent, while a question has no answer.
+  submitDirect(opening: string, answers: DirectAnswer[]): Promise<FlowResult | null> {
+    const view = this.view.get(), shown = view.shown;
+    if (this.#closed || !shown || view.screen?.bar.type !== "options" || shown.item.direct?.opening !== opening ||
+        view.screen.item.direct?.opening !== opening || this.#waiting()) return Promise.resolve(null);
+    const direct = { v: 1 as const, opening, answers };
+    return this.#made(shown.item.id, () => this.#session.flow.answerForm(shown, { direct }, "screen"), "answered", null, "screen");
+  }
+
   #submitForm(shown: Shown<Item>, path: "screen" | "keyboard"): Promise<FlowResult | null> {
     const answers = this.#session.forms.whole(shown.item);
     if (answers === null) return Promise.resolve(null);
@@ -1617,6 +1626,7 @@ export class ItemScreenModel {
     const copy = this.#copies.shown(id, null);
     if (copy === null || !sameServedDigest(copy, item)) return item;
     let shown = item;
+    if (copy.direct && !item.direct) shown = { ...shown, direct: copy.direct };
     if (item.context === null && copy.context !== null) shown = { ...shown, context: copy.context, context_format: copy.context_format };
     const form = item.form, questions = form?.questions ?? null, read = copy.form?.questions ?? null;
     const readOf = (at: number): string | null => {
