@@ -1,23 +1,31 @@
 import type { VNode } from "preact";
-import { useState } from "preact/hooks";
+import { useEffect, useState } from "preact/hooks";
+import { sameServedDigest } from "../../core/digest";
+import type { Shown } from "../../core/item/copies";
+import type { Item } from "../../core/wire/item";
 import type { Direct, DirectAnswer } from "../../core/wire/direct";
 import { DIRECT_BODY_MAX, directBytes, fitsDirect } from "../../core/item/wholeForm";
 import { direct as L, reviewQuestion } from "../../core/lines";
 import { Button } from "../look/Button";
 import type { Busy } from "../look/Button";
 
-// Never journal drafts. The parent keys this editor by the complete opening,
-// and unmounts it when the item is withdrawn, withheld or no longer actionable.
-export function DirectQuestions({ direct, busy, risk, submit, holdMs }: {
-  direct: Direct; holdMs: number; busy: Busy; risk: string; submit: (answers: DirectAnswer[]) => void;
+// Never journal drafts. A review covers the version shown, not merely
+// the opening: even a risk change requires a fresh review.
+export function DirectQuestions({ direct, shown, busy, risk, submit, holdMs }: {
+  direct: Direct; shown: Shown<Item>; holdMs: number; busy: Busy; risk: string;
+  submit: (reviewed: Shown<Item>, answers: DirectAnswer[]) => void;
 }): VNode {
   const { questions, heading } = direct.spec;
   const [answers, setAnswers] = useState<DirectAnswer[]>(() => questions.map(() => ({})));
-  const [review, setReview] = useState(false);
+  const [reviewed, setReview] = useState<Shown<Item> | null>(null);
+  const review = reviewed !== null && sameServedDigest(reviewed.item, shown.item);
+  useEffect(() => {
+    if (reviewed && !review) setReview(null);
+  }, [reviewed, review]);
   const bytes = directBytes({ v: 1, opening: direct.opening, answers }, holdMs);
   const valid = fitsDirect(direct, answers) && bytes <= DIRECT_BODY_MAX;
   const change = (i: number, answer: DirectAnswer): void => {
-    setReview(false);
+    setReview(null);
     setAnswers(old => old.map((a, n) => n === i ? answer : a));
   };
   return <section class="item-context direct-questions" data-testid="direct-questions">
@@ -79,12 +87,12 @@ export function DirectQuestions({ direct, busy, risk, submit, holdMs }: {
     {risk !== "routine" && <p role="alert"><strong>{L.risk(risk)}</strong></p>}
     <div class="direct-actions">
       <Button busy={busy} variants={["quiet"]} onClick={() => {
-        if (review) setReview(false);
+        if (review) setReview(null);
         else setAnswers(questions.map(() => ({})));
       }}>{review ? L.edit : L.clear}</Button>
       {review ? <Button key="send" busy={busy} variants={[risk === "routine" ? "primary" : "danger"]} disabled={!valid}
-        testid="send-direct" onClick={() => submit(answers)}>{L.send}</Button>
-        : <Button key="review" busy={busy} variants={["primary"]} disabled={!valid} testid="review-direct" onClick={() => setReview(true)}>{L.review}</Button>}
+        testid="send-direct" onClick={() => submit(reviewed, answers)}>{L.send}</Button>
+        : <Button key="review" busy={busy} variants={["primary"]} disabled={!valid} testid="review-direct" onClick={() => setReview(shown)}>{L.review}</Button>}
     </div>
   </section>;
 }

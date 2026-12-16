@@ -847,9 +847,10 @@ export class ItemScreenModel {
   // option's key. Null, with nothing sent, while a question has no answer.
   directHoldMs(): number { return Math.max(3000, this.#session.flow.holdMs()); }
 
-  submitDirect(opening: string, answers: DirectAnswer[]): Promise<FlowResult | null> {
-    const view = this.view.get(), shown = view.shown;
-    if (this.#closed || !shown || view.screen?.bar.type !== "options" || shown.item.direct?.opening !== opening ||
+  submitDirect(shown: Shown<Item>, answers: DirectAnswer[]): Promise<FlowResult | null> {
+    const view = this.view.get(), opening = shown.item.direct?.opening;
+    if (this.#closed || !opening || !view.shown || view.screen?.bar.type !== "options" ||
+        !sameServedDigest(shown.item, view.shown.item) || !sameServedDigest(shown.item, view.screen.item) ||
         view.screen.item.direct?.opening !== opening || this.#waiting()) return Promise.resolve(null);
     const direct = { v: 1 as const, opening, answers };
     return this.#made(shown.item.id, () => this.#session.flow.answerForm(shown, { direct }, "screen"), "answered", null, "screen");

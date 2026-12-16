@@ -94,6 +94,43 @@ async function paired(fresh: BrowserContext, name: string): Promise<Page> {
   return (await pairIn(fresh, uniqueName(name))).page;
 }
 
+test("a direct answer needs another review when risk changes under the same opening", async ({ fresh, guard, browserName }) => {
+  const seen = watch(fresh);
+  const page = await paired(fresh, "direct-risk");
+  const poll = sample("c17-poll", { direct: {
+    v: 1, opening: "a".repeat(64), textLimit: 4000, commentLimit: 500,
+    spec: { owner: "ask_user", questions: [{ question: "Pick a sample", options: [{ title: "Alpha" }, { title: "Beta" }],
+      allowMultiple: false, allowFreeform: false, allowComment: false, allowSkip: false }] },
+  } });
+  const endFirst = await join(page, [await digested(poll)]);
+  const waiting: Route[] = [];
+  await page.route(STREAMS, route => { waiting.push(route); });
+  await paced(page);
+  await page.goto("/stream");
+  await expect(rowOf(page, POLL)).toBeVisible({ timeout: ROW_WAIT_MS });
+  await open(page, rowOf(page, POLL), "options");
+  const editor = page.getByTestId("direct-questions");
+  await editor.getByRole("button", { name: "Beta" }).click();
+  await editor.getByTestId("review-direct").click();
+  await expect(editor.getByTestId("send-direct")).toBeVisible();
+  await endFirst();
+  const changed = { ...poll, rev: Number(poll["rev"]) + 1, risk: { level: "protected", rule: null, context_word: null } };
+  await join(page, [await digested(changed)]);
+  await expect.poll(() => waiting.length).toBeGreaterThan(0);
+  for (const route of waiting.splice(0)) await route.abort("connectionreset");
+  const changedBar = page.getByTestId("bar-changed");
+  await expect(changedBar).toBeVisible({ timeout: LIVE_WAIT_MS });
+  await expect(editor.getByTestId("send-direct")).toHaveCount(0);
+  await changedBar.click();
+  await expect(editor.getByRole("alert")).toContainText(/protected/i);
+  await expect(editor.getByTestId("send-direct")).toHaveCount(0);
+  await editor.getByRole("button", { name: "Beta" }).click();
+  await editor.getByTestId("review-direct").click();
+  await expect(editor.getByTestId("send-direct")).toBeEnabled();
+  expect(itemWrites(seen)).toEqual([]);
+  if (browserName === "chromium") expect(takeLines(guard, "Failed to load resource: net::ERR_CONNECTION_RESET")).toBe(1);
+});
+
 // dev-permission's dialog answered, in its pane, where it still stands; and the pass that takes its card away.
 async function answerDialogInThePane(): Promise<void> {
   if (paneText("dev-permission").includes(DIALOG_OPEN)) paneKeys("dev-permission", ["Enter"]);

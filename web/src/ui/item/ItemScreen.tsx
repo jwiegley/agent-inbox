@@ -1084,8 +1084,9 @@ export function ItemScreen(props: ItemScreenProps): VNode {
         {/* One page: the title and its metadata, then the panel, in what scrolls. */}
         {screen !== null && paged && <Context part="top" screen={screen} earlier={view?.earlier ?? null} notDelivered={view?.notDelivered ?? null} keptBar={kept?.bar ?? null} timeZone={timeZone} origin={location.origin} onSession={asker} captureOpen={false} onCapture={() => undefined} />}
         {screen !== null && paged && panel}
-        {screen !== null && direct && <DirectQuestions key={direct.opening} direct={direct} busy={holds} holdMs={current?.directHoldMs() ?? 3000}
-          risk={screen.item.risk.level} submit={answers => void current?.submitDirect(direct.opening, answers)} />}
+        {screen !== null && direct && view?.shown && <DirectQuestions key={direct.opening} direct={direct} shown={view.shown}
+          busy={holds} holdMs={current?.directHoldMs() ?? 3000} risk={screen.item.risk.level}
+          submit={(reviewed, answers) => void current?.submitDirect(reviewed, answers)} />}
         {/* The review of a form that the model asks itself: every question with what he chose, each answer of his a way back to its question. */}
         {screen !== null && view?.whole != null && view.whole.review !== null && <FormReview rows={view.whole.review} busy={holds} onChange={(question) => void current?.changeAnswer(question)} />}
         {screen !== null && !direct && <Context part="body" screen={screen} keptBar={kept?.bar ?? null} timeZone={timeZone} origin={location.origin} onSession={asker} captureOpen={shownId !== null && captureOf.value === shownId}
