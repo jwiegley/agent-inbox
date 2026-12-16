@@ -626,7 +626,7 @@ describe("the chat's list", () => {
     // The adapter is the record's: made anew for another chat's or another session's record, and its listeners and its observer go with it.
     expect(list).toMatch(/return \(\) => \{\n\s+made\.dispose\(\);\n\s+if \(held\.current === made\) held\.current = null;\n\s+\};\n\s+\}, \[list, listRef, held\]\);/);
     expect(list).toContain("const first = useMemo(() => new FirstListed(), [list]);");
-    expect(list).toContain("if (first.drawn(listed)) scroll.opened(firstUnread);\n    scroll.committed();");
+    expect(list).toContain("if (first.drawn(listed)) scroll.opened();\n    scroll.committed();");
     // What the adapter tells is handed on as the latest drawing's props have it.
     for (const told of ["onNearTop: () => latest.current.onNearTop(),", "onStanding: (atEnd) => latest.current.onStanding(atEnd),", "onMoved: () => latest.current.onMoved(),"])
       expect(list, told).toContain(told);
@@ -635,8 +635,8 @@ describe("the chat's list", () => {
     expect(screen.match(/\.acted\(\)/g)).toHaveLength(1);
     expect(screen.match(/toEnd\(\);/g)).toHaveLength(4);
     expect(screen.match(/onFocus=\{toEnd\}/g)).toHaveLength(1);
-    // Where reading resumes is the model's word; earlier messages are the model's to read; whether the list stands at its end is drawn from what the adapter said of this record; and a move of the list is told to the list's write controls.
-    expect(screen).toContain("firstUnread={view?.firstUnreadId ?? null}");
+    // Where the chat opens is no word of the screen's or the model's, since it is the list's end (J226); earlier messages are the model's to read; whether the list stands at its end is drawn from what the adapter said of this record; and a move of the list is told to the list's write controls.
+    expect(screen + list).not.toMatch(/firstUnread/);
     expect(screen).toContain("onNearTop={() => void model?.loadEarlier()}");
     expect(screen).toContain("const standing = useMemo(() => signal(false), [list]);");
     expect(screen).toContain("atEnd={standing.value}");

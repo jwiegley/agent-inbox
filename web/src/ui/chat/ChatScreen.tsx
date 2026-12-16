@@ -31,12 +31,12 @@
 // - where the list stands (chat/scroll.ts): the record is made here, with
 //   the page's clock. The list's own adapter (listScroll.ts), which the list
 //   attaches to its element, tells the record of every scroll and makes the
-//   moves it answers with; this screen moves nothing. It hands the list
-//   where reading resumes, as the model says; asks the model for earlier
-//   messages when John scrolls near the top; draws whether the list stands
-//   at its end as the adapter last said of this record; and takes the list
-//   to its end at John's own acts, his focus in the composer, a send, a chip
-//   and Send again, through the adapter (S7.2);
+//   moves it answers with; this screen moves nothing. It says nothing of
+//   where the chat opens, which is its end (J226); asks the model for
+//   earlier messages when John scrolls near the top; draws whether the list
+//   stands at its end as the adapter last said of this record; and takes the
+//   list to its end at John's own acts, his focus in the composer, a send, a
+//   chip and Send again, through the adapter (S7.2);
 // - the list's write controls (chat/listControls.ts): which of Undo and Send
 //   again stands under a message, and whether they wait, asked in each
 //   drawing; every write the list starts is begun through that record, inside
@@ -819,7 +819,7 @@ export function ChatScreen(props: ChatScreenProps): VNode {
     <ChatRegion id={id} listed={listed} positron={view?.positron ?? chat.positron} bottom={view?.bottom.type} writing={johnWrites} title={title} tag={chat.tag}
       onBack={props.onBack} onPane={props.onPane} inspector={props.inspector} status={props.status} pinned={props.pinned} menuOpen={menuShown} onMenu={toggleMenu} onCopyId={copyChatId}
       rootRef={root} onFocused={(part) => writing.focused(part)} onPressed={(part) => writing.pressed(part)} onReleased={() => writing.released()}>
-      <MessageList drawn={drawn} list={list} scroll={scroll} entries={entries} listed={listed} firstUnread={view?.firstUnreadId ?? null}
+      <MessageList drawn={drawn} list={list} scroll={scroll} entries={entries} listed={listed}
         liveLine={view?.liveLine ?? null}
         name={view?.title ?? title} timeZone={timeZone} origin={location.origin} atEnd={standing.value} rows={offered.rows} waits={offered.settles ? "settling" : offered.waits}
         onUndo={undo} onSendAgain={sendAgain} listRef={listEl} onNearTop={() => void model?.loadEarlier()} onMoved={() => controls.moved()}

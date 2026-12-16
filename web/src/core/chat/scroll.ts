@@ -1,16 +1,24 @@
 // Where a chat's list stands as John reads it, and what brings its end into
 // sight (the system design's S7.2; the design, section 8). Three parts.
 //
-// `ChatScroll` is ChatScroll.swift, rule for rule. The list runs over the
-// chat's pinned bottom, the pinned questions and the composer, and what
-// shows of it grows and shrinks as the keyboard, the pinned panels and the
-// composer do. A list that stands at its end keeps its newest message in
-// sight through all of that: when a message joins, a delivery line changes,
-// the keyboard comes up or goes, a question is pinned or a panel collapses,
-// it is brought to its end again. A list John has scrolled back to read is
-// left where he reads, whatever joins. The list goes to its end, from
-// wherever it stood, when the chat opens with nothing unread and at John's
-// own acts; a chat with an unread agent message opens at the first of them.
+// `ChatScroll` is ChatScroll.swift, rule for rule but for the opening. The
+// list runs over the chat's pinned bottom, the pinned questions and the
+// composer, and what shows of it grows and shrinks as the keyboard, the
+// pinned panels and the composer do. A list that stands at its end keeps its
+// newest message in sight through all of that: when a message joins, a
+// delivery line changes, the keyboard comes up or goes, a question is pinned
+// or a panel collapses, it is brought to its end again. A list John has
+// scrolled back to read is left where he reads, whatever joins. The list
+// goes to its end, from wherever it stood, when the chat opens and at John's
+// own acts.
+//
+// Every chat opens at its end, its newest message in sight, whatever John
+// has seen of it (J226 of 2026-12-16: "it should never start at the top of
+// that history"). The native rule opened a chat with an unread agent message
+// at the first of them, and this client kept it until that day: in a chat he
+// had never opened every message was unread, so it opened at its top, and
+// what was asked of him stood a long scroll below. No move goes to a message
+// any more.
 //
 // `ChatList` is the browser's rule around that one, and this client's own.
 // The native screen is told when John's finger moves the list or the list
@@ -55,9 +63,9 @@ export function endOffset(m: Measure): number {
 
 // Whether the list stands at its end: its newest entry in sight over the
 // pinned bottom, within SLACK_PX. A list that shows whole does, and so does
-// one pulled past its end. A list that holds no entry stands nowhere, so
-// that the entries drawn into it are not taken to their end before the
-// opening says where reading resumes.
+// one pulled past its end. A list that holds no entry stands nowhere: the
+// entries drawn into it are taken to their end by the chat's opening, which
+// stands the list there, and by no measure before it.
 export function standsAtEnd(m: Measure): boolean {
   return m.listed > 0 && m.offset >= endOffset(m) - SLACK_PX;
 }
@@ -98,10 +106,10 @@ export function boundBy(old: Measure, next: Measure): boolean {
   return laysOutOtherwise(old, next) && old.offset > end && Math.abs(next.offset - end) < BOUND_WITHIN_PX;
 }
 
-// A move of the list the screen makes: to the message of this `message_id`,
-// its top at the top of what shows; or to the list's end, the end of what it
-// draws at the lower edge of what shows.
-export type Move = { type: "message"; id: string } | { type: "end" };
+// A move of the list the screen makes: to the list's end, the end of what it
+// draws at the lower edge of what shows. It is the one move there is: until
+// J226 a chat opened at a message, its top at the top of what shows.
+export type Move = { type: "end" };
 
 export class ChatScroll {
   #standsAtEnd = false;
@@ -113,12 +121,12 @@ export class ChatScroll {
     return this.#standsAtEnd;
   }
 
-  // The chat opened, or its screen shows again: the list goes to where
-  // reading resumes, the first agent message John has not seen,
-  // `firstUnread`, else its end (S7.2).
-  opened(firstUnread: string | null): Move {
-    this.#standsAtEnd = firstUnread === null;
-    return firstUnread === null ? { type: "end" } : { type: "message", id: firstUnread };
+  // The chat opened, or its screen shows again: the list goes to its end,
+  // its newest message in sight, and stands there, whatever John has seen of
+  // the chat (J226).
+  opened(): Move {
+    this.#standsAtEnd = true;
+    return { type: "end" };
   }
 
   // John took the composer's focus, sent a message, took a chip or tapped
@@ -142,11 +150,12 @@ export class ChatScroll {
   // end again when the change left it short of it or past it.
   //
   // The list stood at its end by what is kept here; or, when it kept its
-  // offset through the change, by `old`: a chat that shows whole opens at an
-  // unread message without moving, so that nothing is measured after its
-  // opening. Entries drawn where there were none, and a list that moved as
-  // its entries changed, are the opening's own move to that message, which is
-  // left as it is.
+  // offset through the change, by `old`: a list that showed whole before
+  // the change stood at its end though nothing here was told so, and what
+  // no longer fits is followed. Entries drawn where there were none stood
+  // nowhere before (`standsAtEnd`), and a list whose offset moved as what it
+  // draws changed was moved by something else: each stands where `next`
+  // says.
   measured(old: Measure, next: Measure, johnScrolls: boolean): Move | null {
     if (johnScrolls) {
       this.#standsAtEnd = standsAtEnd(next);
@@ -225,14 +234,13 @@ export class ChatList {
     return now - this.#johnAt < USER_SCROLL_QUIET_MS;
   }
 
-  // The chat opened, or its screen shows again, `firstUnread` the first agent
-  // message John has not seen (`ChatScroll.opened`). The move is answered
-  // while the measure lists an entry, null while it lists none: a chat opened
-  // at its end goes there once its entries are drawn, by `laidOut`, and
-  // nothing takes a list drawn later to an unread message, so the screen
-  // calls this when the list is first drawn listed.
-  open(firstUnread: string | null, measure: Measure): Move | null {
-    const move = this.#scroll.opened(firstUnread);
+  // The chat opened, or its screen shows again (`ChatScroll.opened`). The
+  // move to the end is answered while the measure lists an entry, null while
+  // it lists none: the list stands at its end from here on either way, so
+  // one whose entries are drawn later goes there once they are, by `laidOut`.
+  // The screen calls this when the list is first drawn listed.
+  open(measure: Measure): Move | null {
+    const move = this.#scroll.opened();
     this.#last = { ...measure };
     this.#bound = null;
     return measure.listed > 0 ? move : null;
