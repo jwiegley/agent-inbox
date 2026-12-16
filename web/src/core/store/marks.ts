@@ -55,11 +55,6 @@ function isSeenKey(key: unknown): key is string {
   return typeof key === "string" && key.startsWith(SEEN);
 }
 
-// The key the seen mark of the chat `chatId` was kept under.
-export function seenKey(chatId: string): string {
-  return SEEN + chatId;
-}
-
 // When the mark was set, or null for a record that no call here wrote.
 function setAt(kept: unknown): number | null {
   if (typeof kept !== "object" || kept === null || !("at" in kept)) return null;
