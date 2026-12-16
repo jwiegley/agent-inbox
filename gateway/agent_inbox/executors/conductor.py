@@ -195,6 +195,7 @@ from agent_inbox.context import Context
 from agent_inbox.currency import GONE_AFTER_S, asks, johns_write
 from agent_inbox.executors.discussion import (NOT_SENT_LINE, SEND_REPLY_KEY, back_undelivered, delivery, event_of,
                                               record_delivery, still_parked, stored_message, turn_key, write_event)
+from agent_inbox.executors.questionlock import deck_completed, dispatch
 from agent_inbox.executors.router import writable_copy
 from agent_inbox.ids import STEWARD, new_uuid
 from agent_inbox.launch import development_env
@@ -510,8 +511,8 @@ async def _locked(ctx: Context, send_id: str, attempt: _Send, text: str, flight:
             if not ready:
                 return _settle(ctx, send_id, attempt, "refused", "menu", ctx.clock.now())
             flight.called_at = ctx.clock.monotonic()
-            result = await ctx.run(send_argv(ctx.cfg, current), stdin=text, timeout=SEND_TIMEOUT_S,
-                                   env=development_env(ctx.cfg))
+            result = await dispatch(ctx.run(send_argv(ctx.cfg, current), stdin=text, timeout=SEND_TIMEOUT_S,
+                                            env=development_env(ctx.cfg)), deck_completed)
         state, code = _outcome(result, send_id)
         unproven = current.remote is not None and not ctx.cfg.remote_delivery_proven
         return _settle(ctx, send_id, attempt, state, code, ctx.clock.now(), remote_unproven=unproven)
@@ -626,8 +627,8 @@ async def _own_way(ctx: Context, send_id: str, attempt: _Send, text: str, flight
         if not ready:
             return _settle(ctx, send_id, attempt, "refused", "menu", ctx.clock.now())
         flight.called_at = ctx.clock.monotonic()
-        result = await ctx.run(send_argv(ctx.cfg, current, guarded=current.tool != "pi"), stdin=text,
-                               timeout=SEND_TIMEOUT_S, env=development_env(ctx.cfg))
+        result = await dispatch(ctx.run(send_argv(ctx.cfg, current, guarded=current.tool != "pi"), stdin=text,
+                                        timeout=SEND_TIMEOUT_S, env=development_env(ctx.cfg)), deck_completed)
         state, code = _outcome(result, send_id)
         entered = False
         if state == "uncertain" and typed is not None and idle is False and ctx.cfg.pi_idle_send == "send":

@@ -1,9 +1,37 @@
 """Host-local exclusion between controlled keyboard input and broker publication."""
 import asyncio
 from contextlib import asynccontextmanager
+from contextvars import ContextVar
 
 from agent_inbox.ids import SESSION_ID
 from agent_inbox.readers import pinative
+
+
+# A command may outlive a separate permit connection. Track outstanding
+# dispatches across nested calls and retries; a later success cannot erase one.
+_pending = ContextVar("pi_writer_pending", default=None)
+
+
+async def dispatch(command, completed):
+    pending = _pending.get()
+    if pending is None:
+        return await command
+    ticket = object()
+    pending.add(ticket)
+    result = await command
+    if completed(result):
+        pending.remove(ticket)
+    return result
+
+
+def deck_completed(result):
+    # --no-wait: Pi can report an unverified *application* outcome even
+    # after a successful synchronous write. Never accept queued work.
+    data = result.data
+    return (result.code == 0 and not result.timed_out and isinstance(data, dict)
+            and data.get("success") is True and data.get("tagged") is False
+            and (data.get("submitted") is True or data.get("delivery") in ("unverified", "delivered"))
+            and data.get("delivery") not in ("queued", "queued_socket"))
 
 
 @asynccontextmanager
@@ -34,10 +62,14 @@ async def permit(ctx, session):
             ready = await asyncio.wait_for(proc.stdout.readline(), 8) == b'ready\n' and proc.returncode is None
         except (OSError, TimeoutError, ValueError):
             ready = False
-        yield ready
-        if ready and proc.returncode is None:
-            # Only normal return from the dispatcher releases the host's durable
-            # writer fence. Cancellation, EOF and loss of SSH must fail closed.
+        pending = set()
+        token = _pending.set(pending)
+        try:
+            yield ready
+        finally:
+            _pending.reset(token)
+        if ready and not pending and proc.returncode is None:
+            # No dispatch, or every command positively completed.
             try:
                 proc.stdin.write(b'!')
                 await proc.stdin.drain()

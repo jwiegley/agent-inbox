@@ -446,7 +446,10 @@ async def _call(ctx: Context, item: dict, answer: dict, payload: dict) -> _Reply
     flight = (answer["device_id"], answer["answer_id"])
     _CALLS[flight] = ctx.clock.monotonic()
     try:
-        result = await call_launcher(ctx.cfg, copy_dir, "router", payload, R1_TIMEOUT_S, run=ctx.run)
+        from agent_inbox.executors.questionlock import dispatch
+        result = await dispatch(
+            call_launcher(ctx.cfg, copy_dir, "router", payload, R1_TIMEOUT_S, run=ctx.run),
+            lambda r: _reply(r, called_at, payload.get("op", "answer")).status in ("recorded", "refused", "expired"))
     finally:
         _CALLS.pop(flight, None)
     reply = _reply(result, called_at, payload.get("op", "answer"))

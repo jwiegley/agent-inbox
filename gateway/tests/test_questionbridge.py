@@ -22,6 +22,38 @@ def test_all_private_is_an_empty_listing_not_stale_public_authority():
     assert _listing([{}], 'hera', None) is None
 
 
+@pytest.mark.parametrize('failure', ['timeout', 'exit', 'queued', 'none'])
+def test_live_permit_does_not_clear_an_ambiguous_dispatch(tmp_path, monkeypatch, failure):
+    import asyncio
+    from types import SimpleNamespace
+    from agent_inbox.executors import questionlock
+    from agent_inbox.readers.run import RunResult
+
+    # An independent permit connection survives even if the writer disappears.
+    ssh = tmp_path/'ssh'
+    marker = tmp_path/'ack'
+    ssh.write_text('#!/bin/sh\necho ready\ndd bs=1 count=1 of="$ACK" 2>/dev/null\n')
+    ssh.chmod(0o700)
+    monkeypatch.setenv('ACK', str(marker))
+    monkeypatch.setattr(questionlock.pinative, 'SSH', str(ssh))
+    ctx = SimpleNamespace(question_hosts={'clio'}, catalog=SimpleNamespace(destination=lambda host: host))
+    session = SimpleNamespace(host='clio', tool='pi', id='ab-123')
+
+    async def send(kind):
+        data = dict(success=True, tagged=False, delivery='queued_socket' if kind == 'queued' else 'unverified')
+        return RunResult(255 if kind == 'exit' else 0, data, 0, '', kind == 'timeout')
+
+    async def exercise():
+        async with questionlock.permit(ctx, session) as ready:
+            assert ready
+            await questionlock.dispatch(send(failure), questionlock.deck_completed)
+            # A later confirmed Enter cannot clear an earlier ambiguous write.
+            await questionlock.dispatch(send('none'), questionlock.deck_completed)
+
+    asyncio.run(exercise())
+    assert marker.read_bytes() == (b'!' if failure == 'none' else b'')
+
+
 def test_protocol_vectors():
     assert bridge.digest(SPEC) == 'b97bc89a1536f4e1823b49fae5940e14c0f91fafe08456b3e80e971d6200144f'
     assert bridge.digest(ANSWERS) == '75124965ca64a033707afbbbde3f450b87cbab03e1061e0596d9767f007bf098'

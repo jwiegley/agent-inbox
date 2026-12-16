@@ -142,7 +142,7 @@ from agent_inbox.audit import CALLING, append_audit, audit_body, last_call
 from agent_inbox.clock import parse_ts
 from agent_inbox.context import Context
 from agent_inbox.ids import TMUX_NAME, TMUX_SOCKET
-from agent_inbox.executors import claudebox, pibox
+from agent_inbox.executors import claudebox, pibox, questionlock
 from agent_inbox.launch import development_env
 from agent_inbox.lifecycle import close, reopen
 from agent_inbox.logrule import READS, log_event
@@ -572,8 +572,9 @@ class Terminal:
         self.typed += len(text)
         if self._destination is not None:
             argv = remote_step_argv(self._destination, "type", self._name, self._pane, socket=self._socket)
-            result = await self._ctx.run(argv, stdin=remote_type_stdin(text), timeout=REMOTE_TIMEOUT_S,
-                                         max_stdout=SCREEN_MOST)
+            result = await questionlock.dispatch(
+                self._ctx.run(argv, stdin=remote_type_stdin(text), timeout=REMOTE_TIMEOUT_S, max_stdout=SCREEN_MOST),
+                self._finished)
             return self._seen(self._screen_of(result.data if result.code == 0 and not result.timed_out else None))
         if await self._local(type_argv(self._pane, text, self._socket)) is None:
             return None
@@ -627,13 +628,21 @@ class Terminal:
         cfg = self._ctx.cfg
         if cfg.tmux_tmpdir is not None and not cfg.tmux_tmpdir.is_dir():
             return None  # development with no fleet: tmux would dial the live server
-        result = await self._ctx.run_text(argv, timeout=TMUX_TIMEOUT_S, env=development_env(cfg),
-                                          **({"quiet": True} if self._quiet else {}))
+        command = self._ctx.run_text(argv, timeout=TMUX_TIMEOUT_S, env=development_env(cfg),
+                                     **({"quiet": True} if self._quiet else {}))
+        result = (await questionlock.dispatch(command, lambda r: r.code == 0 and not r.timed_out)
+                  if "send-keys" in argv else await command)
         return result.text if result.code == 0 and not result.timed_out and result.text is not None else None
+
+    @staticmethod
+    def _finished(result):
+        return (result.code == 0 and not result.timed_out and isinstance(result.data, dict)
+                and result.data.get("state") in ("sent", "seen"))
 
     async def _remote(self, step: str, key: str | None = None) -> object:
         argv = remote_step_argv(self._destination, step, self._name, self._pane or "-", key, socket=self._socket)
-        result = await self._ctx.run(argv, stdin=REMOTE_STEP, timeout=REMOTE_TIMEOUT_S, max_stdout=SCREEN_MOST)
+        command = self._ctx.run(argv, stdin=REMOTE_STEP, timeout=REMOTE_TIMEOUT_S, max_stdout=SCREEN_MOST)
+        result = await command if step == "look" else await questionlock.dispatch(command, self._finished)
         return result.data if result.code == 0 and not result.timed_out else None
 
     async def _step(self, step: str, key: str | None = None) -> list[str] | None:
