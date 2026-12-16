@@ -359,6 +359,9 @@ async def observe(ctx, session, reading, ok: bool, destination: str | None):
         return terminal
     prior = get_item(ctx.db, native_id(session.id, call))
     with txn(ctx.db):
+        # A retained opening without its route is not a new enrollment.
+        if bound and get_item(ctx.db, native_id(session.id, key)) and not owns_route(ctx.db, bound):
+            return terminal
         way = route(ctx.db, deck=session.id, session=source['session'], entry=reading.assistant_id,
                     call=call, enrolled=prior is None, live=bound, read_at=ctx.clock.now())
     if way == 'reserved':
@@ -405,6 +408,16 @@ async def exchange(run, destination: str | None, bound: dict, op: str, **fields)
     return result.data
 
 
+def owns_route(db: sqlite3.Connection, bound: dict) -> bool:
+    key = 'pi_route:' + digest([bound[k] for k in ('deck', 'session', 'entry', 'call')])
+    try:
+        row = json.loads(meta_get(db, key) or 'null')
+    except ValueError:
+        return False
+    return (isinstance(row, dict) and row.get('v') == 1 and row.get('state') == 'direct'
+            and row.get('binding') == digest(bound))
+
+
 def route(db: sqlite3.Connection, *, deck: str, session: str, entry: str, call: str, enrolled: bool,
           live: dict | None, read_at: float) -> str:
     """Choose once per assistant call. Only successful distinct reads count.
@@ -412,12 +425,15 @@ def route(db: sqlite3.Connection, *, deck: str, session: str, entry: str, call: 
     A late announcement cannot steal a legacy hold. An absent endpoint does
     not license keyboard delivery, even when it disappears after a restart.
     """
+    from agent_inbox.shape.piask import native_id
+
     if not db.in_transaction:
         raise ValueError('route outside transaction')
     key = 'pi_route:' + digest([deck, session, entry, call])
     stored = meta_get(db, key)
     if stored is None:
-        row = {'v': 1, 'state': 'reserved' if enrolled else 'legacy', 'reads': 0}
+        row = {'v': 1, 'state': 'reserved' if enrolled else 'legacy', 'reads': 0,
+               'item': native_id(deck, call), 'seen': read_at}
     else:
         try:
             row = json.loads(stored)
@@ -428,11 +444,14 @@ def route(db: sqlite3.Connection, *, deck: str, session: str, entry: str, call: 
             return 'terminal'
     valid = (enrolled and binding(live) and live['deck'] == deck and live['session'] == session
              and live['entry'] == entry and live['call'] == call)
+    if read_at - row.get('seen', 0) >= 86400:
+        row['seen'] = read_at
+        meta_set(db, key, json.dumps(row))
     if row['state'] == 'direct':
         return 'direct' if valid and row.get('binding') == digest(live) else 'terminal'
     if row['state'] == 'reserved':
         if valid:
-            row.update(state='direct', binding=digest(live))
+            row.update(state='direct', binding=digest(live), item=native_id(deck, 'broker:' + digest(live)))
         elif read_at > row.get('at', -1):
             row.update(at=read_at, reads=row['reads'] + 1)
             if row['reads'] >= 2:
@@ -461,6 +480,8 @@ def reserve_attempt(db: sqlite3.Connection, writer: str, answer_id: str, bound: 
     receipt = {'binding': bound, 'attempt': attempt, 'display': display, 'response': digest(answers)}
     expected = (digest(ask_result(spec, answers, receipt)) if bound['owner'] == 'ask_user'
                 else questionowners.expected(spec, answers, resolved, receipt))
-    row = {'v': 1, 'attempt': attempt, 'fingerprint': fingerprint, 'expected': expected}
+    from agent_inbox.shape.piask import native_id
+    row = {'v': 1, 'attempt': attempt, 'fingerprint': fingerprint, 'expected': expected,
+           'item': native_id(bound['deck'], 'broker:' + digest(bound))}
     meta_set(db, key, json.dumps(row))
     return row

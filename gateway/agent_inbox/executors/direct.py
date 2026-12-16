@@ -2,7 +2,7 @@
 import asyncio
 import json
 
-from agent_inbox import questionbridge as bridge
+from agent_inbox import questionbridge as bridge, redelivery
 from agent_inbox.executors import native
 from agent_inbox.launch import development_env
 from agent_inbox.model import display_digest
@@ -153,6 +153,14 @@ async def send(ctx, session, item: dict, answer: dict) -> dict:
             with txn(ctx.db):
                 if meta_get(ctx.db, 'pi_attempt:' + bridge.digest([writer, answer_id])) is not None:
                     return settle(native._UNCERTAIN)
+                if not bridge.owns_route(ctx.db, bound):
+                    return settle(native._NOT_SENT)
+                if answer.get('retry'):
+                    wait = redelivery.read_waits(ctx.db).get(item_id)
+                    if (not wait or (wait['device_id'], wait['answer_id']) != (writer, answer_id)
+                            or wait['cause'] != 'no_record'
+                            or ctx.clock.now() >= wait['first_at'] + redelivery.WINDOW_S):
+                        return settle(native._NOT_SENT)
                 row = bridge.reserve_attempt(ctx.db, writer, answer_id, bound, display, direct['spec'], form['answers'])
                 if not native._calling(ctx, item_id, answer):
                     raise ValueError('no audit')

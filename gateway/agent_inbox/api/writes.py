@@ -1082,7 +1082,8 @@ async def _apply_answer(ctx: Context, hold: dict, *, state: str = "held") -> Not
     whole = given.get("form")  # the answer of a whole form (C8.30) hands its form on; no other answer has the key
     await send(ctx, item, {"answer_id": answer_id, "device_id": device_id, "choice": given["choice"],
                            "choices": given.get("choices"), **({} if whole is None else {"form": whole}),
-                           **({"display_digest": given["display_digest"]} if whole and "opening" in whole else {}),
+                           **({"display_digest": given["display_digest"], "retry": state == "delivering"}
+                              if whole and "opening" in whole else {}),
                            "condition": given["condition"], "path": given["path"], "given_at": given["given_at"],
                            "outbox": given["outbox"], "hold_id": hold["hold_id"],
                            "signature": json.loads(stored["signature"])})

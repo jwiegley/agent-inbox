@@ -138,6 +138,29 @@ def test_one_route_even_with_late_markers(tmp_path):
     db.close()
 
 
+def test_prune_keeps_current_routes_and_attempts_but_forgets_abandoned_metadata(store):
+    from agent_inbox.store import prune, put_item, txn
+    from tests.test_store import DAY, KEY, T0, d1
+
+    with txn(store):
+        for entry, live in [('assistant', BOUND), ('abandoned', None)]:
+            bridge.route(store, deck='ab-1', session='session', entry=entry, call='tool-1',
+                         enrolled=True, live=live, read_at=T0)
+        attempt = bridge.reserve_attempt(store, 'writer', 'answer', BOUND, 'b'*64, SPEC, ANSWERS)
+        item = put_item(store, {**d1(), 'id': attempt['item']}, T0, KEY)
+
+    def count():
+        return store.execute("SELECT COUNT(*) FROM meta WHERE key GLOB 'pi_*'").fetchone()[0]
+
+    prune(store, T0 + 29 * DAY)
+    assert count() == 3 and bridge.owns_route(store, BOUND)
+    prune(store, T0 + 31 * DAY)
+    assert count() == 2 and bridge.owns_route(store, BOUND)
+    put_item(store, {**item, 'stream': None, 'state': 'answered'}, T0 + 31 * DAY, KEY)
+    prune(store, T0 + 62 * DAY)
+    assert count() == 0 and not bridge.owns_route(store, BOUND)
+
+
 def test_ancestry_and_legacy_reuse():
     receipt = dict(binding=BOUND, attempt='a'*32, display='b'*64, response=bridge.digest(ANSWERS))
     output = bridge.ask_result(SPEC, ANSWERS, receipt)
