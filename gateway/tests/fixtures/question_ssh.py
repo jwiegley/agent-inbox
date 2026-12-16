@@ -29,16 +29,17 @@ def exercise(root, config):
                TMPDIR=str(root), TERM='xterm-256color', LANG='en_US.UTF-8', AGENTDECK_INSTANCE_ID=deck,
                **{"PI_CODING_AGENT_DIR": pi_agent_dir(root/'agent')}, PI_AI_FAUX=str(faux), PI_QUESTION_HOST=config['host'],
                FAUX_LOG=str(root/'log'), FAUX_SCRIPT=str(root/'script'))
-    for name in ('record', 'project'):
-        (root/name).mkdir()
+    record = root/'.pi'/'agent-deck'/deck
+    record.mkdir(parents=True)
+    (root/'project').mkdir()
     (root/'script').write_text(json.dumps({'queue': [{'call': {'name': 'ask_user', 'args': config['params']}}]}))
 
     def tmux(*args):
         return subprocess.check_output(['tmux', '-u', *args], env=env, timeout=8, text=True, cwd=root/'project')
 
     def entries():
-        record = next((root/'record').glob('*.jsonl'), None)
-        return [json.loads(line) for line in record.read_bytes().split(b'\n')[:-1]] if record else []
+        path = next(record.glob('*.jsonl'), None)
+        return [json.loads(line) for line in path.read_bytes().split(b'\n')[:-1]] if path else []
 
     def until(predicate):
         for _ in range(150):
@@ -51,7 +52,7 @@ def exercise(root, config):
         tmux('new-session', '-d', '-s', 'fixture', '-x', '120', '-y', '50', 'pi', '--offline', '--no-approve',
              '--no-context-files', '--no-extensions', '--no-skills', '--no-prompt-templates', '--no-mcp',
              '-e', str(root/'index.ts'), '-e', str(root/'goal_state_faux.ts'), '--provider', 'faux', '--model',
-             'faux-1', '--session-dir', str(root/'record'))
+             'faux-1', '--session-dir', str(record))
         until(lambda: 'faux-1' in tmux('capture-pane', '-p', '-t', '=fixture:'))
         tmux('send-keys', '-t', '=fixture:', '-l', 'Ask the fixture question')
         time.sleep(.6)
@@ -60,9 +61,12 @@ def exercise(root, config):
         print(json.dumps([str(root), entries()]), flush=True)
         until(lambda: any(e.get('message', {}).get('role') == 'toolResult' for e in entries()))
         print(json.dumps(entries()), flush=True)
+        # Keep Pi's record held until the gateway has independently read the result.
+        import select
+        select.select([sys.stdin], [], [], 45)
     finally:
         subprocess.run(['tmux', 'kill-server'], env=env, timeout=10, capture_output=True)
 
 
 with tempfile.TemporaryDirectory(dir='/tmp', prefix='aq-') as tmp:
-    exercise(Path(tmp), json.load(sys.stdin))
+    exercise(Path(tmp), json.loads(sys.stdin.readline()))

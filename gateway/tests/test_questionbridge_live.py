@@ -431,8 +431,20 @@ def test_owner_round_trip(managed_pane, tmp_path, name, picks, outcome):
     assert post(ctx, item['id'], body)[1]['replayed'] and calls.count('submit') == 1
 
 
-def test_ssh_to_disposable_pi():
+def test_ssh_to_disposable_pi(tmp_path):
+    import dataclasses
+    import uuid
+    from agent_inbox.clock import ts
+    from agent_inbox.engine import Engine
     from agent_inbox.readers import pinative
+    from agent_inbox.readers.piheld import HeldRecords
+    from agent_inbox.store import open_items
+    from tests.fakes import FakeSources
+    from tests.helpers import CTX_NOW, enrol, make_ctx, settled
+    from tests.test_form_submit import post, receipt
+    from tests.test_form_whole_live import HOLD_MS
+    from tests.test_native_answer import Catalog
+    from tests.test_piasks import PI
     from agent_inbox.readers.run import run_json
 
     host = os.environ.get('AGENT_INBOX_QUESTION_SSH')
@@ -450,28 +462,80 @@ def test_ssh_to_disposable_pi():
     argv = [pinative.SSH, *pinative.SSH_OPTIONS, host, 'python3', '-I', '-c',
             shlex.quote((fixtures/'question_ssh.py').read_text())]
     with subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as remote:
-        remote.stdin.write(json.dumps(config))
-        remote.stdin.close()
+        remote.stdin.write(json.dumps(config)+'\n')
+        remote.stdin.flush()
         directory, entries = json.loads(remote.stdout.readline())
         assert re.fullmatch('/tmp/aq-[a-z0-9_]+', directory)
         bound = bridge.active([json.dumps(e) for e in entries], SID, host)
         assert bound
 
-        async def run(argv, **kwargs):
-            # Only the location of the disposable helper differs from an installed host.
-            assert argv[-2:] == [host, 'pi-question-client']
-            return await run_json([*argv[:-1], directory+'/pi-question-client'], **kwargs)
+        class RemoteCatalog(Catalog):
+            def hosts(self):
+                return {host: super().hosts()['clio']}
 
-        description = asyncio.run(bridge.exchange(run, host, bound, 'describe'))
-        assert description['binding'] == bound
-        spec = description['spec']
+            def destination(self, name):
+                assert name == host
+                return host
+
+        submissions = []
+        reads = []
+
+        async def run(argv, **kwargs):
+            # Run production commands against the isolated home, server and helper only.
+            prefix = [pinative.SSH, *pinative.SSH_OPTIONS, host]
+            assert argv[:len(prefix)] == prefix
+            if argv[-1] == 'pi-question-client':
+                payload = json.loads(kwargs['stdin'])
+                reply = await run_json([*prefix, directory+'/pi-question-client'], **kwargs)
+                if payload['op'] == 'submit':
+                    submissions.append((payload, reply.data))
+                return reply
+            assert kwargs['stdin'] == pinative.REMOTE_SCRIPT
+            assert argv[len(prefix):len(prefix)+3] == ['sh', '-s', '--']
+            result = await run_json([*prefix, 'env', 'HOME='+directory, 'TMUX_TMPDIR='+directory,
+                                     *argv[len(prefix):]], **kwargs)
+            reads.append(result.data[SID].get('look'))
+            return result
+
+        ctx = make_ctx(tmp_path/'gateway')
+        session = dataclasses.replace(PI, host=host, remote=host, tmux_session='fixture')
+        ctx.catalog, ctx.run = RemoteCatalog(session), run
+        ctx.question_hosts = frozenset({host})
+        ctx.pinative = pinative.PiNative(ctx, roots=(), claude_roots=(), held=HeldRecords())
+        ctx.sources = FakeSources(now=CTX_NOW, sessions={SID: session}, hosts=ctx.catalog.hosts(), stewards={})
+        ctx.engine = Engine(ctx, ctx.sources)
+        ctx.holds.attach(ctx.engine)
+        ctx.device = enrol(ctx)
+        asyncio.run(ctx.pinative.refresh_remotes())
+        asyncio.run(ctx.engine.tick())
+        item, = open_items(ctx.db)
+        assert item['direct']['opening'] == bridge.digest(bound)
+        spec = item['direct']['spec']
         bridge.check_spec(bound, spec)
-        attempt, display, answers = 'a'*32, 'b'*64, [{'choices': ['1']}]
-        reply = asyncio.run(bridge.exchange(run, host, bound, 'submit', attempt=attempt, display=display,
-                                            answers=answers))
+        answers = [{'choices': ['1']}]
+        display = item['display_digest']
+        body = dict(answer_id=str(uuid.uuid4()), given_at=ts(ctx.clock.now()), hold_ms=HOLD_MS,
+                    outbox=False, path='screen', display_digest=display, choice=None, condition=None,
+                    form=dict(v=1, opening=item['direct']['opening'], answers=answers))
+        status, response = post(ctx, item['id'], body)
+        assert status == 202 and response['receipt']['state'] == 'held' and not submissions
+
+        async def deliver():
+            ctx.clock.advance(HOLD_MS / 1000 + 1)
+            await ctx.holds.tick(ctx.clock.now())
+            await settled(ctx, ctx.device, ctx.answer_id, timeout_s=30)
+
+        asyncio.run(deliver())
+        assert receipt(ctx)['state'] == 'recorded', (reads, receipt(ctx))
+        assert post(ctx, item['id'], body)[1]['replayed']
+        (payload, reply), = submissions
+        assert payload['binding'] == bound and payload['answers'] == answers
+        attempt = payload['attempt']
         assert reply == {'state': 'accepted', 'attempt': attempt}
         lines = [json.dumps(e) for e in json.loads(remote.stdout.readline())]
-        receipt = dict(binding=bound, attempt=attempt, display=display, response=bridge.digest(answers))
-        expected = bridge.ask_result(spec, answers, receipt)
+        proof = dict(binding=bound, attempt=attempt, display=display, response=bridge.digest(answers))
+        expected = bridge.ask_result(spec, answers, proof)
         assert bridge.witness(lines, bound, bridge.digest(expected))
+        assert len(reads) >= 3 and set(reads) == {'dir'}
+        remote.stdin.close()
         assert remote.wait(timeout=10) == 0
