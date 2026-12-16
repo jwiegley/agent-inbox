@@ -10609,9 +10609,9 @@ checks it again, and opens only `/stream` or `/item/` with 16 hex digits. The
 app's badge is set through the Badging API where the browser has one, to
 hera's own number, by the page at each of her counts and by the worker at a
 push (C2.6's `badge`: blocking and time-sensitive items alone, so it can be
-lower than the Inbox entry's number, which counts every row since J126);
-where the browser has none there is only the count in the page's title,
-which is the Inbox entry's number.
+lower than the Inbox entry's number, which counts every row since J126).
+In every browser, with an app badge or without, the Inbox entry's number is
+in the page's title and, since J228, drawn on the tab's icon (below).
 
 **The count in the tab's title (J224).** John's word of 2026-12-14: "Add
 inbox count badges to the web app so that I see it in the tab title in,
@@ -10628,6 +10628,61 @@ a Positron item's title carried none, which beside the list on the
 desktop was most of the time. A count is a number of rows and no word of
 any session, so the rule that keeps a session's words out of the title is
 as it was: the words after the count are one of the two fixed lines.
+
+**The count on the tab's icon (J228).** John's word of 2026-12-16: "I'm
+also not yet seeing badges or notifications from Firefox related to my
+Agent Inbox app." A pinned Firefox tab shows its icon and never its title,
+and Firefox has no app badge (`navigator.setAppBadge`), so the title's
+count reached him nowhere. The root now gives the tab's icon the very
+number it gives the title, one expression for the two (`titled` of
+`src/ui/App.tsx`): the rows the Inbox lists, and hera's `badge` on a page
+with no pairing; never hera's number under a pairing, which is the app
+badge's alone and would stand beside a title that reads another.
+
+- *The drawing* (`src/ui/tabIcon.ts`, `browserIcon`). The page's own icon,
+  the one its `<link rel="icon">` names as the page is served
+  (`/icons/icon-192.png`), is loaded once, at the first count above 0, and
+  drawn on a canvas of 64 by 64 pixels: four times a tab's 16, twice what a
+  dense screen draws there. At its upper right a filled disc of radius 22
+  (11 of the tab's 16 pixels high), red `#d93025`, holds the count in white
+  `#ffffff`, bold sans-serif, at 40 pixels for one character, 36 for two
+  and 30 for three; for more than one character the disc widens leftward
+  into a lozenge, as wide as the text and no wider than the icon. White on
+  that red is 4.8:1, and the red on the icon's ground 3.8:1. The link's
+  `href` is then the canvas as a PNG of some 1.2 kB, in a `data:` URL,
+  which the policy's `img-src 'self' data:` allows.
+- *The text* (`iconCount` of `src/core/lines.ts`). The number itself from 1
+  to 99, and `99+` above that: drawn in Chromium and in Firefox at 16 and at
+  32 pixels, two digits read at 16 and `99+` reads as two digits and a mark,
+  so the form was kept whole and no `9+` was needed. Nothing at 0 and before
+  the first sync: the link is given back what it named. It is a count of
+  rows and no word of any session, as the title's is.
+- *When.* Only when the text would change: an unchanged count, and any two
+  counts above 99, draw nothing again.
+- *What fails.* A document without the link or without a canvas, a picture
+  that did not load (asked for again at the next change of the count) and a
+  canvas that throws each leave the page's own icon, never an earlier
+  count; nothing is thrown, told or shown. A badge that could not be drawn
+  is no fault of the page.
+- *The policy.* An `href` is set there, so the scan's rule `href` names
+  `src/ui/tabIcon.ts` as the third file that may (below, "No HTML from
+  strings"): the address is the page's own canvas or the page's own icon.
+- *Unchanged.* The title, the app badge and its drive (`browserBadge` of
+  `src/ports.ts`, `#setBadge` of `src/core/app/inboxApp.ts`), the service
+  worker, the manifest and the installed apps' icons.
+- *Not shown by any test.* What a browser's tab strip paints: a headless
+  engine has none, and none was looked at by hand for this change. The
+  tests hold the link's `href` and what an engine decodes from it. Firefox
+  and Chromium are known to follow a change of the link's `href`; Safari on
+  the Mac is known to keep the icon it first drew for a tab, and there the
+  title carries the count as before.
+
+| Test | What it holds | Where |
+|---|---|---|
+| `theTabsIconCarriesTheTitlesCountAndIsThePagesOwnAgainWhenTheInboxEmpties` | on a device whose Inbox lists only the case's own poll: nothing listed, the link names `/icons/icon-192.png`; the one question listed, the title reads `(1) Inbox` and the link names a PNG `data:` URL that the engine decodes as 64 by 64, with over 900 pixels of the disc's red, over 60 of the digit's white inside it and the icon's ground at the lower left corner, where the page's own icon has no red; his answer empties the list at the press, and the link names `/icons/icon-192.png` again, and still does once hera has recorded the answer | `e2e/last-row.spec.ts`, every project (run 2026-12-16 in `chromium-desktop` and `webkit-phone`), and Firefox by `e2e/flicker/flicker.config.ts` |
+| `theTitleTheBadgeAndTheCountsAgree` | J126's case, with the icon: where rows are listed and hera's counts were made 44 and 9, the link names a drawing; on the device that lists nothing while hera counts nine, it names the page's own icon | `e2e/look.spec.ts`, the same three |
+| `test/ui/tabIcon.test.ts` | the port over a stand-in for the document: a count above 0 is drawn and 0 gives the link back what it named; the canvas's calls, to the pixel; the lozenge; the picture loaded once and an unchanged count drawing nothing; a count that changes while the picture is on its way; eleven ways to fail, each leaving the link as it was and throwing nothing; a picture asked for again; a failed drawing after one that stood; and the wiring of `src/main.tsx` and `src/ui/App.tsx` | units |
+| `test/core/lines.test.ts` | `iconCount` at 0, 1, 9, 10, 99, 100 and above, and for what is no count | units |
 
 **Notifications from the loaded page (J224).** John's word of 2026-12-14:
 "I also want you to use browser notifications so that when that page is
@@ -12281,10 +12336,12 @@ These bind every later change. The foundation plan's Global Constraints
   attribute and no `style` prop: classes only, so no `setAttribute` with
   `style` or a handler's name, no `cssText`, no assignment to an element's
   `.style`, and no spread onto an element of an object that is not written out
-  there. An `href` is assigned, as a member or by `setAttribute`, in two
-  files: `src/core/markdown/links.ts`, which holds the link rule, and
+  there. An `href` is assigned, as a member or by `setAttribute`, in three
+  files: `src/core/markdown/links.ts`, which holds the link rule;
   `src/ui/settings/saveFile.ts`, which hands John the time log as a file by
-  an address the page made itself.
+  an address the page made itself; and `src/ui/tabIcon.ts`, which gives the
+  tab's icon the count's drawing, a `data:` URL of the page's own canvas, or
+  what its link named as the page was served (J228).
 - **Nothing a session or John wrote in the title, a URL or `history.state`.**
   `document.title` is assigned in `src/ui/App.tsx` alone. `pushState` and
   `replaceState` are called in `src/core/app/routes.ts` alone, through

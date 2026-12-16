@@ -706,8 +706,10 @@ export function browserHere(registration: Promise<WorkerRegistration | null> | n
 // a count above 0 is set, and 0 clears the badge. Each is called as the
 // browser's own member, and what the browser rejects it with is dropped: a
 // badge that could not be set is no fault of the page. Null in a browser
-// without one, where the count John sees is the title's (pageTitle of
-// core/app/routes.ts), which every browser has.
+// without one. In every browser the count John sees is the title's
+// (pageTitle of core/app/routes.ts) and, since J228, the same number drawn
+// on the tab's icon (ui/tabIcon.ts), which a pinned tab shows where it
+// shows no title.
 export function browserBadge(browser: { setAppBadge?(count?: number): Promise<void>; clearAppBadge?(): Promise<void> } = navigator): { set(count: number): void } | null {
   if (typeof browser.setAppBadge !== "function" || typeof browser.clearAppBadge !== "function") return null;
   return {
