@@ -414,11 +414,13 @@ export function scanPushCheck(file: string, text: string): Finding[] {
   return modulesAsked(file, text).filter(({ name }) => name !== null && PUSH_CHECK_MODULE.test(name)).map(({ line }) => ({ file, line, rule: "push-check" }));
 }
 
-// P3: an href is assigned in two files, as a member or by setAttribute: where
-// the link rule is, and where the time log is handed to John as a file, by an
-// address the page made itself (W5's row N6).
+// P3: an href is assigned in three files, as a member or by setAttribute:
+// where the link rule is; where the time log is handed to John as a file, by
+// an address the page made itself (W5's row N6); and where the tab's icon is
+// given the count's drawing, a data: URL of the page's own canvas, or what
+// its link named as the page was served (J228).
 // Not seen: setAttributeNS, and the method named as a quoted key.
-const HREF_FILES: readonly string[] = ["src/core/markdown/links.ts", "src/ui/settings/saveFile.ts"];
+const HREF_FILES: readonly string[] = ["src/core/markdown/links.ts", "src/ui/settings/saveFile.ts", "src/ui/tabIcon.ts"];
 const HREF: readonly Rule[] = [
   { rule: "href", pattern: /(?:\.\s*href|\[\s*["'`]href["'`]\s*\])\s*=(?!=)/g },
   { rule: "href", pattern: /(?<![\w$])setAttribute\s*\(\s*["'`]href["'`]/gi },

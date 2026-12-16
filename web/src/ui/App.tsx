@@ -145,6 +145,8 @@ export interface AppProps {
   now: () => number;
   // The zone the page shows its times in.
   timeZone: string;
+  // The tab's icon (browserIcon of ui/tabIcon.ts), which is given the count the title carries, and 0 for none (J228).
+  icon: { set(count: number): void };
 }
 
 // The route of the page's path; a path that names no screen shows the stream.
@@ -152,7 +154,7 @@ function routeOf(pathname: string): Route {
   return parseRoute(pathname) ?? { name: "stream" };
 }
 
-export function App({ app, theme, nav, notices, screen, now, timeZone }: AppProps) {
+export function App({ app, theme, nav, notices, screen, now, timeZone, icon }: AppProps) {
   const route = useSignal<Route>(routeOf(location.pathname));
   // What the entry's state holds, as it may be trusted (routes.ts): the
   // identifiers of the screen and, for a screen pushed over an item, its word.
@@ -829,10 +831,16 @@ export function App({ app, theme, nav, notices, screen, now, timeZone }: AppProp
   });
   void sideTitled.value;
   const positronOnScreen = positronTitled(itemIsPositron, sideScreenOf(entry.value), session === null ? null : session.fleet);
-  const title = pageTitle(session === null ? titleCount(counts) : streamListed, positronOnScreen);
+  // The count the title carries, and the tab's icon with it (J228): one number for the two, so that a pinned tab,
+  // which shows its icon and no title, says what the title says.
+  const titled = session === null ? titleCount(counts) : streamListed;
+  const title = pageTitle(titled, positronOnScreen);
   useLayoutEffect(() => {
     document.title = title;
   }, [title]);
+  useEffect(() => {
+    icon.set(titled ?? 0);
+  }, [icon, titled]);
 
   // The session's passing line (D14's two, a refusal with no row to sit on,
   // and what became of a `Copy id`, J62) is the page's notice for as long as
