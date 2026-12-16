@@ -205,7 +205,7 @@ import { notDelivered } from "./notDelivered";
 import { conditionRefusal, looksLikeCommand, replyRefusal, replyRefusalOn } from "./replyText";
 import type { SheetDraft, SheetForm } from "./sheetDraft";
 import { AFTER_HOLD_MS, OUTCOME_MS, stripRests, withoutUndo } from "./strip";
-import { answersWhole, fits, fitsDirect, wholeQuestions } from "./wholeForm";
+import { DIRECT_BODY_MAX, answersWhole, directBytes, fits, fitsDirect, wholeQuestions } from "./wholeForm";
 import type { Submission } from "./wholeForm";
 import type { FormAnswer } from "./wholeForm";
 import type { Strip, StripTone } from "./strip";
@@ -1465,6 +1465,8 @@ export class AnswerFlow {
       hold_ms: item.direct ? Math.max(3000, this.#deps.holdMs()) : this.#deps.holdMs(), path, from,
       ...("direct" in answers ? { direct: structuredClone(answers.direct), answers: [] } :
         { answers: answers.map((answer): FormAnswer => ("choices" in answer ? { choices: [...answer.choices] } : answer)) }) };
+    if (parts.direct && directBytes(parts.direct, parts.hold_ms) > DIRECT_BODY_MAX)
+      return done(this.#refuse(L.direct.size(directBytes(parts.direct, parts.hold_ms)), item.id));
     const line = (of: Item): string => L.submittingAnswers(stripTitle(of));
     const write = new TrackedWrite([item.id], parts.answer_id, L.formAnswers, item.id);
     // The device's line stands through the hold: it is hera's own for this write, with the title as the strip says it.

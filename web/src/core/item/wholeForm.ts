@@ -37,6 +37,8 @@
 // stands at. Where hera serves the item with other questions or at another
 // step, his answers are of a form that is no more, and are let go
 // (`FormAnswers.of`): the screen then begins at the form's step.
+import { canonicalBytes, CanonicalError } from "../canonical";
+import { formAnswerBody } from "../net/endpoints";
 import { formDigestDocument } from "../digest";
 import * as L from "../lines";
 import { Cell } from "../observe";
@@ -73,6 +75,21 @@ export type FormAnswer = { choice: string } | { choices: readonly string[] } | {
 import type { Direct, DirectAnswer, DirectForm } from "../wire/direct";
 
 export type Submission = readonly FormAnswer[] | { direct: DirectForm };
+
+export const DIRECT_BODY_MAX = 64 * 1024;
+
+// The UUID, UTC timestamp with milliseconds and SHA-256 all have fixed encoded widths.
+// Use the same body builder and encoder as the signing client, including all metadata.
+export function directBytes(direct: DirectForm, holdMs: number): number {
+  const body = formAnswerBody({ direct, answer_id: "0".repeat(36), given_at: "1970-01-01T00:00:00.000Z",
+    hold_ms: Math.max(3000, holdMs), path: "screen", from: 0, answers: [] }, "0".repeat(64), "");
+  try {
+    return canonicalBytes({ ...body }).length;
+  } catch (error) {
+    if (error instanceof CanonicalError) return Infinity;
+    throw error;
+  }
+}
 
 export function fitsDirect(direct: Direct, answers: DirectAnswer[]): boolean {
   const words = (s: string, max: number) => s.trim() === s && !!s && [...s].length <= max

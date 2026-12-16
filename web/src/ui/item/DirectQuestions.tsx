@@ -1,21 +1,21 @@
 import type { VNode } from "preact";
 import { useState } from "preact/hooks";
 import type { Direct, DirectAnswer } from "../../core/wire/direct";
-import { fitsDirect } from "../../core/item/wholeForm";
+import { DIRECT_BODY_MAX, directBytes, fitsDirect } from "../../core/item/wholeForm";
 import { direct as L, reviewQuestion } from "../../core/lines";
 import { Button } from "../look/Button";
 import type { Busy } from "../look/Button";
 
 // Never journal drafts. The parent keys this editor by the complete opening,
 // and unmounts it when the item is withdrawn, withheld or no longer actionable.
-export function DirectQuestions({ direct, busy, risk, submit }: {
-  direct: Direct; busy: Busy; risk: string; submit: (answers: DirectAnswer[]) => void;
+export function DirectQuestions({ direct, busy, risk, submit, holdMs }: {
+  direct: Direct; holdMs: number; busy: Busy; risk: string; submit: (answers: DirectAnswer[]) => void;
 }): VNode {
   const { questions, heading } = direct.spec;
   const [answers, setAnswers] = useState<DirectAnswer[]>(() => questions.map(() => ({})));
   const [review, setReview] = useState(false);
-  const bytes = new TextEncoder().encode(JSON.stringify({ v: 1, opening: direct.opening, answers })).length;
-  const valid = fitsDirect(direct, answers) && bytes < 65536;
+  const bytes = directBytes({ v: 1, opening: direct.opening, answers }, holdMs);
+  const valid = fitsDirect(direct, answers) && bytes <= DIRECT_BODY_MAX;
   const change = (i: number, answer: DirectAnswer): void => {
     setReview(false);
     setAnswers(old => old.map((a, n) => n === i ? answer : a));

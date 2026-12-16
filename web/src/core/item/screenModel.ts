@@ -845,6 +845,8 @@ export class ItemScreenModel {
   // (`AnswerFlow.answerForm`), and the screen goes on at the press as from
   // any answer (`#made`). The time log closes the item as answered, with no
   // option's key. Null, with nothing sent, while a question has no answer.
+  directHoldMs(): number { return Math.max(3000, this.#session.flow.holdMs()); }
+
   submitDirect(opening: string, answers: DirectAnswer[]): Promise<FlowResult | null> {
     const view = this.view.get(), shown = view.shown;
     if (this.#closed || !shown || view.screen?.bar.type !== "options" || shown.item.direct?.opening !== opening ||

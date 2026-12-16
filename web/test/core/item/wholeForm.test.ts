@@ -4,13 +4,24 @@
 // answers, in memory, by the item's id. The forms are the gateway's own, from
 // its vector file; every expected value is written out here.
 import { describe, expect, it } from "vitest";
-import { FormAnswers, answerSaid, answersWhole, fits, reviewItem, riskOfAnswers, stepItem, wholeQuestions } from "../../../src/core/item/wholeForm";
+import { DIRECT_BODY_MAX, directBytes, FormAnswers, answerSaid, answersWhole, fits, reviewItem, riskOfAnswers, stepItem, wholeQuestions } from "../../../src/core/item/wholeForm";
 import type { FormAnswer } from "../../../src/core/item/wholeForm";
 import { digestDocument } from "../../../src/core/digest";
 import { deviceCanAct } from "../../../src/core/item/canAct";
 import type { Form, FormQuestion, Item } from "../../../src/core/wire/item";
 import { formItem } from "../../support/formVectors";
 import { item } from "../../support/pages";
+
+it("the direct limit includes the entire signed envelope, not just the selections", () => {
+  const form = { v: 1 as const, opening: "a".repeat(64),
+    answers: Array.from({ length: 4 }, () => ({ text: "\u{1F333}".repeat(4000), choices: ["1"], comment: "x".repeat(300) })) };
+  const bytes = directBytes(form, 3000);
+  expect(new TextEncoder().encode(JSON.stringify(form)).length).toBeLessThan(DIRECT_BODY_MAX);
+  expect(bytes).toBeGreaterThan(DIRECT_BODY_MAX);
+  expect(directBytes(form, 10000)).toBe(bytes + 1);
+  form.answers[0]!.comment = "x".repeat(300 - (bytes - DIRECT_BODY_MAX));
+  expect(directBytes(form, 3000)).toBe(DIRECT_BODY_MAX);
+});
 
 // The claude form: paint (one of three, or his words), tools (several of three), shelf (one of ten, or his words), at its first step.
 const claude = (served: "event" | "whole" = "event", over: Partial<Item> = {}): Item => formItem("claude", served, over);
