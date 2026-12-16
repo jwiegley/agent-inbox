@@ -174,6 +174,36 @@ describe("the item screen's model: the plan's own cases", () => {
     expect(m.view.get().id).toBe("qna:4e7a1c9b0d2f");
   });
 
+  it("a stale direct review cannot sign a new risk level for the same opening", async () => {
+    const direct: NonNullable<Item["direct"]> = {
+      v: 1, opening: "a".repeat(64), textLimit: 4000, commentLimit: 500,
+      spec: { owner: "ask_user", questions: [{ question: POLL_ASK, options: [{ title: "Both" }],
+        allowMultiple: false, allowFreeform: false, allowComment: false, allowSkip: false }] },
+    };
+    const before = item("c17-poll", { direct });
+    before.display_digest = (await digestOfItem(before))!;
+    const stale = new ItemCopies().show(before);
+    const after = item("c17-poll", { direct, rev: before.rev + 1, risk: { ...before.risk, level: "protected" } });
+    after.display_digest = (await digestOfItem(after))!;
+    expect(before.display_digest).not.toBe(after.display_digest);
+    await synced([after]);
+    f.on("GET", wholeOf(POLL), whole("c17-poll", "Review", { ...after }));
+    const m = await opened(POLL);
+    const reviewed = new ItemCopies().show(after);
+    expect(m.view.get().shown!.item.display_digest).toBe(after.display_digest);
+    const answer = vi.spyOn(session.flow, "answerForm");
+    const answers = [{ choices: ["1"] }];
+    expect(await m.submitDirect(stale, answers)).toBeNull();
+    expect(answer).not.toHaveBeenCalled();
+    expect(posts()).toHaveLength(0);
+    f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
+    expect(await m.submitDirect(reviewed, answers)).toEqual({ type: "held", holdId: H });
+    expect(answer.mock.calls[0]?.[0]).toBe(reviewed);
+    expect(posts()).toHaveLength(1);
+    expect(sentBody().display_digest).toBe(after.display_digest);
+    answer.mockRestore();
+  });
+
   // Review Focus 1, where it can go wrong: the menu changes on hera while
   // John's finger comes down, so the session already holds the newer
   // snapshot, under another digest, when the tap is handled, and the screen
