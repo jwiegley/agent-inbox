@@ -4,7 +4,9 @@ import json
 
 from agent_inbox import questionbridge as bridge
 from agent_inbox.executors import native
+from agent_inbox.launch import development_env
 from agent_inbox.model import display_digest
+from agent_inbox.readers import catalog
 from agent_inbox.readers.catalog import REMOTE_PERIOD_S, STALE_AFTER_S
 from agent_inbox.shape.piask import native_id
 from agent_inbox.store import get_item, meta_get, txn
@@ -30,6 +32,26 @@ def destination(ctx, session):
     if not host or not native.pinative.DESTINATION.fullmatch(host):
         raise ValueError('unknown host')
     return host
+
+
+async def live_record(ctx, session, host):
+    """A catalog tick predating a rename must not authorize a fresh record read."""
+    if destination(ctx, session) != host:
+        raise ValueError('destination changed')
+    if host is None:
+        result = await ctx.run([ctx.cfg.agent_deck, 'list', '--json'], timeout=catalog.LIST_TIMEOUT_S,
+                               env=development_env(ctx.cfg))
+    else:
+        reader = native.pinative
+        result = await ctx.run([reader.SSH, *reader.SSH_OPTIONS, host, 'agent-deck', 'list', '--json'],
+                               timeout=reader.REMOTE_TIMEOUT_S)
+    if result.code != 0 or result.timed_out:
+        raise ValueError('no live listing')
+    rows = catalog._listing(result.data, session.host, session.remote)
+    current = rows and rows.get(session.id)
+    if not current or current.group != session.group or destination(ctx, current) != host:
+        raise ValueError('ineligible session')
+    return await native.read_now(ctx, session, host, require_held=True)
 
 
 async def reconcile(ctx):
@@ -59,9 +81,7 @@ async def reconcile(ctx):
             if session.host != item['asker']['host'] or attempt['v'] != 1:
                 continue
             async with ctx.locks.lock(session.id):
-                if destination(ctx, session) != host:
-                    continue
-                _, lines = await native.read_now(ctx, session, host, require_held=True)
+                _, lines = await live_record(ctx, session, host)
                 opening = item['direct']['opening']
                 bound = next((e['data'] for e in bridge.ancestry(lines) if e.get('type') == 'custom'
                               and e.get('customType') == bridge.OPEN and bridge.binding(e.get('data'))
@@ -94,7 +114,7 @@ async def send(ctx, session, item: dict, answer: dict) -> dict:
             host = destination(ctx, session)
             if session.host != item['asker']['host']:
                 return settle(native._GONE)
-            reading, lines = await native.read_now(ctx, session, host, require_held=True)
+            reading, lines = await live_record(ctx, session, host)
             bound = bridge.active(lines, session.id, session.host)
             if (reading.state != 'pending' or not bound or reading.asked.call_id != bound['call']
                     or (bound['owner'] == 'warden' and session.host not in ctx.warden_question_hosts)
@@ -136,9 +156,7 @@ async def send(ctx, session, item: dict, answer: dict) -> dict:
                     if asyncio.get_running_loop().time() >= until:
                         break
                     await asyncio.sleep(native.CONFIRM_EVERY_S)
-                if destination(ctx, session) != host:
-                    break
-                _, lines = await native.read_now(ctx, session, host, require_held=True)
+                _, lines = await live_record(ctx, session, host)
                 if bridge.witness(lines, bound, row['expected']):
                     return settle(native._ANSWERED)
         except (ValueError, TypeError, KeyError, OSError, RecursionError):

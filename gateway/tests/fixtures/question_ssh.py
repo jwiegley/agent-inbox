@@ -17,8 +17,9 @@ def exercise(root, config):
         (root/name).write_text(content)
     pi_agent_dir = runpy.run_path(str(root/'livebuilds.py'))['pi_agent_dir']
     deck = config['deck']
-    catalog = json.dumps(dict(id=deck, title='Fixture', tool='pi', tmux_session='fixture'))
-    for name, command in [('agent-deck', 'echo '+shlex.quote(catalog)),
+    catalog = json.dumps(dict(id=deck, title='pi-work', group='Personal', tool='pi', tmux_session='fixture'))
+    for name, command in [('agent-deck', 'if [ "$1" = list ]; then echo '+shlex.quote('['+catalog+']')+
+                           '; else echo '+shlex.quote(catalog)+'; fi'),
                           ('pi-question-client', f'exec python3 -I {root}/question_client.py "$@"')]:
         (root/name).write_text('#!/bin/sh\n'+command+'\n')
         (root/name).chmod(0o700)

@@ -39,9 +39,10 @@ def managed_pane(tmp_path, request):
         warden = dict(enabled=True, typesafe=False, mode='confirm', action=dict(commandRules=[rule]))
     commands = tmp_path/'bin'
     commands.mkdir()
-    catalog = json.dumps(dict(id=SID, title='Synthetic question', tool='pi', tmux_session=NAME))
+    catalog = json.dumps(dict(id=SID, title='pi-work', group='Personal', tool='pi', tmux_session=NAME))
     program = shlex.join([sys.executable, '-I', str(helper)])
-    for name, command in [('agent-deck', f'echo {shlex.quote(catalog)}'),
+    for name, command in [('agent-deck', f'if [ "$1" = list ]; then echo {shlex.quote("["+catalog+"]")}; '
+                                           f'else echo {shlex.quote(catalog)}; fi'),
                           ('pi-question-client', f'exec {program} "$@"')]:
         script = commands/name
         script.write_text(f'#!/bin/sh\n{command}\n')
@@ -165,7 +166,7 @@ def held_reader(gateway):
 
 @pytest.mark.parametrize('case', ['ok', 'lost-ack', 'late-record', 'undo', 'lost-race', 'restart-held',
                                   'restart-before-call', 'restart-after-call', 'lost-transport', 'stale-client',
-                                  'rediscovery', 'two-devices', 'expired', 'record-unavailable'])
+                                  'rediscovery', 'two-devices', 'expired', 'record-unavailable', 'private-rename'])
 def test_signed_hold_to_pi_and_back(tmp_path, managed_pane, case, monkeypatch):
     import uuid
     from agent_inbox.clock import ts
@@ -186,6 +187,8 @@ def test_signed_hold_to_pi_and_back(tmp_path, managed_pane, case, monkeypatch):
         restarted.question_hosts = ctx.question_hosts
 
     async def run(argv, **kwargs):
+        if argv == [ctx.cfg.agent_deck, 'list', '--json']:
+            return await run_json([str(Path(helper).with_name('agent-deck')), *argv[1:]], **kwargs)
         assert argv == ['pi-question-client']
         op = json.loads(kwargs['stdin'])['op']
         calls.append(op)
@@ -259,6 +262,19 @@ def test_signed_hold_to_pi_and_back(tmp_path, managed_pane, case, monkeypatch):
         assert 'submit' not in calls and not pane.results('ask_user')
     if case == 'expired':
         pane.wait(lambda: pane.results('ask_user'), 'terminal timeout', within=8)
+    if case == 'private-rename':
+        deck = Path(helper).with_name('agent-deck')
+        deck.write_text(deck.read_text().replace('pi-work', 'Huquq'))
+        bound = opening(pane)
+        assert request(helper, 'describe', bound) == {'state': 'changed'}
+        assert request(helper, 'submit', bound, attempt='f'*32, display=item['display_digest'],
+                       answers=body['form']['answers']) == {'state': 'changed'}
+        async def forbidden(*args, **kwargs):
+            pytest.fail('read a renamed private record')
+        monkeypatch.setattr(ctx.pinative, 'record_now', forbidden)
+        assert gateway.due() == []
+        assert receipt(ctx)['state'] == 'refused' and 'submit' not in calls and not pane.results('ask_user')
+        return
     if case == 'record-unavailable':
         from agent_inbox.readers import piheld
 
@@ -366,6 +382,8 @@ def test_owner_round_trip(managed_pane, tmp_path, name, picks, outcome):
     calls = []
 
     async def run(argv, **kwargs):
+        if argv == [ctx.cfg.agent_deck, 'list', '--json']:
+            return await run_json([str(Path(helper).with_name('agent-deck')), *argv[1:]], **kwargs)
         assert argv == ['pi-question-client']
         calls.append(json.loads(kwargs['stdin'])['op'])
         reply = await run_json([helper], **kwargs)
@@ -484,6 +502,8 @@ def test_ssh_to_disposable_pi(tmp_path):
             # Run production commands against the isolated home, server and helper only.
             prefix = [pinative.SSH, *pinative.SSH_OPTIONS, host]
             assert argv[:len(prefix)] == prefix
+            if argv == [*prefix, 'agent-deck', 'list', '--json']:
+                return await run_json([*prefix, directory+'/agent-deck', 'list', '--json'], **kwargs)
             if argv[-1] == 'pi-question-client':
                 payload = json.loads(kwargs['stdin'])
                 reply = await run_json([*prefix, directory+'/pi-question-client'], **kwargs)
