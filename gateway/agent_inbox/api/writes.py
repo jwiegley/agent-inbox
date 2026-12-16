@@ -485,6 +485,12 @@ def _form_given(form: object) -> dict:
     1 to the most questions that a form has, `digest`, of C5.1's form, and `answers`, an array of one to that many
     objects, each with exactly one key: `choice`, text; `choices`, an array of one or more keys, each text; or
     `text`, text. Anything else is `malformed`."""
+    if isinstance(form, dict) and set(form) == {"opening", "answers", "v"}:
+        if (type(form["v"]) is not int or form["v"] != 1 or not isinstance(form["opening"], str)
+                or not _DIGEST.fullmatch(form["opening"]) or not isinstance(form["answers"], list)
+                or not 1 <= len(form["answers"]) <= 4 or not all(isinstance(a, dict) for a in form["answers"])):
+            raise GatewayError("malformed")
+        return form
     if not isinstance(form, dict) or set(form) != {"from", "digest", "answers"}:
         raise GatewayError("malformed")
     start, digest, answers = form["from"], form["digest"], form["answers"]
@@ -648,6 +654,8 @@ def _check_item(ctx: Context, item: dict | None, given: dict, row: RouterRow | N
     The path (8): a risky
     or protected item refuses `swipe` (`risky_path`) and an answer from the outbox (`risky_outbox`)."""
     _check_open(ctx, item, row, files, now)
+    if item.get("direct"):
+        raise GatewayError("page_outdated")
     mark = item["marks"]["needs_pane"]
     choices = given.get("choices")  # an answer of several options (CC-179); a notification's answer has no such key
     served = {option["key"]: option for option in item["options"] or ()}
@@ -724,6 +732,22 @@ def _check_form(ctx: Context, item: dict | None, given: dict, row: RouterRow | N
     if mark is not None:
         raise GatewayError("labels_differ" if mark == _LABELS_DIFFER else "needs_pane")
     whole, form = given["form"], item["form"] or {}
+    if "opening" in whole or item.get("direct"):
+        from agent_inbox import questionbridge
+        direct = item.get("direct")
+        if not direct or whole.get("opening") != direct["opening"] or given["display_digest"] != item["display_digest"]:
+            raise GatewayError("item_changed")
+        if direct["spec"]["owner"] == "warden" and (
+                item["asker"]["host"] not in ctx.warden_question_hosts or item["risk"]["level"] != "protected"
+                or given["path"] != "screen" or given["outbox"] or given["hold_ms"] < 3000):
+            raise GatewayError("needs_pane")
+        if item["asker"]["host"] not in ctx.question_hosts or given["hold_ms"] <= 0:
+            raise GatewayError("needs_pane")
+        try:
+            questionbridge.resolve(direct["spec"], whole["answers"])
+        except ValueError:
+            raise GatewayError("malformed") from None
+        return whole, item["risk"]["level"]
     questions = form.get("questions")
     if questions is None or form.get("review") is not False:
         raise GatewayError("malformed")
@@ -953,6 +977,9 @@ def _recorded_body(signed: bytes, whole: dict | None) -> dict:
     `body_base64`, those bytes in base64. For the answer of a whole form `whole` that carries words of John's own
     (C8.30), the body is kept with the `text` of each answer of its `form` replaced by the SHA-256 of that text's
     UTF-8, in lowercase hex, as compact JSON, and `text_sha256` true says so: no word of his is in the audit."""
+    if whole and "opening" in whole:
+        # Do not keep arbitrary extra body fields or prose in the audit trail.
+        return {"body_sha256": hashlib.sha256(signed).hexdigest(), "text_sha256": True}
     if whole is None or not any("text" in one for one in whole["answers"]):
         return {"body_base64": base64.b64encode(signed).decode("ascii")}
     body = json.loads(signed)

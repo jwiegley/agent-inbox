@@ -183,6 +183,8 @@ class Asked:
     # answer, `empty` or `words` by what the editor holds; None where it saw the list, or nothing that says
     # (`PiNative._ask_screened`; CC-168).
     editor: str | None = None
+    direct: dict | None = None
+    terminal_only: bool = False
 
 
 @dataclass(frozen=True)
@@ -226,6 +228,10 @@ class Reading:
     # typed into a session that shows any (`executors.conductor._mid_call`). A pending question carries none:
     # its call is its own, and the state says it. They are no part of what a reading is compared by: a record
     # with a call at work reads `none` as it always did.
+    opening: dict | None = dataclasses.field(default=None, compare=False)
+    opening_call: tuple | None = dataclasses.field(default=None, compare=False)
+    enrollment: dict | None = dataclasses.field(default=None, compare=False)
+    assistant_id: str | None = dataclasses.field(default=None, compare=False)
     waiting: tuple = dataclasses.field(default=(), compare=False)
     waiting_at: float | None = dataclasses.field(default=None, compare=False)
     # A Pi record's alone, whatever the state: the state of the session's goal as its record's entries last say
@@ -395,6 +401,10 @@ def judge(lines: list[bytes] | list[str], *, whole: bool, earlier: Sequence[byte
                 and line not in within:
             draft, drafted = _draft(entry.get("data")), True
     reading = _judged(lines, whole, (goal, own), draft, drafted)
+    if (reading.state == "pending" or reading.waiting) and any(
+            "agent-inbox." in line if isinstance(line, str) else b"agent-inbox." in line for line in lines):
+        from agent_inbox import questionbridge
+        reading = questionbridge.markers(reading, lines)
     if _reviews(reading):
         reading = dataclasses.replace(reading, tasks=own.tasks())
     told = goal.told()
@@ -764,15 +774,19 @@ def goal_result_of(lines: Sequence[bytes] | Sequence[str], call_id: str, *, plai
 
 
 def _result_message(lines: Sequence[bytes] | Sequence[str], call_id: str) -> dict | None:
-    """The newest `toolResult` message among `lines` whose `toolCallId` is `call_id`; None where there is none."""
-    found = None
-    for line in lines:
+    """Never credit an older result to a reopened call with the same provider id."""
+    for line in reversed(lines):
         entry = _entry(line)
         message = entry.get("message") if entry is not None and entry.get("type") == "message" else None
-        if isinstance(message, dict) and message.get("role") == "toolResult" \
-                and message.get("toolCallId") == call_id:
-            found = message
-    return found
+        if not isinstance(message, dict):
+            continue
+        if message.get("role") == "toolResult" and message.get("toolCallId") == call_id:
+            return message
+        content = message.get("content")
+        if message.get("role") == "assistant" and isinstance(content, list) and any(
+                isinstance(b, dict) and b.get("type") == "toolCall" and b.get("id") == call_id for b in content):
+            return None
+    return None
 
 
 def _selections(response: dict) -> tuple[str, ...] | None:
@@ -1810,6 +1824,8 @@ class PiNative:
         hosts = catalog.hosts()
         found: dict[str, list[Session]] = {}
         for session in catalog.sessions().values():
+            if session.tool == "pi" and (not session.title or "huquq" in session.title.casefold()):
+                continue
             state = hosts.get(session.host)
             read = session.tool in TOOLS or (session.tool == "codex" and session.host == HERA
                                              and self._codex is not None)  # a Codex session of this host (C8.27)
@@ -1870,7 +1886,8 @@ class PiNative:
                     self._at[session.id] = at
                     # The file as it was: the screen is looked at again, and where a menu's card stands for a
                     # Claude session it is looked at though the file never said to (CC-178)
-                    if session.id in self._scripted or session.id in self._menu_cards:
+                    if (session.id in self._scripted or session.id in self._menu_cards
+                            or before.opening or before.enrollment):
                         self._keep(session.id, await self._screened(session, before))
                     continue
                 # A Pi record that no read has given a reading of yet, this file's, or that is more than a tail
@@ -1901,6 +1918,10 @@ class PiNative:
                 self._local[session.id] = identity
         self._note_unread(listed.get(HERA, []))
         await self._read_claude_goals(listed.get(HERA, []))
+        if getattr(self._ctx, "question_hosts", ()) and self._ctx.clock.now() >= getattr(self, "_direct_due", 0):
+            from agent_inbox.executors import direct
+            self._direct_due = self._ctx.clock.now() + 30
+            await direct.reconcile(self._ctx)
 
     def _note_worked(self) -> None:
         """Note which Pi sessions the catalog shows at work now, a turn running (`shape.fleet.busy`): that is the
@@ -2332,6 +2353,10 @@ class PiNative:
         and for one whose record shows a call with no result yet, which pi-warden may hold in its dialog: what
         `readers.wardenscreen.screened` gives."""
         from agent_inbox.readers import claudenative, menuscreen, wardenscreen  # which import this module
+        if session.tool == "pi" and (reading.opening or reading.enrollment) and isinstance(reading.asked, Asked):
+            from agent_inbox import questionbridge
+            ok, destination = self._pane(session)
+            return await questionbridge.observe(self._ctx, session, reading, ok, destination)
         if session.tool == "pi":  # a call with no result yet may be one that pi-warden holds in its dialog
             held = await wardenscreen.screened(self, session, reading)
             if held is not None:

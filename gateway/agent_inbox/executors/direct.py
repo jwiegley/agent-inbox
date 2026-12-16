@@ -1,0 +1,131 @@
+"""A Pi opening has one route. Never fall through to a keyboard executor."""
+import asyncio
+import json
+
+from agent_inbox import questionbridge as bridge
+from agent_inbox.executors import native
+from agent_inbox.model import display_digest
+from agent_inbox.shape.piask import native_id
+from agent_inbox.store import get_item, meta_get, txn
+
+
+def destination(ctx, session):
+    if (not session or session.tool != 'pi' or not session.title or 'huquq' in session.title.casefold()
+            or session.host not in ctx.question_hosts or session.archived or native.pinative.halted(session)):
+        raise ValueError('ineligible')
+    if session.host == native.HERA:
+        return None
+    host = ctx.catalog.destination(session.host)
+    if not host or not native.pinative.DESTINATION.fullmatch(host):
+        raise ValueError('unknown host')
+    return host
+
+
+async def reconcile(ctx):
+    """Read-only at the Pi end, including after a crash between submit and ACK."""
+    if ctx.catalog is None:
+        return
+    rows = ctx.db.execute(
+        """SELECT i.data FROM items AS i JOIN answers AS a ON a.target=i.id
+           AND a.device_id=json_extract(i.data,'$.answer.device_id')
+           AND a.answer_id=json_extract(i.data,'$.answer.answer_id')
+           WHERE i.state='uncertain' AND a.created_at>=? AND json_type(i.data,'$.direct')='object'
+           ORDER BY a.created_at DESC LIMIT 32""",
+        (ctx.clock.now() - 86400,)).fetchall()
+    for row in rows:
+        item = json.loads(row['data'])
+        answer = item.get('answer')
+        if not answer or not answer.get('answer_id'):
+            continue
+        try:
+            writer, answer_id = answer['device_id'], answer['answer_id']
+            summary = meta_get(ctx.db, 'pi_attempt:' + bridge.digest([writer, answer_id]))
+            if summary is None:
+                continue
+            attempt = json.loads(summary)
+            session = ctx.catalog.session(item['asker']['session_id'])
+            host = destination(ctx, session)
+            if session.host != item['asker']['host'] or attempt['v'] != 1:
+                continue
+            async with ctx.locks.lock(session.id):
+                _, lines = await native.read_now(ctx, session, host)
+                opening = item['direct']['opening']
+                bound = next((e['data'] for e in bridge.ancestry(lines) if e.get('type') == 'custom'
+                              and e.get('customType') == bridge.OPEN and bridge.binding(e.get('data'))
+                              and bridge.digest(e['data']) == opening), None)
+                if not bound or not bridge.witness(lines, bound, attempt['expected']):
+                    continue
+                current = get_item(ctx.db, item['id'])
+                if (not current or current['state'] != 'uncertain'
+                        or not native.holds_answer(current, writer, answer_id)):
+                    continue
+                native._write(ctx, item['id'], answer, native._ANSWERED, ctx.clock.now(), late_proof=True, digits=0)
+        except (KeyError, TypeError, ValueError, OSError, RecursionError):
+            continue
+
+
+async def send(ctx, session, item: dict, answer: dict) -> dict:
+    item_id = item['id']
+    direct = item.get('direct')
+    form = answer.get('form') or {}
+    writer, answer_id = answer['device_id'], answer['answer_id']
+    called = False
+
+    def settle(outcome):
+        return native._write(ctx, item_id, answer, outcome, ctx.clock.now(), digits=0 if called else None)
+
+    if not session or not direct or form.get('opening') != direct['opening'] or form.get('v') != 1:
+        return settle(native._GONE)
+    async with ctx.locks.lock(session.id):
+        try:
+            host = destination(ctx, session)
+            if session.host != item['asker']['host']:
+                return settle(native._GONE)
+            reading, lines = await native.read_now(ctx, session, host)
+            bound = bridge.active(lines, session.id, session.host)
+            if (reading.state != 'pending' or not bound or reading.asked.call_id != bound['call']
+                    or (bound['owner'] == 'warden' and session.host not in ctx.warden_question_hosts)
+                    or bridge.digest(bound) != direct['opening']
+                    or native_id(session.id, 'broker:' + direct['opening']) != item_id):
+                return settle(native._GONE)
+            description = await bridge.exchange(ctx.run, host, bound, 'describe')
+            if (not description or description.get('state') != 'open' or description.get('binding') != bound
+                    or description.get('spec') != direct['spec'] or not bridge.agrees(
+                        reading.asked, direct['spec'], reading.opening_call)):
+                return settle(native._GONE)
+            if not native._unsettled(ctx.db, item_id, answer):
+                return native._kept(ctx.db, writer, answer_id)
+            stored = get_item(ctx.db, item_id)
+            display = display_digest(stored)
+            if (display != item['display_digest'] or destination(ctx, ctx.catalog.session(session.id)) != host
+                    or ctx.switches.target_paused(session.id, ctx.clock.now())):
+                return settle(native._GONE)
+            with txn(ctx.db):
+                if meta_get(ctx.db, 'pi_attempt:' + bridge.digest([writer, answer_id])) is not None:
+                    return settle(native._UNCERTAIN)
+                row = bridge.reserve_attempt(ctx.db, writer, answer_id, bound, display, direct['spec'], form['answers'])
+                if not native._calling(ctx, item_id, answer):
+                    raise ValueError('no audit')
+            called = True
+            attempt = row['attempt']
+            reply = await bridge.exchange(ctx.run, host, bound, 'submit', attempt=attempt, display=display,
+                                          answers=form['answers'])
+            if reply == {'state': 'accepted', 'attempt': attempt}:
+                native.progress(ctx, item_id, answer, 'pi_accepted')
+            elif reply and reply.get('state') in ('invalid', 'changed', 'expired', 'local', 'conflict'):
+                return settle(native._GONE)
+            # A lost ACK cannot prove rejection. Never retransmit; read the record instead.
+            until = asyncio.get_running_loop().time() + native.CONFIRM_S
+            for n in range(native.CONFIRM_READS_MOST):
+                if n:
+                    if asyncio.get_running_loop().time() >= until:
+                        break
+                    await asyncio.sleep(native.CONFIRM_EVERY_S)
+                if destination(ctx, ctx.catalog.session(session.id)) != host:
+                    break
+                _, lines = await native.read_now(ctx, session, host)
+                if bridge.witness(lines, bound, row['expected']):
+                    return settle(native._ANSWERED)
+        except (ValueError, TypeError, KeyError, OSError, RecursionError):
+            pass
+        return settle(native._UNCERTAIN if called else native._GONE)

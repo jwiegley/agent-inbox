@@ -196,6 +196,28 @@ def shape_pi_ask(session: Session, asked: Asked, *, positron_hosts: tuple[str, .
     as context. Its `since` is the time of the call's own entry, where it gives one that is not after `first_seen`,
     when the gateway first saw the call, and else `first_seen`: a far host's clock never puts an item ahead of
     hera's."""
+    if asked.direct:
+        spec = asked.direct["spec"]
+        questions = spec["questions"]
+        ask = spec.get("heading") or questions[0]["question"]
+        item = shape_native(session, asked.call_id, asked.asked_at, ask, questions[0].get("context"), [],
+                            positron_hosts=positron_hosts, first_seen=first_seen, needs=None)
+        item["direct"] = asked.direct
+        floor, rule = {
+            "warden": ("protected", "warden-confirm"),
+            "propose_goal_draft": ("risky", "goal-draft"),
+            "set_goal_tasks": ("risky", "goal-task-list"),
+        }.get(spec["owner"], ("routine", None))
+        item["risk"] = assess(floor=floor, floor_rule=rule,
+            ask="\n".join([ask, *(q["question"] for q in questions)]),
+            options=[option(str(i), o["title"], o.get("description")) for q in questions
+                     for i, o in enumerate(q["options"], 1)],
+            context="\n".join(q.get("context", "") for q in questions), command=None)
+        return item
+    if asked.terminal_only:
+        return shape_native(session, asked.call_id, asked.asked_at, _served(asked.question), _served(asked.context),
+                            _titled(asked.options), positron_hosts=positron_hosts, first_seen=first_seen,
+                            needs=ANSWER_IN_PANE)
     if asked.batch and as_form(asked):
         heading = "\n\n".join(filter(None, (_served(asked.question), _served(asked.context)))) or None
         steps = [(_served(question), _served(context), _titled(options)) for question, context, options in asked.batch]

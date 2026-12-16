@@ -824,6 +824,20 @@ async def send_native_answer(ctx: Context, item: dict, answer: dict) -> dict:
 async def _send(ctx: Context, item: dict, answer: dict) -> dict:
     session_id = item["asker"]["session_id"]
     session = None if ctx.catalog is None or session_id is None else ctx.catalog.session(session_id)
+    if item.get("direct") or "opening" in (answer.get("form") or {}) or (
+            item["native"].get("tool_use_id") or "").startswith("broker:"):
+        from agent_inbox.executors import direct
+        return await direct.send(ctx, session, item, answer)
+    if session is None:
+        return _write(ctx, item["id"], answer, _NOT_SENT, ctx.clock.now(), why="no_terminal")
+    from agent_inbox.executors.questionlock import permit
+    async with permit(ctx, session) as ready:
+        if not ready:
+            return _write(ctx, item["id"], answer, _NOT_SENT, ctx.clock.now(), why="at_terminal")
+        return await _send_terminal(ctx, item, answer, session)
+
+
+async def _send_terminal(ctx: Context, item: dict, answer: dict, session: Session) -> dict:
     try:
         terminal, destination = _terminal(ctx, item, session, answer)
     except _Stop as stop:
@@ -1299,7 +1313,8 @@ def _receipt(ctx: Context, outcome: str, why: str | None, now: float, pointer: i
 def _write(ctx: Context, item_id: str, answer: dict, outcome: str, now: float, *, why: str | None = None,
            digits: int | None = None, pointer: int | None = None, arrows: int | None = None,
            step: tuple[int, int] | None = None, shaped: Callable[[], dict] | None = None,
-           progress: Progress | None = None, more: dict | None = None, done: str | None = None) -> dict:
+           progress: Progress | None = None, more: dict | None = None, done: str | None = None,
+           late_proof: bool = False) -> dict:
     """In one transaction: the receipt of `outcome` on the answer's row of `answers`, while that is unsettled, and
     on the item, moved as the outcome moves it (`_moved`), while the item still holds the answer in `sending`; and,
     for an answer whose `calling` record was written, the outcome's record, with `digits`, the digits that were
@@ -1333,7 +1348,10 @@ def _write(ctx: Context, item_id: str, answer: dict, outcome: str, now: float, *
         stored = get_item(db, item_id)
         if progress is not None:
             write_form(db, item_id, progress)
-        if stored is not None and stored["state"] == "sending" and holds_answer(stored, device_id, answer_id):
+        if late_proof and (outcome != _ANSWERED or not stored or not stored.get("direct")
+                           or stored["state"] != "uncertain" or not holds_answer(stored, device_id, answer_id)):
+            raise ValueError("no matching uncertain Pi answer")
+        if stored is not None and (late_proof or stored["state"] == "sending") and holds_answer(stored, device_id, answer_id):
             if _kept_for_another_try(outcome, why) and device_id != GATEWAY_DEVICE:
                 # Nothing was entered: the answer is John's still, and is tried again (C8.21)
                 receipt = redelivery.keep(ctx, stored, answer, _MISMATCH if outcome == _MISMATCH else why or "unbegun",
@@ -1351,7 +1369,7 @@ def _write(ctx: Context, item_id: str, answer: dict, outcome: str, now: float, *
                 stored = put_item(db, moved if own is None else own, now, ctx.tag_key)
         elif stored is not None:
             log_event("native.settled_elsewhere", target=item_id, answer=answer_id)
-        record_receipt(db, device_id, answer_id, receipt, unsettled_only=True)
+        record_receipt(db, device_id, answer_id, receipt, unsettled_only=not late_proof)
         if digits is not None:
             append_audit(db, audit_body(AUDIT_OP, now, device_id=device_id, answer_id=answer_id, target=item_id,
                                         status=outcome, reason=why, digits=digits, pointer=pointer,

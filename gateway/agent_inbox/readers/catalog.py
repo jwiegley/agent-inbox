@@ -289,6 +289,8 @@ def _listing(rows: object, host: str, remote: str | None) -> dict[str, Session] 
             session = parse_session(row, host, remote)
         except ValueError:
             continue
+        if session.title and "huquq" in session.title.casefold():
+            continue
         sessions[session.id] = session
     return sessions if sessions or not rows else None
 

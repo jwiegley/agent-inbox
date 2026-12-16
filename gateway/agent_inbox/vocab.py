@@ -260,6 +260,7 @@ RECEIPTS: dict[tuple[str, str | None], str] = {
     # and seen ticked, of how many the call asks. Neither is final: its `recorded` follows, or what stopped it
     ("sending", "answers"): "Sending answers",
     ("sending", "entered"): "Entered {n} of {m}",
+    ("sending", "pi_accepted"): "Pi accepted the answer · awaiting its record",
     ("recorded", None): "✓ Recorded",
     # A goal draft's dialog, answered (C8.23): what the session's own record says the row did
     ("recorded", "goal_created"): "✓ Goal created",

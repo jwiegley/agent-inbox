@@ -4,6 +4,7 @@ its switches. Every other field has a default, so that a context made with these
 import asyncio
 import sqlite3
 from collections.abc import Awaitable, Callable
+import os
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -53,6 +54,10 @@ class Context:
     tag_key: bytes  # the key of C7.1's tags
     switches: Switches
     addresses: AddressLimiter  # requests per source address, before authentication (§12.7 check 0)
+    warden_question_hosts: frozenset[str] = field(default_factory=lambda: frozenset(
+        os.environ.get("AGENT_INBOX_WARDEN_QUESTION_HOSTS", "").split(",")) & {"hera", "clio", "titan"})
+    question_hosts: frozenset[str] = field(default_factory=lambda: frozenset(
+        os.environ.get("AGENT_INBOX_QUESTION_HOSTS", "").split(",")) & {"hera", "clio", "titan"})
     copy: CopyGuard | None = None  # the router copy's checks and C10.1's router_copy (§12.1)
     engine: Engine | None = None  # registration and withdrawal (§12.2 item 4)
     catalog: Catalog | None = None  # agent-deck's sessions, hosts and conductors (§10.7)
