@@ -1,25 +1,26 @@
-// The marks (the design, 7.3), of two kinds, each under keys of its own in
-// the store `marks`, and beside them the store's one record that is no mark:
-// the bundle this browser last reloaded for by itself.
+// The marks (the design, 7.3), under keys of their own in the store `marks`,
+// and beside them the store's one record that is no mark: the bundle this
+// browser last reloaded for by itself.
 //
 // The opened marks (S5.7): which items John has opened, so that a row can
 // show the dot of one he has not. A mark is the record `{ at: <ms> }`, the
 // page's clock when it was set, under the key `opened:<item id>`.
 //
-// The seen marks (S7.2): the last message John has seen of each chat, so
-// that the chat opens where his reading stopped. A mark is the record
-// `{ seq: <n>, at: <ms> }`, that message's seq and the page's clock when the
-// record was written, under the key `seen:<chat id>`. It is never lowered:
-// only a seq above the one kept is written. `lastReadSeq` and
-// `setLastReadSeq` of InboxStore.swift, carried, but for that rule: the
-// native store kept whatever it was handed.
+// The seen marks, which are written and read no more (J226 of 2026-12-16).
+// Until that day the store kept the last message John had seen of each chat,
+// the record `{ seq: <n>, at: <ms> }` under the key `seen:<chat id>`
+// (`lastReadSeq` and `setLastReadSeq` of InboxStore.swift, carried), so that
+// the chat opened where his reading stopped. A chat now opens at its end
+// whatever he has seen of it (core/chat/scroll.ts), and nothing else read
+// the mark. The records a browser already keeps are left as they are, under
+// no new version of the store: nothing reads one, and each goes by its age
+// as a mark does, at the prune.
 //
-// A mark holds an id and numbers, and no text of any item or chat, so a
-// Positron chat has a seen mark as any other. The cache keeps the unread
-// stream alone, so a mark cannot go with its item as the native store's did:
-// it goes by its own age, 30 days after its record was written. The
-// MarksStore reads and deletes no key that begins neither `opened:` nor
-// `seen:`.
+// A mark holds an id and numbers, and no text of any item or chat. The cache
+// keeps the unread stream alone, so a mark cannot go with its item as the
+// native store's did: it goes by its own age, 30 days after its record was
+// written. The MarksStore reads and deletes no key that begins neither
+// `opened:` nor `seen:`.
 //
 // Every write is one `readwrite` transaction, done when it completes. Once
 // the pairing the marks were kept for has ended (`end`), a write of a mark is
@@ -39,7 +40,7 @@ import { committed, requested } from "./db";
 // How long a mark is kept after it was set.
 export const MARKS_MAX_AGE_MS = 30 * 86_400_000;
 
-// The store, and what an opened mark's key and a seen mark's begin with.
+// The store, and what an opened mark's key begins with, and what a seen mark's did: no such key is written any more.
 const STORE = "marks";
 const OPENED = "opened:";
 const SEEN = "seen:";
@@ -54,23 +55,10 @@ function isSeenKey(key: unknown): key is string {
   return typeof key === "string" && key.startsWith(SEEN);
 }
 
-// The key the seen mark of the chat `chatId` is kept under. Whoever reads
-// the store's records apart from this file asks here, so that the prefix is
-// spelt in this file alone.
-export function seenKey(chatId: string): string {
-  return SEEN + chatId;
-}
-
 // When the mark was set, or null for a record that no call here wrote.
 function setAt(kept: unknown): number | null {
   if (typeof kept !== "object" || kept === null || !("at" in kept)) return null;
   return typeof kept.at === "number" ? kept.at : null;
-}
-
-// The seq a seen mark's record holds, or null for no record and for one that no call here wrote.
-function seqOf(kept: unknown): number | null {
-  if (typeof kept !== "object" || kept === null || !("seq" in kept)) return null;
-  return typeof kept.seq === "number" && Number.isSafeInteger(kept.seq) ? kept.seq : null;
 }
 
 export class MarksStore {
@@ -109,31 +97,10 @@ export class MarksStore {
     await committed(store.transaction);
   }
 
-  // The seq of the last message John has seen of the chat, or null when no mark is kept of it.
-  async lastSeen(chatId: string): Promise<number | null> {
-    const kept: unknown = await requested(this.#db.transaction(STORE).objectStore(STORE).get(seenKey(chatId)));
-    return seqOf(kept);
-  }
-
-  // John has seen the chat's message `seq`: the mark becomes that seq, with
-  // the time now, where it is above the one kept or none is kept. A seq at
-  // or under the one kept writes nothing, so that the mark is never lowered,
-  // by a message read again or by a write that comes late.
-  async setLastSeen(chatId: string, seq: number): Promise<void> {
-    const store = this.#write();
-    const at = this.#now();
-    const read = store.get(seenKey(chatId));
-    // The write is asked for inside the read's own event, while the transaction is surely still active.
-    read.addEventListener("success", () => {
-      const kept = seqOf(read.result);
-      if (kept === null || seq > kept) store.put({ seq, at }, seenKey(chatId));
-    });
-    await committed(store.transaction);
-  }
-
-  // Deletes every mark of either kind whose record was written more than
-  // MARKS_MAX_AGE_MS before `nowMs`. A mark whose time cannot be read is no
-  // call's of this file, and is left.
+  // Deletes every mark whose record was written more than MARKS_MAX_AGE_MS
+  // before `nowMs`: an opened mark, and a seen mark that a browser kept from
+  // before J226. A mark whose time cannot be read is no call's of this file,
+  // and is left.
   async prune(nowMs: number): Promise<void> {
     const store = this.#write();
     const keys = store.getAllKeys();

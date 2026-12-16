@@ -200,11 +200,13 @@ describe("what section 8 asks of every control", () => {
     // The record first, then the scroll's adapter, then what the scroll is told.
     expect([effects.indexOf(attaching[0]!), effects.indexOf(told)]).toEqual([1, 2]);
     expect(told.args).toBe(1);
-    // Where the chat opens is said before the commit is told, in that one effect, and nowhere else in the components.
-    expect(told.text.indexOf(".opened(firstUnread)")).toBeGreaterThan(-1);
-    expect(told.text.indexOf(".committed()")).toBeGreaterThan(told.text.indexOf(".opened(firstUnread)"));
+    // That the chat opens is said before the commit is told, in that one effect, and nowhere else in the components. The
+    // opening is told nothing of what John has seen of the chat, and no component names a first unread message (J226).
+    expect(told.text.indexOf("scroll.opened()")).toBeGreaterThan(-1);
+    expect(told.text.indexOf(".committed()")).toBeGreaterThan(told.text.indexOf("scroll.opened()"));
     const components = listFiles("src/ui").filter((f) => f.endsWith(".ts") || f.endsWith(".tsx")).map((f) => "src/ui/" + f);
-    expect(components.flatMap((f) => readText(f).match(/\.opened\(firstUnread\)/g) ?? [])).toHaveLength(1);
+    expect(components.flatMap((f) => readText(f).match(/scroll\.opened\(/g) ?? [])).toHaveLength(1);
+    expect(components.filter((f) => /firstUnread/.test(readText(f)))).toEqual([]);
     expect(components.flatMap((f) => readText(f).match(/attachListScroll\(/g) ?? [])).toHaveLength(2);    // the adapter's own declaration, and the list's one call
   });
 

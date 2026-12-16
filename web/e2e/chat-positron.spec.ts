@@ -56,7 +56,6 @@
 // `/v1/items?ids=` at the first tick after `live`, which the look's idle
 // case lets pass before it listens (e2e/look.spec.ts, ROWS_TEXT_MS).
 import type { Locator, Page, Route } from "@playwright/test";
-import { seenKey } from "../src/core/store/marks";
 import { isItemId, isSessionId } from "../src/core/wire/ids";
 import { expect, LIVE_WAIT_MS, paced, test } from "./fixtures";
 import { agentsAfter, answered, listedChat, message, ownDevice, pinnedOf, pinnedOption, posted, recordLines, REPLY_WAIT_MS, said, taps } from "./support/chat";
@@ -310,10 +309,11 @@ function ofTheChat(kept: unknown, store: string, chatId: string): unknown[] {
   return recordsOf(kept, store).filter((one) => JSON.stringify(one).includes(chatId));
 }
 
-// The mark of the last message seen that the page keeps of the chat `chatId`, as its record holds it; null while it keeps none.
-async function seenMark(page: Page, chatId: string): Promise<unknown> {
+// The marks of a last message seen that the page keeps, of any chat, by their keys (`seen:` and a chat's id): none, since
+// J226 (2026-12-16), when the client ceased to write one. Until then it kept one of each chat it had drawn listed, a seq and a time.
+async function seenMarks(page: Page): Promise<unknown[]> {
   const kept: unknown = JSON.parse(await dump(page));
-  return member(recordsOf(kept, "marks").find((one) => member(one, "key") === seenKey(chatId)), "value") ?? null;
+  return recordsOf(kept, "marks").map((one) => member(one, "key")).filter((key) => typeof key === "string" && key.startsWith("seen:"));
 }
 
 // The question `id`, opened from its row once the row reads its session's
@@ -456,9 +456,9 @@ test("noTextOfAPositronChatOutlivesItsScreen", async ({ fresh }) => {
   await expect(title).toHaveText(POSITRON_ITEM);
   await expect(page).toHaveTitle(POSITRON_TITLE);
   await expect(composer).toHaveValue("");
-  // Of the chat the page keeps the mark of the last message seen, a number and a time, and still no word.
-  await expect.poll(() => seenMark(page, chatId), "the mark of the last message seen").toEqual({ seq: expect.any(Number), at: expect.any(Number) });
+  // Of the chat the page keeps no mark of a last message seen, not even a number (J226), and still no word.
   await keepsNoWord(page, "once the chat is listed again", shown, [mine]);
+  expect(await seenMarks(page), "the marks of a last message seen").toEqual([]);
 });
 
 test("hidingThePageDropsAPositronChatsText", async ({ fresh }) => {

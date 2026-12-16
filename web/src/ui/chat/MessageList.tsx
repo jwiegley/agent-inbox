@@ -18,9 +18,10 @@
 // list stands that the screen hands it (core/chat/scroll.ts), and lets it go
 // with that record. After every render that reached the DOM, once the record
 // of what was drawn is written, a later effect tells the scroll: first
-// where the chat opens, in the first drawing of a listed chat, and of one
-// listed anew; then that the list was drawn anew, at which the adapter keeps
-// the place John reads at and keeps a list at its end there. The rows the
+// that the chat opens, in the first drawing of a listed chat, and of one
+// listed anew, at which the list goes to its end (J226); then that the list
+// was drawn anew, at which the adapter keeps the place John reads at and
+// keeps a list at its end there. The rows the
 // adapter measures are the list's children that carry an entry's id. What
 // the adapter says, that John scrolled near the top, whether the list stands
 // at its end, and that a move left the rows elsewhere, goes to the screen as
@@ -121,8 +122,6 @@ export interface MessageListProps extends Omit<ListRegionProps, "opened" | "onSh
   onSendAgain: (messageId: string, tap: ShownAtTap | null) => void;
   // The record of where the list stands, a session's own chat's, which the list's scroll tells and obeys.
   list: ChatList;
-  // The first agent message John has not seen, at which the list opens; null where it opens at its end.
-  firstUnread: string | null;
   // John scrolled near the list's top: earlier messages are asked for.
   onNearTop: () => void;
   // Whether the list stands at its end, as its scroll says after each step.
@@ -136,7 +135,7 @@ export interface MessageListProps extends Omit<ListRegionProps, "opened" | "onSh
 }
 
 export function MessageList(props: MessageListProps): VNode {
-  const { drawn, entries, listed, list, firstUnread, listRef, scroll: held, liveLine, name, timeZone, origin, atEnd, rows, waits } = props;
+  const { drawn, entries, listed, list, listRef, scroll: held, liveLine, name, timeZone, origin, atEnd, rows, waits } = props;
   // The folded messages John opened whole, kept for the record they were drawn into: another chat, or another session's, begins with none.
   const opened = useMemo(() => signal<ReadonlySet<string>>(NONE_OPENED), [drawn]);
   const shown = opened.value;
@@ -162,11 +161,11 @@ export function MessageList(props: MessageListProps): VNode {
       if (held.current === made) held.current = null;
     };
   }, [list, listRef, held]);
-  // What the scroll is told, after every render and after the record: where a chat first drawn listed opens, then that the list was drawn anew.
+  // What the scroll is told, after every render and after the record: that a chat first drawn listed opens, at its end, then that the list was drawn anew.
   useLayoutEffect(() => {
     const scroll = held.current;
     if (scroll === null) return;
-    if (first.drawn(listed)) scroll.opened(firstUnread);
+    if (first.drawn(listed)) scroll.opened();
     scroll.committed();
   });
   // The list's element: the one drawn before, until a value it draws from is another.

@@ -409,12 +409,11 @@ function made(chatId: string, id: string, seq: number, at: number): Record<strin
 // oldest, on, their times one second apart and all before hera's oldest,
 // and `after` of them, from `m-900000001` on, their times one second apart
 // and all after hera's newest. Each carries a `seq` below the lowest that
-// the page holds, so that the newest seq the chat lists stays hera's, and
-// the mark of the last message seen, which is a seq, is what it would be
-// without them. The seq is a message's own where hera's lowest leaves the
-// room; where it does not, as in a new fleet, whose first message has the
-// seq 5, the oldest of them share 0. The list orders by time before seq
-// (`ordered`, src/core/chat/entries.ts), and each has a time of its own.
+// the page holds, so that the newest seq the chat lists stays hera's. The
+// seq is a message's own where hera's lowest leaves the room; where it does
+// not, as in a new fleet, whose first message has the seq 5, the oldest of
+// them share 0. The list orders by time before seq (`ordered`,
+// src/core/chat/entries.ts), and each has a time of its own.
 function beside(heras: readonly unknown[], p: { before: number; after: number }): { before: unknown[]; after: unknown[] } {
   const chatId = member(heras[0], "chat_id");
   let oldest = Infinity, newest = -Infinity, lowest = Infinity;

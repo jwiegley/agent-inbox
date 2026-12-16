@@ -1,22 +1,25 @@
 // A chat's entries (the system design's S7.2, S7.5, S7.7; C2.2): their order,
 // the dividers, the lines of input from outside the chat, which message
-// folds, where reading resumes, a folded message's first lines, the question
-// a message ends with, and the tone of a delivery line. Four groups.
+// folds, a folded message's first lines, the question a message ends with,
+// and the tone of a delivery line. Four groups.
 //
 // The first is ChatModelTests.swift's on the entries: `folding`, and the
 // entries' half of `entriesUnreadAndBottom`. The second is
-// ChatModelContractTests.swift's on the entries; of
-// `theChatOpensAtTheFirstAgentMessageNotSeen` the half that needs no model is
-// here, on `firstUnread`. The third is the plan's own cases: the question
-// set apart, and the tone of a delivery line (D23 of the plan's pre-flight
-// rulings). The last is this client's own, each rule's edges.
+// ChatModelContractTests.swift's on the entries. Its
+// `theChatOpensAtTheFirstAgentMessageNotSeen`, and the first's lines on the
+// unread, are not carried any more: a chat opens at its end whatever John
+// has seen of it (J226 of 2026-12-16), and `firstUnread` is gone with the
+// rule (test/core/chat/scroll.test.ts holds the opening). The third is the
+// plan's own cases: the question set apart, and the tone of a delivery line
+// (D23 of the plan's pre-flight rulings). The last is this client's own,
+// each rule's edges.
 //
 // A time is the wire's string, and a zone an IANA name. A text compares by
 // its code units.
 //
 // Every character outside ASCII is written as its escape.
 import { describe, expect, it } from "vitest";
-import { FOLDED_LINES, UNFOLDED_LINES, chatEntries, deliveryTone, entryId, firstUnread, foldedPreview, ordered, placedBefore, showsAHold, splitAsk }
+import { FOLDED_LINES, UNFOLDED_LINES, chatEntries, deliveryTone, entryId, foldedPreview, ordered, placedBefore, showsAHold, splitAsk }
   from "../../../src/core/chat/entries";
 import type { ChatEntry } from "../../../src/core/chat/entries";
 import type { ChatMessage, Delivery } from "../../../src/core/wire/events";
@@ -54,16 +57,13 @@ function folds(messages: ChatMessage[]): (boolean | null)[] {
 }
 
 describe("ChatModelTests.swift", () => {
-  // The half on the entries and on where reading resumes. The bottom, the
-  // chips, the send and the mark's own write are the model's (Tasks 9 and 10
-  // of the chat plan): here the mark is the seq the Swift's `markSeen` leaves,
-  // the chat's highest.
+  // The half on the entries. The bottom, the chips and the send are the
+  // model's (Tasks 9 and 10 of the chat plan); the Swift's lines on the first
+  // unread message went with that rule (J226).
   it("entriesUnreadAndBottom", () => {
     const messages = messagesOf(CHAT);
     // The sample's six messages of the chat.
     expect(chatEntries(messages, "UTC")).toHaveLength(6);
-    expect(firstUnread(messages, null)).toBe("m-995");
-    expect(firstUnread(messages, 1000)).toBeNull();
   });
 
   it("folding", () => {
@@ -180,23 +180,6 @@ describe("ChatModelContractTests.swift", () => {
       message("j-4", 4, { at: time(4), from: "john", via: "app", delivery: delivery("held_unsent", true) }),
     ], ZONE);
     expect(entries.map(entryId)).toEqual(["m-1", "j-3", "j-4"]);
-  });
-
-  // The half that needs no model: where reading resumes for each mark the
-  // Swift's store holds in turn (none, 996, and the 1000 its `markSeen`
-  // writes). That the place stands until the next load, and the mark's own
-  // write, are the model's (Task 9 of the chat plan).
-  it("theChatOpensAtTheFirstAgentMessageNotSeen", () => {
-    const stored = [
-      message("m-996", 996, { at: time(2) }),
-      message("j-998", 998, { at: time(20), from: "john", via: "app", delivery: delivery("sent") }),
-      message("m-999", 999, { at: time(21), text: null, divider: "restarted" }),
-      message("m-1000", 1000, { at: time(29) }),
-    ];
-    expect(firstUnread(stored, null)).toBe("m-996");
-    // John's message and the divider are passed over.
-    expect(firstUnread(stored, 996)).toBe("m-1000");
-    expect(firstUnread(stored, 1000)).toBeNull();
   });
 });
 
@@ -317,26 +300,6 @@ describe("a chat's entries, what the cases above leave open", () => {
   it("the newest agent message is the last listed, by the list's order and not by seq", () => {
     // m-50 was made first and changed last: m-30 is the newest listed, and stays open.
     expect(folds([message("m-30", 30, { at: time(3), text: numbered(13) }), message("m-50", 50, { at: time(1), text: numbered(13) })])).toEqual([true, false]);
-  });
-
-  it("where reading resumes follows the list's order, and passes over what is no agent's message", () => {
-    const messages = [
-      message("m-30", 30, { at: time(3) }),
-      message("m-50", 50, { at: time(1) }),
-      message("o-40", 40, { at: time(2), from: "other", via: "pane" }),
-      message("x-45", 45, { at: time(2), from: "system" }),
-    ];
-    expect(firstUnread(messages, null)).toBe("m-50");
-    // Both agent messages are above the mark: m-50 is the first of them in the list, though its seq is the higher.
-    expect(firstUnread(messages, 29)).toBe("m-50");
-    expect(firstUnread(messages, 30)).toBe("m-50");
-    expect(firstUnread(messages, 49)).toBe("m-50");
-    expect(firstUnread(messages, 50)).toBeNull();
-    expect(firstUnread([], null)).toBeNull();
-    expect(firstUnread([messages[2]!, messages[3]!], null)).toBeNull();
-    // A mark of 0 is a mark and not the lack of one: only a seq above it is unread.
-    expect(firstUnread(messages, 0)).toBe("m-50");
-    expect([firstUnread([message("m-0", 0)], 0), firstUnread([message("m-0", 0)], null)]).toEqual([null, "m-0"]);
   });
 
   // W7's Task 15 (M19, decision 10): a line says whether it is drawn as it

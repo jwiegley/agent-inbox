@@ -70,7 +70,6 @@ import type { Strip } from "../../../src/core/item/strip";
 import type { SyncChange } from "../../../src/core/net/sync";
 import { SETTLE_MS } from "../../../src/core/settle";
 import { DraftStore } from "../../../src/core/store/drafts";
-import { MarksStore } from "../../../src/core/store/marks";
 import { Outbox } from "../../../src/core/store/outbox";
 import type { OutboxEntry } from "../../../src/core/store/outbox";
 import { decodeEvent } from "../../../src/core/wire/events";
@@ -262,7 +261,7 @@ const reads = (b: Bench, id: string): number => sentTo(b.f, "GET", wholeOf(id)).
 // such model: a test hands it its chat's changes itself (`bring`), as the
 // Swift's does, in the order the Swift's does.
 function modelOf(b: Bench, of: Item, mayShow: () => boolean = () => true): ChatModel {
-  return new ChatModel(of, { flow: b.session.flow, outbox: new Outbox(b.db, DEVICE), drafts: new DraftStore(b.db), marks: new MarksStore(b.db, b.clock.now),
+  return new ChatModel(of, { flow: b.session.flow, outbox: new Outbox(b.db, DEVICE), drafts: new DraftStore(b.db),
     stored: (id) => b.session.stored(id), whole: (id) => b.session.whole(id), marksOf: (id) => b.session.marksOf(id), offline: () => false,
     offlineLine: () => b.session.offlineLine(), mayShowPositronText: mayShow, now: b.clock.now, timeZone: ZONE, setTimeout: b.clock.setTimeout,
     clearTimeout: b.clock.clearTimeout });

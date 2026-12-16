@@ -213,7 +213,7 @@ async function flowOver(over: { outbox?: Outbox; drafts?: DraftStore; client?: (
 
 // What a model is given, over the flow `of` and the outbox `kept`.
 function depsOver(of: AnswerFlow, kept: Outbox, timeZone: string = "UTC"): ChatDeps {
-  return { flow: of, outbox: kept, drafts, marks, stored: (id) => snapshots.get(id) ?? null,
+  return { flow: of, outbox: kept, drafts, stored: (id) => snapshots.get(id) ?? null,
     whole: async (id) => ({ item: wholes.get(id) ?? null, live: !offline }), marksOf: () => 0, offline: () => offline, offlineLine: () => OFFLINE,
     mayShowPositronText: () => mayShow, now: clock.now, timeZone, newId: () => nextIds.shift() ?? newUuid(), setTimeout: clock.setTimeout,
     clearTimeout: clock.clearTimeout };
@@ -771,7 +771,8 @@ describe("the plan's own cases", () => {
     expect(posts()).toHaveLength(1);
   });
 
-  // The pre-flight's D31 (g): John's message in its hold is a whole message, placed last, which hera's copy replaces and the seen mark ignores.
+  // The pre-flight's D31 (g): John's message in its hold is a whole message, placed last, which hera's copy replaces. (That the seen mark
+  // ignored it went with the mark, J226.)
   it("johnsMessageInItsHoldIsAWholeMessagePlacedLast", async () => {
     const model = await open(item("chat-handover"), rawMessagesOf(CHAT));
     model.typed("Skip them and migrate.");
@@ -784,9 +785,6 @@ describe("the plan's own cases", () => {
         replied_at: null, resend: false }, withheld: false });
     expect(Object.keys(echo).sort()).toEqual(Object.keys(handover[2]!).sort());
     expect(ids(model).at(-1)).toBe(M);
-    // It is no message hera listed: the mark of what John has seen stays hera's highest seq.
-    await model.markSeen();
-    expect(await marks.lastSeen(CHAT)).toBe(2004);
     // A second message in its hold comes after the first.
     model.typed("And the cache size?");
     f.on("POST", POST, accepted(G, CHAT));
@@ -3457,9 +3455,6 @@ describe("ChatModelTests.swift", () => {
     expect([view(m).bottom, view(m).quickReplies]).toEqual([{ type: "send" }, []]);
     await m.send(tap(m));
     expect([view(m).bottom, view(m).draft]).toEqual([{ type: "next" }, ""]);
-    await m.markSeen();
-    await m.load();
-    expect(view(m).firstUnreadId).toBeNull();
   });
 
   it("controlsNeedAConfirmation", async () => {
