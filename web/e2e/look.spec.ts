@@ -444,6 +444,8 @@ test("theCurrentRootIsNamedAndFocusGoesToTheHeadingOnlyWhenWide", async ({ page,
 
 // The rows the Inbox lists, on its own screen: an item's row each, and no row of what was.
 const LISTED = '[data-testid="stream"] [data-testid="row"][data-item]';
+// The tab's icon, by its link.
+const TAB_ICON = 'head link[rel="icon"]';
 
 // J126 (John, 2026-12-03, with a screenshot of an empty list under a badge of 1: "If the inbox is empty, there should
 // be no content on the right and no badge"): the badge and the page's title are counted from the rows the Inbox
@@ -465,6 +467,8 @@ test("theTitleTheBadgeAndTheCountsAgree", async ({ page, fresh }) => {
     expect([44, 9], "the fixture lists another number of rows than the two hera's counts were made to say").not.toContain(listed);
     await expect(page).toHaveTitle("(" + String(listed) + ") Inbox");                    // the count first (J224; `Inbox (n)` until then)
     await expect(badge).toHaveText(new RegExp("^" + String(listed) + " "));
+    // And the tab's icon carries a count too, the page's own drawing (J228; src/ui/tabIcon.ts): which count, the device below says.
+    await expect(page.locator(TAB_ICON)).toHaveAttribute("href", /^data:image\/png;base64,/);
   } finally {
     await unheld(page);
   }
@@ -499,6 +503,8 @@ test("theTitleTheBadgeAndTheCountsAgree", async ({ page, fresh }) => {
   expect(listedNone, "the device's reads of the open items, each answered with none").toBeGreaterThan(0);
   await expect(own.locator(LISTED)).toHaveCount(0);
   await expect(own).toHaveTitle("Inbox");
+  // The tab's icon is the page's own, as served, though hera counts nine: its count is the title's, the list's rows, and never hers (J228).
+  await expect(own.locator(TAB_ICON)).toHaveAttribute("href", "/icons/icon-192.png");
   await expect(own.getByTestId("nav-badge-stream")).toHaveCount(0);
   await expect(own.getByTestId("nav-stream")).not.toHaveAttribute("aria-describedby");
 });

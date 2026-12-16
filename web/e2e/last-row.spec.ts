@@ -34,6 +34,10 @@
 //   was typed, and the pane stays the stream's (until J206 the screen came
 //   back to the item, S6.6; that it no longer does is known and accepted).
 //
+// - and, of the tab itself (J228): the icon's link names the page's own
+//   drawing of the count while the one question is listed, and the page's
+//   own icon again at the press that empties the list.
+//
 // A case that leaves a poll of its own open answers it before it ends, so
 // that dev-prose asks nothing of a later case.
 import type { BrowserContext, Page } from "@playwright/test";
@@ -301,4 +305,75 @@ test("hisUndoOfTheLastAnswerInsideItsHoldGivesTheItemBackAsARowAndSendsNothing",
   // Answered for good, from its row's own screen.
   await waitedOut(page, LIST_SETTLE_MS);
   await answered(page, id, typed);
+});
+
+// The tab's icon, by its link, and what the page's link names as it is served (index.html).
+const TAB_ICON = 'head link[rel="icon"]', OWN_ICON = "/icons/icon-192.png";
+
+// What an engine draws of the picture at `address`, at 64 pixels a side: how many of its pixels are the badge's red, how many of the red disc's
+// own square are near white, which is its digit, and the pixel at the lower left corner, the icon's ground, where no badge reaches.
+function iconPixels(address: string): Promise<{ side: number[]; red: number; white: number; corner: number[] }> {
+  return new Promise((resolve, reject) => {
+    const picture = new Image();
+    picture.addEventListener("error", () => reject(new Error("the icon's address is no picture")));
+    picture.addEventListener("load", () => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 64;
+      canvas.height = 64;
+      const pen = canvas.getContext("2d");
+      if (pen === null) {
+        reject(new Error("no canvas in the test's page"));
+        return;
+      }
+      pen.drawImage(picture, 0, 0, 64, 64);
+      const { data } = pen.getImageData(0, 0, 64, 64);
+      let red = 0, white = 0;
+      for (let y = 0; y < 64; y += 1) for (let x = 0; x < 64; x += 1) {
+        const at = (y * 64 + x) * 4, r = data[at] ?? 0, g = data[at + 1] ?? 0, b = data[at + 2] ?? 0;
+        if (r > 190 && g < 80 && b < 70) red += 1;
+        else if (x >= 20 && y < 44 && r > 235 && g > 235 && b > 235) white += 1;
+      }
+      const corner = (63 * 64 + 2) * 4;
+      resolve({ side: [picture.naturalWidth, picture.naturalHeight], red, white, corner: [data[corner] ?? -1, data[corner + 1] ?? -1, data[corner + 2] ?? -1] });
+    });
+    picture.src = address;
+  });
+}
+
+// J228 (John, 2026-12-16: "I'm also not yet seeing badges or notifications from Firefox related to my Agent Inbox app"): a pinned tab shows its
+// icon and no title, and Firefox has no app badge, so the count the title carries is drawn on the tab's icon (src/ui/tabIcon.ts). An Inbox that
+// lists nothing has the page's own icon, as served; the one question listed, the title reads `(1) Inbox` and the icon's link names a PNG of the
+// page's own drawing, 64 pixels a side, with a red disc and a white digit on the icon's ground; and his answer, which empties the list at the
+// press, gives the link back what it named. What a browser's tab strip then paints is no headless engine's to show: the link is what it reads.
+test("theTabsIconCarriesTheTitlesCountAndIsThePagesOwnAgainWhenTheInboxEmpties", async ({ fresh }) => {
+  test.setTimeout(CASE_MS);
+  const mine = mineOf("tab icon");
+  const page = await ownInbox(fresh, mine);
+  const icon = page.locator(TAB_ICON);
+  await expect(page.getByTestId("stream-clear")).toBeVisible({ timeout: ROW_WAIT_MS });
+  await expect(page).toHaveTitle("Inbox");
+  await expect(icon, "an Inbox that lists nothing: the page's own icon").toHaveAttribute("href", OWN_ICON);
+  const typed = typedIn(PROSE);
+  const id = declaredPoll(mine + ", the one row?");
+  await expect(rowOf(page, id)).toBeVisible({ timeout: ROW_WAIT_MS });
+  await expect(page).toHaveTitle("(1) Inbox");
+  await expect(icon, "one row listed: the icon is the page's drawing").toHaveAttribute("href", /^data:image\/png;base64,[A-Za-z0-9+\/]+=*$/);
+  const drawn = await page.evaluate(iconPixels, (await icon.getAttribute("href")) ?? "");
+  expect(drawn.side, "the drawing's size").toEqual([64, 64]);
+  // A disc of radius 22 is some 1,520 pixels: most of them red, and the digit's white among them, where the page's own icon has neither.
+  expect(drawn.red, "the red of the disc, in pixels").toBeGreaterThan(900);
+  expect(drawn.white, "the white of the digit, in pixels").toBeGreaterThan(60);
+  expect(drawn.corner, "the icon's ground, where no badge reaches").toEqual([21, 23, 26]);
+  const own = await page.evaluate(iconPixels, OWN_ICON);
+  expect([own.red, own.corner], "the page's own icon: no red, and the same ground").toEqual([0, [21, 23, 26]]);
+  // His answer: the list reads clear at the press, the title is the word alone, and the icon is the page's own again.
+  await open(page, rowOf(page, id));
+  await expect(option(page, "A")).toBeEnabled({ timeout: ROW_WAIT_MS });
+  await page.waitForTimeout(HAND_MS);
+  await option(page, "A").click();
+  await expect(page.getByTestId("stream-clear")).toBeVisible();
+  await expect(page).toHaveTitle("Inbox");
+  await expect(icon, "the Inbox emptied: the page's own icon again").toHaveAttribute("href", OWN_ICON);
+  await keepRecorded(page, typed);
+  await expect(icon).toHaveAttribute("href", OWN_ICON);
 });

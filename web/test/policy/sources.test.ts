@@ -299,10 +299,15 @@ describe("the scans, on planted text", () => {
       expect(scanPushCheck(file, 'import { checkPush } from "../../src/core/pushPayload";'), file).toEqual([]);
   });
 
-  // P3 (W5's row N6): an address is set in two files, the link rule's and the
+  // P3 (W5's row N6): an address is set in three files, the link rule's, the
   // one that hands John the time log as a file, an address of the page's own
-  // making; and nowhere else, as a member or by setAttribute.
-  it("anAddressIsSetInTwoFilesAndNowhereElse", () => {
+  // making, and the one that draws the count on the tab's icon (J228), whose
+  // address is the page's own canvas or its own icon; and nowhere else, as a
+  // member or by setAttribute.
+  it("anAddressIsSetInThreeFilesAndNowhereElse", () => {
+    expect(scanHref("src/ui/tabIcon.ts", 'link?.setAttribute("href", address);')).toEqual([]);
+    for (const file of ["src/ui/tabIcon.tsx", "src/ui/tabIcons.ts", "src/tabIcon.ts", "src/ui/stream/tabIcon.ts", "src/ports.ts", "src/ui/App.tsx"])
+      expect(scanHref(file, 'ok();\nlink.setAttribute("href", address)\n'), file).toEqual([{ file, line: 2, rule: "href" }]);
     expect(scanHref("src/ui/settings/saveFile.ts", 'a.setAttribute("href", url)')).toEqual([]);
     expect(scanHref("src/ui/settings/SettingsScreen.tsx", "a.setAttribute('href', url)")).toHaveLength(1);
     expect(scanHref("src/ui/health/ReviewScreen.tsx", "a.href = u")).toHaveLength(1);

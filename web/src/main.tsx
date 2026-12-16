@@ -8,7 +8,8 @@
 // registration, made further down, for the app's watch of updates; the app
 // over the browser's own network, clock and storage, its service worker,
 // its push and its badge (ports.ts); the page's one notice board over the
-// browser's timers (the look's addendum, 4.9); the pairing code out of the
+// browser's timers (the look's addendum, 4.9), and the tab's icon, which
+// carries the title's count (J228; ui/tabIcon.ts); the pairing code out of the
 // URL; the mount; what the page tells the session in force of itself (its
 // input, its second, its putting away); then the app's start; and only then
 // the worker, registered through the policy.
@@ -48,6 +49,7 @@ import "./styles/health.css";
 import "./styles/settings.css";
 import "./styles/keys.css";
 import { App } from "./ui/App";
+import { browserIcon } from "./ui/tabIcon";
 import { browserThemePort } from "./ui/theme";
 
 // How often the session in force is ticked while the page is visible.
@@ -222,9 +224,11 @@ async function boot(bundle: string, policy: { scriptUrl(): unknown }): Promise<v
   }
   // The one notice board of the page: the frame draws its line, and a screen shows on it what has no home of its own.
   const notices = new NoticeBoard({ setTimeout: setTimer, clearTimeout: clearTimer });
+  // The tab's icon, on which the root draws the count its title carries (J228; ui/tabIcon.ts).
+  const icon = browserIcon(document);
   // The face this load is drawn in is settled here, once: the root is marked only when the bundled face came in time, and a late one is used by nothing.
   if (await faces) markBundled(document.documentElement);
-  render(<App app={app} theme={theme} nav={nav} notices={notices} screen={screen} now={now} timeZone={timeZone} />, root);
+  render(<App app={app} theme={theme} nav={nav} notices={notices} screen={screen} now={now} timeZone={timeZone} icon={icon} />, root);
   document.addEventListener("visibilitychange", () => app.setVisible(document.visibilityState === "visible"));
   // A page restored from the back-forward cache was frozen with its stream,
   // and that stream is not to be trusted: the app is told the page was

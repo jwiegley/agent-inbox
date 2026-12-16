@@ -371,6 +371,11 @@ describe("the lines this client composes", () => {
     expect(L.documentTitle(null)).toBe("Inbox");
     expect(L.documentTitle(0)).toBe("Inbox");
     expect(L.documentTitle(9)).toBe("(9) Inbox");
+    // What the tab's icon carries of that count (J228): the number to 99, `99+` above it, and nothing at 0, before the first sync and for what is no count.
+    expect([0, 1, 9, 10, 99, 100, 101, 128, 4_000].map((count) => L.iconCount(count))).toEqual([null, "1", "9", "10", "99", "99+", "99+", "99+", "99+"]);
+    expect([null, -1, Number.NaN, 0.5, 7.9, Number.POSITIVE_INFINITY].map((count) => L.iconCount(count))).toEqual([null, null, null, null, "7", "99+"]);
+    // Whatever the count, the text is digits, with a plus at most: nothing else can reach the icon.
+    for (const count of [1, 5, 42, 99, 100, 1e21]) expect(L.iconCount(count)).toMatch(/^(?:[1-9][0-9]?|99\+)$/);
     // The one notification of a catch-up's many rows (J224): their count and the client's own words.
     expect([L.newItemsWaiting(4), L.newItemsWaiting(120)]).toEqual(["4 new items are waiting", "120 new items are waiting"]);
     expect([L.documentTitle(9, L.positronItem), L.documentTitle(0, L.positronItem), L.documentTitle(null, L.positronItem)]).toEqual(["(9) Positron item", "Positron item", "Positron item"]);

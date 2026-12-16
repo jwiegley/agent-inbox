@@ -15,7 +15,10 @@ describe("the navigation's rules", () => {
     expect(titleCount(null)).toBeNull();
     // Since J126 (John's word of 2026-12-03: "If the inbox is empty, there should be ... no badge") the gateway's count titles a page that
     // has no session only; a paired page's title carries how many items its Inbox lists, and so does the Inbox's badge.
-    expect(readText("src/ui/App.tsx")).toContain("pageTitle(session === null ? titleCount(counts) : streamListed, positronOnScreen)");
+    expect(readText("src/ui/App.tsx")).toContain("const titled = session === null ? titleCount(counts) : streamListed;\n  const title = pageTitle(titled, positronOnScreen);");
+    // And the tab's icon is given that one number, 0 for none (J228): a pinned tab, which shows no title, says what the title says.
+    expect(readText("src/ui/App.tsx")).toContain("  useEffect(() => {\n    icon.set(titled ?? 0);\n  }, [icon, titled]);");
+    expect(readText("src/ui/App.tsx").match(/icon\.set\(/g)).toHaveLength(1);
     expect(readText("src/ui/App.tsx")).toContain("stream: streamListed ?? 0 }");
     expect(readText("src/ui/App.tsx")).not.toMatch(/pageTitle\([^)]*unread/);
   });

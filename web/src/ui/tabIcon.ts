@@ -1,0 +1,145 @@
+// The tab's icon with the count drawn on it (J228, John's word of
+// 2026-12-16: "I'm also not yet seeing badges or notifications from Firefox";
+// the design, section 8). A pinned tab shows its icon and never its title,
+// and Firefox has no app badge (browserBadge of ports.ts), so the count the
+// title carries is drawn on the icon itself, in every browser: the page's own
+// icon, the one its link names as the page was served, on a canvas of
+// ICON_SIDE pixels a side, and at its upper right a filled disc that holds
+// iconCount's text (core/lines.ts), widened to a lozenge for two characters
+// and for three. The link is then given the canvas as a PNG in a data: URL,
+// which the policy's `img-src` allows. At 0 the link is given back what it
+// named. The number is a count of rows: no word of any session reaches the
+// icon, as none reaches the title.
+//
+// The icon is loaded once, at the first count above 0, and drawn again only
+// when what is drawn would change. A badge that could not be drawn is no
+// fault of the page: a document without the link or without a canvas, a
+// picture that did not load (asked for again at the next change) and a
+// canvas that throws each leave the page's own icon, never an earlier count,
+// and nothing is thrown or told.
+//
+// This is the third and last file in which an address is set (the scan's
+// rule `href`, test/policy/scan.ts), and the address is either the one the
+// page's link named as it was served or the data: URL the canvas made a line
+// earlier: never one a session, hera or John wrote.
+import { iconCount } from "../core/lines";
+
+// The tab's icon among the page's links (index.html).
+const ICON_LINK = 'link[rel="icon"]';
+// The canvas's side: four times a tab's 16 pixels, and twice what a dense screen draws there.
+const ICON_SIDE = 64;
+// The disc: its radius, so that it is 11 of a tab's 16 pixels high; its red, which is 3.8:1 on the icon's ground; and the white of its digits, 4.8:1 on the red.
+const BADGE_RADIUS = 22;
+const BADGE_FILL = "#d93025";
+const BADGE_INK = "#ffffff";
+// The digits' size for one character, for two and for three, and the room kept at each side of them.
+const BADGE_FONTS: readonly [number, number, number] = [40, 36, 30];
+const BADGE_PAD = 6;
+
+// The link, the canvas and its pen, as much as the drawing asks of each, so that a test needs no page.
+interface IconLink { getAttribute(name: string): string | null; setAttribute(name: string, value: string): void }
+interface IconPen {
+  fillStyle: unknown;
+  font: string;
+  textAlign: string;
+  textBaseline: string;
+  drawImage(picture: unknown, x: number, y: number, width: number, height: number): void;
+  measureText(text: string): { width: number; actualBoundingBoxAscent?: number; actualBoundingBoxDescent?: number };
+  beginPath(): void;
+  arc(x: number, y: number, radius: number, from: number, to: number): void;
+  closePath(): void;
+  fill(): void;
+  fillText(text: string, x: number, y: number, maxWidth: number): void;
+}
+interface IconCanvas { width: number; height: number; getContext(kind: "2d"): IconPen | null; toDataURL(type: string): string }
+export interface IconDocument { querySelector(selector: string): IconLink | null; createElement(tag: "canvas"): IconCanvas }
+
+// The picture at `href`, once the browser has decoded it.
+function decodedPicture(href: string): Promise<unknown> {
+  const picture = new Image();
+  picture.src = href;
+  return picture.decode().then(() => picture);
+}
+
+// The icon with `label` on it, as a PNG's data: URL. It throws where the document gives no canvas, no pen or no PNG.
+function badgedIcon(doc: IconDocument, picture: unknown, label: string): string {
+  const canvas = doc.createElement("canvas");
+  canvas.width = ICON_SIDE;
+  canvas.height = ICON_SIDE;
+  const pen = canvas.getContext("2d");
+  if (pen === null) throw new Error("no canvas to draw on");
+  pen.drawImage(picture, 0, 0, ICON_SIDE, ICON_SIDE);
+  const size = label.length === 1 ? BADGE_FONTS[0] : label.length === 2 ? BADGE_FONTS[1] : BADGE_FONTS[2];
+  pen.font = "bold " + String(size) + "px sans-serif";
+  const measured = pen.measureText(label);
+  // The disc for one character; a lozenge as wide as the text asks, and no wider than the icon, for more.
+  const width = Math.max(2 * BADGE_RADIUS, Math.min(ICON_SIDE, Math.ceil(measured.width) + 2 * BADGE_PAD));
+  const left = ICON_SIDE - width + BADGE_RADIUS, right = ICON_SIDE - BADGE_RADIUS;
+  pen.beginPath();
+  pen.arc(left, BADGE_RADIUS, BADGE_RADIUS, Math.PI / 2, Math.PI * 1.5);
+  pen.arc(right, BADGE_RADIUS, BADGE_RADIUS, -Math.PI / 2, Math.PI / 2);
+  pen.closePath();
+  pen.fillStyle = BADGE_FILL;
+  pen.fill();
+  // The text at the disc's middle, by the height of its own ink where the engine measures it.
+  const up = measured.actualBoundingBoxAscent ?? size * 0.72, down = measured.actualBoundingBoxDescent ?? 0;
+  pen.fillStyle = BADGE_INK;
+  pen.textAlign = "center";
+  pen.textBaseline = "alphabetic";
+  pen.fillText(label, (left + right) / 2, BADGE_RADIUS + (up - down) / 2, width - 2);
+  const url = canvas.toDataURL("image/png");
+  if (!url.startsWith("data:image/png")) throw new Error("no PNG of the canvas");
+  return url;
+}
+
+// The icon of `doc` as what the root sets a count on: `set` takes the count
+// the title carries, and 0 for none. `pictureAt` loads the page's icon, the
+// browser's own way unless a test hands another.
+export function browserIcon(doc: IconDocument, pictureAt: (href: string) => Promise<unknown> = decodedPicture): { set(count: number): void } {
+  // The link and what it named as the page was served; null where the document has none, and then nothing is ever drawn.
+  let link: IconLink | null = null, original: string | null = null;
+  try {
+    link = doc.querySelector(ICON_LINK);
+    original = link === null ? null : link.getAttribute("href");
+  } catch {
+    link = null;
+  }
+  // The page's icon once it was asked for; the text the icon is to carry, null for none; and whether the link now names a drawing.
+  let loaded: Promise<unknown> | null = null;
+  let wanted: string | null = null;
+  let drawn = false;
+  const put = (address: string, isDrawing: boolean): void => {
+    try {
+      link?.setAttribute("href", address);
+      drawn = isDrawing;
+    } catch {
+      // The link keeps what it names.
+    }
+  };
+  return {
+    set: (count) => {
+      const label = iconCount(count);
+      if (label === wanted) return;
+      wanted = label;
+      if (link === null || original === null) return;
+      const own = original;
+      if (label === null) {
+        if (drawn) put(own, false);
+        return;
+      }
+      if (loaded === null) {
+        const asked = Promise.resolve().then(() => pictureAt(own));
+        loaded = asked;
+        asked.catch(() => {
+          if (loaded === asked) loaded = null;
+        });
+      }
+      loaded.then((picture) => {
+        // A count that changed while the picture was on its way is drawn by its own asking, or was put away.
+        if (wanted === label) put(badgedIcon(doc, picture, label), true);
+      }).catch(() => {
+        if (wanted === label && drawn) put(own, false);
+      });
+    },
+  };
+}
