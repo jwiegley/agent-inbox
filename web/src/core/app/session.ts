@@ -1067,7 +1067,7 @@ export class InboxSession {
       return open.model;
     }
     const model = new ChatModel(chat, {
-      flow: this.flow, outbox: this.#outbox, drafts: this.#drafts, marks: this.#marks,
+      flow: this.flow, outbox: this.#outbox, drafts: this.#drafts,
       stored: (id) => this.stored(id),
       // The chat's own item, which John is looking at: hera's line for a read refused for its rate is said.
       whole: async (id) => {

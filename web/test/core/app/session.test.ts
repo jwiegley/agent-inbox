@@ -43,7 +43,6 @@ import { SETTLE_MS } from "../../../src/core/settle";
 import { Cache } from "../../../src/core/store/cache";
 import { STORES, requested } from "../../../src/core/store/db";
 import { DraftStore } from "../../../src/core/store/drafts";
-import { seenKey } from "../../../src/core/store/marks";
 import { OUTBOX_WINDOW_MS, Outbox } from "../../../src/core/store/outbox";
 import { DEFAULT_SETTINGS } from "../../../src/core/store/settings";
 import type { Settings } from "../../../src/core/store/settings";
@@ -1603,11 +1602,10 @@ describe("the chats of a pairing: the plan's own cases", () => {
     await b.session.changed(change({ messages: [news] }));
     await settle();
     expect(readsOf(b, ARCHIVE)).toBe(2);
-    // Send again under John's held message, and the chat seen.
+    // Send again under John's held message.
     b.f.on("POST", resendOf(ARCHIVE, JOHNS_HELD), accepted(H2, "message", ARCHIVE));
     await model.resend(JOHNS_HELD, tapOn(model));
     expect(bodiesTo(b.f, resendOf(ARCHIVE, JOHNS_HELD))).toMatchObject([{ hold_ms: 3000, shown_message_id: "m-2004" }]);
-    await model.markSeen();
 
     // The personal chat: a message queued offline, and a draft typed.
     const talk = await opened(b, b.session.stored(TALK)!);
@@ -1640,9 +1638,8 @@ describe("the chats of a pairing: the plan's own cases", () => {
         expect(text, name + " holds " + word).not.toContain(word);
     }
     expect([JSON.parse(kept.get("drafts")!), JSON.parse(kept.get("outbox")!)]).toEqual([[], []]);
-    // Where John's reading stands is a seq and a time, and no text.
-    expect(await keysOf(b.db, "marks")).toEqual([seenKey(ARCHIVE)]);
-    expect(JSON.parse(kept.get("marks")!)).toEqual([{ seq: 2004, at: T0 }]);
+    // Nothing is kept of where John's reading stands in either chat, not even a seq (J226): the store of the marks is empty.
+    expect([await keysOf(b.db, "marks"), JSON.parse(kept.get("marks")!)]).toEqual([[], []]);
 
     // The purge: what hera served goes, and John's own words stay, in memory.
     const reads = readsOf(b, ARCHIVE);
@@ -2071,7 +2068,7 @@ describe("the chats of a pairing: this client's own", () => {
     expect([...b.session.flow.itemsToWatch], "the flow still tracks the hold, whose Undo holds the model").toEqual([ARCHIVE]);
     // The phone is pocketed: the purge loops over the models the session keeps, and this one is not among them.
     b.session.setVisible(false);
-    expect(view(model)).toMatchObject({ entries: [], listed: false, more: false, firstUnreadId: null, title: "Positron item", draft: "", quickReplies: [],
+    expect(view(model)).toMatchObject({ entries: [], listed: false, more: false, title: "Positron item", draft: "", quickReplies: [],
       liveLine: null, prompt: null, line: null, waits: false, sendWaits: false });
     expect([model.chat.withheld, model.chat.positron, model.chat.asker.title]).toEqual([true, true, null]);
     expect(b.faults).toEqual([]);

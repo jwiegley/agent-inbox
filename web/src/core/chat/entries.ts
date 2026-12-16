@@ -1,11 +1,12 @@
 // A chat's entries as its screen lists them, oldest first (the system
 // design's S7.2, S7.5, S7.7; C2.2): the order, the dividers, the lines of
-// input from outside the chat, which message folds, and where reading
-// resumes; and of one message, a folded one's first lines, the question it
-// ends with, and the tone of its delivery line. `ChatEntry`,
-// `ChatModel.entries(from:timeZone:)`, `ordered`, `lineCount` and
-// `firstUnread` of ChatModel.swift, carried, with `firstLines` and `split` of
-// ChatMessageView.swift, which decide and so belong here.
+// input from outside the chat, and which message folds; and of one message,
+// a folded one's first lines, the question it ends with, and the tone of its
+// delivery line. `ChatEntry`, `ChatModel.entries(from:timeZone:)`, `ordered`
+// and `lineCount` of ChatModel.swift, carried, with `firstLines` and `split`
+// of ChatMessageView.swift, which decide and so belong here. Its
+// `firstUnread`, where reading resumed, is not carried any more: a chat
+// opens at its end (J226; scroll.ts).
 //
 // Nothing here keeps a message: each function reads the list it is given and
 // gives a new one.
@@ -128,16 +129,6 @@ export function chatEntries(messages: readonly ChatMessage[], timeZone: string):
 // 8; `ChatModel.sendQuickReply`).
 export function showsAHold(entries: readonly ChatEntry[]): boolean {
   return entries.some((entry) => entry.type === "message" && entry.message.from === "john" && entry.message.delivery?.state === "in_hold");
-}
-
-// Where reading resumes (S7.2): the `message_id` of the first agent message,
-// in `ordered`'s order, whose `seq` is above `seenSeq`, the seq of the last
-// message seen; with null, for a chat never seen, the first agent message.
-// A divider, a message of John's and a line of other input are passed over.
-// Null when nothing is unread.
-export function firstUnread(messages: readonly ChatMessage[], seenSeq: number | null): string | null {
-  const first = ordered(messages).find((message) => isAgentMessage(message) && (seenSeq === null || message.seq > seenSeq));
-  return first === undefined ? null : first.message_id;
 }
 
 // What a folded message shows of `text`, at most FOLDED_LINES lines, none of

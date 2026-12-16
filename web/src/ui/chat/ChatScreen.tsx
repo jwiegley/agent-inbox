@@ -46,8 +46,9 @@
 //   wait anew; Send again's write is therefore begun before the list goes to
 //   its end. The record also follows the clock of the chat's bottom, whose
 //   moves change the list's box;
-// - that John has seen the chat, noted once it is first drawn listed. That
-//   he opened it is the item's screen's to note, as for any item;
+// - that he opened the chat is the item's screen's to note, as for any
+//   item. That he has seen it is noted nowhere any more (J226): the mark of
+//   the last message seen only said where the chat opened;
 // - the bottom's own writes (chat/bottom.ts): Send, a chip, a quick reply of
 //   John's own and a confirmation's Send are each begun through that record,
 //   inside the act, once the tap has been taken, and held until the write
@@ -357,9 +358,9 @@ export function ChatScreen(props: ChatScreenProps): VNode {
 
   // The page may show Positron text again, as when it comes back to the
   // front (no time without input takes that from a page on screen since
-  // J208): a personal chat is read again, and resumes where John's reading
-  // stopped. A Positron chat on a screen is read again by the session, which
-  // dropped its text.
+  // J208): a personal chat is read again, its list standing where it stood.
+  // A Positron chat on a screen is read again by the session, which dropped
+  // its text.
   useEffect(() => {
     if (model === null) return undefined;
     return session.shows.subscribe((shows) => {
@@ -395,14 +396,6 @@ export function ChatScreen(props: ChatScreenProps): VNode {
   const view = model === null ? null : signalOf(model.view).value;
   const listed = view?.listed === true;
   const entries = view?.entries ?? NO_ENTRIES;
-
-  // John has seen the chat, once it is first drawn listed.
-  const seen = useRef<ChatModel | null>(null);
-  useEffect(() => {
-    if (model === null || !listed || seen.current === model) return;
-    seen.current = model;
-    void model.markSeen();
-  }, [model, listed]);
 
   // What stands under each message of John's in this drawing, and whether
   // those controls wait: core's record says, of the entries drawn and the

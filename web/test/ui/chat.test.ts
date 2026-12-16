@@ -535,8 +535,8 @@ describe("the chat's list", () => {
     expect(screen).toContain("void made.load();");
     // A personal chat is read again when the page may show Positron text again; a Positron chat on a screen is the session's to read again (session.test.ts).
     expect(screen).toContain("if (shows && !model.chat.positron) void model.load();");
-    // That John has seen the chat is noted once for a model, after a drawing that lists it.
-    expect(screen).toContain("if (model === null || !listed || seen.current === model) return;\n    seen.current = model;\n    void model.markSeen();");
+    // That John has seen the chat is noted nowhere any more: the mark of the last message seen only said where the chat opened, and it opens at its end (J226).
+    expect(screen).not.toMatch(/markSeen|lastSeen|setLastSeen/);
     // Before the chat has its model the title is the item's by the model's own rule, and after it the model's, which is never a Positron chat's own.
     expect(screen).toContain("const title = view?.navigationTitle ?? navigationTitle(chat);");
     // The record is made for the chat's id, which every tap taken of it names (W7's Task 22): a model sends under no tap of another chat's record.
@@ -660,7 +660,7 @@ describe("the chat's pinned bottom", () => {
   // A listed chat that takes text, its composer empty, with the keys of `over` in place of its own.
   function viewOf(over: Partial<ChatView> = {}): ChatView {
     return { id: CHAT, title: "archive-migrate", navigationTitle: "archive-migrate", positron: false, listed: true, more: false, entries: chatEntries(handover, "UTC"),
-      firstUnreadId: null, draft: "", bottom: { type: "doneForNow" }, quickReplies: [], liveLine: null, prompt: null, line: null, leaveTitle: "Done for now", queued: false,
+      draft: "", bottom: { type: "doneForNow" }, quickReplies: [], liveLine: null, prompt: null, line: null, leaveTitle: "Done for now", queued: false,
       offersPane: false, waits: false, sendWaits: false, standing: null, ...over };
   }
 
@@ -1315,7 +1315,7 @@ describe("the questions pinned over a chat's composer", () => {
   // with the composer are its siblings, and never in it.
   it("thePinnedQuestionsStandFirstInTheBottomOverTheChips", () => {
     const view: ChatView = { id: "chat:0a1b2c3d-1794000000", title: "ares-pipeline", navigationTitle: "ares-pipeline", positron: false, listed: true, more: false, entries: [],
-      firstUnreadId: null, draft: "", bottom: { type: "doneForNow" }, quickReplies: ["Yes", "No"], liveLine: null, prompt: null, line: null, leaveTitle: "Done for now", queued: false,
+      draft: "", bottom: { type: "doneForNow" }, quickReplies: ["Yes", "No"], liveLine: null, prompt: null, line: null, leaveTitle: "Done for now", queued: false,
       offersPane: false, waits: false, sendWaits: false, standing: null };
     const hands: PinnedHands = { answer: () => undefined, showNewVersion: () => undefined, next: () => undefined, reply: () => undefined, chat: () => undefined,
       moreOptions: () => undefined, pane: () => undefined };
@@ -1522,7 +1522,7 @@ describe("a Positron chat's screen once its session has closed", () => {
     // The pairing ends: the session closes, and with it the model, whose screen still stands.
     await b.session.close();
     const view = model.view.get();
-    expect(view).toMatchObject({ id: ARCHIVE, positron: true, listed: false, more: false, entries: [], firstUnreadId: null, title: "Positron item",
+    expect(view).toMatchObject({ id: ARCHIVE, positron: true, listed: false, more: false, entries: [], title: "Positron item",
       navigationTitle: "Positron item", draft: "", quickReplies: [], liveLine: null, prompt: null, line: null, queued: false, waits: false, sendWaits: false });
     const after = screenOf(view);
     expect(withId(after, "message")).toEqual([]);

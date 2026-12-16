@@ -18,7 +18,8 @@
 // at the first of them, and this client kept it until that day: in a chat he
 // had never opened every message was unread, so it opened at its top, and
 // what was asked of him stood a long scroll below. No move goes to a message
-// any more.
+// any more, and nothing is kept of what he has seen of a chat: the mark of
+// the last message seen (store/marks.ts) said only where a chat opened.
 //
 // `ChatList` is the browser's rule around that one, and this client's own.
 // The native screen is told when John's finger moves the list or the list
