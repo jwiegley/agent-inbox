@@ -31,12 +31,12 @@
 // - where the list stands (chat/scroll.ts): the record is made here, with
 //   the page's clock. The list's own adapter (listScroll.ts), which the list
 //   attaches to its element, tells the record of every scroll and makes the
-//   moves it answers with; this screen moves nothing. It hands the list
-//   where reading resumes, as the model says; asks the model for earlier
-//   messages when John scrolls near the top; draws whether the list stands
-//   at its end as the adapter last said of this record; and takes the list
-//   to its end at John's own acts, his focus in the composer, a send, a chip
-//   and Send again, through the adapter (S7.2);
+//   moves it answers with; this screen moves nothing. It says nothing of
+//   where the chat opens, which is its end (J226); asks the model for
+//   earlier messages when John scrolls near the top; draws whether the list
+//   stands at its end as the adapter last said of this record; and takes the
+//   list to its end at John's own acts, his focus in the composer, a send, a
+//   chip and Send again, through the adapter (S7.2);
 // - the list's write controls (chat/listControls.ts): which of Undo and Send
 //   again stands under a message, and whether they wait, asked in each
 //   drawing; every write the list starts is begun through that record, inside
@@ -46,8 +46,9 @@
 //   wait anew; Send again's write is therefore begun before the list goes to
 //   its end. The record also follows the clock of the chat's bottom, whose
 //   moves change the list's box;
-// - that John has seen the chat, noted once it is first drawn listed. That
-//   he opened it is the item's screen's to note, as for any item;
+// - that he opened the chat is the item's screen's to note, as for any
+//   item. That he has seen it is noted nowhere any more (J226): the mark of
+//   the last message seen only said where the chat opened;
 // - the bottom's own writes (chat/bottom.ts): Send, a chip, a quick reply of
 //   John's own and a confirmation's Send are each begun through that record,
 //   inside the act, once the tap has been taken, and held until the write
@@ -357,9 +358,9 @@ export function ChatScreen(props: ChatScreenProps): VNode {
 
   // The page may show Positron text again, as when it comes back to the
   // front (no time without input takes that from a page on screen since
-  // J208): a personal chat is read again, and resumes where John's reading
-  // stopped. A Positron chat on a screen is read again by the session, which
-  // dropped its text.
+  // J208): a personal chat is read again, its list standing where it stood.
+  // A Positron chat on a screen is read again by the session, which dropped
+  // its text.
   useEffect(() => {
     if (model === null) return undefined;
     return session.shows.subscribe((shows) => {
@@ -395,14 +396,6 @@ export function ChatScreen(props: ChatScreenProps): VNode {
   const view = model === null ? null : signalOf(model.view).value;
   const listed = view?.listed === true;
   const entries = view?.entries ?? NO_ENTRIES;
-
-  // John has seen the chat, once it is first drawn listed.
-  const seen = useRef<ChatModel | null>(null);
-  useEffect(() => {
-    if (model === null || !listed || seen.current === model) return;
-    seen.current = model;
-    void model.markSeen();
-  }, [model, listed]);
 
   // What stands under each message of John's in this drawing, and whether
   // those controls wait: core's record says, of the entries drawn and the
@@ -819,7 +812,7 @@ export function ChatScreen(props: ChatScreenProps): VNode {
     <ChatRegion id={id} listed={listed} positron={view?.positron ?? chat.positron} bottom={view?.bottom.type} writing={johnWrites} title={title} tag={chat.tag}
       onBack={props.onBack} onPane={props.onPane} inspector={props.inspector} status={props.status} pinned={props.pinned} menuOpen={menuShown} onMenu={toggleMenu} onCopyId={copyChatId}
       rootRef={root} onFocused={(part) => writing.focused(part)} onPressed={(part) => writing.pressed(part)} onReleased={() => writing.released()}>
-      <MessageList drawn={drawn} list={list} scroll={scroll} entries={entries} listed={listed} firstUnread={view?.firstUnreadId ?? null}
+      <MessageList drawn={drawn} list={list} scroll={scroll} entries={entries} listed={listed}
         liveLine={view?.liveLine ?? null}
         name={view?.title ?? title} timeZone={timeZone} origin={location.origin} atEnd={standing.value} rows={offered.rows} waits={offered.settles ? "settling" : offered.waits}
         onUndo={undo} onSendAgain={sendAgain} listRef={listEl} onNearTop={() => void model?.loadEarlier()} onMoved={() => controls.moved()}

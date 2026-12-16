@@ -1,8 +1,8 @@
 // A chat as its screen shows it (the system design's S7.2 to S7.7; the
-// design's 7.3, 7.5 and 7.7; C1.6, C3.2, C3.4): its messages, where reading
-// resumes, the composer and what stands under it, and John's messages from
-// the tap that sends them to their hold. `ChatModel` of ChatModel.swift,
-// carried; what differs is said here.
+// design's 7.3, 7.5 and 7.7; C1.6, C3.2, C3.4): its messages, the composer
+// and what stands under it, and John's messages from the tap that sends
+// them to their hold. `ChatModel` of ChatModel.swift, carried; what differs
+// is said here.
 //
 // The messages. No store holds a chat's messages (the design, 7.3): they are
 // read from hera into memory, `GET /v1/chats/{id}/messages`, at each `load`,
@@ -17,11 +17,11 @@
 // takes no send (the design, 7.7 point 6). Older pages are read one at a
 // time, from the oldest message placed (`loadEarlier`).
 //
-// Where reading resumes. The first agent message above the mark the last
-// `load` read, said with that load's page and, where the chat was not listed,
-// with the page that lists it, whichever read brings it: a chat that opened
-// offline, or that turned Positron, resumes where that mark says once hera
-// answers. It then stands until the next load.
+// Where the chat opens. At its end, whatever John has seen of it (J226 of
+// 2026-12-16; chat/scroll.ts), so the model says nothing of it: until that
+// day it read a mark of the last message he had seen, said the first agent
+// message above it, where the chat then opened, and wrote the mark once the
+// chat was drawn listed. It reads and writes no such mark any more.
 //
 // The chat itself. Whose turn it is, the live line, the chips, the marks,
 // the route and the asker follow the session's newest snapshot of the chat
@@ -193,7 +193,6 @@ import { chatMessages, postMessage, resendMessage } from "../net/endpoints";
 import { Cell } from "../observe";
 import { mergeDisplay } from "../positron/merge";
 import type { DraftStore } from "../store/drafts";
-import type { MarksStore } from "../store/marks";
 import type { Outbox } from "../store/outbox";
 import { navigationTitle } from "../stream/row";
 import { rowVersion } from "../stream/rowWrites";
@@ -209,7 +208,7 @@ import { formatWireTime, parseWireTime } from "../wire/time";
 import type { HoldAccepted } from "../wire/writes";
 import { newestAgentFace } from "./drawn";
 import type { ShownAtTap } from "./drawn";
-import { chatEntries, firstUnread, ordered, placedBefore, showsAHold } from "./entries";
+import { chatEntries, ordered, placedBefore, showsAHold } from "./entries";
 import type { ChatEntry } from "./entries";
 import { composerRows } from "./bottom";
 import { BottomStill } from "./still";
@@ -223,7 +222,7 @@ import { BottomStill } from "./still";
 // - outbox: where a personal chat's message waits while hera cannot be
 //   reached; offline: whether that is so now, read at each tap; newId: a
 //   message's id and a Send again's, a new UUID unless given.
-// - drafts, marks: a personal chat's composer, and where reading stopped.
+// - drafts: a personal chat's composer.
 // - stored: the session's newest snapshot of the chat, null for none.
 // - whole: `GET /v1/items/{id}`, as the session reads it: null for a
 //   Positron item while the page may hold no Positron text, and for a read
@@ -236,7 +235,7 @@ import { BottomStill } from "./still";
 // - timeZone: the zone of the dividers' times.
 // - inputNoted: told of each edit of the composer that is John's own.
 export interface ChatDeps {
-  flow: AnswerFlow; outbox: Outbox; drafts: DraftStore; marks: MarksStore;
+  flow: AnswerFlow; outbox: Outbox; drafts: DraftStore;
   stored: (id: string) => Item | null;
   whole: (id: string) => Promise<{ item: Item | null; live: boolean }>;
   marksOf: (id: string) => number;
@@ -282,9 +281,6 @@ export interface ChatView {
   more: boolean;
   // The entries, oldest first; none while the chat is not listed.
   entries: ChatEntry[];
-  // The first agent message John has not seen, where the chat opens, by the mark the last load read: as of that load, or
-  // of the page that listed the chat since; null when he has seen them all, and while the chat is not listed.
-  firstUnreadId: string | null;
   // The composer's text.
   draft: string;
   bottom: ChatBottom;
@@ -481,7 +477,7 @@ function sameWords(a: readonly string[], b: readonly string[]): boolean {
 // Whether two views draw the same: the entries are one list until the messages change.
 function sameView(a: ChatView, b: ChatView): boolean {
   return a.id === b.id && a.title === b.title && a.navigationTitle === b.navigationTitle && a.positron === b.positron && a.listed === b.listed
-    && a.more === b.more && a.entries === b.entries && a.firstUnreadId === b.firstUnreadId && a.draft === b.draft && sameBottom(a.bottom, b.bottom)
+    && a.more === b.more && a.entries === b.entries && a.draft === b.draft && sameBottom(a.bottom, b.bottom)
     && sameWords(a.quickReplies, b.quickReplies) && a.liveLine === b.liveLine && a.prompt === b.prompt && a.line === b.line && a.standing === b.standing
     && a.leaveTitle === b.leaveTitle && a.queued === b.queued && a.offersPane === b.offersPane && a.waits === b.waits && a.sendWaits === b.sendWaits;
 }
@@ -518,11 +514,6 @@ export class ChatModel {
   // A note goes when the messages go, and with a page asked after it that
   // came as the chat anew.
   readonly #outdated = new Map<string, { rev: number; since: number }>();
-  // The seq of the last message John had seen, as the last load read it; and whether a load is under way, whose page
-  // says where reading resumes, as the page that lists a chat not listed does.
-  #seen: number | null = null;
-  #opening = false;
-  #firstUnreadId: string | null = null;
   #draft = "";
   // The first read of the stored draft, which the chat's first load makes:
   // not begun, under way, or over. While it is under way no draft is written
@@ -742,8 +733,8 @@ export class ChatModel {
 
   // Reading
 
-  // Reads the chat as it stands, and where John's reading resumes. The chat
-  // is first the kind its newest snapshot says. A personal chat's composer
+  // Reads the chat as it stands. The chat is first the kind its newest
+  // snapshot says. A personal chat's composer
   // takes the stored draft when it is empty, then the texts the flow kept
   // for it, each before what it holds, with `Not sent \u00B7 Send`; then
   // the messages are fetched. A Positron chat reads no store for its
@@ -787,8 +778,10 @@ export class ChatModel {
     // The first read begins before the load's first wait, and nothing between here and its end can throw: it always ends.
     const first = this.#firstRead === "none";
     if (first) this.#firstRead = "reading";
-    const seen = await this.#deps.marks.lastSeen(id).catch(() => null);
-    if (!this.#closed) this.#seen = seen;
+    // The load's first wait, which ends once the task that began the load has: the screen may close in that task, and
+    // John's first key may come in it, and what is read next is decided by what the model is by then. Until J226 the
+    // read of the seen mark was this wait; a model closed in that task still reads no store but for a write it owes.
+    await Promise.resolve();
     if (first) {
       // A model closed meanwhile reads the store only for a write it owes, of what John typed in that moment.
       const reads = !this.#chat.positron && (!this.#closed || this.#draftOwed);
@@ -811,14 +804,8 @@ export class ChatModel {
     for (const back of this.#deps.flow.takeTextsBack(id).reverse()) this.#putBack(back.text, L.notSentSend, back.id);
     if (empty && this.#draft !== "") this.#armedUnread();
     this.#set();
-    this.#opening = true;
-    try {
-      await this.#fetch();
-    } finally {
-      this.#opening = false;
-    }
+    await this.#fetch();
     if (this.#closed) return;
-    this.#resume();
     this.#set();
   }
 
@@ -902,18 +889,6 @@ export class ChatModel {
     if (this.#closed) return;
     if (this.#heard()) void this.#fetch(false);
     this.#set();
-  }
-
-  // Notes that John has seen the chat: the store keeps the highest `seq`
-  // the chat lists, unless it keeps a higher one. Where the chat opened
-  // stands until the next load. A mark the store does not take is not kept:
-  // the chat then opens at an earlier message.
-  async markSeen(): Promise<void> {
-    if (this.#closed || !this.#listed) return;
-    let newest: number | null = null;
-    for (const message of this.#messages.values()) if (newest === null || message.seq > newest) newest = message.seq;
-    if (newest === null) return;
-    await this.#deps.marks.setLastSeen(this.#chat.id, newest).catch(() => undefined);
   }
 
   // The composer
@@ -2016,16 +1991,10 @@ export class ChatModel {
   // list of a listed chat, as a message of the stream does: each of its
   // readable messages is kept by its id, the higher `rev` standing, the
   // messages of earlier pages stay, and `more` is as it was. Either way the
-  // chat is listed, and the connection's line goes. A load's page says
-  // where reading resumes, and so does the page that lists a chat not
-  // listed, whichever read brings it: the page of a read made again after
-  // the load's own got no answer, or after the chat turned Positron, is
-  // where the chat opens, and the mark the last load read still says what
-  // John has seen. `asked` is the fetch's number, by which the messages
-  // that left the outbox unseen are judged (`judgeAwaited`), and what was
-  // noted for a page asked anew is settled.
+  // chat is listed, and the connection's line goes. `asked` is the fetch's
+  // number, by which the messages that left the outbox unseen are judged
+  // (`judgeAwaited`), and what was noted for a page asked anew is settled.
   #landed(page: MessagesPage, meanwhile: ReadonlyMap<string, ChatMessage>, asked: number, anew: boolean): void {
-    const opens = this.#opening || !this.#listed;
     if (anew || !this.#listed) {
       const messages = new Map<string, ChatMessage>();
       for (const message of page.messages) if (message !== null) keepNewer(messages, message);
@@ -2046,7 +2015,6 @@ export class ChatModel {
     this.#setConnectionLine(null);
     this.#relist();
     this.#judgeAwaited(asked);
-    if (opens) this.#resume();
   }
 
   // The messages the chat holds that stay under `page`, the readable
@@ -2205,12 +2173,6 @@ export class ChatModel {
     this.#entries = NO_ENTRIES;
     this.#listed = false;
     this.#more = false;
-    this.#firstUnreadId = null;
-  }
-
-  // Where reading resumes, by the mark the last load read: the first agent message above it, in the order the screen lists them.
-  #resume(): void {
-    this.#firstUnreadId = this.#listed ? firstUnread([...this.#messages.values()], this.#seen) : null;
   }
 
   // Makes `text` the composer's, and keeps it as the chat's draft; says
@@ -2410,7 +2372,7 @@ export class ChatModel {
         : chat.stream === null || this.#justSent ? { type: "next" } : { type: "doneForNow" };
     return {
       id: chat.id, title: stripTitle(chat), navigationTitle: navigationTitle(chat), positron: chat.positron, listed: this.#listed, more: this.#more,
-      entries: this.#listed ? this.#entries : NO_ENTRIES, firstUnreadId: this.#firstUnreadId, draft: this.#draft, bottom,
+      entries: this.#listed ? this.#entries : NO_ENTRIES, draft: this.#draft, bottom,
       quickReplies: empty && reason === null ? chat.chat?.quick_replies ?? [] : [],
       liveLine: chat.chat?.turn === "agent" ? chat.chat.live_line : null, prompt: this.#prompt,
       // A reason that stands is said once, in its own place by the field. And hera's refusal of a send for a chat that takes no text

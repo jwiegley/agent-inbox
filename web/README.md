@@ -1430,8 +1430,8 @@ that many agent messages of the test's put before hera's and after them,
 each of six lines, their ids from `m-800000001` and from `m-900000001` on
 (`BEFORE_FROM`, `AFTER_FROM`), their times a second apart before hera's
 oldest and after hera's newest. Each carries a seq below hera's lowest, so
-that the mark of the last message seen stays what it would be; a new
-fleet's lowest is 5, which leaves no room for thirty seqs of their own, and
+that the newest seq the chat lists stays hera's; a new fleet's lowest is 5,
+which leaves no room for thirty seqs of their own, and
 the oldest then share 0, the list ordering by time first. It gives back the
 function that ends the route. `wheel(page, deltaY)` turns the wheel over
 the middle of the chat's list, in the desktop projects, and
@@ -8698,8 +8698,10 @@ screen shows it, a page of 200 messages, and the page before the oldest
 message when John's own scroll brings the list within 200 CSS pixels of its
 top; the stream's messages join an open personal chat by id and `rev`; and
 after a resync the chat is read again. Of a personal chat the stores hold
-its draft (`drafts`), the seq of the last message seen (`marks`) and its
-own messages that wait (`outbox`). A chat for which no page has come since
+its draft (`drafts`) and its own messages that wait (`outbox`); until J226
+they also held the seq of the last message seen (`marks`), which is written
+and read no more ("Where a chat opens", below). A chat for which no page
+has come since
 the page was loaded is not listed: it shows no message, reads `Offline:
 opens when hera answers` under its composer, and takes no send.
 
@@ -8734,16 +8736,18 @@ back to the composer. A failed call is read in one place, the flow's
 
 **Where the list stands** (S7.2; `src/core/chat/scroll.ts`,
 `src/ui/chat/listScroll.ts`). `ChatScroll` is the native rule, carried rule
-for rule: a list at its end keeps its newest message in sight as messages
-join and as the bottom, the keyboard and the window change; a list John has
-scrolled back is left where he reads; a chat opens at its first unread
-agent message, or at its end. `ChatList` is the browser's rule around it,
+for rule but for the opening: a list at its end keeps its newest message in
+sight as messages join and as the bottom, the keyboard and the window
+change; a list John has scrolled back is left where he reads; and every
+chat opens at its end ("Where a chat opens", below; the native rule opened
+a chat at its first unread agent message). `ChatList` is the browser's rule
+around it,
 built against the native Mac build's fault, a scroll target put back after
 a scroll by wheel so that a click missed Send again. The scroll is two
 assignments and no other, both in the one adapter (`listScroll.ts`, the one
 file under `src/ui/chat` that assigns `scrollTop`; `scanChatScroll`). A
-move, to the list's end or to the top of a message's row, is made at once,
-in the task that decided it, or not at all: it is refused while John
+move, which is to the list's end and nowhere else since J226, is made at
+once, in the task that decided it, or not at all: it is refused while John
 scrolls, never kept for later and never animated. John scrolls for 200 ms
 after each input or scroll event of his, for as long as a finger is down
 on the list, and for as long as a pointer is down on the list's own
@@ -8753,6 +8757,64 @@ is moved by exactly that much, so that what he sees stays where it was. No style
 chat sets `scroll-behavior`, and the list sets `overflow-anchor: none`, so
 that both engines do the same. The height that an on-screen keyboard leaves
 is `--vvh`, written by `src/ui/viewport.ts`.
+
+**Where a chat opens (J226).** John's word of 2026-12-16: "when I select
+chat questions, they still start at the beginning of the conversation, and
+I have to scroll all the way down to the bottom to see what's actually
+being asked of me. This is especially painful on mobile, where scrolling is
+much slower. So I need the session to automatically take me to the bottom
+of the conversation when I click on it, so that I'm always seeing the most
+recent comment from the agent initially. Then I can scroll up if I want
+more historical context, but it should never start at the top of that
+history."
+
+- **The rule.** Every chat opens at its end: the newest message in sight
+  over the pinned bottom, and the end of a message that is taller than the
+  list. It is so whatever John has seen of the chat, in the pane beside the
+  list and as the whole screen of a phone, and whenever the chat's screen is
+  drawn anew, by whatever way he came to it (its row, a link or its tag, a
+  notification, a second tab); and again when a chat is listed anew, as a
+  Positron chat is once its text is read again after a purge.
+  `ChatScroll.opened` takes nothing, answers the move to the end and stands
+  the list at its end; the list tells its scroll so in the first drawing
+  that draws the chat listed (`FirstListed`), and of one listed anew.
+- **Entries that are drawn later.** A list that stands at its end is kept
+  there through every change of what it draws (`laidOut`), so the opening
+  needs no wait: entries drawn after the first frame, in however many
+  steps, and a part that grows with no drawing of the list, as its type
+  does once a font has come, each bring the list to its end again, unless
+  John scrolls meanwhile, which is his.
+- **What it was.** The native rule, kept until that day: a chat with an
+  agent message that John had not seen opened with the first of them at
+  the list's top, by a mark of the last message seen that the page kept in
+  the store `marks` and wrote once a chat was drawn listed. In a chat he
+  had never opened every message was unread, so it opened at its first
+  message. Nothing else read that mark.
+- **What went with it.** The move to a message's row (`Move` is the end
+  alone), the model's `firstUnreadId` and `markSeen`, `firstUnread` of
+  `entries.ts`, the screen's effect that noted a chat seen, and the marks
+  store's `lastSeen` and `setLastSeen`. A model reads and writes nothing of
+  the store `marks` now.
+- **What a browser already keeps.** A record `seen:<chat id>` that was
+  written before that day is left as it is, under no new version of the
+  database and with no migration: nothing reads it, and the prune of the
+  marks takes it by its age, 30 days after it was written, as it takes an
+  opened mark.
+- **What did not change.** A list that John has scrolled back stays where
+  he reads whatever joins; a list at its end follows what joins; his own
+  acts, the composer's focus, a send, a chip and Send again, take it to its
+  end; the place kept when earlier messages come above is as it was. A
+  screen that stayed drawn is not opened again: a personal chat on a page
+  that was hidden and comes back to the front is read again, and its list
+  stands where it stood.
+- **Held by** `aChatWithUnreadMessagesOpensAtItsEnd` and
+  `aLongChatOpenedFromItsRowStandsAtItsEnd` of `e2e/chat-scroll.spec.ts`, in
+  every project, and by the cases of the opening in
+  `test/core/chat/scroll.test.ts`, `test/ui/listScroll.test.ts` and
+  `test/core/chat/modelRead.test.ts`. With the old opening put back by hand
+  (the list left not at its end and no move made, so that a chat opened at
+  its first message) the two browser cases fail in `chromium-desktop` and in
+  `webkit-phone`, and 32 unit cases with them; it was put right again.
 
 **A Positron chat is in memory only** (C1.6; P9, extended to a chat). Its
 messages, and the chat itself read whole, are held by its model alone and
@@ -8764,7 +8826,8 @@ read or written for its composer, and no message of it ever waits in the
 outbox: one that could not be sent stays in the composer under `Not sent`,
 kept with its id, so that the same text goes again under it. Its screen and
 the page are titled `Positron item` whatever memory holds, and the stores
-hold of it the seq of the last message seen and nothing else. A personal
+hold no word of it and, since J226, no seq of a last message seen, only
+that John opened it (`opened:` and its id, in `marks`). A personal
 chat whose session moves to the Positron group has its stored draft and its
 waiting messages taken out of the stores by the cache's own write of that
 snapshot, in the same transaction (`src/core/store/cache.ts`), and its
@@ -8989,8 +9052,9 @@ on a loaded machine.
 | `aScrollByKeyIsJohnsToo` | chat-scroll | PageUp on the focused list scrolls it back, and a message that joins then moves nothing | desktop |
 | `draggingTheScrollBarWhileTheSessionSaysMoreLeavesTheListWhereHePutIt` | chat-scroll | the parity pass's Task 23, in `dev-prose`'s chat made long, at its end: the mouse comes down four CSS pixels inside the list's right edge, near its foot, and is drawn up by 200 with its button down, which scrolls the list where an engine draws a bar there and leaves it at its end where it draws none: neither of Playwright's headless engines draws one (seen in both desktop projects, the list's box as wide as what it holds and the list at its end after the drag), so the press lands on the list's own padding, the pointer is held on the list's element all the same, and that a real bar's press and lift reach the page so is John's to see on the Mac; with the button down the session says more by `dev-fleet later` and a pass pages it: the message joins at the list's end, the list's offset is what it was, and the list no longer says that it stands at its end, which is the chat's sign of it, a chat having no pill; the lift keeps no move for later; and then the composer's focus takes the list to its end and what the session says next is followed, so the lift was heard | desktop |
 | `aMessageThatJoinsUnderJohnsFingerDoesNotMoveTheList` | chat-scroll | a finger comes down on a list at its end and rests: a message joins, and the list's offset is the same while the finger is down and after the lift, no move having been kept for later | phone |
-| `aChatSeenWholeOpensAtItsEndAndKeepsItsEndInSight` | chat-scroll | a chat seen whole opens at its end, and a message that joins is brought into sight; with the composer focused and the window made 480 CSS pixels tall, the on-screen keyboard's stand-in, the root says that a keyboard is open, the list is shorter with its end in sight over the pinned bottom, and the composer, Send and the bottom end within the window; taller again, the list is as tall as it was and at its very end | all four |
-| `aChatOpensAtItsFirstUnreadMessage` | chat-scroll | with the mark of the last message seen set back to the tenth of thirty messages, the chat opens with the first message above the mark at the list's top, within 2 CSS pixels, and not at its end; a message that joins leaves the list there | all four |
+| `aChatOpensAtItsEndAndKeepsItsEndInSight` | chat-scroll | a chat opens at its end, and a message that joins is brought into sight; with the composer focused and the window made 480 CSS pixels tall, the on-screen keyboard's stand-in, the root says that a keyboard is open, the list is shorter with its end in sight over the pinned bottom, and the composer, Send and the bottom end within the window; taller again, the list is as tall as it was and at its very end | all four |
+| `aChatWithUnreadMessagesOpensAtItsEnd` | chat-scroll | J226, which turned `aChatOpensAtItsFirstUnreadMessage`: the same long chat, twice. As the page has it, with no mark of a message seen, where the old rule opened it at its top; and with a mark of the old form written by hand at the tenth of thirty messages, where the old rule opened it with the eleventh at the list's top. Each time the list says that it stands at its end, its offset is within 8 CSS pixels (`SLACK_PX`) of the end of what it draws, the newest message's foot stands in the list over the pinned bottom, and the message where it used to open is above the list; the mark is as the test wrote it; and a message that joins is brought into sight | all four |
+| `aLongChatOpenedFromItsRowStandsAtItsEnd` | chat-scroll | J226, as John met it: `dev-prose`'s chat, long from its first read on, opened by its row's own control on a device that never drew it, in the pane on a desktop and as the whole screen on a phone. At its first drawing the list stands at its end, by the same measures, with its first message above the list and no mark written; and after John's scroll back the list stays where he put it, at its end no longer | all four |
 | `thePinnedPanelsScrollInThemselvesAndTheComposerStaysInThePane` | chat-scroll | the fix wave's W12, in a window 390 by 480 with one question pinned whole and no field focused: the composer, Send, Done for now and the whole bottom stand within the chat's pane, the list keeps its least height, 4.5rem, and ends where the bottom begins, the pinned panels hold more than their region shows, and the question's last option, scrolled into the region, shows as much of itself as the region can show and takes a press at the middle of what shows; the same with the composer focused and the question collapsed | phone |
 | `focusingTheComposerBringsTheEndIntoSight` | chat-scroll | a list scrolled back by the project's gesture goes to its end when the composer takes the focus; that a send's own act does the same is the two cases of Send again | all four |
 | `thePlaceIsKeptWhenEarlierMessagesComeAbove` | chat-scroll | scrolled by the project's gesture to within 200 CSS pixels of its top, the list asks for the page before its oldest message; once that page's twenty messages are drawn above, the message that stood first stands where it stood, within 1 CSS pixel | all four |
@@ -8999,7 +9063,7 @@ on a loaded machine.
 | `noLineAboveTheChatsListMovesIt` | chat-scroll | the parity pass's Task 17, in `dev-menu`'s chat made long, at its end, with the session's question pinned over the composer: Chat about this on that question, which in the session's own chat opens nothing, is refused by the test in hera's own form (`refuse`, 422 `chat_unavailable`), and its line is the page's passing notice, laid over the top of the list and gone 2 s on; then, with the stream's opening held, the freshness line gains two segments and wraps. The list's box and its last message's are read before, while and after each line stands, and stand where they stood | phone |
 | `theChatIsLaidOutAtTheThreeWidths` | chat-scroll | section 8's widths: in one column the chat is the window above the bottom navigation, and no stream is drawn; at 800 the list and the detail, the chat in the detail; at 1,440 the sidebar beside them; at each the pinned bottom ends within the window, the list ends where the bottom begins, and the document is no wider than the window | all four: one column in the phone projects, two and three in the desktop ones |
 | `aChatOpensInASecondTabByItsTag` | chat-scroll | 7.8 and D14: `Open in New Window` is an anchor at the chat's own address, `/item/` and its tag, opened apart; a second tab at that address lists the same chat, and a message sent in the first shows in the second; after Done for now in the first, a third tab at the address reads the chat still, by its tag, with Next; and the session's next question brings the chat's row back | all four |
-| `noTextOfAPositronChatOutlivesItsScreen` | chat-positron | P9, extended to a chat, in `dev-positron`'s chat, opened from the menu of a question declared for the session: the screen and the page are titled `Positron item` and the screen says the chat is a Positron one; a message of John's shows with one of hera's lines under it, and the session's reply joins under the session's title; with half a message left in the composer, the history's entry holds the chat's id and the client's own word `from` alone, and nothing the page keeps holds a word; after a reload the chat lists nothing, reads `Positron item` and has an empty composer until its text is read again, and the dump holds no word of the messages, of the half-written one, of the question, of its options, of the session or of that session's pane, no text of a message of the agent's that the list drew before the reload, the session's `Noted.` among them, and no id of a message it drew, under a URL that is `/item/` and 16 hex, with no draft and no waiting message of the chat; read again, the chat lists its messages, and of the chat the page keeps the mark of the last message seen, a seq and a time | all four |
+| `noTextOfAPositronChatOutlivesItsScreen` | chat-positron | P9, extended to a chat, in `dev-positron`'s chat, opened from the menu of a question declared for the session: the screen and the page are titled `Positron item` and the screen says the chat is a Positron one; a message of John's shows with one of hera's lines under it, and the session's reply joins under the session's title; with half a message left in the composer, the history's entry holds the chat's id and the client's own word `from` alone, and nothing the page keeps holds a word; after a reload the chat lists nothing, reads `Positron item` and has an empty composer until its text is read again, and the dump holds no word of the messages, of the half-written one, of the question, of its options, of the session or of that session's pane, no text of a message of the agent's that the list drew before the reload, the session's `Noted.` among them, and no id of a message it drew, under a URL that is `/item/` and 16 hex, with no draft and no waiting message of the chat; read again, the chat lists its messages, and the page keeps no mark of a last message seen, of this chat or another (J226; until then a seq and a time) | all four |
 | `hidingThePageDropsAPositronChatsText` | chat-positron | the cover and the purge (section 8; the pre-flight ruling D2): with the chat's messages on screen and half a message in the composer, the page is hidden: it is covered, the chat lists nothing, no message is in the document, no word of one, of the question or of the session is drawn or kept, nor a text or an id of a message that the list drew, and through two of the page's ticks no text is asked for; shown again, the chat lists nothing until the read it then makes has brought its text back, with John's own half-written message in the composer still; listed anew, it opens as a chat opens, the list at its end with the session's reply in sight | all four |
 | `offlineAPositronMessageStaysInItsComposer` | chat-positron | C1.6 for a message that cannot be sent (the pre-flight ruling D30): the message's own request is cut on its way, hera in reach otherwise and the page never hidden: the chat stays listed, the text stays in the composer under `Not sent`, and neither the outbox nor the drafts hold anything of it; out of hera's reach, which hides the page for a moment, the chat is not listed and reads `Offline: opens when hera answers`, John's text is in the composer still, and a tap on Send sends and keeps nothing; in reach again the chat lists and nothing is sent by itself; Send then sends it, once, under the id its first send gave it, and each request names what the document listed at its own tap, the tap on a chat not listed having named nothing | all four |
 | `aPinnedPositronQuestionIsAnsweredOnlyOnceItsTextIsRead` | chat-positron | 7.6 for a Positron question pinned over the composer: the panel reads its question whole by itself, and while that read is held back it reads `Positron item`, with no question and no option, and nothing is written; its text read, a tap on option A is taken by hera, 202, by the path `screen`, with a digest of 64 hex that is the client's own of the item as hera served it whole; the session's pane takes the answer once, and the guard holds no violation | all four |
@@ -9047,11 +9111,13 @@ What the Positron chat's tests found of hera, of the fleet and of the page:
   see a message that hera did not answer for in a chat that is listed, the
   test cuts the POST of the message alone, by a route of its own, and takes
   Chromium's line for it out of the guard with the lines of `goOffline`.
-- **The marks hold two records of a chat.** The item's screen notes that
-  John opened the chat, `opened:` and its id, and the chat's screen the last
-  message seen, `seen:` and its id, a seq and a time; the second is written
-  once the chat is first drawn listed with a message in it, so a chat that
-  listed none then has its mark at its next opening.
+- **The marks hold one record of a chat.** The item's screen notes that
+  John opened the chat, `opened:` and its id. Until J226 the chat's screen
+  wrote a second, the last message seen, `seen:` and its id, a seq and a
+  time, once the chat was first drawn listed with a message in it. No page
+  writes one now, and a test that needs one, as a browser paired before
+  that day still holds it, writes it by hand (`writeSeen` of
+  `e2e/chat-scroll.spec.ts`).
 - **What a field holds is no markup.** The composer's text is the field's
   value, which the document's markup does not hold: the hidden page's
   drawing is searched for hera's words, and John's own half-written message
@@ -12049,7 +12115,7 @@ alone.
 
 | Id | Do | Must show | Result | Date |
 |---|---|---|---|---|
-| JW3.1 | Open a real session's chat from its row in the Inbox | The chat opens at its first unread message, or at its end where nothing is unread | | |
+| JW3.1 | Open a real session's chat from its row in the Inbox | The chat opens at its end, the session's newest message in sight, whether or not you have read it before (J226) | | |
 | JW3.2 | Tap the composer | The keyboard comes up, the composer stays above it, and the list keeps its end in sight | | |
 | JW3.3 | Type a message on the keyboard and tap Send | The strip reads `Message to` and the session's name, with Undo, and then hera's lines stand under the message in the list | | |
 | JW3.4 | Dictate a message by the keyboard's own microphone and tap Send | The dictated words are the composer's text, and they go as the typed message did | | |

@@ -31,8 +31,8 @@
 // entry's element, found by the id it carries, and its box is where that
 // element stands in the list's content.
 //
-// A move is one assignment and nothing after it: to the list's end, or to
-// the top of a message's row, and nothing where that row is not drawn. The
+// A move is one assignment and nothing after it, to the list's end: no move
+// goes to a message's row since every chat opens at its end (J226). The
 // rule is then told the offset the list reads back, which the browser may
 // have bounded. Nothing is put off: a move is made in the task that asked
 // for it or not at all, this file holds no timer and waits for no frame, and
@@ -69,8 +69,8 @@ import type { Anchor, ChatList, Measure, Move, RowBox } from "../../core/chat/sc
 
 // The list's scroll, as its screen uses it.
 export interface ListScroll {
-  // The chat is first drawn listed: the list goes to where reading resumes, the message `firstUnread`, or its end for null.
-  opened(firstUnread: string | null): void;
+  // The chat is first drawn listed: the list goes to its end, whatever John has seen of the chat (J226).
+  opened(): void;
   // John focused the composer, sent, took a chip or tapped Send again: the list goes to its end.
   acted(): void;
   // The list was drawn anew, or the browser found a size changed: the place is kept, and a list at its end is kept there.
@@ -116,8 +116,8 @@ export function rowBoxes(children: Iterable<RowElement>): RowBox[] {
 }
 
 // Which drawing of the list is the first that draws its chat listed: the
-// one the list opens at, where reading resumes. A chat that is listed anew,
-// as a Positron chat is after a purge dropped its text, opens again.
+// one the list opens at, at its end. A chat that is listed anew, as a
+// Positron chat is after a purge dropped its text, opens again.
 export class FirstListed {
   #listed = false;
 
@@ -152,14 +152,9 @@ export function attachListScroll(el: HTMLElement, list: ChatList, p: ListScrollH
     list.applied(el.scrollTop, measure(rows));
   };
 
-  // Makes `move`, where there is one and its row is drawn.
+  // Makes `move`, where there is one: to the list's end.
   const make = (move: Move | null, rows: readonly RowBox[]): void => {
-    if (move === null) return;
-    if (move.type === "end") put(el.scrollHeight - el.clientHeight, rows);
-    else {
-      const row = rows.find((one) => one.id === move.id);
-      if (row !== undefined) put(row.top, rows);
-    }
+    if (move !== null) put(el.scrollHeight - el.clientHeight, rows);
   };
 
   // Where the rows stand now: the height of the list that shows, the height of all it draws, and each row's top under the top of what shows.
@@ -262,9 +257,9 @@ export function attachListScroll(el: HTMLElement, list: ChatList, p: ListScrollH
   el.addEventListener("keydown", onKeyDown, PASSIVE);
 
   return {
-    opened: (firstUnread) => {
+    opened: () => {
       const rows = p.rows();
-      make(list.open(firstUnread, measure(rows)), rows);
+      make(list.open(measure(rows)), rows);
       settled(rows, false);
     },
     acted: () => {

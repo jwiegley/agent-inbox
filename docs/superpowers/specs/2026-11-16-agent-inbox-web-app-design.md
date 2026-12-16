@@ -293,7 +293,7 @@ web/
 | `stream/` | rows in two runs; arrival holding and the pill; filters; the pass and "next"; ages; the freshness line | `Stream/` (1,276) | membership, run and counts the server's; order within a run, holding and the pass the client's | Swift (163) |
 | `item/answerFlow.ts`, `hold.ts`, `strip.ts`, `answerBar.ts`, `copies.ts`, `pager.ts`, `replyText.ts`, `sheetDraft.ts` | the tap to the outcome; the hold's value (0 to 5 s; the timing is the server's, `gw/holds.py:131-148`); the strip; the shown version and "Changed" | `Item/` (4,145) | the hold, one answer wins and idempotency the server's; the strip, the marks and the lost-202 rules the client's | Swift (333) |
 | `markdown/blocks.ts`, `inline.ts`, `links.ts` | the block parser to a typed tree; inline spans; the link rule of P3 | `Item/MarkdownBlocks.swift` (375). The inline parser is new: natively it was Apple's `AttributedString(markdown:)` (`MarkdownBlocks.swift:73-85`) | client | Swift's block and table tests; a new table, `web/test/fixtures/inline.json`, written in W2 (E14: code spans, strong, emphasis, links, autolinks in angle brackets, backslash escapes; nothing else is syntax) |
-| `chat/` | entries, folding, first unread, composer and draft, confirmations, the scroll rule, `shown_message_id` (7.7) | `Chat/` (1,097) | delivery lines and Send again the server's; what was shown the client's | Swift (113) |
+| `chat/` | entries, folding, composer and draft, confirmations, the scroll rule (since J226 of 2026-12-16 every chat opens at its end, and the native rule's first unread message is carried no more), `shown_message_id` (7.7) | `Chat/` (1,097) | delivery lines and Send again the server's; what was shown the client's | Swift (113) |
 | `side/` | the fleet's model, sections, presentation, rows on screen, details, pane, review | `Side/` (2,496) less `RosterModel`'s acts | the status word, reason and doing line the server's | Swift (218); wire |
 | `history/` | days, search state | `History/` | search the server's | Swift (41) |
 | `positron/` | the in-memory text cache with epochs; row fetch pacing | `Positron/` | client discipline over the server's withholding (C1.6) | Swift (21) |
@@ -311,7 +311,7 @@ One IndexedDB database, `inbox`, with these stores. Nothing else is written anyw
 |---|---|---|
 | `key` | the `CryptoKey`, its public point, the device id, pending or active | |
 | `cache` | the cursor; the unread stream's item snapshots as sync served them, so without context and, for a Positron item, without title, ask and options (C1.6); counts, health and the roster of the last sync | history, chat messages, contexts, pane text, the fleet |
-| `marks` | opened marks; each chat's last message seen | |
+| `marks` | opened marks. Until J226 of 2026-12-16 also each chat's last message seen, which only the chat's opening read: none is written or read any more, and one that a browser kept goes by its age | |
 | `drafts` | a personal chat's composer draft and a sheet's draft | a Positron item's or chat's |
 | `outbox` | routine answers and personal chat messages given offline, each with its ids, its tap time and, for a message, its `shown_message_id` | a risky or protected answer; anything of a Positron item; a Reply; a held Chat (C3.3) |
 | `journal`, `audit` | the answer and message ids this device signed; the audit checkpoint; device alarms | item text |

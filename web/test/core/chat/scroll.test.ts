@@ -3,7 +3,10 @@
 // native rule, the browser's rule around it, and the place kept. Three
 // groups, each named for where its tests come from.
 //
-// The first is ChatScrollTests.swift, its 21 tests on `ChatScroll`.
+// The first is ChatScrollTests.swift, its 21 tests on `ChatScroll`, those of
+// the opening turned to this client's own rule since J226 (2026-12-16): every
+// chat opens at its end, whatever John has seen of it, where the native rule
+// opened a chat with an unread agent message at the first of them.
 //
 // The second is the chat plan's own cases on `ChatList`, the browser's rule
 // around that one, and on the place kept: a browser has no scroll phases, so
@@ -35,7 +38,7 @@ const at = (offset: number, contentHeight = 2000, visibleHeight = 600, listed = 
 // came back as its own scroll event.
 function listAtEnd(): ChatList {
   const list = new ChatList(clock.now);
-  list.open(null, at(0));
+  list.open(at(0));
   list.applied(1400, at(1400));
   list.scrolled(at(1400));
   return list;
@@ -61,9 +64,9 @@ describe("ChatScrollTests.swift", () => {
     expect(standsAtEnd(measure(2, 300, 500, 0))).toBe(true);
   });
 
-  // A list that holds no entry stands nowhere: the entries drawn into it,
-  // before the opening has said where reading resumes, are left at their
-  // top, never shown at their end first.
+  // A list that holds no entry stands nowhere: the entries drawn into it
+  // before the chat's opening are left where they are drawn, and it is the
+  // opening that takes them to their end.
   it("entriesDrawnBeforeTheOpeningAreNotTakenToTheirEnd", () => {
     const empty = measure(0, 0, 500, 0);
     expect([standsAtEnd(empty), standsAtEnd(measure(0, 32, 500, 0))]).toEqual([false, false]);
@@ -76,10 +79,12 @@ describe("ChatScrollTests.swift", () => {
 
   // The opening.
 
-  it("aChatJohnHasSeenWholeOpensAtItsEnd", () => {
+  // J226: the opening asks nothing of what John has seen of the chat, and its one move is to the list's end.
+  it("aChatOpensAtItsEndWhateverJohnHasSeenOfIt", () => {
     const scroll = new ChatScroll();
     expect(scroll.standsAtEnd).toBe(false);
-    expect(scroll.opened(null)).toEqual({ type: "end" });
+    expect(scroll.opened.length).toBe(0);
+    expect(scroll.opened()).toEqual({ type: "end" });
     expect(scroll.standsAtEnd).toBe(true);
   });
 
@@ -88,70 +93,88 @@ describe("ChatScrollTests.swift", () => {
   // measured.
   it("aChatOpenedAtItsEndGoesThereOnceItsEntriesAreDrawn", () => {
     const scroll = new ChatScroll();
-    scroll.opened(null);
+    scroll.opened();
     const empty = measure(0, 32, 500, 0);
     expect(scroll.measured(empty, measure(6, 900, 500, 0), false)).toEqual({ type: "end" });
     expect(scroll.standsAtEnd).toBe(true);
   });
 
-  it("aChatWithAnUnreadMessageOpensAtItAndIsLeftThere", () => {
+  // J226. A chat with messages John has not seen opens at its end as any
+  // other does, and is kept there: its entries, drawn after the opening at
+  // their top, are taken to their end, and so is what joins. Until that day
+  // it opened at the first unread message and was left there whatever
+  // joined, which in a chat he had never opened was its top.
+  it("aChatWithUnreadMessagesOpensAtItsEndAndIsKeptThere", () => {
     const scroll = new ChatScroll();
-    expect(scroll.opened("m-2001")).toEqual({ type: "message", id: "m-2001" });
-    expect(scroll.standsAtEnd).toBe(false);
-    // Its entries, drawn after the opening with the first unread message at the top, do not take the list to its end.
+    expect(scroll.opened()).toEqual({ type: "end" });
+    expect(scroll.standsAtEnd).toBe(true);
     const empty = measure(0, 32, 500, 0);
-    const atUnread = measure(6, 900, 500, 150);
-    expect(scroll.measured(empty, atUnread, false)).toBeNull();
-    expect(scroll.standsAtEnd).toBe(false);
-    // Nor does a message that joins while John reads from there.
-    expect(scroll.measured(atUnread, measure(7, 980, 500, 150), false)).toBeNull();
-    expect(scroll.standsAtEnd).toBe(false);
+    const atTop = measure(6, 900, 500, 0);
+    expect(scroll.measured(empty, atTop, false)).toEqual({ type: "end" });
+    expect(scroll.standsAtEnd).toBe(true);
+    // The move itself, the offset alone changing, asks for nothing more; and a message that joins is followed.
+    const there = measure(6, 900, 500, 400);
+    expect(scroll.measured(atTop, there, false)).toBeNull();
+    expect(scroll.measured(there, measure(7, 980, 500, 400), false)).toEqual({ type: "end" });
+    expect(scroll.standsAtEnd).toBe(true);
   });
 
-  // The move to the first unread message, of a list already drawn, is the
-  // screen's own: where it leaves the list at its end, the unread messages
-  // all in sight, the list stands there.
-  it("aChatOpenedAtAnUnreadMessageNearItsEndStandsAtItsEnd", () => {
-    const scroll = new ChatScroll();
-    scroll.opened("m-2004");
-    const drawn = measure(6, 900, 500, 0);
-    expect(scroll.measured(drawn, measure(6, 900, 500, 400), false)).toBeNull();
+  // A list that John scrolled back comes to its end by no scroll of his and
+  // no change of what it draws, the offset alone changing: it stands there,
+  // and what joins is followed.
+  it("aListThatSettlesAtItsEndByNoScrollOfJohnsStandsThere", () => {
+    const [scroll, back] = scrolledBack();
+    expect(scroll.measured(back, measure(6, 900, 500, 400), false)).toBeNull();
     expect(scroll.standsAtEnd).toBe(true);
     expect(scroll.measured(measure(6, 900, 500, 400), measure(7, 980, 500, 400), false)).toEqual({ type: "end" });
   });
 
-  // A chat that shows whole opens at an unread message without moving, so
-  // nothing is measured after the opening: the list stood at its end by its
-  // last measure, and a message that no longer fits is followed.
+  // A list that showed whole stood at its end by its last measure, though
+  // the rule kept nothing of it: a message that no longer fits is followed.
+  // One whose offset moved as what it draws changed was moved by something
+  // else, and stands where its new measure says.
   it("aChatThatShowedWholeFollowsAMessageThatNoLongerFits", () => {
     const scroll = new ChatScroll();
     const whole = measure(4, 463, 510, 0);
-    scroll.measured(measure(0, 0, 510, 0), whole, false);
-    scroll.opened("m-2001");
+    expect(scroll.standsAtEnd).toBe(false);
     expect(scroll.measured(whole, measure(5, 600, 510, 0), false)).toEqual({ type: "end" });
     expect(scroll.standsAtEnd).toBe(true);
+    const moved = new ChatScroll();
+    expect(moved.measured(whole, measure(7, 1400, 510, 300), false)).toBeNull();
+    expect(moved.standsAtEnd).toBe(false);
   });
 
-  // The screen shows again, as from under the pane, with messages that joined
-  // meanwhile: the entries are drawn and the list moved to the first of them
-  // in one measure, and it is left there, though it stood at its end before.
-  it("aChatOpenedAgainAtAMessageThatJoinedMeanwhileIsLeftAtIt", () => {
+  // J226. The screen shows again, as from under the pane, with messages that
+  // joined meanwhile: the chat opens again, and the list, which showed whole
+  // before, is brought to its end, its newest message in sight. Until that
+  // day it was moved to the first of those messages and left there.
+  it("aChatOpenedAgainWithMessagesThatJoinedMeanwhileGoesToItsEnd", () => {
     const scroll = new ChatScroll();
     const whole = measure(4, 463, 510, 0);
     scroll.measured(measure(0, 0, 510, 0), whole, false);
     expect(scroll.standsAtEnd).toBe(true);
-    scroll.opened("m-2005");
-    expect(scroll.measured(whole, measure(7, 1400, 510, 300), false)).toBeNull();
-    expect(scroll.standsAtEnd).toBe(false);
+    expect(scroll.opened()).toEqual({ type: "end" });
+    expect(scroll.measured(whole, measure(7, 1400, 510, 0), false)).toEqual({ type: "end" });
+    expect(scroll.standsAtEnd).toBe(true);
   });
 
   // John's acts.
 
+  // A rule whose chat opened and whose list John then scrolled back, and
+  // the measure of that list: it stands at its end no longer.
+  function scrolledBack(): [ChatScroll, Measure] {
+    const scroll = new ChatScroll();
+    scroll.opened();
+    const back = measure(6, 900, 500, 100);
+    scroll.measured(measure(6, 900, 500, 400), back, true);
+    expect(scroll.standsAtEnd).toBe(false);
+    return [scroll, back];
+  }
+
   // The composer focused, a message sent, a chip taken, Send again: the list
   // goes to its end from wherever John read.
   it("JohnsActBringsTheListToItsEndFromWhereverItStood", () => {
-    const scroll = new ChatScroll();
-    scroll.opened("m-2001");
+    const [scroll] = scrolledBack();
     expect(scroll.johnActed()).toEqual({ type: "end" });
     expect(scroll.standsAtEnd).toBe(true);
   });
@@ -159,8 +182,7 @@ describe("ChatScrollTests.swift", () => {
   // The case of the run: the composer takes the focus, then the keyboard
   // takes the list's lower part.
   it("theKeyboardComingUpLeavesTheListAtItsEnd", () => {
-    const scroll = new ChatScroll();
-    scroll.opened("m-2001");
+    const [scroll] = scrolledBack();
     scroll.johnActed();
     const before = measure(4, 463, 510, 0);
     const after = measure(4, 463, 209, 0);
@@ -175,8 +197,7 @@ describe("ChatScrollTests.swift", () => {
   // panels collapse: the list still stands at its end, as John's act left it,
   // and is brought there.
   it("aMoveStillUnderWayKeepsTheListStandingAtItsEnd", () => {
-    const scroll = new ChatScroll();
-    scroll.opened("m-2001");
+    const [scroll] = scrolledBack();
     scroll.johnActed();
     const far = measure(9, 2000, 300, 100);
     const nearer = measure(9, 2000, 300, 900);
@@ -191,7 +212,7 @@ describe("ChatScrollTests.swift", () => {
   // stands there.
   function atEnd(): [ChatScroll, Measure] {
     const scroll = new ChatScroll();
-    scroll.opened(null);
+    scroll.opened();
     return [scroll, measure(6, 900, 500, 400)];
   }
 
@@ -230,7 +251,7 @@ describe("ChatScrollTests.swift", () => {
     expect(scroll.measured(stood, measure(5, 850, 500, 350), false)).toBeNull();
     // A list that shows whole has nowhere to go.
     const short = new ChatScroll();
-    short.opened(null);
+    short.opened();
     const whole = measure(2, 300, 500, 0);
     expect(short.measured(whole, measure(3, 380, 500, 0), false)).toBeNull();
     expect(short.standsAtEnd).toBe(true);
@@ -281,7 +302,7 @@ describe("ChatScrollTests.swift", () => {
 describe("the plan's own cases", () => {
   it("theScreensOwnMoveIsNotTakenForJohns", () => {
     const list = new ChatList(clock.now);
-    expect(list.open(null, at(0))).toEqual({ type: "end" });
+    expect(list.open(at(0))).toEqual({ type: "end" });
     list.applied(1400, at(1400));
     expect(list.scrolled(at(1400))).toBe("own");
     expect([list.standsAtEnd, list.johnScrolls]).toEqual([true, false]);
@@ -341,14 +362,23 @@ describe("the plan's own cases", () => {
     expect(list.standsAtEnd).toBe(true);
   });
 
-  it("aChatOpensAtItsFirstUnreadMessageOnceItsEntriesAreDrawn", () => {
+  // J226: until then a chat with an unread message opened at the first of
+  // them, and was left there whatever joined.
+  it("aChatOpensAtItsEndAndReachesItOnceItsEntriesAreDrawn", () => {
+    const drawn = new ChatList(clock.now);
+    expect(drawn.open(at(0))).toEqual({ type: "end" });              // drawn already: to its end at once, whatever John has seen of it
+    expect(drawn.standsAtEnd).toBe(true);
+    drawn.applied(1400, at(1400)); drawn.scrolled(at(1400));
+    expect(drawn.laidOut(at(1400, 2100))).toEqual({ type: "end" });  // and what joins is followed
+    // Entries that are drawn after the first frame, and in more than one step: the list reaches its end at each.
     const list = new ChatList(clock.now);
-    expect(list.open(null, at(0, 0, 600, 0))).toBeNull();           // nothing drawn yet
-    expect(list.laidOut(at(0))).toEqual({ type: "end" });            // drawn: a chat John has seen whole goes to its end
-    const unread = new ChatList(clock.now);
-    expect(unread.open("m-2002", at(0))).toEqual({ type: "message", id: "m-2002" });
-    unread.applied(700, at(700)); unread.scrolled(at(700));
-    expect(unread.laidOut(at(700, 2100))).toBeNull();                // left at the unread message, whatever joins
+    expect(list.open(at(0, 0, 600, 0))).toBeNull();                  // nothing drawn yet: no move, and the list stands at its end all the same
+    expect(list.standsAtEnd).toBe(true);
+    expect(list.laidOut(at(0, 900, 600, 4))).toEqual({ type: "end" });
+    list.applied(300, at(300, 900, 600, 4));                         // the move is made, and its scroll event has not come
+    expect(list.laidOut(at(300))).toEqual({ type: "end" });          // the rest is drawn: to the end again
+    list.applied(1400, at(1400)); list.scrolled(at(1400));
+    expect([list.standsAtEnd, list.laidOut(at(1400))]).toEqual([true, null]);
   });
 
   it("thePlaceIsKeptWhenWhatLiesAboveChangesHeight", () => {
@@ -799,7 +829,7 @@ describe("this client's own", () => {
     expect(anew.scrolled(at(1400, 2000, 600, 13))).toBe("johns");
     const opened = listAtEnd();
     expect(opened.laidOut(at(1300, 1900, 600, 11))).toBeNull();
-    expect(opened.open(null, at(1300, 1900, 600, 11))).toEqual({ type: "end" });
+    expect(opened.open(at(1300, 1900, 600, 11))).toEqual({ type: "end" });
     expect(opened.scrolled(at(1300, 1900, 600, 11))).toBe("johns");  // the chat opened anew since
     const put = listAtEnd();
     expect(put.laidOut(at(1300, 1900, 600, 11))).toBeNull();
@@ -832,7 +862,7 @@ describe("this client's own", () => {
   it("aBoundsEventThatComesWhileJohnScrollsIsJohns", () => {
     let now = clock.now();
     const list = new ChatList(() => now);
-    list.open(null, at(0));
+    list.open(at(0));
     list.applied(1400, at(1400));
     expect(list.scrolled(at(1400))).toBe("own");
     list.input("wheel");
@@ -860,7 +890,7 @@ describe("this client's own", () => {
   it("aMeasureChangedInPlaceAfterItWasGivenIsStillSeenToChange", async () => {
     const list = new ChatList(clock.now);
     const one = at(0, 0, 600, 0);
-    expect(list.open(null, one)).toBeNull();
+    expect(list.open(one)).toBeNull();
     one.listed = 12; one.contentHeight = 2000;
     expect(list.laidOut(one)).toEqual({ type: "end" });              // after the opening's measure
     one.offset = 1400;

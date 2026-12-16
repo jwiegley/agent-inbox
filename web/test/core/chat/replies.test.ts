@@ -17,7 +17,6 @@ import { SETTLE_MS } from "../../../src/core/settle";
 import { REST_MS } from "../../../src/core/stream/stillness";
 import { openDb } from "../../../src/core/store/db";
 import { DraftStore } from "../../../src/core/store/drafts";
-import { MarksStore } from "../../../src/core/store/marks";
 import { Outbox } from "../../../src/core/store/outbox";
 import { DEFAULT_SETTINGS } from "../../../src/core/store/settings";
 import type { Settings } from "../../../src/core/store/settings";
@@ -37,7 +36,7 @@ const LIST = ["Go ahead", "Not now", "Show me the whole diff before you commit"]
 // A listed chat that takes text, its composer empty, with the keys of `over` in place of its own.
 function view(over: Partial<ChatView> = {}): ChatView {
   return { id: "chat:e6f7a8b9-1794060000", title: "archive-migrate", navigationTitle: "archive-migrate", positron: false, listed: true, more: false,
-    entries: chatEntries(handover, "UTC"), firstUnreadId: null, draft: "", bottom: { type: "doneForNow" }, quickReplies: [], liveLine: null, prompt: null, line: null,
+    entries: chatEntries(handover, "UTC"), draft: "", bottom: { type: "doneForNow" }, quickReplies: [], liveLine: null, prompt: null, line: null,
     leaveTitle: "Done for now", queued: false, offersPane: false, waits: false, sendWaits: false, standing: null, ...over };
 }
 
@@ -161,7 +160,7 @@ describe("John's own quick replies under a chat's model", () => {
     await flow.start();
     const sample = decodeItem(parseJson(fixture("chat-handover")));
     const chat: Item = { ...sample, chat: sample.chat === null ? null : { ...sample.chat, quick_replies: [] } };
-    const model = new ChatModel(chat, { flow, outbox, drafts, marks: new MarksStore(db, clock.now), stored: () => null,
+    const model = new ChatModel(chat, { flow, outbox, drafts, stored: () => null,
       whole: async () => ({ item: null, live: true }), marksOf: () => 0, offline: () => false, offlineLine: () => "Offline", mayShowPositronText: () => true,
       now: clock.now, timeZone: "UTC", setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout });
     await model.load();

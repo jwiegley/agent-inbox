@@ -8,10 +8,14 @@
 //   then missed Send again);
 // - a scroll by a key is John's too, and so is a finger that rests on the
 //   list, and the mouse held on the list's scroll bar (W7's Task 23);
-// - a chat seen whole opens at its end and keeps its end in sight, as a
-//   message joins and as the window grows shorter, the on-screen keyboard's
-//   stand-in, and taller again;
-// - a chat with a message John has not seen opens at the first of them;
+// - a chat opens at its end and keeps its end in sight, as a message joins
+//   and as the window grows shorter, the on-screen keyboard's stand-in, and
+//   taller again;
+// - a chat with messages John has not seen opens at its end as any other
+//   does, whatever a browser kept of what he had seen, and so does a long
+//   chat that he opens from its row for the first time (J226 of 2026-12-16;
+//   until then such a chat opened at its first unread message, which in a
+//   chat he had never opened was its top);
 // - in a window too short for a whole pinned question, the composer's
 //   panel and the list together, the pinned panels scroll in a region of
 //   their own, and the composer, Send and the way out stay in the pane
@@ -50,15 +54,15 @@
 // messages in dev-menu's chat, of which five are held unsent at its menu and
 // one is typed into its pane, one Send again, typed there too, one answer of
 // its menu by the bar pinned over the composer, and one message in
-// dev-prose's chat, typed into that pane; in a desktop project dev-prose
-// says three things more, each the fleet's own act (`later`). It leaves
+// dev-prose's chat, typed into that pane; dev-prose says one thing more for
+// the chat that is opened from its row, and in a desktop project three
+// besides, each the fleet's own act (`later`). It leaves
 // dev-menu at an open menu, four messages of John's held in its chat with
 // their Send again, and dev-prose's chat in the stream under a question of
 // the session's.
 import type { BrowserContext, Locator, Page, TestInfo } from "@playwright/test";
-import { EARLIER_AT_PX, USER_SCROLL_QUIET_MS } from "../src/core/chat/scroll";
+import { EARLIER_AT_PX, SLACK_PX, USER_SCROLL_QUIET_MS } from "../src/core/chat/scroll";
 import { OUTCOME_MS } from "../src/core/item/strip";
-import { seenKey } from "../src/core/store/marks";
 import { formatWireTime, parseWireTime } from "../src/core/wire/time";
 import { fixture } from "../test/support/node";
 import { expect, isPhone, LIVE_WAIT_MS, paced, takeLines, test } from "./fixtures";
@@ -116,11 +120,10 @@ const DRAG_PX = 200;
 const DRAG_MOVES = 10;
 
 // How far a thing may stand from where it stood and still count as not
-// moved; how near its place a row is kept when earlier messages come above
-// it; and how near the list's top the first unread message opens. In CSS pixels.
+// moved; and how near its place a row is kept when earlier messages come
+// above it. In CSS pixels.
 const STILL_PX = 0.5;
 const KEPT_PX = 1;
-const UNREAD_PX = 2;
 // The height of a window that stands in for one with the on-screen keyboard open, in CSS pixels.
 const KEYBOARD_PX = 480;
 // A phone's window so short that one whole pinned question, the composer's panel and the list's least height are
@@ -144,9 +147,11 @@ const SCROLLED_BACK_WAIT_MS = 90_000;
 // How much later than the newest message a page has read a joining message is sent, so that it is the chat's newest.
 const AFTER_THE_NEWEST_MS = 1_000;
 
-// The database of the client and its store of marks (src/core/store/marks.ts).
+// The database of the client and its store of marks (src/core/store/marks.ts), and the key under which that store
+// kept the mark of the last message seen of a chat until J226: the client writes and reads none any more.
 const DATABASE = "inbox";
 const MARKS = "marks";
+const seenKey = (chatId: string): string => "seen:" + chatId;
 
 // Every call under a chat's messages, and the read of the messages placed before one.
 const MESSAGES = "**/v1/chats/*/messages*";
@@ -157,8 +162,7 @@ const EARLIER = "**/v1/chats/*/messages*before=*";
 const OWN_FROM = 700_000_001;
 const EARLIER_FROM = 600_000_001;
 // The seq of each of them: below every seq of hera's own in a chat, whose
-// first in a fleet is 5, so that the mark of the last message seen stays
-// hera's; and the least that hera takes as `before`.
+// first in a fleet is 5; and the least that hera takes as `before`.
 const OWN_SEQ = 1;
 // How many lines a message of the test's has, how many a message has that
 // the list folds, how far apart their times are, and how long before hera's
@@ -181,7 +185,8 @@ const NOTICE_GONE_MS = 8_000;
 const DESKTOP_ONLY = "the desktop projects: a wheel, a mouse and a keyboard";
 const PHONE_ONLY = "the phone projects: a finger";
 
-// The seq of the mark of the last message seen that the page keeps of the chat `chatId`; null while it keeps none.
+// The seq of the mark of the last message seen that the page's store holds of the chat `chatId`; null while it holds none,
+// as it does of every chat unless a test wrote one (writeSeen).
 async function seenMark(page: Page, chatId: string): Promise<number | null> {
   const kept: unknown = JSON.parse(await dump(page));
   const marks = member(member(kept, "stores"), MARKS);
@@ -191,8 +196,9 @@ async function seenMark(page: Page, chatId: string): Promise<number | null> {
 }
 
 // The mark of the last message seen of the chat `chatId` written as `seq`,
-// in the form the client keeps one (`{ seq, at }` under seenKey), through
-// the page's own IndexedDB, whatever the page kept.
+// in the form the client kept one until J226 (`{ seq, at }` under seenKey),
+// through the page's own IndexedDB: what a browser that was paired before
+// that day still holds.
 async function writeSeen(page: Page, chatId: string, seq: number): Promise<void> {
   await page.evaluate(async ({ database, store, key, mark }) => {
     const db = await new Promise<IDBDatabase>((opened, failed) => {
@@ -374,12 +380,11 @@ interface Stage {
 // message says one only where the chat lists none at all, since the long
 // chat stands beside a message of hera's. With `answered`, the menu is then
 // answered in the pane, so that the session is at its prompt, and takes and
-// answers what is sent to it. The page has seen the chat by then, and keeps
-// the mark of it, which a chat that listed nothing has no message for: such
-// a chat is loaded once more, so that it opens at its end from here on.
-// Then the chat is made long (longChat, or `long`), and loaded again: the
-// held message stands eight messages above the list's end in a chat that
-// scrolls, and the list stands at its end.
+// answers what is sent to it. Then the chat is made long (longChat, or
+// `long`), and loaded again: the held message stands eight messages above
+// the list's end in a chat that scrolls, and the list stands at its end, as
+// every chat that opens does (J226), though the page keeps no mark of a
+// message John has seen of it.
 async function heldInALongChat(
   fresh: BrowserContext,
   p: { says: string | null; answered?: boolean; long?: (page: Page, chatId: string) => Promise<() => Promise<void>> },
@@ -400,18 +405,12 @@ async function heldInALongChat(
     await answerMenuInThePane();
     await paneHolds(MENU, STRICT_TAKEN);
   }
-  if (empty) {
-    await paced(page);
-    await page.reload();
-    await expect(listedChat(page, chatId)).toBeVisible({ timeout: LIVE_WAIT_MS });
-  }
-  await expect.poll(() => seenMark(page, chatId), "the page keeps the mark of the last message it has seen of the chat").not.toBeNull();
   const restore = await (p.long ?? ((one: Page) => longChat(one, { before: BEFORE, after: AFTER })))(page, chatId);
   try {
     await paced(page);
     await page.reload();
     await expect(listedChat(page, chatId)).toBeVisible({ timeout: LIVE_WAIT_MS });
-    await expect(page.getByTestId("chat-list"), "a chat seen whole opens at its end").toHaveAttribute("data-at-end", "true");
+    await expect(page.getByTestId("chat-list"), "a chat opens at its end").toHaveAttribute("data-at-end", "true");
   } catch (error) {
     await restore();
     throw error;
@@ -655,14 +654,13 @@ test("draggingTheScrollBarWhileTheSessionSaysMoreLeavesTheListWhereHePutIt", asy
   const { page, seen } = await ownDevice(fresh, 0);
   await openChat(page, PROSE);
   const chatId = (await page.getByTestId("chat").getAttribute("data-item")) ?? "";
-  await expect.poll(() => seenMark(page, chatId), "the page keeps the mark of the last message it has seen of the chat").not.toBeNull();
   const restore = await longChat(page, { before: BEFORE, after: AFTER });
   try {
     await paced(page);
     await page.reload();
     await expect(listedChat(page, chatId)).toBeVisible({ timeout: LIVE_WAIT_MS });
     const list = page.getByTestId("chat-list");
-    await expect(list, "a chat seen whole opens at its end").toHaveAttribute("data-at-end", "true");
+    await expect(list, "a chat opens at its end").toHaveAttribute("data-at-end", "true");
     // The session says `words`, once the clock is past the newest message the page has read, so that it is the chat's
     // newest; a pass pages it, and the page holds it in its document after every message the list held.
     const says = async (words: string): Promise<void> => {
@@ -740,7 +738,7 @@ test("aMessageThatJoinsUnderJohnsFingerDoesNotMoveTheList", async ({ fresh }, in
   }
 });
 
-test("aChatSeenWholeOpensAtItsEndAndKeepsItsEndInSight", async ({ fresh }, info) => {
+test("aChatOpensAtItsEndAndKeepsItsEndInSight", async ({ fresh }, info) => {
   const stage = await heldInALongChat(fresh, { says: null });
   const { page } = stage;
   try {
@@ -875,40 +873,118 @@ test("thePinnedPanelsScrollInThemselvesAndTheComposerStaysInThePane", async ({ f
   }
 });
 
-test("aChatOpensAtItsFirstUnreadMessage", async ({ fresh }, info) => {
+// The list stands at its end, as John finds a chat that he opens (J226):
+// the list says so; it scrolls, its top more than its own height above what
+// shows; its offset is within the rule's slack of the end of what it draws
+// (SLACK_PX of core/chat/scroll.ts, within which a list stands at its end and
+// is moved no further); the newest message's foot stands in the list's box,
+// and the end of what the list draws at the list's lower edge, over the
+// pinned bottom.
+async function standsAtItsEnd(page: Page, what: string): Promise<void> {
+  const list = page.getByTestId("chat-list");
+  await expect(list, what + ": the list says that it stands at its end").toHaveAttribute("data-at-end", "true");
+  await expect.poll(() => list.evaluate((element) => Math.abs(element.scrollHeight - element.clientHeight - element.scrollTop)), what + ": the list's offset against its end")
+    .toBeLessThanOrEqual(SLACK_PX);
+  const frame = await box(list), newest = await box(page.getByTestId("message").last()), end = await box(page.getByTestId("chat-end"));
+  expect(await listTop(page), what + ": the list scrolls, and its top is more than a list's height above what shows").toBeGreaterThan(frame.height);
+  expect(newest.y + newest.height, what + ": the newest message's foot, under the list's top").toBeGreaterThan(frame.y);
+  expect(newest.y + newest.height, what + ": the newest message's foot, at or above the list's").toBeLessThanOrEqual(frame.y + frame.height + SLACK_PX);
+  expect(Math.abs(end.y + end.height - (frame.y + frame.height)), what + ": the end of what the list draws, against the list's lower edge").toBeLessThanOrEqual(SLACK_PX);
+  const bottom = await box(page.getByTestId("chat-bottom"));
+  expect(newest.y + newest.height, what + ": the newest message's foot, at or above the pinned bottom's top").toBeLessThanOrEqual(bottom.y + SLACK_PX);
+}
+
+// J226, John's word of 2026-12-16: "when I select chat questions, they still
+// start at the beginning of the conversation, and I have to scroll all the
+// way down to the bottom to see what's actually being asked of me ... it
+// should never start at the top of that history." Until that day a chat with
+// an agent message that John had not seen opened at the first of them, and
+// was left there whatever joined (this case was `aChatOpensAtItsFirstUnreadMessage`).
+// The same long chat, twice. First as the page has it by itself: it keeps no
+// mark of a message seen, so that every message was unread by the old rule,
+// which opened such a chat at its top. Then with a mark of the old form set
+// by hand at the tenth of the thirty messages put before hera's, as a browser
+// paired before that day still holds one: the old rule opened the chat with
+// the eleventh at the list's top. Each time the chat opens at its end; the
+// mark is read by nothing and written by nothing; and a message that joins
+// is followed, the list being at its end.
+test("aChatWithUnreadMessagesOpensAtItsEnd", async ({ fresh }, info) => {
   const stage = await heldInALongChat(fresh, { says: null });
   const { page, seen, chatId } = stage;
   try {
     const second = await secondTab(fresh, stage);
     const list = page.getByTestId("chat-list");
+    // Both tabs have drawn the chat listed, and the page keeps no mark of it.
+    expect(await seenMark(page, chatId), "the page's mark of the last message seen: none is written").toBeNull();
+    await standsAtItsEnd(page, "a chat of which the page keeps no mark");
+
     // The mark is set at the tenth of the thirty messages put before hera's,
-    // with the seq that longChat gave it. The first message John has not
-    // seen is then the first after it that carries a higher seq: the
-    // eleventh, wherever hera's lowest seq left longChat a seq for each.
+    // with the seq that longChat gave it. The first message above it is the
+    // first after it that carries a higher seq: the eleventh, wherever
+    // hera's lowest seq left longChat a seq for each.
     const mark = seqRead(seen, "m-" + String(BEFORE_FROM + 9));
     if (mark === null) throw new Error("the page read no tenth message of the thirty put before hera's");
     const unread = Array.from({ length: BEFORE - 10 }, (_, at) => "m-" + String(BEFORE_FROM + 10 + at)).find((id) => (seqRead(seen, id) ?? 0) > mark);
     if (unread === undefined) throw new Error("none of the messages after the tenth carries a seq above its own: hera's lowest seq leaves longChat no room");
-    // Both tabs have seen the chat, and kept the mark of its newest message: nothing writes the mark after the test.
-    const newest = Math.max(...messagesRead(seen).map((one) => {
-      const seq = member(one, "seq");
-      return typeof seq === "number" ? seq : 0;
-    }));
-    await expect.poll(() => seenMark(page, chatId), "the mark of the chat's newest message").toBe(newest);
     await writeSeen(page, chatId, mark);
     await paced(page);
     await page.reload();
     await expect(listedChat(page, chatId)).toBeVisible({ timeout: LIVE_WAIT_MS });
 
-    // The chat opens at the first unread message, its top at the list's top, and not at its end.
-    await expect.poll(async () => Math.abs((await box(message(page, unread))).y - (await box(list)).y), "the first unread message's top against the list's")
-      .toBeLessThanOrEqual(UNREAD_PX);
-    await expect(list).not.toHaveAttribute("data-at-end");
-    const top = await atRest(page);
-    await joins(stage, second, "More while John reads on, " + info.project.name + ".");
-    expect(await listTop(page), "the list stays at the message John reads").toBe(top);
+    // The chat opens at its end, and the message at which it opened until J226 is out of sight, above the list.
+    await standsAtItsEnd(page, "a chat with a mark kept at its tenth message");
+    const first = await box(message(page, unread));
+    expect(first.y + first.height, "the first message above the mark, above the list's top").toBeLessThan((await box(list)).y);
+    // The mark is as the test wrote it: nothing notes the chat seen.
+    expect(await seenMark(page, chatId), "the mark that the test wrote").toBe(mark);
+
+    // A message joins: the list stood at its end, so it is brought to its end again, and the message is in sight.
+    const joined = await joins(stage, second, "More at the end of what was unread, " + info.project.name + ".");
+    await expect.poll(async () => {
+      const at = await box(message(page, joined)), frame = await box(list);
+      return at.y + at.height - (frame.y + frame.height);
+    }, "the new message's foot, at or above the list's").toBeLessThanOrEqual(STILL_PX);
+    await expect(list).toHaveAttribute("data-at-end", "true");
+    expect(await seenMark(page, chatId), "the mark that the test wrote, after the message joined").toBe(mark);
   } finally {
     await stage.restore();
+  }
+});
+
+// J226, as John met it: a chat of the Inbox that he selects from its row,
+// on a device that has never drawn it, so that nothing was ever marked seen
+// of it. The chat is long from its first read on (longChat, set before the
+// row is pressed), and is opened by the row's own control: in the pane
+// beside the list where the window is wide, and as the whole screen on a
+// phone. It stands at its end at its first drawing, with no reload and no
+// mark, and John's own scroll back is left where he put it.
+test("aLongChatOpenedFromItsRowStandsAtItsEnd", async ({ fresh }, info) => {
+  test.setTimeout(LONG_TEST_MS);
+  // The chat is brought into the unread stream, by a question of the session's that a pass pages.
+  later(PROSE, "Where does this chat open, " + info.project.name + "?", { unposted: true });
+  scan();
+  const { page } = await ownDevice(fresh, 0);
+  await expect(chatRow(page, PROSE)).toBeVisible({ timeout: ROW_WAIT_MS });
+  const chatId = (await chatRow(page, PROSE).getAttribute("data-item")) ?? "";
+  const restore = await longChat(page, { before: BEFORE, after: AFTER });
+  try {
+    await openChat(page, PROSE);
+    const list = page.getByTestId("chat-list");
+    await expect(page.getByTestId("message"), "the chat is long: the test's messages beside hera's").not.toHaveCount(0);
+    expect(await page.getByTestId("message").count()).toBeGreaterThanOrEqual(BEFORE + AFTER + 1);
+    await standsAtItsEnd(page, "a long chat opened from its row for the first time");
+    expect(await seenMark(page, chatId), "the page's mark of the last message seen: none is written").toBeNull();
+    // The first of the thirty, where the chat opened until J226, is far above the list.
+    const first = await box(message(page, "m-" + String(BEFORE_FROM)));
+    expect(first.y + first.height, "the chat's first message, above the list's top").toBeLessThan((await box(list)).y);
+    // He scrolls up for the history: the list is left where he put it, at its end no longer.
+    await gesture(page, isPhone(info), -GESTURE_PX);
+    await expect(list, "the list stands away from its end, where John scrolled").not.toHaveAttribute("data-at-end");
+    const top = await atRest(page);
+    await page.waitForTimeout(AFTER_A_SCROLL_MS);
+    expect(await listTop(page), "the list stays where John reads").toBe(top);
+  } finally {
+    await restore();
   }
 });
 

@@ -43,11 +43,14 @@ class Hearing {
 // (`lay`), sets how much of it shows, and scrolls it as John does (`johnTo`),
 // which is no assignment of the adapter's; every offset assigned to
 // `scrollTop` is kept in `writes`, and is bounded to the list's range as a
-// browser bounds it. Its document hears what the adapter listens for there.
+// browser bounds it, then left `short` of that by a part of a pixel where a
+// test says so, as a page that is zoomed reads an offset back. Its document
+// hears what the adapter listens for there.
 class ListStandIn extends Hearing {
   children: Child[] = [];
   scrollHeight = 0;
   clientHeight = 0;
+  short = 0;
   readonly writes: number[] = [];
   readonly ownerDocument = new Hearing();
   #top = 0;
@@ -58,7 +61,7 @@ class ListStandIn extends Hearing {
 
   set scrollTop(top: number) {
     this.writes.push(top);
-    this.#top = this.#bounded(top);
+    this.#top = Math.max(0, this.#bounded(top) - this.short);
   }
 
   #bounded(top: number): number {
@@ -239,7 +242,7 @@ describe("what the adapter hears", () => {
   // John's for as long as the other rests, and no message that joins moves it.
   it("aTouchIsLiftedOnlyWhenNoFingerRemains", async () => {
     const s = stage();
-    s.scroll.opened(null);
+    s.scroll.opened();
     s.el.fire("scroll");
     s.el.fire("touchstart", { touches: { length: 1 } });
     s.el.fire("touchstart", { touches: { length: 2 } });
@@ -305,26 +308,27 @@ describe("what the adapter hears", () => {
   it("aScrollEventAfterAnInputOfJohnsIsHisThoughItReadsTheMovesOwnOffset", async () => {
     const inputs: (readonly [string, unknown])[] = [["wheel", {}], ["touchstart", { touches: { length: 1 } }], ["touchmove", { touches: { length: 1 } }],
       ["touchend", { touches: { length: 0 } }], ["touchcancel", { touches: { length: 0 } }], ["keydown", { key: "PageUp" }]];
+    // A list of seven messages, 720 pixels of which 600 show: its end is at the offset 120.
     for (const [type, event] of inputs) {
-      const s = stage();
-      s.scroll.opened("m-2");                                          // the list's own move, to the offset 100, under EARLIER_AT_PX
-      expect([s.el.scrollTop, s.el.scrollTop < EARLIER_AT_PX]).toEqual([100, true]);
+      const s = stage(7);
+      s.scroll.opened();                                               // the list's own move, to its end at the offset 120, under EARLIER_AT_PX
+      expect([s.el.scrollTop, s.el.scrollTop < EARLIER_AT_PX]).toEqual([120, true]);
       s.el.fire(type, event);
       if (type === "touchstart" || type === "touchmove") s.el.fire("touchend", { touches: { length: 0 } });
       await s.clock.advance(60_000);
       s.el.fire("scroll");
-      expect(s.nearTop, type).toEqual([100]);                          // John's: near the top, it asks for earlier messages
+      expect(s.nearTop, type).toEqual([120]);                          // John's: near the top, it asks for earlier messages
     }
-    const s = stage();
-    s.scroll.opened("m-2");
+    const s = stage(7);
+    s.scroll.opened();
     s.el.fire("pointerdown", { target: s.el, pointerId: 1 });
     s.el.ownerDocument.fire("pointerup", { pointerId: 1 });
     await s.clock.advance(60_000);
     s.el.fire("scroll");
-    expect(s.nearTop).toEqual([100]);
+    expect(s.nearTop).toEqual([120]);
     // The screen's own: nothing of John's came between the move and its scroll event.
-    const own = stage();
-    own.scroll.opened("m-2");
+    const own = stage(7);
+    own.scroll.opened();
     await own.clock.advance(60_000);
     own.el.fire("scroll");
     expect(own.nearTop).toEqual([]);
@@ -332,9 +336,10 @@ describe("what the adapter hears", () => {
 });
 
 describe("the measure and the moves", () => {
-  it("aChatOpenedWithNothingUnreadGoesToItsEndByOneAssignment", () => {
+  // J226: every chat opens at its end, whatever John has seen of it.
+  it("aChatOpenedGoesToItsEndByOneAssignment", () => {
     const s = stage();
-    s.scroll.opened(null);
+    s.scroll.opened();
     expect([s.el.writes, s.el.scrollTop]).toEqual([[1420], 1420]);
     // The rule is told the offset as read back from the list, with the list as it then stands: its entries, not its other parts, counted.
     expect(s.list.moves).toEqual([{ offset: 1420, measure: { listed: 20, contentHeight: 2020, visibleHeight: 600, offset: 1420 } }]);
@@ -346,44 +351,57 @@ describe("the measure and the moves", () => {
     expect([s.el.writes, s.nearTop, s.standing]).toEqual([[1420], [], [true, true]]);
   });
 
-  it("aChatOpenedAtAnUnreadMessageGoesToThatRowsTop", () => {
+  // J226. A chat that opens again, as one listed anew after a purge dropped
+  // its text, goes to its end again from wherever John had read, and no move
+  // goes to a message: until that day a chat with an unread message opened
+  // at that row's top, and stood away from its end.
+  it("aChatOpenedAgainGoesToItsEndFromWhereverJohnRead", () => {
     const s = stage();
-    s.scroll.opened("m-8");
-    expect([s.el.writes, s.el.scrollTop, s.list.standsAtEnd, s.standing, s.moved]).toEqual([[700], 700, false, [false], []]);
-    // A row near the list's end: the browser bounds the offset, and the rule is told what the list then reads.
-    const near = stage();
-    near.scroll.opened("m-19");
-    expect([near.el.writes, near.el.scrollTop, near.list.moves[0]?.offset]).toEqual([[1800], 1420, 1420]);
-    near.el.fire("scroll");
-    expect([near.list.standsAtEnd, near.standing]).toEqual([true, [false, true]]);
-  });
-
-  it("aMoveToAMessageThatIsNotDrawnIsNothing", () => {
-    const s = stage();
-    s.scroll.opened("m-99");
-    expect([s.el.writes, s.list.moves, s.moved, s.standing]).toEqual([[], [], [], [false]]);
+    s.scroll.opened();
+    s.el.fire("scroll");
+    wheelTo(s, 700);
+    expect([s.el.scrollTop, s.list.standsAtEnd]).toEqual([700, false]);
+    s.scroll.opened();
+    expect([s.el.writes, s.el.scrollTop, s.list.standsAtEnd, s.standing.at(-1)]).toEqual([[1420, 1420], 1420, true, true]);
+    // The rule is told the offset as the list reads it back, not the one assigned: here half a pixel short of the list's end.
+    const zoomed = stage();
+    zoomed.el.short = 0.5;
+    zoomed.scroll.opened();
+    expect([zoomed.el.writes, zoomed.el.scrollTop, zoomed.list.moves[0]?.offset, zoomed.list.standsAtEnd]).toEqual([[1420], 1419.5, 1419.5, true]);
   });
 
   // A list that shows whole is at its end where it stands: the move assigns
   // the offset it has, which moves no row, and the screen is told of no move.
   it("aMoveThatLeavesTheOffsetWhereItWasMovedNothing", () => {
     const s = stage(4);
-    s.scroll.opened(null);
+    s.scroll.opened();
     expect([s.el.writes, s.el.scrollTop, s.moved, s.standing]).toEqual([[0], 0, [], [true]]);
   });
 
   it("aListNotYetListedOpensNowhereAndGoesToItsEndOnceItsEntriesAreDrawn", () => {
     const s = stage(0);
-    s.scroll.opened(null);
+    s.scroll.opened();
     expect([s.el.writes, s.list.moves, s.moved]).toEqual([[], [], []]);
     s.el.lay(messages(20));
     s.scroll.committed();
     expect([s.el.writes, s.el.scrollTop, s.list.standsAtEnd, s.moved]).toEqual([[1420], 1420, true, []]);
+    // Entries drawn in two steps after the opening, the second before the first move's scroll event has come: the list reaches its end at each.
+    const late = stage(0);
+    late.scroll.opened();
+    late.el.lay(messages(8));
+    late.scroll.committed();
+    late.el.lay(messages(20));
+    late.scroll.committed();
+    expect([late.el.writes, late.el.scrollTop, late.list.standsAtEnd]).toEqual([[220, 1420], 1420, true]);
+    // And a part that grows with no drawing of the list, as its type does once a font has come, is followed too.
+    late.el.lay([...messages(20).slice(0, 19), ["m-20", 180], [null, 20]]);
+    late.observer.observation();
+    expect([late.el.writes, late.el.scrollTop]).toEqual([[220, 1420, 1500], 1500]);
   });
 
   it("aMessageThatJoinsAListAtItsEndIsFollowedAtOnce", () => {
     const s = stage();
-    s.scroll.opened(null);
+    s.scroll.opened();
     s.el.fire("scroll");
     s.el.lay(messages(21));
     s.scroll.committed();
@@ -398,7 +416,7 @@ describe("the measure and the moves", () => {
   // was refused is not made once he has stopped: the adapter keeps none.
   it("aMoveRefusedWhileJohnScrollsIsNeverMadeLater", async () => {
     const s = stage();
-    s.scroll.opened(null);
+    s.scroll.opened();
     s.el.fire("scroll");
     s.el.fire("wheel");
     s.el.lay(messages(21));
@@ -414,7 +432,7 @@ describe("the measure and the moves", () => {
 
   it("johnsOwnActTakesTheListToItsEndWhateverHeDoes", () => {
     const s = stage();
-    s.scroll.opened(null);
+    s.scroll.opened();
     s.el.fire("scroll");
     s.el.fire("touchstart", { touches: { length: 1 } });
     s.el.johnTo(300);
@@ -431,7 +449,7 @@ describe("the measure and the moves", () => {
   // bounded the offset, whose scroll event is no scroll of John's.
   it("afterATapOnSendAgainTheListKeepsItsEndThroughWhatFollows", async () => {
     const s = stage();
-    s.scroll.opened(null);
+    s.scroll.opened();
     s.el.fire("scroll");
     wheelTo(s, 800);
     await s.clock.advance(5_000);
@@ -467,7 +485,7 @@ describe("the measure and the moves", () => {
   // joins later assigns nothing.
   it("aScrollNoInputToldOfThatACommitReadFirstLeavesTheListWhereJohnReads", async () => {
     const s = stage();
-    s.scroll.opened(null);
+    s.scroll.opened();
     s.el.fire("scroll");
     s.el.johnTo(900);
     s.scroll.committed();
@@ -489,7 +507,7 @@ describe("the measure and the moves", () => {
   // then or once he has let go.
   it("aMessageThatJoinsUnderADraggedScrollBarLeavesTheListWhereJohnPutIt", async () => {
     const s = stage();
-    s.scroll.opened(null);
+    s.scroll.opened();
     s.el.fire("scroll");
     s.el.fire("pointerdown", { target: s.el, pointerId: 1 });
     await s.clock.advance(60_000);
@@ -511,7 +529,7 @@ describe("the measure and the moves", () => {
   // end at John's act, and the next message is followed.
   it("aHeldScrollBarHoldsTheListAndALiftedOneLetsItFollowAgain", async () => {
     const s = stage();
-    s.scroll.opened(null);
+    s.scroll.opened();
     s.el.fire("scroll");
     s.el.fire("pointerdown", { target: s.el, pointerId: 1 });
     await s.clock.advance(60_000);
@@ -529,7 +547,7 @@ describe("the measure and the moves", () => {
 
   it("aScrollOfJohnsNearTheTopAsksForEarlierMessagesAndSaysWhereTheListStands", () => {
     const s = stage();
-    s.scroll.opened(null);
+    s.scroll.opened();
     s.el.fire("scroll");
     wheelTo(s, EARLIER_AT_PX);                                         // at the mark is not under it
     expect([s.nearTop, s.standing.at(-1)]).toEqual([[], false]);
@@ -549,7 +567,7 @@ describe("the place kept", () => {
   // pixel he sees where it was, while his finger is down.
   it("thePlaceIsKeptWhenEarlierMessagesJoinAboveWhatJohnReads", () => {
     const s = stage();
-    s.scroll.opened(null);
+    s.scroll.opened();
     s.el.fire("scroll");
     s.el.fire("touchstart", { touches: { length: 1 } });
     s.el.johnTo(350);
@@ -570,7 +588,7 @@ describe("the place kept", () => {
 
   it("aMessageAboveThatGrowsOrShrinksMovesTheOffsetByExactlyThat", () => {
     const s = stage();
-    s.scroll.opened(null);
+    s.scroll.opened();
     s.el.fire("scroll");
     wheelTo(s, 650);
     const grown = messages(20);
@@ -593,7 +611,7 @@ describe("the place kept", () => {
 
   it("aListAtItsEndKeepsNoPlaceAndIsBroughtToItsEnd", () => {
     const s = stage();
-    s.scroll.opened(null);
+    s.scroll.opened();
     s.el.fire("scroll");
     s.el.lay([...messages(5, -4).slice(0, 5), ...messages(20)]);
     s.scroll.committed();
@@ -612,7 +630,7 @@ describe("the place kept", () => {
     const s = stage();
     const under = (head: number): (readonly [string | null, number])[] => [[null, head], ...messages(20)];
     s.el.lay(under(16));                                               // a part that is no entry stands over the first message
-    s.scroll.opened(null);
+    s.scroll.opened();
     s.el.fire("scroll");
     wheelTo(s, 0.3);
     expect(16 - (16 - 0.3)).not.toBe(0.3);                             // the hair
@@ -627,7 +645,7 @@ describe("the place kept", () => {
 
   it("aRowThatIsNoLongerDrawnKeepsNoPlace", () => {
     const s = stage();
-    s.scroll.opened(null);
+    s.scroll.opened();
     s.el.fire("scroll");
     wheelTo(s, 350);
     s.el.lay(messages(10, 11));                                        // the chat was read anew, and lists other messages
@@ -653,7 +671,7 @@ describe("what the adapter watches", () => {
   // so, and a list at its end is brought to its end again at the observation.
   it("anObservationIsACommitAListAtItsEndFollowsWhatShowsOfIt", () => {
     const s = stage();
-    s.scroll.opened(null);
+    s.scroll.opened();
     s.el.fire("scroll");
     s.el.clientHeight = 300;
     s.observer.observation();
@@ -661,7 +679,7 @@ describe("what the adapter watches", () => {
     expect(s.list.moves.at(-1)?.measure).toEqual({ listed: 20, contentHeight: 2020, visibleHeight: 300, offset: 1720 });
     // A list John reads further back is left where it is when what shows of it shrinks.
     const back = stage();
-    back.scroll.opened(null);
+    back.scroll.opened();
     back.el.fire("scroll");
     wheelTo(back, 400);
     back.el.clientHeight = 300;
@@ -672,13 +690,14 @@ describe("what the adapter watches", () => {
   it("theScreenIsToldWhereTheListStandsAfterEveryStep", () => {
     const s = stage();
     s.scroll.committed();                                              // drawn, not yet opened
-    s.scroll.opened("m-8");
+    s.scroll.opened();
     s.el.fire("scroll");
+    wheelTo(s, 900);
     wheelTo(s, 1420);
     wheelTo(s, 900);
     s.scroll.committed();
     s.scroll.acted();
-    expect(s.standing).toEqual([false, false, false, true, false, false, true]);
+    expect(s.standing).toEqual([false, true, true, false, true, false, false, true]);
   });
 });
 
@@ -694,7 +713,7 @@ describe("what the adapter tells of the rows' places", () => {
   // A list opened at its end and still: its opening's own scroll event has come.
   function atEnd(): Stage {
     const s = stage();
-    s.scroll.opened(null);
+    s.scroll.opened();
     s.el.fire("scroll");
     s.moved.length = 0;
     return s;
@@ -883,7 +902,7 @@ describe("what the adapter tells of the rows' places", () => {
   // step that was not his. Handed on as his, it would tell of a changed box alone, and of nothing here.
   it("aScrollEventTheRuleReadsAsTheScreensOwnIsNotHandedOnAsJohns", () => {
     const s = stage();
-    s.scroll.opened(null);
+    s.scroll.opened();
     expect([s.el.scrollTop, s.moved]).toEqual([1420, []]);
     const grown = messages(20);
     grown[1] = ["m-2", 163];

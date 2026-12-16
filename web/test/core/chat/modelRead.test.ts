@@ -1,8 +1,11 @@
 // A chat as its screen shows it, as far as it is read (the system design's
 // S7.2, S7.5; the design's 7.3; C1.6, C3.2): its messages read from hera
-// into memory, where reading resumes, the composer's draft, the stream's
-// messages merged, and a Positron chat's text held only while it may be
-// shown. Groups of tests, each named for where its tests come from.
+// into memory, the composer's draft, the stream's messages merged, and a
+// Positron chat's text held only while it may be shown. Where the chat opens
+// is no word of the model's since J226 (2026-12-16): a chat opens at its end
+// whatever John has seen of it, and the model reads and writes no mark of
+// the last message seen. Groups of tests, each named for where its tests
+// come from.
 //
 // The first is the plan's own cases; the next two are the cases of the fix
 // wave that followed the whole-branch review, on the stored draft and on a
@@ -39,9 +42,8 @@ import { AnswerFlow } from "../../../src/core/item/answerFlow";
 import { GatewayClient } from "../../../src/core/net/client";
 import { SETTLE_MS } from "../../../src/core/settle";
 import { REST_MS } from "../../../src/core/stream/stillness";
-import { STORES, openDb, requested } from "../../../src/core/store/db";
+import { STORES, committed, openDb, requested } from "../../../src/core/store/db";
 import { DraftStore } from "../../../src/core/store/drafts";
-import { MarksStore } from "../../../src/core/store/marks";
 import { Outbox } from "../../../src/core/store/outbox";
 import type { OutboxEntry } from "../../../src/core/store/outbox";
 import { NO_MARKS } from "../../../src/core/stream/local";
@@ -117,10 +119,10 @@ function waiting(id: string, target: string, text: string): OutboxEntry {
 }
 
 // The test's own world, made afresh for each test: a scripted hera behind a
-// real client, the three stores and W2's flow on a database of their own,
+// real client, the two stores and W2's flow on a database of their own,
 // what the session answers a model from, and the clock at T0 in UTC.
 let f: ScriptedFetch, clock: TestClock, db: IDBDatabase;
-let marks: MarksStore, drafts: DraftStore, outbox: Outbox, flow: AnswerFlow;
+let drafts: DraftStore, outbox: Outbox, flow: AnswerFlow;
 // The flags the session answers from, the snapshots behind `stored`, the items behind `whole`, and how often each item was marked.
 let offline: boolean, mayShow: boolean;
 let snapshots: Map<string, Item>, wholes: Map<string, Item>, marked: Map<string, number>;
@@ -143,7 +145,6 @@ beforeEach(async () => {
   f = new ScriptedFetch();
   clock = new TestClock(T0);
   db = await openDb(new IDBFactory());
-  marks = new MarksStore(db, clock.now);
   drafts = new DraftStore(db);
   outbox = new Outbox(db, DEVICE);
   offline = false;
@@ -155,7 +156,7 @@ beforeEach(async () => {
   wholeHeld = null;
   noted = 0;
   flow = await flowOver();
-  deps = { flow, outbox, drafts, marks, stored: (id) => snapshots.get(id) ?? null,
+  deps = { flow, outbox, drafts, stored: (id) => snapshots.get(id) ?? null,
     whole: async (id) => {
       reads.push({ at: f.requests.length, id });
       if (wholeHeld !== null) await wholeHeld;
@@ -195,6 +196,14 @@ function trail(): string[] {
 // Every record of the store `name` of the test's database, read in one transaction.
 const recordsOf = (name: string): Promise<unknown[]> => requested(db.transaction(name).objectStore(name).getAll());
 
+// A mark of the last message seen of the chat `chatId`, as a browser kept one until J226: the record `{ seq, at }` under
+// `seen:` and the chat's id in the store `marks`, written here by hand, since no call of the client writes one any more.
+async function keptSeenMark(chatId: string, seq: number): Promise<void> {
+  const tx = db.transaction("marks", "readwrite");
+  tx.objectStore("marks").put({ seq, at: T0 }, "seen:" + chatId);
+  await committed(tx);
+}
+
 // What every store of the test's database holds, as one text.
 async function stored(): Promise<string> {
   let text = "";
@@ -213,8 +222,10 @@ function gate(method: string, path: string, answer: Scripted): { open: () => voi
 }
 
 describe("the plan's own cases", () => {
-  it("aChatIsReadFromHeraIntoMemoryAndOpensAtItsFirstUnreadMessage", async () => {
-    await marks.setLastSeen(CHAT, 2001);
+  // J226: where the chat opens is its end, and no word of the model's. Until that day the view named the first agent
+  // message above the mark of the last message seen, `m-2002` here, and the model wrote the mark once the chat was drawn.
+  it("aChatIsReadFromHeraIntoMemoryAndSaysNothingOfWhereItOpens", async () => {
+    await keptSeenMark(CHAT, 2001);
     f.on("GET", MESSAGES, page(rawMessagesOf(CHAT)));
     const model = new ChatModel(item("chat-handover"), deps);
     expect(model.view.get()).toMatchObject({ listed: false, entries: [], title: "archive-migrate", navigationTitle: "archive-migrate", bottom: { type: "doneForNow" }, leaveTitle: "Done for now" });
@@ -222,14 +233,14 @@ describe("the plan's own cases", () => {
     model.view.subscribe((next) => views.push(next));
     await model.load();
     const v = model.view.get();
-    expect([v.listed, v.more, v.entries.map(entryId), v.firstUnreadId]).toEqual([true, false, ["m-2001", "m-2002", "8e9f0a1b-2c3d-4e4f-9a5b-6c7d8e9f0a1b", "m-2004"], "m-2002"]);
-    // The first view that lists the chat says where reading resumes, and the load set the view that once.
-    expect(views.map((one) => [one.listed, one.firstUnreadId])).toEqual([[true, "m-2002"]]);
+    expect([v.listed, v.more, v.entries.map(entryId)]).toEqual([true, false, ["m-2001", "m-2002", "8e9f0a1b-2c3d-4e4f-9a5b-6c7d8e9f0a1b", "m-2004"]]);
+    // The load set the view once, the view that lists the chat, and no view names a first unread message.
+    expect(views.map((one) => [one.listed, "firstUnreadId" in one])).toEqual([[true, false]]);
     expect([v.quickReplies, v.liveLine, v.line]).toEqual([["Yes", "No"], null, null]);
     expect(f.requests.map((r) => r.path + "?" + r.query)).toEqual([MESSAGES + "?limit=200"]);
     for (const name of STORES) expect(JSON.stringify(await recordsOf(name)), name).not.toContain("41 GB");    // no message reaches a store (7.3)
-    await model.markSeen();
-    expect(await marks.lastSeen(CHAT)).toBe(2004);
+    // The mark that the browser kept is as it was: the model has no call that notes the chat seen.
+    expect(["markSeen" in model, await recordsOf("marks")]).toEqual([false, [{ seq: 2001, at: T0 }]]);
     // The view is the model's one value: what it holds of the chat, and no confirmation asked.
     expect([v.id, v.positron, v.prompt, v.draft, model.chat.id]).toEqual([CHAT, false, null, "", CHAT]);
   });
@@ -255,29 +266,6 @@ describe("the plan's own cases", () => {
     // Once a read has come, hera heard again reads nothing more.
     model.heardHera(); await settle();
     expect(f.requests).toHaveLength(4);
-  });
-
-  // Where reading resumes is said with the page that first lists the chat, whichever read brings it, by the mark its last load read.
-  it("aChatFirstListedByAReadAfterItsLoadResumesAtTheMarkThatLoadRead", async () => {
-    await marks.setLastSeen(CHAT, 2001);
-    f.on("GET", MESSAGES, { fail: true });
-    const model = await open(item("chat-handover"));
-    expect(view(model)).toMatchObject({ listed: false, firstUnreadId: null, line: OPENS });
-    const views: ChatView[] = [];
-    model.view.subscribe((next) => views.push(next));
-    f.on("GET", MESSAGES, page(rawMessagesOf(CHAT)));
-    model.heardHera(); await settle();
-    // The first view that lists the chat says so: no view lists it as read to its end.
-    expect(views.filter((one) => one.listed).map((one) => one.firstUnreadId)).toEqual(["m-2002"]);
-    expect(view(model)).toMatchObject({ listed: true, firstUnreadId: "m-2002" });
-    // The place stands until the next load: neither the mark's own write nor a later read of the listed chat moves it.
-    await model.markSeen();
-    expect(await marks.lastSeen(CHAT)).toBe(2004);
-    f.on("GET", MESSAGES, page(rawMessagesOf(CHAT).slice(2)));
-    model.changed({ messages: [], resynced: true }); await settle();
-    expect([ids(model), view(model).firstUnreadId]).toEqual([[JOHNS, "m-2004"], "m-2002"]);
-    await model.load();
-    expect(view(model).firstUnreadId).toBeNull();
   });
 
   it("aMessageOfTheStreamJoinsAPersonalChatByItsIdAndItsHigherRev", async () => {
@@ -406,7 +394,6 @@ describe("the plan's own cases", () => {
     expect(ids(model)).toEqual(["m-2001", "m-2002", JOHNS, "m-2004"]);
     const johns = view(model).entries[2];
     expect(johns?.type === "message" ? johns.message.delivery?.line : null).toBe("Sent 22:05:20");
-    expect(view(model).firstUnreadId).toBe("m-2001");
   });
 
   // The pre-flight's D11: what a call came to is read by the flow's one rule.
@@ -445,11 +432,10 @@ describe("the plan's own cases", () => {
     await model.loadEarlier();
     model.changed({ messages: [], resynced: true });
     model.heardHera();
-    await model.markSeen();
     await settle();
     expect(f.requests).toHaveLength(0);
     expect(view(model)).toMatchObject({ id: PAGE, listed: false, entries: [], more: false, line: null, quickReplies: [], leaveTitle: "Mark read",
-      bottom: { type: "needsPane", reason: "Answer in the pane" }, title: "mail-dev", firstUnreadId: null });
+      bottom: { type: "needsPane", reason: "Answer in the pane" }, title: "mail-dev" });
     // Whatever its chat part says, it takes no text.
     const routed = await open(withMarks(withChat(item("prose-page"), { route: "discussion", quick_replies: ["Yes", "No"] }), { needs_pane: null }));
     expect(view(routed)).toMatchObject({ bottom: { type: "needsPane", reason: IN_THE_PANE }, quickReplies: [] });
@@ -625,7 +611,7 @@ describe("the plan's own cases", () => {
     await drafts.set(CHAT, null, { positron: false });                                                                     // the cache's own write took the draft
     mayShow = false;
     model.changed(NOTHING);
-    expect(view(model)).toMatchObject({ positron: true, listed: false, entries: [], firstUnreadId: null, title: "Positron item", quickReplies: [],
+    expect(view(model)).toMatchObject({ positron: true, listed: false, entries: [], title: "Positron item", quickReplies: [],
       draft: "half a thought", bottom: { type: "send" } });
     model.typed("half a thought, and more");
     await settle();
@@ -641,10 +627,8 @@ describe("the plan's own cases", () => {
 
   it("aChatThatTurnsPositronWhileItMayBeShownIsReadAtOnceAndAPageOnItsWayIsDropped", async () => {
     const raw = rawMessagesOf(CHAT);
-    await marks.setLastSeen(CHAT, 2001);
     f.on("GET", MESSAGES, page(raw.slice(0, 1)));
     const model = await open(item("chat-handover"));
-    expect(view(model).firstUnreadId).toBeNull();
     // A read of the personal chat is on its way as the chat turns.
     const held = gate("GET", MESSAGES, page(raw.slice(0, 2)));
     model.changed({ messages: [], resynced: true });
@@ -654,15 +638,13 @@ describe("the plan's own cases", () => {
     snapshots.set(CHAT, withheldForm(turned));
     wholes.set(CHAT, turned);
     model.changed(NOTHING);
-    expect(view(model)).toMatchObject({ positron: true, listed: false, entries: [], firstUnreadId: null });
+    expect(view(model)).toMatchObject({ positron: true, listed: false, entries: [] });
     f.on("GET", MESSAGES, page(raw));
     held.open();
     await settle();
     expect(trail()).toEqual([MESSAGES, MESSAGES, "/v1/items/" + CHAT, MESSAGES]);
     expect(view(model)).toMatchObject({ positron: true, listed: true, title: "archive-migrate" });
     expect(ids(model)).toEqual(["m-2001", "m-2002", JOHNS, "m-2004"]);
-    // The read that lists it again is no load: reading resumes by the mark the last load read.
-    expect(view(model).firstUnreadId).toBe("m-2002");
   });
 
   it("aChatNoLongerPositronIsAPersonalChatWhoseComposerIsStored", async () => {
@@ -950,16 +932,13 @@ describe("the plan's own cases", () => {
     model.forgetPositronText();
     await model.load();
     await model.loadEarlier();
-    await model.markSeen();
     await settle();
     expect(view(model) === before).toBe(true);
-    expect([before.listed, before.draft, f.requests.length, await drafts.get(CHAT), await marks.lastSeen(CHAT)]).toEqual([false, "kept", 1, "kept", null]);
+    expect([before.listed, before.draft, f.requests.length, await drafts.get(CHAT)]).toEqual([false, "kept", 1, "kept"]);
     // A store that takes no write after the pairing's end fails nothing.
     const late = await open(item("chat-handover"));
-    marks.end();
     drafts.end();
     late.typed("too late");
-    await late.markSeen();
     await settle();
     expect(view(late).draft).toBe("too late");
   });
@@ -1300,20 +1279,20 @@ describe("the fix wave's cases: a Positron chat's composer and the store of draf
 });
 
 describe("ChatModelTests.swift", () => {
-  // The model's half of it, but for the send: the bottom, the chips, the
-  // draft, the mark's own write and the load after it. The entries' half is
-  // entries.test.ts's.
+  // The model's half of it, but for the send: the bottom, the chips and the
+  // draft. The entries' half is entries.test.ts's. The Swift's lines on the
+  // first unread message, the mark's own write and the load after it are not
+  // carried any more: a chat opens at its end (J226).
   it("entriesUnreadAndBottom", async () => {
     f.on("GET", TALK_MESSAGES, page(rawMessagesOf(TALK)));
     const m = await open(item("chat-discussion"));
-    expect([view(m).entries.length, view(m).firstUnreadId, view(m).bottom, view(m).quickReplies]).toEqual([6, "m-995", { type: "doneForNow" }, ["Yes", "No"]]);
+    expect([view(m).entries.length, "firstUnreadId" in view(m), view(m).bottom, view(m).quickReplies]).toEqual([6, false, { type: "doneForNow" }, ["Yes", "No"]]);
     m.typed("Yes, migrate it.");
     expect([view(m).bottom, view(m).quickReplies]).toEqual([{ type: "send" }, []]);
     // The Swift sends it here, which empties the composer.
     m.typed("");
-    await m.markSeen();
     await m.load();
-    expect(view(m).firstUnreadId).toBeNull();
+    expect([view(m).entries.length, view(m).bottom, view(m).quickReplies]).toEqual([6, { type: "doneForNow" }, ["Yes", "No"]]);
   });
 
   // Its pane half; the pinned bars are the pinned questions' own.
@@ -1324,39 +1303,38 @@ describe("ChatModelTests.swift", () => {
 });
 
 describe("ChatModelContractTests.swift", () => {
-  // Where reading resumes
+  // Where the chat opens
 
-  it("theChatOpensAtTheFirstAgentMessageNotSeen", async () => {
+  // J226 of 2026-12-16. The Swift's `theChatOpensAtTheFirstAgentMessageNotSeen`
+  // and `markSeenNeverLowersTheMark` held where reading resumed, by the mark
+  // of the last message seen, and the mark's own write. A chat opens at its
+  // end now, whatever John has seen of it (scroll.test.ts), so the model
+  // names no such message in any view, has no call that notes the chat seen,
+  // and asks nothing of the store `marks`: a mark a browser kept from before
+  // that day is neither read nor written, across the first load and a later
+  // one.
+  it("theChatKeepsNoMarkOfWhatJohnHasSeenAndSaysNothingOfWhereItOpens", async () => {
     const served = [
       message("m-996", 996, { at: time(2) }),
       message("j-998", 998, { at: time(20), from: "john", via: "app", delivery: delivery("sent") }),
       message("m-999", 999, { at: time(21), text: null, divider: "restarted" }),
       message("m-1000", 1000, { at: time(29) }),
     ];
+    await keptSeenMark(TALK, 996);
     f.on("GET", TALK_MESSAGES, page(served));
-    const model = await open(item("chat-discussion"));
-    expect(view(model).firstUnreadId).toBe("m-996");
-    await marks.setLastSeen(TALK, 996);
+    const asked = vi.spyOn(db, "transaction");
+    const views: ChatView[] = [];
+    const model = new ChatModel(item("chat-discussion"), deps);
+    model.view.subscribe((next) => views.push(next));
     await model.load();
-    // John's message and the divider are passed over.
-    expect(view(model).firstUnreadId).toBe("m-1000");
-    await model.markSeen();
-    expect(await marks.lastSeen(TALK)).toBe(1000);
-    // Where the chat opened stands until the next load.
-    expect(view(model).firstUnreadId).toBe("m-1000");
+    expect([view(model).listed, ids(model)]).toEqual([true, ["m-996", "j-998", "m-999", "m-1000"]]);
     await model.load();
-    expect(view(model).firstUnreadId).toBeNull();
-  });
-
-  it("markSeenNeverLowersTheMark", async () => {
-    f.on("GET", TALK_MESSAGES, page([message("m-1000", 1000)]));
-    const model = await open(item("chat-discussion"));
-    await marks.setLastSeen(TALK, 5000);
-    await model.markSeen();
-    expect(await marks.lastSeen(TALK)).toBe(5000);
-    const empty = await open(item("prose-page"));
-    await empty.markSeen();
-    expect(await marks.lastSeen(PAGE)).toBeNull();
+    await settle();
+    expect(views.filter((one) => "firstUnreadId" in one)).toEqual([]);
+    expect(["markSeen" in model, "marks" in deps]).toEqual([false, false]);
+    expect(asked.mock.calls.filter((call) => JSON.stringify(call[0]).includes("marks"))).toEqual([]);
+    asked.mockRestore();
+    expect(await recordsOf("marks")).toEqual([{ seq: 996, at: T0 }]);
   });
 
   // The bottom, the chips and the live line (S7.2)
@@ -1473,15 +1451,13 @@ describe("ChatModelContractTests.swift", () => {
     snapshots.set(TALK, withheldForm(positron));
     const model = await open(positron);
     expect(view(model).entries).toEqual(shown(messages));
-    expect(view(model).firstUnreadId).toBe("m-996");
     // The copy held is whole and as new as the session's, so only the messages are fetched.
     expect(trail()).toEqual([TALK_MESSAGES]);
     model.typed("Yes");
     await settle();
     expect(await drafts.get(TALK)).toBeNull();
-    // A seq is no text: where John's reading stands is kept.
-    await model.markSeen();
-    expect(await marks.lastSeen(TALK)).toBe(1000);
+    // Nothing is kept of where John's reading stands, not even a seq (J226).
+    expect(await recordsOf("marks")).toEqual([]);
     expect(await outbox.all()).toEqual([]);
     expect(await stored()).not.toMatch(/Which constraints|Append speed|Shall I also|ingest-worker-3|Yes/);
   });
@@ -1497,7 +1473,7 @@ describe("ChatModelContractTests.swift", () => {
     model.typed("half a thought");
     model.forgetPositronText();
     expect(view(model)).toMatchObject({ title: "Positron item", listed: false, entries: [], quickReplies: [], liveLine: null, draft: "half a thought",
-      line: null, firstUnreadId: null, bottom: { type: "send" } });
+      line: null, bottom: { type: "send" } });
     mayShow = false;
     await model.load();
     expect([trail().length, view(model).listed, view(model).draft]).toEqual([2, false, "half a thought"]);
@@ -1550,7 +1526,7 @@ describe("ChatModelContractTests.swift", () => {
     model.forgetPositronText();
     held.open();
     await loading;
-    expect([f.requests.length, view(model).entries, view(model).firstUnreadId, view(model).listed]).toEqual([1, [], null, false]);
+    expect([f.requests.length, view(model).entries, view(model).listed]).toEqual([1, [], false]);
   });
 
   // But for its sends, whose strip names the chat: those lines are sending's.
