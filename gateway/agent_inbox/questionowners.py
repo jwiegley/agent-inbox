@@ -102,8 +102,8 @@ def expected(spec, answers, resolved, receipt):
         objective = proposed['objective']
         # GoalSummary uses JavaScript's first 200 UTF-16 units and a literal ellipsis.
         raw = objective.encode('utf-16-le')
-        summary = objective if len(raw) <= 400 else raw[:400].decode('utf-16-le') + '…'
-        proof.update(summary=digest(summary), auditor=answers[1]['choices'] == ['1'], objective=digest(proposed['objective']),
+        summary = raw if len(raw) <= 400 else raw[:400] + '…'.encode('utf-16-le')
+        proof.update(summary=sha256_hex(summary), auditor=answers[1]['choices'] == ['1'], objective=digest(objective),
                      contract=digest(proposed['contract']), tasks=proposed['tasks'], gate=proposed['gate'])
     else:
         proof['gate'] = data['gate']
@@ -138,7 +138,8 @@ def matches(proof, expected, message=None):
     goal = message['details'].get('goal')
     if (not isinstance(goal, dict) or not isinstance(current, dict) or not current.get('id')
             or goal.get('id') != current['id'] or goal.get('revision', 0) != current.get('revision')
-            or ('summary' in expected and digest(goal.get('objective')) != expected['summary'])
+            or ('summary' in expected and (not isinstance(goal.get('objective'), str)
+                or sha256_hex(goal['objective'].encode('utf-16-le', 'surrogatepass')) != expected['summary']))
             or not expected.get('tasks') or proof.get('tasks') != expected['tasks']
             or any(k in expected and proof.get(k) != expected[k] for k in ('objective', 'contract'))
             or any(k in expected and proof.get(k) is not expected[k] for k in ('gate', 'auditor'))):

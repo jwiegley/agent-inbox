@@ -54,6 +54,23 @@ def test_protected_decision_is_not_tool_success(corruption):
     assert not witness()
 
 
+def test_summary_split_inside_utf16_pair_does_not_change_full_objective_proof():
+    objective = 'a'*199 + '\U0001f313'
+    proposed = dict(objective=objective, contract='', tasks=bridge.digest([]), gate=False)
+    spec = dict(owner='propose_goal_draft', review=json.dumps(dict(
+        params={}, mode='new', previous=None, expected=proposed)))
+    expected = owners.expected(spec, [{'choices': ['1']}, {'choices': ['2']}], [], {})
+    goal = dict(id='fixture', revision=1, objective='a'*199+'\ud83c\u2026')
+    message = dict(details=dict(goal=goal), content=[])
+    proof = dict(outcome='created', receipt={}, previous=None, current=goal, auditor=False,
+                 gate=False, tasks=proposed['tasks'], objective=bridge.digest(objective),
+                 content=bridge.digest([]), contract=bridge.digest(''))
+    assert owners.matches(proof, expected, message)
+    assert not owners.matches(dict(proof, objective=bridge.digest('different')), expected, message)
+    goal['objective'] = 'a'*199+'\ufffd\u2026'
+    assert not owners.matches(proof, expected, message)
+
+
 def test_replacing_tasks_needs_same_incarnation_new_revision_and_reviewed_gate():
     previous = dict(id='fixture', createdAt='then', revision=9)
     after = dict(previous, revision=10)
