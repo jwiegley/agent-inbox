@@ -354,7 +354,7 @@ describe("the two sheets and the page's keys: their wiring", () => {
   it("theRootTellsTheAppWhatThePageShowsThroughTheHolderThePagesStartMade", () => {
     expect(main).toContain("const screen = new ScreenHolder();");
     expect(main).toContain("screen: () => ({ ...screen.now(), typing: holdsTypedText(document) }),");
-    expect(main).toContain("render(<App app={app} theme={theme} nav={nav} notices={notices} screen={screen} now={now} timeZone={timeZone} />, root);");
+    expect(main).toContain("render(<App app={app} theme={theme} nav={nav} notices={notices} screen={screen} now={now} timeZone={timeZone} icon={icon} />, root);");
     expect(main.indexOf("const screen = new ScreenHolder();")).toBeLessThan(main.indexOf("new InboxApp("));
     expect(main).not.toContain('route: "stream", overRoot: false');
     expect(shell).toContain("useEffect(() => screen.fill(() => screenNow(route.value, entry.value, sheetStands(inFrontNow(), over, modalNow()))), [screen, over]);");

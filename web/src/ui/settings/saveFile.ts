@@ -5,7 +5,7 @@
 // the file. Nothing is requested, and no string becomes markup. The address
 // is given back to the browser 10 s later, once the save has taken the Blob.
 //
-// This is the second and last file in which an address is set (the scan's
+// This is the second of the three files in which an address is set (the scan's
 // rule `href`, test/policy/scan.ts), and the address is one this function
 // made a line earlier: never one a session, hera or John wrote.
 

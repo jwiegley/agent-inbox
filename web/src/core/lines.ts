@@ -190,6 +190,16 @@ export function documentTitle(unread: number | null, words: string = inbox): str
   return unread !== null && unread > 0 ? "(" + unread + ") " + words : words;
 }
 
+// John's word of 2026-12-16 (J228: "I'm also not yet seeing badges ... from Firefox"): a pinned tab shows its icon and
+// never its title, so the title's count is drawn on the tab's icon too (browserIcon of ui/tabIcon.ts). What is drawn there:
+// the number itself from 1 to 99, `99+` above that, which is as much as reads at a tab's 16 pixels, and nothing (null)
+// at 0, before the first sync and for what is no count. As the title's, it is a number of rows and no word of any
+// session.
+export function iconCount(count: number | null): string | null {
+  if (count === null || !(count >= 1)) return null;
+  return count > 99 ? "99+" : String(Math.floor(count));
+}
+
 // The design, section 8 (E16).
 export const positronItem = "Positron item";
 
