@@ -1748,7 +1748,7 @@ class PiNative:
         return self._held
 
     async def record_now(self, session: Session, seen: dict | None = None,
-                         destination: str | None = None) -> tuple[Reading, list]:
+                         destination: str | None = None, *, require_held: bool = False) -> tuple[Reading, list]:
         """The Pi session `session` read now, for the gateway's own answer (`executors.native.read_now`):
         `read_record` of the file that this reader would read, after a look of its own at the session's Pi
         process where the reader has one (`readers.piheld`). A session of another host, which ssh reaches as
@@ -1761,8 +1761,10 @@ class PiNative:
         follows it. A session whose record is its directory's at both reads is read as ever, and a read that
         finds no file at all is `unknown` by its own cause, and is no read to remember."""
         if destination is not None:
-            return await self._far_now(session, seen, destination)
+            return await self._far_now(session, seen, destination, require_held=require_held)
         if self._held is None:
+            if require_held:
+                return unknown("held-unseen"), []
             return await asyncio.to_thread(read_record, self._roots, session.id)
         if not SESSION_ID.fullmatch(session.id):
             return unknown("not-a-session-id"), []
@@ -1770,7 +1772,9 @@ class PiNative:
         found = await asyncio.to_thread(self._held.find, self._roots, session.id)
         if isinstance(found, Reading):
             return found, []
-        source = self._held.source(session.id, found)
+        source = (self._held.held_source if require_held else self._held.source)(session.id, found)
+        if require_held and not source:
+            return unknown("held-unseen"), []
         if seen is not None and seen.setdefault(session.id, source) != source:
             return unknown("record-moved"), []
         return await asyncio.to_thread(read_record, self._roots, session.id, lambda roots, session_id: found)
@@ -1786,7 +1790,8 @@ class PiNative:
         await self._held.look(self._ctx, [session])
         return await asyncio.to_thread(self._held.find, self._roots, session.id)
 
-    async def _far_now(self, session: Session, seen: dict | None, destination: str) -> tuple[Reading, list[str]]:
+    async def _far_now(self, session: Session, seen: dict | None, destination: str, *,
+                       require_held: bool = False) -> tuple[Reading, list[str]]:
         """`record_now` for a session of another host: its record read in full by the reader's one command
         there, which is asked for the look where the reader has one, and judged as a round judges it, a
         contradicted copy never read (`HeldRecords.far`). What `seen` remembers of it is the Pi process's pid
@@ -1799,12 +1804,14 @@ class PiNative:
                                      max_stdout=REMOTE_OUTPUT_MOST)
         reading, tail = await asyncio.to_thread(remote_record, result, session.id)
         if self._held is None or not isinstance(result.data, dict):
-            return reading, tail
+            return (unknown("held-unseen"), []) if require_held else (reading, tail)
         part = result.data.get(session.id)
         reading = self._held.far(session.id, part, (None, None, reading))[2]
         if reading.state == "unknown":
             return reading, []
-        source = self._held.far_source(session.id, part)
+        source = self._held.far_source(session.id, part, require_held=require_held)
+        if require_held and not source:
+            return unknown("held-unseen"), []
         if seen is not None and seen.setdefault(session.id, source) != source:
             return unknown("record-moved"), []
         return reading, tail

@@ -57,13 +57,16 @@ def test_protected_decision_is_not_tool_success(corruption):
 def test_replacing_tasks_needs_same_incarnation_new_revision_and_reviewed_gate():
     previous = dict(id='fixture', createdAt='then', revision=9)
     after = dict(previous, revision=10)
-    spec = dict(owner='set_goal_tasks', review=json.dumps(dict(previous=previous, params=dict(block_completion=True))))
+    params = dict(block_completion=True, tasks=[dict(id='a', title='First'), dict(id='b', title='Second', parent_id='a')])
+    spec = dict(owner='set_goal_tasks', review=json.dumps(dict(previous=previous, params=params, gate=True)))
     expected = owners.expected(spec, [{'choices': ['1']}], [], {})
     message = dict(details=dict(goal=after), content=[dict(type='text', text='Task list set and confirmed.')])
     proof = dict(receipt={}, outcome='replaced', previous=previous, current=after, gate=True,
+                 tasks=bridge.digest([['a', 'First', None, False, [['b', 'Second', None, False, []]]]]),
                  content=bridge.digest(message['content']))
     assert owners.matches(proof, expected, message)
     assert not owners.matches(dict(proof, gate=False), expected, message)
+    assert not owners.matches(dict(proof, tasks=bridge.digest([])), expected, message)
     assert not owners.matches(proof, expected, dict(message, content=[]))
     for changed in [previous, dict(after, createdAt='elsewhere'), dict(after, id='other')]:
         assert not owners.matches(dict(proof, current=changed), expected, dict(message, details=dict(goal=changed)))

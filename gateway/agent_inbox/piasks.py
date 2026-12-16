@@ -110,6 +110,7 @@ from agent_inbox import redelivery
 from agent_inbox.clock import parse_ts
 from agent_inbox.lifecycle import reopen
 from agent_inbox.logrule import log_event
+from agent_inbox.model import broker_owned
 from agent_inbox.formsteps import Progress, read_forms
 from agent_inbox.readers import claudenative
 from agent_inbox.readers.catalog import Session
@@ -237,7 +238,7 @@ def _card_is_row(native: dict, cards: list[dict], *, standing: bool = True) -> b
     does not stand yet, `standing` false, a card that is in the stream and that a tap answers was shown first, and
     keeps the row whatever the call's item could do: no row is shown and then replaced by another that does no
     more (J91)."""
-    if not cards or (native["native"].get("tool_use_id") or "").startswith("broker:"):
+    if not cards or broker_owned(native):
         return False
     if any(card["state"] != "open" for card in cards):
         return True
@@ -687,6 +688,10 @@ class NativeAsks:
             call = json.loads(row["data"])
             if not is_native(call) or parse_ts(call["since"]) > made or not _stood_at(call, made):
                 continue
+            # A broker owns the session's sole dialog throughout this interval.
+            # Its choices live in the signed spec, never in top-level options.
+            if broker_owned(call):
+                return True
             if len(call["options"] or ()) != len(card["options"] or ()):
                 continue
             if (call["native"].get("question_index") or 0) != (card["native"].get("question_index") or 0):

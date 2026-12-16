@@ -146,7 +146,7 @@ from agent_inbox.executors import claudebox, pibox
 from agent_inbox.launch import development_env
 from agent_inbox.lifecycle import close, reopen
 from agent_inbox.logrule import READS, log_event
-from agent_inbox.model import SELECT_MANY, answer_key, answers_whole
+from agent_inbox.model import SELECT_MANY, answer_key, answers_whole, broker_owned
 from agent_inbox.formsteps import Progress, write_form
 from agent_inbox.readers import claudenative, pinative
 from agent_inbox.readers.catalog import REMOTE_TIMEOUT_S, Session
@@ -722,7 +722,8 @@ def pi_editor(screen: list[str] | None, asked: Asked) -> str | None:
 
 # The session's own record.
 
-async def read_now(ctx: Context, session: Session, destination: str | None) -> tuple[pinative.Reading, list]:
+async def read_now(ctx: Context, session: Session, destination: str | None, *,
+                   require_held: bool = False) -> tuple[pinative.Reading, list]:
     """The session's record read now: its reading and its tail's lines (`pinative.read_record`; for a Claude
     session its transcript's, `claudenative.read_record`), over ssh for a session of another host. `unknown` with
     no lines where the context has no reader to say where the records are, and where the read fails.
@@ -736,6 +737,8 @@ async def read_now(ctx: Context, session: Session, destination: str | None) -> t
     if reader is None:
         return pinative.unknown("no-reader"), []
     try:
+        if require_held:
+            return await reader.record_now(session, _RECORD_SEEN.get(), destination, require_held=True)
         if session.tool == "claude":
             return await _read_claude(ctx, session, destination)
         if session.tool == "codex":  # a Codex session's rollout, of this host alone (C8.27)
@@ -824,8 +827,7 @@ async def send_native_answer(ctx: Context, item: dict, answer: dict) -> dict:
 async def _send(ctx: Context, item: dict, answer: dict) -> dict:
     session_id = item["asker"]["session_id"]
     session = None if ctx.catalog is None or session_id is None else ctx.catalog.session(session_id)
-    if item.get("direct") or "opening" in (answer.get("form") or {}) or (
-            item["native"].get("tool_use_id") or "").startswith("broker:"):
+    if broker_owned(item) or "opening" in (answer.get("form") or {}):
         from agent_inbox.executors import direct
         return await direct.send(ctx, session, item, answer)
     if session is None:
@@ -1352,7 +1354,7 @@ def _write(ctx: Context, item_id: str, answer: dict, outcome: str, now: float, *
                            or stored["state"] != "uncertain" or not holds_answer(stored, device_id, answer_id)):
             raise ValueError("no matching uncertain Pi answer")
         if stored is not None and (late_proof or stored["state"] == "sending") and holds_answer(stored, device_id, answer_id):
-            if _kept_for_another_try(outcome, why) and device_id != GATEWAY_DEVICE:
+            if not broker_owned(stored) and _kept_for_another_try(outcome, why) and device_id != GATEWAY_DEVICE:
                 # Nothing was entered: the answer is John's still, and is tried again (C8.21)
                 receipt = redelivery.keep(ctx, stored, answer, _MISMATCH if outcome == _MISMATCH else why or "unbegun",
                                           now, n=pointer)

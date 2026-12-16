@@ -95,6 +95,11 @@ def answer_key(answer: dict | None) -> str | None:
     return ", ".join(choices) if choices else answer.get("choice")
 
 
+def broker_owned(item: dict) -> bool:
+    """Ownership survives losing the live editor, even in the middle of a hold."""
+    return bool(item.get("direct")) or ((item.get("native") or {}).get("tool_use_id") or "").startswith("broker:")
+
+
 def answers_whole(item: dict) -> bool:
     """Whether the answer that `item` holds is the one write that answers its form whole (C8.30): an answer of the
     app's to a form, which names no option and carries no word. Its answers are its write's own, kept with the

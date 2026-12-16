@@ -14,6 +14,14 @@ BOUND = dict(v=1, host='fixture', deck='ab-1', session='session', entry='assista
              owner='ask_user', call='tool-1', opening='1'*32, revision=1, digest=bridge.digest(SPEC))
 
 
+def test_all_private_is_an_empty_listing_not_stale_public_authority():
+    from agent_inbox.readers.catalog import _listing
+    row = dict(id='ab-123', title='public', tool='pi')
+    assert row['id'] in _listing([row], 'hera', None)
+    assert _listing([{**row, 'title': 'private Huquq'}], 'hera', None) == {}
+    assert _listing([{}], 'hera', None) is None
+
+
 def test_protocol_vectors():
     assert bridge.digest(SPEC) == 'b97bc89a1536f4e1823b49fae5940e14c0f91fafe08456b3e80e971d6200144f'
     assert bridge.digest(ANSWERS) == '75124965ca64a033707afbbbde3f450b87cbab03e1061e0596d9767f007bf098'

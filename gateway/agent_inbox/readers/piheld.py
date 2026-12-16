@@ -346,6 +346,16 @@ class HeldRecords:
         self._said[session_id] = code
         return found
 
+    def held_source(self, session_id: str, found: tuple) -> tuple | None:
+        """Positive process and file proof, even when the held file is the directory default."""
+        pid, paths = self._looked.get(session_id, ("", ()))
+        info = found[1]
+        if pid and len(paths) == 1:
+            opened = _listed(paths[0])
+            if opened is not None and os.path.samestat(info, opened):
+                return pid, info.st_dev, info.st_ino
+        return None
+
     def source(self, session_id: str, found: object) -> tuple | None:
         """Which process and which file `found`, the last choice of `find`'s for the session, is, where it is
         the file that the session's Pi holds open and not its directory's: the process's pid, and the file's
@@ -385,11 +395,11 @@ class HeldRecords:
             return self._say(session_id, HELD + "unseen", (None, None, unknown(HELD + "unseen")))
         return self._say(session_id, STANDARD, found)
 
-    def far_source(self, session_id: str, part: object) -> tuple | None:
+    def far_source(self, session_id: str, part: object, *, require_held: bool = False) -> tuple | None:
         """Which process and which file a remote's `part` of the session is of, where the look says that it is
         the file that the session's Pi holds open there: the process's pid and the file's whole name. None for
         the directory's file, and for a part out of that form."""
-        if not isinstance(part, dict) or part.get("look") != "held":
+        if not isinstance(part, dict) or part.get("look") not in (("held", "dir") if require_held else ("held",)):
             return None
         pid, name = part.get("pid"), pinative._strings(part.get("file"))
         if not isinstance(pid, str) or not pid.isascii() or not pid.isdigit() or name is None or len(name) != 1:

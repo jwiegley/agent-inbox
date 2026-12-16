@@ -35,6 +35,14 @@ async def permit(ctx, session):
         except (OSError, TimeoutError, ValueError):
             ready = False
         yield ready
+        if ready and proc.returncode is None:
+            # Only normal return from the dispatcher releases the host's durable
+            # writer fence. Cancellation, EOF and loss of SSH must fail closed.
+            try:
+                proc.stdin.write(b'!')
+                await proc.stdin.drain()
+            except (OSError, RuntimeError):
+                pass
     finally:
         if proc:
             proc.stdin.close()

@@ -53,6 +53,22 @@ def agrees(call, spec):
         return False
 
 
+def task_shape(tasks):
+    """Canonical structural projection of the flat input, in sibling order."""
+    groups = {}
+    for task in tasks:
+        groups.setdefault((task.get('parent_id') or '').strip(), []).append(task)
+
+    def children(parent):
+        return [[t['id'].strip(), t['title'].strip(), (t.get('verification_contract') or '').strip() or None,
+                 t.get('lightweight_subtasks') is True, children(t['id'].strip())] for t in groups.pop(parent, [])]
+
+    shape = children('')
+    if groups:
+        raise ValueError('unreachable task')
+    return shape
+
+
 def expected(spec, answers, resolved, receipt):
     """Persist hashes only. Verify the chosen action, not just possession of a receipt."""
     owner = spec['owner']
@@ -78,10 +94,26 @@ def expected(spec, answers, resolved, receipt):
               if draft else ('replaced', 'kept'))[index]
     proof = {'decision': digest([receipt, action]), 'previous': digest(data['previous']),
              'call': digest([owner, data['params']])}
-    if draft and not index:
-        proof['auditor'] = answers[1]['choices'] == ['1']
-    if not index and 'block_completion' in data['params']:
-        proof['gate'] = data['params']['block_completion']
+    if index:
+        return proof
+    params = data['params']
+    if draft:
+        proposed = data['expected']
+        objective = proposed['objective']
+        # GoalSummary uses JavaScript's first 200 UTF-16 units and a literal ellipsis.
+        raw = objective.encode('utf-16-le')
+        summary = objective if len(raw) <= 400 else raw[:400].decode('utf-16-le') + '…'
+        proof.update(summary=digest(summary), auditor=answers[1]['choices'] == ['1'], objective=digest(proposed['objective']),
+                     contract=digest(proposed['contract']), tasks=proposed['tasks'], gate=proposed['gate'])
+    else:
+        proof['gate'] = data['gate']
+    if 'tasks' in params:
+        tasks = digest(task_shape(params['tasks']))
+        if draft and tasks != proof['tasks']:
+            raise ValueError('different proposed tasks')
+        proof['tasks'] = tasks
+    if 'block_completion' in params and params.get('tasks') and params['block_completion'] is not proof['gate']:
+        raise ValueError('different proposed gate')
     return proof
 
 
@@ -106,6 +138,9 @@ def matches(proof, expected, message=None):
     goal = message['details'].get('goal')
     if (not isinstance(goal, dict) or not isinstance(current, dict) or not current.get('id')
             or goal.get('id') != current['id'] or goal.get('revision', 0) != current.get('revision')
+            or ('summary' in expected and digest(goal.get('objective')) != expected['summary'])
+            or not expected.get('tasks') or proof.get('tasks') != expected['tasks']
+            or any(k in expected and proof.get(k) != expected[k] for k in ('objective', 'contract'))
             or any(k in expected and proof.get(k) is not expected[k] for k in ('gate', 'auditor'))):
         return False
     if action == 'created':

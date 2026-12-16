@@ -5,6 +5,7 @@ import json
 from agent_inbox import questionbridge as bridge
 from agent_inbox.executors import native
 from agent_inbox.model import display_digest
+from agent_inbox.readers.catalog import REMOTE_PERIOD_S, STALE_AFTER_S
 from agent_inbox.shape.piask import native_id
 from agent_inbox.store import get_item, meta_get, txn
 
@@ -13,6 +14,16 @@ def destination(ctx, session):
     if (not session or session.tool != 'pi' or not session.title or 'huquq' in session.title.casefold()
             or session.host not in ctx.question_hosts or session.archived or native.pinative.halted(session)):
         raise ValueError('ineligible')
+    current = ctx.catalog.session(session.id)
+    if (not current or current.host != session.host or current.tool != session.tool or current.title != session.title
+            or current.tmux_session != session.tmux_session or current.tmux_socket != session.tmux_socket
+            or current.archived or native.pinative.halted(current)):
+        raise ValueError('changed destination')
+    host_state = ctx.catalog.hosts().get(session.host)
+    age_limit = STALE_AFTER_S if session.host == native.HERA else 3 * REMOTE_PERIOD_S
+    if (not host_state or not host_state.reachable or host_state.listed_at is None
+            or ctx.clock.now() - host_state.listed_at > age_limit):
+        raise ValueError('stale authorization')
     if session.host == native.HERA:
         return None
     host = ctx.catalog.destination(session.host)
@@ -35,7 +46,7 @@ async def reconcile(ctx):
     for row in rows:
         item = json.loads(row['data'])
         answer = item.get('answer')
-        if not answer or not answer.get('answer_id'):
+        if not isinstance(answer, dict) or not answer.get('answer_id'):
             continue
         try:
             writer, answer_id = answer['device_id'], answer['answer_id']
@@ -48,7 +59,9 @@ async def reconcile(ctx):
             if session.host != item['asker']['host'] or attempt['v'] != 1:
                 continue
             async with ctx.locks.lock(session.id):
-                _, lines = await native.read_now(ctx, session, host)
+                if destination(ctx, session) != host:
+                    continue
+                _, lines = await native.read_now(ctx, session, host, require_held=True)
                 opening = item['direct']['opening']
                 bound = next((e['data'] for e in bridge.ancestry(lines) if e.get('type') == 'custom'
                               and e.get('customType') == bridge.OPEN and bridge.binding(e.get('data'))
@@ -81,7 +94,7 @@ async def send(ctx, session, item: dict, answer: dict) -> dict:
             host = destination(ctx, session)
             if session.host != item['asker']['host']:
                 return settle(native._GONE)
-            reading, lines = await native.read_now(ctx, session, host)
+            reading, lines = await native.read_now(ctx, session, host, require_held=True)
             bound = bridge.active(lines, session.id, session.host)
             if (reading.state != 'pending' or not bound or reading.asked.call_id != bound['call']
                     or (bound['owner'] == 'warden' and session.host not in ctx.warden_question_hosts)
@@ -97,9 +110,11 @@ async def send(ctx, session, item: dict, answer: dict) -> dict:
                 return native._kept(ctx.db, writer, answer_id)
             stored = get_item(ctx.db, item_id)
             display = display_digest(stored)
-            if (display != item['display_digest'] or destination(ctx, ctx.catalog.session(session.id)) != host
-                    or ctx.switches.target_paused(session.id, ctx.clock.now())):
-                return settle(native._GONE)
+            now = ctx.clock.now()
+            if (display != item['display_digest'] or destination(ctx, session) != host
+                    or ctx.switches.target_paused(session.id, now) or ctx.holds.write_refusal(writer, now)
+                    or (bound['owner'] == 'warden' and session.host not in ctx.warden_question_hosts)):
+                return settle(native._NOT_SENT)
             with txn(ctx.db):
                 if meta_get(ctx.db, 'pi_attempt:' + bridge.digest([writer, answer_id])) is not None:
                     return settle(native._UNCERTAIN)
@@ -121,9 +136,9 @@ async def send(ctx, session, item: dict, answer: dict) -> dict:
                     if asyncio.get_running_loop().time() >= until:
                         break
                     await asyncio.sleep(native.CONFIRM_EVERY_S)
-                if destination(ctx, ctx.catalog.session(session.id)) != host:
+                if destination(ctx, session) != host:
                     break
-                _, lines = await native.read_now(ctx, session, host)
+                _, lines = await native.read_now(ctx, session, host, require_held=True)
                 if bridge.witness(lines, bound, row['expected']):
                     return settle(native._ANSWERED)
         except (ValueError, TypeError, KeyError, OSError, RecursionError):

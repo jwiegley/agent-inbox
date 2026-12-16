@@ -150,7 +150,22 @@ def test_original_tool_settles_without_keys(managed_pane, params, answers):
     pane.wait(lambda: any('Noted.' in s for s in pane.screen()), 'next model response')
 
 
-@pytest.mark.parametrize('case', ['ok', 'lost-ack', 'late-record', 'undo', 'lost-race'])
+def held_reader(gateway):
+    from agent_inbox.readers.piheld import HeldRecords
+    from agent_inbox.readers.run import run_text
+
+    async def look(argv, **kwargs):
+        assert 'send-keys' not in argv
+        return await run_text(argv, **kwargs)
+
+    gateway.ctx.pinative._held = HeldRecords()
+    gateway.ctx.run_text = look
+    return gateway
+
+
+@pytest.mark.parametrize('case', ['ok', 'lost-ack', 'late-record', 'undo', 'lost-race', 'restart-held',
+                                  'restart-before-call', 'restart-after-call', 'lost-transport', 'stale-client',
+                                  'rediscovery', 'two-devices', 'expired', 'record-unavailable'])
 def test_signed_hold_to_pi_and_back(tmp_path, managed_pane, case, monkeypatch):
     import uuid
     from agent_inbox.clock import ts
@@ -160,35 +175,104 @@ def test_signed_hold_to_pi_and_back(tmp_path, managed_pane, case, monkeypatch):
     from tests.test_form_submit import post, receipt
 
     pane, helper = managed_pane
-    gateway = Whole(tmp_path/'gateway', pane, pane.env['TMUX_TMPDIR'])
+    gateway = held_reader(Whole(tmp_path/'gateway', pane, pane.env['TMUX_TMPDIR']))
     ctx = gateway.ctx
     ctx.question_hosts = frozenset({'hera'})
     calls = []
+    item = None
+    unavailable = case == 'rediscovery'
+    if case.startswith('restart-'):
+        restarted = held_reader(Whole(tmp_path/'restart', pane, pane.env['TMUX_TMPDIR'])).ctx
+        restarted.question_hosts = ctx.question_hosts
 
     async def run(argv, **kwargs):
         assert argv == ['pi-question-client']
         op = json.loads(kwargs['stdin'])['op']
         calls.append(op)
+        if unavailable or (case == 'lost-transport' and op == 'submit'):
+            from agent_inbox.readers.run import RunResult
+            return RunResult(255, None, 0, '', False)
+        # Preserve the exact committed state at the cut, without unwinding an exception
+        # through the executor (which could otherwise write a spurious outcome).
+        if case == 'restart-before-call' and item and op == 'describe' and get_item(ctx.db, item['id'])['state'] == 'sending':
+            ctx.db.backup(restarted.db)
         reply = await run_json([helper], **kwargs)
+        if case == 'restart-after-call' and op == 'submit':
+            ctx.db.backup(restarted.db)
         if case == 'lost-ack' and op == 'submit':
             from agent_inbox.readers.run import RunResult
             return RunResult(None, None, 0, '', True)
         return reply
 
     ctx.run = run
-    pane.arm(('ask_user', {'question': 'Pick one fixture', 'options': [{'title': 'Alpha'}, {'title': 'Beta'}]}))
+    params = {'question': 'Pick one fixture', 'options': [{'title': 'Alpha'}, {'title': 'Beta'}]}
+    if case == 'expired':
+        params['timeout'] = 4000
+    pane.arm(('ask_user', params))
     pane.say('Ask the fixture question')
     pane.wait(lambda: opening(pane), 'broker opening', within=12)
     gateway.rounds()
     assert not gateway.seen
     item, = open_items(ctx.db)
+    if case == 'rediscovery':
+        assert 'direct' not in item and item['marks']['needs_pane']
+        unavailable = False
+        gateway.rounds()
+        recovered, = open_items(ctx.db)
+        assert recovered['id'] == item['id'] and recovered['direct'] and not recovered['marks']['needs_pane']
+        unavailable = True
+        gateway.rounds()
+        disabled, = open_items(ctx.db)
+        assert disabled['id'] == item['id'] and 'direct' not in disabled and disabled['marks']['needs_pane']
+        assert 'submit' not in calls and not gateway.seen
+        return
     assert item['direct']['spec']['questions'][0]['question'] == 'Pick one fixture'
     body = dict(answer_id=str(uuid.uuid4()), given_at=ts(ctx.clock.now()), hold_ms=HOLD_MS,
                 outbox=False, path='screen', display_digest=item['display_digest'], choice=None, condition=None,
                 form=dict(v=1, opening=item['direct']['opening'], answers=[{'choices': ['2']}]))
+    if case == 'stale-client':
+        legacy = {**body, 'choice': '1'}
+        del legacy['form']
+        for bad in (legacy, {**body, 'form': {**body['form'], 'opening': '0'*64}},
+                    {**body, 'display_digest': '1'*64}):
+            assert post(ctx, item['id'], {**bad, 'answer_id': str(uuid.uuid4())})[0] in (400, 409, 422)
+        assert 'submit' not in calls and not gateway.seen and not pane.results('ask_user')
+        return
     status, response = post(ctx, item['id'], body)
     assert status == 202 and response['receipt']['state'] == 'held', response
     assert pane.results('ask_user') == [] and 'submit' not in calls
+    if case == 'two-devices':
+        from agent_inbox.api.app import build_app
+        from tests.helpers import client_for, enrol, signed
+        other = enrol(ctx, sig=2)
+
+        async def competing():
+            async with client_for(build_app(ctx)) as client:
+                for answer_id in (body['answer_id'], str(uuid.uuid4())):
+                    rival = {**body, 'answer_id': answer_id,
+                             'form': {**body['form'], 'answers': [{'choices': ['1']}]}}
+                    reply = await signed(client, 'POST', f"/v1/items/{item['id']}/answer", body=canonical_json(rival),
+                                         keyid=other + '.sig', scalar=2, created=int(ctx.clock.now()))
+                    assert reply.status == 409, await reply.json()
+                    await reply.read()
+        asyncio.run(competing())
+        assert 'submit' not in calls and not pane.results('ask_user')
+    if case == 'expired':
+        pane.wait(lambda: pane.results('ask_user'), 'terminal timeout', within=8)
+    if case == 'record-unavailable':
+        from agent_inbox.readers import piheld
+
+        async def missing(*args):
+            return {}, 'lsof'
+        monkeypatch.setattr(piheld, 'look', missing)
+    if case == 'restart-held':
+        ctx.db.backup(restarted.db)
+        restarted.answer_id = ctx.answer_id
+        assert restarted.holds.drop_pending_at_start(ctx.clock.now()) == 1
+        assert receipt(restarted)['code'] == 'restart'
+        assert get_item(restarted.db, item['id'])['state'] == 'open'
+        assert 'submit' not in calls
+        return
     if case == 'undo':
         ctx.holds.cancel(response['hold_id'], ctx.device, ctx.clock.now())
         asyncio.run(ctx.holds.tick(ctx.clock.now() + 15))
@@ -197,11 +281,50 @@ def test_signed_hold_to_pi_and_back(tmp_path, managed_pane, case, monkeypatch):
     if case == 'lost-race':
         pane.tmux('send-keys', '-t', f'={NAME}:', 'Enter')
         pane.wait(lambda: pane.results('ask_user'), 'terminal answer')
-    if case == 'late-record':
+    if case in ('late-record', 'lost-transport'):
         from agent_inbox.executors import direct, native
         monkeypatch.setattr(native, 'CONFIRM_READS_MOST', 0)
     assert gateway.due() == []
-    if case == 'lost-race':
+    if case == 'lost-transport':
+        assert receipt(ctx)['state'] == 'uncertain'
+        asyncio.run(direct.reconcile(ctx))
+        assert post(ctx, item['id'], body)[1]['replayed']
+        assert calls.count('submit') == 1 and not pane.results('ask_user')
+        return
+    if case.startswith('restart-'):
+        from agent_inbox import audit, server
+        from agent_inbox.executors import direct
+        restarted.answer_id, restarted.device = ctx.answer_id, ctx.device
+        restarted.run = run
+        assert get_item(restarted.db, item['id'])['state'] == 'sending'
+        server._settle_native_answers(restarted, ctx.clock.now())
+        if case == 'restart-before-call':
+            assert receipt(restarted)['state'] == 'refused'
+            assert get_item(restarted.db, item['id'])['state'] == 'open'
+            return
+        assert receipt(restarted)['state'] == 'uncertain'
+        asyncio.run(direct.reconcile(restarted))
+        assert receipt(restarted)['state'] == 'recorded'
+        assert audit.verify_chain(restarted.db)[0]
+        assert calls.count('submit') == 1
+        prior = os.environ.get('AGENT_INBOX_ROLLBACK_LIB')
+        if prior:
+            # Open this populated store with the previous gateway, never production state.
+            restarted.db.close()
+            subprocess.run([sys.executable, '-I', '-c', '''
+import sys
+sys.path.insert(0, sys.argv[1])
+from agent_inbox import audit, store
+from agent_inbox.receipts import kept_receipt
+db = store.open_store(sys.argv[2])
+assert store.get_item(db, sys.argv[3])['state'] == 'answered'
+assert kept_receipt(db, *sys.argv[4:6])['state'] == 'recorded'
+assert audit.verify_chain(db)[0]
+assert db.execute('PRAGMA integrity_check').fetchone()[0] == 'ok'
+db.close()
+''', prior, str(restarted.cfg.store_path), item['id'], ctx.device, ctx.answer_id], check=True)
+        return
+    if case in ('lost-race', 'expired', 'record-unavailable'):
         assert receipt(ctx)['state'] == 'refused' and 'submit' not in calls
         return
     if case == 'late-record':
@@ -225,6 +348,8 @@ def test_signed_hold_to_pi_and_back(tmp_path, managed_pane, case, monkeypatch):
     ('warden', 'bash', [{'choices': ['1']}], 'allowed'),
     ('warden', 'bash', [{'choices': ['2']}], 'denied'),
     ('warden', 'bash', [{'choices': ['1']}], 'failed'),
+    ('warden', 'bash', [{'choices': ['1']}], 'disabled'),
+    ('warden', 'bash', [{'choices': ['1']}], 'revoked'),
 ], indirect=['managed_pane'])
 def test_owner_round_trip(managed_pane, tmp_path, name, picks, outcome):
     import uuid
@@ -235,7 +360,7 @@ def test_owner_round_trip(managed_pane, tmp_path, name, picks, outcome):
     from tests.test_form_submit import post, receipt
 
     pane, helper = managed_pane
-    gateway = Whole(tmp_path/'gateway', pane, pane.env['TMUX_TMPDIR'])
+    gateway = held_reader(Whole(tmp_path/'gateway', pane, pane.env['TMUX_TMPDIR']))
     ctx = gateway.ctx
     ctx.question_hosts = ctx.warden_question_hosts = frozenset({'hera'})
     calls = []
@@ -243,9 +368,17 @@ def test_owner_round_trip(managed_pane, tmp_path, name, picks, outcome):
     async def run(argv, **kwargs):
         assert argv == ['pi-question-client']
         calls.append(json.loads(kwargs['stdin'])['op'])
-        return await run_json([helper], **kwargs)
+        reply = await run_json([helper], **kwargs)
+        if armed and calls[-1] == 'describe':
+            if outcome == 'disabled':
+                from agent_inbox.limits import make_kill_switch
+                assert make_kill_switch(ctx.cfg)
+            if outcome == 'revoked':
+                ctx.db.execute("UPDATE devices SET state='revoked' WHERE device_id=?", (ctx.device,))
+        return reply
 
     ctx.run = run
+    armed = False
     task = dict(tasks=[dict(id='fixture', title='Tidy notes')], block_completion=True)
     prompt = '/goal Tidy the fixture notes'
     if name == 'bash':
@@ -276,7 +409,12 @@ def test_owner_round_trip(managed_pane, tmp_path, name, picks, outcome):
                 form=dict(v=1, opening=item['direct']['opening'], answers=picks))
     status, response = post(ctx, item['id'], body)
     assert status == 202 and response['receipt']['state'] == 'held', response
+    armed = True
     assert gateway.due() == []
+    if outcome in ('disabled', 'revoked'):
+        assert receipt(ctx)['state'] == 'refused'
+        assert 'submit' not in calls and not (pane.base/'proj/question_fixture').exists()
+        return
     pane.wait(lambda: pane.results(name), 'tool result', within=12)
     entries = bridge.ancestry(tail(pane))
     message = next(e['message'] for e in entries if e.get('message', {}).get('role') == 'toolResult')
