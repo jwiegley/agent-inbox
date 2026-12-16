@@ -1,5 +1,8 @@
 """A real Pi in the disposable web fixture fleet, with a scripted provider."""
+import dataclasses
+import hashlib
 import json
+import sqlite3
 import os
 import shlex
 import shutil
@@ -18,6 +21,10 @@ def main(state: Path, action: str):
     cfg = load_config('dev', state)
     fleet._development(cfg)
     assert cfg.tmux_tmpdir == state/'tmux' and cfg.tmux_tmpdir.is_dir()
+    # Each invocation is a standalone fixture process. Reuse the development
+    # fleet's Pi lifecycle, but not the host-wide lease of a concurrent goal run.
+    identity = hashlib.sha256(os.fsencode(state)).hexdigest()[:8] + '-1794100000'
+    fleet.GOAL_DRAFT = dataclasses.replace(fleet.GOAL_DRAFT, id=identity)
     fixture = fleet.GOAL_DRAFT
     target = fleet._target(fixture)
     doc = fleet._fleet_doc(cfg)
@@ -25,7 +32,7 @@ def main(state: Path, action: str):
     if action == 'stop':
         fleet.end_goal_draft(cfg)
         return
-    if action == 'result':
+    if action in ('result', 'privacy'):
         record, = directory.glob('*.jsonl')
         entries = [json.loads(line) for line in record.read_bytes().split(b'\n')[:-1]]
         messages = [e['message'] for e in entries if e.get('message', {}).get('role') == 'toolResult']
@@ -33,6 +40,20 @@ def main(state: Path, action: str):
             return
         assert len(messages) == 1 and messages[0]['details'].get('inbox')
         assert any(e.get('customType') == CLOSE for e in entries)
+        if action == 'privacy':
+            from agent_inbox.questionbridge import digest
+            from agent_inbox.shape.piask import native_id
+            item_id = native_id(identity, 'broker:' + digest(messages[0]['details']['inbox']['binding']))
+            with sqlite3.connect(cfg.store_path.as_uri() + '?mode=ro', uri=True) as db:
+                status = db.execute("SELECT a.state, i.positron FROM answers a JOIN items i ON a.target=i.id "
+                                    "WHERE i.id=?", (item_id,)).fetchall()
+                if status != [('recorded', 1)]:
+                    return
+                for table in ('answers', 'audit', 'ha_queue', 'notifications'):
+                    assert all('private-probe-' not in str(row) for row in db.execute(f'SELECT * FROM {table}')), table
+            assert b'private-probe-' not in (state/'gateway.log').read_bytes()
+            print('recorded and withheld')
+            return
         print(messages[0]['content'][0]['text'])
         return
     assert not fleet._goal_runs(cfg) and not any(s['id'] == fixture.id for s in doc['sessions'])
@@ -47,10 +68,14 @@ def main(state: Path, action: str):
     row = dict(id=fixture.id, title=fixture.title, path=str(state/'fleet'), group=fixture.group, tool='pi',
                status='running', tmux_session=target, last_activity_at=at, viewers=[], profile='default')
     deck = temp/'agent-deck'
+    if action == 'private':
+        row['group'] = 'Positron'
     deck.write_text('#!/bin/sh\necho '+shlex.quote(json.dumps(row))+'\n')
     deck.chmod(0o700)
     params = {'question': 'Pick a sample', 'options': [{'title': 'Alpha'}, {'title': 'Beta'}], 'allowFreeform': False}
-    if action == 'mixed':
+    if action == 'private':
+        params['question'] = 'Pick a sample private-probe-prompt'
+    if action in ('mixed', 'private'):
         params = {'questions': [{**params, 'allowMultiple': True}, {'question': 'Sample notes'}], 'allowComment': True}
     (temp/'script').write_text(json.dumps({'queue': [{'call': {'name': 'ask_user', 'args': params}}]}))
     keep = dict(HOME=str(temp), PATH=str(temp)+os.pathsep+os.environ['PATH'], TMUX_TMPDIR=str(cfg.tmux_tmpdir),
