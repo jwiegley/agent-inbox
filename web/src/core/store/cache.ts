@@ -147,6 +147,7 @@ export function cachedForm(item: Item): Item | null {
   if (item.stream === null) return null;
   const kept = item.positron ? withheldForm(item) : { ...item };
   kept.context = null;
+  delete kept.direct;
   kept.context_format = null;
   // Nor the context of any question of a form that says all its questions (C8.30): a context is the one item's fetch's, and is kept nowhere.
   if (kept.form !== null && kept.form.questions !== null)

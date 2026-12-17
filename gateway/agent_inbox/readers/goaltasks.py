@@ -5,8 +5,8 @@ pages, each held to what the item showed).
 
 **Why they are read.** The review's text is the goal's completion gate, the goal's own tasks with their progress,
 a blank line, the proposed gate and the proposed tasks. The call says the proposal; the goal's own tasks are in
-no call. But every result of one of pi-goal-x's own tools carries the goal as the tool left it, its task list
-with it (`details.goal.taskList`), and a goal just made has none. So where the record's newest word of the goal
+no call. Older goal results carried the task list (`details.goal.taskList`); newer summaries omit it.
+A managed legacy dialog can instead supply the current list at the start of its review. So where the record's newest word of the goal
 is such a one, the whole review can be rendered here as the tool renders it (`readers.goaldialogs`).
 
 **What says them**, each an entry of the record, the newest deciding (`OwnTasks`):
@@ -14,6 +14,7 @@ is such a one, the whole review can be rendered here as the tool renders it (`re
 - **the result of one of pi-goal-x's tools** (`readers.goalstate.TOOLS`) whose `details` are of version 3, or of
   none, and hold a `goal` that names itself: its `taskList`, the tasks with each one's status, evidence and
   reason, and `blockCompletion`; no `taskList`, a goal with no task and no gate.
+- **a legacy review entry** (`pi-goal-review.v1`) for the same goal: its task list as shown at the dialog;
 - **a focus entry** (`pi-goal-focus`) with the reason `created`: the goal that it names was just made, and has
   no task until a tool's result says otherwise.
 
@@ -164,6 +165,12 @@ class OwnTasks:
                 goal = details.get("goal") if isinstance(details, dict) and details.get("version", 3) == 3 else None
                 self._goal = self._named(goal.get("id")) if isinstance(goal, dict) else None
                 self._list = goal.get("taskList") if self._goal is not None else None
+        elif kind == "custom" and entry.get("customType") == "pi-goal-review.v1":
+            data = entry.get("data")
+            if isinstance(data, dict) and self._goal and data.get("goalId") == self._goal:
+                self._list = data.get("taskList")
+            else:
+                self._goal = None
         elif kind == "custom_message" and entry.get("customType") == goalstate.EVENT:
             details = entry.get("details")
             self._same(details.get("goalId") if isinstance(details, dict) else None)

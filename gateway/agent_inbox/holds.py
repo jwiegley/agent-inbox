@@ -71,6 +71,7 @@ from agent_inbox.context import Context
 from agent_inbox.ids import new_uuid
 from agent_inbox.lifecycle import close, reopen, stream_of
 from agent_inbox.logrule import log_event
+from agent_inbox.model import broker_owned
 from agent_inbox.pairing import roster
 from agent_inbox.receipts import holds_answer, new_receipt, record_receipt, with_receipt
 from agent_inbox.shape import escapes
@@ -370,16 +371,19 @@ class Holds:
         each refuses every write (§13.10), the path that an op's applier takes being the applier's own to check, as the
         router executor checks the router's; and `not_sent` for an op that no applier takes, logged as
         `holds.no_applier`, since it can take no effect (the coordinator's ruling on Task 29)."""
-        if self._revoked(row["device_id"]):
-            return "revoked"
-        try:
-            self.ctx.switches.check_writes(now)
-        except GatewayError:
-            return "not_sent"
+        refusal = self.write_refusal(row["device_id"], now)
+        if refusal:
+            return refusal
         if row["op"] not in HOLD_APPLIERS:
             log_event("holds.no_applier", hold=row["hold_id"], op=row["op"])
             return "not_sent"
         return None
+
+    def write_refusal(self, device_id: str, now: float) -> str | None:
+        """Recheck the roster and global switches after any wait before dispatch."""
+        if self._revoked(device_id):
+            return "revoked"
+        return "not_sent" if self._switched_off(now) else None
 
     def _switched_off(self, now: float) -> str | None:
         """The code under which every write is refused at `now`, the kill switch's or the breaker's (§13.10); None
@@ -650,7 +654,8 @@ class Holds:
         answer_kept = False
         for item in items_by_ids(db, [row["target"], *(_targets(row) or ())]):
             out = item
-            if kept is not None and row["op"] in redelivery.OPS and item["state"] == "held" \
+            # A direct opening requires a fresh device decision after an unsent hold is dropped.
+            if kept is not None and not broker_owned(item) and row["op"] in redelivery.OPS and item["state"] == "held" \
                     and self._holds(row, item) and holds_answer(item, row["device_id"], row["answer_id"]):
                 redelivery.keep(self.ctx, item, {"device_id": row["device_id"], "answer_id": row["answer_id"],
                                                  "hold_id": row["hold_id"]}, kept, now)

@@ -39,7 +39,9 @@ the answer that was not delivered (`notify.compose`). None again while the quest
 
 What is kept is in the store's `meta` (WAITS), by the item's id, ids and codes and the cause's line, never a word
 of a question or of an answer, so that a restart goes on with it. A wait that a start finds past its window is
-given one try more before it ends. Each failed try is one `answer-wait` record and one `answer.retry` line of the
+given one try more before it ends, except for direct Pi questions. Only a read-only preflight failure
+keeps those, and never beyond the original window. Expiry or refusal erases the answer and requires
+a new review, not a Redeliver notice. Each failed try is one `answer-wait` record and one `answer.retry` line of the
 log, by its cause; the end of the tries is `answer-undelivered` and `answer.undelivered`.
 
 Unchanged: an Undo inside the hold takes the answer back; an outcome that is uncertain, Enter sent and nothing
@@ -57,7 +59,7 @@ from agent_inbox.lifecycle import close, delivering, reopen, stream_of
 from agent_inbox.logrule import log_event
 from agent_inbox.receipts import forget_words, holds_answer, new_receipt, record_receipt, with_receipt
 from agent_inbox.shape import escapes
-from agent_inbox.model import answer_key, answers_whole
+from agent_inbox.model import answer_key, answers_whole, broker_owned
 from agent_inbox.shape.pages import shape_pipe
 from agent_inbox.store import get_item, meta_get, meta_set, put_item, txn
 from agent_inbox.vocab import (FORM_KEY, FORM_LINES, NOT_DELIVERED, NOT_DELIVERED_FINAL, NOT_DELIVERED_PLAIN,
@@ -163,6 +165,19 @@ def keep(ctx: "Context", item: dict, answer: dict, cause: str, now: float, *, n:
             "tries": tries, "first_at": first, "next_at": now + delay, "cause": cause, "reason": reason,
             "notice": None}
     ended = cause in NOT_DELIVERED_FINAL or now + delay > first + WINDOW_S
+    if broker_owned(item) and (ended or cause != "no_record"):
+        # The direct owner never accepts a renewed window from a notice.
+        # Refusal is terminal for this answer, not for the live question.
+        _save(db, waits)
+        if kept:
+            _clear(ctx, kept.get("notice"), now)
+        receipt = new_receipt("refused", "not_sent", RECEIPTS[("refused", "not_sent")], now)
+        out = reopen(item, returned=item["marks"]["returned"])
+        put_item(db, with_receipt(out, device_id, answer_id, receipt), now, ctx.tag_key)
+        record_receipt(db, device_id, answer_id, receipt)
+        append_audit(db, audit_body(AUDIT_END, now, device_id=device_id, answer_id=answer_id,
+                                    target=item["id"], reason=cause, tries=tries), now)
+        return receipt
     if ended:
         out = close(item, "undelivered", "not_delivered", now, tz, reason=reason)
         out["answer"].update(hold_id=None, due_at=None)
@@ -306,6 +321,8 @@ def redeliver(ctx: "Context", notice_id: str, sig: dict, now: float) -> dict:
     `{"item_id", "state": "delivering"}`."""
     with txn(ctx.db):
         item_id, wait, item = _of_notice(ctx, notice_id)
+        if broker_owned(item):
+            raise GatewayError("item_changed")
         device_id, answer_id = wait["device_id"], wait["answer_id"]
         waits = read_waits(ctx.db)
         waits[item_id] = {**wait, "tries": 0, "first_at": now, "next_at": now, "notice": None}
@@ -359,6 +376,19 @@ class Redelivery:
                 if not held or item["state"] not in (*_KEPT, "sending"):
                     _let_go(self.ctx, item_id, wait, item, now)
                     continue
+                if broker_owned(item) and item["state"] in _KEPT:
+                    if (item["state"] == "undelivered" or wait["cause"] != "no_record"
+                            or now >= wait["first_at"] + WINDOW_S):
+                        with txn(db):
+                            keep(self.ctx, item, wait, "not_sent", now)
+                        self.ctx.bus.notify()
+                        continue
+                    # The remote catalog is populated asynchronously after restart.
+                    # No first listing is not a negative listing.
+                    host = item["asker"]["host"]
+                    known = self.ctx.catalog.hosts().get(host) if self.ctx.catalog else None
+                    if not known or known.listed_at is None:
+                        continue
                 if item["state"] == "undelivered" and wait.get("notice") is None \
                         and wait.get("notice_at") is not None and now >= wait["notice_at"]:
                     _notice_late(self.ctx, item_id, item, now)  # its question did not come back (CC-167)

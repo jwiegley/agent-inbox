@@ -162,7 +162,7 @@ _ROW_KEYS = ("later:", "shown:")
 # What a shaper decides of an item, every field that its source says; the stored item keeps the rest (`merge`).
 _SHAPED = ("kind", "source", "positron", "asker", "ask", "context", "context_format", "options", "select", "escapes",
            "blocking", "time_sensitive", "deadline", "default", "risk", "command", "fingerprint", "native", "form",
-           "chat", "notice_action")
+           "chat", "notice_action", "direct")
 # What a steward question's ledger says of it, its row and its Items rows: a stored item keeps these while the ledger
 # cannot be read, since a page or a line alone says none of them (the coordinator's ruling on Task 21).
 _LEDGER_SAYS = ("risk", "deadline", "default", "blocking")
@@ -192,6 +192,10 @@ def merge(stored: dict | None, shaped: dict, *, keep: tuple[str, ...] = ()) -> d
         out = copy.deepcopy(shaped)
     else:
         out = copy.deepcopy(stored)
+        # A failed broker probe can leave the same opening terminal-only, or recover
+        # on a later round. Never carry a stale editor across this transition.
+        if "direct" not in keep and stored["state"] not in ("sending", "uncertain"):
+            out.pop("direct", None)
         out.update({key: copy.deepcopy(shaped[key]) for key in _SHAPED if key in shaped and key not in keep})
         if out["id"].startswith("chat:"):
             out["since"] = shaped["since"]

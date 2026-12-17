@@ -125,7 +125,10 @@ async def claude_to_typed(terminal: Terminal, question: claudenative.Question, b
     its typed answer's row, and see it move there (`native.walk`). Where it stands on that row already and the
     row is the dialog's last, as Claude Code 2.1.346 draws it with no `Chat about this` under it (`Box.chat` None;
     a capture of 2026-12-16 shows Down there leaving the pointer where it is), it is seen to move by Up to the row
-    over it, an option's, and then Down. Or stop `not_sent` (`native._step`)."""
+    over it, an option's, and then Down. Or stop `not_sent` (`native._step`). From the first row an Up would
+    reach this row at one key, since it goes round to the dialog's last (the capture `up-on-first`); it is not
+    sent: every key here moves the pointer to the row next to it, so that a key which is lost, or lands in
+    another dialog, is seen by the row that the pointer is then on."""
     stood = box.highlighted()
     if stood == box.typed and box.chat is None:
         stood = await native._step(terminal, question, "Up", box.typed - 1, read)

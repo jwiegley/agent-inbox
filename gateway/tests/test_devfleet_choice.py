@@ -47,7 +47,8 @@ def test_the_two_calls_are_routine_questions_and_the_first_of_each_takes_several
     item = shape_claude_ask(dataclasses.replace(BASE, tool="claude", tmux_session="agentdeck_dev-approve_de0e0006"),
                             asked, positron_hosts=(), first_seen=0.0)
     assert (item["select"], item["risk"]["level"], item["marks"]["needs_pane"]) == ("many", "routine", None)
-    assert set(fleet.CHOICE_FORMS) == {"choice", "choice-form"} and fleet.CHOICE_PANES.name == "choicepanes.py"
+    assert set(fleet.CHOICE_FORMS) == {"choice", "choice-form", "choice-last"}
+    assert fleet.CHOICE_PANES.name == "choicepanes.py" and set(fleet.OWN_FORMS) == {*fleet.CHOICE_FORMS, "long"}
 
 
 def test_own_call_opens_a_question_of_boxes_that_the_gateways_readers_read(fleet_up):
@@ -191,7 +192,7 @@ def test_a_fault_of_the_fixtures_pane_stops_the_gateways_answer_after_its_first_
     argv = ["--env", "dev", "--state-dir", str(cfg.state_dir), "dev-fleet", "own-call"]
     capsys.readouterr()
     assert main([*argv, "--fault", fault]) == 1                      # a fault is a question of boxes' alone
-    assert "dev-fleet own-call --fault goes with --choice or --choice-form" in capsys.readouterr().err
+    assert "dev-fleet own-call --fault goes with --choice, --choice-form or --choice-last" in capsys.readouterr().err
     assert row_of(cfg) is None
     assert main([*argv, "--choice", "--fault", fault]) == 0
     assert capsys.readouterr().out == f"dev-approve: a question of boxes is open (fault: {fault})\n"

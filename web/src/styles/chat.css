@@ -232,6 +232,17 @@
   display: none;
 }
 
+/* Done for now and Next are distinct buttons in the same control row.
+   WebKit may lay out the panel between removing one and inserting the
+   other. Keep the row then too: otherwise the list briefly grows and
+   WebKit clamps its scroll offset away from the newest message. */
+.chat[data-bottom="doneForNow"] .chat-acts,
+.chat[data-bottom="next"] .chat-acts {
+  display: grid;
+  grid-template-rows: minmax(var(--control-min), auto);
+  justify-items: start;
+}
+
 /* The line under the composer, about the last send or the connection: the
    room of one line always, whatever it holds, so that neither the composer
    nor Send moves when a line of one row comes or goes. A longer one, as

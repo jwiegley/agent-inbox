@@ -258,6 +258,8 @@ def take(ctx: Context, item: dict, now: float) -> dict | None:
     In the caller's transaction, with the write of the item that it returns: the try is kept and the acceptance
     recorded here, AUDIT_OP for a review and APPROVE_OP for an approval, so that they stand or fall with that
     write. The caller then hands the stored item to `dispatch`, once its transaction is over."""
+    if item.get("direct"):
+        return None
     key, op = submit_only(item), AUDIT_OP
     if key is None:
         key, op = approve_only(item), APPROVE_OP

@@ -95,12 +95,18 @@ def answer_key(answer: dict | None) -> str | None:
     return ", ".join(choices) if choices else answer.get("choice")
 
 
+def broker_owned(item: dict) -> bool:
+    """Ownership survives losing the live editor, even in the middle of a hold."""
+    return bool(item.get("direct")) or ((item.get("native") or {}).get("tool_use_id") or "").startswith("broker:")
+
+
 def answers_whole(item: dict) -> bool:
     """Whether the answer that `item` holds is the one write that answers its form whole (C8.30): an answer of the
     app's to a form, which names no option and carries no word. Its answers are its write's own, kept with the
     write until they are entered, and never the item's (C1.2)."""
     answer = item.get("answer")
-    return (item.get("form") is not None and answer is not None and answer.get("by") == "app"
+    return ((item.get("form") is not None or item.get("direct") is not None)
+            and answer is not None and answer.get("by") == "app"
             and answer.get("choice") is None and not answer.get("choices") and answer.get("text") is None)
 
 
@@ -111,7 +117,8 @@ def display_doc(item: dict) -> dict:
         raise ValueError(f"{item['id']} is withheld: the text its digest covers is not in it")
     asker, native, chat, command = item["asker"], item["native"], item["chat"], item["command"]
     return {
-        "v": 1,
+        **({"v": 2, "direct": item["direct"], "risk": item["risk"]["level"],
+            "enabled": item["marks"]["needs_pane"] is None} if item.get("direct") else {"v": 1}),
         "id": item["id"],
         "kind": item["kind"],
         "ask": item["ask"],
@@ -187,6 +194,7 @@ def withhold(item: dict) -> dict:
     a copy; the item keeps its text."""
     out = copy.deepcopy(item)
     out["withheld"] = True
+    out.pop("direct", None)
     for key in ("ask", "context", "options", "default", "command"):
         out[key] = None  # `options` is null, not []
     out["asker"]["title"] = None
@@ -213,6 +221,7 @@ def contextless(item: dict) -> dict:
     questions (C8.30). Only the read of one item whole serves a context (C3.2)."""
     out = copy.deepcopy(item)
     out["context"] = None
+    out.pop("direct", None)
     for question in (out["form"] or {}).get("questions") or ():
         question["context"] = None
     return out

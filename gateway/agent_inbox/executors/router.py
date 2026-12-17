@@ -355,7 +355,18 @@ async def send_router_op(ctx: Context, item: dict, write: dict, *,
                 write = {**write, "choice": payload["text"]}
             if before is not None:
                 await before()
-            outcome = await _carry(ctx, item, write, payload)
+            # Older approved R1 copies predate the director's own permit.
+            # Fence their entire launcher call too, including the retry.
+            if item["asker"]["host"] in ctx.question_hosts:
+                from agent_inbox.executors.questionlock import permit
+                session = ctx.catalog.session(session_id) if ctx.catalog and session_id else None
+                outcome = _NOT_SENT
+                if session and session.host == item["asker"]["host"]:
+                    async with permit(ctx, session) as ready:
+                        if ready:
+                            outcome = await _carry(ctx, item, write, payload)
+            else:
+                outcome = await _carry(ctx, item, write, payload)
         now = ctx.clock.now()
         if outcome.counted and session_id is not None:
             ctx.switches.note_refusal(session_id, now)
@@ -435,7 +446,10 @@ async def _call(ctx: Context, item: dict, answer: dict, payload: dict) -> _Reply
     flight = (answer["device_id"], answer["answer_id"])
     _CALLS[flight] = ctx.clock.monotonic()
     try:
-        result = await call_launcher(ctx.cfg, copy_dir, "router", payload, R1_TIMEOUT_S, run=ctx.run)
+        from agent_inbox.executors.questionlock import dispatch
+        result = await dispatch(
+            call_launcher(ctx.cfg, copy_dir, "router", payload, R1_TIMEOUT_S, run=ctx.run),
+            lambda r: _reply(r, called_at, payload.get("op", "answer")).status in ("recorded", "refused", "expired"))
     finally:
         _CALLS.pop(flight, None)
     reply = _reply(result, called_at, payload.get("op", "answer"))
