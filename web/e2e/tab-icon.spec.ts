@@ -1,17 +1,18 @@
 // What the page's start and its root make of the tab's icon, in a browser
 // (J228; src/ui/tabIcon.ts, src/main.tsx, src/ui/App.tsx; the audit of
-// 2026-12-16, findings 4 and 7), against the fixture fleet. Two things that
+// 2026-12-16, findings 4 and 7), against the fixture fleet. Three things that
 // unit cases held by the text of those files, or not at all:
 //
-// - the icon carries the one number the title carries, as it changes: with
-//   one row listed the link names a drawing; with two, another drawing; and
-//   back at one, the very drawing it named at one before, to the byte. The
-//   digits themselves are the unit cases' to hold (test/ui/tabIcon.test.ts),
-//   and so is which number that is (`carried`, test/core/app/nav.test.ts):
-//   here the link follows the title through each change of it, and a count
-//   that is the same is drawn the same. That an Inbox which lists nothing
-//   has the page's own icon is last-row.spec.ts's last case, and the second
-//   case's here;
+// - the icon follows the title's count as it comes, goes and comes again:
+//   with nothing listed the link names the page's own icon; with one row a
+//   drawing; with none again the page's own icon; and with one row again,
+//   another question's, the very drawing it named at one before, to the
+//   byte. Which number the root hands the icon is a unit case's to hold
+//   (`carried`, test/core/app/nav.test.ts), and so are the digits drawn
+//   for each number (test/ui/tabIcon.test.ts): a session has one declared
+//   question open at a time, and a second row of the fleet's own beside it
+//   came and went by the fleet's timing (tried with dev-prose's chat), so no
+//   case here lists two rows;
 // - a failure of the icon is told. Until that audit every failure was
 //   swallowed: a browser that drew no count on a tab said so nowhere. Here
 //   the page's own icon is served as bytes that are no picture. With a row
@@ -22,25 +23,23 @@
 //   told to expect, so from here on an engine of the suite that cannot draw
 //   the icon fails the cases that list a row; this case takes its one line.
 //   Served the picture again, the page asks for it at the next count it has
-//   to draw, and draws.
+//   to draw, and draws;
+// - and a page that leaves while its picture is still loading writes no
+//   fault: the navigation cut the loading, and the page tells a fault only
+//   a moment later and while it still stands.
 //
 // Each case has an Inbox of its own (support/glancePage.ts, `ownList`), on a
-// device of its own under no hold. The first lists dev-prose's chat, brought
-// into the stream by a question of the session's that a pass pages, and the
-// one poll the case declares for dev-prose: a session has one declared
-// question open at a time, so the second row is its chat's. The second
-// lists the case's polls alone, one after the other. What the file types
-// and leaves, in a project: three operations, `> Keep` three times in
-// dev-prose's pane, each the answer to a poll that a case declared;
-// dev-prose says one thing more, the fleet's own act (`later`); two devices
-// paired; no declared question standing, and dev-prose's chat in the stream
-// under a question of the session's, as chat-scroll.spec.ts leaves it.
+// device of its own under no hold, whose only rows are the polls it declares
+// for dev-prose, one at a time. What the file types and leaves, in a
+// project: five operations, `> Keep` five times in dev-prose's pane, each
+// the answer to a poll that a case declared; three devices paired; no
+// declared question standing.
 import type { BrowserContext, Locator, Page } from "@playwright/test";
-import { expect, pairIn, takeLines, test } from "./fixtures";
+import { FAULT_TOLD_AFTER_MS } from "../src/ui/tabIcon";
+import { expect, paced, pairIn, takeLines, test } from "./fixtures";
 import { answered, declaredPoll, PROSE, toTheStream } from "./support/appPage";
 import { readEnv } from "./support/env";
-import { chatRow } from "./support/chat";
-import { later, scan, typedIn } from "./support/fleet";
+import { typedIn } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
 import { ownList } from "./support/glancePage";
 import { LIST_SETTLE_MS, openStream, ROW_WAIT_MS, rowOf, waitedOut } from "./support/page";
@@ -54,8 +53,8 @@ const DRAWING = /^data:image\/png;base64,[A-Za-z0-9+/]+=*$/;
 const PICTURE_FAULT = /^page fault \(internal\): IconFault\(picture: [A-Za-z]+\)$/;
 // A case: the pairing, two polls read and two answers recorded.
 const CASE_MS = 300_000;
-// How long the page is given to write a line it should not write.
-const QUIET_MS = 2_000;
+// How long the page is given to write a line it should not write: twice what it waits before it writes a fault (FAULT_TOLD_AFTER_MS).
+const QUIET_MS = 2 * FAULT_TOLD_AFTER_MS;
 
 test.beforeEach(() => {
   test.skip(!readEnv().fleet, "the run has no fixture fleet (INBOX_E2E_NO_FLEET=1)");
@@ -63,10 +62,9 @@ test.beforeEach(() => {
 
 const mineOf = (what: string): string => "Keep the tab icon's " + what + " of " + test.info().project.name + " at " + String(Date.now());
 
-// A device of the test's own, paired in `fresh`, at the stream under no hold, whose Inbox lists only the polls whose question begins with
-// `mine`, and dev-prose's chat where `chat`.
-async function ownInbox(fresh: BrowserContext, mine: string, chat: boolean = false): Promise<Page> {
-  await ownList(fresh, mine, chat ? [PROSE] : []);
+// A device of the test's own, paired in `fresh`, at the stream under no hold, whose Inbox lists only the polls whose question begins with `mine`.
+async function ownInbox(fresh: BrowserContext, mine: string): Promise<Page> {
+  await ownList(fresh, mine);
   const { page } = await pairIn(fresh, uniqueName("icon"));
   await openStream(page, 0);
   return page;
@@ -87,28 +85,35 @@ async function answeredAndBack(page: Page, id: string): Promise<void> {
   await toTheStream(page);
 }
 
-test("theTabsIconFollowsTheTitlesCountThroughEachChangeOfIt", async ({ fresh }, info) => {
+test("theTabsIconFollowsTheTitlesCountAsItComesGoesAndComesAgain", async ({ fresh }) => {
   test.setTimeout(CASE_MS);
-  // dev-prose's chat is brought into the stream, by a question of the session's that a pass pages: the list's one row.
-  later(PROSE, "Which number does the tab's icon carry, " + info.project.name + "?", { unposted: true });
-  scan();
   const mine = mineOf("count");
-  const page = await ownInbox(fresh, mine, true);
+  const page = await ownInbox(fresh, mine);
   const icon = page.locator(TAB_ICON);
-  await expect(chatRow(page, PROSE)).toBeVisible({ timeout: ROW_WAIT_MS });
+  await expect(page.getByTestId("stream-clear")).toBeVisible({ timeout: ROW_WAIT_MS });
+  await expect(page).toHaveTitle("Inbox");
+  await expect(icon, "an Inbox that lists nothing: the page's own icon").toHaveAttribute("href", OWN_ICON);
+
+  // One row: the title carries its count, and the link names a drawing.
+  const first = declaredPoll(mine + ", the first row?");
+  await expect(rowOf(page, first)).toBeVisible({ timeout: ROW_WAIT_MS });
   const one = await drawnAt(page, icon, "(1) Inbox");
 
-  // A second row, the case's own poll: another count in the title, and another drawing.
-  const poll = declaredPoll(mine + ", the second row?");
-  await expect(rowOf(page, poll)).toBeVisible({ timeout: ROW_WAIT_MS });
-  const two = await drawnAt(page, icon, "(2) Inbox");
-  expect(two, "two rows are drawn otherwise than one").not.toBe(one);
+  // None, his answer having taken the row: the title is the word alone, and the link names what it named as the page was served.
+  await answeredAndBack(page, first);
+  await expect(page).toHaveTitle("Inbox");
+  await expect(icon, "the Inbox emptied: the page's own icon again").toHaveAttribute("href", OWN_ICON);
 
-  // One row again, his answer having taken the poll: the title's count is what it was, and the link names the very drawing it named then.
-  await answeredAndBack(page, poll);
-  await expect(rowOf(page, poll)).toHaveCount(0);
+  // One row again, another question: the title's count is what it was, and the link names the very drawing it named then.
+  const second = declaredPoll(mine + ", the second row?");
+  await expect(rowOf(page, second)).toBeVisible({ timeout: ROW_WAIT_MS });
   await expect(page).toHaveTitle("(1) Inbox");
   await expect(icon, "one row again: the drawing of one row, to the byte").toHaveAttribute("href", one);
+
+  // It is answered, so that no declared question is left standing.
+  await answeredAndBack(page, second);
+  await expect(page).toHaveTitle("Inbox");
+  await expect(icon).toHaveAttribute("href", OWN_ICON);
 });
 
 test("aTabIconWhosePictureDoesNotLoadIsToldOnceOnTheConsoleAndThePagesOwnIconStands", async ({ fresh, guard, browserName }) => {
@@ -164,5 +169,49 @@ test("aTabIconWhosePictureDoesNotLoadIsToldOnceOnTheConsoleAndThePagesOwnIconSta
   // It is answered, so that no declared question is left standing.
   await answeredAndBack(page, second);
   await expect(page).toHaveTitle("Inbox");
+  await expect(icon).toHaveAttribute("href", OWN_ICON);
+});
+
+// A page that is on its way out while the icon's picture is still loading writes nothing: the navigation cuts the loading, which
+// is no failure of the icon (`toldByAPageThatStands` of src/ui/tabIcon.ts). The picture's answer is held back while the page is
+// loaded anew, twice. WebKit cuts the loading as the navigation begins, before the page hears `pagehide`: with the fault written
+// at once, this case fails there with two lines of it (seen 2026-12-17, in both WebKit projects; Chromium and Firefox wrote none).
+test("aPageThatLeavesWhileTheIconsPictureLoadsWritesNoFault", async ({ fresh, guard }) => {
+  test.setTimeout(CASE_MS);
+  let held = true;
+  const waiting: (() => void)[] = [];
+  await fresh.route("**" + OWN_ICON, async (route) => {
+    if (held) await new Promise<void>((resolve) => { waiting.push(resolve); });
+    await route.continue().catch(() => undefined);
+  });
+  const mine = mineOf("leaving");
+  const page = await ownInbox(fresh, mine);
+  const icon = page.locator(TAB_ICON);
+  await expect(page.getByTestId("stream-clear")).toBeVisible({ timeout: ROW_WAIT_MS });
+  const poll = declaredPoll(mine + ", the row?");
+  await expect(rowOf(page, poll)).toBeVisible({ timeout: ROW_WAIT_MS });
+  await expect(page).toHaveTitle("(1) Inbox");
+  // The picture is asked for and not answered: the link keeps the page's own icon, and the page is loaded anew meanwhile, by a
+  // reload and by its address, each time with the picture of the page before it still on its way.
+  let loads = 0;
+  for (const load of [() => page.reload(), () => page.goto("/stream")]) {
+    await expect(page).toHaveTitle("(1) Inbox");
+    // The page that stands has asked for its picture, which is held: one asking more than the pages before it made.
+    const want = loads + 1;
+    await expect.poll(() => waiting.length, "the pictures asked for, and held").toBeGreaterThanOrEqual(want);
+    await expect(icon).toHaveAttribute("href", OWN_ICON);
+    await paced(page);
+    await load();
+    loads += 1;
+  }
+  await expect(page).toHaveTitle("(1) Inbox");
+  // Longer than a page waits before it writes a fault: no page that left wrote one, and the page that stands has none to write.
+  await page.waitForTimeout(QUIET_MS);
+  expect(guard.console.filter((written) => written.includes("IconFault")), "no fault of the icon is written by a page that left").toEqual([]);
+  // The picture is let through: the page that stands draws its count.
+  held = false;
+  for (const answer of waiting.splice(0)) answer();
+  await drawnAt(page, icon, "(1) Inbox");
+  await answeredAndBack(page, poll);
   await expect(icon).toHaveAttribute("href", OWN_ICON);
 });

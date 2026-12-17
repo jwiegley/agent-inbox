@@ -9,9 +9,9 @@
 import { describe, expect, it } from "vitest";
 import { iconCount } from "../../src/core/lines";
 import { faultReport } from "../../src/core/net/sync";
-import { browserIcon, IconFault } from "../../src/ui/tabIcon";
+import { browserIcon, FAULT_TOLD_AFTER_MS, IconFault, toldByAPageThatStands } from "../../src/ui/tabIcon";
 import type { IconDocument } from "../../src/ui/tabIcon";
-import { settle } from "../support/clock";
+import { TestClock, settle } from "../support/clock";
 
 const OWN = "/icons/icon-192.png";
 const PICTURE = { the: "page's own icon" };
@@ -364,5 +364,55 @@ describe("the tab's icon: what its link is given (J228)", () => {
       const texts = page.canvases.flatMap((calls) => calls.filter((call) => call.startsWith("text ")).map((call) => call.split(" ")[1]));
       expect([texts, page.href()], String(count)).toEqual([[iconCount(count)], "data:image/png;drawn," + String(iconCount(count))]);
     }
+  });
+});
+
+// What a page hands the port for its faults (src/main.tsx): written a moment later, and only by a page that still stands. A
+// navigation cuts the loading of the icon's picture, in WebKit as it begins and before `pagehide`, and that is no failure of the
+// icon (held in a browser by the last case of e2e/tab-icon.spec.ts, which fails in WebKit where the fault is written at once).
+describe("the tab's icon: a page tells its faults while it stands (the audit of 2026-12-16, finding 4)", () => {
+  // A window of the test's own: the tests' clock for its timers, and its two events fired by hand.
+  function windowOf(): { clock: TestClock; win: Parameters<typeof toldByAPageThatStands>[0]; fire: (type: "pagehide" | "pageshow") => void; heard: string[] } {
+    const clock = new TestClock(), listeners = new Map<string, (() => void)[]>(), heard: string[] = [];
+    return { clock, heard,
+      win: { setTimeout: (run, ms) => clock.setTimeout(run, ms), addEventListener: (type, listener) => {
+        heard.push(type);
+        listeners.set(type, [...listeners.get(type) ?? [], listener]);
+      } },
+      fire: (type) => { for (const listener of listeners.get(type) ?? []) listener(); } };
+  }
+  const fault = (step: "picture" | "drawing"): IconFault => new IconFault(step, new Error("cut"));
+
+  it("aFaultIsWrittenAMomentAfterItCameAndOnce", async () => {
+    const { clock, win, heard } = windowOf(), written: string[] = [];
+    const tell = toldByAPageThatStands(win, (one) => void written.push(one.name));
+    expect(heard.sort()).toEqual(["pagehide", "pageshow"]);
+    tell(fault("picture"));
+    await clock.advance(FAULT_TOLD_AFTER_MS - 1);
+    expect(written).toEqual([]);
+    await clock.advance(1);
+    expect(written).toEqual(["IconFault(picture: Error)"]);
+    await clock.advance(60_000);
+    expect([written.length, clock.pending]).toEqual([1, 0]);
+  });
+
+  it("aPageOnItsWayOutWritesNoneAndOneTheBrowserKeptWholeWritesAgainOnceItIsShown", async () => {
+    const { clock, win, fire } = windowOf(), written: string[] = [];
+    const tell = toldByAPageThatStands(win, (one) => void written.push(one.name));
+    // The navigation cut the picture's loading, and the page heard `pagehide` before the moment was over.
+    tell(fault("picture"));
+    await clock.advance(FAULT_TOLD_AFTER_MS / 2);
+    fire("pagehide");
+    await clock.advance(FAULT_TOLD_AFTER_MS);
+    expect(written).toEqual([]);
+    // A fault that comes while the page is put away is written by no one either.
+    tell(fault("drawing"));
+    await clock.advance(FAULT_TOLD_AFTER_MS);
+    expect(written).toEqual([]);
+    // Shown again, as a page the browser kept whole is, it tells what fails from then on.
+    fire("pageshow");
+    tell(fault("drawing"));
+    await clock.advance(FAULT_TOLD_AFTER_MS);
+    expect(written).toEqual(["IconFault(drawing: Error)"]);
   });
 });

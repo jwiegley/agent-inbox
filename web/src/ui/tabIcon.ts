@@ -21,7 +21,8 @@
 // browser that drew no count on a tab said so nowhere): an IconFault, whose
 // name says which step failed and the name of the error it failed with, and
 // no message of that error, as the page's console takes a fault
-// (faultReport of core/net/sync.ts).
+// (faultReport of core/net/sync.ts). The page writes it a moment later, and
+// only while it still stands (toldByAPageThatStands).
 //
 // This is the third and last file in which an address is set (the scan's
 // rule `href`, test/policy/scan.ts), and the address is either the one the
@@ -75,6 +76,37 @@ export class IconFault extends Error {
     this.step = step;
     this.name = "IconFault(" + step + ": " + (cause instanceof Error ? cause.name : typeof cause) + ")";
   }
+}
+
+// How long after a failure of the icon a page tells it.
+export const FAULT_TOLD_AFTER_MS = 1_000;
+
+// The window, as much as the telling of the icon's faults asks of it.
+interface IconWindow { setTimeout(run: () => void, ms: number): unknown; addEventListener(type: "pagehide" | "pageshow", listener: () => void): void }
+
+// What a page hands `browserIcon` for its faults: each is written by
+// `write` FAULT_TOLD_AFTER_MS after it came, and only by a page that still
+// stands then. A page on its way out writes none: a navigation cuts the
+// loading of the icon's picture, which is no failure of the icon, and WebKit
+// cuts it as the navigation begins, before the page hears `pagehide` (seen
+// 2026-12-17 in Playwright's WebKit, where a page that was loaded anew while
+// its picture was on its way wrote the fault at once). So the fault waits:
+// a page that has gone by then runs no timer, and one that has heard
+// `pagehide` and not `pageshow` since, as a page the browser keeps whole
+// does, writes nothing.
+export function toldByAPageThatStands(win: IconWindow, write: (fault: IconFault) => void): (fault: IconFault) => void {
+  let leaving = false;
+  win.addEventListener("pagehide", () => {
+    leaving = true;
+  });
+  win.addEventListener("pageshow", () => {
+    leaving = false;
+  });
+  return (fault) => {
+    win.setTimeout(() => {
+      if (!leaving) write(fault);
+    }, FAULT_TOLD_AFTER_MS);
+  };
 }
 
 // The picture at `href`, once the browser has decoded it.
