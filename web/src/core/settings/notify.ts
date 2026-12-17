@@ -70,9 +70,12 @@
 //   that is denied, and a prompt left open, end nothing.
 // - `Off`: the page's own are turned off, and then the subscription ended.
 //
-// The subscription is ended only where the browser may hold one: the push
-// model reads `on` or `unknown`, or has not yet learned what the browser
-// holds. hera is asked to remove no row for a browser that holds none.
+// The subscription is ended only where the browser holds one or may: the
+// push model reads `on` or `unknown`, or the browser, asked at the press,
+// says that it holds one (`PushModel.holds`), which it may though this
+// page's model reads `off`: another tab of the browser made it since, or
+// the model has not read the browser yet. hera is asked to remove no row
+// for a browser that holds none.
 //
 // Never both: whatever the press came to, where the browser holds a
 // subscription once it is over, the page's own are turned off. So
@@ -180,6 +183,7 @@ export interface PushHand {
   readonly view: Cell<PushView>;
   readonly busy: Cell<boolean>;
   readonly holding: Cell<boolean | null>;
+  holds(): Promise<boolean>;
   turnOn(): Promise<void>;
   turnOff(): Promise<void>;
 }
@@ -224,10 +228,10 @@ export class NotifyChooser {
       } else if (choice === "open") {
         if (here !== null) await here.turnOn();
         // Only once the page's own are on is web push given up: a permission that is denied ends nothing.
-        if (here !== null && here.view.get() === "on" && this.#mayHold()) await push?.turnOff();
+        if (here !== null && here.view.get() === "on") await this.#endPush();
       } else {
         if (here !== null) await here.turnOff();
-        if (this.#mayHold()) await push?.turnOff();
+        await this.#endPush();
       }
       // Never both: where the browser holds a subscription after all, the page's own are off.
       if (push !== null && push.holding.get() === true && here !== null && here.view.get() === "on") await here.turnOff();
@@ -246,12 +250,13 @@ export class NotifyChooser {
     return choice === "always" ? always && view !== "unknown" : choice === "open" ? open : always || open;
   }
 
-  // Whether the browser may hold a subscription: the push model reads `on` or `unknown`, or has not yet learned what the browser holds.
-  #mayHold(): boolean {
+  // Ends the browser's subscription where it holds one or may, as the head of this file has it: the push model reads `on` or `unknown`, or the
+  // browser says now that it holds one.
+  async #endPush(): Promise<void> {
     const { push } = this.#deps;
-    if (push === null) return false;
+    if (push === null) return;
     const view = push.view.get().name;
-    return view === "on" || view === "unknown" || ((view === "off" || view === "blocked") && push.holding.get() === null);
+    if (view === "on" || view === "unknown" || await push.holds()) await push.turnOff();
   }
 
   // Sets `busy`. What a listener throws is handed on, and the press goes on.

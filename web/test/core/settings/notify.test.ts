@@ -286,7 +286,8 @@ describe("a press on a choice, over the two models (J238)", () => {
     const pressed = chooser.choose("open");
     expect([browser.calls, chooser.busy.get()]).toEqual([["here:requestPermission"], true]);
     await pressed;
-    expect([holds(), browser.calls, asked(), chooser.busy.get(), faults]).toEqual([["open", false, true, null], ["here:requestPermission"], [], false, []]);
+    // The browser is asked whether it holds a subscription, which this page's model may not know of: it holds none, and nothing is ended.
+    expect([holds(), browser.calls, asked(), chooser.busy.get(), faults]).toEqual([["open", false, true, null], ["here:requestPermission", "push:current"], [], false, []]);
     expect((await b.settings.read())?.notify_here).toBe(true);
   });
 
@@ -301,7 +302,7 @@ describe("a press on a choice, over the two models (J238)", () => {
   it("offTurnsBothOffFromEitherChoiceAndFromBoth", async () => {
     await open();
     await chooser.choose("off");
-    expect([holds(), asked(), browser.calls]).toEqual([["off", false, false, null], [], []]);
+    expect([holds(), asked(), browser.calls]).toEqual([["off", false, false, null], [], ["push:current"]]);
     await always();
     await chooser.choose("off");
     expect([holds(), asked(), browser.calls]).toEqual([["off", false, false, null], ["DELETE " + SUBSCRIPTION], ["push:unsubscribe"]]);
@@ -479,7 +480,23 @@ describe("a press on a choice, over the two models (J238)", () => {
     browser.permission = "granted";
     expect([model.view.get().name, model.holding.get()]).toEqual(["off", null]);
     await chooser.choose("open");
-    expect([holds(), browser.calls]).toEqual([["open", false, true, null], ["here:requestPermission", "push:unsubscribe"]]);
+    expect([holds(), browser.calls]).toEqual([["open", false, true, null], ["here:requestPermission", "push:current", "push:unsubscribe"]]);
+  });
+
+  // Another tab of the browser chose web push since this page's model last read the browser: it reads `off` here, and the browser holds a
+  // subscription. A press that gives web push up asks the browser, and ends what it holds, so that the press makes one choice hold and not two.
+  it("aSubscriptionAnotherTabMadeIsEndedThoughThisPagesModelStillReadsOff", async () => {
+    for (const choice of ["open", "off"] as const) {
+      await page();
+      await model.open();
+      browser.permission = "granted";
+      browser.mine = { ...SUB };
+      browser.calls.length = 0;
+      expect([model.view.get(), model.holding.get(), drawn().chosen], choice).toEqual([{ name: "off" }, false, "off"]);
+      await chooser.choose(choice);
+      expect([holds(), browser.calls.filter((call) => call.startsWith("push:")), sentTo(b.f, "DELETE", SUBSCRIPTION).length, faults], choice)
+        .toEqual([[choice, false, choice === "open", null], ["push:current", "push:unsubscribe"], 1, []]);
+    }
   });
 });
 
@@ -488,6 +505,10 @@ describe("the chooser over models of the test's own (J238)", () => {
   function hands(pushView: PushView, hereView: HereView, holding: boolean | null = pushView.name === "on"): { push: PushHand; here: HereHand; acts: string[] } {
     const acts: string[] = [];
     const push: PushHand = { view: new Cell<PushView>(pushView), busy: new Cell(false), holding: new Cell<boolean | null>(holding),
+      holds: async () => {
+        acts.push("push asked");
+        return push.holding.get() === true;
+      },
       turnOn: async () => {
         acts.push("push on");
         push.view.set(ON);
@@ -514,13 +535,15 @@ describe("the chooser over models of the test's own (J238)", () => {
     const cases: [PushView, HereView, NotifyChoice, string[]][] = [
       [{ name: "off" }, "off", "always", ["push on"]],
       [{ name: "off" }, "on", "always", ["push on", "here off"]],
-      [{ name: "off" }, "off", "open", ["here on"]],
+      [{ name: "off" }, "off", "open", ["here on", "push asked"]],
       [ON, "off", "open", ["here on", "push off"]],
       [ON, "on", "open", ["here on", "push off"]],
-      [{ name: "off" }, "on", "off", ["here off"]],
+      [{ name: "off" }, "on", "off", ["here off", "push asked"]],
       [ON, "off", "off", ["here off", "push off"]],
       [ON, "on", "off", ["here off", "push off"]],
-      [{ name: "off" }, "off", "off", ["here off"]],
+      [{ name: "off" }, "off", "off", ["here off", "push asked"]],
+      [{ name: "blocked" }, "blocked", "off", ["here off", "push asked"]],
+      [{ name: "unknown", line: "Offline" }, "on", "off", ["here off", "push off"]],
     ];
     for (const [pushView, hereView, choice, acts] of cases) {
       const made = hands(pushView, hereView);
@@ -550,6 +573,10 @@ describe("the chooser over models of the test's own (J238)", () => {
     await new NotifyChooser({ push: other.push, here: null }).choose("always");
     await new NotifyChooser({ push: other.push, here: null }).choose("off");
     expect(other.acts).toEqual(["push on", "push off"]);
+    // A subscription the browser says it holds, where the model reads `off`, is ended.
+    const stale = hands({ name: "off" }, "off", true);
+    await new NotifyChooser(stale).choose("off");
+    expect(stale.acts).toEqual(["here off", "push asked", "push off"]);
     await expect(new NotifyChooser({ push: null, here: null }).choose("off")).resolves.toBeUndefined();
   });
 });

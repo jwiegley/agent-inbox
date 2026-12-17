@@ -741,6 +741,19 @@ describe("Settings' sheet (section 8; the addendum, 12.2)", () => {
     expect([view.match(/<input type="range" /g), view.match(/<select /g)].map((found) => found?.length)).toEqual([1, 1]);
   });
 
+  // J238: the choices of the notifications stand one under another across the setting's width, each a row button, and what stands under a choice
+  // begins where the choice's words begin: a row button's edge and padding, the mark's width, and the gap between the mark and the words.
+  it("theChoicesOfASettingStandOneUnderAnotherAndWhatIsUnderAChoiceBeginsWhereItsWordsDo", () => {
+    const base = readText("src/styles/base.css");
+    expectDecls(sheet, ".settings-choices", { "align-self": "stretch", "display": "flex", "flex-direction": "column", "align-items": "flex-start" });
+    expectDecls(sheet, ".settings-under", { "display": "flex", "flex-direction": "column", "align-items": "flex-start", "gap": "var(--s-3)",
+      "padding-inline-start": "calc(1px + var(--s-5) + 1.25rem + var(--s-4))", "padding-bottom": "var(--s-3)" });
+    const decl = (selector: string, property: string): string | undefined => rules(base).find((rule) => rule.selector === selector && rule.media === null)?.decls[property];
+    expect([decl(".btn", "border"), decl(".btn", "padding"), decl(".radio", "width"), decl(".btn", "gap")]).toEqual(["1px solid var(--line-strong)", "var(--s-1) var(--s-5)", "1.25rem", "var(--s-4)"]);
+    // A row button is as wide as the group, which is as wide as its setting.
+    expect(decl(".btn--row", "width")).toBe("100%");
+  });
+
   it("theSheetHoldsLayoutAloneAndTheLookIsTheBases", () => {
     // No colour, type, weight, corner, border or shadow of its own; nothing fetched.
     const looks = /^(?:color|background|background-color|font|font-family|font-size|font-weight|line-height|letter-spacing|border|border-.*|outline|box-shadow|text-decoration|text-transform|opacity|appearance|accent-color)$/;

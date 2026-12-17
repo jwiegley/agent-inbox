@@ -11065,9 +11065,11 @@ besides. So the two are one setting (`src/core/settings/notify.ts`,
   Inbox tab is open` is `HereNotifier.turnOn` and, only once the page's own
   read `on`, `PushModel.turnOff`, so a denied permission ends nothing; `Off`
   is `HereNotifier.turnOff` and then `PushModel.turnOff`. The subscription
-  is ended only where the browser may hold one (the push model reads `on`
-  or `unknown`, or has not yet read the browser): hera is asked to remove
-  no row for a browser that holds none. One press at a time, and none while
+  is ended only where the browser holds one or may: the push model reads
+  `on` or `unknown`, or the browser, asked at the press (`PushModel.holds`),
+  says that it holds one, which it may though this page's model reads
+  `off`, where another tab made it since. hera is asked to remove no row
+  for a browser that holds none. One press at a time, and none while
   the push model is busy.
 - *A choice that fails* leaves each model at what holds, which is what is
   drawn: a denied permission reads `Off` with the line that says where the
