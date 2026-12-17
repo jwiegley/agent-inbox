@@ -83,7 +83,11 @@ toggles its box while the pointer stands on an option's row, as before; and Ente
 of ONE question that takes several options answers the call at once, with no review (`Checks.submits`). **In a
 dialog of several questions the row under the boxes is `Next` at every step, the last among them**
 (`form-last-multi-on-next`), where the earlier layout has `Submit` at the last (`action_of`); Enter on it goes on,
-to the next question or, from the last, to the review (`form-last-multi-review`).
+to the next question or, from the last, to the review (`form-last-multi-review`). **The review's pointer goes
+round at both ends**: Down on `Submit answers` takes it to `Cancel` and Up on `Cancel` back, the two keys that
+prove the review live before its Enter (`nativeform._claude_prove`; the captures `review-pointer-cancel` and
+`review-pointer-cancel-up`); Down on `Cancel` takes it round to `Submit answers`, and Up on `Submit answers`
+round to `Cancel` (`review-pointer-cancel-down`, `review-pointer-submit-up`), and neither is ever sent.
 
 Every comparison of words is made with all white space taken out of both sides, since the dialog wraps what it
 shows at the width it has (`pibox.squeezed`).

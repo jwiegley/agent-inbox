@@ -10,7 +10,10 @@ A second set of captures of the same day, made the same way, closes what the fir
 question of two paragraphs whose first label is too long for its row (`paragraphs-long-label`); Up on the first
 row (`up-on-first`); a form whose LAST question takes several options (`form-last-multi-q1`, the page of its first
 question, `form-last-multi-on-next` and `form-last-multi-review`); and the tool's refusal of a call with previews
-(`preview-rejected`, the three lines of its error as the pane shows them)."""
+(`preview-rejected`, the three lines of its error as the pane shows them). And six of a review of two answers with
+its pointer moved (the audit's F8), in the order of the keys: `review-pointer-submit`; Down,
+`review-pointer-cancel`; Down, `review-pointer-cancel-down`; Down, `review-pointer-cancel-again`; Up,
+`review-pointer-cancel-up`; Up, `review-pointer-submit-up`."""
 import dataclasses
 import json
 from pathlib import Path
@@ -52,6 +55,7 @@ PARTS = Question("Which parts should the test page include?", "Parts",
 FORM = (COLOR, SIZE, SHAPE)
 MIXED = (PARTS, SIZE)
 LAST = (SIZE, PARTS)  # the form whose last question takes several
+PAIR = (SIZE, SHAPE)  # the form whose review the captures of its pointer show
 # The question of two paragraphs, and its first label, long enough to go on at a second line of its row.
 LABEL_FIRST, LABEL_LATER = ("Keep the old layout exactly as it stands today, with the footer that lists every "
                             "earlier test page"), "in the series"
@@ -383,12 +387,46 @@ def test_the_review_is_read_by_its_headers_unanswered_and_answered():
     assert read_box(screen("form-review-answered")) is None
 
 
-def test_the_reviews_pointer_and_what_is_out_of_its_form():
+def test_the_reviews_pointer_is_read_on_either_row_and_goes_round_at_both_ends():
+    on_submit, on_cancel = read_tabs(screen("review-pointer-submit")), read_tabs(screen("review-pointer-cancel"))
+    assert screen("review-pointer-submit")[6:8] == ["  \u276f 1. Submit answers", "    2. Cancel"]
+    assert screen("review-pointer-cancel")[6:8] == ["    1. Submit answers", "  \u276f 2. Cancel"]
+    assert (on_submit.submit, on_cancel.submit) == (1, 2) and on_cancel.by_header
+    assert on_cancel.headers == on_submit.headers == (("Size", True), ("Shape", True))
+    assert on_cancel.review == on_submit.review == (("Size", "Small"), ("Shape", "Square"))
+    assert reviewed(on_cancel, PAIR) == reviewed(on_submit, PAIR) == ("Small", "Square")
+    assert [line for at, line in enumerate(screen("review-pointer-cancel")) if at not in (6, 7)] == [
+        line for at, line in enumerate(screen("review-pointer-submit")) if at not in (6, 7)]
+    # The keys, as they were pressed: Down from `Cancel` went round to `Submit answers`; Down again, to `Cancel`;
+    # Up from there, to `Submit answers`; and Up from `Submit answers` went round to `Cancel`.
+    assert screen("review-pointer-cancel-down") == screen("review-pointer-submit")
+    assert screen("review-pointer-cancel-again") == screen("review-pointer-cancel")
+    assert screen("review-pointer-cancel-up") == screen("review-pointer-submit")
+    assert screen("review-pointer-submit-up") == screen("review-pointer-cancel")
+    # The tests' own drawing of the review, and the fixture fleet's dialog key by key
+    pair = [drawable(SIZE), drawable(SHAPE)]
+    for pointer, name in ((1, "review-pointer-submit"), (2, "review-pointer-cancel")):
+        assert claudeboxes.review_346(pair, [True, True], ["Small", "Square"], pointer=pointer,
+                                      width=WIDTH) == held(name)
+    assert fleets(*PAIR, keys=("Enter", "Enter"))[1] == held("review-pointer-submit")
+    pressed = ["Enter", "Enter"]
+    for key, name in (("Down", "review-pointer-cancel"), ("Down", "review-pointer-cancel-down"),
+                      ("Down", "review-pointer-cancel-again"), ("Up", "review-pointer-cancel-up"),
+                      ("Up", "review-pointer-submit-up")):
+        pressed.append(key)
+        assert fleets(*PAIR, keys=pressed)[1] == held(name), name
+    dialog = fleets(*PAIR, keys=pressed)[0]
+    assert dialog.review == 2 and dialog.done is None
+    dialog.key("Enter")                                              # on `Cancel`: dismissed, and nothing submitted
+    assert dialog.done == "cancelled"
+    # the earlier review stops at its ends, as before
+    assert [fleets(*PAIR, keys=("Enter", "Enter", *more), layout=panes.LAYOUT_329)[0].review
+            for more in (("Down", "Down"), ("Up",), ("Down", "Up", "Up"))] == [2, 1, 1]
+
+
+def test_what_is_out_of_the_reviews_form_is_not_read_as_one():
     lines = held("form-review-answered")
-    moved = [line.replace("\u276f 1. Submit answers", "  1. Submit answers").replace("  2. Cancel", "\u276f 2. Cancel")
-             for line in lines]
-    assert read_tabs(moved).submit == 2 and read_tabs(moved).review == read_tabs(lines).review
-    both = [line.replace("  2. Cancel", "\u276f 2. Cancel") for line in lines]
+    both = [line.replace("  2. Cancel", "\u276f 2. Cancel") for line in lines]   # made up: a pointer on both rows
     assert read_tabs(both).submit is None and read_tabs(both).review is not None
     for other in (lines[:-2],                                        # the foot off the screen
                   [*lines[:4], *lines[5:]],                          # a question's line gone

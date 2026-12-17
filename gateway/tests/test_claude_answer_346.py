@@ -121,7 +121,15 @@ class Tabs(test_form_typed.TypedTabs):
         return screen(tabbed_346(form, self.ticked, self.tab, pointer=self.pointer, typed=self.typed))
 
     def press(self, key):
+        stood = self.pointer
+        round_review = self.open and self.on_review() and key in ("Up", "Down")
+        if round_review:
+            self.pointer = 0                                         # which the pane's own arrow always leaves
         at_ends(self, key, super().press, lambda: None if self.on_review() else self.own())
+        if round_review and self.open and self.on_review():
+            # The later review's pointer goes to the other of its two rows, round at either end (the captures
+            # `review-pointer-cancel-down`, `review-pointer-submit-up`); a key that was lost moves nothing
+            self.pointer = stood if self.pointer == 0 else 3 - stood
 
 
 class Boxes(claudechecks.Boxes):
@@ -266,6 +274,8 @@ def test_a_form_is_answered_a_tap_a_question_and_its_review_is_read_by_its_heade
     assert receipt(ctx)["code"] == "chosen" and read_forms(ctx.db)[ID] == Progress(2, ("Green", None))
     pane.keys.clear()
     assert tap(ctx, "1") == 202                                      # Small, and the gateway submits the review itself
+    # the review's pointer seen to move before its Enter: Down to `Cancel` and Up to `Submit answers`, each as
+    # a capture of the later review has it (`review-pointer-cancel`, `review-pointer-cancel-up`)
     assert pane.keys == ["Down", "Up", "Enter", "Down", "Up", "Enter"] and not pane.open
     assert pane.entries[-1]["toolUseResult"]["answers"] == {COLOUR["question"]: "Green",
                                                             PLAIN_SIZE["question"]: "Small"}
@@ -285,6 +295,34 @@ def test_the_review_left_to_him_is_submitted_by_his_own_tap(tmp_path, monkeypatc
     pane.keys.clear()
     assert tap(ctx, "1") == 202                                      # Submit: the pointer seen to move, then Enter
     assert pane.keys == ["Down", "Up", "Enter"] and not pane.open and receipt(ctx)["state"] == "recorded"
+    assert pane.entries[-1]["toolUseResult"]["answers"] == {COLOUR["question"]: "Blue",
+                                                            PLAIN_SIZE["question"]: "Large"}
+
+
+@pytest.mark.parametrize("before,keys", [
+    (["Down"], ["Up", "Enter"]),                                     # left on `Cancel` at the terminal: one Up
+    (["Down", "Down"], ["Down", "Up", "Enter"]),                     # round to `Submit answers` again, by a second Down
+    (["Up"], ["Up", "Enter"]),                                       # Up on `Submit answers` goes round to `Cancel`
+    (["Up", "Up"], ["Down", "Up", "Enter"]),
+])
+def test_the_later_reviews_pointer_is_found_where_the_terminal_left_it_and_never_sent_round(tmp_path, monkeypatch,
+                                                                                           before, keys):
+    # The later review's pointer goes round at both ends (the captures `review-pointer-cancel-down` and
+    # `review-pointer-submit-up`). The gateway sends Down only on `Submit answers` and Up only on `Cancel`.
+    monkeypatch.setattr(ownsubmit, "submit_only", lambda item: None)  # as where the gateway's own submit is not made
+    ctx, pane = test_form_typed.made(tmp_path)
+    assert tap(ctx, "3") == 202 and tap(ctx, "2") == 202
+    assert pane.on_review() and pane.pointer == 1
+    for key in before:
+        pane.press(key)                                              # at the terminal, before his tap
+    assert pane.pointer == (2 if len(before) == 1 else 1)
+    assert ("  \u276f 2. Cancel" in pane.shown()) == (len(before) == 1)
+    pane.keys.clear()
+    stood = []
+    pane.on_key = lambda key: stood.append((pane.pointer, key))      # which swallows nothing
+    assert tap(ctx, "1") == 202
+    assert pane.keys == keys and not pane.open and receipt(ctx)["state"] == "recorded"
+    assert (2, "Down") not in stood and (1, "Up") not in stood       # neither key that goes round was sent
     assert pane.entries[-1]["toolUseResult"]["answers"] == {COLOUR["question"]: "Blue",
                                                             PLAIN_SIZE["question"]: "Large"}
 

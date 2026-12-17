@@ -56,7 +56,10 @@ with no review. Up on the first row takes the pointer round to the typed answer'
 question that takes one is the last (the capture `up-on-first`); under a line of tabs, and from the first of the
 boxes, where the earlier dialog was captured doing the same, no capture of 2.1.346 shows it, and it is drawn
 alike. Enter on `Next` at the last step of a dialog of several opens the review
-(`form-last-multi-review`). A dialog of one question that takes one answers at its Enter as well."""
+(`form-last-multi-review`). On the review each arrow takes the pointer to the other of its two rows, round at
+either end: Down on `Cancel` to `Submit answers`, and Up on `Submit answers` to `Cancel` (the captures
+`review-pointer-cancel-down` and `review-pointer-submit-up`), where the earlier review stops at its ends. A dialog
+of one question that takes one answers at its Enter as well."""
 import codecs
 import os
 import sys
@@ -232,8 +235,8 @@ class Dialog:
         if self.done is not None:
             return
         if self.review is not None:
-            if key in ("Up", "Down"):
-                self.review = 2 if key == "Down" else 1
+            if key in ("Up", "Down"):  # 2.1.346's review goes round at both ends, by the captures of its pointer
+                self.review = 3 - self.review if self.later else 2 if key == "Down" else 1
             elif key == "Enter":
                 self.done = "submitted" if self.review == 1 else "cancelled"
             return

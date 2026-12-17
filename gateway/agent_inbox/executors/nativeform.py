@@ -27,8 +27,11 @@ the session's lock:
    with every answer as the review shows it. Anything else after Enter is `uncertain`.
 5. **The review's step** submits. In Claude Code's review the pointer must be on `Submit answers`, and is seen to
    move first: Down to `Cancel` and Up again, so that a frame which no longer answers gets no Enter; a stop
-   between the two says that the pointer was left on row 2. pi-ask-user's review has no pointer, and takes Enter
-   alone, only while it shows every question answered. The record is read again, then Enter.
+   between the two says that the pointer was left on row 2. Each of the two keys is captured in the review as
+   Claude Code 2.1.346 draws it (`review-pointer-cancel`, `review-pointer-cancel-up`, 2026-12-16), whose pointer
+   goes round at both ends: Down is never sent on `Cancel`, nor Up on `Submit answers`. pi-ask-user's review has
+   no pointer, and takes Enter alone, only while it shows every question answered. The record is read again,
+   then Enter.
 6. **The record confirms the submit, never the screen**: the call's result must hold every question with the
    option that the review showed for it and nothing else (`toolUseResult.answers`; pi-ask-user's
    `details.answers`, a selection each). That is `recorded`, the item `answered`. Any other result, or none in
