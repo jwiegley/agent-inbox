@@ -96,7 +96,7 @@ import dataclasses
 import re
 from dataclasses import dataclass
 
-from agent_inbox.executors.pibox import OPENING_MOST, squeezed
+from agent_inbox.executors.pibox import OPENING_MOST, cells, squeezed
 from agent_inbox.readers.claudenative import JOIN, Question, joinable, joined
 
 POINTER = "\u276f"
@@ -238,7 +238,7 @@ def _dialog(header: str, under: list[str], layout: _Layout = _UNTIL_336, width: 
     if rest and BOX_TOP in rest[0]:  # options with previews: read as 2.1.336 drew them, and no later form is known
         return _with_previews(header, prompt, rest) if layout.chat else None
     lines = iter(rest)
-    # each [number, squeezed text, selected, the row's own words, its later lines, how long its line is]
+    # each [number, squeezed text, selected, the row's own words, its later lines, the cells of its line]
     found: list[list] = []
     for line in lines:  # the rows, to the rule after them, or to the blank line where no rule follows them
         if _RULE.fullmatch(line) if layout.chat else line == "":
@@ -246,7 +246,7 @@ def _dialog(header: str, under: list[str], layout: _Layout = _UNTIL_336, width: 
         if (row := _ROW.fullmatch(line)) is not None:
             # The mark of the option that this tab's question was answered with is no word of its label
             label = row[3].removesuffix(layout.taken).rstrip() or row[3] if layout.taken else row[3]
-            found.append([int(row[2]), squeezed(label), row[1] == POINTER, label, [], len(line)])
+            found.append([int(row[2]), squeezed(label), row[1] == POINTER, label, [], cells(line)])
         elif (more := _MORE.fullmatch(line)) is not None and found:
             found[-1][1] += squeezed(more[1])
             found[-1][4].append(more[1].strip())
@@ -279,7 +279,8 @@ def _dialog(header: str, under: list[str], layout: _Layout = _UNTIL_336, width: 
 
 def _whole(long: int, later: list[str], layout: _Layout, width: int) -> bool:
     """Whether the line of an option's row holds its label whole, so that `later`, the lines under it, are its
-    description: `long` is how long the row's line is as `_dialog` reads it, and `width` the pane's. The dialog
+    description: `long` is how many cells the row's line takes as `_dialog` reads it, and `width` the pane's, a
+    terminal wrapping by cells and a capture giving a character of two cells once (`pibox.cells`). The dialog
     wraps a line before the pane's last `layout.edge` columns, at a space, and a label's later line is set in as
     a description's is, so only this is known: where the first word of the line under the row's would have stood
     on the row's own line with a space before it, that line was not wrapped, and what follows is the description.
@@ -290,7 +291,7 @@ def _whole(long: int, later: list[str], layout: _Layout, width: int) -> bool:
     if not later or layout.edge is None or not width:
         return True
     room = width - layout.edge - len(INDENT)  # the most that a line may hold, read without its indent
-    return long + 1 + len(later[0].split()[0]) <= room
+    return long + 1 + cells(later[0].split()[0]) <= room
 
 
 def _asked_of(under: list[str], layout: _Layout = _UNTIL_336) -> tuple[str, str, int] | None:
