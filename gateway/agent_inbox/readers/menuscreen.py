@@ -26,8 +26,10 @@ rules of a Code Mode session's dialog:
   same dialog the same item; its time is the card's.
 
 A dialog whose top or foot is off the screen is no dialog that is read (`executors.claudebox`), and no label of a
-dialog is held to a second witness here, as a Code Mode session's is held to its script: a label long enough to
-wrap is shown with its later lines as its description. Every word shown is the dialog's own, and the answer
+dialog is held to a second witness here, as a Code Mode session's is held to its script: in the layout before
+Claude Code 2.1.346 a label long enough to wrap is shown with its later lines as its description; in 2.1.346's, a
+dialog with a row whose label may not end on its first line (`claudebox.Row.whole`) is not read from the screen
+alone at all (`screen-unfit`, CC-193). Every word shown is the dialog's own, and the answer
 chooses a row by its number, which the screen is looked at for again before a key is sent
 (`executors.nativescreen.send_menu`).
 
