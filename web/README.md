@@ -10880,7 +10880,14 @@ asked of hera or of a push service, and the gateway is unchanged
   listener read as listening for the rest of that hiding;
   `whatTheListeningItselfThrowsIsToldOnceAndLeavesTheListenerAbleToStartAgain`
   and `whatAStoppedListeningThrowsIsToldToNoOneAndEndsNoLaterListening` of
-  `test/core/net/listen.test.ts`). It hands the session each `item`
+  `test/core/net/listen.test.ts`). The session is told then that the
+  listening has ended (`peekEnded`), as it is where the app ends one: the
+  page's next showing finds no listening to end, and without that word its
+  sync gathered nothing where the throw came before the listener first
+  heard hera, so the rows that came while nothing listened raised no card
+  (audit 48, finding 1;
+  `aListeningThatThrewLeavesTheSyncOfTheNextShowingACatchUp` of
+  `test/core/app/inboxApp.test.ts`). It hands the session each `item`
   snapshot (`InboxSession.peek`) and reads nothing else: no message, no
   hold, no counts, no health. What comes before a stream's first `counts`
   frame is that stream's replay. The replay of the listener's first stream

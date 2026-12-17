@@ -551,7 +551,8 @@ export class InboxApp {
   // hidden is what it always was, and nothing is asked of hera. The
   // listening is ended before the engine begins again, and begun after the
   // engine has given its stream up, so the two never run together. The
-  // session is told when one ends (`peekEnded`).
+  // session is told when one ends (`peekEnded`): here, and where one ends
+  // by what it threw, with the page still hidden (the listener's `onFault`).
   //
   // A listening begins only where `mayBegin` says so: as the page goes
   // hidden, and as a page opens hidden. Never in the middle of a hiding, as
@@ -948,10 +949,16 @@ export class InboxApp {
     // A hidden page's listener, where the page raises its own notifications: over the pairing's client, which signs its request as any read
     // of the device's, and from the cursor the cache holds as it starts. It hands the session each item it brings, and nothing else. What
     // a listening of its own throws is told and no more, as a port's fault is: the listening is over, and the page's next hiding begins another.
+    // The session is told there that it has ended, as it is where the app ends one (`#listen`): the listener reads as one that does not
+    // listen from then on, so the page's next showing finds none to end, and without that word the sync of that showing would gather
+    // nothing where the throw came in the round that raises nothing, before the listener first heard hera (audit 48, finding 1).
     const listener = session.notify === null ? null : new StreamListener({
       client, now: this.#fn.now, setTimeout: this.#fn.setTimeout, clearTimeout: this.#fn.clearTimeout, sleep: this.#fn.sleep,
       cursor: () => cache.cursor(), onItem: (item) => session.peek(item), onHeard: (live) => session.peekHeard(live),
-      onFault: (error) => this.#tell(error),
+      onFault: (error) => {
+        this.#guarded(() => session.peekEnded(), (thrown) => this.#tell(thrown));
+        this.#tell(error);
+      },
     });
     const mirrors = [
       // The switch of the page's own notifications, or the browser's permission as the session last read it, changed: a hidden page begins
