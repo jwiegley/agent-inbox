@@ -346,6 +346,40 @@ describe("one session for a pairing: the plan's own cases", () => {
     expect(await recordsOf(db, "drafts")).toEqual([]);
   });
 
+  // The review of 2026-12-14 (C1.6; CC-195): a resync's open items say
+  // nothing of an item that left the stream while the page was away, so the
+  // session keeps it marked as superseded, a personal item as far as it can
+  // tell, with its draft in the store. The engine then asks hera of the
+  // items whose words the stores hold (net/sync.ts), and reports the ones she
+  // names as Positron's in a change of their withheld snapshots: the session
+  // takes each as any snapshot that turns an item, holds it as the Positron
+  // item it is from then on, and stores no word typed for it after.
+  it("theChangeOfAResyncsSettlingTurnsAnItemTheResyncDidNotBring", async () => {
+    const WORDS = "Rename only the staging columns";
+    const b = await bench();
+    await live(b);
+    await b.session.changed(page([sample(POLL), sample(MENU)]));
+    b.session.flow.keepTyping(WORDS, sample(POLL), "reply");
+    await settle();
+    expect(await recordsOf(b.db, "drafts")).toEqual([WORDS]);
+    // The resync brings the menu alone: the poll is out of the stream, in a state hera has not said.
+    await b.session.changed(change({ items: [MENU], snapshots: [sample(MENU)], resynced: true }));
+    await settle();
+    expect([b.session.stored(POLL)?.positron, b.session.stored(POLL)?.superseded, await recordsOf(b.db, "drafts")]).toEqual([false, true, [WORDS]]);
+    // The settling's change: the poll as hera holds it now, a Positron item's, out of the stream, withheld.
+    const turned = withheldForm(sample(POLL, { positron: true, stream: null, state: "resolved_elsewhere", seq: sample(POLL).seq + 100, rev: sample(POLL).rev + 1 }));
+    await b.session.changed(frame(turned));
+    await settle();
+    expect([b.session.stored(POLL)?.positron, b.session.stored(POLL)?.withheld, b.session.stored(POLL)?.superseded, b.session.stored(POLL)?.stream])
+      .toEqual([true, true, false, null]);
+    expect(await recordsOf(b.db, "drafts")).toEqual([]);
+    // What he types for it from here on is memory's alone.
+    b.session.flow.keepTyping(WORDS + " and the views", b.session.stored(POLL)!, "reply");
+    await settle();
+    expect(await recordsOf(b.db, "drafts")).toEqual([]);
+    for (const [name, text] of await everyStore(b)) expect(text, name).not.toContain("staging columns");
+  });
+
   // Review Focus 2 (the parity pass's Task 30; the fix wave's parked `a
   // personal letter sheet's condition kept in the store drafts`): the
   // condition John types on a personal steward's question is written to the

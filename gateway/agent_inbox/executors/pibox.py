@@ -177,7 +177,7 @@ def _box(body: list[str], whole: bool) -> Box | None:
         return None
     # The line down the middle stands in one CELL of every line of the list, which is not one place in every
     # line's text: a character two cells wide before it is one character of a capture (`_place`; CC-190)
-    rows = _rows(body[at + 1:], None if column is None else _cells(body[at][:column]), whole)
+    rows = _rows(body[at + 1:], None if column is None else cells(body[at][:column]), whole)
     if rows is None:
         return None
     query = (body[at] if column is None else body[at][:column]).rstrip()[len(FILTER):]
@@ -208,7 +208,7 @@ def _wide(character: str) -> int:
     return 2 if unicodedata.east_asian_width(character) in ("W", "F") else 1
 
 
-def _cells(text: str) -> int:
+def cells(text: str) -> int:
     """The cells that `text` takes on a terminal's line (`_wide`)."""
     return sum(_wide(character) for character in text)
 
@@ -231,7 +231,7 @@ def frame_width(screen: list[str]) -> int | None:
     the frame of one question or of a batch, whatever stands in it and whether or not it can be read. None where
     the screen shows none. An inline box is as wide as its pane."""
     tops = [line for line in screen if line.startswith(TOP[:-2]) and line.endswith(TOP_END)]
-    return _cells(tops[-1]) if tops else None
+    return cells(tops[-1]) if tops else None
 
 
 def _keys(left: str) -> bool:

@@ -16,14 +16,16 @@ import { AUDIT_PAGE_GAP_MS, FAR_BEHIND_EVENTS, SyncEngine, faultReport } from ".
 import type { FaultKind, SyncChange, SyncDeps } from "../../../src/core/net/sync";
 import { Cache, cachedForm } from "../../../src/core/store/cache";
 import type { Found, PageWrite, Stand } from "../../../src/core/store/cache";
-import { openDb, requested } from "../../../src/core/store/db";
+import { committed, openDb, requested } from "../../../src/core/store/db";
+import type { StoreName } from "../../../src/core/store/db";
+import { conditionKey, draftKey } from "../../../src/core/store/drafts";
 import { connectionSegment } from "../../../src/core/stream/freshness";
 import { DecodeError } from "../../../src/core/wire/decode";
 import { decodeDevice } from "../../../src/core/wire/device";
 import type { Device } from "../../../src/core/wire/device";
 import { decodeChatMessage, decodeHold } from "../../../src/core/wire/events";
 import { decodeHealth } from "../../../src/core/wire/health";
-import { decodeItem, hasUnknownValues } from "../../../src/core/wire/item";
+import { decodeItem, hasUnknownValues, withheldForm } from "../../../src/core/wire/item";
 import type { Item } from "../../../src/core/wire/item";
 import { parseJson, parseJsonByParts } from "../../../src/core/wire/json";
 import type { JsonObject, JsonValue } from "../../../src/core/wire/json";
@@ -2997,5 +2999,181 @@ describe("the engine measures hera's clock at each page that reaches her head", 
     engine.setVisible(true);
     await settle();
     expect([engine.connection.get().clockOff, engine.clock.onDevice(DUE)]).toEqual([true, DUE]);
+  });
+});
+
+// The fault of the review of 2026-12-14 (C1.6; CC-195): a resync replaces the
+// cache from the open items, and of an item that left the stream in the
+// events it passed over hera says nothing there. A walk is handed that
+// item's snapshot and sweeps for it (store/cache.ts); the resync asks hera of
+// every item whose words the stores hold and it did not bring
+// (`GET /v1/items?ids=`), and keeps the words of none but those hera names
+// as items that are not Positron's.
+describe("a resync and the words of an item it did not bring (C1.6; CC-195)", () => {
+  // The sample chat-handover's chat, and the sample c17-steward's question.
+  const HANDOVER = "chat:e6f7a8b9-1794060000", STEWARD = "stq:nix-steward:nix-4";
+  const M1 = "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d", M2 = "7d3e9c1a-5b2f-4e8d-9a6c-1f2e3d4c5b6a", A1 = "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10";
+  const WORDS = ["half a thought", "WAITING WORDS", "only on gpu-3", "the asker's title"];
+  const SYNC_FROM = (after: number): string => "/v1/sync?after=" + String(after) + "&limit=500&audit_after=0&build=" + BUILD;
+  // The chat as hera holds it once it has turned Positron and left the stream, served by `?ids=` with its words (C1.6).
+  const turned = { ...sample("chat-handover"), positron: true, stream: null, state: "resolved_elsewhere", seq: 2990, rev: 2 };
+
+  async function put(name: StoreName, key: string, value: unknown): Promise<void> {
+    const tx = db.transaction(name, "readwrite");
+    tx.objectStore(name).put(value, key);
+    await committed(tx);
+  }
+
+  function keysOf(name: StoreName): Promise<IDBValidKey[]> {
+    return requested(db.transaction(name).objectStore(name).getAllKeys());
+  }
+
+  function recordsOf(name: StoreName): Promise<unknown[]> {
+    return requested(db.transaction(name).objectStore(name).getAll());
+  }
+
+  // A record of the outbox as the outbox keeps it: a message with its words, or an answer under the title its item had.
+  function waiting(id: string, target: string, kind: "message" | "answer"): unknown {
+    const message = kind === "message";
+    return {
+      id, kind, target, key: message ? null : "1", condition: null, path: message ? null : "screen", digest: message ? null : "d".repeat(64),
+      text: message ? "WAITING WORDS " + id : null, title: message ? target : "the asker's title", run: "rest", given_at: "2026-11-07T22:20:05.000Z",
+      hold_ms: 5000, shown_message_id: message ? "m-2004" : null, device_id: OWN,
+    };
+  }
+
+  // The cache at 12 with the chat in the stream as a personal chat; the chat's draft and a message that waits for it;
+  // and hera, which answers the cursor 410, lists `open` as the open items, and answers `?ids=` with `byIds`.
+  async function away(open: unknown[], byIds: Answer | (() => Answer)): Promise<void> {
+    await cache.applyPage({ items: [item("chat-handover")], next: 12, counts: decodeCounts(COUNTS), health: null, roster: [], syncedAt: T0 }, await cache.stand());
+    await put("drafts", draftKey(HANDOVER), "half a thought");
+    await put("outbox", M1, waiting(M1, HANDOVER, "message"));
+    f.on("GET", "/v1/sync", (sent) => (sent.query.startsWith("after=12&") ? RESYNC : page({ next: 3000, head: 3000 })));
+    f.on("GET", "/v1/items", (sent) => (sent.query === "state=open" ? { status: 200, json: { items: open, head: 3000 } } : typeof byIds === "function" ? byIds() : byIds));
+  }
+
+  // No store holds any of the words.
+  async function holdsNoWords(): Promise<void> {
+    const all = JSON.stringify([await recordsOf("cache"), await recordsOf("drafts"), await recordsOf("outbox")]);
+    for (const words of WORDS) expect(all, words).not.toContain(words);
+  }
+
+  it("aResyncSweepsTheDraftAndTheWaitingMessageOfAnItemThatTurnedPositronAndLeftTheStream", async () => {
+    await away([], { status: 200, json: { items: [turned] } });
+    engine.setVisible(true);
+    await settle();
+    expect(engine.state.get()).toEqual({ name: "live" });
+    // The words that John typed for the chat while it was a personal one are in no store.
+    expect([await keysOf("drafts"), await keysOf("outbox")]).toEqual([[], []]);
+    await holdsNoWords();
+    // hera was asked of the chat once the catch-up had reached her head, before the stream opened, in the state of the sync.
+    expect(asked()).toEqual([SYNC_FROM(12), "/v1/items?state=open", SYNC_FROM(3000), "/v1/items?ids=" + HANDOVER, "/v1/stream?after=3000"]);
+    expect(states).toEqual(["syncing", "resyncing", "syncing", "connecting", "live"]);
+    // Nothing is owed any more; the message the sweep removed waits in memory for whoever gives its text back (the session).
+    expect(await cache.owed()).toEqual([]);
+    expect(cache.takeTurnedPositron()).toEqual([waiting(M1, HANDOVER, "message")]);
+    // The settling's change is the third, after the resync's and the page's: the chat's snapshot in its withheld form,
+    // so that the session holds it as the Positron chat it is. The read served its words (C1.6); the change carries none.
+    expect(changes).toHaveLength(3);
+    expect([changes[0]?.resynced, changes[0]?.snapshots, changes[2]?.resynced, changes[2]?.items]).toEqual([true, [], false, [HANDOVER]]);
+    expect(changes[2]?.snapshots).toEqual([withheldForm(decodeItem(turned))]);
+    expect([changes[2]?.snapshots[0]?.positron, changes[2]?.snapshots[0]?.withheld, changes[2]?.snapshots[0]?.stream]).toEqual([true, true, null]);
+    for (const words of ["archive-migrate", "Migrate tonight without those three?", "local/archive-migrate"]) {
+      expect(JSON.stringify(turned)).toContain(words);
+      expect(JSON.stringify(changes), words).not.toContain(words);
+    }
+  });
+
+  it("onlyTheWordsOfAnItemHeraNamesAsPersonalStay", async () => {
+    // Three items left the stream while the page was away, and the stores hold words of each: the chat's draft and
+    // its message, the condition of the steward's letter sheet, and the title an answer to the poll was entered under.
+    await put("drafts", conditionKey(STEWARD), "only on gpu-3");
+    await put("outbox", A1, waiting(A1, POLL, "answer"));
+    // hera names the chat as a personal one, out of the stream; an element she serves cannot be read; and the third she does not name.
+    await away([], { status: 200, json: { items: [{ ...sample("chat-handover"), stream: null, state: "resolved_elsewhere", seq: 2990, rev: 2 }, { id: 7 }] } });
+    engine.setVisible(true);
+    await settle();
+    expect(asked()).toEqual([SYNC_FROM(12), "/v1/items?state=open", SYNC_FROM(3000), "/v1/items?ids=" + [HANDOVER, POLL, STEWARD].join(","), "/v1/stream?after=3000"]);
+    // The chat's words stay. The condition is gone, and the answer waits on under its item's id.
+    expect(await keysOf("drafts")).toEqual([draftKey(HANDOVER)]);
+    expect(await recordsOf("outbox")).toEqual([{ ...(waiting(A1, POLL, "answer") as object), title: POLL }, waiting(M1, HANDOVER, "message")]);
+    expect([await cache.owed(), cache.takeTurnedPositron()]).toEqual([[], []]);
+    // The change names no item: hera named none as Positron's.
+    expect([changes.length, changes[2]?.items, changes[2]?.snapshots]).toEqual([3, [], []]);
+  });
+
+  it("aResyncThatBringsTheItemAsksNothingOfIt", async () => {
+    // The chat is still open, and the open items say what it is: nothing is owed, and hera is asked nothing more.
+    await away([sample("chat-handover")], NOT_FOUND);
+    engine.setVisible(true);
+    await settle();
+    expect(asked()).toEqual([SYNC_FROM(12), "/v1/items?state=open", SYNC_FROM(3000), "/v1/stream?after=3000"]);
+    expect([await keysOf("drafts"), await keysOf("outbox"), await cache.owed(), changes.length]).toEqual([[draftKey(HANDOVER)], [M1], [], 2]);
+  });
+
+  it("aReadHeraDoesNotAnswerLeavesTheWordsOwedAndTheNextRoundAsksAgain", async () => {
+    // hera fails the read, then refuses it for the device's rate, then answers.
+    await away([], inTurn({ fail: true }, { status: 429, json: refusal("rate_limited", "Slow down: retry in 2 s.") }, { status: 200, json: { items: [turned] } }));
+    engine.setVisible(true);
+    await settle();
+    // The round goes on to the stream all the same, with no fault and no line of a refusal: the list stays in the store.
+    expect([engine.state.get(), faults, engine.connection.get().refusalLine]).toEqual([{ name: "live" }, [], null]);
+    expect([await cache.owed(), await keysOf("drafts"), await keysOf("outbox"), changes.length]).toEqual([[HANDOVER], [draftKey(HANDOVER)], [M1], 2]);
+    // The stream ends; the next round catches up from the cursor, with no resync, and asks again.
+    s.end();
+    await settle();
+    await clock.advance(1_000);
+    expect([engine.state.get(), faults, engine.connection.get().refusalLine]).toEqual([{ name: "live" }, [], null]);
+    expect([await cache.owed(), await keysOf("drafts")]).toEqual([[HANDOVER], [draftKey(HANDOVER)]]);
+    // And a page opened anew on that cache, whose engine has the list from the store alone, settles it at its first head.
+    makeEngine();
+    engine.setVisible(true);
+    await settle();
+    expect(asked().slice(5)).toEqual([SYNC_FROM(3000), "/v1/items?ids=" + HANDOVER, "/v1/stream?after=3000", SYNC_FROM(3000), "/v1/items?ids=" + HANDOVER, "/v1/stream?after=3000"]);
+    expect([await cache.owed(), await keysOf("drafts"), await keysOf("outbox")]).toEqual([[], [], []]);
+    expect(changes.at(-1)?.snapshots).toEqual([withheldForm(decodeItem(turned))]);
+    await holdsNoWords();
+    // Settled, the list is asked of no more: a later round reads the store and asks hera nothing.
+    s.end();
+    await settle();
+    await clock.advance(1_000);
+    expect(asked().slice(11)).toEqual([SYNC_FROM(3000), "/v1/stream?after=3000"]);
+  });
+
+  it("aPageHiddenWhileHeraIsAskedSettlesNothing", async () => {
+    let release: (answer: Answer) => void = () => {};
+    await away([], () => ({ status: 200, json: { items: [turned] } }));
+    f.on("GET", "/v1/items", (sent) => (sent.query === "state=open" ? { status: 200, json: { items: [], head: 3000 } } : new Promise<Answer>((resolve) => { release = resolve; })));
+    engine.setVisible(true);
+    await settle();
+    expect(engine.state.get()).toEqual({ name: "syncing" });
+    engine.setVisible(false);
+    release({ status: 200, json: { items: [turned] } });
+    await settle();
+    expect([engine.state.get(), await cache.owed(), await keysOf("drafts"), changes.length]).toEqual([{ name: "hidden" }, [HANDOVER], [draftKey(HANDOVER)], 2]);
+  });
+
+  it("moreIdsThanOneReadTakesAreAskedInTurnAndAnIdThatIsNoItemsIsSweptUnasked", async () => {
+    // Sixty polls with a draft each, and a draft under a key that names no item: hera could be asked nothing of it.
+    const polls = Array.from({ length: 60 }, (_, index) => "qna:" + String(index).padStart(12, "0"));
+    for (const id of polls) await put("drafts", draftKey(id), "half a thought");
+    await put("drafts", draftKey("no item's id"), "half a thought");
+    // hera names the first poll of each read as a personal item, and no other.
+    const reads: string[][] = [];
+    await away([], { status: 200, json: { items: [] } });
+    f.on("GET", "/v1/items", (sent) => {
+      if (sent.query === "state=open") return { status: 200, json: { items: [], head: 3000 } };
+      const ids = sent.query.slice("ids=".length).split(",");
+      reads.push(ids);
+      return { status: 200, json: { items: [{ ...sample("c17-poll"), id: ids[0], stream: null, state: "answered" }] } };
+    });
+    engine.setVisible(true);
+    await settle();
+    // The ids in their order, fifty at a time: the chat is the first of the first read, and the eleven left the second.
+    const owed = [HANDOVER, ...polls];
+    expect(reads).toEqual([owed.slice(0, 50), owed.slice(50)]);
+    expect([await keysOf("drafts"), await cache.owed()]).toEqual([[draftKey(HANDOVER), draftKey(owed[50] ?? "")], []]);
+    // One change for the id that was not asked, and one for each read.
+    expect(changes).toHaveLength(5);
   });
 });

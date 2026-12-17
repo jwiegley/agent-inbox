@@ -1708,6 +1708,35 @@ describe("the session of the pairing in force (7.3, 7.4)", () => {
     expect(await recordCounts()).toEqual([0, 0, 0, 0, 0, 0, 0, 0, 0]);
   });
 
+  // The review of 2026-12-14 (C1.6; CC-195), through the app's own wiring: hera answers the cursor of a page opened anew
+  // with 410, and the poll the cache held, a personal item when John typed a draft and a condition for it, has turned
+  // Positron and left the stream meanwhile. The open items say nothing of it; the engine asks hera of it by its id, the
+  // cache gives its words up, and the session holds it as the Positron item it is.
+  it("aResyncLeavesNoWordOfAnItemThatTurnedPositronWhileThePageWasAway", async () => {
+    await pairedAs(DEVICE, await testKey());
+    await plantCache(T0 - 60_000);
+    await plant("drafts", "draft:" + POLL, "Rename only the staging columns");
+    await plant("drafts", "condition:" + POLL, "only on the staging lock");
+    const turned = { ...(parseJson(fixture("c17-poll")) as object), positron: true, stream: null, state: "resolved_elsewhere", seq: 2990, rev: 2 };
+    f.on("GET", "/v1/sync", (sent) => (sent.query.startsWith("after=1001&")
+      ? { status: 410, json: { error: { code: "resync", reason: "Too far behind: reloading.", args: { oldest: 1500, head: 3000 }, retry_after_s: null } } }
+      : page({ next: 3000, head: 3000 })));
+    f.on("GET", "/v1/items", (sent) => ({ status: 200, json: sent.query === "state=open" ? { items: [], head: 3000 } : { items: [turned] } }));
+    const app = makeApp();
+    await app.start(true);
+    await settle();
+    expect(asked()).toEqual(["/v1/sync?after=1001&limit=500&audit_after=0&build=" + BUNDLE, OPEN_ITEMS, "/v1/sync?after=3000&limit=500&audit_after=0&build=" + BUNDLE,
+      "/v1/items?ids=" + POLL, "/v1/stream?after=3000"]);
+    const session = app.session.get()!;
+    expect([app.syncState.get(), session.stream.orderedIds, faults]).toEqual([{ name: "live" }, [], []]);
+    expect([session.stored(POLL)?.positron, session.stored(POLL)?.withheld, session.stored(POLL)?.superseded, session.stored(POLL)?.ask]).toEqual([true, true, false, null]);
+    expect(await requested(db.transaction("drafts").objectStore("drafts").getAllKeys())).toEqual([]);
+    for (const store of STORES) {
+      const text = JSON.stringify(await requested(db.transaction(store).objectStore(store).getAll()));
+      for (const words of ["staging columns", "staging lock", "ares-pipeline", "Write the migration"]) expect(text, store + ": " + words).not.toContain(words);
+    }
+  });
+
   // InboxAppContractTests.onceARevocationBeginsNothingOfTheOldPairingSignsOrWrites: a flow write, a presence report and
   // the reply of a whole item's read on its way, each through the session of the pairing hera revoked, sign and write nothing.
   it("onceARevocationBeginsNothingOfTheOldPairingSignsOrWrites", async () => {

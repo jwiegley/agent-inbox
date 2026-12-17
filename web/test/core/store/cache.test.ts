@@ -259,6 +259,8 @@ describe("a write is one transaction (7.4)", () => {
     await expect(applyEvent(1, { item: uncloneable() })).rejects.toMatchObject({ name: "DataCloneError" });
   });
 
+  // A replacement's one transaction is over the outbox and the drafts too: it reads them for the items whose words they
+  // hold and it did not bring (`owed`; C1.6, CC-195).
   it("each write opens one transaction, over the store cache alone", async () => {
     const opened = vi.spyOn(db, "transaction");
     // The stand is one too: it reads the epoch and the cursor, and gives a store without an epoch its own.
@@ -268,7 +270,8 @@ describe("a write is one transaction (7.4)", () => {
     expect((await cache.applyEvent(1045, {}, { ...stand, cursor: 1044 })).written).toBe(true);
     expect(await cache.replaceAll([item("c17-poll")], 1050, T0, stand)).not.toBeNull();
     await cache.pruneStale(T0 + CACHE_MAX_AGE_MS + 1);
-    expect(opened.mock.calls).toEqual(Array.from({ length: 6 }, () => ["cache", "readwrite"]));
+    const narrow = ["cache", "readwrite"];
+    expect(opened.mock.calls).toEqual([narrow, narrow, narrow, narrow, [["cache", "outbox", "drafts"], "readwrite"], narrow]);
     opened.mockRestore();
   });
 });
@@ -1163,6 +1166,119 @@ describe("a Positron snapshot's write sweeps its draft and its waiting messages 
     const withheld = await recordsOf("outbox");
     await cache.sweepPositron();
     expect(await recordsOf("outbox")).toEqual(withheld);
+  });
+
+  // The review of 2026-12-14 (C1.6; CC-195): a replacement is handed the open items alone, and hera says nothing there
+  // of an item that left the stream in the events the resync passed over, which may have turned Positron first. A walk
+  // would have been handed its snapshot and swept for it. So the replacement lists, in its own transaction, every
+  // item whose words the two stores hold and it did not bring (`owed`), for the engine to ask hera of; and what hera
+  // answered settles them (`settleOwed`).
+  it("aReplacementOwesHerasWordOnEveryItemWhoseWordsTheStoresHoldAndItDidNotBring", async () => {
+    await seed();
+    // Beside seed's: a condition and no draft under a question's id, an answer the poll's title stands on, and an
+    // answer under its item's own id, which holds no word of that item.
+    await put("drafts", conditionKey(POSITRON_POLL), "only on gpu-3");
+    await put("outbox", A2, titled(A2, POLL));
+    await put("outbox", A3, { ...entry(A3, "qna:aaaaaaaaaaaa", "2026-11-07T22:20:01.000Z", "answer"), device_id: DEVICE });
+    // Nothing is owed before any replacement, and a page or an event owes nothing.
+    expect(await cache.owed()).toEqual([]);
+    expect(await applyPage(page([item("c17-poll")], 1043), 0)).toBe(true);
+    expect(await applyEvent(1044, { item: item("prose-yesno") })).toBe(true);
+    expect(await cache.owed()).toEqual([]);
+    const before = await swept();
+    // The replacement brings the other chat, as a personal one: hera has said what it is. Every other id is owed, each
+    // once, in the ids' order: the chat (a draft, and messages of two devices), the poll (a draft and a title) and the
+    // question (a condition). The answer under its item's id owes nothing.
+    expect(await replaceAll([item("chat-handover", { id: OTHER_CHAT })], 1050, T0)).toBe(true);
+    expect(await cache.owed()).toEqual([CHAT, POLL, POSITRON_POLL]);
+    // The list is a record of the cache, and names ids alone; the replacement itself swept nothing.
+    expect((await records(db)).get("owed")).toEqual([CHAT, POLL, POSITRON_POLL]);
+    expect([await swept(), cache.takeTurnedPositron()]).toEqual([before, []]);
+    // It is not in what the page opens on, and a page and an event leave it as it is.
+    expect((await cache.read()).items.map((kept) => kept.id)).toEqual([OTHER_CHAT]);
+    expect(await applyPage(page([item("c17-poll")], 1051), 1050)).toBe(true);
+    expect(await applyEvent(1052, { item: turned })).toBe(true);
+    expect(await cache.owed()).toEqual([CHAT, POLL, POSITRON_POLL]);
+  });
+
+  it("aReplacementListsAnewAndOneThatIsNotMadeOrFailsListsNothing", async () => {
+    await seed();
+    const elsewhere = { epoch: "9d8c7b6a-5f4e-4d3c-8b2a-1f0e9d8c7b6a", cursor: 0 };
+    expect(await cache.replaceAll([], 1050, T0, elsewhere)).toBeNull();
+    await expect(replaceAll([uncloneable()], 1050, T0)).rejects.toThrow();
+    expect([await cache.owed(), (await records(db)).has("owed")]).toEqual([[], false]);
+    expect(await replaceAll([], 1050, T0)).toBe(true);
+    expect(await cache.owed()).toEqual([OTHER_CHAT, CHAT, POLL]);
+    // The next replacement reads the stores as they stand then: it brings the poll, the other chat's message has gone
+    // meanwhile, and a draft has come under another id. Its list takes the place of the last.
+    await requested(db.transaction("outbox", "readwrite").objectStore("outbox").delete(M3));
+    await put("drafts", draftKey(POSITRON_POLL), "a thought on the shard");
+    expect(await replaceAll([item("c17-poll")], 1060, T0)).toBe(true);
+    expect(await cache.owed()).toEqual([CHAT, POSITRON_POLL]);
+    // One that brings everything the stores hold words of, or finds them empty, deletes the key.
+    expect(await replaceAll([item("c17-poll"), item("chat-handover"), item("c17-positron")], 1070, T0)).toBe(true);
+    expect([await cache.owed(), (await records(db)).has("owed")]).toEqual([[], false]);
+    // A Positron snapshot it brings is swept for by the same write, and is owed nothing.
+    await afresh();
+    expect(await replaceAll([turned], 1050, T0)).toBe(true);
+    expect(await cache.owed()).toEqual([OTHER_CHAT, POLL]);
+    expect(await keysOf("drafts")).toEqual([draftKey(POLL)]);
+    // The list goes with the cache: emptied, or past its seven days, the next sync replaces it and lists anew.
+    await cache.empty();
+    expect(await cache.owed()).toEqual([]);
+    expect(await replaceAll([], 1050, T0)).toBe(true);
+    expect(await cache.owed()).toEqual([OTHER_CHAT, POLL]);
+    expect(await cache.pruneStale(T0 + CACHE_MAX_AGE_MS + 1)).toBe(true);
+    expect(await cache.owed()).toEqual([]);
+  });
+
+  it("settlingSweepsTheWordsOfEveryItemHeraDidNotNameAsPersonalAndKeepsTheOthers", async () => {
+    await seed();
+    await put("drafts", conditionKey(CHAT), "only after the handover");
+    await put("outbox", A2, titled(A2, OTHER_CHAT));
+    expect(await replaceAll([], 1050, T0)).toBe(true);
+    expect(await cache.owed()).toEqual([OTHER_CHAT, CHAT, POLL]);
+    const kept = await records(db);
+    const opened = vi.spyOn(db, "transaction");
+    // hera was asked of the two chats, and named neither as a personal one; the poll is not yet asked of.
+    await cache.settleOwed([CHAT, OTHER_CHAT], []);
+    expect(opened.mock.calls).toEqual([[["cache", "outbox", "drafts"], "readwrite"]]);
+    opened.mockRestore();
+    // Of the two chats the drafts and the condition are gone, and every message, whatever device it is of; the answer
+    // that waits for one of them stays under its id; and the poll's records are as they were.
+    expect(await keysOf("drafts")).toEqual([draftKey(POLL)]);
+    expect(await recordsOf("outbox")).toEqual([{ ...entry(A1, POLL, "2026-11-07T22:20:03.000Z", "answer"), device_id: DEVICE }, { ...titled(A2, OTHER_CHAT), title: OTHER_CHAT }]);
+    // The removed messages are handed out once, as after a Positron snapshot's write: this device's are read from them.
+    const taken = cache.takeTurnedPositron();
+    expect(taken).toHaveLength(4);
+    expect(entriesOf(taken, DEVICE).map((e) => e.id)).toEqual([M3, M1, M2]);
+    expect(cache.takeTurnedPositron()).toEqual([]);
+    for (const name of STORES) for (const words of ["half a thought", "only after the handover", "WAITING WORDS", "ares-pipeline"])
+      expect(JSON.stringify(await recordsOf(name)), name).not.toContain(words);
+    // The two have left the list, and nothing else of the cache has changed: no cursor, no epoch, no snapshot.
+    expect(await cache.owed()).toEqual([POLL]);
+    expect(await records(db)).toEqual(new Map([...kept, ["owed", [POLL]]]));
+    // The poll hera named as a personal item: its words stay, and the list is empty, its key gone.
+    const before = await swept();
+    await cache.settleOwed([POLL], [POLL]);
+    expect([await swept(), cache.takeTurnedPositron(), await cache.owed(), (await records(db)).has("owed")]).toEqual([before, [], [], false]);
+    // An id that is owed no longer is settled all the same, by what hera said of it.
+    await cache.settleOwed([POLL], []);
+    expect(await keysOf("drafts")).toEqual([]);
+  });
+
+  it("anOwedListThatNoCallWroteFailsTheReadAndTheSettling", async () => {
+    await seed();
+    const before = await swept();
+    for (const none of ["chat:e6f7a8b9-1794060000", { ids: [CHAT] }, [CHAT, 7]]) {
+      await plant(db, "owed", none);
+      await expect(cache.owed()).rejects.toBeInstanceOf(DecodeError);
+      await expect(cache.settleOwed([CHAT], [])).rejects.toBeInstanceOf(DecodeError);
+      expect([await swept(), cache.takeTurnedPositron()]).toEqual([before, []]);
+    }
+    // The way out is the cache's own: emptied, it owes nothing, and the replacement that follows lists anew.
+    await cache.empty();
+    expect(await cache.owed()).toEqual([]);
   });
 
   it("each store's key is spelt by its own module, and a kept record says whether it is a Positron item's", async () => {

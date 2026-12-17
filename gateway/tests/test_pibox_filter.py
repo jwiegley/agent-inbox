@@ -284,7 +284,7 @@ def test_a_real_wide_box_whose_titles_hold_characters_of_two_cells_is_read(name,
 
 def test_the_line_down_the_middle_is_found_by_cells():
     rocket, both = "\U0001F680", "\u4e24\u4e2a"
-    assert (pibox._cells("abc"), pibox._cells(rocket), pibox._cells(both), pibox._cells("e\u0301")) == (3, 2, 4, 1)
+    assert (pibox.cells("abc"), pibox.cells(rocket), pibox.cells(both), pibox.cells("e\u0301")) == (3, 2, 4, 1)
     assert pibox._place("abcdef", 3) == 3 and pibox._place(f"a{rocket}cdef", 3) == 2
     assert pibox._place(f"a{rocket}cdef", 2) is None                 # the rocket lies across that cell
     assert pibox._place("abc", 3) is None and pibox._place("abc", 7) is None        # the line is shorter
@@ -295,7 +295,7 @@ def test_the_line_down_the_middle_is_found_by_cells():
     (row,) = [line for line in lines if "3. Both stores" in line]
     (plain,) = [line for line in lines if "2. The archive store" in line]
     assert rocket in row and row.index(f" {BAR} ", 2) == plain.index(f" {BAR} ", 2) - 1
-    assert pibox._cells(row[:row.index(f" {BAR} ", 2)]) == pibox._cells(plain[:plain.index(f" {BAR} ", 2)]) == 44
+    assert pibox.cells(row[:row.index(f" {BAR} ", 2)]) == pibox.cells(plain[:plain.index(f" {BAR} ", 2)]) == 44
 
 
 # The dashes of U+2010 to U+2015 (`fixtures/pi_dash_box.json`): some are of the East Asian width class A,
@@ -339,4 +339,4 @@ def test_a_real_box_whose_titles_hold_dashes_is_read_and_its_middle_line_stands_
     rows = [line for line in lines if line.startswith(BAR) and any(f". {title}" in line for title, _ in DASHED.options)]
     assert len(rows) == 6
     bars = {line.index(f" {BAR} ", 2) for line in rows if f" {BAR} " in line[2:]}
-    assert len(bars) == wide and all(pibox._cells(line) == len(line) for line in rows)
+    assert len(bars) == wide and all(pibox.cells(line) == len(line) for line in rows)

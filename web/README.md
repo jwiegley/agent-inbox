@@ -8705,6 +8705,28 @@ has come since
 the page was loaded is not listed: it shows no message, reads `Offline:
 opens when hera answers` under its composer, and takes no send.
 
+**What a resync settles** (C1.6; CC-195; `Cache.replaceAll`, `Cache.owed`
+and `Cache.settleOwed` of `src/core/store/cache.ts`, `#settleOwed` of
+`src/core/net/sync.ts`). A resync replaces the cache from the open items,
+which name no item that left the stream in the events it passed over, and
+such an item may have turned Positron first. So the replacement lists, in
+its own transaction and under the cache's record `owed`, the id of every
+item that a draft, a letter sheet's condition, a waiting message or a
+waiting answer's title is kept for and that it did not bring: ids alone.
+Once a catch-up has reached hera's head, and before the stream opens, the
+engine reads those ids by `GET /v1/items?ids=`, fifty at a time. Kept: the
+words of an item hera serves with `positron: false`. Swept, as the write of
+a Positron snapshot sweeps: those of an item she serves as Positron's, of
+one she holds no more, of one whose answer cannot be read, and of an id that
+is no item's. An item served as Positron's is reported in a change in its
+withheld form, so that the session holds it as one. A read that fails or is
+refused sweeps nothing and fails no round: the list stays in the store,
+through a reload too, and each later round reads again after its catch-up.
+In a browser: `e2e/positron-sweep.spec.ts`, in the four projects and in
+Firefox, where the 410, the chat's leaving the open items and its turn are
+made in hera's answers on their way to the page, the fixture fleet having no
+session that turns Positron.
+
 **The handover** (the design's 7.7; C3.4, CC-74), which is safety-critical:
 a message, a chip's word, a quick reply and a Send again each name the
 newest agent message that the list showed when John tapped, so that hera
