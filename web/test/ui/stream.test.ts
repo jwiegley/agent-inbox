@@ -1797,7 +1797,8 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     expect(shell).toContain('end = line === null ? null : notices.showWhile(line, passingTone(line));');
     expect(shell).toContain("const unsubscribe = session.line.subscribe(show);");
     // Since J126 (John's word of 2026-12-03: a badge of 1 stood over an empty list) a paired page's number is how many items its Inbox lists (StreamView.listed); the gateway's badge count is an unpaired page's alone.
-    expect(shell).toContain("const titled = session === null ? titleCount(counts) : streamListed;\n  const title = pageTitle(titled, positronOnScreen);");
+    // Which number that is, and the title of it, is core's to say (`carried` of app/nav.ts, held by nav.test.ts): the root hands it the four things it reads.
+    expect(shell).toContain("const { title, icon: iconCount } = carried(session !== null, counts, streamListed, positronOnScreen);");
     expect(shell).toContain("const streamListed = session === null ? null : signalOf(session.stream.view).value.listed;");
     // The stream's rows answer for the item the path names until its screen has said, by core's judgement of the title (positronInFront of app/routes.ts, held by routes.test.ts).
     expect(shell).toContain("positronInFront(route.value, saidUnder(inFront.value, beganTag, passCount), session.stream.rows, inFront.value);");

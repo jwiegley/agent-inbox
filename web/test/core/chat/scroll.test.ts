@@ -83,9 +83,14 @@ describe("ChatScrollTests.swift", () => {
   it("aChatOpensAtItsEndWhateverJohnHasSeenOfIt", () => {
     const scroll = new ChatScroll();
     expect(scroll.standsAtEnd).toBe(false);
-    expect(scroll.opened.length).toBe(0);
     expect(scroll.opened()).toEqual({ type: "end" });
     expect(scroll.standsAtEnd).toBe(true);
+    // A caller from before that day handed the opening the first message John had not seen, or none: whatever it is handed, the
+    // move is to the end, and the list stands there (the audit of 2026-12-16, finding 7: until then held by the call's arity).
+    for (const seen of ["m-2002", null, undefined, 0, { firstUnreadId: "m-2002" }]) {
+      const other = new ChatScroll();
+      expect([Reflect.apply(other.opened, other, [seen]), other.standsAtEnd], JSON.stringify(seen)).toEqual([{ type: "end" }, true]);
+    }
   });
 
   // The entries drawn after the opening, as a Positron chat's are, whose text

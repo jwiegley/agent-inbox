@@ -8,7 +8,7 @@
 import { fleet, health, inbox, read, settings } from "../lines";
 import type { Counts } from "../wire/sync";
 import type { Layout } from "./layout";
-import { pushedOver } from "./routes";
+import { pageTitle, pushedOver } from "./routes";
 import type { HistoryState, Route } from "./routes";
 
 // A root: a screen the navigation leads to, by its route's name.
@@ -84,6 +84,18 @@ export function focusesHeading(layout: Layout, from: Root | null, to: Root): boo
 // carries the number of rows the Inbox lists, as the entry does (J126).
 export function titleCount(counts: Counts | null): number | null {
   return counts === null ? null : counts.badge;
+}
+
+// What the page's title and the tab's icon carry, of one number (J126,
+// J228): under a pairing the number of rows the Inbox lists (`listed`, null
+// before its list is drawn), and hera's count, by `titleCount`, where no
+// pairing is in force; never hera's number under a pairing, which is the app
+// badge's alone. The title is `pageTitle`'s of that number, and the icon is
+// given the same, 0 for none: a pinned tab, which shows its icon and no
+// title, says what the title says.
+export function carried(paired: boolean, counts: Counts | null, listed: number | null, positronOnScreen: boolean): { title: string; icon: number } {
+  const count = paired ? listed : titleCount(counts);
+  return { title: pageTitle(count, positronOnScreen), icon: count ?? 0 };
 }
 
 // Whether a click on an anchor of the page's own, an entry of the navigation

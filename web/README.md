@@ -8815,6 +8815,14 @@ history."
   (the list left not at its end and no move made, so that a chat opened at
   its first message) the two browser cases fail in `chromium-desktop` and in
   `webkit-phone`, and 32 unit cases with them; it was put right again.
+  Three of the unit cases held the retirement by names that were absent,
+  `"firstUnreadId" in view`, `"markSeen" in model`, and by the arity of
+  `ChatScroll.opened`; since the audit of 2026-12-16 (finding 7) they hold
+  it by what the model and the opening do: a model loaded under each of
+  five marks a browser may have kept, none among them, comes to one and
+  the same view and leaves the mark as it was (`sameViewWhateverWasSeen`),
+  no load opens the store `marks`, and the opening moves to the end
+  whatever a caller hands it.
 
 **A Positron chat is in memory only** (C1.6; P9, extended to a chat). Its
 messages, and the chat itself read whole, are held by its model alone and
@@ -10634,10 +10642,11 @@ also not yet seeing badges or notifications from Firefox related to my
 Agent Inbox app." A pinned Firefox tab shows its icon and never its title,
 and Firefox has no app badge (`navigator.setAppBadge`), so the title's
 count reached him nowhere. The root now gives the tab's icon the very
-number it gives the title, one expression for the two (`titled` of
-`src/ui/App.tsx`): the rows the Inbox lists, and hera's `badge` on a page
-with no pairing; never hera's number under a pairing, which is the app
-badge's alone and would stand beside a title that reads another.
+number it gives the title, one function for the two (`carried` of
+`src/core/app/nav.ts`, which the root asks for both): the rows the Inbox
+lists, and hera's `badge` on a page with no pairing; never hera's number
+under a pairing, which is the app badge's alone and would stand beside a
+title that reads another.
 
 - *The drawing* (`src/ui/tabIcon.ts`, `browserIcon`). The page's own icon,
   the one its `<link rel="icon">` names as the page is served
