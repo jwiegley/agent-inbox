@@ -344,6 +344,27 @@ describe("RowContractTests.swift", () => {
     expect(odd.accessibilityLabel.startsWith("hold, blocking, "), "and spoken as the gateway wrote it").toBe(true);
   });
 
+  // J236, CC-197 (John, 2026-12-17: "I don't understand why the poll question isn't presented as a poll"): a session's
+  // question that lists no option is a poll by its kind and no poll to him. Its row is tagged `ASK`, and a reader hears
+  // `Question`, before the mark that says how it is answered.
+  it("aSessionsQuestionWithNoOptionIsTaggedAskAndNotPoll", () => {
+    const reply = { enabled: true, via: "native-text", reason: null };
+    const asks = poll({ id: "page:" + "5".repeat(32), options: [], escapes: { ...poll().escapes, reply } });
+    const shown = row(asks);
+    expect([L.askTag, L.askSpoken]).toEqual(["ASK", "Question"]);
+    expect([shown.kindLabel, shown.marks, shown.accessibilityLabel.startsWith("Question, blocking, "), shown.accessibilityLabel.endsWith(". type an answer")])
+      .toEqual(["ASK", [{ kind: "typed" }], true, true]);
+    // The tag is the row's alone: the item's kind is `poll` as hera sent it, and a filter by kind is of that.
+    expect([asks.kind, L.kindTag(asks.kind)]).toEqual(["poll", "POLL"]);
+    // In the history, where its Reply is gone, it is tagged the same.
+    expect(row({ ...asks, stream: null, state: "answered", escapes: { ...asks.escapes, reply: null } }).kindLabel).toBe("ASK");
+    // With an option it is a poll: at its list, and at its editor, whose options hera types or disables.
+    const off = poll().options!.map((option) => ({ ...option, enabled: false, disabled_reason: "The box is at its typed answer: reply in words" }));
+    expect([poll().options, off].map((options) => row({ ...asks, options }).kindLabel)).toEqual(["POLL", "POLL"]);
+    // And a card with no option, which names no call of its session's own, keeps its kind's tag.
+    expect(row(poll({ options: [], escapes: { ...poll().escapes, reply } })).kindLabel).toBe("POLL");
+  });
+
   it("theBangIsEveryRiskLevelButRoutine", () => {
     expect(row(poll()).bang).toBe(false);
     expect(row(atRisk("risky")).bang).toBe(true);

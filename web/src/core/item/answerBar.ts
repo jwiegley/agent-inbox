@@ -14,7 +14,7 @@ import type { Answer, Escape, Item, ItemOption } from "../wire/item";
 import { deviceCanAct, isRefusing, paneSession } from "./canAct";
 import { chatAction, replyAction } from "./escapeAction";
 import { walkEndedOf } from "./goalReview";
-import { isTypedAnswer, takesWords } from "./replyText";
+import { isTypedAnswer, takesWords, tapsAreTyped } from "./replyText";
 import { answerKey, takesSeveral } from "./several";
 import { answersWhole } from "./wholeForm";
 
@@ -78,6 +78,10 @@ export function typeSizeFor(rootFontPx: number): TypeSize {
 //   another, in this bar's place, and no button of this bar answers: a
 //   screen that keeps no form draws its options as words, under the line
 //   that says where the form is answered.
+//   `typedTaps` is set, and only then present, where a tap on an option is
+//   sent as his typed answer, that option's label (item/replyText.ts,
+//   `tapsAreTyped`; J237, CC-196): the buttons answer as ever, and the bar
+//   says so in one line over them, in the room of the offline line.
 // - stewardNotReady: a steward question whose steward has not read S2 and S3:
 //   its options disabled under `reason`, laid out in `style` as the options'
 //   bar would lay them out, with More, which answers nothing (S6.4, C1.2).
@@ -114,7 +118,7 @@ export function typeSizeFor(rootFontPx: number): TypeSize {
 //   on its way and he would wait for nothing (the audit of 2026-12-04, 18).
 export type AnswerBar =
   | { type: "options"; buttons: OptionButton[]; moreSheet: OptionButton[] | null; reply: EscapeButton | null; chat: EscapeButton | null;
-      more: EscapeButton | null; style: PanelStyle; armed: boolean; submit?: true; words?: true; several?: true; whole?: true }
+      more: EscapeButton | null; style: PanelStyle; armed: boolean; submit?: true; words?: true; several?: true; whole?: true; typedTaps?: true }
   | { type: "stewardNotReady"; reason: string; buttons: OptionButton[]; more: EscapeButton | null; style: PanelStyle }
   | { type: "needsPane"; reason: string } | { type: "notice"; chat: EscapeButton | null; undelivered?: Undelivered }
   | { type: "settled"; line: string; toSession?: true }
@@ -348,7 +352,9 @@ export function answerBar(item: Item, shownVersion: Item | null, size: TypeSize,
   const whole = answersWhole(item, local.stepwise) && (buttons.some((button) => button.enabled) || typed);
   const answers: OptionsBar = { type: "options", buttons, moreSheet: options.length > 4 && !several ? options.map(barButton) : null, reply, chat: chatShown,
     more, style: styleOf(buttons, size), armed: isRiskyOrProtected(item), ...(submits ? { submit: true as const } : {}), ...(words ? { words: true as const } : {}),
-    ...(several ? { several: true as const } : {}), ...(whole ? { whole: true as const } : {}) };
+    ...(several ? { several: true as const } : {}), ...(whole ? { whole: true as const } : {}),
+    // The box of the session's question stands at its empty editor: a tap is sent as the option's label, typed (J237, CC-196).
+    ...(tapsAreTyped(item) && !several && !whole && !words ? { typedTaps: true as const } : {}) };
   return hostDown ? { type: "unreachable", line: L.unreachableAnswerWhenBack(item.asker.host), answers } : answers;
 }
 
@@ -373,8 +379,9 @@ export function takesField(bar: AnswerBar): boolean {
 }
 
 // The one reason that `buttons` share for standing disabled: where there are some, every one is disabled, each has a
-// reason and all have the same; else null. A box at its editor of a typed answer gives every option hera's one line
-// for it (CC-168), which the bar then says once under the options and not under each.
+// reason and all have the same; else null. A box at its editor of a typed answer, none of whose options hera types
+// (`tapsAreTyped` otherwise; CC-196), gives every option her one line for it (CC-168), which the bar then says once
+// under the options and not under each.
 export function oneReason(buttons: readonly OptionButton[]): string | null {
   const first = buttons[0];
   if (first === undefined || first.disabledReason === null) return null;

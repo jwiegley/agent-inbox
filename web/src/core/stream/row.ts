@@ -5,11 +5,11 @@
 // in memory when there is one, else the stored snapshot, whose text set is
 // withheld (C1.6): the row then reads `POLL`, `Positron item`, the host and
 // the age, and no line.
-import { changedInThePane, checkMark, deadlineMark, formStep, gatewayTitle, hm, kindSpoken, kindTag, needsPaneMark, notAppliedMark, notSent, positronItem, queuedMark,
+import { askSpoken, askTag, changedInThePane, checkMark, deadlineMark, formStep, gatewayTitle, hm, kindSpoken, kindTag, needsPaneMark, notAppliedMark, notSent, positronItem, queuedMark,
   rereadMark, riskSpoken, rowSpoken, severalMark, stillOpenMark, timeSensitiveMark, typedMark, waitingOnAgent } from "../lines";
 import { underQuestion } from "../chat/underQuestion";
 import { notDelivered } from "../item/notDelivered";
-import { takesWords } from "../item/replyText";
+import { asksForWords, takesWords } from "../item/replyText";
 import { takesSeveral } from "../item/several";
 import { answersWhole } from "../item/wholeForm";
 import { hasUnknownValues } from "../wire/item";
@@ -58,7 +58,8 @@ export function markText(mark: RowMark): string {
 }
 
 export interface RowPresentation {
-  // The kind's tag: `POLL`, `YES/NO`, `CHAT`, `NOTICE`, and a kind this build does not know, uppercased.
+  // The kind's tag: `POLL`, `YES/NO`, `CHAT`, `NOTICE`, and a kind this build does not know, uppercased; and `ASK` for a session's
+  // question that lists no option, which is a poll by its kind and no poll to him (lines.ts, `askTag`; J236, CC-197).
   kindLabel: string;
   // The `!` beside the kind: the item's `risk.level` is not routine, a level this build does not know included.
   bang: boolean;
@@ -220,7 +221,9 @@ export function presentRow(item: Item, local: LocalState, nowMs: number, timeZon
   const back = notDelivered(item)?.said ?? null;
   const said = [...(returned ? [notSent] : []), ...(back === null ? [] : [back]), ...marks.map(markText)];
   const after = line === null ? said : [line, ...said];
-  const spoken = rowSpoken(kindSpoken(item.kind), item.blocking.value, riskSpoken(item.risk.level), title, item.asker.host,
+  // A session's question that lists no option is no poll: its tag, and what a reader hears in the kind's place, say so (J236, CC-197).
+  const asks = asksForWords(item);
+  const spoken = rowSpoken(asks ? askSpoken : kindSpoken(item.kind), item.blocking.value, riskSpoken(item.risk.level), title, item.asker.host,
     ageSpoken(sinceMs, nowMs), after);
 
   let dimmed: string | null = null;
@@ -228,7 +231,7 @@ export function presentRow(item: Item, local: LocalState, nowMs: number, timeZon
   else if (item.marks.rereading) dimmed = changedInThePane;
 
   return {
-    kindLabel: kindTag(item.kind), bang: item.risk.level !== "routine", title, host: item.asker.host, age: ageShort(sinceMs, nowMs), line, marks, notSent: returned, notDelivered: back,
+    kindLabel: asks ? askTag : kindTag(item.kind), bang: item.risk.level !== "routine", title, host: item.asker.host, age: ageShort(sinceMs, nowMs), line, marks, notSent: returned, notDelivered: back,
     dimmed, unopened: !local.opened.has(item.id), accessibilityLabel: spoken,
   };
 }

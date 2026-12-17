@@ -129,7 +129,7 @@ from agent_inbox.declared import standing, winner_of
 from agent_inbox.executors.conductor import (apply_typed, conductor_session, new_chat, open_chat, own_way_carries,
                                              session_chat, steward_path_carried)
 from agent_inbox.executors.declared import send_declared_answer
-from agent_inbox.executors.native import send_native_answer
+from agent_inbox.executors.nativetext import send_tap
 from agent_inbox.executors.router import read_router_row, row_winner, send_router_answer, writable_copy
 from agent_inbox.executors.steward import send_steward_answer
 from agent_inbox.holds import HOLD_MS_MOST
@@ -171,7 +171,8 @@ _DECIDED_ELSEWHERE = ("not_applied", "resolved_elsewhere", "answered_on_discord"
 # refusal of a choice of an option that its own reason disables (C11.1), whatever mark the item has: so that a Pi or
 # Codex option whose label the sanitizer changed, which marks no item, is refused as its labels differing. An option of
 # a Pi question whose box stands at its editor of a typed answer is refused by that reason's own code and line, which
-# say what he can do (C8.15; CC-168). Any other reason refuses it as needing the pane.
+# say what he can do (C8.15; CC-168): at the empty editor only an option whose label the gateway does not type carries
+# one, every other being enabled and typed as its label (CC-196). Any other reason refuses it as needing the pane.
 _LABELS_DIFFER = RECEIPTS[("refused", "label_mismatch")]
 _DISABLED = {_LABELS_DIFFER: "labels_differ", ANSWER_IN_PANE: "needs_pane", GATE_LINE: "steward_not_ready",
              EDITOR_OPEN: "editor_open", EDITOR_HOLDS: "editor_holds"}
@@ -1029,9 +1030,11 @@ def _held(item: dict, device_id: str, given: dict, hold: dict, receipt: dict) ->
 # route for a steward question, in the steward's grammar, and for a declared poll, as its option's label.
 _EXECUTORS = {"qna": send_router_answer, "stq": send_steward_answer, "ask": send_declared_answer}
 # And for an answer from the app alone, whose hold can be undone: a Pi session's own question, a `page:` item, which
-# the gateway itself types into its box (`executors.native.send_native_answer`; C8.15). An answer from a notification
-# is not held, and is carried to none (`api.ha`, which reads `_EXECUTORS`).
-_APP_EXECUTORS = {"page": send_native_answer}
+# the gateway itself types into its box (`executors.native.send_native_answer`; C8.15); where the item says that its box
+# stands at its editor of a typed answer, after the one look that says whether the tap is typed there as its option's
+# label (`executors.nativetext.send_tap`; CC-196). An answer from a notification is not held, and is carried to none
+# (`api.ha`, which reads `_EXECUTORS`).
+_APP_EXECUTORS = {"page": send_tap}
 
 
 async def _apply_answer(ctx: Context, hold: dict, *, state: str = "held") -> NotSent | None:
