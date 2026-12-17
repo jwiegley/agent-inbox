@@ -10671,8 +10671,26 @@ title that reads another.
 - *What fails.* A document without the link or without a canvas, a picture
   that did not load (asked for again at the next change of the count) and a
   canvas that throws each leave the page's own icon, never an earlier
-  count; nothing is thrown, told or shown. A badge that could not be drawn
-  is no fault of the page.
+  count; nothing is thrown and no line is shown.
+- *What a failure tells* (the audit of 2026-12-16, finding 4). Until then
+  every failure was swallowed, so a browser that drew no count on a tab,
+  Firefox among them, the browser J228 was for, said so nowhere. Each is
+  now handed to the port's `onFault`, once: an `IconFault`, whose name is
+  the step that failed and the name of the error it failed with, and never
+  that error's message, as the console takes any fault of the page's
+  (`faultReport` of `src/core/net/sync.ts`). The steps are `link` (the
+  document gave no icon link, or one that names nothing, or could not be
+  asked: told as the port is made), `address` (the link refused an
+  address), `picture` (the page's icon did not load: once for each asking,
+  however many counts waited for it) and `drawing` (no canvas, no pen, a
+  picture the pen cannot draw, no PNG). The page's start writes each as an
+  error of the console, `page fault (internal): IconFault(picture:
+  EncodingError)`, sets no fault and shows no line, as the app's badge
+  does with what it throws; and writes none once the page is on its way
+  out (`pagehide`), since an unload cuts the picture's loading, which is
+  no failure of the icon. A console error fails every browser case that
+  does not expect it (the guard of `e2e/fixtures.ts`), so a browser of the
+  suite that cannot draw the icon now fails the cases that list a row.
 - *The policy.* An `href` is set there, so the scan's rule `href` names
   `src/ui/tabIcon.ts` as the third file that may (below, "No HTML from
   strings"): the address is the page's own canvas or the page's own icon.
@@ -10690,7 +10708,8 @@ title that reads another.
 |---|---|---|
 | `theTabsIconCarriesTheTitlesCountAndIsThePagesOwnAgainWhenTheInboxEmpties` | on a device whose Inbox lists only the case's own poll: nothing listed, the link names `/icons/icon-192.png`; the one question listed, the title reads `(1) Inbox` and the link names a PNG `data:` URL that the engine decodes as 64 by 64, with over 900 pixels of the disc's red, over 60 of the digit's white inside it and the icon's ground at the lower left corner, where the page's own icon has no red; his answer empties the list at the press, and the link names `/icons/icon-192.png` again, and still does once hera has recorded the answer | `e2e/last-row.spec.ts`, every project (run 2026-12-16 in `chromium-desktop` and `webkit-phone`), and Firefox by `e2e/flicker/flicker.config.ts` |
 | `theTitleTheBadgeAndTheCountsAgree` | J126's case, with the icon: where rows are listed and hera's counts were made 44 and 9, the link names a drawing; on the device that lists nothing while hera counts nine, it names the page's own icon | `e2e/look.spec.ts`, the same three |
-| `test/ui/tabIcon.test.ts` | the port over a stand-in for the document: a count above 0 is drawn and 0 gives the link back what it named; the canvas's calls, to the pixel; the lozenge; the picture loaded once and an unchanged count drawing nothing; a count that changes while the picture is on its way; eleven ways to fail, each leaving the link as it was and throwing nothing; a picture asked for again; a failed drawing after one that stood; and the wiring of `src/main.tsx` and `src/ui/App.tsx` | units |
+| `test/ui/tabIcon.test.ts` | the port over a stand-in for the document: a count above 0 is drawn and 0 gives the link back what it named; the canvas's calls, to the pixel; the lozenge; the picture loaded once and an unchanged count drawing nothing; a count that changes while the picture is on its way; eleven ways to fail, each leaving the link as it was, throwing nothing and told once by its step; a fault's name, which carries no message of the error; a fault hook that throws; a picture asked for again, told once for each asking; a failed drawing after one that stood; and, by what the port does (until the audit's finding 7 these two read the text of the source files), that the link is only ever given a PNG of the canvas's or what it named, whatever address a canvas hands back, and that the text drawn is `iconCount`'s | units |
+| `theTitleAndTheTabsIconCarryOneNumberTheRowsListedUnderAPairingAndHerasCountWithNone` | `carried`: the rows listed under a pairing, whatever hera counts; hera's badge count with none; 0 to the icon where the title has no count; the same number under `Positron item`. It took the place of three pins of the text of `src/ui/App.tsx` (finding 7) | `test/core/app/nav.test.ts` |
 | `test/core/lines.test.ts` | `iconCount` at 0, 1, 9, 10, 99, 100 and above, and for what is no count | units |
 
 **Notifications from the loaded page (J224).** John's word of 2026-12-14:
