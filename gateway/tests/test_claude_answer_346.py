@@ -20,7 +20,7 @@ import json
 import pytest
 
 from agent_inbox.devfleet import choicepanes, panes
-from agent_inbox.executors import claudebox, native, nativeform, ownsubmit
+from agent_inbox.executors import claudebox, native, nativeform, nativetext, ownsubmit
 from agent_inbox.formsteps import Progress, read_forms
 from agent_inbox.logrule import READS
 from agent_inbox.readers import claudenative
@@ -31,6 +31,7 @@ from tests import (claudechecks, test_choice_answer, test_claude_answer, test_cl
                    test_code_mode, test_form_typed, test_typed_answer)
 from tests.claudeboxes import dialog_346, review_346, screen, tabbed_346
 from tests.claudechecks import MANY, ONE
+from tests.helpers import run
 from tests.test_claude_answer import ID, QUESTION
 from tests.test_form_answer import COLOUR
 from tests.test_form_typed import PLAIN_SIZE
@@ -480,6 +481,50 @@ def test_no_up_is_sent_while_the_pointer_stands_on_the_first_row(tmp_path, stand
     assert at == (ROWS if choice is None else int(choice))
 
 
+class Keyed:
+    """A terminal that holds the later dialog of `question` and nothing else, for the keys of a walk alone: each
+    arrow moves its pointer as the captures show, a row, Down staying on the last row and Up going round from
+    the first to the last, and is kept in `sent` with the row that the pointer stood on."""
+
+    def __init__(self, question, pointer, width=NARROW):
+        self.question, self.at, self.width = question, pointer, width
+        self.arrows, self.pointer, self.sent = 0, None, []
+
+    def screen(self):
+        asked = self.question
+        return ["0 0 %1", *dialog_346(asked.question, asked.header, list(asked.options), pointer=self.at,
+                                      width=self.width)]
+
+    async def look(self):
+        return self.screen()
+
+    async def arrow(self, key):
+        last = len(self.question.options) + 1
+        self.sent.append((self.at, key))
+        self.arrows += 1
+        self.at = last if (self.at, key) == (1, "Up") else min(max(self.at + (1 if key == "Down" else -1), 1), last)
+        return self.screen()
+
+
+@pytest.mark.parametrize("question", [test_claudebox_346.WAY, test_claudebox_346.PARAGRAPHS, test_claudebox_346.COLOR])
+def test_the_keys_of_a_walk_are_never_an_up_from_the_first_row_wherever_the_pointer_stands(question):
+    # The two walks by themselves, to an option and to the typed answer's row, from every row to every row: each
+    # arrow goes to the row next to the pointer's, never round, and the pointer ends on the row meant.
+    last = len(question.options) + 1
+    for stood in range(1, last + 1):
+        for wanted in range(1, last + 1):
+            terminal = Keyed(question, stood)
+            box = claudebox.read_box(terminal.screen()[1:])
+            assert claudebox.fits(box, question) is None and box.highlighted() == stood
+            if wanted == last:
+                run(nativetext.claude_to_typed(terminal, question, box, claudebox.read_box))
+            else:
+                run(native.walk(terminal, question, wanted, stood, claudebox.read_box))
+            assert terminal.at == wanted and terminal.sent and (1, "Up") not in terminal.sent, (stood, wanted)
+            assert all(1 <= at + (1 if key == "Down" else -1) <= last for at, key in terminal.sent), terminal.sent
+            assert len(terminal.sent) == (abs(wanted - stood) or 2)   # there already: seen to leave it and come back
+
+
 def test_a_forms_last_step_of_boxes_goes_on_by_next_to_the_review_which_is_submitted(tmp_path):
     ctx, pane, item = test_choice_answer.made(tmp_path, questions=(ONE, MANY))
     assert pane.shown()[4] == "  Ask  Colour   Fixtures   Submit" and item["select"] != "many"
@@ -563,13 +608,11 @@ def test_a_label_that_may_go_on_under_its_row_is_no_question_read_from_the_scree
     # dialog stays the terminal's, under the scanner's card, and no item shows half a label as the whole.
     long = test_claudebox_346.PARAGRAPHS
     drawn = dialog_346(long.question, long.header, list(long.options), width=NARROW)
-    box = claudebox.read_box(drawn)
-    assert claudebox.asked_on(box) is None and claudebox.fits(box, long) is None
     ctx, pane = test_claude_menu_screen.made(tmp_path / "card", kind=Late, looks=0)
     pane.drawn = drawn
     for _ in range(3):
         assert test_claude_menu_screen.read(ctx) == Reading("unknown", None, "screen-unfit")
-    assert pane.keys == []
+    assert pane.keys == [] and claudebox.fits(claudebox.read_box(drawn), long) is None   # the call's own, all the same
     # a Code Mode session's, whose script asks it: no item is made of it, at any look
     question = {**LONG, "question": long.question.replace("\n\n", " ")}
     code = ("const r = await tools.AskUserQuestion({questions: [{question: '" + question["question"] + "', "

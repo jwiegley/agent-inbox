@@ -1,7 +1,7 @@
-"""The fixture fleet's pane program for a question that takes several options (`fleet.own_call`'s forms `choice`
-and `choice-form`; CC-179), as `python3 -u choicepanes.py choice <state> <title> [<fault>] [<layout>]`, and the
-dialog that it draws and moves. As a script it uses the standard library alone, and `panes` and `talkback` from its
-own directory.
+"""The fixture fleet's pane program for a question that takes several options (`fleet.own_call`'s forms `choice`,
+`choice-form` and `choice-last`; CC-179), as `python3 -u choicepanes.py choice <state> <title> [<fault>]
+[<layout>]`, and the dialog that it draws and moves. As a script it uses the standard library alone, and `panes`
+and `talkback` from its own directory.
 
 What it draws is what Claude Code 2.1.336 was captured drawing on 2026-12-09
 (`tests/fixtures/claude_checks.json`, to which the tests hold `Dialog` line for line, key by key), for the
