@@ -62,7 +62,8 @@ protected; or, in two more (CC-179), a question that takes several options, whos
 (`choice`) or as the first of a form of two questions (`choice-form`), drawn and moved by `choicepanes`.
 Its transcript is where the development gateway's own reader of transcripts looks, under
 `<state>/fleet/claude` (`readers.claudenative.roots_of`), which no other fixture's is, and its pane draws the dialog
-as Claude Code draws it today (`panes.ask`), which the gateway's own reader of a dialog reads. So the development
+as Claude Code drew it until 2.1.336 (`panes.ask`), or, asked for (`own_call`'s `layout`; `dev-fleet own-call
+--layout 2.1.346`), as 2.1.346 draws it; the gateway's own reader of a dialog reads both. So the development
 gateway makes the call's own item of it and answers it in the pane itself (C8.14, C8.16), as it does a real
 session's, Auto-approve's answer among them (C8.22). The scanner's stand-in pages nothing of it, so no router card
 stands beside that item. It is there only between `own_call` and `end_own_call`: every other row, output and pane
@@ -906,11 +907,14 @@ def rearm_menu(cfg: Config, title: str, *, form: str | None = None) -> None:
     _wait_drawn(cfg, (fixture,))
 
 
-def own_call(cfg: Config, *, protected: bool = False, form: str | None = None, fault: str | None = None) -> None:
+def own_call(cfg: Config, *, protected: bool = False, form: str | None = None, fault: str | None = None,
+             layout: str | None = None) -> None:
     """A fresh call of the own-call session's, dev-approve's (the module's docstring), its plain form or, with
     `protected`, the one whose question is protected; or, by `form`, one of CHOICE_FORMS, whose dialog has boxes
     and whose pane is `choicepanes`' program (CC-179), with `fault` one that stops an answer after its first digit
-    (`choicepanes.FAULTS`): the session made where the fleet lists none, its row and its
+    (`choicepanes.FAULTS`); and with `layout`, one of `panes.LAYOUTS`, its dialog drawn as that version of Claude
+    Code draws it, where the pane's program draws the earlier one unless told: the session made where the fleet
+    lists none, its row and its
     output added to fleet.json and its pane started on the fleet's tmux server; else a new turn of its transcript and
     its pane started again, as `rearm_menu` opens a menu again. The turn is the fixture's request, as John's prompt,
     and the assistant's record that says the form's line (`panes.ASK_PREAMBLES`) and waits on the call. The
@@ -923,6 +927,8 @@ def own_call(cfg: Config, *, protected: bool = False, form: str | None = None, f
         raise FleetError(f"dev-approve has no such form: {form}")
     if fault is not None and (form not in CHOICE_FORMS or fault not in choicepanes.FAULTS):
         raise FleetError(f"dev-approve has no such fault of a question of boxes: {fault}")
+    if layout is not None and layout not in panes.LAYOUTS:
+        raise FleetError(f"dev-approve's dialog is drawn in no such layout: {layout}")
     fixture, form = OWN_CALL, "protected" if protected else form
     doc, transcript = _fleet_doc(cfg), _transcript(cfg, OWN_CALL)
     listed = any(row.get("id") == fixture.id for row in doc["sessions"])
@@ -950,17 +956,19 @@ def own_call(cfg: Config, *, protected: bool = False, form: str | None = None, f
         doc["outputs"][fixture.id] = {"content": said, "timestamp": at}
         _write_doc(cfg, doc)
     talkback.write_live(cfg.state_dir, fixture.id, substate=fixture.substate, response=said, form=form)
-    program = [sys.executable, "-u", str(PANES), fixture.pane, str(cfg.state_dir), fixture.title]
+    program = [sys.executable, "-u", str(PANES), fixture.pane, str(cfg.state_dir), fixture.title,
+               *([] if layout is None else [layout])]
     if form in CHOICE_FORMS:  # a dialog of boxes, drawn and moved by its own program
         program = [sys.executable, "-u", str(CHOICE_PANES), "choice", str(cfg.state_dir), fixture.title,
-                   *([] if fault is None else [fault])]
+                   *([] if fault is None else [fault]), *([] if layout is None else [layout])]
     if _own_call_runs(cfg):
         began = _tmux(cfg, "respawn-pane", "-k", "-t", _target(fixture), *program)
     else:
         began = _tmux(cfg, "new-session", "-d", "-s", _target(fixture), *PANE_SIZE, *program)
     if began.returncode:
         raise FleetError(f"tmux could not start {fixture.title}: {began.stderr.strip() or f'exit {began.returncode}'}")
-    _wait_drawn(cfg, (fixture,))
+    # The later dialog's foot has other words than the one that the fixture's `drawn` names
+    _wait_drawn(cfg, (fixture,), "to navigate" if layout == panes.LAYOUT_346 else None)
 
 
 def end_own_call(cfg: Config) -> None:
@@ -1684,10 +1692,11 @@ def _shows(cfg: Config, fixture: Fixture) -> str:
     return panes.FOOTER.strip() if said else fixture.drawn
 
 
-def _wait_drawn(cfg: Config, fixtures: tuple[Fixture, ...]) -> None:
-    """Until each of `fixtures`' panes shows what its program draws (`_shows`), for at most DRAWN_WITHIN_S."""
+def _wait_drawn(cfg: Config, fixtures: tuple[Fixture, ...], shows: str | None = None) -> None:
+    """Until each of `fixtures`' panes shows what its program draws (`_shows`), or `shows` where that is given, for
+    at most DRAWN_WITHIN_S."""
     deadline = time.monotonic() + DRAWN_WITHIN_S
-    waiting = [(fixture, _shows(cfg, fixture)) for fixture in fixtures]
+    waiting = [(fixture, shows or _shows(cfg, fixture)) for fixture in fixtures]
     while True:
         waiting = [(fixture, shows) for fixture, shows in waiting if shows not in _pane_text(cfg, fixture)]
         if not waiting:

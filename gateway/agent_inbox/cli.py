@@ -1103,6 +1103,10 @@ def dev_fleet_limit_menu(args: argparse.Namespace, cfg: Config) -> int:
          (("--fault",), {"choices": ("stuck", "dark"), "help": "with --choice or --choice-form: a pane that stops an "
                                                                "answer after its first digit, by losing the next "
                                                                "(stuck) or by drawing nothing more (dark)"}),
+         (("--layout",), {"choices": ("2.1.329", "2.1.346"), "help": "draw the dialog as that version of Claude "
+                                                                     "Code draws it: 2.1.329's, which is drawn "
+                                                                     "without this, or 2.1.346's (`Ask`, no "
+                                                                     "`Chat about this`)"}),
          (("--end",), {"action": "store_true", "help": "take dev-approve away whole: its pane, its row and its "
                                                        "transcript"}))
 def dev_fleet_own_call(args: argparse.Namespace, cfg: Config) -> int:
@@ -1115,7 +1119,9 @@ def dev_fleet_own_call(args: argparse.Namespace, cfg: Config) -> int:
     boxes is open`. With `--fault stuck` or `--fault dark` beside either, the pane stops an answer of boxes after
     its first digit (`choicepanes.FAULTS`), for the cases of `boxes_left` and `box_unseen`, and the line ends
     ` (fault: stuck)` or ` (fault: dark)`; without either it is refused, `dev-fleet own-call --fault goes with
-    --choice or --choice-form`. With `--end`, take the session away
+    --choice or --choice-form`. With `--layout 2.1.346` beside any form, the pane draws the dialog as Claude Code
+    2.1.346 draws it (`devfleet.panes.LAYOUTS`), and the line ends ` (layout: 2.1.346)`; with `--end` it is
+    refused, `dev-fleet own-call --layout goes with a question, not with --end`. With `--end`, take the session away
     (`devfleet.fleet.end_own_call`), print `dev-approve: ended` and return 0. The two flags together are refused,
     `dev-fleet own-call takes --protected or --end, not both`, before anything is written, and so are any two of
     the four, `dev-fleet own-call takes one of --protected, --choice, --choice-form and --end`; that and every
@@ -1127,18 +1133,22 @@ def dev_fleet_own_call(args: argparse.Namespace, cfg: Config) -> int:
             raise fleet.FleetError("dev-fleet own-call takes one of --protected, --choice, --choice-form and --end")
         if args.fault is not None and not (args.choice or args.choice_form):
             raise fleet.FleetError("dev-fleet own-call --fault goes with --choice or --choice-form")
+        if args.layout is not None and args.end:
+            raise fleet.FleetError("dev-fleet own-call --layout goes with a question, not with --end")
+        drawn = "" if args.layout is None else f" (layout: {args.layout})"
         if args.end:
             fleet.end_own_call(cfg)
             print(f"{fleet.OWN_CALL.title}: ended")
             return 0
         if args.choice or args.choice_form:
-            fleet.own_call(cfg, form="choice" if args.choice else "choice-form", fault=args.fault)
+            fleet.own_call(cfg, form="choice" if args.choice else "choice-form", fault=args.fault,
+                           layout=args.layout)
             print(f"{fleet.OWN_CALL.title}: " + ("a question of boxes is open" if args.choice
                                                 else "a form with a step of boxes is open")
-                  + ("" if args.fault is None else f" (fault: {args.fault})"))
+                  + ("" if args.fault is None else f" (fault: {args.fault})") + drawn)
             return 0
-        fleet.own_call(cfg, protected=args.protected)
-        print(f"{fleet.OWN_CALL.title}: a fresh question is open")
+        fleet.own_call(cfg, protected=args.protected, layout=args.layout)
+        print(f"{fleet.OWN_CALL.title}: a fresh question is open{drawn}")
         return 0
     return _dev_fleet(act)
 
