@@ -3,17 +3,16 @@
 // 8): the screen as one value of John's settings and the app's cells; what a
 // change of the hold, of `Double the hold` and of the full swipe comes to;
 // the theme's choice told to the other tabs once it is kept; the quick
-// replies' editor, whose fields' texts and whose wait are its own; what the
-// web push block draws of each view; and the time log's export.
+// replies' editor, whose fields' texts and whose wait are its own; and the
+// time log's export. What the block of this browser's notifications draws
+// is notify.test.ts's (J238).
 //
 // The clock is T0, 2026-11-07T22:20:05.000Z: 14:20:05 on Saturday 7 November
 // in Los Angeles. Every character outside ASCII is written as its escape: the
 // middle dot is "\u00B7".
 import { describe, expect, it } from "vitest";
-import * as L from "../../../src/core/lines";
-import type { PushView } from "../../../src/core/push";
 import { deviceRows, homeAssistantPath, TIME_LOG_FILE } from "../../../src/core/settings/rules";
-import { HOLD_RANGE, LogExport, ReplyEditor, TIME_LOG_TYPE, doubleChosen, hereDrawn, holdChosen, pushDrawn, pushTurnsOff, settingsScreen, swipeChosen,
+import { HOLD_RANGE, LogExport, ReplyEditor, TIME_LOG_TYPE, doubleChosen, holdChosen, settingsScreen, swipeChosen,
   themeChosen } from "../../../src/core/settings/screen";
 import type { SettingsShown } from "../../../src/core/settings/screen";
 import { SETTLE_MS } from "../../../src/core/settle";
@@ -355,93 +354,6 @@ describe("the quick replies' editor (the addendum, section 8)", () => {
     expect(saved).toEqual([["a", "b"]]);
     expect(faults).toContain(failed);
     expect(faults.length).toBeGreaterThan(1);
-  });
-});
-
-// J224: the switch of the notifications the page raises by itself (core/notifyHere.ts).
-describe("what the block of the page's own notifications draws of each view (J224)", () => {
-  const SAYS = "While this is on, this tab stays connected to hera in the background, so that it can tell you when something new waits.";
-
-  it("anUnsupportedBrowserHasNoBlockAndTheBoxIsOnOnlyWhereThePageRaisesThem", () => {
-    expect(hereDrawn("unsupported")).toBeNull();
-    expect(hereDrawn("off")).toEqual({ view: "off", on: false, says: SAYS, line: null });
-    expect(hereDrawn("on")).toEqual({ view: "on", on: true, says: SAYS, line: null });
-  });
-
-  // The lead's word of 2026-12-14: the line under the switch says in plain words that this tab stays connected in the background while
-  // the switch is on (net/listen.ts). It stands where he can have the switch on, so that he reads it before he presses; and not under
-  // `blocked` (the review of 2026-12-15), where the tab does not stay connected and the line would say what is not so.
-  it("theLineSaysThatTheTabStaysConnectedWhereTheSwitchCanBeOnAndIsNotDrawnWhereItIsBlocked", () => {
-    for (const view of ["off", "on"] as const) expect(hereDrawn(view)!.says, view).toBe(SAYS);
-    expect(hereDrawn("blocked")!.says).toBeNull();
-    expect(SAYS).toBe(L.notifyHereSays);
-    expect(SAYS).toMatch(/this tab stays connected to hera in the background/);
-  });
-
-  it("aRefusedPermissionSaysWhereItIsAsWebPushsBlockDoesOfItsOwn", () => {
-    expect(hereDrawn("blocked")).toEqual({ view: "blocked", on: false, says: null, line: "Notifications are blocked for this site in the browser's settings" });
-    // The same sentence as web push's line of the same case, of notifications.
-    expect(L.notificationsBlocked.replace(/^Notifications are/, "Web push is")).toBe(L.webPushBlocked);
-    expect(L.notifyHere).toBe("Notify here while this page is open");
-  });
-});
-
-describe("what the web push block draws of each view (10.2)", () => {
-  const ON: PushView = { name: "on", host: "web.push.apple.com", state: "ok" };
-
-  it("anUnsupportedBrowserHasNoBlockAndATabOnIosTheInstallLineAlone", () => {
-    expect(pushDrawn({ name: "unsupported" }, null, false)).toBeNull();
-    expect(pushDrawn({ name: "needsInstall" }, null, false)).toEqual({ view: "needsInstall", install: "Install the app to the Home Screen to turn web push on", toggle: null,
-      state: null, test: null, line: null });
-  });
-
-  it("eachViewHasItsCheckboxItsStateItsTestAndItsLine", () => {
-    expect(pushDrawn({ name: "off" }, null, false)).toEqual({ view: "off", install: null, toggle: { on: false, disabled: false, busy: false }, state: null, test: null, line: null });
-    expect(pushDrawn({ name: "blocked" }, null, false)).toEqual({ view: "blocked", install: null, toggle: { on: false, disabled: false, busy: false }, state: null, test: null,
-      line: "Web push is blocked for this site in the browser's settings" });
-    expect(pushDrawn(ON, null, false)).toEqual({ view: "on", install: null, toggle: { on: true, disabled: false, busy: false }, state: "web.push.apple.com \u00B7 ok",
-      test: { busy: false }, line: null });
-    // hera's host and state are shown as served.
-    expect(pushDrawn({ name: "on", host: "fcm.googleapis.com", state: "failing" }, null, false)!.state).toBe("fcm.googleapis.com \u00B7 failing");
-    // hera has not yet said whether push can be turned on: the checkbox waits, disabled, under her line or the connection's.
-    expect(pushDrawn({ name: "unknown", line: "Offline \u00B7 last synced 14:20:05" }, null, false)).toEqual({ view: "unknown", install: null,
-      toggle: { on: false, disabled: true, busy: false }, state: null, test: null, line: "Offline \u00B7 last synced 14:20:05" });
-  });
-
-  // hera has no push key, which nothing he does on the page changes: there is no checkbox, where one stood disabled until 2026-12-04 (J141), and her
-  // line that web push is not set up is followed by what sets it up, the four steps of the gateway's README.
-  it("whereHeraHasNoPushKeyThereIsNoCheckboxAndTheLineSaysWhatSetsItUp", () => {
-    const drawn = pushDrawn({ name: "serverOff", line: "Web push is not set up on hera." }, null, false);
-    expect(drawn).toEqual({ view: "serverOff", install: null, toggle: null, state: null, test: null,
-      line: "Web push is not set up on hera. To set it up, at hera: make a key with agent-inbox vapid new, keep it in the login keychain as agent-inbox-vapid-key, set push_contact in gateway.toml, and restart the gateway. The gateway's README has each step under \"Web push\"." });
-    expect(drawn!.line).toBe("Web push is not set up on hera. " + L.webPushSetUp);
-    // Busy or not, there is nothing to hold; and a line of the model's own, her word for a later call, is followed by the same.
-    expect(pushDrawn({ name: "serverOff", line: "Web push is not set up on hera." }, null, true)!.toggle).toBeNull();
-    expect(pushDrawn({ name: "serverOff", line: "Web push is not set up on hera." }, "Too many requests: wait 41 s.", false)!.line).toBe("Too many requests: wait 41 s. " + L.webPushSetUp);
-    // Each step is named as the README names it.
-    for (const step of ["agent-inbox vapid new", "agent-inbox-vapid-key", "push_contact in gateway.toml", "restart the gateway", "\"Web push\""]) expect(L.webPushSetUp, step).toContain(step);
-  });
-
-  it("theModelsLineIsTheLineWheneverItHasOne", () => {
-    const refused = "Too many requests: wait 41 s.";
-    expect(pushDrawn(ON, refused, false)!.line).toBe(refused);
-    expect(pushDrawn({ name: "off" }, "This browser's push service is not one hera sends to.", false)!.line).toBe("This browser's push service is not one hera sends to.");
-    expect(pushDrawn({ name: "blocked" }, refused, false)!.line).toBe(refused);
-    expect(pushDrawn({ name: "unknown", line: "Offline \u00B7 last synced 14:20:05" }, refused, false)!.line).toBe(refused);
-    expect(pushDrawn({ name: "needsInstall" }, null, false)!.line).toBeNull();
-  });
-
-  it("whileTheModelIsBusyEveryControlIsHeld", () => {
-    expect(pushDrawn(ON, null, true)).toMatchObject({ toggle: { on: true, disabled: true, busy: true }, test: { busy: true } });
-    expect(pushDrawn({ name: "off" }, null, true)!.toggle).toEqual({ on: false, disabled: true, busy: true });
-    expect(pushDrawn({ name: "blocked" }, null, true)!.toggle).toEqual({ on: false, disabled: true, busy: true });
-    expect(pushDrawn({ name: "unknown", line: "Offline \u00B7 last synced 14:20:05" }, null, true)!.toggle).toEqual({ on: false, disabled: true, busy: true });
-  });
-
-  it("aTapTurnsPushOffOnlyWhereItIsOn", () => {
-    expect(pushTurnsOff(ON)).toBe(true);
-    for (const view of [{ name: "off" }, { name: "blocked" }, { name: "unknown", line: "x" }, { name: "serverOff", line: "x" }, { name: "needsInstall" }, { name: "unsupported" }] as PushView[])
-      expect(pushTurnsOff(view), view.name).toBe(false);
   });
 });
 

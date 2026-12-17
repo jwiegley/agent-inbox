@@ -9,7 +9,8 @@
    The browser's own select has no class of the look: it is given here the
    box a control must have, --control-min at the least each way, as layout, and
    nothing of how it is drawn. A checkbox is the look's own box (.check of
-   base.css), and its label here is what a press lands on; the range's two
+   base.css), and its label here is what a press lands on; a choice of a
+   group is a row button with the look's round mark (.radio); the range's two
    parts are the look's own too (.range), and its room is given here.
 
    The screen stands in the detail's pane, which is the one pane under 700
@@ -62,6 +63,29 @@
   align-items: center;
   gap: var(--s-4);
   min-height: var(--control-min);
+}
+
+/* The choices of one setting, of which one is chosen (J238: this browser's
+   notifications): one under another across the setting's width, each a row
+   button with the look's round mark before its words (.radio of base.css). */
+.settings-choices {
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+/* What stands under a choice, the line that says what it means and, under
+   web push while it is on, its subscription and Send a test: one under
+   another, from where the choice's words begin, which is a row button's
+   padding, the mark's width and the gap between the mark and the words. */
+.settings-under {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s-3);
+  padding-inline-start: calc(var(--s-5) + 1.25rem + var(--s-4));
+  padding-bottom: var(--s-3);
 }
 
 /* The line under hera's Auto-approve: why the box cannot be pressed, or what

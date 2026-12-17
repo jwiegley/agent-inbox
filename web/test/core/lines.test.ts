@@ -292,7 +292,15 @@ const constants: [string, string][] = [
   ["fullSwipeFooter", "A full swipe still marks a notice read or a chat done for now."],
   ["exportTimeLog", "Export time log"],
   ["doubleTheHold", "Double the hold"],
-  ["webPushOnThisDevice", "Web push on this device"],
+  // John's word of 2026-12-17 (J238): the one setting of this browser's notifications, a choice of three, where two checkboxes stood, `Web push on
+  // this device` and `Notify here while this page is open`. Its name, its two choices after `Off`, each with the line under it, and the line in
+  // their place where the browser can be offered neither. The words are this client's.
+  ["notifications", "Notifications"],
+  ["notifyWhileOpen", "While an Inbox tab is open"],
+  ["notifyWhileOpenSays", "The page raises them itself while a tab of it is open and you are looking elsewhere. That tab stays connected to hera in the background, and no notification leaves this device."],
+  ["notifyAlways", "Always, by web push"],
+  ["notifyAlwaysSays", "hera sends them through this browser's push service (Mozilla's for Firefox, Apple's for Safari, Google's for Chrome), encrypted to this browser, even with no Inbox tab open."],
+  ["noNotificationsHere", "This browser cannot show the Inbox's notifications."],
   ["whyQuestion", "Why question"],
   ["whyQuestionSays", "What the Why link sends a paused or blocked Pi session, from the fleet's summary. For this device only; left empty, it is the default again."],
   ["useTheDefault", "Use the default"],
@@ -350,10 +358,8 @@ const constants: [string, string][] = [
   ["earlierAnswerNotSent", "Your earlier answer was not sent."],
   // The lead's ruling of 2026-12-05: a press on a control that waits its settle time is told so, where the list's rest rule says its own.
   ["notTaken", "Not taken. Press again."],
-  // John's word of 2026-12-14 (J224): the switch of the notifications a loaded page raises by itself, its line where the browser refuses the
+  // John's word of 2026-12-14 (J224): the notifications a loaded page raises by itself, their line where the browser refuses the
   // permission, and the title of the notification of a Positron item, which is a push card's (sw/push.ts). The words are this client's.
-  ["notifyHere", "Notify here while this page is open"],
-  ["notifyHereSays", "While this is on, this tab stays connected to hera in the background, so that it can tell you when something new waits."],
   ["notificationsBlocked", "Notifications are blocked for this site in the browser's settings"],
   ["notificationTitle", "Agent inbox"],
 ];

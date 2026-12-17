@@ -789,12 +789,118 @@ describe("a listener that throws stops nothing", () => {
     expect([model.view.get(), model.busy.get()]).toEqual([{ name: "unknown", line: OFFLINE_LINE }, false]);
     // And a browser that fails an act: the act ends, and the next one runs. (Until 2026-12-04 the call that failed here
     // was the question of the browser's subscription, which is no fault now and ends the offer: the case above.)
+    // Since J238 the open that hera did not answer asked the browser what it holds, for Settings' choice: the first `current`.
     quiet.fails.set("unsubscribe", new Error("the subscription would not end"));
     await model.turnOff();
-    expect([quiet.calls, model.busy.get()]).toEqual([["unsubscribe"], false]);
+    expect([quiet.calls, model.busy.get()]).toEqual([["current", "unsubscribe"], false]);
     quiet.fails.clear();
     b.f.on("GET", PUSH, { status: 200, json: NONE });
     await model.open();
-    expect([quiet.calls, model.view.get(), model.busy.get()]).toEqual([["unsubscribe", "current"], { name: "off" }, false]);
+    expect([quiet.calls, model.view.get(), model.busy.get()]).toEqual([["current", "unsubscribe", "current"], { name: "off" }, false]);
+  });
+});
+
+// J238: Settings draws one choice of three, and the page raises no notification of its own while the browser holds a subscription
+// (core/settings/notify.ts; core/notifyHere.ts). What the model says of that: `holding`, as it last learned it, and `holds()`, asked now.
+describe("what the browser holds (J238)", () => {
+  it("holdingIsNullUntilTheBrowserWasAskedAndThenWhatItAnswered", async () => {
+    expect(model.holding.get()).toBeNull();
+    b.f.on("GET", PUSH, { status: 200, json: NONE });
+    await model.open();
+    expect([model.holding.get(), model.view.get()]).toEqual([false, { name: "off" }]);
+    await on();
+    expect([model.holding.get(), model.view.get().name]).toEqual([true, "on"]);
+  });
+
+  it("holdingFollowsEachSubscriptionTheModelMakesAndEnds", async () => {
+    b.f.on("GET", PUSH, { status: 200, json: NONE });
+    b.f.on("PUT", SUBSCRIPTION, { status: 200, json: hers("ok") });
+    b.f.on("DELETE", SUBSCRIPTION, { status: 200, json: NONE });
+    const seen: (boolean | null)[] = [];
+    model.holding.subscribe((held) => void seen.push(held));
+    await model.turnOn();
+    expect([model.holding.get(), model.view.get().name]).toEqual([true, "on"]);
+    await model.turnOff();
+    expect([model.holding.get(), model.view.get().name, seen]).toEqual([false, "off", [true, false]]);
+    // A subscription the browser would not make is none it holds; and one it would not end is still held.
+    port.fails.set("subscribe", new Error("the push service refused"));
+    await model.turnOn();
+    expect([model.holding.get(), model.view.get().name]).toEqual([false, "off"]);
+    port.fails.clear();
+    await model.turnOn();
+    port.fails.set("unsubscribe", new Error("the subscription would not end"));
+    await model.turnOff();
+    expect([model.holding.get(), model.view.get().name]).toEqual([true, "on"]);
+  });
+
+  it("aSubscriptionHeraRefusesIsEndedAndHeldNoMore", async () => {
+    b.f.on("GET", PUSH, { status: 200, json: NONE });
+    b.f.on("PUT", SUBSCRIPTION, refused(422, "push_host_refused", HOST_REFUSED));
+    await model.turnOn();
+    expect([model.holding.get(), shown()]).toEqual([false, { view: { name: "off" }, line: HOST_REFUSED, busy: false }]);
+  });
+
+  // Settings draws `Always` while hera is not heard, where the browser holds a subscription: so an open whose read did not settle the view asks the
+  // browser all the same, once, and changes nothing of it.
+  it("anOpenThatHeraDidNotAnswerAsksTheBrowserWhatItHoldsOnceAndChangesNothing", async () => {
+    port.mine = { ...SUB };
+    port.granted();
+    b.f.on("GET", PUSH, NO_ANSWER);
+    await model.open();
+    expect([model.holding.get(), model.view.get(), port.calls, port.mine]).toEqual([true, { name: "unknown", line: OFFLINE_LINE }, ["current"], { ...SUB }]);
+    await model.open();
+    expect(port.calls).toEqual(["current"]);
+    // A registration that was not heard leaves the subscription the browser's: held, under `unknown`.
+    make();
+    b.f.on("GET", PUSH, { status: 200, json: NONE });
+    b.f.on("PUT", SUBSCRIPTION, NO_ANSWER);
+    await model.turnOn();
+    expect([model.holding.get(), model.view.get().name]).toEqual([true, "unknown"]);
+  });
+
+  it("whereHeraHasNoPushKeyTheBrowserIsAskedNothingAndHoldsSaysNo", async () => {
+    port.mine = { ...SUB };
+    port.granted();
+    b.f.on("GET", PUSH, refused(409, "push_off", PUSH_OFF));
+    await model.open();
+    expect([model.view.get().name, model.holding.get(), port.calls]).toEqual(["serverOff", null, []]);
+    // hera sends nothing there, whatever the browser holds: the page may raise its own.
+    expect([await model.holds(), port.calls]).toEqual([false, []]);
+  });
+
+  it("holdsAsksTheBrowserAtThatMomentWhateverTheModelLastLearned", async () => {
+    await on();
+    expect([await model.holds(), model.holding.get()]).toEqual([true, true]);
+    // Another tab ended the subscription: the model's view still reads on, and the browser's own answer is no.
+    port.mine = null;
+    port.calls.length = 0;
+    expect([await model.holds(), model.holding.get(), model.view.get().name, port.calls]).toEqual([false, false, "on", ["current"]]);
+    // And one made elsewhere since.
+    port.mine = { ...SUB };
+    expect([await model.holds(), model.holding.get()]).toEqual([true, true]);
+    // It waits for no act: asked while an open runs, it answers, and nothing of hera is asked for it.
+    const before = b.f.requests.length;
+    const held = gate(b.f, "GET", PUSH, { status: 200, json: hers("ok") });
+    const opening = model.open();
+    expect(model.busy.get()).toBe(true);
+    expect(await model.holds()).toBe(true);
+    held.open();
+    await opening;
+    expect(b.f.requests.length - before).toBe(2);
+  });
+
+  it("holdsSaysNoWherePushIsNotOfferedAndAsksNothingThere", async () => {
+    for (const flags of [{ supported: false }, { ios: true, standalone: false }] as const) {
+      const model = make(flags);
+      port.mine = { ...SUB };
+      expect([await model.holds(), port.calls, model.holding.get()], JSON.stringify(flags)).toEqual([false, [], null]);
+    }
+  });
+
+  it("aBrowserThatRejectsTheQuestionHoldsNoneAndIsOfferedNoPushFromThenOn", async () => {
+    port.fails.set("current", new Error("Error retrieving push subscription."));
+    expect([await model.holds(), model.holding.get(), model.view.get(), faults]).toEqual([false, false, { name: "unsupported" }, []]);
+    port.calls.length = 0;
+    expect([await model.holds(), port.calls]).toEqual([false, []]);
   });
 });

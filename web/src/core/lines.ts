@@ -1984,8 +1984,27 @@ export function rosterDevice(platform: string, state: string, time: string | nul
     .join(" \u00B7 ");
 }
 
-// The design, 10.2. The setting that turns web push on and off for this browser.
-export const webPushOnThisDevice = "Web push on this device";
+// John's word of 2026-12-17 (J238), of the two checkboxes that stood here, `Web push on this device` and `Notify here while this page is open`:
+// "It sounds like it should either be neither selected or one selected, but never both. If that's the case, why isn't it just a drop-down with 3
+// options?" The one setting of this browser's notifications, a choice of three (core/settings/notify.ts): its name, and after `Off` (`off`) its
+// two other choices, each with the line that stands under it whether or not it is the one chosen. None of the six is in Lines.swift.
+export const notifications = "Notifications";
+
+// The page's own (core/notifyHere.ts; J224): what raises them and when, what it costs, a tab that follows hera's stream while it is hidden
+// (the lead's word of 2026-12-14; net/listen.ts), and that no push service has a part in it.
+export const notifyWhileOpen = "While an Inbox tab is open";
+
+export const notifyWhileOpenSays = "The page raises them itself while a tab of it is open and you are looking elsewhere. "
+  + "That tab stays connected to hera in the background, and no notification leaves this device.";
+
+// Web push (the design, 10.2; core/push.ts): who sends them, through whose service, that the service cannot read them, and that no tab is needed.
+export const notifyAlways = "Always, by web push";
+
+export const notifyAlwaysSays = "hera sends them through this browser's push service (Mozilla's for Firefox, Apple's for Safari, Google's for Chrome), "
+  + "encrypted to this browser, even with no Inbox tab open.";
+
+// In the choices' place where this browser can be offered neither: it has no notifications, or no service worker to raise them through.
+export const noNotificationsHere = "This browser cannot show the Inbox's notifications.";
 
 // John's word of 2026-12-09 (J200): "This is the text for the "why" question, although it should be customizable in the Settings". The name of
 // that setting, the question the Why link of a paused or blocked Pi session's line sends (stream/glance.ts). Neither it nor the two after it is
@@ -2009,22 +2028,15 @@ export const autoApprove = "Auto-approve";
 export const autoApproveSays = "Approves a session's plain approve-or-not and authorize-or-not questions for you. "
   + "Protected ones still come to you, and each approval is listed under Read.";
 
-// The design, 10.2. In place of that setting where push needs the installed app.
+// The design, 10.2. In the place of the setting's choice of web push where push needs the installed app.
 export const installToTurnPushOn = "Install the app to the Home Screen to turn web push on";
 
-// Own, 3. In place of that setting where the browser refuses the permission.
+// Own, 3. Under the setting where the browser refuses the permission and web push is the one choice it offers.
 export const webPushBlocked = "Web push is blocked for this site in the browser's settings";
 
 // John's word of 2026-12-14 (J224): "I also want you to use browser notifications so that when that page is loaded and running in Firefox, I
-// will receive notifications about new inbox entries when they appear". The setting that has a page of this browser raise them, off until he
-// turns it on (core/notifyHere.ts). Neither it nor the three after it is in Lines.swift.
-export const notifyHere = "Notify here while this page is open";
-
-// Under that checkbox, where the browser lets him have it on: what the switch costs, in his terms. While it is on, a hidden tab still follows hera's stream, by which alone it can
-// tell him of a row that comes while he is elsewhere (the lead's word of 2026-12-14; net/listen.ts).
-export const notifyHereSays = "While this is on, this tab stays connected to hera in the background, so that it can tell you when something new waits.";
-
-// In that setting's place where the browser refuses the permission: web push's line of the same case (webPushBlocked), of notifications.
+// will receive notifications about new inbox entries when they appear" (core/notifyHere.ts). Under the setting's choices where the browser
+// refuses the permission: web push's line of the same case (webPushBlocked), of notifications. Neither it nor the one after it is in Lines.swift.
 export const notificationsBlocked = "Notifications are blocked for this site in the browser's settings";
 
 // The title of the notification the page raises for a Positron item, over the body `Positron item`: the title a push's card of such an item

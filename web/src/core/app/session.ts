@@ -293,7 +293,11 @@ export interface SessionDeps { db: IDBDatabase; client: Pick<GatewayClient, "cal
   // The browser's side of the notifications the page raises by itself
   // (J224; core/notifyHere.ts). Left out or null, as in a page that was
   // handed none, the session raises nothing and Settings draws no switch.
-  here?: HerePort | null }
+  here?: HerePort | null;
+  // Whether this browser holds a subscription of web push, asked at that
+  // moment (J238; core/push.ts, `holds`): the page raises no notification of
+  // its own while it does. Left out in a page that has no web push.
+  pushed?: () => Promise<boolean> }
 
 // What a link's tag came to (D14): the item it names; no item, for a tag out
 // of form and one hera does not hold; hera refused the read for its rate, a
@@ -630,7 +634,7 @@ export class InboxSession {
     const here = deps.here ?? null;
     this.notify = here === null ? null : new HereNotifier({
       port: here, locks: deps.locks, kept: () => this.settings.get().notify_here, keep: (on) => this.saveSettings({ ...this.settings.get(), notify_here: on }),
-      now: this.#now, onFault: this.#fault,
+      now: this.#now, ...(deps.pushed === undefined ? {} : { pushed: deps.pushed }), onFault: this.#fault,
     });
     this.#reads = new ItemReads({
       read: (id) => this.#readWhole(id),

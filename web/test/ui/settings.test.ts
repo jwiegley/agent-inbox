@@ -2,12 +2,12 @@
 // look-and-feel addendum, 2.2, 4.5, 4.7 and section 8): the theme's setting
 // first; the quick replies' editor; the hold with `Double the hold`; the
 // full swipe with its footer and why it turned off; the device list,
-// read-only; the storage line; web push's block; the Home Assistant path;
+// read-only; the storage line; the block of this browser's notifications; the Home Assistant path;
 // the install hint; Reload; and the time log's export; and where the frame
 // places the screen. Vitest runs without a DOM: each component here is a
 // function of its props that calls no hook, drawn through
 // test/support/vnode.ts, over the values core makes. The screen itself and
-// the push control keep effects, and no test here can mount them: what they
+// the notifications' control keep effects, and no test here can mount them: what they
 // decide is core's (test/core/settings/screen.test.ts,
 // test/core/settings/rules.test.ts), and what is read from their text is
 // wiring. What needs a browser is the end-to-end tests'.
@@ -22,7 +22,10 @@ import type { Route } from "../../src/core/app/routes";
 import { NoticeBoard } from "../../src/core/notice";
 import type { PushView } from "../../src/core/push";
 import { autoApproveDrawn } from "../../src/core/settings/autoApprove";
-import { hereDrawn, pushDrawn, settingsScreen } from "../../src/core/settings/screen";
+import type { HereView } from "../../src/core/notifyHere";
+import { notifyDrawn } from "../../src/core/settings/notify";
+import type { PushShown } from "../../src/core/settings/notify";
+import { settingsScreen } from "../../src/core/settings/screen";
 import type { RepliesDrawn, SettingsScreenModel, SettingsShown } from "../../src/core/settings/screen";
 import { DEFAULT_SETTINGS } from "../../src/core/store/settings";
 import type { Settings } from "../../src/core/store/settings";
@@ -31,8 +34,7 @@ import { parseJson } from "../../src/core/wire/json";
 import { Frame } from "../../src/ui/Frame";
 import { AutoApproveBlock } from "../../src/ui/settings/AutoApprove";
 import { Devices } from "../../src/ui/settings/Devices";
-import { NotifyHereBlock } from "../../src/ui/settings/NotifyHere";
-import { PushBlock } from "../../src/ui/settings/PushControl";
+import { NotificationsBlock } from "../../src/ui/settings/Notifications";
 import { QuickReplies } from "../../src/ui/settings/QuickReplies";
 import type { QuickRepliesProps } from "../../src/ui/settings/QuickReplies";
 import { SettingsView } from "../../src/ui/settings/SettingsScreen";
@@ -75,11 +77,11 @@ function viewOf(screen: SettingsScreenModel, more: Partial<SettingsViewProps> = 
 
 describe("Settings' view (section 8)", () => {
   it("theViewIsTheScreensOneValueDrawnInItsOrderTheThemeFirst", () => {
-    const replies = h("div", { "data-testid": "the-replies" }), push = h("div", { "data-testid": "the-push" }), reload = h("div", { "data-testid": "the-reload" });
+    const replies = h("div", { "data-testid": "the-replies" }), notifications = h("div", { "data-testid": "the-push" }), reload = h("div", { "data-testid": "the-reload" });
     const why = h("div", { "data-testid": "the-why" });
     const health = decodeHealth(parseJson(JSON.stringify({ ...(JSON.parse(fixture("stream-basic")) as { health: { notifier: object } }).health,
       notifier: { state: "ok", since: null, sent_today: 0, limit: 500, mode: "normal", device: "Phone Safari" } })));
-    const { nodes } = viewOf(model({ settings: TRIPPED, health }), { replies, why, push, reload });
+    const { nodes } = viewOf(model({ settings: TRIPPED, health }), { replies, why, notifications, reload });
     const [root] = nodes;
     expect([nodes.length, root!.tag, root!.props.class, root!.props["data-testid"]]).toEqual([1, "div", "settings", "settings"]);
     expect(ids(nodes)).toEqual(["settings", "theme-setting", "theme-system", "theme-light", "theme-dark", "the-replies", "the-why", "hold-value", "hold", "double-hold", "full-swipe",
@@ -257,7 +259,7 @@ describe("Settings' view (section 8)", () => {
 
   it("theSlotsDrawNothingWhereTheScreenHandsNone", () => {
     for (const nothing of [false, null, undefined]) {
-      const { nodes } = viewOf(model({ settings: null, roster: null, persistent: null, health: null, installed: true }), { replies: nothing, push: nothing, reload: nothing, exporting: null });
+      const { nodes } = viewOf(model({ settings: null, roster: null, persistent: null, health: null, installed: true }), { replies: nothing, notifications: nothing, reload: nothing, exporting: null });
       expect(ids(nodes), String(nothing)).toEqual(["settings", "theme-setting", "theme-system", "theme-light", "theme-dark"]);
     }
   });
@@ -401,152 +403,181 @@ describe("the quick replies' editor (the addendum, section 8)", () => {
   });
 });
 
-describe("web push's block (10.2)", () => {
+// J238 (John, 2026-12-17: "It sounds like it should either be neither selected or one selected, but never both. If that's the case, why isn't it
+// just a drop-down with 3 options?"): the two checkboxes of web push and of the page's own notifications are one setting of three choices.
+describe("the block of this browser's notifications (J238; 10.2)", () => {
   const ON: PushView = { name: "on", host: "web.push.apple.com", state: "ok" };
+  const source = readText("src/ui/settings/Notifications.tsx"), screen = readText("src/ui/settings/SettingsScreen.tsx");
+  const OPEN_SAYS = "The page raises them itself while a tab of it is open and you are looking elsewhere. That tab stays connected to hera in the background, and no notification leaves this device.";
+  const ALWAYS_SAYS = "hera sends them through this browser's push service (Mozilla's for Firefox, Apple's for Safari, Google's for Chrome), encrypted to this browser, even with no Inbox tab open.";
 
-  // The block of `view`, with what its hands were handed noted.
-  function blockOf(view: PushView, line: string | null = null, busy: boolean = false): { nodes: El[]; noted: string[] } {
+  // What is read of a push model of `view`, at rest, with the keys of `over` in place of its own.
+  const shown = (view: PushView, over: Partial<PushShown> = {}): PushShown => ({ view, line: null, busy: false, holding: view.name === "on", ...over });
+
+  // The block of the two models' views, with what its hands were handed noted.
+  function blockOf(push: PushShown | null, here: HereView | null, choosing: boolean = false): { nodes: El[]; noted: string[] } {
     const noted: string[] = [];
-    return { nodes: expand(PushBlock({ drawn: pushDrawn(view, line, busy)!, onToggle: () => void noted.push("toggle"), onTest: () => void noted.push("test") })) as El[], noted };
+    return { nodes: expand(NotificationsBlock({ drawn: notifyDrawn(push, here, choosing)!, onChoose: (choice) => void noted.push(choice), onTest: () => void noted.push("test") })) as El[], noted };
   }
 
-  it("theBlockSaysItsViewAndOnIsTheCheckboxTheSubscriptionAndSendATest", () => {
-    const { nodes, noted } = blockOf(ON);
-    const [block] = nodes;
-    expect([nodes.length, block!.tag, block!.props.class, block!.props["data-testid"], block!.props["data-view"]]).toEqual([1, "section", "setting", "push", "on"]);
-    expect(ids(nodes)).toEqual(["push", "push-toggle", "push-state", "push-test"]);
-    const box = byTestId(nodes, "push-toggle");
-    const [label] = all(nodes, (el) => el.tag === "label" && el.children.includes(box));
-    expect([box.tag, box.props.type, box.props.checked, box.props.disabled, "aria-busy" in box.props, label!.props.class, textOf(label!)]).toEqual(["input", "checkbox", true, false, false,
-      "settings-check", "Web push on this device"]);
-    expect(textOf(byTestId(nodes, "push-state"))).toBe("web.push.apple.com \u00B7 ok");
-    const test = byTestId(nodes, "push-test");
+  // The choices of a block, in their order: each a button that says it is a radio.
+  const radios = (nodes: El[]): El[] => all(nodes, (el) => el.props.role === "radio");
+
+  it("theBlockIsOneSettingNamedNotificationsWhoseChoicesAreAGroupOfRadiosOneChosen", () => {
+    for (const [push, here, chosen] of [[shown({ name: "off" }), "off", "off"], [shown({ name: "off" }), "on", "open"], [shown(ON), "off", "always"], [shown(ON), "on", "always"]] as const) {
+      const { nodes } = blockOf(push, here);
+      const [block] = nodes;
+      expect([nodes.length, block!.tag, block!.props.class, block!.props["data-testid"], block!.props["data-choice"], block!.props["data-push"], block!.props["data-here"]], chosen)
+        .toEqual([1, "section", "setting", "notifications", chosen, push.view.name, here]);
+      expect(ids(nodes).slice(0, 6), chosen).toEqual(["notifications", "notify-off", "notify-open", "notify-open-says", "notify-always", "notify-always-says"]);
+      // The setting's name, in the label style, names the group; the group is the block's second part, and is no busy one at rest.
+      const [heading] = all(nodes, (el) => el.tag === "h2"), [group] = all(nodes, (el) => el.props.role === "radiogroup");
+      expect([heading!.props.class, textOf(heading!), block!.children.indexOf(heading!), block!.children.indexOf(group!)], chosen).toEqual(["label", "Notifications", 0, 1]);
+      expect([group!.tag, group!.props.class, group!.props["aria-labelledby"] === heading!.props.id, typeof heading!.props.id, "aria-busy" in group!.props], chosen)
+        .toEqual(["div", "settings-choices", true, "string", false]);
+      // Three choices, each a row button of the page that says it is a radio and whether it is the one chosen: exactly one is. At rest none is
+      // disabled, busy or said to wait.
+      expect(radios(nodes).map((choice) => [choice.tag, choice.props.type, choice.props.class, choice.props["data-testid"], choice.props["aria-checked"], textOf(choice),
+        "disabled" in choice.props || "aria-busy" in choice.props || "data-writing" in choice.props]), chosen).toEqual(
+        ([["off", "Off"], ["open", "While an Inbox tab is open"], ["always", "Always, by web push"]] as const).map(([choice, words]) => ["button", "button", "btn btn--row", "notify-" + choice,
+          choice === chosen ? "true" : "false", words, false]));
+      // Each is the look's round mark, which a reader of the page does not hear, before its words in the button's label.
+      expect(radios(nodes).map((choice) => (choice.children as El[]).map((part) => [part.tag, part.props.class, part.props["aria-hidden"]])), chosen)
+        .toEqual(Array(3).fill([["span", "radio", "true"], ["span", "btn-label", undefined]]));
+      // The page draws no radio of the browser's own, of whose group Tab would reach one alone (KM.5, D.13), and no checkbox here.
+      expect(all(nodes, (el) => el.tag === "input" || el.tag === "label" || el.tag === "select"), chosen).toEqual([]);
+      // The choices are the group's own children, each of the two last over what stands under it.
+      expect((group!.children as El[]).map((part) => [part.tag, part.props.class]), chosen).toEqual([["button", "btn btn--row"], ["button", "btn btn--row"], ["div", "settings-under"],
+        ["button", "btn btn--row"], ["div", "settings-under"]]);
+    }
+  });
+
+  // So that each choice and what it means stay in sight, where a drop-down would hide them (the lead's ruling, J238).
+  it("theLineUnderEachChoiceSaysWhatItMeansWhetherOrNotItIsChosenAndItsChoiceNamesIt", () => {
+    for (const [push, here] of [[shown({ name: "off" }), "off"], [shown({ name: "off" }), "on"], [shown(ON), "off"], [shown({ name: "blocked" }), "blocked"]] as const) {
+      const { nodes } = blockOf(push, here);
+      for (const [choice, words] of [["open", OPEN_SAYS], ["always", ALWAYS_SAYS]] as const) {
+        const says = byTestId(nodes, "notify-" + choice + "-says"), radio = byTestId(nodes, "notify-" + choice);
+        expect([says.tag, says.props.class, textOf(says), radio.props["aria-describedby"] === says.props.id, typeof says.props.id], choice).toEqual(["p", "field-status", words, true, "string"]);
+      }
+      expect("aria-describedby" in byTestId(nodes, "notify-off").props).toBe(false);
+      expect(byTestId(nodes, "notify-open-says").props.id).not.toBe(byTestId(nodes, "notify-always-says").props.id);
+    }
+  });
+
+  it("underWebPushWhileItIsOnStandThisBrowsersSubscriptionAndSendATest", () => {
+    const { nodes, noted } = blockOf(shown(ON), "off");
+    expect(ids(nodes)).toEqual(["notifications", "notify-off", "notify-open", "notify-open-says", "notify-always", "notify-always-says", "push-state", "push-test"]);
+    const under = all(nodes, (el) => el.props.class === "settings-under");
+    const state = byTestId(nodes, "push-state"), test = byTestId(nodes, "push-test");
+    // Under the choice of web push, after its line, and under no other.
+    expect([under.length, under[0]!.children, under[1]!.children]).toEqual([2, [byTestId(nodes, "notify-open-says")], [byTestId(nodes, "notify-always-says"), state, test]]);
+    expect([state.tag, state.props.class, textOf(state)]).toEqual(["p", "row-mark", "web.push.apple.com \u00B7 ok"]);
     expect([test.tag, test.props.type, textOf(test), held(test)]).toEqual(["button", "button", "Send a test", [undefined, undefined]]);
     (test.props.onClick as (event: unknown) => void)({});
     expect(noted).toEqual(["test"]);
+    // Not while another choice holds, and not while hera has not said.
+    for (const [push, here] of [[shown({ name: "off" }), "on"], [shown({ name: "off" }), "off"], [shown({ name: "unknown", line: "Offline" }, { holding: true }), "off"]] as const)
+      expect(ids(blockOf(push, here).nodes).filter((id) => id.startsWith("push-")), push.view.name).toEqual([]);
   });
 
-  it("eachOtherViewDrawsWhatCoreSaysOfIt", () => {
-    expect(ids(blockOf({ name: "needsInstall" }).nodes)).toEqual(["push", "push-install"]);
-    const install = byTestId(blockOf({ name: "needsInstall" }).nodes, "push-install");
-    expect([install.tag, install.props.class, textOf(install)]).toEqual(["p", "quote", "Install the app to the Home Screen to turn web push on"]);
-    for (const [view, wanted, checked, disabled, line] of [
-      [{ name: "off" }, ["push", "push-toggle"], false, false, null],
-      [{ name: "blocked" }, ["push", "push-toggle", "push-line"], false, false, "Web push is blocked for this site in the browser's settings"],
-      [{ name: "unknown", line: "Offline \u00B7 last synced 14:20:05" }, ["push", "push-toggle", "push-line"], false, true, "Offline \u00B7 last synced 14:20:05"]] as const) {
-      const { nodes } = blockOf(view);
-      expect([nodes[0]!.props["data-view"], ids(nodes)], view.name).toEqual([view.name, wanted]);
-      expect([byTestId(nodes, "push-toggle").props.checked, byTestId(nodes, "push-toggle").props.disabled], view.name).toEqual([checked, disabled]);
-      expect(withId(nodes, "push-line").map((el) => textOf(el)), view.name).toEqual(line === null ? [] : [line]);
+  it("onlyTheChoicesThisBrowserIsOfferedAreDrawn", () => {
+    expect(ids(blockOf(shown({ name: "off" }), "unsupported").nodes)).toEqual(["notifications", "notify-off", "notify-always", "notify-always-says"]);
+    expect(ids(blockOf(shown({ name: "unsupported" }), "off").nodes)).toEqual(["notifications", "notify-off", "notify-open", "notify-open-says"]);
+    expect(ids(blockOf(null, "on").nodes)).toEqual(["notifications", "notify-off", "notify-open", "notify-open-says"]);
+    // Where hera has no push key web push is no choice (J141), and her line says what sets it up.
+    const off = blockOf(shown({ name: "serverOff", line: "Web push is not set up on hera." }), "off").nodes;
+    expect([off[0]!.props["data-push"], ids(off)]).toEqual(["serverOff", ["notifications", "notify-off", "notify-open", "notify-open-says", "notify-line"]]);
+    expect(textOf(byTestId(off, "notify-line"))).toBe("Web push is not set up on hera. To set it up, at hera: make a key with agent-inbox vapid new, keep it in the login keychain as agent-inbox-vapid-key, set push_contact in gateway.toml, and restart the gateway. The gateway's README has each step under \"Web push\".");
+    // In a tab on iOS the install line stands in web push's place.
+    const install = blockOf(shown({ name: "needsInstall" }), "off").nodes;
+    expect(ids(install)).toEqual(["notifications", "notify-off", "notify-open", "notify-open-says", "push-install"]);
+    expect([byTestId(install, "push-install").tag, byTestId(install, "push-install").props.class, textOf(byTestId(install, "push-install"))])
+      .toEqual(["p", "quote", "Install the app to the Home Screen to turn web push on"]);
+    expect(ids(blockOf(shown({ name: "needsInstall" }), "unsupported").nodes)).toEqual(["notifications", "push-install"]);
+  });
+
+  // Nothing was drawn there before, which left him to guess.
+  it("whereNeitherCanBeOfferedTheBlockIsItsNameAndOneLineAndNoControl", () => {
+    for (const [push, here] of [[shown({ name: "unsupported" }), "unsupported"], [null, "unsupported"], [shown({ name: "unsupported" }), null]] as const) {
+      const { nodes } = blockOf(push, here);
+      expect(ids(nodes), String(here)).toEqual(["notifications", "notify-none"]);
+      const none = byTestId(nodes, "notify-none");
+      expect([none.tag, none.props.class, textOf(none), "data-tone" in none.props], String(here)).toEqual(["p", "quote", "This browser cannot show the Inbox's notifications.", false]);
+      expect(all(nodes, (el) => el.tag === "input" || el.tag === "label" || el.tag === "button" || el.props.role === "radiogroup" || el.props.role === "radio"), String(here)).toEqual([]);
+      expect([textOf(all(nodes, (el) => el.tag === "h2")[0]!), "data-choice" in nodes[0]!.props], String(here)).toEqual(["Notifications", false]);
     }
-    // Where hera has no push key the block is its line alone: no checkbox that cannot be pressed (J141), and after her line what sets push up.
-    const off = blockOf({ name: "serverOff", line: "Web push is not set up on hera." }).nodes;
-    expect([off[0]!.props["data-view"], ids(off)]).toEqual(["serverOff", ["push", "push-line"]]);
-    expect(all(off, (el) => el.tag === "input" || el.tag === "label" || el.props.disabled !== undefined)).toEqual([]);
-    expect(textOf(byTestId(off, "push-line"))).toBe("Web push is not set up on hera. To set it up, at hera: make a key with agent-inbox vapid new, keep it in the login keychain as agent-inbox-vapid-key, set push_contact in gateway.toml, and restart the gateway. The gateway's README has each step under \"Web push\".");
   });
 
   it("theLineIsANoteInAStatusThatIsAlwaysThere", () => {
     const refused = "Too many requests: wait 41 s.";
-    const { nodes } = blockOf(ON, refused);
-    const line = byTestId(nodes, "push-line");
+    const { nodes } = blockOf(shown(ON, { line: refused }), "off");
+    const line = byTestId(nodes, "notify-line");
     expect([line.tag, line.props.class, line.props["data-tone"], line.children]).toEqual(["p", "quote", "attention", [refused]]);
-    for (const drawn of [nodes, blockOf(ON).nodes, blockOf({ name: "needsInstall" }).nodes]) expect(all(drawn, (el) => el.props.role === "status")).toHaveLength(1);
+    for (const drawn of [nodes, blockOf(shown(ON), "on").nodes, blockOf(shown({ name: "needsInstall" }), "unsupported").nodes, blockOf(null, "unsupported").nodes])
+      expect(all(drawn, (el) => el.props.role === "status")).toHaveLength(1);
     expect(all(nodes, (el) => el.props.role === "status")[0]!.children).toEqual([line]);
+    // A refused permission is said there, once for both; and a view at rest has no line.
+    const blocked = blockOf(shown({ name: "blocked" }), "blocked").nodes;
+    expect([textOf(byTestId(blocked, "notify-line")), all(blocked, (el) => el.props.role === "status")[0]!.children.length])
+      .toEqual(["Notifications are blocked for this site in the browser's settings", 1]);
+    for (const [push, here] of [[shown({ name: "off" }), "off"], [shown(ON), "on"]] as const) expect(ids(blockOf(push, here).nodes)).not.toContain("notify-line");
   });
 
-  it("whileTheModelIsBusyTheCheckboxAndTheTestAreHeld", () => {
-    const { nodes } = blockOf(ON, null, true);
-    expect([held(byTestId(nodes, "push-toggle")), held(byTestId(nodes, "push-test"))]).toEqual([[true, "true"], [true, "true"]]);
-    expect(held(byTestId(blockOf({ name: "off" }, null, true).nodes, "push-toggle"))).toEqual([true, "true"]);
-  });
-
-  it("aTapReachesTheModelFirstAndTheBoxThenSaysWhatTheModelSays", () => {
-    // The browser has turned the box already when its change is heard: the hand is called first, and the box is put back to the view's.
-    for (const [view, on] of [[ON, true], [{ name: "off" }, false], [{ name: "blocked" }, false]] as const) {
-      const { nodes, noted } = blockOf(view);
-      const box = { checked: !on };
-      const seen: boolean[] = [];
-      const block = expand(PushBlock({ drawn: pushDrawn(view, null, false)!, onToggle: () => void seen.push(box.checked), onTest: () => undefined })) as El[];
-      (byTestId(block, "push-toggle").props.onChange as (event: unknown) => void)({ currentTarget: box });
-      expect([seen, box.checked], view.name).toEqual([[!on], on]);
-      (byTestId(nodes, "push-toggle").props.onChange as (event: unknown) => void)({ currentTarget: { checked: !on } });
-      expect(noted, view.name).toEqual(["toggle"]);
+  it("whileAPressIsCarriedOutOrThePushModelIsBusyEveryChoiceAndTheTestAreHeld", () => {
+    for (const [busy, choosing] of [[true, false], [false, true]] as const) {
+      const { nodes } = blockOf(shown(ON, { busy }), "off", choosing);
+      // Each is disabled, says it is busy, and says that it only waits (base.css draws such a button at half strength only once it has waited a while).
+      expect([radios(nodes).map((choice) => [...held(choice), choice.props["data-writing"]]), all(nodes, (el) => el.props.role === "radiogroup")[0]!.props["aria-busy"],
+        held(byTestId(nodes, "push-test"))], String(busy)).toEqual([Array(3).fill([true, "true", "true"]), "true", [true, "true"]]);
     }
-  });
-});
-
-// J224: the switch of the notifications a loaded page raises by itself (core/notifyHere.ts), under web push's block.
-describe("the block of the page's own notifications (J224)", () => {
-  const source = readText("src/ui/settings/NotifyHere.tsx"), screen = readText("src/ui/settings/SettingsScreen.tsx");
-
-  // The block of `view`, with what its hand was handed noted.
-  function blockOf(view: "off" | "on" | "blocked"): { nodes: El[]; noted: string[] } {
-    const noted: string[] = [];
-    return { nodes: expand(NotifyHereBlock({ drawn: hereDrawn(view)!, onToggle: () => void noted.push("toggle") })) as El[], noted };
-  }
-
-  it("theBlockSaysItsViewAndIsOneCheckboxUnderItsLabel", () => {
-    for (const [view, on] of [["off", false], ["on", true], ["blocked", false]] as const) {
-      const { nodes } = blockOf(view);
-      const [block] = nodes;
-      expect([nodes.length, block!.tag, block!.props.class, block!.props["data-testid"], block!.props["data-view"]], view).toEqual([1, "section", "setting", "notify-here", view]);
-      const box = byTestId(nodes, "notify-here-toggle");
-      const [label] = all(nodes, (el) => el.tag === "label" && el.children.includes(box));
-      expect([box.tag, box.props.type, box.props.class, box.props.checked, label!.props.class, textOf(label!)], view).toEqual(["input", "checkbox", "check", on, "settings-check",
-        "Notify here while this page is open"]);
-    }
-    expect(ids(blockOf("on").nodes)).toEqual(["notify-here", "notify-here-toggle", "notify-here-says"]);
-  });
-
-  // The line under the box, where the switch can be on: that this tab stays connected in the background while it is. The box names it.
-  // Under `blocked` it is not drawn (the review of 2026-12-15): the tab does not stay connected there, and the box names no line.
-  it("theLineUnderTheBoxSaysThatTheTabStaysConnectedAndIsNotDrawnWhereItIsBlocked", () => {
-    for (const view of ["off", "on"] as const) {
-      const { nodes } = blockOf(view);
-      const says = byTestId(nodes, "notify-here-says"), box = byTestId(nodes, "notify-here-toggle");
-      expect([says.tag, says.props.class, textOf(says), box.props["aria-describedby"] === says.props.id], view).toEqual(["p", "field-status",
-        "While this is on, this tab stays connected to hera in the background, so that it can tell you when something new waits.", true]);
-    }
-    const { nodes } = blockOf("blocked");
-    expect([ids(nodes), byTestId(nodes, "notify-here-toggle").props["aria-describedby"]]).toEqual([["notify-here", "notify-here-toggle", "notify-here-line"], undefined]);
-  });
-
-  it("aRefusedPermissionIsSaidInTheBlocksStatusAndNoOtherViewHasALine", () => {
-    const { nodes } = blockOf("blocked");
-    const line = byTestId(nodes, "notify-here-line");
-    const [status] = all(nodes, (el) => el.props.role === "status");
-    expect([textOf(line), line.props["data-tone"], status!.children.includes(line)]).toEqual(["Notifications are blocked for this site in the browser's settings", "attention", true]);
-    for (const view of ["off", "on"] as const) expect(ids(blockOf(view).nodes), view).not.toContain("notify-here-line");
-    // The status region stands in every view, so that a line that comes is said.
-    for (const view of ["off", "on", "blocked"] as const) expect(all(blockOf(view).nodes, (el) => el.props.role === "status"), view).toHaveLength(1);
-  });
-
-  it("aTapReachesTheModelFirstAndTheBoxThenSaysWhatTheModelSays", () => {
-    for (const [view, on] of [["on", true], ["off", false], ["blocked", false]] as const) {
-      const box = { checked: !on };
-      const seen: boolean[] = [];
-      const block = expand(NotifyHereBlock({ drawn: hereDrawn(view)!, onToggle: () => void seen.push(box.checked) })) as El[];
-      (byTestId(block, "notify-here-toggle").props.onChange as (event: unknown) => void)({ currentTarget: box });
-      expect([seen, box.checked], view).toEqual([[!on], on]);
+    // While hera has not said, web push alone takes no press, for a reason of its own: it is drawn, chosen where the browser holds a subscription,
+    // and says neither that it is busy nor that it waits, busy or not.
+    for (const busy of [false, true]) {
+      const unknown = blockOf(shown({ name: "unknown", line: "Offline \u00B7 last synced 14:20:05" }, { holding: true, busy }), "off").nodes;
+      const [, , always] = radios(unknown);
+      expect([always!.props["aria-checked"], always!.props.disabled, "aria-busy" in always!.props, "data-writing" in always!.props, textOf(byTestId(unknown, "notify-line"))], String(busy))
+        .toEqual(["true", true, false, false, "Offline \u00B7 last synced 14:20:05"]);
+      expect(radios(unknown).slice(0, 2).map((choice) => [choice.props["aria-checked"], choice.props.disabled]), String(busy)).toEqual(Array(2).fill(["false", busy ? true : undefined]));
     }
   });
 
-  it("theTapCallsTheModelAsItsFirstStatementWithNothingAwaitedAndTheBlockStandsUnderWebPushs", () => {
-    // In the block, the change's handler calls the hand first; that hand is the model's own call, made at once, so that the browser's prompt is the tap's own.
-    expect(source).toMatch(/onChange=\{\(event\) => \{\n\s+onToggle\(\);\n\s+event\.currentTarget\.checked = drawn\.on;\n\s+\}\}/);
-    expect(source).toMatch(/onToggle=\{\(\) => \{\n\s+void \(drawn\.on \? model\.turnOff\(\) : model\.turnOn\(\)\);\n\s+\}\}/);
+  it("aPressHandsCoreItsChoiceAndTheMarkFollowsTheModelsAlone", () => {
+    // Each choice hands its own name, the one that holds among them: it can be pressed again, and core carries it out again.
+    for (const [push, here] of [[shown({ name: "off" }), "off"], [shown({ name: "off" }), "on"], [shown(ON), "on"]] as const) {
+      const { nodes, noted } = blockOf(push, here);
+      for (const choice of radios(nodes)) (choice.props.onClick as (event: unknown) => void)({});
+      expect(noted).toEqual(["off", "open", "always"]);
+    }
+    // A button keeps no mark of its own that a press could move: what is chosen is said by an attribute the drawing writes, of what the models say.
+    expect(source).not.toMatch(/(?<!aria-)checked=|\.checked\b|type="radio"|type="checkbox"|onChange/);
+    expect(source).toMatch(/role="radio" aria-checked=\{option\.chosen \? "true" : "false"\} data-testid=\{"notify-" \+ option\.choice\}/);
+  });
+
+  it("thePressCallsCoresChooserAtOnceWithNothingAwaitedAndTheModelsAreTheAppsAndTheSessions", () => {
+    // In the block, a choice's click is the hand, and that hand is the chooser's own call, made at once, so that the browser's prompt is the
+    // press's own (core/settings/notify.ts asks the permission before its first await).
+    expect(source).toMatch(/aria-describedby=\{option\.says === null \? undefined : SAYS_ID \+ option\.choice\} onClick=\{\(\) => onChoose\(option\.choice\)\}>/);
+    expect(source).toContain("return <NotificationsBlock drawn={drawn} onChoose={(choice) => void chooser.choose(choice)} onTest={() => void push?.sendTest()} />;");
     expect(source).not.toMatch(/\bawait\b|\.then\(|setTimeout|requestPermission|Notification\b|showNotification/);
-    expect([source.match(/model\.turnOn\(\)/g), source.match(/model\.turnOff\(\)/g)].map((found) => found?.length)).toEqual([1, 1]);
-    // The model is the session's, and says again what it reads when the block mounts: the permission may have changed in the browser meanwhile.
-    expect(source).toContain("const model = session === null ? null : session.notify;");
-    expect(source).toMatch(/useEffect\(\(\) => \{\n\s+model\?\.look\(\);\n\s+\}, \[model\]\);/);
-    expect(source).toContain("const drawn = hereDrawn(signalOf(model.view).value);");
-    expect(source).toMatch(/if \(model === null\) return null;\n\s+const drawn = hereDrawn\(signalOf\(model\.view\)\.value\);\n\s+if \(drawn === null\) return null;/);
-    // The screen draws it right under web push's block, and the view places the two in that order.
-    expect(screen).toContain("notify={<NotifyHereControl session={session} />}");
-    expect(screen).toMatch(/\{push\}\n\s+\{notify\}\n/);
-    expect(source).toMatch(/<label class="settings-check">\n\s+<input type="checkbox" class="check" /);
+    // What a press does to each model, and in what order, is core's: this file turns neither on or off itself.
+    expect(source).not.toMatch(/turnOn\(|turnOff\(|saveSettings|notify_here/);
+    expect(source.match(/chooser\.choose\(/g)).toHaveLength(1);
+    // The push model is the app's, of the pairing in force, and the model of the page's own the session's.
+    expect(source).toContain("const push = signalOf(app.push).value;");
+    expect(source).toContain("const here = session === null ? null : session.notify;");
+    // The push model is opened when the block mounts, and again for another pairing's model, through the app's one door (the fix wave's X8), which
+    // waits for an ending of the browser's subscription that is on its way; and the model of the page's own says again what it reads then.
+    expect(source).toMatch(/useEffect\(\(\) => \{\n\s+if \(push !== null\) void app\.openPush\(\);\n\s+\}, \[push\]\);/);
+    expect(source).not.toMatch(/push\.open\(/);
+    expect(source).toMatch(/useEffect\(\(\) => \{\n\s+here\?\.look\(\);\n\s+\}, \[here\]\);/);
+    // One chooser for as long as the two models are the same two; what it throws is the session's to report.
+    expect(source).toContain("const chooser = useMemo(() => new NotifyChooser({ push, here, onFault: (error) => session?.fault(error) }), [push, here, session]);");
+    expect(source).toMatch(/const drawn = notifyDrawn\(push === null \? null : \{ view: signalOf\(push\.view\)\.value, line: signalOf\(push\.line\)\.value, busy: signalOf\(push\.busy\)\.value, holding: signalOf\(push\.holding\)\.value \},\n\s+here === null \? null : signalOf\(here\.view\)\.value, choosing\);\n\s+if \(drawn === null\) return null;/);
+    // The screen draws the one block where the two stood, between the storage line and the Home Assistant path.
+    expect(screen).toContain("notifications={<NotificationsControl app={app} session={session} />}");
+    expect(screen).toMatch(/data-testid="settings-storage">\{screen\.storage\}<\/p>\n\s+<\/section>\n\s+\)\}\n\s+\{notifications\}\n\s+\{homeAssistant !== null && \(/);
+    expect(screen).not.toMatch(/PushControl|NotifyHereControl|\{push\}|\{notify\}/);
     expect(source).not.toMatch(/dangerouslySetInnerHTML|innerHTML|<Markdown|href|setAttribute/);
   });
 });
@@ -702,10 +733,11 @@ describe("Settings' sheet (section 8; the addendum, 12.2)", () => {
     expectDecls(sheet, '.settings input[type="range"]', { "width": "100%", "min-height": "var(--control-min)" });
     expect(readText("src/ui/settings/SettingsScreen.tsx")).toContain('<input type="range" class="range" id={HOLD_ID} ');
     expectDecls(sheet, ".settings select", { "min-width": "var(--control-min)", "min-height": "var(--control-min)", "max-width": "100%" });
-    // Both checkboxes are drawn in that label, and the range and the select inside the screen.
-    const view = readText("src/ui/settings/SettingsScreen.tsx"), push = readText("src/ui/settings/PushControl.tsx");
-    for (const text of [view, push]) expect(text).toMatch(/<label class="settings-check">\n\s+<input type="checkbox" class="check" /);
-    expect((view + push).match(/type="checkbox"/g)).toHaveLength(2);
+    // The screen's checkbox is drawn in that label, and the range and the select inside the screen. The notifications' choices (J238) are buttons
+    // of the page, which have a control's box by the base's own rule, and no input: two checkboxes stood there before.
+    const view = readText("src/ui/settings/SettingsScreen.tsx"), notifications = readText("src/ui/settings/Notifications.tsx");
+    expect(view).toMatch(/<label class="settings-check">\n\s+<input type="checkbox" class="check" /);
+    expect([(view + notifications).match(/type="checkbox"/g)?.length, notifications.match(/<input\b|<select\b|<label\b/g)]).toEqual([1, null]);
     expect([view.match(/<input type="range" /g), view.match(/<select /g)].map((found) => found?.length)).toEqual([1, 1]);
   });
 
@@ -715,11 +747,11 @@ describe("Settings' sheet (section 8; the addendum, 12.2)", () => {
     expect(rules(sheet).flatMap((rule) => Object.keys(rule.decls).filter((property) => looks.test(property)).map((property) => rule.selector + " { " + property + " }"))).toEqual([]);
     expect(sheet).not.toMatch(/url\(|@import/);
     // Every class it lays out is one the screen's own files draw, and each of those that is no class of the base has its rule here.
-    const files = ["src/ui/settings/SettingsScreen.tsx", "src/ui/settings/Devices.tsx", "src/ui/settings/QuickReplies.tsx", "src/ui/settings/PushControl.tsx",
-      "src/ui/settings/AutoApprove.tsx", "src/ui/settings/WhyQuestion.tsx", "src/ui/settings/NotifyHere.tsx"];
+    const files = ["src/ui/settings/SettingsScreen.tsx", "src/ui/settings/Devices.tsx", "src/ui/settings/QuickReplies.tsx", "src/ui/settings/Notifications.tsx",
+      "src/ui/settings/AutoApprove.tsx", "src/ui/settings/WhyQuestion.tsx"];
     const drawn = files.map((file) => readText(file)).join("\n");
     const laid = [...new Set(rules(sheet).flatMap((rule) => [...rule.selector.matchAll(/\.(settings[\w-]*)/g)].map((match) => match[1]!)))].sort();
-    expect(laid).toEqual(["settings", "settings-check", "settings-device", "settings-devices", "settings-replies", "settings-said", "settings-status"]);
+    expect(laid).toEqual(["settings", "settings-check", "settings-choices", "settings-device", "settings-devices", "settings-replies", "settings-said", "settings-status", "settings-under"]);
     for (const name of laid) expect(drawn, name).toMatch(new RegExp("[\"\\s]" + name + "[\"\\s]"));
     expect([...new Set([...drawn.matchAll(/class="([^"]+)"/g)].flatMap((match) => match[1]!.split(" ")).filter((name) => name.startsWith("settings")))].sort()).toEqual(laid);
     // The fingerprint's face is the base's class, and it wraps by the screen's own rule.
@@ -730,8 +762,8 @@ describe("Settings' sheet (section 8; the addendum, 12.2)", () => {
 
 // The screen's wiring, read from its text: what each hook hands to core.
 // What core does with it is held by cases that run it.
-describe("Settings' screen and its push control: their wiring", () => {
-  const screen = readText("src/ui/settings/SettingsScreen.tsx"), push = readText("src/ui/settings/PushControl.tsx"), shell = readText("src/ui/App.tsx");
+describe("Settings' screen: its wiring", () => {
+  const screen = readText("src/ui/settings/SettingsScreen.tsx"), shell = readText("src/ui/App.tsx");
 
   it("theScreenIsCoresValueOfTheSettingsAndTheAppsCells", () => {
     expect(screen).toContain("const settings = session === null ? null : signalOf(session.settings).value;");
@@ -781,25 +813,9 @@ describe("Settings' screen and its push control: their wiring", () => {
     expect(screen).not.toMatch(/theme\.choose\(/);
   });
 
-  it("reloadIsHealthsButtonUnderSettingsOwnIdAndWebPushIsTheAppsModel", () => {
+  // What the block of this browser's notifications hands to core is held with the block (J238), above.
+  it("reloadIsHealthsButtonUnderSettingsOwnId", () => {
     expect(screen).toContain('reload={<ReloadButton app={app} hidden={hidden} now={now} testid="settings-reload" />}');
-    expect(screen).toContain("push={<PushControl app={app} />}");
-    expect(push).toContain("const model = signalOf(app.push).value;");
-    // The model is opened when the block mounts, and again for another pairing's model.
-    // The fix wave's X8: Settings opens push through the app's one door, which waits for an ending of the browser's subscription that is on its way.
-    expect(push).toMatch(/useEffect\(\(\) => \{\n\s+if \(model !== null\) void app\.openPush\(\);\n\s+\}, \[model\]\);/);
-    expect(push).not.toMatch(/model\.open\(/);
-    expect(push).toContain("const drawn = pushDrawn(view, signalOf(model.line).value, signalOf(model.busy).value);");
-    expect(push).toContain("onTest={() => void model.sendTest()}");
-  });
-
-  it("theCheckboxsTapCallsTheModelAsItsFirstStatementWithNothingAwaited", () => {
-    // In the block, the change's handler calls the hand first, and that hand is the model's own call, made at once.
-    expect(push).toMatch(/onChange=\{\(event\) => \{\n\s+onToggle\(\);\n\s+event\.currentTarget\.checked = toggle\.on;\n\s+\}\}/);
-    expect(push).toMatch(/onToggle=\{\(\) => \{\n\s+void \(off \? model\.turnOff\(\) : model\.turnOn\(\)\);\n\s+\}\}/);
-    expect(push).toContain("const off = pushTurnsOff(view);");
-    expect(push).not.toMatch(/\bawait\b|\.then\(|setTimeout|requestPermission|Notification\b/);
-    expect([push.match(/model\.turnOn\(\)/g), push.match(/model\.turnOff\(\)/g)].map((found) => found?.length)).toEqual([1, 1]);
   });
 
   // The two buttons at the foot hand their action to the page's one hand for actions, with the button that asked; and there is neither while no session stands, whose record of what stands over the app they open in.
@@ -816,7 +832,7 @@ describe("Settings' screen and its push control: their wiring", () => {
   });
 
   it("noFileOfTheScreenMakesMarkupOfAStringOrSetsAnAddressButTheSave", () => {
-    for (const file of ["SettingsScreen.tsx", "Devices.tsx", "QuickReplies.tsx", "PushControl.tsx", "WhyQuestion.tsx", "NotifyHere.tsx"])
+    for (const file of ["SettingsScreen.tsx", "Devices.tsx", "QuickReplies.tsx", "Notifications.tsx", "WhyQuestion.tsx"])
       expect(readText("src/ui/settings/" + file), file).not.toMatch(/dangerouslySetInnerHTML|innerHTML|<Markdown|href|setAttribute/);
     expect(readText("src/ui/settings/saveFile.ts").match(/setAttribute\("href"/g)).toHaveLength(1);
   });

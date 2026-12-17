@@ -809,6 +809,123 @@ describe("what raises a notification, and what takes it away (J224)", () => {
 
 // The audit of 2026-12-16, finding 5: a question of the locks that is rejected was dropped. The page still raises, as one that knows of
 // no other page, and the rejection is told as a fault, once for each question.
+// J238 (John, 2026-12-17: "It sounds like it should either be neither selected or one selected, but never both"): while the browser holds a
+// subscription of web push the cards are hera's, and the page raises none of its own, whatever its switch says.
+describe("never both: a browser that holds a push subscription (J238)", () => {
+  // The model with its switch on, the page's list drawn and hera heard, over a browser whose answer to the question the test sets: `held`, or
+  // what the question rejects with. `asked` counts the questions.
+  function pushed(held: boolean | Error = true): { model: HereNotifier; port: FakeHere; kept: boolean[]; faults: unknown[]; says: { held: boolean | Error; asked: number } } {
+    const port = new FakeHere(), clock = new TestClock(T0), kept: boolean[] = [], faults: unknown[] = [];
+    const says = { held, asked: 0 };
+    const model = new HereNotifier({ port, locks: new TestLocks().port(), kept: () => true, keep: async (next) => void kept.push(next), now: clock.now,
+      pushed: () => {
+        says.asked += 1;
+        return says.held instanceof Error ? Promise.reject(says.held) : Promise.resolve(says.held);
+      }, onFault: (error) => void faults.push(error) });
+    model.listed([sample(POLL)], []);
+    model.heard(true);
+    return { model, port, kept, faults, says };
+  }
+
+  it("thePageRaisesNoCardOfItsOwnWhateverTheSwitchSaysAndNothingIsWritten", async () => {
+    const { model, port, kept, faults, says } = pushed(true);
+    // The switch reads on, as the settings and the permission have it: both were left on.
+    expect(model.view.get()).toBe("on");
+    model.listed([sample(POLL), other(1)], []);
+    await settle();
+    expect([port.raised, port.calls, says.asked]).toEqual([[], [], 1]);
+    // A catch-up's rows, few or many, raise none either: not each its own, and not the one of their count.
+    model.heard(false);
+    model.listed([sample(POLL), other(1), other(2), other(3), other(4), other(5), other(6)], []);
+    model.heard(true);
+    await settle();
+    expect([port.raised, port.tags]).toEqual([[], []]);
+    // Nothing was written for it, and nothing is a fault: the switch still reads on.
+    expect([kept, faults, model.view.get()]).toEqual([[], [], "on"]);
+  });
+
+  it("theBrowserIsAskedAtEachRaiseSoThatASubscriptionEndedElsewhereRaisesFromThenOn", async () => {
+    const { model, port, says } = pushed(true);
+    model.listed([sample(POLL), other(1)], []);
+    await settle();
+    expect(port.raised).toEqual([]);
+    // Another tab ended the subscription: no word of it reaches this page, and its next row raises all the same.
+    says.held = false;
+    model.listed([sample(POLL), other(1), other(2)], []);
+    await settle();
+    expect([port.raised.map((card) => card.tag), says.asked]).toEqual([[other(2).tag], 2]);
+    // And one made elsewhere since: the row after that raises none.
+    says.held = true;
+    model.listed([sample(POLL), other(1), other(2), other(3)], []);
+    await settle();
+    expect([port.raised.map((card) => card.tag), says.asked]).toEqual([[other(2).tag], 3]);
+  });
+
+  it("aBrowserThatHoldsNoneRaisesAsBeforeAndIsNotAskedWhileHeLooksOrTheSwitchIsOff", async () => {
+    const { model, port, says } = pushed(false);
+    model.listed([sample(POLL), other(1)], []);
+    await settle();
+    expect([port.raised, says.asked]).toEqual([[hereCard(other(1))], 1]);
+    // He looks at the page: nothing is raised, and nothing is asked of web push.
+    port.look(true);
+    model.listed([sample(POLL), other(1), other(2)], []);
+    await settle();
+    expect([port.raised.length, says.asked]).toEqual([1, 1]);
+  });
+
+  it("whatThePageRaisedBeforeIsStillTakenAwayAsItsItemLeaves", async () => {
+    const { model, port, says } = pushed(false);
+    model.listed([sample(POLL), other(1)], []);
+    await settle();
+    expect(port.tags).toEqual([other(1).tag]);
+    says.held = true;
+    model.listed([sample(POLL)], []);
+    await settle();
+    expect([port.tags, port.calls]).toEqual([[], ["show " + other(1).tag, "close " + other(1).tag]]);
+  });
+
+  it("aQuestionThatRejectsIsToldAndThePageRaisesAsOneWhoseBrowserHoldsNone", async () => {
+    const failed = new Error("the push manager would not say");
+    const { model, port, faults } = pushed(failed);
+    model.listed([sample(POLL), other(1)], []);
+    await settle();
+    expect([port.raised, faults]).toEqual([[hereCard(other(1))], [failed]]);
+  });
+
+  it("whatHeldBeforeTheQuestionIsReadAgainAfterIt", async () => {
+    // He comes to look at the page while the browser is asked: nothing is raised.
+    const port = new FakeHere(), clock = new TestClock(T0);
+    let answer: (held: boolean) => void = () => undefined;
+    const model = new HereNotifier({ port, locks: new TestLocks().port(), kept: () => true, keep: async () => undefined, now: clock.now,
+      pushed: () => new Promise<boolean>((resolve) => {
+        answer = resolve;
+      }) });
+    model.listed([sample(POLL)], []);
+    model.heard(true);
+    model.listed([sample(POLL), other(1)], []);
+    await settle();
+    port.look(true);
+    answer(false);
+    await settle();
+    expect(port.raised).toEqual([]);
+    // And a model that is ended meanwhile raises none.
+    port.look(false);
+    model.listed([sample(POLL), other(1), other(2)], []);
+    await settle();
+    model.close();
+    answer(false);
+    await settle();
+    expect(port.raised).toEqual([]);
+  });
+
+  it("aModelHandedNoQuestionRaisesAsAPageWithoutWebPush", async () => {
+    const { model, port } = drawn();
+    model.listed([sample(POLL), other(1)], []);
+    await settle();
+    expect(port.raised).toEqual([hereCard(other(1))]);
+  });
+});
+
 describe("the locks reject the question of his look (J224)", () => {
   it("aRejectedQuestionIsToldAndThePageRaisesAsOneThatIsAlone", async () => {
     const port = new FakeHere(), clock = new TestClock(T0), faults: unknown[] = [];

@@ -2,7 +2,7 @@
 // look-and-feel addendum, 2.2 and section 8): the theme; the quick replies'
 // editor; the Why link's question (J200); the hold, with `Double the hold`; the full swipe, with why it
 // turned off; the device list, read-only; what the browser says of its
-// storage; web push for this browser, and under it the switch of the notifications the page raises by itself (J224); hera's Auto-approve, the one setting
+// storage; this browser's notifications, one choice of three (J238: off, the page's own while a tab of it is open, or web push); hera's Auto-approve, the one setting
 // here that is the gateway's and holds for every device; the Home Assistant path, read-only;
 // how the app is installed; the time log's export; the two buttons that
 // open the key map and the command palette where there is no keyboard to
@@ -64,8 +64,7 @@ import { Button } from "../look/Button";
 import { useSettled } from "../look/useSettled";
 import { AutoApproveControl } from "./AutoApprove";
 import { Devices } from "./Devices";
-import { NotifyHereControl } from "./NotifyHere";
-import { PushControl } from "./PushControl";
+import { NotificationsControl } from "./Notifications";
 import { QuickReplies } from "./QuickReplies";
 import { ThemeSetting } from "./ThemeSetting";
 import { WhyQuestion } from "./WhyQuestion";
@@ -76,13 +75,12 @@ export interface SettingsViewProps {
   screen: SettingsScreenModel;
   // The theme in force.
   theme: Theme;
-  // The quick replies' editor, the Why link's question, hera's Auto-approve, web push's block, the block of the page's own notifications and
+  // The quick replies' editor, the Why link's question, hera's Auto-approve, the block of this browser's notifications and
   // Reload, which the screen draws and the view places; nothing where none is handed.
   replies?: ComponentChildren;
   why?: ComponentChildren;
   autoApprove?: ComponentChildren;
-  push?: ComponentChildren;
-  notify?: ComponentChildren;
+  notifications?: ComponentChildren;
   reload?: ComponentChildren;
   // Whether an export of the time log is on its way; null while no session stands, whose log it would be.
   exporting: boolean | null;
@@ -115,7 +113,7 @@ const SWIPE_FOOTER_ID = "settings-full-swipe-footer";
 // press at once, and its coming moves none of the three before it (W5's fix
 // wave, X13). A function of
 // its props, which calls no hook.
-export function SettingsView({ screen, theme, replies, why, autoApprove, push, notify, reload, exporting, onTheme, onHold, onDouble, onSwipe, onExport, onSheet }: SettingsViewProps): VNode {
+export function SettingsView({ screen, theme, replies, why, autoApprove, notifications, reload, exporting, onTheme, onHold, onDouble, onSwipe, onExport, onSheet }: SettingsViewProps): VNode {
   const { hold, swipe, homeAssistant } = screen;
   return (
     <div class="settings" data-testid="settings">
@@ -152,8 +150,7 @@ export function SettingsView({ screen, theme, replies, why, autoApprove, push, n
           <p data-testid="settings-storage">{screen.storage}</p>
         </section>
       )}
-      {push}
-      {notify}
+      {notifications}
       {homeAssistant !== null && (
         <section class="setting" data-testid="ha-path">
           <h2 class="label">{L.homeAssistant}</h2>
@@ -247,8 +244,7 @@ export function SettingsScreen({ app, session, theme, hidden, now, timeZone, dis
         <WhyQuestion drawn={why} onTyped={(text) => asker.typed(text)} onChanged={(text) => void asker.changed(text)} onDefault={() => void asker.reset()} />
       )}
       autoApprove={session !== null && <AutoApproveControl app={app} session={session} />}
-      push={<PushControl app={app} />}
-      notify={<NotifyHereControl session={session} />}
+      notifications={<NotificationsControl app={app} session={session} />}
       reload={<ReloadButton app={app} hidden={hidden} now={now} testid="settings-reload" />}
       onTheme={(choice) => void themeChosen(theme, choice, () => session?.settingsWritten())}
       onHold={(value) => save((current) => holdChosen(current, value))} onDouble={(doubled) => save((current) => doubleChosen(current, doubled))}

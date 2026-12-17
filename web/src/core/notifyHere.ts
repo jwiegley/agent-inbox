@@ -7,8 +7,9 @@
 // page reads its own list, and raises a notification for each item that
 // becomes a row of it while he is not looking at the page.
 //
-// The switch. `Notify here while this page is open`, in Settings, off until
-// he turns it on, for each browser by itself: the one boolean `notify_here`
+// The switch. `While an Inbox tab is open`, one of the three choices of
+// `Notifications` in Settings (J238; core/settings/notify.ts), off until
+// he chooses it, for each browser by itself: the one boolean `notify_here`
 // of this browser's settings (store/settings.ts), and nothing else is kept.
 // Turning it on asks the browser's permission from the press itself, with
 // nothing awaited before the question (`turnOn`, as push's). The view is
@@ -28,6 +29,7 @@
 // notification when all of these hold:
 //
 // - the switch is on and the permission granted;
+// - this browser holds no subscription of web push (below, "Never both");
 // - the page has drawn its list before: the first rows the model is told
 //   of are what the page found at its load, and raise nothing;
 // - the row did not come back by his own act within the page: an item this
@@ -134,6 +136,23 @@
 // rows goes when he looks at a page of the Inbox, this one or another. And
 // turning the switch off takes away every one the page raised.
 //
+// Never both (J238; John's word of 2026-12-17: "It sounds like it should
+// either be neither selected or one selected, but never both"). While this
+// browser holds a subscription of web push, hera sends a card for each item
+// under the item's own tag, and gathers the quieter ones into one card of
+// their count: a page that raised its own beside them would say one row
+// twice. So a page about to raise asks whether the browser holds one
+// (`pushed`: the push model's `holds`, the browser's own answer at that
+// moment and no memory of this page's, since another tab may have ended or
+// made the subscription since), and raises nothing where it does, whatever
+// `notify_here` says. Settings' choice writes the two apart, one on and the
+// other off; a browser that was left with both on before that choice was
+// one is told nothing and has nothing written: it is web push's, and its
+// pages raise none of their own. What the page raised before is still taken
+// away as its items leave, and its view and a hidden page's listening are
+// as the switch and the permission say. A question the port rejects is told
+// as a fault, and the page raises as one whose browser holds none.
+//
 // Nothing here is kept, logged or sent: a notification is handed to the
 // browser and to nothing else, and a fault of the browser's is handed to
 // `onFault` as the error alone.
@@ -193,6 +212,7 @@ export type HereView = "unsupported" | "off" | "on" | "blocked";
 // - kept: whether the switch is on, as this browser's settings now hold it.
 // - keep: keeps the switch, on or off, in those settings.
 // - now: the clock, in milliseconds.
+// - pushed: whether this browser holds a subscription of web push, asked at that moment; left out in a page that has no web push.
 // - onFault: handed what a call of the port or a keep rejects with, and what a listener of the view throws.
 export interface HereDeps {
   port: HerePort;
@@ -200,6 +220,7 @@ export interface HereDeps {
   kept: () => boolean;
   keep: (on: boolean) => Promise<void>;
   now: () => number;
+  pushed?: () => Promise<boolean>;
   onFault?: (error: unknown) => void;
 }
 
@@ -518,8 +539,20 @@ export class HereNotifier {
         this.#fault(error);
       }
       if (!unseen || this.#closed || !this.#raises() || this.#lookingNow()) return;
+      // Never both: where the browser holds a subscription of web push, the cards are hera's. What held before the question is read again after it.
+      if (this.#deps.pushed !== undefined && (await this.#pushed(this.#deps.pushed) || this.#closed || !this.#raises() || this.#lookingNow())) return;
       for (const card of cards()) this.#show(card);
     }).catch((error: unknown) => this.#fault(error));
+  }
+
+  // Whether the browser holds a subscription of web push, as `asks` says now. One that cannot say is told, and taken as a browser that holds none.
+  async #pushed(asks: () => Promise<boolean>): Promise<boolean> {
+    try {
+      return await asks();
+    } catch (error) {
+      this.#fault(error);
+      return false;
+    }
   }
 
   // The port's word that his look may have changed. While he looks at this

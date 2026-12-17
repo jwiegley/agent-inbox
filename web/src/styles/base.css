@@ -1364,6 +1364,58 @@ time {
   }
 }
 
+/* A radio (4.5; J238): one of a group of choices of which one is chosen.
+   The choice is a row button that says so (role="radio"), in the plain
+   weight, as a segment is; and the mark before its words is the page's own
+   in every engine, as the checkbox is and of its size: a round well.
+   Chosen, the mark is the accent's fill with a round dot in the accent's
+   text colour, and the words are in the heavier weight, so the state is a
+   shape and a weight besides a colour. Nothing of it is animated. The
+   focus ring, the hover's fill and the half strength of one that takes no
+   press are the button's. */
+.btn[role="radio"] {
+  font-weight: 400;
+}
+
+.btn[role="radio"][aria-checked="true"] {
+  font-weight: 600;
+}
+
+.radio {
+  flex: none;
+  display: inline-grid;
+  place-content: center;
+  width: 1.25rem;
+  height: 1.25rem;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-pill);
+  background-color: var(--bg);
+}
+
+.radio::before {
+  content: "";
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: var(--r-pill);
+}
+
+[aria-checked="true"] > .radio {
+  background-color: var(--accent);
+  border-color: var(--accent);
+}
+
+[aria-checked="true"] > .radio::before {
+  background-color: var(--on-accent);
+}
+
+/* Where the system takes the page's colours for its own, the dot is in the
+   system's text colour, as the checkbox's tick is. */
+@media (forced-colors: active) {
+  [aria-checked="true"] > .radio::before {
+    background-color: CanvasText;
+  }
+}
+
 /* A range (4.5): the hold's. The page draws its two parts itself, on the
    tokens, since each engine's own slider differs from the other's and from
    the page: a track in the boundary's colour, which is 3:1 on every ground,

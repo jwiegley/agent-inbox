@@ -55,7 +55,7 @@ import { IDS, fleetBody } from "../../support/fleetSamples";
 import { GENERATOR_B64URL, GENERATOR_FINGERPRINT, T0, scalarOneKey } from "../../support/keys";
 import { closableTab } from "../../support/locks";
 import type { TestLocks } from "../../support/locks";
-import { fixture } from "../../support/node";
+import { fixture, sha256Hex } from "../../support/node";
 import { itemEvent, refusal, sseOf, syncPage } from "../../support/pages";
 import { ORIGIN } from "../../support/scriptedFetch";
 import type { Answer, ScriptedFetch, SentRequest, StreamScript } from "../../support/scriptedFetch";
@@ -446,6 +446,46 @@ describe("the start (7.3, 7.4)", () => {
     await bare.start(true);
     await settle();
     expect(bare.session.get()?.notify).toBeNull();
+  });
+
+  // J238 (John, 2026-12-17: "It sounds like it should either be neither selected or one selected, but never both"), over the app's own wiring:
+  // a browser that was left with both on, the page's own switch and a subscription of web push, raises no notification of its own while it holds
+  // the subscription, and has nothing written for it. The session asks the push model of its pairing, which asks the browser at that moment.
+  it("aBrowserLeftWithBothOnRaisesNoNotificationOfItsOwnWhileItHoldsThePushSubscriptionAndHasNothingWritten", async () => {
+    await pairedAs(DEVICE, await testKey());
+    await new SettingsStore(db).write({ ...DEFAULT_SETTINGS, quick_replies: [], notify_here: true });
+    const raised: string[] = [];
+    const herePort: HerePort = { supported: true, known: Promise.resolve(), permission: () => "granted", requestPermission: async () => "granted", looking: () => false, watch: () => () => undefined,
+      show: async (card) => void raised.push(card.tag), closeWhere: async () => undefined };
+    const KEY = "B" + "A".repeat(86), ENDPOINT = "http://127.0.0.1:7446/push/tok";
+    let mine: { endpoint: string; p256dh: string; auth: string; serverKey: string } | null = { endpoint: ENDPOINT, p256dh: "p".repeat(87), auth: "a".repeat(22), serverKey: KEY };
+    const asked: string[] = [];
+    const pushPort: PushPort = { supported: true, ios: false, standalone: false, permission: () => "granted", requestPermission: async () => "granted",
+      current: async () => { asked.push("current"); return mine; }, subscribe: async () => { throw new Error("no test here subscribes"); },
+      unsubscribe: async () => { asked.push("unsubscribe"); mine = null; }, closeCards: async () => {} };
+    const HERS: Answer = { status: 200, json: { vapid_public_key: KEY, subscription: { host: "127.0.0.1", endpoint_sha256: sha256Hex(ENDPOINT), created_at: "2026-11-07T22:20:10.000Z",
+      last_ok_at: null, state: "ok" } } };
+    f.on("GET", "/v1/push", HERS);
+    f.on("PUT", "/v1/push/subscription", HERS);
+    f.on("GET", "/v1/sync", ONE_ITEM());
+    const app = makeApp({ herePort, pushPort });
+    await app.start(true);
+    await settle();
+    const session = app.session.get()!;
+    // Both read on, each by its own model: web push's subscription is registered, and the page's own switch is as the settings have it.
+    expect([app.syncState.get(), app.push.get()?.view.get().name, app.push.get()?.holding.get(), session.notify?.view.get()]).toEqual([{ name: "live" }, "on", true, "on"]);
+    // A row of the live stream raises nothing: the card is hera's. The browser was asked for it, then.
+    const before = asked.length;
+    streams[0]!.push(sseOf(itemEvent(1002, "prose-yesno")));
+    await settle();
+    expect([session.stream.listedItems.map((item) => item.id).sort(), raised, asked.slice(before)]).toEqual([[POLL, YESNO], [], ["current"]]);
+    // Nothing was written for it, and nothing ended.
+    expect([(await new SettingsStore(db).read())?.notify_here, session.settings.get().notify_here, mine !== null, asked.includes("unsubscribe")]).toEqual([true, true, true, false]);
+    // The subscription is ended elsewhere, by another tab's choice: the next row raises the page's own.
+    mine = null;
+    streams[0]!.push(sseOf(itemEvent(1003, "clio-notice")));
+    await settle();
+    expect(raised).toEqual([decodeItem(parseJson(fixture("clio-notice"))).tag]);
   });
 
   // J224 and the design's 7.4 as amended on 2026-12-14: while the page's own notifications are on, a hidden page listens to the stream
