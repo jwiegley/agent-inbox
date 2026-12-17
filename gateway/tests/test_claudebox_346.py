@@ -4,7 +4,13 @@ Claude Code 2.1.346 draws it"; the contracts' C8.16): read from screens that tmu
 `fixtures/claude_dialog_346.json` from the rule over the dialog down, the pane's lines above it left out; the screen
 `multi-after-submit` from what the session said of its answer down, without its last two lines, the session's own
 status line and the line of its mode. And the drawings that the other tests and the fixture fleet use
-(`tests.claudeboxes`, `devfleet.choicepanes`, `devfleet.panes.ask_screen`), held to those screens line for line."""
+(`tests.claudeboxes`, `devfleet.choicepanes`, `devfleet.panes.ask_screen`), held to those screens line for line.
+
+A second set of captures of the same day, made the same way, closes what the first left open (John's J235): a
+question of two paragraphs whose first label is too long for its row (`paragraphs-long-label`); Up on the first
+row (`up-on-first`); a form whose LAST question takes several options (`form-last-multi-q1`, the page of its first
+question, `form-last-multi-on-next` and `form-last-multi-review`); and the tool's refusal of a call with previews
+(`preview-rejected`, the three lines of its error as the pane shows them)."""
 import dataclasses
 import json
 from pathlib import Path
@@ -12,11 +18,11 @@ from pathlib import Path
 import pytest
 
 from agent_inbox.devfleet import choicepanes, panes
-from agent_inbox.executors import claudebox
+from agent_inbox.executors import claudebox, nativechecks, nativeform
 from agent_inbox.executors.claudebox import (ACTION, asked_on, asks, fits, fits_checks, headed, read_box, read_tabs,
                                              reviewed, shown_tab)
 from agent_inbox.executors.pibox import squeezed
-from agent_inbox.readers.claudenative import Question
+from agent_inbox.readers.claudenative import Asked, Question
 from tests import claudeboxes
 
 SCREENS = json.loads((Path(__file__).parent / "fixtures" / "claude_dialog_346.json").read_text())
@@ -42,6 +48,15 @@ PARTS = Question("Which parts should the test page include?", "Parts",
                  (("Header", "A title bar"), ("Footer", "Links and date"), ("Sidebar", "A menu on the left")), True)
 FORM = (COLOR, SIZE, SHAPE)
 MIXED = (PARTS, SIZE)
+LAST = (SIZE, PARTS)  # the form whose last question takes several
+# The question of two paragraphs, and its first label, long enough to go on at a second line of its row.
+LABEL_FIRST, LABEL_LATER = ("Keep the old layout exactly as it stands today, with the footer that lists every "
+                            "earlier test page"), "in the series"
+LABEL = f"{LABEL_FIRST} {LABEL_LATER}"
+PARAGRAPHS = Question(
+    "We have two ways to finish the test page, and both keep the links that every reader of the series has come to "
+    "rely on.\n\nWhich way should we take?", "Plan",
+    ((LABEL, "The footer grows"), ("Replace it", "A clean start")), False)
 # Words long enough to wrap, as they were typed into the typed answer's row of `single-typed-long` and, as the
 # answer to the first of two questions, stand in the review `form-review-long`.
 LONG = ("the quick brown fox jumps over the lazy dog and keeps running through the long field until the line is "
@@ -68,6 +83,18 @@ def call(question: Question) -> dict:
 
 def drawable(question: Question) -> tuple:
     return question.question, question.header, list(question.options)
+
+
+def fleets(*questions: Question, keys: tuple = (), layout: str = panes.LAYOUT_346) -> tuple:
+    """The fixture fleet's dialog of `questions` after `keys`, and its lines without the blank ones that fill the
+    pane under its foot."""
+    dialog = choicepanes.Dialog([call(one) for one in questions], WIDTH, layout)
+    for key in keys:
+        dialog.key(key)
+    lines = dialog.lines()
+    while lines[-1] == "":
+        lines.pop()
+    return dialog, lines
 
 
 # The dialog of one question that takes one choice.
@@ -156,11 +183,146 @@ def test_the_drawing_of_the_dialog_of_one_question_is_the_real_one_line_for_line
     way = panes.ask_screen("Said.", WAY.header, WAY.question, WAY.options, WIDTH, panes.LAYOUT_346)
     for moved, name in ((panes.drawn(way, 3, "", WIDTH), "single-typed-empty"),
                         (panes.drawn(way, 3, "hello world", WIDTH), "single-typed-words")):
-        lines = moved.split("\n")[len(said) + 1:-2]
-        assert lines[:-1] == held(name)[:-1]                         # all but the foot, which the pane never changes
+        assert moved.split("\n")[len(said) + 1:-2] == held(name)     # its foot too, which says that Enter submits
         assert read_box(moved.split("\n")) == read_box(screen(name))
+    assert panes.drawn(way, 2, "", WIDTH).split("\n")[-3] == panes.ASK_FOOTER_346   # and on an option, that it selects
     assert panes.labels(way) == {1: "Keep", 2: "Replace", 3: "Type something else"} and panes.input_row(way) == 3
     assert read_box(way.split("\n")).highlighted() == 1
+
+
+# A question of several paragraphs, a label too long for its row, and Up on the first row (the second set).
+
+def test_a_question_of_two_paragraphs_is_read_behind_its_bars_with_the_bar_alone_between_them():
+    lines = screen("paragraphs-long-label")
+    assert lines[1] == "  Ask \u00b7 Plan" and lines[3].startswith("  \u2502 We have two ways to finish")
+    assert lines[4:7] == ["  \u2502 come to rely on.", "  \u2502", "  \u2502 Which way should we take?"]
+    box = read_box(lines)
+    assert (box.header, box.title, box.prompt) == ("Plan", "Plan", squeezed(PARAGRAPHS.question))
+    assert box.question == PARAGRAPHS.question.replace("\n\n", " ")   # the break is a space, as a line's end is
+    assert fits(box, PARAGRAPHS) is None
+    assert (box.typed, box.chat, box.typed_text, box.highlighted()) == (3, None, None, 1)
+    assert [row.number for row in box.rows] == [1, 2] and read_tabs(lines) is None
+    assert fits(box, dataclasses.replace(PARAGRAPHS, question="Which way should we take?")) == "question"
+    assert fits(box, dataclasses.replace(PARAGRAPHS, header="Other")) == "question"
+    for other in ([*lines[:5], "", *lines[6:]],                      # a blank line where the bar alone stands
+                  [*lines[:5], "\u2502", *lines[6:]],                # the bar out of the dialog's indent
+                  [*lines[:5], "  \u2502x", *lines[6:]],             # a line behind no bar among those behind one
+                  [*lines[:3], "  \u2502", "  \u2502", *lines[7:]]):  # bars alone: a question of no words
+        assert read_box(other) is None, other
+    bare = read_box([*lines[:6], "  \u2502", *lines[6:]])             # a second bar alone adds no word
+    assert bare.prompt == box.prompt and fits(bare, PARAGRAPHS) is None
+
+
+def test_a_label_too_long_for_its_row_is_its_options_all_the_same_and_says_that_it_may_go_on():
+    lines = screen("paragraphs-long-label")
+    assert lines[7:10] == [f"  \u276f 1. {LABEL_FIRST}", f"       {LABEL_LATER}", "       The footer grows"]
+    assert len(lines[7]) == WIDTH - 3                                # the row's line is full to the edge of the wrap
+    box = read_box(lines)
+    first, second = box.rows
+    assert first.text == squeezed(LABEL) + squeezed("The footer grows") and fits(box, PARAGRAPHS) is None
+    # The screen does not say where the label ends: the row's line is the label as far as is known, and says so
+    assert (first.label, first.description, first.whole) == (LABEL_FIRST, f"{LABEL_LATER} The footer grows", False)
+    assert (second.label, second.description, second.whole) == ("Replace it", "A clean start", True)
+    assert asked_on(box) is None                                     # so no question is made of the screen alone
+    # the call whose label is the row's line and whose description is the rest draws the same row, and fits too
+    split = ((LABEL_FIRST, f"{LABEL_LATER} The footer grows"), PARAGRAPHS.options[1])
+    assert fits(box, dataclasses.replace(PARAGRAPHS, options=split)) is None
+    for other in (((LABEL_FIRST, "The footer grows"), PARAGRAPHS.options[1]),             # words of the label gone
+                  ((LABEL, None), PARAGRAPHS.options[1]),                                # the description gone
+                  ((LABEL + " of ours", "The footer grows"), PARAGRAPHS.options[1])):
+        assert fits(box, dataclasses.replace(PARAGRAPHS, options=other)) == "options", other
+    # A label that ends at the edge over its description leaves the same doubt, and is not known whole either
+    assert read_box([*lines[:8], *lines[9:]]).rows[0].whole is False
+    assert read_box([*lines[:8], *lines[10:]]).rows[0].whole         # but one with no line under it is
+    # The line is judged full by the pane's width, which the rule over the dialog gives: the first word under it
+    # would have stood on it, with a space before it, in the columns left before the last three
+    assert len(lines[8].split()[0]) == 2
+    for cut, whole in ((102, True), (103, False), (105, False)):
+        assert read_box([*lines[:7], lines[7][:cut], *lines[8:]]).rows[0].whole == whole, cut
+    assert read_box(["\u2500" * (WIDTH + 3), *lines[1:]]).rows[0].whole   # a wider pane, where the word had room
+    assert read_box(["\u2500" * (WIDTH - 1), *lines[1:]]).rows[0].whole is False
+    assert read_box(lines) == read_box(["\u2500" * (WIDTH + 3), *lines[1:]])   # which is no part of what is compared
+    # A row whose line is not full is known whole, with any number of lines of its description under it
+    plan = read_box(screen("single-long"))
+    assert all(row.whole for row in plan.rows) and plan.rows[0].description == PLAN.options[0][1]
+    assert asked_on(plan) == PLAN
+    # under a line of tabs the row says the same; and the earlier layout, whose edge no capture gives, is not judged
+    tabbed = read_tabs(claudeboxes.tabbed_346([drawable(PARAGRAPHS), drawable(SIZE)], [False, False], 0, width=WIDTH))
+    assert [row.whole for row in tabbed.box.rows] == [False, True]
+    earlier = claudeboxes.dialog(WAY.question, WAY.header, list(WAY.options), width=WIDTH)
+    old = read_box([*earlier[:6], "     " + "x" * (WIDTH - 5), "     more of it", *earlier[6:]])
+    assert old.rows[0].whole and asked_on(old).options[0] == ("Keep", "x" * (WIDTH - 5) + " more of it The old layout")
+
+
+def test_the_drawings_of_the_paragraphs_and_of_the_long_label_are_the_real_ones_line_for_line():
+    assert claudeboxes.dialog_346(*drawable(PARAGRAPHS), width=WIDTH) == held("paragraphs-long-label")
+    assert claudeboxes.dialog_346(*drawable(PARAGRAPHS), pointer=3, width=WIDTH) == held("up-on-first")
+    assert fleets(PARAGRAPHS)[1] == held("paragraphs-long-label")    # the fixture fleet's dialog (`choicepanes`)
+    said = panes._said("Said.")                                      # and its pane of one question (`panes.ask`)
+    drawn = panes.ask_screen("Said.", PARAGRAPHS.header, PARAGRAPHS.question, PARAGRAPHS.options, WIDTH,
+                             panes.LAYOUT_346)
+    assert drawn.split("\n") == [*said, "", *held("paragraphs-long-label"), RULE, ""]
+    assert panes.labels(drawn) == {1: LABEL_FIRST, 2: "Replace it", 3: "Type something else"}   # a row's line alone
+    assert panes.input_row(drawn) == 3 and fits(read_box(drawn.split("\n")), PARAGRAPHS) is None
+    # one paragraph on one line stands behind no bar, and an empty question draws one empty line
+    assert panes.asked_346("Which way?", WIDTH) == ["  Which way?"] and panes.asked_346("", WIDTH) == ["  "]
+    assert panes.asked_346("One.\n\nTwo.", WIDTH) == ["  \u2502 One.", "  \u2502", "  \u2502 Two."]
+
+
+def test_up_on_the_first_row_took_the_pointer_round_to_the_last_and_the_drawings_do_the_same():
+    before, after = screen("paragraphs-long-label"), screen("up-on-first")
+    assert before[7].startswith("  \u276f 1. Keep") and after[7].startswith("    1. Keep")
+    assert (before[12], after[12]) == ("    3. Type something else", "  \u276f 3. Type something else")
+    assert [line for at, line in enumerate(after) if at not in (7, 12, 14)] == [
+        line for at, line in enumerate(before) if at not in (7, 12, 14)]   # the one dialog, its pointer moved
+    assert after[14] == claudeboxes.foot_346("enter to submit" + claudeboxes.EDIT_346)   # where Enter would submit
+    box = read_box(after)
+    assert (box.highlighted(), box.typed, box.chat, box.typed_text) == (3, 3, None, None)
+    assert fits(box, PARAGRAPHS) is None and [row.text for row in box.rows] == [
+        row.text for row in read_box(before).rows]
+    # The fixture fleet's dialog: Up from the first row to the last, Down there stays, and Up again goes a row
+    dialog, lines = fleets(PARAGRAPHS, keys=("Up",))
+    assert lines == held("up-on-first") and dialog.pointer == 3
+    assert fleets(PARAGRAPHS, keys=("Up", "Down", "Down"))[1] == held("up-on-first")
+    assert [fleets(PARAGRAPHS, keys=keys)[0].pointer for keys in (("Up", "Up"), ("Up", "Up", "Up"), ("Up",) * 4)] == [
+        2, 1, 3]
+    assert fleets(PARAGRAPHS, keys=("Down", "Up", "Up"))[0].pointer == 3
+    # and its pane of one question, whose marker `choose` moves by `moved`, and whose foot `drawn` draws
+    assert [panes.moved(row, "Up", 3, True) for row in (1, 2, 3)] == [3, 1, 2]
+    assert [panes.moved(row, "Down", 3, True) for row in (1, 2, 3)] == [2, 3, 3]
+    assert [panes.moved(row, "Up", 4) for row in (1, 2, 4)] == [1, 1, 3]   # the earlier dialog's stops at both ends
+    assert [panes.moved(row, "Down", 4) for row in (1, 3, 4)] == [2, 4, 4]
+    said = panes._said("Said.")
+    way = panes.ask_screen("Said.", PARAGRAPHS.header, PARAGRAPHS.question, PARAGRAPHS.options, WIDTH,
+                           panes.LAYOUT_346)
+    moved = panes.drawn(way, panes.moved(1, "Up", 3, True), "", WIDTH).split("\n")
+    assert moved[len(said) + 1:-2] == held("up-on-first")
+    # Under a line of tabs, and from the first of the boxes, no capture of 2.1.346 shows it: drawn alike, to the
+    # typed answer's row, which under the boxes is not the last
+    assert fleets(*FORM, keys=("Up",))[0].pointer == 4
+    assert fleets(PARTS, keys=("Up",))[0].pointer == 4
+    assert fleets(PARTS, keys=("Up", "Down"))[0].pointer == choicepanes.ACTION
+    # The earlier dialog's tab of one choice stops at its first row, and its boxes go to the typed row, as captured
+    assert fleets(WAY, keys=("Up",), layout=panes.LAYOUT_329)[0].pointer == 1
+    assert fleets(PARTS, keys=("Up",), layout=panes.LAYOUT_329)[0].pointer == 4
+
+
+def test_a_call_with_previews_is_refused_by_the_tool_and_no_dialog_with_previews_is_read():
+    # The capture of the session's pane after it made the call with a preview on each option: no dialog was
+    # drawn, and the tool's error says that it shows a label and a description alone.
+    lines = screen("preview-rejected")
+    assert "InputValidationError: Only an option's label and description are shown here, not previews." in lines[0]
+    assert lines[2].strip() == "fields alone." and read_box(lines) is None and read_tabs(lines) is None
+    # So no screen of 2.1.346 shows a question with previews, and one that showed a preview's box in the place
+    # that the earlier dialog had it in, beside the first row, is no dialog that is read
+    plain = held("single-long")
+    boxed = [*plain[:7], plain[7].ljust(34) + "\u250c" + "\u2500" * 42 + "\u2510", *plain[8:]]
+    assert read_box(plain) is not None and read_box(boxed) is None
+    tabs = held("form-q1")
+    boxed = [*tabs[:4], tabs[4].ljust(34) + "\u250c" + "\u2500" * 42 + "\u2510", *tabs[5:]]
+    assert read_tabs(tabs).box is not None and read_tabs(boxed).box is None
+    with_previews = dataclasses.replace(PLAN, previews=("x = 1", "y = 2"))
+    assert fits(read_box(plain), with_previews) == "options"         # nor is a plain dialog that of such a call
 
 
 # A dialog of several questions.
@@ -289,7 +451,7 @@ def test_the_dialog_of_boxes_of_one_question_has_the_header_and_no_line_of_tabs(
     assert (checks.typed, checks.typed_checked, checks.typed_text, checks.action) == (4, False, None, "Submit")
     assert (checks.chat, checks.pointed, checks.checked()) == (None, (1,), ())
     assert checks.submits                                            # Enter on its `Submit` answers the call
-    assert fits_checks(checks, PARTS) is None and claudebox.action_of((PARTS,), 0) == checks.action
+    assert fits_checks(checks, PARTS) is None and claudebox.action_of((PARTS,), 0, checks) == checks.action
 
 
 @pytest.mark.parametrize("name,checked,pointed", [
@@ -315,7 +477,7 @@ def test_a_forms_step_of_boxes_is_read_under_the_line_of_tabs_with_its_row_next(
     assert screen("form-multi-q1")[1] == "  Ask  Parts   Size   Submit" and screen("form-multi-q1")[11] == "       Next"
     assert first.headers == (("Parts", False), ("Size", False)) and headed(first, MIXED)
     assert (first.checks.action, first.checks.submits, first.checks.checked()) == ("Next", False, ())
-    assert fits_checks(first.checks, PARTS) is None and claudebox.action_of(MIXED, 0) == "Next"
+    assert fits_checks(first.checks, PARTS) is None and claudebox.action_of(MIXED, 0, first.checks) == "Next"
     after = read_tabs(screen("form-multi-on-next"))
     assert after.headers == (("Parts", True), ("Size", False))       # ticked once a box is checked
     assert (after.checks.checked(), after.checks.highlighted()) == ((1, 2), ACTION)
@@ -325,6 +487,69 @@ def test_a_forms_step_of_boxes_is_read_under_the_line_of_tabs_with_its_row_next(
     assert screen("form-multi-review")[3:5] == ["  Parts:  Header, Footer", "  Size:   Small"]
     assert review.review == (("Parts", "Header,Footer"), ("Size", "Small")) and review.submit == 1
     assert reviewed(review, MIXED) == ("Header, Footer", "Small")
+
+
+def test_a_forms_last_step_of_boxes_has_the_row_next_too_and_enter_on_it_opened_the_review():
+    first = read_tabs(screen("form-last-multi-q1"))                  # the page of the first question, before a key
+    assert first.headers == (("Size", False), ("Parts", False)) and shown_tab(first, LAST) == 0
+    lines = screen("form-last-multi-on-next")
+    assert lines[1] == "  Ask  Size \u2714   Parts \u2714   Submit" and lines[8] == "    3. [\u2714] Sidebar"
+    assert lines[11] == "  \u276f    Next"                            # at the LAST question: `Next`, not `Submit`
+    assert lines[13] == claudeboxes.foot_346("enter to confirm")
+    tabs = read_tabs(lines)
+    assert tabs.headers == (("Size", True), ("Parts", True)) and headed(tabs, LAST) and read_box(lines) is None
+    checks = tabs.checks
+    assert (checks.action, checks.ends, checks.submits, checks.chat) == ("Next", "Next", False, None)
+    assert (checks.checked(), checks.highlighted(), checks.typed) == ((3,), ACTION, 4)
+    assert fits_checks(checks, PARTS) is None and claudebox.action_of(LAST, 1, checks) == "Next"
+    # and Enter on it opened the review, which names the two by their headers
+    review = read_tabs(screen("form-last-multi-review"))
+    assert screen("form-last-multi-review")[3:8] == ["  Size:   Small", "  Parts:  Sidebar", "",
+                                                     "  \u276f 1. Submit answers", "    2. Cancel"]
+    assert review.headers == (("Size", True), ("Parts", True)) and review.by_header and review.submit == 1
+    assert review.review == (("Size", "Small"), ("Parts", "Sidebar")) and reviewed(review, LAST) == ("Small", "Sidebar")
+
+
+def test_the_row_under_the_boxes_is_held_to_the_word_that_its_place_and_its_version_have():
+    later = read_tabs(screen("form-last-multi-on-next")).checks       # 2.1.346, a form's last step: `Next`
+    lone = read_tabs(screen("multi")).checks                         # 2.1.346, ONE question: `Submit`, which answers
+    step = read_tabs(screen("form-multi-q1")).checks                 # 2.1.346, a step that another follows: `Next`
+    earlier, drawn = fleets(SIZE, PARTS, keys=("Enter",), layout=panes.LAYOUT_329)
+    old = read_tabs(drawn).checks                                    # 2.1.336, a form's last step: `Submit`
+    one = read_tabs(fleets(PARTS, layout=panes.LAYOUT_329)[1]).checks   # 2.1.336, ONE question: `Submit`, and a review
+    assert [(checks.action, checks.ends, checks.submits) for checks in (later, lone, step, old, one)] == [
+        ("Next", "Next", False), ("Submit", "Submit", True), ("Next", "Next", False), ("Submit", "Submit", False),
+        ("Submit", "Submit", False)]
+    assert claudebox.action_of(LAST, 1, later) == "Next" and claudebox.action_of((PARTS,), 0, lone) == "Submit"
+    assert claudebox.action_of(MIXED, 0, step) == "Next" and claudebox.action_of(LAST, 1, old) == "Submit"
+    assert claudebox.action_of((PARTS,), 0, one) == "Submit" and claudebox.action_of(MIXED, 0, old) == "Next"
+    # What reads a step for its keys takes the row that the dialog's version has there, and no other
+    asked = Asked("toolu_q", 0.0, LAST)
+
+    def looked(lines):
+        return ["0 0 %1", *lines]                                    # a look's lines: the pane's flags and its screen
+
+    def swapped(lines, word, other):
+        return [line.replace(f"    {word}", f"    {other}") if line.strip("\u276f ") == word else line
+                for line in lines]
+    real = screen("form-last-multi-on-next")
+    assert nativechecks._seen(looked(real), asked, 1) == (later, None)
+    assert nativeform._claude_seen(real, asked).unfit is None and nativeform._claude_seen(real, asked).at == 1
+    submit = swapped(real, "Next", "Submit")                         # as the earlier dialog had it: not this one's
+    assert read_tabs(submit).checks.action == "Submit"
+    assert nativechecks._seen(looked(submit), asked, 1) == (None, "other_box")
+    assert nativeform._claude_seen(submit, asked).unfit == "other_box"
+    assert nativechecks._seen(looked(drawn), asked, 1) == (old, None)   # the earlier dialog, with its own row
+    assert nativeform._claude_seen(drawn, asked).unfit is None
+    nexts = swapped(drawn, "Submit", "Next")
+    assert read_tabs(nexts).checks.action == "Next"
+    assert nativechecks._seen(looked(nexts), asked, 1) == (None, "other_box")
+    assert nativeform._claude_seen(nexts, asked).unfit == "other_box"
+    # and the dialog of ONE question of 2.1.346's with `Next` under its boxes is none that is known
+    alone = Asked("toolu_q", 0.0, (PARTS,))
+    assert nativechecks._seen(looked(screen("multi")), alone)[0] == lone
+    assert nativechecks._seen(looked(swapped(screen("multi"), "Submit", "Next")), alone) == (None, "other_box")
+    assert earlier.review is None and earlier.tab == 1
 
 
 def test_the_fixture_fleets_dialog_is_the_real_one_line_for_line_and_key_by_key():
@@ -355,6 +580,13 @@ def test_the_fixture_fleets_dialog_is_the_real_one_line_for_line_and_key_by_key(
     dialog.key("Up")
     dialog.key("Enter")
     assert (dialog.done, dialog.answers) == ("submitted", {PARTS.question: "Header, Footer", SIZE.question: "Small"})
+    # a form whose LAST question takes several: `Next` there too, and Enter on it opens the review
+    assert after(LAST)[1] == held("form-last-multi-q1")
+    assert after(LAST, "Enter", "3", *["Down"] * 4)[1] == held("form-last-multi-on-next")
+    dialog, lines = after(LAST, "Enter", "3", *["Down"] * 4, "Enter")
+    assert lines == held("form-last-multi-review") and dialog.done is None
+    dialog.key("Enter")
+    assert (dialog.done, dialog.answers) == ("submitted", {SIZE.question: "Small", PARTS.question: "Sidebar"})
     # and a form of three that take one each, to its review
     assert after(FORM)[1] == held("form-q1")
     assert after(FORM, "Enter")[1] == held("form-after1")

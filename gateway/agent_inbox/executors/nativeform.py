@@ -68,8 +68,10 @@ tab read as the dialog of boxes is (`claudebox.Checks`); a box found checked bef
 (`boxes_checked`), and a tab drawn without boxes none either (`other_box`). The dialog must be seen to stand the
 same at a second look, the record read after it (`nativechecks.stands`), and a pointer found under the options is
 brought up to them. Then each chosen option is toggled by its digit and seen, the boxes are seen once more, the
-pointer is brought to `Next` (at the form's last question the row says `Submit`, and the tab is held to the one
-that its place has: `claudebox.action_of`) and seen there, the record is read again, and Enter goes on:
+pointer is brought to `Next` (at the form's last question the row says `Submit` as Claude Code drew it until
+2.1.336, and `Next` there too as 2.1.346 draws it, by the capture `form-last-multi-on-next` of 2026-12-16; the tab
+is held to the one that its place and its version have: `claudebox.action_of`) and seen there, the record is read
+again, and Enter goes on:
 `executors.nativechecks`' own steps 4 to 7, with its stops after a key (`boxes_left`, `box_unseen`). The proof is
 the screen's, as for any step: the question's tab ticked and another step shown. What is kept for the step is the
 labels chosen, joined by `, ` in their order, a label that holds a comma or a double quote as its JSON string,
@@ -183,8 +185,8 @@ def _claude_seen(lines: list[str], asked: claudenative.Asked, texts: tuple = ())
         if len(fitting) != 1:
             return Seen(answered, unfit="other_box")
         unfit = claudebox.fits_checks(tabs.checks, asked.questions[fitting[0]])
-        if tabs.checks.action != claudebox.action_of(asked.questions, fitting[0]):
-            unfit = "action"  # the row under the boxes is not this step's: `Next`, or `Submit` at the last
+        if tabs.checks.action != claudebox.action_of(asked.questions, fitting[0], tabs.checks):
+            unfit = "action"  # the row under the boxes is not this step's, as this dialog's version has it
         return Seen(answered, fitting[0], tabs.checks,
                     None if unfit is None else "typed_into" if unfit == "typed" else "other_box")
     at = claudebox.shown_tab(tabs, asked.questions)

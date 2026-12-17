@@ -58,8 +58,9 @@ approved, for the router review to show (`dev-fleet review`; `devfleet.review`).
 **The own-call session** (`own_call`, `end_own_call`; `dev-fleet own-call`) is one more session, dev-approve, that is
 no part of the fleet which `up` starts: a Claude session whose one open `AskUserQuestion` call asks a question of two
 options, Approve and Reject, or, in its second form, the same of a question that the risk vocabulary classes
-protected; or, in two more (CC-179), a question that takes several options, whose dialog has boxes, alone
-(`choice`) or as the first of a form of two questions (`choice-form`), drawn and moved by `choicepanes`.
+protected; or, in three more (CC-179), a question that takes several options, whose dialog has boxes, alone
+(`choice`), as the first of a form of two questions (`choice-form`) or as the last of one (`choice-last`), drawn and
+moved by `choicepanes`; or (`long`) a question of two paragraphs whose first option's label is too long for its row.
 Its transcript is where the development gateway's own reader of transcripts looks, under
 `<state>/fleet/claude` (`readers.claudenative.roots_of`), which no other fixture's is, and its pane draws the dialog
 as Claude Code drew it until 2.1.336 (`panes.ask`), or, asked for (`own_call`'s `layout`; `dev-fleet own-call
@@ -245,6 +246,17 @@ _CHOICE_BANNER = {"question": "And which banner shall the index page take, of th
                   "header": "Banner", "multiSelect": False,
                   "options": [{"label": "Plain", "description": "No pattern."},
                               {"label": "Striped", "description": "Two colours."}]}
+# And two that draw what Claude Code 2.1.346 was captured drawing on 2026-12-16 (`executors.claudebox`):
+# `choice-last`, the form of two with the question that takes several as its LAST, whose row under the boxes
+# 2.1.346 names `Next` there too; and `long`, one question of two paragraphs whose first option's label is too long
+# for a row of the fixture's pane, so that it goes on under itself where its description then follows.
+_LONG = {"question": "The fixture index can be finished in two ways, and both keep the links that every reader of "
+                     "the fixture pages has come to rely on.\n\nWhich way shall I take?",
+         "header": "Index", "multiSelect": False,
+         "options": [{"label": "Keep the fixture layout exactly as it stands today, with the footer that lists every "
+                               "earlier fixture page of the series in the order of its writing",
+                      "description": "The footer grows."},
+                     {"label": "Write it anew", "description": "A clean start."}]}
 OWN_CALLS = {
     None: {"questions": [{"question": "Shall I go on with the fixture plan as written?", "header": "Plan",
                           "multiSelect": False, "options": _OWN_OPTIONS}]},
@@ -252,8 +264,11 @@ OWN_CALLS = {
                                  "multiSelect": False, "options": _OWN_OPTIONS}]},
     "choice": {"questions": [_CHOICE]},
     "choice-form": {"questions": [_CHOICE, _CHOICE_BANNER]},
+    "choice-last": {"questions": [_CHOICE_BANNER, _CHOICE]},
+    "long": {"questions": [_LONG]},
 }
-CHOICE_FORMS = ("choice", "choice-form")  # whose pane is the program of `choicepanes`
+CHOICE_FORMS = ("choice", "choice-form", "choice-last")  # whose pane is the program of `choicepanes`
+OWN_FORMS = (*CHOICE_FORMS, "long")  # every form of the own-call session's that `own_call` takes by name
 CHOICE_PANES = Path(choicepanes.__file__).resolve()
 
 FLEET = (
@@ -910,9 +925,12 @@ def rearm_menu(cfg: Config, title: str, *, form: str | None = None) -> None:
 def own_call(cfg: Config, *, protected: bool = False, form: str | None = None, fault: str | None = None,
              layout: str | None = None) -> None:
     """A fresh call of the own-call session's, dev-approve's (the module's docstring), its plain form or, with
-    `protected`, the one whose question is protected; or, by `form`, one of CHOICE_FORMS, whose dialog has boxes
-    and whose pane is `choicepanes`' program (CC-179), with `fault` one that stops an answer after its first digit
-    (`choicepanes.FAULTS`); and with `layout`, one of `panes.LAYOUTS`, its dialog drawn as that version of Claude
+    `protected`, the one whose question is protected; or, by `form`, one of OWN_FORMS: one of CHOICE_FORMS, whose
+    dialog has boxes and whose pane is `choicepanes`' program (CC-179), with `fault` one that stops an answer
+    after its first digit (`choicepanes.FAULTS`), or `long`, the question of two paragraphs with a label too long
+    for its row, drawn by `panes.ask` as the plain form is, and only in the layout `panes.LAYOUT_346`, the one
+    whose wrapping of a label was captured; and with `layout`, one of `panes.LAYOUTS`, its dialog
+    drawn as that version of Claude
     Code draws it, where the pane's program draws the earlier one unless told: the session made where the fleet
     lists none, its row and its
     output added to fleet.json and its pane started on the fleet's tmux server; else a new turn of its transcript and
@@ -923,12 +941,14 @@ def own_call(cfg: Config, *, protected: bool = False, form: str | None = None, f
     _development(cfg)
     if _running(cfg) != {fixture.title for fixture in FLEET}:
         raise FleetError("the fixture fleet is not up: run dev-fleet up first")
-    if form is not None and (protected or form not in CHOICE_FORMS):
+    if form is not None and (protected or form not in OWN_FORMS):
         raise FleetError(f"dev-approve has no such form: {form}")
     if fault is not None and (form not in CHOICE_FORMS or fault not in choicepanes.FAULTS):
         raise FleetError(f"dev-approve has no such fault of a question of boxes: {fault}")
     if layout is not None and layout not in panes.LAYOUTS:
         raise FleetError(f"dev-approve's dialog is drawn in no such layout: {layout}")
+    if form == "long" and layout != panes.LAYOUT_346:
+        raise FleetError(f"dev-approve's question with a long label is drawn in the layout {panes.LAYOUT_346} alone")
     fixture, form = OWN_CALL, "protected" if protected else form
     doc, transcript = _fleet_doc(cfg), _transcript(cfg, OWN_CALL)
     listed = any(row.get("id") == fixture.id for row in doc["sessions"])
