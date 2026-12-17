@@ -194,6 +194,18 @@ def test_a_pointer_on_the_last_row_already_is_seen_to_move_up_and_back_before_an
     assert pane.entries[-1]["toolUseResult"]["answers"] == {QUESTION["question"]: TEXT}
 
 
+def test_words_long_enough_to_wrap_under_the_last_row_are_seen_whole_and_entered(tmp_path):
+    words = " ".join([TEXT] * 6)                                     # wider than the pane: they go on under the row
+    ctx, pane = test_typed_answer.made(tmp_path)
+    at_enter = []
+    pane.on_key = lambda key: at_enter.append(pane.shown()) if key == "Enter" else None
+    assert test_typed_answer.reply(ctx, words)[0] == 202
+    assert pane.keys == ["Down", "Down", "Down", ("type", words), "Enter"] and not pane.open
+    assert sum("is no word of mine" in line for line in at_enter[0]) == 2   # the row's line, and one under it
+    assert receipt(ctx)["state"] == "recorded"
+    assert pane.entries[-1]["toolUseResult"]["answers"] == {QUESTION["question"]: words}
+
+
 def test_a_last_row_that_holds_words_already_gets_no_key(tmp_path):
     ctx, pane = test_typed_answer.made(tmp_path)
     pane.pointer, pane.typed = ROWS, "left here"

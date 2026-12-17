@@ -200,7 +200,7 @@ class Fixture:
         """What its pane shows once its program has drawn: a menu's footer, a permission dialog's question, or the last
         line of its response."""
         if self.pane in ("menu", "ask"):
-            return "to navigate"  # in the foot of every form of the dialog, 2.1.346's among them
+            return "Enter to select"
         if self.pane == "goal":
             return "Enter select"
         if self.pane == "limit":
@@ -967,7 +967,8 @@ def own_call(cfg: Config, *, protected: bool = False, form: str | None = None, f
         began = _tmux(cfg, "new-session", "-d", "-s", _target(fixture), *PANE_SIZE, *program)
     if began.returncode:
         raise FleetError(f"tmux could not start {fixture.title}: {began.stderr.strip() or f'exit {began.returncode}'}")
-    _wait_drawn(cfg, (fixture,))
+    # The later dialog's foot has other words than the one that the fixture's `drawn` names
+    _wait_drawn(cfg, (fixture,), "to navigate" if layout == panes.LAYOUT_346 else None)
 
 
 def end_own_call(cfg: Config) -> None:
@@ -1691,10 +1692,11 @@ def _shows(cfg: Config, fixture: Fixture) -> str:
     return panes.FOOTER.strip() if said else fixture.drawn
 
 
-def _wait_drawn(cfg: Config, fixtures: tuple[Fixture, ...]) -> None:
-    """Until each of `fixtures`' panes shows what its program draws (`_shows`), for at most DRAWN_WITHIN_S."""
+def _wait_drawn(cfg: Config, fixtures: tuple[Fixture, ...], shows: str | None = None) -> None:
+    """Until each of `fixtures`' panes shows what its program draws (`_shows`), or `shows` where that is given, for
+    at most DRAWN_WITHIN_S."""
     deadline = time.monotonic() + DRAWN_WITHIN_S
-    waiting = [(fixture, _shows(cfg, fixture)) for fixture in fixtures]
+    waiting = [(fixture, shows or _shows(cfg, fixture)) for fixture in fixtures]
     while True:
         waiting = [(fixture, shows) for fixture, shows in waiting if shows not in _pane_text(cfg, fixture)]
         if not waiting:

@@ -42,6 +42,10 @@ PARTS = Question("Which parts should the test page include?", "Parts",
                  (("Header", "A title bar"), ("Footer", "Links and date"), ("Sidebar", "A menu on the left")), True)
 FORM = (COLOR, SIZE, SHAPE)
 MIXED = (PARTS, SIZE)
+# Words long enough to wrap, as they were typed into the typed answer's row of `single-typed-long` and, as the
+# answer to the first of two questions, stand in the review `form-review-long`.
+LONG = ("the quick brown fox jumps over the lazy dog and keeps running through the long field until the line is "
+        "wider than the pane and wraps onto a second row")
 
 
 def screen(name: str) -> list[str]:
@@ -118,6 +122,26 @@ def test_the_typed_answers_row_is_read_empty_and_with_the_words_typed_into_it():
     assert (words.typed, words.typed_text, words.highlighted()) == (3, "helloworld", 3)
     assert fits(words, WAY) == "typed" and asked_on(words) is None
     assert fits(dataclasses.replace(words, typed_text=None), WAY) is None
+
+
+def test_words_long_enough_to_wrap_are_read_whole_from_the_typed_row_and_from_the_review():
+    lines = screen("single-typed-long")
+    assert lines[8].startswith("  \u276f 3. the quick brown fox") and lines[9].startswith("       line is wider than")
+    box = read_box(lines)
+    assert (box.typed, box.typed_text, box.highlighted()) == (3, squeezed(LONG), 3)
+    assert [row.label for row in box.rows] == ["Keep", "Replace"]    # the later line is the row's, not an option's
+    assert fits(box, WAY) == "typed" and fits(dataclasses.replace(box, typed_text=None), WAY) is None
+    assert claudeboxes.dialog_346(*drawable(WAY), pointer=3, width=WIDTH, typed=LONG) == held("single-typed-long")
+    review = screen("form-review-long")
+    assert review[3].startswith("  Plan:  the quick brown fox") and review[4].startswith("         line is wider than")
+    assert review[5] == "  Size:  Small"
+    tabs = read_tabs(review)
+    assert tabs.headers == (("Plan", True), ("Size", True)) and tabs.submit == 1
+    assert tabs.review == (("Plan", squeezed(LONG)), ("Size", "Small"))
+    assert reviewed(tabs, (WAY, SIZE)) is None                       # no option's label: his words, or the terminal's
+    assert reviewed(tabs, (WAY, SIZE), (LONG, None)) == (LONG, "Small")
+    assert claudeboxes.review_346([drawable(WAY), drawable(SIZE)], [True, True], [LONG, "Small"],
+                                  width=WIDTH) == held("form-review-long")
 
 
 def test_the_drawing_of_the_dialog_of_one_question_is_the_real_one_line_for_line():
@@ -212,9 +236,11 @@ def test_the_reviews_pointer_and_what_is_out_of_its_form():
     assert read_tabs(typed).review[0] == ("Color", "Notanswered")
     assert reviewed(read_tabs(typed), FORM) is None                  # but no option's label
     assert reviewed(read_tabs(typed), FORM, ("Not answered", None, None)) == ("Not answered", "Small", "Circle")
-    # An answer long enough to wrap, drawn set in to the answers' column (no capture holds one)
+    # An answer long enough to wrap stands set in to the answers' column, as `form-review-long` has one
     long = [*lines[:4], "  Size:   Small and then some more words that", "          go on at the next line", *lines[5:]]
     assert read_tabs(long).review[1] == ("Size", squeezed("Small and then some more words that go on at the next line"))
+    short = [*lines[:4], "  Size:   Small and then some more words that", "     go on a column short", *lines[5:]]
+    assert read_tabs(short).review is None
 
 
 def test_the_drawing_of_the_form_is_the_real_one_line_for_line():

@@ -172,14 +172,15 @@ class Dialog:
 
         def mark(row: object) -> str:
             return POINTER if self.pointer == row else " "
-        asked = textwrap.wrap(question["question"], self.width - 6, break_on_hyphens=False) or [""]
+        # No line of the dialog reaches the pane's last three columns, by the captures
+        asked = textwrap.wrap(question["question"], self.width - 7, break_on_hyphens=False) or [""]
         asked = [INDENT + asked[0]] if len(asked) == 1 else [f"{INDENT}{BAR} {line}" for line in asked]
         rows, under = [], INDENT + " " * (9 if many else 5)
         for number, option in enumerate(options, 1):
             box = f"[{CHECK if number in self.checked[self.tab] else ' '}] " if many else ""
             rows.append(f"{INDENT}{mark(number)} {number}. {box}{option['label']}")
             rows += [under + line for line in textwrap.wrap(option.get("description") or "",
-                                                            self.width - 2 - len(under), break_on_hyphens=False)]
+                                                            self.width - 3 - len(under), break_on_hyphens=False)]
         typed = len(options) + 1
         rows.append(f"{INDENT}{mark(typed)} {typed}. " + ("[ ] " if many else "")
                     + (self.typed[self.tab] or FREEFORM_346))

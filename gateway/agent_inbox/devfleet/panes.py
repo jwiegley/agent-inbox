@@ -200,13 +200,13 @@ def ask_screen(said: str, header: str, question: str, options: tuple[tuple[str, 
     one line, or wrapped behind the bar; with no blank line between, the options' rows and their descriptions and
     then Type something else; a blank line and the foot; and the rule that ends the pane."""
     rule = "\u2500" * width
-    if layout == LAYOUT_346:
-        asked = textwrap.wrap(question, width - 6, break_on_hyphens=False) or [""]
+    if layout == LAYOUT_346:  # no line of it reaches the pane's last three columns, by the captures
+        asked = textwrap.wrap(question, width - 7, break_on_hyphens=False) or [""]
         asked = [f"  {asked[0]}"] if len(asked) == 1 else [f"  {_BAR} {line}" for line in asked]
         rows = []
         for n, (label, description) in enumerate(options, 1):
             rows += [f"  {MARKER if n == 1 else ' '} {n}. {label}",
-                     *(f"       {line}" for line in textwrap.wrap(description, width - 9, break_on_hyphens=False))]
+                     *(f"       {line}" for line in textwrap.wrap(description, width - 10, break_on_hyphens=False))]
         return "\n".join([*_said(said), "", rule, f"  Ask \u00b7 {header}", "", *asked, *rows,
                           f"    {len(options) + 1}. {TEXT_PLACEHOLDER_346}", "", ASK_FOOTER_346, rule, ""])
     rows = []

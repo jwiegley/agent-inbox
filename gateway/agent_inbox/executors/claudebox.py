@@ -411,8 +411,8 @@ def _review_346(lines: list[str], headers: tuple) -> tuple[tuple[tuple[str, str]
     their order, the header, a colon, two spaces or more and the answer; a blank line; the two rows, `1. Submit
     answers` and `2. Cancel`; a blank line and the foot. A question whose tab is not ticked has no answer,
     whatever its line says (it says `Not answered`), and a review with one is not read. An answer long enough to
-    wrap is read with its later lines where each stands set in to where the answers begin or further; no capture
-    holds one, and a review that draws them otherwise is not read at all."""
+    wrap is read with its later lines, each set in to where the answers begin, as the capture `form-review-long`
+    has one, or further; a review that draws them otherwise is not read at all."""
     rest = iter(lines)
     if next(rest, None) != "":
         return None, None

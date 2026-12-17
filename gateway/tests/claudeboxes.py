@@ -146,6 +146,7 @@ def review(questions: list[tuple], ticked: list[bool], answers: list[str], *, po
 # `test_claudebox_346` holds these drawings line for line). Every line of it stands two columns in.
 
 INDENT = "  "
+EDGE = 3  # the columns at the pane's right edge that no line of the dialog reaches
 DONE = "\u2714"  # after the header of a tab that is answered, and after the label of the option it was answered with
 FREEFORM_346 = "Type something else"
 NOT_ANSWERED = "Not answered"
@@ -162,9 +163,10 @@ EDIT_346 = " \u00b7 ctrl+g to edit in Emacsclient"  # in the foot while the poin
 
 
 def asked_lines_346(question: str, width: int) -> list[str]:
-    """The question's lines: one line as it is, or wrapped, each line behind the bar. A line of the dialog ends
-    two columns before the pane's edge, by the capture `single-long`."""
-    lines = textwrap.wrap(question, width - 6)
+    """The question's lines: one line as it is, or wrapped, each line behind the bar. Every line of the dialog
+    ends three columns before the pane's edge or sooner, by the captures `single-long`, `single-typed-long` and
+    `form-review-long` (`EDGE`)."""
+    lines = textwrap.wrap(question, width - EDGE - 4)
     return [INDENT + lines[0]] if len(lines) == 1 else [INDENT + BAR + line for line in lines]
 
 
@@ -174,17 +176,17 @@ def dialog_346(question: str, header: str, options: list[tuple[str, str | None]]
     the options' from 1 and then the typed answer's, which is the last row, with no rule and no `Chat about this`
     under it; `typed` the words in that row; `form` for the tab of a dialog of several, whose foot names the
     arrows between tabs; and `taken` the option that a tab shown again was answered with, marked after its label.
-    Words typed that are too long for the row are drawn wrapped under it as a description is, which no capture
-    shows."""
+    Words typed that are too long for the row are drawn wrapped under it as a description is (the capture
+    `single-typed-long`)."""
     def row(number: int, label: str) -> str:
         return f"{INDENT}{POINTER if number == pointer else ' '} {number}. {label}"
 
     lines = [RULE * width, f"{INDENT}Ask \u00b7 {header}", "", *asked_lines_346(question, width)]
     for number, (label, description) in enumerate(options, 1):
         lines.append(row(number, label + (f" {DONE}" if number == taken else "")))
-        lines += [f"{INDENT}     {line}" for line in textwrap.wrap(description or "", width - 9)]
+        lines += [f"{INDENT}     {line}" for line in textwrap.wrap(description or "", width - EDGE - 7)]
     own = len(options) + 1
-    first, *more = textwrap.wrap(typed, width - 9, drop_whitespace=True) or [FREEFORM_346]
+    first, *more = textwrap.wrap(typed, width - EDGE - 7, drop_whitespace=True) or [FREEFORM_346]
     does = "enter to submit" + EDIT_346 if pointer == own else "enter to select"
     return [*lines, row(own, first), *(f"{INDENT}     {line}" for line in more), "",
             foot_346(does, switch=form and pointer != own)]
@@ -209,10 +211,13 @@ def tabbed_346(questions: list[tuple[str, str, list[tuple[str, str | None]]]], t
 def review_346(questions: list[tuple], ticked: list[bool], answers: list[str | None], *, pointer: int = 1,
                width: int = 200) -> list[str]:
     """The review that the `Submit` tab shows: a line for each question, its header, a colon and its answer, the
-    answers in one column, NOT_ANSWERED for a question with none; and the two rows."""
+    answers in one column, NOT_ANSWERED for a question with none, an answer too long for its line going on in
+    that column (the capture `form-review-long`); and the two rows."""
     widest = max(len(one[1]) for one in questions) + 1
-    said = [f"{INDENT}{(one[1] + ':').ljust(widest)}  {NOT_ANSWERED if answer is None else answer}"
-            for one, answer in zip(questions, answers)]
+    said = []
+    for one, answer in zip(questions, answers):
+        first, *more = textwrap.wrap(NOT_ANSWERED if answer is None else answer, width - EDGE - widest - 4)
+        said += [f"{INDENT}{(one[1] + ':').ljust(widest)}  {first}", *(" " * (widest + 4) + line for line in more)]
     return [RULE * width, tabs_line_346([one[1] for one in questions], ticked), "", *said, "",
             f"{INDENT}{POINTER if pointer == 1 else ' '} 1. Submit answers",
             f"{INDENT}{POINTER if pointer == 2 else ' '} 2. Cancel", "", foot_346("enter to select", switch=True)]
