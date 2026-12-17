@@ -8815,14 +8815,6 @@ history."
   (the list left not at its end and no move made, so that a chat opened at
   its first message) the two browser cases fail in `chromium-desktop` and in
   `webkit-phone`, and 32 unit cases with them; it was put right again.
-  Three of the unit cases held the retirement by names that were absent,
-  `"firstUnreadId" in view`, `"markSeen" in model`, and by the arity of
-  `ChatScroll.opened`; since the audit of 2026-12-16 (finding 7) they hold
-  it by what the model and the opening do: a model loaded under each of
-  five marks a browser may have kept, none among them, comes to one and
-  the same view and leaves the mark as it was (`sameViewWhateverWasSeen`),
-  no load opens the store `marks`, and the opening moves to the end
-  whatever a caller hands it.
 
 **A Positron chat is in memory only** (C1.6; P9, extended to a chat). Its
 messages, and the chat itself read whole, are held by its model alone and
@@ -10711,6 +10703,43 @@ title that reads another.
 | `test/ui/tabIcon.test.ts` | the port over a stand-in for the document: a count above 0 is drawn and 0 gives the link back what it named; the canvas's calls, to the pixel; the lozenge; the picture loaded once and an unchanged count drawing nothing; a count that changes while the picture is on its way; eleven ways to fail, each leaving the link as it was, throwing nothing and told once by its step; a fault's name, which carries no message of the error; a fault hook that throws; a picture asked for again, told once for each asking; a failed drawing after one that stood; and, by what the port does (until the audit's finding 7 these two read the text of the source files), that the link is only ever given a PNG of the canvas's or what it named, whatever address a canvas hands back, and that the text drawn is `iconCount`'s | units |
 | `theTitleAndTheTabsIconCarryOneNumberTheRowsListedUnderAPairingAndHerasCountWithNone` | `carried`: the rows listed under a pairing, whatever hera counts; hera's badge count with none; 0 to the icon where the title has no count; the same number under `Positron item`. It took the place of three pins of the text of `src/ui/App.tsx` (finding 7) | `test/core/app/nav.test.ts` |
 | `test/core/lines.test.ts` | `iconCount` at 0, 1, 9, 10, 99, 100 and above, and for what is no count | units |
+| `theTabsIconFollowsTheTitlesCountThroughEachChangeOfIt` | what the root makes of the port (finding 7: until then the text of `src/ui/App.tsx` was read for it): on a device whose Inbox lists `dev-prose`'s chat and the case's own poll, with the chat alone the title reads `(1) Inbox` and the link names a drawing; with the poll declared, `(2) Inbox` and another drawing; the poll answered, `(1) Inbox` and the very drawing of one row, to the byte | `e2e/tab-icon.spec.ts`, every project, and Firefox by `e2e/flicker/flicker.config.ts` (run 2026-12-17) |
+| `aTabIconWhosePictureDoesNotLoadIsToldOnceOnTheConsoleAndThePagesOwnIconStands` | what the page's start makes of a failure (finding 4): the page's own icon is served as bytes that are no picture; nothing listed, nothing is written and no picture asked for; a poll listed, the title reads `(1) Inbox`, the link keeps `/icons/icon-192.png`, and the console holds one error, `page fault (internal): IconFault(picture: ...)`, which the case takes, with the stream's line still live; the poll answered, nothing more is asked; the picture served again and a second poll listed, the page asks for it once more and the link names a drawing, with no second fault. How often the picture is asked for is held in Chromium and WebKit, and not in Firefox, which loads the link's address for its own tab too | `e2e/tab-icon.spec.ts`, the same five |
+
+**Where a chat opens, besides its row (J226; the audit of 2026-12-16,
+findings 11 and 7).** J226's browser cases open a chat from its row, and
+by a reload. The audit asked for the other ways a chat comes to stand on
+screen, each of which draws the chat's screen anew, and so opens it at
+its end: `e2e/chat-open.spec.ts`, a file of its own, so that no line of
+`e2e/chat-scroll.spec.ts` changed for it. Its stage is `dev-prose`'s chat,
+made long before it is first read; before each opening John has scrolled
+the list back, so that a screen which only kept its place would fail; and
+each time the measures are those of
+`aLongChatOpenedFromItsRowStandsAtItsEnd`, with the chat's first message
+above the list. The card's path is told to the page as the worker posts it
+(`{ t: "open", path }`): the file blocks the worker, since it changes what
+hera answers and WebKit hands the requests of a page under a worker to no
+route of a test. Not held, and no ruling of John's: a page that is hidden
+and shown again with the chat's screen still drawn keeps its list where it
+stood ("What did not change", above). A browser that gave Back a page it
+had kept whole would do the same; none of the suite's five engines does
+(the case reads the `pageshow` and says so).
+
+| Test of `e2e/chat-open.spec.ts` | What it holds | Projects |
+|---|---|---|
+| `aChatOpenedByItsAddressStandsAtItsEnd` | the chat's address, `/item/` and its tag, loaded in the tab that had the chat open and scrolled back, and in a second tab of the device that never drew it: each stands at its end | every project, and Firefox by `e2e/flicker/flicker.config.ts` (run 2026-12-17) |
+| `aChatComeBackToByTheBrowsersBackStandsAtItsEnd` | the chat scrolled back; a card's press for the stream puts the stream in front, a new entry, with no chat's screen drawn, and the browser's Back draws the chat anew, at its end; scrolled back again, the stream is loaded in the chat's place, and Back loads the chat's entry anew (not a page kept whole, by its `pageshow`), at its end | the same five |
+| `aChatOpenedByACardsPathStandsAtItsEnd` | the chat scrolled back and left for the stream's root; the worker's word for the chat's path opens it at its end; the same with Settings in front; and two paths out of form open nothing and leave the chat as it stands | the same five |
+
+Three unit cases held J226's retirement by names that were absent,
+`"firstUnreadId" in view`, `"markSeen" in model`, and by the arity of
+`ChatScroll.opened`. Since the audit (finding 7) they hold it by what the
+model and the opening do: a model loaded under each of five marks a
+browser may have kept, none among them, comes to one and the same view and
+leaves the mark as it was (`sameViewWhateverWasSeen` of
+`test/core/chat/modelRead.test.ts`), no load opens the store `marks`, and
+the opening moves to the end whatever a caller hands it
+(`test/core/chat/scroll.test.ts`).
 
 **Notifications from the loaded page (J224).** John's word of 2026-12-14:
 "I also want you to use browser notifications so that when that page is
