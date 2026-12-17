@@ -10708,8 +10708,20 @@ title that reads another.
   `pagehide` alone came too late there (seen 2026-12-17: a page loaded
   anew while its picture was on its way wrote the fault in both WebKit
   projects, and in neither Chromium nor Firefox). A page that has gone by
-  then runs no timer; one that has heard `pagehide` and no `pageshow`
-  since writes nothing. A console error fails every browser case that
+  then runs no timer; a fault is written only where the page has heard no
+  `pagehide` since it came, and one that comes to a page which has heard
+  `pagehide` and no `pageshow` since is written by no one. A `pageshow`
+  gives back nothing of what came before it (audit 48, finding 6): a page
+  the browser keeps whole, in its back-forward cache, is frozen there with
+  its timers, the timer of a fault of the navigation it left by fires once
+  the page is restored, after its `pageshow`, and a flag that `pageshow`
+  cleared had that page write the cut picture of the navigation it came
+  back from. What fails on the restored page from then on is told as on
+  any page that stands. That is held by a unit case over a window whose
+  timers do not run while the page is kept and run after its `pageshow`
+  (`aPageRestoredFromTheBrowsersCacheWritesNothingOfBeforeItLeftAndTellsWhatFailsFromThenOn`);
+  no browser case restores a page from the cache with its picture cut. A
+  console error fails every browser case that
   does not expect it (the guard of `e2e/fixtures.ts`), so a browser of the
   suite that cannot draw the icon now fails the cases that list a row.
 - *The policy.* An `href` is set there, so the scan's rule `href` names
@@ -10729,7 +10741,7 @@ title that reads another.
 |---|---|---|
 | `theTabsIconCarriesTheTitlesCountAndIsThePagesOwnAgainWhenTheInboxEmpties` | on a device whose Inbox lists only the case's own poll: nothing listed, the link names `/icons/icon-192.png`; the one question listed, the title reads `(1) Inbox` and the link names a PNG `data:` URL that the engine decodes as 64 by 64, with over 900 pixels of the disc's red, over 60 of the digit's white inside it and the icon's ground at the lower left corner, where the page's own icon has no red; his answer empties the list at the press, and the link names `/icons/icon-192.png` again, and still does once hera has recorded the answer | `e2e/last-row.spec.ts`, every project (run 2026-12-16 in `chromium-desktop` and `webkit-phone`), and Firefox by `e2e/flicker/flicker.config.ts` |
 | `theTitleTheBadgeAndTheCountsAgree` | J126's case, with the icon: where rows are listed and hera's counts were made 44 and 9, the link names a drawing; on the device that lists nothing while hera counts nine, it names the page's own icon | `e2e/look.spec.ts`, the same three |
-| `test/ui/tabIcon.test.ts` | the port over a stand-in for the document: a count above 0 is drawn and 0 gives the link back what it named; the canvas's calls, to the pixel; the lozenge; the picture loaded once and an unchanged count drawing nothing; a count that changes while the picture is on its way; eleven ways to fail, each leaving the link as it was, throwing nothing and told once by its step; a fault's name, which carries no message of the error; a fault hook that throws; a picture asked for again, told once for each asking; a failed drawing after one that stood; what a page hands the port for its faults (`toldByAPageThatStands`): written a second after it came, once, never by a page that heard `pagehide`, and again by one shown anew; and, by what the port does (until the audit's finding 7 these two read the text of the source files), that the link is only ever given a PNG of the canvas's or what it named, whatever address a canvas hands back, and that the text drawn is `iconCount`'s | units |
+| `test/ui/tabIcon.test.ts` | the port over a stand-in for the document: a count above 0 is drawn and 0 gives the link back what it named; the canvas's calls, to the pixel; the lozenge; the picture loaded once and an unchanged count drawing nothing; a count that changes while the picture is on its way; eleven ways to fail, each leaving the link as it was, throwing nothing and told once by its step; a fault's name, which carries no message of the error; a fault hook that throws; a picture asked for again, told once for each asking; a failed drawing after one that stood; what a page hands the port for its faults (`toldByAPageThatStands`): written a second after it came, once, never by a page that heard `pagehide`, and again by one shown anew; a page the browser kept in its back-forward cache and restored, whose timers ran only after its `pageshow`, writes nothing of before it left, kept past the fault's moment or for a tenth of it, and tells what fails from then on (audit 48, finding 6); and, by what the port does (until the audit's finding 7 these two read the text of the source files), that the link is only ever given a PNG of the canvas's or what it named, whatever address a canvas hands back, and that the text drawn is `iconCount`'s | units |
 | `theTitleAndTheTabsIconCarryOneNumberTheRowsListedUnderAPairingAndHerasCountWithNone` | `carried`: the rows listed under a pairing, whatever hera counts; hera's badge count with none; 0 to the icon where the title has no count; the same number under `Positron item`. It took the place of three pins of the text of `src/ui/App.tsx` (finding 7) | `test/core/app/nav.test.ts` |
 | `test/core/lines.test.ts` | `iconCount` at 0, 1, 9, 10, 99, 100 and above, and for what is no count | units |
 | `theTabsIconFollowsTheTitlesCountAsItComesGoesAndComesAgain` | what the root makes of the port (finding 7: until then the text of `src/ui/App.tsx` was read for it), on a device whose Inbox lists only the case's own polls: nothing listed, the title reads `Inbox` and the link names `/icons/icon-192.png`; a poll listed, `(1) Inbox` and a drawing; the poll answered, `Inbox` and the page's own icon; another poll listed, `(1) Inbox` and the very drawing of one row, to the byte. No case lists two rows: a session has one declared question open at a time, and a row of the fleet's own beside it came and went by the fleet's timing; which number the icon is handed, and the digits of each, are the unit cases' | `e2e/tab-icon.spec.ts`, every project, and Firefox by `e2e/flicker/flicker.config.ts` (run 2026-12-17) |
