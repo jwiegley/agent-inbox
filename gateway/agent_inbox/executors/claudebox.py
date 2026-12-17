@@ -33,6 +33,34 @@ answers that such a dialog ends with, nor a dialog whose top or foot is off the 
 **A digit is never sent to this dialog.** In it a digit chooses its option AND submits, at once, so no key that
 moves the pointer could be told from one that answers. The pointer is moved with Down and Up, which submit nothing.
 
+**The dialog as Claude Code 2.1.346 draws it** (captures of 2026-12-16, a scratch session's at 108 columns:
+`tests/fixtures/claude_dialog_346.json`) is read too, beside the one above, which a session keeps until it is
+started anew. Every line of it that holds anything stands two columns in (`INDENT`), and top to bottom it is:
+
+- a rule across the pane, from the pane's first column;
+- the header, `Ask`, a middle dot and the question's `header`; a blank line;
+- the question, on one line, or wrapped onto several, each behind the bar, and NO blank line under it;
+- the options' rows and their descriptions as before, then the typed answer's row, `Type something else`;
+- a blank line and the foot, which begins with the arrows, `to navigate`, and ends `esc to cancel`.
+
+There is no rule under the rows and no `Chat about this`: the typed answer's row is the dialog's last, and
+`Box.chat` is None. **A question that takes several options** has that same header and no line of tabs, a box
+before each label, `[ ]` or the box checked, its descriptions four columns further in, a box on the typed answer's
+row too, and under that the row `Submit` with no number; it is read as the dialog of boxes (`Checks`, which
+`read_tabs` gives with the one header), and is no dialog of one choice. **A dialog of several questions** has in
+the header's place the line of tabs, `Ask`, each question's header, a check mark after one that is answered, and
+`Submit`, with nothing to mark the tab that is shown but its colour; under it the question's dialog, or the
+review: a line for each question, its header, a colon and its answer, or `Not answered`, and the two rows `Submit
+answers` and `Cancel`. A tab that is shown again after its question was answered has a check mark after the label
+of the option taken, which is no word of the label. No capture holds a question with previews drawn so, and none
+is read.
+
+What the captures show of its keys: Down on the typed answer's row, the last, leaves the pointer there; that row
+shows the words typed into it in the place of `Type something else`; in the dialog of boxes an option's digit
+toggles its box while the pointer stands on an option's row, as before; and Enter on the row `Submit` of a dialog
+of ONE question that takes several options answers the call at once, with no review (`Checks.submits`), where
+`Next` at a form's step goes on as before.
+
 Every comparison of words is made with all white space taken out of both sides, since the dialog wraps what it
 shows at the width it has (`pibox.squeezed`).
 """
@@ -47,6 +75,7 @@ POINTER = "\u276f"
 BAR = "\u2502 "  # what each line of a question that wraps stands behind
 BARE = BAR.rstrip()  # a line of such a question that holds no words: the blank line between two paragraphs
 FREEFORM = "Type something."  # the typed answer's row
+FREEFORM_BOX = "Type something"  # and that of a dialog of boxes, which has a box of its own and no period
 CHAT = "Chat about this"
 FOOT, FOOT_END = "Enter to select", "Esc to cancel"
 RULE_LEAST = 20  # the least width of a rule: a pane narrower than this shows no dialog that is read
@@ -59,6 +88,39 @@ _BOX_TOP = re.compile(r"\u250c\u2500+\u2510?")
 _BESIDE = ("\u250c", "\u2502", "\u2514", "Notes: ")  # what stands beside the list, in the preview's column
 _LABEL_MORE = re.compile(r" {4}(\S.*)")  # a label's later line, in the list's column
 _CHAT_ROW = re.compile(rf"({POINTER}| ) {re.escape(CHAT)}")
+
+
+@dataclass(frozen=True)
+class _Layout:
+    """How one version of Claude Code draws the dialog, where the two that are read differ (the module's
+    docstring), the later one's lines read without their indent (`_undented`): `freeform` and `freeform_box`,
+    what the typed answer's row shows while it holds no words, in the dialog of one choice and in the dialog of
+    boxes; `foot`, how the foot begins and ends; `gap`, whether a blank line stands between the question and the
+    rows; `chat`, whether a rule and the row `Chat about this` stand under the rows; and `taken`, what stands
+    after the label of the option that a tab's question was answered with, when its tab is shown again, the empty
+    text where nothing is known to."""
+    freeform: str
+    freeform_box: str
+    foot: tuple[str, str]
+    gap: bool
+    chat: bool
+    taken: str = ""
+
+
+INDENT = "  "  # what Claude Code 2.1.346 sets every line of the dialog in by, the rule over it apart
+FREEFORM_346 = "Type something else"  # its typed answer's row, with a box before it in a dialog of boxes
+FOOT_346, FOOT_END_346 = "\u2191/\u2193 to navigate", "esc to cancel"
+_HEADER_346 = re.compile(r"  Ask \u00b7 (\S.*)")
+_OUTSIDE = "\x00"  # in the place of a line that does not stand behind the indent: it is in no form of the dialog's
+_UNTIL_336 = _Layout(FREEFORM, FREEFORM_BOX, (FOOT, FOOT_END), True, True)  # 2.1.329 to 2.1.336, as captured
+_FROM_346 = _Layout(FREEFORM_346, FREEFORM_346, (FOOT_346, FOOT_END_346), False, False, " \u2714")
+
+
+def _undented(lines: list[str]) -> list[str]:
+    """The lines under the header of a dialog that Claude Code 2.1.346 drew, each without the indent that it stands
+    behind; a blank line as it is; and a line that does not stand behind it, as the rule that ends a pane does
+    not, made one that is in no form of the dialog's (`_OUTSIDE`)."""
+    return [line[len(INDENT):] if line.startswith(INDENT) else line if line == "" else _OUTSIDE for line in lines]
 
 
 @dataclass(frozen=True)
@@ -81,12 +143,14 @@ class Box:
     typed answer's row and of `Chat about this`, the two after the options; and `pointed`, the numbers of the rows
     that the pointer is on, those two among them. `preview` says that it is the dialog of a question whose
     options have previews: its rows hold the labels alone, it has no typed answer's row, `typed` None, and
-    `chat` is the number after its last option's, the row that Down from that option reaches."""
+    `chat` is the number after its last option's, the row that Down from that option reaches. A dialog that
+    Claude Code 2.1.346 drew has no `Chat about this`: its `chat` is None, and its typed answer's row is its
+    last."""
     header: str
     prompt: str
     rows: tuple[Row, ...]
     typed: int | None
-    chat: int
+    chat: int | None
     pointed: tuple[int, ...]
     preview: bool = False
     # The words that the typed answer's row holds, squeezed, its later lines with its first; None while it shows
@@ -108,34 +172,44 @@ def read_box(screen: list[str]) -> Box | None:
     None where there is none, and where it is there and cannot be read as one: a line in no form of the dialog's,
     a number out of its order, or no foot."""
     heads = [index for index, line in enumerate(screen)
-             if index and _HEADER.fullmatch(line) and _RULE.fullmatch(screen[index - 1])]
+             if index and (_HEADER.fullmatch(line) or _HEADER_346.fullmatch(line))
+             and _RULE.fullmatch(screen[index - 1])]
     if not heads:
         return None
     at = heads[-1]
-    box = _dialog(squeezed(_HEADER.fullmatch(screen[at])[1]), screen[at + 1:])
-    return None if box is None else dataclasses.replace(box, title=_HEADER.fullmatch(screen[at])[1].strip())
+    if (head := _HEADER_346.fullmatch(screen[at])) is not None:
+        # As 2.1.346 draws it a question that takes several options has this header too: the boxes first, as
+        # under a line of tabs (`read_tabs`), and a dialog of boxes is no dialog of one choice.
+        under = _undented(screen[at + 1:])
+        box = None if _checks(under, _FROM_346) is not None else _dialog(squeezed(head[1]), under, _FROM_346)
+    else:
+        head = _HEADER.fullmatch(screen[at])
+        box = _dialog(squeezed(head[1]), screen[at + 1:])
+    return None if box is None else dataclasses.replace(box, title=head[1].strip())
 
 
-def _dialog(header: str, under: list[str]) -> Box | None:
+def _dialog(header: str, under: list[str], layout: _Layout = _UNTIL_336) -> Box | None:
     """The dialog of one question from `under`, the screen's lines under its header's line, or under the line of
-    tabs of a dialog of several: the blank line, the question, the rows, to the foot (`read_box`). A line of the
-    question that is the bar alone (`BARE`) is one of its lines, behind the bar and empty: the blank line between
-    two paragraphs, which adds nothing to its words, wherever it stands."""
-    lines = iter(under)
-    asked = _asked_of(lines)
+    tabs of a dialog of several: the blank line, the question, the rows, to the foot (`read_box`), as `layout`
+    has them, the lines of 2.1.346's without their indent (`_undented`). A line of the question that is the bar
+    alone (`BARE`) is one of its lines, behind the bar and empty: the blank line between two paragraphs, which
+    adds nothing to its words, wherever it stands."""
+    asked = _asked_of(under, layout)
     if asked is None:
         return None
-    prompt, words = asked
-    rest = list(lines)
-    if rest and BOX_TOP in rest[0]:
-        return _with_previews(header, prompt, rest)
+    prompt, words, at = asked
+    rest = under[at:]
+    if rest and BOX_TOP in rest[0]:  # options with previews: read as 2.1.336 drew them, and no later form is known
+        return _with_previews(header, prompt, rest) if layout.chat else None
     lines = iter(rest)
     found: list[list] = []  # each [number, squeezed text, selected, the row's own words, its later lines]
-    for line in lines:  # the rows, to the rule after them
-        if _RULE.fullmatch(line):
+    for line in lines:  # the rows, to the rule after them, or to the blank line where no rule follows them
+        if _RULE.fullmatch(line) if layout.chat else line == "":
             break
         if (row := _ROW.fullmatch(line)) is not None:
-            found.append([int(row[2]), squeezed(row[3]), row[1] == POINTER, row[3], []])
+            # The mark of the option that this tab's question was answered with is no word of its label
+            label = row[3].removesuffix(layout.taken).rstrip() or row[3] if layout.taken else row[3]
+            found.append([int(row[2]), squeezed(label), row[1] == POINTER, label, []])
         elif (more := _MORE.fullmatch(line)) is not None and found:
             found[-1][1] += squeezed(more[1])
             found[-1][4].append(more[1].strip())
@@ -143,47 +217,57 @@ def _dialog(header: str, under: list[str]) -> Box | None:
             return None
     else:
         return None
-    last = _ROW.fullmatch(next(lines, None) or "")
-    if last is None or next(lines, None) != "":
-        return None
+    last = None
+    if layout.chat:
+        last = _ROW.fullmatch(next(lines, None) or "")
+        if last is None or next(lines, None) != "":
+            return None
     foot = next(lines, None) or ""
-    if not (foot.startswith(FOOT) and foot.endswith(FOOT_END)):
+    if not (foot.startswith(layout.foot[0]) and foot.endswith(layout.foot[1])):
         return None
     if len(found) < 2 or [row[0] for row in found] != list(range(1, len(found) + 1)):
         return None
-    typed = found.pop()  # the last numbered row above the rule: its placeholder, or the words typed into it
-    if last[3] != CHAT or int(last[2]) != typed[0] + 1:
+    typed = found.pop()  # the last numbered row of the rows: its placeholder, or the words typed into it
+    if last is not None and (last[3] != CHAT or int(last[2]) != typed[0] + 1):
         return None
-    pointed = [row[0] for row in (*found, typed) if row[2]] + ([int(last[2])] if last[1] == POINTER else [])
-    held = None if typed[3] == FREEFORM and typed[1] == squeezed(FREEFORM) else typed[1]
+    chat = None if last is None else int(last[2])
+    pointed = [row[0] for row in (*found, typed) if row[2]] + ([chat] if last is not None and last[1] == POINTER
+                                                               else [])
+    held = None if typed[3] == layout.freeform and typed[1] == squeezed(layout.freeform) else typed[1]
     rows = tuple(Row(number, text, selected, own.strip(), " ".join(later) or None)
                  for number, text, selected, own, later in found)
-    return Box(header, prompt, rows, typed[0], int(last[2]), tuple(pointed), typed_text=held, question=words)
+    return Box(header, prompt, rows, typed[0], chat, tuple(pointed), typed_text=held, question=words)
 
 
-def _asked_of(lines) -> tuple[str, str] | None:
-    """The question that stands at the head of `lines`, an iterator over the screen's lines under a dialog's
-    header or its line of tabs, which is left after the blank line under the question: its words squeezed, and
-    as they are drawn, wrapped lines joined by a space. None where they do not begin with a blank line and a
-    question in its form (`_dialog`)."""
-    if next(lines, None) != "":
+def _asked_of(under: list[str], layout: _Layout = _UNTIL_336) -> tuple[str, str, int] | None:
+    """The question that stands at the head of `under`, the screen's lines under a dialog's header or its line of
+    tabs: its words squeezed; as they are drawn, wrapped lines joined by a space; and where in `under` the rows
+    begin. None where they do not begin with a blank line and a question in its form (`_dialog`). Where the
+    layout has a blank line under the question, the question is every line to that one; where it has none
+    (2.1.346), the lines behind the bar, or with none behind it the one line."""
+    if not under or under[0] != "":
         return None
-    asked = []
-    for line in lines:  # the question, to the blank line after it
-        if line == "":
-            break
-        asked.append(line)
+    if layout.gap:
+        end = next((index for index in range(1, len(under)) if under[index] == ""), None)
+        if end is None:
+            return None
+        rows = end + 1
     else:
-        return None
+        end = 1
+        while end < len(under) and (under[end].startswith(BAR) or under[end] == BARE):
+            end += 1
+        rows = end = max(end, 2)  # behind no bar: the one line
+    asked = under[1:end]
     barred = [line.startswith(BAR) or line == BARE for line in asked]
-    if not asked or (any(barred) and not all(barred)) or (not any(barred) and (len(asked) != 1 or asked[0][0] == " ")):
+    if not asked or (any(barred) and not all(barred)) \
+            or (not any(barred) and (len(asked) != 1 or asked[0][:1] in ("", " ", _OUTSIDE))):
         return None
     # Each line's own words: a line behind the bar without it, and the bar alone, a paragraph's end, none.
     parts = [(line[len(BAR):] if is_barred else line).strip() for line, is_barred in zip(asked, barred)]
     prompt = squeezed("".join(parts))
     if not prompt:
         return None  # bars alone: a question of no words
-    return prompt, " ".join(part for part in parts if part)
+    return prompt, " ".join(part for part in parts if part), rows
 
 
 def _with_previews(header: str, prompt: str, lines: list[str]) -> Box | None:
@@ -244,6 +328,10 @@ SUBMIT, CANCEL = "Submit answers", "Cancel"  # the review's two rows, 1 and 2
 # The line that Claude Code 2.1.336 draws between the review's answers and its two rows, a blank line under it
 # (captures of 2026-12-09, the screens `v336-two-review` and `v336-one-review`); 2.1.329 drew none.
 READY = "Ready to submit your answers?"
+# The line of tabs as Claude Code 2.1.346 draws it (the module's docstring): `Ask`, each header, three spaces after
+# each, a check mark after one that is answered, and `Submit`.
+TABS_346 = re.compile(r"  Ask  (\S.*?)   Submit")
+_TAB_GAP, _TAB_DONE = "   ", " \u2714"
 
 
 @dataclass(frozen=True)
@@ -255,22 +343,32 @@ class Tabs:
     question's words with its answer's, squeezed, and `submit`, the row that the pointer is on there, 1 for
     `Submit answers` and 2 for `Cancel`, None for neither or both. Or `checks`, the tab of a question that takes
     several options, its boxes (`Checks`; CC-179): a dialog of ONE such question has the line of tabs too, with
-    its one header. All None for a screen that shows the line of tabs over anything else."""
+    its one header. All None for a screen that shows the line of tabs over anything else.
+
+    As Claude Code 2.1.346 draws it, a dialog of ONE question that takes several options has no line of tabs: it
+    is read here all the same, its `headers` the one header of its own line, never ticked. And its review names
+    each question by its header, not by its words: `by_header` says so, and each pair of `review` then begins
+    with the header, squeezed (`asks`)."""
     headers: tuple[tuple[str, bool], ...]
     box: Box | None
     review: tuple[tuple[str, str], ...] | None
     submit: int | None
     checks: "Checks | None" = None
+    by_header: bool = False
 
 
 def read_tabs(screen: list[str]) -> Tabs | None:
     """The dialog of several questions that `screen` shows: the last line of tabs on the screen that stands under
-    a rule, and what stands under it. None where there is no such line."""
+    a rule, and what stands under it. None where there is no such line. The header of a dialog of one question as
+    Claude Code 2.1.346 draws it is such a line where boxes stand under it, and else none."""
     heads = [index for index, line in enumerate(screen)
-             if index and TABS.fullmatch(line) and _RULE.fullmatch(screen[index - 1])]
+             if index and (TABS.fullmatch(line) or TABS_346.fullmatch(line) or _HEADER_346.fullmatch(line))
+             and _RULE.fullmatch(screen[index - 1])]
     if not heads:
         return None
     at = heads[-1]
+    if TABS.fullmatch(screen[at]) is None:
+        return _tabs_346(screen[at], _undented(screen[at + 1:]))
     listed = TABS.fullmatch(screen[at])[1]
     headers = tuple((tab[2], tab[1] == TICKED) for tab in _TAB.finditer(listed))
     if "".join(f"{mark} {name}  " for mark, name in ((TICKED if ticked else "\u2610", name)
@@ -285,6 +383,76 @@ def read_tabs(screen: list[str]) -> Tabs | None:
     # labels begin with their boxes.
     checks = _checks(under)
     return Tabs(headers, None if checks is not None else _dialog("", under), None, None, checks)
+
+
+def _tabs_346(line: str, under: list[str]) -> Tabs | None:
+    """`read_tabs` for a dialog that Claude Code 2.1.346 drew: `line`, its line of tabs, or the header of a dialog
+    of one question, and `under`, the lines under it without their indent. None for that header over anything but
+    boxes, and for a line of tabs out of its form."""
+    if (head := _HEADER_346.fullmatch(line)) is not None:
+        checks = _checks(under, _FROM_346)
+        return None if checks is None else Tabs(((head[1].strip(), False),), None, None, None,
+                                                dataclasses.replace(checks, submits=True))
+    headers = tuple((name.removesuffix(_TAB_DONE), name.endswith(_TAB_DONE))
+                    for name in TABS_346.fullmatch(line)[1].split(_TAB_GAP))
+    if any(not name or name != name.strip() for name, _ in headers):
+        return None
+    review, submit = _review_346(under, headers)
+    if review is not None:
+        return Tabs(headers, None, review, submit, by_header=True)
+    checks = _checks(under, _FROM_346)  # the boxes first, as under the earlier line of tabs
+    return Tabs(headers, None if checks is not None else _dialog("", under, _FROM_346), None, None, checks)
+
+
+def _review_346(lines: list[str], headers: tuple) -> tuple[tuple[tuple[str, str], ...] | None, int | None]:
+    """The review as Claude Code 2.1.346 draws it, from `lines`, the lines under its line of tabs without their
+    indent: each question's header, squeezed, with its answer, and the row that its pointer is on; (None, None)
+    where it cannot be read as one with every question answered. A blank line; a line for each of `headers` in
+    their order, the header, a colon, two spaces or more and the answer; a blank line; the two rows, `1. Submit
+    answers` and `2. Cancel`; a blank line and the foot. A question whose tab is not ticked has no answer,
+    whatever its line says (it says `Not answered`), and a review with one is not read. An answer long enough to
+    wrap is read with its later lines, each set in to where the answers begin, as the capture `form-review-long`
+    has one, or further; a review that draws them otherwise is not read at all."""
+    rest = iter(lines)
+    if next(rest, None) != "":
+        return None, None
+    found: list[list[str]] = []  # each [the header, squeezed, its answer]
+    column = None
+    for line in rest:
+        if line == "":
+            break
+        name = headers[len(found)][0] if len(found) < len(headers) else None
+        if name is not None and line.startswith(name + ":  ") and line[len(name) + 1:].strip():
+            start = len(line) - len(line[len(name) + 1:].lstrip())
+            if column is not None and start != column:
+                return None, None  # the answers stand in one column
+            column = start
+            found.append([squeezed(name), squeezed(line[start:])])
+        elif found and column is not None and line.startswith(" " * column) and line.strip():
+            found[-1][1] += squeezed(line)
+        else:
+            return None, None
+    else:
+        return None, None
+    rows = [_ROW.fullmatch(next(rest, None) or ""), _ROW.fullmatch(next(rest, None) or "")]
+    gap, foot = next(rest, None), next(rest, None) or ""
+    if None in rows or [(row[2], row[3]) for row in rows] != [("1", SUBMIT), ("2", CANCEL)] \
+            or len(found) != len(headers) or not all(ticked for _, ticked in headers) \
+            or gap != "" or not (foot.startswith(FOOT_346) and foot.endswith(FOOT_END_346)):
+        return None, None
+    pointed = [int(row[2]) for row in rows if row[1] == POINTER]
+    return tuple((asked, answer) for asked, answer in found), pointed[0] if len(pointed) == 1 else None
+
+
+def asks(tabs: Tabs, at: int, question: Question) -> bool:
+    """Whether the line `at` of the review that `tabs` shows, from 0, is the one of `question`: by the question's
+    opening words, OPENING_MOST characters of them at the most, or, where the review names its questions by their
+    headers (2.1.346), by its header."""
+    named = tabs.review[at][0]
+    if tabs.by_header:
+        return bool(named) and named == squeezed(question.header or "")
+    words = squeezed(question.question or "")
+    return bool(words) and named.startswith(words[:OPENING_MOST])
 
 
 def _review(lines: list[str]) -> tuple[tuple[tuple[str, str], ...] | None, int | None]:
@@ -356,16 +524,16 @@ def shown_tab(tabs: Tabs, questions: tuple[Question, ...]) -> int | None:
 def reviewed(tabs: Tabs, questions: tuple[Question, ...], typed: tuple = ()) -> tuple[str, ...] | None:
     """The answers that the review shows, the label of an option of each of the call's `questions` in their
     order; None where the dialog shows no review that can be read, where its tabs or its questions are not the
-    call's, each question in its place by its opening words, or where an answer is not the label of exactly one
+    call's, each question in its place by its opening words or its header (`asks`), or where an answer is not the
+    label of exactly one
     of its question's options, as a typed answer is not. But where `typed` gives words for a question, the ones
     that the gateway itself typed as its answer (C8.19), and the review shows exactly those, the answer is those
     words."""
     if tabs.review is None or not headed(tabs, questions) or len(tabs.review) != len(questions):
         return None
     answers = []
-    for index, ((asked, answer), question) in enumerate(zip(tabs.review, questions)):
-        words = squeezed(question.question or "")
-        if not words or not asked.startswith(words[:OPENING_MOST]):
+    for index, ((_, answer), question) in enumerate(zip(tabs.review, questions)):
+        if not asks(tabs, index, question):
             return None
         own = typed[index] if index < len(typed) else None
         labels = [label for label, _ in question.options if squeezed(label) == answer]
@@ -409,7 +577,6 @@ def joined_of(answer: str, question: Question) -> str | None:
 
 
 CHECK = "\u2714"  # in a box that is checked
-FREEFORM_BOX = "Type something"  # the typed answer's row of this dialog, which has a box of its own and no period
 SUBMIT_ROW, NEXT_ROW = "Submit", "Next"  # the row under it: of the last question or the only one, and of another
 ACTION = 0  # where the pointer is on that row, which has no number
 _BOXED = re.compile(rf"({POINTER}| ) (\d{{1,2}})\. \[( |{CHECK})\] (\S.*)")
@@ -434,16 +601,19 @@ class Checks:
     the screen's order, numbered from 1; `typed`, the number of the typed answer's row, after them, with
     `typed_checked`, whether that row's box is checked, and `typed_text`, the words that it holds, squeezed, None
     while it shows its placeholder; `action`, the word of the row under it, SUBMIT_ROW or NEXT_ROW (`action_of`
-    says which a question's is); `chat`, the number of `Chat about this`; and `pointed`, where the
-    pointer is, the rows' numbers and ACTION for the row that has none."""
+    says which a question's is); `chat`, the number of `Chat about this`, None for a dialog that has no such
+    row (2.1.346), whose last row is the one with no number; and `pointed`, where the pointer is, the rows'
+    numbers and ACTION for the row that has none. `submits` says that Enter on the row SUBMIT_ROW answers the call
+    at once: the dialog of ONE question as Claude Code 2.1.346 draws it, which has no review after it."""
     prompt: str
     rows: tuple[Checked, ...]
     typed: int
     typed_checked: bool
     typed_text: str | None
     action: str
-    chat: int
+    chat: int | None
     pointed: tuple[int, ...]
+    submits: bool = False
 
     def highlighted(self) -> int | None:
         """Where the pointer is: an option's number, the typed row's, the chat row's, or ACTION; None where it
@@ -455,16 +625,18 @@ class Checks:
         return tuple(row.number for row in self.rows if row.checked)
 
 
-def _checks(under: list[str]) -> Checks | None:
+def _checks(under: list[str], layout: _Layout = _UNTIL_336) -> Checks | None:
     """The dialog of checkboxes from `under`, the screen's lines under its line of tabs: the blank line, the
     question, a blank line, the options' rows each with its box and its description under it, the typed
     answer's row with a box of its own, the row SUBMIT_ROW or NEXT_ROW, a rule, `Chat about this`, a blank line
     and the foot. None where it cannot be read as one: a line in no form of its own, a number out of its order,
-    fewer than two options, no foot."""
-    lines = iter(under)
-    asked = _asked_of(lines)
+    fewer than two options, no foot. As `layout` has it for 2.1.346: the lines without their indent, under the
+    header where the dialog is of one question, no blank line under the question, and under the row with no
+    number a blank line and the foot, with no rule and no `Chat about this`."""
+    asked = _asked_of(under, layout)
     if asked is None:
         return None
+    lines = iter(under[asked[2]:])
     found: list[list] = []  # each [number, squeezed text, checked, selected, the row's own words]
     action = None
     for line in lines:  # the rows, to the row that submits or goes on
@@ -476,25 +648,32 @@ def _checks(under: list[str]) -> Checks | None:
             break
         else:
             return None
-    if action is None or _RULE.fullmatch(next(lines, None) or "") is None:
+    if action is None:
         return None
-    last = _ROW.fullmatch(next(lines, None) or "")
-    if last is None or next(lines, None) != "":
+    last = None
+    if layout.chat:
+        if _RULE.fullmatch(next(lines, None) or "") is None:
+            return None
+        last = _ROW.fullmatch(next(lines, None) or "")
+        if last is None:
+            return None
+    if next(lines, None) != "":
         return None
     foot = next(lines, None) or ""
-    if not (foot.startswith(FOOT) and foot.endswith(FOOT_END)):
+    if not (foot.startswith(layout.foot[0]) and foot.endswith(layout.foot[1])):
         return None
     if len(found) < 3 or [row[0] for row in found] != list(range(1, len(found) + 1)):
         return None
     typed = found.pop()  # the last numbered row above the action's: its placeholder, or the words typed into it
-    if last[3] != CHAT or int(last[2]) != typed[0] + 1:
+    if last is not None and (last[3] != CHAT or int(last[2]) != typed[0] + 1):
         return None
+    chat = None if last is None else int(last[2])
     pointed = [row[0] for row in (*found, typed) if row[3]] + ([ACTION] if action[1] == POINTER else []) \
-        + ([int(last[2])] if last[1] == POINTER else [])
-    held = None if typed[4] == FREEFORM_BOX else typed[1]
+        + ([chat] if last is not None and last[1] == POINTER else [])
+    held = None if typed[4] == layout.freeform_box else typed[1]
     return Checks(asked[0], tuple(Checked(number, text, checked, selected)
                                   for number, text, checked, selected, _ in found),
-                  typed[0], typed[2], held, action[2], int(last[2]), tuple(pointed))
+                  typed[0], typed[2], held, action[2], chat, tuple(pointed))
 
 
 def fits_checks(checks: Checks, question: Question) -> str | None:

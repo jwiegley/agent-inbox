@@ -31,6 +31,9 @@ answers agree. As a script it uses the standard library alone, and `talkback` fr
   Enter answers, as `menu`'s do; the answer is written as Claude Code writes one, the call's tool_result with the
   line's own `toolUseResult`, its `answers` the question with the label taken, by which the gateway confirms an
   answer of its own (C8.16); and Claude then says ASK_REPLIES' line for that label, or ASK_REPLY with a typed one.
+  With a fourth word, LAYOUT_346, it draws that dialog as Claude Code 2.1.346 draws it (captures of 2026-12-16):
+  every line two columns in, the header `Ask`, a middle dot and the question's header, no blank line under the
+  question, `Type something else` as the last row, no `Chat about this`, and another foot.
 - `permission` draws PERMISSION, a Bash permission dialog whose No row is an input row, as the director's reader reads
   one (`discord_qna.permission_read`): `No` while the selection is elsewhere and nothing is typed, NO_PLACEHOLDER
   while it is selected and empty, and `No, <draft>` with a draft, which the printable keys build there. Enter on row 1
@@ -145,6 +148,13 @@ _SHORT_RULE = "\u2500" * 22  # the rule above Chat about this, as MENU has it
 _CHAT_LABEL = "Chat about this"
 _FORM_FOOTER = "Enter to select \u00b7 Tab/Arrow keys to navigate \u00b7 Esc to cancel"
 _MENU_FOOTER = "Enter to select \u00b7 \u2191/\u2193 to navigate \u00b7 Esc to cancel"  # as MENU has it
+# The two ways in which Claude Code was captured drawing the dialog of its own question, each named by the first
+# version seen to draw it so (`executors.claudebox`): the one that `ask` and `choicepanes` draw unless told
+# otherwise, and the one of 2026-12-16.
+LAYOUT_329, LAYOUT_346 = "2.1.329", "2.1.346"
+LAYOUTS = (LAYOUT_329, LAYOUT_346)
+TEXT_PLACEHOLDER_346 = "Type something else"  # 2.1.346's row of a typed answer while it is empty
+ASK_FOOTER_346 = "  \u2191/\u2193 to navigate \u00b7 enter to select \u00b7 esc to cancel"
 
 
 def _rows(options: tuple[tuple[str, str], ...]) -> list[str]:
@@ -177,13 +187,28 @@ ASK_CLARIFY_REPLY = "What would you like to clarify about the plan?"
 
 
 def ask_screen(said: str, header: str, question: str, options: tuple[tuple[str, str], ...],
-               width: int = PANE_WIDTH) -> str:
-    """The pane of a session whose one question's dialog is open, as Claude Code draws it today and as the gateway's
-    own reader reads it (`executors.claudebox.read_box`; `tests.claudeboxes.dialog`): `said`, what Claude said, and
+               width: int = PANE_WIDTH, layout: str = LAYOUT_329) -> str:
+    """The pane of a session whose one question's dialog is open, as Claude Code drew it until 2.1.336 and as the
+    gateway's own reader reads it (`executors.claudebox.read_box`; `tests.claudeboxes.dialog`): `said`, what Claude
+    said, and
     a blank line; a rule of the pane's `width`; the header after its mark; the question between two blank lines;
     each of `options`, `(label, description)`, numbered from 1 with the marker on the first and its description
-    under it; Type something.; a rule; Chat about this; a blank line and the foot; and the rule that ends the pane."""
+    under it; Type something.; a rule; Chat about this; a blank line and the foot; and the rule that ends the pane.
+
+    With `layout` LAYOUT_346, as Claude Code 2.1.346 draws it (`tests.claudeboxes.dialog_346`), every line of the
+    dialog two columns in: the rule; the header, `Ask`, a middle dot and `header`; a blank line; the question, on
+    one line, or wrapped behind the bar; with no blank line between, the options' rows and their descriptions and
+    then Type something else; a blank line and the foot; and the rule that ends the pane."""
     rule = "\u2500" * width
+    if layout == LAYOUT_346:  # no line of it reaches the pane's last three columns, by the captures
+        asked = textwrap.wrap(question, width - 7, break_on_hyphens=False) or [""]
+        asked = [f"  {asked[0]}"] if len(asked) == 1 else [f"  {_BAR} {line}" for line in asked]
+        rows = []
+        for n, (label, description) in enumerate(options, 1):
+            rows += [f"  {MARKER if n == 1 else ' '} {n}. {label}",
+                     *(f"       {line}" for line in textwrap.wrap(description, width - 10, break_on_hyphens=False))]
+        return "\n".join([*_said(said), "", rule, f"  Ask \u00b7 {header}", "", *asked, *rows,
+                          f"    {len(options) + 1}. {TEXT_PLACEHOLDER_346}", "", ASK_FOOTER_346, rule, ""])
     rows = []
     for n, (label, description) in enumerate(options, 1):
         rows += [f"{MARKER if n == 1 else ' '} {n}. {label}", f"     {description}"]
@@ -238,7 +263,9 @@ POSITRON = "The fixture evaluation passed on every lane.\n\nNothing waits on you
 STEWARD_LINE = "Q dev-1: pin the fixture fleet's nixpkgs: A pin 24.11, B follow unstable?"
 STEWARD = "The fixture fleet's lock file is ready either way; dev-worker waits on your call.\n\n" + STEWARD_LINE
 
-_ROW = re.compile(r"^( ?)(?:❯| ) (\d+)\. (.*)$")  # a dialog's numbered row, its marker's place before its number
+# A dialog's numbered row, its marker's place before its number, and before that what the dialog sets its rows in
+# by: nothing, one column in a permission dialog, two in the dialog of a question as 2.1.346 draws it.
+_ROW = re.compile(r"^( {0,2})(?:❯| ) (\d+)\. (.*)$")
 _ARROWS = {"A": "Up", "B": "Down"}
 CLEAR = "\x15"  # C-u, the key the router clears a draft with
 
@@ -257,7 +284,8 @@ def labels(screen: str) -> dict[int, str]:
 def input_row(screen: str) -> int | None:
     """The number of the dialog's row that takes text: a menu's Type something., a permission dialog's input No row;
     None for a dialog that has none."""
-    return next((n for n, label in labels(screen).items() if label in (TEXT_PLACEHOLDER, NO_LABEL)), None)
+    return next((n for n, label in labels(screen).items()
+                 if label in (TEXT_PLACEHOLDER, TEXT_PLACEHOLDER_346, NO_LABEL)), None)
 
 
 def drawn(screen: str, selected: int, draft: str, width: int = PANE_WIDTH) -> str:
@@ -445,23 +473,27 @@ def open_ask(transcript: Path) -> tuple[str, dict] | None:
     return None if asked is None or len(asked[1]) != 1 else (asked[0], asked[1][0])
 
 
-def ask(state: Path, title: str) -> None:
+def ask(state: Path, title: str, layout: str = LAYOUT_329) -> None:
     """The program `ask`: a composer below the session's last response where its transcript holds no open call of
     one question; else that question's dialog (`ask_screen`), drawn by `choose`. Enter on an option answers the call
     with its label, and on Type something. with a draft, with the draft; the result is the call's tool_result and,
     beside its message, `toolUseResult`: the call's questions, `answers` with the question's own words as the key
     of what was taken, and no annotations, as Claude Code writes them. Claude then says the label's line of
     ASK_REPLIES, or ASK_REPLY. Enter on Chat about this answers MENU_CLARIFY, with no `toolUseResult`, and Claude
-    asks ASK_CLARIFY_REPLY."""
+    asks ASK_CLARIFY_REPLY. With `layout` LAYOUT_346 the dialog is drawn as Claude Code 2.1.346 draws it, which has
+    no Chat about this: its last row is the one that takes text, where Down leaves the marker, as a capture has
+    it."""
     row = _row(state, title)
     asked = open_ask(Path(row["transcript_path"]))
     if asked is None:
         return composer(_last_response(state, row))
     said, question = asked
     screen = ask_screen(said, question["header"], question["question"],
-                        tuple((option["label"], option["description"]) for option in question["options"]))
+                        tuple((option["label"], option["description"]) for option in question["options"]),
+                        layout=layout)
     tty.setraw(0)
-    draft_row, chat_row = input_row(screen), max(labels(screen))
+    draft_row = input_row(screen)
+    chat_row = None if layout == LAYOUT_346 else max(labels(screen))
     selected, draft = choose(screen, lambda n, typed: n != draft_row or typed, mangled(state))
     if selected == chat_row:
         return composer(_answer(state, title, MENU_CLARIFY, reply=ASK_CLARIFY_REPLY))
@@ -1145,7 +1177,11 @@ PROGRAMS = {"menu": menu, "permission": permission,
             "ask": ask, "goal": goal, "limit": limit, "goal-tasks": tasks}
 
 if __name__ == "__main__":
+    if len(sys.argv) == 5 and sys.argv[1] == "ask" and sys.argv[4] in LAYOUTS:
+        ask(Path(sys.argv[2]), sys.argv[3], sys.argv[4])
+        raise SystemExit(0)
     if len(sys.argv) != 4 or sys.argv[1] not in PROGRAMS:
-        print(f"usage: panes.py {'|'.join(PROGRAMS)} <state> <title>", file=sys.stderr)
+        print(f"usage: panes.py {'|'.join(PROGRAMS)} <state> <title>, and after `ask` {'|'.join(LAYOUTS)}",
+              file=sys.stderr)
         raise SystemExit(2)
     PROGRAMS[sys.argv[1]](Path(sys.argv[2]), sys.argv[3])

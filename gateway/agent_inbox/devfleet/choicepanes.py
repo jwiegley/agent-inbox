@@ -1,6 +1,7 @@
 """The fixture fleet's pane program for a question that takes several options (`fleet.own_call`'s forms `choice`
-and `choice-form`; CC-179), as `python3 -u choicepanes.py choice <state> <title> [<fault>]`, and the dialog that it
-draws and moves. As a script it uses the standard library alone, and `panes` and `talkback` from its own directory.
+and `choice-form`; CC-179), as `python3 -u choicepanes.py choice <state> <title> [<fault>] [<layout>]`, and the
+dialog that it draws and moves. As a script it uses the standard library alone, and `panes` and `talkback` from its
+own directory.
 
 What it draws is what Claude Code 2.1.336 was captured drawing on 2026-12-09
 (`tests/fixtures/claude_checks.json`, to which the tests hold `Dialog` line for line, key by key), for the
@@ -29,7 +30,26 @@ A label too long for its row goes on under itself, nine in, where a description 
 is `Next` at a step that another follows, and `Submit` at the last. Not drawn, since no capture shows it: a typed
 answer in this dialog, a short question's line without its bar. Tab, the other arrows and Escape do nothing here.
 When the call is answered its result is written as Claude Code writes one, `toolUseResult.answers` each question's
-words with its answer, and what the session then says. Every text here is made up, and nothing is run."""
+words with its answer, and what the session then says. Every text here is made up, and nothing is run.
+
+**With the layout `panes.LAYOUT_346`** the same dialog is drawn and moved as Claude Code 2.1.346 was captured
+drawing it on 2026-12-16 (`tests/fixtures/claude_dialog_346.json`, to which the tests hold it line for line), every
+line of it two columns in:
+
+- **the head**: for ONE question its header, `Ask`, a middle dot and the question's `header`, with no line of
+  tabs, whatever the question takes; for several the line of tabs, `Ask`, each header with a check mark after one
+  that is answered, and `Submit`;
+- **the question** on one line, or wrapped behind the bar, and no blank line under it; **the rows** as before, a
+  box before each label of a question that takes several, the typed answer's row `Type something else`, and for
+  such a question the row with no number, `Submit` or `Next`; no rule and no `Chat about this`; a blank line and
+  **the foot**, which says what Enter does on the row under the pointer;
+- **the review**: a line for each question, its header, a colon and its answer, the answers in one column, `Not
+  answered` for a question with none; a blank line, the two rows, a blank line and the foot.
+
+The keys do what they did, with what the captures show otherwise: Down on the dialog's last row leaves the
+pointer there, and Enter on `Submit` of a dialog of ONE question that takes several answers the call at once,
+with no review. Up on the first row leaves the pointer there too, which no capture shows either way. A dialog of
+one question that takes one answers at its Enter as well."""
 import codecs
 import os
 import sys
@@ -54,6 +74,8 @@ JOIN, QUOTE = ", ", '"'
 UNANSWERED = "\u26a0 You have not answered all questions"  # in the review, over the questions that were answered
 NO_ANSWER = "The user did not answer the questions."  # the result's text where nothing was answered
 REPLY = "Noted: {answers}."  # what the session says once its call is answered
+FREEFORM_346, NOT_ANSWERED_346 = panes.TEXT_PLACEHOLDER_346, "Not answered"  # as 2.1.346 has them
+INDENT = "  "  # what 2.1.346 sets every line of the dialog in by
 CANCELLED = "The questions were dismissed."
 ACTION, CHAT_ROW = "action", "chat"  # where the pointer is on a row that has no number, and on `Chat about this`
 
@@ -69,8 +91,8 @@ class Dialog:
     it draws (`lines`) and how a key moves it (`key`), as the module's docstring says. `done` is None while it
     stands, and then `submitted` or `cancelled`; `answers` are what the call's result then holds."""
 
-    def __init__(self, questions: list[dict], width: int = panes.PANE_WIDTH) -> None:
-        self.questions, self.width = questions, width
+    def __init__(self, questions: list[dict], width: int = panes.PANE_WIDTH, layout: str = panes.LAYOUT_329) -> None:
+        self.questions, self.width, self.later = questions, width, layout == panes.LAYOUT_346
         self.tab, self.pointer, self.review, self.done = 0, 1, None, None
         self.checked: list[list[int]] = [[] for _ in questions]  # of each question, in the order of the checking
         self.taken: list[int | None] = [None] * len(questions)  # of a question that takes one: its option
@@ -95,6 +117,11 @@ class Dialog:
         return {question["question"]: self.answer(tab) for tab, question in enumerate(self.questions)}
 
     def _tabs(self) -> str:
+        if self.later:  # one question: its header alone; several: each header, a check mark after one answered
+            if len(self.questions) == 1:
+                return f"{INDENT}Ask \u00b7 {self.questions[0]['header']}"
+            return f"{INDENT}Ask  " + "".join(f"{question['header']}{' ' + TICK if self.answered(tab) else ''}   "
+                                              for tab, question in enumerate(self.questions)) + "Submit"
         return ("\u2190  " + "".join(f"{TICKED if self.answered(tab) else EMPTY} {question['header']}  "
                                     for tab, question in enumerate(self.questions)) + f"{TICK} Submit  \u2192")
 
@@ -102,11 +129,14 @@ class Dialog:
         """Where the pointer can stand on the tab that is shown, top to bottom."""
         count = len(self.questions[self.tab]["options"])
         many = [ACTION] if self._many(self.tab) else []
-        return [*range(1, count + 2), *many, CHAT_ROW]
+        return [*range(1, count + 2), *many, *([] if self.later else [CHAT_ROW])]
 
     def lines(self) -> list[str]:
         """The dialog's lines, from the rule over the line of tabs down, each screen as tall as the first."""
-        drawn = self._review() if self.review is not None else self._tab()
+        if self.later:
+            drawn = self._review_346() if self.review is not None else self._tab_346()
+        else:
+            drawn = self._review() if self.review is not None else self._tab()
         self.height = max(self.height, len(drawn))
         return [*drawn, *[""] * (self.height - len(drawn))]
 
@@ -135,6 +165,49 @@ class Dialog:
         return [RULE * self.width, self._tabs(), "", *_asked(question["question"], self.width), "", *rows,
                 RULE * self.width, f"{mark(CHAT_ROW)} {typed + 1}. {CHAT}", "", foot]
 
+    def _tab_346(self) -> list[str]:
+        """The tab that is shown, as 2.1.346 draws it (the module's docstring)."""
+        question, form = self.questions[self.tab], len(self.questions) > 1
+        options, many = question["options"], self._many(self.tab)
+
+        def mark(row: object) -> str:
+            return POINTER if self.pointer == row else " "
+        # No line of the dialog reaches the pane's last three columns, by the captures
+        asked = textwrap.wrap(question["question"], self.width - 7, break_on_hyphens=False) or [""]
+        asked = [INDENT + asked[0]] if len(asked) == 1 else [f"{INDENT}{BAR} {line}" for line in asked]
+        rows, under = [], INDENT + " " * (9 if many else 5)
+        for number, option in enumerate(options, 1):
+            box = f"[{CHECK if number in self.checked[self.tab] else ' '}] " if many else ""
+            rows.append(f"{INDENT}{mark(number)} {number}. {box}{option['label']}")
+            rows += [under + line for line in textwrap.wrap(option.get("description") or "",
+                                                            self.width - 3 - len(under), break_on_hyphens=False)]
+        typed = len(options) + 1
+        rows.append(f"{INDENT}{mark(typed)} {typed}. " + ("[ ] " if many else "")
+                    + (self.typed[self.tab] or FREEFORM_346))
+        if many:
+            rows.append(f"{INDENT}{mark(ACTION)}    {NEXT_ROW if self.tab + 1 < len(self.questions) else SUBMIT_ROW}")
+        if self.pointer == typed:
+            does = ("enter to confirm" if many else "enter to submit") + EDIT
+        elif self.pointer == ACTION:
+            does = "enter to confirm"
+        else:
+            does = ("\u2190/\u2192 to switch \u00b7 " if form else "") + ("space to toggle" if many
+                                                                         else "enter to select")
+        return [RULE * self.width, self._tabs(), "", *asked, *rows, "",
+                f"{INDENT}\u2191/\u2193 to navigate \u00b7 {does} \u00b7 esc to cancel"]
+
+    def _review_346(self) -> list[str]:
+        """The review, as 2.1.346 draws it: every question's header with its answer, the answers in one column."""
+        widest = max(len(question["header"]) for question in self.questions) + 1
+        said = [f"{INDENT}{(question['header'] + ':').ljust(widest)}  "
+                f"{self.answer(tab) if self.answered(tab) else NOT_ANSWERED_346}"
+                for tab, question in enumerate(self.questions)]
+        return [RULE * self.width, self._tabs(), "", *said, "",
+                f"{INDENT}{POINTER if self.review == 1 else ' '} 1. {SUBMIT}",
+                f"{INDENT}{POINTER if self.review == 2 else ' '} 2. {CANCEL}", "",
+                f"{INDENT}\u2191/\u2193 to navigate \u00b7 \u2190/\u2192 to switch \u00b7 enter to select "
+                "\u00b7 esc to cancel"]
+
     def _review(self) -> list[str]:
         said = [] if all(self.answered(tab) for tab in range(len(self.questions))) else [UNANSWERED, ""]
         for tab, question in enumerate(self.questions):
@@ -161,7 +234,8 @@ class Dialog:
         if key == "Down":
             self.pointer = rows[min(at + 1, len(rows) - 1)]
         elif key == "Up":  # from the first option of a dialog of boxes: to its typed row, as a capture has it
-            self.pointer = rows[count] if at == 0 and self._many(self.tab) else rows[max(at - 1, 0)]
+            self.pointer = rows[count] if at == 0 and self._many(self.tab) and not self.later \
+                else rows[max(at - 1, 0)]
         elif self._many(self.tab) and key.isdigit() and self.pointer not in range(1, count + 1):
             # No capture shows a digit pressed while the pointer stands under the options. On the typed answer's
             # row it is taken as typed, which is the safe thing to hold a sender to; on the rows under it, nothing.
@@ -181,9 +255,12 @@ class Dialog:
                 self._on()
 
     def _on(self) -> None:
-        """Past the tab that is shown: to the next question's, or to the review."""
+        """Past the tab that is shown: to the next question's, or to the review. As 2.1.346 draws it, a dialog
+        of one question has no review: it is answered there and then."""
         if self.tab + 1 < len(self.questions):
             self.tab, self.pointer = self.tab + 1, 1
+        elif self.later and len(self.questions) == 1:
+            self.done = "submitted"
         else:
             self.review = 1
 
@@ -194,7 +271,7 @@ _KEYS = {"\r": "Enter", "\n": "Enter", " ": "Space"}
 FAULTS = ("stuck", "dark")  # what `choice` can be told to do wrong, for the cases of an answer that stops half way
 
 
-def choice(state: Path, title: str, fault: str | None = None) -> None:
+def choice(state: Path, title: str, fault: str | None = None, layout: str = panes.LAYOUT_329) -> None:
     """The program `choice`: a composer below the session's last response where its transcript holds no open
     `AskUserQuestion` call; else that call's dialog (`Dialog`), drawn after each read, until it is submitted or
     cancelled. Submitted, the call's result is written with each question's answer and Claude says REPLY;
@@ -202,13 +279,14 @@ def choice(state: Path, title: str, fault: str | None = None) -> None:
 
     With `fault`, one of FAULTS, the pane does what no working one does, so that a sender of digits stops after
     its first: `stuck`, every digit is lost while a box is checked, so that a second box never turns; `dark`,
-    from the first digit on the pane is drawn empty, the dialog standing behind it as it was left."""
+    from the first digit on the pane is drawn empty, the dialog standing behind it as it was left. With `layout`
+    `panes.LAYOUT_346` the dialog is drawn and moved as Claude Code 2.1.346 does (the module's docstring)."""
     row = panes._row(state, title)
     asked = panes.open_call(Path(row["transcript_path"]))
     if asked is None:
         return panes.composer(panes._last_response(state, row))
     said, questions = asked
-    dialog = Dialog(questions)
+    dialog = Dialog(questions, layout=layout)
     tty.setraw(0)
     decode = codecs.getincrementaldecoder("utf-8")(errors="replace").decode
     dark = False
@@ -236,7 +314,13 @@ def choice(state: Path, title: str, fault: str | None = None) -> None:
 
 
 if __name__ == "__main__":
-    if len(sys.argv) not in (4, 5) or sys.argv[1] != "choice" or sys.argv[4:] not in ([], *([one] for one in FAULTS)):
-        print("usage: choicepanes.py choice <state> <title> [stuck|dark]", file=sys.stderr)
+    more = sys.argv[4:]
+    faults = [one for one in more if one in FAULTS]
+    layouts = [one for one in more if one in panes.LAYOUTS]
+    if len(sys.argv) < 4 or sys.argv[1] != "choice" or more != faults + layouts or len(faults) > 1 \
+            or len(layouts) > 1:
+        print(f"usage: choicepanes.py choice <state> <title> [stuck|dark] [{'|'.join(panes.LAYOUTS)}]",
+              file=sys.stderr)
         raise SystemExit(2)
-    choice(Path(sys.argv[2]), sys.argv[3], *sys.argv[4:])
+    choice(Path(sys.argv[2]), sys.argv[3], faults[0] if faults else None,
+           layouts[0] if layouts else panes.LAYOUT_329)
