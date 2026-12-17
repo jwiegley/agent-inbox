@@ -32,6 +32,19 @@
 //   bring (item/answerFlow.ts), and its replacement of the cache would move
 //   it under another tab whose stream is live (7.8).
 //
+// What a resync passes over (C1.6; CC-195). The open items say nothing of
+// an item that left the stream in the events the resync did not read, and
+// such an item may have turned Positron first: a walk would have been handed
+// its snapshot, and the cache's write of it would have swept the draft, the
+// condition and the waiting messages the stores kept of it (store/cache.ts).
+// So the replacement lists every item whose words the stores hold and it
+// did not bring (`Cache.owed`), and once a catch-up has reached hera's
+// head, before the stream opens, the engine asks hera of them
+// (`GET /v1/items?ids=`) and settles them by her answer (#settleOwed): only
+// the words of an item she names as one that is not Positron's stay. A read
+// she did not answer leaves the list in the store, and each later round
+// asks again after its catch-up, this page's or the next's.
+//
 // Each counts as the round's resync (below): a round that has resynced
 // catches up page by page, however far, and answers no 410 with another;
 // and a fresh cache whose resync failed is resynced again only after the
@@ -143,12 +156,14 @@ import type { Device } from "../wire/device";
 import { KNOWN, isKnown } from "../wire/enums";
 import type { ChatMessage, FleetFrame, Hold, UnreadItemEvent, WireEvent } from "../wire/events";
 import type { Health } from "../wire/health";
+import { isItemId } from "../wire/ids";
+import { withheldForm } from "../wire/item";
 import type { Item } from "../wire/item";
 import type { AuditPage, Counts } from "../wire/sync";
 import { parseWireTime } from "../wire/time";
 import { GatewayError } from "./client";
 import type { GatewayClient } from "./client";
-import { openItems, sync } from "./endpoints";
+import { IDS_LIMIT, openItems, readItems, sync } from "./endpoints";
 import type { HerasClock } from "./herasClock";
 import { ReconnectPolicy } from "./reconnect";
 import { decodeFrame, unreadItemOf } from "./sse";
@@ -730,6 +745,7 @@ export class SyncEngine {
     }
     this.#enter({ name: "syncing" });
     await this.#catchUp(signal);
+    await this.#settleOwed(signal);
     this.#streaming = true;
     this.#enter({ name: "connecting" });
     const after = (await this.#place()).cursor;
@@ -1006,6 +1022,55 @@ export class SyncEngine {
     signal.throwIfAborted();
     await this.#checkDigests(items, signal);
     signal.throwIfAborted();
+  }
+
+  // Settles what a resync left owed (the head of this file; C1.6; CC-195):
+  // the items whose words the stores hold and the replacement did not bring,
+  // as the cache lists them. Most rounds find none, and ask hera nothing.
+  //
+  // An id that is no item's cannot be asked of hera, and is settled as one
+  // she does not name. The others are asked `IDS_LIMIT` at a time, in the
+  // list's order, and each answer settles its own ids in one transaction of
+  // the cache (`Cache.settleOwed`): the words of an item she named as one
+  // that is not Positron's stay; those of every other are swept, an item she
+  // named as Positron's, one she holds no more, and one whose answer could
+  // not be read, since nothing says they may be stored.
+  //
+  // Each settling reports one change. It carries the snapshots hera named
+  // as Positron's, each in its withheld form, whatever the read brought with
+  // it (the read is one of C1.6's six, and serves their words): the session
+  // then holds each as the Positron item it is, as after a walk's snapshot
+  // of it, and the change hands on the messages the sweep took out of the
+  // outbox (`Cache.takeTurnedPositron`). No digest of them is checked: a
+  // withheld form has none to check.
+  //
+  // A read hera refused or did not answer settles nothing and ends the
+  // settling without failing the round: what is still listed is asked again
+  // after the next round's catch-up. A cache that fails does fail it, as
+  // anywhere.
+  async #settleOwed(signal: AbortSignal): Promise<void> {
+    const owed = await this.#kept(this.#cache.owed());
+    if (owed.length === 0) return;
+    const unasked = owed.filter((id) => !isItemId(id));
+    if (unasked.length > 0) {
+      await this.#kept(this.#cache.settleOwed(unasked, []));
+      this.#report({});
+    }
+    const askable = owed.filter(isItemId);
+    for (let from = 0; from < askable.length; from += IDS_LIMIT) {
+      const asked = askable.slice(from, from + IDS_LIMIT);
+      let named: Item[];
+      try {
+        named = (await this.#client.call(readItems(asked), signal)).items.filter((item): item is Item => item !== null && asked.includes(item.id));
+      } catch {
+        signal.throwIfAborted();
+        return;
+      }
+      const turned = named.filter((item) => item.positron).map(withheldForm);
+      await this.#kept(this.#cache.settleOwed(asked, named.filter((item) => !item.positron).map((item) => item.id)));
+      this.#report({ items: idsOf(turned), snapshots: turned });
+      signal.throwIfAborted();
+    }
   }
 
   // One output of the stream: hera was heard now, and a message is applied
