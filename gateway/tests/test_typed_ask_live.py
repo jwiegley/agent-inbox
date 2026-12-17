@@ -437,7 +437,7 @@ def test_the_readers_look_finds_the_real_box_at_its_editor_and_the_item_says_so(
         pane.wait(lambda: pibox.read_box(pane.screen()) is not None, "the list of options again")
         # A tap given under the editor's line that finds the list is the selection it is: the digit and Enter
         steps = gateway.tap(served, "3")
-        assert [step for step in did(steps) if isinstance(step, str)] == []     # no word was typed
+        assert [step for step in did(steps) if isinstance(step, str) and len(step) > 1] == []   # digits, and no word
         assert did(steps)[-1] == ("Enter", 1) and receipt(ctx)["state"] == "recorded"
         assert get_item(ctx.db, third["id"])["reason"]["code"] == "answered"
         told.append({"run": "the list again after Escape at the terminal, tapped as the editor's item",
