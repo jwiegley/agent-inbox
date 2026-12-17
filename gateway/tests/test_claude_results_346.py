@@ -4,7 +4,15 @@ options", step 9; the audit's F8): the call's input, its `tool_result` and the l
 stand in the transcripts of the scratch sessions whose dialogs `fixtures/claude_dialog_346.json` holds, taken out of
 them on 2026-12-16 with made-up words (`fixtures/claude_results_346.json`): a question of boxes answered, a dialog
 dismissed by Escape, and a call with previews that the tool refused. The transcript's lines here are built of
-those three fields, as Claude Code writes a call's line and its result's."""
+those three fields, as Claude Code writes a call's line and its result's.
+
+Two more results of the same question of boxes, of 2026-12-17, settle the order in which a result joins its
+labels (the audit of that day, audit-48, finding 4). The first answer was of two labels, Footer ticked before
+Header, which the order of the ticking gives and the options' order reversed gives too. One of three boxes
+ticked by the digits 2, 3 and 1 reads `Footer, Sidebar, Header`: the ticking's order, which is neither the
+options' nor its reverse. The other, ticked 3 and then 1, reads `Sidebar, Header`. Each is the result alone, with
+the note of its ticking: the call's input is taken from the result's own questions (`whole`)."""
+import itertools
 import json
 from pathlib import Path
 
@@ -22,6 +30,7 @@ from tests.test_native_answer import receipt
 pytestmark = pytest.mark.usefixtures("no_waits")
 RESULTS = json.loads((Path(__file__).parent / "fixtures" / "claude_results_346.json").read_text())
 ANSWERED, DISMISSED, REFUSED = RESULTS["answered"][0], RESULTS["rejected_by_esc"][0], RESULTS["refused_previews"][0]
+TICKED_231, TICKED_31 = RESULTS["answered"][1:]  # the results alone, of boxes ticked by the digits 2, 3, 1 and 3, 1
 CALL = "toolu_q"
 
 
@@ -44,6 +53,14 @@ def came(case: dict, *, null: bool = False) -> dict:
     return entry
 
 
+def whole(case: dict) -> dict:
+    """A capture of a result alone as one that holds its call too: the call's input is the result's own
+    questions, which the first capture shows to be the call's (below), and no word of an error, as the answered
+    call's result has none."""
+    assert set(case) == {"version", "note", "content", "toolUseResult"}
+    return {**case, "tool_input": {"questions": case["toolUseResult"]["questions"]}, "is_error": None}
+
+
 def asked_of(case: dict) -> claudenative.Asked:
     """The call as the reader reads it of a transcript that holds it pending."""
     reading = judged(prompt(), called(case))
@@ -54,7 +71,8 @@ def asked_of(case: dict) -> claudenative.Asked:
 def test_the_captures_are_of_2_1_346_and_hold_the_three_ways_a_call_ended():
     assert {case["version"] for cases in (RESULTS["answered"], RESULTS["rejected_by_esc"],
                                           RESULTS["refused_previews"]) for case in cases} == {"2.1.346"}
-    assert [len(RESULTS[kind]) for kind in ("answered", "rejected_by_esc", "refused_previews")] == [1, 1, 1]
+    # amended for audit-48's finding 4: two more answered, of the result alone
+    assert [len(RESULTS[kind]) for kind in ("answered", "rejected_by_esc", "refused_previews")] == [3, 1, 1]
     question = ANSWERED["tool_input"]["questions"][0]["question"]
     assert ANSWERED["content"] == (f'Your questions have been answered: "{question}"="Footer, Header". You can now '
                                    "continue with these answers in mind.")
@@ -115,6 +133,75 @@ def test_a_result_that_joins_the_labels_otherwise_than_the_gateway_ticked_them_c
     assert test_choice_answer.check(ctx, item, "1", "2")[0] == 202
     assert pane.keys == ["1", "2", "Down", "Down", "Down", "Down", "Enter"] and receipt(ctx)["state"] == "uncertain"
     assert pane.entries[-1]["toolUseResult"]["answers"] == {asks: "Footer, Header"}
+
+
+def test_three_boxes_ticked_2_3_1_are_joined_in_that_order_which_is_neither_the_options_nor_its_reverse():
+    case = whole(TICKED_231)
+    asked = asked_of(case)
+    (parts,) = asked.questions
+    labels = [label for label, _ in parts.options]
+    assert parts.multiple and labels == ["Header", "Footer", "Sidebar"]
+    assert case["toolUseResult"]["questions"] == ANSWERED["tool_input"]["questions"]   # the same call's question
+    said = TICKED_231["toolUseResult"]["answers"][parts.question]
+
+    def joined(*numbers: int) -> str:
+        return claudebox.joined(labels[number - 1] for number in numbers)
+
+    # Three orders that all differ here: the ticking's, the options' and the options' reversed. The first
+    # capture's two labels could not tell the first from the last.
+    assert (joined(2, 3, 1), joined(1, 2, 3), joined(3, 2, 1)) == (
+        "Footer, Sidebar, Header", "Header, Footer, Sidebar", "Sidebar, Footer, Header")
+    assert said == joined(2, 3, 1) and said not in (joined(1, 2, 3), joined(3, 2, 1))
+    assert joined(2, 1) == ANSWERED["toolUseResult"]["answers"][parts.question] == joined(*sorted((2, 1), reverse=True))
+    assert TICKED_231["content"] == (f'Your questions have been answered: "{parts.question}"="{said}". You can now '
+                                     "continue with these answers in mind.")
+    assert TICKED_231["toolUseResult"]["annotations"] == {} and "digits 2 (Footer), 3 (Sidebar), 1 (Header)" in \
+        TICKED_231["note"]
+    record = lines(prompt(), called(case), came(case))
+    assert claudenative.result_of(record, CALL) == {"answers": {parts.question: said}, "error": False}
+    # Of the six orders of the three labels the confirmation takes the ticking's and no other
+    for order in itertools.permutations((1, 2, 3)):
+        assert nativechecks._said(record, asked, joined(*order)) is (order == (2, 3, 1)), order
+    assert claudebox.joined_of(squeezed(said), parts) == said        # and a review's line of them reads in that order
+    # The fixture fleet's dialog joins as the real one did, by the same digits, its pointer left on the first row
+    dialog = choicepanes.Dialog(case["tool_input"]["questions"], 108, panes.LAYOUT_346)
+    for key in ("2", "3", "1", "Down", "Down", "Down", "Down", "Enter"):
+        dialog.key(key)
+    assert dialog.done == "submitted" and dialog.answers == TICKED_231["toolUseResult"]["answers"]
+    # The other result, of 3 and then 1: the ticking's order again, which the options' order does not give
+    later = TICKED_31["toolUseResult"]["answers"][parts.question]
+    assert whole(TICKED_31)["tool_input"] == case["tool_input"] and "digit 3 (Sidebar) then digit 1 (Header)" in \
+        TICKED_31["note"]
+    assert later == joined(3, 1) == "Sidebar, Header" != joined(1, 3)
+    again = whole(TICKED_31)
+    record = lines(prompt(), called(again), came(again))
+    assert nativechecks._said(record, asked, joined(3, 1)) is True and nativechecks._said(record, asked,
+                                                                                         joined(1, 3)) is False
+
+
+def test_the_gateways_ticking_of_the_three_is_confirmed_in_its_own_order_and_not_by_the_real_result_of_another(
+        tmp_path, monkeypatch):
+    # The executor's whole path over the call of the capture, in the fixture fleet's later dialog. An answer
+    # names its boxes in the options' order and no other (CC-179), so the gateway ticks 1, 2 and 3, and the
+    # dialog's result, joined in the order of the ticking as the real one's is, confirms it.
+    monkeypatch.setattr(test_choice_answer, "Boxes", test_claude_answer_346.Boxes)
+    case = whole(TICKED_231)
+    questions = tuple(case["tool_input"]["questions"])
+    asks = questions[0]["question"]
+    ctx, pane, item = test_choice_answer.made(tmp_path / "own", questions=questions)
+    assert test_choice_answer.check(ctx, item, "2", "3", "1")[0] == 400 and pane.keys == []
+    assert test_choice_answer.through(ctx, "1", "2", "3") == 202
+    assert pane.keys == ["1", "2", "3", "Down", "Down", "Down", "Down", "Enter"]
+    assert receipt(ctx)["state"] == "recorded"
+    assert pane.entries[-1]["toolUseResult"]["answers"] == {asks: "Header, Footer, Sidebar"}
+    # Had the dialog written the REAL result of the same three boxes ticked 2, 3 and 1, as at the terminal, the
+    # answer is not confirmed, though it names the same labels: `uncertain`, and nothing more is sent.
+    ctx, pane, item = test_choice_answer.made(tmp_path / "other", questions=questions)
+    pane.written = lambda answers: [came(case)]
+    assert test_choice_answer.check(ctx, item, "1", "2", "3")[0] == 202
+    assert pane.keys == ["1", "2", "3", "Down", "Down", "Down", "Down", "Enter"]
+    assert receipt(ctx)["state"] == "uncertain"
+    assert pane.entries[-1]["toolUseResult"]["answers"] == {asks: "Footer, Sidebar, Header"}
 
 
 @pytest.mark.parametrize("null", [False, True])
