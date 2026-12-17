@@ -113,7 +113,9 @@ polled again from the baseline it kept, every five minutes for up to a day after
 after the hour, a director's task that ran long, still joins the chat and John's message turns `replied`; a poll that
 the copy holds ends those polls as it ends a row within the hour (M22 of the whole-branch review). A poll that the
 launcher failed is made again a minute after the failure, on the monotonic clock, not at every tick, and is logged,
-`conductor.poll_failed`, once for its send for as long as its polls go on failing (CC-185).
+`conductor.poll_failed`, once for its send for as long as its polls go on failing (CC-185). After a start, a send
+of the gateway's own way whose session the catalog lacks is not polled before its host's first listing, for at most
+LISTING_WAIT_S: it would have no row to ask by, and that is no failed poll (`_awaits_listing`; CC-194).
 
 A send still read so, within its hour or held for want of a reply after it, whose session is gone from its host is
 let go (CC-185; `_session_gone`, `_let_go`): the catalog lacks the session by a listing of its host that was got, in
@@ -204,7 +206,7 @@ from agent_inbox.logrule import log_event
 from agent_inbox.model import blank_message
 from agent_inbox.notify.policy import arrive_again, level_of
 from agent_inbox.readers import forward
-from agent_inbox.readers.catalog import Session, is_positron
+from agent_inbox.readers.catalog import LIST_TIMEOUT_S, REMOTE_TIMEOUT_S, Session, is_positron
 from agent_inbox.readers.run import RunResult
 from agent_inbox.readers.scanstate import HERA
 from agent_inbox.readers.stewards import StewardFiles
@@ -257,6 +259,10 @@ _MARKED_LATE = f"CASE WHEN json_valid(baseline) THEN json_extract(baseline, '$.{
 _LET_GO = "gone"  # the state of a send's row that was let go: its session gone from its host, no reply matched (CC-185)
 _SESSION_GONE = "session_gone"  # ... and the code that its log line gives for it
 START_JUDGED_S = 300.0  # a process says what it let go of the sends it found this long after its first reading of them
+# For this long after that first reading, a send of the gateway's own way whose session the catalog lacks waits,
+# unread, for its host's first listing in this process (`_awaits_listing`; CC-194): as long as the remotes' first
+# round can take, their names' call and then each remote's.
+LISTING_WAIT_S = float(LIST_TIMEOUT_S + REMOTE_TIMEOUT_S)
 _GONE = ("stopped", "deleted", "error")  # a session no longer active, as the copy's `Live.validate` reads one
 _BEGINS = ("more", "digest")  # the sends whose reply begins the steward's chat when it has none (§7.1)
 # John's own asks, whose reply brings a chat done for now back (§7.3): the sends of these ops, and a continuation that
@@ -2235,7 +2241,10 @@ def _poll_due(ctx: Context, row: sqlite3.Row) -> bool:
     """Whether the send's row is to be polled now, on the context's monotonic clock: a `sent` row unless the launcher
     failed its last poll less than POLL_RETRY_S before (`_POLL_FAILED`); a row held for want of a reply, LATE_POLL_S
     after its last poll (`_LATE_POLLED`); and a row of the gateway's own way to a remote's session, whose poll is
-    a command over ssh, OWN_REMOTE_POLL_S after its last (`_OWN_POLLED`)."""
+    a command over ssh, OWN_REMOTE_POLL_S after its last (`_OWN_POLLED`). None of them while it waits for its
+    host's first listing after a start (`_awaits_listing`; CC-194)."""
+    if _awaits_listing(ctx, row):
+        return False
     if row["state"] == "held":
         polled = _LATE_POLLED.get(row["send_id"])
         return polled is None or ctx.clock.monotonic() - polled >= LATE_POLL_S
@@ -2247,6 +2256,29 @@ def _poll_due(ctx: Context, row: sqlite3.Row) -> bool:
         return True
     session = None if ctx.catalog is None else ctx.catalog.session(row["session_id"])
     return session is None or session.remote is None or ctx.clock.monotonic() - own >= OWN_REMOTE_POLL_S
+
+
+def _awaits_listing(ctx: Context, row: sqlite3.Row) -> bool:
+    """Whether the send's row waits, unread, for its host's first listing in this process (CC-194): a send made by
+    the gateway's own way, whose poll asks by the catalog's row of its session (`_own_poll`), while the catalog
+    lacks that session and holds no listing of its host that was got, the host unnamed there or its every listing
+    failed, for at most LISTING_WAIT_S from the process's first reading of the replies, on the monotonic clock
+    (`context.SendPolls.started`). A process has hera's listing before its loops begin, and each remote's only
+    when the catalog's first round of them ends, after the engine's first tick: a poll before it would have no
+    row to ask by, and would be taken, and logged, for one that the launcher failed, the next put off as a
+    failure's is. The host is the one that the send's chat names, else its item, as `_session_gone` reads it; a
+    send whose chat and item the store holds no more has no host whose listing could be told, and waits out the
+    bound. Nothing is kept of the wait, and nothing of the row is changed by it: the tick after the listing polls
+    it as any, and past the bound it is polled as it was before, with or without a row of its session."""
+    started = ctx.polls.started
+    if (ctx.catalog is None or started is None or ctx.clock.monotonic() - started >= LISTING_WAIT_S
+            or not _marked(row, _OWN_WAY) or ctx.catalog.session(row["session_id"]) is not None):
+        return False
+    item = get_item(ctx.db, row["chat_id"])
+    if item is None and row["item_id"] is not None:
+        item = get_item(ctx.db, row["item_id"])
+    host = None if item is None else ctx.catalog.hosts().get(item["asker"]["host"])
+    return host is None or host.listed_at is None
 
 
 async def _poll(transcripts: Transcripts, row: sqlite3.Row) -> dict:

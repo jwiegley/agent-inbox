@@ -1,5 +1,5 @@
 {
- "note": "AskUserQuestion results from mail-dev's scratch Claude Code 2.1.346 sessions of 2026-12-16 (innocuous words). The multi-select answer joins the labels in the order they were ticked (Footer was ticked first, by its digit, then Header by Space).",
+ "note": "AskUserQuestion results from mail-dev's scratch Claude Code 2.1.346 sessions of 2026-12-16 (innocuous words). The multi-select answer joins the labels in the order they were ticked (Footer was ticked first, by its digit, then Header by Space). Two more of 2026-12-17, the second and third of `answered`, are of the result alone, with the note of how each was ticked: the capture holds no input of the call and no word of an error.",
  "answered": [
   {
    "version": "2.1.346",
@@ -52,6 +52,70 @@
     ],
     "answers": {
      "Which parts should the test page include?": "Footer, Header"
+    },
+    "annotations": {}
+   }
+  },
+  {
+   "version": "2.1.346",
+   "note": "mail-dev's scratch session 2026-12-17: multi-select of three, ticked by digits 2 (Footer), 3 (Sidebar), 1 (Header), then Submit; tick order, ascending and descending all differ here",
+   "content": "Your questions have been answered: \"Which parts should the test page include?\"=\"Footer, Sidebar, Header\". You can now continue with these answers in mind.",
+   "toolUseResult": {
+    "questions": [
+     {
+      "question": "Which parts should the test page include?",
+      "header": "Parts",
+      "options": [
+       {
+        "label": "Header",
+        "description": "A title bar"
+       },
+       {
+        "label": "Footer",
+        "description": "Links and date"
+       },
+       {
+        "label": "Sidebar",
+        "description": "A menu on the left"
+       }
+      ],
+      "multiSelect": true
+     }
+    ],
+    "answers": {
+     "Which parts should the test page include?": "Footer, Sidebar, Header"
+    },
+    "annotations": {}
+   }
+  },
+  {
+   "version": "2.1.346",
+   "note": "mail-dev's scratch session 2026-12-17: multi-select of three, ticked by digit 3 (Sidebar) then digit 1 (Header), then Submit; the screen before Submit is tick-3-then-1.txt",
+   "content": "Your questions have been answered: \"Which parts should the test page include?\"=\"Sidebar, Header\". You can now continue with these answers in mind.",
+   "toolUseResult": {
+    "questions": [
+     {
+      "question": "Which parts should the test page include?",
+      "header": "Parts",
+      "options": [
+       {
+        "label": "Header",
+        "description": "A title bar"
+       },
+       {
+        "label": "Footer",
+        "description": "Links and date"
+       },
+       {
+        "label": "Sidebar",
+        "description": "A menu on the left"
+       }
+      ],
+      "multiSelect": true
+     }
+    ],
+    "answers": {
+     "Which parts should the test page include?": "Sidebar, Header"
     },
     "annotations": {}
    }

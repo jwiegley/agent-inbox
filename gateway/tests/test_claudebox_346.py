@@ -24,7 +24,7 @@ from agent_inbox.devfleet import choicepanes, panes
 from agent_inbox.executors import claudebox, nativechecks, nativeform
 from agent_inbox.executors.claudebox import (ACTION, asked_on, asks, fits, fits_checks, headed, read_box, read_tabs,
                                              reviewed, shown_tab)
-from agent_inbox.executors.pibox import squeezed
+from agent_inbox.executors.pibox import cells, squeezed
 from agent_inbox.readers.claudenative import Asked, Question
 from tests import claudeboxes
 
@@ -262,6 +262,45 @@ def test_a_label_too_long_for_its_row_is_its_options_all_the_same_and_says_that_
     earlier = claudeboxes.dialog(WAY.question, WAY.header, list(WAY.options), width=WIDTH)
     old = read_box([*earlier[:6], "     " + "x" * (WIDTH - 5), "     more of it", *earlier[6:]])
     assert old.rows[0].whole and asked_on(old).options[0] == ("Keep", "x" * (WIDTH - 5) + " more of it The old layout")
+
+
+def test_a_rows_line_is_full_by_its_cells_where_it_holds_characters_two_cells_wide():
+    # A terminal wraps by cells, and a capture gives a character of two cells once (`pibox.cells`; the audit of
+    # 2026-12-17, finding 2): a row's line with such characters is shorter in characters than it is wide. The
+    # capture's own row, full to the edge, with letters of its label made characters as wide as they were.
+    lines = screen("paragraphs-long-label")
+    page, rocket = "\u9801", "\U0001F680"                            # each two cells: a CJK character, an emoji
+    assert (cells(page), cells(rocket), cells(lines[7]), len(lines[8].split()[0])) == (2, 2, WIDTH - 3, 2)
+
+    def wide(count: int, character: str = page) -> str:
+        """The row's line with the first `count` pairs of the letters of `footer` each one `character`."""
+        made = lines[7].replace("footer", character * count + "footer"[2 * count:])
+        assert (cells(made), len(made)) == (WIDTH - 3, WIDTH - 3 - count)   # as wide as ever, in fewer characters
+        return made
+
+    def whole(row: str, under: str = lines[8]) -> bool:
+        return read_box([*lines[:7], row, under, *lines[9:]]).rows[0].whole
+
+    # However many of them it holds, the line is full, and the label may go on under it: by its characters the
+    # line of three or more had room for the two letters of the word under it, and read as the label whole
+    for count in (1, 2, 3):
+        assert whole(wide(count)) is False, count
+    assert whole(wide(3, rocket)) is False
+    assert whole(lines[7].replace("footer", page * 3).replace("page", page * 2)) is False
+    full = [*lines[:7], wide(3), *lines[8:]]
+    assert asked_on(read_box(full)) is None                          # so no question is made of the screen alone
+    label = LABEL.replace("footer", page * 3)                        # and the row is its option's all the same
+    assert fits(read_box(full), dataclasses.replace(PARAGRAPHS, options=((label, "The footer grows"),
+                                                                         PARAGRAPHS.options[1]))) is None
+    # The edge is the same cell with them as without: the word had room in a line of 102 cells and not of 103
+    for cut, known in ((3, True), (2, False), (1, False)):
+        assert cells(wide(3)[:-cut]) == WIDTH - 3 - cut and whole(wide(3)[:-cut]) == known, cut
+    # And the word under the row is as wide as its cells: one of two characters and four cells needs four
+    under = lines[8].replace("in", page * 2, 1)
+    assert under.split()[0] == page * 2 and len(under) == len(lines[8])
+    for cut, known in ((100, True), (101, False), (102, False)):
+        assert whole(lines[7][:cut], under) == known, cut
+    assert whole(lines[7][:102]) and whole(lines[7][:101], under.replace(page * 2, page, 1))  # two cells, as `in`
 
 
 def test_the_drawings_of_the_paragraphs_and_of_the_long_label_are_the_real_ones_line_for_line():
