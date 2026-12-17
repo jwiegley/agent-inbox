@@ -27,8 +27,12 @@ number. While the pointer is on `Chat about this` the list keeps its mark on the
 pointer is then that row's alone. Only the column of the list is read: what the box holds is not.
 
 A dialog of several questions, and one whose question takes several choices, have another header, a row of tabs
-between arrows that ends in `Submit`, and are not read: each is answered at the terminal. Nor is the review of
-answers that such a dialog ends with, nor a dialog whose top or foot is off the screen.
+between arrows that ends in `Submit`. Neither is a dialog of one question, and `read_box` gives None for each;
+they are read by `read_tabs` ("A dialog of several questions", C8.18, and "A question that takes several
+options", CC-179, below): the line of tabs, and under it the tab that is shown, as the dialog of one question or
+as the dialog of boxes, or the review of answers that such a dialog ends with. A dialog whose top or foot is off
+the screen is read by neither: with its line of tabs still on the screen, `read_tabs` gives that line and
+nothing under it.
 
 **A digit is never sent to this dialog.** In it a digit chooses its option AND submits, at once, so no key that
 moves the pointer could be told from one that answers. The pointer is moved with Down and Up, which submit nothing.

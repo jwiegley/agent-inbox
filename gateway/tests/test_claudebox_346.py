@@ -28,7 +28,10 @@ from tests import claudeboxes
 SCREENS = json.loads((Path(__file__).parent / "fixtures" / "claude_dialog_346.json").read_text())
 WIDTH = 108  # the pane's, in every capture
 RULE = "\u2500" * WIDTH
-# The calls that the captures show, as the session was asked to make them.
+# The calls that the captures show, as the session was asked to make them. PLAN's question was asked for as two
+# paragraphs, and the scratch session's model ran them together with nothing between (`entirely.Which`): it is
+# ONE paragraph that wraps, and the capture `single-long` proves the wrapping of a question and no more. The
+# question of two paragraphs, with the bar alone between them, is PARAGRAPHS', in `paragraphs-long-label`.
 PLAN = Question(
     "We have two ways to finish the test page. The first keeps the old layout and adds a footer with the date, the "
     "time, the author and a long list of links to every earlier test page in the series, so that a reader can walk "
@@ -113,6 +116,9 @@ def test_the_dialog_of_one_question_is_read_with_its_wrapped_question_and_descri
     assert fits(box, dataclasses.replace(PLAN, options=PLAN.options[:1])) == "options"
 
 
+    # its question is ONE paragraph, the two that were asked for run together: no line holds the bar alone
+    assert "entirely.Which" in PLAN.question and "  \u2502" not in screen("single-long")
+    assert "  \u2502" in screen("paragraphs-long-label")              # as the capture of two paragraphs has one
 def test_the_header_is_the_one_that_2_1_346_draws_and_stands_under_a_rule():
     lines = screen("single-long")
     assert lines[0] == RULE and lines[1] == "  Ask \u00b7 Plan" and lines[2] == ""
