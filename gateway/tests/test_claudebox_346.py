@@ -116,13 +116,13 @@ def test_the_dialog_of_one_question_is_read_with_its_wrapped_question_and_descri
     assert fits(box, PLAN) is None and box.highlighted() == 1
     assert asked_on(box) == PLAN and fits(box, asked_on(box)) is None    # as a reader with no call reads it
     assert read_tabs(screen("single-long")) is None                  # and it is no dialog of several, nor of boxes
+    # its question is ONE paragraph, the two that were asked for run together: no line holds the bar alone
+    assert "entirely.Which" in PLAN.question and "  \u2502" not in screen("single-long")
+    assert "  \u2502" in screen("paragraphs-long-label")              # as the capture of two paragraphs has one
     assert fits(box, dataclasses.replace(PLAN, header="Other")) == "question"
     assert fits(box, dataclasses.replace(PLAN, options=PLAN.options[:1])) == "options"
 
 
-    # its question is ONE paragraph, the two that were asked for run together: no line holds the bar alone
-    assert "entirely.Which" in PLAN.question and "  \u2502" not in screen("single-long")
-    assert "  \u2502" in screen("paragraphs-long-label")              # as the capture of two paragraphs has one
 def test_the_header_is_the_one_that_2_1_346_draws_and_stands_under_a_rule():
     lines = screen("single-long")
     assert lines[0] == RULE and lines[1] == "  Ask \u00b7 Plan" and lines[2] == ""
@@ -331,8 +331,25 @@ def test_a_call_with_previews_is_refused_by_the_tool_and_no_dialog_with_previews
     tabs = held("form-q1")
     boxed = [*tabs[:4], tabs[4].ljust(34) + "\u250c" + "\u2500" * 42 + "\u2510", *tabs[5:]]
     assert read_tabs(tabs).box is not None and read_tabs(boxed).box is None
+    # nor the boxes of a question that takes several, under its header or under a line of tabs
+    def no_tab(lines):
+        return (read_tabs(lines).checks, read_tabs(lines).box) == (None, None)
+    for name, read in (("multi", lambda lines: read_tabs(lines) is None), ("form-multi-q1", no_tab)):
+        boxes = held(name)
+        boxed = [*boxes[:4], boxes[4].ljust(34) + "\u250c" + "\u2500" * 42 + "\u2510", *boxes[5:]]
+        assert read_tabs(boxes).checks is not None and read(boxed) and read_box(boxed) is None, name
+    # The record's side: a call that gives its options previews is not the call of a dialog drawn without them,
+    # whatever layout drew it, so that no key would go to the dialog of such a call were one ever pending
     with_previews = dataclasses.replace(PLAN, previews=("x = 1", "y = 2"))
-    assert fits(read_box(plain), with_previews) == "options"         # nor is a plain dialog that of such a call
+    assert fits(read_box(plain), PLAN) is None and fits(read_box(plain), with_previews) == "options"
+    assert fits(read_box(plain), dataclasses.replace(PLAN, previews=(None, "y = 2"))) == "options"   # one of them
+    tab = dataclasses.replace(read_tabs(tabs).box, header="Color")
+    assert fits(tab, COLOR) is None and fits(tab, dataclasses.replace(COLOR, previews=("a", "b", "c"))) == "options"
+    assert shown_tab(read_tabs(tabs), (dataclasses.replace(COLOR, previews=("a", "b", "c")), SIZE, SHAPE)) is None
+    # The earlier layout's dialog with previews is read as before, and is its call's
+    old = read_box(claudeboxes.preview_dialog(PLAN.question, PLAN.header, list(PLAN.options), ["x = 1", "y = 2"],
+                                              width=WIDTH))
+    assert old.preview and fits(old, with_previews) is None and fits(old, PLAN) == "options"
 
 
 # A dialog of several questions.
@@ -656,6 +673,40 @@ def test_the_earlier_dialog_is_read_as_before_beside_the_later_one():
     assert read_box(mixed) is None
     mixed = [earlier[0], earlier[1], *later[2:]]
     assert read_box(mixed) is None
+
+
+def test_a_screen_that_mixes_the_two_layouts_under_a_line_of_tabs_is_read_as_neither():
+    def nothing(lines):
+        tabs = read_tabs(lines)                                      # the line of tabs, and nothing under it
+        return tabs is not None and (tabs.box, tabs.checks, tabs.review, tabs.submit) == (None, None, None, None)
+    earlier_form = [(one.question, one.header, list(one.options), []) for one in FORM]
+    later_form = [drawable(one) for one in FORM]
+    earlier = claudeboxes.tabbed(earlier_form, [False] * 3, 0, width=WIDTH)
+    later = claudeboxes.tabbed_346(later_form, [False] * 3, 0, width=WIDTH)
+    assert shown_tab(read_tabs(earlier), FORM) == 0 and shown_tab(read_tabs(later), FORM) == 0
+    assert read_tabs(earlier).box.chat == 5 and read_tabs(later).box.chat is None
+    assert nothing([later[0], later[1], *earlier[2:]])               # 2.1.346's line of tabs over 2.1.329's tab
+    assert nothing([earlier[0], earlier[1], *later[2:]])             # and the other way about
+    # the two reviews
+    earlier_review = claudeboxes.review(earlier_form, [True] * 3, ["Red", "Small", "Circle"], width=WIDTH)
+    later_review = held("form-review-answered")
+    assert reviewed(read_tabs(earlier_review), FORM) == reviewed(read_tabs(later_review), FORM) == (
+        "Red", "Small", "Circle")
+    assert nothing([later_review[0], later_review[1], *earlier_review[2:]])
+    assert nothing([earlier_review[0], earlier_review[1], *later_review[2:]])
+    # and the two dialogs of boxes, under a line of tabs and under 2.1.346's header of one question
+    old_boxes, new_boxes = fleets(*MIXED, layout=panes.LAYOUT_329)[1], held("form-multi-q1")
+    assert read_tabs(old_boxes).checks.chat == 5 and read_tabs(new_boxes).checks.chat is None
+    assert nothing([new_boxes[0], new_boxes[1], *old_boxes[2:]])
+    assert nothing([old_boxes[0], old_boxes[1], *new_boxes[2:]])
+    one_old, one_new = fleets(PARTS, layout=panes.LAYOUT_329)[1], held("multi")
+    assert read_tabs(one_old).checks is not None and read_tabs(one_new).checks.submits
+    assert read_tabs([one_new[0], one_new[1], *one_old[2:]]) is None   # that header over anything but its own boxes
+    assert nothing([one_old[0], one_old[1], *one_new[2:]])
+    # a screen that holds both shows the one that stands last, which is the live one
+    assert read_tabs([*earlier, "", *later]).box.chat is None and read_tabs([*later, "", *earlier]).box.chat == 5
+    assert read_box([later[0], later[1], *earlier[2:]]) is None
+    assert read_box([earlier[0], earlier[1], *later[2:]]) is None
 
 
 @pytest.mark.parametrize("name", sorted(SCREENS))

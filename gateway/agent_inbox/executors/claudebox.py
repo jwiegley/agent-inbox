@@ -693,10 +693,13 @@ def _checks(under: list[str], layout: _Layout = _UNTIL_336) -> Checks | None:
     and the foot. None where it cannot be read as one: a line in no form of its own, a number out of its order,
     fewer than two options, no foot. As `layout` has it for 2.1.346: the lines without their indent, under the
     header where the dialog is of one question, no blank line under the question, and under the row with no
-    number a blank line and the foot, with no rule and no `Chat about this`."""
+    number a blank line and the foot, with no rule and no `Chat about this`; and none with a preview's box
+    beside its first row, which no dialog that 2.1.346 draws has (`_dialog`)."""
     asked = _asked_of(under, layout)
     if asked is None:
         return None
+    if not layout.chat and BOX_TOP in "".join(under[asked[2]:asked[2] + 1]):
+        return None  # options with previews: no later form is known, and the tool refuses the call
     lines = iter(under[asked[2]:])
     found: list[list] = []  # each [number, squeezed text, checked, selected, the row's own words]
     action = None

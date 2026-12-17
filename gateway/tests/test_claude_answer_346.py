@@ -675,6 +675,34 @@ def test_a_label_that_may_go_on_under_its_row_is_no_question_read_from_the_scree
     assert pane.entries[-1]["toolUseResult"]["answers"] == {question["question"]: LABEL}
 
 
+def test_no_key_goes_to_a_later_dialog_of_a_call_with_previews_or_to_one_that_shows_a_previews_box(tmp_path):
+    # The tool of 2.1.346 refuses a call with previews (`preview-rejected`), so no session that draws the later
+    # dialog has one pending. Were one pending over the later dialog, which shows no preview, the dialog would
+    # not be its call's (`claudebox.fits`), and no key would be sent.
+    ctx, pane, item = test_claude_answer.made(tmp_path / "call", question=test_claude_answer.SKETCHED)
+    box = claudebox.read_box(pane.shown())
+    assert (box.chat, box.preview) == (None, False) and "Previews" in item["context"]
+    assert answer(ctx, item, "2")[0] == 202
+    test_claude_answer.stopped(ctx, pane, "other_box")
+    # And a plain call whose later dialog showed a preview's box beside its first row, as the earlier dialog
+    # drew one: no dialog that is read at all
+    ctx, pane, item = test_claude_answer.made(tmp_path / "box")
+    whole = pane.shown()[3:-1]
+    row = next(at for at, line in enumerate(whole) if line.startswith("  \u276f 1. "))
+    pane.drawn = [*whole[:row], whole[row].ljust(34) + "\u250c" + "\u2500" * 42 + "\u2510", *whole[row + 1:]]
+    assert claudebox.read_box(whole) is not None and claudebox.read_box(pane.drawn) is None
+    assert answer(ctx, item, "2")[0] == 202
+    test_claude_answer.stopped(ctx, pane, "no_box")
+    # nor the later dialog of boxes with such a box
+    ctx, pane, item = test_choice_answer.made(tmp_path / "boxes")
+    whole = pane.dialog.lines()
+    row = next(at for at, line in enumerate(whole) if line.startswith("  \u276f 1. [ ] "))
+    pane.drawn = [*whole[:row], whole[row].ljust(60) + "\u250c" + "\u2500" * 42 + "\u2510", *whole[row + 1:]]
+    assert claudebox.read_tabs(whole).checks is not None and claudebox.read_tabs(pane.drawn) is None
+    assert test_choice_answer.check(ctx, item, "1", "3")[0] == 202
+    test_choice_answer.stopped(ctx, pane, "no_box")
+
+
 def test_a_code_mode_sessions_later_dialog_is_read_from_the_screen_and_answered_there(tmp_path):
     ctx, pane = test_code_mode.made(tmp_path)
     assert pane.shown()[4] == "  Ask \u00b7 Store"
