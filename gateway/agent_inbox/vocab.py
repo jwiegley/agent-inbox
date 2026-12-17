@@ -542,14 +542,15 @@ REPLACEMENTS: dict[str, str] = {
 AUTOMATION_LINES: tuple[str, str] = ("Not sent: hera did not answer", "Not sent: hera refused the answer")
 
 # C11.11, the lines of a notification the gateway posts (C7.2), in the table's row order, each row's lines in the
-# row's own order: the title's kind label; the title, with and without the asker's title, the second and the fourth
+# row's own order: the title's kind label, the fifth for a session's question that lists no option (CC-203); the
+# title, with and without the asker's title, the second and the fourth
 # for a risky or protected item; an option of the body's options line, the second for the recommended one; the body's
 # default line; a Positron item's body; the body of an item that does not fit; an answer button, the third and the
 # fourth for the recommended option; the other buttons; the summary's title; the summary's body, the first two when
 # all its items are on one host and none is Positron's; and the body of a web push test (C7.10), whose title is the
 # summary's.
 NOTIFICATION: dict[str, tuple[str, ...]] = {
-    "kind": ("POLL", "YES/NO", "CHAT", "NOTICE"),
+    "kind": ("POLL", "YES/NO", "CHAT", "NOTICE", "ASK"),
     "title": ("{kind} · {title} · {host}", "{kind} ! · {title} · {host}", "{kind} · {host}", "{kind} ! · {host}"),
     "option": ("{key} {label}", "★{key} {label}"),
     "default": ("Default by {by}: {default}", "Default: {default}", "Deadline {time}",
@@ -575,6 +576,9 @@ PHONE_REVOKED: dict[str, str] = {
 }
 # C11.11's first row by the item's kind: the `{kind}` of a notification's title.
 KIND_LABELS: dict[str, str] = {"poll": "POLL", "yesno": "YES/NO", "chat": "CHAT", "notice": "NOTICE"}
+# And in the kind's place for a session's own question that lists no option, a poll by its kind and no poll to John
+# (`model.asks_for_words`; CC-197, CC-203; John's J236): the word that the web page tags its row with.
+ASK_LABEL = "ASK"
 
 # The causes of a breaker's trip, the `{cause}` of its notice (C11.8's `breaker`): the last, `ha-refused`, is the
 # notification answer intake's (C7.7).

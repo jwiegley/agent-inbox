@@ -9,7 +9,7 @@ import pytest
 
 from agent_inbox import ids
 from agent_inbox.devfleet import hapackage
-from agent_inbox.model import option
+from agent_inbox.model import asks_for_words, option
 from agent_inbox.notify import compose
 from agent_inbox.notify.compose import buttons_served, carries_nonce, compose_clear, encode, fits
 from agent_inbox.vocab import positron_line
@@ -416,6 +416,82 @@ def test_a_host_that_cannot_stand_in_a_title_gives_the_kind_alone_with_later_and
     assert hapackage.problems(json.loads(encode(made))) == []
     replaced = compose_replacement(item, "Not sent", key=KEY)          # a replacement's title is the same one
     assert replaced["title"] == kind and hapackage.problems(json.loads(encode(replaced))) == []
+
+
+# A session's own question that lists no option: `ASK`, as the web page tags its row (CC-197, CC-203; J236).
+
+def asks(**over):
+    """D1's item as a session's own question that lists no option: a `page:` item that names its call."""
+    return D1(**{"id": "page:" + "e6" * 16, "options": [],
+                 "native": {**D1()["native"], "router_id": None, "tool_use_id": "call_1"}, **over})
+
+
+def test_a_sessions_question_that_lists_no_option_is_titled_ask_and_no_poll():
+    from agent_inbox.vocab import ASK_LABEL, KIND_LABELS
+    assert ASK_LABEL == "ASK" and ASK_LABEL not in KIND_LABELS.values()
+    assert asks_for_words(asks()) and not asks_for_words(D1())
+    assert not asks_for_words({"kind": "poll", "id": "page:" + "e6" * 16})   # an item that lacks a key is none
+    made = body(asks())
+    assert made["title"] == "ASK · ares-pipeline · hera" and hapackage.problems(json.loads(encode(made))) == []
+    assert made["body"].split("\n")[0] == D1()["ask"] and " · " not in made["body"]    # and no line of options
+    assert body(asks(kind="yesno"))["title"] == "ASK · ares-pipeline · hera"           # a yes/no by its kind, the same
+    assert body(asks(risk=RISKY))["title"] == "ASK ! · ares-pipeline · hera"
+    assert body(asks(asker={**D1()["asker"], "title": None}))["title"] == "ASK · hera"
+    assert body(asks(risk=RISKY, asker={**D1()["asker"], "title": "t" * 90}))["title"] == "ASK ! · hera"
+    # Its close's line stands under the same title: a closed item is tagged as its card was, and has no Reply
+    closed = asks(state="answered", stream=None, escapes={**D1()["escapes"], "reply": None})
+    assert compose_replacement(closed, "Not sent", key=KEY)["title"] == "ASK · ares-pipeline · hera"
+
+
+def test_the_word_ask_is_fitted_to_the_title_as_a_kinds_word_is():
+    untitled = {**D1()["asker"], "title": None}
+    edge = body(asks(asker={**untitled, "host": "h" * 94}))                            # `ASK · ` and 94 are 100
+    assert edge["title"] == "ASK · " + "h" * 94 and len(edge["title"]) == 100
+    assert body(D1(asker={**untitled, "host": "h" * 94}))["title"] == "POLL"           # where a poll's is 101
+    alone = body(asks(asker={**untitled, "host": "h" * 95}))                           # no host that fits: the word alone
+    assert alone["title"] == "ASK" and shown(alone) == [LATER, OPEN]
+    assert hapackage.problems(json.loads(encode(alone))) == []
+
+
+def test_a_positron_question_of_no_option_keeps_its_empty_title_and_its_fixed_line():
+    made = body(asks(positron=True))
+    assert (made["title"], made["body"]) == ("", "Positron item") and "ASK" not in encode(made).decode()
+    closed = asks(positron=True, state="resolved_elsewhere", stream=None,
+                  reason={"code": "answered_in_pane", "text": "Answered at the terminal", "at": "2026-11-07T22:21:00.000Z"})
+    replaced = compose_replacement(closed, replacement_text(closed, "withdrawn", TZ), key=KEY)
+    assert replaced["title"] == "" and "ASK" not in encode(replaced).decode()
+
+
+NOT_ASKS = [({"id": "qna:2b3b5c56de32"}, "POLL"), ({"id": "ask:2b3b5c56de32"}, "POLL"),
+            ({"options": D1()["options"]}, "POLL"),
+            ({"native": {**D1()["native"], "tool_use_id": None}}, "POLL"),
+            ({"native": {**D1()["native"], "tool_use_id": "broker:call_1"}}, "POLL"),
+            ({"direct": {"spec": {}}}, "POLL"), ({"form": {"step": 1, "steps": 2}}, "POLL"),
+            ({"marks": {**D1()["marks"], "needs_pane": "Answer at the terminal"}}, "POLL"),
+            ({"kind": "chat"}, "CHAT"), ({"kind": "notice"}, "NOTICE")]
+
+
+@pytest.mark.parametrize("over, kind", NOT_ASKS, ids=[", ".join(over) + ": " + str(next(iter(over.values())))[:24]
+                                                      for over, _ in NOT_ASKS])
+def test_only_a_sessions_own_question_with_no_option_form_or_mark_is_titled_ask(over, kind):
+    item = asks(**over)
+    assert not asks_for_words(item)
+    assert compose.compose_replacement(item, "Not sent", key=KEY, origin=ORIGIN)["title"] == f"{kind} · ares-pipeline · hera"
+
+
+def test_the_shapers_own_item_of_a_question_with_no_option_is_one_that_asks_for_words():
+    from agent_inbox.readers.pinative import Asked
+    from agent_inbox.shape.piask import shape_pi_ask
+    from tests.helpers import CTX_NOW
+    from tests.test_piasks import PI
+    several = (("SQLite", None), ("Postgres", None))
+    shaped = [shape_pi_ask(PI, Asked("call_1", None, "Which store?", None, options), positron_hosts=(),
+                           first_seen=CTX_NOW) for options in ((), several)]
+    assert [(one["kind"], asks_for_words(one), compose._kind(one)) for one in shaped] == [
+        ("poll", True, "ASK"), ("poll", False, "POLL")]
+    at_editor = shape_pi_ask(PI, Asked("call_1", None, "Which store?", None, several, editor="empty"),
+                             positron_hosts=(), first_seen=CTX_NOW)
+    assert at_editor["options_via"] == "native-text" and compose._kind(at_editor) == "POLL"   # its options are live
 
 
 def test_a_host_of_the_titles_last_character_keeps_its_title_and_its_buttons():

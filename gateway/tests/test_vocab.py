@@ -13,8 +13,8 @@ from agent_inbox.shape.pages import shape_pipe
 from agent_inbox.vocab import (REFUSALS, RECEIPTS, GatewayError, error_body, line,
                                already_answered_line, CONTROL_EFFECTS,
                                DELIVERY, NOTICE_ASKS, NOTICE_ASKS_ONE, REASONS, REPLY_MOST, SENDING_LINE,
-                               AUTOMATION_LINES, BREAKER_CAUSES, HA_REFUSED_WORDS, KIND_LABELS, NOTIFICATION,
-                               REPLACEMENTS)
+                               ASK_LABEL, AUTOMATION_LINES, BREAKER_CAUSES, HA_REFUSED_WORDS, KIND_LABELS,
+                               NOTIFICATION, REPLACEMENTS)
 
 TZ = "America/Los_Angeles"
 
@@ -638,7 +638,8 @@ def test_notification_lines_are_c11_11_row_for_row():
     assert [tuple(quoted(row[1])) for row in rows] == list(NOTIFICATION.values())
     assert list(NOTIFICATION) == ["kind", "title", "option", "default", "positron", "unfit", "answer", "button",
                                   "summary_title", "summary", "push_test"]
-    assert NOTIFICATION["kind"] == tuple(KIND_LABELS.values()) == ("POLL", "YES/NO", "CHAT", "NOTICE")
+    assert tuple(KIND_LABELS.values()) == ("POLL", "YES/NO", "CHAT", "NOTICE") and ASK_LABEL == "ASK"
+    assert NOTIFICATION["kind"] == (*KIND_LABELS.values(), ASK_LABEL)   # the fifth is no kind's: CC-197, CC-203
     assert NOTIFICATION["title"] == ("{kind} · {title} · {host}", "{kind} ! · {title} · {host}", "{kind} · {host}",
                                      "{kind} ! · {host}")
     assert NOTIFICATION["default"] == ("Default by {by}: {default}", "Default: {default}", "Deadline {time}",

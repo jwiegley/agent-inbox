@@ -131,6 +131,22 @@ def test_a_decision_counts_once_at_its_first_acceptance_and_only_where_it_is_to_
     assert meta_get(ctx.db, "ha_day") == json.dumps({"day": "2026-11-07", "n": 1})
 
 
+def test_a_sessions_question_that_lists_no_option_reaches_the_phone_as_ask_and_no_poll(tmp_path):   # CC-197, CC-203
+    ctx, _, (mac,) = push_ctx(tmp_path)
+    asked = poll(ctx, item_id="page:" + "e6" * 16, options=[],
+                 native={**D1["native"], "router_id": None, "tool_use_id": "call_1"})
+    listed = poll(ctx)                                      # D1 itself, which lists its options
+    for item in (asked, listed):
+        send(ctx, mac, item["tag"], level="active")
+    run(ctx.notifier.push.pump(CTX_NOW))
+    leave(ctx, asked["id"])                                 # answered in its pane: its close's line, the same title
+    send(ctx, mac, asked["tag"], "replacement", line={"code": "withdrawn", "args": {}})
+    run(ctx.notifier.push.pump(CTX_NOW))
+    assert [(payload["kind"], payload["title"]) for _, payload in pushes(ctx)] == [
+        ("item", "ASK · ares-pipeline · hera"), ("item", "POLL · ares-pipeline · hera"),
+        ("replacement", "ASK · ares-pipeline · hera")]
+
+
 def test_a_positron_items_payload_says_only_positron_item_and_no_payload_holds_its_words(tmp_path):   # Review Focus 1
     ctx, _, (mac,) = push_ctx(tmp_path)
     words = ("Rotate the staging key", "vault-rotation", "keyhost-9", "Rotate now", "Leave it")

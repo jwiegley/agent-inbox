@@ -7058,77 +7058,166 @@ own, held by `src/core/stream/stable.ts` (`StableStream`) and its tests,
   | `aQuestionWhoseAnswerWasNotDeliveredComesBackSaysWhyAndTakesANewAnswer` | dev-ask asks with three options and the fleet ends the next tap not delivered: his answer by the row's button, the row gone at his press, the strip's `Answered` with its Undo; then hera's line on the strip and the same item's row back, last in the list under NEW, no row that stood moved, no notice; the row's line of why and what he had answered, its three options live; the same line at its screen's head; answered again with the fleet's word plain, `Answered` and then `Recorded`, the row gone and still gone a round later; hera's two answers 202 |
   | `theWordsOfAnAnswerThatWasNotDeliveredStandInTheFieldOfTheQuestionThatCameBack` | dev-ask asks with no options and the fleet ends the next answer not delivered: his words by the field's Send, `Replied \u00B7 dev-ask` with its Undo, then hera's line; the row back with `Your answer: (text)`; Reply opens the item with the field holding the focus and his words in it, as hera serves them, the head saying why, no line under the field; sent again with the fleet's word plain: `Replied`, then `Recorded`, the row gone; two Replies, both 202, both his words |
   | `aReplyThatMeetsACallThatIsOverKeepsHisWordsForTheQuestionTheSessionAsksAgain` | his words typed in the field, then `pi-ask --end` and `pi-ask`, then Send: hera's line `That question changed or was answered locally. No input sent.` on the strip; the new call's row on the list; Reply opens it with the field holding the focus, his words in it and hera's line under them; Send: `Replied`, then `Recorded`, the row gone; two Replies, both his words |
-- **A box at its typed answer is answered in words** (CC-168). hera's
-  reader now looks at the pane of a session's own question, and the same
-  item changes between three faces as the box does, a round after it.
-  *At its list*: the options enabled and the Reply on; the row is any
-  question's. *At its editor of a typed answer, empty*: no list stands
-  to choose from, so every option is disabled with her one reason, `The
-  box is at its typed answer: reply in words`, and the Reply is on, via
-  `native-text`; no mark. *Its editor holding words*: every option and
-  the Reply disabled with `Something is typed in the question's box:
-  answer at the terminal`; no mark. Each is a row, since none has a mark
+- **A box at its typed answer is answered by a tap or in words**
+  (CC-168, CC-196; John's J237). hera's reader looks at the pane of a
+  session's own question, and the same item changes between three faces
+  as the box does, a round after it. *At its list*: the options enabled
+  and the Reply on; the row is any question's. *At its editor of a typed
+  answer, empty*: no list stands to choose from, and since CC-196 hera
+  types the label of the option he taps as his answer (J237 of
+  2026-12-17: "Yes, send the label as text"). Each option whose label
+  she types stays enabled, the item carries `options_via` `native-text`,
+  a key that no other item has, and the Reply is on, via `native-text`;
+  no mark. An option whose label she does not type is disabled with her
+  one reason, `The box is at its typed answer: reply in words`. *Its
+  editor holding words*: every option and the Reply disabled with
+  `Something is typed in the question's box: answer at the terminal`,
+  and no `options_via`; no mark. Each is a row, since none has a mark
   for its terminal (J189: he asked to see the questions a session stands
   still on).
-  The page's rule for a question that only his words answer,
-  `takesWords` of `src/core/item/replyText.ts`, is now of a question
-  with no option he can choose: none at all, or every one disabled, and
-  a Reply that hera types. So the row of a box at its editor lists its
-  options in words, each label whole, under hera's reason said once (the
-  row's rule for options it has no button for, as before), and offers
-  Reply as its first act, at its end, on its leading edge and in its
-  menu, and R on the selected row, exactly as the row of a question with
-  no option does, and has the same mark, `type an answer`; no option's
-  button, key or swipe answers it. Its screen shows the options where an
-  options bar has them, readable and none to press, their one reason
-  once under them and under none of them (`oneReason` of
-  `src/core/item/answerBar.ts`), and under that the field of his answer
-  with its line and its Send, the one control that answers (the lead's
-  ruling of 2026-12-08; `Words` of `src/ui/item/AnswerBar.tsx`). The
-  options stand where the list's face had them, the offline line's room
-  kept over them, so that a box that goes to its editor while its screen
-  is shown moves no option. His words go by the field's Send, and
-  hera types them into the box's editor. The row of a box whose editor
-  holds words is the question, its options listed under hera's reason,
-  which says where it is answered, and Open and Mark read: no Reply, and
-  nothing of it disabled; its screen draws the options as it draws any
-  that cannot be pressed, with the Terminal view at its head.
-  *The change between faces.* The list keeps its own rules through it
-  (`src/core/stream/stable.ts`; J117): a row that offered answers and
-  offers otherwise is drawn as it was where it stood, a row of what was
-  that takes no press, with `Changed: see the end`, and the question's
-  new form comes at the list's end; under a pointer at rest the same
-  control with the same words stands at the same place in every frame.
-  Where no pointer rests the row of what was leaves by itself, moving no
-  row above it. *A tap that crosses the change*, aimed at an option of a
-  box that has just gone to its editor, is taken by hera and not
-  delivered; the strip says her line and the question comes back with
-  it, `Not delivered: the box is at its typed answer; reply in words
-  \u00B7 Your answer: 1 \u00B7 ...`, its options listed and Reply as its act (the
-  bullet above). A tap on a row whose item hera has already served
-  otherwise is refused at the call in her own words (since b7b75d6d the
-  option's own reason, `The box is at its typed answer: reply in
-  words.`), and the row is then drawn of the item as it stands; the page
-  puts no words of its own in place of hers.
-  Held by `test/core/item/replyText.test.ts`,
+  *The empty editor, its options live.* `options_via` is read where it
+  is sent (`src/core/wire/item.ts`), and a value of it that this build
+  does not know is one that it does not understand, as an unknown
+  `select` is. `tapsAreTyped` of `src/core/item/replyText.ts` says
+  whether a tap on an option is sent as his typed answer: hera says
+  `native-text`, and an option is there for him to tap. Such an item is
+  no question that only his words answer (`takesWords`, below). Its row
+  is as it was at the list: tagged `POLL`, its options its buttons, no
+  option listed in words, no mark `type an answer`, nothing disabled.
+  Its screen has the options to press and over them one line, `A tap is
+  sent as your typed answer` (`tapIsTyped` of `src/core/lines.ts`;
+  `typedTaps` of `src/core/item/answerBar.ts`), in the room that every
+  options bar keeps for the offline line (`OfflineRoom` of
+  `src/ui/item/AnswerBar.tsx`). The line is shorter than either line
+  that sizes that room, so its coming and its going move no option;
+  while hera cannot be reached the offline line has the room. No field
+  stands in the answers' place, and the Reply stays the sheet's. A tap
+  is the answer call's write, held and undone as any tap's: the strip
+  says `Answered <label> \u00B7 <session>`, hera types that label into
+  the box's editor, the session receives it as his words and no
+  selection, and the strip says `Recorded`.
+  *The empty editor, none of its options typed.* hera types a label only
+  where it is the session's own title of the option to the letter and a
+  line that a Reply could be. Where she types none of them every option
+  is disabled with her reason and the item has no `options_via`, as
+  CC-168 left it, and the page's rule for a question that only his words
+  answer, `takesWords` of `src/core/item/replyText.ts`, holds of it: a
+  question with no option he can choose, none at all or every one
+  disabled, and a Reply that hera types. Its row lists its options in
+  words, each label whole, under hera's reason said once (the row's rule
+  for options it has no button for, as before), and offers Reply as its
+  first act, at its end, on its leading edge and in its menu, and R on
+  the selected row, exactly as the row of a question with no option
+  does, and has the same mark, `type an answer`; no option's button, key
+  or swipe answers it. Its screen shows the options where an options bar
+  has them, readable and none to press, their one reason once under them
+  and under none of them (`oneReason` of `src/core/item/answerBar.ts`),
+  and under that the field of his answer with its line and its Send, the
+  one control that answers (the lead's ruling of 2026-12-08; `Words` of
+  `src/ui/item/AnswerBar.tsx`). His words go by the field's Send, and
+  hera types them into the box's editor. The fleet's own question has no
+  such option, so this face is held by the unit cases alone.
+  *Its editor holding words.* The row is the question, its options
+  listed under hera's reason, which says where it is answered, and Open
+  and Mark read: no Reply, and nothing of it disabled; its screen draws
+  the options as it draws any that cannot be pressed, with the Terminal
+  view at its head.
+  *The change between faces.* From the list to the empty editor nothing
+  that he can press changes. On the item's screen each control stands
+  where it stood and reads as it read in every frame, the option under a
+  pointer at rest among them; no row of the list moves, and none is
+  drawn as a row of what was, since the question offers what it offered.
+  What comes is the one line over the options, in room that was there,
+  and a press where the pointer rests then answers with that option,
+  typed. From the list to an editor that holds words the list keeps its
+  own rules (`src/core/stream/stable.ts`; J117): a row that offered
+  answers and offers otherwise is drawn as it was where it stood, a row
+  of what was that takes no press, with `Changed: see the end`, and the
+  question's new form comes at the list's end; under a pointer at rest
+  the same control with the same words stands at the same place in every
+  frame. Where no pointer rests the row of what was leaves by itself,
+  moving no row above it.
+  *A tap that crosses the change*, aimed at an option of a box that has
+  just gone to its editor, is taken by hera. Where her reader has looked
+  by the time the tap's hold ends, the item says that a tap is typed,
+  and she types the option's label: `Recorded`. Where it has not, the
+  item says the list still, and she types nothing: the strip says her
+  line and the question comes back with it, `Not delivered: the box is
+  at its typed answer; reply in words \u00B7 Your answer: 1 \u00B7 ...`,
+  its options its buttons still; its screen then says what a tap does,
+  and his second tap is typed and recorded. Either way the question is
+  answered by the option he tapped, as his words, and he types none. A
+  tap on an option that hera has already served disabled is refused at
+  the call in her own words (since b7b75d6d the option's own reason,
+  `The box is at its typed answer: reply in words.`), and the row is
+  then drawn of the item as it stands; the page puts no words of its own
+  in place of hers.
+  *A tap whose box hera could not look at* (CC-203). Before she carries
+  a tap on an item that says `options_via`, hera looks at the pane once,
+  to say whether the label is typed or the list has come back. Where
+  that look read no pane (it failed, was cut off at its bound, or showed
+  a dead pane or one scrolled back), she sends no key and keeps the
+  answer for her next try, 5 s on, which types the label: the answer's
+  line reads `not delivered yet: stopped before any key was sent; trying
+  again` meanwhile, or `the session's terminal is scrolled back` for a
+  pane scrolled back. Until CC-203 such a tap went on as a selection and
+  could come back `Not delivered: the box is at its typed answer; reply
+  in words`, with no further try, on an item that said a tap is typed.
+  Nothing of it is the page's: the lines are hers, and the page shows
+  them as it shows any answer that is tried again (CC-167).
+  *A question with no option is tagged `ASK`* (CC-197; John's J236 of
+  2026-12-17: "I don't understand why the poll question isn't presented
+  as a poll"). A session's question that lists no option is a `poll` by
+  its kind and no poll to him: nothing is there to choose from, over a
+  field to type in. The page tags it `ASK` in the kind's place (`askTag`
+  of `src/core/lines.ts`), on its row in the stream and in the history
+  and in the first line of its own screen, and a screen reader hears
+  `Question` (`askSpoken`). It is known by what it is and not by its
+  Reply, which a closed item has lost (`asksForWords` of
+  `src/core/item/replyText.ts`): a session's own question, a `page:`
+  item that names its call and no question that the page itself asks,
+  with an empty list of options, no form and no mark for the terminal.
+  Its kind is `poll` still on the wire and in the filter by kind, which
+  counts it with the polls; a withheld item, whose options are not told,
+  keeps `POLL` until its text is read. hera's card of it says the same
+  since CC-203: the title of its web push and of its Home Assistant
+  notification begins `ASK` where it began `POLL`, and the worker shows
+  a push's title as she sends it (`src/sw/push.ts`). A Positron
+  question's card keeps its fixed words.
+  Held by `test/core/item/replyText.test.ts`
+  (`aTapIsTypedWhereHeraSaysSoAndAnOptionIsThereToTap`,
+  `aSessionsQuestionWithNoOptionIsKnownByWhatItIs` among its cases),
+  `optionsViaIsReadWhereItIsSentAndAnUnknownOneMeansNeedsPane` of
+  `test/core/wire/item.test.ts`,
+  `aSessionsQuestionWithNoOptionIsTaggedAskAndNotPoll` of
+  `test/core/stream/row.test.ts`,
   `theRowOfAQuestionWhoseBoxStandsAtItsTypedAnswerListsItsOptionsUnderOneReasonAndOffersReplyWhereHeraDoes`
   of `test/core/stream/rowActions.test.ts`,
+  `aBoxAtItsEmptyEditorKeepsItsOptionsAndItsBarSaysThatATapIsTyped` and
   `aQuestionThatOnlyHisWordsAnswerHasABarThatSaysSo` of
   `test/core/item/itemScreen.test.ts`,
+  `aBoxAtItsEmptyEditorDrawsItsOptionsLiveUnderTheLineThatSaysATapIsTyped`
+  and
   `aQuestionWhoseBoxStandsAtItsTypedAnswerHasTheFieldAndItsOptionsListedUnderTheirOneReason`
-  of `test/ui/item.test.ts`, and in a browser by
+  of `test/ui/item.test.ts`, the three lines in
+  `test/core/lines.test.ts`, and in a browser by
   `e2e/box-faces.spec.ts`, in chromium-desktop, webkit-desktop, Firefox
-  and webkit-phone. Every case stands on the fleet's own session,
-  dev-ask (`e2e/support/ask.ts`): each item is hera's own, each answer
-  and Reply hers to take, and the box is moved between its faces by keys
-  typed into the session's pane. None rides on a stand-in.
+  and webkit-phone, and by `e2e/typed-reply.spec.ts` for the tag. Every
+  case stands on the fleet's own session, dev-ask
+  (`e2e/support/ask.ts`): each item is hera's own, each answer and Reply
+  hers to take, and the box is moved between its faces by keys typed
+  into the session's pane. None rides on a stand-in. The tap that hera
+  could not look at is held on her side alone
+  (`gateway/tests/test_ask_editor.py`), the fleet's pane failing no
+  look.
 
   | Test | Holds |
   |---|---|
-  | `aBoxAtItsTypedAnswerIsARowThatListsItsOptionsUnderOneReasonAndTakesHisWords` | `pi-ask --options --editor`: the row lists the three options under hera's reason, once; no option's button, the mark `type an answer`; Reply, Open, Mark read and the menu, none disabled; Reply opens the item with the field holding the focus; the bar's three options, each whole and none to press, the reason once under them and over the field, no reason under each and no second list; Send, which hera takes (202): `Replied \u00B7 dev-ask`, then `Recorded`, the row gone |
+  | `aBoxAtItsTypedAnswerKeepsItsOptionsUnderOneLineAndATapIsTypedAsItsLabel` | `pi-ask --options --editor`: the row tagged `POLL`, its three options its buttons, no option listed in words, no mark `type an answer` or for the terminal, nothing disabled; its screen's line `A tap is sent as your typed answer`, once, in the offline line's room and over the options; the three options, each to press, no reason under them, no field in the answers' place, the Reply there; a tap on the second, which hera takes (202): `Answered The archive store \u00B7 dev-ask`, then `Recorded`, the row gone; no other write to any item |
   | `aBoxWhoseEditorHoldsWordsIsARowHeCanOnlyOpenThatSaysWhereItIsAnswered` | `pi-ask --options --words`: the row lists the three options under hera's other reason; Open, Mark read and the menu, none disabled, no Reply; its screen has the three options, none to press, with the reason, no field, no Reply, no Chat, and the Terminal view live; nothing is written |
-  | `aBoxThatGoesToItsTypedAnswerUnderHisPointerMovesNothingAndItsNewFormComesAtTheListsEnd` | `pi-ask --options`, a mouse at rest on the row's first option, then Up and Enter typed into the pane: under the mouse the same control with the same words at the same place in every frame, once become the row of what was's own, which takes no press; no other row moved; the row of what was says `Changed: see the end`; the new form is the list's last row, its options listed under the reason, Reply first; a press where the mouse rests answers nothing; nothing is written |
-  | `aTapAtABoxThatHasJustGoneToItsTypedAnswerComesBackSayingSoAndHisWordsAnswerIt` | the same change, and a tap on the first option before hera's reader has looked: `Answered`, then her line on the strip, and the question back with that line and his answer named, its options listed, Reply first; Reply, his words, Send: `Replied`, then `Recorded`, the row gone; hera's answers to the tap and to the Reply 202 |
+  | `aBoxThatGoesToItsEmptyEditorUnderHisPointerMovesNothingAndAPressThereIsTyped` | `pi-ask --options`, the item's screen shown and a mouse at rest on its first option, then Up and Enter typed into the pane: the line comes once hera's reader has looked; in every frame no control of the panel changed or was covered, the point under the mouse reads as it read and takes his press, the first option's box is where it was; no row moved or came and none is a row of what was; a press where the mouse rests, a tap on a phone, is taken (202): `Answered The scratch store \u00B7 dev-ask`, then `Recorded`, the row gone |
+  | `aBoxWhoseEditorTakesWordsUnderHisPointerMovesNothingAndItsNewFormComesAtTheListsEnd` | `pi-ask --options`, a mouse at rest on the row's first option, then the editor opened and words typed into the pane: under the mouse the same control with the same words at the same place in every frame, once become the row of what was's own, which takes no press; no other row moved; the row of what was says `Changed: see the end`; the new form is the list's last row, its options listed under hera's reason, Open as its act; a press where the mouse rests answers nothing; on a phone the row of what was leaves by itself; nothing is written |
+  | `aTapAtABoxThatHasJustGoneToItsTypedAnswerIsTypedAtOnceOrAtItsSecondTry` | `pi-ask --options`, Up and Enter typed into the pane, and a tap on the row's first option before hera's reader has looked: `Answered The scratch store \u00B7 dev-ask`, then either `Recorded`, or her line on the strip and the question back with that line and his answer named, its options its buttons still and none listed; then its screen's line and a second tap there, `Answered`, then `Recorded`; the row gone; hera's answers to his taps 202, one or two, and no Reply sent |
 - **A chat's mark that comes and goes** (CC-170). While hera's reader
   reads a call pending in a session, that session's chat of the direct
   route carries the mark `A question is open in the session: answer it

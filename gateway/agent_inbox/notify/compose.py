@@ -3,10 +3,10 @@ Assistant's webhook, each made whole from an item as the store holds it, or from
 pointing at the pages of the web client under the `origin` the caller passes, the gateway's own (C0.7) (`item_url`,
 `stream_url`).
 
-Every fixed word is a row of `vocab` (NOTIFICATION, KIND_LABELS, REPLACEMENTS). Nothing is ever truncated: an item
-whose text does not fit says so in one line and takes Later and Open (`fits`). This module reads no store, logs
-nothing and keeps no nonce: a button's nonce is the caller's `issue`'s, asked for only once the body it goes into is
-settled, so that none is issued for a body that is not returned. A Positron item's words are never read here.
+Every fixed word is a row of `vocab` (NOTIFICATION, KIND_LABELS, ASK_LABEL, REPLACEMENTS). Nothing is ever truncated:
+an item whose text does not fit says so in one line and takes Later and Open (`fits`). This module reads no store,
+logs nothing and keeps no nonce: a button's nonce is the caller's `issue`'s, asked for only once the body it goes
+into is settled, so that none is issued for a body that is not returned. A Positron item's words are never read here.
 """
 import json
 import re
@@ -14,8 +14,9 @@ from collections.abc import Callable
 
 from agent_inbox import ids
 from agent_inbox.clock import local_hhmm, parse_ts
-from agent_inbox.model import answer_key, group_of, summary_group, summary_tag
-from agent_inbox.vocab import KIND_LABELS, NOTIFICATION, POSITRON_REASONS, REPLACEMENTS, line, positron_line
+from agent_inbox.model import answer_key, asks_for_words, group_of, summary_group, summary_tag
+from agent_inbox.vocab import (ASK_LABEL, KIND_LABELS, NOTIFICATION, POSITRON_REASONS, REPLACEMENTS, line,
+                               positron_line)
 
 # What gives a button its nonce: `(choice, kind, auth, destructive) -> nonce`, for an `answer`, `reply`, `read` or
 # `done` button, `choice` an option's key or the kind's own word (`nonces.issue`, bound to the item and the store).
@@ -198,17 +199,24 @@ def _guarded(item: dict) -> bool:
     return item["risk"]["level"] in _GUARDED
 
 
+def _kind(item: dict) -> str:
+    """The title's kind label (C11.11): the word of the item's kind, and `ASK` in its place for a session's own
+    question that lists no option, as the web page tags its row (`model.asks_for_words`; CC-197, CC-203): a card
+    that said `POLL` over nothing to choose from read as the page's row did before J236."""
+    return ASK_LABEL if asks_for_words(item) else KIND_LABELS[item["kind"]]
+
+
 def _title(item: dict) -> str:
-    """The row's title (C7.2): the kind label, `!` after it for a risky or protected item, the asker's title and the
-    host. The asker's title is left out when it has none, and when the title would then pass 100 characters or hold
-    a tab or a line break. A Positron item's title is empty.
+    """The row's title (C7.2): the kind label (`_kind`), `!` after it for a risky or protected item, the asker's
+    title and the host. The asker's title is left out when it has none, and when the title would then pass 100
+    characters or hold a tab or a line break. A Positron item's title is empty, whatever it asks.
 
     Where the title cannot name the host either (`_names_its_host`), it is the kind label alone, C11.11's own word,
     so that no title the script refuses is ever sent; such an item's card has Later and Open (`_row`)."""
     if item["positron"]:
         return ""
     titled, titled_guarded, untitled, untitled_guarded = NOTIFICATION["title"]
-    kind, asker, guarded = KIND_LABELS[item["kind"]], item["asker"], _guarded(item)
+    kind, asker, guarded = _kind(item), item["asker"], _guarded(item)
     if not _names_its_host(item):
         return kind
     if asker["title"]:
@@ -229,7 +237,7 @@ def _names_its_host(item: dict) -> bool:
     trust (M13 of the notifier's whole-branch review): one of some 90 characters or more, or with a tab or a line
     break in it, would make the script refuse the whole body, and the item would never reach the phone."""
     untitled, untitled_guarded = NOTIFICATION["title"][2:]
-    return _a_title((untitled_guarded if _guarded(item) else untitled).format(kind=KIND_LABELS[item["kind"]],
+    return _a_title((untitled_guarded if _guarded(item) else untitled).format(kind=_kind(item),
                                                                              host=item["asker"]["host"]))
 
 

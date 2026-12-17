@@ -101,6 +101,19 @@ def broker_owned(item: dict) -> bool:
     return bool(item.get("direct")) or ((item.get("native") or {}).get("tool_use_id") or "").startswith("broker:")
 
 
+def asks_for_words(item: dict) -> bool:
+    """Whether `item` is a session's own question that lists no option at all, which only John's words answer
+    (CC-166): the one that the web page tags `ASK` and no `POLL` (CC-197; John's J236), by the page's own rule
+    (`asksForWords` of web/src/core/item/replyText.ts). A poll or a yes/no by its kind, of a session's own call (a
+    `page:` item that names its call, and no question that the page itself asks, `broker_owned`), with an empty
+    list of options, no form and no mark that sends it to the terminal. By what the item is and never by its
+    Reply, which a closed item has lost: its replacement is titled as its card was. An item that lacks a key
+    read here is none: the composer titles every item, and this never fails one."""
+    return (item["kind"] in ("poll", "yesno") and item.get("options") == [] and item.get("form") is None
+            and item["id"].startswith("page:") and (item.get("native") or {}).get("tool_use_id") is not None
+            and not broker_owned(item) and (item.get("marks") or {}).get("needs_pane") is None)
+
+
 def answers_whole(item: dict) -> bool:
     """Whether the answer that `item` holds is the one write that answers its form whole (C8.30): an answer of the
     app's to a form, which names no option and carries no word. Its answers are its write's own, kept with the
