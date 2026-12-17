@@ -653,7 +653,9 @@ test("theListAReviewUncoversByHerasWordTakesNoPressForTheRestTime", async ({ fre
   // A press at the poll's first answer inside the rest time, and one after it.
   await page.waitForTimeout(REST_MS - 190);
   await press(came.x, came.y);
-  await page.waitForTimeout(250);
+  // Two independent presses, as in still.spec.ts: at 250 ms Chromium on a phone
+  // counts the second tap as a double click, which the list must refuse.
+  await page.waitForTimeout(info.project.name === "chromium-phone" ? 400 : 250);
   await press(came.x, came.y);
   await expect.poll(() => seen.responses("POST", answerPath(asked)).map((answer) => answer.status), { timeout: WRITE_WAIT_MS }).toEqual([202]);
   const taps = (await page.evaluate(() => Reflect.get(window, "__uncovered") as [number, string][])).slice(-2).map(([at, what]) => [Math.round(at - came.at), what] as const);
