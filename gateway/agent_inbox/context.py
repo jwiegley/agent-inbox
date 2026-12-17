@@ -41,7 +41,7 @@ class SendPolls:
     absent: dict[str, tuple[float, float | None, int]] = field(default_factory=dict)
     failing: set[str] = field(default_factory=set)  # the sends whose last poll failed, each logged once for it
     started: float | None = None  # the monotonic time of the process's first reading of the replies
-    at_start: frozenset[str] = frozenset()  # the sends that it found still read
+    at_start: frozenset[str] | None = None  # the sends that it found still read; None until it has looked for them
     let_go_at_start: int = 0  # how many of those were let go since
     summed: bool = False  # once `conductor.start_judged` has said so
 

@@ -28,14 +28,17 @@ from agent_inbox.executors import native, nativechecks, ownsubmit
 from agent_inbox.formsteps import Progress, read_forms, write_form
 from agent_inbox.model import form_digest
 from agent_inbox.readers import claudenative, pinative
+from agent_inbox.readers.catalog import HostState
 from agent_inbox.readers.claudenative import Question
 from agent_inbox.readers.pinative import judge
 from agent_inbox.lifecycle import close
+from agent_inbox.limits import REFUSALS as REFUSALS_TO_PAUSE
+from agent_inbox.limits import TARGET_PAUSE_S, TYPED_BURST, TYPED_PER_MINUTE
 from agent_inbox.redelivery import DELAYS_S, NOTICE_AFTER_S, WAITS, Redelivery, read_waits
 from agent_inbox.shape.piask import native_id
 from agent_inbox.store import get_item, meta_set, open_items, put_item, txn
 from agent_inbox.vocab import (FORM_KEY, FORM_LINES, NATIVE_NOT_SENT, NO_TERMINAL, NOT_DELIVERED, REASONS, RECEIPTS,
-                               REVIEW_ASK, SEVERAL_QUESTIONS)
+                               REFUSALS, REVIEW_ASK, SEVERAL_QUESTIONS)
 from tests.claudechecks import Boxes, result
 from tests.fakes import FakeSources
 from tests.helpers import (CTX_NOW, client_for, contract_section, enrol, make_ctx, roster_of, run, settled, signed,
@@ -46,6 +49,7 @@ from tests.test_claudenative import BASE, CLAUDE_ID, SID, ask, asst, lines
 from tests.test_form_typed import TypedBatch, reply
 from tests.test_form_whole import CLAUDE_ID as SHED_ID
 from tests.test_form_whole import PI_ID as PICNIC_ID
+from tests.test_form_whole import POSITRON_ID
 from tests.test_form_whole import VECTORS, served
 from tests.test_form_whole import claude as shaped_claude
 from tests.test_native_answer import Catalog
@@ -1449,3 +1453,224 @@ def test_a_stop_between_the_keys_of_one_question_is_gone_on_from_within_that_que
     assert turn(ctx, DELAYS_S[0]) == [ID]
     assert pane.keys == ["Down", ("type", TEXT), "Enter", *REVIEW]   # from the row where the pointer stands
     assert said(ctx) == RECORDED and pane.entries[-1]["toolUseResult"]["answers"] == ASKED
+
+
+# From the review of the applier (2026-12-14), the three cases that rested on reading alone: a try that goes on at
+# the review with its pointer left on `Cancel`; the stops of any answer and the device's rate, for a whole form's
+# body; and his own words, kept for a question before the write's first, at the review.
+
+def test_a_stop_at_the_review_that_leaves_its_pointer_on_cancel_is_gone_on_from_by_one_up_and_enter(tmp_path):
+    ctx, pane = made(tmp_path)
+    lost = []
+
+    def up_lost(key):                                                # the review's Up, back from `Cancel`: once
+        if key == "Up" and pane.dialog.review == 2 and not lost:
+            lost.append(key)
+            return True
+        return False
+    pane.on_key = up_lost
+    assert submit(ctx)[0] == 202
+    # Every question entered, and at the review Down, seen on `Cancel`, and an Up that is not seen to land: a stop
+    # between the two is `arrow_moved` with row 2, and Enter is never sent there (C8.18's step 5).
+    assert pane.keys == [*Q1, *Q2, *Q3, "Down", "Up"] and pane.open
+    assert (pane.dialog.review, pane.dialog.done) == (2, None)
+    moved = NOT_DELIVERED["arrow_moved"].format(n=2)
+    assert moved == "an arrow was sent; the pointer was last seen on row 2"
+    assert said(ctx) == ("retrying", "arrow_moved", said_retrying(moved))   # it sent nothing more: kept (C8.21)
+    assert calls(ctx)[-2:] == [("calling", None), ("not_sent", 4)] and records(ctx)[-1]["arrows"] == 2
+    assert read_forms(ctx.db)[ID] == Progress(4, ("Barn red", BOXES, TEXT), (False, False, True))
+    assert shape(ctx)[0] == "delivering" and records(ctx, "own-submit") == []
+    # The next try goes on where the dialog stands, at its review, which shows what this write entered: no question
+    # is typed twice. Its pointer is found on `Cancel`: ONE Up, seen to bring it to `Submit answers`, and Enter.
+    pane.keys.clear()
+    stood = []
+    pane.on_key = lambda key: stood.append((pane.dialog.review, key))   # the row under each key: nothing is lost
+    assert turn(ctx, DELAYS_S[0]) == [ID]
+    assert pane.keys == ["Up", "Enter"] and stood == [(2, "Up"), (1, "Enter")]   # no Down on `Cancel`, no Enter
+    assert not pane.open and pane.dialog.done == "submitted" and said(ctx) == RECORDED
+    assert pane.entries[-1]["toolUseResult"]["answers"] == ASKED
+    assert calls(ctx)[-2:] == [("calling", None), ("answered", 4)]
+    assert shape(ctx) == ("answered", None, {"step": 4, "steps": 4, "review": True}, REVIEW_ASK)
+    assert records(ctx, "own-submit") == []                          # submitted by the write itself
+    assert turn(ctx, 1) == [] and read_waits(ctx.db) == {} and pane.keys == ["Up", "Enter"]   # and never again
+
+
+def switched_off(ctx, session):
+    """`agent-inbox disable`: the kill switch. What lifts it is returned, as by each stop here."""
+    ctx.cfg.kill_switch_path.write_text("")
+    return ctx.cfg.kill_switch_path.unlink
+
+
+def paused(ctx, session):
+    """The router's third refusal of an answer to the session within ten minutes: its answers paused for ten."""
+    for _ in range(REFUSALS_TO_PAUSE):
+        ctx.switches.note_refusal(session.id, ctx.clock.now())
+    return lambda: ctx.clock.advance(TARGET_PAUSE_S)
+
+
+def unreachable(ctx, session):
+    """The catalog's last listing of the session's host failed."""
+    hosts = ctx.catalog.hosts
+    ctx.catalog.hosts = lambda: {**hosts(), session.host: HostState(False, ctx.clock.now() - 60, None)}
+    return lambda: setattr(ctx.catalog, "hosts", hosts)
+
+
+STOPS = {"writes_disabled": (switched_off, lambda session, positron: {}),
+         "target_paused": (paused, lambda session, positron: {"positron": True} if positron
+                           else {"title": session.title, "positron": False}),
+         "host_unreachable": (unreachable, lambda session, positron: {"host": session.host})}
+RIGS = {"claude": (made, {}, ID, ANSWERS, [*Q1, *Q2, *Q3, *REVIEW]),
+        "positron": (made, {"positron": True}, ID, ANSWERS, [*Q1, *Q2, *Q3, *REVIEW]),
+        "pi": (made_pi, {}, PI_ID, [{"choice": "2"}, {"text": TEXT}],
+               ["2", "Enter", "2", "1", "Up", "Enter", ("type", TEXT), "Enter", "Enter"])}
+
+
+@pytest.mark.parametrize("tool", list(RIGS))
+@pytest.mark.parametrize("code", list(STOPS))
+def test_a_whole_form_meets_the_stops_of_any_answer_ahead_of_its_own_checks_and_gets_no_key(tmp_path, code, tool):
+    make, how, item_id, answers, keys = RIGS[tool]
+    ctx, pane = make(tmp_path, **how)
+    (session,) = ctx.catalog.sessions().values()
+    stop, args_of = STOPS[code]
+    lift = stop(ctx, session)
+    # The item is offered still, since no tick has read the stop (C1.9, "What a tap can still meet"), and the write
+    # is refused as any answer is: 503, with the code and the line of C11.1 (C8.30's "Its checks").
+    body = body_of(ctx, item_id, answers)
+    status, got = post(ctx, item_id, body)
+    args, (_, line) = args_of(session, bool(how)), REFUSALS[code]
+    assert status == 503, "the write was not refused"
+    assert (got["error"]["code"], got["error"]["args"]) == (code, args)
+    assert got["error"]["reason"] == line.format(**{"title": "Positron item", **args})
+    assert not how or session.title not in json.dumps(got)           # a Positron session's title is in no refusal
+    # The stops stand ahead of the fork: a body that a check of the form's own would refuse, by its digest, its
+    # `from` or the count of its answers, is refused by the stop all the same.
+    for over in ({"digest": "0" * 64}, {"from": 2}, {"answers": answers[:1]}):
+        assert refusal(ctx, item_id, answers, form=over)[:2] == (503, code)
+    # Nothing is held, bound or typed, and the question stands as it stood.
+    item = get_item(ctx.db, item_id)
+    assert (item["state"], item["answer"], item["form"]["step"]) == ("open", None, 1)
+    assert [ctx.db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] for table in ("holds", "answers")] == [0, 0]
+    assert pane.keys == [] and calls(ctx) == [] and read_waits(ctx.db) == {} and read_forms(ctx.db) == {}
+    assert ctx.switches.breaker()["tripped"] is False                # refused ahead of every check that counts
+    # Once the stop is over, the same write is taken, and entered whole.
+    lift()
+    assert post(ctx, item_id, body)[0] == 202
+    assert pane.keys == keys and not pane.open and said(ctx) == RECORDED
+
+
+def test_a_whole_form_is_one_typed_operation_of_its_device_and_the_rate_is_its_last_check(shed):
+    now = shed.clock.now()
+    for _ in range(TYPED_BURST - 1):                                 # the device's burst, but for one (C3.1)
+        shed.switches.take_typed(shed.device, False, now)
+    # A body that a check of the form's own refuses spends nothing: the rate is the last check.
+    assert refusal(shed, SHED_ID, SHED, form={"digest": "0" * 64})[:2] == (409, "item_changed")
+    assert refusal(shed, SHED_ID, [{"choice": "7"}, *SHED[1:]])[:2] == (422, "invalid_choice")
+    # A form of three answers is ONE answer of the device's: it takes the one operation that is left, not three.
+    assert len(SHED) == 3 and submit(shed, SHED_ID, SHED, hold_ms=3000)[0] == 202
+    assert held(shed, SHED_ID) == ("held", "held")
+    # And the next whole form meets the rate, by C11.1's line: nothing is held for it.
+    status, got = submit(shed, PICNIC_ID, [{"choice": "1"}], hold_ms=3000)
+    assert status == 429, "the write was not refused"
+    assert (got["error"]["code"], got["error"]["args"]) == ("device_rate", {})
+    assert got["error"]["reason"] == "Too many answers in a minute: wait a moment."
+    assert held(shed, PICNIC_ID) == ("open", None)
+    assert shed.db.execute("SELECT COUNT(*) FROM holds").fetchone()[0] == 1
+    # While the rate is spent a check of the form's own still refuses first, and by its own code.
+    assert refusal(shed, PICNIC_ID, [{"choice": "7"}])[:2] == (422, "invalid_choice")
+    shed.clock.advance(60 / TYPED_PER_MINUTE)                        # one operation's worth of the minute
+    assert submit(shed, PICNIC_ID, [{"choice": "1"}], hold_ms=3000)[0] == 202
+    assert refusal(shed, POSITRON_ID, SHED, hold_ms=3000)[:2] == (429, "device_rate")   # and it is spent again
+
+
+OWN_WORDS = "Mustard, as the gate is"
+
+
+def worded_first(tmp_path):
+    """A Claude form whose first question he answered by its step in his own words, OWN_WORDS, which are kept for it
+    with their mark; and the body that answers the rest whole, from its second question: `(ctx, pane, body)`."""
+    ctx, pane = made(tmp_path)
+    assert reply(ctx, OWN_WORDS)[0] == 202 and said(ctx) == ("sent", "chosen", "\N{CHECK MARK} Chosen 1 of 3")
+    assert read_forms(ctx.db)[ID] == Progress(2, (OWN_WORDS, None, None), (True, False, False))
+    assert done(ctx) == [(True, OWN_WORDS), (False, None), (False, None)]   # which is what the form shows him for it
+    body = body_of(ctx, ID, ANSWERS[1:])
+    assert body["form"]["from"] == 2
+    pane.keys.clear()
+    return ctx, pane, body
+
+
+def test_his_words_kept_for_a_question_before_the_writes_first_are_read_at_the_review_and_submitted(tmp_path):
+    ctx, pane, body = worded_first(tmp_path)
+    assert post(ctx, ID, body)[0] == 202
+    # The review shows his words for the first question, no option's label: it is read by what was kept for it,
+    # the words with their mark, and submitted by this write itself, which the record confirms with the words.
+    assert pane.keys == [*Q2, *Q3, *REVIEW] and not pane.open and said(ctx) == RECORDED
+    assert pane.entries[-1]["toolUseResult"]["answers"] == {**ASKED, PAINT["question"]: OWN_WORDS}
+    assert read_forms(ctx.db)[ID] == Progress(4, (OWN_WORDS, BOXES, TEXT), (True, False, True))
+    assert receipts(ctx)[1:] == [SENDING, entered(2, 3), entered(3, 3), RECORDED]
+    assert get_item(ctx.db, ID)["context"].endswith(f"1. {PAINT['question']} **{OWN_WORDS}**\n"
+                                                    f"2. {TOOLS['question']} **{BOXES}**\n"
+                                                    f"3. {SHELF['question']} **{TEXT}**")
+    assert records(ctx, "own-submit") == []
+
+
+def test_a_review_that_shows_an_option_where_his_words_were_kept_before_the_writes_first_is_not_submitted(tmp_path):
+    ctx, pane, body = worded_first(tmp_path)
+    pane.dialog.said[0], pane.dialog.taken[0] = None, 3              # Slate grey, chosen at the terminal since
+    assert post(ctx, ID, body)[0] == 202
+    # He was shown his words for that question: the review's own word of it is not taken in their place.
+    assert pane.keys == [*Q2, *Q3] and pane.open and pane.dialog.review == 1   # entered, read, and no key more
+    assert said(ctx) == OTHER_STEP and calls(ctx)[-2:] == [("calling", None), ("not_sent", 4)]
+    # The item is put at its review with the answers that the dialog shows, for him to look at and to submit.
+    assert shape(ctx) == ("open", "blocking", {"step": 4, "steps": 4, "review": True}, REVIEW_ASK)
+    assert f"1. {PAINT['question']} **Slate grey**" in get_item(ctx.db, ID)["context"]
+    assert read_forms(ctx.db)[ID] == Progress(4, ("Slate grey", BOXES, TEXT), (False, False, True))
+    assert records(ctx, "own-submit") == []                          # nor does the gateway submit it by itself
+
+
+def test_a_review_that_shows_other_words_than_were_kept_before_the_writes_first_is_left_to_the_terminal(tmp_path):
+    ctx, pane, body = worded_first(tmp_path)
+    pane.dialog.said[0] = "Somewhere between"                        # other words, typed at the terminal since
+    assert post(ctx, ID, body)[0] == 202
+    assert pane.keys == [*Q2, *Q3] and pane.open and pane.dialog.review == 1   # a review that it cannot read so
+    reason = NOT_DELIVERED["at_terminal"]
+    assert said(ctx) == ("undelivered", "at_terminal", f"Not delivered: {reason}")
+    assert records(ctx, "own-submit") == []
+
+
+PAGE_WORDS = "The old hamper"
+
+
+def worded_page(tmp_path):
+    """The same of a Pi batch: its first page answered by its step in his own words, and the body for the rest."""
+    ctx, pane = made_pages(tmp_path)
+    assert reply(ctx, PAGE_WORDS, PI_ID)[0] == 202
+    assert read_forms(ctx.db)[PI_ID] == Progress(2, (PAGE_WORDS, None), (True, False))
+    assert done(ctx, PI_ID) == [(True, PAGE_WORDS), (False, None)]
+    body = body_of(ctx, PI_ID, [{"choice": "2"}])
+    assert body["form"]["from"] == 2
+    pane.keys.clear()
+    return ctx, pane, body
+
+
+def test_a_pi_review_is_read_with_his_words_kept_before_the_writes_first_and_the_record_confirms_them(tmp_path):
+    ctx, pane, body = worded_page(tmp_path)
+    assert post(ctx, PI_ID, body)[0] == 202
+    assert pane.keys == ["2", "Enter", "Enter"] and not pane.open and said(ctx) == RECORDED
+    # The record gives the first question his words, a response of the kind `freeform`, and the second its option.
+    assert pinative.batch_result_of(pi_lines(*pane.entries), "call_1") == {
+        "answers": (None, ("We do",)), "typed": (PAGE_WORDS, None), "cancelled": False}
+    assert read_forms(ctx.db)[PI_ID] == Progress(3, (PAGE_WORDS, "We do"), (True, False))
+    assert get_item(ctx.db, PI_ID)["context"].endswith(
+        f"1. {BASKET[0]['question']} **{PAGE_WORDS}**\n2. {BASKET[1]['question']} **We do**")
+
+
+def test_a_pi_review_that_shows_an_option_where_his_words_were_kept_before_the_writes_first_is_not_submitted(
+        tmp_path):
+    ctx, pane, body = worded_page(tmp_path)
+    pane.answers[0], pane.kinds[0] = "Wicker", None                  # an option, chosen at the terminal since
+    assert post(ctx, PI_ID, body)[0] == 202
+    assert pane.keys == ["2", "Enter"] and pane.open and pane.page is None   # at its review, and no Enter there
+    assert said(ctx) == OTHER_STEP
+    assert shape(ctx, PI_ID) == ("open", "blocking", {"step": 3, "steps": 3, "review": True}, REVIEW_ASK)
+    assert f"1. {BASKET[0]['question']} **Wicker**" in get_item(ctx.db, PI_ID)["context"]
+    assert read_forms(ctx.db)[PI_ID] == Progress(3, ("Wicker", "We do"))

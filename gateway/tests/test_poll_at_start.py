@@ -16,7 +16,14 @@ The first tests are the gateway's own start over the fixture fleet (`helpers.dev
 (`server.build_context`), its recovery and first listing (`server.startup`, `server.first_listing`), and the
 engine's ticks, with agent-deck's stand-in run as a program. The stand-in refuses a send to its remote's session,
 which has no pane, so that one call alone is answered here (`carrying`). The rest are of the rule alone, over the
-fixtures' catalog made anew and read when the test says (`unread`, `listed`)."""
+fixtures' catalog made anew and read when the test says (`unread`, `listed`).
+
+CC-199, at the end: the same wait for a send that is watched for its typed text (`conductor.watch_typed`). A
+steward's line typed into a turn in progress is read for in its session's record for ten minutes, and ended
+`uncertain` where the record never shows it. The watch reads the record by the catalog's row of the session, so a
+start whose catalog had no row yet ended every watch whose ten minutes were over `uncertain` at its first tick,
+with no read made. Now such a send is not judged while it waits for its host's first listing, by CC-194's own rule
+and bound, and the tick after the listing reads the record and judges."""
 import asyncio
 import json
 import logging
@@ -36,11 +43,14 @@ from agent_inbox.readers.run import RunResult
 from agent_inbox.server import build_context, first_listing, startup
 from agent_inbox.store import get_item
 from tests import test_own_way as own
+from tests import test_steward_calls as steward_calls
+from tests.test_claudenative import CLAUDE_ID, prompt
 from tests.helpers import client_for, dev_state, enrol, run, signed, until
 from tests.test_conductor_route import (LISTED, MID, NOW, SID, STATUS, STEWARD_CHAT, failed, launched, messages,
                                         own_way, polls, result, rows, sent_message, ticked_at)
 from tests.test_own_way import LATER, paused
 from tests.test_send_let_go import logged
+from tests.test_steward_answers import AT_WORK, NOT_SAID, queued
 
 REMOTE, REMOTE_ID = "dev-remote", "de0e0020-1794100000"  # the fixture fleet's remote, and its dev-remote-workflow
 REMOTE_CHAT = f"chat:{REMOTE_ID}"
@@ -408,3 +418,155 @@ def test_with_no_catalog_at_all_nothing_waits(tmp_path, caplog):
 def test_the_wait_is_as_long_as_the_remotes_first_round_can_be():
     from agent_inbox.readers.catalog import LIST_TIMEOUT_S, REMOTE_TIMEOUT_S
     assert LISTING_WAIT_S == LIST_TIMEOUT_S + REMOTE_TIMEOUT_S == 45
+
+
+# CC-199: a send watched for its typed text is not judged before its host's first listing.
+
+LINES = {"digest": "digest", "more": "nix-4 more"}                 # what each call types (`steward_calls.calls`)
+
+
+def watched_send(tmp_path, op="digest"):
+    """A context whose steward was sent `op`'s line by the gateway's own way while its turn ran: typed, not in its
+    session's record within the send's own ten seconds, and so watched for there until WATCH_S after the send
+    (`conductor.watch_typed`). The context; `record`, which writes the session's record again with more entries
+    after those it holds; how long after NOW the watch ends; and hera's listing with the session as one whose
+    record the gateway reads, as a later process lists it. A Digest's row names a chat that the store holds only
+    once the steward has answered, and no item; a More's names the steward's question, whose host is hera."""
+    ctx, d = steward_calls.no_copy(tmp_path)
+    record = steward_calls.recorded(ctx, tmp_path, prompt("nix-9 A"), AT_WORK)
+    steward_calls.typing_into(ctx, record, NOT_SAID)                 # agent-deck cannot say that it was taken
+    assert steward_calls.asked(ctx, d, op)[0] == 202
+    (row,) = rows(ctx)
+    watch = conductor.watched(row["baseline"])
+    assert (row["state"], watch["seen"], json.loads(row["baseline"])["own_way"]) == ("sent", None, True)
+    assert watch["until"] == NOW + conductor.WATCH_S and logged_sends(ctx) == [LINES[op]]
+    told = [get_item(ctx.db, row[key]) for key in ("chat_id", "item_id") if row[key] is not None]
+    assert [one["asker"]["host"] for one in told if one is not None] == {"digest": [], "more": ["hera"]}[op]
+    with_record = [{**one, "claude_session_id": CLAUDE_ID, "transcript_path": str(record())} if one["id"] == SID
+                   else one for one in LISTED]
+    return ctx, record, int(conductor.WATCH_S), with_record
+
+
+def logged_sends(ctx):
+    """What was typed into the session: each send's text."""
+    return [stdin for argv, stdin in ctx.calls if argv[1:3] == ["session", "send"]]
+
+
+def watch_of(ctx):
+    """The one send's state, and when its watch saw its text in the record, None while it has not."""
+    (row,) = rows(ctx)
+    return row["state"], conductor.watched(row["baseline"])["seen"]
+
+
+SEEN, UNSEEN = "conductor.own_confirmed", "conductor.own_unseen"   # the watch's two lines of the log
+
+
+@pytest.mark.parametrize("shows", [True, False], ids=["shown", "not-shown"])
+@pytest.mark.parametrize("starts", [300, -10], ids=["after-the-watch-ended", "ten-seconds-before-it-ends"])
+def test_a_watched_send_is_not_judged_before_its_hosts_first_listing_and_is_read_and_judged_after_it(
+        tmp_path, caplog, starts, shows):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx, record, ends, with_record = watched_send(tmp_path)
+    (row,) = rows(ctx)
+    if shows:
+        record(queued("digest"))                                     # the turn read the line while the gateway was down
+    unread(ctx, with_record)                                         # a later process: no listing of hera's yet
+    at = ends + starts
+    for later in (0, 5, 15):                                         # each tick here finds no row to read by; the
+        assert ticked_at(ctx, at + later) == 0                       # last is past the watch's end in either case
+        assert watch_of(ctx) == ("sent", None), "judged before its host's first listing"
+        assert rows(ctx) == [row] and logged(caplog, UNSEEN) == [] and logged(caplog, SEEN) == []
+    assert at + 15 >= ends and ctx.catalog.session(SID) is None
+    listed(ctx)                                                      # the listing: the record can be read
+    assert ticked_at(ctx, at + 20) == 0
+    if shows:                                                        # read, and seen: delivered, no doubt of it
+        assert watch_of(ctx) == ("sent", NOW + at + 20)
+        assert logged(caplog, SEEN) == [{"send": row["send_id"], "watched": True}] and logged(caplog, UNSEEN) == []
+    else:                                                            # read, and not there past its time: the doubt
+        assert watch_of(ctx) == ("uncertain", None)
+        assert logged(caplog, UNSEEN) == [{"send": row["send_id"]}] and logged(caplog, SEEN) == []
+    assert logged_sends(ctx) == ["digest"]                           # and nothing is ever typed by the watch
+
+
+@pytest.mark.parametrize("tried", [False, True], ids=["no-listing-tried", "a-listing-that-failed"])
+def test_the_watchs_wait_ends_after_its_bound_and_the_send_is_then_judged_as_before(tmp_path, caplog, tried):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx, record, ends, with_record = watched_send(tmp_path)
+    (row,) = rows(ctx)
+    listing = unread(ctx, with_record)
+    if tried:
+        listing["code"] = 1
+        listed(ctx)                                                  # tried, and not got: no listing of its host
+        assert ctx.catalog.hosts()["hera"].listed_at is None
+    at = ends + 300
+    assert ticked_at(ctx, at) == 0                                   # the process's first reading of the replies
+    assert ticked_at(ctx, at + LISTING_WAIT_S - 1) == 0
+    assert watch_of(ctx) == ("sent", None), "judged inside the wait"   # 44 s on: it waits still
+    assert rows(ctx) == [row] and logged(caplog, UNSEEN) == []
+    assert ticked_at(ctx, at + LISTING_WAIT_S) == 0                  # 45 s on: judged, with no row to read by
+    assert watch_of(ctx) == ("uncertain", None) and logged(caplog, UNSEEN) == [{"send": row["send_id"]}]
+
+
+def test_a_watched_send_whose_session_its_hosts_listing_lacks_is_judged_at_the_first_tick(tmp_path, caplog):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx, record, ends, _ = watched_send(tmp_path, "more")
+    (row,) = rows(ctx)
+    unread(ctx, [one for one in LISTED if one["id"] != SID])
+    listed(ctx)                                                      # hera was listed, and has no such session
+    assert ticked_at(ctx, ends + 300) == 0                           # no listing to wait for: the doubt, at once
+    assert watch_of(ctx) == ("uncertain", None) and logged(caplog, UNSEEN) == [{"send": row["send_id"]}]
+
+
+def test_a_watched_send_whose_host_the_store_cannot_tell_waits_out_the_bound_as_a_poll_does(tmp_path, caplog):
+    # CC-194's own rule, which the watch shares: a send whose chat and item the store holds none of has no host
+    # whose listing could be told. A Digest's is such until the steward's chat is begun.
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx, record, ends, _ = watched_send(tmp_path, "digest")
+    (row,) = rows(ctx)
+    unread(ctx, [one for one in LISTED if one["id"] != SID])
+    listed(ctx)
+    at = ends + 300
+    assert ticked_at(ctx, at) == 0 and ticked_at(ctx, at + LISTING_WAIT_S - 1) == 0
+    assert watch_of(ctx) == ("sent", None), "judged inside the wait"
+    assert rows(ctx) == [row]
+    assert ticked_at(ctx, at + LISTING_WAIT_S) == 0 and watch_of(ctx) == ("uncertain", None)
+    assert logged(caplog, UNSEEN) == [{"send": row["send_id"]}]
+
+
+@pytest.mark.parametrize("shows", [True, False], ids=["shown", "not-shown"])
+def test_a_watched_send_to_a_session_of_heras_listed_before_the_loops_is_judged_at_the_first_tick(
+        tmp_path, caplog, shows):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx, record, ends, with_record = watched_send(tmp_path)
+    (row,) = rows(ctx)
+    if shows:
+        record(queued("digest"))
+    unread(ctx, with_record)
+    listed(ctx)                                                      # as `server.first_listing` has it at a start
+    assert ctx.catalog.session(SID) is not None and ctx.polls.started is None
+    assert ticked_at(ctx, ends + 300) == 0                           # the first tick: read, and judged
+    assert watch_of(ctx) == (("sent", NOW + ends + 300) if shows else ("uncertain", None))
+    assert logged(caplog, SEEN if shows else UNSEEN) != [] and logged(caplog, UNSEEN if shows else SEEN) == []
+
+
+def test_with_no_catalog_at_all_no_watch_waits(tmp_path, caplog):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx, record, ends, with_record = watched_send(tmp_path)
+    unread(ctx, with_record)
+    ctx.catalog = None
+    assert ticked_at(ctx, ends + 300) == 0 and watch_of(ctx) == ("uncertain", None)
+
+
+def test_the_start_still_says_what_it_found_and_let_go_once_five_minutes_after_its_first_reading(tmp_path, caplog):
+    # The first reading is noted before the watch now, and the sends that it found still read after it, as before.
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx, before = own_sent(tmp_path)
+    unread(ctx)
+    assert ctx.polls.started is None and ctx.polls.at_start is None
+    assert ticked_at(ctx, 5) == 0
+    assert ctx.polls.started == ctx.clock.monotonic() and ctx.polls.at_start == {rows(ctx)[0]["send_id"]}
+    started = ctx.polls.started
+    listed(ctx)
+    assert ticked_at(ctx, 10) == 0 and ctx.polls.started == started   # the same from then on
+    assert ticked_at(ctx, 5 + conductor.START_JUDGED_S) == 0
+    assert logged(caplog, "conductor.start_judged") == [{"polled": 1, "let_go": 0, "code": "session_gone"}]

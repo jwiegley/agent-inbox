@@ -115,7 +115,9 @@ the copy holds ends those polls as it ends a row within the hour (M22 of the who
 launcher failed is made again a minute after the failure, on the monotonic clock, not at every tick, and is logged,
 `conductor.poll_failed`, once for its send for as long as its polls go on failing (CC-185). After a start, a send
 of the gateway's own way whose session the catalog lacks is not polled before its host's first listing, for at most
-LISTING_WAIT_S: it would have no row to ask by, and that is no failed poll (`_awaits_listing`; CC-194).
+LISTING_WAIT_S: it would have no row to ask by, and that is no failed poll (`_awaits_listing`; CC-194). Nor is a
+send that is watched for its typed text judged before that listing, by the same rule and the same bound: its ten
+minutes may have ended while the gateway was down, and it is not ended `uncertain` unread (`watch_typed`; CC-199).
 
 A send still read so, within its hour or held for want of a reply after it, whose session is gone from its host is
 let go (CC-185; `_session_gone`, `_let_go`): the catalog lacks the session by a listing of its host that was got, in
@@ -261,7 +263,8 @@ _SESSION_GONE = "session_gone"  # ... and the code that its log line gives for i
 START_JUDGED_S = 300.0  # a process says what it let go of the sends it found this long after its first reading of them
 # For this long after that first reading, a send of the gateway's own way whose session the catalog lacks waits,
 # unread, for its host's first listing in this process (`_awaits_listing`; CC-194): as long as the remotes' first
-# round can take, their names' call and then each remote's.
+# round can take, their names' call and then each remote's. A send watched for its typed text waits so too, and
+# is not judged meanwhile (`watch_typed`; CC-199).
 LISTING_WAIT_S = float(LIST_TIMEOUT_S + REMOTE_TIMEOUT_S)
 _GONE = ("stopped", "deleted", "error")  # a session no longer active, as the copy's `Live.validate` reads one
 _BEGINS = ("more", "digest")  # the sends whose reply begins the steward's chat when it has none (§7.1)
@@ -1019,15 +1022,26 @@ async def watch_typed(ctx: Context, now: float) -> int:
     shows one more prompt of the text than before the send, as a prompt of its own or as a line that a turn in
     progress read (`prompts_of`), and the send is seen, its text delivered; or WATCH_S have passed since the send
     with none, and the row ends `uncertain`, the one case in which a typed answer is a doubt. Until either the
-    row stays as it is. Nothing is ever typed here. How many sends were seen."""
+    row stays as it is. Nothing is ever typed here. How many sends were seen.
+
+    **Not before its host's first listing** (CC-199). After a start the catalog has no row of a remote's session
+    until the remotes' first round ends, and with no row the record cannot be read. A send whose WATCH_S ended
+    while the gateway was down, or ends in the first moments of the process, would then end `uncertain` at the
+    first tick with no read made. So a send is not judged while it waits for that listing, by the rule and the
+    bound of a poll at a start (`_awaits_listing`; LISTING_WAIT_S from the process's first reading of the
+    replies): the tick after the listing reads the record and judges, `seen` or, past its time, `uncertain`; so
+    does the tick after the bound, with or without a row; and a send whose host was listed without its session
+    is judged at once, as before."""
     seen = 0
-    rows = ctx.db.execute("SELECT send_id, session_id, prompt, baseline FROM conductor_sends WHERE state = 'sent' "
-                          "ORDER BY sent_at, rowid").fetchall()
+    rows = ctx.db.execute("SELECT send_id, session_id, chat_id, item_id, prompt, baseline FROM conductor_sends "
+                          "WHERE state = 'sent' ORDER BY sent_at, rowid").fetchall()
     for row in rows:
         watch = watched(row["baseline"])  # read here, row by row: a baseline that cannot be read is not the others'
         if watch is None or watch.get("seen") is not None:
             continue
         try:
+            if _awaits_listing(ctx, row):
+                continue  # no row to read its record by yet, and none refused: judged after the listing (CC-199)
             session = None if ctx.catalog is None else ctx.catalog.session(row["session_id"])
             place = watch.get(_FROM) if isinstance(watch.get(_FROM), dict) else None
             after = None if session is None or place is None else await _typed_after(ctx, session, row["prompt"], place)
@@ -2067,7 +2081,9 @@ async def match_replies(ctx: Context, now: float) -> int:
     order John asked; and return how many rows turned `replied` (see the module's docstring). The reads go through
     `Transcripts` from the approved copy; with none approved, nothing is read. A row that cannot be read or written is
     logged and left for the next tick. A row whose session is gone from its host (`_gone_since`; CC-185) is read
-    in this round whenever its last poll was, and then let go unless the read found its reply (`_last_read`)."""
+    in this round whenever its last poll was, and then let go unless the read found its reply (`_last_read`).
+    The process's first reading is noted as it begins (`_first_reading`): the watch waits by it too (CC-199)."""
+    _first_reading(ctx)
     settle_cut_off(ctx, now)
     await watch_typed(ctx, now)
     rows = [row for row in ctx.db.execute(
@@ -2107,6 +2123,15 @@ async def match_replies(ctx: Context, now: float) -> int:
     return replied
 
 
+def _first_reading(ctx: Context) -> float:
+    """When this process first read the replies, on the context's monotonic clock: noted at that reading, as it
+    begins (`context.SendPolls.started`), and the same from then on. The start's waits and its one line are
+    counted from it (`_awaits_listing`, `watch_typed`, `_gone_since`)."""
+    if ctx.polls.started is None:
+        ctx.polls.started = ctx.clock.monotonic()
+    return ctx.polls.started
+
+
 def _gone_since(ctx: Context, rows: list[sqlite3.Row], now: float) -> dict[str, float]:
     """Of `rows`, the sends whose replies are still read, those whose sessions are gone from their hosts at `now`,
     each by its id with when the listings first lacked its session (`_session_gone`; CC-185): the round reads each
@@ -2117,8 +2142,9 @@ def _gone_since(ctx: Context, rows: list[sqlite3.Row], now: float) -> dict[str, 
     rounds before this one, with the code that each was let go for."""
     polls = ctx.polls
     reading = {row["send_id"] for row in rows}
-    if polls.started is None:
-        polls.started, polls.at_start = ctx.clock.monotonic(), frozenset(reading)
+    _first_reading(ctx)
+    if polls.at_start is None:
+        polls.at_start = frozenset(reading)
     polls.failing &= reading
     for send_id in polls.absent.keys() - reading:
         del polls.absent[send_id]
@@ -2210,7 +2236,7 @@ def _let_go(ctx: Context, row: sqlite3.Row, since: float, now: float) -> None:
         _turn_follows(ctx, row["chat_id"], now)
     for polled in (_POLL_FAILED, _LATE_POLLED, _OWN_POLLED):
         polled.pop(send_id, None)
-    if send_id in ctx.polls.at_start:  # (its other notes go at the next tick, with every send read no more)
+    if send_id in (ctx.polls.at_start or ()):  # (its other notes go at the next tick, with every send read no more)
         ctx.polls.let_go_at_start += 1
     log_event("conductor.let_go", send=send_id, code=_SESSION_GONE, was=row["state"])
 
@@ -2260,7 +2286,8 @@ def _poll_due(ctx: Context, row: sqlite3.Row) -> bool:
 
 def _awaits_listing(ctx: Context, row: sqlite3.Row) -> bool:
     """Whether the send's row waits, unread, for its host's first listing in this process (CC-194): a send made by
-    the gateway's own way, whose poll asks by the catalog's row of its session (`_own_poll`), while the catalog
+    the gateway's own way, whose poll asks by the catalog's row of its session (`_own_poll`), and whose watch
+    reads its session's record by that row (`watch_typed`, which judges none that waits so; CC-199), while the catalog
     lacks that session and holds no listing of its host that was got, the host unnamed there or its every listing
     failed, for at most LISTING_WAIT_S from the process's first reading of the replies, on the monotonic clock
     (`context.SendPolls.started`). A process has hera's listing before its loops begin, and each remote's only
