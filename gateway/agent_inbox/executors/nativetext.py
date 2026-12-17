@@ -73,15 +73,20 @@ carried as his typed answer, that option's label, by the steps above: the agent 
 `send_tap` is the applier's executor of every answer to a session's own question. For a lone tap on an option of
 an item that says so, enabled and with a label that is typed whole (`shape.piask.types_whole`), it looks at the
 pane once, by a command that sends no key, before the native executor has the answer: where that look shows the
-question's editor, empty, still, the answer goes on with the label as its text; where it shows anything else,
-the list come back among it, the answer goes on as the choice it is, and at the list is the selection, sent by
-its digit. The look chooses the path and proves nothing: each path makes its own proofs afterwards, under the
-session's lock. For such an answer the steps differ in this alone: step 3 opens no editor. A tap whose text path
-finds the box no longer at its editor, the list having come back between the two looks, sends no key (`unbegun`,
-or what the look says is there instead), is kept, and at its next try is looked at again (C8.21). An editor that
-holds words takes nothing (`typed_into`), as for a Reply. An item that does not say so, a box at its list as the
-reader last saw it, is looked at for no path: its tap is the native executor's as it ever was, and one that
-finds the editor is told `at_editor`.
+question's editor, empty, still, the answer goes on with the label as its text; where it read the pane and shows
+anything else, the list come back among it, the answer goes on as the choice it is, and at the list is the
+selection, sent by its digit. The look chooses the path and proves nothing: each path makes its own proofs
+afterwards, under the session's lock. A look that read no pane chooses none (CC-203): one that failed, was cut
+off at its bound or shows a dead pane, a pane scrolled back, and anything that raised while the path was
+chosen. No key is sent then, by either path: the choice's own look, a moment on, might find the editor, and
+would end the tap `at_editor`, which is tried no more. The answer is kept, `unbegun`, or `scrolled` for a pane
+scrolled back, and at its next try is looked at again (C8.21); the log says `native.tap_unread`. For an answer
+that is typed the steps differ in this alone: step 3 opens no editor. A tap whose text path finds the box no
+longer at its editor, the list having come back between the two looks, sends no key (`unbegun`, or what the
+look says is there instead), is kept, and at its next try is looked at again. An editor that holds words takes
+nothing (`typed_into`), as for a Reply. An item that does not say so, a box at its list as the reader last saw
+it, is looked at for no path and held by no failure of one: its tap is the native executor's as it ever was,
+and one that finds the editor is told `at_editor`.
 """
 import asyncio
 import dataclasses
@@ -559,16 +564,29 @@ def _label(ctx: Context, item: dict, session: Session, answer: dict) -> tuple[st
     return None if label is None else (label, asked)
 
 
-async def _at_empty_editor(ctx: Context, item: dict, session: Session, answer: dict, asked: pinative.Asked) -> bool:
-    """Whether one look at the pane of `session`, by a command that sends no key, shows the editor of a typed
-    answer of the question of `asked`, empty (`native.pi_editor`). False for a look that failed or shows anything
-    else, and for an answer that the native executor would send no key for (`native._terminal`). It says which
-    path the answer takes and proves nothing: the path's own looks do, under the session's lock."""
+# What a tap is kept for where the look for its path read no pane, by `native.unseen`'s word for that look.
+_UNREAD = {"no_terminal": "unbegun", "scrolled": "scrolled"}
+
+
+async def _looked(ctx: Context, item: dict, session: Session, answer: dict,
+                  asked: pinative.Asked) -> tuple[bool, str | None]:
+    """What one look at the pane of `session`, by a command that sends no key, says of the box of the question
+    of `asked`: whether it shows that question's editor of a typed answer, empty (`native.pi_editor`); and, for a
+    look that read no pane, why (`native.unseen`): `no_terminal` for one that failed, was cut off at its bound or
+    shows a dead pane, and `scrolled` for a pane in a mode of tmux's own. Such a look says nothing of the box,
+    neither that it stands at its editor nor that it does not. False and no word for a look that read the pane
+    and shows anything else, and for an answer that the native executor would send no key for
+    (`native._terminal`), whose pane is not looked at. It says which path the answer takes and proves nothing:
+    the path's own looks do, under the session's lock."""
     try:
         terminal, _ = native._terminal(ctx, item, session, answer)
     except _Stop:
-        return False
-    return _pi_editor(await terminal.look(), asked) == ""
+        return False, None
+    screen = await terminal.look()
+    unread = native.unseen(screen)
+    if unread is not None:
+        return False, unread
+    return _pi_editor(screen, asked) == "", None
 
 
 async def send_tap(ctx: Context, item: dict, answer: dict) -> dict:
@@ -576,31 +594,48 @@ async def send_tap(ctx: Context, item: dict, answer: dict) -> dict:
     applier hands it over, after one look at the pane for a lone tap on an option of an item that says its
     options are typed (`_label`): where that look shows the question's box at its editor of a typed answer,
     empty, still, the answer goes on with the label as its `text`, marked `label`, and is typed there as his
-    words (`send_text`; CC-196, John's J237); in every other case it goes on as it came, the choice that it is.
-    No pane is looked at for any other answer.
+    words (`send_text`; CC-196, John's J237); where it read the pane and shows anything else, the answer goes on
+    as it came, the choice that it is. No pane is looked at for any other answer, and an item that does not say
+    that its options are typed goes straight on: nothing here can hold its answer.
 
     The look is made under the session's lock, as every command of an answer's is, and not for an answer that
     was settled while it waited for the lock: no command is run for that one. The lock is let go before the
     native executor has the answer, which takes it again for its own steps. While the answer waits and the pane
     is looked at it is this process's (`native._SENDING`), as while it is carried, so that no tick settles it as
-    cut off. A look that fails costs the answer nothing: it goes on as it came."""
+    cut off.
+
+    A look that read no pane chooses no path (CC-203; `_looked`), and neither does anything that raises while
+    the path is chosen, in `_label` and `_title` as in the look: the answer is not handed on, no key is sent,
+    and it is kept for its next try (`native._write`, C8.21), `unbegun`, or `scrolled` where the look showed a
+    pane scrolled back. Handed on as the choice it came as, it could find the editor at the choice's own look
+    and end `at_editor`, a cause that is tried no more, for a box that takes the tap. The log says
+    `native.tap_unread`, with the cause, the look's word (`logrule.READS`) and the error's class."""
+    if item.get("options_via") != NATIVE_TEXT:
+        return await native.send_native_answer(ctx, item, answer)
     session_id = item["asker"]["session_id"]
     session = None if ctx.catalog is None or session_id is None else ctx.catalog.session(session_id)
-    sending, label = (answer["device_id"], answer["answer_id"]), None
+    sending, label, kept = (answer["device_id"], answer["answer_id"]), None, None
     try:
         found = None if session is None else _label(ctx, item, session, answer)
         if found is not None:
             native._SENDING[sending] = ctx.clock.monotonic()
             async with ctx.locks.lock(session.id):
-                if native._unsettled(ctx.db, item["id"], answer) \
-                        and await _at_empty_editor(ctx, item, session, answer, found[1]):
-                    label = found[0]
+                if native._unsettled(ctx.db, item["id"], answer):
+                    typed, unread = await _looked(ctx, item, session, answer, found[1])
+                    if unread is not None:
+                        kept = _UNREAD[unread]
+                        log_event("native.tap_unread", target=item["id"], answer=answer["answer_id"], cause=kept,
+                                  read="scrolled" if unread == "scrolled" else "no_look", error=None)
+                    elif typed:
+                        label = found[0]
     except Exception as error:
-        log_event("native.look_failed", target=item["id"], answer=answer["answer_id"],
+        label, kept = None, "unbegun"
+        log_event("native.tap_unread", target=item["id"], answer=answer["answer_id"], cause=kept, read=None,
                   error=type(error).__name__.lower())
-        label = None
     finally:
         native._SENDING.pop(sending, None)  # the native executor takes it again at once, with no wait between
+    if kept is not None:
+        return native._write(ctx, item["id"], answer, _NOT_SENT, ctx.clock.now(), why=kept)
     if label is None:
         return await native.send_native_answer(ctx, item, answer)
     log_event("native.tap_as_label", target=item["id"], answer=answer["answer_id"], typed=len(label))

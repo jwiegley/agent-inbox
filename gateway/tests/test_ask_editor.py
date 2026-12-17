@@ -3,7 +3,8 @@ record says only that the call is pending, so the reader looks at the pane, and 
 stands, while its Reply stays enabled; an editor that holds words takes nothing. At the empty editor an option's
 tap is taken and typed as the option's label, his typed answer (CC-196; John's J237): the item's options stay
 live and say so, and the gateway looks at the pane before it carries such a tap, so that one that finds the
-list come back is the selection it is. The pane is the scripted one of
+list come back is the selection it is; a look that read no pane chooses no path, and the tap is kept for its
+next try with no key sent (CC-203). The pane is the scripted one of
 `tests.test_typed_answer`, drawn as real captures show the box and its editor (`fixtures/pi_typed.json`,
 `fixtures/pi_input_form.json`); the reader is the gateway's own."""
 import dataclasses
@@ -17,7 +18,7 @@ from agent_inbox.engine import Engine
 from agent_inbox.executors import native, pibox
 from agent_inbox.readers import pinative
 from agent_inbox.readers.pinative import FAR_LOOK_EVERY_S, Asked, PiNative, Reading, judge
-from agent_inbox.readers.run import RunResult
+from agent_inbox.readers.run import RunResult, TextResult
 from agent_inbox.shape.piask import native_id, shape_pi_ask
 from agent_inbox.store import get_item
 from agent_inbox.vocab import EDITOR_HOLDS, EDITOR_OPEN, NATIVE_NOT_SENT, NOT_DELIVERED_FINAL, TYPED_ANSWER
@@ -529,6 +530,7 @@ def test_words_typed_at_the_terminal_after_the_look_keep_the_label_out(tmp_path)
     assert answer(ctx, get_item(ctx.db, ID), "2", again=False)[0] == 202
     assert pane.keys == [] and pane.text == "left here"
     assert kept_as(receipt(ctx), "typed_into") == ("undelivered", None, "not_delivered")
+    assert [one["status"] for one in records(ctx)] == []            # stopped at the look before any key (step 2)
 
 
 def test_a_tap_at_an_editor_that_holds_words_since_the_reader_looked_types_nothing(tmp_path):
@@ -594,16 +596,124 @@ def test_the_answer_is_this_processs_while_the_pane_is_looked_at_for_the_path(tm
     assert receipt(ctx)["state"] == "recorded" and not native._SENDING
 
 
-def test_a_look_for_the_path_that_fails_costs_the_answer_nothing(tmp_path, monkeypatch, caplog):
+# A look that read no pane chooses no path (CC-203; finding F2 of audit 50).
+
+def unread(caplog):
+    """The log's `native.tap_unread` lines, each without its time and its event."""
+    found = [json.loads(one.getMessage()) for one in caplog.records if "native.tap_unread" in one.getMessage()]
+    return [{key: value for key, value in one.items() if key not in ("at", "event")} for one in found]
+
+
+def one_look_fails(ctx, pane, how):
+    """The next look at this host's pane fails, by its command (`failed`) or cut off at its bound (`timed_out`);
+    every look after it is had."""
+    local = ctx.run_text
+
+    async def once(argv, **more):
+        if argv[2] != "display-message":
+            return await local(argv, **more)
+        ctx.run_text = local
+        pane.calls.append((list(argv), None))
+        return TextResult(1, "", False) if how == "failed" else TextResult(None, None, True)
+    ctx.run_text = once
+
+
+def typed_at_the_next_try(ctx, pane):
+    """The answer's next try (C8.21), looked at afresh, types the label into the editor that stood there all along."""
+    from tests.test_redelivery import turn
+    assert turn(ctx, 5.0) == [ID]
+    assert pane.keys == [("type", "Postgres"), "Enter"] and response(pane) == {"kind": "freeform", "text": "Postgres"}
+    assert receipt(ctx)["state"] == "recorded" and get_item(ctx.db, ID)["reason"]["code"] == "answered_text"
+
+
+@pytest.mark.parametrize("how", ["failed", "timed_out"])
+def test_a_look_for_the_path_that_fails_sends_no_key_and_the_next_try_types_the_label(tmp_path, caplog, how):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx, pane = stood(tmp_path)
+    before = looks(pane)
+    one_look_fails(ctx, pane, how)                                   # and the editor stands there, empty, all along
+    assert answer(ctx, get_item(ctx.db, ID), "2", again=False)[0] == 202
+    assert pane.keys == [] and pane.editing and pane.open and pane.text == ""
+    assert looks(pane) - before == 1                                 # the one look, and the choice's own never made
+    assert "unbegun" not in NOT_DELIVERED_FINAL
+    assert kept_as(receipt(ctx), "unbegun") == ("delivering", None, None)
+    assert receipt(ctx)["text"].endswith("not delivered yet: stopped before any key was sent; trying again")
+    assert [one["status"] for one in records(ctx)] == []            # no key, and so no call's record
+    assert unread(caplog) == [{"target": ID, "answer": ctx.answer_id, "cause": "unbegun", "read": "no_look",
+                               "error": None}]
+    assert not native._SENDING
+    typed_at_the_next_try(ctx, pane)
+    assert len(unread(caplog)) == 1
+
+
+@pytest.mark.parametrize("flag, cause, read_as", [("mode", "scrolled", "scrolled"), ("dead", "unbegun", "no_look")])
+def test_a_look_for_the_path_that_shows_no_screen_sends_no_key_either(tmp_path, caplog, flag, cause, read_as):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx, pane = stood(tmp_path)
+    setattr(pane, flag, "1")                                         # scrolled back in tmux's copy mode, or dead,
+    after_looks(pane, 1, lambda: setattr(pane, flag, "0"))           # at the look for the path, and not after it
+    assert answer(ctx, get_item(ctx.db, ID), "2", again=False)[0] == 202
+    assert pane.keys == [] and pane.editing
+    assert kept_as(receipt(ctx), cause) == ("delivering", None, None)
+    assert unread(caplog) == [{"target": ID, "answer": ctx.answer_id, "cause": cause, "read": read_as,
+                               "error": None}]
+    typed_at_the_next_try(ctx, pane)
+
+
+@pytest.mark.parametrize("broken", ["_title", "_label", "_looked"])
+def test_an_error_while_the_path_is_chosen_sends_no_key_and_keeps_the_answer(tmp_path, monkeypatch, caplog, broken):
     from agent_inbox.executors import nativetext
     caplog.set_level(logging.INFO, logger="agent_inbox")
     ctx, pane = stood(tmp_path)
-    pane.editing = False
-    monkeypatch.setattr(nativetext, "_at_empty_editor", lambda *given: 1 / 0)
+    before = len(pane.calls)
+    monkeypatch.setattr(nativetext, broken, lambda *given: 1 / 0)
     assert answer(ctx, get_item(ctx.db, ID), "2", again=False)[0] == 202
-    assert pane.keys == ["2", "Enter"] and receipt(ctx)["state"] == "recorded"   # it went on as the choice it is
-    assert [json.loads(one.getMessage())["error"] for one in caplog.records
-            if "native.look_failed" in one.getMessage()] == ["zerodivisionerror"]
+    assert pane.keys == [] and pane.editing and len(pane.calls) == before   # no command at all, the choice's among them
+    assert kept_as(receipt(ctx), "unbegun") == ("delivering", None, None)
+    assert [one["status"] for one in records(ctx)] == []
+    assert unread(caplog) == [{"target": ID, "answer": ctx.answer_id, "cause": "unbegun", "read": None,
+                               "error": "zerodivisionerror"}]
+    assert not native._SENDING
+    monkeypatch.undo()
+    typed_at_the_next_try(ctx, pane)
+
+
+def test_an_error_while_the_path_is_chosen_never_sends_the_choice_to_a_list_either(tmp_path, monkeypatch, caplog):
+    from agent_inbox.executors import nativetext
+    from tests.test_redelivery import turn
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx, pane = stood(tmp_path)
+    pane.editing = False                                             # the list come back: it is not known here
+    monkeypatch.setattr(nativetext, "_looked", lambda *given: 1 / 0)
+    assert answer(ctx, get_item(ctx.db, ID), "2", again=False)[0] == 202
+    assert pane.keys == [] and kept_as(receipt(ctx), "unbegun") == ("delivering", None, None)
+    monkeypatch.undo()
+    assert turn(ctx, 5.0) == [ID]                                    # looked at afresh: the selection it is
+    assert pane.keys == ["2", "Enter"] and response(pane) == {"kind": "selection", "selections": ["Postgres"]}
+    assert receipt(ctx)["state"] == "recorded"
+
+
+def test_a_look_that_read_the_pane_and_shows_no_editor_of_this_question_goes_on_as_the_choice(tmp_path, caplog):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx, pane = stood(tmp_path)
+    pane.shown = lambda: pi_screen(editor("Another question?", ""))
+    before = looks(pane)
+    assert answer(ctx, get_item(ctx.db, ID), "2", again=False)[0] == 202
+    assert pane.keys == [] and looks(pane) - before == 2             # the look for the path, and the choice's own
+    assert kept_as(receipt(ctx), "no_box") == ("delivering", None, None)
+    assert unread(caplog) == []
+
+
+def test_an_item_that_says_the_list_is_held_by_no_failure_of_the_path(tmp_path, monkeypatch, caplog):
+    from agent_inbox.executors import nativetext
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx, pane = made_pi(tmp_path)                                    # the item as the record alone shapes it
+    pane.result = lambda words: chosen(pane.call_id, words)
+    assert "options_via" not in get_item(ctx.db, ID)
+    monkeypatch.setattr(nativetext, "_label", lambda *given: 1 / 0)
+    assert answer(ctx, get_item(ctx.db, ID), "2")[0] == 202
+    assert pane.keys == ["2", "Enter"] and receipt(ctx)["state"] == "recorded"
+    assert unread(caplog) == []
 
 
 def test_no_pane_is_looked_at_for_an_answer_that_is_never_typed_as_a_label(tmp_path):
@@ -641,7 +751,9 @@ class FarEditing(Editing):
         return await super().remote(argv, stdin=stdin, timeout=timeout, env=env, max_stdout=max_stdout)
 
 
-def test_a_far_sessions_tap_is_looked_at_by_one_step_and_typed_there(tmp_path):
+def far_stood(tmp_path):
+    """A context whose item is that of a far session's box at its empty editor, as the reader's far look last
+    marked it, and the pane, which stands there."""
     from tests.test_typed_answer import PiReader
     ctx = make_ctx(tmp_path / "state")
     pane = FarEditing(tmp_path / "pi", question=ASKING, options=OPTIONS)
@@ -658,6 +770,11 @@ def test_a_far_sessions_tap_is_looked_at_by_one_step_and_typed_there(tmp_path):
     ctx.device = enrol(ctx)
     pane.editing = True
     assert get_item(ctx.db, ID)["options_via"] == "native-text"
+    return ctx, pane
+
+
+def test_a_far_sessions_tap_is_looked_at_by_one_step_and_typed_there(tmp_path):
+    ctx, pane = far_stood(tmp_path)
     assert answer(ctx, get_item(ctx.db, ID), "2")[0] == 202
     assert pane.keys == [("type", "Postgres"), "Enter"] and receipt(ctx)["state"] == "recorded"
     steps = [argv[10] for argv, stdin in pane.calls if stdin != pinative.REMOTE_SCRIPT]
@@ -665,6 +782,31 @@ def test_a_far_sessions_tap_is_looked_at_by_one_step_and_typed_there(tmp_path):
     assert pane.calls[0][0][10] == "look" and pane.calls[1][1] == pinative.REMOTE_SCRIPT
     assert steps[:3] == ["look", "look", "type"] and steps.count("type") == 1 and steps[-1] == "enter"
     assert all(argv[0] == pinative.SSH for argv, _ in pane.calls)    # nothing of it by this host's tmux
+
+
+@pytest.mark.parametrize("how", ["timed_out", "failed", "no_screen"])
+def test_a_far_sessions_look_that_is_cut_off_sends_no_key_and_the_next_try_types_the_label(tmp_path, caplog, how):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx, pane = far_stood(tmp_path)
+    remote = ctx.run
+
+    async def once(argv, **more):                                    # the one ssh step of the look for the path
+        if more.get("stdin") != native.REMOTE_STEP or argv[10] != "look":
+            return await remote(argv, **more)
+        ctx.run = remote
+        pane.calls.append((list(argv), more.get("stdin")))
+        if how == "timed_out":
+            return RunResult(None, None, 0, "", True)
+        return RunResult(0, {"state": "failed"} if how == "failed" else {"state": "seen", "screen": []}, 1, "", False)
+    ctx.run = once
+    assert answer(ctx, get_item(ctx.db, ID), "2")[0] == 202
+    assert pane.keys == [] and pane.editing and len(pane.calls) == 1   # that step, and no other command
+    assert kept_as(receipt(ctx), "unbegun") == ("delivering", None, None)
+    assert receipt(ctx)["text"].endswith("not delivered yet: stopped before any key was sent; trying again")
+    assert unread(caplog) == [{"target": ID, "answer": ctx.answer_id, "cause": "unbegun", "read": "no_look",
+                               "error": None}]
+    typed_at_the_next_try(ctx, pane)
+    assert all(argv[0] == pinative.SSH for argv, _ in pane.calls)
 
 
 def test_auto_approve_answers_no_question_whose_box_stands_at_its_editor():
