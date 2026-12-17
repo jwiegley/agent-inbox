@@ -120,7 +120,14 @@
 // still: what was raised with its session's title and its question's line
 // may not stand in what the system keeps from the turn on (C1.6). Each time hera is heard anew, those the page raised for items
 // that are rows no longer go too: a page loaded anew holds no memory of
-// what the page before it raised. The one notification of a catch-up's many
+// what the page before it raised. Nor does it know with what words: so
+// until a page has heard hera with its rows drawn, the notification of each
+// row it comes to hold as a Positron one goes, at the telling that brings
+// it, whether the page's first rows hold it or its first sync does. The page
+// cannot tell one raised with a session's title and its question's line,
+// before the turn, from one of the two fixed lines, so both go (C1.6; the
+// audit of 2026-12-16, finding 3), and the row stands in the list all the
+// same. The one notification of a catch-up's many
 // rows goes when he looks at a page of the Inbox, this one or another. And
 // turning the switch off takes away every one the page raised.
 //
@@ -248,6 +255,9 @@ export class HereNotifier {
   // Ends the port's telling of a look that changed.
   #unwatch: () => void = () => undefined;
   #closed = false;
+  // Whether the page has heard hera with its rows drawn. Until then it has raised nothing itself, and whatever stands raised under an
+  // item's tag is an earlier page's, of words this page cannot know.
+  #settled = false;
 
   constructor(deps: HereDeps) {
     this.#deps = deps;
@@ -336,9 +346,10 @@ export class HereNotifier {
     const gathered = this.#gathered;
     this.#gathered = null;
     const rows = this.#rows;
-    if (rows === null || !this.#raises()) return;
-    const tags = new Set([...rows.values()].map((row) => row.tag));
-    this.#close((tag) => tag !== CAUGHT_UP_TAG && !tags.has(tag));
+    if (rows === null) return;
+    this.#settled = true;
+    if (!this.#raises()) return;
+    this.#closeAllButRows(rows);
     if (gathered !== null && gathered.size > 0) this.#raiseRows(gathered, true);
   }
 
@@ -379,24 +390,32 @@ export class HereNotifier {
     for (const item of rows) next.set(item.id, { tag: item.tag, positron: item.positron });
     this.#rows = next;
     this.#latest = rows;
+    // Whether what stands raised may still be an earlier page's: the page has not heard hera with its rows drawn before this telling.
+    const unsettled = !this.#settled;
+    if (this.#live) this.#settled = true;
     if (!this.#raises()) {
       // The switch reads on and the page raises nothing: the permission was withdrawn in the browser since. The view says so from
       // here, by which a hidden page that listens for its notifications alone stops listening (the app's `#listen`).
       if (this.view.get() === "on") this.look();
       return;
     }
-    // The first rows are what the page found at its load.
-    if (was === null) return;
 
     // What is a row no more loses its notification. And so does a row that has turned Positron (C1.6: an item's earlier text is
     // withheld from the turn on): a notification raised with its session's title and its question's line must not stand in what the
     // system keeps, whoever looks at the page.
     const gone = new Set<string>();
-    for (const [id, row] of was) {
+    for (const [id, row] of was ?? []) {
       const held = next.get(id);
       if (held === undefined || (held.positron && !row.positron)) gone.add(row.tag);
     }
+    // And what an earlier page raised for a row this page comes to hold as a Positron one, in its first rows or at a later telling
+    // before hera is heard: the page that raised it may have held the item as a personal one, and this page has no memory of that turn.
+    if (unsettled) for (const [id, row] of next) if (row.positron && was?.get(id)?.positron !== true) gone.add(row.tag);
+    // A page first told its rows while hera is heard takes away, besides, what `heard` would have: it was told of no rows then.
+    if (was === null && this.#live) this.#closeAllButRows(next);
     if (gone.size > 0) this.#close((tag) => gone.has(tag));
+    // The first rows are what the page found at its load, and raise nothing.
+    if (was === null) return;
 
     const came = rows.filter((item) => !was.has(item.id) && !this.#own.has(item.id)).map((item) => item.id);
     if (came.length === 0) return;
@@ -406,6 +425,12 @@ export class HereNotifier {
       return;
     }
     this.#raiseRows(new Set(came), false);
+  }
+
+  // Takes away each notification the page raised for an item that is none of `rows`: never the one of a catch-up's many rows, which is no item's.
+  #closeAllButRows(rows: ReadonlyMap<string, Row>): void {
+    const tags = new Set([...rows.values()].map((row) => row.tag));
+    this.#close((tag) => tag !== CAUGHT_UP_TAG && !tags.has(tag));
   }
 
   // He opened the item whose tag is `tag`: its notification is taken away.

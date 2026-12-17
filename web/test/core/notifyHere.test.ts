@@ -629,6 +629,90 @@ describe("what raises a notification, and what takes it away (J224)", () => {
     expect([port.calls.length, port.asked]).toEqual([1, 1]);
   });
 
+  // The audit of 2026-12-16, finding 3 (C1.6): a page loaded anew has no memory of what the page before it raised, nor of the words it
+  // raised them with. A notification that stands under the tag of a row which is a Positron one now may hold its session's title and its
+  // question's line, from before the turn: it goes at the telling that brings the row, the page's first among them, hera heard or not.
+  it("aPageLoadedAnewTakesAwayWhatAnEarlierPageRaisedForARowThatIsAPositronOneNow", async () => {
+    const port = new FakeHere();
+    // What the page before this one raised: for two personal rows, for an item that is a row no more, and the one of a catch-up's many.
+    for (const n of [1, 2, 3]) port.shown.set(other(n).tag, hereCard(other(n)));
+    port.shown.set(CAUGHT_UP_TAG, caughtUpCard(5));
+    const { model } = alone(port);
+    // The page's first rows: the first of them has turned Positron since, and is a row still, withheld, under the same tag.
+    const turned = withheldForm(other(1, { positron: true, rev: 3 }));
+    model.listed([sample(POLL), turned, other(2)], []);
+    await settle();
+    expect([port.tags, port.calls]).toEqual([[other(2).tag, other(3).tag, CAUGHT_UP_TAG], ["close " + other(1).tag]]);
+    expect(JSON.stringify([...port.shown.values()]).includes("session-1")).toBe(false);
+    // The same rows told again ask nothing more; and what is no row waits for hera's word, since a cache may be behind her.
+    const asked = port.asked;
+    model.listed([sample(POLL), { ...turned, rev: 4 }, other(2)], []);
+    await settle();
+    expect([port.asked, port.tags]).toEqual([asked, [other(2).tag, other(3).tag, CAUGHT_UP_TAG]]);
+    model.heard(true);
+    expect([port.tags, port.calls.at(-1), port.raised]).toEqual([[other(2).tag, CAUGHT_UP_TAG], "close " + other(3).tag, []]);
+  });
+
+  // The row need not be among the page's first: a notification a hidden page raised is of an item no cache holds, which the first sync
+  // brings, here as the Positron item it has become. It goes then, before hera is heard, and nothing is raised in its place.
+  it("aRowTheFirstSyncBringsAsAPositronOneLosesWhatAnEarlierPageRaisedForIt", async () => {
+    const port = new FakeHere();
+    port.shown.set(other(4).tag, hereCard(other(4)));
+    port.shown.set(other(5).tag, hereCard(other(5)));
+    const { model } = alone(port);
+    model.listed([sample(POLL)], []);
+    await settle();
+    expect(port.calls).toEqual([]);
+    model.listed([sample(POLL), withheldForm(other(4, { positron: true })), other(5)], []);
+    await settle();
+    expect([port.tags, port.calls]).toEqual([[other(5).tag], ["close " + other(4).tag]]);
+    model.heard(true);
+    await settle();
+    expect([port.tags, port.raised]).toEqual([[other(5).tag], []]);
+  });
+
+  // A page first told its rows while hera is heard takes stock in that one telling: what is a Positron row, and what is no row.
+  it("aPageFirstToldItsRowsWhileHeraIsHeardTakesAwayWhatIsNoPersonalRowsThen", async () => {
+    const port = new FakeHere();
+    for (const n of [1, 2, 3]) port.shown.set(other(n).tag, hereCard(other(n)));
+    port.shown.set(CAUGHT_UP_TAG, caughtUpCard(5));
+    const { model } = alone(port);
+    model.heard(true);
+    expect(port.asked).toBe(0);
+    model.listed([sample(POLL), withheldForm(other(1, { positron: true })), other(2)], []);
+    await settle();
+    expect([port.tags, port.raised]).toEqual([[other(2).tag, CAUGHT_UP_TAG], []]);
+  });
+
+  // Once the page has heard hera with its rows drawn, what stands is its own or another tab's of this moment: a Positron row that comes
+  // raises its two fixed lines, and no telling takes them away, here or in a second tab that was told of the same row.
+  it("onceHeraIsHeardAPositronRowThatComesKeepsTheNotificationRaisedForIt", async () => {
+    const locks = new TestLocks(), port = new FakeHere();
+    const a = alone(port, true, locks), b = alone(port, true, locks);
+    for (const { model } of [a, b]) {
+      model.listed([sample(POLL)], []);
+      model.heard(true);
+    }
+    const came = withheldForm(other(1, { positron: true }));
+    const asked = port.asked;
+    a.model.listed([sample(POLL), came], []);
+    await settle();
+    b.model.listed([sample(POLL), came], []);
+    await settle();
+    expect([port.asked, port.tags, port.shown.get(came.tag)?.body]).toEqual([asked, [came.tag], L.positronItem]);
+  });
+
+  // The switch off, nothing is asked of the browser at the load either.
+  it("withTheSwitchOffTheFirstRowsAskNothing", async () => {
+    const port = new FakeHere();
+    port.shown.set(other(1).tag, hereCard(other(1)));
+    const { model } = alone(port, false);
+    model.listed([sample(POLL), withheldForm(other(1, { positron: true }))], []);
+    model.heard(true);
+    await settle();
+    expect([port.asked, port.tags]).toEqual([0, [other(1).tag]]);
+  });
+
   it("whatTheBrowserRejectsOrThrowsIsAFaultAndStopsNothing", async () => {
     const port = new FakeHere();
     const { model, faults } = drawn([sample(POLL)], port);
@@ -830,6 +914,17 @@ describe("the session raises them of its own list (J224)", () => {
     await b.session.changed(frame({ ...came, seq: came.seq + 50, rev: came.rev + 1 }));
     await settle();
     expect(port.raised).toHaveLength(1);
+    expect(b.faults).toEqual([]);
+  });
+
+  // The audit of 2026-12-16, finding 3: the session's own first rows, of stream-basic, whose Positron poll is a row. What an earlier page
+  // raised under that row's tag goes as the page loads, and what it raised for a personal row stands.
+  it("theLoadTakesAwayWhatAnEarlierPageRaisedUnderAPositronRowsTag", async () => {
+    const port = new FakeHere();
+    port.shown.set(POSITRON_TAG, { title: "session-before-the-turn", body: "A question asked before the turn?", tag: POSITRON_TAG, data: { path: "/item/" + POSITRON_TAG, by: BY_PAGE } });
+    port.shown.set(POLL_TAG, hereCard(sample(POLL)));
+    const b = await notifying(port);
+    expect([port.tags, port.calls, port.raised]).toEqual([[POLL_TAG], ["close " + POSITRON_TAG], []]);
     expect(b.faults).toEqual([]);
   });
 

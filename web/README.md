@@ -10848,9 +10848,29 @@ asked of hera or of a push service, and the gateway is unchanged
   hera is heard anew, for items that are rows no longer, since a page
   loaded anew holds no memory of what the page before it raised; and every
   one of them when the switch is turned off.
+- *Taken away at a load (C1.6; the audit of 2026-12-16, finding 3).* A
+  page loaded anew does not know the words an earlier page raised a
+  notification with either. Until this change its first rows were compared
+  with nothing, and `heard` closed only what was a row no more: a card
+  raised with a session's title and its question's line, for an item that
+  had turned Positron since and was a row still, stood through the reload.
+  Now, until the page has heard hera with its rows drawn (`#settled`),
+  each telling closes the notification of every row it comes to hold as a
+  Positron one: in the page's first rows, or at the first sync, which is
+  where the item of a card a hidden page raised comes from, since a hidden
+  page writes to no cache. The page cannot tell a card of the two fixed
+  lines from one of a session's words, so a Positron row's goes either
+  way, and the row stands in the list. What is no row waits for hera's
+  word as before, since a cache may be behind her; a page first told its
+  rows while she is heard closes both kinds in that telling. Once settled,
+  only the turn it sees itself closes a Positron row's card, so that the
+  fixed card another tab raised a moment ago for a row that came is not
+  taken away.
 - *Several tabs.* Each tab decides by itself, by the lock above, and the
   tag makes one notification of what two raise; a tab that loads raises
-  nothing for the rows it finds.
+  nothing for the rows it finds. A question of the lock that the browser
+  rejects is read as no other page, as before, and is now told as a fault
+  of the session's (finding 5; `aRejectedQuestionIsToldAndThePageRaisesAsOneThatIsAlone`).
 - *Not built.* No sound setting, no choice by kind, no new endpoint. The
   installed app's badge (`setAppBadge`) is as it was.
 
