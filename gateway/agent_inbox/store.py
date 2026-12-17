@@ -707,6 +707,13 @@ def prune(db: sqlite3.Connection, now: float) -> int:
         deleted = db.execute("DELETE FROM items WHERE stream IS NULL AND closed_at < ? "
                              "AND state NOT IN (SELECT value FROM json_each(?))",
                              (now - CLOSED_ITEMS_KEPT_S, json.dumps(IN_FLIGHT_STATES))).rowcount
+        # Direct attempt proof follows the item. A reservation may precede
+        # publication: keep it for the normal item lifetime after last sight.
+        db.execute("""DELETE FROM meta WHERE (key GLOB 'pi_route:*' OR key GLOB 'pi_attempt:*')
+                      AND CASE WHEN json_valid(value) THEN
+                          (key GLOB 'pi_attempt:*' OR json_extract(value,'$.seen') < ?)
+                          AND json_extract(value,'$.item') NOT IN (SELECT id FROM items)
+                      ELSE 0 END""", (now - CLOSED_ITEMS_KEPT_S,))
         db.execute("DELETE FROM messages WHERE chat_id NOT IN (SELECT id FROM items)")
         db.execute("DELETE FROM answers WHERE created_at < ? AND target NOT IN (SELECT id FROM items "
                    "WHERE stream IS NOT NULL OR state IN (SELECT value FROM json_each(?))) "

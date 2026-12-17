@@ -12,7 +12,11 @@ import { KNOWN, isKnown } from "./enums";
 import { isItemId, isTag } from "./ids";
 import type { JsonObject, JsonValue } from "./json";
 
+import { decodeDirect } from "./direct";
+import type { Direct } from "./direct";
+
 export interface Item {
+  direct?: Direct;
   id: string;
   // The seq of the event that carries this snapshot, the item's last change.
   seq: number;
@@ -526,6 +530,7 @@ export function decodeItem(raw: JsonValue, path: string = ""): Item {
     fingerprint: strOrNull(item, "fingerprint", path),
     display_digest: str(item, "display_digest", path),
     native: part(item, "native", path, decodeNative),
+    ...(item.direct == null ? {} : { direct: part(item, "direct", path, decodeDirect) }),
     form: partOrNull(item, "form", path, decodeForm),
     chat: partOrNull(item, "chat", path, decodeChat),
     state: str(item, "state", path),
@@ -613,6 +618,7 @@ export function withheldForm(item: Item): Item {
   copy.ask = null;
   copy.context = null;
   copy.options = null;
+  delete copy.direct;
   copy.default = null;
   copy.command = null;
   copy.risk.rule = null;

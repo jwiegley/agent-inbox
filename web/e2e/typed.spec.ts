@@ -133,7 +133,12 @@ test("lettersTypedOnAfterTheComposerWasTakenFromUnderThemAreNoKeys", async ({ fr
   const taken = async (typed: string): Promise<void> => {
     stage.mark(true);
     await syncAsked();
-    if (!(await composer.evaluate((field) => document.activeElement === field))) await composer.click();
+    if (!(await composer.evaluate((field) => document.activeElement === field))) {
+      await composer.click();
+      // Continue at the end of the restored draft. On a phone a click in the
+      // middle of the field can put the caret in the middle of a wrapped line.
+      await composer.evaluate((field: HTMLTextAreaElement) => field.setSelectionRange(field.value.length, field.value.length));
+    }
     await expect(composer).toBeFocused();
     await stopClock(page);
     await page.keyboard.type(MORE);

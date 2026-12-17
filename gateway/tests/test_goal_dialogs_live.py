@@ -54,11 +54,16 @@ def parts():
 class Pane:
     """One real Pi in a tmux session on a server of the test's own; `say` and `key` are the test's own hand."""
 
-    def __init__(self, base: Path, tmux_dir: str, found: tuple):
+    def __init__(self, base: Path, tmux_dir: str, found: tuple, *, extra_env: dict[str, str] | None = None,
+                 warden: dict | None = None):
         self.base, self.root, self.env = base, base / "root", {**os.environ, "TMUX_TMPDIR": tmux_dir, "TMUX": ""}
         pi, faux, ext = found
         for made in ("home", "tmp", "agent", "proj", f"root/{SID}"):
             (base / made).mkdir(parents=True)
+        if warden:
+            config = base / "agent/pi-warden/config.json"
+            config.parent.mkdir()
+            config.write_text(json.dumps(warden))
         self.script = base / "script.json"
         self.arm()
         subprocess.run(["git", "init", "-q", str(base / "proj")], check=True,
@@ -66,7 +71,7 @@ class Pane:
         keep = {"PATH": os.environ["PATH"], "HOME": str(base / "home"), "TMPDIR": str(base / "tmp"),
                 "PI_CODING_AGENT_DIR": pi_agent_dir(base / "agent"),
                 "TERM": "xterm-256color", "LANG": "en_US.UTF-8",
-                "FAUX_SCRIPT": str(self.script), "FAUX_LOG": str(base / "faux.log"), "PI_AI_FAUX": faux}
+                "FAUX_SCRIPT": str(self.script), "FAUX_LOG": str(base / "faux.log"), "PI_AI_FAUX": faux, **(extra_env or {})}
         argv = ["env", "-i", *(f"{name}={value}" for name, value in keep.items()), pi, "--offline", "--no-approve",
                 "--no-context-files", "--no-extensions", "--no-skills", "--no-prompt-templates", "--no-mcp", "-e", ext,
                 "-e", str(FIXTURES / "goal_state_faux.ts"), "--provider", "faux", "--model", "faux-1", "--session-dir",

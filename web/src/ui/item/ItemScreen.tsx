@@ -147,6 +147,7 @@ import { ConditionSheet } from "./ConditionSheet";
 import { Context } from "./Context";
 import { DropConfirm } from "./DropConfirm";
 import { FormReview } from "./FormReview";
+import { DirectQuestions } from "./DirectQuestions";
 import { opensWithTheFocus } from "./focusHome";
 import { ItemBar, itemMenu } from "./ItemBar";
 import { flowsNow, watchFit } from "./itemFit";
@@ -1057,7 +1058,8 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   // The panel, pinned under what scrolls or, where the item is one page, the last part of it. The context behind or in
   // front of its button has the pane's own layout, and no page.
   const paged = flow.value && !offered;
-  const panel = screen === null ? null
+  const direct = screen?.bar.type === "options" ? screen.item.direct : undefined;
+  const panel = screen === null || direct ? null
     : <Panel screen={screen} armedKey={view?.armedKey ?? null} contextOffered={offered} contextFront={front} busy={holds} collapsed={null} actions={actions} headed flows={paged} kept={kept} field={field} boxes={boxes} />;
   return (
     <div class="item" data-testid="item" data-item={shownId ?? undefined} data-bar={screen?.bar.type} data-positron={flag(positron)}
@@ -1082,9 +1084,12 @@ export function ItemScreen(props: ItemScreenProps): VNode {
         {/* One page: the title and its metadata, then the panel, in what scrolls. */}
         {screen !== null && paged && <Context part="top" screen={screen} earlier={view?.earlier ?? null} notDelivered={view?.notDelivered ?? null} keptBar={kept?.bar ?? null} timeZone={timeZone} origin={location.origin} onSession={asker} captureOpen={false} onCapture={() => undefined} />}
         {screen !== null && paged && panel}
+        {screen !== null && direct && view?.shown && <DirectQuestions key={direct.opening} direct={direct} shown={view.shown}
+          busy={holds} holdMs={current?.directHoldMs() ?? 3000} risk={screen.item.risk.level}
+          submit={(reviewed, answers) => void current?.submitDirect(reviewed, answers)} />}
         {/* The review of a form that the model asks itself: every question with what he chose, each answer of his a way back to its question. */}
         {screen !== null && view?.whole != null && view.whole.review !== null && <FormReview rows={view.whole.review} busy={holds} onChange={(question) => void current?.changeAnswer(question)} />}
-        {screen !== null && <Context part="body" screen={screen} keptBar={kept?.bar ?? null} timeZone={timeZone} origin={location.origin} onSession={asker} captureOpen={shownId !== null && captureOf.value === shownId}
+        {screen !== null && !direct && <Context part="body" screen={screen} keptBar={kept?.bar ?? null} timeZone={timeZone} origin={location.origin} onSession={asker} captureOpen={shownId !== null && captureOf.value === shownId}
           onCapture={() => { captureOf.value = captureOf.value === shownId ? null : shownId; }} />}
       </div>
       {drawSheet()}

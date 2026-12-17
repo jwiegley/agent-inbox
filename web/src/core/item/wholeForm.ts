@@ -37,6 +37,8 @@
 // stands at. Where hera serves the item with other questions or at another
 // step, his answers are of a form that is no more, and are let go
 // (`FormAnswers.of`): the screen then begins at the form's step.
+import { canonicalBytes, CanonicalError } from "../canonical";
+import { formAnswerBody } from "../net/endpoints";
 import { formDigestDocument } from "../digest";
 import * as L from "../lines";
 import { Cell } from "../observe";
@@ -70,6 +72,41 @@ export type FormAnswer = { choice: string } | { choices: readonly string[] } | {
 // disabled and no words taken: he would come to it and could not go on, and
 // nothing he had answered before it could be sent, where a step at a time
 // sends each answer as it is given.
+import type { Direct, DirectAnswer, DirectForm } from "../wire/direct";
+
+export type Submission = readonly FormAnswer[] | { direct: DirectForm };
+
+export const DIRECT_BODY_MAX = 64 * 1024;
+
+// The UUID, UTC timestamp with milliseconds and SHA-256 all have fixed encoded widths.
+// Use the same body builder and encoder as the signing client, including all metadata.
+export function directBytes(direct: DirectForm, holdMs: number): number {
+  const body = formAnswerBody({ direct, answer_id: "0".repeat(36), given_at: "1970-01-01T00:00:00.000Z",
+    hold_ms: Math.max(3000, holdMs), path: "screen", from: 0, answers: [] }, "0".repeat(64), "");
+  try {
+    return canonicalBytes({ ...body }).length;
+  } catch (error) {
+    if (error instanceof CanonicalError) return Infinity;
+    throw error;
+  }
+}
+
+export function fitsDirect(direct: Direct, answers: DirectAnswer[]): boolean {
+  const words = (s: string, max: number) => s.trim() === s && !!s && [...s].length <= max
+    && !/[\p{Cc}\p{Cs}\p{Bidi_Control}]/u.test(s.replaceAll("\n", ""));
+  return answers.length === direct.spec.questions.length && direct.spec.questions.every((q, i) => {
+    const a = answers[i];
+    if (!a) return false;
+    if (a.skip) return q.allowSkip && Object.keys(a).length === 1;
+    if (a.text !== undefined && (!q.allowFreeform || !words(a.text, direct.textLimit))) return false;
+    if (!a.choices) return a.text !== undefined && a.comment === undefined;
+    if (a.comment !== undefined && (!q.allowComment || !words(a.comment, direct.commentLimit))) return false;
+    if (!q.allowMultiple && (a.choices.length !== 1 || a.text !== undefined)) return false;
+    const keys = q.options.map((_, n) => String(n + 1)).filter(key => a.choices?.includes(key));
+    return keys.length > 0 && keys.length === a.choices.length && keys.every((key, n) => a.choices?.[n] === key);
+  });
+}
+
 export function wholeQuestions(item: Item): readonly FormQuestion[] | null {
   const form = item.form;
   if (form === null || form.review || item.withheld || form.questions === null) return null;

@@ -142,6 +142,14 @@ def forget_words(db: sqlite3.Connection, device_id: str | None, answer_id: str |
         return
     form = payload.get("form") if isinstance(payload, dict) else None
     answers = form.get("answers") if isinstance(form, dict) else None
+    if isinstance(answers, list) and "opening" in form:
+        for one in answers:
+            for field in ("text", "comment"):
+                if field in one:
+                    one[field + "_sha256"] = hashlib.sha256(one.pop(field).encode("utf-8")).hexdigest()
+        db.execute("UPDATE answers SET payload = ? WHERE device_id IS ? AND answer_id = ?",
+                   (json.dumps(payload), device_id, answer_id))
+        return
     if not isinstance(answers, list) or not any(isinstance(one, dict) and "text" in one for one in answers):
         return
     form["answers"] = [{"text_sha256": hashlib.sha256(str(one["text"]).encode("utf-8")).hexdigest()}

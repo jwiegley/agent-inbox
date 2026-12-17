@@ -142,11 +142,11 @@ from agent_inbox.audit import CALLING, append_audit, audit_body, last_call
 from agent_inbox.clock import parse_ts
 from agent_inbox.context import Context
 from agent_inbox.ids import TMUX_NAME, TMUX_SOCKET
-from agent_inbox.executors import claudebox, pibox
+from agent_inbox.executors import claudebox, pibox, questionlock
 from agent_inbox.launch import development_env
 from agent_inbox.lifecycle import close, reopen
 from agent_inbox.logrule import READS, log_event
-from agent_inbox.model import SELECT_MANY, answer_key, answers_whole
+from agent_inbox.model import SELECT_MANY, answer_key, answers_whole, broker_owned
 from agent_inbox.formsteps import Progress, write_form
 from agent_inbox.readers import claudenative, pinative
 from agent_inbox.readers.catalog import REMOTE_TIMEOUT_S, Session
@@ -572,8 +572,9 @@ class Terminal:
         self.typed += len(text)
         if self._destination is not None:
             argv = remote_step_argv(self._destination, "type", self._name, self._pane, socket=self._socket)
-            result = await self._ctx.run(argv, stdin=remote_type_stdin(text), timeout=REMOTE_TIMEOUT_S,
-                                         max_stdout=SCREEN_MOST)
+            result = await questionlock.dispatch(
+                self._ctx.run(argv, stdin=remote_type_stdin(text), timeout=REMOTE_TIMEOUT_S, max_stdout=SCREEN_MOST),
+                self._finished)
             return self._seen(self._screen_of(result.data if result.code == 0 and not result.timed_out else None))
         if await self._local(type_argv(self._pane, text, self._socket)) is None:
             return None
@@ -627,13 +628,21 @@ class Terminal:
         cfg = self._ctx.cfg
         if cfg.tmux_tmpdir is not None and not cfg.tmux_tmpdir.is_dir():
             return None  # development with no fleet: tmux would dial the live server
-        result = await self._ctx.run_text(argv, timeout=TMUX_TIMEOUT_S, env=development_env(cfg),
-                                          **({"quiet": True} if self._quiet else {}))
+        command = self._ctx.run_text(argv, timeout=TMUX_TIMEOUT_S, env=development_env(cfg),
+                                     **({"quiet": True} if self._quiet else {}))
+        result = (await questionlock.dispatch(command, lambda r: r.code == 0 and not r.timed_out)
+                  if "send-keys" in argv else await command)
         return result.text if result.code == 0 and not result.timed_out and result.text is not None else None
+
+    @staticmethod
+    def _finished(result):
+        return (result.code == 0 and not result.timed_out and isinstance(result.data, dict)
+                and result.data.get("state") in ("sent", "seen"))
 
     async def _remote(self, step: str, key: str | None = None) -> object:
         argv = remote_step_argv(self._destination, step, self._name, self._pane or "-", key, socket=self._socket)
-        result = await self._ctx.run(argv, stdin=REMOTE_STEP, timeout=REMOTE_TIMEOUT_S, max_stdout=SCREEN_MOST)
+        command = self._ctx.run(argv, stdin=REMOTE_STEP, timeout=REMOTE_TIMEOUT_S, max_stdout=SCREEN_MOST)
+        result = await command if step == "look" else await questionlock.dispatch(command, self._finished)
         return result.data if result.code == 0 and not result.timed_out else None
 
     async def _step(self, step: str, key: str | None = None) -> list[str] | None:
@@ -722,7 +731,8 @@ def pi_editor(screen: list[str] | None, asked: Asked) -> str | None:
 
 # The session's own record.
 
-async def read_now(ctx: Context, session: Session, destination: str | None) -> tuple[pinative.Reading, list]:
+async def read_now(ctx: Context, session: Session, destination: str | None, *,
+                   require_held: bool = False) -> tuple[pinative.Reading, list]:
     """The session's record read now: its reading and its tail's lines (`pinative.read_record`; for a Claude
     session its transcript's, `claudenative.read_record`), over ssh for a session of another host. `unknown` with
     no lines where the context has no reader to say where the records are, and where the read fails.
@@ -736,6 +746,8 @@ async def read_now(ctx: Context, session: Session, destination: str | None) -> t
     if reader is None:
         return pinative.unknown("no-reader"), []
     try:
+        if require_held:
+            return await reader.record_now(session, _RECORD_SEEN.get(), destination, require_held=True)
         if session.tool == "claude":
             return await _read_claude(ctx, session, destination)
         if session.tool == "codex":  # a Codex session's rollout, of this host alone (C8.27)
@@ -824,6 +836,19 @@ async def send_native_answer(ctx: Context, item: dict, answer: dict) -> dict:
 async def _send(ctx: Context, item: dict, answer: dict) -> dict:
     session_id = item["asker"]["session_id"]
     session = None if ctx.catalog is None or session_id is None else ctx.catalog.session(session_id)
+    if broker_owned(item) or "opening" in (answer.get("form") or {}):
+        from agent_inbox.executors import direct
+        return await direct.send(ctx, session, item, answer)
+    if session is None:
+        return _write(ctx, item["id"], answer, _NOT_SENT, ctx.clock.now(), why="no_terminal")
+    from agent_inbox.executors.questionlock import permit
+    async with permit(ctx, session) as ready:
+        if not ready:
+            return _write(ctx, item["id"], answer, _NOT_SENT, ctx.clock.now(), why="at_terminal")
+        return await _send_terminal(ctx, item, answer, session)
+
+
+async def _send_terminal(ctx: Context, item: dict, answer: dict, session: Session) -> dict:
     try:
         terminal, destination = _terminal(ctx, item, session, answer)
     except _Stop as stop:
@@ -1299,7 +1324,8 @@ def _receipt(ctx: Context, outcome: str, why: str | None, now: float, pointer: i
 def _write(ctx: Context, item_id: str, answer: dict, outcome: str, now: float, *, why: str | None = None,
            digits: int | None = None, pointer: int | None = None, arrows: int | None = None,
            step: tuple[int, int] | None = None, shaped: Callable[[], dict] | None = None,
-           progress: Progress | None = None, more: dict | None = None, done: str | None = None) -> dict:
+           progress: Progress | None = None, more: dict | None = None, done: str | None = None,
+           late_proof: bool = False) -> dict:
     """In one transaction: the receipt of `outcome` on the answer's row of `answers`, while that is unsettled, and
     on the item, moved as the outcome moves it (`_moved`), while the item still holds the answer in `sending`; and,
     for an answer whose `calling` record was written, the outcome's record, with `digits`, the digits that were
@@ -1333,8 +1359,14 @@ def _write(ctx: Context, item_id: str, answer: dict, outcome: str, now: float, *
         stored = get_item(db, item_id)
         if progress is not None:
             write_form(db, item_id, progress)
-        if stored is not None and stored["state"] == "sending" and holds_answer(stored, device_id, answer_id):
-            if _kept_for_another_try(outcome, why) and device_id != GATEWAY_DEVICE:
+        if late_proof and (outcome != _ANSWERED or not stored or not stored.get("direct")
+                           or stored["state"] != "uncertain" or not holds_answer(stored, device_id, answer_id)):
+            raise ValueError("no matching uncertain Pi answer")
+        if stored is not None and (late_proof or stored["state"] == "sending") and holds_answer(stored, device_id, answer_id):
+            # Only a failed read-only remote preflight can queue a broker retry.
+            # Local refusals, crash settlement and uncertain writes are final here.
+            if (not broker_owned(stored) or why == "no_record") and _kept_for_another_try(outcome, why) \
+                    and device_id != GATEWAY_DEVICE:
                 # Nothing was entered: the answer is John's still, and is tried again (C8.21)
                 receipt = redelivery.keep(ctx, stored, answer, _MISMATCH if outcome == _MISMATCH else why or "unbegun",
                                           now, n=pointer)
@@ -1351,7 +1383,7 @@ def _write(ctx: Context, item_id: str, answer: dict, outcome: str, now: float, *
                 stored = put_item(db, moved if own is None else own, now, ctx.tag_key)
         elif stored is not None:
             log_event("native.settled_elsewhere", target=item_id, answer=answer_id)
-        record_receipt(db, device_id, answer_id, receipt, unsettled_only=True)
+        record_receipt(db, device_id, answer_id, receipt, unsettled_only=not late_proof)
         if digits is not None:
             append_audit(db, audit_body(AUDIT_OP, now, device_id=device_id, answer_id=answer_id, target=item_id,
                                         status=outcome, reason=why, digits=digits, pointer=pointer,

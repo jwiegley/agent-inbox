@@ -4051,6 +4051,7 @@ A tap on the line opens the health view, which shows the whole snapshot.
 | `sending` | | `Sending {key}`; from the outbox: `Sending {key}, given {time} offline` |
 | `sending` | `turning` (the gateway's Confirm of a task list's whole review, while it turns the pages: the page that it is at, of how many; C8.29, CC-176) | `Confirming: page {n} of {m}` |
 | `sending` | `answers` (the answer of a whole form, handed to the session's dialog; C8.30) | `Sending answers` |
+| `sending` | `pi_accepted` (the Pi owner accepted the direct answer; only matching evidence on the active branch can confirm it) | `Pi accepted the answer · awaiting its record` |
 | `sending` | `entered` (that answer on its way: the question that was last entered and seen ticked, of how many the call asks; its `recorded` follows, or what stopped it; C8.30) | `Entered {n} of {m}` |
 | `recorded` | | `✓ Recorded` |
 | `recorded` | `goal_created` (a goal draft's Confirm, by the session's own record; C8.23) | `✓ Goal created` |

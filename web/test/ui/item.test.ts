@@ -775,7 +775,8 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
     expect(text).toContain("const holds = waitDrawn(busy.value, view?.waits === true);");
     expect(text).not.toMatch(/busy\.value \|\|/);
     // The fifth is the review's list of a form that the model asks itself, whose answers wait as the panel's controls do (FormReview.tsx; J221).
-    expect(text.match(/busy=\{holds\}/g)).toHaveLength(5);
+    // The sixth gates the direct question editor and its review with the same settle interval.
+    expect(text.match(/busy=\{holds\}/g)).toHaveLength(6);
     expect(text).not.toMatch(/settling|SETTLE_MS|first\.current/);
   });
 

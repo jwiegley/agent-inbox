@@ -214,6 +214,49 @@
    finger over a block wider than its box would move nothing, and a patch
    of 400 lines is every line of what scrolls (J196).
    A quote, a rule and a table bring no margin of the browser's own. */
+.direct-questions fieldset {
+  display: grid;
+  gap: var(--s-3);
+  min-width: 0;
+  border: 0;
+  padding: var(--s-3) 0;
+}
+
+.direct-questions legend,
+.direct-questions p,
+.direct-questions .btn-label {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+
+.direct-questions legend {
+  font-weight: 600;
+}
+
+.direct-description,
+.direct-field textarea {
+  display: block;
+  margin-block-start: var(--s-2);
+}
+
+.direct-field textarea {
+  box-sizing: border-box;
+  width: 100%;
+  font: inherit;
+  color: var(--text-strong);
+  background-color: var(--surface);
+  padding: var(--s-3);
+  border: 1px solid var(--line);
+}
+
+.direct-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-3);
+  justify-content: space-between;
+}
+
 .item-context {
   line-height: var(--lh-read);
   overflow-wrap: anywhere;
