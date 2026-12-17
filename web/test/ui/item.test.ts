@@ -36,6 +36,7 @@ import { NO_MARKS } from "../../src/core/stream/local";
 import type { Item } from "../../src/core/wire/item";
 import { Frame } from "../../src/ui/Frame";
 import { typedState } from "../../src/core/item/replyText";
+import * as L from "../../src/core/lines";
 import { AnswerBar } from "../../src/ui/item/AnswerBar";
 import type { BarActions, Boxes, TypedField } from "../../src/ui/item/AnswerBar";
 import { Context } from "../../src/ui/item/Context";
@@ -1259,6 +1260,38 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
     expect(drawn(faced(null, true))).toEqual({ bar: ["bar", "bar-offline-room", "bar-options", "option", "option", "option", "escape-reply"], listed: [], reason: [] });
     const holding = drawn(faced(HOLDS, false));
     expect([holding.bar.filter((id) => id === "option").length, holding.bar.includes("bar-text"), holding.bar.includes("escape-reply"), holding.listed]).toEqual([3, false, false, []]);
+  });
+
+  // J237, CC-196 (John, 2026-12-17: "Yes, send the label as text"). Where hera types the label of the option he taps, the box at its empty
+  // editor, the bar is the options' own, every button live, and says what a tap does in one line: in the room of the offline line, which is
+  // over the options already, so that the line's coming moves none of them. While hera cannot be reached that room is the offline line's.
+  it("aBoxAtItsEmptyEditorDrawsItsOptionsLiveUnderTheLineThatSaysATapIsTyped", () => {
+    const made = recorder(), poll = item("c17-poll"), typed = "A typed answer: answer at the terminal";
+    const atList: Item = { ...poll, escapes: { ...poll.escapes, reply: { enabled: true, via: "native-text", reason: null }, chat: { enabled: false, via: null, reason: typed } } };
+    const atEditor: Item = { ...atList, options_via: "native-text" };
+    const draw = (of: Item, offline: boolean = false): Node[] => {
+      const screen = screenOf(of, { offline });
+      return expand(AnswerBar({ bar: screen.bar, itemId: of.id, offlineLine: screen.offlineLine, armedKey: null, contextOffered: false, contextFront: false, busy: false, actions: made.actions }));
+    };
+    const names = (nodes: Node[]): string[] => ids(nodes).filter((id) => id.startsWith("bar") || id === "option" || id.startsWith("escape"));
+    const editor = draw(atEditor);
+    expect(names(editor)).toEqual(["bar", "bar-offline-room", "bar-typed-taps", "bar-options", "option", "option", "option", "escape-reply"]);
+    expect([textOf(byTestId(editor, "bar-typed-taps")), L.tapIsTyped]).toEqual(["A tap is sent as your typed answer", "A tap is sent as your typed answer"]);
+    expect(withId(editor, "option").map((el) => el.props.disabled === true)).toEqual([false, false, false]);
+    // The line is a child of the room that every options bar has, beside the two lines that size it, and of nothing else.
+    const room = byTestId(editor, "bar-offline-room");
+    expect([withId([room], "bar-typed-taps").length, all([room], (el) => el.props["aria-hidden"] === "true").map((el) => textOf(el))]).toEqual(
+      [1, [L.offlineSends, L.riskyOutbox]]);
+    expect(Math.max(L.offlineSends.length, L.riskyOutbox.length)).toBeGreaterThan(L.tapIsTyped.length);
+    // A tap answers as at the list: the same act, with the option's key.
+    const second = withId(editor, "option")[1]!;
+    (second.props.onClick as () => void)();
+    expect(made.done).toEqual(["answer:" + poll.options![1]!.key]);
+    // At its list the bar is the same but for the line.
+    expect(names(draw(atList))).toEqual(["bar", "bar-offline-room", "bar-options", "option", "option", "option", "escape-reply"]);
+    // While hera cannot be reached the room holds the offline line, and not both.
+    const offline = draw(atEditor, true);
+    expect([withId(offline, "bar-offline").map((el) => textOf(el)), withId(offline, "bar-typed-taps").length]).toEqual([[L.offlineSends], 0]);
   });
 
   // An answer that settled uncertain or not applied, on an item still in the stream (the audit of 2026-12-04): the bar was its one line and no

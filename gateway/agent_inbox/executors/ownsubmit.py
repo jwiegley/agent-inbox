@@ -73,7 +73,9 @@ so that the History lists what went through.
   questionnaire nor its task list's confirmation (C8.29), by the head of the call's id: a draft's answers are
   his own, and Confirm replaces the plan of a goal that then goes on by itself;
 - no form: a call of one question. A step of a call of several is his, and its review is a submit, above;
-- with exactly two options, both enabled, keyed `1` and `2` as the shaper keys them;
+- with exactly two options, both enabled, keyed `1` and `2` as the shaper keys them; and not one whose box
+  stands at its editor of a typed answer (`options_via`; CC-196), where an option is no selection: a tap there
+  is typed as words, and only a tap of John's own is;
 - of which exactly one approves and the other declines, in either order: each by its label's first word or
   words, whatever their case (APPROVING, DECLINING), ended there (`Approved` and `Okay` begin with no word of
   either list). Two that approve, two that decline, a label that begins with neither list: never. The answer is
@@ -193,6 +195,8 @@ def approve_only(item: dict) -> str | None:
     if claudenative.SCREEN_MARK in call_id:
         return None
     if item.get("select") == SELECT_MANY:  # a question that takes several options is John's to check (CC-179)
+        return None
+    if item.get("options_via") is not None:  # its box stands at its editor: only a tap of John's is typed (CC-196)
         return None
     if call_id.startswith(codexnative.APPROVAL_CALL):  # Codex's approval of a command or a patch: John's (C8.28)
         return None

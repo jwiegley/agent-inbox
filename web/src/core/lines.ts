@@ -359,6 +359,18 @@ export function kindTag(kind: string): string {
   }
 }
 
+// Own (John's J236 of 2026-12-17, of a row tagged `POLL` that offered nothing to choose: "I don't understand why the
+// poll question isn't presented as a poll"; CC-197). The tag, in the kind's place, of a session's question that lists
+// no option and that only his words answer (`asksForWords` of item/replyText.ts; CC-166): it is no poll, since
+// nothing is there to choose from, and no chat, since it is one question that waits on one answer. `ASK` is what
+// hera's contracts call an item's question (C1.1's `ask`) and what the session's own tool is named for; it is a noun
+// as `POLL`, `CHAT` and `NOTICE` are, and at three letters it stands in the kind's column, which `QUESTION` would
+// overflow. The item's kind is `poll` still on the wire, and the filter by kind counts it with the polls.
+export const askTag = "ASK";
+
+// The same as a screen reader says it on a row, before the row's own mark, `type an answer`.
+export const askSpoken = "Question";
+
 // S5.2. A kind as a screen reader says it on a row; a kind this client does not know, as the gateway wrote it.
 export function kindSpoken(kind: string): string {
   switch (kind) {
@@ -971,6 +983,14 @@ export const typedAnswer = "Your answer";
 export function typedCount(count: number, most: number): string {
   return String(count) + " of " + String(most) + " characters";
 }
+
+// Own (John's J237 of 2026-12-17, "Yes, send the label as text"; CC-196). Over the options of a session's question
+// whose box stands at its editor of a typed answer, empty (the item's `options_via` is `native-text`): no list is
+// there to choose from, so hera types the label of the option he taps as his answer, and the session receives
+// those words and no selection. The line says so before he taps. It stands in the room of the offline line, which
+// is over every options bar already, and is shorter than either line that sizes that room, so that its coming and
+// going moves no option.
+export const tapIsTyped = "A tap is sent as your typed answer";
 
 // J202, CC-179 (John's word of 2026-12-09: "a set of checkboxes where I check all of the items that I want ... and then a
 // submit button that submits the items that I've checked"). A question of which several options may be chosen. The mark

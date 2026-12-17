@@ -14,9 +14,9 @@ where the box stands at its editor of a typed answer (CC-168), and after tries t
 their end where the pane is scrolled back; and the question, which comes back while the record holds the call
 pending and not once it has a result.
 
-A third is CC-168's: the same box at its editor, which the reader's own look finds, so that the item says of its
-options that none can be chosen there, keeps its Reply while the editor is empty, and offers nothing once the
-editor holds words."""
+A third is CC-168's and CC-196's: the same box at its editor, which the reader's own look finds, so that the item
+keeps its options live and its Reply while the editor is empty, a tap being typed there as its option's label,
+and offers nothing once the editor holds words."""
 import glob
 import json
 import os
@@ -32,7 +32,7 @@ from agent_inbox.executors import pibox
 from agent_inbox.redelivery import Redelivery, read_waits
 from agent_inbox.readers.run import run_text
 from agent_inbox.store import get_item, open_items
-from agent_inbox.vocab import EDITOR_HOLDS, EDITOR_OPEN
+from agent_inbox.vocab import EDITOR_HOLDS
 from tests.helpers import run
 from tests.livebuilds import live_build
 from tests.test_goal_dialogs_live import Pane
@@ -281,13 +281,14 @@ def test_a_real_question_whose_answer_was_not_delivered_comes_back_while_its_cal
         assert (stored["state"], stored["stream"], stored["reason"]["code"]) == ("undelivered", None, "not_delivered")
         assert tries_end(first) == 0 and notices() == [] and pane.results("ask_user") == []
         # The reader's next round and the engine's next tick: the question is back, with the answer's own line,
-        # its options disabled with where the box stands, and its Reply enabled.
+        # its options live, each to be typed as its label where the box stands (CC-196), and its Reply enabled.
         round_and_tick()
         back = get_item(ctx.db, first["id"])
         assert (back["state"], back["stream"] is not None) == ("open", True) and notices() == []
         assert back["answer"]["choice"] == "2" and back["answer"]["receipt"]["text"] == (
             "Not delivered: the box is at its typed answer; reply in words")
-        assert [one["disabled_reason"] for one in back["options"]] == [EDITOR_OPEN] * 3
+        assert [one["disabled_reason"] for one in back["options"]] == [None] * 3
+        assert back["options_via"] == "native-text"
         assert back["escapes"]["reply"] == {"enabled": True, "via": "native-text", "reason": None}
         assert read_waits(ctx.db) == {}
         # His typed Reply, into the editor as it stands: the text and Enter, and the record has it.
@@ -297,7 +298,7 @@ def test_a_real_question_whose_answer_was_not_delivered_comes_back_while_its_cal
         assert get_item(ctx.db, first["id"])["reason"]["code"] == "answered_text"
         told.append({"run": "an option tapped at the open, empty editor before the reader looked",
                      "receipt": ["undelivered", "at_editor"], "tries after it": 0, "keys": 0, "notices": 0,
-                     "back": [back["state"], back["answer"]["receipt"]["code"], "options editor_open", "reply on"],
+                     "back": [back["state"], back["answer"]["receipt"]["code"], "options live, typed", "reply on"],
                      "reply": [len(SHORT), "Enter", receipt(ctx)["state"]]})
 
         # The path of tries that run out, by a cause that is still tried again: the pane scrolled back (tmux's own
@@ -376,23 +377,27 @@ def test_the_readers_look_finds_the_real_box_at_its_editor_and_the_item_says_so(
     try:
         gateway = Typist(tmp_path / "gateway", pane, tmux_dir)
         ctx = gateway.ctx
-        pane.arm(("ask_user", STORE), ("ask_user", STORE))
+        pane.arm(("ask_user", STORE), ("ask_user", STORE), ("ask_user", STORE))
         pane.say("Ask me the scripted questions.")
         first = gateway.item()
         assert shown(first["id"]) == ([None] * 3, True, None, None, True, ["look"])   # the list: one look, no key
+        assert "options_via" not in get_item(ctx.db, first["id"])
 
         hand("1", "Up", "Enter")                                     # the test's own hand: the editor, empty
         pane.wait(lambda: pibox.read_editor(pane.screen()) is not None, "the editor of a typed answer")
-        assert shown(first["id"]) == ([EDITOR_OPEN] * 3, True, None, None, True, ["look"])
-        ctx.clock.t += 120
-        status, body = answer(ctx, get_item(ctx.db, first["id"]), "2", again=False)
-        assert status == 422 and did(gateway.seen) == []              # a tap is refused at the call: no hold, no key
-        told.append({"run": "the editor open and empty", "options": "all disabled, editor_open", "reply": "enabled",
-                     "tap": [status, body["error"]["code"]], "looks a round": 1, "keys": 0})
+        # Each option stays live there, and the item says that a tap is typed as its label (CC-196)
+        assert shown(first["id"]) == ([None] * 3, True, None, None, True, ["look"])
+        assert get_item(ctx.db, first["id"])["options_via"] == "native-text"
+        told.append({"run": "the editor open and empty", "options": "live, options_via native-text",
+                     "reply": "enabled", "looks a round": 1, "keys": 0})
 
         pane.tmux("send-keys", "-t", f"={NAME}:", "-l", "left here")  # and with words in it
         pane.wait(lambda: pibox.read_editor(pane.screen()).text == "lefthere", "the hand's words in the editor")
         assert shown(first["id"]) == ([EDITOR_HOLDS] * 3, False, EDITOR_HOLDS, None, True, ["look"])
+        assert "options_via" not in get_item(ctx.db, first["id"])
+        ctx.clock.t += 120
+        status, body = answer(ctx, get_item(ctx.db, first["id"]), "2", again=False)
+        assert (status, body["error"]["code"]) == (422, "editor_holds") and did(gateway.seen) == []
         ctx.clock.t += 120
         status, body = reply(ctx, SHORT, first["id"])
         assert status == 422 and did(gateway.seen) == []
@@ -401,7 +406,7 @@ def test_the_readers_look_finds_the_real_box_at_its_editor_and_the_item_says_so(
 
         pane.tmux("send-keys", "-t", f"={NAME}:", *["BSpace"] * len("left here"))
         pane.wait(lambda: pibox.read_editor(pane.screen()).text == "", "the editor empty again")
-        assert shown(first["id"])[:2] == ([EDITOR_OPEN] * 3, True)
+        assert shown(first["id"])[:2] == ([None] * 3, True)
         steps = gateway.reply(get_item(ctx.db, first["id"]), SHORT)   # his words, into the editor as it stands
         assert did(steps) == [SHORT, ("Enter", 1)] and receipt(ctx)["state"] == "recorded"
         assert pane.results("ask_user") == [f"User answered: {SHORT}"]
@@ -411,14 +416,32 @@ def test_the_readers_look_finds_the_real_box_at_its_editor_and_the_item_says_so(
         second = gateway.item((first["id"],))                        # the same question again: at its list
         hand("1", "Up", "Enter")
         pane.wait(lambda: pibox.read_editor(pane.screen()) is not None, "the editor of a typed answer")
-        assert shown(second["id"])[0] == [EDITOR_OPEN] * 3
+        assert shown(second["id"])[0] == [None] * 3
+        assert get_item(ctx.db, second["id"])["options_via"] == "native-text"
+        # CC-196 (John's J237): a tap at the empty editor is typed as its option's label, and the record has
+        # his words and no selection. One look for the path, then the typing path's own; the label; Enter.
+        label = STORE["options"][2]["title"]
+        steps = gateway.tap(get_item(ctx.db, second["id"]), "3")
+        assert did(steps) == [label, ("Enter", 1)] and receipt(ctx)["state"] == "recorded"
+        assert pane.results("ask_user")[-1] == f"User answered: {label}"
+        assert get_item(ctx.db, second["id"])["reason"]["code"] == "answered_text"
+        told.append({"run": "an option tapped at the open, empty editor", "keys": [len(label), "Enter"],
+                     "looks": sum(step["does"] == "look" for step in steps), "receipt": receipt(ctx)["state"]})
+
+        third = gateway.item((first["id"], second["id"]))            # and once more: at its list
+        hand("1", "Up", "Enter")
+        pane.wait(lambda: pibox.read_editor(pane.screen()) is not None, "the editor of a typed answer")
+        assert shown(third["id"])[0] == [None] * 3 and get_item(ctx.db, third["id"])["options_via"] == "native-text"
+        served = get_item(ctx.db, third["id"])                       # as the page holds it: a tap is typed
         hand("Escape")                                               # back to the list, by the hand
         pane.wait(lambda: pibox.read_box(pane.screen()) is not None, "the list of options again")
-        assert shown(second["id"])[:2] == ([None] * 3, True)
-        steps = gateway.tap(get_item(ctx.db, second["id"]), "3")
+        # A tap given under the editor's line that finds the list is the selection it is: the digit and Enter
+        steps = gateway.tap(served, "3")
+        assert [step for step in did(steps) if isinstance(step, str)] == []     # no word was typed
         assert did(steps)[-1] == ("Enter", 1) and receipt(ctx)["state"] == "recorded"
-        told.append({"run": "the list again after Escape at the terminal", "options": "enabled",
-                     "tap": receipt(ctx)["state"]})
+        assert get_item(ctx.db, third["id"])["reason"]["code"] == "answered"
+        told.append({"run": "the list again after Escape at the terminal, tapped as the editor's item",
+                     "tap": receipt(ctx)["state"], "typed": 0})
     finally:
         subprocess.run(["tmux", "kill-server"], env={**os.environ, "TMUX_TMPDIR": tmux_dir, "TMUX": ""},
                        capture_output=True)

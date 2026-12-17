@@ -918,6 +918,34 @@ describe("ItemScreenContractTests.swift", () => {
     expect("words" in options(bar(poll()))).toBe(false);
   });
 
+  // J237, CC-196 (John, 2026-12-17: "Yes, send the label as text"): where the box stands at its empty editor hera types
+  // the label of the option he taps, and says so of the item. Its bar is the options' own, every button as it answers
+  // at the list and the Reply under them, with the one flag by which it says what a tap does; and it is no bar of a
+  // question that only his words answer, which it was while hera took no such tap.
+  it("aBoxAtItsEmptyEditorKeepsItsOptionsAndItsBarSaysThatATapIsTyped", () => {
+    const typedAnswer = "A typed answer: answer at the terminal", open = "The box is at its typed answer: reply in words";
+    const atList = escaping(poll(), { reply: escape(true, "native-text"), chat: escape(false, null, typedAnswer) });
+    const atEditor: Item = { ...atList, options_via: "native-text" };
+    const drawn = options(bar(atEditor));
+    expect([drawn.typedTaps, drawn.words, takesField(drawn), drawn.buttons.map((button) => button.enabled), drawn.reply]).toEqual(
+      [true, undefined, false, [true, true, true], escapeButton("Reply", true)]);
+    // But for the flag it is the bar of the box at its list: nothing of it moves when the box goes to its editor under him.
+    expect({ ...drawn, typedTaps: undefined }).toEqual({ ...options(bar(atList)), typedTaps: undefined });
+    expect("typedTaps" in options(bar(atList))).toBe(false);
+    // An option whose label she does not type keeps her reason, and the others are tapped as before.
+    const one = withOptions(atEditor, (option) => option.key === "2" ? { ...option, enabled: false, disabled_reason: open } : option);
+    expect([options(bar(one)).typedTaps, options(bar(one)).buttons.map((button) => button.disabledReason)]).toEqual([true, [null, open, null]]);
+    // With none that she types it is the question that only his words answer (CC-168), and says nothing of a tap.
+    const none = withOptions(atEditor, (option) => ({ ...option, enabled: false, disabled_reason: open }));
+    expect([options(bar(none)).typedTaps, options(bar(none)).words]).toEqual([undefined, true]);
+    // A way of carrying a tap that this build does not know is an item it does not understand.
+    expect(bar({ ...atEditor, options_via: "telepathy" })).toEqual({ type: "needsPane", reason: "Answer at the terminal." });
+    // Out of reach, the bar kept for its room is the same one; and an answer on its way is its line.
+    const away = bar(atEditor, { hostDown: true });
+    expect([away.type, away.type === "unreachable" && away.answers?.typedTaps]).toEqual(["unreachable", true]);
+    expect(bar(atEditor, { local: local({ sending: [atEditor.id] }) }).type).toBe("settled");
+  });
+
   it("chatIsEnabledWhereTheAppCarriesIt", () => {
     const table: [Escape | null, EscapeButton | null][] = [
       [null, null],

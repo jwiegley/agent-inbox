@@ -19,6 +19,9 @@ export const KNOWN = {
     "resolved_elsewhere", "answered_on_discord", "defaulted", "policy", "marked_read", "done_for_now", "cleared", "delivering", "undelivered"),
   // How many of an item's options an answer takes, an item's select (CC-179; J202): `one`, or `many` for a choice of several.
   select: known("one", "many"),
+  // How a tap on an option is carried where it is no choice in the session's box, an item's options_via (CC-196; J237): `native-text`, hera
+  // typing the option's label as his own words.
+  optionsVia: known("native-text"),
   // The unread stream's two runs, an item's stream when it is in the stream (C1.1).
   streamRun: known("blocking", "rest"),
   // risk.level (C1.2).

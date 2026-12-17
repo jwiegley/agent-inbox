@@ -153,9 +153,11 @@ SEVERAL_QUESTIONS = "Several questions: answer at the terminal"
 SEVERAL_CHOICES = "Several choices: answer at the terminal"
 TYPED_ANSWER = "A typed answer: answer at the terminal"
 NO_TERMINAL = "The session's terminal cannot be reached"
-# C8.15, C8.19 (CC-168): the reason of each option of a Pi question whose box the reader saw at its editor of a
+# C8.15, C8.19 (CC-168): the reason of an option of a Pi question whose box the reader saw at its editor of a
 # typed answer, where no list stands to choose from: while the editor is empty, his own words still answer it,
 # by the item's Reply; once it holds words nothing of the inbox's is typed there, and the Reply says the same.
+# Since CC-196 an option whose label the gateway types stays enabled at the empty editor, a tap on it being sent
+# as his typed answer, and EDITOR_OPEN is the reason of the other options there alone.
 # Neither is the item's `marks.needs_pane`: the question stays a row. Each is the line of the refusal that a tap
 # on such an option meets at the answer call, without its period (`editor_open`, `editor_holds`; C11.1).
 EDITOR_OPEN = REFUSALS["editor_open"][1].removesuffix(".")
@@ -194,8 +196,9 @@ NATIVE_NOT_SENT = {
     # in the box; and pi-ask-user's editor did not open on Enter at the typed answer's row
     "text_left": "Not sent: text may stand in the question's box at the terminal",
     "no_editor": "Not sent: the box did not open its editor for a typed answer",
-    # an option's tap that found the box of its question at its editor of a typed answer, empty: no list is on the
-    # screen to choose from, and Escape, which would bring it back, is never sent (CC-168)
+    # an option's tap that found the box of its question at its editor of a typed answer, empty, while its item
+    # said the list still: no list is on the screen to choose from, and Escape, which would bring it back, is
+    # never sent (CC-168). A tap on an item that says the editor is typed there as its option's label (CC-196)
     "at_editor": "Not sent: the box is at its typed answer; reply in words",
     # an answer that is a message into the session's chat, a call that pi-warden held (`executors.wardensteer`):
     # the direct route's own refusals before it types (C8.6)

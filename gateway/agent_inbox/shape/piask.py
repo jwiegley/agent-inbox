@@ -31,11 +31,11 @@ from agent_inbox.model import SELECT_MANY, blank_item, option
 from agent_inbox.formsteps import QUESTIONS_MOST, Progress, fit
 from agent_inbox.readers.catalog import Session, is_positron
 from agent_inbox.readers.pinative import Asked, call_key
-from agent_inbox.sanitize import sanitize, strip_ansi
+from agent_inbox.sanitize import exact_line, sanitize, strip_ansi
 from agent_inbox.shape.common import asker_block
 from agent_inbox.shape.risk import assess
 from agent_inbox.vocab import (ANSWER_IN_PANE, EDITOR_HOLDS, EDITOR_OPEN, NO_TERMINAL, REVIEW_ASK, SEVERAL_CHOICES,
-                               SEVERAL_QUESTIONS, SUBMIT_ANSWERS, TYPED_ANSWER)
+                               SEVERAL_QUESTIONS, SUBMIT_ANSWERS, TYPED_ANSWER, GatewayError)
 
 NATIVE_TEXT = "native-text"  # the via of a Reply that the gateway itself types into the question's box (C8.19, C1.2)
 NO_QUESTION = "A question is open at the terminal"  # the ask of a call that names no question of its own
@@ -55,6 +55,21 @@ def _served(text: str | None) -> str | None:
 
 
 served = _served  # for the executor, which compares what the record holds with what the item shows
+
+
+def types_whole(label: object, title: object) -> bool:
+    """Whether the gateway types `label`, an option's as the item serves it, for a tap on that option (CC-196):
+    it is the session's own `title` of the option to the letter, its ends trimmed, so that what is typed is what
+    the session called it and no form that the sanitizer gave it; and it is a line that is typed as it stands,
+    every character of it and nothing else (`sanitize.exact_line`, a typed answer's own rule; C8.19): one line of
+    1 to 500 characters, with no run of spaces, nothing that no screen shows and nothing that reads as a
+    credential."""
+    if not isinstance(label, str) or not isinstance(title, str) or label != title.strip():
+        return False
+    try:
+        return exact_line(label) == label
+    except GatewayError:
+        return False
 
 
 def answerable(session: Session, asked: Asked) -> str | None:
@@ -132,7 +147,7 @@ def no_terminal(session: Session) -> str | None:
 def shape_native(session: Session, call_id: str, asked_at: float | None, ask: str | None, context: str | None,
                  titled: list[tuple[str, str | None]], *, positron_hosts: tuple[str, ...], first_seen: float,
                  needs: str | None = ANSWER_IN_PANE, typed: bool = False, editor: str | None = None,
-                 many: bool = False, command: dict | None = None, floor: str = "routine",
+                 titles: tuple = (), many: bool = False, command: dict | None = None, floor: str = "routine",
                  floor_rule: str | None = None) -> dict:
     """The item of a session's own open call, whichever tool's: all of it but `seq`, `rev`, `display_digest` and
     `tag`, which the store fills. `ask`, `context` and the options `titled` are given as they are served, cleaned
@@ -144,9 +159,14 @@ def shape_native(session: Session, call_id: str, asked_at: float | None, ask: st
     Reply is enabled, via NATIVE_TEXT: John's own words, typed there by the gateway itself (C8.19). A call with
     no options that the inbox answers is such a one, and its item has no option at all: its Reply is the one way
     to answer it (CC-166). `editor` says that a look saw the box of a call that the inbox answers at its editor
-    of a typed answer, where no list stands to choose from (CC-168): `empty`, and every option is disabled with
-    EDITOR_OPEN while the Reply stays as it is; `words`, and every option and the Reply are disabled with
-    EDITOR_HOLDS. The item has no mark for either, and stays a row. `many` says that the question takes several
+    of a typed answer, where no list stands to choose from (CC-168): `words`, and every option and the Reply are
+    disabled with EDITOR_HOLDS; `empty`, and the Reply stays as it is, while each option stays live that a tap
+    answers at the list and whose label the gateway types (`types_whole`, against `titles`, the session's own
+    title of each option in order), since a tap on it is then sent as his typed answer, that label (CC-196;
+    John's J237), and the item says so, `options_via` NATIVE_TEXT, which no other item has; every other option
+    there is disabled with EDITOR_OPEN, and so is every one where the box has no row of a typed answer for the
+    gateway to type into, or `titles` are not given for every option. The item has no mark for either, and
+    stays a row. `many` says that the question takes several
     options, and the item's `select` is then `many` (C1.1; CC-179), whether or not the inbox answers it. `command`
     is the item's command, where its call has one. Its risk is `assess` over the ask, the options and the
     command's text, with the context as context, from `floor` and `floor_rule`, the level that the kind of call
@@ -158,9 +178,12 @@ def shape_native(session: Session, call_id: str, asked_at: float | None, ask: st
     item["positron"] = is_positron(session, session.host, positron_hosts)
     item["since"] = ts(first_seen if asked_at is None else min(asked_at, first_seen))
     stands = {"empty": EDITOR_OPEN, "words": EDITOR_HOLDS}.get(editor) if needs is None else None
+    # The empty editor takes an option's label as his words (CC-196)
+    labels = stands == EDITOR_OPEN and typed and len(titles) == len(titled)
     options = []
     for number, (title, description) in enumerate(titled, 1):
-        reason = needs if needs is not None else stands if stands is not None \
+        live = labels and number <= DIGITS_MOST and types_whole(title, titles[number - 1])
+        reason = needs if needs is not None else (None if live else stands) if stands is not None \
             else None if number <= DIGITS_MOST else ANSWER_IN_PANE
         options.append(option(str(number), title, description, enabled=reason is None, disabled_reason=reason))
     ask = ask or NO_QUESTION
@@ -174,6 +197,8 @@ def shape_native(session: Session, call_id: str, asked_at: float | None, ask: st
     if stands == EDITOR_HOLDS:  # nothing of the inbox's is typed into an editor that holds words (C8.19)
         reply = {"enabled": False, "via": None, "reason": EDITOR_HOLDS}
     item["escapes"].update(reply=reply, chat=dict(words))
+    if labels and any(one["enabled"] for one in options):  # a tap there is typed as its option's label (CC-196)
+        item["options_via"] = NATIVE_TEXT
     item["marks"]["needs_pane"] = needs
     item["native"].update(kind="question", tool_use_id=(_served(call_id) or item["id"])[:CALL_ID_MOST])
     return item
@@ -234,7 +259,9 @@ def shape_pi_ask(session: Session, asked: Asked, *, positron_hosts: tuple[str, .
     return shape_native(session, asked.call_id, asked.asked_at, ask, context, titled, positron_hosts=positron_hosts,
                         first_seen=first_seen, needs=answerable(session, asked),
                         typed=not asked.batch and (asked.freeform or not asked.options),
-                        editor=None if asked.batch else asked.editor, many=not asked.batch and asked.multiple)
+                        editor=None if asked.batch else asked.editor,
+                        titles=() if asked.batch else tuple(title for title, _ in asked.options),
+                        many=not asked.batch and asked.multiple)
 
 
 # A call of several questions, answered a question at a time (C8.18).

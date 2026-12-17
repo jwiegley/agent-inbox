@@ -101,6 +101,8 @@ test("theRowOfAQuestionThatOnlyHisWordsAnswerSaysSoAndItsReplyOpensTheItemWithTh
   const row = rowOf(page, id);
   await expect(row).toBeVisible();
   await expect(row).toHaveAttribute("data-kind", "poll");
+  // A poll by its kind, and no poll to him: with no option to choose from it is tagged `ASK` (J236, CC-197).
+  await expect(row.getByTestId("row-kind")).toHaveText("ASK");
   await expect(markOf(row)).toHaveCount(1);
   await expect(row.getByTestId("row-mark").filter({ hasText: "answer at the terminal" })).toHaveCount(0);
   await expect(row.locator('[data-testid="row-options"], [data-testid="row-listed"]')).toHaveCount(0);
@@ -129,6 +131,8 @@ test("theRowOfAQuestionThatOnlyHisWordsAnswerSaysSoAndItsReplyOpensTheItemWithTh
   const item = page.getByTestId("item"), field = item.getByTestId("bar-text");
   await expect(item).toHaveAttribute("data-item", id, { timeout: ROW_WAIT_MS });
   await expect(field).toBeFocused();
+  // Its own screen is headed as its row is tagged.
+  await expect(item.getByTestId("item-header")).toHaveText(new RegExp("^ASK \\u00B7 " + ASK + " \\u00B7 hera \\u00B7 "));
   await page.keyboard.type(SAID);
   await expect(field).toHaveValue(SAID);
   await expect(item).toHaveAttribute("data-item", id);

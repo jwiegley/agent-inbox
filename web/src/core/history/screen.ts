@@ -53,7 +53,8 @@ export interface HistoryRowView {
   id: string;
   kind: string;
   positron: boolean;
-  // The kind's tag: `POLL`, `YES/NO`, `CHAT`, `NOTICE`, and a kind this build does not know, uppercased.
+  // The kind's tag: `POLL`, `YES/NO`, `CHAT`, `NOTICE`, and a kind this build does not know, uppercased; and `ASK` for a session's
+  // question that lists no option, which is a poll by its kind and no poll to him (lines.ts, `askTag`; J236, CC-197).
   kindLabel: string;
   // The asker's title as hera sent it; `Positron item` for a withheld Positron snapshot; `gateway` for a notice of the gateway's own.
   title: string;

@@ -3,8 +3,9 @@ inside `ask_user`, with its record where the development gateway's own reader of
 drawn as a real Pi with pi-ask-user was captured drawing (`fixtures/pi_input_form.json`), so that the development
 gateway reads the call itself, makes its item, and answers it as it answers a real session's: a question with no
 options by John's own words, typed into Pi's input form; a question with options at its list by a tap; and the
-same at its editor of a typed answer, where the item says that no option can be chosen. The session is no part
-of the fleet that `up` starts: it is there only between `ask` and `end`."""
+same at its editor of a typed answer, where a tap is typed as its option's label while the editor is empty
+(CC-196) and nothing is taken once it holds words. The session is no part of the fleet that `up` starts: it is
+there only between `ask` and `end`."""
 import dataclasses
 import json
 import os
@@ -25,7 +26,7 @@ from agent_inbox.readers.pinative import PiNative
 from agent_inbox.readers.run import run_json, run_text
 from agent_inbox.shape.piask import native_id
 from agent_inbox.store import get_item
-from agent_inbox.vocab import EDITOR_HOLDS, EDITOR_OPEN
+from agent_inbox.vocab import EDITOR_HOLDS
 from tests import piboxes
 from tests.fakes import FakeSources
 from tests.helpers import enrol, make_ctx, run, until_sync
@@ -327,18 +328,95 @@ def test_the_development_gateways_item_follows_the_box_to_its_editor_and_its_rep
     askfleet.ask(cfg, options=True, stands="editor")
     ctx, session = gateway_over(cfg, tmp_path, monkeypatch)
     item = item_of(ctx, session)
-    assert [one["disabled_reason"] for one in item["options"]] == [EDITOR_OPEN] * 3
+    # At the empty editor each option stays live, and the item says that a tap is typed (CC-196)
+    assert [(one["enabled"], one["disabled_reason"]) for one in item["options"]] == [(True, None)] * 3
+    assert item["options_via"] == "native-text"
     assert item["escapes"]["reply"]["enabled"] is True and item["marks"]["needs_pane"] is None
     keys(cfg, literal="left")                                        # words in the editor: nothing is offered
     until_sync(lambda: edited(cfg) == "left")
     item = item_of(ctx, session)
-    assert [one["disabled_reason"] for one in item["options"]] == [EDITOR_HOLDS] * 3
+    assert [one["disabled_reason"] for one in item["options"]] == [EDITOR_HOLDS] * 3 and "options_via" not in item
     assert item["escapes"]["reply"] == {"enabled": False, "via": None, "reason": EDITOR_HOLDS}
     keys(cfg, "BSpace", "BSpace", "BSpace", "BSpace")
     until_sync(lambda: edited(cfg) == "")
     item = item_of(ctx, session)
+    assert item["options_via"] == "native-text"
     assert reply(ctx, TEXT, item["id"])[0] == 202
     assert receipt(ctx)["state"] == "recorded" and results(cfg) == [(False, f"User answered: {TEXT}")]
+
+
+def responses(cfg):
+    """What each result in the session's record says was answered: pi-ask-user's own `details.response`."""
+    found = [json.loads(line).get("message") or {} for line in askfleet.record(cfg).read_text().splitlines()]
+    return [one["details"]["response"] for one in found if one.get("role") == "toolResult"]
+
+
+def test_the_development_gateway_types_the_label_of_an_option_tapped_at_the_boxs_empty_editor(
+        fleet_up, tmp_path, monkeypatch):
+    # CC-196 (John's J237): the box of dev-ask stands at its editor of a typed answer, empty, in a real pane on the
+    # fleet's own tmux server. A tap on an option is typed there as the option's label and recorded as his words.
+    cfg = fleet_up
+    askfleet.ask(cfg, options=True, stands="editor")
+    ctx, session = gateway_over(cfg, tmp_path, monkeypatch)
+    item = item_of(ctx, session)
+    assert item["options_via"] == "native-text" and [one["label"] for one in item["options"]] == [
+        title for title, _ in OPTIONS]
+    assert pibox.read_box(pane(cfg)) is None and edited(cfg) == ""  # no list is on the screen to choose from
+    assert answer(ctx, item, "2", again=False)[0] == 202
+    assert receipt(ctx)["state"] == "recorded"
+    assert results(cfg) == [(False, "User answered: The archive store")]
+    assert responses(cfg) == [{"kind": "freeform", "text": "The archive store"}]   # words, and no selection
+    stored = get_item(ctx.db, item["id"])
+    assert (stored["state"], stored["reason"]["code"], stored["reason"]["text"]) == (
+        "answered", "answered_text", "Answered (text)")
+    assert (stored["answer"]["choice"], stored["answer"]["text"]) == ("2", None)
+    typed = [json.loads(row["body"]) for row in ctx.db.execute(
+        "SELECT body FROM audit WHERE op = 'native-answer' ORDER BY seq")]
+    assert [(one["status"], one.get("typed"), one.get("erased"), one.get("digits")) for one in typed] == [
+        ("calling", None, None, None), ("answered", len("The archive store"), 0, 0)]
+    until_sync(lambda: edited(cfg) is None)                          # the box is gone with its call
+
+
+def test_the_development_gateway_refuses_a_tap_while_the_boxs_editor_holds_words(fleet_up, tmp_path, monkeypatch):
+    cfg = fleet_up
+    askfleet.ask(cfg, options=True, stands="words")
+    ctx, session = gateway_over(cfg, tmp_path, monkeypatch)
+    item = item_of(ctx, session)
+    assert [one["disabled_reason"] for one in item["options"]] == [EDITOR_HOLDS] * 3 and "options_via" not in item
+    status, body = answer(ctx, item, "2", again=False)
+    assert (status, body["error"]["code"], body["error"]["reason"]) == (422, "editor_holds", EDITOR_HOLDS + ".")
+    assert edited(cfg) == pibox.squeezed(askpanes.LEFT) and results(cfg) == []   # nothing was typed, and no key sent
+
+
+def test_a_tap_given_at_the_empty_editor_types_nothing_into_words_that_came_since(fleet_up, tmp_path, monkeypatch):
+    cfg = fleet_up
+    askfleet.ask(cfg, options=True, stands="editor")
+    ctx, session = gateway_over(cfg, tmp_path, monkeypatch)
+    item = item_of(ctx, session)                                     # served with its options live
+    assert item["options_via"] == "native-text"
+    keys(cfg, literal="left")                                        # typed at the terminal since the reader looked
+    until_sync(lambda: edited(cfg) == "left")
+    assert answer(ctx, item, "2", again=False)[0] == 202
+    stored = get_item(ctx.db, item["id"])
+    assert (stored["state"], receipt(ctx)["state"], receipt(ctx)["code"]) == (
+        "undelivered", "undelivered", "typed_into")
+    assert edited(cfg) == "left" and results(cfg) == []             # his words stand as they were
+
+
+def test_a_tap_given_at_the_empty_editor_that_finds_the_list_again_is_the_selection_it_is(
+        fleet_up, tmp_path, monkeypatch):
+    cfg = fleet_up
+    askfleet.ask(cfg, options=True, stands="editor")
+    ctx, session = gateway_over(cfg, tmp_path, monkeypatch)
+    item = item_of(ctx, session)
+    assert item["options_via"] == "native-text"
+    keys(cfg, "Escape")                                              # at the terminal: back to the list
+    until_sync(lambda: pointed(cfg) == 0)
+    assert answer(ctx, item, "2", again=False)[0] == 202
+    assert receipt(ctx)["state"] == "recorded"
+    assert results(cfg) == [(False, "User answered: The archive store")]
+    assert responses(cfg) == [{"kind": "selection", "selections": ["The archive store"]}]
+    assert get_item(ctx.db, item["id"])["reason"]["code"] == "answered"
 
 
 def test_a_reply_that_the_fleets_word_ends_undelivered_brings_the_question_back_with_his_words(

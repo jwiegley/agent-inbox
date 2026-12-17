@@ -1,8 +1,11 @@
 """A Pi question's box that stands at its editor of a typed answer (the contracts' C8.15, C8.19; CC-168): the
-record says only that the call is pending, so the reader looks at the pane, and the item says of its options that
-none can be chosen there while its Reply stays enabled; an editor that holds words takes nothing. The pane is the
-scripted one of `tests.test_typed_answer`, drawn as real captures show the box and its editor
-(`fixtures/pi_typed.json`, `fixtures/pi_input_form.json`); the reader is the gateway's own."""
+record says only that the call is pending, so the reader looks at the pane, and the item says where the box
+stands, while its Reply stays enabled; an editor that holds words takes nothing. At the empty editor an option's
+tap is taken and typed as the option's label, his typed answer (CC-196; John's J237): the item's options stay
+live and say so, and the gateway looks at the pane before it carries such a tap, so that one that finds the
+list come back is the selection it is. The pane is the scripted one of
+`tests.test_typed_answer`, drawn as real captures show the box and its editor (`fixtures/pi_typed.json`,
+`fixtures/pi_input_form.json`); the reader is the gateway's own."""
 import dataclasses
 import json
 import logging
@@ -14,6 +17,7 @@ from agent_inbox.engine import Engine
 from agent_inbox.executors import native, pibox
 from agent_inbox.readers import pinative
 from agent_inbox.readers.pinative import FAR_LOOK_EVERY_S, Asked, PiNative, Reading, judge
+from agent_inbox.readers.run import RunResult
 from agent_inbox.shape.piask import native_id, shape_pi_ask
 from agent_inbox.store import get_item
 from agent_inbox.vocab import EDITOR_HOLDS, EDITOR_OPEN, NATIVE_NOT_SENT, NOT_DELIVERED_FINAL, TYPED_ANSWER
@@ -21,8 +25,9 @@ from tests.fakes import FakeSources
 from tests.helpers import CTX_NOW, enrol, kept_as, make_ctx, run
 from tests.piboxes import editor
 from tests.piboxes import screen as pi_screen
-from tests.test_native_answer import CLIO, Catalog, answer, receipt
+from tests.test_native_answer import CLIO, Catalog, answer, receipt, records
 from tests.test_piasks import PI, SID
+from tests.test_pinative import ask, assistant, chosen
 from tests.test_pinative import lines as pi_lines
 from tests.test_typed_answer import ASKING, OPTIONS, TEXT, Editing, freeform, made_pi, reply
 
@@ -248,12 +253,78 @@ def shaped(**call):
     return shape_pi_ask(PI, asked, positron_hosts=(), first_seen=CTX_NOW)
 
 
-def test_at_an_empty_editor_no_option_can_be_chosen_and_the_reply_stays():
+def test_at_an_empty_editor_each_option_stays_live_and_the_item_says_that_a_tap_is_typed():
     item = shaped(editor="empty")
-    assert EDITOR_OPEN == "The box is at its typed answer: reply in words"
-    assert [(one["enabled"], one["disabled_reason"]) for one in item["options"]] == [(False, EDITOR_OPEN)] * 2
+    assert [(one["enabled"], one["disabled_reason"]) for one in item["options"]] == [(True, None)] * 2
+    assert item["options_via"] == "native-text"                      # CC-196: a tap is typed as its option's label
     assert item["escapes"]["reply"] == ON and item["marks"]["needs_pane"] is None
     assert item["escapes"]["chat"] == {"enabled": False, "via": None, "reason": TYPED_ANSWER}
+    # But for that one key it is the item of the box at its list: the same options, digest and all
+    at_list = shaped()
+    assert {**item, "options_via": None} == {**at_list, "options_via": None} and "options_via" not in at_list
+
+
+def titled(*titles, **call):
+    return shaped(options=tuple((title, None) for title in titles), **call)
+
+
+def test_at_an_empty_editor_only_a_label_that_is_typed_as_the_sessions_own_title_stays_live():
+    assert EDITOR_OPEN == "The box is at its typed answer: reply in words"
+    secret = "Use sk-ant-api03-" + "A" * 48
+    item = titled("SQLite", "Two  spaces", "x" * 501, "tab\there", secret, "zero\u200bwidth", " Trimmed ", "/model",
+                  "caf\u00e9 \u2014 ok", editor="empty")
+    assert [one["enabled"] for one in item["options"]] == [True, False, False, False, False, False, True, True, True]
+    assert {one["disabled_reason"] for one in item["options"] if not one["enabled"]} == {EDITOR_OPEN}
+    assert item["options"][6]["label"] == "Trimmed" and item["options_via"] == "native-text"
+    assert secret not in json.dumps(item) and "zerowidth" in json.dumps(item)   # served cleaned, and never typed so
+    # At the list every one of them is a digit's, as it was
+    assert [one["enabled"] for one in titled("SQLite", "Two  spaces", "x" * 501, secret)["options"]] == [True] * 4
+    # An option past the ninth is no digit's at the list, and so none that a tap answers at the editor
+    many = titled(*(f"Store {n}" for n in range(1, 12)), editor="empty")
+    assert [one["disabled_reason"] for one in many["options"]] == [None] * 9 + [EDITOR_OPEN] * 2
+    assert [one["disabled_reason"] for one in titled(*(f"Store {n}" for n in range(1, 12)))["options"]] == \
+        [None] * 9 + ["Answer at the terminal"] * 2
+    # With no label that is typed the item is CC-168's: every option disabled, and no word of a tap
+    none = titled("Two  spaces", "x" * 501, editor="empty")
+    assert [one["disabled_reason"] for one in none["options"]] == [EDITOR_OPEN] * 2 and "options_via" not in none
+    assert none["escapes"]["reply"] == ON
+
+
+def test_types_whole_is_a_typed_answers_own_rule_and_the_sessions_own_title():
+    from agent_inbox.shape.piask import types_whole
+    assert types_whole("Postgres", "Postgres") and types_whole("Postgres", "  Postgres\n")
+    assert not types_whole("Postgres", "Postgre\u200bs") and not types_whole("Postgres", "postgres")
+    assert not types_whole("", "") and not types_whole("a  b", "a  b") and not types_whole("a\nb", "a\nb")
+    assert types_whole("x" * 500, "x" * 500) and not types_whole("x" * 501, "x" * 501)
+    assert not types_whole(None, "x") and not types_whole("x", None)
+
+
+def test_an_item_that_no_look_says_stands_at_an_empty_editor_has_no_such_key():
+    for call in ({}, {"editor": "words"}, {"editor": "empty", "freeform": False}, {"editor": "empty", "multiple": True},
+                 {"editor": "empty", "overlay": True}, {"options": ()},
+                 {"editor": "empty", "batch": (("Which?", None, (("a", None), ("b", None))),)}):
+        assert "options_via" not in shaped(**call), call
+    # A box with no row of a typed answer has no editor for the gateway to type into: CC-168's lines, were one seen
+    closed = shaped(editor="empty", freeform=False)
+    assert [one["disabled_reason"] for one in closed["options"]] == [EDITOR_OPEN] * 2
+    from agent_inbox.shape.claudeask import shape_claude_ask  # no other shaper says where a box stands
+    from agent_inbox.shape.piask import shape_native
+    plain = shape_native(PI, "call_1", None, "Which?", None, [("a", None), ("b", None)], positron_hosts=(),
+                         first_seen=CTX_NOW, needs=None, typed=True, editor="empty")
+    assert [one["disabled_reason"] for one in plain["options"]] == [EDITOR_OPEN] * 2 and "options_via" not in plain
+    assert shape_claude_ask is not None
+
+
+def test_the_withheld_form_and_a_round_that_says_nothing_take_the_key_away():
+    from agent_inbox.engine import merge
+    from agent_inbox.model import withhold
+    item = shaped(editor="empty")
+    assert "options_via" not in withhold(item) and withhold(item)["options"] is None
+    stored = {**item, "seq": 3, "rev": 2}
+    assert "options_via" not in merge(stored, shaped()) and merge(stored, shaped())["rev"] == 2
+    assert merge(stored, shaped(editor="empty"))["options_via"] == "native-text"
+    assert merge({**shaped(), "seq": 3, "rev": 2}, shaped(editor="empty"))["options_via"] == "native-text"
+    assert "options_via" not in merge(stored, shaped(editor="words"))
 
 
 def test_an_editor_that_holds_words_takes_nothing_from_the_inbox():
@@ -278,17 +349,25 @@ def test_the_item_follows_the_readers_looks(tmp_path):
         run(ctx.engine.tick())
         got = get_item(ctx.db, ID)
         return [one["enabled"] for one in got["options"]], got["escapes"]["reply"]["enabled"], got["stream"]
-    assert item() == ([True, True, True], True, "blocking")
+    def via():
+        return get_item(ctx.db, ID).get("options_via")
+    assert item() == ([True, True, True], True, "blocking") and via() is None
     pane.editing = True
-    assert item() == ([False, False, False], True, "blocking")
+    assert item() == ([True, True, True], True, "blocking") and via() == "native-text"    # CC-196
     pane.text = "left here"
-    assert item() == ([False, False, False], False, "blocking")
-    pane.editing, pane.text = False, ""
-    assert item() == ([True, True, True], True, "blocking")
+    assert item() == ([False, False, False], False, "blocking") and via() is None
+    pane.text = ""
+    assert item() == ([True, True, True], True, "blocking") and via() == "native-text"
+    pane.editing = False
+    assert item() == ([True, True, True], True, "blocking") and via() is None
+    assert "options_via" not in get_item(ctx.db, ID)                 # the key is gone with the editor, not null
 
 
-def test_at_the_editor_a_tap_is_refused_before_any_hold_and_his_words_are_typed_into_it(tmp_path):
+def test_at_the_editor_a_tap_on_an_option_whose_label_is_not_typed_is_refused_before_any_hold(tmp_path):
     ctx, pane = made(tmp_path)
+    pane.options[1] = {"title": "Post  gres"}                        # a run of spaces: no line that is typed whole
+    pane.entries[1] = assistant(ask(pane.call_id, question=pane.question, options=pane.options))
+    pane.save()
     pane.editing = True
     read(ctx)
     run(ctx.engine.tick())
@@ -329,16 +408,272 @@ def test_a_reply_to_an_editor_that_holds_words_is_refused_at_the_call(tmp_path):
     assert status == 422 and body["error"]["code"] == "not_answerable" and pane.keys == []
 
 
-# The executor's own look, for a tap that came before the reader's.
+# An option's tap at the empty editor: sent as his typed answer, the option's label (CC-196; John's J237).
 
-def test_an_option_tapped_while_the_box_stands_at_its_empty_editor_is_told_so_at_once(tmp_path):
+def stood(tmp_path, **pane):
+    """A context whose item is that of the box at its empty editor, as the reader's look and a tick made it. The
+    pane writes a typed answer's result from its editor, and a selection's from its list."""
+    ctx, scripted = made(tmp_path, **pane)
+    scripted.result = lambda words: (freeform if scripted.editing else chosen)(scripted.call_id, words)
+    scripted.editing = True
+    read(ctx)
+    run(ctx.engine.tick())
+    assert get_item(ctx.db, ID)["options_via"] == "native-text"
+    return ctx, scripted
+
+
+def after_looks(pane, count, change):
+    """Run `change` straight after the pane has been looked at `count` times from now: that look shows the pane
+    as it stood, and the next one as `change` left it."""
+    seen, shown = [], pane.shown
+
+    def look():
+        lines = shown()
+        seen.append(1)
+        if len(seen) == count:
+            change()
+        return lines
+    pane.shown = look
+
+
+def response(pane):
+    return pane.entries[-1]["message"]["details"]["response"]
+
+
+def test_a_tap_at_the_empty_editor_is_typed_as_its_options_label_and_recorded(tmp_path, caplog):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx, pane = stood(tmp_path)
+    before = looks(pane)
+    status, body = answer(ctx, get_item(ctx.db, ID), "2", again=False)
+    assert status == 202 and body["receipt"]["text"].startswith("Answered 2")
+    # No key but the label and Enter: no digit, no arrow, no Escape, and nothing to open an editor that stands open
+    assert pane.keys == [("type", "Postgres"), "Enter"] and not pane.open
+    assert response(pane) == {"kind": "freeform", "text": "Postgres"}   # words, and no selection
+    assert receipt(ctx)["state"] == "recorded"
+    item = get_item(ctx.db, ID)
+    assert (item["state"], item["stream"], item["reason"]["code"]) == ("answered", None, "answered_text")
+    assert (item["answer"]["choice"], item["answer"]["text"], item["answer"]["path"]) == ("2", None, "screen")
+    # The typing path's own proofs, by its records: the count of what was typed, and never a word of it
+    assert [(one["status"], one.get("typed"), one.get("erased"), one.get("digits")) for one in records(ctx)] == [
+        ("calling", None, None, None), ("answered", len("Postgres"), 0, 0)]
+    said = [json.loads(one.getMessage()) for one in caplog.records if "native.tap_as_label" in one.getMessage()]
+    assert [(one["target"], one["typed"]) for one in said] == [(ID, 8)]
+    assert "Postgres" not in json.dumps(records(ctx)) + "".join(one.getMessage() for one in caplog.records)
+    # One look says which path the answer takes; the path's own looks follow it
+    assert looks(pane) - before >= 3
+
+
+def test_each_option_is_typed_as_its_own_label(tmp_path):
+    for key, label in (("1", "SQLite"), ("3", "Neither")):
+        ctx, pane = stood(tmp_path / key)
+        assert answer(ctx, get_item(ctx.db, ID), key, again=False)[0] == 202
+        assert pane.keys == [("type", label), "Enter"] and response(pane) == {"kind": "freeform", "text": label}
+        assert receipt(ctx)["state"] == "recorded"
+
+
+def test_a_tap_given_at_the_editor_that_finds_the_list_is_the_selection_it_is(tmp_path):
+    ctx, pane = stood(tmp_path)
+    item = get_item(ctx.db, ID)
+    pane.editing = False                                             # Escape at the terminal: the list again
+    assert answer(ctx, item, "2", again=False)[0] == 202
+    assert pane.keys == ["2", "Enter"] and response(pane) == {"kind": "selection", "selections": ["Postgres"]}
+    assert receipt(ctx)["state"] == "recorded"
+    stored = get_item(ctx.db, ID)
+    assert (stored["state"], stored["reason"]["code"]) == ("answered", "answered")
+    assert stored["reason"]["text"].startswith("Answered 2")
+
+
+def test_a_list_that_comes_back_between_the_two_looks_gets_no_key_and_the_next_try_selects(tmp_path):
+    from tests.test_redelivery import turn
+    ctx, pane = stood(tmp_path)
+
+    def back():
+        pane.editing = False
+    after_looks(pane, 1, back)                                       # the look that chose the path saw the editor
+    assert answer(ctx, get_item(ctx.db, ID), "2", again=False)[0] == 202
+    assert pane.keys == [] and pane.open                             # no editor is opened for a tap, and nothing typed
+    assert kept_as(receipt(ctx), "unbegun") == ("delivering", None, None)
+    assert receipt(ctx)["text"].endswith("not delivered yet: stopped before any key was sent; trying again")
+    assert [one["status"] for one in records(ctx)] == []            # no key, and so no call's record
+    assert turn(ctx, 5.0) == [ID]                                    # C8.21's first try again, looked at afresh
+    assert pane.keys == ["2", "Enter"] and response(pane) == {"kind": "selection", "selections": ["Postgres"]}
+    assert receipt(ctx)["state"] == "recorded" and get_item(ctx.db, ID)["reason"]["code"] == "answered"
+
+
+def test_a_tap_given_at_the_list_that_finds_the_empty_editor_is_told_so_at_once_and_looked_at_for_no_path(tmp_path):
     ctx, pane = made_pi(tmp_path)                                    # the item as the record alone shapes it
-    pane.editing = True
+    assert "options_via" not in get_item(ctx.db, ID)
+    pane.editing = True                                              # opened at the terminal since the reader looked
     assert answer(ctx, get_item(ctx.db, ID), "2")[0] == 202
     assert pane.keys == [] and "at_editor" in NOT_DELIVERED_FINAL
     assert NATIVE_NOT_SENT["at_editor"] == "Not sent: the box is at its typed answer; reply in words"
     assert kept_as(receipt(ctx), "at_editor") == ("undelivered", None, "not_delivered")
     assert receipt(ctx)["text"] == "Not delivered: the box is at its typed answer; reply in words"
+    assert looks(pane) == 1                                          # the native executor's own, and no other
+
+
+def test_a_tap_at_the_list_is_looked_at_for_no_path(tmp_path):
+    ctx, pane = made_pi(tmp_path)
+    pane.result = lambda words: chosen(pane.call_id, words)
+    assert answer(ctx, get_item(ctx.db, ID), "2")[0] == 202
+    assert pane.keys == ["2", "Enter"] and receipt(ctx)["state"] == "recorded"
+    assert looks(pane) == 2                                          # before the digit and after it: as it ever was
+
+
+def test_words_typed_at_the_terminal_after_the_look_keep_the_label_out(tmp_path):
+    ctx, pane = stood(tmp_path)
+
+    def typed():
+        pane.text = "left here"
+    after_looks(pane, 1, typed)                                      # the look that chose the path saw it empty
+    assert answer(ctx, get_item(ctx.db, ID), "2", again=False)[0] == 202
+    assert pane.keys == [] and pane.text == "left here"
+    assert kept_as(receipt(ctx), "typed_into") == ("undelivered", None, "not_delivered")
+
+
+def test_a_tap_at_an_editor_that_holds_words_since_the_reader_looked_types_nothing(tmp_path):
+    ctx, pane = stood(tmp_path)
+    item = get_item(ctx.db, ID)                                      # served with its options live
+    pane.text = "left here"
+    assert answer(ctx, item, "2", again=False)[0] == 202
+    assert pane.keys == [] and pane.text == "left here" and pane.open
+    assert kept_as(receipt(ctx), "typed_into") == ("undelivered", None, "not_delivered")
+    read(ctx)
+    run(ctx.engine.tick())                                           # and the reader's next look says EDITOR_HOLDS
+    assert "options_via" not in get_item(ctx.db, ID)
+
+
+def test_a_label_that_the_editor_does_not_show_as_typed_is_erased_and_never_entered(tmp_path):
+    ctx, pane = stood(tmp_path)
+    pane.mangle = lambda text: text[:-2]                             # the editor took a part of it
+    assert answer(ctx, get_item(ctx.db, ID), "2", again=False)[0] == 202
+    assert pane.keys[0] == ("type", "Postgres") and "Enter" not in pane.keys and pane.text == "" and pane.open
+    assert kept_as(receipt(ctx), "draft_mismatch") == ("undelivered", None, "not_delivered")
+
+
+def test_a_call_that_ends_while_the_label_is_typed_gets_no_enter(tmp_path):
+    ctx, pane = stood(tmp_path)
+
+    def on_key(key):
+        if isinstance(key, tuple):                                   # answered at the terminal as the label went in
+            pane.entries.append(chosen(pane.call_id, "SQLite"))
+            pane.save()
+            pane.open = False
+            return True
+        return False
+    pane.on_key = on_key
+    assert answer(ctx, get_item(ctx.db, ID), "2", again=False)[0] == 202
+    assert pane.keys == [("type", "Postgres")]                       # no Enter, and no Backspace into a box that went
+    assert kept_as(receipt(ctx), "text_left") == ("undelivered", None, "not_delivered")
+
+
+def test_a_label_that_is_no_longer_the_calls_own_title_is_not_typed(tmp_path):
+    ctx, pane = stood(tmp_path)
+    item = get_item(ctx.db, ID)
+    # Another call of the same id's place, the same but for a title that the sanitizer would serve the same
+    pane.options[1] = {"title": "Post\u200bgres"}
+    pane.entries[1] = assistant(ask(pane.call_id, question=pane.question, options=pane.options))
+    pane.save()
+    assert answer(ctx, item, "2", again=False)[0] == 202
+    assert pane.keys == [] and receipt(ctx)["code"] == "changed"     # by the record read afresh, before any key
+
+
+def test_the_answer_is_this_processs_while_the_pane_is_looked_at_for_the_path(tmp_path):
+    ctx, pane = stood(tmp_path)
+    seen, shown = [], pane.shown
+
+    def look():
+        stored = get_item(ctx.db, ID)
+        if stored["state"] == "sending":                             # each look of the answer's, the first among them
+            seen.append((native.at_work(ctx, {"device_id": ctx.device, "answer_id": ctx.answer_id}),
+                         native.settle_cut_off(ctx, stored, ctx.clock.now())))
+        return shown()
+    pane.shown = look
+    assert answer(ctx, get_item(ctx.db, ID), "2", again=False)[0] == 202
+    assert len(seen) >= 3 and set(seen) == {(True, None)}            # no tick would settle it as cut off
+    assert receipt(ctx)["state"] == "recorded" and not native._SENDING
+
+
+def test_a_look_for_the_path_that_fails_costs_the_answer_nothing(tmp_path, monkeypatch, caplog):
+    from agent_inbox.executors import nativetext
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx, pane = stood(tmp_path)
+    pane.editing = False
+    monkeypatch.setattr(nativetext, "_at_empty_editor", lambda *given: 1 / 0)
+    assert answer(ctx, get_item(ctx.db, ID), "2", again=False)[0] == 202
+    assert pane.keys == ["2", "Enter"] and receipt(ctx)["state"] == "recorded"   # it went on as the choice it is
+    assert [json.loads(one.getMessage())["error"] for one in caplog.records
+            if "native.look_failed" in one.getMessage()] == ["zerodivisionerror"]
+
+
+def test_no_pane_is_looked_at_for_an_answer_that_is_never_typed_as_a_label(tmp_path):
+    from agent_inbox.executors import nativetext
+    ctx, pane = stood(tmp_path)
+    item, tap = get_item(ctx.db, ID), {"device_id": "d", "answer_id": "a", "choice": "2"}
+    assert nativetext._label(ctx, item, PI, tap)[0] == "Postgres"
+    off = {**item, "escapes": {**item["escapes"], "reply": {"enabled": False, "via": None, "reason": TYPED_ANSWER}}}
+    at_list = {key: value for key, value in item.items() if key != "options_via"}
+    never = [(at_list, tap), ({**item, "options_via": "telepathy"}, tap),
+             (item, {**tap, "choice": None, "choices": ["1", "2"]}), (item, {**tap, "text": "words"}),
+             (item, {**tap, "form": {"from": 1}}), (item, {**tap, "choice": "7"}), (off, tap),
+             ({**item, "select": "many"}, tap), ({**item, "form": {"step": 1}}, tap),
+             ({**item, "direct": {"spec": {}}}, tap), ({**item, "id": "qna:1"}, tap),
+             ({**item, "marks": {**item["marks"], "needs_pane": TYPED_ANSWER}}, tap),
+             ({**item, "options": [{**one, "enabled": False} for one in item["options"]]}, tap),
+             ({**item, "options": [{**one, "label": one["label"] + " "} for one in item["options"]]}, tap)]
+    for of, given in never:
+        assert nativetext._label(ctx, of, PI, given) is None, (of["id"], given)
+    assert nativetext._label(ctx, item, dataclasses.replace(PI, tool="claude"), tap) is None
+    ctx.pinative._readings.clear()                                   # the reader holds no call of the session's
+    assert nativetext._label(ctx, item, PI, tap) is None
+
+
+class FarEditing(Editing):
+    """`Editing` on another host: the text comes on the step's standard input, as `native.REMOTE_TYPE` frames it."""
+
+    async def remote(self, argv, *, stdin=None, timeout, env=None, max_stdout=None):
+        if stdin is not None and stdin.startswith(native.REMOTE_TYPE):
+            self.calls.append((list(argv), stdin))
+            assert argv == native.remote_step_argv("builder@clio", "type", argv[11], self.pane)
+            assert stdin.endswith(native.REMOTE_TYPE_END)
+            self.press(("type", stdin[len(native.REMOTE_TYPE):-len(native.REMOTE_TYPE_END)]))
+            return RunResult(0, {"state": "seen", "screen": [*self.look(), ""]}, 1, "", False)
+        return await super().remote(argv, stdin=stdin, timeout=timeout, env=env, max_stdout=max_stdout)
+
+
+def test_a_far_sessions_tap_is_looked_at_by_one_step_and_typed_there(tmp_path):
+    from tests.test_typed_answer import PiReader
+    ctx = make_ctx(tmp_path / "state")
+    pane = FarEditing(tmp_path / "pi", question=ASKING, options=OPTIONS)
+    pane.result = lambda words: (freeform if pane.editing else chosen)(pane.call_id, words)
+    ctx.catalog, ctx.pinative = Catalog(CLIO), PiReader((tmp_path / "pi",))
+    ctx.run_text, ctx.run = pane.local, pane.remote
+    ctx.sources = FakeSources(now=CTX_NOW, sessions={SID: CLIO}, hosts=ctx.catalog.hosts(), stewards={})
+    ctx.engine = Engine(ctx, ctx.sources)
+    ctx.holds.attach(ctx.engine)
+    reading = judge(pi_lines(*pane.entries), whole=True)             # as the reader's far look last marked it
+    ctx.pinative.now = {SID: (dataclasses.replace(reading, asked=dataclasses.replace(reading.asked, editor="empty")),
+                              CTX_NOW)}
+    run(ctx.engine.tick())
+    ctx.device = enrol(ctx)
+    pane.editing = True
+    assert get_item(ctx.db, ID)["options_via"] == "native-text"
+    assert answer(ctx, get_item(ctx.db, ID), "2")[0] == 202
+    assert pane.keys == [("type", "Postgres"), "Enter"] and receipt(ctx)["state"] == "recorded"
+    steps = [argv[10] for argv, stdin in pane.calls if stdin != pinative.REMOTE_SCRIPT]
+    # The look that chose the path comes before the record is read, and the path's own look after it
+    assert pane.calls[0][0][10] == "look" and pane.calls[1][1] == pinative.REMOTE_SCRIPT
+    assert steps[:3] == ["look", "look", "type"] and steps.count("type") == 1 and steps[-1] == "enter"
+    assert all(argv[0] == pinative.SSH for argv, _ in pane.calls)    # nothing of it by this host's tmux
+
+
+def test_auto_approve_answers_no_question_whose_box_stands_at_its_editor():
+    from agent_inbox.executors.ownsubmit import approve_only
+    two = {"options": (("Approve the plan", None), ("Reject it", None))}
+    at_list, at_editor = shaped(**two), shaped(editor="empty", **two)
+    at_list["state"] = at_editor["state"] = "open"
+    assert [one["enabled"] for one in at_editor["options"]] == [True, True]
+    assert approve_only(at_list) == "1" and approve_only(at_editor) is None
 
 
 def test_an_option_tapped_while_the_editor_holds_words_is_told_that_something_is_typed(tmp_path):

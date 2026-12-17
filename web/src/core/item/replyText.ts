@@ -115,8 +115,9 @@ export function isTypedAnswer(item: Item): boolean {
 // Whether `item` is a question that only John's words answer, and that hera types for him (J189, CC-166): a poll or
 // a yes/no with no option he can choose, none at all or every one disabled, whose Reply is enabled and goes via
 // `native-text`, and no value of which this build does not know. Every one disabled is the box of a session's
-// question that stands at its editor of a typed answer, empty (CC-168): hera's reader saw no list to choose from,
-// so each option carries her reason, `The box is at its typed answer: reply in words`, and the Reply is the one way
+// question that stands at its editor of a typed answer, empty (CC-168), where hera types the label of none of its
+// options (since CC-196 she types the label of each that she can, and such an option stays enabled: `tapsAreTyped`):
+// each option carries her reason, `The box is at its typed answer: reply in words`, and the Reply is the one way
 // to answer it for as long as the box stands so. John, 2026-12-08, of such a question's row while hera could not yet type into it: "it's
 // visible in the Inbox but I can't actually answer." Its row says that it takes his words and offers the Reply, and
 // its screen has the field in the answers' place (stream/row.ts, stream/rowActions.ts, item/answerBar.ts). A
@@ -126,6 +127,27 @@ export function takesWords(item: Item): boolean {
   const reply = item.escapes.reply;
   return (item.kind === "poll" || item.kind === "yesno") && item.options !== null && item.options.every((option) => !option.enabled)
     && reply !== null && reply.enabled && reply.via === "native-text" && !hasUnknownValues(item);
+}
+
+// Whether a tap on an option of `item` is sent as his typed answer, that option's label (J237, CC-196): hera says
+// so of the item, `options_via` `native-text`, while the box of its session's question stands at its editor of a
+// typed answer, empty, where no list is left to choose from; and an option is there for him to tap. Its options
+// then answer it, each by a tap as at the list, and its Reply stays the sheet's: it is no question that only his
+// words answer (`takesWords`), which it was until hera took such a tap.
+export function tapsAreTyped(item: Item): boolean {
+  return item.options_via === "native-text" && item.options !== null && item.options.some((option) => option.enabled);
+}
+
+// Whether `item` is a session's own question that lists no option at all, which only his words answer (CC-166;
+// J236, CC-197): a poll or a yes/no by its kind, of a session's own call (a `page:` item that names its call, and no
+// question that the page itself asks: `direct`, or the call of one that lost it), with an empty list of options,
+// no form and no mark that sends it to the terminal. By what the item is and never by its Reply, which a closed
+// item has lost: its row in the history is tagged as its row in the stream was. A withheld item, whose options
+// are not told, is none until its text is read.
+export function asksForWords(item: Item): boolean {
+  const call = item.native.tool_use_id;
+  return (item.kind === "poll" || item.kind === "yesno") && item.options !== null && item.options.length === 0 && item.form === null
+    && item.direct === undefined && item.id.startsWith("page:") && call !== null && !call.startsWith("broker:") && item.marks.needs_pane === null;
 }
 
 // From how many code points on a typed answer's field says its count: four fifths of the most it holds.
