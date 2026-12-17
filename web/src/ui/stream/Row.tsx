@@ -30,7 +30,10 @@
 // buttons there never run back over the start of the row's first line,
 // where a press opens the row, and no answer is offered twice. A row that
 // may not be answered from the list has no option button, and says why by
-// its marks as it always did.
+// its marks as it always did. The options under the row of a form answered
+// whole (J239) are drawn as any, and are no answers: core names each as what
+// it does, `Open the form with 1: Moss green chosen`, and the screen, handed
+// its press, has the choice kept and opens the form.
 // The actions and their names are core's (stream/rowActions.ts); what a row
 // is handed of them in a drawing is made here (rowControls); and what
 // each does is the screen's: the row hands it each press with the way it came,

@@ -250,7 +250,8 @@ function formOf(item: Item): string | null {
 // for its life (above).
 export class FormAnswers {
   // Counts the changes of a form's answers, and of the question its screen opens at, that no answer of his on its screen made, for a screen
-  // that draws a form to draw again: hera's refusal of a form's write, and his press on an answer in its review.
+  // that draws a form to draw again: hera's refusal of a form's write, his press on an answer in its review, and his press on an option's
+  // button of the form's row in the list (`choose`).
   readonly changes = new Cell<number>(0);
   readonly #kept = new Map<string, Kept>();
   // The items whose answers were let go because hera serves another form under the id, each until its screen has said so (`changed`).
@@ -302,6 +303,17 @@ export class FormAnswers {
     kept.at = null;
     this.#kept.set(item.id, kept);
     this.#changed.delete(item.id);
+    return true;
+  }
+
+  // He chose the option `key` for the question `number` of `item` by a press on its row in the Inbox's list (J239;
+  // stream/rowActions.ts): it is kept as an answer given on the form's own screen is (`answer`), in memory alone, a
+  // Positron form's with every other of its answers until a purge, and nothing is sent. It is told (`changes`), since
+  // no screen of the form made it: one that stands beside the list draws the form again, at the question that follows.
+  // False, with nothing kept and nothing told, where `answer` keeps nothing.
+  choose(item: Item, number: number, key: string): boolean {
+    if (!this.answer(item, number, { choice: key })) return false;
+    this.changes.set(this.changes.get() + 1);
     return true;
   }
 

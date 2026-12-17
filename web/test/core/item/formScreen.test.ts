@@ -252,6 +252,83 @@ describe("the review (point 4)", () => {
   });
 });
 
+// J239 (John, 2026-12-17: "A tap opens the form's screen with that option already chosen for its first question; you
+// answer the rest and Submit there"): the press on the form's row keeps the option in the session's memory, by the
+// form as the list drew it, and the form's screen is opened.
+describe("a choice made on the form's row in the list (J239)", () => {
+  it("theScreenOpensAtTheNextQuestionWithTheChoiceMadeAndSubmitSendsIt", async () => {
+    const s = await staged();
+    const before = s.b.f.requests.length;
+    // The row is drawn of the stream's item, as an event serves it; the screen reads the item whole. The choice is of the form either way.
+    expect(s.b.session.forms.choose(s.form, 1, "2")).toBe(true);
+    expect([s.b.f.requests.length - before, s.b.session.flow.strip.get(), [...s.b.session.local.get().sending], sentTo(s.b.f, "POST", s.path)]).toEqual([0, null, [], []]);
+    const m = await opened(s);
+    expect(shows(m)).toEqual([s.form.id, "Question 2 of 3", TOOLS, "options", "2"]);
+    expect(s.b.session.line.get()).not.toBe(L.formChanged);
+    // He answers the rest there: the review lists the row's choice as an answer of his, which a press goes back to.
+    m.toggleOption("1");
+    await m.submitChecked();
+    await s.b.clock.advance(SETTLE_MS);
+    await m.tapOption("3");
+    expect(m.view.get().whole?.review).toEqual([{ number: 1, ask: PAINT, said: "Barn red", his: true }, { number: 2, ask: TOOLS, said: "Hammer", his: true },
+      { number: 3, ask: SHELF, said: "Shelf 3", his: true }]);
+    // Submit is the one write, and carries the row's choice first.
+    await s.b.clock.advance(SETTLE_MS);
+    s.b.f.on("POST", s.path, held(s));
+    expect(await m.tapOption("1")).toEqual({ type: "held", holdId: H });
+    expect(bodiesTo(s.b.f, s.path).map((body) => (body["form"] as { answers: unknown }).answers)).toEqual([[{ choice: "2" }, { choices: ["1"] }, { choice: "3" }]]);
+    m.close(); await settle();
+  });
+
+  it("aScreenOfTheFormThatStandsBesideTheListDrawsItAgainAtTheNextQuestionWhichWaitsItsSettleTime", async () => {
+    const s = await staged(), m = await opened(s);
+    expect(shows(m)[1]).toBe("Question 1 of 3");
+    expect(s.b.session.forms.choose(s.form, 1, "3")).toBe(true);
+    expect([shows(m), m.view.get().waits]).toEqual([[s.form.id, "Question 2 of 3", TOOLS, "options", "2"], true]);
+    // A second press of his, on the question that came, checks no box of it.
+    expect(m.toggleOption("1")).toBe(false);
+    await s.b.clock.advance(SETTLE_MS);
+    expect([m.view.get().waits, m.toggleOption("1")]).toEqual([false, true]);
+    // A choice for a question that he had answered is kept in its place, and the form goes on from the first without an answer.
+    await m.submitChecked();
+    await s.b.clock.advance(SETTLE_MS);
+    expect(shows(m)[1]).toBe("Question 3 of 3");
+    expect(s.b.session.forms.choose(s.form, 1, "1")).toBe(true);
+    expect([shows(m)[1], s.b.session.forms.stand(s.form)?.answers.get(1), s.b.session.forms.stand(s.form)?.answers.size]).toEqual(["Question 3 of 3", { choice: "1" }, 2]);
+    m.close(); await settle();
+  });
+
+  it("anOptionThatTheQuestionDoesNotOfferKeepsNothingAndTellsNoScreen", async () => {
+    const s = await staged(), told = s.b.session.forms.changes.get();
+    // No such option; a question that takes several; one before the form's step; a form that is none.
+    expect([s.b.session.forms.choose(s.form, 1, "9"), s.b.session.forms.choose(s.form, 2, "1"), s.b.session.forms.choose(s.form, 0, "1"),
+      s.b.session.forms.choose(sample(POLL), 1, "1"), s.b.session.forms.changes.get() - told, s.b.session.forms.any()]).toEqual([false, false, false, false, 0, false]);
+  });
+
+  it("aPositronFormsChoiceIsInNoStoreAndGoesAtAPurge", async () => {
+    const s = await staged("positron"), whole = formItem("positron", "whole"), words = questionWords(formVector("positron").whole);
+    // Its row has no button until its text is read: the stream's item is withheld, and a choice of it keeps nothing.
+    expect([s.b.session.stored(s.form.id)?.withheld, s.b.session.forms.choose(s.form, 1, "2")]).toEqual([true, false]);
+    // Read whole, its row is drawn of the text in memory, and the choice is kept by that.
+    const m = await opened(s);
+    m.close();
+    expect(s.b.session.forms.choose(whole, 1, "2")).toBe(true);
+    await settle();
+    for (const name of STORES) {
+      const stored = JSON.stringify(await recordsOf(s.b.db, name));
+      for (const word of words) expect(stored.includes(word), name + ": " + word).toBe(false);
+      expect(stored.includes('"choice"'), name).toBe(false);
+    }
+    const again = await opened(s);
+    expect([shows(again)[1], s.b.session.forms.stand(whole)?.answers.get(1)]).toEqual(["Question 2 of 3", { choice: "2" }]);
+    // A purge of Positron text takes it with the form's text.
+    s.b.session.purge();
+    again.refresh();
+    expect([again.view.get().whole, s.b.session.forms.stand(whole)?.answers.size, s.b.session.forms.any()]).toEqual([null, 0, false]);
+    again.close(); await settle();
+  });
+});
+
 describe("Submit (points 5 and 10)", () => {
   it("isOneWriteOfTheVectorsBodyAndTheScreenGoesOnAtThePress", async () => {
     const s = await staged(), m = await opened(s);

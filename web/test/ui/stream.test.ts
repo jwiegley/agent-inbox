@@ -51,6 +51,7 @@ import type { RowControls, RowSwipe } from "../../src/ui/stream/Row";
 import { actionCode, menuFocus, RowMenu } from "../../src/ui/stream/RowMenu";
 import { NO_SWIPE, SwipeHolder } from "../../src/ui/stream/SwipeRow";
 import type { SwipeDrawn, SwipePoint, SwipeSlot } from "../../src/ui/stream/SwipeRow";
+import { formItem } from "../support/formVectors";
 import { T0 } from "../support/keys";
 import { decl, rules } from "../support/css";
 import { fixture, readText } from "../support/node";
@@ -237,7 +238,7 @@ describe("a row of the stream (S5.2)", () => {
     const of = item("c17-poll");
     const live = presented(of, NO_MARKS);
     const sent = (): Promise<{ type: "held" }> => Promise.resolve({ type: "held" });
-    const controls = rowControls(live, { writes: new RowWrites({ answer: sent, swipeAnswer: sent, write: sent }, () => T0), menuId: null, picked: null }, { onAct: () => undefined, onMenu: () => undefined, onPick: () => undefined });
+    const controls = rowControls(live, { writes: new RowWrites({ answer: sent, swipeAnswer: sent, choose: () => false, write: sent }, () => T0), menuId: null, picked: null }, { onAct: () => undefined, onMenu: () => undefined, onPick: () => undefined });
     const [before] = expand(Row({ ...PLAIN, row: live, controls })) as [El];
     const was: Extract<ScreenRow, { type: "was" }> = { type: "was", key: "was:1:" + of.id, itemId: of.id, stale: "gone", line: L.rowGone, row: live.row, item: of, run: live.run, actions: live.actions, whole: true, held: false };
     const [li] = expand(WasRow({ row: was, kind: "poll", since: PLAIN.since, timeZone: LA, picking: false })) as [El];
@@ -363,6 +364,25 @@ describe("a row's own buttons, its menu and its checkbox (S5.6)", () => {
     return all([li], (el) => el.props["data-testid"] === "row-action");
   }
 
+  // J239: the row of a form answered whole has its question's options as buttons, each under the option's own words,
+  // and named as what it does: it opens the form with the option chosen, and answers nothing.
+  it("aFormsOptionsAreButtonsNamedAsOpeningTheFormAndAPressIsHandedOnWithItsQuestion", () => {
+    const form = formItem("claude", "event");
+    const acted: [string, RowAction, RowPress][] = [];
+    const [li] = expand(Row({ ...PLAIN, row: presented(form, NO_MARKS), controls: controlsOf(form, { onAct: (id, action, press) => acted.push([id, action, press]) }) })) as [El];
+    const options = byTestId([li], "row-options");
+    expect(options.children.map((child) => [(child as El).props["data-action"], (child as El).props.class, textOf(child as El), (child as El).props["aria-label"]])).toEqual([
+      ["answer:1", "btn", "Moss green", "Open the form with 1: Moss green chosen"], ["answer:2", "btn", "Barn red", "Open the form with 2: Barn red chosen"],
+      ["answer:3", "btn", "Slate grey", "Open the form with 3: Slate grey chosen"]]);
+    // Nothing is listed in plain words under them: every option shown can be pressed.
+    expect(all([li], (el) => el.props["data-testid"] === "row-listed")).toEqual([]);
+    (buttons(li)[1]!.props.onClick as (event: unknown) => void)({ detail: 1 });
+    expect(acted).toEqual([[form.id, { type: "answer", key: "2", title: "Barn red", label: "Barn red", recommended: false, question: 1 }, { by: "button", clicks: 1 }]]);
+    // While the row's writes wait, or it only settles, its option buttons take no press, as an answer's do not.
+    const [waiting] = expand(Row({ ...PLAIN, row: presented(form, NO_MARKS), controls: controlsOf(form, { busy: true }) })) as [El];
+    expect(buttons(waiting).slice(0, 3).map((button) => button.props.disabled)).toEqual([true, true, true]);
+  });
+
   // J82: a question's options are buttons of its row, shown always, each
   // under the option's own words; the buttons at the row's end are no
   // answers. The row's parts stand in the order Tab walks them: its control,
@@ -437,7 +457,7 @@ describe("a row's own buttons, its menu and its checkbox (S5.6)", () => {
       model.update(polls, counts, null, local);
       return new Promise(() => undefined);
     };
-    const writes = new RowWrites({ answer: (shown) => sent(shown.item.id), swipeAnswer: (shown) => sent(shown.item.id), write: (_op, shown) => sent(shown?.item.id ?? "") }, () => now);
+    const writes = new RowWrites({ answer: (shown) => sent(shown.item.id), swipeAnswer: (shown) => sent(shown.item.id), choose: () => false, write: (_op, shown) => sent(shown?.item.id ?? "") }, () => now);
     const hands = { onAct: (id: string, action: RowAction, press: RowPress): void => void writes.act(id, action, press), onMenu: (): void => undefined, onPick: (): void => undefined };
     // One drawing: the rows of the screen's value, each with what its row is handed, made as the screen makes it (rowControls).
     const draw = (): El[] => {
@@ -505,7 +525,7 @@ describe("a row's own buttons, its menu and its checkbox (S5.6)", () => {
         model.update(polls, counts, null, local);
         return new Promise(() => undefined);
       };
-      const writes = new RowWrites({ answer: (shown) => sent(shown.item.id), swipeAnswer: (shown) => sent(shown.item.id), write: (_op, shown) => sent(shown?.item.id ?? "") }, () => now);
+      const writes = new RowWrites({ answer: (shown) => sent(shown.item.id), swipeAnswer: (shown) => sent(shown.item.id), choose: () => false, write: (_op, shown) => sent(shown?.item.id ?? "") }, () => now);
       const hands = { onAct: (id: string, action: RowAction, press: RowPress): void => void writes.act(id, action, press), onMenu: (): void => undefined, onPick: (): void => undefined };
       const draw = (): El[] => {
         const screen = streamScreen({ view: model.view.get(), list, local, rowCopies: new Map(), openGroups: new Set<string>(), synced: true, lastSyncedMs: T0, nowMs: now, timeZone: LA });
@@ -584,7 +604,7 @@ describe("a row's own buttons, its menu and its checkbox (S5.6)", () => {
       made.push(what);
       return new Promise(() => undefined);
     };
-    const writes = new RowWrites({ answer: (shown, key) => sent(shown.item.id + " answer " + key), swipeAnswer: (shown, key) => sent(shown.item.id + " swipe " + key),
+    const writes = new RowWrites({ answer: (shown, key) => sent(shown.item.id + " answer " + key), swipeAnswer: (shown, key) => sent(shown.item.id + " swipe " + key), choose: () => false,
       write: (op, shown) => sent((shown?.item.id ?? "") + " " + op.type) }, () => now);
     model.update([poll], counts, null, NO_MARKS);
     writes.drew(streamScreen({ view: model.view.get(), list, local: NO_MARKS, rowCopies: new Map(), openGroups: new Set<string>(), synced: true, lastSyncedMs: T0, nowMs: now,
@@ -634,7 +654,7 @@ describe("a row's own buttons, its menu and its checkbox (S5.6)", () => {
       made.push(what);
       return new Promise(() => undefined);
     };
-    const writes = new RowWrites({ answer: (shown, key) => sent(shown.item.id + " answer " + key), swipeAnswer: (shown, key) => sent(shown.item.id + " swipe " + key),
+    const writes = new RowWrites({ answer: (shown, key) => sent(shown.item.id + " answer " + key), swipeAnswer: (shown, key) => sent(shown.item.id + " swipe " + key), choose: () => false,
       write: (op, shown) => sent((shown?.item.id ?? "") + " " + op.type) }, () => now);
     const hands = { onAct: (id: string, action: RowAction, press: RowPress): void => void writes.act(id, action, press), onMenu: (): void => undefined, onPick: (): void => undefined };
     model.update([poll, notice], counts, null, NO_MARKS);
@@ -1837,7 +1857,7 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
   // what is read from the screen's text here is the wiring.
   it("theScreenAnswersOnTheVersionDrawnAndWritesThroughTheFlow", () => {
     // The rows' writes go through the session's flow, a swipe's answer through the session, and are timed by the page's clock.
-    expect(text).toMatch(/const writes = useMemo\(\(\) => new RowWrites\(\{\n\s+answer: \(shown, key, path\) => session\.flow\.answer\(shown, key, null, path\),\n\s+swipeAnswer: \(shown, key, full\) => session\.swipeAnswer\(shown, key, full\),\n\s+write: \(op, shown\) => session\.flow\.write\(op, shown\),\n\s+\}, now\), \[session, now\]\);/);
+    expect(text).toMatch(/const writes = useMemo\(\(\) => new RowWrites\(\{\n\s+answer: \(shown, key, path\) => session\.flow\.answer\(shown, key, null, path\),\n\s+choose: \(item, question, key\) => session\.forms\.choose\(item, question, key\),\n\s+swipeAnswer: \(shown, key, full\) => session\.swipeAnswer\(shown, key, full\),\n\s+write: \(op, shown\) => session\.flow\.write\(op, shown\),\n\s+\}, now\), \[session, now\]\);/);
     // They are told of each drawing in the drawing itself, with the one value core gives, whose rows carry the items they were drawn from.
     // Between the two stands the one line that keeps the list's extent where rows of what was leave at its end by themselves (702661c7).
     expect(text).toMatch(/const screen = streamScreen\(\{[^;]+\}\);\n(\s*\/\/[^\n]*\n)+\s*if \(beforeRowsOfWhatWasLeave\([^\n]+\) keeping\.current = true;\n(\s*\/\/[^\n]*\n)+\s*writes\.still\.marked\(new Set\(\[\.\.\.local\.sending, \.\.\.local\.queued\]\)\);\n\s*writes\.drew\(screen, \(id\) => stable\.nthOf\(id\)\);/);
@@ -1852,6 +1872,11 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     // An action that starts a write is the rows' to judge and make, with how the press came; Chat's opening of a chat is held to the same rule.
     expect(text).toMatch(/shut\(\);\n\s+if \(writes\.act\(itemId, action, press\)\) return;/);
     expect(text).toContain('case "chat": return writes.run(itemId, press, () => chat(itemId));');
+    // A form's option (J239) is no answer, and the rows' dispatch leaves it: where the rows take its press they keep the choice, in the session's
+    // answers of its forms, and only then is the form opened, as Open opens it. A key's choice is kept by the rows already, and opens the form.
+    expect(text).toMatch(/case "answer":\n\s+if \(action\.question !== undefined && writes\.choose\(itemId, action\.question, action\.key, press\)\) open\(itemId\);\n\s+return;/);
+    expect(text).toMatch(/case "choose":\n\s+open\(effect\.id\);\n\s+return true;/);
+    expect(text.match(/forms\.choose\(/g)).toHaveLength(1);
     // What an item's row is handed of its controls is plain code (Row.tsx's rowControls, held by aRowsControlsAreDrawnWaitingWhileCoresRowsSayItsWritesWait above): its
     // writes wait where core's rows say so. The screen hands that function the rows, the menu that stands and the notices picked, and its three hands; what the
     // row offers is the list's own, drawn with the row; and the screen is drawn again when a write begins or ends and when a wait has had its time.
