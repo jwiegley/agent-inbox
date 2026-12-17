@@ -55,6 +55,8 @@ class FakeHere implements HerePort {
   answer: Permission = "granted";
   atPage = false;
   failShow = false;
+  // A browser that does not say what a notification holds.
+  wordless = false;
 
   permission(): Permission {
     return this.state;
@@ -97,9 +99,9 @@ class FakeHere implements HerePort {
     return Promise.resolve();
   }
 
-  closeWhere(gone: (tag: string) => boolean): Promise<void> {
+  closeWhere(gone: (tag: string, says: { title: string; body: string } | null) => boolean): Promise<void> {
     this.asked += 1;
-    const closed = [...this.shown.keys()].filter((tag) => gone(tag));
+    const closed = [...this.shown.entries()].filter(([tag, card]) => gone(tag, this.wordless ? null : { title: card.title, body: card.body })).map(([tag]) => tag);
     for (const tag of closed) this.shown.delete(tag);
     if (closed.length > 0) this.calls.push("close " + closed.join(","));
     return Promise.resolve();
@@ -629,6 +631,158 @@ describe("what raises a notification, and what takes it away (J224)", () => {
     expect([port.calls.length, port.asked]).toEqual([1, 1]);
   });
 
+  // The audit of 2026-12-16, finding 3 (C1.6): a page loaded anew has no memory of what the page before it raised, nor of the words it
+  // raised them with. A notification that stands under the tag of a row which is a Positron one now, and says anything but the two fixed
+  // lines, holds its session's title and its question's line, from before the turn: it goes at the telling that brings the row, the
+  // page's first among them, hera heard or not.
+  it("aPageLoadedAnewTakesAwayWhatAnEarlierPageRaisedForARowThatIsAPositronOneNow", async () => {
+    const port = new FakeHere();
+    // What the page before this one raised: for two personal rows, for an item that is a row no more, and the one of a catch-up's many.
+    for (const n of [1, 2, 3]) port.shown.set(other(n).tag, hereCard(other(n)));
+    port.shown.set(CAUGHT_UP_TAG, caughtUpCard(5));
+    const { model } = alone(port);
+    // The page's first rows: the first of them has turned Positron since, and is a row still, withheld, under the same tag.
+    const turned = withheldForm(other(1, { positron: true, rev: 3 }));
+    model.listed([sample(POLL), turned, other(2)], []);
+    await settle();
+    expect([port.tags, port.calls]).toEqual([[other(2).tag, other(3).tag, CAUGHT_UP_TAG], ["close " + other(1).tag]]);
+    expect(JSON.stringify([...port.shown.values()]).includes("session-1")).toBe(false);
+    // The same rows told again ask nothing more; and what is no row waits for hera's word, since a cache may be behind her.
+    const asked = port.asked;
+    model.listed([sample(POLL), { ...turned, rev: 4 }, other(2)], []);
+    await settle();
+    expect([port.asked, port.tags]).toEqual([asked, [other(2).tag, other(3).tag, CAUGHT_UP_TAG]]);
+    model.heard(true);
+    expect([port.tags, port.calls.at(-1), port.raised]).toEqual([[other(2).tag, CAUGHT_UP_TAG], "close " + other(3).tag, []]);
+  });
+
+  // A notification of the two fixed lines holds no word of its item, and stands through a load, whichever page raised it: the one a
+  // Positron row was raised with, which a second tab that loads must leave (e2e/notify-here.spec.ts), and which a reload must not cost
+  // him. Only where the browser does not say what a notification holds does it go, since it may then hold a session's words.
+  it("aNotificationOfTheTwoFixedLinesStandsThroughALoadAndOneTheBrowserSaysNothingOfGoes", async () => {
+    const quiet = withheldForm(other(1, { positron: true })), turned = withheldForm(other(2, { positron: true }));
+    for (const wordless of [false, true]) {
+      const port = new FakeHere();
+      port.wordless = wordless;
+      // The fixed card of a Positron row, as any page raises it; and a card of a session's words under the tag of a row that has turned.
+      port.shown.set(quiet.tag, hereCard(quiet));
+      port.shown.set(turned.tag, hereCard(other(2)));
+      const { model } = alone(port);
+      model.listed([sample(POLL), quiet, turned], []);
+      await settle();
+      model.heard(true);
+      await settle();
+      expect([port.tags, port.raised], String(wordless)).toEqual([wordless ? [] : [quiet.tag], []]);
+      if (!wordless) expect(port.shown.get(quiet.tag)).toEqual({ title: L.notificationTitle, body: L.positronItem, tag: quiet.tag, data: { path: "/item/" + quiet.tag, by: BY_PAGE } });
+    }
+    // A card that has one of the two lines and not the other is a card of words.
+    for (const says of [{ title: L.notificationTitle, body: "Question 1?" }, { title: "session-1", body: L.positronItem }]) {
+      const port = new FakeHere();
+      port.shown.set(quiet.tag, { ...hereCard(quiet), ...says });
+      const { model } = alone(port);
+      model.listed([sample(POLL), quiet], []);
+      await settle();
+      expect(port.tags, JSON.stringify(says)).toEqual([]);
+    }
+  });
+
+  // The row need not be among the page's first: a notification a hidden page raised is of an item no cache holds, which the first sync
+  // brings, here as the Positron item it has become. It goes then, before hera is heard, and nothing is raised in its place.
+  it("aRowTheFirstSyncBringsAsAPositronOneLosesWhatAnEarlierPageRaisedForIt", async () => {
+    const port = new FakeHere();
+    port.shown.set(other(4).tag, hereCard(other(4)));
+    port.shown.set(other(5).tag, hereCard(other(5)));
+    const { model } = alone(port);
+    model.listed([sample(POLL)], []);
+    await settle();
+    expect(port.calls).toEqual([]);
+    model.listed([sample(POLL), withheldForm(other(4, { positron: true })), other(5)], []);
+    await settle();
+    expect([port.tags, port.calls]).toEqual([[other(5).tag], ["close " + other(4).tag]]);
+    model.heard(true);
+    await settle();
+    expect([port.tags, port.raised]).toEqual([[other(5).tag], []]);
+  });
+
+  // A page first told its rows while hera is heard takes stock in that one telling: what is a Positron row, and what is no row.
+  it("aPageFirstToldItsRowsWhileHeraIsHeardTakesAwayWhatIsNoPersonalRowsThen", async () => {
+    const port = new FakeHere();
+    for (const n of [1, 2, 3]) port.shown.set(other(n).tag, hereCard(other(n)));
+    port.shown.set(CAUGHT_UP_TAG, caughtUpCard(5));
+    const { model } = alone(port);
+    model.heard(true);
+    expect(port.asked).toBe(0);
+    model.listed([sample(POLL), withheldForm(other(1, { positron: true })), other(2)], []);
+    await settle();
+    expect([port.tags, port.raised]).toEqual([[other(2).tag, CAUGHT_UP_TAG], []]);
+  });
+
+  // Once the page has heard hera with its rows drawn, what stands is its own or another tab's of this moment: a Positron row that comes
+  // raises its two fixed lines, and no telling takes them away, here or in a second tab that was told of the same row.
+  it("onceHeraIsHeardAPositronRowThatComesKeepsTheNotificationRaisedForIt", async () => {
+    const locks = new TestLocks(), port = new FakeHere();
+    const a = alone(port, true, locks), b = alone(port, true, locks);
+    for (const { model } of [a, b]) {
+      model.listed([sample(POLL)], []);
+      model.heard(true);
+    }
+    const came = withheldForm(other(1, { positron: true }));
+    const asked = port.asked;
+    a.model.listed([sample(POLL), came], []);
+    await settle();
+    b.model.listed([sample(POLL), came], []);
+    await settle();
+    expect([port.asked, port.tags, port.shown.get(came.tag)?.body]).toEqual([asked, [came.tag], L.positronItem]);
+  });
+
+  // The page's start registers its worker after the app has begun (src/main.tsx), so a page's first rows, and hera's first word, can
+  // come while the browser has not yet said whether the page has a registration: the model reads `unsupported` then and asks the
+  // browser nothing. Stock is taken when the registration is known, with no telling of the rows to wait for (seen in a browser,
+  // the last case of e2e/notify-here.spec.ts, where a first build of this took stock at the first rows alone and closed nothing).
+  it("aPageWhoseRegistrationIsKnownAfterItsFirstRowsTakesStockThen", async () => {
+    for (const heardFirst of [true, false]) {
+      const port = new FakeHere();
+      port.supported = false;
+      let learn: () => void = () => undefined;
+      port.known = new Promise<void>((resolve) => {
+        learn = resolve;
+      });
+      for (const n of [1, 2, 3]) port.shown.set(other(n).tag, hereCard(other(n)));
+      const { model } = alone(port);
+      model.listed([sample(POLL), withheldForm(other(1, { positron: true })), other(2)], []);
+      if (heardFirst) model.heard(true);
+      await settle();
+      expect([model.view.get(), port.asked, port.tags], String(heardFirst)).toEqual(["unsupported", 0, [other(1).tag, other(2).tag, other(3).tag]]);
+      port.supported = true;
+      learn();
+      await settle();
+      // Hera heard already: the Positron row's and the one of what is no row, in one asking. Not heard yet: the Positron row's alone.
+      expect([model.view.get(), port.asked, port.tags], String(heardFirst)).toEqual(["on", 1, heardFirst ? [other(2).tag] : [other(2).tag, other(3).tag]]);
+      model.heard(true);
+      expect([port.tags, port.raised], String(heardFirst)).toEqual([[other(2).tag], []]);
+      // Stock is taken once: the same rows told again, and Settings shown again, ask nothing more.
+      const asked = port.asked;
+      model.listed([sample(POLL), withheldForm(other(1, { positron: true })), other(2)], []);
+      model.look();
+      await settle();
+      expect(port.asked, String(heardFirst)).toBe(asked);
+    }
+  });
+
+  // The switch off, nothing is asked of the browser at the load either; turned on, the page takes stock as it comes to raise.
+  it("withTheSwitchOffTheFirstRowsAskNothing", async () => {
+    const port = new FakeHere();
+    port.shown.set(other(1).tag, hereCard(other(1)));
+    port.shown.set(other(2).tag, hereCard(other(2)));
+    const { model } = alone(port, false);
+    model.listed([sample(POLL), withheldForm(other(1, { positron: true })), other(2)], []);
+    model.heard(true);
+    await settle();
+    expect([port.asked, port.tags]).toEqual([0, [other(1).tag, other(2).tag]]);
+    await model.turnOn();
+    expect([model.view.get(), port.tags, port.raised]).toEqual(["on", [other(2).tag], []]);
+  });
+
   it("whatTheBrowserRejectsOrThrowsIsAFaultAndStopsNothing", async () => {
     const port = new FakeHere();
     const { model, faults } = drawn([sample(POLL)], port);
@@ -650,6 +804,38 @@ describe("what raises a notification, and what takes it away (J224)", () => {
     model.listed([sample(POLL), other(2), other(3, { tag: "not-a-tag" })], []);
     await settle();
     expect([faults.length, faults[2] instanceof RangeError, port.tags]).toEqual([3, true, [other(2).tag]]);
+  });
+});
+
+// The audit of 2026-12-16, finding 5: a question of the locks that is rejected was dropped. The page still raises, as one that knows of
+// no other page, and the rejection is told as a fault, once for each question.
+describe("the locks reject the question of his look (J224)", () => {
+  it("aRejectedQuestionIsToldAndThePageRaisesAsOneThatIsAlone", async () => {
+    const port = new FakeHere(), clock = new TestClock(T0), faults: unknown[] = [];
+    const refused = new Error("the lock manager is gone");
+    let exclusive = 0;
+    // The browser's locks, which take the hold of a page that is looked at and reject each question asked without waiting.
+    const inner = new TestLocks().port();
+    const model = new HereNotifier({ port, kept: () => true, keep: () => Promise.resolve(), now: clock.now, onFault: (error) => void faults.push(error),
+      locks: { request: (name, options, held) => {
+        if (options.mode !== "exclusive") return inner.request(name, options, held);
+        exclusive += 1;
+        return Promise.reject(refused);
+      } } });
+    model.listed([sample(POLL)], []);
+    model.heard(true);
+    model.listed([sample(POLL), other(1)], []);
+    await settle();
+    expect([exclusive, faults, port.raised.map((card) => card.tag)]).toEqual([1, [refused], [other(1).tag]]);
+    // The next row asks again, is told again, and raises.
+    model.listed([sample(POLL), other(1), other(2)], []);
+    await settle();
+    expect([exclusive, faults, port.tags]).toEqual([2, [refused, refused], [other(1).tag, other(2).tag]]);
+    // While he looks at this page nothing is asked of the locks' question, and nothing told.
+    port.look(true);
+    model.listed([sample(POLL), other(1), other(2), other(3)], []);
+    await settle();
+    expect([exclusive, faults.length, port.tags]).toEqual([2, 2, [other(1).tag, other(2).tag]]);
   });
 });
 
@@ -830,6 +1016,17 @@ describe("the session raises them of its own list (J224)", () => {
     await b.session.changed(frame({ ...came, seq: came.seq + 50, rev: came.rev + 1 }));
     await settle();
     expect(port.raised).toHaveLength(1);
+    expect(b.faults).toEqual([]);
+  });
+
+  // The audit of 2026-12-16, finding 3: the session's own first rows, of stream-basic, whose Positron poll is a row. What an earlier page
+  // raised under that row's tag goes as the page loads, and what it raised for a personal row stands.
+  it("theLoadTakesAwayWhatAnEarlierPageRaisedUnderAPositronRowsTag", async () => {
+    const port = new FakeHere();
+    port.shown.set(POSITRON_TAG, { title: "session-before-the-turn", body: "A question asked before the turn?", tag: POSITRON_TAG, data: { path: "/item/" + POSITRON_TAG, by: BY_PAGE } });
+    port.shown.set(POLL_TAG, hereCard(sample(POLL)));
+    const b = await notifying(port);
+    expect([port.tags, port.calls, port.raised]).toEqual([[POLL_TAG], ["close " + POSITRON_TAG], []]);
     expect(b.faults).toEqual([]);
   });
 

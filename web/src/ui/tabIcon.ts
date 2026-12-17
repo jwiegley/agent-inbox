@@ -12,11 +12,17 @@
 // icon, as none reaches the title.
 //
 // The icon is loaded once, at the first count above 0, and drawn again only
-// when what is drawn would change. A badge that could not be drawn is no
-// fault of the page: a document without the link or without a canvas, a
+// when what is drawn would change. A badge that could not be drawn stops
+// nothing of the page: a document without the link or without a canvas, a
 // picture that did not load (asked for again at the next change) and a
 // canvas that throws each leave the page's own icon, never an earlier count,
-// and nothing is thrown or told.
+// and nothing is thrown. Each such failure is told, once, to `onFault` (the
+// audit of 2026-12-16, finding 4: until then every one was swallowed, and a
+// browser that drew no count on a tab said so nowhere): an IconFault, whose
+// name says which step failed and the name of the error it failed with, and
+// no message of that error, as the page's console takes a fault
+// (faultReport of core/net/sync.ts). The page writes it a moment later, and
+// only while it still stands (toldByAPageThatStands).
 //
 // This is the third and last file in which an address is set (the scan's
 // rule `href`, test/policy/scan.ts), and the address is either the one the
@@ -53,6 +59,55 @@ interface IconPen {
 }
 interface IconCanvas { width: number; height: number; getContext(kind: "2d"): IconPen | null; toDataURL(type: string): string }
 export interface IconDocument { querySelector(selector: string): IconLink | null; createElement(tag: "canvas"): IconCanvas }
+
+// The steps of the icon that can fail: the document was asked for its link, and gave none, or one that names nothing; the link was
+// given an address; the page's own icon was loaded; the count was drawn on it.
+export type IconStep = "link" | "address" | "picture" | "drawing";
+
+// A failure of the tab's icon, as `onFault` is told it. Its name is the step
+// and the name of what the step failed with (the type of what was thrown,
+// where that is no error): `IconFault(picture: EncodingError)`. The error's
+// message is never carried.
+export class IconFault extends Error {
+  readonly step: IconStep;
+
+  constructor(step: IconStep, cause: unknown) {
+    super("the tab's icon: " + step);
+    this.step = step;
+    this.name = "IconFault(" + step + ": " + (cause instanceof Error ? cause.name : typeof cause) + ")";
+  }
+}
+
+// How long after a failure of the icon a page tells it.
+export const FAULT_TOLD_AFTER_MS = 1_000;
+
+// The window, as much as the telling of the icon's faults asks of it.
+interface IconWindow { setTimeout(run: () => void, ms: number): unknown; addEventListener(type: "pagehide" | "pageshow", listener: () => void): void }
+
+// What a page hands `browserIcon` for its faults: each is written by
+// `write` FAULT_TOLD_AFTER_MS after it came, and only by a page that still
+// stands then. A page on its way out writes none: a navigation cuts the
+// loading of the icon's picture, which is no failure of the icon, and WebKit
+// cuts it as the navigation begins, before the page hears `pagehide` (seen
+// 2026-12-17 in Playwright's WebKit, where a page that was loaded anew while
+// its picture was on its way wrote the fault at once). So the fault waits:
+// a page that has gone by then runs no timer, and one that has heard
+// `pagehide` and not `pageshow` since, as a page the browser keeps whole
+// does, writes nothing.
+export function toldByAPageThatStands(win: IconWindow, write: (fault: IconFault) => void): (fault: IconFault) => void {
+  let leaving = false;
+  win.addEventListener("pagehide", () => {
+    leaving = true;
+  });
+  win.addEventListener("pageshow", () => {
+    leaving = false;
+  });
+  return (fault) => {
+    win.setTimeout(() => {
+      if (!leaving) write(fault);
+    }, FAULT_TOLD_AFTER_MS);
+  };
+}
 
 // The picture at `href`, once the browser has decoded it.
 function decodedPicture(href: string): Promise<unknown> {
@@ -93,16 +148,26 @@ function badgedIcon(doc: IconDocument, picture: unknown, label: string): string 
 }
 
 // The icon of `doc` as what the root sets a count on: `set` takes the count
-// the title carries, and 0 for none. `pictureAt` loads the page's icon, the
-// browser's own way unless a test hands another.
-export function browserIcon(doc: IconDocument, pictureAt: (href: string) => Promise<unknown> = decodedPicture): { set(count: number): void } {
+// the title carries, and 0 for none. `onFault` is told each failure, and
+// what it throws in turn is dropped: the icon never throws. `pictureAt`
+// loads the page's icon, the browser's own way unless a test hands another.
+export function browserIcon(doc: IconDocument, onFault: (fault: IconFault) => void, pictureAt: (href: string) => Promise<unknown> = decodedPicture): { set(count: number): void } {
+  const tell = (step: IconStep, cause: unknown): void => {
+    try {
+      onFault(new IconFault(step, cause));
+    } catch {
+      // Nothing is left to tell.
+    }
+  };
   // The link and what it named as the page was served; null where the document has none, and then nothing is ever drawn.
   let link: IconLink | null = null, original: string | null = null;
   try {
     link = doc.querySelector(ICON_LINK);
     original = link === null ? null : link.getAttribute("href");
-  } catch {
+    if (original === null) tell("link", new Error(link === null ? "no icon link" : "the icon link names nothing"));
+  } catch (error) {
     link = null;
+    tell("link", error);
   }
   // The page's icon once it was asked for; the text the icon is to carry, null for none; and whether the link now names a drawing.
   let loaded: Promise<unknown> | null = null;
@@ -112,8 +177,9 @@ export function browserIcon(doc: IconDocument, pictureAt: (href: string) => Prom
     try {
       link?.setAttribute("href", address);
       drawn = isDrawing;
-    } catch {
+    } catch (error) {
       // The link keeps what it names.
+      tell("address", error);
     }
   };
   return {
@@ -130,14 +196,25 @@ export function browserIcon(doc: IconDocument, pictureAt: (href: string) => Prom
       if (loaded === null) {
         const asked = Promise.resolve().then(() => pictureAt(own));
         loaded = asked;
-        asked.catch(() => {
+        // A picture that did not load is told here, once for each asking, however many counts waited for it.
+        asked.catch((error: unknown) => {
           if (loaded === asked) loaded = null;
+          tell("picture", error);
         });
       }
       loaded.then((picture) => {
         // A count that changed while the picture was on its way is drawn by its own asking, or was put away.
-        if (wanted === label) put(badgedIcon(doc, picture, label), true);
-      }).catch(() => {
+        if (wanted !== label) return;
+        let address: string;
+        try {
+          address = badgedIcon(doc, picture, label);
+        } catch (error) {
+          tell("drawing", error);
+          if (drawn) put(own, false);
+          return;
+        }
+        put(address, true);
+      }, () => {
         if (wanted === label && drawn) put(own, false);
       });
     },

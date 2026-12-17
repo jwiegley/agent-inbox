@@ -4,7 +4,7 @@
 // the one count that the title and the Inbox entry both carry; and what a
 // root's own entry comes to under a screen pushed over that root.
 import { describe, expect, it } from "vitest";
-import { badges, focusesHeading, NAV, plainClick, rootOf, rootStep, titleCount } from "../../../src/core/app/nav";
+import { badges, carried, focusesHeading, NAV, plainClick, rootOf, rootStep, titleCount } from "../../../src/core/app/nav";
 import { cleanHistoryState, pushedOver, pushRoute } from "../../../src/core/app/routes";
 import type { HistoryPort } from "../../../src/core/app/routes";
 import { readText } from "../../support/node";
@@ -15,12 +15,31 @@ describe("the navigation's rules", () => {
     expect(titleCount(null)).toBeNull();
     // Since J126 (John's word of 2026-12-03: "If the inbox is empty, there should be ... no badge") the gateway's count titles a page that
     // has no session only; a paired page's title carries how many items its Inbox lists, and so does the Inbox's badge.
-    expect(readText("src/ui/App.tsx")).toContain("const titled = session === null ? titleCount(counts) : streamListed;\n  const title = pageTitle(titled, positronOnScreen);");
-    // And the tab's icon is given that one number, 0 for none (J228): a pinned tab, which shows no title, says what the title says.
-    expect(readText("src/ui/App.tsx")).toContain("  useEffect(() => {\n    icon.set(titled ?? 0);\n  }, [icon, titled]);");
-    expect(readText("src/ui/App.tsx").match(/icon\.set\(/g)).toHaveLength(1);
     expect(readText("src/ui/App.tsx")).toContain("stream: streamListed ?? 0 }");
-    expect(readText("src/ui/App.tsx")).not.toMatch(/pageTitle\([^)]*unread/);
+  });
+
+  // The one number the title and the tab's icon carry (J126, J228; `carried`), which the root asks for both: until the audit of
+  // 2026-12-16 (finding 7) this was held by the text of src/ui/App.tsx. What the root then does with the two, the document's title
+  // and the icon's link, is a browser's to show (e2e/tab-icon.spec.ts, e2e/last-row.spec.ts, e2e/look.spec.ts).
+  it("theTitleAndTheTabsIconCarryOneNumberTheRowsListedUnderAPairingAndHerasCountWithNone", () => {
+    const counts = { unread: 44, blocking: 12, rest: 32, badge: 9, check: 1, unreachable: { clio: 11 } };
+    // Under a pairing: the rows the Inbox lists, whatever hera counts; not her 44 unread, and not her badge's 9.
+    expect(carried(true, counts, 3, false)).toEqual({ title: "(3) Inbox", icon: 3 });
+    expect(carried(true, counts, 120, false)).toEqual({ title: "(120) Inbox", icon: 120 });
+    // Nothing listed, and a list not drawn yet: no count in the title, and the icon is given 0, which is the page's own icon.
+    expect([carried(true, counts, 0, false), carried(true, counts, null, false), carried(true, null, null, false)])
+      .toEqual([{ title: "Inbox", icon: 0 }, { title: "Inbox", icon: 0 }, { title: "Inbox", icon: 0 }]);
+    // With no pairing in force: hera's badge count, and nothing before she has sent any; a count of rows is not read there.
+    expect([carried(false, counts, null, false), carried(false, counts, 3, false), carried(false, null, 3, false)])
+      .toEqual([{ title: "(9) Inbox", icon: 9 }, { title: "(9) Inbox", icon: 9 }, { title: "Inbox", icon: 0 }]);
+    // A Positron item on screen changes the title's word and not the number, which the icon carries all the same.
+    expect([carried(true, counts, 3, true), carried(false, counts, null, true), carried(true, null, 0, true)])
+      .toEqual([{ title: "(3) Positron item", icon: 3 }, { title: "(9) Positron item", icon: 9 }, { title: "Positron item", icon: 0 }]);
+    // In every case the icon's number is the one the title spells.
+    for (const paired of [true, false]) for (const listed of [null, 0, 1, 7, 99, 100]) for (const held of [null, counts]) {
+      const { title, icon } = carried(paired, held, listed, false);
+      expect(title, JSON.stringify([paired, listed, held === null])).toBe(icon > 0 ? "(" + String(icon) + ") Inbox" : "Inbox");
+    }
   });
 
   it("theFiveRootsInTheirOrderWithC11sLabels", () => {

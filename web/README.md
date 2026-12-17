@@ -10634,10 +10634,11 @@ also not yet seeing badges or notifications from Firefox related to my
 Agent Inbox app." A pinned Firefox tab shows its icon and never its title,
 and Firefox has no app badge (`navigator.setAppBadge`), so the title's
 count reached him nowhere. The root now gives the tab's icon the very
-number it gives the title, one expression for the two (`titled` of
-`src/ui/App.tsx`): the rows the Inbox lists, and hera's `badge` on a page
-with no pairing; never hera's number under a pairing, which is the app
-badge's alone and would stand beside a title that reads another.
+number it gives the title, one function for the two (`carried` of
+`src/core/app/nav.ts`, which the root asks for both): the rows the Inbox
+lists, and hera's `badge` on a page with no pairing; never hera's number
+under a pairing, which is the app badge's alone and would stand beside a
+title that reads another.
 
 - *The drawing* (`src/ui/tabIcon.ts`, `browserIcon`). The page's own icon,
   the one its `<link rel="icon">` names as the page is served
@@ -10662,8 +10663,33 @@ badge's alone and would stand beside a title that reads another.
 - *What fails.* A document without the link or without a canvas, a picture
   that did not load (asked for again at the next change of the count) and a
   canvas that throws each leave the page's own icon, never an earlier
-  count; nothing is thrown, told or shown. A badge that could not be drawn
-  is no fault of the page.
+  count; nothing is thrown and no line is shown.
+- *What a failure tells* (the audit of 2026-12-16, finding 4). Until then
+  every failure was swallowed, so a browser that drew no count on a tab,
+  Firefox among them, the browser J228 was for, said so nowhere. Each is
+  now handed to the port's `onFault`, once: an `IconFault`, whose name is
+  the step that failed and the name of the error it failed with, and never
+  that error's message, as the console takes any fault of the page's
+  (`faultReport` of `src/core/net/sync.ts`). The steps are `link` (the
+  document gave no icon link, or one that names nothing, or could not be
+  asked: told as the port is made), `address` (the link refused an
+  address), `picture` (the page's icon did not load: once for each asking,
+  however many counts waited for it) and `drawing` (no canvas, no pen, a
+  picture the pen cannot draw, no PNG). The page's start writes each as an
+  error of the console, `page fault (internal): IconFault(picture:
+  EncodingError)`, sets no fault and shows no line, as the app's badge
+  does with what it throws. It writes it a second after the failure
+  (`FAULT_TOLD_AFTER_MS`) and only while the page still stands
+  (`toldByAPageThatStands`): a navigation cuts the loading of the picture,
+  which is no failure of the icon, and WebKit cuts it as the navigation
+  begins, before the page hears `pagehide`, so that a flag set at
+  `pagehide` alone came too late there (seen 2026-12-17: a page loaded
+  anew while its picture was on its way wrote the fault in both WebKit
+  projects, and in neither Chromium nor Firefox). A page that has gone by
+  then runs no timer; one that has heard `pagehide` and no `pageshow`
+  since writes nothing. A console error fails every browser case that
+  does not expect it (the guard of `e2e/fixtures.ts`), so a browser of the
+  suite that cannot draw the icon now fails the cases that list a row.
 - *The policy.* An `href` is set there, so the scan's rule `href` names
   `src/ui/tabIcon.ts` as the third file that may (below, "No HTML from
   strings"): the address is the page's own canvas or the page's own icon.
@@ -10681,8 +10707,47 @@ badge's alone and would stand beside a title that reads another.
 |---|---|---|
 | `theTabsIconCarriesTheTitlesCountAndIsThePagesOwnAgainWhenTheInboxEmpties` | on a device whose Inbox lists only the case's own poll: nothing listed, the link names `/icons/icon-192.png`; the one question listed, the title reads `(1) Inbox` and the link names a PNG `data:` URL that the engine decodes as 64 by 64, with over 900 pixels of the disc's red, over 60 of the digit's white inside it and the icon's ground at the lower left corner, where the page's own icon has no red; his answer empties the list at the press, and the link names `/icons/icon-192.png` again, and still does once hera has recorded the answer | `e2e/last-row.spec.ts`, every project (run 2026-12-16 in `chromium-desktop` and `webkit-phone`), and Firefox by `e2e/flicker/flicker.config.ts` |
 | `theTitleTheBadgeAndTheCountsAgree` | J126's case, with the icon: where rows are listed and hera's counts were made 44 and 9, the link names a drawing; on the device that lists nothing while hera counts nine, it names the page's own icon | `e2e/look.spec.ts`, the same three |
-| `test/ui/tabIcon.test.ts` | the port over a stand-in for the document: a count above 0 is drawn and 0 gives the link back what it named; the canvas's calls, to the pixel; the lozenge; the picture loaded once and an unchanged count drawing nothing; a count that changes while the picture is on its way; eleven ways to fail, each leaving the link as it was and throwing nothing; a picture asked for again; a failed drawing after one that stood; and the wiring of `src/main.tsx` and `src/ui/App.tsx` | units |
+| `test/ui/tabIcon.test.ts` | the port over a stand-in for the document: a count above 0 is drawn and 0 gives the link back what it named; the canvas's calls, to the pixel; the lozenge; the picture loaded once and an unchanged count drawing nothing; a count that changes while the picture is on its way; eleven ways to fail, each leaving the link as it was, throwing nothing and told once by its step; a fault's name, which carries no message of the error; a fault hook that throws; a picture asked for again, told once for each asking; a failed drawing after one that stood; what a page hands the port for its faults (`toldByAPageThatStands`): written a second after it came, once, never by a page that heard `pagehide`, and again by one shown anew; and, by what the port does (until the audit's finding 7 these two read the text of the source files), that the link is only ever given a PNG of the canvas's or what it named, whatever address a canvas hands back, and that the text drawn is `iconCount`'s | units |
+| `theTitleAndTheTabsIconCarryOneNumberTheRowsListedUnderAPairingAndHerasCountWithNone` | `carried`: the rows listed under a pairing, whatever hera counts; hera's badge count with none; 0 to the icon where the title has no count; the same number under `Positron item`. It took the place of three pins of the text of `src/ui/App.tsx` (finding 7) | `test/core/app/nav.test.ts` |
 | `test/core/lines.test.ts` | `iconCount` at 0, 1, 9, 10, 99, 100 and above, and for what is no count | units |
+| `theTabsIconFollowsTheTitlesCountAsItComesGoesAndComesAgain` | what the root makes of the port (finding 7: until then the text of `src/ui/App.tsx` was read for it), on a device whose Inbox lists only the case's own polls: nothing listed, the title reads `Inbox` and the link names `/icons/icon-192.png`; a poll listed, `(1) Inbox` and a drawing; the poll answered, `Inbox` and the page's own icon; another poll listed, `(1) Inbox` and the very drawing of one row, to the byte. No case lists two rows: a session has one declared question open at a time, and a row of the fleet's own beside it came and went by the fleet's timing; which number the icon is handed, and the digits of each, are the unit cases' | `e2e/tab-icon.spec.ts`, every project, and Firefox by `e2e/flicker/flicker.config.ts` (run 2026-12-17) |
+| `aTabIconWhosePictureDoesNotLoadIsToldOnceOnTheConsoleAndThePagesOwnIconStands` | what the page's start makes of a failure (finding 4): the page's own icon is served as bytes that are no picture; nothing listed, nothing is written and no picture asked for; a poll listed, the title reads `(1) Inbox`, the link keeps `/icons/icon-192.png`, and the console holds one error, `page fault (internal): IconFault(picture: ...)`, which the case takes, with the stream's line still live; the poll answered, nothing more is asked; the picture served again and a second poll listed, the page asks for it once more and the link names a drawing, with no second fault. How often the picture is asked for is held in Chromium and WebKit, and not in Firefox, which loads the link's address for its own tab too | `e2e/tab-icon.spec.ts`, the same five |
+| `aPageThatLeavesWhileTheIconsPictureLoadsWritesNoFault` | the picture's answer held back, a poll listed: the page is loaded anew by a reload and by its address, each time with its picture still on its way; two seconds on, no fault of the icon is written; the picture let through, the page that stands draws its count. With the fault written at once, by hand, the case fails in both WebKit projects with a line for each page that left | `e2e/tab-icon.spec.ts`, the same five |
+
+**Where a chat opens, besides its row (J226; the audit of 2026-12-16,
+findings 11 and 7).** J226's browser cases open a chat from its row, and
+by a reload. The audit asked for the other ways a chat comes to stand on
+screen, each of which draws the chat's screen anew, and so opens it at
+its end: `e2e/chat-open.spec.ts`, a file of its own, so that no line of
+`e2e/chat-scroll.spec.ts` changed for it. Its stage is `dev-prose`'s chat,
+made long before it is first read; before each opening John has scrolled
+the list back, so that a screen which only kept its place would fail; and
+each time the measures are those of
+`aLongChatOpenedFromItsRowStandsAtItsEnd`, with the chat's first message
+above the list. The card's path is told to the page as the worker posts it
+(`{ t: "open", path }`): the file blocks the worker, since it changes what
+hera answers and WebKit hands the requests of a page under a worker to no
+route of a test. Not held, and no ruling of John's: a page that is hidden
+and shown again with the chat's screen still drawn keeps its list where it
+stood ("What did not change", above). A browser that gave Back a page it
+had kept whole would do the same; none of the suite's five engines does
+(the case reads the `pageshow` and says so).
+
+| Test of `e2e/chat-open.spec.ts` | What it holds | Projects |
+|---|---|---|
+| `aChatOpenedByItsAddressStandsAtItsEnd` | the chat's address, `/item/` and its tag, loaded in the tab that had the chat open and scrolled back, and in a second tab of the device that never drew it: each stands at its end | every project, and Firefox by `e2e/flicker/flicker.config.ts` (run 2026-12-17) |
+| `aChatComeBackToByTheBrowsersBackStandsAtItsEnd` | the chat scrolled back; a card's press for the stream puts the stream in front, a new entry, with no chat's screen drawn, and the browser's Back draws the chat anew, at its end; scrolled back again, the stream is loaded in the chat's place, and Back loads the chat's entry anew (not a page kept whole, by its `pageshow`), at its end | the same five |
+| `aChatOpenedByACardsPathStandsAtItsEnd` | the chat scrolled back and left for the stream's root; the worker's word for the chat's path opens it at its end; the same with Settings in front; and two paths out of form open nothing and leave the chat as it stands | the same five |
+
+Three unit cases held J226's retirement by names that were absent,
+`"firstUnreadId" in view`, `"markSeen" in model`, and by the arity of
+`ChatScroll.opened`. Since the audit (finding 7) they hold it by what the
+model and the opening do: a model loaded under each of five marks a
+browser may have kept, none among them, comes to one and the same view and
+leaves the mark as it was (`sameViewWhateverWasSeen` of
+`test/core/chat/modelRead.test.ts`), no load opens the store `marks`, and
+the opening moves to the end whatever a caller hands it
+(`test/core/chat/scroll.test.ts`).
 
 **Notifications from the loaded page (J224).** John's word of 2026-12-14:
 "I also want you to use browser notifications so that when that page is
@@ -10784,7 +10849,16 @@ asked of hera or of a push service, and the gateway is unchanged
   one signed `GET /v1/stream` from the cache's cursor, by the same reader
   the engine uses (`followStream`), asked again after reconnect.ts's
   delays, given up at a 410 or a 403 until the next hiding, and never
-  begun on a cache no sync has filled. It hands the session each `item`
+  begun on a cache no sync has filled. Nothing of a stream that fails is
+  told. What the listening itself throws is: it ends that listening, is
+  handed to the app's `#tell` as a port's fault is (written once, no line
+  shown), and leaves the listener reading as one that does not listen, so
+  that the next hiding begins another (the audit of 2026-12-16, finding 5:
+  until then it was dropped by a `.catch(() => undefined)`, and the
+  listener read as listening for the rest of that hiding;
+  `whatTheListeningItselfThrowsIsToldOnceAndLeavesTheListenerAbleToStartAgain`
+  and `whatAStoppedListeningThrowsIsToldToNoOneAndEndsNoLaterListening` of
+  `test/core/net/listen.test.ts`). It hands the session each `item`
   snapshot (`InboxSession.peek`) and reads nothing else: no message, no
   hold, no counts, no health. What comes before a stream's first `counts`
   frame is that stream's replay. The replay of the listener's first stream
@@ -10848,9 +10922,38 @@ asked of hera or of a push service, and the gateway is unchanged
   hera is heard anew, for items that are rows no longer, since a page
   loaded anew holds no memory of what the page before it raised; and every
   one of them when the switch is turned off.
+- *Taken away at a load (C1.6; the audit of 2026-12-16, finding 3).* A
+  page loaded anew does not know the words an earlier page raised a
+  notification with either. Until this change its first rows were compared
+  with nothing, and `heard` closed only what was a row no more: a card
+  raised with a session's title and its question's line, for an item that
+  had turned Positron since and was a row still, stood through the reload.
+  Now a page that raises takes stock of what stands (`#takeStock`) until
+  it has heard hera with its rows drawn. Under the tag of each row it
+  comes to hold as a Positron one it looks once: a notification there
+  that says anything but the two fixed lines goes, and one of the two
+  fixed lines stands, whichever page raised it, so that a reload, or a
+  second tab that loads, costs him no notification. The port hands the
+  model what each standing notification says for that, its title and its
+  body (`closeWhere` of `browserHere`), and one of which the browser says
+  nothing is taken as one of words. The row is looked at wherever it
+  comes from, the page's first rows or its first sync, which is where the
+  item of a card that a hidden page raised comes from, since a hidden
+  page writes to no cache. And stock is taken as soon as the page may ask
+  the browser, not only at a telling of its rows: the page's start
+  registers its worker after the app has begun, so the first rows and
+  hera's first word can come while the model still reads `unsupported`,
+  and the page then takes stock as its registration is known (`look`),
+  as it does when the switch is turned on. What is no row waits for
+  hera's word as before, since a cache may be behind her; a page first
+  told its rows while she is heard closes both kinds in one asking. Once
+  it has taken stock with hera heard, the page asks the browser of a
+  Positron row only at a turn it sees itself.
 - *Several tabs.* Each tab decides by itself, by the lock above, and the
   tag makes one notification of what two raise; a tab that loads raises
-  nothing for the rows it finds.
+  nothing for the rows it finds. A question of the lock that the browser
+  rejects is read as no other page, as before, and is now told as a fault
+  of the session's (finding 5; `aRejectedQuestionIsToldAndThePageRaisesAsOneThatIsAlone`).
 - *Not built.* No sound setting, no choice by kind, no new endpoint. The
   installed app's badge (`setAppBadge`) is as it was.
 
@@ -10859,6 +10962,7 @@ asked of hera or of a push service, and the gateway is unchanged
 | `theSwitchIsOffUntilHePressesItAsksFromThePressAndIsKeptForTheBrowser` | on a device of the test's own, under its worker: the block reads `off` under its label, with no line and nothing asked of the browser; his press asks the permission once, the block reads `on` and the store's `notify_here` is true; a reload reads it on; pressed again it is off and kept off; and, with the spy's permission denied, the block reads `blocked` under its line and a press leaves it so | every project (run 2026-12-14 in `chromium-desktop` and `webkit-phone`), and Firefox by `e2e/flicker/flicker.config.ts` (the denied half in the spy's engines alone) |
 | `aRowThatComesWhileHeIsAwayRaisesOneNotificationWhichGoesWhenItsItemIsOpenedOrLeaves` | the switch on: the rows found raise nothing; a poll declared while he looks at the page raises nothing, and neither does his answer to it; with the document saying it has no focus, a poll of `dev-prose` raises one notification, `dev-prose` over its ask, under a tag of 16 hex digits, its data the item's path and `by: "page"`, raised with `body`, `data` and `tag` alone, and hera's second word of it raises no other; a poll of `dev-positron` raises one more, `Agent inbox` over `Positron item`, which holds no word of its ask, its options or its session; a second tab that loads the list raises nothing; a press on the first (Chromium, through the worker's own listener) or its row opened shows its item and takes its notification away; the Positron one goes when its item is answered from its row, never opened (on a phone, from its screen); and nothing the page keeps holds a notification | every project (run 2026-12-14 in `chromium-desktop` and `webkit-phone`), and Firefox |
 | `aHiddenPageIsToldOfTheRowsThatComeAndRaisesNothingAnewWhenItIsShownAgain` | the switch on and the page told that it is hidden (`setVisibility`), its line reading `hidden` throughout: a poll of `dev-prose` raises its notification, and one of `dev-positron` the fixed one, with no word of it; hera's second word of each raises no other; the hidden page draws no row of either, and nothing it keeps holds the Positron ask or a notification; shown again it is live, draws both rows, and has raised two notifications and no third; each goes as its item is opened, and both are answered | every project (run 2026-12-14 in `chromium-desktop` and `webkit-phone`), and Firefox |
+| `aPageLoadedAnewTakesAwayWhatAnEarlierPageRaisedUnderAPositronRowsTag` | finding 3 of the audit of 2026-12-16, in a browser: the switch on and the page not looked at, a poll of `dev-prose` and one of `dev-positron` each raise their notification; the page loaded anew, both stand, the Positron row's two fixed lines among them, and nothing is raised; then a notification of words the test made up is raised through the page's own registration under the Positron row's tag, with the page's mark, as an earlier page that held the item as a personal one would have raised it; the page loaded anew again, that one is gone with no word of it left, the personal row's stands as it was, both rows are drawn and nothing was raised; both are answered. A first build of the fix, which looked at what stood only at a telling of the rows, failed this case in every engine it ran in: the page's registration is known after its first rows | every project, and Firefox by `e2e/flicker/flicker.config.ts` (run 2026-12-17) |
 
 What a browser's notifications are in those tests is
 `e2e/support/notifyHere.ts`'s to say. Neither headless Chromium nor

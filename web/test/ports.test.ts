@@ -1119,7 +1119,7 @@ describe("the app badge as a port (section 8)", () => {
 describe("the page's own notifications as a port (J224)", () => {
   type Shown = { title: string; options: unknown };
   // A registration that records each notification it is asked to show, and lists `cards`, each counting how often it was closed.
-  function registrationOf(cards: { tag?: string; data?: unknown }[] = []) {
+  function registrationOf(cards: { tag?: string; data?: unknown; title?: string; body?: string }[] = []) {
     const shown: Shown[] = [];
     const listed = cards.map((card) => ({ ...card, closed: 0, close(): void { this.closed += 1; } }));
     return { shown, listed, registration: { ...swRegistration(), getNotifications: async () => listed,
@@ -1237,6 +1237,22 @@ describe("the page's own notifications as a port (J224)", () => {
     // A registration that lists none closes none.
     const bare = { ...swRegistration(), showNotification: async (): Promise<void> => undefined };
     expect(await browserHere(Promise.resolve(bare), notifications(), doc("hidden", false))!.closeWhere(() => true)).toBeUndefined();
+  });
+
+  // The audit of 2026-12-16, finding 3: the model tells a notification of a session's words from one of the two fixed lines, so the
+  // port hands it what each says, and nothing where the browser gives its title or its body as no text.
+  it("whatClosesIsToldEachNotificationsTagAndWhatItSays", async () => {
+    const A = "aaaaaaaaaaaaaaaa", B = "bbbbbbbbbbbbbbbb", page = (tag: string) => ({ path: "/item/" + tag, by: "page" });
+    const { registration, listed } = registrationOf([{ tag: A, title: "Agent inbox", body: "Positron item", data: page(A) }, { tag: B, title: "ares-pipeline", body: "Write the migration?", data: page(B) },
+      { tag: A, body: "A body and no title", data: page(A) }, { tag: B, title: "A title and no body", data: page(B) }, { tag: A, title: "A push's card", body: "which is asked nothing", data: { path: "/item/" + A } }]);
+    const port = browserHere(Promise.resolve(registration), notifications(), doc("hidden", false))!;
+    const asked: [string, unknown][] = [];
+    await port.closeWhere((tag, says) => {
+      asked.push([tag, says]);
+      return says !== null && says.body !== "Positron item";
+    });
+    expect(asked).toEqual([[A, { title: "Agent inbox", body: "Positron item" }], [B, { title: "ares-pipeline", body: "Write the migration?" }], [A, null], [B, null]]);
+    expect(listed.map((card) => card.closed)).toEqual([0, 1, 0, 0, 0]);
   });
 });
 

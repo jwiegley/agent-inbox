@@ -40,9 +40,17 @@
 // mend. Two refusals end the listening until it is started anew, at the
 // page's next hiding: 410, a cursor hera's log no longer reaches, which the
 // engine's resync mends when the page is shown; and 403, a device hera no
-// longer takes, which is the engine's to act on then. Nothing of a failure
-// is told to anyone: the page's fault is the engine's to set, when the page
-// is shown.
+// longer takes, which is the engine's to act on then. Nothing of such a
+// failure, of the network's or of hera's, is told to anyone: the page's
+// fault is the engine's to set, when the page is shown.
+//
+// What the listening itself throws is another matter: a clock or a timer of
+// the page's that throws, an error of this file's own. That ends the
+// listening, is handed to `onFault`, once, and leaves the listener as one
+// that does not listen, so that it reads so and its next start begins anew
+// (the audit of 2026-12-16, finding 5: until then it was dropped, the
+// listener read as listening for the rest of that hiding, and nothing said
+// why no row raised).
 import type { Item } from "../wire/item";
 import { ReconnectPolicy } from "./reconnect";
 import { decodeFrame } from "./sse";
@@ -59,6 +67,8 @@ export interface ListenDeps extends StreamDeps {
   onItem: (item: Item, live: boolean) => void;
   // hera is heard live, the replay of a stream being over; and heard no more, that stream having ended.
   onHeard: (live: boolean) => void;
+  // What a listening threw that no stream's end accounts for: it has ended, and the listener listens no more until it is started again.
+  onFault: (error: unknown) => void;
 }
 
 // The seq a frame's `id:` spells: a whole number in decimal digits; null for no id and for any other text.
@@ -74,15 +84,15 @@ export class StreamListener {
   #running: AbortController | null = null;
 
   constructor(deps: ListenDeps) {
-    const { client, now, setTimeout, clearTimeout, sleep, cursor, onItem, onHeard } = deps;
+    const { client, now, setTimeout, clearTimeout, sleep, cursor, onItem, onHeard, onFault } = deps;
     // The page's own timers refuse to run as members of another object: each function is called by its own name.
     this.#deps = {
       client, now: () => now(), setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (id) => clearTimeout(id), sleep: (ms, signal) => sleep(ms, signal),
-      cursor: () => cursor(), onItem: (item, live) => onItem(item, live), onHeard: (live) => onHeard(live),
+      cursor: () => cursor(), onItem: (item, live) => onItem(item, live), onHeard: (live) => onHeard(live), onFault: (error) => onFault(error),
     };
   }
 
-  // Whether a listening runs, one that gave up for a refusal among them: it is over only once it is stopped.
+  // Whether a listening runs, one that gave up for a refusal among them: it is over only once it is stopped, or once it has thrown.
   get listening(): boolean {
     return this.#running !== null;
   }
@@ -92,7 +102,22 @@ export class StreamListener {
     if (this.#running !== null) return;
     const running = new AbortController();
     this.#running = running;
-    void this.#follow(running.signal).catch(() => undefined);
+    void this.#follow(running.signal).catch((error: unknown) => this.#threw(running, error));
+  }
+
+  // The listening of `running` threw: it is over. Nothing more of it is reported, the listener listens no more where that listening
+  // was the one that ran (one begun since stands), and the error is told, unless the listening had been stopped already: what a
+  // stopped one throws on its way out is told to no one.
+  #threw(running: AbortController, error: unknown): void {
+    const stopped = running.signal.aborted;
+    running.abort();
+    if (this.#running === running) this.#running = null;
+    if (stopped) return;
+    try {
+      this.#deps.onFault(error);
+    } catch {
+      // Nothing is left to tell.
+    }
   }
 
   // Ends the listening, at once: the stream is given up, and nothing more is reported.

@@ -49,7 +49,7 @@ import "./styles/health.css";
 import "./styles/settings.css";
 import "./styles/keys.css";
 import { App } from "./ui/App";
-import { browserIcon } from "./ui/tabIcon";
+import { browserIcon, toldByAPageThatStands } from "./ui/tabIcon";
 import { browserThemePort } from "./ui/theme";
 
 // How often the session in force is ticked while the page is visible.
@@ -224,8 +224,11 @@ async function boot(bundle: string, policy: { scriptUrl(): unknown }): Promise<v
   }
   // The one notice board of the page: the frame draws its line, and a screen shows on it what has no home of its own.
   const notices = new NoticeBoard({ setTimeout: setTimer, clearTimeout: clearTimer });
-  // The tab's icon, on which the root draws the count its title carries (J228; ui/tabIcon.ts).
-  const icon = browserIcon(document);
+  // The tab's icon, on which the root draws the count its title carries (J228; ui/tabIcon.ts). A failure of it is written once, as
+  // an error, as a fault of the page's own is: by its name, which says the step that failed and no word hera sent, and it sets no
+  // fault and shows no line. It is written a moment after it came and only by a page that still stands: a page on its way out has
+  // the loading of the icon's picture cut by the navigation, which is no failure of the icon (toldByAPageThatStands).
+  const icon = browserIcon(document, toldByAPageThatStands(window, (fault) => console.error(faultReport("internal", fault, "page"))));
   // The face this load is drawn in is settled here, once: the root is marked only when the bundled face came in time, and a late one is used by nothing.
   if (await faces) markBundled(document.documentElement);
   render(<App app={app} theme={theme} nav={nav} notices={notices} screen={screen} now={now} timeZone={timeZone} icon={icon} />, root);

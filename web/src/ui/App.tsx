@@ -72,13 +72,13 @@ import { notTaken } from "../core/lines";
 import { navChoiceOffered, navHiddenIn } from "../core/app/navPane";
 import type { NavPane } from "../core/app/navPane";
 import type { Layout } from "../core/app/layout";
-import { badges, focusesHeading, plainClick, rootOf, rootStep, titleCount } from "../core/app/nav";
+import { badges, carried, focusesHeading, plainClick, rootOf, rootStep } from "../core/app/nav";
 import type { Root } from "../core/app/nav";
 import { AppOver, screenNow, standsAt } from "../core/app/over";
 import type { ScreenHolder } from "../core/app/over";
 import type { PairingStep } from "../core/app/pairingFlow";
 import type { PaletteTarget } from "../core/app/palette";
-import { cleanHistoryState, listStep, pageTitle, parseRoute, passAt, passOwed, passStep, positronInFront, pushRoute, pushScreen, pushStep, replaceWhenPaired, replaceWithPath, routePath,
+import { cleanHistoryState, listStep, parseRoute, passAt, passOwed, passStep, positronInFront, pushRoute, pushScreen, pushStep, replaceWhenPaired, replaceWithPath, routePath,
   routeToldByWorker, toldStep, wayBack } from "../core/app/routes";
 import type { HistoryState, PassAt, Route } from "../core/app/routes";
 import { takeEntry } from "../core/app/sheets";
@@ -831,16 +831,15 @@ export function App({ app, theme, nav, notices, screen, now, timeZone, icon }: A
   });
   void sideTitled.value;
   const positronOnScreen = positronTitled(itemIsPositron, sideScreenOf(entry.value), session === null ? null : session.fleet);
-  // The count the title carries, and the tab's icon with it (J228): one number for the two, so that a pinned tab,
-  // which shows its icon and no title, says what the title says.
-  const titled = session === null ? titleCount(counts) : streamListed;
-  const title = pageTitle(titled, positronOnScreen);
+  // The count the title carries, and the tab's icon with it (J228): one number for the two (`carried` of core/app/nav.ts),
+  // so that a pinned tab, which shows its icon and no title, says what the title says.
+  const { title, icon: iconCount } = carried(session !== null, counts, streamListed, positronOnScreen);
   useLayoutEffect(() => {
     document.title = title;
   }, [title]);
   useEffect(() => {
-    icon.set(titled ?? 0);
-  }, [icon, titled]);
+    icon.set(iconCount);
+  }, [icon, iconCount]);
 
   // The session's passing line (D14's two, a refusal with no row to sit on,
   // and what became of a `Copy id`, J62) is the page's notice for as long as

@@ -462,7 +462,8 @@ describe("the start (7.3, 7.4)", () => {
           standing.set(card.tag, card);
         },
         closeWhere: async (gone) => {
-          for (const tag of [...standing.keys()]) if (gone(tag)) standing.delete(tag);
+          // This browser says nothing of what a notification holds: the model is handed the tag alone.
+          for (const tag of [...standing.keys()]) if (gone(tag, null)) standing.delete(tag);
         } };
       return { port, standing, raised, permit: (state) => { permission = state; } };
     }

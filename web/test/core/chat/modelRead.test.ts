@@ -204,6 +204,35 @@ async function keptSeenMark(chatId: string, seq: number): Promise<void> {
   await committed(tx);
 }
 
+// Removes the mark of the last message seen of the chat `chatId`: a browser that never kept one.
+async function noSeenMark(chatId: string): Promise<void> {
+  const tx = db.transaction("marks", "readwrite");
+  tx.objectStore("marks").delete("seen:" + chatId);
+  await committed(tx);
+}
+
+// A model of `chat`, loaded in a browser that kept each of `marks` in turn (null: none), comes to the view `expected` each time.
+// The store's own mark is put back as it was found.
+async function sameViewWhateverWasSeen(expected: ChatView, chat: Item, chatId: string, marks: readonly (number | null)[]): Promise<void> {
+  const tx = db.transaction("marks");
+  const was = await requested<unknown>(tx.objectStore("marks").get("seen:" + chatId));
+  for (const seq of marks) {
+    if (seq === null) await noSeenMark(chatId);
+    else await keptSeenMark(chatId, seq);
+    const model = new ChatModel(chat, deps);
+    await model.load();
+    expect(model.view.get(), "the mark " + String(seq)).toEqual(expected);
+    // And the load left the mark as the browser kept it.
+    expect(await recordsOf("marks"), "the mark " + String(seq)).toEqual(seq === null ? [] : [{ seq, at: T0 }]);
+  }
+  if (was === undefined) await noSeenMark(chatId);
+  else {
+    const back = db.transaction("marks", "readwrite");
+    back.objectStore("marks").put(was, "seen:" + chatId);
+    await committed(back);
+  }
+}
+
 // What every store of the test's database holds, as one text.
 async function stored(): Promise<string> {
   let text = "";
@@ -234,15 +263,19 @@ describe("the plan's own cases", () => {
     await model.load();
     const v = model.view.get();
     expect([v.listed, v.more, v.entries.map(entryId)]).toEqual([true, false, ["m-2001", "m-2002", "8e9f0a1b-2c3d-4e4f-9a5b-6c7d8e9f0a1b", "m-2004"]]);
-    // The load set the view once, the view that lists the chat, and no view names a first unread message.
-    expect(views.map((one) => [one.listed, "firstUnreadId" in one])).toEqual([[true, false]]);
+    // The load set the view once, the view that lists the chat.
+    expect(views.map((one) => one.listed)).toEqual([true]);
     expect([v.quickReplies, v.liveLine, v.line]).toEqual([["Yes", "No"], null, null]);
     expect(f.requests.map((r) => r.path + "?" + r.query)).toEqual([MESSAGES + "?limit=200"]);
     for (const name of STORES) expect(JSON.stringify(await recordsOf(name)), name).not.toContain("41 GB");    // no message reaches a store (7.3)
-    // The mark that the browser kept is as it was: the model has no call that notes the chat seen.
-    expect(["markSeen" in model, await recordsOf("marks")]).toEqual([false, [{ seq: 2001, at: T0 }]]);
+    // The mark that the browser kept is as it was: the load wrote none.
+    expect(await recordsOf("marks")).toEqual([{ seq: 2001, at: T0 }]);
     // The view is the model's one value: what it holds of the chat, and no confirmation asked.
     expect([v.id, v.positron, v.prompt, v.draft, model.chat.id]).toEqual([CHAT, false, null, "", CHAT]);
+    // And it says nothing of where the chat opens: the same view, whatever the browser kept of the last message he saw, the chat's
+    // first message, the one before `m-2002`, its last, one past its end, or no mark at all (the audit of 2026-12-16, finding 7:
+    // until then this was held by the absence of a member's name).
+    await sameViewWhateverWasSeen(v, item("chat-handover"), CHAT, [null, 2001, 2002, 2004, 9999]);
   });
 
   it("aChatNotListedSaysSoAndIsReadAgainOnceHeraIsHeard", async () => {
@@ -1286,7 +1319,7 @@ describe("ChatModelTests.swift", () => {
   it("entriesUnreadAndBottom", async () => {
     f.on("GET", TALK_MESSAGES, page(rawMessagesOf(TALK)));
     const m = await open(item("chat-discussion"));
-    expect([view(m).entries.length, "firstUnreadId" in view(m), view(m).bottom, view(m).quickReplies]).toEqual([6, false, { type: "doneForNow" }, ["Yes", "No"]]);
+    expect([view(m).entries.length, view(m).bottom, view(m).quickReplies]).toEqual([6, { type: "doneForNow" }, ["Yes", "No"]]);
     m.typed("Yes, migrate it.");
     expect([view(m).bottom, view(m).quickReplies]).toEqual([{ type: "send" }, []]);
     // The Swift sends it here, which empties the composer.
@@ -1308,11 +1341,10 @@ describe("ChatModelContractTests.swift", () => {
   // J226 of 2026-12-16. The Swift's `theChatOpensAtTheFirstAgentMessageNotSeen`
   // and `markSeenNeverLowersTheMark` held where reading resumed, by the mark
   // of the last message seen, and the mark's own write. A chat opens at its
-  // end now, whatever John has seen of it (scroll.test.ts), so the model
-  // names no such message in any view, has no call that notes the chat seen,
-  // and asks nothing of the store `marks`: a mark a browser kept from before
-  // that day is neither read nor written, across the first load and a later
-  // one.
+  // end now, whatever John has seen of it (scroll.test.ts), so the model's
+  // view is the same whatever mark a browser kept, and the model asks
+  // nothing of the store `marks`: a mark kept from before that day is
+  // neither read nor written, across the first load and a later one.
   it("theChatKeepsNoMarkOfWhatJohnHasSeenAndSaysNothingOfWhereItOpens", async () => {
     const served = [
       message("m-996", 996, { at: time(2) }),
@@ -1330,11 +1362,15 @@ describe("ChatModelContractTests.swift", () => {
     expect([view(model).listed, ids(model)]).toEqual([true, ["m-996", "j-998", "m-999", "m-1000"]]);
     await model.load();
     await settle();
-    expect(views.filter((one) => "firstUnreadId" in one)).toEqual([]);
-    expect(["markSeen" in model, "marks" in deps]).toEqual([false, false]);
+    // Neither load, nor anything between them, opened the store `marks`, to read or to write; and the mark stands as it was kept.
     expect(asked.mock.calls.filter((call) => JSON.stringify(call[0]).includes("marks"))).toEqual([]);
     asked.mockRestore();
     expect(await recordsOf("marks")).toEqual([{ seq: 996, at: T0 }]);
+    // Every view the two loads set is the one a browser that kept no mark comes to, and one that kept any other: nothing in a view
+    // follows from what he has seen (the audit of 2026-12-16, finding 7: until then held by the absence of two members' names).
+    expect(views.length).toBeGreaterThan(0);
+    for (const one of views.filter((each) => each.listed)) expect(one).toEqual(view(model));
+    await sameViewWhateverWasSeen(view(model), item("chat-discussion"), TALK, [null, 1, 998, 1000, 5000]);
   });
 
   // The bottom, the chips and the live line (S7.2)

@@ -334,7 +334,7 @@ export interface WorkerRegistration {
   readonly waiting: RegisteredWorker | null;
   readonly active: RegisteredWorker | null;
   readonly pushManager?: SubscriptionManager | undefined;
-  getNotifications?(): Promise<readonly { close(): void; readonly tag?: string; readonly data?: unknown }[]>;
+  getNotifications?(): Promise<readonly { close(): void; readonly tag?: string; readonly data?: unknown; readonly title?: string; readonly body?: string }[]>;
   showNotification?(title: string, options: { body: string; tag: string; data: unknown }): Promise<void>;
   update(): Promise<unknown>;
   addEventListener(type: string, listener: () => void): void;
@@ -656,9 +656,13 @@ interface HereDocument {
 //   the browser refused it, rejects, and so does a registration with no
 //   active worker yet, by the browser's own rule.
 // - closeWhere: of the notifications the registration shows, each whose
-//   data says the page raised it (BY_PAGE) and whose tag `gone` takes is
-//   closed. A push's card carries no such mark and is never closed here.
-//   Nothing where there is no registration, or none that lists them.
+//   data says the page raised it (BY_PAGE) and which `gone` takes is
+//   closed. `gone` is handed its tag and what it says, its title and its
+//   body as the browser holds them, null where the browser gives either as
+//   no text: by these the model tells a notification of a session's words
+//   from one of the two fixed lines (C1.6; core/notifyHere.ts,
+//   `#takeStock`). A push's card carries no such mark and is never closed
+//   here. Nothing where there is no registration, or none that lists them.
 export function browserHere(registration: Promise<WorkerRegistration | null> | null,
   win: HereWindow | undefined = typeof window === "undefined" ? undefined : window,
   doc: HereDocument | undefined = typeof document === "undefined" ? undefined : document): HerePort | null {
@@ -695,8 +699,9 @@ export function browserHere(registration: Promise<WorkerRegistration | null> | n
     },
     closeWhere: async (gone) => {
       for (const card of await (await made)?.getNotifications?.() ?? []) {
-        const { data, tag } = card;
-        if (typeof data === "object" && data !== null && "by" in data && data.by === BY_PAGE && typeof tag === "string" && gone(tag)) card.close();
+        const { data, tag, title, body } = card;
+        if (typeof data !== "object" || data === null || !("by" in data) || data.by !== BY_PAGE || typeof tag !== "string") continue;
+        if (gone(tag, typeof title === "string" && typeof body === "string" ? { title, body } : null)) card.close();
       }
     },
   };
