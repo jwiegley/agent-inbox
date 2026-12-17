@@ -40,12 +40,16 @@ let cursorAsked: number;
 // The queries the stream was asked with, in order.
 const asked = (): string[] => f.requests.filter((request) => request.path === STREAM).map((request) => request.query);
 
+// What a listener told as a fault, in order.
+let faults: unknown[];
+
 // A listener over the tests' client and clock, with `over` in place of its parts.
-function listenerOf(over: { cursor?: () => Promise<number>; onItem?: (item: Item, live: boolean) => void } = {}): StreamListener {
+function listenerOf(over: { cursor?: () => Promise<number>; onItem?: (item: Item, live: boolean) => void; now?: () => number } = {}): StreamListener {
   const client = new GatewayClient({ fetch: f.fetch, origin: ORIGIN, identity: async () => ({ deviceId: "7c1e2b9a40d3", privateKey: await scalarOneKey(), point: GENERATOR_B64URL }),
     now: clock.now, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout });
   return new StreamListener({
-    client, now: clock.now, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout, sleep: clock.sleep,
+    client, now: over.now ?? clock.now, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout, sleep: clock.sleep,
+    onFault: (error) => void faults.push(error),
     cursor: over.cursor ?? (async () => {
       cursorAsked += 1;
       return cursor;
@@ -64,6 +68,7 @@ beforeEach(() => {
   streams = [];
   told = [];
   items = [];
+  faults = [];
   cursor = 1001;
   cursorAsked = 0;
   f.on("GET", STREAM, (): Answer => {
@@ -281,5 +286,63 @@ describe("a hidden page's listener (J224)", () => {
     await settle();
     expect([seen, streams[0]!.cancelled]).toEqual([2, false]);
     throwing.stop();
+    // None of these is a fault of the listening's own, and no refusal, lost stream or stop above was one.
+    expect(faults).toEqual([]);
+  });
+
+  // The audit of 2026-12-16, finding 5: what the listening itself throws was dropped, and the listener read as listening for the rest
+  // of that hiding, so that nothing began it again and nothing said why no row raised. Here the page's clock throws as a stream opens.
+  it("whatTheListeningItselfThrowsIsToldOnceAndLeavesTheListenerAbleToStartAgain", async () => {
+    let broken: Error | null = new Error("the clock is gone");
+    const one = listenerOf({ now: () => {
+      if (broken !== null) throw broken;
+      return clock.now();
+    } });
+    one.start();
+    expect(one.listening).toBe(true);
+    await settle();
+    // It is told the error itself, once; it listens no more, asks no second stream and leaves no timer.
+    expect([faults, one.listening, asked(), told]).toEqual([[broken], false, ["after=1001"], []]);
+    await clock.advance(120_000);
+    expect([faults.length, asked(), clock.pending]).toEqual([1, ["after=1001"], 0]);
+    // Started again, as at the page's next hiding, it listens anew: from the cache's cursor as it then stands, and what comes is reported.
+    broken = null;
+    cursor = 1005;
+    one.start();
+    await settle();
+    expect([one.listening, asked(), cursorAsked]).toEqual([true, ["after=1001", "after=1005"], 2]);
+    streams[1]!.push(COUNTS + sseOf(itemEvent(1006, "c17-poll")));
+    await settle();
+    expect([told, faults.length]).toEqual([["heard", POLL + " 1006 live"], 1]);
+    one.stop();
+    expect(one.listening).toBe(false);
+  });
+
+  // A listening that was stopped tells nothing of what it throws on its way out, and takes nothing from the one begun after it.
+  it("whatAStoppedListeningThrowsIsToldToNoOneAndEndsNoLaterListening", async () => {
+    // The clock throws once, at its next reading after `breaks` is set.
+    let breaks = false, threw = 0;
+    const one = listenerOf({ now: () => {
+      if (breaks) {
+        breaks = false;
+        threw += 1;
+        throw new Error("the clock is gone");
+      }
+      return clock.now();
+    } });
+    one.start();
+    await settle();
+    streams[0]!.push(COUNTS);
+    await settle();
+    // Stopped and begun again at once: the first stream's end reads the clock, which throws, after the second listening has begun.
+    breaks = true;
+    one.stop();
+    one.start();
+    await settle();
+    expect([threw, faults, one.listening, asked()]).toEqual([1, [], true, ["after=1001", "after=1001"]]);
+    streams[1]!.push(COUNTS + sseOf(itemEvent(1002, "c17-poll")));
+    await settle();
+    expect(told).toEqual(["heard", "heard", POLL + " 1002 live"]);
+    one.stop();
   });
 });

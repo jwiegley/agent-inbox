@@ -946,10 +946,12 @@ export class InboxApp {
       onFault: (kind, error) => this.#fn.onFault(kind, error, "sync"),
     });
     // A hidden page's listener, where the page raises its own notifications: over the pairing's client, which signs its request as any read
-    // of the device's, and from the cursor the cache holds as it starts. It hands the session each item it brings, and nothing else.
+    // of the device's, and from the cursor the cache holds as it starts. It hands the session each item it brings, and nothing else. What
+    // a listening of its own throws is told and no more, as a port's fault is: the listening is over, and the page's next hiding begins another.
     const listener = session.notify === null ? null : new StreamListener({
       client, now: this.#fn.now, setTimeout: this.#fn.setTimeout, clearTimeout: this.#fn.clearTimeout, sleep: this.#fn.sleep,
       cursor: () => cache.cursor(), onItem: (item) => session.peek(item), onHeard: (live) => session.peekHeard(live),
+      onFault: (error) => this.#tell(error),
     });
     const mirrors = [
       // The switch of the page's own notifications, or the browser's permission as the session last read it, changed: a hidden page begins

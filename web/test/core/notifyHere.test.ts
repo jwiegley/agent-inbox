@@ -737,6 +737,38 @@ describe("what raises a notification, and what takes it away (J224)", () => {
   });
 });
 
+// The audit of 2026-12-16, finding 5: a question of the locks that is rejected was dropped. The page still raises, as one that knows of
+// no other page, and the rejection is told as a fault, once for each question.
+describe("the locks reject the question of his look (J224)", () => {
+  it("aRejectedQuestionIsToldAndThePageRaisesAsOneThatIsAlone", async () => {
+    const port = new FakeHere(), clock = new TestClock(T0), faults: unknown[] = [];
+    const refused = new Error("the lock manager is gone");
+    let exclusive = 0;
+    // The browser's locks, which take the hold of a page that is looked at and reject each question asked without waiting.
+    const inner = new TestLocks().port();
+    const model = new HereNotifier({ port, kept: () => true, keep: () => Promise.resolve(), now: clock.now, onFault: (error) => void faults.push(error),
+      locks: { request: (name, options, held) => {
+        if (options.mode !== "exclusive") return inner.request(name, options, held);
+        exclusive += 1;
+        return Promise.reject(refused);
+      } } });
+    model.listed([sample(POLL)], []);
+    model.heard(true);
+    model.listed([sample(POLL), other(1)], []);
+    await settle();
+    expect([exclusive, faults, port.raised.map((card) => card.tag)]).toEqual([1, [refused], [other(1).tag]]);
+    // The next row asks again, is told again, and raises.
+    model.listed([sample(POLL), other(1), other(2)], []);
+    await settle();
+    expect([exclusive, faults, port.tags]).toEqual([2, [refused, refused], [other(1).tag, other(2).tag]]);
+    // While he looks at this page nothing is asked of the locks' question, and nothing told.
+    port.look(true);
+    model.listed([sample(POLL), other(1), other(2), other(3)], []);
+    await settle();
+    expect([exclusive, faults.length, port.tags]).toEqual([2, 2, [other(1).tag, other(2).tag]]);
+  });
+});
+
 // The lead's word of 2026-12-14: a notification is raised only when he is looking at NO page of the Inbox in this browser. Each page holds
 // the lock `looking` while it is looked at, and a page about to raise asks for it alone. Two models over one browser's locks are two tabs.
 describe("he is looking at no page of the Inbox in this browser (J224)", () => {

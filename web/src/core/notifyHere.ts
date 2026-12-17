@@ -457,7 +457,8 @@ export class HereNotifier {
   // of the browser, which the lock `looking` says, asked without waiting. It
   // is free only while no page is looked at. The cards are made once that
   // is known, so that a row which left meanwhile raises nothing. A browser
-  // whose locks cannot be asked is taken as one with no other page.
+  // whose locks cannot be asked is taken as one with no other page, and what
+  // they rejected the question with is told as a fault.
   #unlessSeen(cards: () => HereCard[]): void {
     // His look is read again here, whatever the port told of it: a hold of this page's own that outlived his look would answer for another's.
     this.#looked();
@@ -469,8 +470,11 @@ export class HereNotifier {
       let unseen = true;
       try {
         unseen = await this.#deps.locks.request(LOCK_LOOKING, { mode: "exclusive", ifAvailable: true }, async (granted) => granted);
-      } catch {
-        // No other page is known of.
+      } catch (error) {
+        // No other page is known of: the page raises as one that is alone, and what the locks rejected the question with is told (the
+        // audit of 2026-12-16, finding 5: it was dropped, and a browser whose locks fail would have raised under a tab he looks at
+        // with nothing to say why).
+        this.#fault(error);
       }
       if (!unseen || this.#closed || !this.#raises() || this.#lookingNow()) return;
       for (const card of cards()) this.#show(card);

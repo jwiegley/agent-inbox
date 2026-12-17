@@ -10812,7 +10812,16 @@ asked of hera or of a push service, and the gateway is unchanged
   one signed `GET /v1/stream` from the cache's cursor, by the same reader
   the engine uses (`followStream`), asked again after reconnect.ts's
   delays, given up at a 410 or a 403 until the next hiding, and never
-  begun on a cache no sync has filled. It hands the session each `item`
+  begun on a cache no sync has filled. Nothing of a stream that fails is
+  told. What the listening itself throws is: it ends that listening, is
+  handed to the app's `#tell` as a port's fault is (written once, no line
+  shown), and leaves the listener reading as one that does not listen, so
+  that the next hiding begins another (the audit of 2026-12-16, finding 5:
+  until then it was dropped by a `.catch(() => undefined)`, and the
+  listener read as listening for the rest of that hiding;
+  `whatTheListeningItselfThrowsIsToldOnceAndLeavesTheListenerAbleToStartAgain`
+  and `whatAStoppedListeningThrowsIsToldToNoOneAndEndsNoLaterListening` of
+  `test/core/net/listen.test.ts`). It hands the session each `item`
   snapshot (`InboxSession.peek`) and reads nothing else: no message, no
   hold, no counts, no health. What comes before a stream's first `counts`
   frame is that stream's replay. The replay of the listener's first stream
