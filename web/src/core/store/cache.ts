@@ -9,7 +9,8 @@
 // that stands for it are kept together or not at all (7.4).
 //
 // A write of a Positron snapshot reaches two other stores in that same
-// transaction, and no write reaches them otherwise (C1.6, C3.4): once an
+// transaction, and no write reaches them otherwise, but a replacement, which
+// reads them, and the settling of what it left owed (below) (C1.6, C3.4): once an
 // item is Positron's, the draft and the letter sheet's condition kept under
 // its id, every chat message that waits for it in the outbox, and the title
 // that an answer waiting for it there was entered under, are words the
@@ -23,6 +24,19 @@
 // wrote it, or a build before the sweep reached it left it. So the same
 // sweep is made, with no write of the cache, for every item the cache holds
 // as a Positron item, at the start of each session (`sweepPositron`).
+//
+// A replacement of the cache (a resync) is handed the open items alone, and
+// of an item that left the stream in the events it passed over hera says
+// nothing there: such an item may have turned Positron first, and a walk of
+// those events would have been handed its snapshot and swept for it. So a
+// replacement that is made lists, under the key `owed` and in its own
+// transaction, the id of every item whose words the two stores hold and it
+// did not bring (`owe`). The sync engine asks hera of those ids
+// (`GET /v1/items?ids=`), and what hera answered settles them
+// (`settleOwed`): the words of each one that hera did not name as an item
+// that is not Positron's are swept as a Positron snapshot's write sweeps
+// them, and the ids leave the list. Until hera has answered, the list stays
+// in the store, through a reload of the page too (C1.6; CC-195).
 //
 // The store is every tab's and window's of the browser (7.8), each with a
 // sync engine of its own, so a write is conditional on where its writer
@@ -56,13 +70,14 @@ import type { JsonValue } from "../wire/json";
 import { decodeCounts } from "../wire/sync";
 import type { Counts } from "../wire/sync";
 import { committed, requested } from "./db";
-import { conditionKey, draftKey } from "./drafts";
+import { conditionKey, draftKey, draftedFor } from "./drafts";
 
 // 7.3: an entry that no sync has confirmed for 7 days is deleted at the next open.
 export const CACHE_MAX_AGE_MS = 7 * 86_400_000;
 
 // The store, and its keys: the epoch, five of the last sync, the time the
-// first page was read, and one for each snapshot, `item:` and the item's id.
+// first page was read, the ids a replacement owes hera's word on, and one
+// for each snapshot, `item:` and the item's id.
 const STORE = "cache";
 // The two stores a Positron snapshot's write also reaches.
 const OUTBOX = "outbox";
@@ -74,6 +89,7 @@ const HEALTH = "health";
 const ROSTER = "roster";
 const SYNCED_AT = "synced_at";
 const STARTED_AT = "started_at";
+const OWED = "owed";
 const ITEM = "item:";
 
 // What the cache holds, as one read gives it.
@@ -205,6 +221,13 @@ function isMoment(kept: unknown): kept is number {
   return typeof kept === "number" && Number.isSafeInteger(kept);
 }
 
+// The ids a replacement left owed, [] when the store holds none. A record that is no list of texts is one no call here wrote.
+function owedOf(kept: unknown): string[] {
+  if (kept === undefined) return [];
+  if (!Array.isArray(kept) || !kept.every((id): id is string => typeof id === "string")) throw new DecodeError("dataCorrupted", OWED);
+  return kept;
+}
+
 function syncedAtOf(kept: unknown): number | null {
   if (kept === undefined) return null;
   if (!isMoment(kept)) throw new DecodeError("dataCorrupted", SYNCED_AT);
@@ -317,6 +340,44 @@ function sweep(tx: IDBTransaction, ids: readonly string[], removed: unknown[]): 
         outbox.put({ ...record, title: record.target }, key);
       }
     });
+  });
+}
+
+// The item a record of the store `outbox` holds words of, in the sweep's own
+// sense: the chat a message waits for, or the item an answer is titled by;
+// null for a record that holds none, as an answer under its item's id.
+function wordsOf(record: unknown): string | null {
+  if (typeof record !== "object" || record === null) return null;
+  const target: unknown = Reflect.get(record, "target");
+  return typeof target === "string" && (waitsFor(record, [target]) || titledFor(record, [target])) ? target : null;
+}
+
+// What a replacement of the cache leaves owed (the head of this file), as
+// requests of its own transaction `tx`, which is open over the three stores:
+// the id of every item, each once and in the order of the ids, that a draft
+// or a condition is kept under or that a record of the outbox holds words of
+// (`wordsOf`), and that is none of `brought`, the open items the replacement
+// was handed, of each of which hera has just said whether it is Positron's.
+// The list takes the place of the one kept before, since it is read from the
+// stores as they stand; where it is empty the key is deleted. The drafts'
+// keys are read before the outbox, and the list is written inside the
+// outbox's own event.
+function owe(tx: IDBTransaction, brought: ReadonlySet<string>): void {
+  const ids = new Set<string>();
+  const note = (id: string | null): void => {
+    if (id !== null && !brought.has(id)) ids.add(id);
+  };
+  const drafts = tx.objectStore(DRAFTS).getAllKeys();
+  drafts.addEventListener("success", () => {
+    for (const key of drafts.result) note(draftedFor(key));
+  });
+  const outbox = tx.objectStore(OUTBOX).getAll();
+  outbox.addEventListener("success", () => {
+    const records: unknown[] = outbox.result;
+    for (const record of records) note(wordsOf(record));
+    const store = tx.objectStore(STORE);
+    if (ids.size === 0) store.delete(OWED);
+    else store.put([...ids].sort(), OWED);
   });
 }
 
@@ -455,7 +516,9 @@ export class Cache {
   // head is the only way out.
   //
   // A replacement that is made sweeps for each Positron snapshot among the
-  // open items.
+  // open items, and lists the items whose words the stores hold and it did
+  // not bring as owed hera's word (`owe`): so its one transaction is over
+  // the three stores, whatever it is handed.
   replaceAll(open: Item[], head: number, syncedAt: number, at: Stand): Promise<Stand | null> {
     return this.#change((store) => [store.get(EPOCH), store.get(CURSOR), store.getAllKeys()], (store, [epoch, cursor, keys], made) => {
       if (epochOf(epoch) !== at.epoch) return null;
@@ -468,8 +531,37 @@ export class Cache {
       store.put(now.epoch, EPOCH);
       store.put(head, CURSOR);
       store.put(syncedAt, SYNCED_AT);
+      owe(store.transaction, new Set(open.map((item) => item.id)));
       return now;
-    }, positronIds(open));
+    }, positronIds(open), true);
+  }
+
+  // The ids the last replacement left owed hera's word, and no settling has
+  // taken since (the head of this file), in the order of the ids; [] when
+  // none is owed.
+  async owed(): Promise<string[]> {
+    const kept: unknown = await requested(this.#db.transaction(STORE).objectStore(STORE).get(OWED));
+    return owedOf(kept);
+  }
+
+  // Settles `asked`, ids that were owed, by what hera answered of them:
+  // `personal` are those of them hera named as items that are not
+  // Positron's, and their words stay. For every other, an item hera named as
+  // Positron's, one she holds no more and one whose answer could not be read,
+  // the two stores give up what a write of its Positron snapshot takes out
+  // of them (`sweep`): nothing says its words may be stored (C1.6). All of
+  // `asked` leave the list, in the same transaction; nothing else of the
+  // cache is changed, so it asks nothing of where a writer stands, as
+  // `sweepPositron` does not. What it removed of the outbox joins what
+  // `takeTurnedPositron` hands out, once the transaction has completed.
+  settleOwed(asked: readonly string[], personal: readonly string[]): Promise<void> {
+    const turned = asked.filter((id) => !personal.includes(id));
+    return this.#change((store) => [store.get(OWED)], (store, [kept], made) => {
+      const left = owedOf(kept).filter((id) => !asked.includes(id));
+      if (left.length === 0) store.delete(OWED);
+      else store.put(left, OWED);
+      made();
+    }, turned, true);
   }
 
   // The sweep with no write of the cache, which the start of a session asks
@@ -588,7 +680,9 @@ export class Cache {
   //
   // `positron` names the Positron snapshots the write is handed, none for
   // most writes. With none the transaction is over the store `cache` alone,
-  // as every write's was before a chat could wait in the outbox. With any it
+  // as every write's was before a chat could wait in the outbox, unless the
+  // caller says `wide`, as a replacement does, which reads the other two
+  // stores itself. With any it
   // is over the outbox and the drafts as well, and `write` is given `made`
   // to call where it finds that the write is to be made, and only there:
   // the call asks, in that same event, for what those snapshots take out of
@@ -597,8 +691,8 @@ export class Cache {
   // `takeTurnedPositron` hands out once the transaction has completed, and
   // never when it did not.
   async #change<T>(ask: (store: IDBObjectStore) => IDBRequest[], write: (store: IDBObjectStore, found: unknown[], made: () => void) => T,
-    positron: readonly string[] = []): Promise<T> {
-    const tx = positron.length === 0 ? this.#db.transaction(STORE, "readwrite") : this.#db.transaction([STORE, OUTBOX, DRAFTS], "readwrite");
+    positron: readonly string[] = [], wide: boolean = false): Promise<T> {
+    const tx = positron.length === 0 && !wide ? this.#db.transaction(STORE, "readwrite") : this.#db.transaction([STORE, OUTBOX, DRAFTS], "readwrite");
     const done = committed(tx);
     const store = tx.objectStore(STORE);
     const reads = ask(store);

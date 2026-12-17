@@ -42,6 +42,16 @@ export function conditionKey(id: string): string {
   return CONDITION + id;
 }
 
+// The id of the item or chat that a key of the store is kept under, a
+// draft's or a condition's; null for a key that is neither. The cache asks
+// it of every key when a replacement lists whose words the stores hold
+// (cache.ts), and the prefixes are spelt here alone.
+export function draftedFor(key: unknown): string | null {
+  if (typeof key !== "string") return null;
+  if (key.startsWith(DRAFT)) return key.slice(DRAFT.length);
+  return key.startsWith(CONDITION) ? key.slice(CONDITION.length) : null;
+}
+
 export class DraftStore {
   readonly #db: IDBDatabase;
   #ended = false;
