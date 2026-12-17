@@ -14,8 +14,11 @@ describe("the navigation's rules", () => {
     expect(titleCount({ unread: 44, blocking: 12, rest: 32, badge: 9, check: 1, unreachable: { clio: 11 } })).toBe(9);     // not the 44 unread
     expect(titleCount(null)).toBeNull();
     // Since J126 (John's word of 2026-12-03: "If the inbox is empty, there should be ... no badge") the gateway's count titles a page that
-    // has no session only; a paired page's title carries how many items its Inbox lists, and so does the Inbox's badge.
-    expect(readText("src/ui/App.tsx")).toContain("stream: streamListed ?? 0 }");
+    // has no session only; a paired page's title carries how many items its Inbox lists, and so does the Inbox's badge. Which number the
+    // title carries is `carried`'s to say (the next case). That the Inbox's entry carries the rows listed under a pairing, and none where
+    // nothing is listed though hera counts nine, is a browser's to show: theTitleTheBadgeAndTheCountsAgree of e2e/look.spec.ts, which
+    // fails with `9 waiting` on the entry where the root gives it hera's count. Until audit 48 (finding 5) this case read the root's
+    // text for it, `stream: streamListed ?? 0 }`.
   });
 
   // The one number the title and the tab's icon carry (J126, J228; `carried`), which the root asks for both: until the audit of
