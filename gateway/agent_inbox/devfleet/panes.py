@@ -33,7 +33,10 @@ answers agree. As a script it uses the standard library alone, and `talkback` fr
   answer of its own (C8.16); and Claude then says ASK_REPLIES' line for that label, or ASK_REPLY with a typed one.
   With a fourth word, LAYOUT_346, it draws that dialog as Claude Code 2.1.346 draws it (captures of 2026-12-16):
   every line two columns in, the header `Ask`, a middle dot and the question's header, no blank line under the
-  question, `Type something else` as the last row, no `Chat about this`, and another foot.
+  question, `Type something else` as the last row, no `Chat about this`, and another foot, which says on the
+  last row that Enter submits. A question of several paragraphs stands behind the bar, the bar alone between
+  two of them, and a label too long for its row goes on under it, set in as its description is. Down on the
+  last row leaves the marker there, and Up on the first takes it round to the last.
 - `permission` draws PERMISSION, a Bash permission dialog whose No row is an input row, as the director's reader reads
   one (`discord_qna.permission_read`): `No` while the selection is elsewhere and nothing is typed, NO_PLACEHOLDER
   while it is selected and empty, and `No, <draft>` with a draft, which the printable keys build there. Enter on row 1
@@ -155,6 +158,20 @@ LAYOUT_329, LAYOUT_346 = "2.1.329", "2.1.346"
 LAYOUTS = (LAYOUT_329, LAYOUT_346)
 TEXT_PLACEHOLDER_346 = "Type something else"  # 2.1.346's row of a typed answer while it is empty
 ASK_FOOTER_346 = "  \u2191/\u2193 to navigate \u00b7 enter to select \u00b7 esc to cancel"
+# and its foot while the marker is on that row, the dialog's last (the captures `single-typed-empty`, `up-on-first`)
+ASK_FOOTER_346_TYPED = ("  \u2191/\u2193 to navigate \u00b7 enter to submit \u00b7 ctrl+g to edit in Emacsclient "
+                        "\u00b7 esc to cancel")
+EDGE_346 = 3  # the columns at the pane's right that no line of 2.1.346's dialog reaches, by the captures
+
+
+def asked_346(question: str, width: int) -> list[str]:
+    """A question's lines as Claude Code 2.1.346 draws them, two columns in: one line as it is; a question that
+    wraps, or that has several paragraphs, each line behind the bar, and the bar alone where the question has an
+    empty line, between two paragraphs (the capture `paragraphs-long-label`)."""
+    lines: list[str] = []
+    for part in question.split("\n"):
+        lines += textwrap.wrap(part, width - EDGE_346 - 4, break_on_hyphens=False) or [""]
+    return [f"  {lines[0]}"] if len(lines) == 1 else [f"  {_BAR} {line}".rstrip() for line in lines]
 
 
 def _rows(options: tuple[tuple[str, str], ...]) -> list[str]:
@@ -179,8 +196,13 @@ ASK_PROTECTED_PREAMBLE = "The fixture build is ready."
 # a form of two whose first does
 ASK_CHOICE_PREAMBLE = "The fixture notes are sorted."
 ASK_CHOICE_FORM_PREAMBLE = "Two questions about the fixture notes."
+# before the form of two whose LAST question takes several, and before the question of two paragraphs whose first
+# label is too long for its row (`fleet.OWN_CALLS`' `choice-last` and `long`)
+ASK_CHOICE_LAST_PREAMBLE = "Two questions about the fixture index."
+ASK_LONG_PREAMBLE = "The fixture index is ready to be finished."
 ASK_PREAMBLES = {None: ASK_PREAMBLE, "protected": ASK_PROTECTED_PREAMBLE, "choice": ASK_CHOICE_PREAMBLE,
-                 "choice-form": ASK_CHOICE_FORM_PREAMBLE}
+                 "choice-form": ASK_CHOICE_FORM_PREAMBLE, "choice-last": ASK_CHOICE_LAST_PREAMBLE,
+                 "long": ASK_LONG_PREAMBLE}
 ASK_REPLIES = {"Approve": "Approved: going on with the plan as written.", "Reject": "Rejected: nothing was changed."}
 ASK_REPLY = "Noted: {answer}."  # for an answer that is neither label: a typed one
 ASK_CLARIFY_REPLY = "What would you like to clarify about the plan?"
@@ -197,17 +219,18 @@ def ask_screen(said: str, header: str, question: str, options: tuple[tuple[str, 
 
     With `layout` LAYOUT_346, as Claude Code 2.1.346 draws it (`tests.claudeboxes.dialog_346`), every line of the
     dialog two columns in: the rule; the header, `Ask`, a middle dot and `header`; a blank line; the question, on
-    one line, or wrapped behind the bar; with no blank line between, the options' rows and their descriptions and
-    then Type something else; a blank line and the foot; and the rule that ends the pane."""
+    one line, or wrapped or of several paragraphs behind the bar (`asked_346`); with no blank line between, the
+    options' rows and their descriptions, a label too long for its row going on under it where its description
+    then follows, set in alike (the capture `paragraphs-long-label`), and then Type something else; a blank line
+    and the foot; and the rule that ends the pane."""
     rule = "\u2500" * width
     if layout == LAYOUT_346:  # no line of it reaches the pane's last three columns, by the captures
-        asked = textwrap.wrap(question, width - 7, break_on_hyphens=False) or [""]
-        asked = [f"  {asked[0]}"] if len(asked) == 1 else [f"  {_BAR} {line}" for line in asked]
-        rows = []
+        rows, room = [], width - EDGE_346 - 7
         for n, (label, description) in enumerate(options, 1):
-            rows += [f"  {MARKER if n == 1 else ' '} {n}. {label}",
-                     *(f"       {line}" for line in textwrap.wrap(description, width - 10, break_on_hyphens=False))]
-        return "\n".join([*_said(said), "", rule, f"  Ask \u00b7 {header}", "", *asked, *rows,
+            first, *later = textwrap.wrap(label, room, break_on_hyphens=False) or [""]
+            rows += [f"  {MARKER if n == 1 else ' '} {n}. {first}", *(f"       {line}" for line in later),
+                     *(f"       {line}" for line in textwrap.wrap(description, room, break_on_hyphens=False))]
+        return "\n".join([*_said(said), "", rule, f"  Ask \u00b7 {header}", "", *asked_346(question, width), *rows,
                           f"    {len(options) + 1}. {TEXT_PLACEHOLDER_346}", "", ASK_FOOTER_346, rule, ""])
     rows = []
     for n, (label, description) in enumerate(options, 1):
@@ -292,13 +315,14 @@ def drawn(screen: str, selected: int, draft: str, width: int = PANE_WIDTH) -> st
     """A dialog with the marker on row `selected`, and its input row (`input_row`) as it stands with `draft`: a menu's
     the draft in place of its label while there is one; a permission dialog's `No, <draft>`, or, with none,
     NO_PLACEHOLDER while it is selected and NO_LABEL while it is not. A row longer than `width` wraps at spaces, and
-    inside a word wider than the row, onto lines indented to its label's column."""
+    inside a word wider than the row, onto lines indented to its label's column. The foot of 2.1.346's dialog
+    says what Enter does on the row selected: on its input row, that it submits (ASK_FOOTER_346_TYPED)."""
     field = input_row(screen)
 
     def row(line: str) -> str:
         match = _ROW.match(line)
         if match is None:
-            return line
+            return ASK_FOOTER_346_TYPED if line == ASK_FOOTER_346 and selected == field else line
         n, label = int(match[2]), match[3]
         if n == field and label == NO_LABEL:
             label = f"{NO_LABEL}, {draft}" if draft else NO_PLACEHOLDER if n == selected else NO_LABEL
@@ -329,12 +353,14 @@ def keys(text: str):
             i += 1
 
 
-def choose(screen: str, enters, shows=lambda draft: draft) -> tuple[int, str]:
+def choose(screen: str, enters, shows=lambda draft: draft, *, round_up: bool = False) -> tuple[int, str]:
     """The row and the draft on which Enter is pressed while `enters(row, draft)` takes it, the dialog `screen` drawn
     after each read, its marker starting on row 1 and its draft empty, the draft drawn as `shows` gives it. The
     printable keys build the draft while the selection is on the dialog's input row (`input_row`), where Backspace
     takes its last character; C-u clears it, as the router clears a draft that did not verify, and so does Esc,
-    whatever row is selected."""
+    whatever row is selected. The arrows move the marker a row and stop at the ends; with `round_up`, Up on the
+    first row takes it round to the last, as Claude Code 2.1.346's dialog does (the capture `up-on-first`), while
+    Down on the last still leaves it there (`single-typed-down`)."""
     decode = codecs.getincrementaldecoder("utf-8")(errors="replace").decode
     rows, field = len(labels(screen)), input_row(screen)
     selected, draft = 1, ""
@@ -345,7 +371,7 @@ def choose(screen: str, enters, shows=lambda draft: draft) -> tuple[int, str]:
             raise SystemExit(0)
         for key in keys(decode(data)):
             if key in ("Up", "Down"):
-                selected = min(max(selected + (1 if key == "Down" else -1), 1), rows)
+                selected = moved(selected, key, rows, round_up)
             elif key in ("Esc", CLEAR):
                 draft = ""
             elif key == "\r":
@@ -355,6 +381,14 @@ def choose(screen: str, enters, shows=lambda draft: draft) -> tuple[int, str]:
                 draft = draft[:-1]
             elif selected == field and key.isprintable():
                 draft += key
+
+
+def moved(selected: int, key: str, rows: int, round_up: bool = False) -> int:
+    """Where the arrow `key`, `Up` or `Down`, takes the marker from row `selected` of a dialog of `rows` rows: a
+    row, stopping at the ends; but with `round_up`, from the first row Up goes round to the last (`choose`)."""
+    if round_up and key == "Up" and selected == 1:
+        return rows
+    return min(max(selected + (1 if key == "Down" else -1), 1), rows)
 
 
 def mangled(state: Path):
@@ -481,8 +515,9 @@ def ask(state: Path, title: str, layout: str = LAYOUT_329) -> None:
     of what was taken, and no annotations, as Claude Code writes them. Claude then says the label's line of
     ASK_REPLIES, or ASK_REPLY. Enter on Chat about this answers MENU_CLARIFY, with no `toolUseResult`, and Claude
     asks ASK_CLARIFY_REPLY. With `layout` LAYOUT_346 the dialog is drawn as Claude Code 2.1.346 draws it, which has
-    no Chat about this: its last row is the one that takes text, where Down leaves the marker, as a capture has
-    it."""
+    no Chat about this: its last row is the one that takes text, where Down leaves the marker, and to which Up
+    takes it round from the first row, as the captures have it. The label taken is the call's own, whole, also
+    where the dialog draws it on two lines."""
     row = _row(state, title)
     asked = open_ask(Path(row["transcript_path"]))
     if asked is None:
@@ -494,10 +529,11 @@ def ask(state: Path, title: str, layout: str = LAYOUT_329) -> None:
     tty.setraw(0)
     draft_row = input_row(screen)
     chat_row = None if layout == LAYOUT_346 else max(labels(screen))
-    selected, draft = choose(screen, lambda n, typed: n != draft_row or typed, mangled(state))
+    selected, draft = choose(screen, lambda n, typed: n != draft_row or typed, mangled(state),
+                             round_up=layout == LAYOUT_346)
     if selected == chat_row:
         return composer(_answer(state, title, MENU_CLARIFY, reply=ASK_CLARIFY_REPLY))
-    chosen = draft if selected == draft_row else labels(screen)[selected]
+    chosen = draft if selected == draft_row else question["options"][selected - 1]["label"]
     asks = question["question"]
     composer(_answer(state, title, f'User has answered your questions: "{asks}"="{chosen}". You can now continue '
                                    "with the user's answers in mind.",

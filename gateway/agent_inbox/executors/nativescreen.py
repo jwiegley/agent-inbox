@@ -22,7 +22,8 @@ transcript does hold:
 
 What is weaker here than for a call that the transcript holds: the words are a terminal's drawing, so a wrapped
 line's spacing is inferred and a label long enough to wrap cannot be told from a description, which the script's
-code is the second witness against; there is no call id before the answer, so a dialog is known by its script and
+code is the second witness against (in Claude Code 2.1.346's layout such a dialog is refused before it comes here,
+`screen-unfit`, CC-193); there is no call id before the answer, so a dialog is known by its script and
 its place in it; and that a dialog is open at all is known from the screen. So this executor refuses what it
 cannot hold to both witnesses, and never types: a typed answer is not taken for such an item.
 

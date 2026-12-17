@@ -1100,9 +1100,14 @@ def dev_fleet_limit_menu(args: argparse.Namespace, cfg: Config) -> int:
                                                           "and a Submit"}),
          (("--choice-form",), {"action": "store_true", "help": "a form of two questions, the first of which takes "
                                                                "several options"}),
-         (("--fault",), {"choices": ("stuck", "dark"), "help": "with --choice or --choice-form: a pane that stops an "
-                                                               "answer after its first digit, by losing the next "
-                                                               "(stuck) or by drawing nothing more (dark)"}),
+         (("--choice-last",), {"action": "store_true", "help": "a form of two questions, the last of which takes "
+                                                               "several options"}),
+         (("--long",), {"action": "store_true", "help": "a question of two paragraphs whose first option's label is "
+                                                        "too long for its row"}),
+         (("--fault",), {"choices": ("stuck", "dark"), "help": "with --choice, --choice-form or --choice-last: a "
+                                                               "pane that stops an answer after its first digit, "
+                                                               "by losing the next (stuck) or by drawing nothing "
+                                                               "more (dark)"}),
          (("--layout",), {"choices": ("2.1.329", "2.1.346"), "help": "draw the dialog as that version of Claude "
                                                                      "Code draws it: 2.1.329's, which is drawn "
                                                                      "without this, or 2.1.346's (`Ask`, no "
@@ -1116,23 +1121,30 @@ def dev_fleet_own_call(args: argparse.Namespace, cfg: Config) -> int:
     Print `dev-approve: a fresh question is open` and return 0. With `--choice`, a question that takes several
     options, whose dialog has boxes (CC-179): print `dev-approve: a question of boxes is open`; with
     `--choice-form`, a form of two questions whose first takes several: print `dev-approve: a form with a step of
-    boxes is open`. With `--fault stuck` or `--fault dark` beside either, the pane stops an answer of boxes after
-    its first digit (`choicepanes.FAULTS`), for the cases of `boxes_left` and `box_unseen`, and the line ends
-    ` (fault: stuck)` or ` (fault: dark)`; without either it is refused, `dev-fleet own-call --fault goes with
-    --choice or --choice-form`. With `--layout 2.1.346` beside any form, the pane draws the dialog as Claude Code
-    2.1.346 draws it (`devfleet.panes.LAYOUTS`), and the line ends ` (layout: 2.1.346)`; with `--end` it is
-    refused, `dev-fleet own-call --layout goes with a question, not with --end`. With `--end`, take the session away
-    (`devfleet.fleet.end_own_call`), print `dev-approve: ended` and return 0. The two flags together are refused,
+    boxes is open`; with `--choice-last`, a form of two whose LAST takes several, whose row under the boxes Claude
+    Code 2.1.346 names `Next`: print `dev-approve: a form whose last step has boxes is open`; and with `--long`, a
+    question of two paragraphs whose first option's label is too long for its row: print `dev-approve: a question
+    with a long label is open`; it goes with `--layout 2.1.346` alone, the layout whose wrapping of a label was
+    captured, and is refused without. With `--fault stuck` or `--fault dark` beside a form with boxes, the pane stops an
+    answer of boxes after its first digit (`choicepanes.FAULTS`), for the cases of `boxes_left` and `box_unseen`,
+    and the line ends ` (fault: stuck)` or ` (fault: dark)`; without one it is refused, `dev-fleet own-call --fault
+    goes with --choice, --choice-form or --choice-last`. With `--layout 2.1.346` beside any form, the pane draws
+    the dialog as Claude Code 2.1.346 draws it (`devfleet.panes.LAYOUTS`), and the line ends ` (layout: 2.1.346)`;
+    with `--end` it is refused, `dev-fleet own-call --layout goes with a question, not with --end`. With `--end`,
+    take the session away (`devfleet.fleet.end_own_call`), print `dev-approve: ended` and return 0. The two flags
+    together are refused,
     `dev-fleet own-call takes --protected or --end, not both`, before anything is written, and so are any two of
-    the four, `dev-fleet own-call takes one of --protected, --choice, --choice-form and --end`; that and every
-    refusal of the fleet's is said on stderr with a return of 1."""
+    the six, `dev-fleet own-call takes one of --protected, --choice, --choice-form, --choice-last, --long and
+    --end`; that and every refusal of the fleet's is said on stderr with a return of 1."""
     def act() -> int:
+        boxes = {"choice": args.choice, "choice-form": args.choice_form, "choice-last": args.choice_last}
         if args.protected and args.end:
             raise fleet.FleetError("dev-fleet own-call takes --protected or --end, not both")
-        if args.protected + args.choice + args.choice_form + args.end > 1:
-            raise fleet.FleetError("dev-fleet own-call takes one of --protected, --choice, --choice-form and --end")
-        if args.fault is not None and not (args.choice or args.choice_form):
-            raise fleet.FleetError("dev-fleet own-call --fault goes with --choice or --choice-form")
+        if args.protected + sum(boxes.values()) + args.long + args.end > 1:
+            raise fleet.FleetError("dev-fleet own-call takes one of --protected, --choice, --choice-form, "
+                                   "--choice-last, --long and --end")
+        if args.fault is not None and not any(boxes.values()):
+            raise fleet.FleetError("dev-fleet own-call --fault goes with --choice, --choice-form or --choice-last")
         if args.layout is not None and args.end:
             raise fleet.FleetError("dev-fleet own-call --layout goes with a question, not with --end")
         drawn = "" if args.layout is None else f" (layout: {args.layout})"
@@ -1140,12 +1152,17 @@ def dev_fleet_own_call(args: argparse.Namespace, cfg: Config) -> int:
             fleet.end_own_call(cfg)
             print(f"{fleet.OWN_CALL.title}: ended")
             return 0
-        if args.choice or args.choice_form:
-            fleet.own_call(cfg, form="choice" if args.choice else "choice-form", fault=args.fault,
-                           layout=args.layout)
-            print(f"{fleet.OWN_CALL.title}: " + ("a question of boxes is open" if args.choice
-                                                else "a form with a step of boxes is open")
+        if any(boxes.values()):
+            form = next(name for name, asked in boxes.items() if asked)
+            fleet.own_call(cfg, form=form, fault=args.fault, layout=args.layout)
+            print(f"{fleet.OWN_CALL.title}: " + {"choice": "a question of boxes is open",
+                                                 "choice-form": "a form with a step of boxes is open",
+                                                 "choice-last": "a form whose last step has boxes is open"}[form]
                   + ("" if args.fault is None else f" (fault: {args.fault})") + drawn)
+            return 0
+        if args.long:
+            fleet.own_call(cfg, form="long", layout=args.layout)
+            print(f"{fleet.OWN_CALL.title}: a question with a long label is open{drawn}")
             return 0
         fleet.own_call(cfg, protected=args.protected, layout=args.layout)
         print(f"{fleet.OWN_CALL.title}: a fresh question is open{drawn}")

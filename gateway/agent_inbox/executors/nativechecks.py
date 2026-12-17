@@ -63,8 +63,9 @@ the answer is the order of the toggles, which is ascending, so the review and th
 options' order.
 
 `stands`, `check_all`, `to_action` and `still` serve a form's step too (`executors.nativeform`; C8.18), whose row is
-`Next`, or `Submit` at the form's last question (`claudebox.action_of`): Enter on either opens what follows, the next
-question or the review, and submits nothing.
+`Next`, or at the form's last question the word that the dialog's version has there, `Submit` until 2.1.336 and
+`Next` as 2.1.346 draws it (`claudebox.action_of`; the capture `form-last-multi-on-next` of 2026-12-16): Enter on
+either opens what follows, the next question or the review, and submits nothing.
 
 A label that holds a comma or a double quote stands as its JSON string in the review and in the result
 (`claudenative.joined`). A question with a label that holds a backslash, a line's end or white space at an end is
@@ -103,8 +104,8 @@ def _seen(screen: list[str] | None, asked: claudenative.Asked, index: int = 0) -
     """The dialog of boxes of the question `index` of `asked` that `screen`, a look's lines, shows whole (the
     module's step 2), or None with why it is not read as that: what `native.box_on` says of a look that shows
     no line of tabs, `other_box` for tabs or a question that are not this call's and for a row under the boxes
-    that is not the one this question's has (`claudebox.action_of`), and `typed_into` for a typed answer's row
-    that is checked or holds words."""
+    that is not the one this question's has in the dialog as it is drawn (`claudebox.action_of`), and
+    `typed_into` for a typed answer's row that is checked or holds words."""
     tabs, why = box_on(screen, claudebox.read_tabs)
     if tabs is None:
         return None, why
@@ -113,7 +114,7 @@ def _seen(screen: list[str] | None, asked: claudenative.Asked, index: int = 0) -
     unfit = claudebox.fits_checks(tabs.checks, asked.questions[index])
     if unfit is not None:
         return None, "typed_into" if unfit == "typed" else "other_box"
-    if tabs.checks.action != claudebox.action_of(asked.questions, index):
+    if tabs.checks.action != claudebox.action_of(asked.questions, index, tabs.checks):
         return None, "other_box"
     return tabs.checks, None
 
@@ -153,7 +154,9 @@ async def to_options(terminal: Terminal, asked: claudenative.Asked, index: int,
     a row a key, from `Chat about this` to the row with no number, from that to the typed answer's row, from that
     to the last option, as the captures show Up moving; after each the dialog must show the pointer on the row
     meant and no box checked, within LOOKS_MOST looks. Or stop: no digit is sent, and no box was checked by the
-    gateway (`arrow_stuck`, `arrow_sent`, `boxes_checked`)."""
+    gateway (`arrow_stuck`, `arrow_sent`, `boxes_checked`). No Up is sent while the pointer stands on an
+    option's row, the first among them, from which Up goes round to a row under the options (the captures of
+    2026-12-09, and `up-on-first` of 2026-12-16 for the dialog of one choice)."""
     rows = [len(checks.rows), checks.typed, claudebox.ACTION, checks.chat]
     while not _on_option(checks):
         to = rows[rows.index(checks.highlighted()) - 1]

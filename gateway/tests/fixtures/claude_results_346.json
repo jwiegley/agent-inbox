@@ -1,0 +1,116 @@
+{
+ "note": "AskUserQuestion results from mail-dev's scratch Claude Code 2.1.346 sessions of 2026-12-16 (innocuous words). The multi-select answer joins the labels in the order they were ticked (Footer was ticked first, by its digit, then Header by Space).",
+ "answered": [
+  {
+   "version": "2.1.346",
+   "tool_input": {
+    "questions": [
+     {
+      "question": "Which parts should the test page include?",
+      "header": "Parts",
+      "multiSelect": true,
+      "options": [
+       {
+        "label": "Header",
+        "description": "A title bar"
+       },
+       {
+        "label": "Footer",
+        "description": "Links and date"
+       },
+       {
+        "label": "Sidebar",
+        "description": "A menu on the left"
+       }
+      ]
+     }
+    ]
+   },
+   "is_error": null,
+   "content": "Your questions have been answered: \"Which parts should the test page include?\"=\"Footer, Header\". You can now continue with these answers in mind.",
+   "toolUseResult": {
+    "questions": [
+     {
+      "question": "Which parts should the test page include?",
+      "header": "Parts",
+      "options": [
+       {
+        "label": "Header",
+        "description": "A title bar"
+       },
+       {
+        "label": "Footer",
+        "description": "Links and date"
+       },
+       {
+        "label": "Sidebar",
+        "description": "A menu on the left"
+       }
+      ],
+      "multiSelect": true
+     }
+    ],
+    "answers": {
+     "Which parts should the test page include?": "Footer, Header"
+    },
+    "annotations": {}
+   }
+  }
+ ],
+ "rejected_by_esc": [
+  {
+   "version": "2.1.346",
+   "tool_input": {
+    "questions": [
+     {
+      "question": "We have two ways to finish the test page, and both keep the links that every reader of the series has come to rely on.\n\nWhich way should we take?",
+      "header": "Plan",
+      "multiSelect": false,
+      "options": [
+       {
+        "label": "Keep the old layout exactly as it stands today, with the footer that lists every earlier test page in the series",
+        "description": "The footer grows"
+       },
+       {
+        "label": "Replace it",
+        "description": "A clean start"
+       }
+      ]
+     }
+    ]
+   },
+   "is_error": true,
+   "content": "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). STOP what you are doing and wait for the user to tell you how to proceed.",
+   "toolUseResult": null
+  }
+ ],
+ "refused_previews": [
+  {
+   "version": "2.1.346",
+   "tool_input": {
+    "questions": [
+     {
+      "question": "Which code style should the test use?",
+      "header": "Style",
+      "multiSelect": false,
+      "options": [
+       {
+        "label": "Short",
+        "description": "One line",
+        "preview": "```\nx = 1\n```"
+       },
+       {
+        "label": "Long",
+        "description": "Three lines",
+        "preview": "```\nlet value = 1\nvalue += 1\nreturn value\n```"
+       }
+      ]
+     }
+    ]
+   },
+   "is_error": true,
+   "content": "InputValidationError: Only an option's label and description are shown here, not previews. Write what the user needs to compare in your reply or in the descriptions, then ask again with those two fields alone.",
+   "toolUseResult": null
+  }
+ ]
+}

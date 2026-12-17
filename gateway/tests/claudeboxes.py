@@ -163,11 +163,14 @@ EDIT_346 = " \u00b7 ctrl+g to edit in Emacsclient"  # in the foot while the poin
 
 
 def asked_lines_346(question: str, width: int) -> list[str]:
-    """The question's lines: one line as it is, or wrapped, each line behind the bar. Every line of the dialog
-    ends three columns before the pane's edge or sooner, by the captures `single-long`, `single-typed-long` and
-    `form-review-long` (`EDGE`)."""
-    lines = textwrap.wrap(question, width - EDGE - 4)
-    return [INDENT + lines[0]] if len(lines) == 1 else [INDENT + BAR + line for line in lines]
+    """The question's lines: one line as it is, or wrapped, each line behind the bar; and a question of several
+    paragraphs, each paragraph so, with a line that holds the bar alone between two of them (the capture
+    `paragraphs-long-label`). Every line of the dialog ends three columns before the pane's edge or sooner, by the
+    captures `single-long`, `single-typed-long` and `form-review-long` (`EDGE`)."""
+    lines: list[str] = []
+    for paragraph in question.split("\n\n"):
+        lines += ([""] if lines else []) + textwrap.wrap(paragraph, width - EDGE - 4)
+    return [INDENT + lines[0]] if len(lines) == 1 else [(INDENT + BAR + line).rstrip() for line in lines]
 
 
 def dialog_346(question: str, header: str, options: list[tuple[str, str | None]], *, pointer: int = 1,
@@ -177,13 +180,15 @@ def dialog_346(question: str, header: str, options: list[tuple[str, str | None]]
     under it; `typed` the words in that row; `form` for the tab of a dialog of several, whose foot names the
     arrows between tabs; and `taken` the option that a tab shown again was answered with, marked after its label.
     Words typed that are too long for the row are drawn wrapped under it as a description is (the capture
-    `single-typed-long`)."""
+    `single-typed-long`), and so is a label too long for it, its later lines set in exactly as the description
+    that follows them (the capture `paragraphs-long-label`)."""
     def row(number: int, label: str) -> str:
         return f"{INDENT}{POINTER if number == pointer else ' '} {number}. {label}"
 
     lines = [RULE * width, f"{INDENT}Ask \u00b7 {header}", "", *asked_lines_346(question, width)]
     for number, (label, description) in enumerate(options, 1):
-        lines.append(row(number, label + (f" {DONE}" if number == taken else "")))
+        first, *later = textwrap.wrap(label + (f" {DONE}" if number == taken else ""), width - EDGE - 7)
+        lines += [row(number, first), *(f"{INDENT}     {line}" for line in later)]
         lines += [f"{INDENT}     {line}" for line in textwrap.wrap(description or "", width - EDGE - 7)]
     own = len(options) + 1
     first, *more = textwrap.wrap(typed, width - EDGE - 7, drop_whitespace=True) or [FREEFORM_346]
