@@ -30,10 +30,15 @@
 // (src/core/net/listen.ts), and its line reads hidden throughout.
 //
 // The file allows the worker: a notification is raised through the page's
-// registration. What it types and leaves, in a project: five operations,
-// `> Keep` three times in dev-prose's pane and twice in dev-positron's, each
-// the answer to a poll that a test declared; three devices paired, each
+// registration. What it types and leaves, in a project: seven operations,
+// `> Keep` four times in dev-prose's pane and three times in dev-positron's,
+// each the answer to a poll that a test declared; four devices paired, each
 // revoked with its profile; no declared question standing.
+//
+// And, since the audit of 2026-12-16 (finding 3), what a page loaded anew
+// does with what an earlier page raised: a notification of a session's
+// words under the tag of a row that is a Positron one now goes, and one of
+// the two fixed lines stands (the file's last case).
 import type { Page } from "@playwright/test";
 import { expect, LIVE_WAIT_MS, paced, pairIn, test } from "./fixtures";
 import { answered, declaredPoll, keepRecorded, openSettings, PROSE, takeSettingsReports, toTheStream } from "./support/appPage";
@@ -304,6 +309,114 @@ test("aHiddenPageIsToldOfTheRowsThatComeAndRaisesNothingAnewWhenItIsShownAgain",
   expect(await standing(notes, page, 0)).toEqual([]);
   await option(page, "A").click();
   await expect.poll(() => seen.responses("POST", answerPath(positron)).map((answer) => answer.status), { timeout: WRITE_WAIT_MS }).toEqual([202]);
+  await typedOnce("dev-positron", typedPositron, KEPT);
+  await takeSettingsReports(guard, browserName, 1);
+});
+
+// The audit of 2026-12-16, finding 3 (C1.6; src/core/notifyHere.ts, "Taken away"; `#takeStock`). A page's own notification of a personal
+// item says its session's title and its question's line, and a page holds no memory of what the page before it raised, nor of the words:
+// until that audit, a card raised with a session's words for an item that had turned Positron since, and was a row still, stood through a
+// reload. First the page is loaded anew with what it raised itself: the personal row's card and the Positron row's two fixed lines both
+// stand, since neither holds a word that may not be shown. The fleet has no session that turns Positron in a run, so the card of an
+// earlier page that held the item as a personal one is the test's own: under the tag of the Positron row, in the place of the two fixed
+// lines, a notification of words the test made up is raised through the page's own registration, with the page's mark. Then the page is
+// loaded anew again: that card is gone, with no word of it left; the card of the personal row stands as it was; both rows are drawn; and
+// neither load raised anything. Both questions are answered, so that no declared question is left standing.
+
+// How long a page that is live and under its worker is given to have looked over what stands raised, where the test expects it to close nothing.
+const STOCK_WAIT_MS = 3_000;
+// The words of the card the test raises in an earlier page's name: its own, and no session's.
+const EARLIER_TITLE = "a-title-from-before-the-turn", EARLIER_BODY = "A line asked before the turn, which no page may keep showing?";
+
+// In the page: a notification raised through the page's own registration, as a page raises its own (browserHere of src/ports.ts).
+async function raise(card: { title: string; body: string; tag: string; data: unknown }): Promise<void> {
+  const registration = await navigator.serviceWorker.getRegistration();
+  if (registration === undefined) throw new Error("the page has no registration to raise through");
+  await registration.showNotification(card.title, { body: card.body, tag: card.tag, data: card.data });
+}
+
+test("aPageLoadedAnewTakesAwayWhatAnEarlierPageRaisedUnderAPositronRowsTag", async ({ fresh, guard, browserName }, info) => {
+  test.setTimeout(420_000);
+  const phone = info.project.name.endsWith("-phone");
+  const seen = watch(fresh);
+  const { page, notes } = await paired(fresh, "notify-load");
+  await turnedOn(page);
+  expect(await notes.cards(page), "the notifications once the list is drawn").toEqual([]);
+
+  // He looks away. A personal question and a Positron one come: each raises its notification, the Positron one the two fixed lines.
+  await lookAway(page, true);
+  const typedPersonal = typedIn(PROSE);
+  const ask = "Does a personal row keep its notification through a reload, " + info.project.name + "?";
+  const personal = declaredPoll(ask);
+  const [card] = await standing(notes, page, 1);
+  if (card === undefined) throw new Error("no notification stands");
+  expect(card).toMatchObject({ title: PROSE, body: ask, tag: expect.stringMatching(TAG) });
+  const typedPositron = typedIn("dev-positron");
+  const positron = "ask:" + declare("dev-positron", ["--ask", "Keep the fixture shard through a reload?", ...KEEP_OR_NOT]);
+  scan();
+  const both = await standing(notes, page, 2);
+  const fixed = both.find((one) => one.tag !== card.tag);
+  if (fixed === undefined) throw new Error("the second notification has the first one's tag");
+  expect(fixed).toMatchObject({ title: FIXED_TITLE, body: POSITRON_ITEM, tag: expect.stringMatching(TAG), data: { path: "/item/" + fixed.tag, by: "page" } });
+  await expect(rowOf(page, personal)).toBeVisible({ timeout: ROW_WAIT_MS });
+  await expect(rowOf(page, positron)).toBeVisible({ timeout: ROW_WAIT_MS });
+
+  // The page is loaded anew with what it raised itself: both stand, the Positron row's two fixed lines among them, and nothing is raised.
+  const raisedFirst = notes.raises();
+  await paced(page);
+  await page.reload();
+  await live(page);
+  await expect(rowOf(page, personal)).toBeVisible({ timeout: ROW_WAIT_MS });
+  await expect(rowOf(page, positron)).toBeVisible({ timeout: ROW_WAIT_MS });
+  // The page has taken stock once hera is heard and its registration known: a moment is waited out, in which a closing would show.
+  await page.waitForTimeout(STOCK_WAIT_MS);
+  expect((await notes.cards(page)).map((one) => [one.title, one.body, one.tag]).sort(), "the notifications after a load of what the page raised itself")
+    .toEqual([[card.title, card.body, card.tag], [FIXED_TITLE, POSITRON_ITEM, fixed.tag]].sort());
+  expect(notes.raises(), "the notifications raised, by the first load").toBe(raisedFirst);
+
+  // What a page before this one raised while it held that item as a personal one: a card of a session's words under the item's own
+  // tag, with the page's mark. It takes the fixed card's place, as any notification of a tag takes the place of the one before it.
+  const earlier = { title: EARLIER_TITLE, body: EARLIER_BODY, tag: fixed.tag, data: { path: "/item/" + fixed.tag, by: "page" } };
+  await page.evaluate(raise, earlier);
+  await expect.poll(async () => (await notes.cards(page)).find((one) => one.tag === fixed.tag)?.body, { message: "the earlier page's card stands under the Positron row's tag", timeout: CARD_WAIT_MS })
+    .toBe(EARLIER_BODY);
+  expect(await notes.cards(page), "the notifications before the load").toHaveLength(2);
+  const raisedBefore = notes.raises();
+
+  // The page is loaded anew. It finds the item a Positron row: the card under its tag says other than the two fixed lines, and
+  // goes, and no word of it stands; the personal row's card is as it was; both rows are drawn; and the load raised nothing.
+  await paced(page);
+  await page.reload();
+  await live(page);
+  await expect(rowOf(page, personal)).toBeVisible({ timeout: ROW_WAIT_MS });
+  await expect(rowOf(page, positron)).toBeVisible({ timeout: ROW_WAIT_MS });
+  const left = await standing(notes, page, 1);
+  expect(left.map((one) => [one.title, one.body, one.tag]), "the notifications after the load").toEqual([[card.title, card.body, card.tag]]);
+  for (const word of [EARLIER_TITLE, EARLIER_BODY]) expect(JSON.stringify(await notes.cards(page)).includes(word), "a notification still holds: " + word).toBe(false);
+  expect(notes.raises(), "the notifications raised, by the load").toBe(raisedBefore);
+  expect(await block(page).count(), "Settings is not in front").toBe(0);
+
+  // Both questions are answered, so that no declared question is left standing: the personal one on its screen, and the Positron
+  // one from its row where a pointer rests on one, on a phone from its screen. Each notification goes with its row.
+  await open(page, rowOf(page, personal));
+  await option(page, "A").click();
+  await keepRecorded(page, typedPersonal, RECORDED_WAIT_MS);
+  await toTheStream(page);
+  await live(page);
+  const row = rowOf(page, positron);
+  await expect(row).toBeVisible({ timeout: ROW_WAIT_MS });
+  if (phone) {
+    await open(page, row);
+    await option(page, "A").click();
+  } else {
+    await expect(rowButton(row, "answer:A")).toBeVisible({ timeout: ROW_WAIT_MS });
+    await waitedOut(page, LIST_SETTLE_MS);
+    await row.hover();
+    await rowButton(row, "answer:A").click();
+    await expect(row).toHaveCount(0, { timeout: WRITE_WAIT_MS });
+  }
+  await expect.poll(() => seen.responses("POST", answerPath(positron)).map((answer) => answer.status), { timeout: WRITE_WAIT_MS }).toEqual([202]);
+  expect(await standing(notes, page, 0), "the notifications once both items are rows no more").toEqual([]);
   await typedOnce("dev-positron", typedPositron, KEPT);
   await takeSettingsReports(guard, browserName, 1);
 });

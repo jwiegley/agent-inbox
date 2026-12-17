@@ -10891,18 +10891,27 @@ asked of hera or of a push service, and the gateway is unchanged
   with nothing, and `heard` closed only what was a row no more: a card
   raised with a session's title and its question's line, for an item that
   had turned Positron since and was a row still, stood through the reload.
-  Now, until the page has heard hera with its rows drawn (`#settled`),
-  each telling closes the notification of every row it comes to hold as a
-  Positron one: in the page's first rows, or at the first sync, which is
-  where the item of a card a hidden page raised comes from, since a hidden
-  page writes to no cache. The page cannot tell a card of the two fixed
-  lines from one of a session's words, so a Positron row's goes either
-  way, and the row stands in the list. What is no row waits for hera's
-  word as before, since a cache may be behind her; a page first told its
-  rows while she is heard closes both kinds in that telling. Once settled,
-  only the turn it sees itself closes a Positron row's card, so that the
-  fixed card another tab raised a moment ago for a row that came is not
-  taken away.
+  Now a page that raises takes stock of what stands (`#takeStock`) until
+  it has heard hera with its rows drawn. Under the tag of each row it
+  comes to hold as a Positron one it looks once: a notification there
+  that says anything but the two fixed lines goes, and one of the two
+  fixed lines stands, whichever page raised it, so that a reload, or a
+  second tab that loads, costs him no notification. The port hands the
+  model what each standing notification says for that, its title and its
+  body (`closeWhere` of `browserHere`), and one of which the browser says
+  nothing is taken as one of words. The row is looked at wherever it
+  comes from, the page's first rows or its first sync, which is where the
+  item of a card that a hidden page raised comes from, since a hidden
+  page writes to no cache. And stock is taken as soon as the page may ask
+  the browser, not only at a telling of its rows: the page's start
+  registers its worker after the app has begun, so the first rows and
+  hera's first word can come while the model still reads `unsupported`,
+  and the page then takes stock as its registration is known (`look`),
+  as it does when the switch is turned on. What is no row waits for
+  hera's word as before, since a cache may be behind her; a page first
+  told its rows while she is heard closes both kinds in one asking. Once
+  it has taken stock with hera heard, the page asks the browser of a
+  Positron row only at a turn it sees itself.
 - *Several tabs.* Each tab decides by itself, by the lock above, and the
   tag makes one notification of what two raise; a tab that loads raises
   nothing for the rows it finds. A question of the lock that the browser
@@ -10916,6 +10925,7 @@ asked of hera or of a push service, and the gateway is unchanged
 | `theSwitchIsOffUntilHePressesItAsksFromThePressAndIsKeptForTheBrowser` | on a device of the test's own, under its worker: the block reads `off` under its label, with no line and nothing asked of the browser; his press asks the permission once, the block reads `on` and the store's `notify_here` is true; a reload reads it on; pressed again it is off and kept off; and, with the spy's permission denied, the block reads `blocked` under its line and a press leaves it so | every project (run 2026-12-14 in `chromium-desktop` and `webkit-phone`), and Firefox by `e2e/flicker/flicker.config.ts` (the denied half in the spy's engines alone) |
 | `aRowThatComesWhileHeIsAwayRaisesOneNotificationWhichGoesWhenItsItemIsOpenedOrLeaves` | the switch on: the rows found raise nothing; a poll declared while he looks at the page raises nothing, and neither does his answer to it; with the document saying it has no focus, a poll of `dev-prose` raises one notification, `dev-prose` over its ask, under a tag of 16 hex digits, its data the item's path and `by: "page"`, raised with `body`, `data` and `tag` alone, and hera's second word of it raises no other; a poll of `dev-positron` raises one more, `Agent inbox` over `Positron item`, which holds no word of its ask, its options or its session; a second tab that loads the list raises nothing; a press on the first (Chromium, through the worker's own listener) or its row opened shows its item and takes its notification away; the Positron one goes when its item is answered from its row, never opened (on a phone, from its screen); and nothing the page keeps holds a notification | every project (run 2026-12-14 in `chromium-desktop` and `webkit-phone`), and Firefox |
 | `aHiddenPageIsToldOfTheRowsThatComeAndRaisesNothingAnewWhenItIsShownAgain` | the switch on and the page told that it is hidden (`setVisibility`), its line reading `hidden` throughout: a poll of `dev-prose` raises its notification, and one of `dev-positron` the fixed one, with no word of it; hera's second word of each raises no other; the hidden page draws no row of either, and nothing it keeps holds the Positron ask or a notification; shown again it is live, draws both rows, and has raised two notifications and no third; each goes as its item is opened, and both are answered | every project (run 2026-12-14 in `chromium-desktop` and `webkit-phone`), and Firefox |
+| `aPageLoadedAnewTakesAwayWhatAnEarlierPageRaisedUnderAPositronRowsTag` | finding 3 of the audit of 2026-12-16, in a browser: the switch on and the page not looked at, a poll of `dev-prose` and one of `dev-positron` each raise their notification; the page loaded anew, both stand, the Positron row's two fixed lines among them, and nothing is raised; then a notification of words the test made up is raised through the page's own registration under the Positron row's tag, with the page's mark, as an earlier page that held the item as a personal one would have raised it; the page loaded anew again, that one is gone with no word of it left, the personal row's stands as it was, both rows are drawn and nothing was raised; both are answered. A first build of the fix, which looked at what stood only at a telling of the rows, failed this case in every engine it ran in: the page's registration is known after its first rows | every project, and Firefox by `e2e/flicker/flicker.config.ts` (run 2026-12-17) |
 
 What a browser's notifications are in those tests is
 `e2e/support/notifyHere.ts`'s to say. Neither headless Chromium nor

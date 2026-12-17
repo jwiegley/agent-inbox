@@ -120,14 +120,17 @@
 // still: what was raised with its session's title and its question's line
 // may not stand in what the system keeps from the turn on (C1.6). Each time hera is heard anew, those the page raised for items
 // that are rows no longer go too: a page loaded anew holds no memory of
-// what the page before it raised. Nor does it know with what words: so
-// until a page has heard hera with its rows drawn, the notification of each
-// row it comes to hold as a Positron one goes, at the telling that brings
-// it, whether the page's first rows hold it or its first sync does. The page
-// cannot tell one raised with a session's title and its question's line,
-// before the turn, from one of the two fixed lines, so both go (C1.6; the
-// audit of 2026-12-16, finding 3), and the row stands in the list all the
-// same. The one notification of a catch-up's many
+// what the page before it raised. Nor of the words it raised them with: so
+// until a page that raises has heard hera with its rows drawn, it looks at
+// what stands under the tag of each row it comes to hold as a Positron one,
+// as soon as it both holds the row and may ask the browser, whether its
+// first rows hold it or its first sync does, and whether its registration
+// is known before those rows or after them (`#takeStock`). A notification
+// there that says anything but the two fixed lines was raised with the
+// session's title and the question's line, before the item's turn, and goes
+// (C1.6; the audit of 2026-12-16, finding 3); one of the two fixed lines
+// stands, as it does when a second tab loads. The row is in the list either
+// way. The one notification of a catch-up's many
 // rows goes when he looks at a page of the Inbox, this one or another. And
 // turning the switch off takes away every one the page raised.
 //
@@ -167,8 +170,18 @@ export interface HerePort {
   watch(changed: () => void): () => void;
   // Raises `card` through the page's registration.
   show(card: HereCard): Promise<void>;
-  // Closes each notification the page raised (its data's mark) whose tag `gone` takes; a push's card is never closed.
-  closeWhere(gone: (tag: string) => boolean): Promise<void>;
+  // Closes each notification the page raised (its data's mark) that `gone` takes, by its tag and by what it says, its title and
+  // its body as the browser holds them (null where the browser says neither); a push's card is never closed.
+  closeWhere(gone: (tag: string, says: CardWords | null) => boolean): Promise<void>;
+}
+
+// What a notification that stands says: its title and its body.
+export interface CardWords { title: string; body: string }
+
+// Whether a notification that says `says` holds no word of any item: the two fixed lines a Positron item's is raised with
+// (`hereCard`). One whose words the browser does not give is taken as one that may hold some.
+function saysTheFixedLines(says: CardWords | null): boolean {
+  return says !== null && says.title === L.notificationTitle && says.body === L.positronItem;
 }
 
 // What Settings draws of the switch.
@@ -255,9 +268,10 @@ export class HereNotifier {
   // Ends the port's telling of a look that changed.
   #unwatch: () => void = () => undefined;
   #closed = false;
-  // Whether the page has heard hera with its rows drawn. Until then it has raised nothing itself, and whatever stands raised under an
-  // item's tag is an earlier page's, of words this page cannot know.
-  #settled = false;
+  // While it is no null, what stands raised may be an earlier page's, raised with words this page has no memory of: the page has not
+  // yet, while it raises, heard hera with its rows drawn. It holds the ids of the Positron rows under whose tag this page has
+  // looked since its load, each once. Null from the moment the page has taken stock with hera heard (`#takeStock`).
+  #earlier: Set<string> | null = new Set();
 
   constructor(deps: HereDeps) {
     this.#deps = deps;
@@ -326,6 +340,9 @@ export class HereNotifier {
     } catch (error) {
       this.#fault(error);
     }
+    // The page may raise only now, its registration known a moment after its first rows or the switch just turned on: what an
+    // earlier page raised is looked over here, where no telling of the rows may follow for a long while.
+    if (this.#earlier !== null && this.#raises()) this.#takeStock(new Set());
   }
 
   // Whether hera is heard, at each change of the engine's state, and of a
@@ -346,10 +363,10 @@ export class HereNotifier {
     const gathered = this.#gathered;
     this.#gathered = null;
     const rows = this.#rows;
-    if (rows === null) return;
-    this.#settled = true;
-    if (!this.#raises()) return;
-    this.#closeAllButRows(rows);
+    if (rows === null || !this.#raises()) return;
+    // Heard for the first time while it raises, the page takes stock of what an earlier page raised, which closes these too.
+    if (this.#earlier !== null) this.#takeStock(new Set());
+    else this.#closeAllButRows(rows);
     if (gathered !== null && gathered.size > 0) this.#raiseRows(gathered, true);
   }
 
@@ -390,9 +407,6 @@ export class HereNotifier {
     for (const item of rows) next.set(item.id, { tag: item.tag, positron: item.positron });
     this.#rows = next;
     this.#latest = rows;
-    // Whether what stands raised may still be an earlier page's: the page has not heard hera with its rows drawn before this telling.
-    const unsettled = !this.#settled;
-    if (this.#live) this.#settled = true;
     if (!this.#raises()) {
       // The switch reads on and the page raises nothing: the permission was withdrawn in the browser since. The view says so from
       // here, by which a hidden page that listens for its notifications alone stops listening (the app's `#listen`).
@@ -408,12 +422,9 @@ export class HereNotifier {
       const held = next.get(id);
       if (held === undefined || (held.positron && !row.positron)) gone.add(row.tag);
     }
-    // And what an earlier page raised for a row this page comes to hold as a Positron one, in its first rows or at a later telling
-    // before hera is heard: the page that raised it may have held the item as a personal one, and this page has no memory of that turn.
-    if (unsettled) for (const [id, row] of next) if (row.positron && was?.get(id)?.positron !== true) gone.add(row.tag);
-    // A page first told its rows while hera is heard takes away, besides, what `heard` would have: it was told of no rows then.
-    if (was === null && this.#live) this.#closeAllButRows(next);
-    if (gone.size > 0) this.#close((tag) => gone.has(tag));
+    // And what an earlier page raised, while this page may still find such: with what the rows themselves say is gone.
+    if (this.#earlier !== null) this.#takeStock(gone);
+    else if (gone.size > 0) this.#close((tag) => gone.has(tag));
     // The first rows are what the page found at its load, and raise nothing.
     if (was === null) return;
 
@@ -425,6 +436,36 @@ export class HereNotifier {
       return;
     }
     this.#raiseRows(new Set(came), false);
+  }
+
+  // Takes stock of what an earlier page raised (C1.6; the audit of 2026-12-16, finding 3), with the tags in `gone`, which the
+  // caller found gone by the rows themselves. It is called only while the page raises, and may still find such notifications
+  // (`#earlier`): at each telling of the rows, when hera is heard, and when the page comes to raise (`look`).
+  //
+  // A page loaded anew holds no memory of what the page before it raised, nor of the words. Under the tag of each row that is a
+  // Positron one now it looks once: a notification there that says anything but the two fixed lines was raised with the session's
+  // title and the question's line, before the item's turn, and goes; one of the fixed lines holds no word of the item and stands,
+  // whichever page raised it. What stands for an item that is no row goes once hera is heard, and not before, since a cache may be
+  // behind her; and from then on the page has taken stock for good, and asks the browser of a Positron row only at a turn it sees
+  // itself.
+  #takeStock(gone: Set<string>): void {
+    const earlier = this.#earlier, rows = this.#rows;
+    if (earlier === null || rows === null) return;
+    // The tags to look under: of the Positron rows not looked at yet.
+    const worded = new Set<string>();
+    for (const [id, row] of rows) {
+      if (!row.positron || earlier.has(id)) continue;
+      earlier.add(id);
+      worded.add(row.tag);
+    }
+    const taken = (tag: string, says: CardWords | null): boolean => gone.has(tag) || (worded.has(tag) && !saysTheFixedLines(says));
+    if (!this.#live) {
+      if (gone.size > 0 || worded.size > 0) this.#close(taken);
+      return;
+    }
+    this.#earlier = null;
+    const tags = new Set([...rows.values()].map((row) => row.tag));
+    this.#close((tag, says) => tag !== CAUGHT_UP_TAG && (taken(tag, says) || !tags.has(tag)));
   }
 
   // Takes away each notification the page raised for an item that is none of `rows`: never the one of a catch-up's many rows, which is no item's.
@@ -557,7 +598,7 @@ export class HereNotifier {
     }
   }
 
-  #close(gone: (tag: string) => boolean): void {
+  #close(gone: (tag: string, says: CardWords | null) => boolean): void {
     try {
       this.#deps.port.closeWhere(gone).catch((error: unknown) => this.#fault(error));
     } catch (error) {
