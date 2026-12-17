@@ -222,8 +222,8 @@ async def _claude_reach(ctx: Context, session: Session, destination: str | None,
     the dialog of one question (`nativetext`'s step 3; `native.walk`); the row that the pointer stood on is
     returned. Or stop `not_sent`, with nothing typed."""
     box = seen.box
-    await native.walk(terminal, asked.questions[index], box.typed, box.highlighted(),
-                      lambda lines: _claude_tab(lines, asked, index))
+    await nativetext.claude_to_typed(terminal, asked.questions[index], box,
+                                     lambda lines: _claude_tab(lines, asked, index))
     return box.highlighted()
 
 

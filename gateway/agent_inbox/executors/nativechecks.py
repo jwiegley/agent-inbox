@@ -39,7 +39,11 @@ Under the session's lock, as every answer of the native executor's (`executors.n
 7. **The pointer is brought to the row `Submit`** by Down, a row a key, each seen to land with the boxes as they
    were (`to_action`). **The record is read again**: pending still. Then Enter.
 8. **The review must stand** with this question, the labels chosen joined by `, ` in their order, and the
-   pointer on `Submit answers` (`_reviewed`). The record is read once more, and then Enter.
+   pointer on `Submit answers` (`_reviewed`). The record is read once more, and then Enter. **As Claude Code
+   2.1.346 draws it** (2026-12-16) the dialog of one such question has no review: the Enter of step 7, on
+   `Submit`, answers the call at once (`claudebox.Checks.submits`), so this step falls away there. What it
+   proved is proved before that Enter: every look of step 7 showed exactly the chosen boxes checked, the last
+   with the pointer on `Submit`, and the record was read after it.
 9. **The record's result confirms it, and nothing else does**: the call's result must hold this question alone
    with exactly that string, and no error. That is `recorded`, the item `answered`. Any other, or none in time:
    `uncertain`.
@@ -74,7 +78,7 @@ from dataclasses import dataclass
 from agent_inbox.context import Context
 from agent_inbox.executors import claudebox, native
 from agent_inbox.executors.native import _GONE, _NOT_SENT, _UNCERTAIN, LOOKS_MOST, Terminal, _Stop, box_on, read_now
-from agent_inbox.executors.pibox import OPENING_MOST, squeezed
+from agent_inbox.executors.pibox import squeezed
 from agent_inbox.logrule import log_event
 from agent_inbox.model import SELECT_MANY
 from agent_inbox.readers import claudenative
@@ -279,12 +283,11 @@ async def _reviewed(terminal: Terminal, asked: claudenative.Asked, answer: str) 
     where the last look could not be read as the line of tabs at all, so that what the Enter did is not known;
     and the stop where it shows the review otherwise, or the dialog still."""
     question, tabs = asked.questions[0], None
-    opening = squeezed(question.question or "")[:OPENING_MOST]
     for _ in range(LOOKS_MOST):
         await asyncio.sleep(native.SETTLE_S)
         tabs, _ = box_on(await terminal.look(), claudebox.read_tabs)
         if tabs is not None and tabs.review is not None and claudebox.headed(tabs, asked.questions) \
-                and len(tabs.review) == 1 and tabs.review[0][0].startswith(opening) \
+                and len(tabs.review) == 1 and claudebox.asks(tabs, 0, question) \
                 and tabs.review[0][1] == squeezed(answer) and tabs.submit == 1:
             return True
     if tabs is None:
@@ -328,12 +331,14 @@ async def send_choices(ctx: Context, item: dict, answer: dict, session: Session,
                 raise _Stop(_NOT_SENT, "unbegun")
             called = True
             checks = await check_all(terminal, asked, 0, wanted, sent, checks)
-            await to_action(terminal, asked, 0, checks, wanted, sent)
+            checks = await to_action(terminal, asked, 0, checks, wanted, sent)
             await still(ctx, session, destination, asked)
             await terminal.enter()  # on `Submit`, seen under the pointer: it opens the review and submits nothing
             said = claudebox.joined(asked.questions[0].options[number - 1][0] for number in wanted)
             outcome = _UNCERTAIN
-            if await _reviewed(terminal, asked, said):
+            if checks.submits:  # but as 2.1.346 draws the dialog that Enter answered the call: no review follows
+                outcome = await native._confirmed(ctx, session, destination, asked, said, _said)
+            elif await _reviewed(terminal, asked, said):
                 await still(ctx, session, destination, asked)
                 await terminal.enter()
                 outcome = await native._confirmed(ctx, session, destination, asked, said, _said)

@@ -3,8 +3,8 @@ the answer to a session's own question of one, typed into the question's box by 
 
 The item's Reply is enabled, via `native-text`, where the inbox answers the call and its box has the row of a typed
 answer (`shape.piask.shape_native`): Claude Code's dialog of one question, `Type something.`, the row after the last
-option, and pi-ask-user's box with options, whose last row it is. The dialog of a question whose options have
-previews has no such row. The Reply is C3.3's own call, held, signed and undone as any; its text is the line as John
+option (`Type something else` as 2.1.346 draws it), and pi-ask-user's box with options, whose last row it is. The
+dialog of a question whose options have previews has no such row. The Reply is C3.3's own call, held, signed and undone as any; its text is the line as John
 wrote it, or it is refused there (`sanitize.exact_line`). When its hold falls due, under the session's lock, the
 steps are the native executor's (`executors.native`), with these for the text:
 
@@ -13,7 +13,8 @@ steps are the native executor's (`executors.native`), with these for the text:
    a row, or an editor, that already holds words gets no key at all (`typed_into`).
 3. **The typed answer's row is reached by keys that submit nothing, and seen.** In Claude Code's dialog the
    pointer is walked there by Down, a row a key, as to an option; where it stands there already, Down and Up, so
-   that it is seen to move. In pi-ask-user's box the pointer is put on option 1 by its digit, as an option is
+   that it is seen to move, or, where the row is the dialog's last, as Claude Code 2.1.346 draws it, Up and Down
+   (`claude_to_typed`). In pi-ask-user's box the pointer is put on option 1 by its digit, as an option is
    chosen, and one Up, which wraps to the list's last row, is seen to bring it to `Type something.`; Enter there
    opens the `Custom response` editor and submits nothing, and the editor must be seen open and empty
    (`no_editor` where it is not, and `uncertain` where the record then holds a result of the call). An editor that
@@ -115,8 +116,20 @@ async def _claude_reach(terminal: Terminal, asked: claudenative.Asked, screen: l
         raise _Stop(_NOT_SENT, "at_terminal")
     if box.typed_text is not None:
         raise _Stop(_NOT_SENT, "typed_into")
-    await native.walk(terminal, asked.questions[0], box.typed, box.highlighted(), claudebox.read_box)
+    await claude_to_typed(terminal, asked.questions[0], box, claudebox.read_box)
     return box.highlighted()
+
+
+async def claude_to_typed(terminal: Terminal, question: claudenative.Question, box: claudebox.Box, read) -> None:
+    """Bring the pointer of Claude Code's dialog `box`, of `question`, which `read` reads of a screen's lines, to
+    its typed answer's row, and see it move there (`native.walk`). Where it stands on that row already and the
+    row is the dialog's last, as Claude Code 2.1.346 draws it with no `Chat about this` under it (`Box.chat` None;
+    a capture of 2026-12-16 shows Down there leaving the pointer where it is), it is seen to move by Up to the row
+    over it, an option's, and then Down. Or stop `not_sent` (`native._step`)."""
+    stood = box.highlighted()
+    if stood == box.typed and box.chat is None:
+        stood = await native._step(terminal, question, "Up", box.typed - 1, read)
+    await native.walk(terminal, question, box.typed, stood, read)
 
 
 def _claude_holds(screen: list[str] | None, asked: claudenative.Asked) -> str | None:
