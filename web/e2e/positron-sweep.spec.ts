@@ -34,7 +34,7 @@
 // it. It leaves dev-menu at its open menu, and nothing held and nothing
 // waiting.
 import type { Page, Route } from "@playwright/test";
-import { expect, LIVE_WAIT_MS, paced, takeLines, test } from "./fixtures";
+import { cutByALoad, expect, LIVE_WAIT_MS, paced, takeLines, test } from "./fixtures";
 import { answered, listedChat, openSessionChat, ownDevice } from "./support/chat";
 import { readEnv } from "./support/env";
 import { openForm } from "./support/fleet";
@@ -184,4 +184,9 @@ test("aResyncKeepsAPersonalChatsWordsAndLeavesNoWordOfOneThatTurnedPositron", as
   expect(answered(seen), "the sends stayed cut off, and hera answered none").toEqual([]);
   expect(takeLines(guard, GONE_LINE), "the lines of the two 410s (" + browserName + ")").toBe(2);
   takeTheCut(guard, browserName);
+  // WebKit refuses a request that a page begins while a load of that page is under way, sends nothing, and writes a line that the guard
+  // keeps where the request is a write (fixtures.ts, CUT_BY_A_LOAD): a page that one of this case's loads leaves may begin one more send
+  // of the message that waits, which the case keeps cut off in any event. Those lines are taken, however many, and no other error is.
+  const others = guard.errors.filter((error) => cutByALoad(error)?.pathname.endsWith("/messages") !== true);
+  guard.errors.splice(0, guard.errors.length, ...others);
 });
