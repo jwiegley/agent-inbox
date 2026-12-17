@@ -69,7 +69,7 @@ from agent_inbox.audit import append_audit, audit_body
 from agent_inbox.clock import ts
 from agent_inbox.health import Notices
 from agent_inbox.lifecycle import SAID_SQL, counts
-from agent_inbox.logrule import Sha256, log_event
+from agent_inbox.logrule import ServiceWord, Sha256, log_event
 from agent_inbox.model import summary_tag
 from agent_inbox.notify import policy, pushcall, webpush
 from agent_inbox.notify.compose import compose_item, compose_replacement, compose_summary, encode, replacement_text
@@ -891,13 +891,18 @@ class PushSender:
         that is longer (`Answer.retry_after_s`, 0 for every other answer). The log line `push.post_failed` says the
         device, `host`, the host of its endpoint, what the row was, and the status, or for want of one the cause,
         with the error's class where there is one, and nothing else: no address, no token and no word of the
-        message. The audit says nothing of an attempt that failed."""
+        message. Beside a status it says `reason` too, only where the push service's answer gave its reason word
+        (`Answer.reason`; CC-201), which is declared to the logging rule as such a word (`logrule.ServiceWord`) and
+        is all of the answer's body that is ever said; the store keeps none of it. The audit says nothing of an
+        attempt that failed."""
         wait = RETRY_S[row["attempts"]] if row["attempts"] < len(RETRY_S) else RETRY_THEN_S
         with txn(self.ctx.db):
             self.ctx.db.execute("UPDATE push_queue SET attempts = attempts + 1, next_at = ?, "
                                 "first_failed_at = COALESCE(first_failed_at, ?) WHERE id = ?",
                                 (now + max(wait, answer.retry_after_s), now, row["id"]))
         said: dict[str, object] = {"cause": answer.cause} if answer.status is None else {"status": answer.status}
+        if answer.reason is not None:
+            said["reason"] = ServiceWord(answer.reason)
         if error is not None:
             said["error"] = type(error).__name__.lower()
         log_event("push.post_failed", device_id=row["device_id"], host=host, what=row["what"], **said)

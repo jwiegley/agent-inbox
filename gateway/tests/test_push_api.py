@@ -11,7 +11,7 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from agent_inbox.api import push as api_push
 from agent_inbox.api.app import build_app
 from agent_inbox.clock import ts
-from agent_inbox.logrule import Sha256, log_event, safe_value
+from agent_inbox.logrule import ServiceWord, Sha256, log_event, safe_value
 from agent_inbox.notify import push
 from agent_inbox.notify.pushcall import usable
 from agent_inbox.notify.webpush import b64u
@@ -330,6 +330,23 @@ def test_only_a_hash_that_its_caller_declares_is_logged_as_it_stands(caplog):
     line = json.loads(caplog.records[-1].getMessage())
     assert line["made"] == SHA and line["said"] == {"len": 64, "sha256": hashlib.sha256(SHA.encode()).hexdigest()}
     assert line["wrong"] == {"len": len(SECRET), "sha256": hashlib.sha256(SECRET.encode()).hexdigest()}
+
+
+def test_only_a_services_word_that_its_caller_declares_is_logged_as_it_stands(caplog):        # CC-201
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    long = "Az09_.-" * 9 + "A"                              # 64 characters
+    for word in ("BadJwtToken", "109", "0", "TooManyProviderTokenUpdates", "bad_jwt.token-1", long):
+        assert safe_value(ServiceWord(word))                # the caller's word, never the shape
+    assert not safe_value("BadJwtToken") and not safe_value("109") and not safe_value(long)
+    sentence = "Push the fix?"
+    for value in ("", long + "A", "Bad Jwt", "BadJwtToken ", "BadJwtToken\n", "Bad/Jwt", "Bad:Jwt", "B\u00e4d",
+                  sentence, SECRET + "/x"):
+        assert not safe_value(ServiceWord(value)) and not safe_value(value)    # declared, and no such word
+    log_event("check.done", made=ServiceWord("BadJwtToken"), said="BadJwtToken", wrong=ServiceWord(sentence))
+    line = json.loads(caplog.records[-1].getMessage())
+    assert line["made"] == "BadJwtToken"
+    assert line["said"] == {"len": 11, "sha256": hashlib.sha256(b"BadJwtToken").hexdigest()}
+    assert line["wrong"] == {"len": len(sentence), "sha256": hashlib.sha256(sentence.encode()).hexdigest()}
 
 
 def test_a_test_is_queued_for_the_asking_device_alone_once_a_minute(tmp_path):

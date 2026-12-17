@@ -201,7 +201,7 @@ AS_WRITTEN = ["push/x", "push/x?", "?", "a/../b/./c//d", "x?a=%2f&b=%41&c=++", "
               "x;p=1?a=b?c", "@evil.example/x", "/evil.example/x", ":80/x"]
 
 
-def test_the_address_is_posted_as_written_and_the_responses_body_is_never_read(monkeypatch):
+def test_the_address_is_posted_as_written_and_a_201s_body_is_never_read(monkeypatch):
     for name in ("HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"):     # a proxy of the environment, which no
         monkeypatch.setenv(name, f"http://127.0.0.1:{closed_port()}")       # call may go through: nothing is there
     for name in ("NO_PROXY", "no_proxy"):
@@ -272,3 +272,180 @@ def test_the_poster_answers_404_for_what_is_not_the_fakes_route_and_records_none
     assert [(call["token"], call["problem"]) for call in fakepush.calls(ctx.cfg)] == [("unknown", "token")]
     with pytest.raises(fakepush.FleetError, match="--env dev"):
         fakepush.poster(make_ctx(tmp_path / "prod").cfg, ctx.clock)
+
+
+# A refusal's reason word (CC-201): what `reason_of` takes of a body, what `answered` makes of it, and what `send`
+# reads of a response for it. Every service here is a fake on 127.0.0.1; no push service is called.
+
+APPLES = b'{"reason":"BadJwtToken"}'                        # Apple's form of a refusal's body
+MOZILLAS = (b'{"code":403,"errno":109,"error":"Forbidden","message":"Request did not validate '
+            b'invalid bearer token: Auth > 24 hours in the future"}')                        # autopush's form
+
+
+def padded(size, reason=b"BadJwtToken"):
+    """Apple's object with a second member that makes it `size` bytes, whole."""
+    head, tail = b'{"reason":"' + reason + b'","pad":"', b'"}'
+    return head + b"x" * (size - len(head) - len(tail)) + tail
+
+
+@pytest.mark.parametrize("body, reason", [
+    (APPLES, "BadJwtToken"), (MOZILLAS, "109"),
+    (b' {"errno": 109, "reason": "BadJwtToken"}\n', "BadJwtToken"),         # `reason` first, where both are there
+    (b'{"reason":"a"}', "a"), (b'{"reason":"' + b"Az09_.-" * 9 + b'A"}', "Az09_.-" * 9 + "A"),   # 1 and 64 characters
+    (b'{"errno":0}', "0"), (b'{"errno":9999}', "9999"),
+    (b'{"reason":"Bad Jwt Token","errno":109}', "109"),     # a `reason` out of its form leaves the `errno`
+    (b'{"reason":7,"errno":103}', "103"),
+    (padded(2048), "BadJwtToken"),                          # 2,048 bytes are read
+    (padded(2049), None),                                   # and one more is too long
+    (None, None), (b"", None), (b"Forbidden", None), (b"<html>BadJwtToken</html>", None),   # no JSON
+    (b'{"reason":"BadJwtToken"', None), (b'{"reason":"BadJwtToken"}{}', None),              # not one whole object
+    (b'[{"reason":"BadJwtToken"}]', None), (b'["BadJwtToken"]', None), (b'"BadJwtToken"', None),   # JSON of another kind
+    (b"109", None), (b"null", None), (b"true", None),
+    (b'{"error":{"reason":"BadJwtToken"}}', None), (b'{"Reason":"BadJwtToken","ERRNO":109}', None),
+    (b'{"reason":"Bad Jwt Token"}', None), (b'{"reason":"BadJwtToken "}', None),            # a space
+    (b'{"reason":"BadJwtToken\\n"}', None), (b'{"reason":"Bad/Jwt"}', None), (b'{"reason":"Bad:Jwt"}', None),
+    (b'{"reason":""}', None), (b'{"reason":"' + b"a" * 65 + b'"}', None),                   # none, and 65 characters
+    ('{"reason":"B\u00e4dJwtToken"}'.encode(), None), ('{"reason":"\uff22adJwtToken"}'.encode(), None),
+    (b'{"reason":null}', None), (b'{"reason":["BadJwtToken"]}', None), (b'{"reason":true}', None),
+    (b'{"errno":10000}', None), (b'{"errno":-1}', None), (b'{"errno":true}', None), (b'{"errno":109.0}', None),
+    (b'{"errno":"109"}', None), (b'{"errno":1e2}', None), (b'{"errno":' + b"9" * 400 + b"}", None),
+    (b'{"reason":"Bad\xffJwt"}', None),                                                     # no UTF-8
+    (APPLES.decode().encode("utf-16"), None), (b"\xef\xbb\xbf" + APPLES, None),             # UTF-16, and a mark
+    (b"[" * 2048, None), (b'{"a":' * 400 + b"1" + b"}" * 400, None)])                       # deeper than a parser goes
+def test_a_bodys_reason_is_one_word_by_a_fixed_rule_or_none(body, reason):
+    assert pushcall.reason_of(body) == reason
+    for status in (400, 403, 404, 410, 413, 429, 500, 301, 200):
+        answer = pushcall.answered(status, {}, body)
+        assert answer == pushcall.Answer(status, None, 0.0, reason)
+        assert (answer.accepted, answer.gone) == (False, status in (404, 410))               # as with no reason
+    assert pushcall.answered(201, {}, body) == pushcall.Answer(201)                         # an acceptance has none
+    assert pushcall.answered(429, {"Retry-After": "30"}, body) == pushcall.Answer(429, None, 30.0, reason)
+
+
+def test_an_answer_read_with_no_body_has_no_reason():
+    assert pushcall.Answer(403).reason is None and pushcall.Answer(None, "timeout").reason is None
+    assert pushcall.answered(403, {}) == pushcall.Answer(403) == pushcall.Answer(403, None, 0.0, None)
+
+
+def refusing(status, body, how="whole"):
+    """An app whose `/push/x` answers `status` with `body`: `whole`, with its length; in `pieces`, chunked and a
+    byte at a time; or as `gzip`, which the client inflates."""
+    async def take(request):
+        await request.read()
+        if how == "pieces":
+            response = web.StreamResponse(status=status)
+            await response.prepare(request)
+            for at in range(len(body)):
+                await response.write(body[at:at + 1])
+            await response.write_eof()
+            return response
+        response = web.Response(status=status, body=body, content_type="application/json")
+        if how == "gzip":
+            response.enable_compression(web.ContentCoding.gzip)
+        return response
+    app = web.Application()
+    app.router.add_post("/push/x", take)
+    return app
+
+
+@pytest.mark.parametrize("status, body, how, reason", [
+    (403, APPLES, "whole", "BadJwtToken"), (403, APPLES, "pieces", "BadJwtToken"), (403, APPLES, "gzip", "BadJwtToken"),
+    (403, MOZILLAS, "whole", "109"), (404, b'{"code":404,"errno":103}', "whole", "103"),
+    (410, b'{"reason":"Unregistered"}', "whole", "Unregistered"), (400, b'{"reason":"BadTopic"}', "pieces", "BadTopic"),
+    (301, APPLES, "whole", "BadJwtToken"), (200, APPLES, "whole", "BadJwtToken"),          # whatever is not 201
+    (403, padded(2048), "whole", "BadJwtToken"), (403, padded(2048), "pieces", "BadJwtToken"),
+    (403, padded(2049), "whole", None), (403, padded(2049), "pieces", None), (403, padded(70000), "whole", None),
+    (403, padded(70000), "gzip", None),                     # short on the wire, and too long once it is inflated
+    (403, b"", "whole", None), (403, b"Forbidden", "whole", None), (403, b"[" + APPLES + b"]", "whole", None),
+    (403, b'{"reason":"Bad Jwt Token"}', "whole", None), (403, b'{"reason":"' + b"a" * 65 + b'"}', "whole", None),
+    (201, APPLES, "whole", None)])
+def test_the_call_reads_a_refusals_reason_from_its_body_and_changes_nothing_else_of_the_answer(status, body, how, reason):
+    async def go():
+        async with TestServer(refusing(status, body, how)) as served:
+            return await pushcall.send(usable(f"http://127.0.0.1:{served.port}/push/x", "dev"), b"sealed", {})
+    answer = run(go())
+    assert answer == pushcall.Answer(status, None, 0.0, reason)
+    assert (answer.accepted, answer.gone) == (status == 201, status in (404, 410))
+
+
+def test_a_201s_body_is_not_asked_for_and_any_other_answers_is_asked_for_once(monkeypatch):
+    asked, read = [], pushcall._body
+    async def noting(stream):
+        asked.append(await read(stream))
+        return asked[-1]
+    monkeypatch.setattr(pushcall, "_body", noting)
+    async def go(status):
+        async with TestServer(refusing(status, APPLES)) as served:
+            return await pushcall.send(usable(f"http://127.0.0.1:{served.port}/push/x", "dev"), b"sealed", {})
+    assert run(go(201)) == pushcall.Answer(201) and asked == []
+    assert run(go(403)) == pushcall.Answer(403, None, 0.0, "BadJwtToken") and asked == [APPLES]
+
+
+class Endless:
+    """A body that never ends and never waits: each read gives all that it was asked for, and `given` counts it."""
+
+    def __init__(self):
+        self.given = 0
+
+    async def read(self, most):
+        if self.given > 1_000_000:                          # a reader with no bound of its own is stopped here
+            raise RuntimeError("read without a bound")
+        self.given += most
+        return b" " * most
+
+
+def test_at_most_one_byte_over_the_bound_is_ever_taken_from_a_body():
+    stream = Endless()
+    assert run(pushcall._body(stream)) is None and stream.given == pushcall.BODY_MOST + 1 == 2049
+
+
+async def late_service(first, then=b"", after=0.0):
+    """A server on a free port of 127.0.0.1 that speaks no HTTP of its own: it reads a request's head, writes
+    `first`, and `after` seconds later `then`, unless its caller has gone meanwhile; then it keeps the connection
+    until the caller ends it."""
+    async def serve(reader, writer):
+        await reader.readuntil(b"\r\n\r\n")
+        writer.write(first)
+        gone = asyncio.ensure_future(reader.read())         # the request's body, and then the caller's closing
+        await asyncio.wait([gone], timeout=after)
+        if then and not gone.done():
+            writer.write(then)
+        await gone
+        writer.close()
+    return await asyncio.start_server(serve, "127.0.0.1", 0)
+
+
+async def sent_to(server):
+    """The answer of one call to `server`, a raw service, which is closed after it."""
+    async with server:
+        return await pushcall.send(usable(f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}/push/x", "dev"),
+                                   b"", {})
+
+
+LATE = b"HTTP/1.1 403 Forbidden\r\nContent-Length: 24\r\n\r\n" + APPLES[:10]              # the head, and part of a body
+
+
+def test_a_body_that_does_not_end_within_its_bound_gives_no_reason_and_holds_the_call_no_longer(monkeypatch):
+    assert pushcall.BODY_TIMEOUT_S == 1.0 and pushcall.BODY_MOST == 2048
+    async def go(after):
+        return await sent_to(await late_service(LATE, APPLES[10:], after))
+    monkeypatch.setattr(pushcall, "BODY_TIMEOUT_S", 30.0)
+    assert run(go(0.05)) == pushcall.Answer(403, None, 0.0, "BadJwtToken")                 # in two parts, in time
+    monkeypatch.setattr(pushcall, "BODY_TIMEOUT_S", 0.2)
+    # The rest comes a second after the head, were anything still reading: the bound has passed by then, and the
+    # call has answered with its status and no reason. A reader with no bound would have the word.
+    assert run(go(1.0)) == pushcall.Answer(403)
+    async def never():
+        return await sent_to(await late_service(LATE))      # 24 bytes promised, and 10 of them ever sent
+    assert run(never()) == pushcall.Answer(403)
+    async def without_end():
+        return await sent_to(await late_service(b"HTTP/1.1 403 Forbidden\r\n\r\n" + b" " * 4096))   # no length, no end
+    assert run(without_end()) == pushcall.Answer(403)
+
+
+def test_the_calls_own_cap_ends_the_reading_of_a_body_too(monkeypatch):
+    monkeypatch.setattr(pushcall, "BODY_TIMEOUT_S", 30.0)   # a bound that would wait for the rest
+    monkeypatch.setattr(pushcall, "SEND_TIMEOUT_S", 1.0)
+    async def go():
+        return await sent_to(await late_service(LATE, APPLES[10:], 3.0))
+    assert run(go()) == pushcall.Answer(403)                # the status came in time, and stands

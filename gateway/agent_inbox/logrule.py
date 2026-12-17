@@ -24,6 +24,7 @@ _CODE = re.compile(r"[a-z][a-z0-9_.-]{0,39}")
 _LOGGABLE = (_CODE, *(pattern for pattern in ids.PATTERNS if pattern not in (ids.NONCE, ids.CHANNEL)),
              re.compile(r"[0-9a-f]{24}"))
 _SHA256 = re.compile(r"[0-9a-f]{64}")
+_SERVICE_WORD = re.compile(r"[A-Za-z0-9_.-]{1,64}")
 # What a stopped answer's line says of the last look that the answer had of its session's pane (CC-191;
 # `executors.native.looked`): `read`, the reader's verdict of that look, one word of READS; `cols` and `rows`, the
 # size of what it showed; `step`, the question of a form that the answer was at, from 1; and `blind`, whether the
@@ -70,11 +71,27 @@ class Sha256(str):
     __slots__ = ()
 
 
+class ServiceWord(str):
+    """The word by which an outside service that the gateway called names its own answer, a push service's reason
+    for a refusal (CC-201; `pushcall.reason_of`), which its caller hands to `log_event` so declared: a code of the
+    service's, in the service's own capitals, which a line holds as it stands, so that the line says `BadJwtToken`
+    as the service's documents do. As with `Sha256`, it is the caller's word that passes it and never the shape:
+    such a word that nobody declared is a word like any other, held to a code's lowercase and its 40 characters or
+    written by its length and SHA-256 (SEC-11). A value so declared that is not 1 to 64 characters of ASCII
+    letters, digits, `_`, `.` and `-` is held to the rule as if it were not declared, so no space and no sentence
+    passes by it. A caller declares only what a service that it called said of an answer, never a word of a
+    session's or a device's."""
+
+    __slots__ = ()
+
+
 def safe_value(value: object) -> bool:
     """True for a value that may be logged as it stands."""
     if value is None or isinstance(value, (bool, int)):
         return True
     if isinstance(value, Sha256) and _SHA256.fullmatch(value):
+        return True
+    if isinstance(value, ServiceWord) and _SERVICE_WORD.fullmatch(value):
         return True
     return isinstance(value, str) and any(pattern.fullmatch(value) for pattern in _LOGGABLE)
 

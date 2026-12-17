@@ -12,6 +12,7 @@ import sqlite3
 from types import SimpleNamespace
 
 import pytest
+from aiohttp import web
 from aiohttp.test_utils import TestServer
 
 from agent_inbox.api.reads import current_counts
@@ -462,6 +463,78 @@ def test_no_answer_is_an_attempt_not_accepted_and_the_log_says_its_cause(tmp_pat
     assert {key: value for key, value in failures(caplog)[0].items() if key not in ("at", "host")} == {
         "event": "push.post_failed", "device_id": mac, "what": "item", "cause": "timeout"}
     assert len(failures(caplog)) == 1
+
+
+def stored(ctx):
+    """Every row of every table of the store, as one text."""
+    names = [row[0] for row in ctx.db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
+    return repr([(name, tuple(row)) for name in names for row in ctx.db.execute(f'SELECT * FROM "{name}"')])
+
+
+def test_a_refusals_reason_word_is_on_its_log_line_and_nothing_more_of_its_body_is_said(tmp_path, caplog):   # CC-201
+    """The sender's own call (`pushcall.send`) against a service on 127.0.0.1 that refuses each message with 403 and
+    a body of its own: Apple's form, Mozilla's, a `reason` that is a sentence, and no JSON."""
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx, _, _ = push_ctx(tmp_path, browsers=0)
+    mac, item = enrol_web(ctx, 1, "Mac Safari"), poll(ctx)
+    sender = ctx.notifier.push = push.PushSender(ctx, ctx.vapid)           # with no `post`, as production's is made
+    bodies = [b'{"reason":"BadJwtToken","message":"Zebras cross the quay","errno":109}',
+              b'{"code":403,"errno":109,"error":"Forbidden","message":"Zebras cross the quay"}',
+              b'{"reason":"Zebras cross the quay"}', b"Zebras cross the quay: BadJwtToken"]
+
+    async def refuse(request):
+        await request.read()
+        return web.Response(status=403, body=bodies[len(refuse.seen)], content_type="application/json")
+    refuse.seen = []
+
+    async def noting(request, handler):
+        response = await handler(request)
+        refuse.seen.append(request.path)
+        return response
+
+    async def go():
+        app = web.Application(middlewares=[web.middleware(noting)])
+        app.router.add_post("/push/{token}", refuse)
+        async with TestServer(app) as served:
+            made = fakepush.new_subscription(ctx.cfg, port=served.port)
+            push.subscribe(ctx.db, mac, pushcall.usable(made["endpoint"], ctx.cfg.env), webpush.unb64u(made["p256dh"]),
+                           webpush.unb64u(made["auth"]), CTX_NOW)
+            with txn(ctx.db):
+                sender.enqueue(mac, item["tag"], "item", CTX_NOW, level="active")
+            accepted = []
+            for at in (0, 5, 15, 35):                       # C7.9's waits, which a reason changes nothing of
+                ctx.clock.t = CTX_NOW + at
+                accepted.append(await sender.pump(ctx.clock.now()))
+            return accepted
+
+    assert run(go()) == [0, 0, 0, 0] and len(refuse.seen) == 4
+    assert attempts(ctx, mac) == [("item", 4, CTX_NOW + 35 + 40, CTX_NOW)]
+    line = {"event": "push.post_failed", "device_id": mac, "what": "item", "status": 403,
+            "host": {"len": 9, "sha256": hashlib.sha256(b"127.0.0.1").hexdigest()}}
+    assert [{key: value for key, value in said.items() if key != "at"} for said in failures(caplog)] == [
+        {**line, "reason": "BadJwtToken"}, {**line, "reason": "109"}, line, line]         # the word, or no field
+    logged = "".join(r.getMessage() for r in caplog.records)
+    kept = stored(ctx) + json.dumps(ctx.notifier.health(ctx.clock.now())) + json.dumps(push.state_json(ctx.db, mac))
+    assert logged.count("BadJwtToken") == 1 and "push_queue" in kept
+    for hidden in ("Zebras", "quay", "Forbidden", "message", "errno", '"code"'):
+        assert hidden not in logged                         # nothing else of any body
+    for hidden in ("BadJwtToken", "Zebras", "quay", "Forbidden"):
+        assert hidden not in kept                           # and the store, health and the device's state hold none
+
+
+def test_a_reason_out_of_its_form_is_written_as_the_logging_rule_writes_any_word(tmp_path, caplog):          # CC-201
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx, _, (mac,) = push_ctx(tmp_path)
+    send(ctx, mac, poll(ctx)["tag"], level="active")
+
+    async def wordy(endpoint, body, headers):               # a `post` of another's making, held to no rule
+        return Answer(403, None, 0.0, "Zebras cross the quay")
+
+    ctx.notifier.push.post = wordy
+    assert pump_at(ctx, 0) == 0
+    (line,) = failures(caplog)
+    assert line["reason"] == {"len": 21, "sha256": hashlib.sha256(b"Zebras cross the quay").hexdigest()}
+    assert "Zebras" not in "".join(r.getMessage() for r in caplog.records)
 
 
 def test_an_acceptance_that_the_store_did_not_take_is_posted_again_after_the_wait(tmp_path, caplog, monkeypatch):

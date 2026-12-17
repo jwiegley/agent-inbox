@@ -15,10 +15,17 @@ capital or a final dot is what a crafted address is written for.
 came of it as an `Answer`, a status or the cause of none. It follows no redirect, since a push service's 3xx would
 name an address that no rule here has passed, and it is one attempt: whether another is made is the sender's.
 
+A push service says why it refused a message in the body of its answer, and `reason_of` takes one word of that, a
+code, by a fixed rule (CC-201): the little of an answer that is not 201 which `send` reads for it, at most
+`BODY_MOST` bytes in at most `BODY_TIMEOUT_S`, is dropped once the word is taken.
+
 The endpoint is a bearer address. Nothing here logs, a refusal holds its code alone, an `Endpoint` shows its host
-and its SHA-256 and never the address, and an `Answer` holds nothing of the address, the token or either body.
+and its SHA-256 and never the address, and an `Answer` holds nothing of the address, the token or the message, and
+of the response's body its reason word alone.
 """
+import asyncio
 import hashlib
+import json
 import re
 import ssl
 from collections.abc import Mapping
@@ -33,10 +40,13 @@ from agent_inbox.vocab import GatewayError
 ENDPOINT_MOST = 2048  # characters of an endpoint, the whole address
 PUSH_HOSTS = ("fcm.googleapis.com", "updates.push.services.mozilla.com")  # Google's and Mozilla's, each exactly
 PUSH_SUFFIXES = (".push.apple.com", ".notify.windows.com")  # Apple's and Microsoft's: a label, then one of these
-SEND_TIMEOUT_S = 10.0  # the whole of one call, from the connection to the response's headers
+SEND_TIMEOUT_S = 10.0  # the whole of one call, from the connection to the last that is read of the response
 TTL_S = 86400  # `TTL`: a push service keeps a message that it cannot deliver for a day, and then drops it
 RETRY_AFTER_MOST_S = 86400  # the most that a 429's `Retry-After` is taken for: a day
 URGENCIES = ("high", "low")  # `Urgency`'s two values here, of RFC 8030's four
+BODY_MOST = 2048  # bytes of the body of an answer that is not 201 which are read for its reason; a longer body gives none
+BODY_TIMEOUT_S = 1.0  # the whole of that reading, inside the call's own cap: a body that is slower gives none
+ERRNO_MOST = 9999  # the most that a body's `errno` may be
 
 _HOST_MOST = 253  # characters of a host name
 _PORT_MOST = 65535
@@ -50,6 +60,8 @@ _PUSH = re.compile(rf"(?P<origin>https://(?P<host>{_LABEL}(?:\.{_LABEL})*))/{_RE
 # The development fleet's fake push service: `http://127.0.0.1:<port>/` and the rest, the port with no leading zero.
 _FAKE = re.compile(rf"(?P<origin>http://(?P<host>127\.0\.0\.1):(?P<port>[1-9][0-9]{{0,4}}))/{_REST}")
 _SECONDS = re.compile(r"[0-9]+")  # `Retry-After` as whole seconds: digits and nothing else, so no sign and no date
+# A push service's reason word: 1 to 64 of ASCII letters, digits, `_`, `.` and `-`, so no space and no sentence.
+_REASON = re.compile(r"[A-Za-z0-9_.-]{1,64}")
 
 
 @dataclass(frozen=True)
@@ -114,11 +126,14 @@ def usable(text: object, env: str) -> Endpoint:
 class Answer:
     """What came of one call to a push service (`send`). `status` is the response's status, None where no response
     came; `cause` then says why, `timeout`, `connect` or `tls`, and is None beside a status; `retry_after_s` is the
-    seconds that a 429 asked for (`answered`), and 0 for every other answer."""
+    seconds that a 429 asked for (`answered`), and 0 for every other answer; `reason` is the push service's own
+    word for an answer that is not 201, where its body gave one (`reason_of`), a code that changes nothing of what
+    the answer is taken for, and None for every other."""
 
     status: int | None
     cause: str | None = None
     retry_after_s: float = 0.0
+    reason: str | None = None
 
     @property
     def accepted(self) -> bool:
@@ -131,16 +146,44 @@ class Answer:
         return self.status in (404, 410)
 
 
-def answered(status: int, headers: Mapping[str, str]) -> Answer:
-    """The `Answer` that a response of `status` with `headers` is. A 429's `Retry-After` is kept where it is whole
-    seconds, digits alone, and is `RETRY_AFTER_MOST_S` at most; an HTTP date, a sign, a fraction or anything else
-    is not read and counts 0, as does the header on any other status."""
+def reason_of(body: bytes | None) -> str | None:
+    """The reason word that `body`, the body of a push service's answer, gives, or None (CC-201). `body` is read
+    only where it is at most `BODY_MOST` bytes and, whole, one JSON object in UTF-8, and of that object two members
+    alone: `reason`, Apple's form, is the word where it is a string of 1 to 64 characters of `[A-Za-z0-9_.-]`, as
+    `BadJwtToken` is; else `errno`, the form of Mozilla's autopush, where it is an integer from 0 to `ERRNO_MOST`
+    and no boolean, as its decimal digits. Anything else gives None: no body, a longer one, one that is no JSON or
+    is JSON of another kind, a `reason` with a space or of 65 characters beside no such `errno`. Nothing else of
+    the body is returned or kept, so what comes of it is a code and never a sentence."""
+    if body is None or len(body) > BODY_MOST:
+        return None
+    try:
+        said = json.loads(body.decode("utf-8"))
+    except (ValueError, RecursionError):  # no UTF-8, no JSON, or brackets nested deeper than the parser goes
+        return None
+    if not isinstance(said, dict):
+        return None
+    reason, errno = said.get("reason"), said.get("errno")
+    if isinstance(reason, str) and _REASON.fullmatch(reason) is not None:
+        return reason
+    if isinstance(errno, int) and not isinstance(errno, bool) and 0 <= errno <= ERRNO_MOST:
+        return str(errno)
+    return None
+
+
+def answered(status: int, headers: Mapping[str, str], body: bytes | None = None) -> Answer:
+    """The `Answer` that a response of `status` with `headers` is, `body` being what was read of its body, or None
+    where none was. A 429's `Retry-After` is kept where it is whole seconds, digits alone, and is
+    `RETRY_AFTER_MOST_S` at most; an HTTP date, a sign, a fraction or anything else is not read and counts 0, as
+    does the header on any other status. Its `reason` is the word that `body` gives (`reason_of`), for every status
+    but 201: an acceptance has none, whatever its body says."""
+    reason = None if status == 201 else reason_of(body)
     asked = headers.get("Retry-After") if status == 429 else None
     if asked is None or _SECONDS.fullmatch(asked) is None:
-        return Answer(status)
+        return Answer(status, None, 0.0, reason)
     digits = asked.lstrip("0")  # a run too long to be under the cap is never made a number
     over = len(digits) > len(str(RETRY_AFTER_MOST_S))
-    return Answer(status, None, float(RETRY_AFTER_MOST_S if over else min(int(digits or "0"), RETRY_AFTER_MOST_S)))
+    return Answer(status, None, float(RETRY_AFTER_MOST_S if over else min(int(digits or "0"), RETRY_AFTER_MOST_S)),
+                  reason)
 
 
 def headers_for(vapid: Vapid, endpoint: Endpoint, *, topic: str, urgency: str, now: float) -> dict[str, str]:
@@ -166,19 +209,41 @@ def _target(endpoint: Endpoint) -> yarl.URL:
                           path=endpoint.url.removeprefix(endpoint.audience), encoded=True)
 
 
+async def _body(stream: aiohttp.StreamReader) -> bytes | None:
+    """What `stream`, a response's body, holds, where it ends within `BODY_MOST` bytes and `BODY_TIMEOUT_S`; None
+    for a body that is longer, for one that has not ended when the time has passed, and for one whose reading
+    fails, the call's own cap passing first among the failures. So at most `BODY_MOST` + 1 bytes are ever taken
+    from it, and a body that never ends holds its caller for `BODY_TIMEOUT_S` and no longer. It raises nothing but
+    a cancellation."""
+    try:
+        async with asyncio.timeout(BODY_TIMEOUT_S):
+            held = b""
+            while len(held) <= BODY_MOST:
+                more = await stream.read(BODY_MOST + 1 - len(held))
+                if not more:
+                    return held
+                held += more
+    except Exception:  # the time passing, a connection that ends in mid-body, a body that is not as its headers said
+        pass
+    return None
+
+
 async def send(endpoint: Endpoint, body: bytes, headers: Mapping[str, str]) -> Answer:
     """One POST of `body` with `headers` to `endpoint`'s address as it is written, byte for byte, and what came of
     it. A response is its status, whatever it is (`answered`): a 3xx as any other, and its `Location` is never
-    followed. No response is its cause: `timeout`, where `SEND_TIMEOUT_S` passed first, the whole call's cap;
-    `tls`, a certificate that does not verify for the host or a failure of TLS; `connect`, anything else of the
-    connection or the exchange. The response's body is not read, no proxy of the environment is used, and the
-    session is the call's own, so no connection and no cookie outlives it. It raises nothing but a cancellation,
-    and logs nothing."""
+    followed. No response is its cause: `timeout`, where `SEND_TIMEOUT_S` passed before the response's headers, the
+    whole call's cap; `tls`, a certificate that does not verify for the host or a failure of TLS; `connect`,
+    anything else of the connection or the exchange. A 201's body is not read. The body of any other status is
+    read for its reason word alone (`_body`, `reason_of`): at most `BODY_MOST` bytes, in at most `BODY_TIMEOUT_S`
+    and never past the call's cap, and a body that cannot be read so changes nothing of the answer but that it has
+    no reason. No proxy of the environment is used, and the session is the call's own, so no connection and no
+    cookie outlives it. It raises nothing but a cancellation, and logs nothing."""
     try:
         timeout = aiohttp.ClientTimeout(total=SEND_TIMEOUT_S)
         async with aiohttp.ClientSession(timeout=timeout, trust_env=False) as session:
             async with session.post(_target(endpoint), data=body, headers=headers, allow_redirects=False) as response:
-                return answered(response.status, response.headers)
+                said = None if response.status == 201 else await _body(response.content)
+                return answered(response.status, response.headers, said)
     except TimeoutError:
         return Answer(None, "timeout")
     except (aiohttp.ClientSSLError, ssl.SSLError):
