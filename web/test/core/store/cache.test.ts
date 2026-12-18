@@ -261,7 +261,7 @@ describe("a write is one transaction (7.4)", () => {
 
   // A replacement's one transaction is over the outbox and the drafts too: it reads them for the items whose words they
   // hold and it did not bring (`owed`; C1.6, CC-195).
-  it("each write opens one transaction, over the store cache alone", async () => {
+  it("each write opens one transaction: a stand, a page, an event and a pruning over the store cache alone, a replacement over the outbox and the drafts too", async () => {
     const opened = vi.spyOn(db, "transaction");
     // The stand is one too: it reads the epoch and the cursor, and gives a store without an epoch its own.
     const stand = await cache.stand();
@@ -1072,9 +1072,13 @@ describe("a Positron snapshot's write sweeps its draft and its waiting messages 
     expect(await cache.item(CHAT)).toBeNull();
   });
 
-  // The pin of `each write opens one transaction, over the store cache alone` stands for every write that is
-  // handed no Positron snapshot; one that is handed one opens its one transaction over the three stores.
-  it("onlyAWriteHandedAPositronSnapshotOpensTheOutboxAndTheDrafts", async () => {
+  // The pin of `each write opens one transaction: a stand, a page, an event and a pruning over the store cache
+  // alone, a replacement over the outbox and the drafts too` stands for an event and a page that are handed no
+  // Positron snapshot; one that is handed one opens its one transaction over the three stores, as a replacement
+  // does whatever it is handed. (Until 2026-12-18 the two cases were titled `each write opens one transaction, over
+  // the store cache alone` and `onlyAWriteHandedAPositronSnapshotOpensTheOutboxAndTheDrafts`, neither of which had
+  // been true of a replacement since CC-195: audit-49, F5.)
+  it("anEventOrAPageHandedAPositronSnapshotOpensTheOutboxAndTheDraftsTooAsEveryReplacementDoes", async () => {
     await seed();
     const stand = await cache.stand();
     const opened = vi.spyOn(db, "transaction");
