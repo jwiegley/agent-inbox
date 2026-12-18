@@ -14,6 +14,7 @@ import { readText } from "../support/node";
 // reaches, and is brought back at any reading of it, as a browser's is at a layout.
 class ListStandIn {
   rows: [string, number][];
+  menuBottom: number | null = null;
   readonly written: string[] = [];
   #scrolled = 0;
   #held = 0;
@@ -74,7 +75,9 @@ class ListStandIn {
     const list = {
       querySelector: (selector: string): unknown => (selector === ":scope > .stream-held" ? room
         : selector === ":scope > .stream-list" ? { getBoundingClientRect: () => ({ top: page.#above - page.scrolled }),
-                                                   children: page.rows } : null),
+                                                   children: page.rows }
+        : selector === ":scope > .stream-tools > .menu" && page.menuBottom !== null
+          ? { getBoundingClientRect: () => ({ bottom: page.menuBottom }) } : null),
       // A row whose name begins `was ` is a row of what was, and no item's.
       querySelectorAll: (selector: string): unknown[] => (selector === "li[data-item]" ? page.rows.filter(([id]) => !id.startsWith("was ")).map(([id]) => ({ getAttribute: (name: string) => (name === "data-item" ? id : null) }))
         : selector === "li[data-was]" ? page.rows.filter(([id]) => id.startsWith("was ")) : []),
@@ -249,6 +252,17 @@ describe("the list keeps its extent", () => {
     afterDrawing(tools.list, true, true);
     expect(tools.held).toBeGreaterThan(0);
     expect(tools.scrolled).toBe(30);
+    // The menu can overhang the rows even after the tools' own box has left the viewport.
+    const menu = atItsEnd();
+    menu.menuBottom = 30;
+    expect(beforeRowsOfWhatWasLeave(menu.list, 0, true, 0)).toBe(true);
+    menu.rows = [];
+    afterDrawing(menu.list, true, true);
+    expect(menu.held).toBeGreaterThan(0);
+    expect(menu.scrolled).toBe(104);
+    menu.menuBottom = -1;
+    afterDrawing(menu.list, false, true);
+    expect(menu.held).toBe(0);
     // A trailing row can become stale and leave in the same taking, before the old DOM ever says data-was.
     const instant = atItsEnd();
     expect(beforeRowsOfWhatWasLeave(instant.list, 0, true)).toBe(true);

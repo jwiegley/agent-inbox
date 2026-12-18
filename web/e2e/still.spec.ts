@@ -881,8 +881,66 @@ test("aVisibleFilterControlStaysUnderTheRestingPointerWhenTheOnlyRowLeaves", asy
   await expect(poll).toHaveCount(0, { timeout: ROW_WAIT_MS + 30_000 });
   await expect(rows).toHaveCount(0);
   const observed = await point();
+  expect(observed.stood, "the watch began on filter Clear").toContain("filter-clear");
   expect([observed.changed, observed.replaced], "filter control under the pointer").toEqual([[], []]);
+  const extent = await scroller.evaluate((one) => ({ top: one.scrollTop, range: one.scrollHeight - one.clientHeight
+    - (one.querySelector(".stream-held")?.getBoundingClientRect().height ?? 0) }));
+  expect(extent.top).toBe(30);
+  expect(extent.range, "the unheld scroller would have clamped").toBeLessThan(extent.top);
   await takeSelectReports(guard, browserName, 1);
+});
+
+test("anOpenFilterMenuStaysUnderTheRestingPointerWhenTheLastRowsLeave", async ({ fresh, guard, browserName }, info) => {
+  test.skip(info.project.name.endsWith("-phone"), "the desktop projects: an overhanging filter menu");
+  test.setTimeout(240_000);
+  const { page } = await pairIn(fresh, uniqueName("still-empty-menu"));
+  await page.setViewportSize({ width: 1280, height: 270 });
+  await atTheList(page);
+  const asked = "ask:" + declare("dev-prose", ["--ask", "Does the open filter stay still? ".repeat(8), "--risky", ...KEEP_OR_NOT]);
+  const another = "ask:" + declare("dev-positron", ["--ask", "Does the filter remain steady? ".repeat(8), "--risky", ...KEEP_OR_NOT]);
+  scan();
+  const poll = rowOf(page, asked);
+  await expect(poll).toBeVisible({ timeout: ROW_WAIT_MS });
+  await page.getByTestId("filter-open").click();
+  await page.locator('[data-testid="filter-kind"][data-kind="poll"]').check();
+  await page.getByTestId("filter-risky").check();
+  await page.getByTestId("filter-done").click();
+  const rows = page.locator('[data-testid="stream"] [data-testid="row"]');
+  await expect(rows).toHaveCount(2);
+  await page.waitForTimeout(SECOND_WORD_MS);
+  await waitedOut(page, LIST_SETTLE_MS);
+  await page.getByTestId("filter-open").click();
+  const scroller = page.locator('[data-testid="stream"]').locator('xpath=ancestor::*[contains(concat(" ", normalize-space(@class), " "), " scroll ")][1]');
+  await scroller.evaluate((one) => { one.scrollTop = 160; });
+  const geometry = await scroller.evaluate((one) => {
+    const list = one.querySelector(".stream-list"), menu = one.querySelector(".stream-tools > .menu");
+    return { top: one.getBoundingClientRect().top, listTop: list?.getBoundingClientRect().top,
+             menuBottom: menu?.getBoundingClientRect().bottom, scroll: one.scrollTop };
+  });
+  expect(geometry.scroll).toBeGreaterThan(0);
+  expect(geometry.listTop).toBeLessThanOrEqual(geometry.top);
+  expect(geometry.menuBottom).toBeGreaterThan(geometry.top);
+  const done = page.getByTestId("filter-done");
+  await expect(done).toBeInViewport();
+  const bounds = await done.boundingBox();
+  if (bounds === null) throw new Error("filter Done has no box");
+  const x = bounds.x + bounds.width / 2, y = bounds.y + bounds.height / 2;
+  await page.mouse.move(x, y);
+  await waitedOut(page, LIST_SETTLE_MS);
+  const point = await watchPoint(page, x, y);
+  later("dev-prose", "Never mind.", { unposted: true });
+  later("dev-positron", "Never mind.", { unposted: true });
+  scan();
+  await expect(poll).toHaveCount(0, { timeout: ROW_WAIT_MS + 30_000 });
+  await expect(rowOf(page, another)).toHaveCount(0, { timeout: ROW_WAIT_MS + 30_000 });
+  const observed = await point();
+  expect(observed.stood, "the watch began on filter Done").toContain("filter-done");
+  expect([observed.changed, observed.replaced], "open filter under the pointer").toEqual([[], []]);
+  const extent = await scroller.evaluate((one) => ({ top: one.scrollTop, range: one.scrollHeight - one.clientHeight
+    - (one.querySelector(".stream-held")?.getBoundingClientRect().height ?? 0) }));
+  expect(extent.top).toBe(geometry.scroll);
+  expect(extent.range, "the unheld scroller would have clamped").toBeLessThan(geometry.scroll);
+  await takeSelectReports(guard, browserName, 2);
 });
 
 // The same rule on an item's own page (src/ui/item/Panel.tsx, `kept.seen`): an option he can see is never moved,

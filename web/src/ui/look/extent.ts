@@ -98,21 +98,21 @@ export function beforeHisRowLeaves(list: Element | null, leaves: (id: string) =>
   return parts.scroller.scrollHeight > 0;
 }
 
+// Empty rows protect nothing only once the tools above them and any open, overhanging filter menu are out of view.
+// A missing row list is not evidence that releasing the room is safe.
+function emptyCanRelease(list: Element, scroller: Element): boolean {
+  const rows = list.querySelector(":scope > .stream-list"), menu = list.querySelector(":scope > .stream-tools > .menu");
+  const top = scroller.getBoundingClientRect().top;
+  return rows !== null && rows.getBoundingClientRect().top <= top && (menu === null || menu.getBoundingClientRect().bottom <= top);
+}
+
 // The same hold for the rows of what was that a drawing takes out by itself: the run of them at the list's end
 // (core/stream/stable.ts, `trailed`), which go because nothing that can be pressed stands after them. Their going
 // moves no row after them; but a list scrolled near its end is shorter without them than where its scroller stands,
 // and the scroller brought back moves every row before them (read in webkit-phone, 2026-12-03: two rows of what was
 // gone four seconds after his answer, and every row over them 71 px lower). Called in the drawing, while the page
-// still holds the list as it was last drawn, with `stay`, how many rows of what was the drawing will show: where the
-// page holds more, or the taking reports a trailing removal made and taken out before it could be drawn as data-was, and the list is scrolled, the room is
-// made as tall as all the scroller holds. True is given back for afterDrawing, which settles it as for a row of his.
-// Empty rows protect nothing once the list's top has passed the viewport's top: the tools and filter above it
-// are then entirely out of view. A missing list is not evidence that releasing the room is safe.
-function emptyCanRelease(list: Element, scroller: Element): boolean {
-  const rows = list.querySelector(":scope > .stream-list");
-  return rows !== null && rows.getBoundingClientRect().top <= scroller.getBoundingClientRect().top;
-}
-
+// still holds it, with `stay`, how many rows of what was the drawing will show. A trailing removal can be made and
+// taken out before it is drawn as data-was. True is given back for afterDrawing to settle the room.
 export function beforeRowsOfWhatWasLeave(list: Element | null, stay: number, trailing = false,
                                          remaining = Infinity): boolean {
   const parts = partsOf(list);
