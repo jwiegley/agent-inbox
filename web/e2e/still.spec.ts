@@ -762,6 +762,15 @@ test("aTailTakenAtTheFootDoesNotMoveTheRestingControl", async ({ fresh }) => {
   const { page } = await pairIn(fresh, uniqueName("still-foot"));
   await page.setViewportSize({ width: 390, height: 450 });
   await atTheList(page);
+  const chat = chatRow(page, "dev-prose");
+  if (await chat.count() > 0) {
+    await openChat(page, "dev-prose");
+    const parked = page.waitForResponse((response) => response.url().includes("/v1/chats/") && response.url().endsWith("/done") && response.request().method() === "POST" && response.status() === 202, { timeout: WRITE_WAIT_MS });
+    await page.getByTestId("done-for-now").click();
+    await parked;
+    await atTheList(page);
+    await expect(chat).toHaveCount(0, { timeout: WRITE_WAIT_MS });
+  }
   const asked = "ask:" + declare("dev-prose", ["--ask", "Does the tail leave the scroller in place?", ...KEEP_OR_NOT]);
   scan();
   const poll = rowOf(page, asked);
@@ -772,9 +781,12 @@ test("aTailTakenAtTheFootDoesNotMoveTheRestingControl", async ({ fresh }) => {
   const menu = question(page, "dev-menu");
   await menu.scrollIntoViewIfNeeded();
   const scroller = page.locator('[data-testid="stream"]').locator('xpath=ancestor::*[contains(concat(" ", normalize-space(@class), " "), " scroll ")][1]');
-  await scroller.evaluate((one) => { one.scrollTop = 150; });
+  await scroller.evaluate((one) => { one.scrollTop = one.scrollHeight - one.clientHeight; });
   const before = await scroller.evaluate((one) => one.scrollTop);
-  expect(before, "the scroller is near its foot").toBeGreaterThan(100);
+  const pollHeight = await poll.evaluate((one) => one.getBoundingClientRect().height);
+  const beforeRange = await scroller.evaluate((one) => one.scrollHeight - one.clientHeight);
+  expect(before, "the scroller is at its foot").toBeGreaterThan(0);
+  expect(beforeRange - pollHeight, "the tail's removal would clamp an unheld scroller").toBeLessThan(before);
   const box = await rowButton(menu, "answer:1").boundingBox();
   if (box === null) throw new Error("dev-menu's first answer has no box");
   const x = box.x + box.width / 2, y = box.y + box.height / 2;
@@ -803,6 +815,36 @@ test("aTailTakenAtTheFootDoesNotMoveTheRestingControl", async ({ fresh }) => {
   for (const id of rows.last)
     expect(rows.moved.filter((line) => line.includes(": the row of " + id + ":")), "the surviving row " + id).toEqual([]);
   expect(await scroller.evaluate((one) => one.scrollTop), "the scroller did not clamp").toBe(before);
+});
+
+test("aTakenOnlyRowLeavesNoBlankHeldRoom", async ({ fresh, guard, browserName }) => {
+  test.setTimeout(240_000);
+  const { page } = await pairIn(fresh, uniqueName("still-empty"));
+  await page.setViewportSize({ width: 390, height: 300 });
+  await atTheList(page);
+  const asked = "ask:" + declare("dev-prose", ["--ask", "Does the empty list stay visible? ".repeat(8), "--risky", ...KEEP_OR_NOT]);
+  scan();
+  const poll = rowOf(page, asked);
+  await expect(poll).toBeVisible({ timeout: ROW_WAIT_MS });
+  await page.getByTestId("filter-open").click();
+  await page.locator('[data-testid="filter-kind"][data-kind="poll"]').check();
+  await page.getByTestId("filter-risky").check();
+  await page.getByTestId("filter-done").click();
+  const rows = page.locator('[data-testid="stream"] [data-testid="row"]');
+  await expect(rows).toHaveCount(1);
+  await expect(poll).toBeVisible();
+  await page.waitForTimeout(SECOND_WORD_MS);
+  await waitedOut(page, LIST_SETTLE_MS);
+  const scroller = page.locator('[data-testid="stream"]').locator('xpath=ancestor::*[contains(concat(" ", normalize-space(@class), " "), " scroll ")][1]');
+  await scroller.evaluate((one) => { one.scrollTop = one.scrollHeight; });
+  await expect.poll(() => scroller.evaluate((one) => one.scrollTop)).toBeGreaterThan(0);
+  later("dev-prose", "Never mind.", { unposted: true });
+  scan();
+  await expect(poll).toHaveCount(0, { timeout: ROW_WAIT_MS + 30_000 });
+  await expect(rows).toHaveCount(0);
+  await expect.poll(() => page.locator('[data-testid="stream"] > .stream-held').evaluate((one) => one.getBoundingClientRect().height)).toBe(0);
+  await expect(page.getByTestId("filter-bar")).toBeInViewport();
+  await takeSelectReports(guard, browserName, 1);
 });
 
 // The same rule on an item's own page (src/ui/item/Panel.tsx, `kept.seen`): an option he can see is never moved,
@@ -1085,17 +1127,24 @@ test("aFilterThatHidesEveryRowLeavesThePaneClearAsAtAnEmptyInbox", async ({ fres
   openForm("dev-menu");
   try {
     const { page } = await pairIn(fresh, uniqueName("still"));
+    await page.setViewportSize({ width: 1280, height: 350 });
     await openStream(page);
     const menu = question(page, "dev-menu"), item = page.getByTestId("item"), rows = page.locator('[data-testid="stream"] [data-testid="row"]');
     await expect(menu).toBeVisible({ timeout: ROW_WAIT_MS });
     const id = await open(page, menu);
     await expect(item).toHaveAttribute("data-item", id);
     const listed = await rows.count();
+    const scroller = page.locator('[data-testid="stream"]').locator('xpath=ancestor::*[contains(concat(" ", normalize-space(@class), " "), " scroll ")][1]');
+    await scroller.evaluate((one) => { one.scrollTop = one.scrollHeight; });
+    await expect.poll(() => scroller.evaluate((one) => one.scrollTop)).toBeGreaterThan(0);
     // The polls that are risky: no row of the list is one.
     await page.getByTestId("filter-open").click();
     await page.locator('[data-testid="filter-kind"][data-kind="poll"]').check();
     await page.getByTestId("filter-risky").check();
     await expect(rows, "the rows the list shows under the filter").toHaveCount(0);
+    await expect.poll(() => page.locator('[data-testid="stream"] > .stream-held').evaluate((one) => one.getBoundingClientRect().height),
+                      { message: "empty list keeps no blank held room" }).toBe(0);
+    await expect(page.getByTestId("filter-bar"), "empty list's filter status remains in view").toBeInViewport();
     await expect(page.getByTestId("filter-bar")).toContainText(String(listed) + " hidden");
     // The pane is clear, at the stream's own route; the title still counts what the Inbox lists.
     await expect(item, "the item, beside a list that shows nothing").toHaveCount(0, { timeout: 15_000 });

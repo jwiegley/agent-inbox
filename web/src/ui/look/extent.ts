@@ -106,7 +106,9 @@ export function beforeHisRowLeaves(list: Element | null, leaves: (id: string) =>
 // still holds the list as it was last drawn, with `stay`, how many rows of what was the drawing will show: where the
 // page holds more, or the taking reports a trailing removal made and taken out before it could be drawn as data-was, and the list is scrolled, the room is
 // made as tall as all the scroller holds. True is given back for afterDrawing, which settles it as for a row of his.
-export function beforeRowsOfWhatWasLeave(list: Element | null, stay: number, trailing = false): boolean {
+export function beforeRowsOfWhatWasLeave(list: Element | null, stay: number, trailing = false,
+                                         remaining = Infinity): boolean {
+  if (remaining === 0) return false;  // no surviving row needs its place held
   const parts = partsOf(list);
   if (list === null || parts === null) return false;
   if (!trailing && list.querySelectorAll("li[data-was]").length <= stay) return false;
@@ -117,10 +119,14 @@ export function beforeRowsOfWhatWasLeave(list: Element | null, stay: number, tra
 
 // Called once a drawing is in the page, before the browser paints it, and at
 // each scroll of the list: the room is made what heldAfter gives of where
-// the scroller stands. Nothing is read of a list that holds nothing.
-export function afterDrawing(list: Element | null, his: boolean): void {
+// the scroller stands. An empty drawing releases it; a list without a room is left alone.
+export function afterDrawing(list: Element | null, his: boolean, empty = false): void {
   const parts = partsOf(list);
   if (parts === null) return;
+  if (empty) {
+    hold(parts.room, 0);
+    return;
+  }
   const was = held.get(parts.room) ?? 0;
   if (was === 0) return;
   const { scroller } = parts;

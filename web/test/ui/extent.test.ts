@@ -178,8 +178,8 @@ describe("the list keeps its extent", () => {
     expect(page.listening).toBe(0);
   });
 
-  it("nothingIsHeldForARowTheGatewayTakesNorInAListAtItsTopNorWhereTheListIsLongEnough", () => {
-    // The gateway takes the row: no write of this device has it, nothing is written, and the scroller is brought back as before.
+  it("theOwnRowHelperHoldsNothingForAnUnownedRowOrAtTheTop", () => {
+    // This exercises the own-row helper alone: a gateway-taken trailing row has a separate hold below.
     const taken = atItsEnd();
     expect(beforeHisRowLeaves(taken.list, () => false)).toBe(false);
     without(taken, "menu");
@@ -202,7 +202,7 @@ describe("the list keeps its extent", () => {
     afterDrawing(long.list, true);
     expect([long.scrolled, long.held, long.written]).toEqual([200, 0, ["1451px", "0px"]]);
 
-    // While a room is held, a row the gateway takes makes the list shorter by itself, and the room no taller.
+    // The own-row helper alone does not enlarge an existing room for an unowned row.
     const both = atItsEnd();
     beforeHisRowLeaves(both.list, his);
     without(both, "menu");
@@ -234,12 +234,18 @@ describe("the list keeps its extent", () => {
     // A drawing that shows as many as the page holds, or more, takes none out: nothing is held. Nor in a list at its top.
     const still = made();
     expect([beforeRowsOfWhatWasLeave(still.list, 2), beforeRowsOfWhatWasLeave(still.list, 3), still.written]).toEqual([false, false, []]);
+    // An empty result has no surviving row to protect; its clear line must remain visible.
+    const empty = atItsEnd();
+    expect(beforeRowsOfWhatWasLeave(empty.list, 0, true, 0)).toBe(false);
+    expect(empty.written).toEqual([]);
     // A trailing row can become stale and leave in the same taking, before the old DOM ever says data-was.
     const instant = atItsEnd();
     expect(beforeRowsOfWhatWasLeave(instant.list, 0, true)).toBe(true);
     without(instant, "chat");
     afterDrawing(instant.list, true);
     expect([instant.scrolled, instant.held]).toEqual([104, 143 + SLACK_PX]);
+    afterDrawing(instant.list, true, true);
+    expect(instant.held, "empty list releases even a hold from an earlier drawing").toBe(0);
     const top = made();
     top.scrollTo(0);
     expect(beforeRowsOfWhatWasLeave(top.list, 0)).toBe(false);
@@ -262,7 +268,7 @@ describe("the list keeps its extent", () => {
   it("theStreamHoldsInItsDrawingAndSettlesBeforeTheRowsCloseUp", () => {
     const screen = readText("src/ui/stream/StreamScreen.tsx");
     expect(screen).toContain("keeping.current = beforeHisRowLeaves(list.current, (id) => local.sending.has(id) || local.queued.has(id));");
-    expect(screen).toContain("useLayoutEffect(() => afterDrawing(list.current, keeping.current));");
+    expect(screen).toContain("useLayoutEffect(() => afterDrawing(list.current, keeping.current, empty.current));");
     expect(screen).toContain("useEffect(() => letGoAsItScrolls(() => list.current), []);");
     // The list is measured for the slide before the room is made tall, and the room is settled before the slide looks where the scroller stands.
     expect(screen.indexOf("keeping.current = beforeHisRowLeaves(")).toBeGreaterThan(screen.indexOf("closing.current = beforeLeaving("));
