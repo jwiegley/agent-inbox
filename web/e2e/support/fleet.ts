@@ -4,7 +4,8 @@
 // under the run's state directory and is never the caller's. A test types
 // into a pane through paneKeys alone. And what several specs ask of a pane's
 // text: that it comes to hold a line, that a session's pane was typed exactly
-// one line more, however full it is (typed.ts), and dev-menu's question
+// one line more, however full it is (typed.ts), with a line of other words
+// typed between two tests where a pane repeats, and dev-menu's question
 // answered where it stands. And what the chat's specs ask beside: a session
 // bound a discussion, a session that says more with no prompt before it,
 // awaited or while the test's next line runs, the fleet's loop held still,
@@ -20,7 +21,7 @@ import { readEnv } from "./env";
 import { endLoop, inbox, inboxSoon, loopState, pauseLoop, resumeLoop, startLoop } from "./gateway";
 import type { Done } from "./gateway";
 import { RECORDED_WAIT_MS } from "./page";
-import { oneMoreTyped, typedLines } from "./typed";
+import { OTHER_WORDS, oneMoreTyped, repeats, typedLines } from "./typed";
 
 // The tmux session of each pane of the fleet, by the session's title.
 const SESSIONS: Readonly<Record<string, string>> = {
@@ -493,6 +494,38 @@ export async function typedOnce(title: string, before: readonly string[], line: 
     const now = typedIn(title);
     return oneMoreTyped(before, now, line) ? ONE_MORE : now;
   }, { message: "the pane of " + title + " was typed one line after those it showed, and that line is: " + line, timeout: RECORDED_WAIT_MS }).toBe(ONE_MORE);
+}
+
+// The fleet's panes that take prose, whose program draws every line it was typed (typed.ts).
+const PROSE_PANES: readonly string[] = ["dev-prose", "dev-positron"];
+// How long such a pane has to draw a line it was typed, and how often it is read meanwhile.
+const DRAWN_WAIT_MS = 5_000, DRAWN_POLL_S = "0.05";
+
+// Before a test begins (the fixture `otherWords` of fixtures.ts): each pane of the fleet that takes prose, where its newest typed
+// lines are all the same words (`repeats` of typed.ts), is typed a line of other words, and has drawn it before this returns. So
+// that no test begins in reach of the one case `typedOnce` tells wrongly, a full pane that shows the awaited words alone, which a
+// run of 2026-12-17 came to (typed.ts). The line goes into the pane as tmux types one, through paneKeys: the session's record
+// holds nothing of it, and a test that reads its pane's typed lines afterwards reads it among them. A pane that is not there, the
+// fleet being started again or its session not made, is passed by; and a run without a fleet types nothing. A pane that does not
+// draw the line throws: every check of what it is typed would be in doubt.
+export function otherWordsWhereAPaneRepeats(): void {
+  if (!readEnv().fleet) return;
+  for (const title of PROSE_PANES) {
+    let typed: string[];
+    try {
+      typed = typedIn(title);
+    } catch {
+      continue;
+    }
+    if (!repeats(typed)) continue;
+    paneKeys(title, ["-l", "--", OTHER_WORDS]);
+    paneKeys(title, ["Enter"]);
+    const until = Date.now() + DRAWN_WAIT_MS;
+    while (typedIn(title).at(-1) !== "> " + OTHER_WORDS) {
+      if (Date.now() > until) throw new Error("the pane of " + title + " did not draw the line of other words it was typed: " + JSON.stringify(typedIn(title).slice(-3)));
+      spawnSync("sleep", [DRAWN_POLL_S]);
+    }
+  }
 }
 
 // A pane's text, awaited until it holds `text`.

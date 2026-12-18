@@ -676,7 +676,7 @@ export function loopMustRun(): void {
   if (env.fleet && !isLoop(env.loopPid, env.stateDir)) throw new Error(loopGone(env.loopPid));
 }
 
-export const test = base.extend<{ fresh: BrowserContext; guard: Guard; loopAlive: void }, { profile: Profile; pageWorker: PageWorker }>({
+export const test = base.extend<{ fresh: BrowserContext; guard: Guard; loopAlive: void; otherWords: void }, { profile: Profile; pageWorker: PageWorker }>({
   // No worker over a page, unless the spec's file allows it (PageWorker, above).
   pageWorker: ["block", { option: true, scope: "worker" }],
 
@@ -701,6 +701,16 @@ export const test = base.extend<{ fresh: BrowserContext; guard: Guard; loopAlive
   // On every test, before it begins: in a run with a fleet, the fleet's loop must be there (loopMustRun).
   loopAlive: [async ({}, use) => {
     loopMustRun();
+    await use();
+  }, { auto: true }],
+
+  // On every test, before it begins: in a run with a fleet, a pane that takes prose and whose newest typed lines are all the same
+  // words is typed a line of other words (otherWordsWhereAPaneRepeats of support/fleet.ts), so that no check of what a pane was
+  // typed begins in reach of the one case it tells wrongly (support/typed.ts). The helper is loaded here and not at the head of
+  // this file, since support/fleet.ts reads support/page.ts, which reads this file.
+  otherWords: [async ({ loopAlive }, use) => {
+    void loopAlive;
+    (await import("./support/fleet")).otherWordsWhereAPaneRepeats();
     await use();
   }, { auto: true }],
 

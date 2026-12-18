@@ -743,7 +743,9 @@ its session's last response and no more, holds a line, and
 the lines a session's pane shows as typed into it, and
 `typedOnce(title, before, line)` waits until the pane shows exactly one line
 typed after those, and that line (below, "A pane shows some eighteen typed
-lines");
+lines"); `otherWordsWhereAPaneRepeats()`, which the fixture `otherWords`
+calls before every test, types a line of other words into a prose pane
+whose newest nine typed lines are all the same words (there too);
 `answerMenuInThePane()` answers `dev-menu`'s question in its pane, where it
 still stands, and scans; `menuOf("form" | "seven")` opens `dev-menu`'s
 two-question form or its menu of seven options in place of its menu
@@ -4016,9 +4018,35 @@ leave:
   line is its answer. Each holds whatever the pane held and however full
   it is, but for one case: a full pane whose every typed line is the
   awaited one already reads the same after one line more, and the check
-  there goes red, not green; no run comes to it, as the specs type other
-  words between. A pane that reads as it read before was typed nothing,
-  so that no check passes before its answer is typed. A spec that adds
+  there goes red, not green. "No run comes to it, as the specs type other
+  words between", this said, and on 2026-12-17 a run came to it: thirteen
+  files on one fleet (the gate of the integration branch: `form-whole`,
+  `form`, `item`, `last-row`, `look`, `settings`, `stream`, `tab-icon`,
+  then `harness-app`, `notify-here`, `offline`, `push`, `pushed`) typed
+  `> Keep` into `dev-prose`'s pane eighteen times and more after `item`'s
+  last `> Let go`, and from `tab-icon`'s second case on every check of a
+  `> Keep` read `the pane of dev-prose was typed one line after those it
+  showed`, with a pane of `> Keep` alone: eleven tests red in
+  `chromium-desktop`, each of which passes in its file alone. The cases
+  that `tab-icon.spec.ts` and the hidden tab's count added are what
+  brought the run that far; no branch came to it by itself. So the state
+  is kept from the panes. Before every test (the automatic fixture
+  `otherWords` of `e2e/fixtures.ts`), each of the two panes whose newest
+  nine typed lines are all the same words (`repeats`, `SAME_WORDS_MOST`)
+  is typed one line of other words, `> other words, typed by the suite
+  between two tests`, and has drawn it before the test begins
+  (`otherWordsWhereAPaneRepeats` of `e2e/support/fleet.ts`). It is typed
+  into the pane as tmux types a line, and into nothing else: the
+  session's program draws it, no record of the session holds it, and hera
+  reads such a pane only to show it. So a test begins with a line of other
+  words among the newest nine, and may type nine lines of one kind before
+  its pane could show them alone; no test types that many. No check is
+  changed: `typedOnce` and the rule under it are as they were, and still
+  go red in that one case. Units: `test/policy/typed.test.ts`, "a pane
+  that is typed the same words over and over" (the run that came to it,
+  told wrongly from its nineteenth line; the rule; and guarded runs, in
+  which every check is told right). A pane that reads as it read before
+  was typed nothing, so that no check passes before its answer is typed. A spec that adds
   answers of `dev-positron`, or of `dev-prose`, does the same. `dev-menu`'s pane is another program's, which shows its
   session's last response alone, and is still counted. That pane draws a
   typed line only once its menu is answered: while the menu stands, a key
