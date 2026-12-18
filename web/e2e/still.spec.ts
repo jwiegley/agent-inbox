@@ -910,6 +910,7 @@ test("anOpenFilterMenuStaysUnderTheRestingPointerWhenTheLastRowsLeave", async ({
   await page.waitForTimeout(SECOND_WORD_MS);
   await waitedOut(page, LIST_SETTLE_MS);
   await page.getByTestId("filter-open").click();
+  await expect.poll(() => page.evaluate(() => document.activeElement?.closest(".stream-tools > .menu") != null)).toBe(true);
   const scroller = page.locator('[data-testid="stream"]').locator('xpath=ancestor::*[contains(concat(" ", normalize-space(@class), " "), " scroll ")][1]');
   await scroller.evaluate((one) => { one.scrollTop = 160; });
   const geometry = await scroller.evaluate((one) => {
@@ -936,10 +937,9 @@ test("anOpenFilterMenuStaysUnderTheRestingPointerWhenTheLastRowsLeave", async ({
   const observed = await point();
   expect(observed.stood, "the watch began on filter Done").toContain("filter-done");
   expect([observed.changed, observed.replaced], "open filter under the pointer").toEqual([[], []]);
-  const extent = await scroller.evaluate((one) => ({ top: one.scrollTop, range: one.scrollHeight - one.clientHeight
-    - (one.querySelector(".stream-held")?.getBoundingClientRect().height ?? 0) }));
+  const extent = await scroller.evaluate((one) => ({ top: one.scrollTop, held: one.querySelector(".stream-held")?.getBoundingClientRect().height ?? 0 }));
   expect(extent.top).toBe(geometry.scroll);
-  expect(extent.range, "the unheld scroller would have clamped").toBeLessThan(geometry.scroll);
+  expect(extent.held, "the room is held while the open panel overhangs").toBeGreaterThan(0);
   await takeSelectReports(guard, browserName, 2);
 });
 

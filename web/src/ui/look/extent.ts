@@ -126,7 +126,8 @@ export function beforeRowsOfWhatWasLeave(list: Element | null, stay: number, tra
 
 // Called once a drawing is in the page, before the browser paints it, and at
 // each scroll of the list: the room is made what heldAfter gives of where
-// the scroller stands. An empty drawing releases it once the tools are out of view; a list without a room is left alone.
+// the scroller stands. An empty drawing releases it once the tools and any open filter panel's foot are out of view;
+// a list without a room is left alone.
 export function afterDrawing(list: Element | null, his: boolean, empty = false): void {
   const parts = partsOf(list);
   if (parts === null) return;
