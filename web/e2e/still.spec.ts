@@ -901,6 +901,7 @@ test("anOpenFilterMenuStaysUnderTheRestingPointerWhenTheLastRowsLeave", async ({
   scan();
   const poll = rowOf(page, asked);
   await expect(poll).toBeVisible({ timeout: ROW_WAIT_MS });
+  await expect(rowOf(page, another)).toBeVisible({ timeout: ROW_WAIT_MS });
   await page.getByTestId("filter-open").click();
   await page.locator('[data-testid="filter-kind"][data-kind="poll"]').check();
   await page.getByTestId("filter-risky").check();
