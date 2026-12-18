@@ -44,6 +44,17 @@ describe("the parts of the filter's form", () => {
     expect([none, formHasPart(none)]).toEqual([{ kinds: [], host: [], group: ["alpha"] }, true]);
   });
 
+  // CC-210. A filter set to `poll` over a stream whose one question lists no option: the form offers the ask, which
+  // the stream holds, and keeps the poll, which it does not, so that it can be let go.
+  it("offersTheAskTheStreamHoldsAndKeepsAPollThatIsSet", () => {
+    const asks = item("c17-poll", { id: "page:" + "5".repeat(32), options: [] });
+    expect(filterParts(filterChoices([asks]), null).kinds).toEqual(["ask"]);
+    expect(filterParts(filterChoices([asks]), { ...NONE, kinds: ["poll"] }).kinds).toEqual(["ask", "poll"]);
+    expect(filterParts(filterChoices([asks, POLL]), { ...NONE, kinds: ["poll"] }).kinds).toEqual(["poll", "ask"]);
+    // And a filter set to `ask` over a stream that holds none keeps it.
+    expect(filterParts(filterChoices([POLL]), { ...NONE, kinds: ["ask"] }).kinds).toEqual(["poll", "ask"]);
+  });
+
   it("holdsNoPartForAnEmptyStreamWithNoFilter", () => {
     const parts = filterParts(filterChoices([]), null);
     expect([parts, formHasPart(parts)]).toEqual([{ kinds: [], host: [], group: [] }, false]);

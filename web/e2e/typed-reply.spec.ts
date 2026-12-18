@@ -25,8 +25,10 @@
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./fixtures";
 import { ASK, askedDevice, controlsOf, endAsk, pressReply } from "./support/ask";
-import { answersOf, HOLD_S, itemWrites, LIST_SETTLE_MS, ROW_START, ROW_WAIT_MS, rowButton, rowOf, SETTLE_MS, takeCutLines, waitedOut, WRITE_WAIT_MS } from "./support/page";
+import { answersOf, HOLD_S, itemWrites, LIST_SETTLE_MS, question, ROW_START, ROW_WAIT_MS, rowButton, rowOf, SETTLE_MS, takeCutLines, takeSelectReports, waitedOut, WRITE_WAIT_MS }
+  from "./support/page";
 import { readEnv } from "./support/env";
+import { openForm } from "./support/fleet";
 
 // The row's mark, the line over the field, and the device's lines for a text that cannot be sent (src/core/lines.ts).
 const MARK = "type an answer", WAITS = "The session waits for your typed answer.";
@@ -36,6 +38,8 @@ const SAID = "Use the staging lock, and keep the index.";
 const SECRET = "Not sent: the answer looks like it holds a secret; type it at the terminal";
 // The page's line for a call that got no answer, under the field and on the strip: his Send sends it again.
 const NOT_SENT = "Not sent \u00B7 Send";
+// The fleet's session whose menu is a poll that offers its options.
+const MENU = "dev-menu";
 // How long a case may take: the fleet's passes and the page's waits.
 const TYPED_TEST_MS = 300_000;
 // How long hera may take to type his answer into the session's form once the hold has ended, and to read the session's record of it.
@@ -181,6 +185,69 @@ test("theRowOfAQuestionThatOnlyHisWordsAnswerSaysSoAndItsReplyOpensTheItemWithTh
     await expect(field).toHaveValue(SAID);
   }
   expect(itemWrites(seen).filter((path) => !path.endsWith("/seen")), "the writes to any item").toEqual([]);
+});
+
+// CC-210. The filter by kind knows the question from a poll: beside dev-ask's
+// question, tagged `ASK`, stands dev-menu's menu, a poll that offers its
+// options. The filter's form offers `ASK` after `POLL`, each under the tag
+// its rows bear. `POLL` alone shows the menu's row and no row tagged `ASK`;
+// `ASK` alone shows the question's row and no row of another tag; the two
+// together show both, and the bar names them in that order. The title's
+// count is what it was under each, since a filter changes what is shown and
+// nothing that is counted. The form is opened once, and each choice is the
+// list's filter at once, behind it. Nothing is written.
+test("theFilterByKindShowsAQuestionWithNoOptionUnderAskAndNotUnderPoll", async ({ fresh, guard, browserName }) => {
+  test.setTimeout(TYPED_TEST_MS);
+  openForm(MENU);
+  const { page, seen, id } = await askedDevice(fresh);
+  const asked = rowOf(page, id), menu = question(page, MENU);
+  await expect(asked.getByTestId("row-kind")).toHaveText("ASK");
+  await expect(menu).toBeVisible({ timeout: ROW_WAIT_MS });
+  await expect(menu.getByTestId("row-kind")).toHaveText("POLL");
+  const menuId = (await menu.getAttribute("data-item")) ?? "";
+  const title = page.getByTestId("stream-title"), titled = (await title.textContent()) ?? "";
+  const bar = page.getByTestId("filter-bar");
+  // The tags of the rows that the list shows, each item's row once.
+  const tags = (): Promise<string[]> => page.locator('[data-testid="stream"] [data-testid="row"][data-item] [data-testid="row-kind"]').allTextContents();
+  const kind = (name: string): Locator => page.locator('[data-testid="filter-kind"][data-kind="' + name + '"]');
+
+  await page.getByTestId("filter-open").click();
+  await expect(page.getByTestId("filter-sheet")).toBeVisible();
+  const offered = await page.getByTestId("filter-kind").evaluateAll((boxes) => boxes.map((box) => [box.getAttribute("data-kind"), (box.closest("label")?.textContent ?? "").trim()]));
+  expect(offered.slice(0, 2), "the first two kinds that the form offers, each with its tag").toEqual([["poll", "POLL"], ["ask", "ASK"]]);
+
+  // `POLL`: the menu's row, and no question that lists no option.
+  await kind("poll").check();
+  await expect(bar).toHaveText(/^Filtered: POLL \u00B7 \d+ hidden \(\d+ blocking\)/);
+  await expect(asked).toHaveCount(0);
+  await expect(rowOf(page, menuId)).toHaveCount(1);
+  expect([...new Set(await tags())], "the tags of the rows under `POLL`").toEqual(["POLL"]);
+  await expect(title).toHaveText(titled);
+
+  // `ASK` alone: the question's row, and no poll.
+  await kind("ask").check();
+  await kind("poll").uncheck();
+  await expect(bar).toHaveText(/^Filtered: ASK \u00B7 \d+ hidden \(\d+ blocking\)/);
+  await expect(asked).toHaveCount(1);
+  await expect(rowOf(page, menuId)).toHaveCount(0);
+  expect([...new Set(await tags())], "the tags of the rows under `ASK`").toEqual(["ASK"]);
+  await expect(title).toHaveText(titled);
+
+  // Both: each row, and the bar names the poll first.
+  await kind("poll").check();
+  await expect(bar).toHaveText(/^Filtered: POLL, ASK \u00B7 \d+ hidden \(\d+ blocking\)/);
+  await expect(asked).toHaveCount(1);
+  await expect(rowOf(page, menuId)).toHaveCount(1);
+  expect([...new Set(await tags())].sort(), "the tags of the rows under both").toEqual(["ASK", "POLL"]);
+  await expect(title).toHaveText(titled);
+
+  await page.getByTestId("filter-done").click();
+  await page.getByTestId("filter-clear").click();
+  await expect(bar).toHaveCount(0);
+  await expect(asked).toBeVisible();
+  expect(itemWrites(seen), "the writes to any item").toEqual([]);
+  // The form was drawn once: the engine's own reports for its selects are taken out of the guard.
+  await takeSelectReports(guard, browserName, 1);
 });
 
 // The item's own screen: the question as its heading, and where the options

@@ -196,6 +196,7 @@ import { heldChatReturns } from "../item/escapeAction";
 import type { HeldChatReturn } from "../item/escapeAction";
 import { HistoryModel } from "../history/model";
 import { holdMs } from "../item/hold";
+import { asksForWords } from "../item/replyText";
 import { KeptLetters } from "../item/sheets";
 import * as L from "../lines";
 import { HereNotifier } from "../notifyHere";
@@ -2458,7 +2459,8 @@ export class InboxSession {
       if (copies.size > 0) {
         this.rowCopies.set(new Map([...this.rowCopies.get(), ...copies]));
         // A Positron review's text has come: whether it has Submit answers alone is read off this copy (the stream's `whole`), so the stream is arranged anew.
-        if ([...copies.values()].some((copy) => copy.form?.review === true)) this.#fed = null;
+        // And so for a Positron question that lists no option: the filter by kind reads off this copy that it is an ask and no poll (stream/filter.ts; CC-210).
+        if ([...copies.values()].some((copy) => copy.form?.review === true || asksForWords(copy))) this.#fed = null;
         this.#refresh();
         this.#autoSubmit();
       }

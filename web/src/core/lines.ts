@@ -365,7 +365,8 @@ export function kindTag(kind: string): string {
 // nothing is there to choose from, and no chat, since it is one question that waits on one answer. `ASK` is what
 // hera's contracts call an item's question (C1.1's `ask`) and what the session's own tool is named for; it is a noun
 // as `POLL`, `CHAT` and `NOTICE` are, and at three letters it stands in the kind's column, which `QUESTION` would
-// overflow. The item's kind is `poll` still on the wire, and the filter by kind counts it with the polls.
+// overflow. The item's kind is `poll` still on the wire; to the filter by kind it is a kind of its own, named by this
+// tag after `POLL` in the bar and the sheet, and no poll (stream/filter.ts, `ASK_KIND`; CC-210).
 export const askTag = "ASK";
 
 // The same as a screen reader says it on a row, before the row's own mark, `type an answer`.

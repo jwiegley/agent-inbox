@@ -222,10 +222,11 @@ function eachSection(sections: Record<Section, readonly StreamRow[]>, each: (row
 
 // The rows `filter` leaves: the items it matches, each group cut to its items
 // that match and dropped when none does, and the outbox's rows, which are no
-// items.
-function under(filter: StreamFilter | null, rows: readonly StreamRow[]): StreamRow[] {
+// items. An item's kind is the filter's to read off `whole` of it, the copy
+// the session holds with its text (filterMatches; CC-210).
+function under(filter: StreamFilter | null, rows: readonly StreamRow[], whole: (item: Item) => Item): StreamRow[] {
   if (filter === null) return [...rows];
-  const keep = (item: Item): boolean => filterMatches(filter, item);
+  const keep = (item: Item): boolean => filterMatches(filter, item, whole(item));
   const kept: StreamRow[] = [];
   for (const row of rows) {
     if (row.type === "notSent") kept.push(row);
@@ -264,7 +265,8 @@ export class StreamModel {
 
   // The copy the session holds of `item` with its text, where it has one of that version; the item itself otherwise.
   // The session sets it (app/session.ts): a Positron item is kept without its options, and only its read copy says
-  // whether a review has Submit answers alone.
+  // whether a review has Submit answers alone, and whether a question lists no option, which the filter by kind
+  // tells from a poll (filter.ts, `filterKind`; CC-210).
   whole: (item: Item) => Item = (item) => item;
 
   // The items of the newest update that are no rows because the session submits them by itself.
@@ -346,7 +348,7 @@ export class StreamModel {
   // screen opens and picks from, so that none of them reads the cache for
   // them.
   get rows(): Item[] {
-    return itemsOf(under(this.#filter, inOrder(this.#latest.sections)));
+    return itemsOf(under(this.#filter, inOrder(this.#latest.sections), this.whole));
   }
 
   // The items of the newest update in the stream's true order, whatever the
@@ -390,7 +392,7 @@ export class StreamModel {
 
     let filterBar: string | null = null;
     if (filter !== null) {
-      const hidden = itemsOf(inOrder(shown)).filter((item) => !filterMatches(filter, item));
+      const hidden = itemsOf(inOrder(shown)).filter((item) => !filterMatches(filter, item, this.whole(item)));
       filterBar = L.filtered(filterLabel(filter), hidden.length, blocking(hidden));
     }
 
@@ -409,7 +411,7 @@ export class StreamModel {
     // list under it. They are among `listed`, as they were among the gateway's `unread`.
     const onHost = new Map<string, number>();
     for (const row of inOrder(shown)) if (row.type === "unreachable") onHost.set(row.host, (onHost.get(row.host) ?? 0) + rowsIn([row]).length);
-    const sections = eachSection(shown, (rows) => under(filter, rows));
+    const sections = eachSection(shown, (rows) => under(filter, rows, this.whole));
     return {
       sections,
       title: L.inboxTitle(listed, Object.fromEntries(onHost)),

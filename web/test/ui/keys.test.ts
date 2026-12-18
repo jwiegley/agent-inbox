@@ -1638,6 +1638,22 @@ describe("what the stream's items offer a filter (S5.5)", () => {
     ]);
     expect(choices).toEqual({ kinds: ["poll", "yesno", "chat", "notice", "audit", "survey"], hosts: ["clio", "hera", "vulcan"], groups: ["alpha", "my-sessions", "zeta"] });
   });
+
+  // CC-210. A session's question that lists no option is offered as `ask`, after `poll`, and is no poll: a stream
+  // whose one poll it is offers no `poll`. A Positron one, held without its options, is the poll it is tagged until
+  // the copy with its text is handed over (`whole`), and no item is asked for anything here.
+  it("anAskIsAChoiceOfItsOwnAfterPoll", () => {
+    const poll = item("c17-poll");
+    const asks: Item = { ...poll, id: "page:" + "5".repeat(32), options: [] };
+    expect(filterChoices([item("d3-permission"), asks, poll, item("notice-stall")]).kinds).toEqual(["poll", "ask", "yesno", "notice"]);
+    expect(filterChoices([asks, item("notice-stall")]).kinds).toEqual(["ask", "notice"]);
+    expect(filterChoices([{ ...asks, kind: "yesno" }]).kinds).toEqual(["ask"]);
+    const withheld: Item = { ...asks, positron: true, withheld: true, options: null };
+    expect(filterChoices([withheld]).kinds).toEqual(["poll"]);
+    expect(filterChoices([withheld], (one) => (one.id === asks.id ? { ...asks, positron: true } : one)).kinds).toEqual(["ask"]);
+    // The hosts and the groups are the items' own, as held.
+    expect(filterChoices([withheld], () => ({ ...asks, asker: { ...asks.asker, host: "vulcan", group: "zeta" } }))).toEqual({ kinds: ["ask"], hosts: [poll.asker.host], groups: [poll.asker.group] });
+  });
 });
 
 // The keys that work on every screen (section 8; S11; W5's rulings F8 and

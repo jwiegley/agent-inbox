@@ -4276,6 +4276,41 @@ describe("a form's review with Submit answers alone", () => {
   });
 });
 
+// CC-210. The filter by kind knows a session's question that lists no option from a poll (stream/filter.ts), by the
+// copy that has the item's text. A Positron one is kept without its options, so it is a poll to the filter, as its
+// row is tagged, until the read that its row asks for has come; the stream is then arranged anew, and no read is
+// made for the filter's sake.
+describe("a Positron question that lists no option, under a filter by kind", () => {
+  const ASKS = "page:" + "5".repeat(32);
+  const only = (kind: string): { kinds: string[]; host: null; group: null; riskyOnly: false } => ({ kinds: [kind], host: null, group: null, riskyOnly: false });
+
+  it("itIsAPollUntilItsTextHasComeAndAnAskFromThenOn", async () => {
+    const b = await bench({ rowsAtOnce: true });
+    const kept = sample(POSITRON, { id: ASKS });
+    const read = { ...fetchedPositron(), id: ASKS, options: [] };
+    const reading = gate(b.f, "GET", ITEMS, { status: 200, json: { items: [read] } });
+    await live(b);
+    await b.session.changed(page([kept, sample(PERMISSION)]));
+    await settle();
+    // Withheld, it is the poll that its row is tagged: a filter of `poll` shows it, and one of `ask` shows nothing.
+    b.session.stream.setFilter(only("ask"));
+    expect(displayed(b)).toEqual([]);
+    b.session.stream.setFilter(only("poll"));
+    expect([displayed(b), b.session.rowCopies.get().has(ASKS), sentTo(b.f, "GET", ITEMS).length]).toEqual([[ASKS], false, 1]);
+    // The one read that its row asked for comes: it lists no option, and it leaves the filter of `poll` at once.
+    reading.open();
+    await settle();
+    expect([b.session.rowCopies.get().get(ASKS)?.options, displayed(b)]).toEqual([[], []]);
+    expect(b.session.stream.view.get().filterBar).toBe("Filtered: POLL \u00B7 2 hidden (2 blocking) \u00B7 Clear");
+    b.session.stream.setFilter(only("ask"));
+    expect(displayed(b)).toEqual([ASKS]);
+    // Nothing more was asked of hera for it.
+    await b.clock.advance(5_000);
+    await settle();
+    expect(sentTo(b.f, "GET", ITEMS).length).toBe(1);
+  });
+});
+
 // A press made while the engine is on its way to hera (app/arrival.ts): the
 // session tells its record of the arrival each state of the engine, and
 // gives the answer flow what a press then waits for. The record's own cases

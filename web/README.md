@@ -7037,6 +7037,7 @@ own, held by `src/core/stream/stable.ts` (`StableStream`) and its tests,
   | Test | Holds |
   |---|---|
   | `theRowOfAQuestionThatOnlyHisWordsAnswerSaysSoAndItsReplyOpensTheItemWithTheFieldReady` | the row with its one mark and no mark for its terminal; Reply, Open, Mark read and the menu at its end, none disabled, the menu with Reply first; Reply opens the item with the field holding the focus, and letters typed there are his answer; Escape leaves the field, its text kept; R on the selected row is the row's Reply, the field then holds what he typed, and its Send waits the settle time; the row's own control opens the item with no focus given; a digit, Y and N answer nothing; nothing is written |
+  | `theFilterByKindShowsAQuestionWithNoOptionUnderAskAndNotUnderPoll` | CC-210, with dev-menu's menu, a poll that offers its options, beside the question: the row tagged `ASK` and the menu's `POLL`; the filter's form, opened once, offers `POLL` and then `ASK`, each under its tag; under `POLL` the menu's row stands, the question's does not, and every row shown is tagged `POLL`; under `ASK` alone the question's row stands, the menu's does not, and every row shown is tagged `ASK`; under both, both, and the bar reads `Filtered: POLL, ASK`; the title's count is the same under each; Done and Clear, and the question's row is back; nothing is written |
   | `itsScreenHasTheFieldWhereTheOptionsWouldStandAndSaysItsCountNearTheLimit` | the question as the heading, the line, the empty field and its Send disabled; no option, no box of options, no Reply, no Chat, no sheet, and no other control of the screen disabled; no count at 399, the count at 400, 500 sent, 501 refused with the reason, and the Send, the field and the bar where they stood throughout; the item's menu, every entry to press; a line break refused and kept; his words in the field after another item was in front and after a load; nothing is written |
   | `aSendThatIsCutOrRefusedSaysSoWithHisWordsKeptAndSentAgainHeraTypesItIntoTheSessionsForm` | a call that is cut: `Not sent \u00B7 Send` under the field and on the strip, the text kept, Send live; hera's refusal under the field in her words, by the send key; then Return, which hera takes (202): the strip says `Replied \u00B7 dev-ask` with its Undo and, once hera has typed his words into the session's form and the session has taken them, `Recorded`; the row is gone; three calls, one answer id, one digest, the same text |
 - **A question whose answer was not delivered comes back and says why**
@@ -7255,9 +7256,19 @@ own, held by `src/core/stream/stable.ts` (`StableStream`) and its tests,
   `src/core/item/replyText.ts`): a session's own question, a `page:`
   item that names its call and no question that the page itself asks,
   with an empty list of options, no form and no mark for the terminal.
-  Its kind is `poll` still on the wire and in the filter by kind, which
-  counts it with the polls; a withheld item, whose options are not told,
-  keeps `POLL` until its text is read. hera's card of it says the same
+  Its kind is `poll` still on the wire; a withheld item, whose options
+  are not told, keeps `POLL` until its text is read. To the filter by
+  kind it is a kind of its own since CC-210, `ask`
+  (`filterKind` of `src/core/stream/filter.ts`), named `ASK` after
+  `POLL` in the bar and in the form: `POLL` shows the polls that offer
+  options, and `ASK` the questions that only his words answer. Until
+  then the filter matched the wire's kind, so that `POLL` showed the
+  `ASK` rows too and the form offered no `ASK`. The kind is read off
+  the copy that has the item's text, the one its row is drawn from, so
+  a Positron question is the `POLL` it is tagged until its text is
+  read, and no read is made for the filter's sake; nothing that is
+  counted changes with a filter. The form draws no icon beside `ASK`,
+  the look having none for it. hera's card of it says the same
   since CC-203: the title of its web push and of its Home Assistant
   notification begins `ASK` where it began `POLL`, and the worker shows
   a push's title as she sends it (`src/sw/push.ts`). A Positron
@@ -7280,7 +7291,11 @@ own, held by `src/core/stream/stable.ts` (`StableStream`) and its tests,
   of `test/ui/item.test.ts`, the three lines in
   `test/core/lines.test.ts`, and in a browser by
   `e2e/box-faces.spec.ts`, in chromium-desktop, webkit-desktop, Firefox
-  and webkit-phone, and by `e2e/typed-reply.spec.ts` for the tag. Every
+  and webkit-phone, and by `e2e/typed-reply.spec.ts` for the tag and for
+  the filter (`theFilterByKindShowsAQuestionWithNoOptionUnderAskAndNotUnderPoll`,
+  with the filter's units in `test/core/stream/model.test.ts`,
+  `test/core/stream/tools.test.ts`, `test/ui/keys.test.ts`,
+  `test/ui/stream.test.ts` and `test/core/app/session.test.ts`). Every
   case stands on the fleet's own session, dev-ask
   (`e2e/support/ask.ts`): each item is hera's own, each answer and Reply
   hers to take, and the box is moved between its faces by keys typed
