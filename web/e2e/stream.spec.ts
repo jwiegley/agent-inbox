@@ -681,10 +681,57 @@ test("aTapOnAnOptionButtonAnswersUnderTheHoldAndARiskyRowsButtonsAreTheDangers",
   openForm("dev-menu");
   openForm("dev-permission");
   const seen = watch(profile.context);
-  await openStream(page, HOLD_S);
   const menu = question(page, "dev-menu"), permission = question(page, "dev-permission"), line = page.getByTestId("strip-line");
+  // The scanner names the current fixture calls; a later arrival belongs under NEW.
+  const scanned = fleet(["scan"]);
+  expect(scanned.status, "the fixture scan completed").toBe(0);
+  const scannedIds: unknown = JSON.parse(scanned.stdout);
+  expect(Array.isArray(scannedIds), "the fixture scan named its calls").toBe(true);
+  await openStream(page, HOLD_S);
   await expect(menu).toBeVisible({ timeout: ROW_WAIT_MS });
   await expect(permission).toBeVisible({ timeout: ROW_WAIT_MS });
+  const revisions = async (): Promise<unknown[]> => {
+    const ids = await Promise.all([menu.getAttribute("data-item"), permission.getAttribute("data-item")]);
+    return page.evaluate(async (keys) => {
+      const opened = indexedDB.open("inbox");
+      const db = await new Promise<IDBDatabase>((resolve, reject) => { opened.onsuccess = () => resolve(opened.result); opened.onerror = () => reject(opened.error); });
+      try {
+        const store = db.transaction("cache").objectStore("cache");
+        return await Promise.all(keys.map((id) => new Promise<unknown>((resolve, reject) => {
+          const request = store.get("item:" + id);
+          request.onsuccess = () => { const item: unknown = request.result; resolve(item !== null && typeof item === "object" && Reflect.get(item, "superseded") !== true ? [id, Reflect.get(item, "rev"), Reflect.get(item, "display_digest")] : null); };
+          request.onerror = () => reject(request.error);
+        })));
+      } finally { db.close(); }
+    }, ids);
+  };
+  let established: unknown[] = [];
+  await expect.poll(async () => { established = await revisions(); return established.every((one) => Array.isArray(one) && typeof one[0] === "string" && typeof one[1] === "number" && typeof one[2] === "string"); }, { timeout: ROW_WAIT_MS }).toBe(true);
+  const expected = established.map((one) => one as [string, number, string]);
+  expect(expected.every(([id]) => (scannedIds as unknown[]).some((raw) => typeof raw === "string" && "qna:" + raw === id)), "both rows belong to the current fixture scan").toBe(true);
+  expect(await Promise.all([menu.getAttribute("data-rev"), permission.getAttribute("data-rev")]), "the rows show the cached revisions").toEqual(expected.map(([, rev]) => String(rev)));
+  await page.addInitScript(() => {
+    const read = (): void => {
+      const rows = [...document.querySelectorAll('.stream-list [data-testid="row"][data-item]')];
+      if (rows.length === 0) { requestAnimationFrame(read); return; }
+      Reflect.set(window, "__firstSortedRows", rows.map((row) => {
+        let section = row.closest(".stream-list > li");
+        while (section !== null && !section.classList.contains("run-head")) section = section.previousElementSibling;
+        return [row.getAttribute("data-item"), row.getAttribute("data-rev"), section?.getAttribute("data-section") ?? null];
+      }));
+    };
+    requestAnimationFrame(read);
+  });
+  await paced(page);
+  await page.reload();
+  await live(page);
+  await expect(menu).toBeVisible({ timeout: ROW_WAIT_MS });
+  await expect(permission).toBeVisible({ timeout: ROW_WAIT_MS });
+  const first: unknown = await page.evaluate(() => Reflect.get(window, "__firstSortedRows"));
+  expect(Array.isArray(first), "the first sorted drawing was recorded").toBe(true);
+  for (const [id, rev] of expected)
+    expect(first, "the current fixture revision was in the first sorted drawing").toContainEqual([id, String(rev), "questions"]);
+  expect(await revisions(), "the sorted list opened on the same fixture revisions").toEqual(established);
   for (const row of [menu, permission])
     expect(await sectionOf(row), "a question stands among the questions").toBe("questions");
   const options = menu.getByTestId("row-options").getByRole("button");

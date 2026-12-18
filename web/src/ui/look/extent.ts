@@ -104,12 +104,12 @@ export function beforeHisRowLeaves(list: Element | null, leaves: (id: string) =>
 // and the scroller brought back moves every row before them (read in webkit-phone, 2026-12-03: two rows of what was
 // gone four seconds after his answer, and every row over them 71 px lower). Called in the drawing, while the page
 // still holds the list as it was last drawn, with `stay`, how many rows of what was the drawing will show: where the
-// page holds more, and the list is scrolled, the room is made as tall as all the scroller holds, and true is given
-// back for afterDrawing, which settles it as for a row of his.
-export function beforeRowsOfWhatWasLeave(list: Element | null, stay: number): boolean {
+// page holds more, or the taking reports a trailing removal made and taken out before it could be drawn as data-was, and the list is scrolled, the room is
+// made as tall as all the scroller holds. True is given back for afterDrawing, which settles it as for a row of his.
+export function beforeRowsOfWhatWasLeave(list: Element | null, stay: number, trailing = false): boolean {
   const parts = partsOf(list);
   if (list === null || parts === null) return false;
-  if (list.querySelectorAll("li[data-was]").length <= stay) return false;
+  if (!trailing && list.querySelectorAll("li[data-was]").length <= stay) return false;
   if (!(parts.scroller.scrollTop > 0)) return false;
   hold(parts.room, parts.scroller.scrollHeight);
   return parts.scroller.scrollHeight > 0;

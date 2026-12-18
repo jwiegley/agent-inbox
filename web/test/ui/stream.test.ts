@@ -111,7 +111,7 @@ describe("a row of the stream (S5.2)", () => {
     const row = itemRow([item("c17-poll")], POLL);
     const opened: string[] = [];
     const [li] = expand(Row({ ...PLAIN, row, onOpen: (id) => opened.push(id) })) as [El];
-    expect([li.tag, li.props]).toEqual(["li", { "class": "row", "data-testid": "row", "data-item": POLL, "data-kind": "poll", "data-run": "blocking", "data-unopened": "true" }]);
+    expect([li.tag, li.props]).toEqual(["li", { "class": "row", "data-testid": "row", "data-item": POLL, "data-rev": row.item.rev, "data-kind": "poll", "data-run": "blocking", "data-unopened": "true" }]);
     const control = byTestId([li], "row-open");
     expect([control.tag, control.props.type, control.props.class, li.children[0]]).toEqual(["button", "button", "btn btn--row", control]);
     // Its name is the row whole, as core/ spells it for a reader of the page; and it describes itself by its state's element.
@@ -1883,7 +1883,7 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     expect(text).toMatch(/const writes = useMemo\(\(\) => new RowWrites\(\{\n\s+answer: \(shown, key, path\) => session\.flow\.answer\(shown, key, null, path\),\n\s+choose: \(item, question, key\) => session\.forms\.choose\(item, question, key\),\n\s+swipeAnswer: \(shown, key, full\) => session\.swipeAnswer\(shown, key, full\),\n\s+write: \(op, shown\) => session\.flow\.write\(op, shown\),\n\s+\}, now\), \[session, now\]\);/);
     // They are told of each drawing in the drawing itself, with the one value core gives, whose rows carry the items they were drawn from.
     // Between the two stands the one line that keeps the list's extent where rows of what was leave at its end by themselves (702661c7).
-    expect(text).toMatch(/const screen = streamScreen\(\{[^;]+\}\);\n(\s*\/\/[^\n]*\n)+\s*if \(beforeRowsOfWhatWasLeave\([^\n]+\) keeping\.current = true;\n(\s*\/\/[^\n]*\n)+\s*writes\.still\.marked\(new Set\(\[\.\.\.local\.sending, \.\.\.local\.queued\]\)\);\n\s*writes\.drew\(screen, \(id\) => stable\.nthOf\(id\)\);/);
+    expect(text).toMatch(/const screen = streamScreen\(\{[^;]+\}\);\n(\s*\/\/[^\n]*\n)+\s*if \(!keeping\.current && beforeRowsOfWhatWasLeave\([^\n]+\) keeping\.current = true;\n(\s*\/\/[^\n]*\n)+\s*writes\.still\.marked\(new Set\(\[\.\.\.local\.sending, \.\.\.local\.queued\]\)\);\n\s*writes\.drew\(screen, \(id\) => stable\.nthOf\(id\)\);/);
     // The screen derives no item of its own and makes no version: it keeps none (the screens' review, U4, U5 and U16), and asks the
     // session's store for the snapshot of an item that left, the tag a row opens at, and a row's kind and age alone.
     expect(text).not.toMatch(/ItemCopies|mergeDisplay|rowVersion|Shown<|asDrawn|copies\.show/);
