@@ -61,7 +61,7 @@ import { REST_MS } from "../src/core/stream/stillness";
 import { fixture } from "../test/support/node";
 import { expect, LIVE_WAIT_MS, test } from "./fixtures";
 import { PROSE, SYNCS } from "./support/appPage";
-import { box, openChat, ownDevice, pinnedOf, served } from "./support/chat";
+import { box, longChat, openChat, ownDevice, pinnedOf, served, wheel } from "./support/chat";
 import { digestOf, objectOf } from "./support/digest";
 import { readEnv } from "./support/env";
 import { ACT_WAIT_MS, alter, itemWrites, rowOf, setVisibility, stopClock } from "./support/page";
@@ -143,9 +143,15 @@ interface Stage {
   chatWith(over: Record<string, unknown>, quickReplies?: readonly string[]): Record<string, unknown>;
   poll(answered: boolean): Record<string, unknown>;
 }
-async function inTheChat(fresh: BrowserContext): Promise<Stage> {
+async function inTheChat(fresh: BrowserContext, awayFromEnd = false): Promise<Stage> {
   const { page, seen } = await ownDevice(fresh, 0);
+  if (awayFromEnd) await longChat(page, { before: 30, after: 0 });
   await openChat(page, PROSE);
+  if (awayFromEnd) {
+    await wheel(page, -500);
+    await expect(page.getByTestId("chat-list")).not.toHaveAttribute("data-at-end", "true");
+    await expect.poll(() => page.getByTestId("chat-list").evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+  }
   const chat = page.getByTestId("chat");
   const id = (await chat.getAttribute("data-item")) ?? "";
   await expect(page.getByTestId("composer")).toHaveValue("");
@@ -264,7 +270,7 @@ test("aPinnedQuestionComesAndChangesOnlyWhereNoPointerRestsOnItsGround", async (
 test("aPanelComesAtOnceWhereTheMouseRestsFarFromItsGround", async ({ fresh }, info) => {
   test.skip(info.project.name.endsWith("-phone"), "the desktop projects: a mouse");
   test.setTimeout(RESTS_TEST_MS);
-  const { page, stage, poll } = await inTheChat(fresh);
+  const { page, stage, poll } = await inTheChat(fresh, true);
   try {
     const lists = await box(page.getByTestId("chat-list"));
     const high = { x: lists.x + lists.width / 2, y: lists.y + FROM_THE_TOP_PX };
