@@ -1,0 +1,1055 @@
+{
+ "note": "AskUserQuestion results from a scratch Claude Code 2.1.351 session of 2026-12-17 on hera (made-up words), a Code Mode session: each call was made from a script, a REPL call whose result says asyncDispatched, and the transcript gained a virtual AskUserQuestion pair when its dialog ended. Each case holds the script (code), the script's own result (dispatched, its toolUseResult without the copy of the code), the virtual call's id and input, and the virtual result's content, is_error and toolUseResult (null where the line has none). The note of each says how its dialog was keyed.",
+ "answered": [
+  {
+   "version": "2.1.351",
+   "note": "boxes: Footer ticked first, by its digit 2, then Header by Space on row 1; Enter on Submit",
+   "code": "await tools.AskUserQuestion({questions:[{question:\"Which parts should the test page include?\",header:\"Parts\",multiSelect:true,options:[{label:\"Header\",description:\"A title bar\"},{label:\"Footer\",description:\"Links and date\"},{label:\"Sidebar\",description:\"A menu on the left\"}]}]})",
+   "dispatched": {
+    "content": "(dispatched #3)",
+    "is_error": false,
+    "toolUseResult": {
+     "result": "(dispatched #3)",
+     "stdout": "",
+     "stderr": "",
+     "evalId": 3,
+     "asyncDispatched": true
+    }
+   },
+   "call_id": "repl_4c8b2705-7fdb-4162-98e3-13a8a27d9034",
+   "tool_input": {
+    "questions": [
+     {
+      "question": "Which parts should the test page include?",
+      "header": "Parts",
+      "multiSelect": true,
+      "options": [
+       {
+        "label": "Header",
+        "description": "A title bar"
+       },
+       {
+        "label": "Footer",
+        "description": "Links and date"
+       },
+       {
+        "label": "Sidebar",
+        "description": "A menu on the left"
+       }
+      ]
+     }
+    ]
+   },
+   "is_error": false,
+   "content": "",
+   "toolUseResult": {
+    "questions": [
+     {
+      "question": "Which parts should the test page include?",
+      "header": "Parts",
+      "options": [
+       {
+        "label": "Header",
+        "description": "A title bar"
+       },
+       {
+        "label": "Footer",
+        "description": "Links and date"
+       },
+       {
+        "label": "Sidebar",
+        "description": "A menu on the left"
+       }
+      ],
+      "multiSelect": true
+     }
+    ],
+    "answers": {
+     "Which parts should the test page include?": "Footer, Header"
+    },
+    "annotations": {}
+   }
+  },
+  {
+   "version": "2.1.351",
+   "note": "boxes ticked by the digits 2 (Footer), 3 (Sidebar), 1 (Header), then Enter on Submit",
+   "code": "await tools.AskUserQuestion({questions:[{question:\"Which parts should the test page include?\",header:\"Parts\",multiSelect:true,options:[{label:\"Header\",description:\"A title bar\"},{label:\"Footer\",description:\"Links and date\"},{label:\"Sidebar\",description:\"A menu on the left\"}]}]})",
+   "dispatched": {
+    "content": "(dispatched #5)",
+    "is_error": false,
+    "toolUseResult": {
+     "result": "(dispatched #5)",
+     "stdout": "",
+     "stderr": "",
+     "evalId": 5,
+     "asyncDispatched": true
+    }
+   },
+   "call_id": "repl_9dd2297e-1a35-4600-b835-d5578a82ff5e",
+   "tool_input": {
+    "questions": [
+     {
+      "question": "Which parts should the test page include?",
+      "header": "Parts",
+      "multiSelect": true,
+      "options": [
+       {
+        "label": "Header",
+        "description": "A title bar"
+       },
+       {
+        "label": "Footer",
+        "description": "Links and date"
+       },
+       {
+        "label": "Sidebar",
+        "description": "A menu on the left"
+       }
+      ]
+     }
+    ]
+   },
+   "is_error": false,
+   "content": "",
+   "toolUseResult": {
+    "questions": [
+     {
+      "question": "Which parts should the test page include?",
+      "header": "Parts",
+      "options": [
+       {
+        "label": "Header",
+        "description": "A title bar"
+       },
+       {
+        "label": "Footer",
+        "description": "Links and date"
+       },
+       {
+        "label": "Sidebar",
+        "description": "A menu on the left"
+       }
+      ],
+      "multiSelect": true
+     }
+    ],
+    "answers": {
+     "Which parts should the test page include?": "Footer, Sidebar, Header"
+    },
+    "annotations": {}
+   }
+  },
+  {
+   "version": "2.1.351",
+   "note": "boxes ticked by the digits 3 (Sidebar), 1 (Header), then Enter on Submit",
+   "code": "await tools.AskUserQuestion({questions:[{question:\"Which parts should the test page include?\",header:\"Parts\",multiSelect:true,options:[{label:\"Header\",description:\"A title bar\"},{label:\"Footer\",description:\"Links and date\"},{label:\"Sidebar\",description:\"A menu on the left\"}]}]})",
+   "dispatched": {
+    "content": "(dispatched #4)",
+    "is_error": false,
+    "toolUseResult": {
+     "result": "(dispatched #4)",
+     "stdout": "",
+     "stderr": "",
+     "evalId": 4,
+     "asyncDispatched": true
+    }
+   },
+   "call_id": "repl_2880357b-0b5e-473e-ab84-571698b737b5",
+   "tool_input": {
+    "questions": [
+     {
+      "question": "Which parts should the test page include?",
+      "header": "Parts",
+      "multiSelect": true,
+      "options": [
+       {
+        "label": "Header",
+        "description": "A title bar"
+       },
+       {
+        "label": "Footer",
+        "description": "Links and date"
+       },
+       {
+        "label": "Sidebar",
+        "description": "A menu on the left"
+       }
+      ]
+     }
+    ]
+   },
+   "is_error": false,
+   "content": "",
+   "toolUseResult": {
+    "questions": [
+     {
+      "question": "Which parts should the test page include?",
+      "header": "Parts",
+      "options": [
+       {
+        "label": "Header",
+        "description": "A title bar"
+       },
+       {
+        "label": "Footer",
+        "description": "Links and date"
+       },
+       {
+        "label": "Sidebar",
+        "description": "A menu on the left"
+       }
+      ],
+      "multiSelect": true
+     }
+    ],
+    "answers": {
+     "Which parts should the test page include?": "Sidebar, Header"
+    },
+    "annotations": {}
+   }
+  },
+  {
+   "version": "2.1.351",
+   "note": "one question, one choice: Enter on its first row",
+   "code": "await tools.AskUserQuestion({questions:[{question:\"We have two ways to finish the test page. The first keeps the old layout and adds a footer with the date, the time, the author and a long list of links to every earlier test page in the series, so that a reader can walk back through all of them. The second replaces the layout entirely.Which way should we take?\",header:\"Plan\",multiSelect:false,options:[{label:\"Keep the old layout\",description:\"The footer grows with each page, and the links stay in one place for every reader who comes later, which is the point of the series\"},{label:\"Replace it\",description:\"A clean start\"}]}]})",
+   "dispatched": {
+    "content": "(dispatched #1)",
+    "is_error": false,
+    "toolUseResult": {
+     "result": "(dispatched #1)",
+     "stdout": "",
+     "stderr": "",
+     "evalId": 1,
+     "asyncDispatched": true
+    }
+   },
+   "call_id": "repl_2093372f-b6da-471b-9054-d3cfe4b578a0",
+   "tool_input": {
+    "questions": [
+     {
+      "question": "We have two ways to finish the test page. The first keeps the old layout and adds a footer with the date, the time, the author and a long list of links to every earlier test page in the series, so that a reader can walk back through all of them. The second replaces the layout entirely.Which way should we take?",
+      "header": "Plan",
+      "multiSelect": false,
+      "options": [
+       {
+        "label": "Keep the old layout",
+        "description": "The footer grows with each page, and the links stay in one place for every reader who comes later, which is the point of the series"
+       },
+       {
+        "label": "Replace it",
+        "description": "A clean start"
+       }
+      ]
+     }
+    ]
+   },
+   "is_error": false,
+   "content": "",
+   "toolUseResult": {
+    "questions": [
+     {
+      "question": "We have two ways to finish the test page. The first keeps the old layout and adds a footer with the date, the time, the author and a long list of links to every earlier test page in the series, so that a reader can walk back through all of them. The second replaces the layout entirely.Which way should we take?",
+      "header": "Plan",
+      "options": [
+       {
+        "label": "Keep the old layout",
+        "description": "The footer grows with each page, and the links stay in one place for every reader who comes later, which is the point of the series"
+       },
+       {
+        "label": "Replace it",
+        "description": "A clean start"
+       }
+      ],
+      "multiSelect": false
+     }
+    ],
+    "answers": {
+     "We have two ways to finish the test page. The first keeps the old layout and adds a footer with the date, the time, the author and a long list of links to every earlier test page in the series, so that a reader can walk back through all of them. The second replaces the layout entirely.Which way should we take?": "Keep the old layout"
+    },
+    "annotations": {}
+   }
+  },
+  {
+   "version": "2.1.351",
+   "note": "one question: words typed into the typed answer's row, long enough to wrap there, and Enter",
+   "code": "await tools.AskUserQuestion({questions:[{question:\"Which way should the test page go?\",header:\"Plan\",multiSelect:false,options:[{label:\"Keep\",description:\"The old layout\"},{label:\"Replace\",description:\"A new layout\"}]}]})",
+   "dispatched": {
+    "content": "(dispatched #2)",
+    "is_error": false,
+    "toolUseResult": {
+     "result": "(dispatched #2)",
+     "stdout": "",
+     "stderr": "",
+     "evalId": 2,
+     "asyncDispatched": true
+    }
+   },
+   "call_id": "repl_1334b5f1-4698-4150-a457-be9833436ede",
+   "tool_input": {
+    "questions": [
+     {
+      "question": "Which way should the test page go?",
+      "header": "Plan",
+      "multiSelect": false,
+      "options": [
+       {
+        "label": "Keep",
+        "description": "The old layout"
+       },
+       {
+        "label": "Replace",
+        "description": "A new layout"
+       }
+      ]
+     }
+    ]
+   },
+   "is_error": false,
+   "content": "",
+   "toolUseResult": {
+    "questions": [
+     {
+      "question": "Which way should the test page go?",
+      "header": "Plan",
+      "options": [
+       {
+        "label": "Keep",
+        "description": "The old layout"
+       },
+       {
+        "label": "Replace",
+        "description": "A new layout"
+       }
+      ],
+      "multiSelect": false
+     }
+    ],
+    "answers": {
+     "Which way should the test page go?": "the quick brown fox jumps over the lazy dog and keeps running through the long field until the line is wider than the pane and wraps onto a second row"
+    },
+    "annotations": {}
+   }
+  },
+  {
+   "version": "2.1.351",
+   "note": "a form of three, one choice each: Enter on Red, Enter on Small, Down and Enter on Circle; Enter on Submit answers",
+   "code": "await tools.AskUserQuestion({questions:[\n{question:\"Which color do you prefer for the test page?\",header:\"Color\",multiSelect:false,options:[{label:\"Red\",description:\"A warm color\"},{label:\"Green\",description:\"A calm color\"},{label:\"Blue\",description:\"A cool color\"}]},\n{question:\"Which size should the test box be?\",header:\"Size\",multiSelect:false,options:[{label:\"Small\",description:\"Ten pixels\"},{label:\"Large\",description:\"Fifty pixels\"}]},\n{question:\"Which shape should the test box take?\",header:\"Shape\",multiSelect:false,options:[{label:\"Square\",description:\"Four equal sides\"},{label:\"Circle\",description:\"No corners\"}]}\n]})",
+   "dispatched": {
+    "content": "(dispatched #6)",
+    "is_error": false,
+    "toolUseResult": {
+     "result": "(dispatched #6)",
+     "stdout": "",
+     "stderr": "",
+     "evalId": 6,
+     "asyncDispatched": true
+    }
+   },
+   "call_id": "repl_b52226ae-a3fc-46ab-93ac-413be43bb8b3",
+   "tool_input": {
+    "questions": [
+     {
+      "question": "Which color do you prefer for the test page?",
+      "header": "Color",
+      "multiSelect": false,
+      "options": [
+       {
+        "label": "Red",
+        "description": "A warm color"
+       },
+       {
+        "label": "Green",
+        "description": "A calm color"
+       },
+       {
+        "label": "Blue",
+        "description": "A cool color"
+       }
+      ]
+     },
+     {
+      "question": "Which size should the test box be?",
+      "header": "Size",
+      "multiSelect": false,
+      "options": [
+       {
+        "label": "Small",
+        "description": "Ten pixels"
+       },
+       {
+        "label": "Large",
+        "description": "Fifty pixels"
+       }
+      ]
+     },
+     {
+      "question": "Which shape should the test box take?",
+      "header": "Shape",
+      "multiSelect": false,
+      "options": [
+       {
+        "label": "Square",
+        "description": "Four equal sides"
+       },
+       {
+        "label": "Circle",
+        "description": "No corners"
+       }
+      ]
+     }
+    ]
+   },
+   "is_error": false,
+   "content": "",
+   "toolUseResult": {
+    "questions": [
+     {
+      "question": "Which color do you prefer for the test page?",
+      "header": "Color",
+      "options": [
+       {
+        "label": "Red",
+        "description": "A warm color"
+       },
+       {
+        "label": "Green",
+        "description": "A calm color"
+       },
+       {
+        "label": "Blue",
+        "description": "A cool color"
+       }
+      ],
+      "multiSelect": false
+     },
+     {
+      "question": "Which size should the test box be?",
+      "header": "Size",
+      "options": [
+       {
+        "label": "Small",
+        "description": "Ten pixels"
+       },
+       {
+        "label": "Large",
+        "description": "Fifty pixels"
+       }
+      ],
+      "multiSelect": false
+     },
+     {
+      "question": "Which shape should the test box take?",
+      "header": "Shape",
+      "options": [
+       {
+        "label": "Square",
+        "description": "Four equal sides"
+       },
+       {
+        "label": "Circle",
+        "description": "No corners"
+       }
+      ],
+      "multiSelect": false
+     }
+    ],
+    "answers": {
+     "Which color do you prefer for the test page?": "Red",
+     "Which size should the test box be?": "Small",
+     "Which shape should the test box take?": "Circle"
+    },
+    "annotations": {}
+   }
+  },
+  {
+   "version": "2.1.351",
+   "note": "a form, boxes and then one choice: Footer ticked by Space; Small; back to the second tab, words typed into its typed row, Enter; Enter on Submit answers",
+   "code": "await tools.AskUserQuestion({questions:[\n{question:\"Which parts should the test page include?\",header:\"Parts\",multiSelect:true,options:[{label:\"Header\",description:\"A title bar\"},{label:\"Footer\",description:\"Links and date\"},{label:\"Sidebar\",description:\"A menu on the left\"}]},\n{question:\"Which size should the test box be?\",header:\"Size\",multiSelect:false,options:[{label:\"Small\",description:\"Ten pixels\"},{label:\"Large\",description:\"Fifty pixels\"}]}\n]})",
+   "dispatched": {
+    "content": "(dispatched #7)",
+    "is_error": false,
+    "toolUseResult": {
+     "result": "(dispatched #7)",
+     "stdout": "",
+     "stderr": "",
+     "evalId": 7,
+     "asyncDispatched": true
+    }
+   },
+   "call_id": "repl_cb252773-e810-4a6a-9cf4-39d84187373c",
+   "tool_input": {
+    "questions": [
+     {
+      "question": "Which parts should the test page include?",
+      "header": "Parts",
+      "multiSelect": true,
+      "options": [
+       {
+        "label": "Header",
+        "description": "A title bar"
+       },
+       {
+        "label": "Footer",
+        "description": "Links and date"
+       },
+       {
+        "label": "Sidebar",
+        "description": "A menu on the left"
+       }
+      ]
+     },
+     {
+      "question": "Which size should the test box be?",
+      "header": "Size",
+      "multiSelect": false,
+      "options": [
+       {
+        "label": "Small",
+        "description": "Ten pixels"
+       },
+       {
+        "label": "Large",
+        "description": "Fifty pixels"
+       }
+      ]
+     }
+    ]
+   },
+   "is_error": false,
+   "content": "",
+   "toolUseResult": {
+    "questions": [
+     {
+      "question": "Which parts should the test page include?",
+      "header": "Parts",
+      "options": [
+       {
+        "label": "Header",
+        "description": "A title bar"
+       },
+       {
+        "label": "Footer",
+        "description": "Links and date"
+       },
+       {
+        "label": "Sidebar",
+        "description": "A menu on the left"
+       }
+      ],
+      "multiSelect": true
+     },
+     {
+      "question": "Which size should the test box be?",
+      "header": "Size",
+      "options": [
+       {
+        "label": "Small",
+        "description": "Ten pixels"
+       },
+       {
+        "label": "Large",
+        "description": "Fifty pixels"
+       }
+      ],
+      "multiSelect": false
+     }
+    ],
+    "answers": {
+     "Which parts should the test page include?": "Footer",
+     "Which size should the test box be?": "hello world"
+    },
+    "annotations": {}
+   }
+  },
+  {
+   "version": "2.1.351",
+   "note": "a form of two, one choice each: words typed for the first, long enough to wrap in the review; Small; Enter on Submit answers",
+   "code": "await tools.AskUserQuestion({questions:[\n{question:\"Which way should the test page go?\",header:\"Plan\",multiSelect:false,options:[{label:\"Keep\",description:\"The old layout\"},{label:\"Replace\",description:\"A new layout\"}]},\n{question:\"Which size should the test box be?\",header:\"Size\",multiSelect:false,options:[{label:\"Small\",description:\"Ten pixels\"},{label:\"Large\",description:\"Fifty pixels\"}]}\n]})",
+   "dispatched": {
+    "content": "(dispatched #9)",
+    "is_error": false,
+    "toolUseResult": {
+     "result": "(dispatched #9)",
+     "stdout": "",
+     "stderr": "",
+     "evalId": 9,
+     "asyncDispatched": true
+    }
+   },
+   "call_id": "repl_ac226f3d-1478-4ca7-8724-95cce7d410a0",
+   "tool_input": {
+    "questions": [
+     {
+      "question": "Which way should the test page go?",
+      "header": "Plan",
+      "multiSelect": false,
+      "options": [
+       {
+        "label": "Keep",
+        "description": "The old layout"
+       },
+       {
+        "label": "Replace",
+        "description": "A new layout"
+       }
+      ]
+     },
+     {
+      "question": "Which size should the test box be?",
+      "header": "Size",
+      "multiSelect": false,
+      "options": [
+       {
+        "label": "Small",
+        "description": "Ten pixels"
+       },
+       {
+        "label": "Large",
+        "description": "Fifty pixels"
+       }
+      ]
+     }
+    ]
+   },
+   "is_error": false,
+   "content": "",
+   "toolUseResult": {
+    "questions": [
+     {
+      "question": "Which way should the test page go?",
+      "header": "Plan",
+      "options": [
+       {
+        "label": "Keep",
+        "description": "The old layout"
+       },
+       {
+        "label": "Replace",
+        "description": "A new layout"
+       }
+      ],
+      "multiSelect": false
+     },
+     {
+      "question": "Which size should the test box be?",
+      "header": "Size",
+      "options": [
+       {
+        "label": "Small",
+        "description": "Ten pixels"
+       },
+       {
+        "label": "Large",
+        "description": "Fifty pixels"
+       }
+      ],
+      "multiSelect": false
+     }
+    ],
+    "answers": {
+     "Which way should the test page go?": "the quick brown fox jumps over the lazy dog and keeps running through the long field until the line is wider than the pane and wraps onto a second row",
+     "Which size should the test box be?": "Small"
+    },
+    "annotations": {}
+   }
+  },
+  {
+   "version": "2.1.351",
+   "note": "a form whose last question takes several: Small; Sidebar by its digit 3, Enter on Next; Enter on Submit answers",
+   "code": "await tools.AskUserQuestion({questions:[\n{question:\"Which size should the test box be?\",header:\"Size\",multiSelect:false,options:[{label:\"Small\",description:\"Ten pixels\"},{label:\"Large\",description:\"Fifty pixels\"}]},\n{question:\"Which parts should the test page include?\",header:\"Parts\",multiSelect:true,options:[{label:\"Header\",description:\"A title bar\"},{label:\"Footer\",description:\"Links and date\"},{label:\"Sidebar\",description:\"A menu on the left\"}]}\n]})",
+   "dispatched": {
+    "content": "(dispatched #10)",
+    "is_error": false,
+    "toolUseResult": {
+     "result": "(dispatched #10)",
+     "stdout": "",
+     "stderr": "",
+     "evalId": 10,
+     "asyncDispatched": true
+    }
+   },
+   "call_id": "repl_fc6949ee-6240-4b58-893b-2edca20e1b4c",
+   "tool_input": {
+    "questions": [
+     {
+      "question": "Which size should the test box be?",
+      "header": "Size",
+      "multiSelect": false,
+      "options": [
+       {
+        "label": "Small",
+        "description": "Ten pixels"
+       },
+       {
+        "label": "Large",
+        "description": "Fifty pixels"
+       }
+      ]
+     },
+     {
+      "question": "Which parts should the test page include?",
+      "header": "Parts",
+      "multiSelect": true,
+      "options": [
+       {
+        "label": "Header",
+        "description": "A title bar"
+       },
+       {
+        "label": "Footer",
+        "description": "Links and date"
+       },
+       {
+        "label": "Sidebar",
+        "description": "A menu on the left"
+       }
+      ]
+     }
+    ]
+   },
+   "is_error": false,
+   "content": "",
+   "toolUseResult": {
+    "questions": [
+     {
+      "question": "Which size should the test box be?",
+      "header": "Size",
+      "options": [
+       {
+        "label": "Small",
+        "description": "Ten pixels"
+       },
+       {
+        "label": "Large",
+        "description": "Fifty pixels"
+       }
+      ],
+      "multiSelect": false
+     },
+     {
+      "question": "Which parts should the test page include?",
+      "header": "Parts",
+      "options": [
+       {
+        "label": "Header",
+        "description": "A title bar"
+       },
+       {
+        "label": "Footer",
+        "description": "Links and date"
+       },
+       {
+        "label": "Sidebar",
+        "description": "A menu on the left"
+       }
+      ],
+      "multiSelect": true
+     }
+    ],
+    "answers": {
+     "Which size should the test box be?": "Small",
+     "Which parts should the test page include?": "Sidebar"
+    },
+    "annotations": {}
+   }
+  },
+  {
+   "version": "2.1.351",
+   "note": "a form at 120 columns, one choice and then boxes: words typed for the first; Footer by its digit 2, Header by Space on row 1, Enter on Next; Enter on Submit answers",
+   "code": "await tools.AskUserQuestion({questions:[\n{question:\"Which way should the test page go?\",header:\"Plan\",multiSelect:false,options:[{label:\"Keep\",description:\"The old layout\"},{label:\"Replace\",description:\"A new layout\"}]},\n{question:\"Which parts should the test page include?\",header:\"Parts\",multiSelect:true,options:[{label:\"Header\",description:\"A title bar\"},{label:\"Footer\",description:\"Links and date\"},{label:\"Sidebar\",description:\"A menu on the left\"}]}\n]})",
+   "dispatched": {
+    "content": "(dispatched #24)",
+    "is_error": false,
+    "toolUseResult": {
+     "result": "(dispatched #24)",
+     "stdout": "",
+     "stderr": "",
+     "evalId": 24,
+     "asyncDispatched": true
+    }
+   },
+   "call_id": "repl_31cd46e5-815a-44ad-b83d-9b5ec7306a15",
+   "tool_input": {
+    "questions": [
+     {
+      "question": "Which way should the test page go?",
+      "header": "Plan",
+      "multiSelect": false,
+      "options": [
+       {
+        "label": "Keep",
+        "description": "The old layout"
+       },
+       {
+        "label": "Replace",
+        "description": "A new layout"
+       }
+      ]
+     },
+     {
+      "question": "Which parts should the test page include?",
+      "header": "Parts",
+      "multiSelect": true,
+      "options": [
+       {
+        "label": "Header",
+        "description": "A title bar"
+       },
+       {
+        "label": "Footer",
+        "description": "Links and date"
+       },
+       {
+        "label": "Sidebar",
+        "description": "A menu on the left"
+       }
+      ]
+     }
+    ]
+   },
+   "is_error": false,
+   "content": "",
+   "toolUseResult": {
+    "questions": [
+     {
+      "question": "Which way should the test page go?",
+      "header": "Plan",
+      "options": [
+       {
+        "label": "Keep",
+        "description": "The old layout"
+       },
+       {
+        "label": "Replace",
+        "description": "A new layout"
+       }
+      ],
+      "multiSelect": false
+     },
+     {
+      "question": "Which parts should the test page include?",
+      "header": "Parts",
+      "options": [
+       {
+        "label": "Header",
+        "description": "A title bar"
+       },
+       {
+        "label": "Footer",
+        "description": "Links and date"
+       },
+       {
+        "label": "Sidebar",
+        "description": "A menu on the left"
+       }
+      ],
+      "multiSelect": true
+     }
+    ],
+    "answers": {
+     "Which way should the test page go?": "the quick brown fox jumps over the lazy dog and keeps running through the long field until the line is wider than the pane and wraps onto a second row",
+     "Which parts should the test page include?": "Footer, Header"
+    },
+    "annotations": {}
+   }
+  }
+ ],
+ "rejected_by_esc": [
+  {
+   "version": "2.1.351",
+   "note": "one question of two paragraphs: Up on its first row, then Escape",
+   "code": "await tools.AskUserQuestion({questions:[{question:\"We have two ways to finish the test page, and both keep the links that every reader of the series has come to rely on.\\n\\nWhich way should we take?\",header:\"Plan\",multiSelect:false,options:[{label:\"Keep the old layout exactly as it stands today, with the footer that lists every earlier test page in the series\",description:\"The footer grows\"},{label:\"Replace it\",description:\"A clean start\"}]}]})",
+   "dispatched": {
+    "content": "(dispatched #12)",
+    "is_error": false,
+    "toolUseResult": {
+     "result": "(dispatched #12)",
+     "stdout": "",
+     "stderr": "",
+     "evalId": 12,
+     "asyncDispatched": true
+    }
+   },
+   "call_id": "repl_5b859519-638f-423f-8112-58869633cb83",
+   "tool_input": {
+    "questions": [
+     {
+      "question": "We have two ways to finish the test page, and both keep the links that every reader of the series has come to rely on.\n\nWhich way should we take?",
+      "header": "Plan",
+      "multiSelect": false,
+      "options": [
+       {
+        "label": "Keep the old layout exactly as it stands today, with the footer that lists every earlier test page in the series",
+        "description": "The footer grows"
+       },
+       {
+        "label": "Replace it",
+        "description": "A clean start"
+       }
+      ]
+     }
+    ]
+   },
+   "is_error": true,
+   "content": "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). STOP what you are doing and wait for the user to tell you how to proceed.",
+   "toolUseResult": null
+  },
+  {
+   "version": "2.1.351",
+   "note": "a form, at its review with both questions answered: Escape",
+   "code": "await tools.AskUserQuestion({questions:[\n{question:\"Which parts should the test page include?\",header:\"Parts\",multiSelect:true,options:[{label:\"Header\",description:\"A title bar\"},{label:\"Footer\",description:\"Links and date\"},{label:\"Sidebar\",description:\"A menu on the left\"}]},\n{question:\"Which size should the test box be?\",header:\"Size\",multiSelect:false,options:[{label:\"Small\",description:\"Ten pixels\"},{label:\"Large\",description:\"Fifty pixels\"}]}\n]})",
+   "dispatched": {
+    "content": "(dispatched #8)",
+    "is_error": false,
+    "toolUseResult": {
+     "result": "(dispatched #8)",
+     "stdout": "",
+     "stderr": "",
+     "evalId": 8,
+     "asyncDispatched": true
+    }
+   },
+   "call_id": "repl_fb1f11ad-d6ae-4bae-8596-9df750b2fde7",
+   "tool_input": {
+    "questions": [
+     {
+      "question": "Which parts should the test page include?",
+      "header": "Parts",
+      "multiSelect": true,
+      "options": [
+       {
+        "label": "Header",
+        "description": "A title bar"
+       },
+       {
+        "label": "Footer",
+        "description": "Links and date"
+       },
+       {
+        "label": "Sidebar",
+        "description": "A menu on the left"
+       }
+      ]
+     },
+     {
+      "question": "Which size should the test box be?",
+      "header": "Size",
+      "multiSelect": false,
+      "options": [
+       {
+        "label": "Small",
+        "description": "Ten pixels"
+       },
+       {
+        "label": "Large",
+        "description": "Fifty pixels"
+       }
+      ]
+     }
+    ]
+   },
+   "is_error": true,
+   "content": "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). STOP what you are doing and wait for the user to tell you how to proceed.",
+   "toolUseResult": null
+  }
+ ],
+ "rejected_by_cancel": [
+  {
+   "version": "2.1.351",
+   "note": "a form of two at its review, the pointer moved to Cancel: Enter on Cancel",
+   "code": "await tools.AskUserQuestion({questions:[\n{question:\"Which size should the test box be?\",header:\"Size\",multiSelect:false,options:[{label:\"Small\",description:\"Ten pixels\"},{label:\"Large\",description:\"Fifty pixels\"}]},\n{question:\"Which shape should the test box take?\",header:\"Shape\",multiSelect:false,options:[{label:\"Square\",description:\"Four equal sides\"},{label:\"Circle\",description:\"No corners\"}]}\n]})",
+   "dispatched": {
+    "content": "(dispatched #11)",
+    "is_error": false,
+    "toolUseResult": {
+     "result": "(dispatched #11)",
+     "stdout": "",
+     "stderr": "",
+     "evalId": 11,
+     "asyncDispatched": true
+    }
+   },
+   "call_id": "repl_64f9037f-c7e5-432f-8126-39cf043c91ce",
+   "tool_input": {
+    "questions": [
+     {
+      "question": "Which size should the test box be?",
+      "header": "Size",
+      "multiSelect": false,
+      "options": [
+       {
+        "label": "Small",
+        "description": "Ten pixels"
+       },
+       {
+        "label": "Large",
+        "description": "Fifty pixels"
+       }
+      ]
+     },
+     {
+      "question": "Which shape should the test box take?",
+      "header": "Shape",
+      "multiSelect": false,
+      "options": [
+       {
+        "label": "Square",
+        "description": "Four equal sides"
+       },
+       {
+        "label": "Circle",
+        "description": "No corners"
+       }
+      ]
+     }
+    ]
+   },
+   "is_error": true,
+   "content": "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). STOP what you are doing and wait for the user to tell you how to proceed.",
+   "toolUseResult": null
+  }
+ ],
+ "refused_previews": [
+  {
+   "version": "2.1.351",
+   "note": "a call with a preview on each option: no dialog was drawn",
+   "code": "await tools.AskUserQuestion({questions:[{question:\"Which code style should the test use?\",header:\"Style\",multiSelect:false,options:[{label:\"Short\",description:\"One line\",preview:\"```\\nx = 1\\n```\"},{label:\"Long\",description:\"Three lines\",preview:\"```\\nlet value = 1\\nvalue += 1\\nreturn value\\n```\"}]}]})",
+   "dispatched": {
+    "content": "(dispatched #13)",
+    "is_error": false,
+    "toolUseResult": {
+     "result": "(dispatched #13)",
+     "stdout": "",
+     "stderr": "",
+     "evalId": 13,
+     "asyncDispatched": true
+    }
+   },
+   "call_id": "repl_86a590c0-361c-4f0d-bdc7-cc8ad249447a",
+   "tool_input": {
+    "questions": [
+     {
+      "question": "Which code style should the test use?",
+      "header": "Style",
+      "multiSelect": false,
+      "options": [
+       {
+        "label": "Short",
+        "description": "One line",
+        "preview": "```\nx = 1\n```"
+       },
+       {
+        "label": "Long",
+        "description": "Three lines",
+        "preview": "```\nlet value = 1\nvalue += 1\nreturn value\n```"
+       }
+      ]
+     }
+    ]
+   },
+   "is_error": true,
+   "content": "InputValidationError: Only an option's label and description are shown here, not previews. Write what the user needs to compare in your reply or in the descriptions, then ask again with those two fields alone.",
+   "toolUseResult": null
+  }
+ ]
+}
