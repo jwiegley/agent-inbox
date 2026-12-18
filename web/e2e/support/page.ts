@@ -820,6 +820,32 @@ export function rowOf(page: Page, id: string): Locator {
   return page.locator('[data-testid="row"][data-item="' + id + '"]');
 }
 
+// What the Inbox of `page` lists of each of the sessions titled as `titles` names, in their order: how many
+// declared polls of the session are rows (`ask:` items, the contracts' C8.12), and the line of its chat's row,
+// null where its chat is no row. A row of what was is no item's row and is not read.
+export interface ProseListed { title: string; polls: number; chat: string | null }
+export function proseListed(page: Page, titles: readonly string[]): Promise<ProseListed[]> {
+  return page.locator('[data-testid="stream"] [data-testid="row"][data-item]').evaluateAll((rows, named) => named.map((title) => {
+    const own = rows.filter((row) => row.querySelector('[data-testid="row-title"]')?.textContent === title);
+    const chat = own.find((row) => row.getAttribute("data-kind") === "chat");
+    return {
+      title, polls: own.filter((row) => (row.getAttribute("data-item") ?? "").startsWith("ask:")).length,
+      chat: chat === undefined ? null : chat.querySelector('[data-testid="row-line"]')?.textContent ?? "",
+    };
+  }), [...titles]);
+}
+
+// The Inbox of `page`, which stands at the stream, awaited until it lists the fleet's prose sessions as a fleet
+// just started has them, `began` being what `prosePutBack` gave (support/fleet.ts): no declared poll of
+// either; the chat of a session that asks as the fleet begins, as a row that reads what it asks; and no chat
+// row of a session that asks nothing then. hera comes to that within a tick or two of the fleet's pass, and
+// within some 10 s where a declared poll was left standing, whose session she reads again at most that often
+// (C8.12). What the list read at the last is in the failure's own lines.
+export async function listsProseAsItBegan(page: Page, began: readonly { title: string; asks: string | null }[], within: number): Promise<void> {
+  await expect.poll(() => proseListed(page, began.map((one) => one.title)), { message: "what the Inbox lists of the fleet's prose sessions, put back as the fleet began them", timeout: within })
+    .toEqual(began.map((one) => ({ title: one.title, polls: 0, chat: one.asks })));
+}
+
 // One of a row's own buttons, by what `data-action` says of it: `answer:1`, `read`, `open`.
 export function rowButton(row: Locator, action: string): Locator {
   return row.locator('[data-testid="row-action"][data-action="' + action + '"]');

@@ -17,7 +17,7 @@
 // a run with a fleet begins only while the loop's process is there. And two
 // small things of a test itself: whether its project is a phone's, and a
 // measurement noted with it.
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test as base, expect } from "@playwright/test";
 import type { BrowserContext, BrowserType, ConsoleMessage, Page, Request, Response, TestInfo, ViewportSize } from "@playwright/test";
@@ -676,7 +676,67 @@ export function loopMustRun(): void {
   if (env.fleet && !isLoop(env.loopPid, env.stateDir)) throw new Error(loopGone(env.loopPid));
 }
 
-export const test = base.extend<{ fresh: BrowserContext; guard: Guard; loopAlive: void }, { profile: Profile; pageWorker: PageWorker }>({
+// The spec file whose cases the run last began, with its project, kept in the run's state directory: a run has
+// more worker processes than one, one after another, and a worker that takes over in the middle of a file, as
+// after a case that failed, is not at a file's start.
+const SPEC_BEGUN = "e2e-spec-begun";
+// How long hera has to list the fleet's prose sessions as they were put back, once she has read their pass: a
+// tick or two, and some 10 s for a declared poll that was left standing, whose session she reads again at most
+// that often (C8.12).
+const BEGAN_WAIT_MS = 40_000;
+// How long the whole of it may take beside that wait: a profile opened and paired, its stream loaded, and a pass
+// read by hera, which is her tick's to do.
+const BEGAN_FIXTURE_MS = BEGAN_WAIT_MS + 110_000;
+
+// Whether `info`'s test is the first of its spec file that this run begins in its project; and the file is then
+// the one last begun.
+function firstOfItsFile(info: TestInfo): boolean {
+  const kept = join(readEnv().stateDir, SPEC_BEGUN), now = info.project.name + "\n" + info.file;
+  if (existsSync(kept) && readFileSync(kept, "utf8") === now) return false;
+  writeFileSync(kept, now, { mode: 0o600 });
+  return true;
+}
+
+// Before the first test of each spec file, in a run with a fleet: the fleet's two sessions that take prose are
+// put back as a fleet just started has them (`proseAsItBegan` of support/began.ts; `prosePutBack` of
+// support/fleet.ts says what the files of one run left under each other). Sessions that stand as they began are
+// not touched and nothing is opened for them: a file run alone begins as it always did. Else hera's part is
+// awaited on a device of the fixture's own, paired for it and revoked after it as a test's own profile is
+// (`fresh`), until its Inbox lists the two as the fleet began them: a case that reads the list at once would else
+// read the rows of the file before it for the seconds they still stand.
+//
+// A fleet that hera does not come to list so in BEGAN_WAIT_MS fails no test here: what a session's chat is after
+// every file of the suite is not this fixture's to say (a discussion bound to it, a chat he put down), and a
+// case that needs the list so says it itself (e2e/still.spec.ts). It is noted with the test and in the run's
+// output, with what was read last, so that a red case after it is read with that in hand.
+async function putBackAtAFilesStart(browser: BrowserType, info: TestInfo): Promise<void> {
+  // Read as they are called: the files under support take their waits from this file.
+  const { proseAsItBegan, proseStandsAsItBegan } = await import("./support/began");
+  if (proseStandsAsItBegan()) return;
+  const opened = await open(browser, info.project.use, "began", "block");
+  try {
+    const { page } = await pairIn(opened.context, uniqueName("began"));
+    await paced(page);
+    await page.goto("/stream");
+    await expect(page.getByTestId("freshness")).toHaveAttribute("data-state", "live", { timeout: LIVE_WAIT_MS });
+    try {
+      await proseAsItBegan(page, BEGAN_WAIT_MS);
+    } catch (error) {
+      const what = "the fixture fleet's prose sessions were put back as the fleet began them, and hera did not come to list them so: "
+        + String(error).replace(/\s+/g, " ").slice(0, 600);
+      info.annotations.push({ type: "fleet", description: what });
+      console.log("fleet [" + info.project.name + "] " + what);
+    }
+  } finally {
+    try {
+      await opened.close();
+    } finally {
+      for (const deviceId of pairedIn.get(opened.context) ?? []) revoke(deviceId);
+    }
+  }
+}
+
+export const test = base.extend<{ fresh: BrowserContext; guard: Guard; loopAlive: void; proseBegan: void }, { profile: Profile; pageWorker: PageWorker }>({
   // No worker over a page, unless the spec's file allows it (PageWorker, above).
   pageWorker: ["block", { option: true, scope: "worker" }],
 
@@ -703,6 +763,15 @@ export const test = base.extend<{ fresh: BrowserContext; guard: Guard; loopAlive
     loopMustRun();
     await use();
   }, { auto: true }],
+
+  // On every test, before it begins, and after the guard is made, which the pairing of the fixture's own device writes to as any pairing does: in a run with a
+  // fleet, at the first test of a spec file, the fleet's prose sessions are as a fleet just started has them (putBackAtAFilesStart). Its time is its own, and none of the test's.
+  proseBegan: [async ({ playwright, browserName, guard, loopAlive }, use, info) => {
+    void guard;
+    void loopAlive;
+    if (readEnv().fleet && firstOfItsFile(info)) await putBackAtAFilesStart(playwright[browserName], info);
+    await use();
+  }, { auto: true, timeout: BEGAN_FIXTURE_MS }],
 
   // On every test. Whatever is left in one of the four lists fails the test,
   // unless the test emptied the list itself after asserting on it.

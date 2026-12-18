@@ -806,6 +806,32 @@ the notifier's row 8 asks once more (`row8AStewardsQuestionTakesNoCard` of
 as new, and a new fleet asks `dev-1` again, as a fresh fleet has it where
 the notifier's file runs by itself.
 
+**What a spec file begins on.** A run has one fleet for all its files, and
+two of its sessions take what the cases type and say more with each
+answer: dev-prose and dev-positron, the two with a composer's pane. Before
+the first test of each spec file the fixtures put both back as a fleet
+just started has them (`proseBegan` of `e2e/fixtures.ts`; `prosePutBack`
+of `e2e/support/fleet.ts`, which says what one file left under the next
+before 2026-12-18): a session whose last response is not its first says
+its first again, unposted, and its pane, where it shows a typed line, is
+started again. hera then lists dev-prose's chat as a row that reads its
+first question, lists no declared poll of either session, and the session
+gives its scripted replies from the first again (the contracts' CC-211).
+Sessions that stand as they began are not touched, so a file run alone
+begins as it did before. hera's part is awaited on a device of the
+fixture's own (`proseAsItBegan` of `e2e/support/began.ts`): she has read a
+pass in which neither session asked, which is what makes a question asked
+in the same words a new asking to her, and her Inbox lists the two as the
+fleet began them. Where she does not come to that in 40 s the fixture
+fails nothing and writes a line that begins `fleet [<project>]` to the
+run's output, with what it read. A case whose own run leaves a session
+otherwise than its next run needs calls `proseAsItBegan` on its own page
+(`e2e/still.spec.ts`), so that it holds under `--repeat-each` too. What
+the fixtures do not put back: dev-menu and dev-permission, whose question
+each case opens or answers for itself (`openForm`,
+`answerMenuInThePane`), the steward's question (above), a discussion that
+a chat's spec bound, and anything of the gateway's own store.
+
 **The specs that restart the gateway** (`e2e/support/restart.ts`,
 `notifier.ts` and `log.ts`; their proof is `e2e/zzzz-harness.spec.ts`). A
 run has one gateway, and hera reads `gateway.toml` and `ha-webhook-url` at
