@@ -246,6 +246,26 @@ describe("ItemTests.swift", () => {
     }
   });
 
+  // CC-196 (J237): `options_via` is on an item only while hera says how a tap on its options is carried. It is read as sent,
+  // a value this build does not know is one it does not understand, and the withheld form, which has no options, has none.
+  it("optionsViaIsReadWhereItIsSentAndAnUnknownOneMeansNeedsPane", () => {
+    const plain = decodeItem(sample("c17-poll"));
+    expect(["options_via" in plain, hasUnknownValues(plain)]).toEqual([false, false]);
+    const nulled = sample("c17-poll");
+    nulled.options_via = null;
+    expect("options_via" in decodeItem(nulled)).toBe(false);
+    const typed = sample("c17-poll");
+    typed.options_via = "native-text";
+    const read = decodeItem(typed);
+    expect([read.options_via, hasUnknownValues(read), "options_via" in withheldForm(read)]).toEqual(["native-text", false, false]);
+    const odd = sample("c17-poll");
+    odd.options_via = "telepathy";
+    expect([decodeItem(odd).options_via, hasUnknownValues(decodeItem(odd))]).toEqual(["telepathy", true]);
+    const wrong = sample("c17-poll");
+    wrong.options_via = 7;
+    expect(() => decodeItem(wrong)).toThrow();
+  });
+
   it("missingKeysReadAsNull", () => {
     const document = sample("c17-poll");
     delete document.notified;

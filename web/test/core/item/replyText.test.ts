@@ -12,8 +12,8 @@
 // escape.
 import { describe, expect, it } from "vitest";
 import {
-  CONDITION_LIMIT, REPLY_LIMIT, REPLY_RAW_LIMIT, TYPED_COUNT_FROM, TYPED_LIMIT, conditionRefusal, isRemoved, looksLikeCommand, replyRefusal, sanitized, takesWords,
-  typedCounter, typedLength, typedRefusal, typedState,
+  CONDITION_LIMIT, REPLY_LIMIT, REPLY_RAW_LIMIT, TYPED_COUNT_FROM, TYPED_LIMIT, asksForWords, conditionRefusal, isRemoved, looksLikeCommand, replyRefusal, sanitized,
+  takesWords, tapsAreTyped, typedCounter, typedLength, typedRefusal, typedState,
 } from "../../../src/core/item/replyText";
 import { decodeItem } from "../../../src/core/wire/item";
 import type { Item } from "../../../src/core/wire/item";
@@ -219,6 +219,44 @@ describe("a question that only his words answer", () => {
     // Its other fields are not asked: its mark for the terminal, its state, its risk.
     const of = asked();
     expect(takesWords({ ...of, risk: { ...of.risk, level: "risky" }, positron: true })).toBe(true);
+  });
+
+  // J237, CC-196 (John, 2026-12-17: "Yes, send the label as text"): at the empty editor of a typed answer hera types
+  // the label of the option he taps, and says so of the item, `options_via`. Its options then answer it, and it is no
+  // question that only his words answer.
+  it("aTapIsTypedWhereHeraSaysSoAndAnOptionIsThereToTap", () => {
+    const live = asked({ options: poll().options, options_via: "native-text" });
+    expect([tapsAreTyped(live), takesWords(live)]).toEqual([true, false]);
+    // Not where she does not say so, the box at its list; nor by any other way than the one this build knows.
+    expect(tapsAreTyped(asked({ options: poll().options }))).toBe(false);
+    expect(tapsAreTyped(asked({ options: poll().options, options_via: "telepathy" }))).toBe(false);
+    // Nor with no option that can be tapped: none at all, every one disabled, or the options withheld.
+    const off = poll().options!.map((option) => ({ ...option, enabled: false, disabled_reason: "The box is at its typed answer: reply in words" }));
+    expect([[], off, null].map((options) => tapsAreTyped(asked({ options, options_via: "native-text" })))).toEqual([false, false, false]);
+    // One that can be is enough: the others keep their reasons.
+    expect(tapsAreTyped(asked({ options: [off[0]!, { ...off[1]!, enabled: true, disabled_reason: null }], options_via: "native-text" }))).toBe(true);
+  });
+
+  // J236, CC-197 (John, 2026-12-17, of such a question's row tagged `POLL`: "I don't understand why the poll question isn't
+  // presented as a poll"): which item is a session's question that lists no option, by what it is and not by its Reply.
+  it("aSessionsQuestionWithNoOptionIsKnownByWhatItIs", () => {
+    const call = (change: Partial<Item> = {}, reply: Item["escapes"]["reply"] = escape(true, "native-text")): Item => asked({ id: "page:" + "5".repeat(32), ...change }, reply);
+    expect([asksForWords(call()), asksForWords(call({ kind: "yesno" }))]).toEqual([true, true]);
+    // Closed, it has no Reply left (C1.2), and is the same question in the history; and so while his answer is on its way.
+    expect([asksForWords(call({ stream: null, state: "answered" }, null)), asksForWords(call({ state: "sending" }, escape(false, null)))]).toEqual([true, true]);
+    // With an option it is a poll, whatever the option's state; with its options withheld nothing is known of them.
+    const off = poll().options!.map((option) => ({ ...option, enabled: false, disabled_reason: "The box is at its typed answer: reply in words" }));
+    expect([poll().options, off, null].map((options) => asksForWords(call({ options })))).toEqual([false, false, false]);
+    // No card of the router's and no page of the scanner's, which name no call of the session's own.
+    expect(asksForWords(asked())).toBe(false);
+    expect(asksForWords(call({ native: { ...call().native, tool_use_id: null } }))).toBe(false);
+    // No question that the page itself asks, nor the call of one whose questions the copy has lost.
+    expect(asksForWords(call({ native: { ...call().native, tool_use_id: "broker:call_1" } }))).toBe(false);
+    expect(asksForWords({ ...call(), direct: {} as NonNullable<Item["direct"]> })).toBe(false);
+    // No form, whose step may list none; nothing that the terminal answers; and no other kind.
+    expect(asksForWords(call({ form: { step: 1, steps: 3, review: false, questions: null } }))).toBe(false);
+    expect(asksForWords(call({ marks: { ...call().marks, needs_pane: "Several questions: answer at the terminal" } }))).toBe(false);
+    expect(["chat", "notice", "survey"].map((kind) => asksForWords(call({ kind })))).toEqual([false, false, false]);
   });
 
   it("theCountComesNearTheLimitAndCountsWhatHeraCounts", () => {

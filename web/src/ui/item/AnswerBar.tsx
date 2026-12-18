@@ -249,12 +249,20 @@ function NotDelivered({ about }: { about: Undelivered }): VNode | null {
 // out in it unseen: on a phone whose network drops and returns the line came and went in room of its own, and every
 // option stood a line lower while hera was lost, the first where the second had stood (read in webkit-phone,
 // 2026-12-03, under John's hard stop of that day: nothing under his pointer changes but by his own act).
-function OfflineRoom({ line, room }: { line: string | null; room?: boolean }): VNode {
+//
+// The same room holds, while hera is heard, the one line that says what a tap does where it is not what a tap does
+// elsewhere (`typed`, the bar's `typedTaps`; J237, CC-196): the box of the session's question stands at its editor
+// of a typed answer, and a tap is sent as the option's label, typed. That box goes to its editor and back to its
+// list at the terminal, under him, so the line comes and goes in room that is there already and no option moves.
+// It is shorter than either line that sizes the room. The offline line takes the room while hera cannot be
+// reached: what an answer given then does is that line's to say.
+function OfflineRoom({ line, room, typed }: { line: string | null; room?: boolean; typed?: boolean }): VNode {
   return (
     <div class="item-bar-offline" data-testid={room === true ? undefined : "bar-offline-room"}>
       <p class="quote" aria-hidden="true">{L.offlineSends}</p>
       <p class="quote" aria-hidden="true">{L.riskyOutbox}</p>
       {line !== null && <p class="quote" data-tone="attention" data-testid="bar-offline">{line}</p>}
+      {line === null && typed === true && <p class="quote" data-testid="bar-typed-taps">{L.tapIsTyped}</p>}
     </div>
   );
 }
@@ -367,8 +375,8 @@ function Typed({ field, busy }: { field: TypedField; busy: Busy }): VNode {
 }
 
 // The answers' place of a question that only his words answer, whole: the field, and over it, where the question
-// has options, none of which can be chosen (the box of a session's question at its editor of a typed answer;
-// CC-168, the lead's ruling of 2026-12-08), those options, readable and where an options bar has them, each
+// has options, none of which can be chosen (the box of a session's question at its editor of a typed answer, where
+// hera types the label of none of them; CC-168, the lead's ruling of 2026-12-08), those options, readable and where an options bar has them, each
 // disabled; the one reason they share, hera's line, said once under them and not under each; and then the field
 // with its line and its Send, the one control that answers. The room of the offline line stands over the options
 // as on an options bar, so that they stand where that bar had them when the box went from its list to its editor
@@ -490,7 +498,7 @@ export function AnswerBar({ bar, itemId, offlineLine, armedKey, contextOffered, 
       const armed = armedKey === null ? null : buttons.find((button) => button.key === armedKey) ?? null;
       return (
         <div class="item-bar" data-testid="bar">
-          <OfflineRoom line={offlineLine} />
+          <OfflineRoom line={offlineLine} typed={bar.typedTaps === true} />
           <Options buttons={buttons} layout={bar.style} itemId={itemId} risky={bar.armed} armedKey={armedKey} disabled={false} busy={busy} submit={bar.submit}
             onAnswer={actions.answer} />
           <p class="vh" aria-live="assertive">{armed === null ? null : L.armed(armed.label)}</p>

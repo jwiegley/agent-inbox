@@ -161,6 +161,11 @@ const constants: [string, string][] = [
   ["yourAnswers", "Your answers"],
   ["typedWaits", "The session waits for your typed answer."],
   ["typedAnswer", "Your answer"],
+  // John's J237 and J236 of 2026-12-17 (CC-196, CC-197): the line over the options of a box at its empty editor, and the tag and the
+  // spoken kind of a session's question that lists no option. The words are this client's.
+  ["tapIsTyped", "A tap is sent as your typed answer"],
+  ["askTag", "ASK"],
+  ["askSpoken", "Question"],
   ["typedAgain", "Your reply was not delivered: type it again."],
   ["typedTooLong", "Too long: at most 500 characters."],
   ["answersPaused", "Answers paused on hera"],

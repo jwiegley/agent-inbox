@@ -11,7 +11,8 @@ import hmac
 
 from agent_inbox.canonical import canonical_json, sha256_hex
 
-# C1.1's 36 fields in its order, which is the order C1.7 prints them and `blank_item` builds them.
+# C1.1's 36 fields in its order, which is the order C1.7 prints them and `blank_item` builds them. An item may carry
+# one key more, `options_via`, only while its shaper says how a tap on its options is carried (CC-196).
 ITEM_KEYS = (
     "id", "seq", "rev", "kind", "source", "shape", "positron", "withheld", "asker", "since", "ask", "context",
     "context_format", "options", "select", "escapes", "blocking", "time_sensitive", "deadline", "default", "risk",
@@ -195,6 +196,7 @@ def withhold(item: dict) -> dict:
     out = copy.deepcopy(item)
     out["withheld"] = True
     out.pop("direct", None)
+    out.pop("options_via", None)  # it speaks of the options, which are gone (CC-196)
     for key in ("ask", "context", "options", "default", "command"):
         out[key] = None  # `options` is null, not []
     out["asker"]["title"] = None

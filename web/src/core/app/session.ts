@@ -1531,8 +1531,10 @@ export class InboxSession {
   }
 
   // The listening of a hidden page has ended, the page being shown again or
-  // its notifications off: hera is heard by the engine's word alone from
-  // here, and its sync is a catch-up, whose new rows raise when it ends.
+  // its notifications off, or the listening having thrown (the page is
+  // hidden still then, and nothing listens until its next hiding): hera is
+  // heard by the engine's word alone from here, and its sync is a
+  // catch-up, whose new rows raise when it ends.
   // The peeked items stay until the engine is heard anew
   // (`connectionChanged`), so that the rows they made are not taken for rows
   // that left before its sync has brought them.

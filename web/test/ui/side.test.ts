@@ -1406,8 +1406,12 @@ describe("the details are wired to core and hold no rule (Q24)", () => {
     // The title's second argument is core's judgement, whole: the item's own rule or the side screen's (positronTitled, held by detailScreens.test.ts).
     expect(shell).toContain("const positronOnScreen = positronTitled(itemIsPositron, sideScreenOf(entry.value), session === null ? null : session.fleet);");
     // Since J126 (John's word of 2026-12-03: a badge of 1 stood over an empty list) a paired page's number is how many items its Inbox lists (StreamView.listed); the gateway's badge count is an unpaired page's alone.
-    // Which number that is, and the title of it, is core's to say (`carried` of app/nav.ts, held by nav.test.ts): the root hands it the four things it reads.
-    expect(shell).toContain("const { title, icon: iconCount } = carried(session !== null, counts, streamListed, positronOnScreen);");
+    // Which number that is, and the title of it, is core's to say (`carried` of app/nav.ts, held by nav.test.ts). That the root asks core for them with the rows
+    // listed and with that judgement, and gives the title and the tab's icon what it is told, is read from the root's text here no longer (audit 48, finding 5): browsers
+    // show it. Under hera's counts made 44 and 9 the title carries the rows listed and the icon a drawing, and with nothing listed the word alone and the page's own
+    // icon (theTitleTheBadgeAndTheCountsAgree of e2e/look.spec.ts); the icon follows the title's count as it comes, goes and comes again
+    // (theTabsIconFollowsTheTitlesCountAsItComesGoesAndComesAgain of e2e/tab-icon.spec.ts); and a Positron item in front titles the page `Positron item`
+    // (noTextOfAPositronItemOutlivesItsScreen of e2e/positron.spec.ts).
     expect(shell).toContain("return positronTitled(false, onTop, pairing === null ? null : pairing.fleet);");
     // Each side screen is made anew for the screen the entry names, is handed where the listener looks for the screen on top, and pushes over itself where the page stands.
     for (const made of ["<SessionDetail key={topKey(top)} id={top.id} ", "<StewardDetail key={topKey(top)} name={top.name} ", "<TopicScreen key={topKey(top)} channel={top.channel} "])

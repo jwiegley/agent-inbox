@@ -27,6 +27,7 @@ import { contentDigest, signatureBase, verify } from "../../../src/core/crypto/s
 import { updateIsReady } from "../../../src/core/health/controls";
 import { ItemCopies } from "../../../src/core/item/copies";
 import { itemsCouldNotBeRead } from "../../../src/core/lines";
+import { STREAM_IDLE_MS } from "../../../src/core/net/stream";
 import { AUDIT_PAGE_GAP_MS, faultReport } from "../../../src/core/net/sync";
 import type { SyncChange } from "../../../src/core/net/sync";
 import type { HerePort } from "../../../src/core/notifyHere";
@@ -468,11 +469,12 @@ describe("the start (7.3, 7.4)", () => {
       return { port, standing, raised, permit: (state) => { permission = state; } };
     }
     // The page paired, its switch as `on` in the settings, started shown and live on the one poll: what hera was asked so far is three calls.
-    async function liveWith(port: HerePort | null, on: boolean): Promise<InboxApp> {
+    // `over` is what a test hands the app in place of a part of the bench's.
+    async function liveWith(port: HerePort | null, on: boolean, over: Partial<AppEnv> = {}): Promise<InboxApp> {
       await pairedAs(DEVICE, await testKey());
       await new SettingsStore(db).write({ ...DEFAULT_SETTINGS, quick_replies: [], notify_here: on });
       f.on("GET", "/v1/sync", ONE_ITEM());
-      const app = port === null ? makeApp() : makeApp({ herePort: port });
+      const app = port === null ? makeApp(over) : makeApp({ herePort: port, ...over });
       await app.start(true);
       await settle();
       expect([asked(), app.syncState.get()]).toEqual([[OPEN_ITEMS, FIRST_SYNC, "/v1/stream?after=1001"], { name: "live" }]);
@@ -704,6 +706,59 @@ describe("the start (7.3, 7.4)", () => {
         "the sync is asked with the listener's stream given up"]);
       expect([here.raised, [...here.standing.values()], app.syncState.get(), app.session.get()?.stream.orderedIds.length, faults]).toEqual([["inbox-caught-up"],
         [{ title: "Agent inbox", body: "5 new items are waiting", tag: "inbox-caught-up", data: { path: "/stream", by: "page" } }], { name: "live" }, 6, []]);
+    });
+
+    // Audit 48, finding 1. A listening that threw is over, and the listener reads as one that does not listen (audit 47, finding 5):
+    // so the showing that follows found no listening to end, told the session of none, and where the throw came before hera was first
+    // heard by the listener, in the round that raises nothing, the sync of that showing gathered nothing either: the rows that came
+    // while nothing listened raised no card. Here the page's timer throws as the listener sets its 45 s, at the asking of its first
+    // stream and at a chunk of a stream that is live. Either way the throw is told once, hera is asked no stream more for that
+    // hiding, and five rows that the sync of the next showing brings raise ONE card of their count; and the hiding after that listens anew.
+    it("aListeningThatThrewLeavesTheSyncOfTheNextShowingACatchUp", async () => {
+      for (const moment of ["before hera was heard", "once hera was heard"] as const) {
+        await setUp();
+        const here = browser();
+        // The page's timer throws once, at the next 45 s that are set after `breaks`: the stream reader's own (net/stream.ts).
+        let breaks = false, threw = 0;
+        const app = await liveWith(here.port, true, { setTimeout: (run, ms) => {
+          if (breaks && ms === STREAM_IDLE_MS) {
+            breaks = false;
+            threw += 1;
+            throw new Error("the page's timer is gone");
+          }
+          return clock.setTimeout(run, ms);
+        } });
+        if (moment === "before hera was heard") breaks = true;
+        app.setVisible(false);
+        await settle();
+        if (moment === "once hera was heard") {
+          // Its first stream's replay is over, and a row of the live stream raises at once; then the timer throws at the next chunk.
+          streams[1]!.push(COUNTS_FRAME + sseOf(itemEvent(1002, "clio-notice")));
+          await settle();
+          expect([here.raised, threw, faults], moment).toEqual([[decodeItem(parseJson(fixture("clio-notice"))).tag], 0, []]);
+          breaks = true;
+          streams[1]!.push(": hera is here\n\n");
+          await settle();
+        }
+        const heard = here.raised.length, asking = since().length;
+        // The listening is over, and told once; nothing more is asked of hera for the rest of that hiding.
+        expect([threw, faults, since(), app.syncState.get()], moment).toEqual([1, ["internal"], moment === "before hera was heard" ? [] : ["/v1/stream?after=1001"], { name: "hidden" }]);
+        await clock.advance(120_000);
+        expect([since().length, faults.length, here.raised.length], moment).toEqual([asking, 1, heard]);
+        // Shown again: what the engine's sync brings is a catch-up's, though no listening was left for the showing to end.
+        // hera's log holds the row the listener looked at, where it looked at one, and five it never saw.
+        const seen = moment === "once hera was heard" ? [itemEvent(1002, "clio-notice")] : [];
+        f.on("GET", "/v1/sync", page({ events: [...seen, ...[1, 2, 3, 4, 5].map((n) => itemEvent(1002 + n, "prose-yesno", { id: "qna:4a5b6c7d8e0" + n, tag: "4a5b6c7d8e9f000" + n }))], next: 1007, head: 1007 }));
+        app.setVisible(true);
+        await settle();
+        expect([here.raised.slice(heard), here.standing.get("inbox-caught-up"), app.syncState.get(), faults], moment).toEqual([["inbox-caught-up"],
+          { title: "Agent inbox", body: "5 new items are waiting", tag: "inbox-caught-up", data: { path: "/stream", by: "page" } }, { name: "live" }, ["internal"]]);
+        // And the next hiding begins another listening, from the cursor the cache now holds.
+        const streamsAsked = streams.length;
+        app.setVisible(false);
+        await settle();
+        expect([streams.length - streamsAsked, since().at(-1), streams.at(-1)!.cancelled, faults], moment).toEqual([1, "/v1/stream?after=1007", false, ["internal"]]);
+      }
     });
 
     // The review's missing case: hidden, shown and hidden again with nothing between. One stream of the listener's is open at the end,

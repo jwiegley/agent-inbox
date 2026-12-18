@@ -91,20 +91,35 @@ interface IconWindow { setTimeout(run: () => void, ms: number): unknown; addEven
 // cuts it as the navigation begins, before the page hears `pagehide` (seen
 // 2026-12-17 in Playwright's WebKit, where a page that was loaded anew while
 // its picture was on its way wrote the fault at once). So the fault waits:
-// a page that has gone by then runs no timer, and one that has heard
-// `pagehide` and not `pageshow` since, as a page the browser keeps whole
-// does, writes nothing.
+// a page that has gone by then runs no timer, and a fault is written only
+// where the page has heard no `pagehide` since it came. One that comes to a
+// page which has heard `pagehide` and no `pageshow` since is written by no
+// one.
+//
+// A `pageshow` gives back nothing of what came before it. A page the
+// browser keeps whole, in its back-forward cache, is frozen there with its
+// timers, and the timer of a fault of the navigation it left by fires once
+// the page is restored, after its `pageshow`: a flag that `pageshow`
+// cleared had that page write the cut picture of the very navigation it
+// came back from (audit 48, finding 6). So each fault is held to the
+// leavings the page had heard as it came. What fails on the restored page
+// from then on, for a picture asked anew, is told as on any page that
+// stands.
 export function toldByAPageThatStands(win: IconWindow, write: (fault: IconFault) => void): (fault: IconFault) => void {
-  let leaving = false;
+  // Whether the page has heard `pagehide` and no `pageshow` since; and how often it has heard `pagehide`.
+  let leaving = false, left = 0;
   win.addEventListener("pagehide", () => {
     leaving = true;
+    left += 1;
   });
   win.addEventListener("pageshow", () => {
     leaving = false;
   });
   return (fault) => {
+    if (leaving) return;
+    const before = left;
     win.setTimeout(() => {
-      if (!leaving) write(fault);
+      if (left === before) write(fault);
     }, FAULT_TOLD_AFTER_MS);
   };
 }

@@ -65,6 +65,23 @@ cancel the question, and so would Escape: neither is ever sent, Enter only after
 A question of a call of several takes his words by the same steps, read on its own tab or page, and the dialog
 then goes on to its next question (`executors.nativeform`, "A typed answer on a step"; C8.18): `_typed` and
 `_erased` here are what it types and takes out with.
+
+**An option's tap at the editor** (CC-196; John's J237). Where pi-ask-user's box stands at its editor of a typed
+answer, empty, no list is on the screen to choose from, and Escape, which would bring it back, is never sent. The
+item then says that a tap on an option is typed (`options_via`, `shape.piask.shape_native`), and such a tap is
+carried as his typed answer, that option's label, by the steps above: the agent receives words, and no selection.
+`send_tap` is the applier's executor of every answer to a session's own question. For a lone tap on an option of
+an item that says so, enabled and with a label that is typed whole (`shape.piask.types_whole`), it looks at the
+pane once, by a command that sends no key, before the native executor has the answer: where that look shows the
+question's editor, empty, still, the answer goes on with the label as its text; where it shows anything else,
+the list come back among it, the answer goes on as the choice it is, and at the list is the selection, sent by
+its digit. The look chooses the path and proves nothing: each path makes its own proofs afterwards, under the
+session's lock. For such an answer the steps differ in this alone: step 3 opens no editor. A tap whose text path
+finds the box no longer at its editor, the list having come back between the two looks, sends no key (`unbegun`,
+or what the look says is there instead), is kept, and at its next try is looked at again (C8.21). An editor that
+holds words takes nothing (`typed_into`), as for a Reply. An item that does not say so, a box at its list as the
+reader last saw it, is looked at for no path: its tap is the native executor's as it ever was, and one that
+finds the editor is told `at_editor`.
 """
 import asyncio
 import dataclasses
@@ -78,9 +95,10 @@ from agent_inbox.executors.native import (_GONE, _MISMATCH, _NOT_SENT, _UNCERTAI
                                           box_on, read_now)
 from agent_inbox.executors.pibox import line_shows, squeezed
 from agent_inbox.logrule import log_event
+from agent_inbox.model import SELECT_MANY, broker_owned
 from agent_inbox.readers import claudenative, pinative
 from agent_inbox.readers.catalog import Session
-from agent_inbox.shape import claudeask, piask
+from agent_inbox.shape import claudeask, piask, wardenhold
 from agent_inbox.shape.piask import NATIVE_TEXT, native_id
 
 _WALKED = ("arrow_stuck", "arrow_sent", "wrong_row", "digit_typed")  # the stops that a key of the walk may name
@@ -340,10 +358,13 @@ _PI = _Text(pinative.Asked, piask.answerable, _pi_editor, _pi_said, native._PI, 
 
 # The answer.
 
-async def _standing(ctx: Context, item: dict, session: Session, destination: str | None, tool: _Text) -> object:
+async def _standing(ctx: Context, item: dict, session: Session, destination: str | None, tool: _Text,
+                    tap: tuple[str, str] | None = None) -> object:
     """The item's call as the session's record now holds it, pending; or the stop: `gone` where the record shows
     it pending no more, and `not_sent` where the record cannot be read, or the item is not what the call shapes
-    now, a call of one question that the inbox answers, with its Reply enabled for a typed answer."""
+    now, a call of one question that the inbox answers, with its Reply enabled for a typed answer. For an
+    option's tap that is typed as its label (CC-196), `tap` is the option's key and that label, and the call
+    must shape that option still, enabled, under that key, the label its own title to the letter (`_title`)."""
     reading, _ = await read_now(ctx, session, destination)
     if reading.state == "unknown":
         raise _Stop(_NOT_SENT, "no_record")
@@ -357,6 +378,8 @@ async def _standing(ctx: Context, item: dict, session: Session, destination: str
     labels = [option["label"] for option in shaped["options"]]
     if (shaped["form"] is not None or not reply["enabled"] or reply["via"] != NATIVE_TEXT
             or (item["ask"], [option["label"] for option in item["options"]]) != (shaped["ask"], labels)):
+        raise _Stop(_NOT_SENT, "changed")
+    if tap is not None and _title(asked, shaped, tap[0]) != tap[1]:
         raise _Stop(_NOT_SENT, "changed")
     return asked
 
@@ -410,16 +433,19 @@ async def send_text(ctx: Context, item: dict, answer: dict, session: Session, te
     """Carry `answer`, John's Reply to the item of a session's own question, whose `text` is the line to type,
     to the question's box (the module's docstring), and return the receipt that the Reply then has. `terminal`
     and `destination` are the native executor's, which checked the item, its Reply and the session before it
-    handed the answer over."""
+    handed the answer over. An answer that `send_tap` marked `label` is an option's tap, its `text` that
+    option's label: it is typed only into the editor that stands open and empty already (CC-196)."""
     tool = _CLAUDE if session.tool == "claude" else _PI
     way, item_id, text = tool.way, item["id"], answer["text"]
+    label = answer.get("label") is True
     called, stood, asked, form = False, None, None, None
     try:
         async with ctx.locks.lock(session.id):
             if not native._unsettled(ctx.db, item_id, answer):
                 log_event("native.settled_elsewhere", target=item_id, answer=answer["answer_id"])
                 return native._kept(ctx.db, answer["device_id"], answer["answer_id"])
-            asked = await _standing(ctx, item, session, destination, tool)
+            asked = await _standing(ctx, item, session, destination, tool,
+                                    (answer["choice"], text) if label else None)
             screen = await terminal.look()
             # Before any key: a box that is not this question's, or that holds words already, gets none.
             if tool is _CLAUDE:
@@ -436,6 +462,10 @@ async def send_text(ctx: Context, item: dict, answer: dict, session: Session, te
                 unready = ("typed_into" if held else None) if held is not None else why if box is None \
                     else native._pi_unfit(box, asked, terminal) \
                     or (None if pibox.typed_row(box, asked) else "at_terminal")
+                if label and held is None and unready is None:
+                    # The list stands there again, the call's own: no editor is opened for a tap, which is the
+                    # selection it is at its next try (`send_tap`)
+                    unready = "unbegun"
             if unready is not None:
                 raise _Stop(_NOT_SENT, unready)
             if not native._unsettled(ctx.db, item_id, answer):
@@ -486,3 +516,92 @@ async def send_text(ctx: Context, item: dict, answer: dict, session: Session, te
                              more={"typed": terminal.typed, "erased": terminal.erased})
     return native._write(ctx, item_id, answer, outcome, ctx.clock.now(), digits=terminal.digits,
                          arrows=terminal.arrows, more={"typed": terminal.typed, "erased": terminal.erased})
+
+
+# An option's tap, where the box stands at its editor (CC-196; John's J237).
+
+def _title(asked: object, shaped: dict, key: object) -> str | None:
+    """The words that a tap on the option `key` is typed as, by the call `asked` of a Pi session and `shaped`,
+    the item that it shapes: that option's label, where the item has the option enabled under that key, and its
+    label is one that the gateway types, the session's own title of the option to the letter and a line typed
+    as it stands (`piask.types_whole`). None for any other key, option or call."""
+    if not isinstance(asked, pinative.Asked) or len(asked.options) != len(shaped["options"] or ()):
+        return None
+    for (title, _), option in zip(asked.options, shaped["options"]):
+        if option["key"] == key:
+            return option["label"] if option["enabled"] is True and piask.types_whole(option["label"], title) \
+                else None
+    return None
+
+
+def _label(ctx: Context, item: dict, session: Session, answer: dict) -> tuple[str, pinative.Asked] | None:
+    """The words that `answer` is typed as where the box of its question stands at its empty editor of a typed
+    answer still, with the call as the reader last read it; None for an answer that is never typed so. It is
+    typed so only where it is a lone tap on an option, no answer of words, of several options or of a whole
+    form; `item` says that its options are carried so (`options_via`: the reader's last look saw the box at its
+    empty editor) and is a Pi session's own question of one, no form, no question of several options, none that
+    the page asks itself and none that pi-warden held, which the inbox answers and whose Reply the gateway types
+    itself (its box has the row of a typed answer); the reader holds that call pending; and the option's label
+    is one that the gateway types (`_title`). Nothing is read or looked at for it."""
+    choice, reply = answer.get("choice"), item["escapes"]["reply"] or {}
+    if (item.get("options_via") != NATIVE_TEXT
+            or not isinstance(choice, str) or answer.get("choices") is not None or answer.get("form") is not None
+            or answer.get("text") is not None or session.tool != "pi" or not piasks.is_native(item)
+            or broker_owned(item) or item["form"] is not None or item.get("select") == SELECT_MANY
+            or wardenhold.is_hold(item) or item["marks"]["needs_pane"] is not None
+            or reply.get("enabled") is not True or reply.get("via") != NATIVE_TEXT or ctx.pinative is None):
+        return None
+    reading, _ = ctx.pinative.readings().get(session.id) or (None, None)
+    asked = None if reading is None or reading.state != "pending" else reading.asked
+    if not isinstance(asked, pinative.Asked) or native_id(session.id, asked.call_id) != item["id"]:
+        return None
+    label = _title(asked, item, choice)
+    return None if label is None else (label, asked)
+
+
+async def _at_empty_editor(ctx: Context, item: dict, session: Session, answer: dict, asked: pinative.Asked) -> bool:
+    """Whether one look at the pane of `session`, by a command that sends no key, shows the editor of a typed
+    answer of the question of `asked`, empty (`native.pi_editor`). False for a look that failed or shows anything
+    else, and for an answer that the native executor would send no key for (`native._terminal`). It says which
+    path the answer takes and proves nothing: the path's own looks do, under the session's lock."""
+    try:
+        terminal, _ = native._terminal(ctx, item, session, answer)
+    except _Stop:
+        return False
+    return _pi_editor(await terminal.look(), asked) == ""
+
+
+async def send_tap(ctx: Context, item: dict, answer: dict) -> dict:
+    """`native.send_native_answer` of `answer`, the app's answer to the session's own question `item` as its
+    applier hands it over, after one look at the pane for a lone tap on an option of an item that says its
+    options are typed (`_label`): where that look shows the question's box at its editor of a typed answer,
+    empty, still, the answer goes on with the label as its `text`, marked `label`, and is typed there as his
+    words (`send_text`; CC-196, John's J237); in every other case it goes on as it came, the choice that it is.
+    No pane is looked at for any other answer.
+
+    The look is made under the session's lock, as every command of an answer's is, and not for an answer that
+    was settled while it waited for the lock: no command is run for that one. The lock is let go before the
+    native executor has the answer, which takes it again for its own steps. While the answer waits and the pane
+    is looked at it is this process's (`native._SENDING`), as while it is carried, so that no tick settles it as
+    cut off. A look that fails costs the answer nothing: it goes on as it came."""
+    session_id = item["asker"]["session_id"]
+    session = None if ctx.catalog is None or session_id is None else ctx.catalog.session(session_id)
+    sending, label = (answer["device_id"], answer["answer_id"]), None
+    try:
+        found = None if session is None else _label(ctx, item, session, answer)
+        if found is not None:
+            native._SENDING[sending] = ctx.clock.monotonic()
+            async with ctx.locks.lock(session.id):
+                if native._unsettled(ctx.db, item["id"], answer) \
+                        and await _at_empty_editor(ctx, item, session, answer, found[1]):
+                    label = found[0]
+    except Exception as error:
+        log_event("native.look_failed", target=item["id"], answer=answer["answer_id"],
+                  error=type(error).__name__.lower())
+        label = None
+    finally:
+        native._SENDING.pop(sending, None)  # the native executor takes it again at once, with no wait between
+    if label is None:
+        return await native.send_native_answer(ctx, item, answer)
+    log_event("native.tap_as_label", target=item["id"], answer=answer["answer_id"], typed=len(label))
+    return await native.send_native_answer(ctx, item, {**answer, "text": label, "label": True})

@@ -371,15 +371,30 @@ describe("the tab's icon: what its link is given (J228)", () => {
 // navigation cuts the loading of the icon's picture, in WebKit as it begins and before `pagehide`, and that is no failure of the
 // icon (held in a browser by the last case of e2e/tab-icon.spec.ts, which fails in WebKit where the fault is written at once).
 describe("the tab's icon: a page tells its faults while it stands (the audit of 2026-12-16, finding 4)", () => {
-  // A window of the test's own: the tests' clock for its timers, and its two events fired by hand.
-  function windowOf(): { clock: TestClock; win: Parameters<typeof toldByAPageThatStands>[0]; fire: (type: "pagehide" | "pageshow") => void; heard: string[] } {
+  // A window of the test's own: the tests' clock for its timers, and its two events fired by hand. And the browser's back-forward
+  // cache, as a browser keeps a page in it: `kept` freezes the page, which the test has told `pagehide` first, and from then on none
+  // of its timers runs, whatever time passes; `restored` brings it back: the page hears `pageshow`, and only then do the timers run
+  // that came due while it was kept, in their order. One that was not yet due runs at its own time, after the restore.
+  function windowOf(): { clock: TestClock; win: Parameters<typeof toldByAPageThatStands>[0]; fire: (type: "pagehide" | "pageshow") => void; heard: string[]; kept: () => void; restored: () => void } {
     const clock = new TestClock(), listeners = new Map<string, (() => void)[]>(), heard: string[] = [];
-    return { clock, heard,
-      win: { setTimeout: (run, ms) => clock.setTimeout(run, ms), addEventListener: (type, listener) => {
+    // The timers that came due while the page was kept; null while it is not.
+    let due: (() => void)[] | null = null;
+    const fire = (type: "pagehide" | "pageshow"): void => { for (const listener of listeners.get(type) ?? []) listener(); };
+    return { clock, heard, fire,
+      win: { setTimeout: (run, ms) => clock.setTimeout(() => {
+        if (due === null) run();
+        else due.push(run);
+      }, ms), addEventListener: (type, listener) => {
         heard.push(type);
         listeners.set(type, [...listeners.get(type) ?? [], listener]);
       } },
-      fire: (type) => { for (const listener of listeners.get(type) ?? []) listener(); } };
+      kept: () => { due ??= []; },
+      restored: () => {
+        const late = due ?? [];
+        due = null;
+        fire("pageshow");
+        for (const run of late) run();
+      } };
   }
   const fault = (step: "picture" | "drawing"): IconFault => new IconFault(step, new Error("cut"));
 
@@ -396,7 +411,10 @@ describe("the tab's icon: a page tells its faults while it stands (the audit of 
     expect([written.length, clock.pending]).toEqual([1, 0]);
   });
 
-  it("aPageOnItsWayOutWritesNoneAndOneTheBrowserKeptWholeWritesAgainOnceItIsShown", async () => {
+  // A page that hears `pagehide` and runs on, its timers with it, with no `pageshow`: one a test tells so by hand
+  // (e2e/leave.spec.ts), or one whose browser tells it of a page it only puts away. No browser runs a timer of a page it keeps in
+  // its cache: that is the case below.
+  it("aPageOnItsWayOutWritesNoneAndOneThatIsShownAgainTellsWhatFailsFromThenOn", async () => {
     const { clock, win, fire } = windowOf(), written: string[] = [];
     const tell = toldByAPageThatStands(win, (one) => void written.push(one.name));
     // The navigation cut the picture's loading, and the page heard `pagehide` before the moment was over.
@@ -409,10 +427,52 @@ describe("the tab's icon: a page tells its faults while it stands (the audit of 
     tell(fault("drawing"));
     await clock.advance(FAULT_TOLD_AFTER_MS);
     expect(written).toEqual([]);
-    // Shown again, as a page the browser kept whole is, it tells what fails from then on.
+    // Shown again, it tells what fails from then on.
     fire("pageshow");
     tell(fault("drawing"));
     await clock.advance(FAULT_TOLD_AFTER_MS);
     expect(written).toEqual(["IconFault(drawing: Error)"]);
+  });
+
+  // Audit 48, finding 6. A page the browser keeps whole, in its back-forward cache, is frozen there: the timer of a fault that
+  // came before it left does not run while it is kept, and fires once the page is restored, after `pageshow`. Until that audit the
+  // page then wrote the fault, as one that stands: the cut picture of the very navigation it had come back from. The page is kept
+  // for a minute, so that the fault's moment ends in the cache, and for a tenth of the moment, so that it ends after the restore.
+  it("aPageRestoredFromTheBrowsersCacheWritesNothingOfBeforeItLeftAndTellsWhatFailsFromThenOn", async () => {
+    for (const keptMs of [60_000, FAULT_TOLD_AFTER_MS / 10]) {
+      const { clock, win, fire, kept, restored } = windowOf(), written: string[] = [];
+      const tell = toldByAPageThatStands(win, (one) => void written.push(one.name));
+      // The navigation cut the picture's loading, as WebKit does before `pagehide`; the page heard `pagehide`; a fault more came in
+      // the turn before the browser froze it.
+      tell(fault("picture"));
+      await clock.advance(FAULT_TOLD_AFTER_MS / 2);
+      fire("pagehide");
+      tell(fault("drawing"));
+      kept();
+      await clock.advance(keptMs);
+      expect(written, String(keptMs)).toEqual([]);
+      // He comes back to it: `pageshow`, and then the timers. Nothing of the navigation it came back from is written, then or later.
+      restored();
+      expect(written, String(keptMs)).toEqual([]);
+      await clock.advance(2 * FAULT_TOLD_AFTER_MS);
+      expect([written, clock.pending], String(keptMs)).toEqual([[], 0]);
+      // What fails from then on, for a picture asked anew, is told as on any page that stands: a moment later, and once.
+      tell(fault("picture"));
+      await clock.advance(FAULT_TOLD_AFTER_MS - 1);
+      expect(written, String(keptMs)).toEqual([]);
+      await clock.advance(1);
+      expect(written, String(keptMs)).toEqual(["IconFault(picture: Error)"]);
+      // And kept and restored once more, with a fault a moment before it left: nothing again, and the next one told.
+      tell(fault("drawing"));
+      fire("pagehide");
+      kept();
+      await clock.advance(keptMs);
+      restored();
+      await clock.advance(2 * FAULT_TOLD_AFTER_MS);
+      expect(written, String(keptMs)).toEqual(["IconFault(picture: Error)"]);
+      tell(fault("drawing"));
+      await clock.advance(FAULT_TOLD_AFTER_MS);
+      expect([written, clock.pending], String(keptMs)).toEqual([["IconFault(picture: Error)", "IconFault(drawing: Error)"], 0]);
+    }
   });
 });

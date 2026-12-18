@@ -12,8 +12,9 @@ It is opened in one of four forms:
 - **a question with options** (`ask` with `options`): the call has three options, and the pane is pi-ask-user's
   box at its list.
 - **the same at its editor of a typed answer**, empty (`stands` `editor`) or holding words (`words`): the box
-  shows no list, the gateway's reader finds it so, and the item says of its options that none can be chosen
-  there (C8.15; CC-168).
+  shows no list, and the gateway's reader finds it so (C8.15; CC-168). At the empty editor the item keeps its
+  options live and a tap is typed there as its option's label (CC-196); once the editor holds words the item
+  says of its options that none can be chosen.
 
 A question's answer that ends not delivered is the fleet's own word, as for any fixture session: `dev-fleet set
 dev-ask undelivered=<cause>` (C4.6), which holds for an option's tap and for a typed Reply alike. With CC-167 the
