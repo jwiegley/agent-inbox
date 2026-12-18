@@ -430,6 +430,12 @@ export function answerAction(key: string, label: string, recommended: boolean): 
   return "Answer " + key + ": " + label + (recommended ? ", recommended" : "");
 }
 
+// J239. A row's button for an option of a form answered whole, as a screen reader names it: it answers nothing, and
+// opens the form with the option chosen for the question its row reads.
+export function chooseAction(key: string, label: string, recommended: boolean): string {
+  return "Open the form with " + key + ": " + label + " chosen" + (recommended ? ", recommended" : "");
+}
+
 // S5.6. The full swipe's answer on its button, the recommended option's.
 export function fullSwipeTitle(key: string, label: string): string {
   return key + " \u00B7 " + label + " \u2605";

@@ -199,6 +199,7 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
   // it was last drawn, and the list's stillness with them. A session's own, as the rows are.
   const writes = useMemo(() => new RowWrites({
     answer: (shown, key, path) => session.flow.answer(shown, key, null, path),
+    choose: (item, question, key) => session.forms.choose(item, question, key),
     swipeAnswer: (shown, key, full) => session.swipeAnswer(shown, key, full),
     write: (op, shown) => session.flow.write(op, shown),
   }, now), [session, now]);
@@ -657,10 +658,17 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
   // opening the row, its pane and Copy id start none, and are never held.
   // Copy id says what became of the copy on the page's passing notice, as
   // core has it (copyId of core/app/copyId.ts; J62).
+  // An option of a form answered whole (J239) answers nothing: where the
+  // rows take its press, they keep the option as the answer of the form's
+  // question, in the session's memory alone, and the form is opened as Open
+  // opens it; its screen then asks the next question.
   const act = (itemId: string, action: RowAction, press: RowPress): void => {
     shut();
     if (writes.act(itemId, action, press)) return;
     switch (action.type) {
+      case "answer":
+        if (action.question !== undefined && writes.choose(itemId, action.question, action.key, press)) open(itemId);
+        return;
       case "more":
       case "open": return open(itemId);
       case "chat": return writes.run(itemId, press, () => chat(itemId));
@@ -790,6 +798,10 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
         return true;
       case "reply":
         reply(effect.id);
+        return true;
+      // A form's option, which the rows have kept (J239): the form is opened.
+      case "choose":
+        open(effect.id);
         return true;
       // An answer, a Mark read and a chat's Done for now are made already, by the rows.
       case "answer":

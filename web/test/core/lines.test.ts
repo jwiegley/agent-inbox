@@ -1035,6 +1035,9 @@ describe("SideScreenLinesTests.swift", () => {
     expect(L.headerFirstLine("YES/NO", true, "w", "h", "6m", "q-4a5b6c")).toBe("YES/NO ! \u00B7 w \u00B7 h \u00B7 6m \u00B7 q-4a5b6c");
     expect(L.answerAction("1", "File (2) only", true)).toBe("Answer 1: File (2) only, recommended");
     expect(L.answerAction("2", "Both", false)).toBe("Answer 2: Both");
+    // J239: a form's option on its row opens the form with it chosen, and is named so, never as an answer.
+    expect(L.chooseAction("1", "Moss green", true)).toBe("Open the form with 1: Moss green chosen, recommended");
+    expect(L.chooseAction("2", "Barn red", false)).toBe("Open the form with 2: Barn red chosen");
     expect(L.fullSwipeTitle("1", "File (2) only")).toBe("1 \u00B7 File (2) only \u2605");
     expect([L.openAction, L.markReadAction, L.doneForNowAction, L.chatAction, L.openPaneAction, L.notAQuestionAction, L.copyIdAction])
       .toEqual(["Open", "Mark read", "Done for now", "Chat", "Open terminal view", "Not a question", "Copy id"]);

@@ -40,7 +40,7 @@ import { isChatId } from "../wire/item";
 import type { Item } from "../wire/item";
 import type { LocalState } from "./local";
 import type { StreamKey } from "./model";
-import { rowKeyAnswer, typesAnswer } from "./rowActions";
+import { rowKeyAnswer, rowKeyChoice, typesAnswer } from "./rowActions";
 
 // What a key comes to on the stream; null for a key that does nothing there.
 //
@@ -48,12 +48,14 @@ import { rowKeyAnswer, typesAnswer } from "./rowActions";
 //   focus and is brought into view.
 // - open: the item `id` is opened.
 // - answer: the item `id` is answered with the option `key`, from the keyboard.
+// - choose: the option `key` is kept as the answer of the question `question` of the form `id`, which is then
+//   opened (J239). Nothing is sent.
 // - read: the item `id` is marked read.
 // - done: the chat `id` is left with Done for now.
 // - undo: John's latest write is undone within its hold.
 // - reply: the item `id` is opened with the field of its typed answer ready.
 export type StreamKeyEffect = { type: "select"; id: string | null } | { type: "open"; id: string } | { type: "answer"; id: string; key: string }
-  | { type: "read"; id: string } | { type: "done"; id: string } | { type: "undo" } | { type: "reply"; id: string } | null;
+  | { type: "choose"; id: string; question: number; key: string } | { type: "read"; id: string } | { type: "done"; id: string } | { type: "undo" } | { type: "reply"; id: string } | null;
 
 // The rows the keys move through, in the order drawn: the list as it stands
 // while it is shown (StableStream).
@@ -190,13 +192,15 @@ export class StreamSelection {
   //   one takes no key, selects the first.
   // - choose, yes, no: answer the selected row with the option the key names
   //   (rowKeyAnswer), and open it where the row may not answer or the key
-  //   names no option of it.
+  //   names no option of it. On the row of a form answered whole they choose
+  //   the option that its button would (rowKeyChoice; J239): the option is
+  //   kept for the form's question, and the form is opened.
   // - markReadOrDone: marks the selected notice or question read; and
   //   leaves the selected chat, an item that is a chat by its id, with Done
   //   for now, since hera refuses every read of one (C3.3, `use_done`).
   // - undo: undoes, whatever is selected.
   //
-  // An answer, a read and a Done for now are writes, and are given only
+  // An answer, a form's choice, a read and a Done for now are writes, or keep what he chose, and are given only
   // while the focus is inside the selected row and that row is within the
   // scroller's box (#seen); otherwise the key selects that row, and writes
   // nothing. And on a row just drawn anew for a changed version a digit, Y,
@@ -226,8 +230,10 @@ export class StreamSelection {
         if (item === null) return null;
         if (p.changed(item.id)) return { type: "select", id: item.id };
         const key = rowKeyAnswer(item, p.local, p.unreachable(item.id), action);
-        if (key === null) return { type: "open", id: item.id };
-        return this.#seen(item.id, p) ? { type: "answer", id: item.id, key } : { type: "select", id: item.id };
+        if (key !== null) return this.#seen(item.id, p) ? { type: "answer", id: item.id, key } : { type: "select", id: item.id };
+        const choice = rowKeyChoice(item, p.local, p.unreachable(item.id), action);
+        if (choice === null) return { type: "open", id: item.id };
+        return this.#seen(item.id, p) ? { type: "choose", id: item.id, ...choice } : { type: "select", id: item.id };
       }
       case "markReadOrDone": {
         const item = this.#selectedItem(p);
