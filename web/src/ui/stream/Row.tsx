@@ -300,6 +300,7 @@ export function Row(props: RowProps): VNode {
       class="row"
       data-testid="row"
       data-item={row.itemId}
+      data-rev={row.item.rev}
       data-kind={props.kind ?? undefined}
       data-run={row.run}
       data-positron={flag(row.positron)}

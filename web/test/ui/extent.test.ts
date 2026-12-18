@@ -234,6 +234,12 @@ describe("the list keeps its extent", () => {
     // A drawing that shows as many as the page holds, or more, takes none out: nothing is held. Nor in a list at its top.
     const still = made();
     expect([beforeRowsOfWhatWasLeave(still.list, 2), beforeRowsOfWhatWasLeave(still.list, 3), still.written]).toEqual([false, false, []]);
+    // A trailing row can become stale and leave in the same taking, before the old DOM ever says data-was.
+    const instant = atItsEnd();
+    expect(beforeRowsOfWhatWasLeave(instant.list, 0, true)).toBe(true);
+    without(instant, "chat");
+    afterDrawing(instant.list, true);
+    expect([instant.scrolled, instant.held]).toEqual([104, 143 + SLACK_PX]);
     const top = made();
     top.scrollTo(0);
     expect(beforeRowsOfWhatWasLeave(top.list, 0)).toBe(false);

@@ -849,8 +849,9 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
     stored: (id) => session.stored(id),
   });
   // And the list keeps its extent where this drawing takes out rows of what was by itself, at the list's end (stable.ts, `trailed`; look/extent.ts):
-  // the page still holds them here, and the scroller is not brought back by their going.
-  if (beforeRowsOfWhatWasLeave(list.current, screen.sections.reduce((count, one) => count + one.rows.filter((row) => row.type === "was").length, 0))) keeping.current = true;
+  // the page still holds them here, and the scroller is not brought back by their going. A tail can become stale and leave in this very taking,
+  // without ever being drawn as data-was, so the list also reports a trailing removal directly.
+  if (!keeping.current && beforeRowsOfWhatWasLeave(list.current, screen.sections.reduce((count, one) => count + one.rows.filter((row) => row.type === "was").length, 0), stable.trailed)) keeping.current = true;
   // The rows' writes are told of the drawing in the drawing itself: the item
   // each row is drawn from, which a press is then made on, and, for the
   // list's stillness, which place each row stands at and which version it

@@ -11,6 +11,7 @@
 import type { Locator, Page } from "@playwright/test";
 import { expect, pairIn, test } from "./fixtures";
 import { answerMenuInThePane, declare, later, menuOf, openForm, paneKeys, pauseLoop, resumeLoop, scan, settleMenu } from "./support/fleet";
+import { chatRow, openChat } from "./support/chat";
 import { uniqueName } from "./support/gateway";
 import { goOffline, goOnline, LIST_SETTLE_MS, listedIds, longStream, middleOf, nextOf, open, openListAnew, openStream, option, question, ROW_START, ROW_WAIT_MS, rowButton, rowOf, SECOND_WORD_MS, sectionOf, SETTLE_MS, setVisibility, takeCutLines, takeSelectReports, waitedOut,
   WRITE_WAIT_MS } from "./support/page";
@@ -712,10 +713,21 @@ test("aRowOfWhatWasAtTheListsEndLeavesByItselfAndNothingUnderAPointerMoves", asy
   openForm("dev-menu");
   const { page } = await pairIn(fresh, uniqueName("still"));
   await atTheList(page);
+  // Park the session's existing chat before the poll comes, so only the poll is taken during the watch.
+  const chat = chatRow(page, "dev-prose");
+  if (await chat.count() > 0) {
+    await openChat(page, "dev-prose");
+    const parked = page.waitForResponse((response) => response.url().includes("/v1/chats/") && response.url().endsWith("/done") && response.request().method() === "POST" && response.status() === 202, { timeout: WRITE_WAIT_MS });
+    await page.getByTestId("done-for-now").click();
+    await parked;
+    await atTheList(page);
+    await expect(chat).toHaveCount(0, { timeout: WRITE_WAIT_MS });
+  }
   const asked = "ask:" + declare("dev-prose", ["--ask", "Does the row of what was at the list's end leave by itself?", ...KEEP_OR_NOT]);
   scan();
   const poll = rowOf(page, asked);
   await expect(poll).toBeVisible({ timeout: ROW_WAIT_MS });
+  await expect(chat, "the session has no preceding chat row").toHaveCount(0);
   await page.waitForTimeout(SECOND_WORD_MS);
   await waitedOut(page, LIST_SETTLE_MS);
   expect(await page.locator('[data-testid="stream"] [data-testid="row"]').last().getAttribute("data-item"), "the list's last row").toBe(asked);
@@ -735,12 +747,62 @@ test("aRowOfWhatWasAtTheListsEndLeavesByItselfAndNothingUnderAPointerMoves", asy
   const point = await endPoint(), rows = await endRows();
   await expect(page.locator('[data-testid="row"][data-was="' + asked + '"]'), "no row of what was stands at the list's end").toHaveCount(0);
   expect([point.changed, point.replaced, point.takes], "what changed under the pointer").toEqual([[], [], true]);
-  // The poll's row is gone, and with it any row that hera took with it and that then stood last, as the session's chat does once it asks nothing
-  // more: the rows that stand are the first of those that stood, in their order, and none of them has another box in any frame.
+  // Only the poll's row is gone: the rows that stand are the first of those that stood, in their order, and none of them has another box in any frame.
   expect(rows.moved.filter((line) => !line.endsWith(" is not drawn")), "what moved of the rows that stand").toEqual([]);
   expect(rows.last.length, "the rows that stand").toBeLessThan(rows.stood.length);
+  expect(rows.stood.slice(rows.last.length), "only the test poll left").toEqual([asked]);
   expect(rows.last, "the rows that stand, the first of those that stood").toEqual(rows.stood.slice(0, rows.last.length));
   expect(await page.locator('[data-testid="stream"] [data-testid="row"]').last().getAttribute("data-item"), "the list's last row is an item's own").not.toBeNull();
+});
+
+// A trailing row can be made stale and removed before the DOM ever draws data-was. Near the foot, its departure must not clamp the scroller.
+test("aTailTakenAtTheFootDoesNotMoveTheRestingControl", async ({ fresh }) => {
+  test.setTimeout(240_000);
+  openForm("dev-menu");
+  const { page } = await pairIn(fresh, uniqueName("still-foot"));
+  await page.setViewportSize({ width: 390, height: 450 });
+  await atTheList(page);
+  const asked = "ask:" + declare("dev-prose", ["--ask", "Does the tail leave the scroller in place?", ...KEEP_OR_NOT]);
+  scan();
+  const poll = rowOf(page, asked);
+  await expect(poll).toBeVisible({ timeout: ROW_WAIT_MS });
+  await page.waitForTimeout(SECOND_WORD_MS);
+  await waitedOut(page, LIST_SETTLE_MS);
+  await expect(page.locator('[data-testid="stream"] [data-testid="row"]').last()).toHaveAttribute("data-item", asked);
+  const menu = question(page, "dev-menu");
+  await menu.scrollIntoViewIfNeeded();
+  const scroller = page.locator('[data-testid="stream"]').locator('xpath=ancestor::*[contains(concat(" ", normalize-space(@class), " "), " scroll ")][1]');
+  await scroller.evaluate((one) => { one.scrollTop = 150; });
+  const before = await scroller.evaluate((one) => one.scrollTop);
+  expect(before, "the scroller is near its foot").toBeGreaterThan(100);
+  const box = await rowButton(menu, "answer:1").boundingBox();
+  if (box === null) throw new Error("dev-menu's first answer has no box");
+  const x = box.x + box.width / 2, y = box.y + box.height / 2;
+  expect(y).toBeGreaterThan(0);
+  expect(y).toBeLessThan(450);
+  await page.mouse.move(x, y);
+  await waitedOut(page, LIST_SETTLE_MS);
+  const endPoint = await watchPoint(page, x, y), endRows = await watchRows(page);
+  later("dev-prose", "Never mind.", { unposted: true });
+  scan();
+  await expect(poll).toHaveCount(0, { timeout: ROW_WAIT_MS + 30_000 });
+  await page.waitForTimeout(AFTER_MS);
+  const point = await endPoint(), rows = await endRows();
+  const menuId = await menu.getAttribute("data-item");
+  expect(point.stood, "the watch began on dev-menu's first answer").toBe("row " + menuId + " | row-action answer:1 | Strict");
+  expect(rows.stood.at(-1), "the watched tail was the poll").toBe(asked);
+  expect(rows.wasFrames[asked] ?? 0, "the tail was never painted as a row of what was").toBe(0);
+  expect([point.changed, point.replaced, point.takes], "the control under the pointer").toEqual([[], [], true]);
+  const unheldRange = await scroller.evaluate((one) => {
+    const room = one.querySelector(".stream-held");
+    return one.scrollHeight - (room?.getBoundingClientRect().height ?? 0) - one.clientHeight;
+  });
+  expect(unheldRange, "without the held room the scroller could not remain here").toBeLessThan(before);
+  expect(rows.last, "only a suffix has left").toEqual(rows.stood.slice(0, rows.last.length));
+  expect(rows.last.length).toBeLessThan(rows.stood.length);
+  for (const id of rows.last)
+    expect(rows.moved.filter((line) => line.includes(": the row of " + id + ":")), "the surviving row " + id).toEqual([]);
+  expect(await scroller.evaluate((one) => one.scrollTop), "the scroller did not clamp").toBe(before);
 });
 
 // The same rule on an item's own page (src/ui/item/Panel.tsx, `kept.seen`): an option he can see is never moved,
