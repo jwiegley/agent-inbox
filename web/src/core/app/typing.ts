@@ -25,6 +25,14 @@
 //
 // The page's one key listener asks `key` of every press before anything
 // reads it, and tells `acted` of every pointer that comes down (ui/App.tsx).
+//
+// What the page would clear or move by itself can ask `typingStill` first,
+// and wait while it says so (2026-12-18; audit-53, Q4(b)): the letters he
+// types on are taken for nothing for exactly as long, so a screen that went
+// meanwhile went from under the middle of a sentence. The root's clearing
+// of the pane beside a list that shows nothing asks it (ui/App.tsx, J126):
+// until that day it took the reason's panel of the list's last chat 1.5 s
+// after that panel had taken the composer's place.
 import type { KeyPress } from "./keyMap";
 
 // For this long after a key he typed, a key with no field focused is taken
@@ -82,5 +90,19 @@ export class TypingWatch {
     }
     this.#typedAt = now;
     return true;
+  }
+
+  // Whether he is typing still: a key he typed, into a field or into
+  // nothing, less than TYPING_QUIET_MS ago, with no act of his that is no
+  // typing since. It is what `key` would say of a letter typed into nothing
+  // now, and takes no key: the time is not begun anew by the asking, so
+  // that what waits on it waits no longer than his typing lasts. A clock
+  // that reads before his last key was set back, and the time is counted
+  // from what it reads now, as `key` counts it.
+  typingStill(): boolean {
+    if (this.#typedAt === null) return false;
+    const now = this.#now();
+    if (now < this.#typedAt) this.#typedAt = now;
+    return now - this.#typedAt < TYPING_QUIET_MS;
   }
 }

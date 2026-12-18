@@ -1930,6 +1930,7 @@ four, with the cases of the parity pass's Task 33 in them; and
 | `aColdItemGoesBackToTheStreamInItsOwnEntry` | item | D14 and J56, case 35, by the parity pass's Task 33, on a device of the test's own: `dev-menu`'s question opened from its row is one entry whose state names it, and the browser's Back leaves it, through a reload too; a move of the pass, by J or by the down chevron on a phone, writes no entry, the entry's path and state follow it, and a reload shows the item the pass moved to; and the question loaded cold at its own address has an entry that names no item, whose way back, and in the desktop projects Escape, at once and after the down chevron has taken the screen once round a pass that the list's filter holds to the polls (the walk writes no entry, and at its last row the pass starts again and comes round to the item it began at, J223; until then the chevron ended the pass there, where a Review stood until J126 took the end's line and its button away), each put the stream in that entry's place, `history.length` as it was and with no load of the page | all four; Escape and the walk round the pass in the desktop projects |
 | `aNewItemsDepthStartsAtItsOwn` | item | S6.12, the review's N15, by the parity pass's Task 33, on a device of the test's own, the list filtered to its polls: `dev-menu`'s question is served with a context of three hundred paragraphs and every other item with one line (the context is no part of a digest); the long context is scrolled to its end, the down chevron moves the pass on to a poll of one line joined to the page's syncs (the steward's question was the other poll until J125), and that poll's scroller stands at its own top with nothing to scroll; once its screen is left the time log holds the first item skipped at a depth of 99 or 100 and the second left at 0 | all four |
 | `aScreenOpenedAtAnEmptyInboxStandsAndOneTheInboxEmptiedUnderIsCleared` | item | John's word of 2026-12-03 on the pane at an empty Inbox (58b301de), in the desktop projects, on a device of the test's own whose Inbox is emptied for it alone (from a mark of the test's, every item hera serves that profile is one a conductor says, which is no row since J125; hera's own items are untouched): `dev-menu`'s item open beside the list, the page brought back to the front, the heading `Inbox` alone, the list reading that nothing waits (its rows of what was, the list's last, leave by themselves, 98875a4d), the path the stream's and no item shown; then the same item by its link, opened while the Inbox lists nothing, which stands three clearing times on. As first served the clearing took every item's route at an empty Inbox, a Read row's, a Fleet chat's and a link's, 1.5 s after he opened it: the case fails there, on the path |
+| `thePaneOfTheListsLastChatStandsWhileHeTypesOnAndIsClearedOnceHisTypingIsOver` | typed-pane | audit-53 Q4(b), fixed 2026-12-18 (CC-214): nothing is cleared from under what he is typing. On a device of the test's own, under the page's clock stopped, the list filtered to its chats, of which `dev-prose`'s is the one row it shows, and that chat open beside it with words in its composer: hera's mark that the chat needs the pane is put on it in the answer of the page's own sync, as `typed.spec.ts` stages it, so that the composer gives way to the reason's panel and the list shows nothing (J123). He types on, a key every 250 ms for more than four clearing times: after every key the chat stands at its address with its reason, the panel where it stood to the pixel, and nothing is written; a millisecond short of the quiet time after his last key it stands still; and one clearing time on the pane is the stream's, the address `/stream` and no chat beside the list (J126), which also says that the list had emptied under the chat all along. On the source before the fix it fails at the sixth key, 1.5 s after the mark: no chat is on screen | all four, the two phone projects in a tablet's window of 834 by 1112, a phone's having no pane beside the list; and the Firefox of `e2e/flicker/flicker.config.ts` |
 | `row2ReplyOnTheMenusCard` | dialog | "Phase 2A's dialog run", row 2 | all four |
 | `row3ReplyUndoneInsideItsHold` | dialog | row 3 | all four |
 | `row4ChatAboutThis` | dialog | row 4, as far as the item goes: the strip, the chat's screen, the pane's question | all four |
@@ -6938,6 +6939,35 @@ own, held by `src/core/stream/stable.ts` (`StableStream`) and its tests,
   `test/ui/item.test.ts`. Five of the sample stream's eleven items are no
   rows as the sample serves them; a unit case whose subject is another
   rule takes them as rows (`listable` of `test/support/session.ts`).
+- **The pane beside a list that emptied stands while he types on**
+  (audit-53 Q4(b), fixed 2026-12-18; CC-214). The clearing of the bullet
+  above waited only for his writing as the focus says it: a text field
+  that has the focus and holds something (`isWriting` of
+  `src/ui/viewport.ts`). A field he types in can be taken from the page
+  under his hands, as a chat's composer is when hera marks the chat as one
+  that needs the pane; such a chat is no row, so where it was the last row
+  the list showed, the list emptied in the drawing that took the composer,
+  the focus fell to no field, and the reason's panel gave way to the empty
+  pane 1.5 s after it came, while he typed on. His letters were safe
+  (`src/core/app/typing.ts`, which takes them for nothing) and the draft
+  was kept; the screen went all the same, against John's word of
+  2026-12-03 that what he sees does not change under him. The watch of his
+  typing now says whether he types still (`typingStill`): a key into a
+  field or into nothing less than `TYPING_QUIET_MS`, 1.5 s, ago, with no
+  pointer's press, Escape, Tab or chord of his since; the asking takes no
+  key and begins no time anew. The root's clearing asks it beside the
+  focus, at each of its looks, and waits another `INBOX_ZERO_CLEAR_MS`
+  while either says so (`src/ui/App.tsx`). So the pane stands for as long
+  as he types, and goes at the clearing's next look once his typing is
+  over, at a pointer's press of his or after the quiet time with no key:
+  at most one clearing time later. A key that acts on a screen, typed
+  with no field focused where he typed nothing, is no typing and holds
+  nothing. Held by the cases of `nothing is cleared from under what he is
+  typing` in `test/core/app/typing.test.ts`, the source's own words in
+  `theScreenResolvesItsTagMakesOneModelAndWritesNoHistoryOfItsOwn` of
+  `test/ui/item.test.ts`, and in a browser by
+  `thePaneOfTheListsLastChatStandsWhileHeTypesOnAndIsClearedOnceHisTypingIsOver`
+  of `e2e/typed-pane.spec.ts`.
 - **A question that takes only a typed answer is a row** (J189, John's
   word of 2026-12-08, of two sessions that stood asking him for words of
   his own while the Inbox showed neither: "I'd like to see those too,

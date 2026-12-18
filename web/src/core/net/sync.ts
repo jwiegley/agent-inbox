@@ -43,7 +43,9 @@
 // (`GET /v1/items?ids=`) and settles them by her answer (#settleOwed): only
 // the words of an item she names as one that is not Positron's stay. A read
 // she did not answer leaves the list in the store, and each later round
-// asks again after its catch-up, this page's or the next's.
+// asks again after its catch-up, this page's or the next's. Such a read is
+// told to onFault, by the class of what failed it and how many ids stay
+// owed (OwedUnsettled), and sets no fault.
 //
 // Each counts as the round's resync (below): a round that has resynced
 // catches up page by page, however far, and answers no 410 with another;
@@ -439,6 +441,39 @@ function faultOf(error: unknown): FaultKind | null {
   return "internal";
 }
 
+// A read of what a resync left owed that settled nothing (#settleOwed): hera
+// refused it, did not answer it, or answered what cannot be read. It is no
+// fault of the engine's as the head of this file has one: none is set, the
+// freshness line reads what it read, and the round goes on to its stream.
+// It is told to onFault all the same, so that the page's console says that
+// the device still holds words which nothing has said it may keep: until
+// 2026-12-18 nothing said so anywhere (audit-49, F3), and the next asking is
+// at the next round's head, which can be hours on.
+//
+// Its name is all that the report gives of it (faultReport), and holds no
+// word of any item: the class of what failed the read, and how many ids
+// stay owed, `OwedUnsettled(refused 429, 3 owed)`. The class is, for a call
+// that failed, the kind of its failure and a refusal's status, the client's
+// own fixed words and hera's number (GatewayErrorKind of client.ts); for
+// anything else the error's name, or the type of what was thrown. Never the
+// cause's message, an id, or anything else hera sent.
+export class OwedUnsettled extends Error {
+  // How many ids stay owed: those of the read that failed and of every read after it, which was not made.
+  readonly count: number;
+
+  constructor(cause: unknown, count: number) {
+    super("a read of what a resync left owed settled nothing", { cause });
+    this.name = "OwedUnsettled(" + causeClass(cause) + ", " + String(count) + " owed)";
+    this.count = count;
+  }
+}
+
+// The class of what failed a read, as OwedUnsettled names it.
+function causeClass(cause: unknown): string {
+  if (cause instanceof GatewayError) return cause.status === null ? cause.kind : cause.kind + " " + String(cause.status);
+  return cause instanceof Error ? cause.name : typeof cause;
+}
+
 // The cache is no longer the one the engine stands in: another tab replaced it, or the store was emptied (7.8).
 class CacheMoved extends Error {}
 
@@ -588,6 +623,9 @@ export class SyncEngine {
   // sync's until a sync reaches head, the stream's until a stream opens. The
   // connection's fault is the sync's, or else the stream's.
   readonly #faults: { sync: FaultKind | null; stream: FaultKind | null } = { sync: null, stream: null };
+  // The name of the OwedUnsettled last told, until a settling next ends with nothing left unread: a read that fails
+  // the same way round after round, with as many ids owed, is told once, as a fault that stands is.
+  #unsettledTold: string | null = null;
   // True from a page that reached head whose audit has more and whose check
   // moved the checkpoint, until hera next answers a sync with a page: the
   // sync asked meanwhile is a page of that audit's verification, the same one
@@ -1046,11 +1084,16 @@ export class SyncEngine {
   //
   // A read hera refused or did not answer settles nothing and ends the
   // settling without failing the round: what is still listed is asked again
-  // after the next round's catch-up. A cache that fails does fail it, as
-  // anywhere.
+  // after the next round's catch-up. It is told (#unsettled), and the
+  // engine's state is as it was: no fault is set and no line of a refusal.
+  // A read that the page's own abort ended is told nothing. A cache that
+  // fails does fail the round, as anywhere.
   async #settleOwed(signal: AbortSignal): Promise<void> {
     const owed = await this.#kept(this.#cache.owed());
-    if (owed.length === 0) return;
+    if (owed.length === 0) {
+      this.#unsettledTold = null;
+      return;
+    }
     const unasked = owed.filter((id) => !isItemId(id));
     if (unasked.length > 0) {
       await this.#kept(this.#cache.settleOwed(unasked, []));
@@ -1062,14 +1105,35 @@ export class SyncEngine {
       let named: Item[];
       try {
         named = (await this.#client.call(readItems(asked), signal)).items.filter((item): item is Item => item !== null && asked.includes(item.id));
-      } catch {
+      } catch (error) {
         signal.throwIfAborted();
+        this.#unsettled(error, askable.length - from);
         return;
       }
       const turned = named.filter((item) => item.positron).map(withheldForm);
       await this.#kept(this.#cache.settleOwed(asked, named.filter((item) => !item.positron).map((item) => item.id)));
       this.#report({ items: idsOf(turned), snapshots: turned });
       signal.throwIfAborted();
+    }
+    this.#unsettledTold = null;
+  }
+
+  // A read of what a resync left owed failed with `cause`, and `count` ids
+  // stay owed: onFault is told an OwedUnsettled, under the kind `cause`
+  // would be as a round's failure and `internal` where it would be none,
+  // hera's refusal and her silence. Nothing is set: #faults and the
+  // connection are #fault's alone. The same class with the same count is
+  // told once until a settling ends with every read answered; what onFault
+  // throws is dropped, as #fault drops it.
+  #unsettled(cause: unknown, count: number): void {
+    if (this.#stopped) return;
+    const told = new OwedUnsettled(cause, count);
+    if (told.name === this.#unsettledTold) return;
+    this.#unsettledTold = told.name;
+    try {
+      this.#fn.onFault(faultOf(cause) ?? "internal", told);
+    } catch {
+      // The round goes on all the same.
     }
   }
 

@@ -12,7 +12,7 @@ import { itemsCouldNotBeRead } from "../../../src/core/lines";
 import { GatewayClient, GatewayError } from "../../../src/core/net/client";
 import type { Identity } from "../../../src/core/net/client";
 import { HerasClock } from "../../../src/core/net/herasClock";
-import { AUDIT_PAGE_GAP_MS, FAR_BEHIND_EVENTS, SyncEngine, faultReport } from "../../../src/core/net/sync";
+import { AUDIT_PAGE_GAP_MS, FAR_BEHIND_EVENTS, OwedUnsettled, SyncEngine, faultReport } from "../../../src/core/net/sync";
 import type { FaultKind, SyncChange, SyncDeps } from "../../../src/core/net/sync";
 import { Cache, cachedForm } from "../../../src/core/store/cache";
 import type { Found, PageWrite, Stand } from "../../../src/core/store/cache";
@@ -3116,23 +3116,30 @@ describe("a resync and the words of an item it did not bring (C1.6; CC-195)", ()
     await away([], inTurn({ fail: true }, { status: 429, json: refusal("rate_limited", "Slow down: retry in 2 s.") }, { status: 200, json: { items: [turned] } }));
     engine.setVisible(true);
     await settle();
-    // The round goes on to the stream all the same, with no fault and no line of a refusal: the list stays in the store.
-    expect([engine.state.get(), faults, engine.connection.get().refusalLine]).toEqual([{ name: "live" }, [], null]);
+    // The round goes on to the stream all the same, with no fault set and no line of a refusal: the list stays in the store.
+    // The read that failed is told, once, by the class of what failed it and how many ids stay owed (audit-49, F3:
+    // until 2026-12-18 it was told nowhere, and this case held it so).
+    const UNANSWERED: [FaultKind, string] = ["internal", "sync fault (internal): OwedUnsettled(transport, 1 owed)"];
+    const REFUSED: [FaultKind, string] = ["internal", "sync fault (internal): OwedUnsettled(refused 429, 1 owed)"];
+    expect([engine.state.get(), faults, engine.connection.get().fault, engine.connection.get().refusalLine]).toEqual([{ name: "live" }, [UNANSWERED], null, null]);
     expect([await cache.owed(), await keysOf("drafts"), await keysOf("outbox"), changes.length]).toEqual([[HANDOVER], [draftKey(HANDOVER)], [M1], 2]);
-    // The stream ends; the next round catches up from the cursor, with no resync, and asks again.
+    // The stream ends; the next round catches up from the cursor, with no resync, and asks again. hera refuses this one, which is another class, and is told.
     s.end();
     await settle();
     await clock.advance(1_000);
-    expect([engine.state.get(), faults, engine.connection.get().refusalLine]).toEqual([{ name: "live" }, [], null]);
+    expect([engine.state.get(), faults, engine.connection.get().fault, engine.connection.get().refusalLine]).toEqual([{ name: "live" }, [UNANSWERED, REFUSED], null, null]);
     expect([await cache.owed(), await keysOf("drafts")]).toEqual([[HANDOVER], [draftKey(HANDOVER)]]);
-    // And a page opened anew on that cache, whose engine has the list from the store alone, settles it at its first head.
+    // And a page opened anew on that cache, whose engine has the list from the store alone, settles it at its first head, and is told nothing.
     makeEngine();
     engine.setVisible(true);
     await settle();
     expect(asked().slice(5)).toEqual([SYNC_FROM(3000), "/v1/items?ids=" + HANDOVER, "/v1/stream?after=3000", SYNC_FROM(3000), "/v1/items?ids=" + HANDOVER, "/v1/stream?after=3000"]);
     expect([await cache.owed(), await keysOf("drafts"), await keysOf("outbox")]).toEqual([[], [], []]);
     expect(changes.at(-1)?.snapshots).toEqual([withheldForm(decodeItem(turned))]);
+    expect(faults).toEqual([UNANSWERED, REFUSED]);
     await holdsNoWords();
+    // What was told holds no word of the item, of hera's refusal or of the chat's id.
+    for (const [, line] of faults) for (const words of [...WORDS, "Slow down", "rate_limited", HANDOVER, "e6f7a8b9"]) expect(line, words).not.toContain(words);
     // Settled, the list is asked of no more: a later round reads the store and asks hera nothing.
     s.end();
     await settle();
@@ -3151,6 +3158,118 @@ describe("a resync and the words of an item it did not bring (C1.6; CC-195)", ()
     release({ status: 200, json: { items: [turned] } });
     await settle();
     expect([engine.state.get(), await cache.owed(), await keysOf("drafts"), changes.length]).toEqual([{ name: "hidden" }, [HANDOVER], [draftKey(HANDOVER)], 2]);
+    // The read was ended by the page's own abort, which is no failure of it: nothing is told.
+    expect(faults).toEqual([]);
+  });
+
+  // What a read that settled nothing is told as (OwedUnsettled; audit-49, F3): the class of what failed it, never its message.
+  it("theClassOfAnUnsettledReadIsTheCallsKindAndStatusOrTheErrorsNameAndNeverAMessage", () => {
+    const said = (cause: unknown, count: number): string => faultReport("internal", new OwedUnsettled(cause, count));
+    expect(said(new GatewayError("refused", 401, null), 3)).toBe("sync fault (internal): OwedUnsettled(refused 401, 3 owed)");
+    expect(said(new GatewayError("transport"), 1)).toBe("sync fault (internal): OwedUnsettled(transport, 1 owed)");
+    // A decoding failure's message names a call and a place, and a refusal's may be given one: neither is said.
+    expect(said(new GatewayError("decoding", null, null, "GET /v1/items: items[0].title of WAITING WORDS"), 51)).toBe("sync fault (internal): OwedUnsettled(decoding, 51 owed)");
+    expect(said(new TypeError("half a thought"), 2)).toBe("sync fault (internal): OwedUnsettled(TypeError, 2 owed)");
+    expect(said("half a thought", 2)).toBe("sync fault (internal): OwedUnsettled(string, 2 owed)");
+    // The count is the error's own too, and the cause is kept on it for a debugger, outside the report.
+    const told = new OwedUnsettled(new GatewayError("transport"), 7);
+    expect([told.count, told.cause instanceof GatewayError, told instanceof Error]).toEqual([7, true, true]);
+  });
+
+  it("anAnswerThatCannotBeReadIsToldAsADecodingAndSetsNoFault", async () => {
+    // hera answers the read with what is no list of items: the page cannot say which of the ids she named.
+    await away([], { status: 200, json: { items: "half a thought" } });
+    engine.setVisible(true);
+    await settle();
+    expect([engine.state.get(), engine.connection.get().fault, faults]).toEqual([{ name: "live" }, null, [["decode", "sync fault (decode): OwedUnsettled(decoding, 1 owed)"]]]);
+    expect([await cache.owed(), await keysOf("drafts"), await keysOf("outbox")]).toEqual([[HANDOVER], [draftKey(HANDOVER)], [M1]]);
+  });
+
+  it("whatTheListenerOfFaultsThrowsAtAnUnsettledReadFailsNoRound", async () => {
+    await away([], { fail: true });
+    let told = 0;
+    makeEngine({ onFault: () => { told += 1; throw new Error("the console is gone"); } });
+    engine.setVisible(true);
+    await settle();
+    // Told once, and the round went on to its stream with no fault of its own for what the listener threw.
+    expect([told, engine.state.get(), engine.connection.get().fault, await cache.owed()]).toEqual([1, { name: "live" }, null, [HANDOVER]]);
+  });
+
+  it("aReadThatFailsTheSameWayRoundAfterRoundIsToldOnceAndAnewAfterASettlingThatWentThrough", async () => {
+    const UNANSWERED: [FaultKind, string] = ["internal", "sync fault (internal): OwedUnsettled(transport, 1 owed)"];
+    const POLL_OWED = "qna:000000000001";
+    // hera fails the read twice, answers it, and fails it for good from then on.
+    await away([], inTurn({ fail: true }, { fail: true }, { status: 200, json: { items: [turned] } }, { fail: true }));
+    // The stream ends, and the round after its delay, however long that is by now, has come to its own stream.
+    const nextRound = async (): Promise<void> => {
+      s.end();
+      await settle();
+      const state = engine.state.get();
+      if (state.name !== "backoff") throw new Error("the stream's end began no delay: " + state.name);
+      await clock.advance(state.untilMs - clock.now());
+      await settle();
+    };
+    engine.setVisible(true);
+    await settle();
+    expect(faults).toEqual([UNANSWERED]);
+    // The next round's read fails as the last did, with as many ids owed: nothing more is told, and nothing is set.
+    await nextRound();
+    expect([engine.state.get(), engine.connection.get().fault, faults, await cache.owed()]).toEqual([{ name: "live" }, null, [UNANSWERED], [HANDOVER]]);
+    // The round after it settles the list.
+    await nextRound();
+    expect([engine.state.get(), faults, await cache.owed(), await keysOf("drafts")]).toEqual([{ name: "live" }, [UNANSWERED], [], []]);
+    // A draft of another item, and a second resync that does not bring it: its read fails as the first did, and is told anew.
+    await put("drafts", draftKey(POLL_OWED), "half a thought");
+    f.on("GET", "/v1/sync", inTurn(RESYNC, page({ next: 3000, head: 3000 })));
+    await nextRound();
+    expect([engine.state.get(), engine.connection.get().fault, faults, await cache.owed()]).toEqual([{ name: "live" }, null, [UNANSWERED, UNANSWERED], [POLL_OWED]]);
+  });
+
+  it("theCountIsOfTheReadThatFailedAndOfEveryReadAfterItWhichIsNotMade", async () => {
+    // A hundred and ten polls with a draft each beside the chat: a hundred and eleven ids, three reads' worth. hera answers the first and refuses the second.
+    const polls = Array.from({ length: 110 }, (_, index) => "qna:" + String(index).padStart(12, "0"));
+    for (const id of polls) await put("drafts", draftKey(id), "half a thought");
+    const reads: number[] = [];
+    await away([], { status: 200, json: { items: [] } });
+    f.on("GET", "/v1/items", (sent) => {
+      if (sent.query === "state=open") return { status: 200, json: { items: [], head: 3000 } };
+      reads.push(sent.query.slice("ids=".length).split(",").length);
+      return reads.length === 1 ? { status: 200, json: { items: [] } } : { status: 503, json: refusal("unavailable", "hera is restarting.") };
+    });
+    engine.setVisible(true);
+    await settle();
+    // The first fifty are settled, hera naming none. The fifty of the second read and the eleven that were to follow stay owed: sixty-one, which is the
+    // count told, in one line; the third read is not made.
+    expect(reads).toEqual([50, 50]);
+    expect([engine.state.get(), engine.connection.get().fault, engine.connection.get().refusalLine, (await cache.owed()).length]).toEqual([{ name: "live" }, null, null, 61]);
+    expect(faults).toEqual([["internal", "sync fault (internal): OwedUnsettled(refused 503, 61 owed)"]]);
+  });
+
+  it("aListSettledElsewhereIsOwedNoMoreAndAFailureAfterItIsToldAnew", async () => {
+    const UNANSWERED: [FaultKind, string] = ["internal", "sync fault (internal): OwedUnsettled(transport, 1 owed)"];
+    const POLL_OWED = "qna:000000000001";
+    await away([], { fail: true });
+    const nextRound = async (): Promise<void> => {
+      s.end();
+      await settle();
+      const state = engine.state.get();
+      if (state.name !== "backoff") throw new Error("the stream's end began no delay: " + state.name);
+      await clock.advance(state.untilMs - clock.now());
+      await settle();
+    };
+    engine.setVisible(true);
+    await settle();
+    expect([faults, await cache.owed()]).toEqual([[UNANSWERED], [HANDOVER]]);
+    // Another tab's engine settles the list meanwhile (7.8): the next round finds nothing owed, and asks hera nothing of it.
+    await cache.settleOwed([HANDOVER], []);
+    const before = asked().length;
+    await nextRound();
+    expect([asked().slice(before), faults, await cache.owed()]).toEqual([[SYNC_FROM(3000), "/v1/stream?after=3000"], [UNANSWERED], []]);
+    // A draft of another item, and a second resync that does not bring it: its read fails as the first did, and is told, since what was told of is over.
+    await put("drafts", draftKey(POLL_OWED), "half a thought");
+    f.on("GET", "/v1/sync", inTurn(RESYNC, page({ next: 3000, head: 3000 })));
+    await nextRound();
+    expect([engine.state.get(), engine.connection.get().fault, faults, await cache.owed()]).toEqual([{ name: "live" }, null, [UNANSWERED, UNANSWERED], [POLL_OWED]]);
   });
 
   it("moreIdsThanOneReadTakesAreAskedInTurnAndAnIdThatIsNoItemsIsSweptUnasked", async () => {

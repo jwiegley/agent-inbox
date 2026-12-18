@@ -13,7 +13,8 @@
 //   to minutes, the chat is no row meanwhile, and a composer cleared before his first key would leave him no way
 //   back to it. It stands until he has sent something in it since it came to the front, and that message is
 //   through: no longer in its hold with its Undo, and not waiting in the outbox. After that it is cleared as any
-//   screen is; what he is writing in it holds it besides (ui/viewport.ts, `isWriting`).
+//   screen is; what he is writing in it holds it besides (ui/viewport.ts, `isWriting`), and so does his typing while
+//   it lasts, whatever took the field (core/app/typing.ts, `typingStill`).
 //
 // "Sent" is read from what the flow already shows of his writes: the undo strip names the write it stands for by
 // its target, which for a message is its chat (strip.ts), and the outbox says whether a message waits for the chat
