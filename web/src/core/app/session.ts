@@ -438,6 +438,22 @@ export class InboxSession {
   readonly #peeked = new PeekedItems();
   // The list's rule for a row, applied to the items held with the peeked ones over them: made at the first peek.
   #peekModel: StreamModel | null = null;
+  // How many rows the Inbox would list with the peeked items over the held
+  // ones, by that same rule: the number of the rows told to `notify`, for as
+  // long as a peeked item stands, and null while none does. It is what the
+  // page's title and the tab's icon carry in the place of the list's own
+  // number (ui/App.tsx; `listedCarried` of app/nav.ts), so that a tab in the
+  // background says how many rows wait, and not how many waited as it was
+  // hidden (John's report of 2026-12-17: no count on the tab, and a row the
+  // moment he pressed it). A number and no word: a Positron item is counted
+  // as a row, by its id, and nothing of it is read for the count.
+  //
+  // It stands through the showing of the page, until the engine is heard
+  // anew, as the peeked items do: the list's own number is the number of
+  // the hiding until the sync has brought the rows, and a title given that
+  // at once would fall and rise again within the sync. It is null in a page
+  // whose own notifications are off, which listens to nothing.
+  readonly hiddenListed = new Cell<number | null>(null);
   // The Positron copies of the rows on screen, with their text, by item id: memory only.
   readonly rowCopies = new Cell<ReadonlyMap<string, Item>>(new Map());
   // The stream's passing line, which whoever sets it shows for 2 s: `tick` ends it.
@@ -838,6 +854,8 @@ export class InboxSession {
     // stream's own again. They are told before the word that hera is heard, as a sync's rows are: nothing is raised for them.
     if (state === "live" && was !== "live" && this.#peeked.size > 0) {
       this.#peeked.clear();
+      // The count of the rows is the list's own from here: the same number, where the sync brought what the listener looked at.
+      this.hiddenListed.set(null);
       const marks = this.flow.marks.get();
       this.notify?.listed(this.stream.listedItems, [...marks.sending, ...marks.queued]);
     }
@@ -1503,13 +1521,14 @@ export class InboxSession {
   // whatever hera sent (app/peeked.ts), and tells `notify` the rows the
   // Inbox would list with it. So a row that comes while the page is hidden
   // raises its notification, and one that leaves loses it. Nothing is read,
-  // sent or written for it, and no cell of the session changes. A page that
-  // is shown takes none: the engine's own events say its rows.
+  // sent or written for it, and one cell of the session changes: the count
+  // of those rows (`hiddenListed`), which the title and the tab's icon carry.
+  // A page that is shown takes none: the engine's own events say its rows.
   peek(item: Item): void {
     if (this.#closed || this.#visible || this.notify === null) return;
     if (!this.#peeked.take(item, this.stored(item.id))) return;
     const marks = this.flow.marks.get();
-    this.notify.listed(this.#notifierRows(), [...marks.sending, ...marks.queued]);
+    this.notify.listed(this.#rowsToTell(), [...marks.sending, ...marks.queued]);
   }
 
   // The listening of a hidden page begins: what its first stream replays,
@@ -1557,6 +1576,17 @@ export class InboxSession {
     for (const id of this.stream.unsubmitted) model.unsubmitted.add(id);
     model.update(items, this.counts, this.#health, this.local.get());
     return model.listedItems;
+  }
+
+  // The rows to tell `notify` now, their count kept as they are made
+  // (`hiddenListed`): the number of them while a peeked item stands, and
+  // null while none does, the list's own number being theirs then. null too
+  // before any counts are held, as the list's number is (`StreamView.listed`
+  // of stream/model.ts): a list that is not drawn yet has no count.
+  #rowsToTell(): Item[] {
+    const rows = this.#notifierRows();
+    this.hiddenListed.set(this.#peeked.size === 0 || this.counts === null ? null : rows.length);
+    return rows;
   }
 
   // A key or a pointer went down: presence's touch, reported at most every
@@ -2068,7 +2098,7 @@ export class InboxSession {
     this.#fed = { items, counts, health: this.#health, local };
     this.stream.update(items, counts, this.#health, local);
     // The rows the Inbox lists now, and what this device has a write out to: what became a row may raise its notification (J224).
-    this.notify?.listed(this.#notifierRows(), [...marks.sending, ...marks.queued]);
+    this.notify?.listed(this.#rowsToTell(), [...marks.sending, ...marks.queued]);
     this.#rowsChanged();
     this.#autoSubmit();
   }

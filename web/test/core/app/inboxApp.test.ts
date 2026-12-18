@@ -20,6 +20,7 @@
 // engine's pages from its checkpoint, shows its alarms and stops it.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AppEnv, InboxApp } from "../../../src/core/app/inboxApp";
+import { carried, listedCarried } from "../../../src/core/app/nav";
 import { POLL_MS } from "../../../src/core/app/pairingFlow";
 import { generateKey } from "../../../src/core/crypto/key";
 import type { KeyStore, NewKey } from "../../../src/core/crypto/key";
@@ -531,6 +532,63 @@ describe("the start (7.3, 7.4)", () => {
       expect([here.raised, [...here.standing.keys()], faults]).toEqual([[came.tag, notice.tag], [notice.tag], []]);
     });
 
+    // John's report of 2026-12-17: "there was no badge on the Inbox tab, but when I clicked the tab, it immediately showed one entry in the
+    // Inbox". The number the title and the tab's icon carry is the root's to ask of core (`carried` over `listedCarried`, as
+    // src/ui/App.tsx calls them): under a hidden page that listens it is the number of rows the listener has made known (the session's
+    // `hiddenListed`), which rises with a row that comes and falls with one that leaves, while the list's own stands at the number of
+    // the hiding. Shown again, the engine's own sync brings the rows, and the number is the list's once the engine is heard: over the
+    // app's real engine, every number the title is given through the showing is recorded, and it is one number.
+    it("theCountOfAHiddenPageFollowsItsListenerAndIsTheListsOwnOnceTheEngineIsHeardAnew", async () => {
+      const here = browser();
+      const app = await liveWith(here.port, true);
+      const session = app.session.get()!;
+      const titled = (): { title: string; icon: number } =>
+        carried(true, session.shownCounts.get(), listedCarried(session.hiddenListed.get(), session.stream.view.get().listed), false);
+      const reads = (): unknown[] => [session.hiddenListed.get(), session.stream.view.get().listed, titled()];
+      expect(reads()).toEqual([null, 1, { title: "(1) Inbox", icon: 1 }]);
+      app.setVisible(false);
+      await settle();
+      // Hidden, and nothing has come: the number is the list's.
+      expect(reads()).toEqual([null, 1, { title: "(1) Inbox", icon: 1 }]);
+      // A row comes, in the replay of the listener's first stream, which raises nothing: the title and the icon count it.
+      streams[1]!.push(sseOf(itemEvent(1002, "prose-yesno")));
+      await settle();
+      expect([here.raised, ...reads()]).toEqual([[], 2, 1, { title: "(2) Inbox", icon: 2 }]);
+      // It leaves, and the row the page listed as it was hidden is answered elsewhere: the count falls to none, under the list's own.
+      streams[1]!.push(COUNTS_FRAME + sseOf(itemEvent(1003, "prose-yesno", { stream: null, state: "answered" })));
+      await settle();
+      expect(reads()).toEqual([1, 1, { title: "(1) Inbox", icon: 1 }]);
+      streams[1]!.push(sseOf(itemEvent(1004, "c17-poll", { stream: null, state: "answered" })));
+      await settle();
+      expect(reads()).toEqual([0, 1, { title: "Inbox", icon: 0 }]);
+      // Another comes: one row, which is no row of the list the page holds.
+      streams[1]!.push(sseOf(itemEvent(1005, "clio-notice")));
+      await settle();
+      const notice = decodeItem(parseJson(fixture("clio-notice")));
+      expect([...reads(), session.stream.orderedIds]).toEqual([1, 1, { title: "(1) Inbox", icon: 1 }, [POLL]]);
+      // And the question that left is asked again: two rows, where the list the page holds has the one of its hiding.
+      streams[1]!.push(sseOf(itemEvent(1006, "prose-yesno", { rev: 9 })));
+      await settle();
+      expect(reads()).toEqual([2, 1, { title: "(2) Inbox", icon: 2 }]);
+
+      // Shown again: the engine syncs from its own cursor, and its events bring what the listener looked at. The number the title is
+      // given, read at every change of either cell it is made of, is one number from the showing on, and the list's own at its end:
+      // never the 1 of the hiding, which the list's own number is until the sync's page has come.
+      const given: number[] = [];
+      const ends = [session.hiddenListed.subscribe(() => void given.push(titled().icon)), session.stream.view.subscribe(() => void given.push(titled().icon))];
+      f.on("GET", "/v1/sync", page({ events: [itemEvent(1002, "prose-yesno"), itemEvent(1003, "prose-yesno", { stream: null, state: "answered" }),
+        itemEvent(1004, "c17-poll", { stream: null, state: "answered" }), itemEvent(1005, "clio-notice"), itemEvent(1006, "prose-yesno", { rev: 9 })], next: 1006, head: 1006 }));
+      app.setVisible(true);
+      await settle();
+      expect([app.syncState.get(), ...reads(), [...session.stream.orderedIds].sort()]).toEqual([{ name: "live" }, null, 2, { title: "(2) Inbox", icon: 2 }, [YESNO, notice.id].sort()]);
+      expect([given.length > 0, [...new Set(given)]]).toEqual([true, [2]]);
+      for (const end of ends) end();
+      // Live, the list's own number is the one carried: a row that comes is counted by it.
+      streams.at(-1)!.push(sseOf(itemEvent(1007, "c17-poll", { rev: 9 })));
+      await settle();
+      expect([...reads(), faults]).toEqual([null, 3, { title: "(3) Inbox", icon: 3 }, []]);
+    });
+
     // A background tab's stream is asked anew often. What the next stream replays, the rows of the gap, raises once its replay is over
     // (the lead's word of 2026-12-14: a row missed in a gap of two seconds is a hole).
     it("aListenersStreamThatEndsIsAskedAgainAndTheRowsOfTheGapRaiseWhenItsReplayIsOver", async () => {
@@ -570,6 +628,9 @@ describe("the start (7.3, 7.4)", () => {
         await clock.advance(120_000);
         expect([asked().slice(3), app.syncState.get(), streams.length, clock.pending], name).toEqual([["/v1/presence?"], { name: "hidden" }, 1, 0]);
         expect(app.session.get()?.notify?.view.get() ?? null, name).toBe(permission === null ? null : on && permission === "denied" ? "blocked" : "off");
+        // Nothing listens, so the session has no count of its own: the title and the tab's icon carry the list's number, as they did
+        // (John's report of 2026-12-17; a tab that holds no stream in the background counts nothing there).
+        expect([app.session.get()?.hiddenListed.get(), app.session.get()?.stream.view.get().listed], name).toEqual([null, 1]);
         app.setVisible(true);
         await settle();
         expect([since(), app.syncState.get()], name).toEqual([["/v1/sync?after=1001&limit=500&audit_after=0&build=" + BUNDLE, "/v1/stream?after=1001"], { name: "live" }]);

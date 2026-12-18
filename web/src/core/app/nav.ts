@@ -98,6 +98,19 @@ export function carried(paired: boolean, counts: Counts | null, listed: number |
   return { title: pageTitle(count, positronOnScreen), icon: count ?? 0 };
 }
 
+// The number of rows a paired page's title and its tab's icon carry, which
+// `carried` is handed as its `listed`: the rows the Inbox lists (`listed`,
+// `StreamView.listed`), and in their place, while a hidden page's listener
+// has brought items the list has not yet been given, the rows it would list
+// with them (`hidden`; the session's `hiddenListed`, null while there are
+// none). So a tab in the background counts the rows that wait now, a row
+// that came while it was hidden among them and one that left not (John's
+// report of 2026-12-17). The entry of the navigation carries the list's own
+// number throughout, which is the number of the list drawn beside it.
+export function listedCarried(hidden: number | null, listed: number | null): number | null {
+  return hidden ?? listed;
+}
+
 // Whether a click on an anchor of the page's own, an entry of the navigation
 // or the freshness line, is the page's to follow, with no load: the main
 // button's, with no key held. Any other is the browser's own: a new tab or a

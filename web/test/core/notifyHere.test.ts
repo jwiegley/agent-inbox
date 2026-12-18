@@ -11,6 +11,7 @@
 // makes of it, in order, but for the readings of the permission and of
 // whether he is looking, which ask the browser nothing.
 import { describe, expect, it } from "vitest";
+import { carried, listedCarried } from "../../src/core/app/nav";
 import { routeToldByWorker } from "../../src/core/app/routes";
 import * as L from "../../src/core/lines";
 import { BODY_MAX, BY_PAGE, CATCH_UP_MOST, CAUGHT_UP_TAG, HereNotifier, OWN_ACT_MS, caughtUpCard, hereCard } from "../../src/core/notifyHere";
@@ -1567,5 +1568,194 @@ describe("a hidden page's peeked items raise and close its notifications (J224)"
     opened.session.peek(other(3));
     await settle();
     expect(cold.raised.map((card) => card.tag)).toEqual([other(3).tag]);
+  });
+
+  // John's report of 2026-12-17: "there was no badge on the Inbox tab, but when I clicked the tab, it immediately showed one entry in the
+  // Inbox". The title and the tab's icon carried the number of rows the list held as the page was hidden, and the list is given nothing
+  // while it is hidden. Since then the session keeps the number of the rows it tells the notifier (`hiddenListed`), and the root hands
+  // the title and the icon that number in the list's place while it stands (`listedCarried` and `carried` of app/nav.ts, as the root
+  // calls them; that it does is a browser's to show, e2e/notify-here.spec.ts).
+
+  // What the root gives the title and the tab's icon of the bench's session, as src/ui/App.tsx asks core for it, with no Positron item in front.
+  const carriedOf = (b: Bench): { title: string; icon: number } =>
+    carried(true, b.session.shownCounts.get(), listedCarried(b.session.hiddenListed.get(), b.session.stream.view.get().listed), false);
+  // The title of the number `count`, with no Positron item in front.
+  const titleOf = (count: number): string => (count > 0 ? "(" + String(count) + ") Inbox" : "Inbox");
+
+  it("theCountOfAHiddenPageRisesWithARowItsListenerBringsAndFallsWithOneThatLeaves", async () => {
+    const port = new FakeHere();
+    const b = await hidden(port);
+    const listed = b.session.stream.view.get().listed ?? -1;
+    expect([listed, listed > 1]).toEqual([b.session.stream.listedItems.length, true]);
+    // Hidden, and its listener has brought nothing: the session has no count of its own, and the number is the list's.
+    expect([b.session.hiddenListed.get(), carriedOf(b)]).toEqual([null, { title: titleOf(listed), icon: listed }]);
+    // A row comes in the replay of the listener's first stream, which raises nothing: it is a row of the Inbox all the same, and is counted.
+    b.session.peek(other(1));
+    await settle();
+    expect([port.raised, b.session.hiddenListed.get(), carriedOf(b)]).toEqual([[], listed + 1, { title: titleOf(listed + 1), icon: listed + 1 }]);
+    // Heard live, another: counted too.
+    b.session.peekHeard(true);
+    b.session.peek(other(2));
+    await settle();
+    expect([b.session.hiddenListed.get(), carriedOf(b)]).toEqual([listed + 2, { title: titleOf(listed + 2), icon: listed + 2 }]);
+    // A later snapshot of a row it counts is the same row, and an earlier one that comes late is not taken: the count stands.
+    b.session.peek(other(2, { seq: other(2).seq + 9, rev: 5 }));
+    b.session.peek(other(2, { seq: other(2).seq - 1, stream: null }));
+    // What is no row of the Inbox is not counted: what a steward says, and a question for its terminal alone (J123, J125).
+    b.session.peek({ ...other(3), asker: { ...other(3).asker, steward: "nix-steward" } });
+    b.session.peek(other(4, { marks: { ...other(4).marks, needs_pane: "Answer at the terminal" } }));
+    await settle();
+    expect(b.session.hiddenListed.get()).toBe(listed + 2);
+    // A row that came while hidden leaves again: one fewer.
+    b.session.peek(other(1, { seq: other(1).seq + 50, rev: 2, stream: null, state: "answered" }));
+    await settle();
+    expect([b.session.hiddenListed.get(), carriedOf(b).title]).toEqual([listed + 1, titleOf(listed + 1)]);
+    // A row the page listed as it was hidden is answered elsewhere, and then the other row of the hiding: the count falls under the list's own.
+    b.session.peek(sample(POLL, { seq: 5000, rev: 2, stream: null, state: "answered" }));
+    b.session.peek(other(2, { seq: other(2).seq + 60, rev: 6, stream: null, state: "answered" }));
+    await settle();
+    expect([b.session.hiddenListed.get(), carriedOf(b)]).toEqual([listed - 1, { title: titleOf(listed - 1), icon: listed - 1 }]);
+    // The list was given none of it: its own number is the number of the hiding, which the entry of the navigation carries.
+    expect([b.session.stream.view.get().listed, b.session.stream.listedItems.length, b.faults]).toEqual([listed, listed, []]);
+  });
+
+  // The count of a page that is shown again. The list's own number is the number of the hiding until the engine's sync has brought the
+  // rows, so the session's count stands until the engine is heard anew, as the peeked items do: a title given the list's number at
+  // the showing would fall to it and rise again within the sync. Every number the title is given from the showing on is recorded here,
+  // at each change of either cell it is made of.
+  it("shownAgainTheCountIsTheListsOwnOnceTheEngineIsHeardAndNeverFallsBetween", async () => {
+    const port = new FakeHere();
+    const b = await hidden(port);
+    const listed = b.session.stream.view.get().listed ?? -1;
+    b.session.peekHeard(true);
+    b.session.peek(other(1));
+    b.session.peek(other(2));
+    await settle();
+    expect(carriedOf(b).icon).toBe(listed + 2);
+    const given: number[] = [];
+    const ends = [b.session.hiddenListed.subscribe(() => void given.push(carriedOf(b).icon)), b.session.stream.view.subscribe(() => void given.push(carriedOf(b).icon))];
+    // The page is shown: the listening ends, and the engine begins its sync. The count is the session's still, and the list's is the hiding's.
+    b.session.peekEnded();
+    b.session.setVisible(true);
+    b.session.connectionChanged("syncing", CONNECTION);
+    await settle();
+    expect([b.session.hiddenListed.get(), b.session.stream.view.get().listed, carriedOf(b).icon]).toEqual([listed + 2, listed, listed + 2]);
+    // A change that brings no item, before the sync's page: the same.
+    await b.session.changed(change({ counts: { ...COUNTS, unread: COUNTS.unread + 2 } }));
+    await settle();
+    expect(carriedOf(b).icon).toBe(listed + 2);
+    // The sync's page brings the two rows the listener looked at, and the engine is heard: the count is the list's own, and the same number.
+    await b.session.changed(page([other(1), other(2)]));
+    await settle();
+    b.session.connectionChanged("live", CONNECTION);
+    await settle();
+    expect([b.session.hiddenListed.get(), b.session.stream.view.get().listed, carriedOf(b)]).toEqual([null, listed + 2, { title: titleOf(listed + 2), icon: listed + 2 }]);
+    // From the showing to here the title was given one number only.
+    expect([...new Set(given)]).toEqual([listed + 2]);
+    // The list's own number is what is carried from here: a row that comes live is counted by it.
+    await b.session.changed(frame(other(3)));
+    await settle();
+    expect([b.session.hiddenListed.get(), carriedOf(b).icon]).toEqual([null, listed + 3]);
+    for (const end of ends) end();
+
+    // Where the sync brings other than the listener looked at, a row answered elsewhere in the moment between the two, the count goes to
+    // the truer number once, at the sync's page, and is the list's own at the engine's word; it is never the number of the hiding. The
+    // numbers given are read as their runs: the number that stood, then the truer one.
+    const second = await hidden(new FakeHere());
+    second.session.peekHeard(true);
+    second.session.peek(other(1));
+    second.session.peek(other(2));
+    await settle();
+    const seen: number[] = [];
+    second.session.hiddenListed.subscribe(() => void seen.push(carriedOf(second).icon));
+    second.session.stream.view.subscribe(() => void seen.push(carriedOf(second).icon));
+    second.session.peekEnded();
+    second.session.setVisible(true);
+    second.session.connectionChanged("syncing", CONNECTION);
+    await second.session.changed(page([other(1), other(2, { seq: other(2).seq + 20, rev: 2, stream: null, state: "answered" })]));
+    await settle();
+    // The sync's page has come and the engine is not heard yet: the session's count is made anew of what the page brought, the later
+    // snapshot of the row that left over the listener's.
+    expect([second.session.hiddenListed.get(), second.session.stream.view.get().listed]).toEqual([listed + 1, listed + 1]);
+    second.session.connectionChanged("live", CONNECTION);
+    await settle();
+    const runs = seen.filter((count, at) => at === 0 || count !== seen[at - 1]);
+    expect([second.session.hiddenListed.get(), second.session.stream.view.get().listed, runs, second.faults]).toEqual([null, listed + 1, [listed + 2, listed + 1], []]);
+  });
+
+  // Rule 3: a Positron item is a row, counted by its id as the list counts it, and the count is a number: no word of the item, of its
+  // session or of its host is in the title, whatever hera's stream carried of it.
+  it("aPositronRowIsCountedByItsIdAndNoWordOfItIsInTheTitle", async () => {
+    const port = new FakeHere();
+    const b = await hidden(port);
+    const listed = b.session.stream.view.get().listed ?? -1;
+    expect(b.session.stream.listedItems.some((item) => item.id === POSITRON)).toBe(true);
+    b.session.peekHeard(true);
+    // The Positron poll leaves: one row fewer.
+    b.session.peek(sample(POSITRON, { seq: 6000, rev: 2, stream: null, state: "answered" }));
+    await settle();
+    expect(b.session.hiddenListed.get()).toBe(listed - 1);
+    // It comes anew, with every word hera could send of it, and a second Positron item beside it, under another id: each is one row.
+    const loud: Item = { ...fetchedPositron("SHARD CONTEXT WORDS"), seq: 6001, rev: 3, command: { text: "rm -rf shard", warning: null, clipped: false } };
+    b.session.peek(loud);
+    await settle();
+    expect(b.session.hiddenListed.get()).toBe(listed);
+    b.session.peek({ ...loud, id: "qna:" + "ab".repeat(6), tag: "ab".repeat(8), seq: 6002 });
+    await settle();
+    const count = b.session.hiddenListed.get();
+    expect([count, typeof count]).toEqual([listed + 1, "number"]);
+    // The title is the count and the page's own word, and the icon the count: nothing else, with or without a Positron item in front.
+    const plain = carriedOf(b);
+    const inFront = carried(true, b.session.shownCounts.get(), listedCarried(count, b.session.stream.view.get().listed), true);
+    expect([plain, inFront]).toEqual([{ title: "(" + String(listed + 1) + ") Inbox", icon: listed + 1 }, { title: "(" + String(listed + 1) + ") Positron item", icon: listed + 1 }]);
+    const spelt = JSON.stringify([plain, inFront]);
+    for (const word of [...POSITRON_WORDS, "rm -rf", "shard"]) expect(spelt.includes(word), word).toBe(false);
+    expect(b.faults).toEqual([]);
+  });
+
+  // Rule 4: where nothing listens the count is the list's own, as it was. A session handed no port for the notifications takes no peek
+  // (a page whose switch is off is never handed one: the app starts no listener for it, test/core/app/inboxApp.test.ts); a page that is
+  // shown takes none; and a page that opened hidden on a cache with no counts has no count to give, as its list has none.
+  it("whereNothingListensAndOnAShownPageTheCountIsTheListsOwn", async () => {
+    const bare = await bench();
+    bare.session.setVisible(true);
+    bare.session.connectionChanged("syncing", CONNECTION);
+    await bare.session.changed(page(STREAM));
+    bare.session.connectionChanged("live", CONNECTION);
+    await settle();
+    bare.session.setVisible(false);
+    bare.session.connectionChanged("hidden", CONNECTION);
+    const listed = bare.session.stream.view.get().listed ?? -1;
+    const before = carriedOf(bare);
+    bare.session.peekBegan();
+    bare.session.peekHeard(true);
+    bare.session.peek(other(1));
+    bare.session.peek(sample(POLL, { seq: 5000, rev: 2, stream: null, state: "answered" }));
+    await settle();
+    expect([bare.session.hiddenListed.get(), carriedOf(bare), before, bare.faults]).toEqual([null, before, { title: titleOf(listed), icon: listed }, []]);
+    // A page that is shown, its switch on: a peek is not taken, and the count is the list's.
+    const b = await hidden(new FakeHere());
+    b.session.setVisible(true);
+    b.session.connectionChanged("live", CONNECTION);
+    b.session.peek(other(1));
+    await settle();
+    expect([b.session.hiddenListed.get(), carriedOf(b).icon]).toEqual([null, listed]);
+    // A page that opened hidden with no counts held, its list not drawn: a peeked row gives it no count, and the title carries none.
+    const cold = await bench({ here: new FakeHere(), snapshot: { cursor: 1001, items: STREAM, counts: null, health: null, roster: null, syncedAt: T0 - 60_000 } });
+    await cold.session.saveSettings({ ...cold.session.settings.get(), notify_here: true });
+    cold.session.connectionChanged("hidden", CONNECTION);
+    cold.session.peekBegan();
+    cold.session.peek(other(1));
+    await settle();
+    expect([cold.session.stream.view.get().listed, cold.session.hiddenListed.get(), carriedOf(cold)]).toEqual([null, null, { title: "Inbox", icon: 0 }]);
+    // And one that opened hidden on the cache of an earlier visit, as a tab the browser restores in the background: its count follows.
+    const opened = await bench({ here: new FakeHere(), snapshot: { cursor: 1001, items: STREAM, counts: COUNTS, health: null, roster: null, syncedAt: T0 - 60_000 } });
+    await opened.session.saveSettings({ ...opened.session.settings.get(), notify_here: true });
+    opened.session.connectionChanged("hidden", CONNECTION);
+    opened.session.peekBegan();
+    const held = opened.session.stream.view.get().listed ?? -1;
+    opened.session.peek(other(1));
+    await settle();
+    expect([held > 0, opened.session.hiddenListed.get(), carriedOf(opened)]).toEqual([true, held + 1, { title: titleOf(held + 1), icon: held + 1 }]);
   });
 });
