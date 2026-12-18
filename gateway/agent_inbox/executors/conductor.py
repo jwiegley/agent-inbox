@@ -195,8 +195,11 @@ or of the session, ever. It is logged, `conductor.turn_error`, with the send's i
 on as a row held for want of a reply is, every five minutes for a day: a request that the session makes again and
 that is answered is the reply, and wins. What the turn said before it failed does not win over the error: the
 line is the error's, and those words join the chat as the session's message, by the reply's own writer, the row
-held (`_turn_erred`; the coordinator's ruling on audit 55's M2). A send that is let go, its session gone from its
-host, keeps the line of its error. For a Positron session, and for a send whose chat the store does not hold, no
+held (`_turn_erred`; the coordinator's ruling on audit 55's M2). A row held for want of a reply, which carries no
+words between its polls, carries those from the poll that read them with the error to the poll that says it
+(`_carried`; audit 55b's P1); words that such a row's poll read before any error are carried by no row, and of
+that turn the error alone is said. A send that is let go, its session gone from its host, keeps the line of its
+error. For a Positron session, and for a send whose chat the store does not hold, no
 status is read from the record, kept in the row, said in the line or logged (`_plain`, `_error_line`): the fixed
 line alone; one that an earlier poll kept leaves the row at the next poll and at its settle (`_statusless`,
 `_settled`), and a chat that becomes Positron's later keeps none in its messages (`store.plain_lines`). The copy's
@@ -1299,6 +1302,34 @@ def _settled(ctx: Context, row: sqlite3.Row, baseline: dict) -> dict:
     return _statusless(kept) if _plain(ctx, row, _listed(ctx, row)) else kept
 
 
+def _carried(ctx: Context, row: sqlite3.Row, baseline: dict) -> dict:
+    """What a row held for want of a reply keeps of `baseline` between two polls, and at its hour: what a settled
+    row keeps (`_settled`), with one exception (audit 55b's P1). While what the polls made of the turn has an
+    error for its newest message, and the row is one that is polled again (`_LATE`), the words that the turn
+    said before the error stay, no more of them than any poll carries: the error is taken for the turn's end
+    only at a later poll (`_own_poll`), and that poll reads no words anew, so that without them the words would
+    never join the chat (`_turn_erred`). They leave the row when the error is said and they are posted, when a
+    later message of the turn takes the error's place, when the send is let go, and a day after the send, when
+    the row is read no more (`_words_past_their_day`)."""
+    kept = _settled(ctx, row, baseline)
+    state = baseline.get("state") if isinstance(baseline, dict) else None
+    reply = state.get(_REPLY) if isinstance(state, dict) else None
+    if not (isinstance(reply, dict) and reply.get("error") is True and isinstance(reply.get("said"), str)
+            and baseline.get(_LATE) is True):
+        return kept
+    return {**kept, "state": {**kept["state"], _REPLY: {**kept["state"][_REPLY], "said": reply["said"]}}}
+
+
+def _words_past_their_day(ctx: Context, now: float) -> None:
+    """The words that a held row still carries of a turn whose error was never taken for its end (`_carried`),
+    dropped once the row is read no more, LATE_REPLY_S after its send: a session's words lie in the store no
+    longer than that."""
+    with txn(ctx.db):
+        ctx.db.execute("UPDATE conductor_sends SET baseline = json_remove(baseline, '$.state.reply.said') "
+                       "WHERE state = 'held' AND sent_at < ? AND CASE WHEN json_valid(baseline) THEN "
+                       "json_type(baseline, '$.state.reply.said') END = 'text'", (now - LATE_REPLY_S,))
+
+
 def _plain(ctx: Context, row: sqlite3.Row, session: Session | None) -> bool:
     """Whether the send of `row` is read for nothing of an error but that it ended the turn (C1.6; CC-212): its
     chat is Positron's as the store holds it, or the store holds no chat for it, which the gateway can then not
@@ -2266,6 +2297,7 @@ async def match_replies(ctx: Context, now: float) -> int:
     _first_reading(ctx)
     settle_cut_off(ctx, now)
     await watch_typed(ctx, now)
+    _words_past_their_day(ctx, now)
     rows = [row for row in ctx.db.execute(
         f"SELECT * FROM conductor_sends WHERE state = 'sent' OR (state = 'held' AND sent_at >= ? AND {_MARKED_LATE}) "
         "ORDER BY sent_at, rowid", (now - LATE_REPLY_S,)) if not _unseen(row)]
@@ -2563,7 +2595,10 @@ async def _turn_erred(ctx: Context, row: sqlite3.Row, result: dict, baseline: di
     said. A request made again and answered at a later poll is the reply, and takes those words' place.
 
     A row already held whose error was said keeps its line at a later poll that finds the same, and only its
-    state is kept; words that such a poll reads with the error join the chat all the same."""
+    state is kept; words that such a poll reads with the error join the chat all the same. The words are the
+    poll's, which a row carries between its polls while it is `sent`, and, held, from the poll that read them
+    with the error to the poll that takes the error for the turn's end (`_carried`; audit 55b's P1). Once
+    they are posted, or where no chat could take them, the row keeps none."""
     kept = {**_learned(baseline, result), "state": result["state"], _LATE: True, _ERRED: True}
     words = result.get("content")
     words, kept = _said_after(kept, words) if isinstance(words, str) else ("", kept)
@@ -2575,8 +2610,8 @@ async def _turn_erred(ctx: Context, row: sqlite3.Row, result: dict, baseline: di
     if words.strip():
         log_event("conductor.turn_error", send=row["send_id"], status=status)
         _replied(ctx, row, words, now, made=made, baseline=kept, observed=_observed_request(result), erred=line)
-    elif row["state"] != "held":
-        _unmatched(ctx, row, now, baseline=kept, event="conductor.turn_error", line=line, status=status)
+    elif row["state"] != "held":  # (words that no chat could take are carried no further: the error is said)
+        _unmatched(ctx, row, now, baseline=_wordless(kept), event="conductor.turn_error", line=line, status=status)
     else:
         newly = baseline.get(_ERRED) is not True  # said once, by the row's mark
         with txn(ctx.db):
@@ -2621,14 +2656,14 @@ async def _late(ctx: Context, row: sqlite3.Row, result: dict, now: float) -> int
         kept = {**_learned(baseline, result), "state": result["state"]}
         with txn(ctx.db):
             ctx.db.execute("UPDATE conductor_sends SET baseline = ? WHERE send_id = ? AND state = 'held'",
-                           (json.dumps(_settled(ctx, row, kept), ensure_ascii=False), row["send_id"]))
+                           (json.dumps(_carried(ctx, row, kept), ensure_ascii=False), row["send_id"]))
         return 0
     if failed:
         return 0
     log_event("conductor.late_ended", send=row["send_id"])
     with txn(ctx.db):
-        ctx.db.execute(f"UPDATE conductor_sends SET baseline = json_remove(baseline, '$.{_LATE}') WHERE send_id = ? "
-                       "AND state = 'held'", (row["send_id"],))
+        ctx.db.execute(f"UPDATE conductor_sends SET baseline = json_remove(baseline, '$.{_LATE}', "
+                       f"'$.state.{_REPLY}.said') WHERE send_id = ? AND state = 'held'", (row["send_id"],))
     _LATE_POLLED.pop(row["send_id"], None)
     return 0
 
@@ -2833,6 +2868,8 @@ def _unmatched(ctx: Context, row: sqlite3.Row, now: float, *, baseline: dict | N
     one its last poll left, John's message reads `Held: no reply yet; check the session`, and the chat's turn follows.
     A chat that had left the stream as `moved_on` while its session worked on the send comes back to it, once no
     other send to it waits, so that the hold's line is seen on the page (C1.8's rule 10). It is logged as `event`.
+    The row keeps none of the words that its polls carried, and for a Positron session's send no status, unless
+    it is one polled again whose turn has an error for its newest message, not yet taken for its end (`_carried`).
     A row whose turn ended in an error ends so too, with `line`, the line that says it, in that line's place, and
     what the log says of it besides in `logged` (`_match`; CC-212)."""
     log_event(event, send=row["send_id"], **logged)
@@ -2844,7 +2881,7 @@ def _unmatched(ctx: Context, row: sqlite3.Row, now: float, *, baseline: dict | N
                 baseline = json.loads(row["baseline"] or "null")
             except ValueError:
                 baseline = None
-        kept = _settled(ctx, row, baseline) if isinstance(baseline, dict) else None
+        kept = _carried(ctx, row, baseline) if isinstance(baseline, dict) else None
         ctx.db.execute("UPDATE conductor_sends SET state = 'held', baseline = COALESCE(?, baseline) WHERE send_id = ?",
                        (None if kept is None else json.dumps(kept, ensure_ascii=False), row["send_id"]))
         chat = get_item(ctx.db, row["chat_id"])

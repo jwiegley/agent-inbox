@@ -513,13 +513,21 @@ def plain_lines(db: sqlite3.Connection, chat_id: str, now: float) -> int:
     line, with it; how many messages were changed. And each send's row of that chat without the status that its
     polls kept (`executors.conductor.Reply.kept`). It is what a chat that becomes Positron's keeps of such a
     line (`put_item`, C1.6): the status was read from the session's own record while the gateway took the chat
-    for no Positron's."""
+    for no Positron's. A row that cannot be read keeps no chat from becoming Positron's (audit 55b's P2): a
+    message whose data is no JSON object of a message's own keys is passed over, and so is a receipt or a
+    baseline that is no JSON."""
     changed = 0
     db.execute("UPDATE conductor_sends SET baseline = json_remove(baseline, '$.state.reply.status') "
                "WHERE chat_id = ? AND CASE WHEN json_valid(baseline) THEN "
                "json_type(baseline, '$.state.reply.status') END IS NOT NULL", (chat_id,))
     for row in db.execute("SELECT source_key, data FROM messages WHERE chat_id = ?", (chat_id,)).fetchall():
-        message = json.loads(row["data"])
+        try:
+            message = json.loads(row["data"])
+        except ValueError:
+            continue
+        if not isinstance(message, dict) or message.get("chat_id") != chat_id \
+                or not all(isinstance(message.get(key), str) for key in ("message_id", "at")):
+            continue
         delivery = message.get("delivery")
         said = delivery.get("line") if isinstance(delivery, dict) else None
         plain = without_status(said)
@@ -527,7 +535,8 @@ def plain_lines(db: sqlite3.Connection, chat_id: str, now: float) -> int:
             continue
         put_message(db, {**message, "delivery": {**delivery, "line": plain}}, now, row["source_key"], True)
         db.execute("UPDATE answers SET receipt = json_set(receipt, '$.text', ?) WHERE answer_id = ? AND target = ? "
-                   "AND json_extract(receipt, '$.text') = ?", (plain, message["message_id"], chat_id, said))
+                   "AND CASE WHEN json_valid(receipt) THEN json_extract(receipt, '$.text') END = ?",
+                   (plain, message["message_id"], chat_id, said))
         changed += 1
     return changed
 

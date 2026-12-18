@@ -610,26 +610,129 @@ def test_a_positron_turn_that_said_something_and_then_failed_reads_the_fixed_lin
     assert turn_errors(caplog) == [{"send": rows(ctx)[0]["send_id"], "status": None}]
 
 
-def test_a_row_held_for_want_of_a_reply_takes_the_words_that_a_late_poll_reads_with_the_errors_end(tmp_path, caplog):
-    # A held row carries no words between its polls (C8.17): they join the chat where one poll reads them and the
-    # turn's end, the next prompt after the error; read apart, the error alone is said.
-    caplog.set_level(logging.INFO, logger="agent_inbox")
-    work = [said("", "toolUse"), ran(10)]
-    ctx, d, record, first = sent(tmp_path / "together")
-    record(first, *work)
+# A held row and the words (audit 55b's P1). A row held for want of a reply carries no words between its polls
+# (C8.17), and an error is taken for the turn's end only at a poll after the one that read it: so the words that a
+# poll reads with an error are carried, by a held row too, until the error is said, and join the chat then.
+
+HELD_WORK = [said("", "toolUse"), ran(10)]
+
+
+def held_at_its_hour(tmp_path):
+    """A send held for want of a reply in its hour, its turn still at work and nothing said."""
+    ctx, d, record, first = sent(tmp_path)
+    record(first, *HELD_WORK)
     assert polled(ctx, 5) == 0 and polled(ctx, conductor.NO_REPLY_S + 60) == 0 and rows(ctx)[0]["state"] == "held"
-    record(first, *work, said("I will look.", "toolUse"), ran(10), failed(), asked("Again?"), said("Now this."))
+    return ctx, d, record, first
+
+
+def test_a_held_rows_words_join_the_chat_where_one_late_poll_reads_them_with_the_errors_end(tmp_path, caplog):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx, d, record, first = held_at_its_hour(tmp_path)
+    record(first, *HELD_WORK, said("I will look.", "toolUse"), ran(10), failed(), asked("Again?"), said("Now this."))
     assert polled(ctx, 4000) == 0
     assert rows(ctx)[0]["state"] == "held" and johns(ctx) == ("held_no_reply", WITH_401, False)
     assert [m["text"] for m in agents(ctx)] == ["I will look."] and "I will look." not in rows(ctx)[0]["baseline"]
     assert turn_errors(caplog) == [{"send": rows(ctx)[0]["send_id"], "status": 401}]
     assert polled(ctx, 4300, listed=4100) == 0 and len(turn_errors(caplog)) == 1 and len(agents(ctx)) == 1
-    ctx, d, record, first = sent(tmp_path / "apart")
+
+
+@pytest.mark.parametrize("error", [failed(f"529 {BODY}"), failed(f"529 {BODY}", words="Tests pass; pushing now.")])
+def test_a_held_rows_words_read_with_the_error_are_carried_to_the_poll_that_says_it(tmp_path, caplog, error):
+    # A build that runs past its hour, says something and then fails for good: read at one late poll, said at the next.
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx, d, record, first = held_at_its_hour(tmp_path)
+    before = [] if error["message"]["content"] else [said("Tests pass; pushing now.", "toolUse"), ran(10)]
+    record(first, *HELD_WORK, *before, error)
+    assert polled(ctx, 4000) == 0                                    # seen once: the request may be made again
+    assert johns(ctx)[1] == "Held: no reply yet; check the session" and agents(ctx) == []
+    assert state_of(ctx)["reply"]["said"] == "Tests pass; pushing now."   # carried, for the poll that says the error
+    assert polled(ctx, 4300, listed=4100) == 0
+    (row,) = rows(ctx)
+    assert row["state"] == "held" and johns(ctx) == (
+        "held_no_reply", "Sent; the session's turn ended in an error (HTTP 529)", False)
+    assert [m["text"] for m in agents(ctx)] == ["Tests pass; pushing now."]
+    assert "said" not in state_of(ctx)["reply"] and "Tests pass" not in row["baseline"]   # posted: carried no more
+    assert turn_errors(caplog) == [{"send": row["send_id"], "status": 529}]
+    assert polled(ctx, 4600, listed=4500) == 0 and len(agents(ctx)) == 1 and len(turn_errors(caplog)) == 1
+
+
+def test_an_error_first_seen_before_the_hour_keeps_its_words_across_it(tmp_path, caplog):
+    # Seen near the hour's end with the session still listed running: held at the hour, its words with it.
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx, d, record, first = sent(tmp_path)
+    ctx.catalog.listed[PI_SID] = dataclasses.replace(ctx.catalog.session(PI_SID), status="running")
+    record(first, said("Tests pass; pushing now.", "toolUse"), ran(10), failed(f"529 {BODY}"))
+    assert polled(ctx, conductor.NO_REPLY_S - 10) == 0 and rows(ctx)[0]["state"] == "sent"
+    assert polled(ctx, conductor.NO_REPLY_S + 60, listed=conductor.NO_REPLY_S + 50) == 0
+    assert rows(ctx)[0]["state"] == "held" and johns(ctx)[1] == "Held: no reply yet; check the session"
+    assert state_of(ctx)["reply"]["said"] == "Tests pass; pushing now." and agents(ctx) == []
+    assert polled(ctx, 4000, listed=3990) == 0 and agents(ctx) == []    # running still, and a late poll keeps them
+    assert state_of(ctx)["reply"]["said"] == "Tests pass; pushing now."
+    ctx.catalog.listed[PI_SID] = dataclasses.replace(ctx.catalog.session(PI_SID), status="waiting")
+    assert polled(ctx, 4300, listed=4290) == 0                       # at rest: the error is the turn's end
+    assert johns(ctx) == ("held_no_reply", "Sent; the session's turn ended in an error (HTTP 529)", False)
+    assert [m["text"] for m in agents(ctx)] == ["Tests pass; pushing now."]
+    assert "Tests pass" not in rows(ctx)[0]["baseline"] and len(turn_errors(caplog)) == 1
+
+
+def test_the_words_carried_with_an_error_leave_the_row_when_the_turn_goes_on_and_when_the_row_is_read_no_more(tmp_path):
+    ctx, d, record, first = held_at_its_hour(tmp_path / "goes-on")
+    work = [*HELD_WORK, said("Tests pass; pushing now.", "toolUse"), ran(10), failed()]
     record(first, *work)
-    assert polled(ctx, 5) == 0 and polled(ctx, conductor.NO_REPLY_S + 60) == 0 and rows(ctx)[0]["state"] == "held"
-    record(first, *work, said("I will look.", "toolUse"), ran(10), failed())
-    assert polled(ctx, 4000) == 0 and polled(ctx, 4300, listed=4100) == 0
+    assert polled(ctx, 4000) == 0 and "Tests pass" in rows(ctx)[0]["baseline"]
+    record(first, *work, said("Trying again.", "toolUse"))           # the request made again: no error's turn now
+    assert polled(ctx, 4300, listed=4100) == 0
+    assert "said" not in state_of(ctx)["reply"] and "Trying again." not in rows(ctx)[0]["baseline"]
+    assert agents(ctx) == [] and johns(ctx)[1] == "Held: no reply yet; check the session"
+    # A day after its send the row is read no more, and keeps none of them
+    ctx, d, record, first = held_at_its_hour(tmp_path / "a-day")
+    ctx.catalog.listed[PI_SID] = dataclasses.replace(ctx.catalog.session(PI_SID), status="running")
+    record(first, *work)
+    assert polled(ctx, 4000) == 0 and "Tests pass" in rows(ctx)[0]["baseline"]
+    assert polled(ctx, conductor.LATE_REPLY_S - 60) == 0 and "Tests pass" in rows(ctx)[0]["baseline"]
+    assert polled(ctx, conductor.LATE_REPLY_S + 60) == 0
+    assert "said" not in state_of(ctx)["reply"] and "Tests pass" not in rows(ctx)[0]["baseline"]
+    assert rows(ctx)[0]["state"] == "held" and state_of(ctx)["reply"]["error"] is True
+    # And a send that is let go keeps none
+    ctx, d, record, first = held_at_its_hour(tmp_path / "gone")
+    record(first, *work)
+    assert polled(ctx, 4000) == 0 and "Tests pass" in rows(ctx)[0]["baseline"]
+    del ctx.catalog.listed[PI_SID]
+    assert polled(ctx, 4100, listed=4090) == 0
+    assert polled(ctx, 4100 + conductor.GONE_AFTER_S + 5, listed=4100 + conductor.GONE_AFTER_S) == 0
+    assert rows(ctx)[0]["state"] == "gone" and "Tests pass" not in rows(ctx)[0]["baseline"]
+
+
+def test_words_that_a_held_rows_poll_read_before_any_error_are_carried_by_no_row(tmp_path):
+    # The one case left: a held row's words leave it at each poll that reads no error with them (C8.17; the
+    # coordinator's ruling of 2026-12-06), so an error that only a later poll reads is said alone.
+    ctx, d, record, first = held_at_its_hour(tmp_path)
+    record(first, *HELD_WORK, said("I will look.", "toolUse"), ran(10))
+    assert polled(ctx, 4000) == 0 and "said" not in state_of(ctx)["reply"]
+    record(first, *HELD_WORK, said("I will look.", "toolUse"), ran(10), failed())
+    assert polled(ctx, 4300) == 0 and polled(ctx, 4600, listed=4500) == 0
     assert johns(ctx) == ("held_no_reply", WITH_401, False) and agents(ctx) == []
+
+
+def test_a_row_whose_polls_fail_past_its_hour_keeps_no_status_of_a_session_that_became_positrons(tmp_path):
+    # Audit 55b's P3: the hour's settle of a row whose polls fail writes the row's own baseline.
+    for how in ("group", "host"):
+        ctx, d, record, first = sent(tmp_path / how)
+        record(first, failed(f"451 {BODY}"))
+        assert polled(ctx, 5) == 0 and state_of(ctx)["reply"]["status"] == 451
+        if how == "group":
+            regrouped(ctx)
+        else:
+            ctx.cfg = dataclasses.replace(ctx.cfg, positron_hosts=("hera",))
+        record().unlink()                                            # no read of the record succeeds from here on
+        conductor._POLL_FAILED.clear()
+        assert polled(ctx, 100) == 0 and rows(ctx)[0]["state"] == "sent"
+        conductor._POLL_FAILED.clear()
+        assert polled(ctx, conductor.NO_REPLY_S + 60) == 0
+        (row,) = rows(ctx)
+        assert row["state"] == "held" and json.loads(row["baseline"])["late"] is True
+        assert "status" not in state_of(ctx)["reply"] and state_of(ctx)["reply"]["error"] is True
+        assert "451" not in json.dumps(state_of(ctx)["reply"]) and johns(ctx)[1] == "Held: no reply yet; check the session"
 
 
 # The record's tail, where no place was kept or the record cannot be read from it.
@@ -913,6 +1016,29 @@ def test_a_chat_that_becomes_positrons_keeps_no_status_in_its_message_its_receip
     seq = ctx.db.execute("SELECT max(seq) FROM events").fetchone()[0]
     assert now_positrons(ctx)["positron"] is True                    # and once: nothing more is written for it
     assert ctx.db.execute("SELECT max(seq) FROM events").fetchone()[0] == seq
+
+
+def test_a_row_that_cannot_be_read_keeps_no_chat_from_becoming_positrons(tmp_path):
+    # Audit 55b's P2: a corrupt message row, and a corrupt receipt of the message whose line is rewritten.
+    ctx, d = said_with_its_status(tmp_path)
+    with txn(ctx.db):
+        for n, data in enumerate(("{not json", "[1]", "7", json.dumps({"chat_id": CHAT, "delivery": {"line": WITH_451}}),
+                                  json.dumps({"chat_id": "chat:other", "message_id": "m-o", "at": "x",
+                                              "delivery": {"line": WITH_451}}))):
+            ctx.db.execute("INSERT INTO messages (chat_id, message_id, source_key, seq, rev, at, data) VALUES "
+                           "(?, ?, ?, 0, 1, '2026-11-30T02:10:00.000Z', ?)", (CHAT, f"bad-{n}", f"bad:{n}", data))
+        ctx.db.execute("UPDATE answers SET receipt = '{not json' WHERE answer_id = ?", (MID,))
+        ctx.db.execute("INSERT INTO conductor_sends (send_id, session_id, chat_id, op, prompt, baseline, state) VALUES "
+                       "('s-bad', ?, ?, 'message', 'x', '{not json', 'held')", (PI_SID, CHAT))
+    assert now_positrons(ctx)["positron"] is True and get_item(ctx.db, CHAT)["positron"] is True
+    line = lambda mid: ctx.db.execute("SELECT json_extract(data, '$.delivery.line') FROM messages WHERE chat_id = ? "
+                                      "AND message_id = ?", (CHAT, mid)).fetchone()[0]
+    assert line(MID) == PLAIN                                        # the row that can be read is rewritten
+    kept = [row["data"] for row in ctx.db.execute("SELECT data FROM messages WHERE message_id LIKE 'bad-%' ORDER BY 1")]
+    assert len(kept) == 5 and "{not json" in kept                    # and those that cannot are as they were
+    assert ctx.db.execute("SELECT receipt FROM answers WHERE answer_id = ?", (MID,)).fetchone()[0] == "{not json"
+    good = json.loads(ctx.db.execute("SELECT baseline FROM conductor_sends WHERE send_id != 's-bad'").fetchone()[0])
+    assert "status" not in good["state"]["reply"]
 
 
 def test_the_events_served_of_a_chat_that_became_positrons_say_no_status(tmp_path):
