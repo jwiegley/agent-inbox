@@ -12,6 +12,23 @@
 // goes to its end, from wherever it stood, when the chat opens and at John's
 // own acts.
 //
+// That rule yields to a pointer at rest (CC-213; John's own word, quoted at
+// the head of ground.ts: what is under his cursor never changes but by him).
+// While a mouse rests on the list, nothing that hera brings moves the list:
+// not a message that joins, a delivery line that changes, a question pinned,
+// nor a panel that comes, collapses or goes. A list that stood at its end
+// then stands short of it, or past it, and its end is owed (`owes`): it is
+// brought there by the first layout that the pointer no longer holds, which
+// the screen makes as the pointer leaves the list. A move of the pointer
+// within the list ends nothing, as on the bottom's ground. What is his own
+// is never held: his act and the chat's opening, each of which goes to the
+// end at once; whatever changes in the HIS_MS after either, after a key of
+// his, or after a drawing in which a write of his is on its way or has just
+// ended (`his`), which is the page's own work between his act and its
+// drawing; and his scroll, which is judged as ever. A finger is no pointer
+// at rest, and a device that says nothing of it hovers has none: the screen
+// then says so of none, and the on-screen keyboard is followed as it was.
+//
 // Every chat opens at its end, its newest message in sight, whatever John
 // has seen of it (J226 of 2026-12-16: "it should never start at the top of
 // that history"). The native rule opened a chat with an unread agent message
@@ -28,7 +45,8 @@
 // unless the screen can prove it its own: its own move's, or the browser's
 // bound of the offset after a layout that left the list beyond its new end,
 // which that layout judged; a move that keeps the list at its end is
-// answered only while he does not scroll; and no move is kept for later.
+// answered only while he does not scroll; and no move is kept for later
+// but the one that a pointer at rest held back.
 // He scrolls for as long as a finger is down on the list, and for as long
 // as a pointer is down on the list's own scroll bar: a drag of the bar may
 // begin long after the pointer came down, and a commit may read the offset
@@ -40,12 +58,13 @@
 // The screen keeps one `ChatList` while it shows a chat, tells it what
 // happens, and makes the moves it answers with, each at once or not at all;
 // it decides nothing of this itself. Every number here is in CSS pixels.
+import { HIS_MS } from "./ground";
 
 // One measure of the list, as its screen takes it at each change.
 export interface Measure {
   // How many entries the list holds.
   listed: number;
-  // The height of all the list draws.
+  // The height of all the list draws, less the room its adapter holds at its foot under a pointer at rest.
   contentHeight: number;
   // The height of the list that shows, over the pinned bottom and under the bars.
   visibleHeight: number;
@@ -105,6 +124,24 @@ export const BOUND_WITHIN_PX = 1;
 export function boundBy(old: Measure, next: Measure): boolean {
   const end = endOffset(next);
   return laysOutOtherwise(old, next) && old.offset > end && Math.abs(next.offset - end) < BOUND_WITHIN_PX;
+}
+
+// Kept over what a list lacks, in `roomFor`: a scroller's own measures are
+// whole pixels where its content's are not, and a room short by a part of a
+// pixel would let the browser bring the list back by that part.
+export const ROOM_SLACK_PX = 1;
+
+// The room the list `m` needs at its foot to stand at its offset: what it
+// lacks under the lower edge of what shows, in whole pixels with
+// ROOM_SLACK_PX over; nothing where what it draws reaches that edge, and
+// nothing at the list's top, where a browser brings no list back. It is
+// what the list's adapter holds there under a pointer at rest (`holds`),
+// when more of the list came to show or its content shrank: a browser
+// bounds an offset that lies beyond what a list draws, and every row then
+// stands lower, under the pointer, by a move that nothing here made.
+export function roomFor(m: Measure): number {
+  const lacks = m.offset + m.visibleHeight - m.contentHeight;
+  return m.offset > 0 && lacks > 0 ? Math.ceil(lacks) + ROOM_SLACK_PX : 0;
 }
 
 // A move of the list the screen makes: to the list's end, the end of what it
@@ -211,6 +248,12 @@ export class ChatList {
   // move is made, or a layout or a scroll event reads another offset; none
   // otherwise. The scroll event that reads this very offset is the bound's.
   #bound: number | null = null;
+  // A mouse rests on the list, as the screen last said.
+  #rests = false;
+  // When John last did something that is no scroll: his act, the chat's opening, and what the screen says is his own (`his`); none before the first.
+  #hisAt: number | null = null;
+  // A layout was judged under a pointer at rest since the screen's last move: only then is an end owed.
+  #held = false;
 
   // `now` is the page's clock, in milliseconds.
   constructor(now: () => number) {
@@ -235,12 +278,59 @@ export class ChatList {
     return now - this.#johnAt < USER_SCROLL_QUIET_MS;
   }
 
+  // A mouse came to rest on the list (`on`), or rests on it no more: it left
+  // the list, for another part of the page or for none. Nothing is answered:
+  // the screen lays the list out again as the pointer leaves, and `laidOut`
+  // answers the end that is owed.
+  rests(on: boolean): void {
+    this.#rests = on;
+  }
+
+  // Something of John's own that is no act on the list and no scroll: a key
+  // he typed, a key the chat took, a drawing in which a write of his is on
+  // its way or has just ended. What changes in the next HIS_MS is his own,
+  // and no pointer at rest holds it; an end that is owed is answered by the
+  // next layout.
+  his(): void {
+    this.#hisAt = this.#now();
+  }
+
+  // Whether John did something that is no scroll less than HIS_MS ago. A
+  // clock that reads before it was set back, and the act is then forgotten,
+  // so that it never lasts longer than its time.
+  #fresh(): boolean {
+    if (this.#hisAt === null) return false;
+    const passed = this.#now() - this.#hisAt;
+    if (passed >= 0 && passed < HIS_MS) return true;
+    this.#hisAt = null;
+    return false;
+  }
+
+  // Whether a pointer at rest holds the list now: a mouse rests on it, and
+  // nothing of John's own is fresh. The list's adapter then keeps every row
+  // where it stands, and no move to the end is answered.
+  get holds(): boolean {
+    return this.#rests && !this.#fresh();
+  }
+
+  // Whether the list's end is owed: it stood at its end, a layout under a
+  // pointer at rest left it short of that end or past it, and neither a move
+  // of the screen's nor a scroll of John's has put it elsewhere since. Such a
+  // list does not show its newest entry, though it is kept as one that
+  // stands at its end (`standsAtEnd`).
+  get owes(): boolean {
+    const last = this.#last;
+    return this.#held && this.#scroll.standsAtEnd && last !== null && last.listed > 0 && (!standsAtEnd(last) || isPastEnd(last));
+  }
+
   // The chat opened, or its screen shows again (`ChatScroll.opened`). The
   // move to the end is answered while the measure lists an entry, null while
   // it lists none: the list stands at its end from here on either way, so
   // one whose entries are drawn later goes there once they are, by `laidOut`.
-  // The screen calls this when the list is first drawn listed.
+  // The screen calls this when the list is first drawn listed. The opening
+  // is his own, as an act is (`his`).
   open(measure: Measure): Move | null {
+    this.#hisAt = this.#now();
     const move = this.#scroll.opened();
     this.#last = { ...measure };
     this.#bound = null;
@@ -259,8 +349,12 @@ export class ChatList {
   // sends joins, unfollowed, and the list would stand short of its end from
   // then on. A finger that is still down keeps him scrolling, and so does a
   // pointer still down on the scroll bar.
+  //
+  // And no pointer at rest holds it, nor what it brings in the next HIS_MS
+  // (`his`): the message he sent joins under a mouse left on the list.
   act(): Move {
     this.#johnAt = null;
+    this.#hisAt = this.#now();
     return this.#scroll.johnActed();
   }
 
@@ -349,6 +443,13 @@ export class ChatList {
   // commit that changed nothing, or the browser's word of a size, often
   // comes before it. One that reads any other offset takes it away, since
   // something moved the list since and no layout says what.
+  //
+  // Under a pointer at rest (`holds`) no move is answered: the list is
+  // judged as ever, so that one which stood at its end is kept as such, and
+  // the end it is left short of, or past, is owed (`owes`). The first layout
+  // that no pointer holds, while John does not scroll, answers that end,
+  // though it changed nothing itself: the screen lays the list out as the
+  // pointer leaves it, and at each drawing.
   laidOut(measure: Measure): Move | null {
     const old = this.#last ?? measure;
     const scrolls = this.johnScrolls;
@@ -356,15 +457,23 @@ export class ChatList {
     if (!scrolls && boundBy(old, measure)) this.#bound = measure.offset;
     else if (measure.offset !== this.#bound) this.#bound = null;
     this.#last = { ...measure };
-    return move;
+    if (scrolls) return move;
+    if (this.holds) {
+      this.#held = true;
+      return null;
+    }
+    return move ?? (this.owes ? { type: "end" } : null);
   }
 
   // The screen made a move: `offsetAfter` is the offset it left, as read back
-  // from the list, and `measure` the list as it then stands.
+  // from the list, and `measure` the list as it then stands. Nothing is owed
+  // from before it: only a layout judged under a pointer at rest after this
+  // owes an end again.
   applied(offsetAfter: number, measure: Measure): void {
     this.#own = offsetAfter;
     this.#last = { ...measure };
     this.#bound = null;
+    this.#held = false;
   }
 }
 

@@ -5,12 +5,15 @@
 // here the adapter is held to what it does with an element: what it hears and
 // how it names it, the measure it takes, the one assignment a move is, the
 // place it keeps, what it watches for a change of size, and what it tells
-// the screen. The element, its rows and the observer are stand-ins, since
+// the screen; and, under a mouse at rest (CC-213), what it hears of the
+// pointer, the room it holds at the list's foot, and what it does as the
+// pointer leaves. The element, its rows and the observer are stand-ins, since
 // Vitest runs without a DOM; the rule is the real one, over the test's clock.
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { chatEntries } from "../../src/core/chat/entries";
+import { HIS_MS } from "../../src/core/chat/ground";
 import { ListControls } from "../../src/core/chat/listControls";
-import { ChatList, EARLIER_AT_PX, USER_SCROLL_QUIET_MS } from "../../src/core/chat/scroll";
+import { ChatList, EARLIER_AT_PX, ROOM_SLACK_PX, USER_SCROLL_QUIET_MS, roomFor } from "../../src/core/chat/scroll";
 import type { Measure, ScrollInput } from "../../src/core/chat/scroll";
 import { FirstListed, attachListScroll, rowBoxes } from "../../src/ui/chat/listScroll";
 import type { ListScroll } from "../../src/ui/chat/listScroll";
@@ -45,12 +48,17 @@ class Hearing {
 // `scrollTop` is kept in `writes`, and is bounded to the list's range as a
 // browser bounds it, then left `short` of that by a part of a pixel where a
 // test says so, as a page that is zoomed reads an offset back. Its document
-// hears what the adapter listens for there.
+// hears what the adapter listens for there. The room at its foot is as tall
+// as the adapter last made it (`hold`), under all that is laid, and each
+// height it was given is kept in `held`.
 class ListStandIn extends Hearing {
   children: Child[] = [];
   scrollHeight = 0;
   clientHeight = 0;
   short = 0;
+  room = 0;
+  readonly held: number[] = [];
+  #laid = 0;
   readonly writes: number[] = [];
   readonly ownerDocument = new Hearing();
   #top = 0;
@@ -76,7 +84,16 @@ class ListStandIn extends Hearing {
       top += height;
       return child;
     });
-    this.scrollHeight = Math.max(top, this.clientHeight);
+    this.#laid = top;
+    this.scrollHeight = Math.max(top + this.room, this.clientHeight);
+    this.#top = this.#bounded(this.#top);
+  }
+
+  // The adapter's own write of the room's height: the list is as much taller, or shorter, and an offset beyond it is bounded.
+  hold(px: number): void {
+    this.held.push(px);
+    this.room = px;
+    this.scrollHeight = Math.max(this.#laid + px, this.clientHeight);
     this.#top = this.#bounded(this.#top);
   }
 
@@ -140,13 +157,17 @@ function messages(count: number, first: number = 1): (readonly [string | null, n
   return [...rows, [null, 20]];
 }
 
+// A mouse's event, and a finger's.
+const MOUSE = { pointerType: "mouse" }, FINGER = { pointerType: "touch" };
+
 interface Stage { clock: TestClock; el: ListStandIn; list: ListTold; scroll: ListScroll; observer: ObserverStandIn; nearTop: number[]; standing: boolean[]; moved: number[];
   // What else a case has told of each move, beside `moved`: nothing unless a case sets it.
   tell: () => void }
 
 // A list of twenty messages of which 600 pixels show, so 2,020 drawn and its
 // end at 1,420, with its adapter attached and nothing yet said of where it opens.
-function stage(count: number = 20): Stage {
+// Its device has a pointer that rests unless `canRest` says not, and its room is its last part.
+function stage(count: number = 20, canRest: boolean = true): Stage {
   const clock = new TestClock(), el = new ListStandIn(), list = new ListTold(clock.now);
   el.clientHeight = 600;
   el.lay(messages(count));
@@ -159,6 +180,9 @@ function stage(count: number = 20): Stage {
       moved.push(el.scrollTop);
       made.tell();
     },
+    canRest,
+    hold: (px) => el.hold(px),
+    isRoom: (part) => (part as unknown) === el.children.at(-1),
   });
   const made: Stage = { clock, el, list, scroll, observer: ObserverStandIn.made.at(-1)!, nearTop, standing, moved, tell: () => undefined };
   return made;
@@ -202,7 +226,8 @@ describe("the first drawing of a listed chat", () => {
 describe("what the adapter hears", () => {
   it("everyListenerIsPassiveAndDisposeTakesEachAwayAndEndsTheObserver", () => {
     const s = stage();
-    expect(s.el.listening.map((one) => one.type).sort()).toEqual(["keydown", "pointerdown", "scroll", "touchcancel", "touchend", "touchmove", "touchstart", "wheel"]);
+    expect(s.el.listening.map((one) => one.type).sort()).toEqual(["keydown", "pointerdown", "pointerleave", "pointermove", "pointerover", "scroll", "touchcancel", "touchend",
+      "touchmove", "touchstart", "wheel"]);
     for (const one of s.el.listening) expect(one.options, one.type).toEqual({ passive: true });
     expect([ObserverStandIn.made.length, s.observer.observed.has(s.el), s.observer.disconnected]).toEqual([1, true, false]);
     // The document hears nothing for the list while no pointer is held on it.
@@ -660,11 +685,12 @@ describe("what the adapter watches", () => {
     expect([...s.observer.observed]).toEqual([s.el]);
     s.scroll.committed();
     const first = [...s.el.children];
-    expect([...s.observer.observed]).toEqual([s.el, ...first]);
-    s.el.children = [first[1]!, first[2]!, first[3]!, { id: "m-4", offsetTop: 300, offsetHeight: 100, getAttribute: () => "m-4" }];
+    // Each part but the room at the list's foot, whose height is the adapter's own to write.
+    expect([...s.observer.observed]).toEqual([s.el, first[0], first[1], first[2]]);
+    s.el.children = [first[1]!, first[2]!, { id: "m-4", offsetTop: 200, offsetHeight: 100, getAttribute: () => "m-4" }, first[3]!];
     s.scroll.committed();
     expect(s.observer.observed.has(first[0])).toBe(false);
-    expect([...s.observer.observed]).toEqual([s.el, first[1], first[2], first[3], s.el.children[3]]);
+    expect([...s.observer.observed]).toEqual([s.el, first[1], first[2], s.el.children[2]]);
   });
 
   // The on-screen keyboard comes up: the list shows less, no render says
@@ -909,5 +935,240 @@ describe("what the adapter tells of the rows' places", () => {
     s.el.lay(grown);
     s.el.fire("scroll");
     expect([s.el.scrollTop, s.el.writes, s.moved.length]).toEqual([1420, [1420], 1]);
+  });
+});
+
+// CC-213: while a mouse rests on the list, nothing that hera brings moves
+// it. What the rule decides of that is held by scroll.test.ts; here, what
+// the adapter hears of the pointer, that it makes no move meanwhile and
+// keeps every row where it stood, by the room at the list's foot where the
+// browser would bring the list back, and that the list is laid out again as
+// the pointer leaves.
+describe("the list under a mouse at rest", () => {
+  // A list opened at its end longer ago than his own time lasts, its opening's scroll event come, with a mouse come to rest on it.
+  async function restedAtEnd(count: number = 20): Promise<Stage> {
+    const s = stage(count);
+    s.scroll.opened();
+    s.el.fire("scroll");
+    await s.clock.advance(HIS_MS);
+    s.el.fire("pointermove", MOUSE);
+    s.moved.length = 0;
+    return s;
+  }
+
+  // The top of the row `id` under the top of what shows.
+  const topOf = (s: Stage, id: string): number => rowBoxes(s.el.children).find((row) => row.id === id)!.top - s.el.scrollTop;
+
+  it("aMouseSeenOnTheListRestsOnItAndOneThatLeftItRestsNoMore", async () => {
+    for (const type of ["pointermove", "pointerover", "pointerdown"]) {
+      const s = stage();
+      s.scroll.opened();
+      await s.clock.advance(HIS_MS);
+      expect(s.list.holds, type).toBe(false);
+      s.el.fire(type, { ...MOUSE, target: s.el.children[0], pointerId: 1 });
+      expect(s.list.holds, type).toBe(true);
+      s.el.fire("pointerleave", FINGER);                               // a finger lifted elsewhere is no leaving of the mouse
+      expect(s.list.holds, type).toBe(true);
+      s.el.fire("pointerleave", MOUSE);
+      expect(s.list.holds, type).toBe(false);
+    }
+  });
+
+  it("aFingerIsNoPointerAtRestAndADeviceWhereNothingHoversHasNone", async () => {
+    const s = stage();
+    s.scroll.opened();
+    await s.clock.advance(HIS_MS);
+    for (const type of ["pointermove", "pointerover", "pointerdown"]) s.el.fire(type, { ...FINGER, target: s.el.children[0], pointerId: 1 });
+    s.el.fire("pointermove", { pointerType: "pen" });
+    expect(s.list.holds).toBe(false);
+    const phone = stage(20, false);
+    phone.scroll.opened();
+    await phone.clock.advance(HIS_MS);
+    for (const type of ["pointermove", "pointerover", "pointerdown"]) phone.el.fire(type, { ...MOUSE, target: phone.el.children[0], pointerId: 1 });
+    expect(phone.list.holds).toBe(false);
+    // And the list of such a device follows its end as it did.
+    phone.el.fire("scroll");
+    phone.el.lay(messages(21));
+    phone.scroll.committed();
+    expect([phone.el.writes, phone.el.scrollTop]).toEqual([[1420, 1520], 1520]);
+  });
+
+  // A message joins, and another: nothing is assigned, the first row that showed stands where it stood, and the screen is
+  // told that the list does not stand at its end, since its newest message is out of sight. The mouse moves within the
+  // list: nothing. It leaves: the list goes to its end by one assignment, and the screen is told so and that its rows moved.
+  it("aMessageThatJoinsUnderAMouseAtRestIsNotFollowedUntilTheMouseHasLeftTheList", async () => {
+    const s = await restedAtEnd();
+    const stood = topOf(s, "m-16");
+    s.el.lay(messages(21));
+    s.scroll.committed();
+    s.el.lay(messages(22));
+    s.scroll.committed();
+    s.observer.observation();
+    expect([s.el.writes, s.el.scrollTop, topOf(s, "m-16"), s.moved]).toEqual([[1420], 1420, stood, []]);
+    expect([s.list.standsAtEnd, s.list.owes, s.standing.at(-1)]).toEqual([true, true, false]);
+    s.el.fire("pointermove", MOUSE);
+    s.el.fire("pointerover", MOUSE);
+    await s.clock.advance(60_000);
+    s.scroll.committed();
+    expect([s.el.writes, s.el.held]).toEqual([[1420], []]);
+    s.el.fire("pointerleave", MOUSE);
+    expect([s.el.writes, s.el.scrollTop, s.moved]).toEqual([[1420, 1620], 1620, [1620]]);
+    expect([s.list.standsAtEnd, s.list.owes, s.standing.at(-1)]).toEqual([true, false, true]);
+    s.el.fire("scroll");                                               // the move's own event
+    s.el.lay(messages(23));
+    s.scroll.committed();                                              // and what joins next is followed at once
+    expect(s.el.scrollTop).toBe(1720);
+  });
+
+  // A question is pinned: 140 pixels less of the list show. Nothing is assigned under the mouse; its leaving brings the end.
+  it("aQuestionPinnedUnderAMouseAtRestIsNotFollowedUntilTheMouseHasLeftTheList", async () => {
+    const s = await restedAtEnd();
+    s.el.clientHeight = 460;
+    s.observer.observation();
+    expect([s.el.writes, s.el.scrollTop, s.standing.at(-1)]).toEqual([[1420], 1420, false]);
+    s.el.fire("pointerleave", MOUSE);
+    expect([s.el.writes, s.el.scrollTop, s.standing.at(-1)]).toEqual([[1420, 1560], 1560, true]);
+  });
+
+  // The number of the room: what the list lacks under what shows of it at its offset, in whole pixels, and a pixel over;
+  // nothing for a list that reaches the foot of what shows, and nothing at the list's top, where no list is brought back.
+  it("theRoomIsWhatTheListLacksAtItsOffsetAndAPixelOver", () => {
+    expect(ROOM_SLACK_PX).toBe(1);
+    const at = (offset: number, contentHeight: number, visibleHeight: number) => ({ listed: 20, contentHeight, visibleHeight, offset });
+    expect([roomFor(at(1420, 2020, 700)), roomFor(at(1420, 2020, 600)), roomFor(at(1420, 2019.5, 600)), roomFor(at(1400, 2020, 600)), roomFor(at(0, 300, 600))])
+      .toEqual([101, 0, 2, 0, 0]);
+  });
+
+  // A panel goes: 100 pixels more of the list show, and the browser brings a list at its end back by as much, every row
+  // 100 lower. Under the mouse the room at the list's foot is made what the list lacks, and the offset put back: every
+  // row stands where it stood, over a gap. The mouse leaves: the room is let go and the list is at its end.
+  it("aPanelThatGoesUnderAMouseAtRestLeavesEveryRowWhereItStood", async () => {
+    const s = await restedAtEnd();
+    const stood = topOf(s, "m-16");
+    s.el.clientHeight = 700;
+    s.el.lay(messages(20));
+    expect(s.el.scrollTop).toBe(1320);                                 // the browser's bound
+    s.observer.observation();
+    expect([s.el.held, s.el.writes, s.el.scrollTop, topOf(s, "m-16")]).toEqual([[101], [1420, 1420], 1420, stood]);
+    // The rule is told the list without its room: it stands past its end, which is owed.
+    expect(s.list.moves.at(-1)).toEqual({ offset: 1420, measure: { listed: 20, contentHeight: 2020, visibleHeight: 700, offset: 1420 } });
+    // Its newest message is in sight, over the gap: to the screen it stands at its end.
+    expect([s.list.owes, s.standing.at(-1)]).toEqual([true, true]);
+    s.el.fire("scroll");                                               // the event of the bound and its undoing reads the offset put back: the screen's own
+    expect(s.list.johnScrolls).toBe(false);
+    // The box changed, and the controls are told of that as ever; no row moved.
+    expect(s.moved).toEqual([1420]);
+    s.el.fire("pointerleave", MOUSE);
+    expect([s.el.held, s.el.scrollTop, s.list.owes, s.standing.at(-1)]).toEqual([[101, 0], 1320, false, true]);
+    expect(s.moved).toEqual([1420, 1320]);
+    s.el.fire("scroll");                                               // and the event of that is the screen's own too
+    expect(s.list.johnScrolls).toBe(false);
+  });
+
+  // A delivery line goes under the last message, 24 pixels: content shrank at the list's end. The same room, by a commit.
+  it("contentThatShrinksUnderAMouseAtRestLeavesEveryRowWhereItStood", async () => {
+    const s = await restedAtEnd();
+    const stood = topOf(s, "m-16");
+    const shorter = messages(20);
+    shorter[19] = ["m-20", 76];
+    s.el.lay(shorter);
+    expect(s.el.scrollTop).toBe(1396);
+    s.scroll.committed();
+    expect([s.el.held, s.el.scrollTop, topOf(s, "m-16"), s.moved]).toEqual([[25], 1420, stood, []]);
+    // A message joins, into the room: the room is let go by what is no longer lacked, and nothing moves.
+    s.el.lay([...shorter.slice(0, 20), ["m-21", 10], [null, 20]]);
+    s.scroll.committed();
+    expect([s.el.held, s.el.scrollTop, topOf(s, "m-16")]).toEqual([[25, 15], 1420, stood]);
+    s.el.lay([...shorter.slice(0, 20), ["m-21", 100], [null, 20]]);
+    s.scroll.committed();
+    expect([s.el.held, s.el.scrollTop, topOf(s, "m-16"), s.moved]).toEqual([[25, 15, 0], 1420, stood, []]);
+    s.el.fire("pointerleave", MOUSE);
+    expect(s.el.scrollTop).toBe(1496);
+  });
+
+  // A list John reads further back, 40 from its end, is brought back by the browser too when more of it shows than it has
+  // left: under the mouse it stands where he reads, now past its end, its newest message in sight over a gap. The mouse
+  // leaves: the room goes, and the list is where the browser bounds it, at its end, as it came to stand before this rule;
+  // the rule is told of that as the screen's own move.
+  it("aListReadFurtherBackKeepsItsPlaceUnderAMouseAtRestThoughMoreOfItShows", async () => {
+    const s = await restedAtEnd();
+    wheelTo(s, 1380);
+    await s.clock.advance(USER_SCROLL_QUIET_MS);
+    expect(s.list.standsAtEnd).toBe(false);
+    s.el.clientHeight = 700;
+    s.el.lay(messages(20));
+    s.observer.observation();
+    expect([s.el.held, s.el.scrollTop, s.list.standsAtEnd, s.list.owes]).toEqual([[61], 1380, true, true]);
+    s.el.fire("pointerleave", MOUSE);
+    expect([s.el.held, s.el.scrollTop, s.list.standsAtEnd, s.list.owes]).toEqual([[61, 0], 1320, true, false]);
+    expect(s.list.moves.at(-1)?.offset).toBe(1320);
+    // And one read far back has nothing brought back, and is given no room.
+    const far = await restedAtEnd();
+    wheelTo(far, 600);
+    await far.clock.advance(USER_SCROLL_QUIET_MS);
+    far.el.clientHeight = 700;
+    far.el.lay(messages(20));
+    far.observer.observation();
+    far.el.fire("pointerleave", MOUSE);
+    expect([far.el.held, far.el.writes, far.el.scrollTop, far.list.standsAtEnd]).toEqual([[], [1420], 600, false]);
+  });
+
+  // The room is let go as it is no longer lacked: by a scroll of his back up the list, never grown by one down it.
+  it("theRoomIsLetGoAsJohnScrollsBackAndNeverGrowsByAScroll", async () => {
+    const s = await restedAtEnd();
+    s.el.clientHeight = 700;
+    s.el.lay(messages(20));
+    s.observer.observation();
+    expect(s.el.held).toEqual([101]);
+    wheelTo(s, 1400);
+    expect(s.el.held).toEqual([101, 81]);
+    wheelTo(s, 1401);
+    expect(s.el.held).toEqual([101, 81]);
+    wheelTo(s, 1300);
+    expect(s.el.held).toEqual([101, 81, 0]);
+  });
+
+  // His own act under the mouse at rest: the list goes to its end at once, the room let go, and what the act brings in his own time is followed.
+  it("hisOwnActGoesToTheEndAtOnceUnderAMouseAtRest", async () => {
+    const s = await restedAtEnd();
+    s.el.lay(messages(21));
+    s.scroll.committed();
+    expect(s.el.scrollTop).toBe(1420);
+    s.scroll.acted();
+    expect([s.el.scrollTop, s.list.owes, s.standing.at(-1)]).toEqual([1520, false, true]);
+    s.el.fire("scroll");
+    s.el.lay(messages(22));
+    s.scroll.committed();                                              // the message he sent
+    expect(s.el.scrollTop).toBe(1620);
+    s.el.fire("scroll");
+    await s.clock.advance(HIS_MS);
+    s.el.lay(messages(23));
+    s.scroll.committed();                                              // the session's reply, by hera's word
+    expect([s.el.scrollTop, s.standing.at(-1)]).toEqual([1620, false]);
+    // And past its end over a room, his act lets the room go.
+    const gap = await restedAtEnd();
+    gap.el.clientHeight = 700;
+    gap.el.lay(messages(20));
+    gap.observer.observation();
+    gap.scroll.acted();
+    expect([gap.el.held, gap.el.scrollTop]).toEqual([[101, 0], 1320]);
+  });
+
+  // What the screen says is his own (the rule's `his`): the drawing that follows brings the end that is owed.
+  it("aDrawingAfterWhatIsHisOwnBringsTheEndThatIsOwed", async () => {
+    const s = await restedAtEnd();
+    s.el.lay(messages(21));
+    s.scroll.committed();
+    s.list.his();
+    s.scroll.committed();
+    expect([s.el.writes, s.el.scrollTop]).toEqual([[1420, 1520], 1520]);
+  });
+
+  // The list's element goes while the mouse rests on it: the rule is told that none rests there, so that the element that follows is held by none.
+  it("aListThatGoesUnderAMouseAtRestIsHeldByNone", async () => {
+    const s = await restedAtEnd();
+    expect(s.list.holds).toBe(true);
+    s.scroll.dispose();
+    expect(s.list.holds).toBe(false);
   });
 });

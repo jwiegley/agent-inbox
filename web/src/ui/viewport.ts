@@ -177,7 +177,9 @@ export function setSwipe(px: number, row: HTMLElement): void {
 // (look/extent.ts says when the list holds any). It is written on the room
 // itself, `.stream-held`, whose height the sheet makes of it: so it reaches
 // that one empty part, and no row of the list is styled again for it.
-// Nothing is kept here.
+// And of the room at the foot of a chat's list, its end's own element
+// (`.chat-end`), which is that much taller for it (chat/listScroll.ts says
+// when, under a mouse at rest). Nothing is kept here.
 export function setHeld(px: number, room: HTMLElement): void {
   room.style.setProperty("--held", pixels(px));
 }

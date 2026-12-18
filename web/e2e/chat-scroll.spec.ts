@@ -384,7 +384,12 @@ interface Stage {
 // `long`), and loaded again: the held message stands eight messages above
 // the list's end in a chat that scrolls, and the list stands at its end, as
 // every chat that opens does (J226), though the page keeps no mark of a
-// message John has seen of it.
+// message John has seen of it. In a desktop project the mouse is then put on
+// the chat's bar, off the list: it stood where the stage last pressed, which
+// is in the list of the chat loaded again, and an engine that tells a page
+// of a mouse that has not moved (Firefox, after the load) has it at rest on
+// the list, which then follows nothing that hera brings (CC-213;
+// chat-rests.spec.ts). A test that wheels the list puts the mouse on it.
 async function heldInALongChat(
   fresh: BrowserContext,
   p: { says: string | null; answered?: boolean; long?: (page: Page, chatId: string) => Promise<() => Promise<void>> },
@@ -411,6 +416,10 @@ async function heldInALongChat(
     await page.reload();
     await expect(listedChat(page, chatId)).toBeVisible({ timeout: LIVE_WAIT_MS });
     await expect(page.getByTestId("chat-list"), "a chat opens at its end").toHaveAttribute("data-at-end", "true");
+    if (!isPhone(test.info())) {
+      const frame = await box(page.getByTestId("chat-list"));
+      await page.mouse.move(frame.x + frame.width / 2, frame.y / 2);
+    }
   } catch (error) {
     await restore();
     throw error;
@@ -544,7 +553,12 @@ test.beforeEach(() => {
 // noted once he scrolls no more. A message joins at the list's end, typed
 // into the session, and the session's reply after it: the list and Send
 // again stand where they stood. A press at the place noted then hits Send
-// again, and the list goes to its end by that act of John's.
+// again, and the list goes to its end by that act of John's, and keeps it
+// through what the act brings, the message sent again and its lines. The
+// session's reply to it is hera's word: under a finger, which rests
+// nowhere, the list follows it; under the mouse, which rests on the list
+// where it pressed, the reply joins under what shows and the list goes to
+// its end once the mouse has left it (CC-213; chat-rests.spec.ts).
 async function aPressAfterAScrollHitsSendAgain(fresh: BrowserContext, info: TestInfo): Promise<void> {
   test.setTimeout(LONG_TEST_MS);
   const phone = isPhone(info);
@@ -582,7 +596,15 @@ async function aPressAfterAScrollHitsSendAgain(fresh: BrowserContext, info: Test
     await typedOnce(MENU, typed, "> " + text);
     await expect.poll(() => agentsAfter(page, resent), { message: "the session's reply to the message sent again joins", timeout: REPLY_WAIT_MS }).toBeGreaterThan(0);
     expect(seen.bodies("POST", "/resend")).toHaveLength(1);
-    // And the list kept its end through all that his act brought: the message sent again, its lines, and the reply.
+    // And the list kept its end through all that his act brought, the message sent again and its lines: that message
+    // stands over the reply, which is hera's. Under the mouse at rest where it pressed the reply is out of sight, and
+    // the list says so; the mouse leaves the list, for the chat's bar, and the list goes to its end.
+    if (!phone) {
+      await expect(list, "the reply joined under what shows, the mouse at rest on the list").not.toHaveAttribute("data-at-end");
+      const frame = await box(list), sent = await box(message(page, resent));
+      expect(sent.y + sent.height, "the message sent again, in sight: his act's own").toBeLessThanOrEqual(frame.y + frame.height + STILL_PX);
+      await page.mouse.move(frame.x + frame.width / 2, frame.y / 2);
+    }
     await expect(list).toHaveAttribute("data-at-end", "true");
     await expect.poll(() => list.evaluate((element) => Math.abs(element.scrollHeight - element.clientHeight - element.scrollTop)), "the list's offset against its end")
       .toBeLessThanOrEqual(STILL_PX);

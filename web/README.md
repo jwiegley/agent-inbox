@@ -8962,6 +8962,30 @@ chat sets `scroll-behavior`, and the list sets `overflow-anchor: none`, so
 that both engines do the same. The height that an on-screen keyboard leaves
 is `--vvh`, written by `src/ui/viewport.ts`.
 
+**The list under a mouse at rest (CC-213).** The rule above yields to
+John's rule of the resting pointer, as the chat's bottom keeps it
+(`ground.ts`). While a mouse rests on the list, from the event that tells
+of it there until it leaves the list (a move within the list ends nothing,
+and no time does), nothing that hera brings moves the list: `ChatList`
+answers no move (`holds`), and the adapter keeps the place of every list,
+one at its end among them. Where the browser itself would bring the list
+back, more of it showing or less of it drawn, the adapter makes the list's
+end (`.chat-end`) taller by what the list lacks (`roomFor`; `setHeld` of
+`viewport.ts`, the one write of a style) and puts the offset back before
+the page is painted, by the assignment of the place kept: the list then
+stands past its end over a gap. A list that stood at its end owes its end
+(`owes`), says `data-at-end` no longer while its newest message is out of
+sight, and goes to its end at the layout the adapter makes as the mouse
+leaves. His own is never held: the opening and his acts, what changes in
+`HIS_MS` after them or after a key of his, and what a drawing brings while
+a write of his is on its way or has just ended (`his`). A finger and a pen
+rest nowhere, and a device where nothing hovers has no mouse at rest
+(`pointerCanRest`). The chat has no pill: a message that joins meanwhile is
+under what shows until the mouse has left the list. Held by the group `the
+pointer at rest (CC-213)` of `test/core/chat/scroll.test.ts`, the group
+`the list under a mouse at rest` of `test/ui/listScroll.test.ts`, and three
+cases of `e2e/chat-rests.spec.ts` in the desktop projects and Firefox.
+
 **Where a chat opens (J226).** John's word of 2026-12-16: "when I select
 chat questions, they still start at the beginning of the conversation, and
 I have to scroll all the way down to the bottom to see what's actually
@@ -9005,7 +9029,8 @@ history."
   marks takes it by its age, 30 days after it was written, as it takes an
   opened mark.
 - **What did not change.** A list that John has scrolled back stays where
-  he reads whatever joins; a list at its end follows what joins; his own
+  he reads whatever joins; a list at its end follows what joins (since
+  CC-213 only while no mouse rests on it, above); his own
   acts, the composer's focus, a send, a chip and Send again, take it to its
   end; the place kept when earlier messages come above is as it was. A
   screen that stayed drawn is not opened again: a personal chat on a page
