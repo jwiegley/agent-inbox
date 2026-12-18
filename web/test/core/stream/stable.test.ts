@@ -535,10 +535,13 @@ describe("the list while it is shown (J91, J100)", () => {
     const before = bench.take();
     const order = keys(before), last = order.at(-1)!, first = order[0]!;
     expect(all(before).every((slot) => slot.type === "item"), "the sample's rows are items' rows").toBe(true);
+    expect(bench.list.trailed).toBe(false);
     // hera takes the list's last row: nothing stands after it, and it is gone.
     bench.leave(last, "Answered at the terminal");
     const ended = bench.take();
-    expect([keys(ended), was(ended)]).toEqual([order.slice(0, -1), []]);
+    expect([keys(ended), was(ended), bench.list.trailed]).toEqual([order.slice(0, -1), [], true]);
+    bench.take();
+    expect(bench.list.trailed).toBe(false);
     // hera takes the first: every other row stands after it, and it stands as it was.
     bench.leave(first, "Answered at the terminal");
     expect(was(bench.take())).toEqual([[first, "gone", 0]]);

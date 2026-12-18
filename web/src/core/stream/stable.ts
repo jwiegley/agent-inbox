@@ -359,6 +359,8 @@ export class StableStream {
   // How many rows the last taking had to put at the list's end because they stood before a row that was drawn before them (`upheld`): none, where
   // the steps before it are right.
   #refused = 0;
+  // Whether the last taking removed a trailing row of what was, including one made and removed in that taking.
+  #trailed = false;
   // The shape each row took its box in, by its item's id: the one it was first drawn whole in since the list was
   // last opened anew. A row drawn in another is `held` to that box.
   readonly #boxes = new Map<string, string>();
@@ -387,6 +389,7 @@ export class StableStream {
     this.#leaving.clear();
     this.#placed = null;
     this.#drawn = NOTHING;
+    this.#trailed = false;
     this.#askedAt = null;
     this.#stale.clear();
     this.#gone.clear();
@@ -422,6 +425,11 @@ export class StableStream {
     return this.#refused;
   }
 
+  // Whether the last taking removed a trailing row of what was.
+  get trailed(): boolean {
+    return this.#trailed;
+  }
+
   // Whether the list has an order: false from a reopen until a taking has drawn it.
   get drawn(): boolean {
     return this.#placed !== null;
@@ -432,6 +440,7 @@ export class StableStream {
   // draws those of them that the model still has, each at its place, and
   // puts what is new at the end.
   take(input: StableInput): StableRows {
+    this.#trailed = false;
     const now = current(input);
     this.#read = { local: input.local, nowMs: input.nowMs, timeZone: input.timeZone, fullSwipe: input.fullSwipe };
     const fresh = this.#placed === null;
@@ -464,6 +473,7 @@ export class StableStream {
     this.#refused = held.refused;
     // And the rows of what was at the list's end leave by themselves: nothing that can be pressed stands after them (`trailed`).
     const trailing = trailed(held.rows), letGo = swept(trailing.rows, this.#leaving);
+    this.#trailed = trailing.gone.length > 0;
     this.#leaving.clear();
     const left = { rows: letGo.rows, gone: [...trailing.gone, ...letGo.gone] };
     if (left.gone.length > 0) {

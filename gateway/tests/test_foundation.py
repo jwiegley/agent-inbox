@@ -832,7 +832,10 @@ def test_the_webhooks_form_at_its_edges():
         with pytest.raises(ValueError) as refused:
             parse_webhook(bad)
         assert str(refused.value) == OUT_OF_FORM and refused.value.__cause__ is None
-        assert "999" not in "".join(traceback.format_exception(refused.value))   # an address's own error is not chained
+        formatted = traceback.format_exception(refused.value)
+        # Build-directory names are unrelated to the input and can themselves contain "999".
+        without_paths = "".join(line for line in formatted if not line.lstrip().startswith('File "'))
+        assert "999" not in without_paths  # an address's own error is not chained
 
 
 def test_production_reads_the_webhook_from_the_keychain_and_development_from_its_file(tmp_path):

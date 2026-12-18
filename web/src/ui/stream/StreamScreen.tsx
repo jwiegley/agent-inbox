@@ -837,8 +837,9 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
   // length here, in the drawing, after the list is measured and before the page changes; and what the scroller needs of it is settled once the drawing
   // is in the page, before the rows close up, which they do only in a scroller that stood still. The room is let go as he scrolls.
   const keeping = useRef(false);
+  const empty = useRef(false);
   keeping.current = beforeHisRowLeaves(list.current, (id) => local.sending.has(id) || local.queued.has(id));
-  useLayoutEffect(() => afterDrawing(list.current, keeping.current));
+  useLayoutEffect(() => afterDrawing(list.current, keeping.current, empty.current));
   useLayoutEffect(() => closeUp(list.current, closing.current));
   useEffect(() => letGoAsItScrolls(() => list.current), []);
   const rowCopies = signalOf(session.rowCopies).value;
@@ -860,9 +861,13 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
     nowMs: now(), timeZone, fullSwipe, settled: reach === "live" || reach === "backoff" || reach === "unpaired", ready: (item) => !session.rowTextComing(item),
     stored: (id) => session.stored(id),
   });
-  // And the list keeps its extent where this drawing takes out rows of what was by itself, at the list's end (stable.ts, `trailed`; look/extent.ts):
-  // the page still holds them here, and the scroller is not brought back by their going.
-  if (beforeRowsOfWhatWasLeave(list.current, screen.sections.reduce((count, one) => count + one.rows.filter((row) => row.type === "was").length, 0))) keeping.current = true;
+  // The list keeps its extent where this drawing takes out trailing rows of what was (stable.ts, `trailed`; look/extent.ts).
+  // A tail can leave before it is drawn as data-was. Do not replace a hold already made for John's own row; if no row
+  // remains, release the room after drawing once the tools and any open filter panel's foot are out of view, so its
+  // empty state is visible.
+  const remaining = screen.sections.reduce((count, one) => count + one.rows.length, 0);
+  empty.current = remaining === 0;
+  if (!keeping.current && beforeRowsOfWhatWasLeave(list.current, screen.sections.reduce((count, one) => count + one.rows.filter((row) => row.type === "was").length, 0), stable.trailed, remaining)) keeping.current = true;
   // The rows' writes are told of the drawing in the drawing itself: the item
   // each row is drawn from, which a press is then made on, and, for the
   // list's stillness, which place each row stands at and which version it

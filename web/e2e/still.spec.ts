@@ -12,6 +12,7 @@ import type { Locator, Page } from "@playwright/test";
 import { expect, measured, pairIn, test } from "./fixtures";
 import { proseAsItBegan } from "./support/began";
 import { answerMenuInThePane, declare, later, menuOf, openForm, paneKeys, pauseLoop, resumeLoop, scan, settleMenu } from "./support/fleet";
+import { chatRow, openChat } from "./support/chat";
 import { uniqueName } from "./support/gateway";
 import { goOffline, goOnline, LIST_SETTLE_MS, listedIds, longStream, middleOf, nextOf, open, openListAnew, openStream, option, question, ROW_START, ROW_WAIT_MS, rowButton, rowOf, SECOND_WORD_MS, sectionOf, SETTLE_MS, setVisibility, takeCutLines, takeSelectReports, waitedOut,
   WRITE_WAIT_MS } from "./support/page";
@@ -760,10 +761,21 @@ test("aRowOfWhatWasAtTheListsEndLeavesByItselfAndNothingUnderAPointerMoves", asy
   openForm("dev-menu");
   const { page } = await pairIn(fresh, uniqueName("still"));
   await atTheList(page);
+  // Park the session's existing chat before the poll comes, so only the poll is taken during the watch.
+  const chat = chatRow(page, "dev-prose");
+  if (await chat.count() > 0) {
+    await openChat(page, "dev-prose");
+    const parked = page.waitForResponse((response) => response.url().includes("/v1/chats/") && response.url().endsWith("/done") && response.request().method() === "POST" && response.status() === 202, { timeout: WRITE_WAIT_MS });
+    await page.getByTestId("done-for-now").click();
+    await parked;
+    await atTheList(page);
+    await expect(chat).toHaveCount(0, { timeout: WRITE_WAIT_MS });
+  }
   const asked = "ask:" + declare("dev-prose", ["--ask", "Does the row of what was at the list's end leave by itself?", ...KEEP_OR_NOT]);
   scan();
   const poll = rowOf(page, asked);
   await expect(poll).toBeVisible({ timeout: ROW_WAIT_MS });
+  await expect(chat, "the session has no preceding chat row").toHaveCount(0);
   await page.waitForTimeout(SECOND_WORD_MS);
   await waitedOut(page, LIST_SETTLE_MS);
   expect(await page.locator('[data-testid="stream"] [data-testid="row"]').last().getAttribute("data-item"), "the list's last row").toBe(asked);
@@ -783,12 +795,201 @@ test("aRowOfWhatWasAtTheListsEndLeavesByItselfAndNothingUnderAPointerMoves", asy
   const point = await endPoint(), rows = await endRows();
   await expect(page.locator('[data-testid="row"][data-was="' + asked + '"]'), "no row of what was stands at the list's end").toHaveCount(0);
   expect([point.changed, point.replaced, point.takes], "what changed under the pointer").toEqual([[], [], true]);
-  // The poll's row is gone, and with it any row that hera took with it and that then stood last, as the session's chat does once it asks nothing
-  // more: the rows that stand are the first of those that stood, in their order, and none of them has another box in any frame.
+  // Only the poll's row is gone: the rows that stand are the first of those that stood, in their order, and none of them has another box in any frame.
   expect(rows.moved.filter((line) => !line.endsWith(" is not drawn")), "what moved of the rows that stand").toEqual([]);
   expect(rows.last.length, "the rows that stand").toBeLessThan(rows.stood.length);
+  expect(rows.stood.slice(rows.last.length), "only the test poll left").toEqual([asked]);
   expect(rows.last, "the rows that stand, the first of those that stood").toEqual(rows.stood.slice(0, rows.last.length));
   expect(await page.locator('[data-testid="stream"] [data-testid="row"]').last().getAttribute("data-item"), "the list's last row is an item's own").not.toBeNull();
+});
+
+// A trailing row can be made stale and removed before the DOM ever draws data-was. Near the foot, its departure must not clamp the scroller.
+test("aTailTakenAtTheFootDoesNotMoveTheRestingControl", async ({ fresh }) => {
+  test.setTimeout(240_000);
+  openForm("dev-menu");
+  const { page } = await pairIn(fresh, uniqueName("still-foot"));
+  await page.setViewportSize({ width: 390, height: 450 });
+  await atTheList(page);
+  const chat = chatRow(page, "dev-prose");
+  if (await chat.count() > 0) {
+    await openChat(page, "dev-prose");
+    const parked = page.waitForResponse((response) => response.url().includes("/v1/chats/") && response.url().endsWith("/done") && response.request().method() === "POST" && response.status() === 202, { timeout: WRITE_WAIT_MS });
+    await page.getByTestId("done-for-now").click();
+    await parked;
+    await atTheList(page);
+    await expect(chat).toHaveCount(0, { timeout: WRITE_WAIT_MS });
+  }
+  const asked = "ask:" + declare("dev-prose", ["--ask", "Does the tail leave the scroller in place?", ...KEEP_OR_NOT]);
+  scan();
+  const poll = rowOf(page, asked);
+  await expect(poll).toBeVisible({ timeout: ROW_WAIT_MS });
+  await page.waitForTimeout(SECOND_WORD_MS);
+  await waitedOut(page, LIST_SETTLE_MS);
+  await expect(page.locator('[data-testid="stream"] [data-testid="row"]').last()).toHaveAttribute("data-item", asked);
+  const menu = question(page, "dev-menu");
+  await menu.scrollIntoViewIfNeeded();
+  const scroller = page.locator('[data-testid="stream"]').locator('xpath=ancestor::*[contains(concat(" ", normalize-space(@class), " "), " scroll ")][1]');
+  await scroller.evaluate((one) => { one.scrollTop = one.scrollHeight - one.clientHeight; });
+  const before = await scroller.evaluate((one) => one.scrollTop);
+  const pollHeight = await poll.evaluate((one) => one.getBoundingClientRect().height);
+  const beforeRange = await scroller.evaluate((one) => one.scrollHeight - one.clientHeight);
+  expect(before, "the scroller is at its foot").toBeGreaterThan(0);
+  expect(beforeRange - pollHeight, "the tail's removal would clamp an unheld scroller").toBeLessThan(before);
+  const box = await rowButton(menu, "answer:1").boundingBox();
+  if (box === null) throw new Error("dev-menu's first answer has no box");
+  const x = box.x + box.width / 2, y = box.y + box.height / 2;
+  expect(y).toBeGreaterThan(0);
+  expect(y).toBeLessThan(450);
+  await page.mouse.move(x, y);
+  await waitedOut(page, LIST_SETTLE_MS);
+  const endPoint = await watchPoint(page, x, y), endRows = await watchRows(page);
+  later("dev-prose", "Never mind.", { unposted: true });
+  scan();
+  await expect(poll).toHaveCount(0, { timeout: ROW_WAIT_MS + 30_000 });
+  await page.waitForTimeout(AFTER_MS);
+  const point = await endPoint(), rows = await endRows();
+  const menuId = await menu.getAttribute("data-item");
+  expect(point.stood, "the watch began on dev-menu's first answer").toBe("row " + menuId + " | row-action answer:1 | Strict");
+  expect(rows.stood.at(-1), "the watched tail was the poll").toBe(asked);
+  expect(rows.wasFrames[asked] ?? 0, "the tail was never painted as a row of what was").toBe(0);
+  expect([point.changed, point.replaced, point.takes], "the control under the pointer").toEqual([[], [], true]);
+  const unheldRange = await scroller.evaluate((one) => {
+    const room = one.querySelector(".stream-held");
+    return one.scrollHeight - (room?.getBoundingClientRect().height ?? 0) - one.clientHeight;
+  });
+  expect(unheldRange, "without the held room the scroller could not remain here").toBeLessThan(before);
+  expect(rows.last, "only a suffix has left").toEqual(rows.stood.slice(0, rows.last.length));
+  expect(rows.last.length).toBeLessThan(rows.stood.length);
+  for (const id of rows.last)
+    expect(rows.moved.filter((line) => line.includes(": the row of " + id + ":")), "the surviving row " + id).toEqual([]);
+  expect(await scroller.evaluate((one) => one.scrollTop), "the scroller did not clamp").toBe(before);
+});
+
+test("aTakenOnlyRowLeavesNoBlankHeldRoom", async ({ fresh, guard, browserName }) => {
+  test.setTimeout(240_000);
+  const { page } = await pairIn(fresh, uniqueName("still-empty"));
+  await page.setViewportSize({ width: 390, height: 300 });
+  await atTheList(page);
+  const asked = "ask:" + declare("dev-prose", ["--ask", "Does the empty list stay visible? ".repeat(8), "--risky", ...KEEP_OR_NOT]);
+  scan();
+  const poll = rowOf(page, asked);
+  await expect(poll).toBeVisible({ timeout: ROW_WAIT_MS });
+  await page.getByTestId("filter-open").click();
+  await page.locator('[data-testid="filter-kind"][data-kind="poll"]').check();
+  await page.getByTestId("filter-risky").check();
+  await page.getByTestId("filter-done").click();
+  const rows = page.locator('[data-testid="stream"] [data-testid="row"]');
+  await expect(rows).toHaveCount(1);
+  await expect(poll).toBeVisible();
+  await page.waitForTimeout(SECOND_WORD_MS);
+  await waitedOut(page, LIST_SETTLE_MS);
+  const scroller = page.locator('[data-testid="stream"]').locator('xpath=ancestor::*[contains(concat(" ", normalize-space(@class), " "), " scroll ")][1]');
+  await scroller.evaluate((one) => { one.scrollTop = one.scrollHeight; });
+  await expect.poll(() => scroller.evaluate((one) => one.scrollTop)).toBeGreaterThan(0);
+  later("dev-prose", "Never mind.", { unposted: true });
+  scan();
+  await expect(poll).toHaveCount(0, { timeout: ROW_WAIT_MS + 30_000 });
+  await expect(rows).toHaveCount(0);
+  await expect.poll(() => page.locator('[data-testid="stream"] > .stream-held').evaluate((one) => one.getBoundingClientRect().height)).toBe(0);
+  await expect(page.getByTestId("filter-bar")).toBeInViewport();
+  await takeSelectReports(guard, browserName, 1);
+});
+
+test("aVisibleFilterControlStaysUnderTheRestingPointerWhenTheOnlyRowLeaves", async ({ fresh, guard, browserName }, info) => {
+  test.skip(info.project.name.endsWith("-phone"), "the desktop projects: a mouse");
+  test.setTimeout(240_000);
+  const { page } = await pairIn(fresh, uniqueName("still-empty-tool"));
+  await page.setViewportSize({ width: 1280, height: 230 });
+  await atTheList(page);
+  const asked = "ask:" + declare("dev-prose", ["--ask", "Does the filter stay still? ".repeat(8), "--risky", ...KEEP_OR_NOT]);
+  scan();
+  const poll = rowOf(page, asked);
+  await expect(poll).toBeVisible({ timeout: ROW_WAIT_MS });
+  await page.getByTestId("filter-open").click();
+  await page.locator('[data-testid="filter-kind"][data-kind="poll"]').check();
+  await page.getByTestId("filter-risky").check();
+  await page.getByTestId("filter-done").click();
+  const rows = page.locator('[data-testid="stream"] [data-testid="row"]');
+  await expect(rows).toHaveCount(1);
+  await page.waitForTimeout(SECOND_WORD_MS);
+  await waitedOut(page, LIST_SETTLE_MS);
+  const scroller = page.locator('[data-testid="stream"]').locator('xpath=ancestor::*[contains(concat(" ", normalize-space(@class), " "), " scroll ")][1]');
+  await scroller.evaluate((one) => { one.scrollTop = 30; });
+  await expect.poll(() => scroller.evaluate((one) => one.scrollTop)).toBe(30);
+  const clear = page.getByTestId("filter-clear");
+  await expect(clear).toBeInViewport();
+  const bounds = await clear.boundingBox();
+  if (bounds === null) throw new Error("filter clear has no box");
+  const x = bounds.x + bounds.width / 2, y = bounds.y + bounds.height / 2;
+  await page.mouse.move(x, y);
+  await waitedOut(page, LIST_SETTLE_MS);
+  const point = await watchPoint(page, x, y);
+  later("dev-prose", "Never mind.", { unposted: true });
+  scan();
+  await expect(poll).toHaveCount(0, { timeout: ROW_WAIT_MS + 30_000 });
+  await expect(rows).toHaveCount(0);
+  const observed = await point();
+  expect(observed.stood, "the watch began on filter Clear").toContain("filter-clear");
+  expect([observed.changed, observed.replaced], "filter control under the pointer").toEqual([[], []]);
+  const extent = await scroller.evaluate((one) => ({ top: one.scrollTop, range: one.scrollHeight - one.clientHeight
+    - (one.querySelector(".stream-held")?.getBoundingClientRect().height ?? 0) }));
+  expect(extent.top).toBe(30);
+  expect(extent.range, "the unheld scroller would have clamped").toBeLessThan(extent.top);
+  await takeSelectReports(guard, browserName, 1);
+});
+
+test("anOpenFilterMenuStaysUnderTheRestingPointerWhenTheLastRowsLeave", async ({ fresh, guard, browserName }, info) => {
+  test.skip(info.project.name.endsWith("-phone"), "the desktop projects: an overhanging filter menu");
+  test.setTimeout(240_000);
+  const { page } = await pairIn(fresh, uniqueName("still-empty-menu"));
+  await page.setViewportSize({ width: 1280, height: 270 });
+  await atTheList(page);
+  const asked = "ask:" + declare("dev-prose", ["--ask", "Does the open filter stay still? ".repeat(8), "--risky", ...KEEP_OR_NOT]);
+  const another = "ask:" + declare("dev-positron", ["--ask", "Does the filter remain steady? ".repeat(8), "--risky", ...KEEP_OR_NOT]);
+  scan();
+  const poll = rowOf(page, asked);
+  await expect(poll).toBeVisible({ timeout: ROW_WAIT_MS });
+  await expect(rowOf(page, another)).toBeVisible({ timeout: ROW_WAIT_MS });
+  await page.getByTestId("filter-open").click();
+  await page.locator('[data-testid="filter-kind"][data-kind="poll"]').check();
+  await page.getByTestId("filter-risky").check();
+  await page.getByTestId("filter-done").click();
+  const rows = page.locator('[data-testid="stream"] [data-testid="row"]');
+  await expect(rows).toHaveCount(2);
+  await page.waitForTimeout(SECOND_WORD_MS);
+  await waitedOut(page, LIST_SETTLE_MS);
+  await page.getByTestId("filter-open").click();
+  await expect.poll(() => page.evaluate(() => document.activeElement?.closest(".stream-tools > .menu") != null)).toBe(true);
+  const scroller = page.locator('[data-testid="stream"]').locator('xpath=ancestor::*[contains(concat(" ", normalize-space(@class), " "), " scroll ")][1]');
+  await scroller.evaluate((one) => { one.scrollTop = 160; });
+  const geometry = await scroller.evaluate((one) => {
+    const list = one.querySelector(".stream-list"), menu = one.querySelector(".stream-tools > .menu");
+    return { top: one.getBoundingClientRect().top, listTop: list?.getBoundingClientRect().top,
+             menuBottom: menu?.getBoundingClientRect().bottom, scroll: one.scrollTop };
+  });
+  expect(geometry.scroll).toBeGreaterThan(0);
+  expect(geometry.listTop).toBeLessThanOrEqual(geometry.top);
+  expect(geometry.menuBottom).toBeGreaterThan(geometry.top);
+  const done = page.getByTestId("filter-done");
+  await expect(done).toBeInViewport();
+  const bounds = await done.boundingBox();
+  if (bounds === null) throw new Error("filter Done has no box");
+  const x = bounds.x + bounds.width / 2, y = bounds.y + bounds.height / 2;
+  await page.mouse.move(x, y);
+  await waitedOut(page, LIST_SETTLE_MS);
+  const point = await watchPoint(page, x, y);
+  later("dev-prose", "Never mind.", { unposted: true });
+  later("dev-positron", "Never mind.", { unposted: true });
+  scan();
+  await expect(poll).toHaveCount(0, { timeout: ROW_WAIT_MS + 30_000 });
+  await expect(rowOf(page, another)).toHaveCount(0, { timeout: ROW_WAIT_MS + 30_000 });
+  const observed = await point();
+  expect(observed.stood, "the watch began on filter Done").toContain("filter-done");
+  expect([observed.changed, observed.replaced], "open filter under the pointer").toEqual([[], []]);
+  const extent = await scroller.evaluate((one) => ({ top: one.scrollTop, held: one.querySelector(".stream-held")?.getBoundingClientRect().height ?? 0 }));
+  expect(extent.top).toBe(geometry.scroll);
+  expect(extent.held, "the room is held while the open panel overhangs").toBeGreaterThan(0);
+  await takeSelectReports(guard, browserName, 2);
 });
 
 // The same rule on an item's own page (src/ui/item/Panel.tsx, `kept.seen`): an option he can see is never moved,
@@ -1071,17 +1272,24 @@ test("aFilterThatHidesEveryRowLeavesThePaneClearAsAtAnEmptyInbox", async ({ fres
   openForm("dev-menu");
   try {
     const { page } = await pairIn(fresh, uniqueName("still"));
+    await page.setViewportSize({ width: 1280, height: 350 });
     await openStream(page);
     const menu = question(page, "dev-menu"), item = page.getByTestId("item"), rows = page.locator('[data-testid="stream"] [data-testid="row"]');
     await expect(menu).toBeVisible({ timeout: ROW_WAIT_MS });
     const id = await open(page, menu);
     await expect(item).toHaveAttribute("data-item", id);
     const listed = await rows.count();
+    const scroller = page.locator('[data-testid="stream"]').locator('xpath=ancestor::*[contains(concat(" ", normalize-space(@class), " "), " scroll ")][1]');
+    await scroller.evaluate((one) => { one.scrollTop = one.scrollHeight; });
+    await expect.poll(() => scroller.evaluate((one) => one.scrollTop)).toBeGreaterThan(0);
     // The polls that are risky: no row of the list is one.
     await page.getByTestId("filter-open").click();
     await page.locator('[data-testid="filter-kind"][data-kind="poll"]').check();
     await page.getByTestId("filter-risky").check();
     await expect(rows, "the rows the list shows under the filter").toHaveCount(0);
+    await expect.poll(() => page.locator('[data-testid="stream"] > .stream-held').evaluate((one) => one.getBoundingClientRect().height),
+                      { message: "empty list keeps no blank held room" }).toBe(0);
+    await expect(page.getByTestId("filter-bar"), "empty list's filter status remains in view").toBeInViewport();
     await expect(page.getByTestId("filter-bar")).toContainText(String(listed) + " hidden");
     // The pane is clear, at the stream's own route; the title still counts what the Inbox lists.
     await expect(item, "the item, beside a list that shows nothing").toHaveCount(0, { timeout: 15_000 });

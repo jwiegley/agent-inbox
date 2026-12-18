@@ -98,18 +98,27 @@ export function beforeHisRowLeaves(list: Element | null, leaves: (id: string) =>
   return parts.scroller.scrollHeight > 0;
 }
 
+// Empty rows protect nothing only once the tools above them and any open, overhanging filter menu are out of view.
+// A missing row list is not evidence that releasing the room is safe.
+function emptyCanRelease(list: Element, scroller: Element): boolean {
+  const rows = list.querySelector(":scope > .stream-list"), menu = list.querySelector(":scope > .stream-tools > .menu");
+  const top = scroller.getBoundingClientRect().top;
+  return rows !== null && rows.getBoundingClientRect().top <= top && (menu === null || menu.getBoundingClientRect().bottom <= top);
+}
+
 // The same hold for the rows of what was that a drawing takes out by itself: the run of them at the list's end
 // (core/stream/stable.ts, `trailed`), which go because nothing that can be pressed stands after them. Their going
 // moves no row after them; but a list scrolled near its end is shorter without them than where its scroller stands,
 // and the scroller brought back moves every row before them (read in webkit-phone, 2026-12-03: two rows of what was
 // gone four seconds after his answer, and every row over them 71 px lower). Called in the drawing, while the page
-// still holds the list as it was last drawn, with `stay`, how many rows of what was the drawing will show: where the
-// page holds more, and the list is scrolled, the room is made as tall as all the scroller holds, and true is given
-// back for afterDrawing, which settles it as for a row of his.
-export function beforeRowsOfWhatWasLeave(list: Element | null, stay: number): boolean {
+// still holds it, with `stay`, how many rows of what was the drawing will show. A trailing removal can be made and
+// taken out before it is drawn as data-was. True is given back for afterDrawing to settle the room.
+export function beforeRowsOfWhatWasLeave(list: Element | null, stay: number, trailing = false,
+                                         remaining = Infinity): boolean {
   const parts = partsOf(list);
   if (list === null || parts === null) return false;
-  if (list.querySelectorAll("li[data-was]").length <= stay) return false;
+  if (remaining === 0 && emptyCanRelease(list, parts.scroller)) return false;
+  if (!trailing && list.querySelectorAll("li[data-was]").length <= stay) return false;
   if (!(parts.scroller.scrollTop > 0)) return false;
   hold(parts.room, parts.scroller.scrollHeight);
   return parts.scroller.scrollHeight > 0;
@@ -117,13 +126,18 @@ export function beforeRowsOfWhatWasLeave(list: Element | null, stay: number): bo
 
 // Called once a drawing is in the page, before the browser paints it, and at
 // each scroll of the list: the room is made what heldAfter gives of where
-// the scroller stands. Nothing is read of a list that holds nothing.
-export function afterDrawing(list: Element | null, his: boolean): void {
+// the scroller stands. An empty drawing releases it once the tools and any open filter panel's foot are out of view;
+// a list without a room is left alone.
+export function afterDrawing(list: Element | null, his: boolean, empty = false): void {
   const parts = partsOf(list);
   if (parts === null) return;
   const was = held.get(parts.room) ?? 0;
   if (was === 0) return;
   const { scroller } = parts;
+  if (empty && list !== null && emptyCanRelease(list, scroller)) {
+    hold(parts.room, 0);
+    return;
+  }
   hold(parts.room, heldAfter(was, { scrolled: scroller.scrollTop, shown: scroller.clientHeight, content: scroller.scrollHeight - was }, his));
 }
 
@@ -131,7 +145,11 @@ export function afterDrawing(list: Element | null, his: boolean): void {
 export function letGoAsItScrolls(list: () => Element | null): () => void {
   const scroller = list()?.closest(".scroll") ?? null;
   if (scroller === null) return () => undefined;
-  const scrolled = (): void => afterDrawing(list(), false);
+  const scrolled = (): void => {
+    const current = list();
+    const rows = current?.querySelector(":scope > .stream-list");
+    afterDrawing(current, false, rows !== null && rows !== undefined && rows.children.length === 0);
+  };
   scroller.addEventListener("scroll", scrolled, { passive: true });
   return () => scroller.removeEventListener("scroll", scrolled);
 }
