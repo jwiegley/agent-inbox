@@ -116,12 +116,13 @@ test("lettersTypedOnAfterTheComposerWasTakenFromUnderThemAreNoKeys", async ({ fr
   // A question stands in the Inbox beside the chat, dev-menu's, asked anew where its session has answered. hera's
   // mark takes the chat out of the Inbox's rows (J123: an item that only its terminal answers is no row), and a chat
   // that was the Inbox's one row is then a screen the Inbox emptied under: beside a list that shows nothing the page
-  // leaves it for the stream a moment later, where no field of his has the focus (J126; ui/App.tsx,
-  // INBOX_ZERO_CLEAR_MS), and the composer that the mark took holds none. That is the page's rule, and no part of
-  // what this case holds, which is what his letters do while the chat stands. A fleet just started asks dev-menu's
-  // and dev-permission's questions, so the file run alone had the row; behind the files that answer both it had
-  // none, and the chat was gone at the first reading after the letters (seen 2026-12-18, in the three desktop
-  // projects, behind e2e/item.spec.ts, e2e/choice.spec.ts and the typed answer's files).
+  // leaves it for the stream a moment later (J126; ui/App.tsx, INBOX_ZERO_CLEAR_MS), since CC-214 only once his
+  // typing is over (e2e/typed-pane.spec.ts holds that it stands while he types). That is the page's rule, and no part
+  // of what this case holds, which is what his letters do while the chat stands; the second row keeps the case clear
+  // of it. A fleet just started asks dev-menu's and dev-permission's questions, so the file run alone had the row;
+  // behind the files that answer both it had none, and before CC-214 the chat was gone at the first reading after
+  // the letters (seen 2026-12-18, in the three desktop projects, behind e2e/item.spec.ts, e2e/choice.spec.ts and the
+  // typed answer's files).
   openForm("dev-menu");
   const { page, seen } = await ownDevice(fresh, 0);
   await expect(question(page, "dev-menu"), "dev-menu's question, a row of the Inbox beside the chat").toBeVisible({ timeout: ROW_WAIT_MS });
