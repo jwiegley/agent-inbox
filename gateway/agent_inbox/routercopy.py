@@ -52,12 +52,14 @@ import sqlite3
 import stat
 import tempfile
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 
 from agent_inbox import copycaps, ids
 from agent_inbox.audit import append_audit, audit_body
 from agent_inbox.clock import ts
 from agent_inbox.config import Config, replace_file
+from agent_inbox.drain import Drain
 from agent_inbox.gitrepo import GitFailed, check_approval, commits, diff, head, run_git, stands
 from agent_inbox.launch import call_launcher, data_dir
 from agent_inbox.limits import PATHS, PAUSE_CAUSE, Switches, _json
@@ -265,15 +267,15 @@ def approve(db: sqlite3.Connection, cfg: Config, commit: str, by: str, now: floa
 
 
 async def approve_async(db: sqlite3.Connection, cfg: Config, commit: str, by: str, now: float, *, listed_only: bool,
-                        request_sig: dict | None = None) -> dict:
+                        drain: Drain, request_sig: dict | None = None) -> dict:
     """`approve` for the phone's call, `POST /v1/router/approve`: its checks, which run git, and `vendor`, which runs
-    git and writes the copy's files, in a thread (`asyncio.to_thread`), each git command within
+    git and writes the copy's files, in a tracked worker thread, each git command within
     `gitrepo.GIT_TIMEOUT_S`, so that the event loop, and every stream with it, goes on meanwhile (M3, M16 and M46 of
     the whole-branch review); the store, whose
     connection is the loop's, read before them and written after them on the loop. Its caller makes one approval at
     a time, so that none lands between another's checks and its record (`api.router`)."""
     approved = current(db, cfg)
-    info, intact, caps = await asyncio.to_thread(_checked_copy, cfg, approved, commit, by, listed_only=listed_only)
+    info, intact, caps = await drain.in_thread(partial(_checked_copy, cfg, approved, commit, by, listed_only=listed_only))
     return _record_approval(db, cfg, commit, by, now, info, intact, caps, request_sig)
 
 

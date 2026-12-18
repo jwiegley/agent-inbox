@@ -21,9 +21,18 @@ from aiohttp import web
 from agent_inbox import ids
 from agent_inbox.api.app import DEVICE, _refusal_recorded, json_body, json_response, read_off_loop
 from agent_inbox.api.writes import named_write, signed_write
+from agent_inbox.audit import append_audit, audit_body
 from agent_inbox.context import Context
 from agent_inbox.routercopy import approve_async, router_status
 from agent_inbox.vocab import GatewayError
+
+
+def _record_cut_off(ctx: Context, sig: dict, named: dict) -> None:
+    """Record a cancelled approval without claiming its worker stopped or its outcome is known."""
+    now = ctx.clock.now()
+    append_audit(ctx.db, audit_body("router-approve", now, request_sig=sig,
+                                   device_id=named["device_id"], write_id=named["write_id"],
+                                   commit=named["commit"], by=named["by"], verdict="cut_off", outcome="unknown"), now)
 
 
 def routes(ctx: Context) -> list[web.RouteDef]:
@@ -54,8 +63,12 @@ def routes(ctx: Context) -> list[web.RouteDef]:
         async with approving:
             with _refusal_recorded(ctx, request, "router-approve", **named):
                 ctx.switches.check_writes(ctx.clock.now())
-                approved = await approve_async(ctx.db, ctx.cfg, commit, named["by"], ctx.clock.now(),
-                                               listed_only=True, request_sig=sig)
+                try:
+                    approved = await approve_async(ctx.db, ctx.cfg, commit, named["by"], ctx.clock.now(),
+                                                   listed_only=True, drain=ctx.drain, request_sig=sig)
+                except asyncio.CancelledError:
+                    _record_cut_off(ctx, sig, named)
+                    raise
         if ctx.copy is not None:
             await ctx.copy.check_stores(ctx.clock.now())
         return json_response(approved)

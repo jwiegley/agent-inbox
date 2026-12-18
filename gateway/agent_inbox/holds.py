@@ -310,7 +310,7 @@ class Holds:
 
     def _spawn(self, work) -> None:
         """Run `work` as a task of the hold manager's own, which `run` waits for before it ends."""
-        task = asyncio.get_running_loop().create_task(work)
+        task = self.ctx.drain.carry(work)
         self._running.add(task)
         task.add_done_callback(self._running.discard)
 
@@ -431,6 +431,10 @@ class Holds:
             self._unsettled[hold["hold_id"]] = (hold, code, text)
         else:
             self._unsettled.pop(hold["hold_id"], None)
+
+    def drain_pending(self) -> int:
+        """Applied holds awaiting an outcome check or retry of a failed settlement."""
+        return len(self._applied.keys() | self._unsettled.keys())
 
     def _settle_left(self, now: float) -> None:
         """At each look, at `now`: each hold whose failed applier's settle failed too, settled again and kept while that

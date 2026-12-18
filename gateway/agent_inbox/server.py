@@ -83,7 +83,7 @@ from agent_inbox import copycaps
 from agent_inbox.api import chats, dialog, ha, writes
 from agent_inbox.api.app import Listeners, build_app, check_bindable, start_listeners
 from agent_inbox.asksmodel import AsksReader
-from agent_inbox.audit import verify_chain
+from agent_inbox.audit import audit_head, verify_chain
 from agent_inbox.clock import Clock
 from agent_inbox.config import Config, StatePaths, ensure_state_dir, load_tag_key, load_vapid_key, load_webhook
 from agent_inbox.context import Context
@@ -96,7 +96,7 @@ from agent_inbox.holds import Holds
 from agent_inbox.redelivery import Redelivery
 from agent_inbox.launch import data_dir
 from agent_inbox.limits import AddressLimiter, Switches
-from agent_inbox.logrule import log_event, setup_logging
+from agent_inbox.logrule import Sha256, log_event, setup_logging
 from agent_inbox.notify import policy, push
 from agent_inbox.notify.notifier import Notifier, settle_unconfigured
 from agent_inbox.notify.webpush import Vapid
@@ -641,6 +641,8 @@ async def serve_context(ctx: Context) -> None:
             return
         listeners = await start_listeners(app, ctx.cfg)
         log_event("server.started", **report)
+        if ctx.drain.state().closed:
+            log_event("maintenance.active", marker_id=ctx.drain.marker_id())
         loops = {name: asyncio.create_task(work) for name, work in _loops(ctx, stop, listeners).items()}
         try:
             await _until_stop(stop, loops)
@@ -650,6 +652,9 @@ async def serve_context(ctx: Context) -> None:
             finally:  # a cleanup that fails, an `on_shutdown` hook's among them, still winds the loops down
                 stop.set()
                 await _wind_down(loops, dict(ctx.ha_tasks))
+        state = ctx.drain.state()
+        log_event("drain.stopped", pid=os.getpid(), marker_id=ctx.drain.marker_id(), admission_closed=state.closed,
+                  admitted=state.admitted, pending=state.pending, interrupted=state.interrupted)
         log_event("server.stopped")
     finally:
         for signum in STOP_SIGNALS:
@@ -695,12 +700,40 @@ def _loops(ctx: Context, stop: asyncio.Event, listeners: Listeners) -> dict[str,
     def pruned(now: float) -> None:
         prune(ctx.db, now)
 
+    def while_open(work: Callable[[float], None]) -> Callable[[float], None]:
+        def guarded(now: float) -> None:
+            effect = ctx.drain.admit()
+            if effect is not None:
+                with effect.track():
+                    work(now)
+        return guarded
+
+    def drain_sample(_now: float) -> None:
+        if not ctx.drain.state().closed:
+            return
+        ctx.db.execute("BEGIN")
+        try:
+            evidence = ctx.drain.evidence(ctx.db)
+            audit_seq, audit_hash = audit_head(ctx.db)
+        except Exception as error:
+            state = ctx.drain.state()
+            log_event("drain.sample_failed", pid=os.getpid(), marker_id=ctx.drain.marker_id(),
+                      admission_closed=state.closed, admitted=state.admitted, pending=state.pending,
+                      interrupted=state.interrupted, error=type(error).__name__.lower())
+            return
+        finally:
+            ctx.db.rollback()
+        durable = evidence.pop("durable_pending")
+        log_event("drain.sample", **evidence, hold_settlements=ctx.holds.drain_pending(),
+                  notification_settlements=len(ctx.ha_unsettled), audit_seq=audit_seq, audit_hash=Sha256(audit_hash),
+                  **{"durable_" + key: value for key, value in durable.items()})
+
     loops = {"engine": ctx.engine.run(stop), "catalog": ctx.catalog.run(stop), "fleet": ctx.fleet.run(stop),
             "holds": ctx.holds.run(stop),
             # the tries of the answers of John's that were not delivered, each when it is due (C8.21)
             "redelivery": Redelivery(ctx).run(stop),
-             "minute": _every(stop, RESULTS_S, ctx.clock, {"expire_pending": expire}),
-             "hour": _every(stop, MAINTENANCE_S, ctx.clock, {"compact": compacted, "prune": pruned}),
+             "minute": _every(stop, RESULTS_S, ctx.clock, {"expire_pending": while_open(expire), "drain_sample": drain_sample}),
+             "hour": _every(stop, MAINTENANCE_S, ctx.clock, {"compact": while_open(compacted), "prune": while_open(pruned)}),
              "listeners": _rebind(stop, listeners)}
     if ctx.pinative is not None:
         loops["pinative"] = ctx.pinative.run(stop)

@@ -107,6 +107,8 @@ REFUSALS: dict[str, tuple[int, str]] = {
     # refresh, a copy or a path. `router_drift` takes `path` in its error's args alone.
     "writes_disabled": (503, "Answers are switched off on hera. Switch them on at hera's terminal: agent-inbox "
                              "enable."),
+    "maintenance_active": (503, "The inbox is in maintenance on hera. Ask the operator to check the maintenance "
+                                "marker and agent-inbox maintenance-resume; agent-inbox enable will not release it."),
     "breaker_tripped": (503, "Answers paused: too many in a short time. Reset it at hera's terminal: agent-inbox "
                              "breaker reset."),
     "router_drift": (503, "This cannot be sent from the inbox: the director's router is not approved on hera. "
@@ -331,6 +333,7 @@ NOT_DELIVERED: dict[str, str] = {
     "restart": "the gateway restarted",
     "target_paused": "answers to this session are paused",
     "writes_disabled": "answers are switched off",
+    "maintenance_active": "inbox maintenance is active",
     "breaker_tripped": "answers are paused: the breaker tripped",
     "host_unreachable": "the session's host cannot be reached",
     "not_found": "the router does not hold this question",

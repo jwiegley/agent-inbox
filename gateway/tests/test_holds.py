@@ -441,11 +441,17 @@ def test_the_loop_applies_holds_as_they_fall_due_and_one_slow_owner_holds_up_no_
         ctx.holds.place(DEVICE, "answer", "qna:000000000002", 1000, ctx.clock.now())
         ctx.clock.advance(1)
         await until(lambda: started == ["qna:000000000001", "qna:000000000002"])
+        ctx.drain.close()
         stop.set()
         await asyncio.sleep(0.05)
         assert not loop.done()  # it waits for the applier still at work
+        assert ctx.db.execute("SELECT count(*) FROM holds WHERE state='held'").fetchone()[0] == 0
+        assert ctx.holds.drain_pending() == 2  # both applied holds are still in the outcome-check window
+        assert ctx.drain.state().pending > 0  # an applied hold can still have a live applier
+        assert not ctx.drain.state().accounted_idle
         release.set()
         await asyncio.wait_for(loop, 5)
+        assert ctx.drain.state().accounted_idle
     run(go())
     assert dict(ctx.db.execute("SELECT target, state FROM holds").fetchall()) == {
         "qna:000000000001": "applied", "qna:000000000002": "applied"}

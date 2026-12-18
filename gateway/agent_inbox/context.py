@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 from agent_inbox.bus import Bus
 from agent_inbox.clock import Clock
 from agent_inbox.config import Config
+from agent_inbox.drain import Drain
 from agent_inbox.executors.locks import SessionLocks
 from agent_inbox.limits import AddressLimiter, DeviceRequests, Switches
 from agent_inbox.readers.catalog import Catalog
@@ -58,6 +59,7 @@ class Context:
         os.environ.get("AGENT_INBOX_WARDEN_QUESTION_HOSTS", "").split(",")) & {"hera", "clio", "titan"})
     question_hosts: frozenset[str] = field(default_factory=lambda: frozenset(
         os.environ.get("AGENT_INBOX_QUESTION_HOSTS", "").split(",")) & {"hera", "clio", "titan"})
+    drain: Drain = field(init=False)
     copy: CopyGuard | None = None  # the router copy's checks and C10.1's router_copy (§12.1)
     engine: Engine | None = None  # registration and withdrawal (§12.2 item 4)
     catalog: Catalog | None = None  # agent-deck's sessions, hosts and conductors (§10.7)
@@ -130,6 +132,9 @@ class Context:
     # The direct route's own notes of the sends it still reads (CC-185): which sessions the listings lack, which
     # polls fail, and what the start found.
     polls: SendPolls = field(default_factory=SendPolls)
+
+    def __post_init__(self) -> None:
+        self.drain = Drain(self.cfg.maintenance_path)
 
     def attach_health(self, health: Health) -> None:
         """Make `health` the gateway's (Task 36): its snapshot at the clock's time as `health`, which sync and the event

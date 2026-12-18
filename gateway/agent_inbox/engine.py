@@ -302,10 +302,13 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
             while not stop.is_set():
                 started = loop.time()
                 woken.clear()  # before the tick takes its readings: a wake from here on is the next tick's
-                try:
-                    await self.tick()
-                except Exception as error:
-                    log_event("engine.tick_failed", error=type(error).__name__.lower())
+                effect = self.ctx.drain.admit()
+                if effect is not None:
+                    try:
+                        with effect.track():
+                            await self.tick()
+                    except Exception as error:
+                        log_event("engine.tick_failed", error=type(error).__name__.lower())
                 await self._rest(stop, woken, started)
         finally:
             self._woken = None

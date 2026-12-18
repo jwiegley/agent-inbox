@@ -539,7 +539,8 @@ def test_the_snapshot_emits_every_key_of_c10_1_with_null_where_nothing_is_known_
         "router_store": "unreadable", "discussion_store": "unreadable", "state_json": "unreadable",
         "catalog": "unreadable", "stewards": "unreadable",
         "channels": "unreadable", "mail_doctor": "unreadable", "session_output": "ok"}   # the dashboard's Task 9
-    assert snap["writes"] == {"enabled": True, "kill_switch": False, "breaker": UNTRIPPED, "paused": []}
+    assert snap["writes"] == {"enabled": True, "kill_switch": False, "breaker": UNTRIPPED, "paused": [],
+                              "maintenance": False, "maintenance_id": None}
     assert snap["router_copy"] == ApprovedCopy().status() and snap["notifier"] == NOTIFIER_OFF
     # Task 2 of the dialog plan: make_ctx's copy carries the slice-1 copy's markers, R1 and R2 (C8.9)
     assert snap["router_copy"]["capabilities"] == {"r1": True, "r2": True, "r6": False, "r8": False,
@@ -681,8 +682,19 @@ def test_the_snapshot_reports_the_switches_and_the_executors(tmp_path):
                    "VALUES ('s1', '48d63b54-1793914207', ?, ?, 'message', 'x', 'sending')", (CHAT, kept["message_id"]))
     got = Health(ctx).snapshot(T0)
     assert got["writes"] == {"enabled": False, "kill_switch": True, "breaker": UNTRIPPED,
-                             "paused": [{"path": "conductor", "cause": "router_drift", "since": ts(T0)}]}
+                             "paused": [{"path": "conductor", "cause": "router_drift", "since": ts(T0)}],
+                             "maintenance": False, "maintenance_id": None}
     assert got["executors"] == {"router": 1, "discussion": 1, "conductor": 1}
+
+
+def test_health_reports_maintenance_marker(tmp_path):
+    ctx = make_ctx(tmp_path)
+    marker_id = "00000000-0000-4000-8000-000000000001"
+    ctx.cfg.maintenance_path.write_text(marker_id + "\n", encoding="ascii")
+    writes = Health(ctx).snapshot(T0)["writes"]
+    assert writes["maintenance"] is True
+    assert writes["maintenance_id"] == marker_id
+    assert writes["enabled"] is False
 
 
 def test_the_snapshot_changes_with_what_it_reports_and_not_with_the_clock_alone(tmp_path):

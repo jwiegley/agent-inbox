@@ -139,6 +139,10 @@ class StatePaths:
         return self.state_dir / "WRITES-DISABLED"
 
     @property
+    def maintenance_path(self) -> Path:
+        return self.state_dir / "MAINTENANCE-DRAIN"
+
+    @property
     def router_copy_dir(self) -> Path:
         return self.state_dir / "router"
 

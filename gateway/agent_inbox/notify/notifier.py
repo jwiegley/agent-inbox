@@ -229,12 +229,15 @@ class Notifier:
         failures = 0
         try:
             while not stop.is_set():
-                try:
-                    await self.step()
-                    failures = 0
-                except Exception as error:
-                    log_event("notifier.step_failed", error=type(error).__name__.lower())
-                    failures += 1
+                effect = self.ctx.drain.admit()
+                if effect is not None:
+                    try:
+                        with effect.track():
+                            await self.step()
+                        failures = 0
+                    except Exception as error:
+                        log_event("notifier.step_failed", error=type(error).__name__.lower())
+                        failures += 1
                 if failures:
                     wait = self._failed_wait(self.FAILED_S[min(failures, len(self.FAILED_S)) - 1])
                 else:

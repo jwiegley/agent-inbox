@@ -362,10 +362,13 @@ class AsksReader:
         running, the next call begins it."""
         if not self._wanted or (self._task is not None and not self._task.done()) or not self._may_call():
             return
+        if self._ctx.drain.state().closed:
+            return
         try:
-            self._task = asyncio.get_running_loop().create_task(self._read_wanted())
+            asyncio.get_running_loop()
         except RuntimeError:
-            self._task = None
+            return
+        self._task = self._ctx.drain.carry(self._read_wanted())
 
     async def drain(self) -> None:
         """Wait until every turn that is wanted now, and that the minute's bound lets be read, has been read: the
@@ -381,7 +384,7 @@ class AsksReader:
         is noted with its time. A turn stays wanted until its call is back, so that a task cancelled at a stop
         loses none. The log's line of a reading holds the number as a whole percentage, `percent`, by which the
         bar is judged against what the live chats were given."""
-        while self._wanted and self._may_call():
+        while self._wanted and self._may_call() and not self._ctx.drain.state().closed:
             digest, turn = next(iter(self._wanted.items()))
             self._calls.append(self._ctx.clock.now())
             reading = await self._read(turn, auth_file=self._auth_file)
