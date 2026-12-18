@@ -48,8 +48,9 @@ started anew. Every line of it that holds anything stands two columns in (`INDEN
 - the options' rows and their descriptions as before, then the typed answer's row, `Type something else`;
 - a blank line and the foot, which begins with the arrows, `to navigate`, and ends `esc to cancel`.
 
-No line of it reaches the pane's last three columns (`_Layout.edge`): a line that would is wrapped before them,
-a question's, a description's and a label's alike. **A label too long for its row** goes on at the next line,
+No line of those captures reaches the pane's last three columns (`_Layout.edge`): a line that would is wrapped
+before them, a question's, a description's and a label's alike (the captures of 2.1.351 measure the edge itself,
+below). **A label too long for its row** goes on at the next line,
 set in exactly as far as the description that follows it (`paragraphs-long-label`), so the screen alone does not
 say where the label ends. The row's words are compared whole, label and description squeezed together, so the
 row is its option's all the same (`fits`). What the row is read to hold by itself is its line as the label and
@@ -89,6 +90,19 @@ prove the review live before its Enter (`nativeform._claude_prove`; the captures
 `review-pointer-cancel-up`); Down on `Cancel` takes it round to `Submit answers`, and Up on `Submit answers`
 round to `Cancel` (`review-pointer-cancel-down`, `review-pointer-submit-up`), and neither is ever sent.
 
+**Claude Code 2.1.351 draws that same dialog** (captures of 2026-12-17, the day hera's build moved to it, made
+with the keys and the words of those above, at 108 columns: `tests/fixtures/claude_dialog_351.json`). Each of the
+33 screens of a dialog that the fixture of 2.1.346 holds came out line for line, the tool's refusal of previews
+word for word, and the transcript gained the same results (`claude_results_351.json`). Nothing here reads it
+otherwise, and nothing tells the two apart. What its captures add is a measure of the edge (`edge-rows`, and
+`edge-rows-120` in a pane of 120 columns): a label's line and a description's reach the pane's last column but
+two, 106 cells of 108 and 118 of 120, and a line that would end one cell further is wrapped before its last word;
+a question's line reaches there too (`paragraphs-long-label-120`), and words typed into the typed answer's row
+are wrapped a cell sooner (`single-typed-long`). No capture of 2.1.346 holds a line that says whether it wrapped
+a label or a description there or a cell sooner. So `_Layout.edge` stays three: `_whole` takes a row's line to
+hold one cell less than this dialog writes to, calls a row not known whose word had room by that one cell, and
+never calls one known that is not.
+
 Every comparison of words is made with all white space taken out of both sides, since the dialog wraps what it
 shows at the width it has (`pibox.squeezed`).
 """
@@ -126,8 +140,8 @@ class _Layout:
     boxes; `foot`, how the foot begins and ends; `gap`, whether a blank line stands between the question and the
     rows; `chat`, whether a rule and the row `Chat about this` stand under the rows; and `taken`, what stands
     after the label of the option that a tab's question was answered with, when its tab is shown again, the empty
-    text where nothing is known to; and `edge`, the columns at the pane's right that no line of the dialog
-    reaches, a line that would being wrapped before them, None where no capture says (`_whole`)."""
+    text where nothing is known to; and `edge`, the columns at the pane's right that a row's line is taken not
+    to reach, a line that would being wrapped before them, None where no capture says (`_whole`)."""
     freeform: str
     freeform_box: str
     foot: tuple[str, str]
@@ -287,7 +301,10 @@ def _whole(long: int, later: list[str], layout: _Layout, width: int) -> bool:
     Where it would not have, the line under it is the label's own or the first of a description under a label
     that ends at the edge, and which is not known: False. True with no line under the row; and True, as before,
     for a layout whose edge no capture gives and for a pane whose width is not known, which judge nothing. The
-    edge is the captures' at 108 columns, taken to hold at any width."""
+    edge is the captures' of 2.1.346 at 108 columns, taken to hold at any width. Those of 2.1.351, at 108 and at
+    120 columns, show a row's line reach one cell further than it allows (the module's docstring): the room
+    counted here is then one cell short of the dialog's own, which can make this False where the label is whole
+    and never True where it is not."""
     if not later or layout.edge is None or not width:
         return True
     room = width - layout.edge - len(INDENT)  # the most that a line may hold, read without its indent
