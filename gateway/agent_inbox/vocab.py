@@ -431,7 +431,9 @@ POSITRON_REASONS: dict[str, str] = {
 # or "conductor-remote-unproven" for the conductor route on such a host), or "queued" for a message a working Claude
 # session took into its composer's queue (C8.6), "queued-remote-unproven" on such a host; for `held_unsent` on the
 # direct route, why agent-deck refused before typing ("working" or "menu", C8.6); for `session_stopped` whether the
-# message went out ("not-sent" or "sent"); else None.
+# message went out ("not-sent" or "sent"); for `held_no_reply` on the direct route, "turn-error" for a send whose
+# session's turn ended in an error and said nothing, and "turn-error-status" where the session's record gave that
+# error's HTTP status, which a Positron session's line never says (C8.17; CC-212); else None.
 # `replied` has no line, and a `refused` message shows the refusal's own line, so neither is here.
 DELIVERY: dict[tuple[str, str | None], str] = {
     ("saved", None): "Saved",
@@ -451,6 +453,8 @@ DELIVERY: dict[tuple[str, str | None], str] = {
     ("held_unsent", "menu"): "Not sent: a menu or a draft is open in the session",
     ("held_uncertain", None): "Held: input may have landed; check the session",
     ("held_no_reply", None): "Held: no reply yet; check the session",
+    ("held_no_reply", "turn-error"): "Sent; the session's turn ended in an error",
+    ("held_no_reply", "turn-error-status"): "Sent; the session's turn ended in an error (HTTP {status})",
     ("session_stopped", "not-sent"): "Session stopped {time}; your message was not sent",
     ("session_stopped", "sent"): "Session stopped {time}; sent; no reply",
 }
