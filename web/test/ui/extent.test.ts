@@ -62,6 +62,7 @@ class ListStandIn {
       get scrollTop(): number { return page.scrolled; },
       get clientHeight(): number { return page.#shown; },
       get scrollHeight(): number { return page.scrollHeight; },
+      getBoundingClientRect: (): { top: number } => ({ top: 0 }),
       addEventListener: (type: string, listener: () => void): void => {
         if (type === "scroll") page.#listeners.push(listener);
       },
@@ -71,7 +72,9 @@ class ListStandIn {
     };
     const room = this.#room;
     const list = {
-      querySelector: (selector: string): unknown => (selector === ":scope > .stream-held" ? room : null),
+      querySelector: (selector: string): unknown => (selector === ":scope > .stream-held" ? room
+        : selector === ":scope > .stream-list" ? { getBoundingClientRect: () => ({ top: page.#above - page.scrolled }),
+                                                   children: page.rows } : null),
       // A row whose name begins `was ` is a row of what was, and no item's.
       querySelectorAll: (selector: string): unknown[] => (selector === "li[data-item]" ? page.rows.filter(([id]) => !id.startsWith("was ")).map(([id]) => ({ getAttribute: (name: string) => (name === "data-item" ? id : null) }))
         : selector === "li[data-was]" ? page.rows.filter(([id]) => id.startsWith("was ")) : []),
@@ -234,10 +237,18 @@ describe("the list keeps its extent", () => {
     // A drawing that shows as many as the page holds, or more, takes none out: nothing is held. Nor in a list at its top.
     const still = made();
     expect([beforeRowsOfWhatWasLeave(still.list, 2), beforeRowsOfWhatWasLeave(still.list, 3), still.written]).toEqual([false, false, []]);
-    // An empty result has no surviving row to protect; its clear line must remain visible.
+    // An empty result has no surviving row to protect once the tools above it are out of view.
     const empty = atItsEnd();
     expect(beforeRowsOfWhatWasLeave(empty.list, 0, true, 0)).toBe(false);
     expect(empty.written).toEqual([]);
+    // Tools still visible above the rows may be under a resting pointer, even when the rows all leave.
+    const tools = atItsEnd();
+    tools.scrollTo(30);
+    expect(beforeRowsOfWhatWasLeave(tools.list, 0, true, 0)).toBe(true);
+    tools.rows = [];
+    afterDrawing(tools.list, true, true);
+    expect(tools.held).toBeGreaterThan(0);
+    expect(tools.scrolled).toBe(30);
     // A trailing row can become stale and leave in the same taking, before the old DOM ever says data-was.
     const instant = atItsEnd();
     expect(beforeRowsOfWhatWasLeave(instant.list, 0, true)).toBe(true);

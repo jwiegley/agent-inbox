@@ -863,7 +863,7 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
   });
   // The list keeps its extent where this drawing takes out trailing rows of what was (stable.ts, `trailed`; look/extent.ts).
   // A tail can leave before it is drawn as data-was. Do not replace a hold already made for John's own row; if no row
-  // remains, release the room after drawing so the clear line is visible.
+  // remains, release the room after drawing once tools above it are out of view, so the clear line is visible.
   const remaining = screen.sections.reduce((count, one) => count + one.rows.length, 0);
   empty.current = remaining === 0;
   if (!keeping.current && beforeRowsOfWhatWasLeave(list.current, screen.sections.reduce((count, one) => count + one.rows.filter((row) => row.type === "was").length, 0), stable.trailed, remaining)) keeping.current = true;

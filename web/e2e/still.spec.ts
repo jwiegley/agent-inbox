@@ -847,6 +847,44 @@ test("aTakenOnlyRowLeavesNoBlankHeldRoom", async ({ fresh, guard, browserName })
   await takeSelectReports(guard, browserName, 1);
 });
 
+test("aVisibleFilterControlStaysUnderTheRestingPointerWhenTheOnlyRowLeaves", async ({ fresh, guard, browserName }, info) => {
+  test.skip(info.project.name.endsWith("-phone"), "the desktop projects: a mouse");
+  test.setTimeout(240_000);
+  const { page } = await pairIn(fresh, uniqueName("still-empty-tool"));
+  await page.setViewportSize({ width: 1280, height: 230 });
+  await atTheList(page);
+  const asked = "ask:" + declare("dev-prose", ["--ask", "Does the filter stay still? ".repeat(8), "--risky", ...KEEP_OR_NOT]);
+  scan();
+  const poll = rowOf(page, asked);
+  await expect(poll).toBeVisible({ timeout: ROW_WAIT_MS });
+  await page.getByTestId("filter-open").click();
+  await page.locator('[data-testid="filter-kind"][data-kind="poll"]').check();
+  await page.getByTestId("filter-risky").check();
+  await page.getByTestId("filter-done").click();
+  const rows = page.locator('[data-testid="stream"] [data-testid="row"]');
+  await expect(rows).toHaveCount(1);
+  await page.waitForTimeout(SECOND_WORD_MS);
+  await waitedOut(page, LIST_SETTLE_MS);
+  const scroller = page.locator('[data-testid="stream"]').locator('xpath=ancestor::*[contains(concat(" ", normalize-space(@class), " "), " scroll ")][1]');
+  await scroller.evaluate((one) => { one.scrollTop = 30; });
+  await expect.poll(() => scroller.evaluate((one) => one.scrollTop)).toBe(30);
+  const clear = page.getByTestId("filter-clear");
+  await expect(clear).toBeInViewport();
+  const bounds = await clear.boundingBox();
+  if (bounds === null) throw new Error("filter clear has no box");
+  const x = bounds.x + bounds.width / 2, y = bounds.y + bounds.height / 2;
+  await page.mouse.move(x, y);
+  await waitedOut(page, LIST_SETTLE_MS);
+  const point = await watchPoint(page, x, y);
+  later("dev-prose", "Never mind.", { unposted: true });
+  scan();
+  await expect(poll).toHaveCount(0, { timeout: ROW_WAIT_MS + 30_000 });
+  await expect(rows).toHaveCount(0);
+  const observed = await point();
+  expect([observed.changed, observed.replaced], "filter control under the pointer").toEqual([[], []]);
+  await takeSelectReports(guard, browserName, 1);
+});
+
 // The same rule on an item's own page (src/ui/item/Panel.tsx, `kept.seen`): an option he can see is never moved,
 // relabelled or taken from under him. Until 2026-12-03 an item whose question was answered at its terminal while he
 // read it lost its options in one drawing, and the panel was laid out anew around the line that took their place:
