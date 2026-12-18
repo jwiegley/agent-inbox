@@ -8,6 +8,10 @@
 //   then missed Send again);
 // - a scroll by a key is John's too, and so is a finger that rests on the
 //   list, and the mouse held on the list's scroll bar (W7's Task 23);
+// - under a mouse at rest on the list, which holds back what hera brings
+//   (CC-213; chat-rests.spec.ts), what is John's own is followed: the message
+//   he sends again, however late hera answers, a key he types, and a key the
+//   chat takes;
 // - a chat opens at its end and keeps its end in sight, as a message joins
 //   and as the window grows shorter, the on-screen keyboard's stand-in, and
 //   taller again;
@@ -60,7 +64,8 @@
 // dev-menu at an open menu, four messages of John's held in its chat with
 // their Send again, and dev-prose's chat in the stream under a question of
 // the session's.
-import type { BrowserContext, Locator, Page, TestInfo } from "@playwright/test";
+import type { BrowserContext, Locator, Page, Route, TestInfo } from "@playwright/test";
+import { HIS_MS } from "../src/core/chat/ground";
 import { EARLIER_AT_PX, SLACK_PX, USER_SCROLL_QUIET_MS } from "../src/core/chat/scroll";
 import { OUTCOME_MS } from "../src/core/item/strip";
 import { formatWireTime, parseWireTime } from "../src/core/wire/time";
@@ -156,6 +161,10 @@ const seenKey = (chatId: string): string => "seen:" + chatId;
 // Every call under a chat's messages, and the read of the messages placed before one.
 const MESSAGES = "**/v1/chats/*/messages*";
 const EARLIER = "**/v1/chats/*/messages*before=*";
+// A Send again of a chat's message; and for how long a test keeps hera's answer to one back: three times the time
+// for which what follows an act of John's is his own by that act alone (HIS_MS of src/core/chat/ground.ts).
+const RESENDS = "**/v1/chats/*/messages/*/resend";
+const LATE_MS = 3 * HIS_MS;
 // The numbers in the ids of the messages that a test of its own long chat
 // puts before hera's, and of those it serves as the earlier page: ids that
 // no run's log comes to, and none of longChat's.
@@ -384,7 +393,12 @@ interface Stage {
 // `long`), and loaded again: the held message stands eight messages above
 // the list's end in a chat that scrolls, and the list stands at its end, as
 // every chat that opens does (J226), though the page keeps no mark of a
-// message John has seen of it.
+// message John has seen of it. In a desktop project the mouse is then put on
+// the chat's bar, off the list: it stood where the stage last pressed, which
+// is in the list of the chat loaded again, and an engine that tells a page
+// of a mouse that has not moved (Firefox, after the load) has it at rest on
+// the list, which then follows nothing that hera brings (CC-213;
+// chat-rests.spec.ts). A test that wheels the list puts the mouse on it.
 async function heldInALongChat(
   fresh: BrowserContext,
   p: { says: string | null; answered?: boolean; long?: (page: Page, chatId: string) => Promise<() => Promise<void>> },
@@ -411,6 +425,10 @@ async function heldInALongChat(
     await page.reload();
     await expect(listedChat(page, chatId)).toBeVisible({ timeout: LIVE_WAIT_MS });
     await expect(page.getByTestId("chat-list"), "a chat opens at its end").toHaveAttribute("data-at-end", "true");
+    if (!isPhone(test.info())) {
+      const frame = await box(page.getByTestId("chat-list"));
+      await page.mouse.move(frame.x + frame.width / 2, frame.y / 2);
+    }
   } catch (error) {
     await restore();
     throw error;
@@ -544,7 +562,15 @@ test.beforeEach(() => {
 // noted once he scrolls no more. A message joins at the list's end, typed
 // into the session, and the session's reply after it: the list and Send
 // again stand where they stood. A press at the place noted then hits Send
-// again, and the list goes to its end by that act of John's.
+// again, and the list goes to its end by that act of John's, and keeps it
+// through what the act brings, the message sent again and its lines. hera's
+// answer to the Send again is kept back for LATE_MS, longer than his act
+// alone is fresh: the message joins at her 202, a write of the list's being
+// on its way until then, and is his own whenever it comes. The session's
+// reply to it is hera's word: under a finger, which rests nowhere, the list
+// follows it; under the mouse, which rests on the list where it pressed,
+// the reply joins under what shows and the list goes to its end once the
+// mouse has left it (CC-213; chat-rests.spec.ts).
 async function aPressAfterAScrollHitsSendAgain(fresh: BrowserContext, info: TestInfo): Promise<void> {
   test.setTimeout(LONG_TEST_MS);
   const phone = isPhone(info);
@@ -552,6 +578,11 @@ async function aPressAfterAScrollHitsSendAgain(fresh: BrowserContext, info: Test
   const words = "More while John reads, " + info.project.name + ".";
   const stage = await heldInALongChat(fresh, { says: text, answered: true });
   const { page, seen } = stage;
+  const late = async (route: Route): Promise<void> => {
+    await new Promise((go) => { setTimeout(go, LATE_MS); });
+    await route.fallback();
+  };
+  await page.route(RESENDS, late);
   try {
     const second = await secondTab(fresh, stage);
     const list = page.getByTestId("chat-list"), again = message(page, stage.held).getByTestId("send-again");
@@ -582,11 +613,20 @@ async function aPressAfterAScrollHitsSendAgain(fresh: BrowserContext, info: Test
     await typedOnce(MENU, typed, "> " + text);
     await expect.poll(() => agentsAfter(page, resent), { message: "the session's reply to the message sent again joins", timeout: REPLY_WAIT_MS }).toBeGreaterThan(0);
     expect(seen.bodies("POST", "/resend")).toHaveLength(1);
-    // And the list kept its end through all that his act brought: the message sent again, its lines, and the reply.
+    // And the list kept its end through all that his act brought, the message sent again and its lines: that message
+    // stands over the reply, which is hera's. Under the mouse at rest where it pressed the reply is out of sight, and
+    // the list says so; the mouse leaves the list, for the chat's bar, and the list goes to its end.
+    if (!phone) {
+      await expect(list, "the reply joined under what shows, the mouse at rest on the list").not.toHaveAttribute("data-at-end");
+      const frame = await box(list), sent = await box(message(page, resent));
+      expect(sent.y + sent.height, "the message sent again, in sight: his act's own").toBeLessThanOrEqual(frame.y + frame.height + STILL_PX);
+      await page.mouse.move(frame.x + frame.width / 2, frame.y / 2);
+    }
     await expect(list).toHaveAttribute("data-at-end", "true");
     await expect.poll(() => list.evaluate((element) => Math.abs(element.scrollHeight - element.clientHeight - element.scrollTop)), "the list's offset against its end")
       .toBeLessThanOrEqual(STILL_PX);
   } finally {
+    await page.unroute(RESENDS, late);
     await stage.restore();
   }
 }
@@ -998,6 +1038,67 @@ test("focusingTheComposerBringsTheEndIntoSight", async ({ fresh }, info) => {
     await composer.click();
     await expect(composer).toBeFocused();
     await expect(list, "John's focus in the composer took the list to its end").toHaveAttribute("data-at-end", "true");
+  } finally {
+    await stage.restore();
+  }
+});
+
+// CC-213, what is his own by the keyboard. The mouse rests on the list of a long chat that stands at its end, and
+// John works with the keyboard alone, so that the mouse stays where it rests; each step is taken once the time of
+// the act before it has passed (HIS_MS), so that it stands by itself. The composer takes the focus, which collapses
+// the question pinned over it. He types a letter, and the bottom gives up what stands under an empty composer: the
+// list shows more, and stands at the end of what it draws, further up by what it gained, with no room held at its
+// foot as there would be for a change of hera's. He takes the letter out again, that part comes back over a list
+// that shows less, and the list keeps its end: each key he types is his own. Escape takes the focus out, the pinned question stands whole again over a list that
+// shows less still, and the list keeps its end: a key the chat takes is his own. A mouse at rest holds back what
+// hera brings (chat-rests.spec.ts), and nothing of his. Nothing is sent, and the composer is left empty.
+//
+// The draft is one letter: a draft that wraps is kept out of this case. The composer's rows are measured with the
+// field at one row (src/ui/chat/composerFit.ts), which lays the list out taller for a moment, and a browser then
+// bounds the offset of a list at its end, mouse or none, which the rule reads as a scroll of John's: read at the
+// base of CC-213 in chromium-desktop, a list at its end stood 116 CSS pixels short of it after a draft of five
+// rows. That is another matter than this rule's.
+test("whatJohnDoesByTheKeyboardIsFollowedUnderAMouseAtRest", async ({ fresh }, info) => {
+  test.skip(isPhone(info), DESKTOP_ONLY);
+  const stage = await heldInALongChat(fresh, { says: null });
+  const { page } = stage;
+  try {
+    const chat = page.getByTestId("chat"), list = page.getByTestId("chat-list"), composer = page.getByTestId("composer"), pinned = page.getByTestId("pinned");
+    const shortOfEnd = (): Promise<number> => list.evaluate((element) => element.scrollHeight - element.clientHeight - element.scrollTop);
+    const height = async (): Promise<number> => (await box(list)).height;
+    const atItsEnd = async (after: string): Promise<void> => {
+      await page.waitForTimeout(2 * HIS_MS);
+      await expect(list, "the list keeps its end after " + after).toHaveAttribute("data-at-end", "true");
+      expect(await shortOfEnd(), "the list's offset against its end, after " + after).toBeLessThanOrEqual(SLACK_PX);
+    };
+    const at = middle(await box(list));
+    await page.mouse.move(at.x, at.y);
+    await page.waitForTimeout(2 * HIS_MS);
+    await composer.focus();
+    await expect(chat).toHaveAttribute("data-writing", "true");
+    await expect(pinned).toHaveAttribute("data-collapsed", "true");
+    await atItsEnd("his focus in the composer");
+    const writing = await rested(page, height), top = await atRest(page);
+
+    // A letter, and the letter taken out: what stands under an empty composer goes and comes back.
+    await page.keyboard.type("x");
+    await expect(composer).toHaveValue("x");
+    const typed = await rested(page, height);
+    expect(typed, "the list shows more over a composer that holds text").toBeGreaterThan(writing + SLACK_PX);
+    await atItsEnd("the letter he typed");
+    expect(Math.abs(top - (await atRest(page)) - (typed - writing)), "the list's offset is less by what the list gained: its true end, and no room").toBeLessThanOrEqual(KEPT_PX);
+    await page.keyboard.press("Backspace");
+    await expect(composer).toHaveValue("");
+    expect(await rested(page, height), "the list shows less over an empty composer").toBeLessThan(typed - SLACK_PX);
+    await atItsEnd("the letter he took out");
+
+    // Escape: the focus leaves the composer, and the pinned question stands whole again.
+    const empty = await rested(page, height);
+    await page.keyboard.press("Escape");
+    await expect(chat).not.toHaveAttribute("data-writing");
+    await expect(pinned).not.toHaveAttribute("data-collapsed");
+    expect(await rested(page, height), "the list shows less under the question that stands whole").toBeLessThan(empty - SLACK_PX);
+    await atItsEnd("the key that took the focus out");
   } finally {
     await stage.restore();
   }

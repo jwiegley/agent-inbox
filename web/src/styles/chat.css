@@ -129,9 +129,14 @@
 }
 
 /* The list's end: its lower margin, as an element of its own, which the end
-   of what the list draws is measured by. */
+   of what the list draws is measured by. And the room the list holds at its
+   foot under a mouse at rest (src/ui/chat/listScroll.ts; CC-213): the end is
+   as much taller as the script says, and no taller until it says so, so
+   that a list at its end of which more comes to show, or which draws less,
+   stands where it stood and no row moves under the mouse. Nothing is drawn
+   in it. */
 .chat-list > .chat-end {
-  height: var(--s-5);
+  height: calc(var(--s-5) + var(--held, 0px));
   margin-block-start: 0;
 }
 

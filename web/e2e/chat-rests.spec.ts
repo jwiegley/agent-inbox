@@ -29,6 +29,17 @@
 //   that was there, where it was, and the bottom is as tall as it was; it
 //   comes when the mouse has left that ground, and at once where the mouse
 //   rests high in the list, which it leaves as it is;
+// - and the list itself is left as it is under that mouse (CC-213;
+//   core/chat/scroll.ts), in a chat made long enough to scroll (longChat),
+//   which the chat as the fleet has it is not: a list that stands at its end
+//   is not brought to its end again while the mouse rests on it, when the
+//   panel comes, when the question is answered elsewhere and its panel is
+//   shorter, the list then standing over a gap, nor when a message joins,
+//   which is staged as an event of the page's own sync; what stands under
+//   the mouse is the element that was there, where it was, and the list's
+//   offset is what it was. The list goes to its end once the mouse has left
+//   it, and not at a move within it. A list John wheeled back is left where
+//   he reads, under the mouse and after it has left, as it ever was;
 // - a question answered elsewhere keeps its options where they stood while
 //   the mouse rests on one, a press on it writes nothing, and its resolved
 //   line comes when the mouse has left;
@@ -56,12 +67,15 @@
 // The devices write nothing: no message is sent, nothing is typed into a
 // pane, and no item is written to.
 import type { BrowserContext, Locator, Page } from "@playwright/test";
+import { HIS_MS } from "../src/core/chat/ground";
+import { SLACK_PX, USER_SCROLL_QUIET_MS } from "../src/core/chat/scroll";
 import { SETTLE_MS } from "../src/core/settle";
 import { REST_MS } from "../src/core/stream/stillness";
+import { formatWireTime } from "../src/core/wire/time";
 import { fixture } from "../test/support/node";
-import { expect, LIVE_WAIT_MS, test } from "./fixtures";
+import { expect, LIVE_WAIT_MS, paced, test } from "./fixtures";
 import { PROSE, SYNCS } from "./support/appPage";
-import { box, openChat, ownDevice, pinnedOf, served } from "./support/chat";
+import { box, listedChat, listTop, longChat, openChat, ownDevice, pinnedOf, served, wheel } from "./support/chat";
 import { digestOf, objectOf } from "./support/digest";
 import { readEnv } from "./support/env";
 import { ACT_WAIT_MS, alter, itemWrites, rowOf, setVisibility, stopClock } from "./support/page";
@@ -78,16 +92,26 @@ const INTO_THE_STRIP_PX = 12;
 // How far from the list's top the pointer rests where it rests far from the bottom.
 const FROM_THE_TOP_PX = 30;
 const RESTS_TEST_MS = 240_000;
+// How many messages of the test's own stand before hera's in a chat made long: more than the list shows of them, in every project.
+const LONG = 12;
+// The message that joins a long chat by hera's word: an id that no run's log comes to, and none of longChat's.
+const JOINS = "m-500000001";
+// How far John wheels a long chat back, in CSS pixels; how long after it a test goes on, his scroll's quiet time and a margin;
+// and how near two offsets of the list are that are one, a part of a pixel.
+const WHEELED_BACK_PX = 400;
+const AFTER_A_SCROLL_MS = USER_SCROLL_QUIET_MS + 1_000;
+const STILL_PX = 0.5;
 
 // The syncs of a page in the test's hands. `say` names the items that the
 // next sync brings after hera's own events, each under its own digest and a
-// seq above every one the page holds; that sync is asked for by `sync`, as a
-// page that was hidden and is shown asks, and its answer is kept back until
-// `give`. An item hera does not hold is read whole from what a sync last
-// brought of it.
-interface Staged { say(items: readonly Record<string, unknown>[]): void; sync(): Promise<void>; give(): void; end(): Promise<void> }
+// seq above every one the page holds, and after them the chat messages that
+// it brings, each under such a seq as its own too; that sync is asked for by
+// `sync`, as a page that was hidden and is shown asks, and its answer is
+// kept back until `give`. An item hera does not hold is read whole from what
+// a sync last brought of it.
+interface Staged { say(items: readonly Record<string, unknown>[], messages?: readonly Record<string, unknown>[]): void; sync(): Promise<void>; give(): void; end(): Promise<void> }
 async function staged(page: Page): Promise<Staged> {
-  let items: readonly Record<string, unknown>[] = [], asked = 0, above = 0;
+  let items: readonly Record<string, unknown>[] = [], messages: readonly Record<string, unknown>[] = [], asked = 0, above = 0;
   let give: () => void = () => undefined;
   let given = Promise.resolve();
   const digested = async (item: Record<string, unknown>): Promise<Record<string, unknown>> => ({ ...item, display_digest: await digestOf({ item }) });
@@ -103,8 +127,13 @@ async function staged(page: Page): Promise<Staged> {
       if (String(item["id"]) === POLL) whole.set(POLL, item);
       return { seq: above, at: sync["server_time"], type: "item", data: { ...(await digested(item)), seq: above, context: null } };
     }));
+    const joined = messages.map((message) => {
+      above = Math.max(above, next) + 1;
+      return { seq: above, at: sync["server_time"], type: "message", data: { ...message, seq: above } };
+    });
     items = [];
-    return { ...sync, events: [...(Array.isArray(events) ? events : []), ...said] };
+    messages = [];
+    return { ...sync, events: [...(Array.isArray(events) ? events : []), ...said, ...joined] };
   });
   const named = (url: URL): Record<string, unknown> | undefined => (url.pathname.startsWith("/v1/items/") ? whole.get(decodeURIComponent(url.pathname.slice("/v1/items/".length))) : undefined);
   const joined = (url: URL): boolean => named(url) !== undefined;
@@ -114,8 +143,9 @@ async function staged(page: Page): Promise<Staged> {
   });
   const line = page.getByTestId("freshness");
   return {
-    say: (now) => {
+    say: (now, joining = []) => {
       items = now;
+      messages = joining;
       given = new Promise<void>((go) => {
         give = go;
       });
@@ -137,24 +167,42 @@ async function staged(page: Page): Promise<Staged> {
 }
 
 // dev-prose's chat on a device of the test's own, its composer empty, with the syncs in the test's hands: the chat
-// as hera served it, and versions of it and of the test's poll to say, each a `rev` above the one before.
+// as hera served it, and versions of it and of the test's poll to say, each a `rev` above the one before. With
+// `long` the chat is long enough to scroll: LONG messages of the test's own stand before hera's (longChat), from
+// the read that a load of the page makes, and the chat opens at its end; the staging's end ends that too. The
+// opening is his own, and so is what comes to the list in his own time after it (HIS_MS), which no mouse at rest
+// holds back: the long chat is handed on once twice that time has passed.
 interface Stage {
   page: Page; seen: Watched; stage: Staged; id: string;
   chatWith(over: Record<string, unknown>, quickReplies?: readonly string[]): Record<string, unknown>;
   poll(answered: boolean): Record<string, unknown>;
 }
-async function inTheChat(fresh: BrowserContext): Promise<Stage> {
+async function inTheChat(fresh: BrowserContext, long: boolean = false): Promise<Stage> {
   const { page, seen } = await ownDevice(fresh, 0);
   await openChat(page, PROSE);
   const chat = page.getByTestId("chat");
   const id = (await chat.getAttribute("data-item")) ?? "";
+  let short: () => Promise<void> = () => Promise.resolve();
+  if (long) {
+    short = await longChat(page, { before: LONG, after: 0 });
+    await paced(page);
+    await page.reload();
+    await expect(listedChat(page, id)).toBeVisible({ timeout: LIVE_WAIT_MS });
+    await expect(page.getByTestId("chat-list"), "a chat opens at its end").toHaveAttribute("data-at-end", "true");
+    expect(await listTop(page), "the long chat scrolls").toBeGreaterThan(0);
+    await page.waitForTimeout(2 * HIS_MS);
+  }
   await expect(page.getByTestId("composer")).toHaveValue("");
   await expect(chat, "the chat is in the stream, its composer empty").toHaveAttribute("data-bottom", "doneForNow", { timeout: ACT_WAIT_MS });
   const heras = served(seen, id), first = Number(heras["rev"]);
   const sample = objectOf(JSON.parse(fixture("c17-poll")) as unknown), resolved = objectOf(JSON.parse(fixture("answered")) as unknown);
   let turn = 0;
+  const syncs = await staged(page);
   return {
-    page, seen, id, stage: await staged(page),
+    page, seen, id, stage: { ...syncs, end: async () => {
+      await syncs.end();
+      await short();
+    } },
     chatWith: (over, quickReplies) => {
       turn += 1;
       const part = objectOf(heras["chat"]);
@@ -195,6 +243,36 @@ async function rests(page: Page, at: { x: number; y: number }): Promise<void> {
 async function middle(locator: Locator): Promise<{ x: number; y: number }> {
   const at = await box(locator);
   return { x: at.x + at.width / 2, y: at.y + at.height / 2 };
+}
+
+// A point high in the chat's list at which a message's text stands: in the first text whose top is under the list's
+// top, a little under that text's top and at its middle. A point between two messages has the list itself under it,
+// whose box is another once the bottom takes a part of it or gives one back, though nothing moved.
+async function highOnAMessage(page: Page): Promise<{ x: number; y: number }> {
+  const at = await page.getByTestId("chat-list").evaluate((list, inTheText) => {
+    const top = list.getBoundingClientRect().top;
+    for (const text of list.querySelectorAll('[data-testid="message-text"]')) {
+      const box = text.getBoundingClientRect();
+      if (box.top >= top && box.height >= 2 * inTheText) return { x: box.left + box.width / 2, y: box.top + inTheText };
+    }
+    return null;
+  }, INTO_THE_STRIP_PX);
+  if (at === null) throw new Error("no message's text begins under the top of the chat's list");
+  return at;
+}
+
+// How far the chat's list stands from its end, in CSS pixels: what it draws under the lower edge of what shows, the room
+// held at its foot among it; under 0 never, and 0 for a list that stands at the very end of all it draws.
+function shortOfEnd(page: Page): Promise<number> {
+  return page.getByTestId("chat-list").evaluate((list) => list.scrollHeight - list.clientHeight - list.scrollTop);
+}
+
+// A message of the agent's that joins the chat `chatId` by hera's word, as she spells one (C2.2), under the test's own id and with the time it is made at.
+function joining(chatId: string, text: string): Record<string, unknown> {
+  return {
+    chat_id: chatId, message_id: JOINS, seq: 0, rev: 1, from: "agent", via: null, device_id: null, at: formatWireTime(Date.now()), text, format: "plain",
+    ask: null, binding: null, divider: null, after_other_input: false, delivery: null, withheld: false,
+  };
 }
 
 test.beforeEach(() => {
@@ -276,6 +354,138 @@ test("aPanelComesAtOnceWhereTheMouseRestsFarFromItsGround", async ({ fresh }, in
     stage.give();
     await expect(pinnedOf(page, POLL), "the panel, with the mouse at rest far over it").toBeVisible({ timeout: ACT_WAIT_MS });
     expect(await under(page, high), "what stands under the mouse, which a chat away from its end keeps where it is").toEqual(stood);
+  } finally {
+    await stage.end();
+  }
+});
+
+// CC-213, at the list's end. The chat is long and stands at its end; the mouse rests high in the list. The panel comes
+// at once, the mouse being far from its ground, and takes a part of what the list showed: the list is not brought to
+// its end again, the element under the mouse is the one that was there, where it was, and the list says that it stands
+// at its end no longer, its newest message being out of sight. A move of the mouse within the list brings nothing. The
+// mouse leaves the list, for the chat's bar: the list goes to its end. Then, the mouse at rest high in the list again,
+// the question is answered elsewhere, and its panel is shorter by its options: a browser would bring a list at its end
+// back by that, every row lower, and under the mouse the list stands where it stood, over the room held at its foot,
+// until the mouse has left.
+test("aPanelLeavesAListAtItsEndAsItIsUnderAMouseAtRestAndTheListGoesToItsEndOnceTheMouseHasLeftIt", async ({ fresh }, info) => {
+  test.skip(info.project.name.endsWith("-phone"), "the desktop projects: a mouse");
+  test.setTimeout(RESTS_TEST_MS);
+  const { page, stage, poll } = await inTheChat(fresh, true);
+  const list = page.getByTestId("chat-list"), bottom = page.getByTestId("chat-bottom"), panel = pinnedOf(page, POLL);
+  try {
+    const lists = await box(list), high = await highOnAMessage(page);
+    const away = { x: high.x, y: lists.y / 2 };
+    await page.mouse.move(high.x, high.y);
+    const stood = await under(page, high), top = await listTop(page), was = await box(bottom);
+    expect(await shortOfEnd(page), "the list at its end").toBeLessThanOrEqual(SLACK_PX);
+    stage.say([poll(false)]);
+    await stage.sync();
+    await rests(page, high);
+    stage.give();
+    await expect(panel, "the panel, with the mouse at rest far over it").toBeVisible({ timeout: ACT_WAIT_MS });
+    const taller = await box(bottom);
+    expect(taller.y, "the bottom's top, with the panel: it took a part of what the list showed").toBeLessThan(was.y - SLACK_PX);
+    await page.waitForTimeout(HELD_MS);
+    expect(await under(page, high), "what stands under the mouse, in a list at its end").toEqual(stood);
+    expect(await listTop(page), "the list's offset, under the mouse at rest").toBe(top);
+    await expect(list, "its newest message is out of sight, and the list says so").not.toHaveAttribute("data-at-end");
+    expect(await shortOfEnd(page), "short of its end by what the panel took").toBeGreaterThan(SLACK_PX);
+    // The mouse moves within the list: nothing. It leaves the list: the list goes to its end.
+    await page.mouse.move(high.x + 40, high.y + 2);
+    await page.waitForTimeout(HELD_MS);
+    expect(await listTop(page), "the list's offset, after a move within the list").toBe(top);
+    await page.mouse.move(away.x, away.y);
+    await expect(list, "the list, once the mouse has left it").toHaveAttribute("data-at-end", "true", { timeout: ACT_WAIT_MS });
+    expect(await shortOfEnd(page), "at its end").toBeLessThanOrEqual(SLACK_PX);
+    expect(await listTop(page), "further down than it stood").toBeGreaterThan(top + SLACK_PX);
+
+    // Answered elsewhere, the mouse at rest high in the list again: the panel loses its options, and the list keeps its place over a gap.
+    const again = await highOnAMessage(page);
+    await page.mouse.move(again.x, again.y);
+    const stoodAgain = await under(page, again), topAgain = await listTop(page);
+    stage.say([poll(true)]);
+    await stage.sync();
+    await rests(page, again);
+    stage.give();
+    await expect(panel, "the panel says that the question is resolved").toHaveAttribute("data-bar", "resolved", { timeout: ACT_WAIT_MS });
+    expect((await box(bottom)).y, "the bottom's top, the options gone: more of the list shows").toBeGreaterThan(taller.y + SLACK_PX);
+    await page.waitForTimeout(HELD_MS);
+    expect(await under(page, again), "what stands under the mouse, in a list of which more came to show").toEqual(stoodAgain);
+    expect(Math.abs(await listTop(page) - topAgain), "the list's offset, under the mouse at rest").toBeLessThan(STILL_PX);
+    await page.mouse.move(away.x, away.y);
+    await expect.poll(async () => (await listTop(page)) < topAgain - SLACK_PX && (await shortOfEnd(page)) <= SLACK_PX,
+      { message: "the list at the end of what it draws, the room let go, once the mouse has left it", timeout: ACT_WAIT_MS }).toBe(true);
+    await expect(list).toHaveAttribute("data-at-end", "true");
+  } finally {
+    await stage.end();
+  }
+});
+
+// CC-213, away from the list's end: a list John wheeled back is left where he reads, as it ever was, under the mouse
+// and once it has left. The precondition is asserted: the list scrolls, and does not stand at its end.
+test("aPanelLeavesAListThatJohnWheeledBackWhereHeReadsUnderAMouseAtRestAndAfter", async ({ fresh }, info) => {
+  test.skip(info.project.name.endsWith("-phone"), "the desktop projects: a mouse");
+  test.setTimeout(RESTS_TEST_MS);
+  const { page, stage, poll } = await inTheChat(fresh, true);
+  const list = page.getByTestId("chat-list");
+  try {
+    await wheel(page, -WHEELED_BACK_PX);
+    await page.waitForTimeout(AFTER_A_SCROLL_MS);
+    const top = await listTop(page);
+    expect(top, "the list is scrolled").toBeGreaterThan(0);
+    await expect(list, "and does not stand at its end").not.toHaveAttribute("data-at-end");
+    expect(await shortOfEnd(page), "nor near it").toBeGreaterThan(WHEELED_BACK_PX / 2);
+    const lists = await box(list), high = await highOnAMessage(page);
+    await page.mouse.move(high.x, high.y);
+    const stood = await under(page, high);
+    stage.say([poll(false)]);
+    await stage.sync();
+    await rests(page, high);
+    stage.give();
+    await expect(pinnedOf(page, POLL), "the panel, with the mouse at rest far over it").toBeVisible({ timeout: ACT_WAIT_MS });
+    await page.waitForTimeout(HELD_MS);
+    expect(await under(page, high), "what stands under the mouse, in a list away from its end").toEqual(stood);
+    expect(await listTop(page), "the list's offset, under the mouse at rest").toBe(top);
+    await page.mouse.move(high.x, lists.y / 2);
+    await page.waitForTimeout(HELD_MS);
+    expect(await listTop(page), "the list's offset, once the mouse has left: where he reads").toBe(top);
+    await expect(list).not.toHaveAttribute("data-at-end");
+  } finally {
+    await stage.end();
+  }
+});
+
+// CC-213, a message that joins. The chat is long and stands at its end; the mouse rests high in the list. A message of
+// the agent's joins by hera's word, an event of the page's own sync: it is in the document, under what shows, the list
+// is not taken to it, and what stands under the mouse is what stood there. The chat has no pill of its own: that the
+// list no longer says `data-at-end` is its sign that a message joined out of sight. The mouse leaves the list: the list
+// goes to its end, the message in sight.
+test("aMessageThatJoinsLeavesAListAtItsEndAsItIsUnderAMouseAtRestUntilTheMouseHasLeftIt", async ({ fresh }, info) => {
+  test.skip(info.project.name.endsWith("-phone"), "the desktop projects: a mouse");
+  test.setTimeout(RESTS_TEST_MS);
+  const { page, stage, id } = await inTheChat(fresh, true);
+  const list = page.getByTestId("chat-list"), joined = page.locator('[data-message-id="' + JOINS + '"]');
+  try {
+    const lists = await box(list), high = await highOnAMessage(page);
+    await page.mouse.move(high.x, high.y);
+    const stood = await under(page, high), top = await listTop(page);
+    expect(await shortOfEnd(page), "the list at its end").toBeLessThanOrEqual(SLACK_PX);
+    stage.say([], [joining(id, "A message that joins under the mouse, " + info.project.name + ".")]);
+    await stage.sync();
+    await rests(page, high);
+    stage.give();
+    await expect(joined, "the message joins the list").toHaveCount(1, { timeout: ACT_WAIT_MS });
+    await page.waitForTimeout(HELD_MS);
+    expect(await under(page, high), "what stands under the mouse, in a list at its end").toEqual(stood);
+    expect(await listTop(page), "the list's offset, under the mouse at rest").toBe(top);
+    await expect(list, "the message joined under what shows, and the list says so").not.toHaveAttribute("data-at-end");
+    const foot = lists.y + lists.height;
+    expect((await box(joined)).y, "the message's top, at the foot of what shows or under it").toBeGreaterThan(foot - SLACK_PX - 1);
+    await page.mouse.move(high.x, lists.y / 2);
+    await expect(list, "the list, once the mouse has left it").toHaveAttribute("data-at-end", "true", { timeout: ACT_WAIT_MS });
+    expect(await shortOfEnd(page), "at its end").toBeLessThanOrEqual(SLACK_PX);
+    const joinedAt = await box(joined);
+    expect(joinedAt.y + joinedAt.height, "the message's foot, in sight").toBeLessThanOrEqual(foot + 1);
   } finally {
     await stage.end();
   }

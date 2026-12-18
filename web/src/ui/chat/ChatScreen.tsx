@@ -36,7 +36,11 @@
 //   earlier messages when John scrolls near the top; draws whether the list
 //   stands at its end as the adapter last said of this record; and takes the
 //   list to its end at John's own acts, his focus in the composer, a send, a
-//   chip and Send again, through the adapter (S7.2);
+//   chip and Send again, through the adapter (S7.2). And it tells the record
+//   what else is his own, which no mouse at rest on the list holds back
+//   (CC-213; the record's `his`): each key he types in the composer, each
+//   key the chat takes, and each drawing in which a write of the bottom's or
+//   of the list's is on its way, and the first after it;
 // - the list's write controls (chat/listControls.ts): which of Undo and Send
 //   again stands under a message, and whether they wait, asked in each
 //   drawing; every write the list starts is begun through that record, inside
@@ -509,6 +513,12 @@ export function ChatScreen(props: ChatScreenProps): VNode {
   // John's own quick replies in this drawing, as core gives them of his list, and of whether a pinned panel offers options.
   void signalOf(writes.changes).value;
   const sending = writes.busy;
+  // A write of his is on its way, the bottom's or the list's, or was at the drawing before: what this drawing brings to
+  // the list is his own, the message he sent among it, and no mouse at rest on the list holds it back (scroll.ts, `his`).
+  const writesOut = sending || (offered.waits && !offered.settles);
+  const wroteOut = useRef(false);
+  if (writesOut || wroteOut.current) list.his();
+  wroteOut.current = writesOut;
   const ownList = signalOf(session.settings).value.quick_replies;
   const replies = view === null ? NO_REPLIES : ownReplies(view, offersOptions(questions), ownList, sending);
   // Another list of his, while the chat stands, is other words where the
@@ -756,7 +766,7 @@ export function ChatScreen(props: ChatScreenProps): VNode {
   // plain code's to say (chatKey of keys.ts), of what this drawing shows
   // under the composer and of what stands over the chat at the press.
   const listEl = useRef<HTMLDivElement>(null);
-  const onKey = (action: KeyAction): boolean => chatKey(action, { bottom: view?.bottom.type ?? null, over: over.kind() }, {
+  const keyed = (action: KeyAction): boolean => chatKey(action, { bottom: view?.bottom.type ?? null, over: over.kind() }, {
     send,
     sendAndNext,
     next: goOn,
@@ -784,6 +794,12 @@ export function ChatScreen(props: ChatScreenProps): VNode {
     },
     back: () => page.current.onBack(),
   });
+  // A key the chat took is his own, to the list (scroll.ts, `his`): what it changes is not held back by a mouse at rest there.
+  const onKey = (action: KeyAction): boolean => {
+    const took = keyed(action);
+    if (took) list.his();
+    return took;
+  };
   // The detail's taker finds this screen for as long as it stands, and
   // always its latest drawing's hands. What stands over the chat it reads
   // off core's record at each press, and whether the list has the focus off
@@ -824,6 +840,7 @@ export function ChatScreen(props: ChatScreenProps): VNode {
           pinned={<PinnedQuestions questions={parts.questions} sending={sending} hands={hands} inert={parts.inertQuestions} />}
           chips={parts.chips} leave={parts.leave} inert={parts.inert} composerRef={composer} composerWrapped={wrapped.value} tapWord={tapWord} onSend={send}
           onTyped={(text) => {
+            list.his();
             model.typed(text);
             return model.view.get().draft;
           }}

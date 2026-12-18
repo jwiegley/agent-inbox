@@ -22,7 +22,11 @@
 // listed anew, at which the list goes to its end (J226); then that the list
 // was drawn anew, at which the adapter keeps the place John reads at and
 // keeps a list at its end there. The rows the
-// adapter measures are the list's children that carry an entry's id. What
+// adapter measures are the list's children that carry an entry's id. The
+// adapter is handed whether this device has a pointer that rests at all, and
+// the room at the list's foot, the list's end, with the one write of its
+// height (viewport.ts): under a mouse at rest it holds the list where it
+// stands (CC-213). What
 // the adapter says, that John scrolled near the top, whether the list stands
 // at its end, and that a move left the rows elsewhere, goes to the screen as
 // its latest drawing has it; nothing here moves the list.
@@ -49,8 +53,10 @@ import { entryId } from "../../core/chat/entries";
 import type { ChatEntry } from "../../core/chat/entries";
 import type { RowControls } from "../../core/chat/listControls";
 import type { ChatList } from "../../core/chat/scroll";
+import { pointerCanRest } from "../../ports";
 import type { Busy } from "../look/Button";
 import { flag } from "../side/SessionRow";
+import { setHeld } from "../viewport";
 import { FirstListed, attachListScroll, rowBoxes } from "./listScroll";
 import type { ListScroll } from "./listScroll";
 import { Message } from "./Message";
@@ -154,6 +160,12 @@ export function MessageList(props: MessageListProps): VNode {
       onNearTop: () => latest.current.onNearTop(),
       onStanding: (atEnd) => latest.current.onStanding(atEnd),
       onMoved: () => latest.current.onMoved(),
+      canRest: pointerCanRest(),
+      hold: (px) => {
+        const room = el.querySelector<HTMLElement>(":scope > .chat-end");
+        if (room !== null) setHeld(px, room);
+      },
+      isRoom: (part) => part.classList.contains("chat-end"),
     });
     held.current = made;
     return () => {

@@ -1,6 +1,6 @@
 // Where a chat's list stands, and what brings its end into sight (the system
 // design's S7.2; the design, section 8; the chat plan's Review Focus 4): the
-// native rule, the browser's rule around it, and the place kept. Three
+// native rule, the browser's rule around it, and the place kept. Four
 // groups, each named for where its tests come from.
 //
 // The first is ChatScrollTests.swift, its 21 tests on `ChatScroll`, those of
@@ -18,9 +18,16 @@
 // Send again: John's own act ends his scroll, and the browser's bound of the
 // offset, which a layout must prove, is no scroll of his.
 //
+// And a fourth, the pointer at rest (CC-213): while a mouse rests on the
+// list, nothing that hera brings moves it, the end it is left short of is
+// owed until the pointer has left, and what is John's own is never held.
+//
 // Time is the test's clock, moved by hand; nothing here sleeps.
 import { beforeEach, describe, expect, it } from "vitest";
-import { BOUND_WITHIN_PX, ChatList, ChatScroll, EARLIER_AT_PX, SLACK_PX, USER_SCROLL_QUIET_MS, anchorOf, boundBy, endOffset, keepPlace, standsAtEnd } from "../../../src/core/chat/scroll";
+import { HIS_MS } from "../../../src/core/chat/ground";
+import {
+  BOUND_WITHIN_PX, ChatList, ChatScroll, EARLIER_AT_PX, ROOM_SLACK_PX, SLACK_PX, USER_SCROLL_QUIET_MS, anchorOf, boundBy, endOffset, keepPlace, roomFor, standsAtEnd,
+} from "../../../src/core/chat/scroll";
 import type { Measure, RowBox, ScrollInput } from "../../../src/core/chat/scroll";
 import { TestClock } from "../../support/clock";
 
@@ -960,5 +967,220 @@ describe("this client's own", () => {
     // What changed lies below what he reads: nothing to assign.
     const below = [{ id: "a", top: 0, bottom: 300 }, { id: "b", top: 300, bottom: 700 }, { id: "c", top: 700, bottom: 1400 }, { id: "d", top: 1400, bottom: 1500 }];
     expect(keepPlace(anchor, below, 750)).toBeNull();
+  });
+});
+
+describe("the pointer at rest (CC-213)", () => {
+  // A list at its end, opened longer ago than his own time lasts, on which a mouse has come to rest.
+  async function restedAtEnd(): Promise<ChatList> {
+    const list = listAtEnd();
+    await clock.advance(HIS_MS);
+    list.rests(true);
+    return list;
+  }
+
+  it("hisOwnTimeIsTheBottomsAndAPointerHoldsOnlyOnceItHasPassed", async () => {
+    expect(HIS_MS).toBe(300);
+    const list = listAtEnd();
+    expect(list.holds).toBe(false);                                  // no pointer rests on it
+    list.rests(true);
+    expect(list.holds).toBe(false);                                  // the opening is his own, and fresh
+    await clock.advance(HIS_MS - 1);
+    expect(list.holds).toBe(false);
+    await clock.advance(1);
+    expect(list.holds).toBe(true);
+    list.rests(false);
+    expect(list.holds).toBe(false);
+  });
+
+  // The three things hera brings to a list at its end, each under a mouse at
+  // rest: no move is answered, the list is kept as one that stands at its
+  // end, and that end is owed.
+  it("aMessageThatJoinsUnderAPointerAtRestLeavesTheListWhereItIs", async () => {
+    const list = await restedAtEnd();
+    expect(list.laidOut(at(1400, 2100, 600, 13))).toBeNull();
+    expect([list.standsAtEnd, list.owes]).toEqual([true, true]);
+    expect(list.laidOut(at(1400, 2230, 600, 14))).toBeNull();        // and a second one
+    expect([list.standsAtEnd, list.owes]).toEqual([true, true]);
+  });
+
+  it("aQuestionPinnedUnderAPointerAtRestLeavesTheListWhereItIs", async () => {
+    const list = await restedAtEnd();
+    expect(list.laidOut(at(1400, 2000, 460))).toBeNull();            // the panel takes 140 of what showed
+    expect([list.standsAtEnd, list.owes]).toEqual([true, true]);
+  });
+
+  it("aDeliveryLineThatChangesUnderAPointerAtRestLeavesTheListWhereItIs", async () => {
+    const list = await restedAtEnd();
+    expect(list.laidOut(at(1400, 2024))).toBeNull();                 // a line comes under his last message
+    expect([list.standsAtEnd, list.owes]).toEqual([true, true]);
+    // The line goes, and another with it: the adapter kept the offset, over the room at the list's foot, and the list stands past its end.
+    expect(list.laidOut(at(1400, 1976))).toBeNull();
+    expect([list.standsAtEnd, list.owes]).toEqual([true, true]);
+    // What is within the slack of the end is at it, and owes nothing.
+    expect(list.laidOut(at(1400, 2000 + SLACK_PX))).toBeNull();
+    expect([list.standsAtEnd, list.owes]).toEqual([true, false]);
+  });
+
+  // The pointer leaves the list: the screen lays the list out again, with
+  // nothing changed, and the end that is owed is answered, once.
+  it("thePointersLeavingBringsTheListToItsEnd", async () => {
+    const list = await restedAtEnd();
+    expect(list.laidOut(at(1400, 2100, 600, 13))).toBeNull();
+    await clock.advance(60_000);
+    expect(list.laidOut(at(1400, 2100, 600, 13))).toBeNull();        // a drawing that changed nothing, the pointer still at rest
+    list.rests(false);
+    expect(list.laidOut(at(1400, 2100, 600, 13))).toEqual({ type: "end" });
+    list.applied(1500, at(1500, 2100, 600, 13));
+    expect([list.standsAtEnd, list.owes]).toEqual([true, false]);
+    expect(list.scrolled(at(1500, 2100, 600, 13))).toBe("own");
+    expect(list.laidOut(at(1500, 2100, 600, 13))).toBeNull();        // answered once
+    expect(list.laidOut(at(1500, 2200, 600, 14))).toEqual({ type: "end" });   // and followed again, no pointer at rest
+  });
+
+  // A list left past its end, over the room its adapter held, is brought back to it as the pointer leaves.
+  it("thePointersLeavingBringsAListPastItsEndBackToIt", async () => {
+    const list = await restedAtEnd();
+    expect(list.laidOut(at(1400, 2000, 740))).toBeNull();            // a panel went: 140 more of the list shows
+    expect(list.owes).toBe(true);
+    list.rests(false);
+    expect(list.laidOut(at(1400, 2000, 740))).toEqual({ type: "end" });
+  });
+
+  // A move of the pointer within the list is no leaving: the screen says again that it rests, and nothing is answered.
+  it("aPointerThatRestsStillHoldsWhatIsOwed", async () => {
+    const list = await restedAtEnd();
+    expect(list.laidOut(at(1400, 2100, 600, 13))).toBeNull();
+    list.rests(true);
+    expect(list.laidOut(at(1400, 2100, 600, 13))).toBeNull();
+    expect([list.holds, list.owes]).toEqual([true, true]);
+  });
+
+  // His own act: the list goes to its end at once, under the pointer at rest,
+  // and what the act brings in his own time is followed; after it the
+  // pointer holds again.
+  it("hisOwnActBringsTheListToItsEndAtOnceAndWhatItBringsIsFollowed", async () => {
+    const list = await restedAtEnd();
+    expect(list.laidOut(at(1400, 2100, 600, 13))).toBeNull();
+    expect(list.act()).toEqual({ type: "end" });
+    expect(list.holds).toBe(false);
+    list.applied(1500, at(1500, 2100, 600, 13));
+    expect(list.owes).toBe(false);
+    await clock.advance(HIS_MS - 1);
+    expect(list.laidOut(at(1500, 2190, 600, 14))).toEqual({ type: "end" });   // the message he sent joins: followed
+    list.applied(1590, at(1590, 2190, 600, 14));
+    await clock.advance(1);
+    expect(list.holds).toBe(true);
+    expect(list.laidOut(at(1590, 2300, 600, 15))).toBeNull();        // the session's reply, by hera's word: held
+    expect(list.owes).toBe(true);
+  });
+
+  // The chat's opening is his own too: what is drawn in his own time after it is followed under a mouse that the chat came under.
+  it("theChatsOpeningIsHisOwnUnderAPointerAtRest", async () => {
+    const list = new ChatList(clock.now);
+    list.rests(true);
+    expect(list.open(at(0, 0, 600, 0))).toBeNull();
+    await clock.advance(HIS_MS - 1);
+    expect(list.laidOut(at(0))).toEqual({ type: "end" });            // its entries are drawn
+    list.applied(1400, at(1400));
+    await clock.advance(1);
+    expect(list.laidOut(at(1400, 2000, 460))).toBeNull();            // a question pinned later is hera's
+    expect(list.owes).toBe(true);
+  });
+
+  // What the screen says is his own (`his`): a key he typed, a write of his
+  // on its way. The end that is owed is answered by the next layout, though
+  // it changes nothing, and what changes in his own time is followed.
+  it("whatTheScreenSaysIsHisOwnIsNotHeldAndBringsTheEndThatIsOwed", async () => {
+    const list = await restedAtEnd();
+    expect(list.laidOut(at(1400, 2100, 600, 13))).toBeNull();
+    list.his();
+    expect(list.holds).toBe(false);
+    expect(list.laidOut(at(1400, 2100, 600, 13))).toEqual({ type: "end" });
+    list.applied(1500, at(1500, 2100, 600, 13));
+    expect(list.laidOut(at(1500, 2100, 570, 13))).toEqual({ type: "end" });   // the composer grows a row under his typing
+    list.applied(1530, at(1530, 2100, 570, 13));
+    await clock.advance(HIS_MS);
+    expect(list.holds).toBe(true);
+    expect(list.laidOut(at(1530, 2200, 570, 14))).toBeNull();
+  });
+
+  // A list John scrolled back is left where he reads, as before, and owes nothing when the pointer leaves.
+  it("aListScrolledBackUnderAPointerAtRestIsLeftWhereHeReadsAndOwesNothing", async () => {
+    const list = await restedAtEnd();
+    list.input("wheel");
+    expect(list.scrolled(at(600))).toBe("johns");
+    await clock.advance(USER_SCROLL_QUIET_MS);
+    expect(list.laidOut(at(600, 2100, 600, 13))).toBeNull();
+    expect(list.laidOut(at(600, 2100, 460, 13))).toBeNull();
+    expect([list.standsAtEnd, list.owes]).toEqual([false, false]);
+    list.rests(false);
+    expect(list.laidOut(at(600, 2100, 460, 13))).toBeNull();
+    expect([list.standsAtEnd, list.owes]).toEqual([false, false]);
+  });
+
+  // A scroll of his while the end is owed puts the list where he reads: nothing is owed any more. And one that ends at
+  // the list's end is kept there, under the pointer that still rests, by nothing but his scroll.
+  it("aScrollOfJohnsWhileTheEndIsOwedStandsWhereHePutIt", async () => {
+    const list = await restedAtEnd();
+    expect(list.laidOut(at(1400, 2100, 600, 13))).toBeNull();
+    list.input("wheel");
+    expect(list.scrolled(at(1450, 2100, 600, 13))).toBe("johns");
+    expect([list.standsAtEnd, list.owes]).toEqual([false, false]);
+    list.rests(false);
+    await clock.advance(USER_SCROLL_QUIET_MS);
+    expect(list.laidOut(at(1450, 2100, 600, 13))).toBeNull();
+    list.rests(true);
+    list.input("wheel");
+    expect(list.scrolled(at(1500, 2100, 600, 13))).toBe("johns");
+    expect([list.standsAtEnd, list.owes]).toEqual([true, false]);
+    await clock.advance(USER_SCROLL_QUIET_MS);
+    expect(list.laidOut(at(1500, 2200, 600, 14))).toBeNull();        // what joins next is held again
+    expect(list.owes).toBe(true);
+  });
+
+  // The pointer leaves while he still scrolls: no move is answered then, and his scroll's own event says where the list stands.
+  it("aPointerThatLeavesWhileHeScrollsBringsNoMove", async () => {
+    const list = await restedAtEnd();
+    expect(list.laidOut(at(1400, 2100, 600, 13))).toBeNull();
+    list.input("wheel");
+    list.rests(false);
+    expect(list.laidOut(at(1400, 2100, 600, 13))).toBeNull();
+    expect(list.scrolled(at(1380, 2100, 600, 13))).toBe("johns");
+    await clock.advance(USER_SCROLL_QUIET_MS);
+    expect(list.laidOut(at(1380, 2100, 600, 13))).toBeNull();
+    expect([list.standsAtEnd, list.owes]).toEqual([false, false]);
+  });
+
+  // With no layout judged under a pointer at rest, nothing is owed, whatever the measures say: no move is kept for later but that one.
+  it("nothingIsOwedThatNoPointerHeld", () => {
+    const list = listAtEnd();
+    expect(list.laidOut(at(1400, 2100, 600, 13))).toEqual({ type: "end" });
+    expect(list.owes).toBe(false);
+    expect(list.laidOut(at(1400, 2100, 600, 13))).toBeNull();        // the move was not made: it is not asked for again
+  });
+
+  // The number of the room that the list's adapter holds at its foot: what the list lacks under what shows of it at its
+  // offset, in whole pixels, and a pixel over; nothing for a list that reaches the foot of what shows, and nothing at the
+  // list's top, where no list is brought back.
+  it("theRoomIsWhatTheListLacksAtItsOffsetAndAPixelOver", () => {
+    expect(ROOM_SLACK_PX).toBe(1);
+    expect([roomFor(at(1420, 2020, 700)), roomFor(at(1420, 2020, 600)), roomFor(at(1420, 2019.5, 600)), roomFor(at(1400, 2020, 600)), roomFor(at(0, 300, 600))])
+      .toEqual([101, 0, 2, 0, 0]);
+  });
+
+  // A clock that was set back forgets his act: the pointer holds at once, and never longer than its time.
+  it("aClockSetBackForgetsHisAct", () => {
+    let now = clock.now();
+    const list = new ChatList(() => now);
+    list.open(at(0));
+    list.applied(1400, at(1400));
+    list.rests(true);
+    list.his();
+    expect(list.holds).toBe(false);
+    now -= 60_000;
+    expect(list.holds).toBe(true);
+    now += 60_000;
+    expect(list.holds).toBe(true);
   });
 });

@@ -25,9 +25,19 @@
 //   for as long as that pointer is down, so a lift that was never heard
 //   would hold the list for good; and a pointer still down when the list's
 //   element goes is told as lifted then.
+// - A mouse on the list (CC-213): one that moves over it, comes down on it,
+//   or comes to stand over it with no move of its own, as an engine tells
+//   when what covered the list has gone, rests on it; one that leaves it,
+//   for another part of the page, for what is laid over the list or for
+//   none, rests on it no more. Only a mouse does, and only on a device with
+//   a pointer that rests (`canRest`): a finger and a pen rest nowhere. The
+//   rule is told of each, and the list is laid out again as the mouse
+//   leaves, which brings the end that is owed. A move within the list
+//   tells the rule nothing new.
 //
 // The measure is the list's own numbers: how many entries it draws, the
-// height of all it draws, the height that shows, and its offset. A row is an
+// height of all it draws, less the room held at its foot, the height that
+// shows, and its offset. A row is an
 // entry's element, found by the id it carries, and its box is where that
 // element stands in the list's content.
 //
@@ -46,9 +56,29 @@
 // under his finger. Then the rule is asked whether a list at its end is to
 // be brought to its end again.
 //
+// Under a mouse at rest (the rule's `holds`) the place is kept of every
+// list, one that stands at its end among them, and the rule answers no
+// move: what joins, and a bottom that grows, leave each row where it stood
+// with nothing assigned. Where more of the list comes to show, or what it
+// draws shrinks, a browser brings back an offset that lies beyond the
+// list's new end, in the layout itself, and every row stands lower. That is
+// undone before the page is painted: the room at the list's foot, the
+// element that is its end (`hold`; chat.css, `.chat-end`), is made as tall
+// as the list lacks at the offset it had (`roomFor`), and the offset is put
+// back, by the one assignment. The list then stands past its end, over a
+// gap, and the rule owes its end. The room never grows but so: after every
+// step it is made no more than the list lacks where it stands, so that what
+// joins takes its place and a scroll of John's back up the list lets it go
+// unseen; a move to the list's end lets it go first; and so does the first
+// step after the mouse has left, which the rule is told as a move of the
+// screen's own where the browser then bounds the offset. The observer does
+// not watch the room (`isRoom`): its height is this file's to write.
+//
 // The screen is told where the list stands after every step
-// (`onStanding`), and of each step that left the list's rows elsewhere on
-// screen or changed its box (`onMoved`), once for the step. Every step ends
+// (`onStanding`): at its end, but for a list whose end is owed under a mouse
+// at rest and whose newest entry is out of sight. And it is told of each
+// step that left the list's rows elsewhere on screen or changed its box
+// (`onMoved`), once for the step. Every step ends
 // with a measure of where the rows stand, the height that shows and each
 // row's top under the top of what shows, and core says of that measure and
 // the one before whether the rows moved (`placesMoved` of
@@ -64,7 +94,7 @@
 // the rule takes for a scroll of John's, is told all the same.
 import { SAME_PLACE_PX, changed, placesMoved } from "../../core/chat/listControls";
 import type { Places } from "../../core/chat/listControls";
-import { EARLIER_AT_PX, anchorOf, keepPlace } from "../../core/chat/scroll";
+import { EARLIER_AT_PX, anchorOf, keepPlace, roomFor, standsAtEnd } from "../../core/chat/scroll";
 import type { Anchor, ChatList, Measure, Move, RowBox } from "../../core/chat/scroll";
 
 // The list's scroll, as its screen uses it.
@@ -75,7 +105,7 @@ export interface ListScroll {
   acted(): void;
   // The list was drawn anew, or the browser found a size changed: the place is kept, and a list at its end is kept there.
   committed(): void;
-  // The list's element goes: every listener and the observer with it, and a pointer held on it is held no longer.
+  // The list's element goes: every listener and the observer with it, a pointer held on it is held no longer, and no mouse rests on it.
   dispose(): void;
 }
 
@@ -89,6 +119,12 @@ export interface ListScrollHands {
   onStanding: (atEnd: boolean) => void;
   // A step left the list's rows elsewhere on screen than they stood, or changed the list's box.
   onMoved: () => void;
+  // Whether a pointer can rest on this device's page at all (ports.ts, `pointerCanRest`).
+  canRest: boolean;
+  // Makes the room at the list's foot `px` pixels tall, over the end's own height.
+  hold: (px: number) => void;
+  // Whether `part`, a child of the list, is that room.
+  isRoom: (part: Element) => boolean;
 }
 
 // The attribute by which an entry's element says which entry it is: its message's id.
@@ -143,8 +179,19 @@ export function attachListScroll(el: HTMLElement, list: ChatList, p: ListScrollH
   let anchor: Anchor | null = null;
   // Where the rows stood at the end of the last step; null before the first.
   let kept: Places | null = null;
+  // How tall the room at the list's foot is held, in pixels.
+  let room = 0;
+  // Whether a mouse rests on the list, as the rule was last told.
+  let resting = false;
 
-  const measure = (rows: readonly RowBox[]): Measure => ({ listed: rows.length, contentHeight: el.scrollHeight, visibleHeight: el.clientHeight, offset: el.scrollTop });
+  const measure = (rows: readonly RowBox[]): Measure => ({ listed: rows.length, contentHeight: el.scrollHeight - room, visibleHeight: el.clientHeight, offset: el.scrollTop });
+
+  // The room is made `px` tall, where it is not.
+  const hold = (px: number): void => {
+    if (px === room) return;
+    room = px;
+    p.hold(px);
+  };
 
   // The one assignment: the offset, at once; then the rule is told what the list reads back.
   const put = (top: number, rows: readonly RowBox[]): void => {
@@ -152,15 +199,17 @@ export function attachListScroll(el: HTMLElement, list: ChatList, p: ListScrollH
     list.applied(el.scrollTop, measure(rows));
   };
 
-  // Makes `move`, where there is one: to the list's end.
+  // Makes `move`, where there is one: to the list's end, the room let go first.
   const make = (move: Move | null, rows: readonly RowBox[]): void => {
-    if (move !== null) put(el.scrollHeight - el.clientHeight, rows);
+    if (move === null) return;
+    hold(0);
+    put(el.scrollHeight - el.clientHeight, rows);
   };
 
   // Where the rows stand now: the height of the list that shows, the height of all it draws, and each row's top under the top of what shows.
   const places = (rows: readonly RowBox[]): Places => {
     const offset = el.scrollTop;
-    return { height: el.clientHeight, contentHeight: el.scrollHeight, rows: new Map(rows.map((row) => [row.id, row.top - offset])) };
+    return { height: el.clientHeight, contentHeight: el.scrollHeight - room, rows: new Map(rows.map((row) => [row.id, row.top - offset])) };
   };
 
   // The end of every step: the place is taken again; the screen is told,
@@ -168,12 +217,14 @@ export function attachListScroll(el: HTMLElement, list: ChatList, p: ListScrollH
   // scroll of John's (`johns`), that a size of the list changed under it;
   // and the screen is told where the list stands.
   const settled = (rows: readonly RowBox[], johns: boolean): void => {
+    if (room > 0) hold(Math.min(room, roomFor(measure(rows))));
     anchor = anchorOf(rows, el.scrollTop);
     const now = places(rows);
     const moved = johns ? changed(kept, now) : placesMoved(kept, now);
     kept = now;
     if (moved) p.onMoved();
-    p.onStanding(list.standsAtEnd);
+    // A list whose end is owed and out of sight does not stand at its end, to the screen; one left past its end shows its newest entry, and does.
+    p.onStanding(list.standsAtEnd && !(list.owes && !standsAtEnd(measure(rows))));
   };
 
   // The list's parts that the observer watches, as they come and go.
@@ -186,14 +237,25 @@ export function attachListScroll(el: HTMLElement, list: ChatList, p: ListScrollH
       watched.delete(part);
     }
     for (const part of parts) {
-      if (watched.has(part)) continue;
+      if (watched.has(part) || p.isRoom(part)) continue;
       observer.observe(part);
       watched.add(part);
     }
     const rows = p.rows();
-    if (!list.standsAtEnd) {
+    // No mouse rests on the list: a room held under one is let go, and the rule is told where the browser then left the offset.
+    if (!resting && room > 0) {
+      const was = el.scrollTop;
+      hold(0);
+      if (el.scrollTop !== was) list.applied(el.scrollTop, measure(rows));
+    }
+    const holds = list.holds;
+    if (!list.standsAtEnd || holds) {
       const kept = keepPlace(anchor, rows, el.scrollTop);
-      if (kept !== null && Math.abs(kept - el.scrollTop) >= SAME_PLACE_PX) put(kept, rows);
+      if (kept !== null && Math.abs(kept - el.scrollTop) >= SAME_PLACE_PX) {
+        // Under a mouse at rest the list is given the room to stand where it stood.
+        if (holds) hold(Math.max(room, roomFor({ ...measure(rows), offset: kept })));
+        put(kept, rows);
+      }
     }
     make(list.laidOut(measure(rows)), rows);
     settled(rows, false);
@@ -233,7 +295,21 @@ export function attachListScroll(el: HTMLElement, list: ChatList, p: ListScrollH
   function onPointerMove(event: PointerEvent): void {
     if (event.pointerId === held && event.buttons === 0) lifted();
   }
+  // A mouse seen on the list rests on it, on a device with a pointer that rests.
+  const onRest = (event: PointerEvent): void => {
+    if (resting || !p.canRest || event.pointerType !== "mouse") return;
+    resting = true;
+    list.rests(true);
+  };
+  // The mouse left the list: it rests there no more, and the list is laid out again, for the end that is owed.
+  const onLeave = (event: PointerEvent): void => {
+    if (!resting || event.pointerType !== "mouse") return;
+    resting = false;
+    list.rests(false);
+    committed();
+  };
   const onPointerDown = (event: PointerEvent): void => {
+    onRest(event);
     if (event.target !== el) return;
     if (held === null) {
       doc.addEventListener("pointerup", onPointerUp, PASSIVE);
@@ -254,6 +330,9 @@ export function attachListScroll(el: HTMLElement, list: ChatList, p: ListScrollH
   el.addEventListener("touchend", onTouchEnd, PASSIVE);
   el.addEventListener("touchcancel", onTouchEnd, PASSIVE);
   el.addEventListener("pointerdown", onPointerDown, PASSIVE);
+  el.addEventListener("pointermove", onRest, PASSIVE);
+  el.addEventListener("pointerover", onRest, PASSIVE);
+  el.addEventListener("pointerleave", onLeave, PASSIVE);
   el.addEventListener("keydown", onKeyDown, PASSIVE);
 
   return {
@@ -276,8 +355,13 @@ export function attachListScroll(el: HTMLElement, list: ChatList, p: ListScrollH
       el.removeEventListener("touchend", onTouchEnd);
       el.removeEventListener("touchcancel", onTouchEnd);
       el.removeEventListener("pointerdown", onPointerDown);
+      el.removeEventListener("pointermove", onRest);
+      el.removeEventListener("pointerover", onRest);
+      el.removeEventListener("pointerleave", onLeave);
       el.removeEventListener("keydown", onKeyDown);
       lifted();
+      if (resting) list.rests(false);
+      resting = false;
       observer.disconnect();
       watched.clear();
     },
