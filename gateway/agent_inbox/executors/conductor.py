@@ -186,13 +186,16 @@ so no reply was ever matched to the send, and John's message read `Sent; no repl
 `Held: no reply yet; check the session` after it. Where the gateway reads the session's own record, the poll now
 knows such a turn (`Reply.erred`, `_own_poll`): its last message of the assistant's is a Pi message whose
 `stopReason` is `error`, or a line that Claude Code flags `isApiErrorMessage`, and the turn said nothing after John's
-prompt. The row then ends `held`, as one held for want of a reply does, and John's message reads `Sent; the session's
-turn ended in an error`, with ` (HTTP {status})` after it where the record gave the status in a field known to hold
-one (`_error_of`), and nothing else of the error or of the session, ever. It is logged, `conductor.turn_error`, with
-the send's id and that status. The row is read on as a row held for want of a reply is, every five minutes for a
-day: a request that the session makes again and that is answered is the reply, and wins. Words win too: a turn that
-said anything before its error has those words for its reply, by the rule of every reply. A send that is let go,
-its session gone from its host, keeps the line of its error. For a Positron session, and for a send whose chat the
+prompt. One such line is no error's here: the notice of a usage limit, known by the line's own `error` as C8.24's
+reader knows it (`readers.claudenative.LIMIT_ERROR`), whose words say when the session can go on and are the
+turn's reply, as they were (the coordinator's ruling of 2026-12-18). The row then ends `held`, as one held for want
+of a reply does, and John's message reads `Sent; the session's turn ended in an error`, with ` (HTTP {status})`
+after it where the record gave the status in a field known to hold one (`_error_of`), and nothing else of the error
+or of the session, ever. It is logged, `conductor.turn_error`, with the send's id and that status. The row is read
+on as a row held for want of a reply is, every five minutes for a day: a request that the session makes again and
+that is answered is the reply, and wins. Words win too: a turn that said anything before its error has those words
+for its reply, by the rule of every reply. A send that is let go, its session gone from its host, keeps the line
+of its error. For a Positron session, and for a send whose chat the
 store does not hold, no status is read from the record, kept in the row, said in the line or logged (`_plain`,
 `_error_line`): the fixed line alone. The copy's own read knows no such outcome, and neither does `session output`.
 """
@@ -225,6 +228,7 @@ from agent_inbox.model import blank_message
 from agent_inbox.notify.policy import arrive_again, level_of
 from agent_inbox.readers import forward
 from agent_inbox.readers.catalog import LIST_TIMEOUT_S, REMOTE_TIMEOUT_S, Session, is_positron
+from agent_inbox.readers.claudenative import LIMIT_ERROR
 from agent_inbox.readers.run import RunResult
 from agent_inbox.readers.scanstate import HERA
 from agent_inbox.readers.stewards import StewardFiles
@@ -742,7 +746,9 @@ MARK_HEX = 32
 # How a record says that a request of the turn ended in an error (CC-212). A Pi message's `stopReason`, with what
 # the provider's client said of the failure in its `errorMessage`; and the flag of the line that Claude Code
 # writes itself, of the model `<synthetic>`, once a request has failed for good, with the failure's HTTP status in
-# the line's `apiErrorStatus`.
+# the line's `apiErrorStatus`. But not the notice of a usage limit, which is such a line whose `error` is
+# LIMIT_ERROR, the one test by which the gateway knows a limit (`readers.claudenative._limit_of`; C8.24): its
+# words are the turn's reply, and neither they nor its status, 429 as any refusal for the rate is, tell it apart.
 _PI_ERRED = "error"
 _CLAUDE_ERRED, _CLAUDE_STATUS = "isApiErrorMessage", "apiErrorStatus"
 # A Pi message's `errorMessage` in the one form in which it names a status: as the providers' clients write an HTTP
@@ -761,16 +767,17 @@ def _error_of(tool: str | None, entry: dict, message: dict) -> tuple[bool, int |
     """Whether `entry`, an assistant's line of a session's own record with its `message`, is an error's, and the
     HTTP status that the record gives for it, None where it gives none (CC-212): a Pi message whose `stopReason`
     is `error`, its status the three digits that its `errorMessage` begins with (`_STATUS_FIRST`); a Claude line
-    that Claude Code flags `isApiErrorMessage`, its status the line's `apiErrorStatus`. A status is a failure's,
-    400 to 599 (`_http_error`). An `errorMessage` that is no text, or text in another form, gives none, and the
-    line is an error's all the same."""
+    that Claude Code flags `isApiErrorMessage`, its status the line's `apiErrorStatus`, unless its `error` is
+    LIMIT_ERROR, the notice of a usage limit, which is a message like any other here and its words the reply. A
+    status is a failure's, 400 to 599 (`_http_error`). An `errorMessage` that is no text, or text in another form,
+    gives none, and the line is an error's all the same."""
     if tool == "pi":
         if message.get("stopReason") != _PI_ERRED:
             return False, None
         words = message.get("errorMessage")
         first = _STATUS_FIRST.fullmatch(words) if isinstance(words, str) else None
         return True, None if first is None else _http_error(int(first.group(1)))
-    if tool != "claude" or entry.get(_CLAUDE_ERRED) is not True:
+    if tool != "claude" or entry.get(_CLAUDE_ERRED) is not True or entry.get("error") == LIMIT_ERROR:
         return False, None
     return True, _http_error(entry.get(_CLAUDE_STATUS))
 
@@ -816,7 +823,8 @@ def reply_of(lines: list, tool: str | None, text: str, after: str | None) -> tup
     A Claude message's blocks are a line each under one `message.id`: their words are one message's. A
     sidechain's lines, and every line that is neither a prompt, a message of the assistant's nor a tool's
     result, say nothing; a line that is no JSON is passed over. Nor are the words of a line that Claude Code
-    flags as an API error the session's: they are the program's own (`_error_of`; CC-212)."""
+    flags as an API error the session's: they are the program's own (`_error_of`; CC-212). The notice of a usage
+    limit is the one such line whose words are the reply, as they were."""
     return turn_of(lines, tool, text, after).found()
 
 

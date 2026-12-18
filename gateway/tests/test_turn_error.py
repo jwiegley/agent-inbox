@@ -8,7 +8,8 @@ prompt and its last message of the assistant's is an error's, a Pi message whose
 that Claude Code flags `isApiErrorMessage`. The send's row then ends `held`, and John's message reads `Sent; the
 session's turn ended in an error`, with the error's HTTP status after it where the record gives one in a field
 known to hold one, and nothing else of the error. A Positron session's line never says a status, and nothing of
-its error is kept, logged or sent.
+its error is kept, logged or sent. The notice of a usage limit is the one flagged line of Claude Code's that is no
+error's here: its words say when the session can go on, and stay the turn's reply.
 
 The entries are made by hand in the forms that the readers' own tests make them in (`tests/test_pinative.py`,
 `tests/test_claudenative.py`, `tests/test_limit_witness.py`); none is from a real record."""
@@ -22,6 +23,7 @@ from agent_inbox.executors import conductor
 from agent_inbox.executors.conductor import Reply, match_replies, reply_of, send, send_message, turn_of
 from agent_inbox.readers import forward
 from agent_inbox.readers.catalog import HostState
+from agent_inbox.readers.claudenative import LIMIT_ERROR
 from agent_inbox.receipts import new_receipt
 from agent_inbox.store import events_after, get_item, put_item, txn
 from agent_inbox.vocab import DELIVERY, line as vocab_line
@@ -114,6 +116,53 @@ def test_a_claude_line_flagged_as_an_api_error_ends_the_turn_in_an_error_and_its
     stopped = asst(said_block("All quiet."), "msg_1", stop="end_turn")
     stopped["message"]["stopReason"] = "error"
     assert turn("claude", stopped).erred() is False
+
+
+# The notice of a usage limit (the coordinator's ruling of 2026-12-18): the flagged line whose `error` is the
+# limit's, as C8.24's reader knows it (`readers.claudenative._limit_of`). Its words are made up in the notice's form.
+LIMIT_SAID = "You've hit your limit, which resets at 6pm (America/Los_Angeles)"
+
+
+def limit_notice(status=429, *, error=LIMIT_ERROR, said_as=LIMIT_SAID, **more):
+    return api_error(status, said_as=said_as, error=error, apiErrorType="rate_limit_error", **more)
+
+
+def test_the_notice_of_a_usage_limit_is_no_error_and_its_words_are_the_reply_as_before():
+    assert LIMIT_ERROR == "rate_limit"
+    read = turn("claude", limit_notice())
+    assert (read.found(), read.erred(), read.status, read.errors) == ((LIMIT_SAID, True), False, None, 0)
+    assert reply_of([json.dumps(prompt("Status?")), json.dumps(limit_notice())], "claude", "Status?", None) == (
+        LIMIT_SAID, True)
+    assert read.kept() == {"asked": True, "said": LIMIT_SAID, "over": True, "last": "5d9f6c1e-synthetic", "done": False}
+    # It is the last message that says anything, as any message is: after words of the turn's, and after an error
+    work = [asst(said_block("I will look."), "msg_2", stop="tool_use"), tool_use(), tool_result()]
+    assert turn("claude", *work, limit_notice()).found() == (LIMIT_SAID, True)
+    after = turn("claude", api_error(), limit_notice())
+    assert (after.found(), after.erred(), after.status, after.errors) == ((LIMIT_SAID, True), False, None, 1)
+
+
+@pytest.mark.parametrize("status", [429, 529, 200, "429", None, ABSENT])
+def test_the_limits_notice_is_known_by_its_error_field_whatever_its_status(status):
+    read = turn("claude", limit_notice(status))
+    assert (read.found(), read.erred(), read.status) == ((LIMIT_SAID, True), False, None)
+
+
+@pytest.mark.parametrize("error", ["authentication_failed", "server_error", "overloaded", "unknown", "rate_limited",
+                                   "RATE_LIMIT", " rate_limit", "", None, ["rate_limit"], {"type": "rate_limit"}, True])
+def test_a_flagged_line_of_another_error_is_an_errors_though_its_status_and_its_words_are_the_limits(error):
+    read = turn("claude", limit_notice(error=error))                # 429, and the notice's own words
+    assert (read.found(), read.erred(), read.status) == ((None, True), True, 429)
+    absent = limit_notice()
+    del absent["error"]
+    assert turn("claude", absent).erred() is True
+
+
+def test_a_line_that_is_not_flagged_and_a_pi_message_are_not_read_for_the_limits_field():
+    unflagged = turn("claude", limit_notice(flagged=False))         # a message like any other, as it ever was
+    assert (unflagged.found(), unflagged.erred()) == ((LIMIT_SAID, True), False)
+    pi = {**failed(f"429 {BODY}"), "error": LIMIT_ERROR}
+    pi["message"]["error"] = LIMIT_ERROR
+    assert (turn("pi", pi).erred(), turn("pi", pi).status) == (True, 429)
 
 
 @pytest.mark.parametrize("message, status", [
@@ -369,6 +418,35 @@ def test_while_the_session_is_listed_running_an_error_is_not_the_turns_end_and_t
     assert rows(ctx)[0]["state"] == "replied" and johns(ctx)[:2] == ("replied", None)
     assert [m["text"] for m in messages(ctx, CHAT) if m["from"] == "agent"] == ["All quiet."]
     assert turn_errors(caplog) == [] and "erred" not in json.loads(rows(ctx)[0]["baseline"])
+
+
+@pytest.mark.parametrize("positron", [False, True])
+def test_a_send_that_met_the_usage_limit_is_replied_with_the_notices_words_as_before(tmp_path, caplog, positron):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx, d, record, first = sent(tmp_path, tool="claude", **({"group": "Positron/builds"} if positron else {}))
+    record(first, limit_notice())
+    assert polled(ctx, 5) == 1                                       # at the first poll: the line says that it stopped
+    (row,) = rows(ctx)
+    assert row["state"] == "replied" and johns(ctx)[:2] == ("replied", None)
+    (reply,) = [m for m in messages(ctx, CHAT) if m["from"] == "agent"]
+    assert reply["text"] == LIMIT_SAID and row["reply_message_id"] == reply["message_id"]
+    assert turn_errors(caplog) == [] and not {"late", "erred"} & set(json.loads(row["baseline"]))
+    assert "reply" not in state_of(ctx) or "error" not in state_of(ctx)["reply"]
+    assert LIMIT_SAID not in row["baseline"] and LIMIT_SAID not in caplog.text    # its words: the chat's message alone
+    shown = [e["data"] for e in events_after(ctx.db, 0, 500) if e["type"] == "message" and e["data"]["from"] == "agent"]
+    assert [(m["withheld"], m["text"]) for m in shown] == [(positron, None if positron else LIMIT_SAID)]
+
+
+def test_the_same_refusal_under_another_error_takes_the_errors_line(tmp_path, caplog):
+    # The counterpart: 429 and the notice's own words, and an `error` that is not the limit's.
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx, d, record, first = sent(tmp_path, tool="claude")
+    record(first, limit_notice(error="server_error"))
+    assert polled(ctx, 5) == 0 and polled(ctx, 15, listed=12) == 0
+    assert rows(ctx)[0]["state"] == "held"
+    assert johns(ctx) == ("held_no_reply", "Sent; the session's turn ended in an error (HTTP 429)", False)
+    assert [m["from"] for m in messages(ctx, CHAT)] == ["john"] and LIMIT_SAID not in everything(ctx, caplog)
+    assert turn_errors(caplog) == [{"send": rows(ctx)[0]["send_id"], "status": 429}]
 
 
 def test_another_error_after_the_first_is_seen_anew(tmp_path, caplog):
