@@ -713,13 +713,13 @@ function firstOfItsFile(info: TestInfo): boolean {
 async function putBackAtAFilesStart(browser: BrowserType, info: TestInfo): Promise<void> {
   // Read as they are called: the files under support take their waits from this file.
   const { proseAsItBegan, proseStandsAsItBegan } = await import("./support/began");
+  const { openStream } = await import("./support/page");
   if (proseStandsAsItBegan()) return;
   const opened = await open(browser, info.project.use, "began", "block");
   try {
     const { page } = await pairIn(opened.context, uniqueName("began"));
-    await paced(page);
-    await page.goto("/stream");
-    await expect(page.getByTestId("freshness")).toHaveAttribute("data-state", "live", { timeout: LIVE_WAIT_MS });
+    // At the stream, live, under no hold: what the device writes there, a chat put down, takes effect at hera's next tick.
+    await openStream(page, 0);
     try {
       const back = await proseAsItBegan(page, BEGAN_WAIT_MS);
       console.log("fleet [" + info.project.name + "] " + back.join(" and ") + " put back as the fleet began, before " + info.titlePath[0]);

@@ -822,7 +822,9 @@ begins as it did before. hera's part is awaited on a device of the
 fixture's own (`proseAsItBegan` of `e2e/support/began.ts`): she has read a
 pass in which neither session asked, which is what makes a question asked
 in the same words a new asking to her, and her Inbox lists the two as the
-fleet began them. Each time the two are put back the run's output has a
+fleet began them. A chat of dev-positron's that stands in the list, as
+after its reply to an answer of his, is put down there by Done for now:
+nothing that session says by itself takes it out. Each time the two are put back the run's output has a
 line of it, `fleet [<project>] ... put back as the fleet began, before
 <the file>`; where hera does not come to list them so in 40 s the fixture
 fails nothing and the line says that instead, with what it read. Between
