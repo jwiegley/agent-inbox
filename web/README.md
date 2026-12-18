@@ -1264,6 +1264,17 @@ anything a second is made by Option-Tab, and a control counts as reached
 that either reached. It is for the desktop projects, and for a screen with
 nothing over it: every control behind a modal sheet is out of the
 keyboard's way while the sheet is open, and would be named.
+Firefox as Playwright drives it never comes round (CC-209): at a
+document's last stop Tab moves the focus nowhere, where a Firefox with a
+window hands it to the browser's own controls and then to the document's
+first stop; and it begins a round after the element that last held the
+focus, though that element has let it go. On a screen whose heading takes
+the focus as it opens, the review and every detail, a round so begun went
+down from the heading and named the navigation, the freshness line and the
+way back as never reached. So in Firefox alone the survey places an empty
+selection at the body's start before a round, which is where Firefox then
+begins: the round goes once down the document by Tab, ends at its guard,
+and misses what it never held. The other engines' rounds place none.
 
 The cases of the lines that pass over a pane (the parity pass's Task 17;
 below, "The waits a spec respects") read a page in one pass.
@@ -1327,6 +1338,7 @@ product is changed by either.
 | `aFaultIsRaisedWhileHeraIsHeard` | `provokeFault` refuses a page that was loaded before `armFaults`, by name; on a profile armed before its pairing, the freshness line's first part reads `This page stopped on an error. Reload it.` while the line's state is `live`, and the guard's `console` holds the page's one report of the fault, which the test takes out |
 | `aControlWithoutANameIsFound` | on the unpaired screen `unnamedControls` is empty and, in the desktop projects, `tabStops` misses nothing; a button planted with no text and no label is the one control `unnamedControls` names; named, and with a second button planted in a part that is `inert`, `tabStops` misses that second one alone and reached the first |
 | `aRoundOfTabIsAsLongAsItsListAndStillNamesTheControlItCannotReach` | the fix wave's Task 56 (the whole-branch review's E2b2), in the desktop projects: on the unpaired screen a list of 450 buttons is planted, more than the 400 presses a round once stopped at, with one button beside them in a part that is `inert`; `tabStops` reaches all 450, and the one control it names as missed is that button. Under the cap of 400, planted and put back, it failed in `webkit-desktop` with 399 of the 450 reached, and passed in `chromium-desktop`. The sweep itself, `tabReachesEveryControlOnEveryScreen` of `e2e/parity.spec.ts`, was seen to fail for a control Tab cannot reach, naming the stream's Filter and Select with their row made `inert` in `src/ui/stream/StreamScreen.tsx` and put back; and with 300 rows joined to the History's first page its round reached 608 stops and missed none, in `webkit-desktop` |
+| `aRoundOfTabBegunUnderAFocusedHeadingReachesWhatStandsBeforeIt` | CC-209, in the desktop projects: after the unpaired screen a button, a heading that takes the focus by script alone and a second button are planted, and the heading holds the focus as the survey begins; `tabStops` misses nothing and reached each button once. With the selection not placed for Firefox it fails in `firefox-desktop`, the screen's own controls and the first button named as never reached, and passes in the other desktop projects, which come round |
 | `theWorkersProfileKeepsTheHoldTheseTestsFound` | the fix wave's Task 57, the file's last test: the two tests above that answer under no hold (`anAnswerIsHeldBackAndThenLetGo`, `aSendIsLostAtTheProxyAndNotRefused`) each read the hold that the record of the worker's profile named, set 0, and wrote the record back in a `finally` (`keptHold`, `setHold`, `writeHold`); a page of that profile loaded now reads a record that names the hold the first of them found, or none where it found none. With the put-back taken out it failed in `chromium-desktop` on 2026-11-28, `Expected: null, Received: 0`. Skipped where no test of the file set a hold in its worker |
 
 Each survey is held there to a fault planted for it, so that a helper which

@@ -9,7 +9,8 @@
 // hera is heard; and the two surveys of a screen's controls, each held to a
 // fault planted for it, so that a survey which finds nothing fails here, and
 // the survey of the Tab stops held besides to a list longer than any number
-// of presses, with one control in it that Tab cannot reach.
+// of presses, with one control in it that Tab cannot reach, and to a round
+// begun under a heading that holds the focus, with a control above it.
 //
 // A route of this file's helpers stands on the page's whole context, and the
 // worker's profile outlives the test: each is ended in a `finally`. So is
@@ -60,6 +61,9 @@ const SKIPPED = "planted-skipped";
 const PLANTED_LIST = "planted-list";
 const LIST_STOPS = 450;
 const LIST_STOP = "planted-stop";
+// What the test of a round begun under a focused heading plants: the part, and in it a button, the heading and a second button.
+const PLANTED_PART = "planted-part";
+const BEFORE = "planted-before", HEADING = "planted-heading", AFTER = "planted-after";
 
 // The statuses of the answers to the answer call of the item `id`, in order.
 function answerStatuses(seen: Watched, id: string): number[] {
@@ -328,6 +332,44 @@ test("aRoundOfTabIsAsLongAsItsListAndStillNamesTheControlItCannotReach", async (
     expect(stops.missed.map((missed) => (missed.includes(SKIPPED) ? SKIPPED : missed)), "the controls that Tab never reached").toEqual([SKIPPED]);
   } finally {
     await page.evaluate((list) => { document.querySelector('[data-testid="' + list + '"]')?.remove(); }, PLANTED_LIST);
+  }
+});
+
+// The survey of the Tab stops names no control that stands before the place the focus was at (CC-209;
+// support/parity.ts, tabStops): after the unpaired screen stand a button, a heading that takes the focus by script
+// alone, as a detail's does when it opens, and a second button, and the heading holds the focus as the survey
+// begins. Tab reaches both buttons and every control of the screen above them, so the survey names none as missed.
+// Firefox as Playwright drives it begins a round after the element that last held the focus and never comes round
+// from the document's last stop to its first: a survey that began its round where the engine left it would name
+// there the screen's own controls and the first button, as it named the review's bar and the navigation.
+test("aRoundOfTabBegunUnderAFocusedHeadingReachesWhatStandsBeforeIt", async ({ fresh }, info) => {
+  test.skip(info.project.name.endsWith("-phone"), "the desktop projects: a survey for a project with a keyboard");
+  const page = await fresh.newPage();
+  await paced(page);
+  await page.goto("/");
+  await expect(page.getByTestId("unpaired")).toBeVisible();
+  try {
+    await page.evaluate(([part, before, heading, after]) => {
+      const planted = document.createElement("div"), first = document.createElement("button"), title = document.createElement("h2"), second = document.createElement("button");
+      planted.setAttribute("data-testid", part);
+      first.setAttribute("data-testid", before);
+      first.textContent = "Before";
+      title.setAttribute("data-testid", heading);
+      title.setAttribute("tabindex", "-1");
+      title.textContent = "Heading";
+      second.setAttribute("data-testid", after);
+      second.textContent = "After";
+      planted.append(first, title, second);
+      document.body.append(planted);
+      title.focus();
+    }, [PLANTED_PART, BEFORE, HEADING, AFTER] as const);
+    await expect(page.getByTestId(HEADING)).toBeFocused();
+    const stops = await tabStops(page);
+    expect(stops.missed, "the controls that Tab never reached").toEqual([]);
+    for (const one of [BEFORE, AFTER])
+      expect(stops.reached.filter((reached) => reached.includes(one)), "the button `" + one + "` among the stops that Tab reached").toHaveLength(1);
+  } finally {
+    await page.evaluate((part) => { document.querySelector('[data-testid="' + part + '"]')?.remove(); }, PLANTED_PART);
   }
 });
 

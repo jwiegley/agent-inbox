@@ -151,13 +151,16 @@ const SPARE_PRESSES = 50;
 interface Surveyed { controls: Element[]; held: Element[] }
 
 // In the page: the survey begins. Whatever holds the focus lets it go, and the controls that are drawn now are
-// kept. How many elements the document holds now: a round stops at each of them once at the most.
-function beginStops(asked: { name: string; controls: string }): number {
+// kept. Where `fromTheTop` is asked, the document's selection is then made empty at the body's start, which is
+// where Firefox begins its next Tab from once nothing holds the focus (tabStops). How many elements the document
+// holds now: a round stops at each of them once at the most.
+function beginStops(asked: { name: string; controls: string; fromTheTop: boolean }): number {
   const visible = (control: Element): boolean => {
     const box = control.getBoundingClientRect();
     return box.width > 0 && box.height > 0 && getComputedStyle(control).visibility === "visible";
   };
   if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+  if (asked.fromTheTop) getSelection()?.collapse(document.body, 0);
   const kept: Surveyed = { controls: Array.from(document.querySelectorAll(asked.controls)).filter(visible), held: [] };
   Reflect.set(window, asked.name, kept);
   return document.querySelectorAll("*").length;
@@ -213,9 +216,27 @@ function endStops(asked: { name: string; chars: number }): { reached: string[]; 
 // radio button that is not its group's one stop would be named too: the
 // client draws none. It is a survey for a project with a keyboard: the
 // desktop projects.
+//
+// Firefox as Playwright drives it never comes round (CC-209): at the
+// document's last stop Tab moves the focus nowhere, where a Firefox with a
+// window hands it to the browser's own stops and then to the document's
+// first (a document of three buttons and nothing else holds the third from
+// the third press on, measured 2026-12-18). So a round there reaches what
+// stands after the place it began at and nothing before it; and Firefox
+// begins a round after the element that last held the focus, though that
+// element has let it go. On a screen that gives its heading the focus as it
+// opens, the review and every detail, the round therefore began under the
+// bar and named the navigation, the freshness line and the way back as
+// never reached, each of which Tab does reach. In Firefox alone a round is
+// begun at the document's first stop instead: with nothing focused, Firefox
+// begins at the selection, and an empty selection at the body's start is the
+// document's start. The round then goes once down the whole document by Tab
+// and ends at its guard, and what it never held is missed, as in any engine.
+// The other engines' rounds are what they were, and place no selection.
 export async function tabStops(page: Page): Promise<{ reached: string[]; missed: string[] }> {
+  const fromTheTop = page.context().browser()?.browserType().name() === "firefox";
   const round = async (key: string): Promise<{ reached: string[]; missed: string[] }> => {
-    const guard = (await page.evaluate(beginStops, { name: STOPS, controls: CONTROLS })) + SPARE_PRESSES;
+    const guard = (await page.evaluate(beginStops, { name: STOPS, controls: CONTROLS, fromTheTop })) + SPARE_PRESSES;
     for (let presses = 0; presses < guard; presses += 1) {
       await page.keyboard.press(key);
       if (await page.evaluate(noteStop, STOPS)) break;
