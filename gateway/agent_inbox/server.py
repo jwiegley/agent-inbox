@@ -641,6 +641,8 @@ async def serve_context(ctx: Context) -> None:
             return
         listeners = await start_listeners(app, ctx.cfg)
         log_event("server.started", **report)
+        if ctx.drain.state().closed:
+            log_event("maintenance.active", marker_id=ctx.drain.marker_id())
         loops = {name: asyncio.create_task(work) for name, work in _loops(ctx, stop, listeners).items()}
         try:
             await _until_stop(stop, loops)
@@ -650,6 +652,9 @@ async def serve_context(ctx: Context) -> None:
             finally:  # a cleanup that fails, an `on_shutdown` hook's among them, still winds the loops down
                 stop.set()
                 await _wind_down(loops, dict(ctx.ha_tasks))
+        state = ctx.drain.state()
+        log_event("drain.stopped", pid=os.getpid(), marker_id=ctx.drain.marker_id(), admission_closed=state.closed,
+                  admitted=state.admitted, pending=state.pending, interrupted=state.interrupted)
         log_event("server.stopped")
     finally:
         for signum in STOP_SIGNALS:
@@ -710,6 +715,12 @@ def _loops(ctx: Context, stop: asyncio.Event, listeners: Listeners) -> dict[str,
         try:
             evidence = ctx.drain.evidence(ctx.db)
             audit_seq, audit_hash = audit_head(ctx.db)
+        except Exception as error:
+            state = ctx.drain.state()
+            log_event("drain.sample_failed", pid=os.getpid(), marker_id=ctx.drain.marker_id(),
+                      admission_closed=state.closed, admitted=state.admitted, pending=state.pending,
+                      interrupted=state.interrupted, error=type(error).__name__.lower())
+            return
         finally:
             ctx.db.rollback()
         durable = evidence.pop("durable_pending")

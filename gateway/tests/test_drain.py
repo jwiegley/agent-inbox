@@ -43,6 +43,52 @@ def test_durable_counts_require_a_snapshot_and_include_queued_retry(tmp_path):
             assert later["effects_started"] == 1
 
 
+def test_cancelled_approval_record_says_outcome_unknown(tmp_path):
+    import json
+    from agent_inbox.api.router import _record_cut_off
+    from tests.helpers import make_ctx
+
+    ctx = make_ctx(tmp_path)
+    named = {"device_id": "device", "write_id": "write", "commit": "abc", "by": "device:device"}
+    sig = {key: "test" for key in ("keyid", "signature", "signature_input", "content_digest")}
+    _record_cut_off(ctx, sig, named)
+    row = ctx.db.execute("SELECT body FROM audit WHERE op = 'router-approve'").fetchone()
+    body = json.loads(row[0])
+    assert body["verdict"] == "cut_off" and body["outcome"] == "unknown"
+    assert body["write_id"] == "write" and body["commit"] == "abc"
+
+
+def test_router_handler_records_cancelled_approval(tmp_path, monkeypatch):
+    import json
+    from agent_inbox.api import router
+    from tests.helpers import make_ctx
+
+    ctx = make_ctx(tmp_path)
+    commit = "a" * 40
+    sig = {key: "test" for key in ("keyid", "signature", "signature_input", "content_digest")}
+    monkeypatch.setattr(router, "json_body", lambda request: {"write_id": "write", "commit": commit})
+    monkeypatch.setattr(router, "named_write", lambda value: value)
+    monkeypatch.setattr(router, "signed_write", lambda *_args: sig)
+
+    async def cancelled(*_args, **_kwargs):
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(router, "approve_async", cancelled)
+    handler = router.routes(ctx)[1].handler
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(handler({router.DEVICE: {"device_id": "device"}}))
+    row = ctx.db.execute("SELECT body FROM audit WHERE op = 'router-approve'").fetchone()
+    body = json.loads(row[0])
+    assert (body["verdict"], body["outcome"], body["commit"]) == ("cut_off", "unknown", commit)
+
+
+def test_unreadable_message_is_counted_as_pending(tmp_path):
+    with closing(open_store(tmp_path / "inbox.sqlite3", "dev")) as db, txn(db):
+        db.execute("INSERT INTO messages VALUES (?, ?, ?, ?, ?, ?, ?)",
+                   ("chat", "message", "source", 1, 0, "2026-01-01", "{bad"))
+        assert durable_pending(db)["messages"] == 1
+
+
 def test_closed_admission_prevents_a_new_redelivery_pass():
     drain = Drain()
     drain.close()
@@ -212,7 +258,7 @@ def test_http_gate_denies_new_api_requests_but_waits_for_an_admitted_handler(met
         for refused_method in ("POST", "PUT", "DELETE", "PATCH"):
             with pytest.raises(GatewayError) as refusal:
                 await middleware(SimpleNamespace(method=refused_method), handler)
-            assert refusal.value.code == "writes_disabled"
+            assert refusal.value.code == "maintenance_active"
         release.set()
         assert (await active).status == 202
         def get(path):
@@ -221,7 +267,7 @@ def test_http_gate_denies_new_api_requests_but_waits_for_an_admitted_handler(met
         for refused_path in ("/v1/sync", "/v1/stream", "/v1/history"):
             with pytest.raises(GatewayError) as refusal:
                 await middleware(get(refused_path), handler)
-            assert refusal.value.code == "writes_disabled"
+            assert refusal.value.code == "maintenance_active"
         assert (await middleware(get("/build.json"), handler)).status == 202
         assert drain.state() == DrainState(True, 1, 0, 0)
         assert drain.state().accounted_idle

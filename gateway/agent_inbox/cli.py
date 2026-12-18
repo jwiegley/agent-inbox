@@ -2,6 +2,7 @@
 import argparse
 import asyncio
 import fcntl
+import hashlib
 import json
 import os
 import shlex
@@ -426,10 +427,67 @@ def _record_maintenance(cfg: StatePaths, marker_id: str, on: bool) -> None:
         if not on:
             last = db.execute("SELECT body FROM audit WHERE op = 'maintenance-drain' ORDER BY seq DESC LIMIT 1").fetchone()
             body = {} if last is None else json.loads(last[0])
-            if body.get("marker_id") != marker_id or body.get("on") is not True:
+            if body.get("marker_id") != marker_id or body.get("on") not in (True, False):
                 raise ValueError("no matching audited maintenance start")
+            if body["on"] is False:
+                return  # a prior release was audited but its unlink failed
         now = time.time()
         append_audit(db, audit_body("maintenance-drain", now, on=on, marker_id=marker_id), now)
+
+
+@command("maintenance-status", "inspect the maintenance barrier without releasing it", reads_config=False)
+def maintenance_status(args: argparse.Namespace, cfg: StatePaths) -> int:
+    path = cfg.maintenance_path
+    try:
+        with _maintenance_lock(cfg):
+            try:
+                path.lstat()
+            except FileNotFoundError:
+                print("maintenance marker absent")
+                return 0
+            from agent_inbox.drain import Drain
+            marker_id = Drain(path).marker_id()
+            if marker_id is None:
+                print("maintenance admission is closed; marker is invalid or unreadable")
+            else:
+                print(f"maintenance admission is closed; marker ID: {marker_id}")
+            print("marker presence does not prove that work is drained")
+            return 0
+    except OSError as err:
+        print(f"cannot inspect maintenance marker at {path}: {_why(err)}", file=sys.stderr)
+        return 1
+
+
+@command("maintenance-recover", "audit and release an inspected exceptional regular-file marker",
+         (("sha256",), {"help": "SHA-256 of the marker bytes, independently inspected by the operator"}),
+         reads_config=False)
+def maintenance_recover(args: argparse.Namespace, cfg: StatePaths) -> int:
+    path = cfg.maintenance_path
+    try:
+        with _maintenance_lock(cfg):
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            try:
+                entry = os.fstat(fd)
+                if not stat.S_ISREG(entry.st_mode) or entry.st_size > 4096:
+                    raise ValueError("marker is not a small regular file")
+                raw = os.read(fd, 4097)
+                if len(raw) != entry.st_size or hashlib.sha256(raw).hexdigest() != args.sha256:
+                    raise ValueError("marker digest does not match")
+                with closing(open_store(cfg.store_path, cfg.env)) as db:
+                    now = time.time()
+                    append_audit(db, audit_body("maintenance-recover", now, marker_sha256=args.sha256), now)
+                current = path.lstat()
+                if (not os.path.samestat(entry, current) or current.st_size != entry.st_size
+                        or current.st_mtime_ns != entry.st_mtime_ns or current.st_ctime_ns != entry.st_ctime_ns):
+                    raise OSError("maintenance marker changed during recovery")
+                path.unlink()
+            finally:
+                os.close(fd)
+    except Exception as err:
+        print(f"cannot recover maintenance marker at {path}: {_why(err)}", file=sys.stderr)
+        return 1
+    print("maintenance marker recovered; independent write controls are unchanged")
+    return 0
 
 
 @command("maintenance-drain", "set the maintenance marker and record it; does not stop the gateway",

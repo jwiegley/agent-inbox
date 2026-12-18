@@ -880,7 +880,7 @@ def test_one_command_reads_no_more_sessions_than_its_bound_and_a_reader_told_not
 
 
 def test_maintenance_prevents_new_pi_reader_rounds(tmp_path, monkeypatch):
-    ctx, reader, _ = remote_reader(tmp_path, {})
+    ctx, reader, calls = remote_reader(tmp_path, {})
     ctx.drain.close()
 
     async def go():
@@ -898,6 +898,7 @@ def test_maintenance_prevents_new_pi_reader_rounds(tmp_path, monkeypatch):
         await asyncio.wait_for(reader.run(stop), 5)
         assert set(rounds) == {"local", "remotes", "early"}
         assert ctx.drain.state().admitted == 0
+        assert calls == []
 
     run(go())
 

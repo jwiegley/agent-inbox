@@ -374,13 +374,13 @@ def _write_admission(ctx: Context):
                 return await handler(request)
             if request.method == "GET" and path == "/v1/stream":
                 if ctx.drain.state().closed:
-                    raise GatewayError("writes_disabled")
+                    raise GatewayError("maintenance_active")
                 # Stream authentication runs synchronously before its first await.
                 # After authentication the stream only reads and emits frames.
                 return await handler(request)
         effect = ctx.drain.admit()
         if effect is None:
-            raise GatewayError("writes_disabled")
+            raise GatewayError("maintenance_active")
         try:
             response = await handler(request)
         except (GatewayError, web.HTTPNotFound, web.HTTPMethodNotAllowed):

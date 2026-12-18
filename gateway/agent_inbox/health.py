@@ -610,8 +610,9 @@ class Health:
                         "stewards": read.get("stewards", _NOT_READ),
                         **_fleet_sources(self.ctx.fleet, now)},
             "unread_sessions": _unread_sessions(self.ctx.pinative, now, self.ctx.boxes_unread),
-            "writes": {"enabled": not kill and not breaker["tripped"], "kill_switch": kill, "breaker": breaker,
-                       "paused": switches.paused()},
+            "writes": {"enabled": not kill and not breaker["tripped"] and not self.ctx.drain.state().closed,
+                       "kill_switch": kill, "breaker": breaker, "paused": switches.paused(),
+                       "maintenance": self.ctx.drain.state().closed, "maintenance_id": self.ctx.drain.marker_id()},
             "router_copy": dict(NO_COPY) if self.ctx.copy is None else self.ctx.copy.status(),
             "notifier": ({**NOTIFIER_OFF, "push": dict(PUSH_OFF)} if self.ctx.notifier is None
                          else self.ctx.notifier.health(now)),

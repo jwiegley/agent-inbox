@@ -3891,7 +3891,7 @@ It rides in every sync and in `health` stream frames:
   "sources": {"router_store": "ok", "discussion_store": "ok", "state_json": "ok", "catalog": "ok", "stewards": "ok",
               "channels": "ok", "mail_doctor": "ok", "session_output": "ok"},
   "unread_sessions": [{"session_id": "1a2b3c4d-1794000600", "host": "clio", "cause": "no_record", "since": "<timestamp>"}],
-  "writes": {"enabled": true, "kill_switch": false, "breaker": {"tripped": false, "since": null, "cause": null}, "paused": []},
+  "writes": {"enabled": true, "kill_switch": false, "breaker": {"tripped": false, "since": null, "cause": null}, "paused": [], "maintenance": false, "maintenance_id": null},
   "router_copy": {"commit": "<40 hex>", "approved_at": "<timestamp>", "commits_since": 3, "files_changed": 2, "drift": false,
                   "capabilities": {"r1": true, "r2": true, "r6": true, "r8": true, "no_then_chat": true, "handover": true}},
   "notifier": {"state": "off", "since": null, "sent_today": 0, "limit": 500, "mode": "normal", "device": null, "push": {"state": "off", "devices": 0}},
@@ -4043,6 +4043,7 @@ A tap on the line opens the health view, which shows the whole snapshot.
 | `device_rate` | 429 | `Too many answers in a minute: wait a moment.` |
 | `internal` | 500 | `Gateway error: nothing sent.` |
 | `writes_disabled` | 503 | `Answers are switched off on hera. Switch them on at hera's terminal: agent-inbox enable.` |
+| `maintenance_active` | 503 | `The inbox is in maintenance on hera. Ask the operator to check the maintenance marker and agent-inbox maintenance-resume; agent-inbox enable will not release it.` |
 | `breaker_tripped` | 503 | `Answers paused: too many in a short time. Reset it at hera's terminal: agent-inbox breaker reset.` |
 | `router_drift` | 503 | `This cannot be sent from the inbox: the director's router is not approved on hera. Use the session's terminal.` |
 | `target_paused` | 503 | `Answers to {title} are paused for ten minutes: three in a row were refused. Answer at its terminal.` |

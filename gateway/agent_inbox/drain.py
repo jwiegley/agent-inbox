@@ -24,9 +24,13 @@ _PENDING = {
     "items": "SELECT count(*) FROM items WHERE state IN ('held','sending','delivering')",
     "answers": "SELECT count(*) FROM answers WHERE state IN ('held','sending','delivering','accepted','calling','queued')",
     "conductor": "SELECT count(*) FROM conductor_sends WHERE state IN ('sending','sent','held')",
-    "messages": "SELECT count(*) FROM messages WHERE json_extract(data,'$.delivery.state') IN ('in_hold','sending','delivering')",
+    "messages": "SELECT count(*) FROM messages WHERE CASE WHEN json_valid(data) "
+                "THEN json_extract(data,'$.delivery.state') IN ('in_hold','sending','delivering') ELSE 1 END",
     "retries": "SELECT count(*) FROM meta, json_each(meta.value) WHERE meta.key='answer_waits'",
     "checks": "SELECT count(*) FROM checks WHERE open=1",
+    # These subsets explain persistent counts; they do not waive them from the gate.
+    "conductor_held": "SELECT count(*) FROM conductor_sends WHERE state='held'",
+    "answers_accepted": "SELECT count(*) FROM answers WHERE state='accepted'",
 }
 
 
@@ -94,7 +98,7 @@ class Drain:
     def state(self) -> DrainState:
         return DrainState(self._admission_closed(), self._admitted, self._pending, self._interrupted)
 
-    def _marker_id(self) -> str | None:
+    def marker_id(self) -> str | None:
         if self._marker is None:
             return None
         try:
@@ -112,7 +116,7 @@ class Drain:
         """Process-bound partial evidence, not authorization to stop the gateway."""
         state = self.state()
         return {
-            "pid": os.getpid(), "instance": self._instance, "marker_id": self._marker_id(), "admission_closed": state.closed,
+            "pid": os.getpid(), "instance": self._instance, "marker_id": self.marker_id(), "admission_closed": state.closed,
             "admitted": state.admitted, "effects_started": self._effects_started,
             "pending": state.pending, "interrupted": state.interrupted,
             "durable_pending": durable_pending(db),
