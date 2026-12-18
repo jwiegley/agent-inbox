@@ -578,11 +578,12 @@ def test_johns_message_leaves_a_refused_and_a_marked_read_item_to_the_sessions_o
     assert ask_item(ctx, made)["state"] == ("resolved_elsewhere" if state == "refused" else "marked_read")
     assert verdict_of(ctx, made["id"])["ended_at"] == CTX_NOW + 20
 
-def test_mark_read_returns_after_4_hours_only_while_the_declared_question_still_stands(tmp_path):
+def test_mark_read_returns_after_30_minutes_only_while_the_declared_question_still_stands(tmp_path):
     def marked(tmp):
         ctx, engine, sources, spool, made = accepted_ask(tmp, fleet=True)
         stood(sources)
         read, at = mark_read(ask_item(ctx, made), CTX_NOW + 6, ctx.cfg.tz, noise=False)
+        assert at == CTX_NOW + 6 + 1800                          # an `ask:` item is a poll: J241's 30 minutes (CC-205)
         put_item(ctx.db, read, CTX_NOW + 6, ctx.tag_key); set_return_at(ctx.db, read["id"], at)
         tick_at(ctx, engine, sources, CTX_NOW + 10)
         assert verdict_of(ctx, made["id"])["ended_at"] is None   # Mark read ends nothing: the declaration stands, and is read on

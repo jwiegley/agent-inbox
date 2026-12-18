@@ -136,9 +136,28 @@ def test_mark_read_holds_the_item_out_of_the_stream_then_marks_it_read_with_its_
     item, notice = get_item(ctx.db, QNA), get_item(ctx.db, PAGE)
     marked = {"code": "marked_read", "text": "Marked read", "at": ts(NOW)}
     assert (item["state"], item["stream"], item["reason"]) == ("marked_read", None, marked)
-    assert return_at(ctx.db, QNA) == NOW + 14400  # a question comes back once, 4 hours on (§4.7)
+    assert return_at(ctx.db, QNA) == NOW + 1800  # a question comes back once, 30 minutes on (§4.7; J241)
     assert notice["state"] == "marked_read" and return_at(ctx.db, PAGE) is None  # a notice never does
     assert noise_rows(ctx) == [] and hold_states(ctx) == ["applied", "applied"]
+
+@pytest.mark.parametrize("kind,reason,after", [
+    ("poll", "read", 1800), ("yesno", "read", 1800),  # J241 (CC-205): a question's 30 minutes
+    ("chat", "read", 14400),                          # a prose chat keeps §4.7's 4 hours
+    ("notice", "read", None),                         # "Notices are unchanged"
+    ("poll", "noise", None), ("yesno", "noise", None), ("chat", "noise", None),  # Not a question: nothing waits on him
+])
+def test_the_return_that_a_mark_read_keeps_is_its_kinds(tmp_path, kind, reason, after):
+    ctx = make_ctx(tmp_path); d = enrol(ctx)
+    add(ctx, PAGE, kind)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert (await read(c, d, PAGE, reason=reason)).status == 202
+            assert [hold["op"] for hold in await ctx.holds.tick(NOW + 3)] == ["read"]
+    run(go())
+    item = get_item(ctx.db, PAGE)
+    assert (item["kind"], item["state"], item["reason"]["code"]) == (
+        kind, "marked_read", "noise" if reason == "noise" else "marked_read")
+    assert return_at(ctx.db, PAGE) == (None if after is None else NOW + after)
 
 def test_a_return_set_already_stands_and_an_item_back_once_comes_back_no_more(tmp_path):
     ctx = make_ctx(tmp_path); d = enrol(ctx)
@@ -740,8 +759,9 @@ def test_a_mark_read_marks_each_state_it_takes_read_and_keeps_the_items_own_answ
     assert (after["state"], after["stream"], after["reason"]) == (
         "marked_read", None, {"code": "marked_read", "text": "Marked read", "at": ts(NOW)})
     assert after["answer"] == before["answer"] and after["marks"] == before["marks"]
-    # a question comes back once, 4 hours on, and a return set already stands (§4.7; Task 25c)
-    assert return_at(ctx.db, QNA) == NOW + 14400.0
+    # a question comes back once, 30 minutes on (J241), and a return set already stands, here the 4 hours of an
+    # item marked read before J241 (§4.7; Task 25c; CC-205)
+    assert return_at(ctx.db, QNA) == NOW + (14400.0 if state == "marked_read" else 1800.0)
 
 @pytest.mark.parametrize("state,meanwhile,left", [
     ("marked_read", "answered", "held"),  # an answer from the history holds it inside the re-mark's hold (§4.7)

@@ -679,6 +679,45 @@ def test_a_marked_read_question_comes_back_once_while_its_card_is_open(tmp_path)
     assert (item["marks"]["returned"], item["stream"], due_returns(ctx.db, at + 1)) == (True, "blocking", [])
     assert mark_read(item, at + 5, TZ, noise=False)[1] is None  # read again, it never comes back
 
+def test_a_question_marked_read_is_back_30_minutes_on_once_while_its_card_is_open(tmp_path):
+    # J241 (CC-205; John, 2026-12-17): "A question you marked read returns to the Inbox when its session is still
+    # waiting on it 30 minutes later, once". The return is the one Mark read gives, kept as the write keeps it.
+    card = "qna:2b3b5c56de32"
+    ctx, engine, at = marked(tmp_path)
+    assert (get_item(ctx.db, card)["kind"], at) == ("poll", T0 + 5 + 1800)
+    for now, state in ((T0 + 5 + 1799, "marked_read"), (T0 + 5 + 1800, "open")):
+        engine.sources = snap([ROW], changed=False, now=now)
+        run(engine.tick())
+        assert get_item(ctx.db, card)["state"] == state, now - T0
+    item = get_item(ctx.db, card)
+    assert (item["marks"]["returned"], item["stream"], item["reason"]) == (True, "blocking", None)
+    assert due_returns(ctx.db, T0 + 5 + 14400) == []                         # the return is spent
+    # once: marked read again, as the write does it, it has no return, at 30 minutes or at 4 hours
+    read, again = mark_read(item, at + 5, TZ, noise=False)
+    put_item(ctx.db, read, at + 5, ctx.tag_key); set_return_at(ctx.db, card, again)
+    assert again is None
+    for now in (at + 5 + 1800, at + 5 + 14400):
+        engine.sources = snap([ROW], changed=False, now=now)
+        run(engine.tick())
+        item = get_item(ctx.db, card)
+        assert (item["state"], item["stream"], item["marks"]["returned"]) == ("marked_read", None, True), now - at
+
+def test_a_question_marked_read_is_not_back_30_minutes_on_when_its_card_has_closed(tmp_path):
+    # J241's "when its session is still waiting on it": rule 8's own condition, at the new time. The card's row is
+    # recorded, so its source holds the question no longer: nothing comes back, then or 4 hours on, and the return is
+    # spent.
+    card = "qna:2b3b5c56de32"
+    ctx, engine, at = marked(tmp_path)
+    assert at == T0 + 5 + 1800
+    engine.sources = snap([{**ROW, "status": "recorded", "reply": "1435990000000000000"}], changed=False, now=at)
+    run(engine.tick())
+    item = get_item(ctx.db, card)
+    assert (item["state"], item["stream"], item["marks"]["returned"]) == ("marked_read", None, False)
+    assert due_returns(ctx.db, T0 + 5 + 14400) == []
+    engine.sources = snap([ROW], changed=False, now=T0 + 5 + 14400)          # nor by a later read that lists the row
+    run(engine.tick())
+    assert get_item(ctx.db, card)["state"] == "marked_read"
+
 @pytest.mark.parametrize("rows,noise", [([{**ROW, "status": "recorded", "reply": "1435990000000000000"}], False),
                                         ([ROW], True)])
 def test_no_return_when_its_card_closed_or_it_was_noise(tmp_path, rows, noise):

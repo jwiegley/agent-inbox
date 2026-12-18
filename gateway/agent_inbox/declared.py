@@ -224,7 +224,7 @@ def _session_items(db: sqlite3.Connection, prefix: str, session_id: str) -> list
 
 def _waits(item: dict) -> bool:
     """Whether `item`, an `ask:` item, is still its question's one row (C8.12, "One wait, one row"): open, as
-    `capped` reads it (`withdrawal.is_open`), or marked read, which puts it away for its four hours and ends
+    `capped` reads it (`withdrawal.is_open`), or marked read, which puts it away until its return and ends
     nothing: its declaration stands and is read on, and it returns as the same row."""
     return is_open(item) or item["state"] == "marked_read"
 

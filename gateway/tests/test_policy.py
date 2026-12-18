@@ -544,7 +544,7 @@ def test_an_item_that_comes_back_into_the_stream_gets_nothing_more(tmp_path):
                  ctx.tag_key)
     step(5)
     assert [p["op"] for p in posts[1:]] == ["notify", "clear"]              # its close withdrew the card (C7.9)
-    with txn(ctx.db):                                                       # Mark read's 4 hours are over
+    with txn(ctx.db):                                                       # Mark read's return has come
         put_item(ctx.db, {**get_item(ctx.db, item["id"]), "state": "open", "stream": "blocking", "reason": None},
                  ctx.clock.now(), ctx.tag_key)
     step(); step(60)

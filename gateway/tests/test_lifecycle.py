@@ -3,7 +3,8 @@ import copy, json
 import pytest
 from agent_inbox.model import blank_item
 from agent_inbox.lifecycle import stream_of, close, reopen, mark_read, counts
-from agent_inbox.lifecycle import MARK_READ_RETURN_S, RUN_STATES
+from agent_inbox.lifecycle import MARK_READ_RETURN_S, QUESTION_RETURN_S, RUN_STATES
+from agent_inbox.model import asks_for_words
 from agent_inbox.store import events_after, get_item, open_items, put_item
 from agent_inbox.vocab import POSITRON_REASONS, REASONS
 
@@ -36,7 +37,7 @@ def test_close_and_reopen():
 
 def test_mark_read_returns_questions_only():
     q, at = mark_read(item("qna:000000000001"), NOW, TZ, noise=False)
-    assert (q["state"], q["stream"], q["reason"]["text"], at) == ("marked_read", None, "Marked read", NOW + 14400)
+    assert (q["state"], q["stream"], q["reason"]["text"], at) == ("marked_read", None, "Marked read", NOW + 1800)
     n, at = mark_read(item("page:" + "0" * 32, kind="notice"), NOW, TZ, noise=True)
     assert (n["reason"]["code"], n["reason"]["text"], at) == ("noise", "Noise", None)
 
@@ -74,6 +75,7 @@ def rest_of(i, *changed):
 def test_the_run_states_and_the_return_are_c1_4s_and_4_7s():
     assert RUN_STATES == frozenset({"open", "uncertain", "not_applied"})
     assert MARK_READ_RETURN_S == 14400 and type(MARK_READ_RETURN_S) is int
+    assert QUESTION_RETURN_S == 1800 and type(QUESTION_RETURN_S) is int  # J241: a question's 30 minutes
 
 @pytest.mark.parametrize("state", sorted(C1_4))
 @pytest.mark.parametrize("blocking", [True, False])
@@ -233,7 +235,7 @@ def test_reopen_puts_a_closed_item_back_in_its_run():
 def test_returned_says_whether_this_reopen_is_mark_reads_return():
     came_back = reopen(close(item("qna:000000000001"), "marked_read", "marked_read", NOW, TZ), returned=True)
     assert came_back["marks"]["returned"] is True
-    # read again, then marked unread from the history: back, but not by the 4 hours
+    # read again, then marked unread from the history: back, but not by Mark read's return
     unread = reopen(close(came_back, "marked_read", "marked_read", NOW + 60, TZ))
     assert (unread["state"], unread["marks"]["returned"]) == ("open", False)
 
@@ -281,8 +283,48 @@ def test_mark_read_and_not_a_question_both_mark_read():
 def test_a_prose_chat_marked_read_returns_and_a_notice_never_does():
     chat, at = mark_read(prose_chat(), NOW, TZ, noise=False)
     assert (chat["state"], at) == ("marked_read", NOW + 14400)
-    for kind, expected in (("yesno", NOW + 14400), ("poll", NOW + 14400), ("notice", None)):
+    for kind, expected in (("yesno", NOW + 1800), ("poll", NOW + 1800), ("notice", None)):
         assert mark_read(item("page:" + "3" * 32, kind=kind), NOW, TZ, noise=False)[1] == expected
+
+def asking(kind="poll"):
+    """A session's own question that lists no option, the one the page tags ASK (`model.asks_for_words`)."""
+    i = item("page:" + "5" * 32, kind=kind, blocking=True)
+    i["native"]["tool_use_id"], i["options"] = "toolu_01ask", []
+    assert asks_for_words(i)
+    return i
+
+@pytest.mark.parametrize("what,made", [
+    ("a poll", lambda: item("qna:000000000001")), ("a blocking poll", lambda: item("qna:000000000001", blocking=True)),
+    ("a yes/no", lambda: item("qna:000000000002", kind="yesno")),
+    ("a steward's question", lambda: item("stq:nix-steward:nix-4")),
+    ("a question with no option", asking), ("a yes/no with no option", lambda: asking("yesno")),
+])
+def test_a_question_marked_read_comes_back_30_minutes_on(what, made):
+    # J241 (CC-205; John, 2026-12-17): "A question you marked read returns to the Inbox when its session is still
+    # waiting on it 30 minutes later, once, so an accidental Mark read can't hide a live question for long."
+    out, at = mark_read(made(), NOW, TZ, noise=False)
+    assert (out["state"], at, at - NOW) == ("marked_read", NOW + 1800, QUESTION_RETURN_S), what
+
+def test_a_prose_chat_marked_read_keeps_its_4_hours():
+    # J241 names a question: a chat's return is §4.7's as it was, blocking or not.
+    for blocking in (False, True):
+        chat = prose_chat()
+        chat["blocking"]["value"] = blocking
+        assert mark_read(chat, NOW, TZ, noise=False)[1] == NOW + 14400
+
+@pytest.mark.parametrize("kind", ["poll", "yesno", "chat", "notice"])
+def test_j241_moves_no_other_rule_of_the_return(kind):
+    # "Notices are unchanged": none for a notice, and none for Not a question or for an item back once already, of
+    # any kind; and a return that the store holds stands, the 4 hours of an item marked read before J241 among them.
+    made = prose_chat() if kind == "chat" else item("page:" + "3" * 32, kind=kind)
+    assert mark_read(made, NOW, TZ, noise=True)[1] is None
+    back = copy.deepcopy(made)
+    back["marks"]["returned"] = True
+    assert mark_read(back, NOW, TZ, noise=False)[1] is None
+    kept = mark_read(made, NOW + 60, TZ, noise=False, return_at=NOW + 14400)[1]
+    assert kept == (None if kind == "notice" else NOW + 14400)
+    assert mark_read(made, NOW, TZ, noise=False)[1] == {"poll": NOW + 1800, "yesno": NOW + 1800, "chat": NOW + 14400,
+                                                         "notice": None}[kind]
 
 def test_mark_read_changes_nothing_of_the_item_it_is_given():
     i = item("qna:000000000001", blocking=True)
@@ -357,8 +399,8 @@ def test_close_cleans_the_default_and_the_key_it_quotes():
 
 def test_mark_read_brings_an_item_back_once_at_most():
     q, at = mark_read(item("qna:000000000001"), NOW, TZ, noise=False)
-    assert at == NOW + MARK_READ_RETURN_S
-    back = reopen(q, returned=True)  # Task 26 rule 8, four hours on
+    assert at == NOW + QUESTION_RETURN_S
+    back = reopen(q, returned=True)  # Task 26 rule 8, 30 minutes on (J241)
     assert mark_read(back, NOW + 20000, TZ, noise=False)[1] is None  # it has come back once: never again
     # A return already set stands, rather than being moved on by a second Mark read.
     assert mark_read(item("qna:000000000001"), NOW + 60, TZ, noise=False, return_at=at)[1] == at
@@ -430,7 +472,7 @@ def missed_menu():
     i["marks"]["needs_pane"] = "Answer at the terminal"
     return i
 
-@pytest.mark.parametrize("returned", [False, True])  # Mark unread, and Mark read's 4-hour return
+@pytest.mark.parametrize("returned", [False, True])  # Mark unread, and Mark read's return
 def test_a_missed_menu_marked_read_then_back_has_its_escapes_present_and_disabled_again(returned):
     menu = missed_menu()
     read, _ = mark_read(menu, NOW, TZ, noise=False, reach=LISTED)

@@ -25,9 +25,13 @@ RUN_STATES = frozenset({"open", "uncertain", "not_applied"})
 ESCAPES_KEPT = frozenset({"open", "refused", "uncertain", "held", "sending", "awaiting_confirmation", "delivering",
                           "undelivered"})
 
-# §4.7: a question or a prose chat that John marks read comes back to the stream once, 4 hours on, the stewards' own
-# re-page rhythm; a notice never does.
+# §4.7: a question or a prose chat that John marks read comes back to the stream once; a notice never does. A prose
+# chat comes back 4 hours on, the stewards' own re-page rhythm. A question, an item of kind `poll` or `yesno`, one
+# that lists no option among them, comes back 30 minutes on (John's J241 of 2026-12-17; CC-205): "so an accidental
+# Mark read can't hide a live question for long".
 MARK_READ_RETURN_S = 14400
+QUESTION_RETURN_S = 1800
+_QUESTIONS = ("poll", "yesno")
 
 # C2.6: the group of the Inbox page that a row of each kind counts in; a row of any other kind counts as a notice.
 _GROUPS = {"poll": "questions", "yesno": "questions", "chat": "chats"}
@@ -122,7 +126,7 @@ def delivering(item: dict) -> dict:
 
 def reopen(item: dict, *, returned: bool = False) -> dict:
     """`item` back in its run of the unread stream, as a copy: state `open` with no reason (C1.4: back after an undo,
-    an agent's new message, or Mark read's 4 hours). `marks.returned` says whether this is Mark read's return
+    an agent's new message, or Mark read's return). `marks.returned` says whether this is Mark read's return
     (`returned`), so the mark holds only while the item is back for that reason. A chat is no longer parked, since only
     a chat done for now is (C1.2, C1.4). An item whose close gave it a closed item's escapes, its state outside
     ESCAPES_KEPT, has them fail closed until its shaper gives it its own again (`escapes.reopened_escapes`); one in
@@ -142,14 +146,18 @@ def mark_read(item: dict, now: float, tz: str, *, noise: bool, return_at: float 
               reach: dict | None = None) -> tuple[dict, float | None]:
     """`item` marked read, as a copy in state `marked_read` with the reason `Marked read`, or `Noise` for Not a question
     (`noise`, §6.10); and when it comes back to the stream, for the caller to keep with `store.set_return_at`. A
-    question or a prose chat comes back once, 4 hours on, since its session still waits on it (§4.7); `return_at` is
-    the return the store holds for it already, which stands. None, no return, for an item that has come back once
-    already (`marks.returned`; the coordinator's ruling on Task 24), for Not a question, which says that nothing waits
-    on John, and for a notice, which never returns. `reach` is `close`'s, for the escapes of the item marked read."""
+    question or a prose chat comes back once, since its session still waits on it (§4.7): a question, of kind `poll`
+    or `yesno`, 30 minutes on (QUESTION_RETURN_S; J241, CC-205), and a prose chat 4 hours on (MARK_READ_RETURN_S).
+    `return_at` is the return the store holds for it already, which stands, whichever time gave it. None, no return,
+    for an item that has come back once already (`marks.returned`; the coordinator's ruling on Task 24), for Not a
+    question, which says that nothing waits on John, and for a notice, which never returns. `reach` is `close`'s, for
+    the escapes of the item marked read."""
     out = close(item, "marked_read", "noise" if noise else "marked_read", now, tz, reach=reach)
     if noise or item["kind"] == "notice" or item["marks"]["returned"]:
         return out, None
-    return out, now + MARK_READ_RETURN_S if return_at is None else return_at
+    if return_at is not None:
+        return out, return_at
+    return out, now + (QUESTION_RETURN_S if item["kind"] in _QUESTIONS else MARK_READ_RETURN_S)
 
 
 def counts(items: Iterable[dict], unreachable: set[str]) -> dict:

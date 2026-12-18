@@ -376,7 +376,7 @@ def test_an_ask_item_marked_read_still_takes_its_page_and_supersedes_its_card(tm
     card = get_item(ctx.db, "qna:" + PROSE["id"])
     assert (card["state"], card["reason"]["code"]) == ("resolved_elsewhere", "superseded")
     sources.state_changed = False
-    tick_at(ctx, engine, sources, at)                                        # four hours on it returns, and there is one row
+    tick_at(ctx, engine, sources, at)                                        # at its return it is back, and there is one row
     assert open_ids(ctx) == ["ask:" + made["id"]] and verdict_of(ctx, made["id"])["ended_at"] is None
 
 def test_a_page_of_another_question_under_an_open_ask_item_is_the_chats_message(tmp_path):

@@ -608,7 +608,7 @@ def _holds_text(value: object, needle: str) -> bool:
 
 
 def set_return_at(db: sqlite3.Connection, item_id: str, at: float | None) -> None:
-    """When a marked-read item comes back to the stream (C1.4: after Mark read's 4 hours), or None for never."""
+    """When a marked-read item comes back to the stream (C1.4: at Mark read's return), or None for never."""
     db.execute("UPDATE items SET return_at = ? WHERE id = ?", (at, item_id))
 
 

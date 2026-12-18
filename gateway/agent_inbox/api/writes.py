@@ -1347,10 +1347,10 @@ async def _apply_unread(ctx: Context, hold: dict) -> None:
 def _mark_read(ctx: Context, item: dict, device_id: str, now: float, *, noise: bool) -> None:
     """In the caller's transaction: `item` marked read, `Marked read` or for Not a question `Noise`
     (`lifecycle.mark_read`), with the return that the store holds for it standing, and the return it then has kept
-    (`store.set_return_at`): once, 4 hours on, for a question; none for a notice, for Not a question, and for an item
-    that has come back once already. For Not a question the report the director reads (§6.10): the item, the page's
-    dedupe key and location as the scanner gave them, the device and the time, once for an item, so that a second Not
-    a question of an item already reported reports nothing more."""
+    (`store.set_return_at`): once, 30 minutes on, for a question (J241, CC-205), and 4 hours on for a prose chat; none
+    for a notice, for Not a question, and for an item that has come back once already. For Not a question the report
+    the director reads (§6.10): the item, the page's dedupe key and location as the scanner gave them, the device and
+    the time, once for an item, so that a second Not a question of an item already reported reports nothing more."""
     db = ctx.db
     marked, back_at = mark_read(item, now, ctx.cfg.tz, noise=noise, return_at=return_at(db, item["id"]),
                                 reach=escapes.reach(db, ctx.catalog, item["asker"]["session_id"]))
