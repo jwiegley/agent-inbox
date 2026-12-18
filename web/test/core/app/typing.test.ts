@@ -1,8 +1,9 @@
 // The watch of his typing (core/app/typing.ts; the lead's word of
 // 2026-12-04): a bare key that follows his typing in a field, with no act of
 // his between them and inside the quiet time, is a letter of what he was
-// typing and acts on nothing, whatever took the field from the page. This
-// client's own cases; the browser's are e2e/typed.spec.ts.
+// typing and acts on nothing, whatever took the field from the page; and
+// while he types so, the page clears nothing from under him. This client's
+// own cases; the browser's are e2e/typed.spec.ts and e2e/typed-pane.spec.ts.
 //
 // The clock is the tests' own, moved by hand; the quiet time is read by its
 // name.
@@ -127,6 +128,114 @@ describe("letters he is typing never become keys", () => {
     expect(watch.key(press("j"), "none")).toBe(true);
     pass(TYPING_QUIET_MS);
     expect(watch.key(press("j"), "none")).toBe(false);
+  });
+});
+
+// What the page would clear or move by itself asks first whether he types still (`typingStill`; audit-53, Q4(b),
+// 2026-12-18): the pane beside a list that shows nothing was cleared 1.5 s after the reason's panel took the composer
+// he was typing in, while the letters he typed on were taken for nothing.
+describe("nothing is cleared from under what he is typing", () => {
+  it("heTypesStillForTheQuietTimeAfterAKeyIntoAFieldAndNotBeforeHisFirstKey", () => {
+    const { watch, pass } = watched();
+    expect(watch.typingStill()).toBe(false);
+    watch.key(press("a"), "lines");
+    expect(watch.typingStill()).toBe(true);
+    pass(TYPING_QUIET_MS - 1);
+    expect(watch.typingStill()).toBe(true);
+    // To the millisecond, as the key after it is his own.
+    pass(1);
+    expect(watch.typingStill()).toBe(false);
+    expect(watch.key(press("j"), "none")).toBe(false);
+  });
+
+  it("eachLetterTypedIntoNothingKeepsHimTypingSoASentenceHoldsTheScreenToItsEnd", () => {
+    const { watch, pass } = watched();
+    watch.key(press("a"), "lines");
+    // The field is gone. Sixty letters, each a little under the quiet time after the one before: he types still before each and after each.
+    for (let at = 0; at < 60; at += 1) {
+      pass(TYPING_QUIET_MS - 1);
+      expect(watch.typingStill(), "before " + String(at)).toBe(true);
+      expect(watch.key(press("e"), "none"), String(at)).toBe(true);
+      expect(watch.typingStill(), "after " + String(at)).toBe(true);
+    }
+    pass(TYPING_QUIET_MS);
+    expect(watch.typingStill()).toBe(false);
+  });
+
+  it("theAskingTakesNoKeyAndBeginsNoTimeAnew", () => {
+    const { watch, pass } = watched();
+    watch.key(press("a"), "lines");
+    // Asked every 100 ms for the whole of the quiet time: it lasts no longer for that.
+    for (let at = 100; at < TYPING_QUIET_MS; at += 100) {
+      pass(100);
+      expect(watch.typingStill(), String(at)).toBe(true);
+    }
+    pass(100);
+    expect(watch.typingStill()).toBe(false);
+    // Nor does the asking end his typing early: a letter typed into nothing after many askings is a letter still.
+    watch.key(press("a"), "lines");
+    pass(TYPING_QUIET_MS - 1);
+    for (let at = 0; at < 5; at += 1) expect(watch.typingStill()).toBe(true);
+    expect(watch.key(press("j"), "none")).toBe(true);
+  });
+
+  it("anActOfHisThatIsNoTypingEndsItAtOnce", () => {
+    // A pointer's press, Escape, Tab, a chord with Cmd or with Ctrl, and Return in a field of one line.
+    const acts: ((watch: TypingWatch) => void)[] = [
+      (watch) => watch.acted(),
+      (watch) => watch.key(press("Escape"), "none"),
+      (watch) => watch.key(press("Tab"), "lines"),
+      (watch) => watch.key(press("Enter", { meta: true }), "lines"),
+      (watch) => watch.key(press("k", { ctrl: true }), "none"),
+      (watch) => watch.key(press("Enter"), "line"),
+    ];
+    for (const [at, act] of acts.entries()) {
+      const { watch, pass } = watched();
+      watch.key(press("a"), "lines");
+      pass(100);
+      expect(watch.typingStill(), String(at)).toBe(true);
+      act(watch);
+      expect(watch.typingStill(), String(at)).toBe(false);
+    }
+    // Return in a field of lines is a line of what he types.
+    const { watch } = watched();
+    watch.key(press("Enter"), "lines");
+    expect(watch.typingStill()).toBe(true);
+  });
+
+  it("aKeyThatActsOnAScreenIsNoTyping", () => {
+    // The keys that answer and walk, pressed with no field focused where he typed nothing: none of them holds a screen.
+    const { watch, pass } = watched();
+    for (const key of ["j", "y", "1", "e", "Enter", " "]) {
+      expect(watch.key(press(key), "none"), key).toBe(false);
+      expect(watch.typingStill(), key).toBe(false);
+    }
+    // Nor the first key after the quiet time, which is his own and ends the typing.
+    watch.key(press("a"), "lines");
+    pass(TYPING_QUIET_MS);
+    expect(watch.key(press("p"), "none")).toBe(false);
+    expect(watch.typingStill()).toBe(false);
+  });
+
+  it("aClockSetBackHoldsTheScreenNoLongerThanTheTimeItself", () => {
+    const { watch, pass } = watched();
+    watch.key(press("a"), "lines");
+    pass(-60_000);
+    expect(watch.typingStill()).toBe(true);
+    pass(TYPING_QUIET_MS - 1);
+    expect(watch.typingStill()).toBe(true);
+    pass(1);
+    expect(watch.typingStill()).toBe(false);
+  });
+
+  it("theRootsClearingOfThePaneAsksTheWatchBesideTheFocus", () => {
+    const app = readText("src/ui/App.tsx");
+    // The focus alone says nothing of a field that was taken from the page: the watch is asked with it, and either holds the pane another time.
+    expect(app).toContain("      const writing = isWriting(document.activeElement) || typing.typingStill();\n"
+      + "      if (writing) timer = setTimeout(clear, INBOX_ZERO_CLEAR_MS);\n      else toStream();\n");
+    // The one watch, the page's own, which the key listener tells of every key; and the clearing is made anew with it.
+    expect(app.match(/typing\.typingStill\(\)/g)).toHaveLength(1);
+    expect(app).toContain("  }, [session, onItsWay, layout.value, route.value.name, streamShowing, frontId, awaitsStep, under.had, under.unsent, typing]);");
   });
 });
 

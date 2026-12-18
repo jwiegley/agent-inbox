@@ -1673,7 +1673,7 @@ describe("the frame's place for the item (3.2)", () => {
     // And only while hera is in reach: out of reach, a write in its hold stays on its way for as long as she is, and so did the entry.
     expect(shell).toContain('const onItsWay = marksNow === null ? null : marksNow.sending.size > 0 && signalOf(app.syncState).value.name === "live";');
     expect(shell).toContain("    if (onItsWay) return undefined;\n");
-    expect(shell).toContain("  }, [session, onItsWay, layout.value, route.value.name, streamShowing, frontId, awaitsStep, under.had, under.unsent]);");
+    expect(shell).toContain("  }, [session, onItsWay, layout.value, route.value.name, streamShowing, frontId, awaitsStep, under.had, under.unsent, typing]);");
     // But for the pane that waits for a lone form's next question (the lead's ruling of 2026-12-14 on the review of J223's change, F2): the item's screen
     // says that it waits (the model's `view.awaits`), and the item's route is kept until it says that it waits no more. The check stands before the one
     // that gives the pane to the stream.
@@ -1682,13 +1682,15 @@ describe("the frame's place for the item (3.2)", () => {
     expect(shell).not.toContain("marksNow.queued");
     // And his writing is a text field with the focus that holds something (viewport.ts's isWriting, held by viewport.test.ts): an empty composer
     // with the caret in it, as a sent message leaves it, holds the screen no more, nor does a ticked checkbox.
-    expect(shell).toContain("const typing = isWriting(document.activeElement);\n      if (typing) timer = setTimeout(clear, INBOX_ZERO_CLEAR_MS);");
+    // Nor is his writing the focus alone: a field that was taken from under his hands has none, and the watch of his typing says whether he types
+    // still (core/app/typing.ts's typingStill, held by test/core/app/typing.test.ts; audit-53, Q4(b), 2026-12-18).
+    expect(shell).toContain("const writing = isWriting(document.activeElement) || typing.typingStill();\n      if (writing) timer = setTimeout(clear, INBOX_ZERO_CLEAR_MS);");
     expect(shell).not.toMatch(/at instanceof HTML(TextArea|Input)Element/);
     // A form in front is cleared after the same time as any item (J223): until that word it was given 16 s, the time its step stood on its own screen.
     expect(shell).not.toContain("session.stored(frontId)?.form");
     expect(shell).toContain("const INBOX_ZERO_CLEAR_MS = 1_500;");
     expect(shell).not.toContain("INBOX_ZERO_FORM_CLEAR_MS");
-    expect(shell).toContain("if (typing) timer = setTimeout(clear, INBOX_ZERO_CLEAR_MS);\n      else toStream();");
+    expect(shell).toContain("if (writing) timer = setTimeout(clear, INBOX_ZERO_CLEAR_MS);\n      else toStream();");
     expect(shell).toContain("timer = setTimeout(clear, INBOX_ZERO_CLEAR_MS);\n    return () => clearTimeout(timer);");
     expect([shell.match(/INBOX_ZERO_CLEAR_MS/g)?.length, shell.match(/INBOX_ZERO_FORM_CLEAR_MS/g)]).toEqual([3, null]);
     // And only where the Inbox listed something while the item in front stood: a screen opened at an empty Inbox, from the Read list, the Fleet

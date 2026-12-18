@@ -740,13 +740,21 @@ export function App({ app, theme, nav, notices, screen, now, timeZone, icon }: A
       // His writing is a text field that has the focus and holds something (viewport.ts, `isWriting`). Until 2026-12-03
       // any focused input held the screen, an empty composer whose caret a sent message leaves in it and a ticked
       // checkbox among them: a chat he had replied in stood beside an empty Inbox for as long as the caret rested there.
-      const typing = isWriting(document.activeElement);
-      if (typing) timer = setTimeout(clear, INBOX_ZERO_CLEAR_MS);
+      // And he is writing while the watch of his typing says that he types still (core/app/typing.ts, `typingStill`),
+      // whatever has the focus: the field he typed in can be taken from the page under his hands, as a chat's composer
+      // is when hera marks the chat as one that needs the pane, and the letters he types on are then taken for nothing
+      // and reach no field. Until 2026-12-18 the focus alone was asked (audit-53, Q4(b)): the last chat the list
+      // showed, marked so while he typed in it, left the list, and the reason's panel that took its composer's place
+      // gave way to the empty pane 1.5 s on, in the middle of his sentence. The pane now stands for as long as he
+      // types, and goes at the clearing's next look once his typing is over, at a pointer's press of his or after the
+      // quiet time with no key: at most the clearing's own time later.
+      const writing = isWriting(document.activeElement) || typing.typingStill();
+      if (writing) timer = setTimeout(clear, INBOX_ZERO_CLEAR_MS);
       else toStream();
     };
     timer = setTimeout(clear, INBOX_ZERO_CLEAR_MS);
     return () => clearTimeout(timer);
-  }, [session, onItsWay, layout.value, route.value.name, streamShowing, frontId, awaitsStep, under.had, under.unsent]);
+  }, [session, onItsWay, layout.value, route.value.name, streamShowing, frontId, awaitsStep, under.had, under.unsent, typing]);
   const passCount = walked.value.count;
   // The entry follows the pass (the parity plan's decision 7; John's J56).
   // What the item's screen has said of this pass tells which item is in
