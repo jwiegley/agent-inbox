@@ -874,10 +874,14 @@ export class InboxApp {
     // hera's clock against the device's (net/herasClock.ts): this pairing's engine measures it at each sync that reaches her head, and the session,
     // which is made first, reads her times through it where it compares them with the device's now.
     const clock = new HerasClock();
+    // This pairing's model of web push, which is made after its session, over the session's flow; null until then, and where the page has no push port.
+    const pushOf: { model: PushModel | null } = { model: null };
     const session: InboxSession = new InboxSession({ db: this.#db, client, cache, settings: new SettingsStore(this.#db), locks: this.#locks,
       channel: this.#channel, deviceId: key.deviceId, timeZone: this.#timeZone, now: this.#fn.now, sleep: this.#fn.sleep, setTimeout: this.#fn.setTimeout,
       clearTimeout: this.#fn.clearTimeout, onFault: sessionFault, checkDigests, onDigestMismatch: this.#fn.onDigestMismatch,
-      onDevice: (herasMs) => clock.onDevice(herasMs), here: this.#herePort });
+      onDevice: (herasMs) => clock.onDevice(herasMs), here: this.#herePort,
+      // Never both (J238): the page raises no notification of its own while the browser holds a subscription of web push, which it is asked then.
+      pushed: () => (pushOf.model === null ? Promise.resolve(false) : pushOf.model.holds()) });
     await session.start(kept ?? NO_CACHE);
     // The device's checks for this pairing, over the store `audit` and the
     // app's journal, which this pairing's client writes. It is started
@@ -895,6 +899,7 @@ export class InboxApp {
     const port = this.#pushPort;
     const push = port === null ? null : new PushModel({ call: (endpoint) => session.flow.call(endpoint), port, offlineLine: () => session.offlineLine(),
       onFault: (error) => this.#tell(error) });
+    pushOf.model = push;
     const autoApprove = new AutoApproveModel({ call: (endpoint) => session.flow.call(endpoint), offlineLine: () => session.offlineLine(),
       onFault: (error) => this.#tell(error) });
     autoApprove.heard(kept?.health?.auto_approve ?? null);

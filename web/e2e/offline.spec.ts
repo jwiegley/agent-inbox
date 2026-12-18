@@ -266,19 +266,30 @@ test("whatEachScreenShowsOffline", async ({ fresh, guard, browserName }) => {
     await expect(page.getByTestId("health")).toBeVisible();
 
     // Settings, whole: every setting is the device's own. Web push alone asks hera: where the browser has it, its
-    // switch waits under the connection's line, and elsewhere no block is drawn.
+    // choice among the notifications' waits under the connection's line, beside `Off`, which does not wait (J238).
+    // Elsewhere the block holds the two choices that browser has, `Off` and the page's own, which ask hera nothing,
+    // under no line: the file allows the worker, through which a page raises its own.
     await openSettings(page);
     for (const part of ["theme-setting", "hold", "full-swipe", "quick-replies", "roster", "settings-storage", "ha-path", "install-hint"])
       await expect(page.getByTestId(part), "Settings' " + part).toBeVisible();
     await expect(page.locator('[data-testid="device-row"][data-own="true"]')).toHaveAttribute("data-device", deviceId);
     expect(STORAGE_LINES).toContain(await page.getByTestId("settings-storage").textContent());
-    const push = page.getByTestId("push");
-    if ((await push.count()) > 0) {
-      await expect(page.getByTestId("push-line")).toHaveText(OFFLINE, { timeout: ACT_WAIT_MS });
-      await expect(push).toHaveAttribute("data-view", "unknown");
-      await expect(page.getByTestId("push-toggle")).toBeDisabled();
+    const notifications = page.getByTestId("notifications"), always = page.getByTestId("notify-always");
+    await expect(notifications).toBeVisible();
+    if (browserName === "chromium") {
+      await expect(page.getByTestId("notify-line")).toHaveText(OFFLINE, { timeout: ACT_WAIT_MS });
+      await expect(notifications).toHaveAttribute("data-push", "unknown");
+      await expect(always).toBeDisabled();
+      await expect(page.getByTestId("notify-off")).toBeEnabled();
+      await expect(page.getByTestId("notify-none")).toHaveCount(0);
+    } else {
+      await expect(notifications).toHaveAttribute("data-push", "unsupported");
+      await expect(notifications.getByRole("radio")).toHaveText(["Off", "While an Inbox tab is open"]);
+      await expect(page.getByTestId("notify-off")).toBeEnabled();
+      await expect(page.getByTestId("notify-none")).toHaveCount(0);
+      await expect(page.getByTestId("notify-line")).toHaveCount(0);
     }
-    expect(await push.count(), "the push block, which only a browser with web push draws").toBe(browserName === "chromium" ? 1 : 0);
+    expect(await always.count(), "the choice of web push, which only a browser with web push draws").toBe(browserName === "chromium" ? 1 : 0);
     await takeSettingsReports(guard, browserName, 1);
 
     // The Fleet is kept in memory only (C1.6): the list's own line.

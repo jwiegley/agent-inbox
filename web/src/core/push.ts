@@ -78,6 +78,21 @@
 // the browser's subscription, above; no method of the model
 // rejects. Every cell is set guarded: what a listener throws is handed to
 // `onFault` too, and stops nothing.
+//
+// What the browser holds (J238). Settings draws one choice of three, of
+// which `Always, by web push` is this model's, and the page raises no
+// notification of its own while this browser holds a subscription
+// (core/notifyHere.ts; core/settings/notify.ts). Two things say it:
+// - `holding`: whether the browser holds a subscription, as the model last
+//   learned it: from each answer of the browser to the question, and from
+//   each subscription it made or ended. Null until the first of these. An
+//   open whose read of hera did not settle the view (`unknown`) asks the
+//   browser all the same, where the model has not learned it yet, so that
+//   Settings draws the choice that holds while hera is not heard.
+// - `holds()`: the same, asked of the browser at that moment, for the page
+//   that is about to raise a notification of its own. It says no where push
+//   is not offered here, and where hera said that web push is not set up on
+//   her (`serverOff`): she sends nothing then, whatever the browser holds.
 import type { AnswerFlow, CallResult } from "./item/answerFlow";
 import { deletePushSubscription, pushState, pushTest, putPushSubscription } from "./net/endpoints";
 import { Cell } from "./observe";
@@ -159,6 +174,8 @@ export class PushModel {
   readonly busy: Cell<boolean> = new Cell(false);
   // hera's line for the last act that she refused; null once a new act begins, and once a registration is taken.
   readonly line: Cell<string | null> = new Cell<string | null>(null);
+  // Whether the browser holds a subscription, as the model last learned it; null until it has.
+  readonly holding: Cell<boolean | null> = new Cell<boolean | null>(null);
 
   readonly #deps: PushDeps;
   // Whether push is offered in this browser at all: false under `needsInstall` and `unsupported`, the browser's own
@@ -216,7 +233,7 @@ export class PushModel {
     if (!this.#may()) return;
     await this.#run(async () => {
       this.#say(null);
-      await this.#deps.port.unsubscribe();
+      await this.#unsubscribe();
       await this.#withdraw(true);
     });
   }
@@ -231,6 +248,17 @@ export class PushModel {
       else if (reading.is === "unheard") this.#show({ name: "unknown", line: reading.line });
       else if (reading.is === "unreadable") await this.#look();
     });
+  }
+
+  // Whether this browser holds a subscription that hera may send to, asked
+  // of the browser now, as the head of this file has it. It waits for no act
+  // and changes nothing but what the model has learned (`holding`); a
+  // browser that rejects the question is one where web push cannot be had,
+  // as at an open (`#mine`). It never rejects.
+  async holds(): Promise<boolean> {
+    if (!this.#offered || this.view.get().name === "serverOff") return false;
+    const mine = await this.#mine();
+    return mine !== null && mine !== undefined;
   }
 
   // Whether an open or an act may begin: push is offered here, and none runs.
@@ -254,7 +282,11 @@ export class PushModel {
   // An open's work, as the head of this file has it.
   async #reconcile(): Promise<void> {
     const served = await this.#served();
-    if (served === null) return;
+    if (served === null) {
+      // hera did not settle it: what the browser holds is asked all the same, where it is not known yet, for Settings' choice.
+      if (this.view.get().name === "unknown" && this.holding.get() === null) await this.#mine();
+      return;
+    }
     const { port } = this.#deps, key = served.vapid_public_key, hers = served.subscription;
     const mine = await this.#mine();
     if (mine === undefined) return;
@@ -262,7 +294,7 @@ export class PushModel {
     // Mine is of use while it was made under the served key and is not the subscription hera's push service called gone.
     const gone = hers !== null && hers.state === EXPIRED && hers.endpoint_sha256 === await endpointHash(mine.endpoint);
     if (mine.serverKey === key && !gone) return this.#register(mine);
-    await port.unsubscribe();
+    await this.#unsubscribe();
     if (port.permission() === "granted") return this.#subscribe(key);
     return this.#withdraw(hers !== null);
   }
@@ -287,13 +319,23 @@ export class PushModel {
   // head of this file has it, so push is offered no more, the view is
   // `unsupported`, and nothing is told as a fault.
   async #mine(): Promise<BrowserSubscription | null | undefined> {
+    let mine: BrowserSubscription | null;
     try {
-      return await this.#deps.port.current();
+      mine = await this.#deps.port.current();
     } catch {
       this.#offered = false;
+      this.#set(this.holding, false);
       this.#show(UNSUPPORTED);
       return undefined;
     }
+    this.#set(this.holding, mine !== null);
+    return mine;
+  }
+
+  // Ends the browser's subscription, which it holds no more from then on.
+  async #unsubscribe(): Promise<void> {
+    await this.#deps.port.unsubscribe();
+    this.#set(this.holding, false);
   }
 
   // Says what stands after a write hera took in a form that could not be
@@ -320,9 +362,11 @@ export class PushModel {
       mine = await this.#deps.port.subscribe(key);
     } catch (error) {
       this.#fault(error);
+      this.#set(this.holding, false);
       this.#show(this.#idle());
       return;
     }
+    this.#set(this.holding, true);
     await this.#register(mine);
   }
 
@@ -353,7 +397,7 @@ export class PushModel {
           return;
         }
         this.#say(reading.line);
-        await this.#deps.port.unsubscribe();
+        await this.#unsubscribe();
         this.#show(this.#idle());
         return;
       case "nothing":

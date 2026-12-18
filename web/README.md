@@ -1708,7 +1708,7 @@ as the client does once a pairing is in force and its worker is active, was
 loaded anew by the engine and then answered nothing more, a test's
 `evaluate` among it. So the fixtures take `PushManager` away from every page
 of a WebKit profile, which then reads as a browser without web push, and
-Settings draws no push block there; `stubPush` gives such a context a
+Settings draws no choice of web push there; `stubPush` gives such a context a
 manager of its own, with which the subscription, hera's four calls and the
 fake are tested in WebKit too.
 
@@ -1727,8 +1727,9 @@ page's own making, and nothing of the sync engine's). So the fixtures take
 and `stubPush` stands in there as well. And the client reads a manager that
 rejects that question as a browser where web push cannot be had
 (`src/core/push.ts`; the coordinator's ruling of that day, on J141): the
-view is `unsupported`, Settings draws no block, nothing more is asked of the
-browser or of hera, and no fault is written. One case gives a Firefox
+view is `unsupported`, Settings draws no choice of web push (since J238 the
+block of the notifications stands there with the choices the browser has),
+nothing more is asked of the browser or of hera, and no fault is written. One case gives a Firefox
 profile the engine's own manager back to hold that
 (`withEnginesPushManager` of the fixtures;
 `aPushManagerThatRejectsTheQuestionReadsAsNoWebPushAndWritesNoFault` of
@@ -2935,6 +2936,7 @@ on one fleet, in 3.3 minutes).
 | `aThemeChosenInOneTabIsTheOthersAtOnce` | two pages of one browser: Dark chosen in the first, the second's root reads `data-theme="dark"` within 2 s and was not loaded for it; System chosen, the attribute is gone from both |
 | `theHomeAssistantPathIsShownAndNotOffered` | the path's state as the sync's `health.notifier` served it, no control in it, and no device named while hera names none; under a sync whose `notifier.device` is `Phone Safari` (`alter`), with the stream held, the path names it. The name that hera itself serves, with the notifier on for a phone, and `off` once that phone is revoked, are held by `e2e/zzzz-notifier.spec.ts` (`step1TheNotifierIsOnForThePhoneAndPostsNothingForWhatStood`, `row16RevokingThePhoneEndsThePath`) |
 | `theInstallHintShowsInATab` | a test's page is a tab: `Install: Add to Home Screen, Add to Dock, or the browser's Install` |
+| `theNotificationsOfferOnlyWhatThisBrowserCanDoAndSayWhereItCanDoNone` | J238: in a page with no worker, the block `notifications` has `data-here="unsupported"` and no choice of the page's own; in WebKit and Firefox, which have no `PushManager` here, it is its name and `This browser cannot show the Inbox's notifications.`, with no control; in Chromium, `Off`, chosen, and `Always, by web push`, under `Web push is blocked for this site in the browser's settings`, since a headless Chromium refuses the permission |
 | `theTimeLogIsAFileMadeInThePage` | a notice opened and left is a record of the log; `Export time log` downloads `agent-inbox-times.json`, an array that is the store's records, whose first has exactly the twelve keys, and no request is made between the press and the file |
 | `theStripsStepsMoveNoControlOfSettings` | `chromium-desktop` and `webkit-phone`, on a device of the test's own with the hold at 5 s, doubled, and one quick reply. A notice of `dev-limited`'s is marked read by its item's menu, its body carrying `"hold_ms":10000`, and Settings is opened within the hold, the strip standing over it with `Marked read \u00B7 dev-limited` and Undo: the tops of `open-key-map` and of the quick reply's Remove are read. Undo: hera cancels the hold, the strip holds nothing, and neither top has moved by more than half a pixel. The one mark was undone, and the notice stands in the stream |
 | `noLineMovesSettingsControls` | the parity pass's Task 17, in the two phone projects, on the worker's device, which changes no setting. Every control of Settings is read at rest. With the stream's opening held, the page's syncs are given a health that says the scanner silent and the notifications down: the freshness line, two segments longer, is drawn taller than its one line, and no control has moved; nor has one once the line is short again. Then a link that is no pairing link is opened in the paired page, and Settings after it: `Not a pairing link.` stands over the top of the pane's scroller, which is where it stood, and so is every control; and after the next load, with the line gone, they are there still. Settings is drawn three times |
@@ -3153,7 +3155,7 @@ since the harness's task changed it (row N14 of the phase's plan).
 | `theBuildsFilesComeFromTheWorker` | after a reload, with each file then asked for by the page itself: the load's own answer is the worker's; no answer for a file of the build came from the network, and the page's own request for each was answered by the worker; in Chromium so was every request of the load. `/sw.js` and `/build.json`, asked for by the page, were answered by the network and by no worker | all four |
 | `nothingOfTheKeyOrTheDatabaseIsInTheCache` | every cached response is read as text: none holds the device's id, its key's public point as the store keeps it, its fingerprint as Health shows it, or the id of an item that the stream draws or the cache store keeps. The same search finds the bundle's id in `/index.html`, and nowhere else | all four |
 | `theShellLoadsOfflineAndTheStreamDrawsFromTheDatabase` (offline) | a page put away and then opened with no network at all: the page is the run's bundle, `data-phase="paired"`, the line begins `Offline \u00B7 last synced`, the rows are the rows it had once the page, loaded anew, had opened its list sorted (J91; his Refresh did that until J147), id for id and in their order, and no end-of-stream line shows. Option 1 of `dev-menu`'s menu, tapped then: the bar reads `Offline: sends within 10 min of reconnecting`, the strip `Queued: sends when hera answers`, the outbox keeps the answer, the row is marked `queued`, and nothing was sent. The network back: the page is live, hera answers the one `POST` 202, the pane takes the option, and the outbox is empty | all four |
-| `whatEachScreenShowsOffline` | with no network, after a reload: the History, no row and `Nothing to show while hera is unreachable`; Health, `Offline \u00B7 last synced` whole, `as of` the time of the snapshot that the cache store keeps, that snapshot's sections, and this device with its id, its key, its storage line and the bundle; the review, a line that begins `Offline` and no commit; Settings, each of its parts, the device's own row and its storage line, and web push with its switch disabled under a line that begins `Offline` where the browser has web push, and no block elsewhere; the Fleet, `Nothing to show while hera is unreachable`; `/item/<tag>` of an item of the cache, loaded with no network, that item; and `/item/0000000000000000`, the stream at `/stream` with `Offline: that item opens when hera answers.` | all four |
+| `whatEachScreenShowsOffline` | with no network, after a reload: the History, no row and `Nothing to show while hera is unreachable`; Health, `Offline \u00B7 last synced` whole, `as of` the time of the snapshot that the cache store keeps, that snapshot's sections, and this device with its id, its key, its storage line and the bundle; the review, a line that begins `Offline` and no commit; Settings, each of its parts, the device's own row and its storage line, and, in the block of the notifications, the choice of web push taking no press under a line that begins `Offline` where the browser has web push, beside `Off`, which takes one; elsewhere the block holds `Off` and the page's own choice, under no line (J238); the Fleet, `Nothing to show while hera is unreachable`; `/item/<tag>` of an item of the cache, loaded with no network, that item; and `/item/0000000000000000`, the stream at `/stream` with `Offline: that item opens when hera answers.` | all four |
 | `theNewScreensGoUnderTheCoverAndASearchsWordsGoWithIt` | with `zebra` in the History's search and hera asked for it once: the page hidden, the cover stands over the History; shown again, the field is empty, no search stands, the History has asked for its page again and for no search, and nothing the page keeps (`dump`) holds the word. The cover stands over Health, over the review and over Settings in the same way. Under each cover the page draws no row of the History and no commit and no file of the review; and the review, drawn before with as many commits and files as `GET /v1/router` served, is read from hera once more, and no more than once, when the page is shown again. Under the History's cover the case first waits until its device has the pages of hera's history that the second showing reads (`historyPaced`; "The gateway's limit by address"), which on a new fleet is no wait, and holds that the History read nothing while the page was hidden | all four |
 
 What the tests found of the engines, of the page and of hera:
@@ -3226,8 +3228,12 @@ What the tests found of the engines, of the page and of hera:
   `denied`, and with hera heard Settings says that web push is blocked
   (above, "Web push with no push service"). With hera not heard the page
   cannot learn hera's side: the block reads the connection's line, under a
-  switch that is disabled (`data-view="unknown"`). A WebKit profile of the
-  fixtures has no `PushManager` and draws no block, online or off.
+  choice of web push that takes no press (`data-push="unknown"`). A WebKit
+  profile of the fixtures has no `PushManager` and draws no such choice,
+  online or off: in a page that has no worker either, the block says in one
+  line that the browser cannot show the Inbox's notifications (J238;
+  `theNotificationsOfferOnlyWhatThisBrowserCanDoAndSayWhereItCanDoNone` of
+  `e2e/settings.spec.ts`).
 - **Each test of the worker was seen to fail against a worker that breaks
   its rule**, in `chromium-desktop`, with the change planted in the sources
   and taken out again: a worker that answers `GET /v1/fleet` itself failed
@@ -3589,10 +3595,11 @@ made of it and the click's path are the client's code, unchanged.
 
 | Test | What it holds | Projects |
 |---|---|---|
-| `aPushManagerThatRejectsTheQuestionReadsAsNoWebPushAndWritesNoFault` | on a device of its own with the engine's own `PushManager` given back and nothing stubbed: the manager rejects the question of its subscription with `AbortError: Error retrieving push subscription.`; Settings draws no `push` block, at its showing and shown again, and asks hera for push's state no more; the freshness line reads live; and the console holds no line (the guard) | Firefox alone (`firefox-desktop` of the probes' config) |
-| `turningItOnRegistersTheBrowsersSubscriptionWithHera` | Settings' switch (`push-toggle`) on a browser that holds no subscription: one `PUT /v1/push/subscription`, whose body is the three flat values of the browser's subscription, an endpoint of the fake's with its two keys, and nothing else; hera answers with its row, `host` `127.0.0.1`, `endpoint_sha256` the SHA-256 of the address, `state` `ok`, `last_ok_at` null, and names neither the address nor a key; `push` has `data-view="on"`, `push-state` reads `127.0.0.1 \u00B7 ok`, and Health's row `push` reads `ok \u00B7 1 browser`. A reload keeps all of it: the page puts the same subscription again at its open (C7.10), and every answer names the row that was made first, by its `created_at` | all four |
-| `sendATestReachesThePushService` | `push-test`: within 30 s the fake holds one call answered 201 whose payload has exactly the nine keys, `kind` `test`, `title` `Agent inbox`, `body` `Notifications are on for this browser.`, `level` `active`, `path` `/stream`, a tag of 16 hex digits, and which the client's own `checkPush` takes whole. A second press at once: hera answers 429 `rate_limited`, `push-line` reads `Too many requests: wait <n> s.`, the block stays on, the fake holds no second test, and the browser's one line for the 429 is taken out of the guard | all four |
-| `turningItOffEndsItOnBothSides` | the switch off: `push` has `data-view="off"` with no state and no `Send a test`, the browser holds no subscription, and hera answered the one `DELETE /v1/push/subscription` 200 `{"subscription": null}`; Health's row reads `off \u00B7 0 browsers`; and after a reload `GET /v1/push` serves `subscription` null, the block reads off, and the page has put nothing and removed nothing more | all four |
+| `aPushManagerThatRejectsTheQuestionReadsAsNoWebPushAndWritesNoFault` | on a device of its own with the engine's own `PushManager` given back and nothing stubbed: the manager rejects the question of its subscription with `AbortError: Error retrieving push subscription.`; Settings draws no choice of web push, at its showing and shown again: the block `notifications` has `data-push="unsupported"` and holds the two choices this browser has, `Off` and `While an Inbox tab is open`, with no state, no `Send a test` and no line; it asks hera for push's state no more; the freshness line reads live; and the console holds no line (the guard) | Firefox alone (`firefox-desktop` of the probes' config) |
+| `turningItOnRegistersTheBrowsersSubscriptionWithHera` | Settings' choice `Always, by web push` (`notify-always`) on a browser that holds no subscription: one `PUT /v1/push/subscription`, whose body is the three flat values of the browser's subscription, an endpoint of the fake's with its two keys, and nothing else; hera answers with its row, `host` `127.0.0.1`, `endpoint_sha256` the SHA-256 of the address, `state` `ok`, `last_ok_at` null, and names neither the address nor a key; `notifications` has `data-push="on"` and `data-choice="always"`, `push-state` reads `127.0.0.1 \u00B7 ok`, and Health's row `push` reads `ok \u00B7 1 browser`. A reload keeps all of it: the page puts the same subscription again at its open (C7.10), and every answer names the row that was made first, by its `created_at` | all four |
+| `theChoicesOfNotificationsAreOneSettingAndAPressNeverLeavesBothOn` | J238 (CC-200), on a stubbed browser whose permission is granted: the block is one group of three radios under `Notifications`, `Off` chosen, each of the two others over its line; `While an Inbox tab is open` keeps `notify_here` true in the store and asks hera nothing; `Always, by web push` over it subscribes, puts the one registration, and the store's `notify_here` is false, with `Send a test` under the choice; `While an Inbox tab is open` over that ends the browser's subscription and hera's row by the one `DELETE`, and keeps the switch; a subscription then made behind the page under hera's key, the switch still on, and the page loaded again: the load registers it, the block reads `data-choice="always"` beside `data-here="on"`, and the store's `notify_here` is still true, nothing written; the choice pressed there sets it false; and `Off` ends the subscription and hera's row | all four |
+| `sendATestReachesThePushService` | `push-test`: within 30 s the fake holds one call answered 201 whose payload has exactly the nine keys, `kind` `test`, `title` `Agent inbox`, `body` `Notifications are on for this browser.`, `level` `active`, `path` `/stream`, a tag of 16 hex digits, and which the client's own `checkPush` takes whole. A second press at once: hera answers 429 `rate_limited`, `notify-line` reads `Too many requests: wait <n> s.`, the block stays on, the fake holds no second test, and the browser's one line for the 429 is taken out of the guard | all four |
+| `turningItOffEndsItOnBothSides` | `Off` pressed (`notify-off`): `notifications` has `data-push="off"` and `data-choice="off"` with no state and no `Send a test`, the browser holds no subscription, and hera answered the one `DELETE /v1/push/subscription` 200 `{"subscription": null}`; Health's row reads `off \u00B7 0 browsers`; and after a reload `GET /v1/push` serves `subscription` null, the block reads off, and the page has put nothing and removed nothing more | all four |
 | `aSubscriptionThePushServiceEndedIsMadeAgainAtTheNextOpen` | with the fake told to answer 410, a test push: the fake answers hera's one call 410, Health's row reads `off \u00B7 0 browsers`, and the browser still holds its subscription. The fake told 201 again and the page loaded anew: its `GET /v1/push` is served the row `expired`, under the same hash; the browser's subscription is another, at another endpoint of the fake's; that load's `PUT` carries it, and hera's row of it is `ok`; Health reads `ok \u00B7 1 browser` and Settings `127.0.0.1 \u00B7 ok` | all four |
 | `aRecordedCardIsShownAndItsTapOpensTheItem` | with push on and the page put away, a blocking poll declared for `dev-prose`: the fake holds hera's `item` payload for it, the nine keys, `POLL ! \u00B7 dev-prose \u00B7 hera` over a body that holds the ask, `level` `active`, `path` `/item/<tag>`. Handed to the page's worker, it shows one card with that title, that body and that tag, not silent, and the badge is the payload's count. Its tap: the page, in the window it had, is at `/item/<tag>` and shows that poll with its options, and the card is gone. The poll is then answered, so that none is left standing | Chromium |
 | `aCardPressedForTheItemUnderItsPaneBringsTheItemToTheFront` | John's J64 (the parity pass's Task 49), by the same staging: the card's tap opens its item, and Pane covers the item with `dev-prose`'s pane. The same card handed to the worker again and tapped: the pane is gone, the item's screen shows that item at the same address, `history.state` is `{ v: 1 }` and the history is one entry longer. The browser's Back shows the pane over the item again, and the pane's own way back the item. The poll is then answered | Chromium |
@@ -10703,17 +10710,22 @@ It happens once, at this one deploy, and ends when the old window is reloaded;
 an alarm it raised is John's own answer, and he acknowledges it (the fix
 wave's X18; entered for John).
 
-**Web push in the page** (`core/push.ts`, `src/ports.ts`; `PushControl.tsx`;
-the design's 10.2; C7.10). Settings' block is the switch, the subscription as
-hera served its host and its state, and `Send a test`. The browser's own
+**Web push in the page** (`core/push.ts`, `src/ports.ts`; `Notifications.tsx`;
+the design's 10.2; C7.10). In Settings it is the choice `Always, by web
+push` of the one setting `Notifications` (J238, below; until then a
+checkbox of its own, `Web push on this device`), with the subscription as
+hera served its host and its state, and `Send a test`, under it while it is
+on. The browser's own
 subscription says whether push is on for this browser, and hera's row follows
 it: the page puts its subscription at each open, ends hera's row where the
 browser holds none, and subscribes again where the served key changed or
 hera's row for it reads `expired`. On an iPhone or an iPad only the Home
 Screen app may subscribe, so a tab there reads `Install the app to the Home
-Screen to turn web push on`; a refused permission reads `Web push is blocked
-for this site in the browser's settings`; and a browser without a service
-worker, a push manager or notifications draws no block. What the worker does
+Screen to turn web push on` in the choice's place; a refused permission reads
+`Notifications are blocked for this site in the browser's settings`, or `Web
+push is blocked for this site in the browser's settings` where web push is
+the one choice the browser is offered; and a browser without a service
+worker, a push manager or notifications is not offered the choice. What the worker does
 with a push and with a tap on its card is above ("The manifest and the icons":
 "A push", "A click on a card"); the page that is told a path by the worker
 checks it again, and opens only `/stream` or `/item/` with 16 hex digits. The
@@ -10967,22 +10979,28 @@ a loaded page raises notifications by itself, of its own list: nothing is
 asked of hera or of a push service, and the gateway is unchanged
 (`src/core/notifyHere.ts`; the web design, 10.4).
 
-- *The switch.* `Notify here while this page is open`, in Settings under
-  web push's block (`src/ui/settings/NotifyHere.tsx`), off until he turns
-  it on, in each browser by itself: the boolean `notify_here` of the
+- *The switch.* `While an Inbox tab is open`, one of the three choices of
+  Settings' one setting `Notifications` since J238 (below;
+  `src/ui/settings/Notifications.tsx`; until then a checkbox of its own under
+  web push's block, `Notify here while this page is open`), not chosen until
+  he chooses it, in each browser by itself: the boolean `notify_here` of the
   settings record (`src/core/store/settings.ts`), the record's tenth key,
   and nothing else of a notification is ever kept. A record kept before
   J224 reads with it off. The press asks the browser's permission with
   nothing awaited before the question (`HereNotifier.turnOn`). The view is
   `on` only while the setting is on and the permission granted; a denied
   permission reads `blocked`, with the line `Notifications are blocked for
-  this site in the browser's settings`; under the box, in the views `off`
-  and `on`, the line `While this is on, this tab stays connected to hera in
-  the background, so that it can tell you when something new waits.`, and
-  not under `blocked`, where the tab does not stay connected (the review
-  of 2026-12-15; `hereDrawn`'s `says` is null there); and a browser without
-  notifications or without service workers, or one that refused the page
-  its registration, draws no switch (`browserHere` of `src/ports.ts`:
+  this site in the browser's settings`; under the choice, the line `The
+  page raises them itself while a tab of it is open and you are looking
+  elsewhere. That tab stays connected to hera in the background, and no
+  notification leaves this device.`, which since J238 stands whether or
+  not the choice is the one chosen, under `blocked` too, as what the choice
+  means (until then it read `While this is on, this tab stays connected to
+  hera in the background, so that it can tell you when something new
+  waits.`, and was not drawn under `blocked`, by the review of 2026-12-15);
+  and a browser without notifications or without service workers, or one
+  that refused the page its registration, is not offered the choice
+  (`browserHere` of `src/ports.ts`:
   `supported` is true only once the page's registration is known and can
   show a notification). Another tab of the browser reads a change of the
   switch as it reads every setting.
@@ -10991,8 +11009,9 @@ asked of hera or of a push service, and the gateway is unchanged
   rule for a row and the rows the title counts) and what this device has a
   write out to. An item that is among the rows now and was not at the
   update before raises a notification when: the switch is on and the
-  permission granted; it is not among the first rows the model was told
-  of; this device had no write out to it within the last 5 s
+  permission granted; this browser holds no subscription of web push
+  (J238, below: "Never both"); it is not among the first rows the model
+  was told of; this device had no write out to it within the last 5 s
   (`OWN_ACT_MS`: a row his Undo gave back, one hera's refusal of his
   write gave back, one that returns as he looks away from his press); and
   he is looking at no page of the Inbox in this browser. The window was
@@ -11183,9 +11202,124 @@ asked of hera or of a push service, and the gateway is unchanged
 - *Not built.* No sound setting, no choice by kind, no new endpoint. The
   installed app's badge (`setAppBadge`) is as it was.
 
+**One choice of three for a browser's notifications (J238; CC-200).**
+John's word of 2026-12-17, of the two checkboxes Settings held, `Web push
+on this device` and `Notify here while this page is open`: "It sounds like
+it should either be neither selected or one selected, but never both. If
+that's the case, why isn't it just a drop-down with 3 options?" Both on
+gave nothing he wants: two senders for one item, the page's own
+notification and hera's card under the item's one tag, and a row that
+showed its own notification and was counted in hera's summary card
+besides. So the two are one setting (`src/core/settings/notify.ts`,
+`src/ui/settings/Notifications.tsx`; the web design, 10.5).
+
+- *The setting.* `Notifications`, of three choices: `Off`; `While an Inbox
+  tab is open`, the page's own (above); and `Always, by web push`, the
+  subscription hera sends to, with its host and state and `Send a test`
+  under it while it is on. Under each of the two last stands the line that
+  says what it means, chosen or not: `The page raises them itself while a
+  tab of it is open and you are looking elsewhere. That tab stays connected
+  to hera in the background, and no notification leaves this device.` and
+  `hera sends them through this browser's push service (Mozilla's for
+  Firefox, Apple's for Safari, Google's for Chrome), encrypted to this
+  browser, even with no Inbox tab open.`
+- *Radio options, and no drop-down*, so that each choice and its line stay
+  in sight. Each option is a button of the page (`class="btn btn--row"`,
+  `role="radio"`, `aria-checked`), in a group named by the setting's
+  heading (`role="radiogroup"`), with the look's round mark before its words
+  (`.radio` of `base.css`: the checkbox's well, round, with a dot where the
+  box has a tick; the chosen one's words are in the heavier weight). The
+  page draws no radio of the browser's own: Tab would reach one of a group
+  of them, and the parity sweep holds that Tab reaches every control
+  (`tabReachesEveryControlOnEveryScreen` of `e2e/parity.spec.ts`). A button
+  holds no mark that a press moves: the mark is an attribute the drawing
+  writes of what the two models say, so a choice that fails is never drawn
+  as taken. The choice that holds can be pressed again, and is carried out
+  again. A choice that only waits is disabled and says `data-writing`, by
+  which the base draws it at half strength only once it has waited a while;
+  the choice of web push while hera has not said (`unknown`) is out of reach
+  for a reason of its own, and is drawn so at once. Should he ask for a
+  drop-down, it is a change of this file alone.
+- *Nothing new is kept.* The choice drawn is read from the two models
+  (`notifyChosen`): `Always` while the browser holds a subscription, the
+  push model's view `on`, or `unknown` with a subscription the browser was
+  found to hold (`PushModel.holding`; an open that hera did not answer asks
+  the browser all the same, once, so that an offline page does not read
+  `Off`); else `While an Inbox tab is open` where the page's own model
+  reads `on`; else `Off`.
+- *A press* (`NotifyChooser.choose`) is the models' own acts in an order,
+  called from the click with nothing awaited before the model whose
+  permission the choice needs: `Always` is `PushModel.turnOn`; `While an
+  Inbox tab is open` is `HereNotifier.turnOn` and, only once the page's own
+  read `on`, `PushModel.turnOff`, so a denied permission ends nothing; `Off`
+  is `HereNotifier.turnOff` and then `PushModel.turnOff`. The subscription
+  is ended only where the browser holds one or may: the push model reads
+  `on` or `unknown`, or the browser, asked at the press (`PushModel.holds`),
+  says that it holds one, which it may though this page's model reads
+  `off`, where another tab made it since. hera is asked to remove no row
+  for a browser that holds none. One press at a time, and none while
+  the push model is busy.
+- *A choice that fails* leaves each model at what holds, which is what is
+  drawn: a denied permission reads `Off` with the line that says where the
+  permission is; a subscription hera refused, or the browser would not
+  make, reads what stood before, with hera's line where she gave one; and
+  a subscription the browser would not end leaves web push the one that is
+  on.
+- *Never both.* Whatever a press came to, where the browser holds a
+  subscription once it is over, the page's own are turned off: `Always`,
+  taken, sets `notify_here` false. And the page raises no notification of
+  its own while the browser holds a subscription, whatever `notify_here`
+  says: a page about to raise asks the browser at that moment
+  (`HereDeps.pushed`, which the app wires to `PushModel.holds`), and no
+  memory of its own, since another tab may have made or ended the
+  subscription since. So a browser that was left with both on reads
+  `Always` and is what it reads, with nothing written at its load; the
+  choice he presses next makes the two one. `holds` says no where push is
+  not offered, and where hera has no push key (`serverOff`): she sends
+  nothing then. What the page raised earlier is still taken away as its
+  items leave. A hidden page of a browser left with both on still listens
+  to the stream until he has chosen, as it did before, and raises nothing:
+  whether it listens follows the switch and the permission alone, since a
+  page's memory of what the browser holds may be stale and a page that
+  wrongly did not listen would miss rows.
+- *Only what the browser can do is offered* (`notifyDrawn`): the page's own
+  where its model does not read `unsupported`, web push where its model
+  reads `off`, `on`, `blocked` or `unknown`, and `Off` with either; nothing
+  asks what the browser or the device is. So an installed app on an iPhone
+  shows what its two models report there. In a tab on iOS the install line
+  stands in web push's place; where hera has no push key, her line and what
+  sets it up do (J141); and where neither choice can be offered and no such
+  line stands, one line says `This browser cannot show the Inbox's
+  notifications.`, where nothing was drawn before. In a test page that has
+  no worker and no `PushManager`, the fixtures' WebKit and Firefox outside
+  the files that allow a worker, Settings draws that line.
+- *The block's one line* is hera's own for the last act she refused,
+  whenever the push model has one; else the line of a read that did not
+  settle its view; else, where the browser refuses the permission, the
+  line that says where the permission is.
+- *Unchanged.* hera, C7.10's calls, the settings record's keys, and the
+  service worker's handling of a push and of a click. `PushControl.tsx` and
+  `NotifyHere.tsx` are gone, with `pushDrawn`, `pushTurnsOff` and
+  `hereDrawn` of `core/settings/screen.ts`.
+- *Tests.* `test/core/settings/notify.test.ts` (what is drawn of each pair
+  of views, and each press over the two models themselves and a scripted
+  hera); `test/core/push.test.ts`, "what the browser holds";
+  `test/core/notifyHere.test.ts`, "never both"; one case of
+  `test/core/app/inboxApp.test.ts` over the app's own wiring;
+  `test/ui/settings.test.ts`, the block; `test/policy/sheets.test.ts`, the
+  mark's rules. In the browser: `e2e/push.spec.ts`
+  (`theChoicesOfNotificationsAreOneSettingAndAPressNeverLeavesBothOn`),
+  `e2e/notify-here.spec.ts`, and `e2e/settings.spec.ts`
+  (`theNotificationsOfferOnlyWhatThisBrowserCanDoAndSayWhereItCanDoNone`:
+  the one line where neither can be offered, in WebKit and Firefox, and
+  `Off` with web push alone in Chromium, under web push's own line of a
+  refused permission). That a page raises nothing of its own beside a
+  held subscription is held by the units, over the model, the session's
+  wiring and the app's; no browser case raises a row for it.
+
 | Test of `e2e/notify-here.spec.ts` | What it holds | Projects |
 |---|---|---|
-| `theSwitchIsOffUntilHePressesItAsksFromThePressAndIsKeptForTheBrowser` | on a device of the test's own, under its worker: the block reads `off` under its label, with no line and nothing asked of the browser; his press asks the permission once, the block reads `on` and the store's `notify_here` is true; a reload reads it on; pressed again it is off and kept off; and, with the spy's permission denied, the block reads `blocked` under its line and a press leaves it so | every project (run 2026-12-14 in `chromium-desktop` and `webkit-phone`), and Firefox by `e2e/flicker/flicker.config.ts` (the denied half in the spy's engines alone) |
+| `theSwitchIsOffUntilHePressesItAsksFromThePressAndIsKeptForTheBrowser` | on a device of the test's own, under its worker: the block `notifications` is a group of radios named `Notifications`, of which `Off` is chosen, and reads `data-here="off"`; the choice `While an Inbox tab is open` stands over its line, with no line of the block's and nothing asked of the browser, and neither of the two checkboxes that stood there is drawn; his press on it asks the permission once, the block reads `data-here="on"` and `data-choice="open"`, and the store's `notify_here` is true; a reload reads it so; `Off` pressed, it is off and kept off; and, with the spy's permission denied, the block reads `blocked` under its line, the choice's own line standing all the same, and a press leaves it so, `Off` chosen | every project, and Firefox by `e2e/flicker/flicker.config.ts` (the denied half in the spy's engines alone) |
 | `aRowThatComesWhileHeIsAwayRaisesOneNotificationWhichGoesWhenItsItemIsOpenedOrLeaves` | the switch on: the rows found raise nothing; a poll declared while he looks at the page raises nothing, and neither does his answer to it; with the document saying it has no focus, a poll of `dev-prose` raises one notification, `dev-prose` over its ask, under a tag of 16 hex digits, its data the item's path and `by: "page"`, raised with `body`, `data` and `tag` alone, and hera's second word of it raises no other; a poll of `dev-positron` raises one more, `Agent inbox` over `Positron item`, which holds no word of its ask, its options or its session; a second tab that loads the list raises nothing; a press on the first (Chromium, through the worker's own listener) or its row opened shows its item and takes its notification away; the Positron one goes when its item is answered from its row, never opened (on a phone, from its screen); and nothing the page keeps holds a notification | every project (run 2026-12-14 in `chromium-desktop` and `webkit-phone`), and Firefox |
 | `aHiddenPageIsToldOfTheRowsThatComeAndRaisesNothingAnewWhenItIsShownAgain` | the switch on and the page told that it is hidden (`setVisibility`), its line reading `hidden` throughout: a poll of `dev-prose` raises its notification, and one of `dev-positron` the fixed one, with no word of it; hera's second word of each raises no other; the hidden page draws no row of either, and nothing it keeps holds the Positron ask or a notification; shown again it is live, draws both rows, and has raised two notifications and no third; each goes as its item is opened, and both are answered | every project (run 2026-12-14 in `chromium-desktop` and `webkit-phone`), and Firefox |
 | `aPageLoadedAnewTakesAwayWhatAnEarlierPageRaisedUnderAPositronRowsTag` | finding 3 of the audit of 2026-12-16, in a browser: the switch on and the page not looked at, a poll of `dev-prose` and one of `dev-positron` each raise their notification; the page loaded anew, both stand, the Positron row's two fixed lines among them, and nothing is raised; then a notification of words the test made up is raised through the page's own registration under the Positron row's tag, with the page's mark, as an earlier page that held the item as a personal one would have raised it; the page loaded anew again, that one is gone with no word of it left, the personal row's stands as it was, both rows are drawn and nothing was raised; both are answered. A first build of the fix, which looked at what stood only at a telling of the rows, failed this case in every engine it ran in: the page's registration is known after its first rows | every project, and Firefox by `e2e/flicker/flicker.config.ts` (run 2026-12-17) |
@@ -12565,7 +12699,7 @@ passed on the phone (`JS3`).
 
 | Id | Do | Must show | Result | Date |
 |---|---|---|---|---|
-| JW6.1 | In the Mac's browser, open Settings and turn `Web push on this device` on; allow the browser's prompt; press `Send a test` | The block reads the push service's host and `ok`, and a card of the test arrives, drawn by the system | | |
+| JW6.1 | In the Mac's browser, open Settings and, under `Notifications`, choose `Always, by web push`; allow the browser's prompt; press `Send a test` | The block reads the push service's host and `ok`, and a card of the test arrives, drawn by the system | | |
 | JW6.2 | Put the Mac's page away; wait for a real session's question; tap its card | A card for that question, and its tap brings the app's window to the front at its item | | |
 | JW6.3 | At a real session's next question, leave its card standing, and answer the question elsewhere, on the phone or in the session's pane | One card: the replacement takes the first card's place under its tag, a quiet line that says how the question ended, and does not stand beside it | | |
 | JW6.4 | If spike S3 passed: in the phone's Home Screen app, open Settings, turn web push on, and repeat `JW6.2` and `JW6.3` there with the phone locked | The switch is offered in the Home Screen app, where a Safari tab reads `Install the app to the Home Screen to turn web push on`; a card on the lock screen, whose tap opens the app at the item, and its replacement in its place | | |

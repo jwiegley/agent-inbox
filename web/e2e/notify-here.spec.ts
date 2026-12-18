@@ -3,8 +3,10 @@
 // when that page is loaded and running in Firefox, I will receive
 // notifications about new inbox entries when they appear";
 // src/core/notifyHere.ts), against the fixture fleet. The switch in
-// Settings, off until he presses it, asked for from the press and kept for
-// the browser; and then, with the switch on: the rows the page found raise
+// Settings, since J238 (2026-12-17) the choice `While an Inbox tab is open`
+// of the one setting `Notifications` (src/core/settings/notify.ts), where a
+// checkbox of its own stood: not chosen until he presses it, asked for from
+// the press and kept for the browser; and then, with the switch on: the rows the page found raise
 // nothing; a row that comes while he looks at the page raises nothing; one
 // that comes while the page is shown and has no focus raises one
 // notification, a personal item's with its row's words and a Positron
@@ -61,11 +63,12 @@ test.beforeEach(() => {
   test.skip(!readEnv().fleet, "the run has no fixture fleet (INBOX_E2E_NO_FLEET=1)");
 });
 
-// The switch's label, the line of a refused permission, and the two fixed lines of a Positron item's notification.
-const LABEL = "Notify here while this page is open";
+// The setting's name, the words of its choices, the line of a refused permission, and the two fixed lines of a Positron item's notification.
+const NAME = "Notifications", OFF = "Off", LABEL = "While an Inbox tab is open";
 const BLOCKED = "Notifications are blocked for this site in the browser's settings";
-// The line under the switch, wherever it can be on: what it costs while it is on. Not drawn where the permission is refused.
-const SAYS = "While this is on, this tab stays connected to hera in the background, so that it can tell you when something new waits.";
+// The line under the choice, chosen or not: what raises them and when, and what it costs while it is chosen.
+const SAYS = "The page raises them itself while a tab of it is open and you are looking elsewhere. "
+  + "That tab stays connected to hera in the background, and no notification leaves this device.";
 const FIXED_TITLE = "Agent inbox", POSITRON_ITEM = "Positron item";
 // A notification's tag (C7.1).
 const TAG = /^[0-9a-f]{16}$/;
@@ -75,8 +78,9 @@ const KEPT = "> Keep";
 // How long a notification has to be raised, or taken away, once the page has what it follows from.
 const CARD_WAIT_MS = 20_000;
 
-// The switch's block and its box, on Settings.
-const block = (page: Page) => page.getByTestId("notify-here"), box = (page: Page) => page.getByTestId("notify-here-toggle");
+// The setting's block, the choice of the page's own notifications and the choice of none, on Settings. The block says the view of the page's own
+// model (`data-here`) and the choice that holds (`data-choice`).
+const block = (page: Page) => page.getByTestId("notifications"), box = (page: Page) => page.getByTestId("notify-open"), none = (page: Page) => page.getByTestId("notify-off");
 
 // The page of a device of the test's own, at the stream, live and under its worker, with the context's notifications.
 async function paired(fresh: Parameters<typeof pairIn>[0], name: string): Promise<{ page: Page; notes: Notifications }> {
@@ -91,9 +95,10 @@ async function paired(fresh: Parameters<typeof pairIn>[0], name: string): Promis
 // The switch pressed on, from Settings, and the page back at the stream.
 async function turnedOn(page: Page): Promise<void> {
   await openSettings(page);
-  await expect(block(page)).toHaveAttribute("data-view", "off", { timeout: LIVE_WAIT_MS });
+  await expect(block(page)).toHaveAttribute("data-here", "off", { timeout: LIVE_WAIT_MS });
   await box(page).click();
-  await expect(block(page)).toHaveAttribute("data-view", "on");
+  await expect(block(page)).toHaveAttribute("data-here", "on");
+  await expect(block(page)).toHaveAttribute("data-choice", "open");
   await toTheStream(page);
   await live(page);
 }
@@ -109,29 +114,42 @@ test("theSwitchIsOffUntilHePressesItAsksFromThePressAndIsKeptForTheBrowser", asy
   // Which notifications the test reads: the browser's own in Firefox, the spy's in the two engines that keep none (support/notifyHere.ts).
   expect(notes.prompts() === null, "the notifications read are the browser's own").toBe(browserName === "firefox");
   await openSettings(page);
-  // Off, under its label, and nothing was asked of the browser.
-  await expect(block(page)).toHaveAttribute("data-view", "off", { timeout: LIVE_WAIT_MS });
+  // One setting, under its name, a group of radios of which `Off` is the one chosen; the page's own choice under its words, with the line that
+  // says what it means; and nothing was asked of the browser.
+  await expect(block(page)).toHaveAttribute("data-here", "off", { timeout: LIVE_WAIT_MS });
+  await expect(block(page)).toHaveAttribute("data-choice", "off");
+  await expect(block(page).getByRole("radiogroup", { name: NAME })).toBeVisible();
+  await expect(block(page).getByRole("radio", { name: OFF })).toBeChecked();
+  await expect(block(page).getByRole("radio", { name: LABEL })).not.toBeChecked();
+  await expect(none(page)).toHaveText(OFF);
+  await expect(box(page)).toHaveText(LABEL);
   await expect(box(page)).not.toBeChecked();
-  await expect(page.locator("label", { has: box(page) })).toHaveText(LABEL);
-  await expect(page.getByTestId("notify-here-line")).toHaveCount(0);
-  await expect(page.getByTestId("notify-here-says")).toHaveText(SAYS);
+  await expect(page.getByTestId("notify-line")).toHaveCount(0);
+  await expect(page.getByTestId("notify-open-says")).toHaveText(SAYS);
+  // The two checkboxes that stood here are gone.
+  await expect(page.getByTestId("notify-here-toggle")).toHaveCount(0);
+  await expect(page.getByTestId("push-toggle")).toHaveCount(0);
   const before = notes.prompts();
   expect(member(await kept(page, "settings", "settings"), "notify_here") ?? false, "the setting before his press").toBe(false);
   // His press asks the permission, once, and the switch is on and kept: the one boolean of this browser's settings.
   await box(page).click();
-  await expect(block(page)).toHaveAttribute("data-view", "on");
+  await expect(block(page)).toHaveAttribute("data-here", "on");
+  await expect(block(page)).toHaveAttribute("data-choice", "open");
   await expect(box(page)).toBeChecked();
+  await expect(none(page)).not.toBeChecked();
   if (before !== null) expect(notes.prompts(), "the prompts of his one press").toBe(before + 1);
   await expect.poll(async () => member(await kept(page, "settings", "settings"), "notify_here"), "the setting once he pressed").toBe(true);
   // A reload of the page reads it on.
   await paced(page);
   await page.reload();
-  await expect(block(page)).toHaveAttribute("data-view", "on", { timeout: LIVE_WAIT_MS });
+  await expect(block(page)).toHaveAttribute("data-here", "on", { timeout: LIVE_WAIT_MS });
   await expect(box(page)).toBeChecked();
-  // Pressed again it is off, and kept off; nothing more was asked.
-  await box(page).click();
-  await expect(block(page)).toHaveAttribute("data-view", "off");
+  // `Off` pressed, it is off, and kept off; nothing more was asked.
+  await none(page).click();
+  await expect(block(page)).toHaveAttribute("data-here", "off");
+  await expect(block(page)).toHaveAttribute("data-choice", "off");
   await expect(box(page)).not.toBeChecked();
+  await expect(none(page)).toBeChecked();
   await expect.poll(async () => member(await kept(page, "settings", "settings"), "notify_here"), "the setting once he turned it off").toBe(false);
   if (before !== null) expect(notes.prompts()).toBe(before + 1);
   let drawings = 2;
@@ -142,12 +160,15 @@ test("theSwitchIsOffUntilHePressesItAsksFromThePressAndIsKeptForTheBrowser", asy
     await paced(page);
     await page.reload();
     drawings += 1;
-    await expect(block(page)).toHaveAttribute("data-view", "blocked", { timeout: LIVE_WAIT_MS });
-    await expect(page.getByTestId("notify-here-line")).toHaveText(BLOCKED);
-    await expect(page.getByTestId("notify-here-says")).toHaveCount(0);
+    await expect(block(page)).toHaveAttribute("data-here", "blocked", { timeout: LIVE_WAIT_MS });
+    await expect(page.getByTestId("notify-line")).toHaveText(BLOCKED);
+    // What the choice means stands all the same (J238: each choice and its line stay in sight).
+    await expect(page.getByTestId("notify-open-says")).toHaveText(SAYS);
     await box(page).click();
-    await expect(block(page)).toHaveAttribute("data-view", "blocked");
+    await expect(block(page)).toHaveAttribute("data-here", "blocked");
+    await expect(block(page)).toHaveAttribute("data-choice", "off");
     await expect(box(page)).not.toBeChecked();
+    await expect(none(page)).toBeChecked();
     expect(member(await kept(page, "settings", "settings"), "notify_here")).toBe(false);
   }
   expect(await notes.cards(page), "no notification was raised by any of it").toEqual([]);

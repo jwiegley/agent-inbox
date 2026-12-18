@@ -4,10 +4,10 @@
 // (settingsScreen); what a change of the hold, of `Double the hold` and of
 // the full swipe comes to (holdChosen, doubleChosen, swipeChosen); a choice
 // of theme, told to the other tabs once it is kept (themeChosen); the quick
-// replies' editor (ReplyEditor); what the web push block draws of each view
-// of its model (pushDrawn, pushTurnsOff), and the block of the page's own
-// notifications of its own (hereDrawn); and the time log's export
-// (LogExport). The components draw these and decide nothing. The rules of
+// replies' editor (ReplyEditor); and the time log's export (LogExport). The
+// one setting of this browser's notifications, a choice of three over the
+// models of web push and of the page's own, is notify.ts's (J238). The
+// components draw these and decide nothing. The rules of
 // the settings themselves, the hold's range and the trip, are the session's
 // to apply (rules.ts), and the rules of the list quickReplies.ts's.
 //
@@ -22,8 +22,6 @@ import type { ThemeController } from "../app/theme";
 import { BottomStill } from "../chat/still";
 import * as L from "../lines";
 import { Cell } from "../observe";
-import type { HereView } from "../notifyHere";
-import type { PushView } from "../push";
 import type { Settings, Theme } from "../store/settings";
 import type { Device } from "../wire/device";
 import type { Health } from "../wire/health";
@@ -359,83 +357,6 @@ export class ReplyEditor {
     } catch {
       // Nothing is left to tell.
     }
-  }
-}
-
-// What the web push block draws of its model (10.2).
-// - view: the view's name, which the block says of itself.
-// - install: the line that stands in the setting's place where push needs the installed app.
-// - toggle: the checkbox `Web push on this device`: whether it is on, disabled, and waiting on the model.
-// - state: this browser's subscription, hera's host and state as served.
-// - test: `Send a test`, with whether it waits on the model.
-// - line: the block's one line.
-export interface PushDrawn {
-  view: PushView["name"];
-  install: string | null;
-  toggle: { on: boolean; disabled: boolean; busy: boolean } | null;
-  state: string | null;
-  test: { busy: boolean } | null;
-  line: string | null;
-}
-
-// The block of `view`, with the model's `line` and whether the model is
-// `busy`; null for a browser that has no push at all, which has no block.
-// Where push needs the installed app, the line that says so stands alone.
-// And where hera has no push key (`serverOff`), which nothing he does on the
-// page changes, there is no checkbox (J141; the lead's word of 2026-12-04:
-// it stood there disabled): her line that web push is not set up on hera,
-// and after it what sets it up, from the gateway's README (`webPushSetUp`).
-// Else the checkbox: disabled where hera has not yet said whether push can
-// be turned on or off (`unknown`), and while the model is busy, when `Send
-// a test` waits too. The line is the model's whenever it has one, hera's own
-// for the last act she refused; else the view's own, and under `blocked`
-// the line that says where the permission is.
-export function pushDrawn(view: PushView, line: string | null, busy: boolean): PushDrawn | null {
-  const none = { install: null, toggle: null, state: null, test: null, line: null };
-  const box = (on: boolean, disabled: boolean): PushDrawn["toggle"] => ({ on, disabled: disabled || busy, busy });
-  switch (view.name) {
-    case "unsupported": return null;
-    case "needsInstall": return { ...none, view: view.name, install: L.installToTurnPushOn };
-    case "serverOff": return { ...none, view: view.name, line: (line ?? view.line) + " " + L.webPushSetUp };
-    case "unknown": return { ...none, view: view.name, toggle: box(false, true), line: line ?? view.line };
-    case "blocked": return { ...none, view: view.name, toggle: box(false, false), line: line ?? L.webPushBlocked };
-    case "off": return { ...none, view: view.name, toggle: box(false, false), line };
-    case "on": return { ...none, view: view.name, toggle: box(true, false), state: L.pushSubscription(view.host, view.state), test: { busy }, line };
-  }
-}
-
-// Whether a tap on the checkbox turns push off: only where it is on. Any other tap asks to turn it on.
-export function pushTurnsOff(view: PushView): boolean {
-  return view.name === "on";
-}
-
-// What the block of the page's own notifications draws of its model (J224;
-// core/notifyHere.ts): the view's name, which the block says of itself;
-// whether the checkbox `Notify here while this page is open` is on; what the
-// switch does while it is on, said under the box where he can have it on, so
-// that he reads it before he presses, and null under `blocked`, where the
-// tab does not stay connected and the line would say what is not so; and
-// the block's one line.
-export interface HereDrawn {
-  view: HereView;
-  on: boolean;
-  says: string | null;
-  line: string | null;
-}
-
-// The block of `view`; null for a browser that has no notifications or no
-// service worker, which has no block. Else the checkbox, on only where the
-// page raises them; and under `blocked` the line that says where the
-// permission is, as web push's block says it of its own. A tap on the box
-// turns the switch off where it is on, and asks to turn it on anywhere else:
-// under `blocked` too, where the browser answers the question by itself, as
-// it does for web push.
-export function hereDrawn(view: HereView): HereDrawn | null {
-  switch (view) {
-    case "unsupported": return null;
-    case "blocked": return { view, on: false, says: null, line: L.notificationsBlocked };
-    case "off": return { view, on: false, says: L.notifyHereSays, line: null };
-    case "on": return { view, on: true, says: L.notifyHereSays, line: null };
   }
 }
 

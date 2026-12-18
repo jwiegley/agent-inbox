@@ -6,7 +6,8 @@
 // the store's; the Why link's question (J200), kept as he leaves its field,
 // with its way back to the build's own; a theme chosen in one tab and taken by the other at once; the
 // Home Assistant path, shown as hera serves it and offered nowhere; the
-// install hint; the time log's file, made in the page; the undo strip, no
+// install hint; the notifications' block, which offers only what the
+// browser can do (J238); the time log's file, made in the page; the undo strip, no
 // step of which moves a control of Settings under the finger; and, on a
 // phone, the freshness line as its words grow past one line and a failed
 // pairing's line, neither of which moves one (W7's Task 17).
@@ -483,6 +484,41 @@ test("theInstallHintShowsInATab", async ({ page, guard, browserName }) => {
   // A test's page is a tab, and no installed app's window.
   expect(await page.evaluate(() => matchMedia("(display-mode: standalone)").matches)).toBe(false);
   await expect(page.getByTestId("install-hint")).toHaveText(INSTALL_HINT);
+  await takeSettingsReports(guard, browserName, 1);
+});
+
+// J238 (John, 2026-12-17). The block of this browser's notifications offers only what the browser can do, each choice by
+// its own model's word. A page of this file has no worker (the fixtures block one), so it has no registration to raise a
+// notification of its own through, and the choice of the page's own is drawn in no engine. In WebKit and in Firefox, whose
+// pages are given no `PushManager` (fixtures.ts), web push cannot be had either: the block is its name and the one line
+// that says so, where nothing was drawn before and he was left to guess, and it holds no control. Chromium keeps the
+// engine's own manager: `Off` and the choice of web push, `Off` the one chosen. A headless Chromium refuses the
+// permission of notifications, so the block reads `blocked` there, under the line that says where the permission is: of
+// web push, the one choice that browser is offered. What a press does is push.spec.ts's and notify-here.spec.ts's, which
+// allow the worker.
+test("theNotificationsOfferOnlyWhatThisBrowserCanDoAndSayWhereItCanDoNone", async ({ page, guard, browserName }) => {
+  await openStream(page);
+  await openSettings(page);
+  const block = page.getByTestId("notifications");
+  await expect(block).toBeVisible();
+  await expect(block.getByRole("heading")).toHaveText("Notifications");
+  await expect(block).toHaveAttribute("data-here", "unsupported");
+  await expect(page.getByTestId("notify-open")).toHaveCount(0);
+  if (browserName === "chromium") {
+    await expect(block).toHaveAttribute("data-push", "blocked", { timeout: LIVE_WAIT_MS });
+    await expect(block.getByRole("radiogroup", { name: "Notifications" }).getByRole("radio")).toHaveText(["Off", "Always, by web push"]);
+    await expect(block).toHaveAttribute("data-choice", "off");
+    await expect(page.getByTestId("notify-off")).toBeChecked();
+    await expect(page.getByTestId("notify-always")).not.toBeChecked();
+    await expect(page.getByTestId("notify-none")).toHaveCount(0);
+    await expect(page.getByTestId("notify-line")).toHaveText("Web push is blocked for this site in the browser's settings");
+  } else {
+    await expect(block).toHaveAttribute("data-push", "unsupported");
+    await expect(page.getByTestId("notify-none")).toHaveText("This browser cannot show the Inbox's notifications.");
+    await expect(block.getByRole("radio")).toHaveCount(0);
+    await expect(block.locator("button, a, input, select, textarea")).toHaveCount(0);
+    await expect(page.getByTestId("notify-line")).toHaveCount(0);
+  }
   await takeSettingsReports(guard, browserName, 1);
 });
 
