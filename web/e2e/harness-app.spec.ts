@@ -244,17 +244,18 @@ test("aStubbedBrowserSubscribesAtTheFakeAndAPushShowsItsCard", async ({ fresh, g
   const { page } = await secondProfile(fresh);
   await untilControlled(page);
   await openSettings(page);
-  const block = page.getByTestId("push");
-  await expect(block).toHaveAttribute("data-view", "off", { timeout: LIVE_WAIT_MS });
+  // The block of this browser's notifications, which says the push model's view of itself (J238: web push is one of its three choices).
+  const block = page.getByTestId("notifications");
+  await expect(block).toHaveAttribute("data-push", "off", { timeout: LIVE_WAIT_MS });
   // The stub hands the page a subscription of the fake's, hera takes it, and Settings reads it on.
   const before = pushCalls().length;
-  await page.getByTestId("push-toggle").click();
-  await expect(block).toHaveAttribute("data-view", "on", { timeout: WRITE_WAIT_MS });
+  await page.getByTestId("notify-always").click();
+  await expect(block).toHaveAttribute("data-push", "on", { timeout: WRITE_WAIT_MS });
   // A reload finds the subscription in force: it is kept in the test's own process.
   await paced(page);
   await page.reload();
   await openSettings(page);
-  await expect(block).toHaveAttribute("data-view", "on", { timeout: LIVE_WAIT_MS });
+  await expect(block).toHaveAttribute("data-push", "on", { timeout: LIVE_WAIT_MS });
   // hera's test push reaches the fake, which opens it and records its payload, answered as it was told to answer.
   answerWith(201);
   await page.getByTestId("push-test").click();

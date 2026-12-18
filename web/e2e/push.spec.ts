@@ -4,7 +4,9 @@
 // `PushManager` is the stub's subscribes at the fake (support/push.ts), hera
 // registers what the page puts, sends what it sends to the fake, and the
 // fake says what it took. In both engines: turning push on registers the
-// browser's subscription with hera, and Settings and Health say so; `Send a
+// browser's subscription with hera, and Settings and Health say so; the
+// three choices of Settings' one setting of notifications, of which web
+// push is one, never leave it on beside the page's own (J238); `Send a
 // test` reaches the push service, and a second one at once is refused;
 // turning it off ends it on both sides; and a subscription that the push
 // service ended is made again at the page's next open. In Chromium alone,
@@ -17,7 +19,7 @@
 // its item is shown with its context, with no key and no press (the fix
 // wave's Task 53).
 //
-// WebKit runs the first four alone: it has no door through which a push is
+// WebKit runs the first five alone: it has no door through which a push is
 // handed to its worker (section 11), so the worker's handler there is its
 // unit tests' (test/sw/push.test.ts) and John's device row.
 //
@@ -50,8 +52,8 @@
 //
 // What the file types and leaves, in a project. Typed operations: none in a
 // WebKit project; four in a Chromium project, each `> Keep` in dev-prose's
-// pane, the answer to the poll that a card's test declared. Four devices
-// paired in a WebKit project and nine in a Chromium project, each revoked
+// pane, the answer to the poll that a card's test declared. Five devices
+// paired in a WebKit project and ten in a Chromium project, each revoked
 // with its profile. It leaves no subscription, the fake answering 201, no
 // declared question standing, and the worker's profile untouched.
 import { createHash } from "node:crypto";
@@ -64,7 +66,7 @@ import { readEnv } from "./support/env";
 import { declare, scan, typedIn } from "./support/fleet";
 import { TOO_MANY_LINE } from "./support/fleetPage";
 import { uniqueName } from "./support/gateway";
-import { ACT_WAIT_MS, HOLD_S, live, member, option, RECORDED_WAIT_MS, setVisibility, watch, WRITE_ID, WRITE_WAIT_MS } from "./support/page";
+import { ACT_WAIT_MS, HOLD_S, kept, live, member, option, RECORDED_WAIT_MS, setVisibility, watch, WRITE_ID, WRITE_WAIT_MS } from "./support/page";
 import type { Watched } from "./support/page";
 import { answerWith, cards, deliver, pushCalls, stubPush, tapCard, workerBadge } from "./support/push";
 import type { FakeSubscription, PushCall, ShownCard } from "./support/push";
@@ -231,19 +233,26 @@ function rowIn(answer: { status: number; json: unknown } | undefined, mine: Fake
   return { endpoint_sha256: String(member(row, "endpoint_sha256")), created_at: String(created), state: String(member(row, "state")) };
 }
 
+// The block of this browser's notifications, in Settings, one setting of three choices since J238 (2026-12-17), where web
+// push had a block and a checkbox of its own: it says the push model's view of itself (`data-push`) and the choice that
+// holds (`data-choice`). And its choice of web push, `Always, by web push`.
 function block(page: Page): Locator {
-  return page.getByTestId("push");
+  return page.getByTestId("notifications");
+}
+
+function always(page: Page): Locator {
+  return page.getByTestId("notify-always");
 }
 
 // Settings, opened by its entry, with the push block reading `view`.
 async function settings(page: Page, view: string): Promise<void> {
   await openSettings(page);
-  await expect(block(page)).toHaveAttribute("data-view", view, { timeout: LIVE_WAIT_MS });
+  await expect(block(page)).toHaveAttribute("data-push", view, { timeout: LIVE_WAIT_MS });
 }
 
 // Settings opened with the push block reading `view`, on a page whose clock
 // is the test's (`fresh.clock.install()`), and the block at rest. The block
-// asks hera for its state once it is drawn (PushControl's effect), and is
+// asks hera for its state once it is drawn (NotificationsControl's effect), and is
 // drawn waiting while that open runs. Under Playwright's clock a page's
 // effects run when that clock next moves and not with the frame that drew
 // them, so the open may begin a moment after the block first reads its view,
@@ -254,24 +263,28 @@ async function settingsAtRest(page: Page, seen: Watched, view: string): Promise<
   const reads = seen.responses("GET", STATE).length;
   await settings(page, view);
   await answers(seen, "GET", STATE, reads + 1);
-  await expect(page.getByTestId("push-toggle")).toBeEnabled();
+  await expect(always(page)).toBeEnabled();
 }
 
-// The switch tapped on a page that stands on Settings with push off: the block reads on, with hera's row.
+// `Always, by web push` pressed on a page that stands on Settings with push off: the block reads on, with hera's row, and
+// that choice is the one chosen.
 async function turnOn(page: Page): Promise<void> {
-  await page.getByTestId("push-toggle").click();
-  await expect(block(page)).toHaveAttribute("data-view", "on", { timeout: WRITE_WAIT_MS });
-  await expect(page.getByTestId("push-toggle")).toBeChecked();
+  await always(page).click();
+  await expect(block(page)).toHaveAttribute("data-push", "on", { timeout: WRITE_WAIT_MS });
+  await expect(block(page)).toHaveAttribute("data-choice", "always");
+  await expect(always(page)).toBeChecked();
   await expect(page.getByTestId("push-state")).toHaveText(SUBSCRIBED_OK);
 }
 
-// The switch tapped on a page that stands on Settings with push on: the block reads off, hera removed its row
+// `Off` pressed on a page that stands on Settings with push on: the block reads off, hera removed its row
 // by the one call, and the browser holds no subscription.
 async function turnOff(page: Page, seen: Watched): Promise<void> {
   const removals = seen.responses("DELETE", SUBSCRIPTION).length;
-  await page.getByTestId("push-toggle").click();
-  await expect(block(page)).toHaveAttribute("data-view", "off", { timeout: WRITE_WAIT_MS });
-  await expect(page.getByTestId("push-toggle")).not.toBeChecked();
+  await page.getByTestId("notify-off").click();
+  await expect(block(page)).toHaveAttribute("data-push", "off", { timeout: WRITE_WAIT_MS });
+  await expect(block(page)).toHaveAttribute("data-choice", "off");
+  await expect(always(page)).not.toBeChecked();
+  await expect(page.getByTestId("notify-off")).toBeChecked();
   expect((await answers(seen, "DELETE", SUBSCRIPTION, removals + 1)).slice(removals)).toEqual([{ status: 200, json: { subscription: null } }]);
   expect(await inForce(page)).toBeNull();
 }
@@ -338,7 +351,8 @@ async function declaredAndPushed(page: Page, ask: string): Promise<{ id: string;
 // manager has no push service behind it, and answers `AbortError: Error retrieving push subscription.` The fixtures
 // take that manager from a Firefox profile's pages for every other case; this one gives the engine's own back, on a
 // device of its own, and stubs nothing. Settings then draws of web push what it draws where there is no manager at
-// all, nothing, and the page's console holds no line, which the guard reads at the test's end. Before the ruling
+// all, nothing: since J238 the block of the notifications stands with the choices this browser has, `Off` and the
+// page's own, and no choice of web push; and the page's console holds no line, which the guard reads at the test's end. Before the ruling
 // the block stood there with its switch off and disabled, under no line, and the page wrote `sync fault (internal):
 // AbortError` at the page's open and again at Settings' showing. In Firefox alone: no other engine of the suite
 // has a manager that answers so.
@@ -365,18 +379,25 @@ test("aPushManagerThatRejectsTheQuestionReadsAsNoWebPushAndWritesNoFault", async
   await answers(seen, "GET", STATE, 1);
   await openSettings(page);
   await expect(page.getByTestId("settings")).toBeVisible();
-  // No block of web push is drawn, at Settings' showing or after it.
+  // No choice of web push is drawn, at Settings' showing or after it: the block reads that web push cannot be had here, and
+  // holds the two choices this browser has, which can show the page's own notifications.
   await page.waitForTimeout(NOTHING_MORE_MS);
-  await expect(block(page), "no block of web push").toHaveCount(0);
-  await expect(page.getByTestId("push-toggle")).toHaveCount(0);
-  await expect(page.getByTestId("push-line")).toHaveCount(0);
+  await expect(block(page), "the block says that web push cannot be had").toHaveAttribute("data-push", "unsupported");
+  await expect(always(page), "no choice of web push").toHaveCount(0);
+  await expect(block(page).getByRole("radio")).toHaveText(["Off", "While an Inbox tab is open"]);
+  await expect(block(page)).toHaveAttribute("data-choice", "off");
+  await expect(page.getByTestId("push-state")).toHaveCount(0);
+  await expect(page.getByTestId("push-test")).toHaveCount(0);
+  await expect(page.getByTestId("notify-none")).toHaveCount(0);
+  await expect(page.getByTestId("notify-line")).toHaveCount(0);
   // And Settings, which asks at each showing where push is offered, asks nothing more of hera when it is shown again.
   const asked = seen.responses("GET", STATE).length;
   await openHealth(page);
   await openSettings(page);
   await expect(page.getByTestId("settings")).toBeVisible();
   await page.waitForTimeout(NOTHING_MORE_MS);
-  await expect(block(page), "no block of web push, shown again").toHaveCount(0);
+  await expect(block(page), "no web push, shown again").toHaveAttribute("data-push", "unsupported");
+  await expect(always(page), "no choice of web push, shown again").toHaveCount(0);
   expect(seen.responses("GET", STATE).length, "hera was asked for push's state no more").toBe(asked);
   await expect(page.getByTestId("freshness")).toHaveAttribute("data-state", "live");
 });
@@ -408,10 +429,10 @@ test("turningItOnRegistersTheBrowsersSubscriptionWithHera", async ({ fresh, guar
     await answers(seen, "PUT", SUBSCRIPTION, puts + 1);
     await expect(pushHealth(page)).toHaveText(HEALTH_ONE, { timeout: HEARD_WAIT_MS });
     await settings(page, "on");
-    await expect(page.getByTestId("push-toggle")).toBeChecked();
+    await expect(always(page)).toBeChecked();
     await expect(page.getByTestId("push-state")).toHaveText(SUBSCRIBED_OK);
     // The switch is drawn waiting while an open runs: enabled, every call of the opens was answered.
-    await expect(page.getByTestId("push-toggle")).toBeEnabled();
+    await expect(always(page)).toBeEnabled();
     expect(await inForce(page)).toEqual(mine);
     const bodies = seen.bodies("PUT", SUBSCRIPTION);
     expect(bodies.length).toBeGreaterThan(puts);
@@ -422,6 +443,93 @@ test("turningItOnRegistersTheBrowsersSubscriptionWithHera", async ({ fresh, guar
     expect(rowIn(read, mine, "ok")).toEqual(first);
 
     await turnOff(page, seen);
+    // Settings was drawn twice, before the reload and after it.
+    await takeSettingsReports(guard, browserName, 2);
+  } finally {
+    answerWith(201);
+  }
+});
+
+// J238 (John, 2026-12-17: "It sounds like it should either be neither selected or one selected, but never both. If that's
+// the case, why isn't it just a drop-down with 3 options?"). The two checkboxes of web push and of the page's own
+// notifications are one setting of three choices, and a press makes one of them hold and never two: `While an Inbox tab
+// is open` keeps the page's own switch (`notify_here` of this browser's settings) and ends the browser's subscription
+// with hera's row; `Always, by web push` subscribes and registers, and turns the page's own off; `Off` ends both. And a
+// browser that was left with both on, as the two checkboxes let it be, reads `Always` at its load with nothing written,
+// and the choice pressed there makes it one. That the page raises no notification of its own while the browser holds
+// the subscription is the model's and the app's unit tests' (test/core/notifyHere.test.ts, test/core/app/inboxApp.test.ts).
+test("theChoicesOfNotificationsAreOneSettingAndAPressNeverLeavesBothOn", async ({ fresh, guard, browserName }) => {
+  test.setTimeout(PUSH_TEST_MS);
+  const { page, seen } = await ownPage(fresh);
+  const open = page.getByTestId("notify-open"), off = page.getByTestId("notify-off");
+  // The page's own switch, as this browser's settings keep it.
+  const keptHere = async (): Promise<unknown> => member(await kept(page, "settings", "settings"), "notify_here") ?? false;
+  try {
+    // Three choices under the setting's name, each a radio of one group, `Off` the one chosen; under the two others the line that says what each means.
+    await settingsAtRest(page, seen, "off");
+    await expect(block(page).getByRole("radiogroup", { name: "Notifications" }).getByRole("radio")).toHaveText(["Off", "While an Inbox tab is open", "Always, by web push"]);
+    await expect(block(page)).toHaveAttribute("data-choice", "off");
+    await expect(off).toBeChecked();
+    await expect(page.getByTestId("notify-open-says")).toContainText("no notification leaves this device");
+    await expect(page.getByTestId("notify-always-says")).toContainText("through this browser's push service");
+    await expect(page.getByTestId("push-test")).toHaveCount(0);
+    expect([await keptHere(), await inForce(page)]).toEqual([false, null]);
+
+    // The page's own: the switch is kept, and nothing is asked of hera or of the browser's push, which holds no subscription.
+    await open.click();
+    await expect(block(page)).toHaveAttribute("data-choice", "open");
+    await expect(open).toBeChecked();
+    await expect(off).not.toBeChecked();
+    await expect.poll(keptHere, "the page's own switch, once chosen").toBe(true);
+    expect([seen.bodies("PUT", SUBSCRIPTION).length, seen.responses("DELETE", SUBSCRIPTION).length, await inForce(page)]).toEqual([0, 0, null]);
+
+    // Web push over it: the browser subscribes, hera registers, and the page's own switch goes off. One choice is chosen.
+    await turnOn(page);
+    await expect(open).not.toBeChecked();
+    await expect.poll(keptHere, "the page's own switch, once web push holds").toBe(false);
+    await expect(block(page)).toHaveAttribute("data-here", "off");
+    const mine = await subscribed(page);
+    expect(seen.bodies("PUT", SUBSCRIPTION)).toEqual([putOf(mine)]);
+    await expect(page.getByTestId("push-test")).toBeVisible();
+
+    // The page's own over web push: the subscription is ended, hera's row removed by the one call, and the switch kept.
+    await expect(open).toBeEnabled();
+    await open.click();
+    await expect(block(page)).toHaveAttribute("data-choice", "open", { timeout: WRITE_WAIT_MS });
+    await expect(block(page)).toHaveAttribute("data-push", "off");
+    await expect(always(page)).not.toBeChecked();
+    await expect(page.getByTestId("push-test")).toHaveCount(0);
+    expect((await answers(seen, "DELETE", SUBSCRIPTION, 1)).map((answer) => answer.status)).toEqual([200]);
+    expect([await keptHere(), await inForce(page)]).toEqual([true, null]);
+
+    // A browser left with both on. The page's own switch is on; a subscription is made behind the page, under hera's key, as the checkbox of
+    // web push would have left one beside it. The page loaded again registers what the browser holds and reads `Always`: both models read on,
+    // and nothing was written of the switch.
+    const key = String(member((await answers(seen, "GET", STATE, 1)).at(-1)?.json, "vapid_public_key"));
+    await page.evaluate(async (serverKey) => {
+      await (await navigator.serviceWorker.ready).pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: serverKey });
+    }, key);
+    const puts = seen.bodies("PUT", SUBSCRIPTION).length;
+    await openHealth(page);
+    await loadedAgain(page);
+    await answers(seen, "PUT", SUBSCRIPTION, puts + 1);
+    await settings(page, "on");
+    await expect(block(page)).toHaveAttribute("data-choice", "always");
+    await expect(block(page)).toHaveAttribute("data-here", "on");
+    await expect(always(page)).toBeChecked();
+    await expect(open).not.toBeChecked();
+    expect(await keptHere(), "nothing was written at the load").toBe(true);
+    // He presses the choice that holds: it is carried out again, and the two are one.
+    await expect(always(page)).toBeEnabled();
+    await always(page).click();
+    await expect.poll(keptHere, "the page's own switch, once he pressed Always").toBe(false);
+    await expect(block(page)).toHaveAttribute("data-choice", "always");
+    await expect(block(page)).toHaveAttribute("data-here", "off");
+
+    // Off ends it: no subscription, no row, no switch.
+    await expect(off).toBeEnabled();
+    await turnOff(page, seen);
+    expect(await keptHere()).toBe(false);
     // Settings was drawn twice, before the reload and after it.
     await takeSettingsReports(guard, browserName, 2);
   } finally {
@@ -445,16 +553,16 @@ test("sendATestReachesThePushService", async ({ fresh, guard, browserName }) => 
       v: 1, kind: "test", tag: expect.stringMatching(TAG), title: TEST_TITLE, body: TEST_BODY, level: "active", path: STREAM_PATH,
       badge: expect.any(Number), at: expect.stringMatching(TIMESTAMP),
     });
-    await expect(page.getByTestId("push-line")).toHaveCount(0);
+    await expect(page.getByTestId("notify-line")).toHaveCount(0);
 
     // A second one at once: hera refuses it by its own line, and queues nothing.
     await page.getByTestId("push-test").click();
-    await expect(page.getByTestId("push-line")).toHaveText(TOO_MANY);
+    await expect(page.getByTestId("notify-line")).toHaveText(TOO_MANY);
     const asked = await answers(seen, "POST", TEST, 2);
     expect(asked.map((answer) => answer.status)).toEqual([202, 429]);
     expect(asked[0]?.json).toEqual({ queued: true });
     expect(member(member(asked[1]?.json, "error"), "code")).toBe("rate_limited");
-    await expect(block(page)).toHaveAttribute("data-view", "on");
+    await expect(block(page)).toHaveAttribute("data-push", "on");
     expect(callsSince(before).filter((call) => call.payload?.["kind"] === "test")).toHaveLength(1);
     // The browser's own line for the refusal is the test's doing.
     await expect.poll(() => guard.console.filter((line) => line === TOO_MANY_LINE).length, "the browser's line for hera's 429").toBe(1);
@@ -494,8 +602,8 @@ test("turningItOffEndsItOnBothSides", async ({ fresh, guard, browserName }) => {
     expect(keysOf(read?.json)).toEqual(["subscription", "vapid_public_key"]);
     expect(member(read?.json, "subscription")).toBeNull();
     await settings(page, "off");
-    await expect(page.getByTestId("push-toggle")).toBeEnabled();
-    await expect(page.getByTestId("push-toggle")).not.toBeChecked();
+    await expect(always(page)).toBeEnabled();
+    await expect(always(page)).not.toBeChecked();
     expect(await inForce(page)).toBeNull();
     expect(seen.bodies("PUT", SUBSCRIPTION)).toHaveLength(puts);
     expect(seen.paths("DELETE").filter((path) => path === SUBSCRIPTION)).toHaveLength(1);
@@ -545,7 +653,7 @@ test("aSubscriptionThePushServiceEndedIsMadeAgainAtTheNextOpen", async ({ fresh,
     // Settings reads it on, and every registration since the reload is of the new subscription.
     await settings(page, "on");
     await expect(page.getByTestId("push-state")).toHaveText(SUBSCRIBED_OK);
-    await expect(page.getByTestId("push-toggle")).toBeEnabled();
+    await expect(always(page)).toBeEnabled();
     const since = seen.bodies("PUT", SUBSCRIPTION).slice(puts);
     expect(since).toEqual(since.map(() => putOf(second)));
 
