@@ -93,6 +93,13 @@ def _whole(screen: list[str] | None) -> limitbox.Box:
     return box
 
 
+def _read(lines: list[str]) -> str:
+    """The reader's verdict of a screen's `lines` for the limit's menu, for the line of a stop (`native.looked`,
+    `native.whole_word`; CC-216): the menu is the gateway's to answer where it stands under its own title, as
+    `_whole` has it."""
+    return native.whole_word(limitbox.read(lines), lambda box: box.title == limitbox.TITLE)
+
+
 def _shown(ctx: Context, item: dict, session: Session, limit: Limit, box: limitbox.Box, row: int) -> bool:
     """Whether the menu `box`, under the notice of `limit`, is the question that `item` shows, with the row `row`
     one that a tap takes: its ask, its context and its options, label for label and each as enabled, are what
@@ -192,13 +199,16 @@ async def send_choice(ctx: Context, item: dict, answer: dict, session: Session, 
             await _walk(terminal, rows, wanted, stood)
             if not terminal.arrows:  # no arrow was sent: the look before Enter is a settle after the first
                 await asyncio.sleep(native.SETTLE_S)
+            blind = True  # until the transcript, read again, shows the limit: a stop there is its own (CC-191)
             try:  # the conversation may have gone on meanwhile: the transcript says, the screen cannot
                 await _gate(ctx, item, session, destination)
+                blind = False
                 last = _whole(await terminal.look())
-            except _Stop:
+            except _Stop as stop:
                 if not terminal.arrows:  # nothing was sent: the stop is what it would have been at the first look
+                    stop.blind = blind
                     raise
-                raise _Stop(_NOT_SENT, "arrow_sent") from None
+                raise _Stop(_NOT_SENT, "arrow_sent", blind=blind) from None
             terminal.pointer = last.pointer
             unfit = _may_enter(last, rows, wanted)
             if unfit is not None:  # with no arrow sent, a menu that is not as the first look showed it
@@ -215,7 +225,7 @@ async def send_choice(ctx: Context, item: dict, answer: dict, session: Session, 
         if terminal.arrows and stop.outcome == _NOT_SENT and terminal.pointer not in (None, stood):
             why, pointer = "arrow_moved", terminal.pointer
         log_event("native.stopped", target=item_id, answer=answer["answer_id"], outcome=stop.outcome, cause=why,
-                  arrows=terminal.arrows)
+                  arrows=terminal.arrows, blind=stop.blind, **native.looked(terminal, _read))
         return native._write(ctx, item_id, answer, stop.outcome, ctx.clock.now(), why=why, pointer=pointer,
                              digits=terminal.digits if called else None, arrows=terminal.arrows)
     return native._write(ctx, item_id, answer, outcome, ctx.clock.now(), why=why, digits=terminal.digits,

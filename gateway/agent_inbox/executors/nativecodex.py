@@ -100,6 +100,14 @@ def _whole(screen: list[str] | None, asked: CodexAsked) -> Box:
     return box
 
 
+def _read(lines: list[str], asked: CodexAsked) -> str:
+    """The reader's verdict of a screen's `lines` for the dialog of the question `asked`, for the line of a stop
+    (`native.looked`, `native.whole_word`; CC-216): the dialog is the call's own where its words are this call's
+    one question's, as `_whole` has it."""
+    return native.whole_word(codexbox.read(lines),
+                             lambda box: len(asked.questions) == 1 and codexbox.says(box, asked.questions[0]))
+
+
 def _shown(ctx: Context, item: dict, session: Session, asked: CodexAsked, row: int) -> bool:
     """Whether the call `asked` is the question that `item` shows, with the row `row` one of its options: its
     ask, its context and its options are what its shaper makes of the call now, and a tap answers it."""
@@ -177,7 +185,7 @@ async def send_choice(ctx: Context, item: dict, answer: dict, session: Session, 
     """Carry `answer`, John's choice of an option of the question's item `item`, to the dialog of the Codex
     session `session` (the module's docstring), and return the receipt that the answer then has."""
     item_id = item["id"]
-    called, stood, why = False, None, None
+    called, stood, why, asked = False, None, None, None
     try:
         async with ctx.locks.lock(session.id):
             if not native._unsettled(ctx.db, item_id, answer):
@@ -199,11 +207,13 @@ async def send_choice(ctx: Context, item: dict, answer: dict, session: Session, 
             for key, to in way_of(box.pointer, wanted, len(asked.questions[0].options)):
                 await _arrow(terminal, lambda screen: _whole(screen, asked), key, to)
             # The screen cannot tell this call's dialog from one of the same question asked again: the record can.
+            blind = True  # until the record, read again, shows the call: a stop there is the record's (CC-191)
             try:
                 again = await _gate(ctx, item, session, destination)
+                blind = False
                 last = _whole(await terminal.look(), again)
-            except _Stop:
-                raise _Stop(_NOT_SENT, "arrow_sent") from None  # an arrow was sent: every way has one at least
+            except _Stop:  # an arrow was sent: every way has one at least
+                raise _Stop(_NOT_SENT, "arrow_sent", blind=blind) from None
             terminal.pointer = last.pointer
             if last.pointer != wanted:
                 raise _Stop(_NOT_SENT, "arrow_stuck")
@@ -218,7 +228,8 @@ async def send_choice(ctx: Context, item: dict, answer: dict, session: Session, 
         if terminal.arrows and stop.outcome == _NOT_SENT and terminal.pointer not in (None, stood):
             why, pointer = "arrow_moved", terminal.pointer
         log_event("native.stopped", target=item_id, answer=answer["answer_id"], outcome=stop.outcome, cause=why,
-                  arrows=terminal.arrows)
+                  arrows=terminal.arrows, blind=stop.blind,
+                  **native.looked(terminal, None if asked is None else lambda lines: _read(lines, asked)))
         return native._write(ctx, item_id, answer, stop.outcome, ctx.clock.now(), why=why, pointer=pointer,
                              digits=terminal.digits if called else None, arrows=terminal.arrows)
     return native._write(ctx, item_id, answer, outcome, ctx.clock.now(), why=why, digits=terminal.digits,
@@ -261,6 +272,13 @@ def _asks(screen: list[str] | None, reading: pinative.Reading, call_id: str) -> 
     return box
 
 
+def _read_approval(lines: list[str], reading: pinative.Reading, call_id: str) -> str:
+    """The same for the dialog of the approval of the call `call_id`: the dialog is the call's own where its
+    body is this call's, the one call that waits in `reading`, as `_asks` has it."""
+    return native.whole_word(codexbox.read_approval(lines),
+                             lambda box: codexbox.asked_by(box, reading.waiting) == call_id)
+
+
 def _approval_shown(ctx: Context, item: dict, session: Session, asked: object, row: int) -> bool:
     """Whether the call `asked`, with what its dialog says, is the question that `item` shows, with the row
     `row` one of its two: its ask, its command, its context and its options are what its shaper makes of it
@@ -297,7 +315,7 @@ async def send_approval(ctx: Context, item: dict, answer: dict, session: Session
     """Carry `answer`, John's Yes or No to the approval's item `item`, to the dialog of the Codex session
     `session` (the module's docstring), and return the receipt that the answer then has."""
     item_id = item["id"]
-    called, stood, why, done = False, None, None, None
+    called, stood, why, done, reading, call_id = False, None, None, None, None, None
     try:
         async with ctx.locks.lock(session.id):
             if not native._unsettled(ctx.db, item_id, answer):
@@ -323,13 +341,16 @@ async def send_approval(ctx: Context, item: dict, answer: dict, session: Session
             if key is not None:
                 await _arrow(terminal, lambda screen: _asks(screen, reading, call_id), key, target)
             # The screen cannot tell this call's dialog from one of the same call made again: the record can.
+            blind = True  # until the record, read again, shows the call: a stop there is the record's (CC-191)
             try:
                 reading, again = await _waits(ctx, item, session, destination)
+                blind = False
                 last = _asks(await terminal.look(), reading, again)
-            except _Stop:
+            except _Stop as stop:
                 if not terminal.arrows:  # nothing was sent: the stop is what it would have been at the first look
+                    stop.blind = blind
                     raise
-                raise _Stop(_NOT_SENT, "arrow_sent") from None
+                raise _Stop(_NOT_SENT, "arrow_sent", blind=blind) from None
             terminal.pointer = last.pointer
             if again != call_id or last.said != box.said or last.rows != box.rows:
                 raise _Stop(_NOT_SENT, "arrow_sent" if terminal.arrows else "changed")
@@ -349,7 +370,9 @@ async def send_approval(ctx: Context, item: dict, answer: dict, session: Session
         if terminal.arrows and stop.outcome == _NOT_SENT and terminal.pointer not in (None, stood):
             why, pointer = "arrow_moved", terminal.pointer
         log_event("native.stopped", target=item_id, answer=answer["answer_id"], outcome=stop.outcome, cause=why,
-                  arrows=terminal.arrows)
+                  arrows=terminal.arrows, blind=stop.blind,
+                  **native.looked(terminal, None if reading is None else
+                                  lambda lines: _read_approval(lines, reading, call_id)))
         return native._write(ctx, item_id, answer, stop.outcome, ctx.clock.now(), why=why, pointer=pointer,
                              digits=terminal.digits if called else None, arrows=terminal.arrows)
     return native._write(ctx, item_id, answer, outcome, ctx.clock.now(), why=why, digits=terminal.digits,

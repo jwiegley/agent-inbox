@@ -433,6 +433,34 @@ async def _typed(terminal: Terminal, tool: _Text, asked: object, text: str) -> N
     raise _Stop(_NOT_SENT, "text_left")
 
 
+def _read(lines: list[str], tool: _Text, asked: object) -> str:
+    """The reader's verdict of a screen's `lines` for the box that a typed answer to the call `asked` goes into,
+    for the line of a stop (`native.looked`; CC-216). Claude Code's dialog and pi-ask-user's box are read as for
+    a tap (`native._claude_read`, `native._pi_read`), so a row that holds words is `typed` and a box at its
+    editor `editor`. A Pi question with no options has Pi's own input form (`pibox.read_input`): `fits` for the
+    call's form with nothing on its line, `typed` where its line holds words, `question` for a form of other
+    words than the call's; and where no form is read, `unread_frame` where a frame of pi-ask-user's stands on
+    the screen and `no_frame` where none does."""
+    if tool is _CLAUDE:
+        return native._claude_read(lines, asked)
+    if asked.options:
+        return native._pi_read(lines, asked)
+    form = pibox.read_input(lines)
+    if form is None:
+        return "unread_frame" if pibox.frame_width(lines) is not None else "no_frame"
+    return "question" if not pibox.asks(form, asked) else "typed" if form.text else "fits"
+
+
+def _said_of(blind: bool, terminal: Terminal, tool: _Text, asked: object) -> dict:
+    """What the line of a typed answer's end says beside its cause and its counts of keys (CC-191, CC-216;
+    `native.looked`): what the last look showed, read for this call's box (`_read`), None where the answer ended
+    before it had the call; `step`, None, a question of one; `blind`; and the Backspaces sent, with whether the
+    look after the one that took a digit back showed the filter empty (`native._point`)."""
+    word = None if asked is None else lambda lines: _read(lines, tool, asked)
+    return {"step": None, "blind": blind, "erased": terminal.erased, "cleared": terminal.cleared,
+            **native.looked(terminal, word)}
+
+
 async def send_text(ctx: Context, item: dict, answer: dict, session: Session, terminal: Terminal,
                     destination: str | None) -> dict:
     """Carry `answer`, John's Reply to the item of a session's own question, whose `text` is the line to type,
@@ -493,21 +521,27 @@ async def send_text(ctx: Context, item: dict, answer: dict, session: Session, te
                 # The box may be gone with its call, answered or cancelled at the terminal: the Backspaces go only
                 # where a look NOW shows this question's box holding the text still, and else nothing goes
                 screen = await terminal.look()
+                # Each stop here is the record's, whatever the screen shows: its line says so (`blind`; CC-191)
                 if form is None:
                     shown = tool.holds(screen, asked)
                     gone = shown == squeezed(text) and await _erased(terminal, tool, asked, text, shown)
-                    raise _Stop(_NOT_SENT, way.blind if gone else "text_left")
+                    raise _Stop(_NOT_SENT, way.blind if gone else "text_left", blind=True)
                 now, _ = _pi_form(screen, asked)
                 if now is None or now.width != form.width or now.text != line_shows(text, form.width) \
                         or not await _line_erased(terminal, asked, text, now.text):
-                    raise _Stop(_NOT_SENT, "text_left")
+                    raise _Stop(_NOT_SENT, "text_left", blind=True)
                 if reading.state == "unknown":
-                    raise _Stop(_NOT_SENT, "no_record")
-                raise _Stop(_GONE)  # no key but the text's own was sent, and it was seen taken out again
+                    raise _Stop(_NOT_SENT, "no_record", blind=True)
+                raise _Stop(_GONE, blind=True)  # no key but the text's own was sent, and it was seen taken out again
             await terminal.enter()
             outcome = await native._confirmed(ctx, session, destination, asked, text, tool.said)
     except _Done as done:
+        # An end that is no stop of the walk's, `uncertain` or the text taken out again, says what the last look
+        # showed as a stop does, and names no cause (CC-216)
         outcome = done.outcome
+        log_event("native.stopped", target=item_id, answer=answer["answer_id"], outcome=outcome, cause=None,
+                  digits=terminal.digits, arrows=terminal.arrows, typed=terminal.typed,
+                  **_said_of(False, terminal, tool, asked))
     except _Stop as stop:
         why, pointer = stop.why, None
         # A key of the walk that left the pointer on another row than it stood on: the answer names the row.
@@ -515,7 +549,8 @@ async def send_text(ctx: Context, item: dict, answer: dict, session: Session, te
                 and terminal.pointer not in way.unnamed(stood, stood):
             why, pointer = way.moved, terminal.pointer
         log_event("native.stopped", target=item_id, answer=answer["answer_id"], outcome=stop.outcome, cause=why,
-                  digits=terminal.digits, arrows=terminal.arrows, typed=terminal.typed, erased=terminal.erased)
+                  digits=terminal.digits, arrows=terminal.arrows, typed=terminal.typed,
+                  **_said_of(stop.blind, terminal, tool, asked))
         return native._write(ctx, item_id, answer, stop.outcome, ctx.clock.now(), why=why, pointer=pointer,
                              digits=terminal.digits if called else None, arrows=terminal.arrows,
                              more={"typed": terminal.typed, "erased": terminal.erased})

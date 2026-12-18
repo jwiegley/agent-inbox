@@ -89,6 +89,14 @@ def _whole(screen: list[str] | None, reading: pinative.Reading, call_id: str) ->
     return box
 
 
+def _read(lines: list[str], reading: pinative.Reading, call_id: str) -> str:
+    """The reader's verdict of a screen's `lines` for the dialog of the call `call_id`, for the line of a stop
+    (`native.looked`, `native.whole_word`; CC-216): the dialog is the call's own where its body is this call's
+    among those that wait in `reading`, as `_whole` has it."""
+    return native.whole_word(wardenbox.read(lines),
+                             lambda box: wardenbox.asked_by(box, reading.waiting) == call_id)
+
+
 def _shown(ctx: Context, item: dict, session: Session, asked: WardenAsked | None, row: int) -> bool:
     """Whether the call `asked`, with what its dialog says, is the question that `item` shows, with the row
     `row` one of its two: its ask, its command, its context and its options' labels are what its shaper makes
@@ -188,7 +196,7 @@ async def send_choice(ctx: Context, item: dict, answer: dict, session: Session, 
     """Carry `answer`, John's choice of a row of the dialog's item `item`, to the dialog of the Pi session
     `session` (the module's docstring), and return the receipt that the answer then has."""
     item_id = item["id"]
-    called, stood, why, done = False, None, None, None
+    called, stood, why, done, reading, call_id = False, None, None, None, None, None
     try:
         async with ctx.locks.lock(session.id):
             if not native._unsettled(ctx.db, item_id, answer):
@@ -210,13 +218,16 @@ async def send_choice(ctx: Context, item: dict, answer: dict, session: Session, 
             if box.pointer != wanted:
                 await _arrow(terminal, reading, call_id, wanted)
             # The screen cannot tell this call's dialog from one of the same call made again: the record can.
+            blind = True  # until the record, read again, shows the call: a stop there is the record's (CC-191)
             try:
                 reading, again = await _gate(ctx, item, session, destination)
+                blind = False
                 last = _whole(await terminal.look(), reading, again)
-            except _Stop:
+            except _Stop as stop:
                 if not terminal.arrows:  # nothing was sent: the stop is what it would have been at the first look
+                    stop.blind = blind
                     raise
-                raise _Stop(_NOT_SENT, "arrow_sent") from None
+                raise _Stop(_NOT_SENT, "arrow_sent", blind=blind) from None
             terminal.pointer = last.pointer
             if again != call_id or last.said != box.said:
                 raise _Stop(_NOT_SENT, "arrow_sent" if terminal.arrows else "changed")
@@ -232,7 +243,9 @@ async def send_choice(ctx: Context, item: dict, answer: dict, session: Session, 
         if terminal.arrows and stop.outcome == _NOT_SENT and terminal.pointer not in (None, stood):
             why, pointer = "arrow_moved", terminal.pointer
         log_event("native.stopped", target=item_id, answer=answer["answer_id"], outcome=stop.outcome, cause=why,
-                  arrows=terminal.arrows)
+                  arrows=terminal.arrows, blind=stop.blind,
+                  **native.looked(terminal, None if reading is None else
+                                  lambda lines: _read(lines, reading, call_id)))
         return native._write(ctx, item_id, answer, stop.outcome, ctx.clock.now(), why=why, pointer=pointer,
                              digits=terminal.digits if called else None, arrows=terminal.arrows)
     return native._write(ctx, item_id, answer, outcome, ctx.clock.now(), why=why, digits=terminal.digits,

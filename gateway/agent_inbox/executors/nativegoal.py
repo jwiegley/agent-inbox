@@ -90,6 +90,13 @@ def _whole(screen: list[str] | None, asked: GoalAsked) -> goalbox.Box:
     return box
 
 
+def _read(lines: list[str], asked: GoalAsked) -> str:
+    """The reader's verdict of a screen's `lines` for the dialog of the draft `asked`, for the line of a stop
+    (`native.looked`, `native.whole_word`; CC-216): the dialog is the call's own where its header is the record's
+    kind of draft, as `_whole` has it."""
+    return native.whole_word(goalbox.read(lines), lambda box: box.kind == goalbox.kind_of(asked.mode))
+
+
 def _shown(ctx: Context, item: dict, session: Session, asked: GoalAsked, box: goalbox.Box, row: int) -> bool:
     """Whether the draft `asked`, with what `box` says of the auditor, is the question that `item` shows, with
     the row `row` among its options: its ask, its context and its options' labels are what its shaper makes of
@@ -160,7 +167,7 @@ async def send_choice(ctx: Context, item: dict, answer: dict, session: Session, 
     """Carry `answer`, John's choice of a row of the goal draft's item `item`, to the dialog of the Pi session
     `session` (the module's docstring), and return the receipt that the answer then has."""
     item_id = item["id"]
-    called, stood, why, done = False, None, None, None
+    called, stood, why, done, asked = False, None, None, None, None
     try:
         async with ctx.locks.lock(session.id):
             if not native._unsettled(ctx.db, item_id, answer):
@@ -182,8 +189,8 @@ async def send_choice(ctx: Context, item: dict, answer: dict, session: Session, 
             # The screen cannot tell this call's dialog from the same draft proposed again: the record can.
             try:
                 await _gate(ctx, item, session, destination)
-            except _Stop:
-                raise _Stop(_NOT_SENT, "arrow_sent") from None
+            except _Stop:  # the record's stop, whatever the screen shows: its line says so (`blind`; CC-191)
+                raise _Stop(_NOT_SENT, "arrow_sent", blind=True) from None
             try:
                 last = _whole(await terminal.look(), asked)
             except _Stop:
@@ -206,7 +213,8 @@ async def send_choice(ctx: Context, item: dict, answer: dict, session: Session, 
         if terminal.arrows and stop.outcome == _NOT_SENT and terminal.pointer not in (None, stood):
             why, pointer = "arrow_moved", terminal.pointer
         log_event("native.stopped", target=item_id, answer=answer["answer_id"], outcome=stop.outcome, cause=why,
-                  arrows=terminal.arrows)
+                  arrows=terminal.arrows, blind=stop.blind,
+                  **native.looked(terminal, None if asked is None else lambda lines: _read(lines, asked)))
         return native._write(ctx, item_id, answer, stop.outcome, ctx.clock.now(), why=why, pointer=pointer,
                              digits=terminal.digits if called else None, arrows=terminal.arrows)
     return native._write(ctx, item_id, answer, outcome, ctx.clock.now(), why=why, digits=terminal.digits,
