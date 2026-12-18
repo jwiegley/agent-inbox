@@ -510,6 +510,10 @@ test("theNotificationsOfferOnlyWhatThisBrowserCanDoAndSayWhereItCanDoNone", asyn
     await expect(block).toHaveAttribute("data-choice", "off");
     await expect(page.getByTestId("notify-off")).toBeChecked();
     await expect(page.getByTestId("notify-always")).not.toBeChecked();
+    // Where the page's own is not offered no page listens in the background, and the line of web push says nothing of a tab that stays
+    // connected (CC-206): it is its first sentence alone.
+    await expect(page.getByTestId("notify-always-says")).toHaveText("hera sends them through this browser's push service (Mozilla's for Firefox, Apple's for Safari, Google's for Chrome), "
+      + "encrypted to this browser, even with no Inbox tab open.");
     await expect(page.getByTestId("notify-none")).toHaveCount(0);
     await expect(page.getByTestId("notify-line")).toHaveText("Web push is blocked for this site in the browser's settings");
   } else {

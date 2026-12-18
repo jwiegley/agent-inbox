@@ -472,6 +472,8 @@ test("theChoicesOfNotificationsAreOneSettingAndAPressNeverLeavesBothOn", async (
     await expect(off).toBeChecked();
     await expect(page.getByTestId("notify-open-says")).toContainText("no notification leaves this device");
     await expect(page.getByTestId("notify-always-says")).toContainText("through this browser's push service");
+    // Beside the page's own, which this browser is offered, the line says besides that an open tab stays connected for its count (CC-206).
+    await expect(page.getByTestId("notify-always-says")).toContainText("An Inbox tab that is open stays connected to hera in the background, to keep its count current.");
     await expect(page.getByTestId("push-test")).toHaveCount(0);
     expect([await keptHere(), await inForce(page)]).toEqual([false, null]);
 

@@ -32,10 +32,11 @@
 // (src/core/net/listen.ts), and its line reads hidden throughout.
 //
 // The file allows the worker: a notification is raised through the page's
-// registration. What it types and leaves, in a project: eight operations,
-// `> Keep` five times in dev-prose's pane and three times in dev-positron's,
-// each the answer to a poll that a test declared; five devices paired, each
-// revoked with its profile; no declared question standing.
+// registration. What it types and leaves, in a project: nine operations,
+// `> Keep` six times in dev-prose's pane and three times in dev-positron's,
+// each the answer to a poll that a test declared; six devices paired, each
+// revoked with its profile; no declared question standing, and no
+// subscription of web push, the last case having turned its own off.
 //
 // And, since the audit of 2026-12-16 (finding 3), what a page loaded anew
 // does with what an earlier page raised: a notification of a session's
@@ -44,7 +45,14 @@
 //
 // And, since John's report of 2026-12-17, what a hidden page that listens
 // says on its tab: its title and its tab's icon count the rows as they come
-// and go, before the page is shown (the file's last case).
+// and go, before the page is shown (the file's fifth case).
+//
+// And, since audit 51 of 2026-12-17 (finding 2; CC-206), that the same holds
+// where his choice is `Always, by web push`: under it the page's own switch
+// is off, so the hidden page listened to nothing and its tab said the number
+// of its hiding. The browser's push is the stub's of push.spec.ts
+// (support/push.ts), which subscribes at the fleet's fake push service (the
+// file's last case).
 import type { Page } from "@playwright/test";
 import { expect, LIVE_WAIT_MS, paced, pairIn, test } from "./fixtures";
 import { answered, declaredPoll, keepRecorded, openSettings, PROSE, takeSettingsReports, toTheStream } from "./support/appPage";
@@ -52,6 +60,7 @@ import { readEnv } from "./support/env";
 import { declare, scan, typedIn, typedOnce } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
 import { lookAway, notificationsOf, press } from "./support/notifyHere";
+import { stubPush } from "./support/push";
 import type { Notifications, RaisedCard } from "./support/notifyHere";
 import { answerPath, dump, kept, LIST_SETTLE_MS, live, member, open, openStream, option, RECORDED_WAIT_MS, ROW_WAIT_MS, rowButton, rowOf, SECOND_WORD_MS, setVisibility,
   waitedOut, watch, WRITE_WAIT_MS } from "./support/page";
@@ -550,4 +559,94 @@ test("aHiddenPagesTitleAndIconCountTheRowsThatComeAndGoBeforeItIsShown", async (
   await agreed(page, second, "shown again with the row gone, the tab says what the other says");
   await second.close();
   await takeSettingsReports(guard, browserName, 1);
+});
+
+// Audit 51, finding 2 (CC-206). With `Always, by web push` chosen the page's own switch is off (J238's never-both), and the hidden
+// page's listener stood on that switch: a question that came while the tab was in the background left its title and its icon at the
+// number of its hiding, and a row appeared when he pressed the tab, which is his report of 2026-12-17 again. Under web push a hidden
+// page listens too, for that count alone: the tab says what a shown tab says, and the page raises no notification of its own, the
+// card being hera's to send. The line under the choice says that an open tab stays connected for it.
+const ALWAYS_SAYS = "hera sends them through this browser's push service (Mozilla's for Firefox, Apple's for Safari, Google's for Chrome), "
+  + "encrypted to this browser, even with no Inbox tab open. An Inbox tab that is open stays connected to hera in the background, to keep its count current.";
+
+test("aHiddenPageUnderWebPushCountsTheRowThatComesAndRaisesNothingOfItsOwn", async ({ fresh, guard, browserName }) => {
+  test.setTimeout(420_000);
+  // The context's notifications first, then the stub of web push, whose word of the permission is the later one and reads granted.
+  const notes = await notificationsOf(fresh);
+  await stubPush(fresh);
+  const { page } = await pairIn(fresh, uniqueName("notify-push-count"));
+  await openStream(page);
+  await untilControlled(page);
+  await live(page);
+  const line = page.getByTestId("freshness"), always = page.getByTestId("notify-always");
+  const ask = "Does a hidden tab under web push count a row that comes, " + test.info().project.name + " at " + String(Date.now()) + "?";
+
+  // He chooses `Always, by web push`: the browser subscribes, hera registers, and the page's own switch is off, as it was.
+  await openSettings(page);
+  await expect(block(page)).toHaveAttribute("data-push", "off", { timeout: LIVE_WAIT_MS });
+  await expect(page.getByTestId("notify-always-says")).toHaveText(ALWAYS_SAYS);
+  await expect(always).toBeEnabled();
+  await always.click();
+  await expect(block(page)).toHaveAttribute("data-push", "on", { timeout: WRITE_WAIT_MS });
+  await expect(block(page)).toHaveAttribute("data-choice", "always");
+  await expect(block(page)).toHaveAttribute("data-here", "off");
+  await expect(always).toBeChecked();
+  expect(member(await kept(page, "settings", "settings"), "notify_here") ?? false, "the page's own switch under web push").toBe(false);
+  await toTheStream(page);
+  await live(page);
+
+  // The page is hidden: its engine gives the stream up, and its line says hidden. A second tab of the device is opened, and shown.
+  await setVisibility(page, "hidden");
+  await expect(line).toHaveAttribute("data-state", "hidden");
+  const second = await fresh.newPage();
+  await openStream(second);
+  await agreed(page, second, "the hidden tab says what the shown one says, before anything came");
+
+  // A question comes. The shown tab draws its row; the hidden tab draws none, says hidden, and its title and its icon count the row.
+  const typed = typedIn(PROSE);
+  const poll = declaredPoll(ask);
+  await expect(rowOf(second, poll)).toBeVisible({ timeout: ROW_WAIT_MS });
+  const [risen, risenIcon] = await agreed(page, second, "under web push the hidden tab's title and icon count the row that came, as the shown tab's do");
+  expect(countIn(risen), "the count in the hidden tab's title, with the row that came: " + risen).toBeGreaterThan(0);
+  expect(risenIcon, "the hidden tab's icon is the page's drawing of that count").toMatch(DRAWING);
+  await expect(line).toHaveAttribute("data-state", "hidden");
+  await expect(rowOf(page, poll), "the hidden page draws no row of what it only listened to").toHaveCount(0);
+  // Neither tab raised a notification of the page's own for it, then or a while after: the card of that row is hera's.
+  await waitedOut(second, SECOND_WORD_MS);
+  expect(await notes.cards(page), "the notifications of the page's own that stand").toEqual([]);
+  const raises = notes.raises();
+  if (raises !== null) expect(raises, "the notifications the pages raised").toBe(0);
+  expect(member(await kept(page, "settings", "settings"), "notify_here") ?? false, "the page's own switch, the row having come").toBe(false);
+
+  // Shown again: the page syncs and draws the row, and says what the other tab says.
+  await setVisibility(page, "visible");
+  await live(page);
+  await expect(rowOf(page, poll)).toBeVisible({ timeout: ROW_WAIT_MS });
+  await agreed(page, second, "shown again, the tab says what the other says");
+
+  // Hidden again, and the question is answered in the other tab: the hidden tab's title and icon follow that tab's, whose row is gone.
+  await setVisibility(page, "hidden");
+  await expect(line).toHaveAttribute("data-state", "hidden");
+  await open(second, rowOf(second, poll));
+  await option(second, "A").click();
+  await keepRecorded(second, typed, RECORDED_WAIT_MS);
+  await toTheStream(second);
+  await live(second);
+  await expect(rowOf(second, poll)).toHaveCount(0, { timeout: WRITE_WAIT_MS });
+  await agreed(page, second, "under web push the hidden tab's title and icon count the row no longer, as the shown tab's do");
+  await second.close();
+
+  // Shown again, he chooses `Off`: the subscription is ended, and under `Off` a hidden page listens to nothing, as before.
+  await setVisibility(page, "visible");
+  await live(page);
+  await openSettings(page);
+  await expect(block(page)).toHaveAttribute("data-push", "on", { timeout: LIVE_WAIT_MS });
+  await expect(none(page)).toBeEnabled();
+  await none(page).click();
+  await expect(block(page)).toHaveAttribute("data-push", "off", { timeout: WRITE_WAIT_MS });
+  await expect(block(page)).toHaveAttribute("data-choice", "off");
+  expect(await page.evaluate(async () => (await (await navigator.serviceWorker.ready).pushManager.getSubscription()) === null), "the browser's subscription, once he chose Off").toBe(true);
+  expect(await notes.cards(page), "the notifications that stand at the end").toEqual([]);
+  // Settings was drawn twice, for the choice and for its end.
+  await takeSettingsReports(guard, browserName, 2);
 });
