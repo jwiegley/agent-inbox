@@ -685,6 +685,15 @@ test("aTapOnAnOptionButtonAnswersUnderTheHoldAndARiskyRowsButtonsAreTheDangers",
   const menu = question(page, "dev-menu"), permission = question(page, "dev-permission"), line = page.getByTestId("strip-line");
   await expect(menu).toBeVisible({ timeout: ROW_WAIT_MS });
   await expect(permission).toBeVisible({ timeout: ROW_WAIT_MS });
+  // The list is opened anew once hera lists both: a question that she comes to list while the list is shown stands
+  // at its end, under NEW, and not among the questions (J91; stable.ts). The fleet's pass has paged the two by now
+  // (`openForm`), and hera takes a pass at her next tick: where a session had answered its question before this case,
+  // as dev-menu has behind any file that answers it, its row came some seconds after the list was drawn (seen
+  // 2026-12-18 in chromium-desktop behind e2e/form.spec.ts, e2e/form-whole.spec.ts and e2e/item.spec.ts: `new` where
+  // `questions` was read; a file run alone finds both listed already, the fleet's own start having asked them).
+  await openListAnew(page);
+  await expect(menu).toBeVisible();
+  await expect(permission).toBeVisible();
   for (const row of [menu, permission])
     expect(await sectionOf(row), "a question stands among the questions").toBe("questions");
   const options = menu.getByTestId("row-options").getByRole("button");

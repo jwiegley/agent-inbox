@@ -38,6 +38,7 @@ import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { BrowserContext, Page } from "@playwright/test";
 import { ROW_FETCH_PACE_MS } from "../src/core/positron/rowFetch";
+import { GATHER_MS, READY_WAIT_MS } from "../src/core/stream/stable";
 import { expect, FORBIDDEN_LINE, historyPaced, LIVE_WAIT_MS, NOT_FOUND_LINE, paced, pairCode, pairIn, takeLines, takeViolations, test } from "./fixtures";
 import type { Guard } from "./fixtures";
 import { takeSettingsReports } from "./support/appPage";
@@ -463,9 +464,21 @@ test("theTitleTheBadgeAndTheCountsAgree", async ({ page, fresh }) => {
     await replaceCounts(page, { unread: 44, badge: 9 });
     await syncedWith(page, { unread: 44, badge: 9 });
     await expect(page.locator(LISTED).first()).toBeVisible({ timeout: LIVE_WAIT_MS });
-    const listed = await page.locator(LISTED).count();
-    expect([44, 9], "the fixture lists another number of rows than the two hera's counts were made to say").not.toContain(listed);
-    await expect(page).toHaveTitle("(" + String(listed) + ") Inbox");                    // the count first (J224; `Inbox (n)` until then)
+    // The rows are read once the list has drawn all it lists. A Positron item's row is not put on the list until its
+    // text is in hand, and where that does not come, as here, where the page's stream never opens, it is drawn
+    // withheld READY_WAIT_MS after it was first seen, at the list's end (src/core/stream/stable.ts): until then the
+    // title, the badge and the section's header count a row more than is drawn. So the count of the rows and the two
+    // that are held to it are read together until they agree, for the list's own two waits and a moment; rows that
+    // never came to the title's number fail here as they did. (Read at once, the three failed on every project behind
+    // a file that left a declared poll of dev-positron standing: the title read `(4)` over three rows, 2026-12-18.)
+    let listed = 0;
+    await expect(async () => {
+      listed = await page.locator(LISTED).count();
+      expect([44, 9], "the fixture lists another number of rows than the two hera's counts were made to say").not.toContain(listed);
+      expect(await page.title(), "the title, over " + String(listed) + " rows").toBe("(" + String(listed) + ") Inbox");   // the count first (J224; `Inbox (n)` until then)
+      expect(await badge.textContent(), "the badge, over " + String(listed) + " rows").toMatch(new RegExp("^" + String(listed) + " "));
+    }, "the title and the badge say the number of the rows the list has drawn").toPass({ timeout: GATHER_MS + READY_WAIT_MS + 5_000 });
+    await expect(page).toHaveTitle("(" + String(listed) + ") Inbox");
     await expect(badge).toHaveText(new RegExp("^" + String(listed) + " "));
     // And the tab's icon carries a count too, the page's own drawing (J228; src/ui/tabIcon.ts): which count, the device below says.
     await expect(page.locator(TAB_ICON)).toHaveAttribute("href", /^data:image\/png;base64,/);

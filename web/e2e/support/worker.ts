@@ -112,3 +112,18 @@ const WEBKIT_OFFLINE_LINE = "Failed to load resource: WebKit encountered an inte
 export function takeOfflineLines(guard: Guard): number {
   return takeCutLines(guard) + takeLines(guard, WEBKIT_OFFLINE_LINE);
 }
+
+// The same taking, held to what each engine writes, for a test whose page did ask while the context was offline:
+// Chromium and WebKit each write a line for such a request, so at least one is taken there. Firefox writes none
+// that a test can hear: it tells a request that found no network to its own Network panel and never to the page's
+// console, and Playwright's `console` event carries the console's messages alone (measured 2026-12-18 with
+// Playwright 1.64.1's Firefox, in e2e/offline.spec.ts, the file four times over: in each run of its two cases
+// that ask hera offline the page's calls were sent and failed, its line read `Offline`, and the guard held no
+// line at the test's end, where both had failed until then for the one they took). The guard writes Firefox's line
+// for an answer that is an error (fixtures.ts, `watch`), and none for a request that had no answer: so in Firefox
+// none is taken, and a line that it did write for such a request would fail the test here.
+export function takeTheOffline(guard: Guard, engine: string): void {
+  const taken = takeOfflineLines(guard);
+  if (engine === "firefox") expect(taken, "Firefox writes no line for a request that found no network").toBe(0);
+  else expect(taken, "the engine's lines for the requests that found no network").toBeGreaterThan(0);
+}

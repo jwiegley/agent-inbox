@@ -22,9 +22,17 @@ import { objectOf } from "./digest";
 import { readEnv } from "./env";
 import { alter, alterOpenItems } from "./page";
 
-// For every page of `context`, loaded from now on: only the items whose `ask` begins with `mine` are rows of the
-// Inbox, and the chats of the sessions titled as `chatsOf` names; each other is served as one a conductor says,
-// which the Inbox does not list. Of a sync's events by a route (as e2e/tools.spec.ts has it, `listOnly`), of the
+// For every page of `context`, loaded from now on: only the items whose `ask` begins with `mine` and that are no
+// chat are rows of the Inbox, and the chats of the sessions titled as `chatsOf` names; each other is served as one
+// a conductor says, which the Inbox does not list. A chat is the case's own by its session alone and never by its
+// `ask`: the scanner may page a question that a session has just declared before hera has read the declaration,
+// and she then folds that page into the session's chat, whose `ask` reads the declared question's own words until
+// she accepts the declaration, some 5 s on, when the poll's item comes and the chat leaves in one tick (the
+// contracts' C8.12, "A page of any other question"). Such a chat was let through by its words as the case's own,
+// and the list read one row, then two, then one (seen 2026-12-18 in e2e/tab-icon.spec.ts, chromium-phone, one whole
+// run of the file in eight or so: the title read `(1)` of the chat, `(2)` and `(1)` again within 5 ms, the icon's
+// picture was asked for twice, and the case that counts its fault's lines found two).
+// Of a sync's events by a route (as e2e/tools.spec.ts has it, `listOnly`), of the
 // open items that a newly paired device reads before its first sync (`alterOpenItems`), and of
 // the stream's frames too, by the page's own `fetch` wrapped before the client takes it: a session that answers a
 // poll says more, hera pages its chat, and that frame would else make a row of the fleet's own under a list a test
@@ -34,7 +42,7 @@ export async function ownList(context: BrowserContext, mine: string, chatsOf: re
   // An item as the page is served it: the test's own as it is, each other as one a conductor says.
   const servedAs = (data: Record<string, unknown>): Record<string, unknown> => {
     const asker = objectOf(data["asker"]);
-    const own = String(data["ask"]).startsWith(mine) || (data["kind"] === "chat" && chatsOf.includes(String(asker["title"])));
+    const own = data["kind"] === "chat" ? chatsOf.includes(String(asker["title"])) : String(data["ask"]).startsWith(mine);
     return own ? data : { ...data, asker: { ...asker, conductor: "director" } };
   };
   await context.route("**/v1/sync*", async (route) => {
@@ -61,7 +69,7 @@ export async function ownList(context: BrowserContext, mine: string, chatsOf: re
           const outer = typeof said === "object" && said !== null ? said as Record<string, unknown> : {};
           const inner = typeof outer["data"] === "object" && outer["data"] !== null ? outer["data"] as Record<string, unknown> : outer;
           const asker = typeof inner["asker"] === "object" && inner["asker"] !== null ? inner["asker"] as Record<string, unknown> : {};
-          if (!String(inner["ask"]).startsWith(prefix) && !(inner["kind"] === "chat" && chats.includes(String(asker["title"])))) {
+          if (!(inner["kind"] === "chat" ? chats.includes(String(asker["title"])) : String(inner["ask"]).startsWith(prefix))) {
             inner["asker"] = { ...asker, conductor: "director" };
             return "data: " + JSON.stringify(said);
           }

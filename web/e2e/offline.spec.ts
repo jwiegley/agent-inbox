@@ -35,12 +35,13 @@ import { bundleOf } from "./support/bundle";
 import { recordLines } from "./support/chat";
 import { readEnv } from "./support/env";
 import { openForm, paneHolds, STRICT_TAKEN } from "./support/fleet";
+import { atRest } from "./support/look";
 import {
   ACT_WAIT_MS, answersOf, answerWaits, backToTheStream, dump, goOnline, HAND_MS, kept, live, member, open, openListAnew, openStream, option, outbox, question, ROW_WAIT_MS, rowOf, SECOND_WORD_MS,
   setVisibility, watch, WRITE_WAIT_MS,
 } from "./support/page";
 import { freshnessWords } from "./support/parity";
-import { takeOfflineLines, untilControlled, wholeOffline, workerState } from "./support/worker";
+import { takeTheOffline, untilControlled, wholeOffline, workerState } from "./support/worker";
 
 test.use({ pageWorker: "allow" });
 
@@ -157,7 +158,7 @@ async function shownAgain(page: Page, screen: string): Promise<void> {
   await live(page);
 }
 
-test("theShellLoadsOfflineAndTheStreamDrawsFromTheDatabase", async ({ fresh, guard }) => {
+test("theShellLoadsOfflineAndTheStreamDrawsFromTheDatabase", async ({ fresh, guard, browserName }) => {
   test.setTimeout(OFFLINE_TEST_MS);
   openForm(MENU);
   const seen = watch(fresh);
@@ -216,7 +217,7 @@ test("theShellLoadsOfflineAndTheStreamDrawsFromTheDatabase", async ({ fresh, gua
   await expect.poll(() => outbox(page), "the outbox once the answer has gone").toEqual([]);
   expect(seen.bodies("POST", "/answer")).toHaveLength(1);
   // What the engine wrote of the requests that found no network is the test's own doing: the page did ask.
-  expect(takeOfflineLines(guard), "the engine's lines for the requests that found no network").toBeGreaterThan(0);
+  takeTheOffline(guard, browserName);
 });
 
 test("whatEachScreenShowsOffline", async ({ fresh, guard, browserName }) => {
@@ -296,6 +297,14 @@ test("whatEachScreenShowsOffline", async ({ fresh, guard, browserName }) => {
     await page.getByTestId("nav-fleet").click();
     await expect(page.getByTestId("fleet")).toBeVisible();
     await expect(page.getByTestId("fleet-line")).toHaveText(NOTHING_TO_SHOW, { timeout: ACT_WAIT_MS });
+    // The Fleet's line stands before its first read of hera has begun: the screen begins that read at the session's
+    // next tick, and it draws the line of a hera that is not heard at once. The load below would fall on that read,
+    // the first of the Fleet's in this worker: WebKit refuses a read that a page begins while a load of it is under
+    // way and writes a line for it, which the guard takes for the load's own only where it has seen a read of that
+    // path before (fixtures.ts, `cutByLoads`; measured 2026-12-18 in webkit-desktop, six runs: the load began 13 ms
+    // after the Fleet was drawn, the read was refused inside it in four, each of which failed by that line, and
+    // was sent before it in the two that passed). So the screen is left at rest, its read begun and failed.
+    await atRest(page, "fleet");
 
     // A link to an item of the cache opens that item, from the cache.
     await loadedOffline(page, "/item/" + String(tag));
@@ -311,7 +320,7 @@ test("whatEachScreenShowsOffline", async ({ fresh, guard, browserName }) => {
     await wholeOffline(fresh, false);
   }
   await goOnline(page);
-  expect(takeOfflineLines(guard), "the engine's lines for the requests that found no network").toBeGreaterThan(0);
+  takeTheOffline(guard, browserName);
 });
 
 test("theNewScreensGoUnderTheCoverAndASearchsWordsGoWithIt", async ({ fresh, guard, browserName }) => {

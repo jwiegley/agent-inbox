@@ -9,7 +9,8 @@
 // frame meanwhile (support/still.ts): no row that stood has another box, other words or another label on a control
 // in any frame, and what came stands after every row that stood.
 import type { Locator, Page } from "@playwright/test";
-import { expect, pairIn, test } from "./fixtures";
+import { expect, measured, pairIn, test } from "./fixtures";
+import { proseAsItBegan } from "./support/began";
 import { answerMenuInThePane, declare, later, menuOf, openForm, paneKeys, pauseLoop, resumeLoop, scan, settleMenu } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
 import { goOffline, goOnline, LIST_SETTLE_MS, listedIds, longStream, middleOf, nextOf, open, openListAnew, openStream, option, question, ROW_START, ROW_WAIT_MS, rowButton, rowOf, SECOND_WORD_MS, sectionOf, SETTLE_MS, setVisibility, takeCutLines, takeSelectReports, waitedOut,
@@ -177,16 +178,28 @@ test("heraLostAndFoundAgainMovesNoRowAndWhatCameMeanwhileIsAtTheEnd", async ({ f
 // the same and no row has another box. It stands through his own answer where the mouse rests, at which his poll goes
 // and the poll under it comes up (J100, J114), and through what that answer brings a moment later. Then the mouse
 // leaves the list for the pane: the row of what was goes, and no row over it moves.
+//
+// The case reads the chat of his poll's session, dev-prose's, as a row that stands beside that poll and reads the
+// session's later word after his answer. That is the fleet as it begins, and not as this case leaves it: the chat
+// of a session that has answered him reads its reply, and the session's next declared poll takes such a chat out of
+// the stream (the contracts' C8.12), so that the case found no chat's row once it, or any case that answers a poll
+// of dev-prose, had run before it in the run (seen 2026-12-18: three of four with --repeat-each=4, each at the
+// reading of the row's line, the first of them having left the chat reading the reply). So it begins by putting the
+// two prose sessions back as a fleet just started has them, on its own page, which awaits a list that reads them so
+// (`proseAsItBegan` of support/began.ts), and only then opens the list it watches.
 test("aRowHeraTakesOverARestingMouseStandsThroughHisNextAnswerAndLeavesWhenTheMouseLeavesTheList", async ({ fresh }, info) => {
   test.skip(info.project.name.endsWith("-phone"), "a mouse at rest: a finger's tap is the two cases of the tap, below");
   test.setTimeout(420_000);
   await answerMenuInThePane();
   const { page } = await pairIn(fresh, uniqueName("still"));
+  await openStream(page);
+  await proseAsItBegan(page);
   await atTheListWithoutTheMenu(page);
   try {
-    // What the chat of his poll's session reads as the list is opened, where it has a row then: the words its row's box is of.
+    // What the chat of his poll's session reads as the list is opened: the words its row's box is of.
     const chat = page.locator('[data-testid="row"][data-item][data-kind="chat"]').filter({ has: page.getByTestId("row-title").and(page.getByText("dev-prose", { exact: true })) });
-    const stoodAs = (await chat.count()) === 0 ? null : await chat.getByTestId("row-line").textContent();
+    await expect(chat, "the chat of dev-prose, a row of the list as it is opened").toHaveCount(1);
+    const stoodAs = await chat.getByTestId("row-line").textContent();
     const menu = await menuComes(page);
     const mine = await pollComes(page, "dev-prose", "Keep the row that hera took where it stands?");
     const next = await pollComes(page, "dev-positron", "Is this the poll that comes up at his answer?");
@@ -216,27 +229,59 @@ test("aRowHeraTakesOverARestingMouseStandsThroughHisNextAnswerAndLeavesWhenTheMo
     // And what his answer brings a moment later moves no row: the session's chat says what he answered, in a line of
     // other words and often of another length, and its row keeps the box it had (src/ui/look/keptBox.ts). Until
     // 2026-12-03 the row grew by a line, four seconds after his press, and every row under it would have moved.
+    //
+    // hera does one of two things with the chat while its session works on his answer, and which is hers to say:
+    // the chat stays a row, or she takes it out of the stream for that turn and brings it back with the session's
+    // reply (the contracts' C1.8, rule 10, "By its turn"). A session of the fleet's replies at once, so she reads
+    // the reply before she judges the turn or after it, by the phase of her own rounds (seen 2026-12-18, the case
+    // four and five times over in firefox-desktop with every row read ten times a second: the chat's row held
+    // where it stood, 4.5 s after his press, and read the reply 5 to 7 s later, in most runs; in the others it was
+    // a row of what was 100 ms after it was held, reading `No longer waiting`, and the chat's own row came at the
+    // list's end with the reply 5.7 s later. Until then the case read the first alone, and failed at the second
+    // where it asked whether the row was held). Each is held here to the rule this file is of: no row that stood
+    // moves, and what comes stands at the end.
     await waitedOut(page, LIST_SETTLE_MS);
     const after = await watchRows(page);
-    await expect(chat.getByTestId("row-line"), "the chat's row reads the session's later word").not.toHaveText(said, { timeout: ROW_WAIT_MS });
+    await expect.poll(async () => ((await chat.count()) === 1 ? chat.getByTestId("row-line").textContent() : said),
+      { message: "the chat's row reads the session's later word", timeout: ROW_WAIT_MS }).not.toBe(said);
     await page.waitForTimeout(2_000);
     const later = await after();
     expect(later.moved, "what moved of any row after his answer").toEqual([]);
-    // The row says that it keeps its box wherever it reads otherwise than it did as the list was opened: by that, and by no chance of two lines of one length, it has not moved.
-    if (stoodAs !== null) {
-      const reads = await chat.getByTestId("row-line").textContent();
+    const reads = await chat.getByTestId("row-line").textContent(), chatId = (await chat.getAttribute("data-item")) ?? "";
+    const wasChat = wasRow(page, chatId), tookTheChat = (await wasChat.count()) > 0;
+    measured("his answer to dev-prose's poll: hera " + (tookTheChat ? "took the chat out of the stream for the turn, and it came back with the reply" : "left the chat a row through the turn"));
+    if (tookTheChat) {
+      // She took the chat for the turn: the row that stood stands as a row of what was, over the mouse, reading what
+      // it read; and the chat's own row, with the reply, is one row, the list's last.
+      await expect(wasChat, "the chat's row of what was, over the mouse").toHaveCount(1);
+      await expect(wasChat.getByTestId("row-line"), "the row of what was reads what the chat's row read").toHaveText(said);
+      expect(later.stale[chatId], "what the row says became of the chat").toBe("gone: No longer waiting");
+      expect((await order(page)).at(-1), "the chat's own row, come with the reply: the list's last").toBe(chatId);
+      expect(later.came, "what came after his answer, at the end").toEqual([chatId + " (anew)"]);
+    } else {
+      // The chat stayed a row: it says that it keeps its box wherever it reads otherwise than it did as the list was
+      // opened: by that, and by no chance of two lines of one length, it has not moved.
       expect((await chat.getAttribute("data-held")) === "true", "whether the chat's row says that it keeps its box, reading " + JSON.stringify(reads) + " where it stood as " + JSON.stringify(stoodAs)).toBe(reads !== stoodAs);
     }
     await expect(was, "the row of what was, the mouse still where it was").toHaveCount(1);
-    // The mouse leaves the list: the row of what was goes, the rows under it come up, and no row over it moves.
+    // The mouse leaves the list: each row of what was goes, the rows under it come up, and no row over the first of them moves.
     const beside = await besideTheList(page, at.y);
+    const stoodOrder = await order(page), over = stoodOrder.slice(0, stoodOrder.findIndex((id) => id.startsWith("was ")));
     const endLeft = await watchRows(page);
     await page.mouse.move(beside.x, beside.y);
     await expect(was, "the row of what was, the mouse beside the list").toHaveCount(0, { timeout: 2_000 });
+    await expect(wasChat, "the chat's row of what was, where she took the chat, the mouse beside the list").toHaveCount(0, { timeout: 2_000 });
     await page.waitForTimeout(1_000);
     const left = await endLeft();
-    expect(movedOver(left, menu), "what moved of the rows over it").toEqual([]);
-    expect(left.last, "the rows that stand, in their order").toEqual(left.stood.filter((id) => id !== menu));
+    if (tookTheChat) {
+      // Two rows of what was went, the chat's over dev-menu's, and the watch reads a row of what was under its item,
+      // as it reads that item's own row once the other is gone: so the rows over the first are read each by itself.
+      expect(left.moved.filter((line) => over.some((id) => line.includes(": the row of " + id + ":") || line.endsWith(": the row of " + id + " is not drawn"))), "what moved of the rows over them").toEqual([]);
+    } else {
+      expect(movedOver(left, menu), "what moved of the rows over it").toEqual([]);
+      expect(left.last, "the rows that stand, in their order").toEqual(left.stood.filter((id) => id !== menu));
+    }
+    expect(await order(page), "the rows that stand, in their order: every row that stood but those of what was").toEqual(stoodOrder.filter((id) => !id.startsWith("was ")));
     await answered(page, next);
   } finally {
     await answerMenuInThePane();
