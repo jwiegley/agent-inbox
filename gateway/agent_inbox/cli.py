@@ -1,7 +1,9 @@
 """The command-line tool: the global options, and the registry that each task's commands join."""
 import argparse
 import asyncio
+import fcntl
 import json
+import os
 import shlex
 import shutil
 import sqlite3
@@ -11,7 +13,8 @@ import sys
 import time
 import tomllib
 from collections.abc import Callable
-from contextlib import closing, suppress
+from contextlib import closing, contextmanager, suppress
+from uuid import uuid4
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
@@ -20,6 +23,7 @@ from agent_inbox.audit import append_audit, audit_body, verify_chain
 from agent_inbox.clock import is_timestamp, parse_ts, ts
 from agent_inbox.config import Config, StatePaths, load_config, new_vapid_key_text, record_factor_helper_sha256
 from agent_inbox.devfleet import askfleet, codexfleet, fakeha, fakepush, fleet, review, wardenfleet
+from agent_inbox.drain import marker_identity
 from agent_inbox.factor import factor_for, install_helper
 from agent_inbox.gitrepo import GitFailed, empty_tree, git_text, resolve_commit
 from agent_inbox.health import measurements
@@ -33,7 +37,7 @@ from agent_inbox.routercopy import DEV_REPO, STORES, _blob, _hashes, approve, re
 from agent_inbox.sanitize import WEB_NAME_MOST, pairing_name, sanitize
 from agent_inbox.server import AlreadyServing, serve, serving
 from agent_inbox.shape.risk import risk_report
-from agent_inbox.store import WrongEnvironment, open_ro, open_store
+from agent_inbox.store import WrongEnvironment, open_ro, open_store, txn
 from agent_inbox.vocab import (PHONE_REVOKED, REFUSALS, REPORT_LINES, GatewayError, error_body,
                                pair_confirm_prompt)
 
@@ -401,6 +405,81 @@ def vapid_new(args: argparse.Namespace, cfg: StatePaths) -> int:
     print(new_vapid_key_text())
     print("Store it as the keychain item agent-inbox-vapid-key, or for the development gateway as the file vapid-key, "
           "mode 0600, in its state directory. A new key ends every web push subscription.", file=sys.stderr)
+    return 0
+
+
+@contextmanager
+def _maintenance_lock(cfg: StatePaths):
+    path = cfg.maintenance_path.with_suffix(".lock")
+    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError("maintenance lock is not a regular file")
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield
+    finally:
+        os.close(fd)
+
+
+def _record_maintenance(cfg: StatePaths, marker_id: str, on: bool) -> None:
+    with closing(open_store(cfg.store_path, cfg.env)) as db, txn(db):
+        if not on:
+            last = db.execute("SELECT body FROM audit WHERE op = 'maintenance-drain' ORDER BY seq DESC LIMIT 1").fetchone()
+            body = {} if last is None else json.loads(last[0])
+            if body.get("marker_id") != marker_id or body.get("on") is not True:
+                raise ValueError("no matching audited maintenance start")
+        now = time.time()
+        append_audit(db, audit_body("maintenance-drain", now, on=on, marker_id=marker_id), now)
+
+
+@command("maintenance-drain", "set the maintenance marker and record it; does not stop the gateway",
+         reads_config=False)
+def maintenance_drain(args: argparse.Namespace, cfg: StatePaths) -> int:
+    path = cfg.maintenance_path
+    marker_id = str(uuid4())
+    try:
+        with _maintenance_lock(cfg):
+            try:
+                fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            except FileExistsError:
+                print("maintenance marker already exists; unchanged and not claimed by this command", file=sys.stderr)
+                return 1
+            try:
+                with os.fdopen(fd, "w", encoding="ascii") as marker:
+                    marker.write(marker_id + "\n")
+                _record_maintenance(cfg, marker_id, True)
+            except Exception as err:
+                print(f"maintenance marker is set at {path}, but initialization or audit failed: {_why(err)}", file=sys.stderr)
+                return 1
+    except OSError as err:
+        print(f"cannot set maintenance marker at {path}: {_why(err)}", file=sys.stderr)
+        return 1
+    print(f"maintenance marker set: {marker_id}; this does not prove the running gateway is drained")
+    return 0
+
+
+@command("maintenance-resume", "release the named maintenance marker after operator verification",
+         (("marker_id",), {"help": "the exact identifier printed by maintenance-drain"}), reads_config=False)
+def maintenance_resume(args: argparse.Namespace, cfg: StatePaths) -> int:
+    path = cfg.maintenance_path
+    try:
+        with _maintenance_lock(cfg):
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            try:
+                entry = os.fstat(fd)
+                if not stat.S_ISREG(entry.st_mode) or marker_identity(os.read(fd, 38)) != args.marker_id:
+                    print("maintenance marker does not match; unchanged", file=sys.stderr)
+                    return 1
+                _record_maintenance(cfg, args.marker_id, False)
+                if not os.path.samestat(entry, path.lstat()):
+                    raise OSError("maintenance marker changed during release")
+                path.unlink()
+            finally:
+                os.close(fd)
+    except Exception as err:
+        print(f"cannot release maintenance marker at {path}: {_why(err)}", file=sys.stderr)
+        return 1
+    print("maintenance marker released; independent write controls are unchanged")
     return 0
 
 

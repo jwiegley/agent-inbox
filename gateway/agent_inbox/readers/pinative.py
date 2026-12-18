@@ -2647,7 +2647,15 @@ class PiNative:
         again."""
         rounds = (("local", self.refresh_local, LOCAL_PERIOD_S), ("remotes", self.refresh_remotes, REMOTE_PERIOD_S),
                   ("early", self.refresh_early, EARLY_TICK_S))
-        tasks = [asyncio.create_task(_every(source, refresh, period, "pinative.round_failed"))
+        def while_open(refresh: Callable[[], Awaitable[object]]) -> Callable[[], Awaitable[None]]:
+            async def guarded() -> None:
+                effect = self._ctx.drain.admit()
+                if effect is not None:
+                    with effect.track():
+                        await refresh()
+            return guarded
+
+        tasks = [asyncio.create_task(_every(source, while_open(refresh), period, "pinative.round_failed"))
                  for source, refresh, period in rounds]
         try:
             await stop.wait()

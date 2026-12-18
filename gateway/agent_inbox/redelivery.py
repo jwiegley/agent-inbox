@@ -366,6 +366,13 @@ class Redelivery:
     async def tick(self) -> list[str]:
         """Let go of each answer whose item is kept no more, and begin each try that is due: the ids of the items
         whose try was begun. A wait whose item is `sending` is its executor's, or the settle's of one cut off."""
+        effect = self.ctx.drain.admit()
+        if effect is None:
+            return []
+        with effect.track():
+            return self._begin_due()
+
+    def _begin_due(self) -> list[str]:
         db, now = self.ctx.db, self.ctx.clock.now()
         first, self._begun = not self._begun, True
         begun = []
@@ -403,7 +410,7 @@ class Redelivery:
                 if item["state"] != "delivering" or wait["next_at"] is None or wait["next_at"] > now \
                         or item_id in self._trying or wait["op"] not in SENDERS:
                     continue
-                task = asyncio.ensure_future(self._try(item_id, wait))
+                task = self.ctx.drain.carry(self._try(item_id, wait))
                 self._trying[item_id] = task
                 task.add_done_callback(lambda done, item_id=item_id: self._trying.pop(item_id, None))
                 begun.append(item_id)

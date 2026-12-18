@@ -465,7 +465,7 @@ def _spawn(ctx: Context, answer_id: str, work: Coroutine) -> None:
     keeps under that id from its start until it ends (`Context.ha_tasks`): so that it is not collected while it is at
     work, a stop waits for it with the loops (`server._wind_down`), and the settle of what a task left passes over
     one whose task is still at work (`_at_work`)."""
-    task = asyncio.get_running_loop().create_task(work)
+    task = ctx.drain.carry(work)
     ctx.ha_tasks[answer_id] = task
     task.add_done_callback(lambda ended: ctx.ha_tasks.pop(answer_id, None))
 
@@ -683,10 +683,13 @@ async def run(ctx: Context, stop: asyncio.Event) -> None:
             await asyncio.wait_for(stop.wait(), LOOK_S)
         if stop.is_set():
             return
-        try:
-            await settle_left(ctx)
-        except Exception as error:
-            log_event("ha.look_failed", error=type(error).__name__.lower())
+        effect = ctx.drain.admit()
+        if effect is not None:
+            try:
+                with effect.track():
+                    await settle_left(ctx)
+            except Exception as error:
+                log_event("ha.look_failed", error=type(error).__name__.lower())
 
 
 def _not_sent(ctx: Context, item: dict | None, answer_id: str, now: float) -> None:

@@ -286,6 +286,33 @@ def test_a_failure_inside_the_reader_is_named_by_its_class_and_never_by_its_text
     assert got == Reading(None, "internal-runtimeerror") and "CANARY" not in repr(got)
 
 
+def test_drain_waits_for_the_model_call_and_does_not_start_the_next(tmp_path):
+    ctx = make_ctx(tmp_path)
+
+    async def go():
+        entered, release = asyncio.Event(), asyncio.Event()
+        called = []
+
+        async def model(turn, **_kwargs):
+            called.append(turn)
+            entered.set()
+            await release.wait()
+            return Reading(False, None, 0.02)
+
+        reader = AsksReader(ctx, reading=model)
+        reader.verdict(CANARY_TEXT, False)
+        await asyncio.wait_for(entered.wait(), 5)
+        ctx.drain.close()
+        reader.verdict(CANARY_TEXT + " Another turn.", False)
+        assert ctx.drain.state().pending == 1
+        release.set()
+        await reader.drain()
+        assert called == [CANARY_TEXT]
+        assert ctx.drain.state().accounted_idle
+
+    run(go())
+
+
 # The reader: one verdict for a turn, kept in the store.
 
 class Model:

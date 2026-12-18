@@ -609,7 +609,8 @@ def stub_ctx(**fields):
 
 
 def reader_of(sessions, tmp_path, *, replies=None, calls=None, **listing):
-    ctx = stub_ctx(catalog=Listing(sessions, **listing), clock=FakeClock(T0))
+    from agent_inbox.drain import Drain
+    ctx = stub_ctx(catalog=Listing(sessions, **listing), clock=FakeClock(T0), drain=Drain())
 
     async def refuse(argv, **more):
         raise AssertionError(f"no command is expected: {argv}")
@@ -876,6 +877,29 @@ def test_one_command_reads_no_more_sessions_than_its_bound_and_a_reader_told_not
     quiet = PiNative(ctx, roots=(tmp_path,), remote=False, run=fake_runner({}, calls))
     run(quiet.refresh_remotes())
     assert len(calls) == 3 and quiet.readings() == {}
+
+
+def test_maintenance_prevents_new_pi_reader_rounds(tmp_path, monkeypatch):
+    ctx, reader, _ = remote_reader(tmp_path, {})
+    ctx.drain.close()
+
+    async def go():
+        import asyncio
+        stop = asyncio.Event()
+        rounds = []
+
+        async def once(source, refresh, _period, _event):
+            await refresh()
+            rounds.append(source)
+            if len(rounds) == 3:
+                stop.set()
+
+        monkeypatch.setattr(pinative, "_every", once)
+        await asyncio.wait_for(reader.run(stop), 5)
+        assert set(rounds) == {"local", "remotes", "early"}
+        assert ctx.drain.state().admitted == 0
+
+    run(go())
 
 
 def test_the_loop_reads_at_once_and_ends_when_it_is_stopped(tmp_path):

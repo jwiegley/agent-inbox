@@ -120,6 +120,11 @@ def verify_chain(db: sqlite3.Connection, *, through: int | None = None) -> tuple
     return broken is None, broken, count
 
 
+def audit_head(db: sqlite3.Connection) -> tuple[int, str]:
+    """Read the current checkpoint without exposing any audit record body."""
+    return _newest(db, _base(db))
+
+
 def audit_summaries(db: sqlite3.Connection, after: int, limit: int = 1000) -> dict:
     """C2.4's `audit`: the summaries of the records after seq `after` and above the base, oldest first and at most
     `limit` of them (C2.4: 1,000), the head, whether more follow, and the base. A device whose checkpoint is below the

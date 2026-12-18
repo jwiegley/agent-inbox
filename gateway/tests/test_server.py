@@ -687,6 +687,167 @@ def test_serving_drops_pending_devices_each_minute_and_prunes_each_hour(tmp_path
         await serving
     run(go())
 
+def test_maintenance_samples_identify_the_serving_process_and_pending_work(tmp_path, monkeypatch):
+    ctx = serving_ctx(tmp_path, monkeypatch)
+    monkeypatch.setattr(server, "RESULTS_S", 0.05)
+    head = append_audit(ctx.db, audit_body("maintenance-drain", T0, on=True), T0)
+
+    async def go():
+        serving = asyncio.create_task(server.serve_context(ctx))
+        try:
+            await until(lambda: ctx.runners, timeout=10.0)
+            effect = ctx.drain.admit()
+            assert effect is not None
+            ((address, port),) = ctx.runners[0].addresses
+            assert address == "127.0.0.1"
+            origin = f"http://127.0.0.1:{port}"
+            async with aiohttp.ClientSession() as client:
+                async with client.get(origin + "/v1/sync") as response:
+                    assert response.status == 401
+                ctx.cfg.maintenance_path.write_text("00000000-0000-4000-8000-000000000001\n", encoding="ascii")
+                for method, path in (("GET", "/v1/sync"), ("GET", "/v1/stream"),
+                                     ("GET", "/v1/history"), ("POST", "/v1/settings/auto-approve")):
+                    async with client.request(method, origin + path) as response:
+                        assert (response.status, (await response.json())["error"]["code"]) == (503, "writes_disabled")
+            assert ctx.drain.admit() is None
+            await until(lambda: any(line["pending"] > 0 for line in logged(tmp_path, "drain.sample")), timeout=10.0)
+            effect.finish(known=True)
+            await until(lambda: any(line["pending"] == 0 for line in logged(tmp_path, "drain.sample")), timeout=10.0)
+        finally:
+            os.kill(os.getpid(), signal.SIGTERM)
+            await serving
+
+    run(go())
+    samples = logged(tmp_path, "drain.sample")
+    assert {line["pid"] for line in samples} == {os.getpid()}
+    assert len({line["instance"] for line in samples if isinstance(line["instance"], str)}) == 1
+    assert all(line["admission_closed"] and "idle" not in line for line in samples)
+    assert {line["marker_id"] for line in samples} == {"00000000-0000-4000-8000-000000000001"}
+    assert (samples[-1]["audit_seq"], samples[-1]["audit_hash"]) == head
+    assert all(line["durable_holds"] == line["hold_settlements"] == line["notification_settlements"] == 0
+               for line in samples)
+
+
+def test_maintenance_command_sets_marker_and_audits_once(tmp_path, capsys):
+    ctx = make_ctx(tmp_path, env="dev")
+    argv = ["--env", "dev", "--state-dir", str(tmp_path), "maintenance-drain"]
+    assert cli.main(argv) == 0
+    assert ctx.cfg.maintenance_path.is_file()
+    assert "does not prove" in capsys.readouterr().out
+    assert cli.main(argv) == 1
+    assert "not claimed" in capsys.readouterr().err
+    marker_id = ctx.cfg.maintenance_path.read_text().strip()
+    assert [row["on"] for row in records(ctx, "maintenance-drain")] == [True]
+    resume = argv[:-1] + ["maintenance-resume"]
+    assert cli.main(resume + ["wrong"]) == 1
+    assert ctx.cfg.maintenance_path.is_file()
+    assert [row["on"] for row in records(ctx, "maintenance-drain")] == [True]
+    ctx.cfg.kill_switch_path.touch()
+    assert cli.main(resume + [marker_id]) == 0
+    assert not ctx.cfg.maintenance_path.exists()
+    assert ctx.cfg.kill_switch_path.is_file()
+    assert [row["on"] for row in records(ctx, "maintenance-drain")] == [True, False]
+
+
+def test_maintenance_resume_audit_failure_keeps_marker_and_can_be_retried(tmp_path, monkeypatch):
+    ctx = make_ctx(tmp_path)
+    argv = ["--env", "dev", "--state-dir", str(tmp_path)]
+    assert cli.main(argv + ["maintenance-drain"]) == 0
+    marker_id = ctx.cfg.maintenance_path.read_text().strip()
+    resume = argv + ["maintenance-resume", marker_id]
+
+    def unavailable(*_args, **_kwargs):
+        raise OSError("audit unavailable")
+
+    with monkeypatch.context() as patches:
+        patches.setattr(cli, "append_audit", unavailable)
+        assert cli.main(resume) == 1
+    assert ctx.cfg.maintenance_path.read_text().strip() == marker_id
+    assert [row["on"] for row in records(ctx, "maintenance-drain")] == [True]
+    assert cli.main(resume) == 0
+    assert not ctx.cfg.maintenance_path.exists()
+    assert [row["on"] for row in records(ctx, "maintenance-drain")] == [True, False]
+
+
+def test_maintenance_command_audit_failure_leaves_admission_closed(tmp_path, monkeypatch, capsys):
+    ctx = make_ctx(tmp_path, env="dev")
+
+    def unavailable(*_args):
+        raise OSError("disposable audit failure")
+
+    argv = ["--env", "dev", "--state-dir", str(tmp_path)]
+    with monkeypatch.context() as patches:
+        patches.setattr(cli, "open_store", unavailable)
+        assert cli.main(argv + ["maintenance-drain"]) == 1
+    assert "or audit failed" in capsys.readouterr().err
+    marker_id = ctx.cfg.maintenance_path.read_text().strip()
+    assert cli.main(argv + ["maintenance-resume", marker_id]) == 1
+    assert "no matching audited maintenance start" in capsys.readouterr().err
+    assert ctx.cfg.maintenance_path.is_file()
+    assert ctx.drain.admit() is None
+    assert records(ctx, "maintenance-drain") == []
+
+
+def test_replacement_listener_keeps_maintenance_closed_until_audited_resume(tmp_path, monkeypatch):
+    instances = []
+    argv = ["--env", "dev", "--state-dir", str(tmp_path)]
+    for replacement in (False, True):
+        if replacement:
+            # The test factory recreates the synthetic conductor; keep gateway state intact.
+            (tmp_path / "conductor").rename(tmp_path / "old-fixture-conductor")
+        with monkeypatch.context() as patches:
+            ctx = serving_ctx(tmp_path, patches)
+            if not replacement:
+                assert cli.main(argv + ["maintenance-drain"]) == 0
+            marker_id = ctx.cfg.maintenance_path.read_text().strip()
+            patches.setattr(server, "RESULTS_S", 0.05)
+
+            async def go():
+                serving = asyncio.create_task(server.serve_context(ctx))
+                try:
+                    await until(lambda: ctx.runners, timeout=10.0)
+                    port = ctx.runners[0].addresses[0][1]
+                    url = f"http://127.0.0.1:{port}/v1/sync"
+                    async with aiohttp.ClientSession() as client:
+                        async with client.get(url) as response:
+                            assert (response.status, (await response.json())["error"]["code"]) == (503, "writes_disabled")
+                        with txn(ctx.db):
+                            evidence = ctx.drain.evidence(ctx.db)
+                        assert evidence["marker_id"] == marker_id
+                        instances.append(evidence["instance"])
+                        if not replacement:
+                            def ready_samples():
+                                samples = logged(tmp_path, "drain.sample")[-2:]
+                                if len(samples) != 2:
+                                    return []
+                                for sample in samples:
+                                    if sample["marker_id"] != marker_id or not sample["admission_closed"]:
+                                        return []
+                                    counts = ("pending", "interrupted", "hold_settlements", "notification_settlements")
+                                    if any(sample[key] != 0 for key in counts) or any(
+                                            value != 0 for key, value in sample.items() if key.startswith("durable_")):
+                                        return []
+                                return samples
+
+                            await until(lambda: ready_samples(), timeout=10.0)
+                            first, last = ready_samples()
+                            for key in ("pid", "instance", "marker_id", "admitted", "effects_started",
+                                        "audit_seq", "audit_hash"):
+                                assert first[key] == last[key]
+                        else:
+                            assert cli.main(argv + ["maintenance-resume", marker_id]) == 0
+                            assert [(row["marker_id"], row["on"]) for row in records(ctx, "maintenance-drain")] == [
+                                (marker_id, True), (marker_id, False)]
+                            async with client.get(url) as response:
+                                assert (response.status, (await response.json())["error"]["code"]) == (401, "signature_missing")
+                finally:
+                    os.kill(os.getpid(), signal.SIGTERM)
+                    await serving
+
+            run(go())
+    assert instances[0] != instances[1]
+
+
 def test_the_development_gateway_serves_from_its_own_state_until_sigterm(tmp_path, monkeypatch):   # Focus 5
     # `serve` whole, as `agent-inbox --env dev serve` runs it, its conductor this test's own, and its agent-deck the
     # development fleet's stand-in, which refuses every call while this state has no fleet, so that no call reaches the

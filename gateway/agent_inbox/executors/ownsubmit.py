@@ -309,7 +309,7 @@ def dispatch(ctx: Context, item: dict) -> None:
     write = as_write(item["answer"])
     answer_id = write["answer_id"]
     native._SENDING[(GATEWAY_DEVICE, answer_id)] = ctx.clock.monotonic()
-    task = asyncio.get_running_loop().create_task(_carry(ctx, item["id"], write))
+    task = ctx.drain.carry(_carry(ctx, item["id"], write))
     ctx.ha_tasks[answer_id] = task
     task.add_done_callback(lambda ended: ctx.ha_tasks.pop(answer_id, None))
 

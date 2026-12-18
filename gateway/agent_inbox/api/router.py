@@ -55,7 +55,7 @@ def routes(ctx: Context) -> list[web.RouteDef]:
             with _refusal_recorded(ctx, request, "router-approve", **named):
                 ctx.switches.check_writes(ctx.clock.now())
                 approved = await approve_async(ctx.db, ctx.cfg, commit, named["by"], ctx.clock.now(),
-                                               listed_only=True, request_sig=sig)
+                                               listed_only=True, drain=ctx.drain, request_sig=sig)
         if ctx.copy is not None:
             await ctx.copy.check_stores(ctx.clock.now())
         return json_response(approved)

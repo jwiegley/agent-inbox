@@ -155,7 +155,7 @@ def build_app(ctx: Context) -> web.Application:
     from agent_inbox.api import fleet as fleet_api
     if ctx.fleet is None:
         ctx.fleet = FleetCollector(ctx)
-    app = web.Application(middlewares=[_errors(ctx), _caps(ctx), _authenticate(ctx)],
+    app = web.Application(middlewares=[_errors(ctx), _caps(ctx), _write_admission(ctx), _authenticate(ctx)],
                           handler_args={"keepalive_timeout": PRE_AUTH_READ_S})
     app[CTX] = ctx
     app[IN_FLIGHT] = collections.Counter()
@@ -361,6 +361,37 @@ def _refusal(ctx: Context, err: GatewayError) -> tuple[web.Response, str]:
         code = "internal"
         status, body = error_body(GatewayError(code), ctx.cfg.tz)
     return json_response(body, status), code
+
+
+def _write_admission(ctx: Context):
+    @web.middleware
+    async def admit_write(request: web.Request, handler: Handler) -> web.StreamResponse:
+        # Even signed reads record replay nonces. Count bounded API requests,
+        # but leave static health probes and already-open event streams alone.
+        if request.method not in _WRITES:
+            path = request.rel_url.path
+            if not path.startswith("/v1/"):
+                return await handler(request)
+            if request.method == "GET" and path == "/v1/stream":
+                if ctx.drain.state().closed:
+                    raise GatewayError("writes_disabled")
+                # Stream authentication runs synchronously before its first await.
+                # After authentication the stream only reads and emits frames.
+                return await handler(request)
+        effect = ctx.drain.admit()
+        if effect is None:
+            raise GatewayError("writes_disabled")
+        try:
+            response = await handler(request)
+        except (GatewayError, web.HTTPNotFound, web.HTTPMethodNotAllowed):
+            effect.finish(known=True)
+            raise
+        except BaseException:
+            effect.finish(known=False)
+            raise
+        effect.finish(known=True)
+        return response
+    return admit_write
 
 
 def _errors(ctx: Context):
