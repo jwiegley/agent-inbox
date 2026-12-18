@@ -3185,6 +3185,16 @@ describe("a resync and the words of an item it did not bring (C1.6; CC-195)", ()
     expect([await cache.owed(), await keysOf("drafts"), await keysOf("outbox")]).toEqual([[HANDOVER], [draftKey(HANDOVER)], [M1]]);
   });
 
+  it("whatTheListenerOfFaultsThrowsAtAnUnsettledReadFailsNoRound", async () => {
+    await away([], { fail: true });
+    let told = 0;
+    makeEngine({ onFault: () => { told += 1; throw new Error("the console is gone"); } });
+    engine.setVisible(true);
+    await settle();
+    // Told once, and the round went on to its stream with no fault of its own for what the listener threw.
+    expect([told, engine.state.get(), engine.connection.get().fault, await cache.owed()]).toEqual([1, { name: "live" }, null, [HANDOVER]]);
+  });
+
   it("aReadThatFailsTheSameWayRoundAfterRoundIsToldOnceAndAnewAfterASettlingThatWentThrough", async () => {
     const UNANSWERED: [FaultKind, string] = ["internal", "sync fault (internal): OwedUnsettled(transport, 1 owed)"];
     const POLL_OWED = "qna:000000000001";
