@@ -10733,7 +10733,9 @@ or a side screen that may be a Positron session's is in front; `Inbox` and
 (`documentTitle` of `src/core/lines.ts`, `pageTitle` of
 `src/core/app/routes.ts`; written in `src/ui/App.tsx` alone). The number
 is the one the title carried before: the rows the Inbox lists
-(`StreamView.listed`), and hera's `badge` on a page with no pairing. Until
+(`StreamView.listed`), and hera's `badge` on a page with no pairing; and,
+since 2026-12-17, under a hidden page that listens, the rows its listener
+has made known ("The count of a tab in the background", below). Until
 J224 the count came last, `Inbox (9)`, where a narrow tab cut it off, and
 a Positron item's title carried none, which beside the list on the
 desktop was most of the time. A count is a number of rows and no word of
@@ -10836,6 +10838,90 @@ title that reads another.
 | `theTabsIconFollowsTheTitlesCountAsItComesGoesAndComesAgain` | what the root makes of the port (finding 7: until then the text of `src/ui/App.tsx` was read for it), on a device whose Inbox lists only the case's own polls: nothing listed, the title reads `Inbox` and the link names `/icons/icon-192.png`; a poll listed, `(1) Inbox` and a drawing; the poll answered, `Inbox` and the page's own icon; another poll listed, `(1) Inbox` and the very drawing of one row, to the byte. No case lists two rows: a session has one declared question open at a time, and a row of the fleet's own beside it came and went by the fleet's timing; which number the icon is handed, and the digits of each, are the unit cases' | `e2e/tab-icon.spec.ts`, every project, and Firefox by `e2e/flicker/flicker.config.ts` (run 2026-12-17) |
 | `aTabIconWhosePictureDoesNotLoadIsToldOnceOnTheConsoleAndThePagesOwnIconStands` | what the page's start makes of a failure (finding 4): the page's own icon is served as bytes that are no picture; nothing listed, nothing is written and no picture asked for; a poll listed, the title reads `(1) Inbox`, the link keeps `/icons/icon-192.png`, and the console holds one error, `page fault (internal): IconFault(picture: ...)`, which the case takes, with the stream's line still live; the poll answered, nothing more is asked; the picture served again and a second poll listed, the page asks for it once more and the link names a drawing, with no second fault. How often the picture is asked for is held in Chromium and WebKit, and not in Firefox, which loads the link's address for its own tab too | `e2e/tab-icon.spec.ts`, the same five |
 | `aPageThatLeavesWhileTheIconsPictureLoadsWritesNoFault` | the picture's answer held back, a poll listed: the page is loaded anew by a reload and by its address, each time with its picture still on its way; two seconds on, no fault of the icon is written; the picture let through, the page that stands draws its count. With the fault written at once, by hand, the case fails in both WebKit projects with a line for each page that left | `e2e/tab-icon.spec.ts`, the same five |
+
+**The count of a tab in the background (John's report of 2026-12-17).**
+John's word: "I was in Firefox and there was no badge on the Inbox tab,
+but when I clicked the tab, it immediately showed one entry in the Inbox.
+Is this just a matter of the notification or refresh not having caught up
+yet?" It was no matter of time. A hidden page's engine gives its stream up
+(the design, 7.4), so its list is given nothing until the page is shown,
+and the title and the icon carried the list's number: the number of the
+hiding, for as long as the tab stayed in the background. His `Notify here
+while this page is open` was on, so the tab did follow the stream by its
+listener ("Notifications from the loaded page", below) and raised its
+notification for the row; the count alone did not follow.
+
+- *The rule.* While a hidden page's listener has brought items that the
+  list was not given, the title and the tab's icon carry the number of
+  rows the Inbox would list with them: each peeked snapshot over the held
+  item of its id where it is the later, by the list's own rule for a row.
+  That is the number of the rows the session tells the notifier
+  (`#notifierRows` of `src/core/app/session.ts`), kept in a cell of its
+  own, `InboxSession.hiddenListed`, which is null while no peeked
+  snapshot stands; the root hands `carried` that number in the place of
+  `StreamView.listed` while it is not null (`listedCarried` of
+  `src/core/app/nav.ts`). A row that comes raises it and one that leaves
+  lowers it, a row the page listed as it was hidden among them; what is no
+  row of the Inbox, what a steward says or a question for its terminal
+  alone, is not counted. It counts from the listener's first item on, the
+  replay of its first stream among it, which raises no notification.
+- *A number and no word.* A Positron item is one row, by its id, as the
+  list counts it. Its snapshot is kept in its withheld form
+  (`src/core/app/peeked.ts`), nothing of it is read for the count, and the
+  title's words are the two fixed lines, as before.
+- *Shown again.* The count stands until the engine is heard live again,
+  which is when the peeked snapshots are let go, and the number is the
+  list's own from there. It is not given up at the showing: the list's
+  number is the number of the hiding still, until the sync's page has
+  come, and a title given it at the showing fell to that number and rose
+  again within the sync. Where the sync brings what the listener looked
+  at, the number does not change through the showing; where it brings a
+  later state of a row, the count is made anew at the sync's page, once.
+  For as long as hera cannot be reached after the showing, the title keeps
+  the listener's number over a list that holds the rows of the hiding,
+  whose freshness line says that it is not live.
+- *The entry of the navigation* carries the list's own number throughout,
+  the number of the list drawn beside it, which nobody sees while the page
+  is hidden.
+- *With the switch off* nothing listens, and the count is what it was
+  before this change: the number of the hiding, until the tab is shown.
+  The same holds where the browser refuses the permission, and on a cache
+  no sync has filled. No stream is held for the count alone: whether a tab
+  in the background should stay connected to hera only to count is John's
+  to decide, and was not decided here. Where a listening ends in the
+  middle of a hiding, as with the switch turned off in another tab, the
+  count stays at what the listener last made known.
+- *Not shown by any test.* What a browser's tab strip paints, as for the
+  icon above. And a tab that the browser itself has put in the background:
+  no headless engine hides a tab, so the browser case tells the page that
+  it is hidden (`setVisibility`), and such a page is still drawn frames
+  and runs its timers at their own pace. The title is written in the turn
+  the item comes; the icon is drawn by an effect of the root, which runs
+  after its next frame, or by a timer where no frame is drawn, and a
+  browser slows the timers of a tab in the background. How late the icon
+  follows the title there was measured in no browser.
+
+| Test | What it holds | Where |
+|---|---|---|
+| `theRowsCarriedAreTheHiddenPagesCountWhileItHasOneAndTheListsOwnOtherwise` | `listedCarried`: the hidden page's count while there is one, above the list's number and under it, and 0 among them, which is a count and not the list's; the list's own otherwise; and the title and the icon of it by `carried`, under `Inbox` and under `Positron item` | `test/core/app/nav.test.ts` |
+| `theCountOfAHiddenPageRisesWithARowItsListenerBringsAndFallsWithOneThatLeaves` | over the session: null until a peek; a row of the first stream's replay, which raises nothing, is counted; a later snapshot, an earlier one that comes late, what a steward says and a question for its terminal change nothing; a row that came leaves, and a row the page listed as it was hidden is answered elsewhere: the count falls under the list's own, which never moved | `test/core/notifyHere.test.ts` |
+| `shownAgainTheCountIsTheListsOwnOnceTheEngineIsHeardAndNeverFallsBetween` | every number the title is given from the showing on, read at each change of either cell: one number where the sync brings what the listener looked at, and null with the list's own once the engine is heard; where the sync brings a row answered since, the number that stood and then the truer one, made at the sync's page | the same |
+| `aPositronRowIsCountedByItsIdAndNoWordOfItIsInTheTitle` | a Positron row that leaves and comes anew with every word hera could send of it, and a second under another id: one row each; the title is the count and `Inbox` or `Positron item`, and holds none of the item's words | the same |
+| `whereNothingListensAndOnAShownPageTheCountIsTheListsOwn` | a session handed no port takes no peek, and a shown page takes none: no count of its own; a page that opened hidden with no counts held has none either, as its list has none; one that opened hidden on the cache of an earlier visit counts | the same |
+| `theCountOfAHiddenPageFollowsItsListenerAndIsTheListsOwnOnceTheEngineIsHeardAnew` | over the app, its engine and its listener: a row comes on the listener's stream, leaves, the page's own row is answered elsewhere, another comes and the first is asked again, the title reading `(2) Inbox`, `(1) Inbox`, `Inbox`, `(1) Inbox`, `(2) Inbox` over a list that holds one row; shown again, the engine's sync brings them, and the title was given `2` alone from the showing on | `test/core/app/inboxApp.test.ts` |
+| `withTheSwitchOffOrThePermissionNotGrantedAHiddenPageAsksHeraNothingAsToday` | and has no count of its own, with the switch off, the permission withdrawn or never given, and no port | the same |
+| `aHiddenPagesTitleAndIconCountTheRowsThatComeAndGoBeforeItIsShown` | in a browser, under the worker, on the fleet's own Inbox, with a second tab of the device that is shown and says the number that is right: a poll declared while the first tab is hidden, and its title and its icon's address come to be the second tab's, with a count and a drawing, while its line reads hidden and it draws no row; shown again, no title it is given on the way is another than the one it was shown with and the one it has; hidden again and the poll answered in the second tab, it follows that tab's title and icon down | `e2e/notify-here.spec.ts`, every project, and Firefox by `e2e/flicker/flicker.config.ts` |
+
+Eleven hand mutants were made of it, each undone by its reverse edit. Ten
+are killed by the unit cases above: the count made of the list's own
+rows; a peek that counts nothing; an update of the stream that counts
+nothing; the count given up at the showing; the count never given up; a
+count with no counts held; a shown page that takes a peek; the list's own
+number first; a count of 0 taken for none; and Positron rows left out. The
+eleventh, the root handing `carried` the list's number as before, is the
+browser case's, which fails too under the count given up at the showing:
+the tab was given `(3) Inbox` between two `(4) Inbox` (Chromium at the
+desktop's size).
 
 **Where a chat opens, besides its row (J226; the audit of 2026-12-16,
 findings 11 and 7).** J226's browser cases open a chat from its row, and
@@ -11003,7 +11089,10 @@ asked of hera or of a push service, and the gateway is unchanged
   records nothing of it and a hidden page writes to no store. Stopped,
   as before: the engine, which stands `hidden`, so the cache and its
   cursor do not move and the freshness line reads hidden; the session,
-  which takes no change, so no cell of it moves, nothing is read, sent or
+  which takes no change, so no cell of it moves but the count of the rows
+  its listener has made known (`hiddenListed`, since 2026-12-17: what the
+  title and the tab's icon carry, "The count of a tab in the background",
+  above), nothing is read, sent or
   stored, the outbox is not flushed and no review is submitted; presence,
   which said he left; the time log; and the Positron text, purged at the
   hiding. The session keeps the peeked snapshots in memory, beside what it
@@ -11023,7 +11112,14 @@ asked of hera or of a push service, and the gateway is unchanged
   is a catch-up's and raises when the round ends, unless he looks at the
   page by then. The notifications raised while hidden stand until their
   items are opened or are rows no more; one whose item came and left while
-  the page was hidden was closed then.
+  the page was hidden was closed then. The title and the tab's icon keep
+  the listener's count until the engine is heard live, and carry the
+  list's own from there, the same number where the sync brought the same
+  rows.
+- *The tab's count.* While the switch is on, a tab in the background
+  counts on its title and its icon the rows that wait now ("The count of
+  a tab in the background", above). With the switch off it listens to
+  nothing, and its count is the number of its hiding until it is shown.
 - *What it says* (`hereCard`). A personal item's: the session's title and
   the row's line (`rowWords` of `src/core/stream/row.ts`, which the row
   itself reads), the line cut at 500 code points. A Positron item's: the
