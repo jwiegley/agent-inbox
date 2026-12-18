@@ -10,6 +10,7 @@ import hashlib
 import hmac
 
 from agent_inbox.canonical import canonical_json, sha256_hex
+from agent_inbox.vocab import without_status
 
 # C1.1's 36 fields in its order, which is the order C1.7 prints them and `blank_item` builds them. An item may carry
 # one key more, `options_via`, only while its shaper says how a tap on its options is carried (CC-196).
@@ -225,9 +226,14 @@ def withhold(item: dict) -> dict:
 
 
 def withhold_message(message: dict) -> dict:
-    """The chat message with its `text` and `ask` removed (C1.6, C2.2) and `withheld` set, as a copy."""
+    """The chat message with its `text` and `ask` removed (C1.6, C2.2) and `withheld` set, as a copy; and its
+    delivery's line without the HTTP status that one of C11.4's lines says of an error, the one thing of a
+    session's record that a line may hold (`vocab.without_status`; CC-212): a line said while the chat was not
+    Positron's is served so once it is."""
     out = copy.deepcopy(message)
     out.update(text=None, ask=None, withheld=True)
+    if isinstance(out.get("delivery"), dict):
+        out["delivery"]["line"] = without_status(out["delivery"].get("line"))
     return out
 
 

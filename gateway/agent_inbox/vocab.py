@@ -7,6 +7,8 @@ replacements and C11.11's notification lines are here too. The fleet's reasons a
 and C11.10's lines are the app's. `REPORT_LINES` holds the one line of `agent-inbox report`, read at hera's terminal,
 that the contracts pin (C8.11).
 """
+import re
+
 from agent_inbox.clock import local_hhmm, local_hhmmss, parse_ts, utc_hhmm
 
 # C11.0, CC-24, CC-50: the most characters of a Reply's and a No, then chat's text, the `{n}` of their `text_too_long`.
@@ -431,7 +433,9 @@ POSITRON_REASONS: dict[str, str] = {
 # or "conductor-remote-unproven" for the conductor route on such a host), or "queued" for a message a working Claude
 # session took into its composer's queue (C8.6), "queued-remote-unproven" on such a host; for `held_unsent` on the
 # direct route, why agent-deck refused before typing ("working" or "menu", C8.6); for `session_stopped` whether the
-# message went out ("not-sent" or "sent"); else None.
+# message went out ("not-sent" or "sent"); for `held_no_reply` on the direct route, "turn-error" for a send whose
+# session's turn ended in an error, and "turn-error-status" where the session's record gave that error's HTTP
+# status, which a Positron session's line never says (C8.17; CC-212; `without_status`); else None.
 # `replied` has no line, and a `refused` message shows the refusal's own line, so neither is here.
 DELIVERY: dict[tuple[str, str | None], str] = {
     ("saved", None): "Saved",
@@ -451,9 +455,31 @@ DELIVERY: dict[tuple[str, str | None], str] = {
     ("held_unsent", "menu"): "Not sent: a menu or a draft is open in the session",
     ("held_uncertain", None): "Held: input may have landed; check the session",
     ("held_no_reply", None): "Held: no reply yet; check the session",
+    ("held_no_reply", "turn-error"): "Sent; the session's turn ended in an error",
+    ("held_no_reply", "turn-error-status"): "Sent; the session's turn ended in an error (HTTP {status})",
     ("session_stopped", "not-sent"): "Session stopped {time}; your message was not sent",
     ("session_stopped", "sent"): "Session stopped {time}; sent; no reply",
 }
+# C11.4, C1.6 (CC-212): the delivery lines that say an HTTP status, each as a pattern of the whole line, with the
+# line that says the same without it: what a Positron chat's message reads, whatever was said before the chat
+# was Positron's (`without_status`). The status is the only thing of a session's own record that any line holds.
+_STATUS_LINES = tuple(
+    (re.compile(re.escape(template).replace(re.escape("{status}"), "[0-9]{3}")),
+     DELIVERY[(state, variant.removesuffix("-status"))])
+    for (state, variant), template in DELIVERY.items() if variant is not None and variant.endswith("-status"))
+
+
+def without_status(line: object) -> object:
+    """`line`, a delivery's line or a receipt's text, as a Positron chat reads it (C1.6; CC-212): the fixed line
+    of the same outcome where `line` is one of C11.4's that say an HTTP status, whole; else `line` as it stands,
+    whatever it is."""
+    if isinstance(line, str):
+        for pattern, plain in _STATUS_LINES:
+            if pattern.fullmatch(line):
+                return plain
+    return line
+
+
 # C11.0: a Reply's and a held Chat's `sending` receipt has no key to name, and reads C11.4's `Sending`.
 SENDING_LINE = DELIVERY[("sending", None)]
 

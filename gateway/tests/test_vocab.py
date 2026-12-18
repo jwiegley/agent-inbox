@@ -183,6 +183,8 @@ DELIVERY_LINES = {
     ("held_unsent", "menu"): ("`held_unsent`", 2),
     ("held_uncertain", None): ("`held_uncertain`", 0),
     ("held_no_reply", None): ("`held_no_reply`", 0),
+    ("held_no_reply", "turn-error"): ("`held_no_reply`", 1),         # a turn that ended in an error (CC-212)
+    ("held_no_reply", "turn-error-status"): ("`held_no_reply`", 2),
     ("session_stopped", "not-sent"): ("`session_stopped`", 0),
     ("session_stopped", "sent"): ("`session_stopped`", 1),
 }
@@ -239,7 +241,8 @@ def test_placeholders_are_the_python_names_the_callers_pass():
                  + list(REPLACEMENTS.values()) + [text for texts in NOTIFICATION.values() for text in texts])
     assert set().union(*map(placeholders, templates)) == {
         "key", "secs", "via", "default", "hhmm", "time", "time_s", "title", "n", "m", "where", "host", "effect", "age",
-        "decision", "steward", "topic", "name", "q_id", "cause", "what", "reason", "kind", "label", "by"}
+        "decision", "steward", "topic", "name", "q_id", "cause", "what", "reason", "kind", "label", "by",
+        "status"}  # (the HTTP status of the error that a turn ended in, CC-212)
 
 def test_gateway_error_carries_its_parts():
     err = GatewayError("rate_limited", {"receipt": None}, 7, n=7)

@@ -180,11 +180,36 @@ in Pi's composer. Every other write of the path is refused `router_drift` as bef
 A chat's messages, the reply, a divider and John's own, are stored withheld in their events when the chat is Positron's
 (C1.6; the coordinator's ruling on Task 22: a conductor's chat is Positron's exactly when `is_positron` says so for its
 session), and when the chat is not stored, which the gateway can then not tell.
+
+**A turn that ended in an error** (CC-212; the contracts' C8.17). A session whose turn ends in an error says nothing
+more, so no reply was ever matched to the send, and John's message read `Sent; no reply matched yet` for its hour
+and `Held: no reply yet; check the session` after it. Where the gateway reads the session's own record, the poll now
+knows such a turn (`Reply.erred`, `_own_poll`): its last message of the assistant's after John's prompt is a Pi
+message whose `stopReason` is `error`, or a line that Claude Code flags `isApiErrorMessage`. One such line is no
+error's here: the notice of a usage limit, known by the line's own `error` as C8.24's reader knows it
+(`readers.claudenative.LIMIT_ERROR`), whose words say when the session can go on and are the turn's reply, as
+they were (the coordinator's ruling of 2026-12-18). The row then ends `held`, as one held for want
+of a reply does, and John's message reads `Sent; the session's turn ended in an error`, with ` (HTTP {status})`
+after it where the record gave the status in a field known to hold one (`_error_of`), and nothing else of the error
+or of the session, ever. It is logged, `conductor.turn_error`, with the send's id and that status. The row is read
+on as a row held for want of a reply is, every five minutes for a day: a request that the session makes again and
+that is answered is the reply, and wins. What the turn said before it failed does not win over the error: the
+line is the error's, and those words join the chat as the session's message, by the reply's own writer, the row
+held (`_turn_erred`; the coordinator's ruling on audit 55's M2). A row held for want of a reply, which carries no
+words between its polls, carries those from the poll that read them with the error to the poll that says it
+(`_carried`; audit 55b's P1); words that such a row's poll read before any error are carried by no row, and of
+that turn the error alone is said. A send that is let go, its session gone from its host, keeps the line of its
+error. For a Positron session, and for a send whose chat the store does not hold, no
+status is read from the record, kept in the row, said in the line or logged (`_plain`, `_error_line`): the fixed
+line alone; one that an earlier poll kept leaves the row at the next poll and at its settle (`_statusless`,
+`_settled`), and a chat that becomes Positron's later keeps none in its messages (`store.plain_lines`). The copy's
+own read knows no such outcome, and neither does `session output`.
 """
 import asyncio
 import copy
 import hashlib
 import json
+import re
 import sqlite3
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
@@ -209,6 +234,7 @@ from agent_inbox.model import blank_message
 from agent_inbox.notify.policy import arrive_again, level_of
 from agent_inbox.readers import forward
 from agent_inbox.readers.catalog import LIST_TIMEOUT_S, REMOTE_TIMEOUT_S, Session, is_positron
+from agent_inbox.readers.claudenative import LIMIT_ERROR
 from agent_inbox.readers.run import RunResult
 from agent_inbox.readers.scanstate import HERA
 from agent_inbox.readers.stewards import StewardFiles
@@ -711,6 +737,16 @@ _FROM, _REPLY = "from", "reply"
 SAID_KEPT_MOST = 64 * 1024
 
 
+def _statusless(baseline: dict) -> dict:
+    """`baseline` without the HTTP status that its polls carried of an error (`Reply.kept`; CC-212): what the row
+    of a Positron session's send keeps, whenever the status was read, and what a row keeps once a reply won."""
+    state = baseline.get("state") if isinstance(baseline, dict) else None
+    reply = state.get(_REPLY) if isinstance(state, dict) else None
+    if not isinstance(reply, dict) or "status" not in reply:
+        return baseline
+    return {**baseline, "state": {**state, _REPLY: {key: value for key, value in reply.items() if key != "status"}}}
+
+
 def _wordless(baseline: dict) -> dict:
     """`baseline` without the words that its polls carried of the reply (`Reply.kept`): what a row keeps once it
     has settled, and at each poll after that. What the polls know of the turn besides is kept."""
@@ -723,6 +759,43 @@ def _wordless(baseline: dict) -> dict:
 _CLAUDE_ENDED = ("end_turn", "stop_sequence", "max_tokens", "refusal")
 _CLAUDE_GOES_ON = ("tool_use", "pause_turn")
 MARK_HEX = 32
+# How a record says that a request of the turn ended in an error (CC-212). A Pi message's `stopReason`, with what
+# the provider's client said of the failure in its `errorMessage`; and the flag of the line that Claude Code
+# writes itself, of the model `<synthetic>`, once a request has failed for good, with the failure's HTTP status in
+# the line's `apiErrorStatus`. But not the notice of a usage limit, which is such a line whose `error` is
+# LIMIT_ERROR, the one test by which the gateway knows a limit (`readers.claudenative._limit_of`; C8.24): its
+# words are the turn's reply, and neither they nor its status, 429 as any refusal for the rate is, tell it apart.
+_PI_ERRED = "error"
+_CLAUDE_ERRED, _CLAUDE_STATUS = "isApiErrorMessage", "apiErrorStatus"
+# A Pi message's `errorMessage` in the one form in which it names a status: as the providers' clients write an HTTP
+# failure, the status first and, after one space, whatever the provider said. The status is read there and nowhere
+# else in those words, and nothing else of them is read at all.
+_STATUS_FIRST = re.compile(r"([0-9]{3})(?: .*)?", re.DOTALL)
+_ERRED = "erred"  # the baseline's mark of a send's row whose turn ended in an error, its line saying so (CC-212)
+
+
+def _http_error(value: object) -> int | None:
+    """`value` where it is the HTTP status of a failure, a whole number from 400 to 599; else None."""
+    return value if type(value) is int and 400 <= value <= 599 else None
+
+
+def _error_of(tool: str | None, entry: dict, message: dict) -> tuple[bool, int | None]:
+    """Whether `entry`, an assistant's line of a session's own record with its `message`, is an error's, and the
+    HTTP status that the record gives for it, None where it gives none (CC-212): a Pi message whose `stopReason`
+    is `error`, its status the three digits that its `errorMessage` begins with (`_STATUS_FIRST`); a Claude line
+    that Claude Code flags `isApiErrorMessage`, its status the line's `apiErrorStatus`, unless its `error` is
+    LIMIT_ERROR, the notice of a usage limit, which is a message like any other here and its words the reply. A
+    status is a failure's, 400 to 599 (`_http_error`). An `errorMessage` that is no text, or text in another form,
+    gives none, and the line is an error's all the same."""
+    if tool == "pi":
+        if message.get("stopReason") != _PI_ERRED:
+            return False, None
+        words = message.get("errorMessage")
+        first = _STATUS_FIRST.fullmatch(words) if isinstance(words, str) else None
+        return True, None if first is None else _http_error(int(first.group(1)))
+    if tool != "claude" or entry.get(_CLAUDE_ERRED) is not True or entry.get("error") == LIMIT_ERROR:
+        return False, None
+    return True, _http_error(entry.get(_CLAUDE_STATUS))
 
 
 def _line_mark(line: bytes | str) -> str:
@@ -765,12 +838,20 @@ def reply_of(lines: list, tool: str | None, text: str, after: str | None) -> tup
 
     A Claude message's blocks are a line each under one `message.id`: their words are one message's. A
     sidechain's lines, and every line that is neither a prompt, a message of the assistant's nor a tool's
-    result, say nothing; a line that is no JSON is passed over."""
+    result, say nothing; a line that is no JSON is passed over. Nor are the words of a line that Claude Code
+    flags as an API error the session's: they are the program's own (`_error_of`; CC-212). The notice of a usage
+    limit is the one such line whose words are the reply, as they were."""
+    return turn_of(lines, tool, text, after).found()
+
+
+def turn_of(lines: list, tool: str | None, text: str, after: str | None, plain: bool = False) -> "Reply":
+    """The turn that answers John's `text` in the lines of a record's end, read whole: what `reply_of` gives is
+    its `found`, and whether it ended in an error its `erred` (CC-212). `plain` reads no status of an error."""
     marks = [_line_mark(line) for line in lines] if after is not None else []
     start = max((index + 1 for index, mark in enumerate(marks) if mark == after), default=0)
-    reply = Reply()
+    reply = Reply(plain)
     reply.feed(lines[start:], tool, text)
-    return reply.found()
+    return reply
 
 
 class Reply:
@@ -779,34 +860,61 @@ class Reply:
     what `reply_of` gives of them all. `kept` is what a send's baseline carries of it between two polls, and `of`
     takes that up again: whether the prompt was found, the words of the last message that said anything, whether
     the turn has ended, the message that those words are of (a Claude message's blocks are a line each), and
-    whether the next prompt was reached, after which nothing more is read."""
+    whether the next prompt was reached, after which nothing more is read.
 
-    def __init__(self) -> None:
+    **A turn that ended in an error** (CC-212). It notes too whether the newest message of the assistant's after
+    the prompt is an error's (`_error_of`), how many of the turn's messages were, and the newest one's HTTP status
+    where the record gives one. An error is the turn's last word only while nothing follows it: a message of the
+    assistant's that is no error's, the same request made again and answered, or a call of a tool, takes its
+    place, and so does a tool's result. `erred` says that the turn has an error for its last word, whatever it
+    said before: the words that `found` gives of such a turn are what it said before it failed, which join the
+    chat, and are no reply (the coordinator's ruling on audit 55's M2). `plain` is a reply that reads no status
+    at all, a Positron session's (C1.6): none is read from the record and none that was kept is taken up, so
+    none is ever carried."""
+
+    def __init__(self, plain: bool = False) -> None:
         self.asked, self.said, self.over, self.last, self.done = False, None, False, None, False
+        self.plain, self.error, self.errors, self.status = plain, False, 0, None
 
     @classmethod
-    def of(cls, kept: object) -> "Reply":
+    def of(cls, kept: object, plain: bool = False) -> "Reply":
         """The reply that `kept` carries (`kept`); a new one for anything that is not in that form."""
-        reply = cls()
+        reply = cls(plain)
         if isinstance(kept, dict) and type(kept.get("asked")) is bool and type(kept.get("done")) is bool \
                 and isinstance(kept.get("said"), (str, type(None))) and isinstance(kept.get("last"), (str, type(None))) \
                 and (kept.get("over") is None or type(kept.get("over")) is bool):
             reply.asked, reply.said, reply.over = kept["asked"], kept.get("said"), kept.get("over")
             reply.last, reply.done = kept.get("last"), kept["done"]  # its words may have left it (`_wordless`)
+            if type(kept.get("error")) is bool and type(kept.get("errors")) is int:  # (a turn with no error has none)
+                reply.error, reply.errors = kept["error"], kept["errors"]
+                reply.status = None if plain or not reply.error else _http_error(kept.get("status"))
         return reply
 
     def kept(self) -> dict:
-        """What a baseline carries of it: of its words no more than the newest SAID_KEPT_MOST bytes."""
+        """What a baseline carries of it: of its words no more than the newest SAID_KEPT_MOST bytes; and of a turn
+        that held an error, that its newest message is one or is not, how many were, and the status, where one
+        was read."""
         said = self.said
         if said is not None and len(said) * 4 > SAID_KEPT_MOST:  # a character is four bytes at the most
             raw = said.encode("utf-8", "surrogatepass")
             if len(raw) > SAID_KEPT_MOST:
                 said = raw[-SAID_KEPT_MOST:].decode("utf-8", "ignore")  # a character that the cut halved is left out
-        return {"asked": self.asked, "said": said, "over": self.over, "last": self.last, "done": self.done}
+        kept = {"asked": self.asked, "said": said, "over": self.over, "last": self.last, "done": self.done}
+        if self.errors:
+            kept.update(error=self.error, errors=self.errors)
+        if self.status is not None:
+            kept["status"] = self.status
+        return kept
 
     def found(self) -> tuple[str | None, bool | None] | None:
         """`reply_of`'s answer of the lines fed so far."""
         return (self.said, self.over) if self.asked else None
+
+    def erred(self) -> bool:
+        """Whether the turn that answers John's text, as far as it was fed, has an error for its last word: its
+        newest message of the assistant's is an error's (CC-212), whether or not the turn said anything before
+        it. Whether the turn is over is `found`'s to say, and the poll's (`_own_poll`)."""
+        return self.asked and self.error
 
     def feed(self, lines: list, tool: str | None, text: str) -> None:
         wanted = text.strip()
@@ -843,9 +951,11 @@ class Reply:
             elif not self.asked:
                 continue
             elif result:
-                self.over = False
+                self.over, self.error, self.status = False, False, None
             elif role == "assistant":
-                words = _said(content)
+                erred, status = _error_of(tool, entry, message)
+                # What Claude Code says of an error that it flags is the program's own, none of the session's words
+                words = "" if erred and tool == "claude" else _said(content)
                 if words.strip():
                     same = tool == "claude" and self.last is not None and message.get("id") == self.last
                     self.said = (self.said or "") + words if same and self.said is not None else words
@@ -855,6 +965,8 @@ class Reply:
                     self.over = None if not isinstance(stopped, str) else stopped != "toolUse"
                 else:
                     self.over = True if stopped in _CLAUDE_ENDED else False if stopped in _CLAUDE_GOES_ON else None
+                self.error, self.errors = erred, self.errors + erred
+                self.status = None if self.plain else status
 
 
 def _queued(entry: dict) -> str | None:
@@ -1096,19 +1208,35 @@ async def _own_poll(ctx: Context, row: sqlite3.Row) -> dict:
     send, by its time, that says something, once the session's turn is over by the same listing rule. Until
     then the poll is pending, and keeps what it saw; a read that fails is a poll that failed. What stood before
     the send and has not changed says nothing: a session that answers nothing is held after its hour, as any
-    send is."""
+    send is.
+
+    **A turn that ended in an error** (CC-212). Where the record shows that the turn has an error for its last
+    word (`Reply.erred`), the poll answers `errored`, a fourth outcome, which only this poll gives: with its
+    state; with the error's HTTP status where the record gave one and the session is not Positron's (`_plain`);
+    and with what the turn said before the error as its `content`, where it said anything. A status that an
+    earlier poll kept leaves the state at the first poll of a session that is Positron's, whichever way the
+    record is then read. The record cannot say that an error ended the turn, since a request that failed may be
+    made again within it: so the error is the turn's end once the next prompt follows it, or once a later poll
+    finds it still the record's last word and the catalog lists the session, not `running`, by a listing of its
+    host got after it was first seen, the rule of words whose turn the record cannot say is over. Until then the
+    poll is pending. Another error after the first is seen anew. A session of a tool whose record the gateway
+    does not read gives no such outcome: `session output` says nothing of an error."""
     baseline = json.loads(row["baseline"])
     state = baseline["state"]
     session = None if ctx.catalog is None else ctx.catalog.session(row["session_id"])
     if session is None:
         return dict(LAUNCHER_FAILED)
+    erred, status = False, None
     if _AFTER in state:
+        plain = _plain(ctx, row, session)
+        if plain:  # whatever an earlier poll kept, and however this one reads the record (audit 55's M1)
+            state = _statusless({"state": state})["state"]
         # From where the record ended at the send, what it has gained since the last poll (CC-158): the reply
         # is found however much the session wrote after John's prompt. By the tail, as before, where the record
         # cannot be read from that place: it is another file now, or the place was never had.
         got = await forward.read(ctx, session, state[_FROM]) if isinstance(state.get(_FROM), dict) else None
         if got is not None:
-            reply = Reply.of(state.get(_REPLY))
+            reply = Reply.of(state.get(_REPLY), plain)
             await asyncio.to_thread(reply.feed, got.lines, session.tool, row["prompt"])
             state = {**state, _FROM: forward.place(got), _REPLY: reply.kept()}
             found = reply.found()
@@ -1118,13 +1246,22 @@ async def _own_poll(ctx: Context, row: sqlite3.Row) -> dict:
             lines = await _record_lines(ctx, session)
             if lines is None:
                 return dict(LAUNCHER_FAILED)
-            found = await asyncio.to_thread(reply_of, lines, session.tool, row["prompt"], state[_AFTER])
+            reply = await asyncio.to_thread(turn_of, lines, session.tool, row["prompt"], state[_AFTER], plain)
+            found = reply.found()
         content, over = (None, False) if found is None else found
-        if not (content or "").strip() or over is False:
+        erred, status = over is not False and reply.erred(), reply.status
+        if erred and reply.done:  # the next prompt follows the error: the record says that the turn is over
+            return _errored(state, status, content)
+        if erred:
+            # An error the record's last word: the turn's end once it is seen again with the session at rest,
+            # as below. The version is the count of the turn's errors, and nothing of any.
+            version, timestamp = f"{_ERRED}:{reply.errors}", None
+        elif not (content or "").strip() or over is False:
             return {"outcome": "pending", "state": {**state, "seen": None}}
-        if over:
+        elif over:
             return {"outcome": "completed", "content": content}
-        version, timestamp = hashlib.sha256(content.encode("utf-8", "replace")).hexdigest()[:MARK_HEX], None
+        else:
+            version, timestamp = hashlib.sha256(content.encode("utf-8", "replace")).hexdigest()[:MARK_HEX], None
     else:
         said = await read_output(ctx.cfg, ctx.run, session, None)
         if said.outcome != "read":
@@ -1140,7 +1277,81 @@ async def _own_poll(ctx: Context, row: sqlite3.Row) -> dict:
             and listed.listed_at > seen[2])
     if not over:
         return {"outcome": "pending", "state": state}
-    return {"outcome": "completed", "content": content}
+    return _errored(state, status, content) if erred else {"outcome": "completed", "content": content}
+
+
+def _errored(state: dict, status: int | None, content: str | None) -> dict:
+    """The poll's answer for a turn that ended in an error (`_own_poll`; CC-212): its `state`, the row's to keep;
+    the error's HTTP `status` only where one was read; and as its `content` what the turn said before the error,
+    only where it said anything."""
+    said = {"content": content} if isinstance(content, str) and content.strip() else {}
+    return {"outcome": "errored", "state": state, **({} if status is None else {"status": status}), **said}
+
+
+def _listed(ctx: Context, row: sqlite3.Row) -> Session | None:
+    """The catalog's row now of the session that the send of `row` went to; None where it lists none."""
+    return None if ctx.catalog is None else ctx.catalog.session(row["session_id"])
+
+
+def _settled(ctx: Context, row: sqlite3.Row, baseline: dict) -> dict:
+    """What the send's row keeps of `baseline` once it is settled, and at each poll after that: none of the
+    words that its polls carried (`_wordless`), and, for a send that is read for no status (`_plain`, by its chat
+    and by the catalog's row of its session now, a session that the catalog lists no more among them), none of
+    the status either (`_statusless`)."""
+    kept = _wordless(baseline)
+    return _statusless(kept) if _plain(ctx, row, _listed(ctx, row)) else kept
+
+
+def _carried(ctx: Context, row: sqlite3.Row, baseline: dict) -> dict:
+    """What a row held for want of a reply keeps of `baseline` between two polls, and at its hour: what a settled
+    row keeps (`_settled`), with one exception (audit 55b's P1). While what the polls made of the turn has an
+    error for its newest message, and the row is one that is polled again (`_LATE`), the words that the turn
+    said before the error stay, no more of them than any poll carries: the error is taken for the turn's end
+    only at a later poll (`_own_poll`), and that poll reads no words anew, so that without them the words would
+    never join the chat (`_turn_erred`). They leave the row when the error is said and they are posted, when a
+    later message of the turn takes the error's place, when the send is let go, and a day after the send, when
+    the row is read no more (`_words_past_their_day`)."""
+    kept = _settled(ctx, row, baseline)
+    state = baseline.get("state") if isinstance(baseline, dict) else None
+    reply = state.get(_REPLY) if isinstance(state, dict) else None
+    if not (isinstance(reply, dict) and reply.get("error") is True and isinstance(reply.get("said"), str)
+            and baseline.get(_LATE) is True):
+        return kept
+    return {**kept, "state": {**kept["state"], _REPLY: {**kept["state"][_REPLY], "said": reply["said"]}}}
+
+
+def _words_past_their_day(ctx: Context, now: float) -> None:
+    """The words that a held row still carries of a turn whose error was never taken for its end (`_carried`),
+    dropped once the row is read no more, LATE_REPLY_S after its send: a session's words lie in the store no
+    longer than that."""
+    with txn(ctx.db):
+        ctx.db.execute("UPDATE conductor_sends SET baseline = json_remove(baseline, '$.state.reply.said') "
+                       "WHERE state = 'held' AND sent_at < ? AND CASE WHEN json_valid(baseline) THEN "
+                       "json_type(baseline, '$.state.reply.said') END = 'text'", (now - LATE_REPLY_S,))
+
+
+def _plain(ctx: Context, row: sqlite3.Row, session: Session | None) -> bool:
+    """Whether the send of `row` is read for nothing of an error but that it ended the turn (C1.6; CC-212): its
+    chat is Positron's as the store holds it, or the store holds no chat for it, which the gateway can then not
+    tell; or `session`, the catalog's row of its session now, is Positron's, by its group or its host
+    (`is_positron`), whatever the chat still says, or the catalog lists no such session, which the gateway can
+    not tell either. Only a chat and a session that both say otherwise are read for a status."""
+    chat = get_item(ctx.db, row["chat_id"])
+    host = "" if session is None else session.host
+    return chat is None or chat["positron"] is not False or is_positron(session, host, ctx.cfg.positron_hosts)
+
+
+def _error_line(ctx: Context, row: sqlite3.Row, status: object) -> tuple[str, int | None]:
+    """John's line for the send of `row`, whose turn ended in an error, and the status that the line says, None
+    where it says none (C11.4; CC-212): `Sent; the session's turn ended in an error`, and with a status that the
+    poll gave `Sent; the session's turn ended in an error (HTTP {status})`. A Positron chat's line, that of a
+    chat that the store does not hold, and that of a send whose session the catalog lists as Positron's now or
+    lists no more (`_plain`), says no status whatever the poll gave: the fixed line alone (C1.6). Read in the
+    caller's transaction, or with nothing awaited before it."""
+    status = None if _plain(ctx, row, _listed(ctx, row)) else _http_error(status)
+    if status is None:
+        return DELIVERY[("held_no_reply", "turn-error")], None
+    return vocab_line(DELIVERY[("held_no_reply", "turn-error-status")], ctx.cfg.tz, status=status), status
 
 
 async def _other_writer(ctx: Context, session_id: str) -> str | None:
@@ -2086,6 +2297,7 @@ async def match_replies(ctx: Context, now: float) -> int:
     _first_reading(ctx)
     settle_cut_off(ctx, now)
     await watch_typed(ctx, now)
+    _words_past_their_day(ctx, now)
     rows = [row for row in ctx.db.execute(
         f"SELECT * FROM conductor_sends WHERE state = 'sent' OR (state = 'held' AND sent_at >= ? AND {_MARKED_LATE}) "
         "ORDER BY sent_at, rowid", (now - LATE_REPLY_S,)) if not _unseen(row)]
@@ -2216,7 +2428,8 @@ def _let_go(ctx: Context, row: sqlite3.Row, since: float, now: float) -> None:
     John's message that it carried reads `Session stopped {time}; sent; no reply`, the time `since`; and the chat's
     turn follows. Once: a row `gone` is read no more. It is logged as `conductor.let_go`, with the state the row was
     in. No chat is brought back for it, unlike a send held for want of a reply (`_unmatched`): the session is
-    gone, and there is nothing there for John to check."""
+    gone, and there is nothing there for John to check. A row whose turn ended in an error (CC-212) is ended so
+    too, and John's message keeps the line of that error, which says more of what came of the send."""
     send_id = row["send_id"]
     with txn(ctx.db):
         if not _awaiting(ctx.db, send_id):
@@ -2226,13 +2439,14 @@ def _let_go(ctx: Context, row: sqlite3.Row, since: float, now: float) -> None:
         except ValueError:
             baseline = None
         if isinstance(baseline, dict):
-            baseline = _wordless({key: value for key, value in baseline.items() if key != _LATE})
+            baseline = _settled(ctx, row, {key: value for key, value in baseline.items() if key != _LATE})
         ctx.db.execute("UPDATE conductor_sends SET state = ?, baseline = COALESCE(?, baseline) WHERE send_id = ?",
                        (_LET_GO, json.dumps(baseline, ensure_ascii=False) if isinstance(baseline, dict) else None,
                         send_id))
-        chat = get_item(ctx.db, row["chat_id"])
-        line = vocab_line(DELIVERY[("session_stopped", "sent")], ctx.cfg.tz, time=ts(since))
-        _johns_delivery(ctx, row, "session_stopped", line, now, True if chat is None else chat["positron"])
+        if not _marked(row, _ERRED):  # a turn that ended in an error keeps its line, which says more (CC-212)
+            chat = get_item(ctx.db, row["chat_id"])
+            line = vocab_line(DELIVERY[("session_stopped", "sent")], ctx.cfg.tz, time=ts(since))
+            _johns_delivery(ctx, row, "session_stopped", line, now, True if chat is None else chat["positron"])
         _turn_follows(ctx, row["chat_id"], now)
     for polled in (_POLL_FAILED, _LATE_POLLED, _OWN_POLLED):
         polled.pop(send_id, None)
@@ -2325,7 +2539,8 @@ async def _match(ctx: Context, row: sqlite3.Row, result: dict, now: float) -> in
     Digest whose chat cannot be begun yet, its session naming no conductor (`_first_chat`), waits for it; each of the
     three, an hour after the send, ends the row `held` (`_unmatched`), the last logged as `conductor.no_chat`, once, so
     that the hour bounds every row not yet settled (the coordinator's ruling on Task 35c, in 40d); and a poll that the
-    copy held, or that answered out of form, ends it at once."""
+    copy held, or that answered out of form, ends it at once. A poll of the gateway's own way that found the turn
+    ended in an error (`_own_poll`'s `errored`; CC-212) ends the row `held` too, at once (`_turn_erred`)."""
     if row["state"] == "held":
         return await _late(ctx, row, result, now)
     baseline = json.loads(row["baseline"])
@@ -2358,8 +2573,57 @@ async def _match(ctx: Context, row: sqlite3.Row, result: dict, now: float) -> in
         else:
             _POLL_FAILED[row["send_id"]] = ctx.clock.monotonic()
         return 0
+    if outcome == "errored" and isinstance(result.get("state"), dict) and _marked(row, _OWN_WAY):
+        await _turn_erred(ctx, row, result, baseline, now)
+        return 0
     _unmatched(ctx, row, now)
     return 0
+
+
+async def _turn_erred(ctx: Context, row: sqlite3.Row, result: dict, baseline: dict, now: float) -> None:
+    """What a poll of the gateway's own way that found the turn ended in an error makes of the row (`_own_poll`'s
+    `errored`; CC-212), within its hour or held for want of a reply after it. The row is held, marked as one whose
+    error was said and as one to be polled again as a row held for want of a reply is (M22), so that a reply
+    that comes after all still wins; John's message reads the line that says so (`_error_line`); and it is
+    logged, `conductor.turn_error`, with the status that the line says.
+
+    **What the turn said before it failed** (the poll's `content`; the coordinator's ruling on audit 55's M2)
+    joins the chat as the session's message, as a reply's words do and by a reply's own writer (`_replied`, with
+    the line): under the send's own key, with its ask and its chips, the chat brought back as a reply brings it.
+    The send is no `replied` for that: its row is held and its line the error's. Where the store holds no chat
+    to take the words, a reply to More or Digest of a steward whose chat cannot be begun, the error alone is
+    said. A request made again and answered at a later poll is the reply, and takes those words' place.
+
+    A row already held whose error was said keeps its line at a later poll that finds the same, and only its
+    state is kept; words that such a poll reads with the error join the chat all the same. The words are the
+    poll's, which a row carries between its polls while it is `sent`, and, held, from the poll that read them
+    with the error to the poll that takes the error for the turn's end (`_carried`; audit 55b's P1). Once
+    they are posted, or where no chat could take them, the row keeps none."""
+    kept = {**_learned(baseline, result), "state": result["state"], _LATE: True, _ERRED: True}
+    words = result.get("content")
+    words, kept = _said_after(kept, words) if isinstance(words, str) else ("", kept)
+    words, made = sanitize(words), None
+    if words.strip() and get_item(ctx.db, row["chat_id"]) is None and row["op"] in _BEGINS:
+        made = await _first_chat(ctx, row["session_id"], now)
+        words = words if made is not None else ""
+    line, status = _error_line(ctx, row, result.get("status"))  # (nothing is awaited from here on)
+    if words.strip():
+        log_event("conductor.turn_error", send=row["send_id"], status=status)
+        _replied(ctx, row, words, now, made=made, baseline=kept, observed=_observed_request(result), erred=line)
+    elif row["state"] != "held":  # (words that no chat could take are carried no further: the error is said)
+        _unmatched(ctx, row, now, baseline=_wordless(kept), event="conductor.turn_error", line=line, status=status)
+    else:
+        newly = baseline.get(_ERRED) is not True  # said once, by the row's mark
+        with txn(ctx.db):
+            held = ctx.db.execute("UPDATE conductor_sends SET baseline = ? WHERE send_id = ? AND state = 'held'",
+                                  (json.dumps(_settled(ctx, row, kept), ensure_ascii=False), row["send_id"])
+                                  ).rowcount == 1
+            if newly and held:
+                chat = get_item(ctx.db, row["chat_id"])
+                _johns_delivery(ctx, row, "held_no_reply", line, now, True if chat is None else chat["positron"])
+        if newly and held:
+            log_event("conductor.turn_error", send=row["send_id"], status=status)
+    _LATE_POLLED[row["send_id"]] = ctx.clock.monotonic()
 
 
 async def _late(ctx: Context, row: sqlite3.Row, result: dict, now: float) -> int:
@@ -2368,7 +2632,10 @@ async def _late(ctx: Context, row: sqlite3.Row, result: dict, now: float) -> int
     its reply, as within the hour (`_replied`), John's message `replied`, a reply to More or Digest whose chat cannot
     be begun waiting for its next poll; a pending one keeps its state as the row's baseline; one that the launcher
     failed is made again at the next; and one that the copy held, or that answered out of form, ends the polls, the
-    row staying `held`, as within the hour it ends the row at once."""
+    row staying `held`, as within the hour it ends the row at once. One of the gateway's own way that found the
+    turn ended in an error (CC-212) keeps its state as a pending one does, and, where the row's line does not say so
+    yet, a row held for want of a reply whose turn ended in an error only then, gives John's message that line,
+    marks the row and logs it, once (`_turn_erred`)."""
     _LATE_POLLED[row["send_id"]] = ctx.clock.monotonic()
     baseline = json.loads(row["baseline"])
     outcome, failed = result.get("outcome"), _poll_failed(ctx, row["send_id"], result)
@@ -2379,21 +2646,24 @@ async def _late(ctx: Context, row: sqlite3.Row, result: dict, now: float) -> int
             if made is None:
                 return 0
         said, kept = _said_after(_learned(baseline, result), result["content"])
-        replied = {key: value for key, value in kept.items() if key != _LATE}
+        replied = {key: value for key, value in kept.items() if key not in (_LATE, _ERRED)}
         return _replied(ctx, row, sanitize(said), now, made=made, baseline=replied,
                         observed=_observed_request(result))
+    if outcome == "errored" and isinstance(result.get("state"), dict) and _marked(row, _OWN_WAY):
+        await _turn_erred(ctx, row, result, baseline, now)
+        return 0
     if outcome == "pending" and isinstance(result.get("state"), dict):
         kept = {**_learned(baseline, result), "state": result["state"]}
         with txn(ctx.db):
             ctx.db.execute("UPDATE conductor_sends SET baseline = ? WHERE send_id = ? AND state = 'held'",
-                           (json.dumps(_wordless(kept), ensure_ascii=False), row["send_id"]))
+                           (json.dumps(_carried(ctx, row, kept), ensure_ascii=False), row["send_id"]))
         return 0
     if failed:
         return 0
     log_event("conductor.late_ended", send=row["send_id"])
     with txn(ctx.db):
-        ctx.db.execute(f"UPDATE conductor_sends SET baseline = json_remove(baseline, '$.{_LATE}') WHERE send_id = ? "
-                       "AND state = 'held'", (row["send_id"],))
+        ctx.db.execute(f"UPDATE conductor_sends SET baseline = json_remove(baseline, '$.{_LATE}', "
+                       f"'$.state.{_REPLY}.said') WHERE send_id = ? AND state = 'held'", (row["send_id"],))
     _LATE_POLLED.pop(row["send_id"], None)
     return 0
 
@@ -2482,7 +2752,7 @@ def _declared_message(db: sqlite3.Connection, chat_id: str, text: str, request: 
 
 
 def _replied(ctx: Context, row: sqlite3.Row, text: str, now: float, *, made: dict | None, baseline: dict,
-             observed: str | None) -> int:
+             observed: str | None, erred: str | None = None) -> int:
     """The reply, `text` sanitized already, written in one transaction: the agent's message in the chat, when it says
     anything, marked `after_other_input` when the poll saw another human request first, the newest before the prompt
     being `observed` (`_after_other_input`), in the chat `made` that a reply to More or Digest begins when the store
@@ -2506,7 +2776,12 @@ def _replied(ctx: Context, row: sqlite3.Row, text: str, now: float, *, made: dic
     A reply that is the response which a declaration standing on the chat has already made the chat's message
     (`_declared_message`), the tick having judged the declaration before it matched the reply, is stored no second
     time: the row's reply is that message, and the chat is left asking what it asks (C8.12; the coordinator's ruling
-    on Task 9's parked finding)."""
+    on Task 9's parked finding).
+
+    With `erred`, `text` is what a turn said before it ended in an error, and `erred` the line that says so
+    (`_turn_erred`; CC-212): the words join the chat by all of the above, and the send is no `replied`. John's
+    message reads `erred`, `held_no_reply`, the row is held with `baseline` as given, its reply that message, and
+    0 is returned."""
     db = ctx.db
     with txn(db):
         if not _awaiting(db, row["send_id"]):
@@ -2524,12 +2799,17 @@ def _replied(ctx: Context, row: sqlite3.Row, text: str, now: float, *, made: dic
             message.update(text=text, format="markdown", ask=prose_parts(text)[0],
                            after_other_input=_after_other_input(db, row, observed))
             reply = put_message(db, message, now, f"{REPLY_KEY}{row['send_id']}", positron)
-        _johns_delivery(ctx, row, "replied", None, now, positron)
+        if erred is None:
+            _johns_delivery(ctx, row, "replied", None, now, positron)
+        else:  # the words of a turn that then ended in an error: his message reads that, and the row is held
+            _johns_delivery(ctx, row, "held_no_reply", erred, now, positron)
         if row["op"] == "answer" and item_kind == "stq":  # S2's line settles a steward answer left uncertain
             settle_unapplied(ctx, row["item_id"], row["send_id"], text, now)
-        db.execute("UPDATE conductor_sends SET state = 'replied', reply_message_id = ?, baseline = ? WHERE send_id = ?",
-                   ((reply or held or {}).get("message_id"), json.dumps(_wordless(baseline), ensure_ascii=False),
-                    row["send_id"]))
+        # (a reply won: the status of an error that it took the place of is kept no longer)
+        kept = _statusless(_wordless(baseline)) if erred is None else _settled(ctx, row, baseline)
+        db.execute("UPDATE conductor_sends SET state = ?, reply_message_id = ?, baseline = ? WHERE send_id = ?",
+                   ("replied" if erred is None else "held", (reply or held or {}).get("message_id"),
+                    json.dumps(kept, ensure_ascii=False), row["send_id"]))
         if chat is not None and chat["chat"] is not None:
             turn = _turn_of(db, row["chat_id"])
             # A chat that rule 10 took out while its session worked on this send comes back with its reply, once no
@@ -2562,7 +2842,7 @@ def _replied(ctx: Context, row: sqlite3.Row, text: str, now: float, *, made: dic
     _POLL_FAILED.pop(row["send_id"], None)
     _LATE_POLLED.pop(row["send_id"], None)
     _OWN_POLLED.pop(row["send_id"], None)
-    return 1
+    return 1 if erred is None else 0
 
 
 def _left_as(chat: dict, code: str) -> bool:
@@ -2582,13 +2862,17 @@ def _johns_ask(row: sqlite3.Row) -> bool:
 
 
 def _unmatched(ctx: Context, row: sqlite3.Row, now: float, *, baseline: dict | None = None,
-               event: str = "conductor.unmatched") -> None:
+               event: str = "conductor.unmatched", line: str = _NO_REPLY_LINE, **logged: object) -> None:
     """A row whose reply cannot be matched from its baseline any more, its poll held by the copy or answered out of
     form, or its reply not come within the hour: the row ends `held`, with `baseline` as its baseline when given, the
     one its last poll left, John's message reads `Held: no reply yet; check the session`, and the chat's turn follows.
     A chat that had left the stream as `moved_on` while its session worked on the send comes back to it, once no
-    other send to it waits, so that the hold's line is seen on the page (C1.8's rule 10). It is logged as `event`."""
-    log_event(event, send=row["send_id"])
+    other send to it waits, so that the hold's line is seen on the page (C1.8's rule 10). It is logged as `event`.
+    The row keeps none of the words that its polls carried, and for a Positron session's send no status, unless
+    it is one polled again whose turn has an error for its newest message, not yet taken for its end (`_carried`).
+    A row whose turn ended in an error ends so too, with `line`, the line that says it, in that line's place, and
+    what the log says of it besides in `logged` (`_match`; CC-212)."""
+    log_event(event, send=row["send_id"], **logged)
     with txn(ctx.db):
         if not _still_sent(ctx.db, row["send_id"]):
             return
@@ -2597,11 +2881,11 @@ def _unmatched(ctx: Context, row: sqlite3.Row, now: float, *, baseline: dict | N
                 baseline = json.loads(row["baseline"] or "null")
             except ValueError:
                 baseline = None
+        kept = _carried(ctx, row, baseline) if isinstance(baseline, dict) else None
         ctx.db.execute("UPDATE conductor_sends SET state = 'held', baseline = COALESCE(?, baseline) WHERE send_id = ?",
-                       (None if not isinstance(baseline, dict) else json.dumps(_wordless(baseline), ensure_ascii=False),
-                        row["send_id"]))
+                       (None if kept is None else json.dumps(kept, ensure_ascii=False), row["send_id"]))
         chat = get_item(ctx.db, row["chat_id"])
-        _johns_delivery(ctx, row, "held_no_reply", _NO_REPLY_LINE, now, True if chat is None else chat["positron"])
+        _johns_delivery(ctx, row, "held_no_reply", line, now, True if chat is None else chat["positron"])
         _turn_follows(ctx, row["chat_id"], now)
         chat = get_item(ctx.db, row["chat_id"])
         if chat is not None and _left_as(chat, "moved_on") and _turn_of(ctx.db, row["chat_id"]) == "john":
