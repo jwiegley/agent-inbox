@@ -4083,8 +4083,9 @@ leave:
   line is its answer. Each holds whatever the pane held and however full
   it is, but for one case: a full pane whose every typed line is the
   awaited one already reads the same after one line more, and the check
-  there goes red, not green; no run comes to it, as the specs type other
-  words between. A pane that reads as it read before was typed nothing,
+  there goes red, not green; no run comes to it, since a pane that shows
+  eight lines of one word is started again before each test
+  (`oneWordPanesAnew` of `e2e/support/fleet.ts`). A pane that reads as it read before was typed nothing,
   so that no check passes before its answer is typed. A spec that adds
   answers of `dev-positron`, or of `dev-prose`, does the same. `dev-menu`'s pane is another program's, which shows its
   session's last response alone, and is still counted. That pane draws a

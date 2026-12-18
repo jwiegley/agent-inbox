@@ -341,7 +341,8 @@ async function watch(context: BrowserContext, origin: string, installs: boolean,
   // ask while there was no network. So the guard writes it too, FIREFOX_OFFLINE_LINE, for each request of a context
   // whose network is taken (`networkTaken`) that Playwright tells as failed for that, no load of a document among
   // them, of which no engine writes that line. A call that a route cut (`goOffline` of support/page.ts) gets none,
-  // as in WebKit: the specs that cut calls hold that no engine but Chromium writes of them (`takeTheCut`). So the
+  // as in WebKit: such a line would be none of Chromium's cut lines that `takeTheCut` takes, and would stand in the
+  // guard and fail the test at its end. So the
   // context's own state is asked, and not the failure's name alone, which is the same for both (measured 2026-12-18
   // with Playwright 1.64.1's Firefox: every call of e2e/offline.spec.ts's pages under `wholeOffline`, and every
   // call that `goOffline` cut in e2e/handover.spec.ts, failed as NS_ERROR_OFFLINE; a stream that the page itself

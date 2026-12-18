@@ -468,7 +468,7 @@ test("theTitleTheBadgeAndTheCountsAgree", async ({ page, fresh }) => {
     // standing the title read `(4)` over three rows, on every project, 2026-12-18: a Positron item's row is drawn
     // up to READY_WAIT_MS after the title counts it where its text does not come, src/core/stream/stable.ts. No
     // such poll stands as this file begins: the fixtures put the fleet's prose sessions back before each spec
-    // file, `proseBegan` of fixtures.ts.)
+    // file, `proseBegan` of fixtures.ts; where hera does not come to list them so, this read fails, red and not green.)
     const listed = await page.locator(LISTED).count();
     expect([44, 9], "the fixture lists another number of rows than the two hera's counts were made to say").not.toContain(listed);
     await expect(page).toHaveTitle("(" + String(listed) + ") Inbox");                    // the count first (J224; `Inbox (n)` until then)
