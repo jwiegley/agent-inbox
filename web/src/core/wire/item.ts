@@ -332,7 +332,7 @@ export interface Marks {
   reread_at: string | null;
   // "Changed in the pane: re-reading", after a refusal while the question is open.
   rereading: boolean;
-  // Back after Mark read, 4 hours on.
+  // Back after Mark read: 30 minutes on for a question (J241), 4 hours for a prose chat.
   returned: boolean;
 }
 

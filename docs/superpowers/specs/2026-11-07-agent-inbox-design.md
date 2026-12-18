@@ -277,7 +277,7 @@ The states are the router's where it has them (u2 F6) and the drafter's call oth
 | cleared | no | a notice's condition cleared | "Progress resumed 14:40" |
 
 - **Uncertain answers** stay in their own run at their own age, with a `Check` badge, and the freshness line reads "1 to check" until John looks (the drafter's call: John's two runs are kept, with no third tier).
-- **A question John marks read**, blocking or not, leaves the stream with "the session keeps waiting". It stays answerable from the history, the dashboard still shows a blocking one's session as "Needs you", and it returns to the unread stream once, 4 hours later, if it is still open, the stewards' own re-page rhythm (my call; J1 gap 6; UX-1). A steward's re-page, or the item's last hour before its deadline, brings it back sooner, without a push (d3).
+- **A question John marks read**, blocking or not, leaves the stream with "the session keeps waiting". It stays answerable from the history, the dashboard still shows a blocking one's session as "Needs you", and it returns to the unread stream once, 30 minutes later, if it is still open (John's J241 of 2026-12-17; until then 4 hours, the stewards' own re-page rhythm: my call; J1 gap 6; UX-1). A steward's re-page, or the item's last hour before its deadline, brings it back sooner, without a push (d3).
 - **Policy answers** stay in the history, so every automatic answer can be audited (d3).
 
 ### 4.8 Withdrawal

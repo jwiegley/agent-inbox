@@ -379,7 +379,7 @@ interface OpenPane { screen: PaneScreenModel; screens: number }
 // not_applied and a refused one whose question is open, which keep the item in its run, where nothing here lets anything go):
 // awaiting_confirmation is a router card's answer alone (executors/router.py), and a router card says no questions of a form; answered,
 // policy, defaulted, resolved_elsewhere, answered_on_discord, cleared and done_for_now close the item; marked_read is his own putting
-// away of the question, which comes back four hours on and is then answered from its first question.
+// away of the question, which comes back 30 minutes on (J241) and is then answered from its first question.
 const OWN_WRITE_OUT: ReadonlySet<string> = new Set(["held", "sending", "delivering", "undelivered"]);
 
 // The snapshot as the session may keep it: a Positron item's in its withheld
