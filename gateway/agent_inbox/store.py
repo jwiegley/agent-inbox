@@ -20,6 +20,7 @@ from agent_inbox.canonical import sha256_hex
 from agent_inbox.clock import is_timestamp, parse_ts, ts
 from agent_inbox.logrule import log_event
 from agent_inbox.model import CLOSED_STATES, display_digest, select_of, snapshot, tag_of, withhold_message
+from agent_inbox.vocab import without_status
 
 SCHEMA_VERSION = "12"
 BUSY_TIMEOUT_S = 5.0  # how long a connection to the store waits out another's lock before it is `database is locked`
@@ -428,6 +429,8 @@ def put_item(db: sqlite3.Connection, item: dict, now: float, tag_key: bytes) -> 
             stored = json.loads(row["data"])
             if _same_but_seq_and_rev(item, stored):
                 return stored
+            if item["positron"] and not stored["positron"]:
+                plain_lines(db, item["id"], now)  # what its messages said of an error's status goes (CC-212)
             # (the snapshot holds the stream, so one that is the same was out of it before too)
             if item["stream"] is None and _same_but_seq_and_rev(snapshot(item), snapshot(stored)):
                 quiet = {**item, "seq": stored["seq"], "rev": stored["rev"]}
@@ -501,6 +504,32 @@ def put_message(db: sqlite3.Connection, message: dict, now: float, source_key: s
                                      "source_key": source_key, "seq": seq, "rev": message["rev"],
                                      "at": message["at"], "data": data})
     return json.loads(data)
+
+
+def plain_lines(db: sqlite3.Connection, chat_id: str, now: float) -> int:
+    """In the caller's transaction: each message of the chat `chat_id` whose delivery's line says the HTTP status
+    of an error (`vocab.without_status`; C11.4, CC-212) given the fixed line of the same outcome, stored anew
+    with its event withheld (`put_message`), and the receipt of its row of `answers`, where that holds the same
+    line, with it; how many messages were changed. And each send's row of that chat without the status that its
+    polls kept (`executors.conductor.Reply.kept`). It is what a chat that becomes Positron's keeps of such a
+    line (`put_item`, C1.6): the status was read from the session's own record while the gateway took the chat
+    for no Positron's."""
+    changed = 0
+    db.execute("UPDATE conductor_sends SET baseline = json_remove(baseline, '$.state.reply.status') "
+               "WHERE chat_id = ? AND CASE WHEN json_valid(baseline) THEN "
+               "json_type(baseline, '$.state.reply.status') END IS NOT NULL", (chat_id,))
+    for row in db.execute("SELECT source_key, data FROM messages WHERE chat_id = ?", (chat_id,)).fetchall():
+        message = json.loads(row["data"])
+        delivery = message.get("delivery")
+        said = delivery.get("line") if isinstance(delivery, dict) else None
+        plain = without_status(said)
+        if plain == said:
+            continue
+        put_message(db, {**message, "delivery": {**delivery, "line": plain}}, now, row["source_key"], True)
+        db.execute("UPDATE answers SET receipt = json_set(receipt, '$.text', ?) WHERE answer_id = ? AND target = ? "
+                   "AND json_extract(receipt, '$.text') = ?", (plain, message["message_id"], chat_id, said))
+        changed += 1
+    return changed
 
 
 def get_messages(db: sqlite3.Connection, chat_id: str, before: int | None, limit: int) -> tuple[list[dict], bool]:

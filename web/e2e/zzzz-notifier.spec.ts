@@ -158,6 +158,7 @@ const DELIVERY_LINES: readonly RegExp[] = [
   /^Queued; the session is working$/, /^Queued; the session is working \u00B7 outcome may be unconfirmed$/, /^Held: nothing sent$/, /^Not sent: the session is working$/,
   /^Not sent: a menu or a draft is open in the session$/, /^Held: input may have landed; check the session$/, /^Held: no reply yet; check the session$/,
   /^Session stopped .+; your message was not sent$/, /^Session stopped .+; sent; no reply$/,
+  /^Sent; the session's turn ended in an error$/, /^Sent; the session's turn ended in an error \(HTTP \d{3}\)$/,
 ];
 
 // What the hooks keep for the tests: gateway.toml as the setup wrote it, the fake, and the phone.

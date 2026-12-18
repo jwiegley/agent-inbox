@@ -61,7 +61,7 @@ from agent_inbox.notify.webhook import NotAccepted
 from agent_inbox.pairing import newest, phones
 from agent_inbox.receipts import HA_DEVICE
 from agent_inbox.store import meta_get, meta_set, txn
-from agent_inbox.vocab import HA_REFUSED_WORDS, REPLACEMENTS
+from agent_inbox.vocab import HA_REFUSED_WORDS, REPLACEMENTS, without_status
 from agent_inbox.vocab import line as vocab_line
 
 if TYPE_CHECKING:  # the context names the notifier, so its module is imported only for the annotations
@@ -537,6 +537,8 @@ class Notifier:
                                        "AND message_id = ?", (item["id"], args.get("answer_id"))).fetchone())
         else:
             text = self.ctx.holds.resolved_line(args.get("winner"), item["id"])
+        if item["positron"]:  # a Positron chat's line says no status of an error, whenever it was said (CC-212)
+            text = without_status(text)
         return line_or_not_sent(item, text, origin=self.ctx.cfg.origin)
 
 

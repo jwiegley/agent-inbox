@@ -3,13 +3,15 @@ error says nothing, so no reply was ever matched to a send into it: John's messa
 yet` for its hour, and `Held: no reply yet; check the session` after it, whatever had happened. Six remote Pi
 sessions once ended every turn so, their provider answering 401, and the Inbox said only that.
 
-Where the gateway reads the session's own record it now knows such a turn: the turn said nothing after John's
-prompt and its last message of the assistant's is an error's, a Pi message whose `stopReason` is `error` or a line
-that Claude Code flags `isApiErrorMessage`. The send's row then ends `held`, and John's message reads `Sent; the
-session's turn ended in an error`, with the error's HTTP status after it where the record gives one in a field
-known to hold one, and nothing else of the error. A Positron session's line never says a status, and nothing of
-its error is kept, logged or sent. The notice of a usage limit is the one flagged line of Claude Code's that is no
-error's here: its words say when the session can go on, and stay the turn's reply.
+Where the gateway reads the session's own record it now knows such a turn: its last message of the assistant's
+after John's prompt is an error's, a Pi message whose `stopReason` is `error` or a line that Claude Code flags
+`isApiErrorMessage`. The send's row then ends `held`, and John's message reads `Sent; the session's turn ended in
+an error`, with the error's HTTP status after it where the record gives one in a field known to hold one, and
+nothing else of the error. What the turn said before it failed joins the chat as the session's message, and the
+line is the error's all the same (the coordinator's ruling on audit 55's M2). A Positron session's line never says
+a status, and nothing of its error is kept, logged or sent, whenever it was read (audit 55's M1, M3 and M4). The
+notice of a usage limit is the one flagged line of Claude Code's that is no error's here: its words say when the
+session can go on, and stay the turn's reply.
 
 The entries are made by hand in the forms that the readers' own tests make them in (`tests/test_pinative.py`,
 `tests/test_claudenative.py`, `tests/test_limit_witness.py`); none is from a real record."""
@@ -19,14 +21,19 @@ import logging
 
 import pytest
 
+from types import SimpleNamespace
+
+from agent_inbox.api import reads
 from agent_inbox.executors import conductor
 from agent_inbox.executors.conductor import Reply, match_replies, reply_of, send, send_message, turn_of
 from agent_inbox.readers import forward
 from agent_inbox.readers.catalog import HostState
+from agent_inbox.model import blank_message, withhold_message
+from agent_inbox.notify.notifier import Notifier
 from agent_inbox.readers.claudenative import LIMIT_ERROR
-from agent_inbox.receipts import new_receipt
-from agent_inbox.store import events_after, get_item, put_item, txn
-from agent_inbox.vocab import DELIVERY, line as vocab_line
+from agent_inbox.receipts import HA_DEVICE, new_receipt
+from agent_inbox.store import events_after, get_item, put_item, put_message, txn
+from agent_inbox.vocab import DELIVERY, line as vocab_line, without_status
 from tests.helpers import enrol, events, run
 from tests.test_claudenative import asst, prompt, text as said_block
 from tests.test_conductor_route import MID, NOW, answering, answers_row, johns_message, messages, rows
@@ -136,7 +143,8 @@ def test_the_notice_of_a_usage_limit_is_no_error_and_its_words_are_the_reply_as_
     assert read.kept() == {"asked": True, "said": LIMIT_SAID, "over": True, "last": "5d9f6c1e-synthetic", "done": False}
     # It is the last message that says anything, as any message is: after words of the turn's, and after an error
     work = [asst(said_block("I will look."), "msg_2", stop="tool_use"), tool_use(), tool_result()]
-    assert turn("claude", *work, limit_notice()).found() == (LIMIT_SAID, True)
+    assert (turn("claude", *work, limit_notice()).found(), turn("claude", *work, limit_notice()).erred()) == (
+        (LIMIT_SAID, True), False)
     after = turn("claude", api_error(), limit_notice())
     assert (after.found(), after.erred(), after.status, after.errors) == ((LIMIT_SAID, True), False, None, 1)
 
@@ -216,21 +224,30 @@ def test_an_error_that_a_call_of_a_tool_follows_is_not_the_turns_end(tool):
     assert turn(tool, error, result).erred() is False
 
 
-@pytest.mark.parametrize("tool", ["pi", "claude"])
-def test_a_turn_that_said_anything_has_those_words_for_its_reply_whatever_ended_it(tool):
-    # C8.17's rule of every reply: the words of the last message that says anything, once the turn has ended.
+def working(tool):
+    """A turn's messages that say `I will look.` and call a tool, with its result."""
     if tool == "pi":
-        work = [said("I will look.", "toolUse"), ran(10)]
-        error = failed()
-    else:
-        work = [asst(said_block("I will look."), "msg_2", stop="tool_use"), tool_use(), tool_result()]
-        error = api_error()
-    read = turn(tool, *work, error)
-    assert (read.found(), read.erred()) == (("I will look.", True), False)
-    assert WORDS not in json.dumps(read.kept())                       # and never the error's own
+        return [said("I will look.", "toolUse"), ran(10)]
+    return [asst(said_block("I will look."), "msg_2", stop="tool_use"), tool_use(), tool_result()]
+
+
+@pytest.mark.parametrize("tool", ["pi", "claude"])
+def test_a_turn_that_said_something_and_then_failed_has_erred_and_keeps_what_it_said(tool):
+    # The coordinator's ruling on audit 55's M2: the error is the turn's last word whatever was said before it.
+    error = failed() if tool == "pi" else api_error()
+    read = turn(tool, *working(tool), error)
+    assert (read.found(), read.erred(), read.status, read.errors) == (("I will look.", True), True, 401, 1)
+    assert WORDS not in json.dumps(read.kept()) and "API Error" not in json.dumps(read.kept())   # never the error's own
     if tool == "pi":                                                 # the words of the message that then failed, too
         cut = turn("pi", failed(words="Half of it"))
-        assert (cut.found(), cut.erred()) == (("Half of it", True), False)
+        assert (cut.found(), cut.erred(), cut.status) == (("Half of it", True), True, 401)
+    # Anything later in the turn still wins: the request answered, or a call of a tool
+    answer = said("All quiet.") if tool == "pi" else asst(said_block("All quiet."), "msg_3", stop="end_turn")
+    answered = turn(tool, *working(tool), error, answer)
+    assert (answered.found(), answered.erred(), answered.status) == (("All quiet.", True), False, None)
+    gone_on = turn(tool, *working(tool), error, *working(tool)[1:] if tool == "claude" else [
+        entry({"role": "assistant", "stopReason": "toolUse", "content": []})])
+    assert (gone_on.found()[0], gone_on.erred()) == ("I will look.", False) and gone_on.found()[1] is False
 
 
 @pytest.mark.parametrize("tool", ["pi", "claude"])
@@ -300,11 +317,12 @@ def test_what_is_kept_of_a_turn_with_no_error_is_what_it_was_and_a_plain_reply_t
 
 # The send: its settle and its line.
 
-def sent(tmp_path, *, tool="pi", group=None, positron_hosts=None, stored=True):
+def sent(tmp_path, *, tool="pi", group=None, positron_hosts=None, stored=True, regroup=None):
     """A message of John's, `Status?`, sent by the gateway's own way into a session of `tool` whose own record is
     read, the session's chat stored unless `stored` is false: `(ctx, device, record, prompt)`, `record(prompt,
     *more)` writing the record with those entries after what it held at the send. The session's group is
-    `Personal` unless `group` is given, and gateway.toml names no Positron host unless `positron_hosts` does."""
+    `Personal` unless `group` is given, and gateway.toml names no Positron host unless `positron_hosts` does;
+    with `regroup` the catalog lists the session in that group once the message is sent, the chat stored as it was."""
     ctx, session, record = pi_ctx(tmp_path, tool=tool)
     if group is not None:
         session = dataclasses.replace(session, group=group)
@@ -326,7 +344,19 @@ def sent(tmp_path, *, tool="pi", group=None, positron_hosts=None, stored=True):
     assert run(send_message(ctx, chat, message))["line"] == WAITING
     if positron_hosts is not None:
         ctx.cfg = dataclasses.replace(ctx.cfg, positron_hosts=positron_hosts)
+    if regroup is not None:
+        regrouped(ctx, regroup)
     return ctx, d, record, first
+
+
+def regrouped(ctx, group="Positron/builds"):
+    """The catalog's row of the session in `group` from now on; the chat that the store holds is not touched."""
+    ctx.catalog.listed[PI_SID] = dataclasses.replace(ctx.catalog.session(PI_SID), group=group)
+
+
+def the_row(ctx):
+    (row,) = ctx.db.execute("SELECT * FROM conductor_sends").fetchall()
+    return row
 
 
 def polled(ctx, at, listed=None):
@@ -497,28 +527,188 @@ def test_the_next_prompt_after_an_error_settles_the_send_at_once(tmp_path):
     assert [m["from"] for m in messages(ctx, CHAT)] == ["john"]      # the next turn's words are not this send's
 
 
-def test_a_turn_that_said_something_and_then_failed_is_replied_with_its_words(tmp_path, caplog):
+# Words, and then an error (the coordinator's ruling on audit 55's M2): the line is the error's, and what the turn
+# said before it failed joins the chat as the session's message.
+
+def agents(ctx):
+    return [m for m in messages(ctx, CHAT) if m["from"] == "agent"]
+
+
+@pytest.mark.parametrize("tool", ["pi", "claude"])
+def test_a_turn_that_said_something_and_then_failed_reads_the_errors_line_and_its_words_join_the_chat(
+        tmp_path, caplog, tool):
     caplog.set_level(logging.INFO, logger="agent_inbox")
-    ctx, d, record, first = sent(tmp_path)
-    record(first, said("I will look.", "toolUse"), ran(10), failed())
-    assert polled(ctx, 5) == 1
+    ctx, d, record, first = sent(tmp_path, tool=tool)
+    error = failed() if tool == "pi" else api_error()
+    record(first, *working(tool), error)
+    assert polled(ctx, 5) == 0 and rows(ctx)[0]["state"] == "sent"   # the request may be made again: not yet
+    assert agents(ctx) == [] and johns(ctx) == ("sent", WAITING, False)
+    assert polled(ctx, 15, listed=12) == 0                           # no reply: the row did not turn `replied`
+    (row,) = rows(ctx)
+    baseline = json.loads(row["baseline"])
+    assert (row["state"], baseline["late"], baseline["erred"]) == ("held", True, True)
+    assert johns(ctx) == ("held_no_reply", WITH_401, False)          # he is told that the turn died
+    (words,) = agents(ctx)                                           # and nothing that the session said is lost
+    assert (words["text"], words["format"], words["withheld"]) == ("I will look.", "markdown", False)
+    assert row["reply_message_id"] == words["message_id"]
+    stored = ctx.db.execute("SELECT source_key FROM messages WHERE message_id = ?", (words["message_id"],)).fetchone()
+    assert stored["source_key"] == f"reply:send:{row['send_id']}"    # under the send's own key, as a reply is
+    chat = get_item(ctx.db, CHAT)
+    assert (chat["chat"]["turn"], chat["chat"]["last_agent_at"], chat["stream"] is not None) == (
+        "john", words["at"], True)                                  # the chat as a reply leaves it
+    assert json.loads(answers_row(ctx, d)["receipt"])["text"] == WITH_401
+    assert turn_errors(caplog) == [{"send": row["send_id"], "status": 401}]
+    assert "I will look." not in row["baseline"] and "I will look." not in caplog.text
+    assert WORDS not in everything(ctx, caplog) and "API Error" not in everything(ctx, caplog)
+    # The polls after it find the same, and say nothing more
+    seq = ctx.db.execute("SELECT max(seq) FROM events").fetchone()[0]
+    assert polled(ctx, 400, listed=390) == 0 and polled(ctx, 800, listed=790) == 0
+    assert len(turn_errors(caplog)) == 1 and ctx.db.execute("SELECT max(seq) FROM events").fetchone()[0] == seq
+    assert johns(ctx) == ("held_no_reply", WITH_401, False) and [m["text"] for m in agents(ctx)] == ["I will look."]
+
+
+@pytest.mark.parametrize("tool", ["pi", "claude"])
+def test_words_an_error_and_then_the_request_answered_is_replied_with_the_answer(tmp_path, caplog, tool):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    error = failed() if tool == "pi" else api_error()
+    answer = said("All quiet.") if tool == "pi" else asst(said_block("All quiet."), "msg_3", stop="end_turn")
+    # Answered before the error was taken for the turn's end: no line of an error is ever said
+    ctx, d, record, first = sent(tmp_path / "soon", tool=tool)
+    record(first, *working(tool), error)
+    assert polled(ctx, 5) == 0
+    record(first, *working(tool), error, answer)
+    assert polled(ctx, 15, listed=12) == 1
     assert rows(ctx)[0]["state"] == "replied" and johns(ctx)[:2] == ("replied", None)
-    assert [m["text"] for m in messages(ctx, CHAT) if m["from"] == "agent"] == ["I will look."]
-    assert turn_errors(caplog) == [] and WORDS not in everything(ctx, caplog)
+    assert [m["text"] for m in agents(ctx)] == ["All quiet."] and turn_errors(caplog) == []
+    # Answered after it: the answer is the reply, in the place of what the turn had said before it failed
+    ctx, d, record, first = sent(tmp_path / "late", tool=tool)
+    record(first, *working(tool), error)
+    assert polled(ctx, 5) == 0 and polled(ctx, 15, listed=12) == 0
+    (before,) = agents(ctx)
+    assert before["text"] == "I will look." and johns(ctx)[1] == WITH_401
+    record(first, *working(tool), error, answer)
+    assert polled(ctx, 320, listed=310) == 1
+    (row,) = rows(ctx)
+    (reply,) = agents(ctx)
+    assert (row["state"], johns(ctx)[:2], reply["text"]) == ("replied", ("replied", None), "All quiet.")
+    assert reply["message_id"] == before["message_id"] == row["reply_message_id"]
+    kept = json.loads(row["baseline"])
+    assert not {"late", "erred"} & set(kept) and "status" not in kept["state"]["reply"]   # the error is forgotten
+
+
+def test_a_positron_turn_that_said_something_and_then_failed_reads_the_fixed_line_and_its_words_are_withheld(
+        tmp_path, caplog):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx, d, record, first = sent(tmp_path, group="Positron/builds")
+    record(first, *working("pi"), failed(f"451 {BODY}"))
+    assert polled(ctx, 5) == 0 and polled(ctx, 15, listed=12) == 0
+    assert rows(ctx)[0]["state"] == "held" and johns(ctx) == ("held_no_reply", PLAIN, False)
+    assert [m["text"] for m in agents(ctx)] == ["I will look."]      # stored whole, as each message of the chat is
+    nothing_of_the_error(ctx, caplog)
+    shown = [e["data"] for e in events_after(ctx.db, 0, 500) if e["type"] == "message"]
+    assert shown and all(m["withheld"] and m["text"] is None for m in shown)
+    assert turn_errors(caplog) == [{"send": rows(ctx)[0]["send_id"], "status": None}]
+
+
+def test_a_row_held_for_want_of_a_reply_takes_the_words_that_a_late_poll_reads_with_the_errors_end(tmp_path, caplog):
+    # A held row carries no words between its polls (C8.17): they join the chat where one poll reads them and the
+    # turn's end, the next prompt after the error; read apart, the error alone is said.
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    work = [said("", "toolUse"), ran(10)]
+    ctx, d, record, first = sent(tmp_path / "together")
+    record(first, *work)
+    assert polled(ctx, 5) == 0 and polled(ctx, conductor.NO_REPLY_S + 60) == 0 and rows(ctx)[0]["state"] == "held"
+    record(first, *work, said("I will look.", "toolUse"), ran(10), failed(), asked("Again?"), said("Now this."))
+    assert polled(ctx, 4000) == 0
+    assert rows(ctx)[0]["state"] == "held" and johns(ctx) == ("held_no_reply", WITH_401, False)
+    assert [m["text"] for m in agents(ctx)] == ["I will look."] and "I will look." not in rows(ctx)[0]["baseline"]
+    assert turn_errors(caplog) == [{"send": rows(ctx)[0]["send_id"], "status": 401}]
+    assert polled(ctx, 4300, listed=4100) == 0 and len(turn_errors(caplog)) == 1 and len(agents(ctx)) == 1
+    ctx, d, record, first = sent(tmp_path / "apart")
+    record(first, *work)
+    assert polled(ctx, 5) == 0 and polled(ctx, conductor.NO_REPLY_S + 60) == 0 and rows(ctx)[0]["state"] == "held"
+    record(first, *work, said("I will look.", "toolUse"), ran(10), failed())
+    assert polled(ctx, 4000) == 0 and polled(ctx, 4300, listed=4100) == 0
+    assert johns(ctx) == ("held_no_reply", WITH_401, False) and agents(ctx) == []
+
+
+# The record's tail, where no place was kept or the record cannot be read from it.
+
+async def no_chunk(*args, **more):
+    return None
 
 
 def test_an_error_is_known_from_the_records_tail_where_no_place_was_kept(tmp_path, monkeypatch, caplog):
     caplog.set_level(logging.INFO, logger="agent_inbox")
-
-    async def none(*args, **more):
-        return None
-    monkeypatch.setattr(forward, "read", none)                       # the place could not be had at the send
+    monkeypatch.setattr(forward, "read", no_chunk)                   # the place could not be had at the send
     ctx, d, record, first = sent(tmp_path)
     assert "from" not in state_of(ctx)
     record(first, failed())
     assert polled(ctx, 5) == 0 and polled(ctx, 15, listed=12) == 0
     assert johns(ctx) == ("held_no_reply", WITH_401, False)
     assert "reply" not in state_of(ctx) and "401" not in json.dumps(state_of(ctx))   # nothing carried of a tail's read
+    assert run(conductor._own_poll(ctx, the_row(ctx)))["status"] == 401              # the poll's own answer
+
+
+@pytest.mark.parametrize("tool", ["pi", "claude"])
+@pytest.mark.parametrize("how", [{"group": "Positron"}, {"group": "Positron/builds"}, {"positron_hosts": ("hera",)},
+                                 {"stored": False}, {"group": ""}, {"regroup": "Positron/builds"}])
+def test_a_positron_sessions_error_read_from_the_records_tail_gives_no_status(tmp_path, monkeypatch, caplog, tool, how):
+    # Audit 55's M3: the tail's read is plain too, a chat still stored as no Positron's among them.
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    monkeypatch.setattr(forward, "read", no_chunk)
+    ctx, d, record, first = sent(tmp_path, tool=tool, **how)
+    record(first, failed(f"451 {BODY}") if tool == "pi" else api_error(451, said_as=f"API Error: 451 {WORDS}"))
+    assert polled(ctx, 5) == 0
+    nothing_of_the_error(ctx, caplog)
+    assert polled(ctx, 15, listed=12) == 0
+    answer = run(conductor._own_poll(ctx, the_row(ctx)))             # what the poll itself answers of the tail
+    assert answer["outcome"] == "errored" and "status" not in answer
+    assert rows(ctx)[0]["state"] == "held" and johns(ctx) == ("held_no_reply", PLAIN, False)
+    assert turn_errors(caplog) == [{"send": rows(ctx)[0]["send_id"], "status": None}]
+    nothing_of_the_error(ctx, caplog)
+
+
+@pytest.mark.parametrize("how", ["group", "host"])
+def test_a_status_kept_before_the_session_became_positrons_leaves_the_row_on_the_tail_too(
+        tmp_path, monkeypatch, caplog, how):
+    # Audit 55's M1: seen once with its status; then Positron's, and the record read by its tail from there on.
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx, d, record, first = sent(tmp_path)
+    record(first, failed(f"451 {BODY}"))
+    assert polled(ctx, 5) == 0 and state_of(ctx)["reply"]["status"] == 451
+    if how == "group":
+        regrouped(ctx)
+    else:
+        ctx.cfg = dataclasses.replace(ctx.cfg, positron_hosts=("hera",))
+    monkeypatch.setattr(forward, "read", no_chunk)                   # another file now, or the far command failed
+    assert polled(ctx, 10) == 0 and rows(ctx)[0]["state"] == "sent"  # pending still: no listing since
+    assert state_of(ctx)["reply"] == {"asked": True, "said": None, "over": True, "last": None, "done": False,
+                                      "error": True, "errors": 1}
+    nothing_of_the_error(ctx, caplog)
+    assert polled(ctx, 15, listed=12) == 0
+    assert rows(ctx)[0]["state"] == "held" and johns(ctx) == ("held_no_reply", PLAIN, False)
+    assert turn_errors(caplog) == [{"send": rows(ctx)[0]["send_id"], "status": None}]
+    nothing_of_the_error(ctx, caplog)
+    assert polled(ctx, 400, listed=390) == 0 and rows(ctx)[0]["state"] == "held"     # and through a late poll
+    nothing_of_the_error(ctx, caplog)
+
+
+def test_a_status_leaves_the_row_when_a_reply_wins_and_when_the_send_is_let_go(tmp_path):
+    ctx, d, record, first = sent(tmp_path / "replied")
+    record(first, failed(f"451 {BODY}"))
+    assert polled(ctx, 5) == 0 and state_of(ctx)["reply"]["status"] == 451
+    record(first, failed(f"451 {BODY}"), said("All quiet."))
+    regrouped(ctx)                                                   # (and the row's own copy is what a reply keeps)
+    assert polled(ctx, 15, listed=12) == 1 and "status" not in state_of(ctx)["reply"]
+    ctx, d, record, first = sent(tmp_path / "gone")
+    record(first, failed(f"451 {BODY}"))
+    assert polled(ctx, 5) == 0 and polled(ctx, 15, listed=12) == 0 and state_of(ctx)["reply"]["status"] == 451
+    del ctx.catalog.listed[PI_SID]                                   # a session that the catalog lists no more
+    assert polled(ctx, 30, listed=28) == 0
+    assert polled(ctx, 30 + conductor.GONE_AFTER_S + 5, listed=30 + conductor.GONE_AFTER_S) == 0
+    assert rows(ctx)[0]["state"] == "gone" and "status" not in state_of(ctx)["reply"]
+    assert johns(ctx)[1] == "Sent; the session's turn ended in an error (HTTP 451)"   # his chat is no Positron's
 
 
 def test_a_row_held_for_want_of_a_reply_whose_turn_then_ends_in_an_error_says_so_once(tmp_path, caplog):
@@ -593,7 +783,7 @@ def nothing_of_the_error(ctx, caplog):
 
 
 POSITRON = [{"group": "Positron"}, {"group": "Positron/builds"}, {"positron_hosts": ("hera",)}, {"stored": False},
-            {"group": ""}]
+            {"group": ""}, {"regroup": "Positron/builds"}]
 
 
 @pytest.mark.parametrize("tool", ["pi", "claude"])
@@ -643,6 +833,120 @@ def test_a_status_that_a_poll_gave_for_a_positron_chat_is_not_said_or_logged(tmp
     assert turn_errors(caplog) == [{"send": row["send_id"], "status": None}]
     nothing_of_the_error(ctx, caplog)
     assert conductor._error_line(ctx, row, 451) == (PLAIN, None)
+
+
+@pytest.mark.parametrize("how", ["group", "host", "gone"])
+def test_the_line_says_no_status_for_a_session_that_the_catalog_says_is_positrons_now(tmp_path, caplog, how):
+    # The second guard again, where the chat is still stored as no Positron's (audit 55's M3).
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx, d, record, first = sent(tmp_path)
+    row = the_row(ctx)
+    assert conductor._error_line(ctx, row, 451)[1] == 451
+    if how == "group":
+        regrouped(ctx)
+    elif how == "host":
+        ctx.cfg = dataclasses.replace(ctx.cfg, positron_hosts=("hera",))
+    else:
+        del ctx.catalog.listed[PI_SID]
+    assert get_item(ctx.db, CHAT)["positron"] is False and conductor._error_line(ctx, row, 451) == (PLAIN, None)
+    result = {"outcome": "errored", "state": {**json.loads(row["baseline"])["state"]}, "status": 451}
+    assert run(conductor._match(ctx, row, result, float(NOW + 20))) == 0
+    assert johns(ctx) == ("held_no_reply", PLAIN, False)
+    assert turn_errors(caplog) == [{"send": row["send_id"], "status": None}]
+
+
+# A line said with its status while the chat was no Positron's, and the chat Positron's since (audit 55's M4).
+
+WITH_451 = "Sent; the session's turn ended in an error (HTTP 451)"
+
+
+def test_a_line_that_says_a_status_reads_the_fixed_line_without_it():
+    assert without_status(WITH_451) == PLAIN == without_status(WITH_401) == without_status(PLAIN)
+    for other in ("Sent; no reply matched yet", "Held: no reply yet; check the session", WITH_451 + " ", " " + WITH_451,
+                  WITH_451.replace("451", "45"), WITH_451.replace("451", "4511"), WITH_451.replace("451", "4x1"),
+                  WITH_451 + "\n", "x" + WITH_451, "", None, 451, [WITH_451]):
+        assert without_status(other) == other
+    # every line of the vocabulary that says a status has its line without one
+    statuses = [key for key in DELIVERY if "{status}" in DELIVERY[key]]
+    assert statuses == [("held_no_reply", "turn-error-status")]
+    for state, variant in statuses:
+        assert without_status(DELIVERY[(state, variant)].format(status=503)) == DELIVERY[(state, "turn-error")]
+
+
+def test_a_withheld_message_says_no_status_in_its_delivery_line():
+    message = {**blank_message(CHAT, MID, "john", "2026-11-30T02:10:00.000Z"), "text": "Status?",
+               "delivery": {"state": "held_no_reply", "line": WITH_451, "resend": False}}
+    withheld = withhold_message(message)
+    assert (withheld["withheld"], withheld["text"], withheld["delivery"]) == (
+        True, None, {"state": "held_no_reply", "line": PLAIN, "resend": False})
+    assert message["delivery"]["line"] == WITH_451                   # a copy: the message given is as it was
+    other = withhold_message({**message, "delivery": {"state": "sent", "line": "Sent 14:20:05"}})
+    assert other["delivery"] == {"state": "sent", "line": "Sent 14:20:05"}
+    assert withhold_message({**message, "delivery": None})["delivery"] is None
+
+
+def said_with_its_status(tmp_path):
+    """A send whose turn ended in 451 while its chat was no Positron's, its line saying so."""
+    ctx, d, record, first = sent(tmp_path)
+    record(first, failed(f"451 {BODY}"))
+    assert polled(ctx, 5) == 0 and polled(ctx, 15, listed=12) == 0
+    assert johns(ctx) == ("held_no_reply", WITH_451, False) and state_of(ctx)["reply"]["status"] == 451
+    assert json.loads(answers_row(ctx, d)["receipt"])["text"] == WITH_451
+    return ctx, d
+
+
+def now_positrons(ctx):
+    """The stored chat as the engine stores it once its session is regrouped into Positron."""
+    with txn(ctx.db):
+        return put_item(ctx.db, {**get_item(ctx.db, CHAT), "positron": True}, float(NOW + 60), ctx.tag_key)
+
+
+def test_a_chat_that_becomes_positrons_keeps_no_status_in_its_message_its_receipt_or_its_sends_row(tmp_path):
+    ctx, d = said_with_its_status(tmp_path)
+    assert now_positrons(ctx)["positron"] is True
+    assert johns(ctx) == ("held_no_reply", PLAIN, False)             # the message's own row
+    receipt = json.loads(answers_row(ctx, d)["receipt"])
+    assert (receipt["state"], receipt["text"]) == ("held_no_reply", PLAIN)
+    assert "status" not in state_of(ctx)["reply"] and state_of(ctx)["reply"]["error"] is True
+    held = "\n".join(line for line in ctx.db.iterdump() if "INSERT INTO \"events\"" not in line)
+    assert "HTTP" not in held and "451" not in json.dumps(state_of(ctx)["reply"])   # the log apart, nothing holds it
+    seq = ctx.db.execute("SELECT max(seq) FROM events").fetchone()[0]
+    assert now_positrons(ctx)["positron"] is True                    # and once: nothing more is written for it
+    assert ctx.db.execute("SELECT max(seq) FROM events").fetchone()[0] == seq
+
+
+def test_the_events_served_of_a_chat_that_became_positrons_say_no_status(tmp_path):
+    ctx, d = said_with_its_status(tmp_path)
+    before = reads._served(ctx.db, events_after(ctx.db, 0, 500))
+    assert any(WITH_451 == (e["data"].get("delivery") or {}).get("line") for e in before if e["type"] == "message")
+    now_positrons(ctx)
+    served = [e["data"] for e in reads._served(ctx.db, events_after(ctx.db, 0, 500)) if e["type"] == "message"]
+    assert served and all(m["withheld"] and m["text"] is None for m in served)
+    assert "HTTP" not in json.dumps(served) and served[-1]["delivery"]["line"] == PLAIN
+    # The same of a chat that is Positron's and whose row was never written anew: the serving alone withholds it
+    ctx, d = said_with_its_status(tmp_path / "unwritten")
+    ctx.db.execute("UPDATE items SET positron = 1, data = json_set(data, '$.positron', json('true')) WHERE id = ?",
+                   (CHAT,))
+    served = [e["data"] for e in reads._served(ctx.db, events_after(ctx.db, 0, 500)) if e["type"] == "message"]
+    assert served and "HTTP" not in json.dumps(served) and johns(ctx)[1] == WITH_451
+
+
+def test_the_notifiers_line_of_a_positron_chat_says_no_status(tmp_path):
+    ctx, d = said_with_its_status(tmp_path)
+    notifier = SimpleNamespace(ctx=ctx)
+    said_of = lambda code, answer: Notifier._line_text(notifier, get_item(ctx.db, CHAT), {
+        "code": code, "args": {"answer_id": answer}})
+    with txn(ctx.db):                                                # an answer of a notification's, its receipt the line
+        ctx.db.execute("INSERT INTO answers (device_id, answer_id, op, target, binding_sha256, hold_id, state, receipt, "
+                       "payload, signature, created_at) VALUES (?, 'n-1', 'message', ?, ?, NULL, 'held_no_reply', ?, "
+                       "'{}', NULL, ?)", (HA_DEVICE, CHAT, "0" * 64, json.dumps(new_receipt(
+                           "held_no_reply", None, WITH_451, float(NOW))), float(NOW)))
+    assert (said_of("delivery", MID), said_of("receipt", "n-1")) == (WITH_451, WITH_451)   # no Positron's: as said
+    # Positron's now, and a row that still holds the line with its status, as one written by no rule of the store's
+    ctx.db.execute("UPDATE items SET positron = 1, data = json_set(data, '$.positron', json('true')) WHERE id = ?",
+                   (CHAT,))
+    assert johns(ctx)[1] == WITH_451 and get_item(ctx.db, CHAT)["positron"] is True
+    assert (said_of("delivery", MID), said_of("receipt", "n-1")) == (PLAIN, PLAIN)
 
 
 def test_a_status_that_an_earlier_poll_kept_leaves_the_row_when_its_session_becomes_positrons(tmp_path, caplog):
