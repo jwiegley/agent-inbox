@@ -285,6 +285,19 @@ export async function historyPaced(page: Page): Promise<void> {
   }
 }
 
+// The contexts whose whole network is taken now, which `wholeOffline` of support/worker.ts says as it takes it and
+// gives it back: the one way a test takes a context's network.
+const offline = new WeakSet<BrowserContext>();
+export function networkTaken(context: BrowserContext, off: boolean): void {
+  if (off) offline.add(context);
+  else offline.delete(context);
+}
+
+// What Playwright's Firefox says of a request that failed because its context was offline (`request.failure()`),
+// and the line that the guard writes for it there, in the form of the other engines' own (`watch`, below).
+const FIREFOX_OFFLINE = "NS_ERROR_OFFLINE";
+export const FIREFOX_OFFLINE_LINE = "Failed to load resource: " + FIREFOX_OFFLINE;
+
 // Every page of `context`, now and later, reports to the guard, and each load of one moves the clock of `paced`:
 // the first load of a context that `installs`, one whose pages may register the worker, by the install's worth more.
 async function watch(context: BrowserContext, origin: string, installs: boolean, engine: string): Promise<void> {
@@ -322,9 +335,23 @@ async function watch(context: BrowserContext, origin: string, installs: boolean,
   // test that brought the answer about takes it (`takeLines`); Firefox writes none. So that a spec holds in Firefox what
   // it holds in the other two, and that an answer no test expects fails there too, the guard writes that line itself for
   // a Firefox: the words the other engines use, with the answer's status and its text.
+  //
+  // Nor does Firefox write a line for a request that found no network, which Chromium and WebKit each do where the
+  // whole context is offline (support/worker.ts, `wholeOffline`): that line is a test's one proof that its page did
+  // ask while there was no network. So the guard writes it too, FIREFOX_OFFLINE_LINE, for each request of a context
+  // whose network is taken (`networkTaken`) that Playwright tells as failed for that, no load of a document among
+  // them, of which no engine writes that line. A call that a route cut (`goOffline` of support/page.ts) gets none,
+  // as in WebKit: the specs that cut calls hold that no engine but Chromium writes of them (`takeTheCut`). So the
+  // context's own state is asked, and not the failure's name alone, which is the same for both (measured 2026-12-18
+  // with Playwright 1.64.1's Firefox: every call of e2e/offline.spec.ts's pages under `wholeOffline`, and every
+  // call that `goOffline` cut in e2e/handover.spec.ts, failed as NS_ERROR_OFFLINE; a stream that the page itself
+  // let go, under either, as NS_BINDING_ABORTED).
   if (engine === "firefox") {
     context.on("response", (response) => {
       if (response.status() >= 400) current?.console.push("Failed to load resource: the server responded with a status of " + String(response.status()) + " (" + response.statusText() + ")");
+    });
+    context.on("requestfailed", (request) => {
+      if (offline.has(context) && !request.isNavigationRequest() && request.failure()?.errorText === FIREFOX_OFFLINE) current?.console.push(FIREFOX_OFFLINE_LINE);
     });
   }
   context.on("response", (response) => {

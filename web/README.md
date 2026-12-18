@@ -1711,7 +1711,15 @@ database; `apiFromWorker(page).stop()` gives the URL of every answer under
 navigations and its worker's requests too, where `goOffline` cuts the calls
 to hera alone by a route, which WebKit hands no request of a controlled page
 to. `takeOfflineLines(guard)` takes the engines' own lines for the requests
-that found no network, Chromium's and WebKit's, at a test's end.
+that found no network, Chromium's and WebKit's, at a test's end, and
+Firefox's, which the guard writes: Firefox tells such a request to no
+console, so for as long as `wholeOffline` has a context's network taken the
+guard writes `Failed to load resource: NS_ERROR_OFFLINE` for each of its
+requests that Playwright tells as failed for that, a document's load apart
+(`watch` and `networkTaken` of `e2e/fixtures.ts`). A test whose page asked
+hera with no network takes at least one such line in every engine
+(`e2e/offline.spec.ts`). A call that a route cut gets no line of the
+guard's.
 
 *Web push with no push service* (`push.ts`). `newFakeSubscription()` is a
 subscription of the fleet's fake push service, `{ endpoint, p256dh, auth }`;

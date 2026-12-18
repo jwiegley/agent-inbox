@@ -41,7 +41,7 @@ import {
   setVisibility, watch, WRITE_WAIT_MS,
 } from "./support/page";
 import { freshnessWords } from "./support/parity";
-import { takeTheOffline, untilControlled, wholeOffline, workerState } from "./support/worker";
+import { takeOfflineLines, untilControlled, wholeOffline, workerState } from "./support/worker";
 
 test.use({ pageWorker: "allow" });
 
@@ -158,7 +158,7 @@ async function shownAgain(page: Page, screen: string): Promise<void> {
   await live(page);
 }
 
-test("theShellLoadsOfflineAndTheStreamDrawsFromTheDatabase", async ({ fresh, guard, browserName }) => {
+test("theShellLoadsOfflineAndTheStreamDrawsFromTheDatabase", async ({ fresh, guard }) => {
   test.setTimeout(OFFLINE_TEST_MS);
   openForm(MENU);
   const seen = watch(fresh);
@@ -217,7 +217,7 @@ test("theShellLoadsOfflineAndTheStreamDrawsFromTheDatabase", async ({ fresh, gua
   await expect.poll(() => outbox(page), "the outbox once the answer has gone").toEqual([]);
   expect(seen.bodies("POST", "/answer")).toHaveLength(1);
   // What the engine wrote of the requests that found no network is the test's own doing: the page did ask.
-  takeTheOffline(guard, browserName);
+  expect(takeOfflineLines(guard), "the engine's lines for the requests that found no network").toBeGreaterThan(0);
 });
 
 test("whatEachScreenShowsOffline", async ({ fresh, guard, browserName }) => {
@@ -320,7 +320,7 @@ test("whatEachScreenShowsOffline", async ({ fresh, guard, browserName }) => {
     await wholeOffline(fresh, false);
   }
   await goOnline(page);
-  takeTheOffline(guard, browserName);
+  expect(takeOfflineLines(guard), "the engine's lines for the requests that found no network").toBeGreaterThan(0);
 });
 
 test("theNewScreensGoUnderTheCoverAndASearchsWordsGoWithIt", async ({ fresh, guard, browserName }) => {
