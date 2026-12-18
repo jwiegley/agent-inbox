@@ -4,7 +4,7 @@
 // the one count that the title and the Inbox entry both carry; and what a
 // root's own entry comes to under a screen pushed over that root.
 import { describe, expect, it } from "vitest";
-import { badges, carried, focusesHeading, NAV, plainClick, rootOf, rootStep, titleCount } from "../../../src/core/app/nav";
+import { badges, carried, focusesHeading, listedCarried, NAV, plainClick, rootOf, rootStep, titleCount } from "../../../src/core/app/nav";
 import { cleanHistoryState, pushedOver, pushRoute } from "../../../src/core/app/routes";
 import type { HistoryPort } from "../../../src/core/app/routes";
 import { readText } from "../../support/node";
@@ -43,6 +43,24 @@ describe("the navigation's rules", () => {
       const { title, icon } = carried(paired, held, listed, false);
       expect(title, JSON.stringify([paired, listed, held === null])).toBe(icon > 0 ? "(" + String(icon) + ") Inbox" : "Inbox");
     }
+  });
+
+  // The number of rows the root hands `carried` (John's report of 2026-12-17: no count on a tab in the background, and a row the moment
+  // he pressed it): the count of a hidden page's listener while there is one, whatever the list holds, and the list's own otherwise.
+  // When the session has such a count is its own to say (`hiddenListed`; test/core/notifyHere.test.ts).
+  it("theRowsCarriedAreTheHiddenPagesCountWhileItHasOneAndTheListsOwnOtherwise", () => {
+    const counts = { unread: 44, blocking: 12, rest: 32, badge: 9, check: 1, unreachable: { clio: 11 } };
+    // No count of the hidden page's: the list's own, and none before the list is drawn.
+    expect([listedCarried(null, 3), listedCarried(null, 0), listedCarried(null, null)]).toEqual([3, 0, null]);
+    // A row came while the page was hidden, and a row left: the hidden page's count, above the list's and under it.
+    expect([listedCarried(4, 3), listedCarried(2, 3), listedCarried(1, 0)]).toEqual([4, 2, 1]);
+    // The last row left while it was hidden: none, which is a count too, and not the list's 3.
+    expect(listedCarried(0, 3)).toBe(0);
+    // And the title and the icon of it, as the root asks: a number and the page's own word.
+    expect([carried(true, counts, listedCarried(4, 3), false), carried(true, counts, listedCarried(0, 3), false), carried(true, counts, listedCarried(2, 3), true)])
+      .toEqual([{ title: "(4) Inbox", icon: 4 }, { title: "Inbox", icon: 0 }, { title: "(2) Positron item", icon: 2 }]);
+    // With no pairing in force there is no list and no listener: hera's count, whatever is handed in the rows' place.
+    expect(carried(false, counts, listedCarried(4, 3), false)).toEqual({ title: "(9) Inbox", icon: 9 });
   });
 
   it("theFiveRootsInTheirOrderWithC11sLabels", () => {

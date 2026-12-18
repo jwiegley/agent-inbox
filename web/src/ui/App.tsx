@@ -72,7 +72,7 @@ import { notTaken } from "../core/lines";
 import { navChoiceOffered, navHiddenIn } from "../core/app/navPane";
 import type { NavPane } from "../core/app/navPane";
 import type { Layout } from "../core/app/layout";
-import { badges, carried, focusesHeading, plainClick, rootOf, rootStep } from "../core/app/nav";
+import { badges, carried, focusesHeading, listedCarried, plainClick, rootOf, rootStep } from "../core/app/nav";
 import type { Root } from "../core/app/nav";
 import { AppOver, screenNow, standsAt } from "../core/app/over";
 import type { ScreenHolder } from "../core/app/over";
@@ -664,6 +664,8 @@ export function App({ app, theme, nav, notices, screen, now, timeZone, icon }: A
   const streamTitle = session === null ? null : signalOf(session.stream.view).value.title;
   // How many items the Inbox lists: the number of its badge and of the page's title (John's word of 2026-12-03).
   const streamListed = session === null ? null : signalOf(session.stream.view).value.listed;
+  // How many rows it would list with what a hidden page's listener has brought, while that stands; null otherwise (the session's `hiddenListed`).
+  const hiddenListed = session === null ? null : signalOf(session.hiddenListed).value;
   // How many items the list shows, under his filter: what the pane beside the list is cleared by (below).
   const streamShowing = session === null ? null : signalOf(session.stream.view).value.showing;
   // The tag of the item the path names, and the arrival owed to the tag the
@@ -832,8 +834,9 @@ export function App({ app, theme, nav, notices, screen, now, timeZone, icon }: A
   void sideTitled.value;
   const positronOnScreen = positronTitled(itemIsPositron, sideScreenOf(entry.value), session === null ? null : session.fleet);
   // The count the title carries, and the tab's icon with it (J228): one number for the two (`carried` of core/app/nav.ts),
-  // so that a pinned tab, which shows its icon and no title, says what the title says.
-  const { title, icon: iconCount } = carried(session !== null, counts, streamListed, positronOnScreen);
+  // so that a pinned tab, which shows its icon and no title, says what the title says. Under a hidden page that listens the number is
+  // of the rows its listener has made known (`listedCarried`), so that a tab in the background counts what waits now.
+  const { title, icon: iconCount } = carried(session !== null, counts, listedCarried(hiddenListed, streamListed), positronOnScreen);
   useLayoutEffect(() => {
     document.title = title;
   }, [title]);

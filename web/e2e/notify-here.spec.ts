@@ -30,15 +30,19 @@
 // (src/core/net/listen.ts), and its line reads hidden throughout.
 //
 // The file allows the worker: a notification is raised through the page's
-// registration. What it types and leaves, in a project: seven operations,
-// `> Keep` four times in dev-prose's pane and three times in dev-positron's,
-// each the answer to a poll that a test declared; four devices paired, each
+// registration. What it types and leaves, in a project: eight operations,
+// `> Keep` five times in dev-prose's pane and three times in dev-positron's,
+// each the answer to a poll that a test declared; five devices paired, each
 // revoked with its profile; no declared question standing.
 //
 // And, since the audit of 2026-12-16 (finding 3), what a page loaded anew
 // does with what an earlier page raised: a notification of a session's
 // words under the tag of a row that is a Positron one now goes, and one of
-// the two fixed lines stands (the file's last case).
+// the two fixed lines stands.
+//
+// And, since John's report of 2026-12-17, what a hidden page that listens
+// says on its tab: its title and its tab's icon count the rows as they come
+// and go, before the page is shown (the file's last case).
 import type { Page } from "@playwright/test";
 import { expect, LIVE_WAIT_MS, paced, pairIn, test } from "./fixtures";
 import { answered, declaredPoll, keepRecorded, openSettings, PROSE, takeSettingsReports, toTheStream } from "./support/appPage";
@@ -418,5 +422,111 @@ test("aPageLoadedAnewTakesAwayWhatAnEarlierPageRaisedUnderAPositronRowsTag", asy
   await expect.poll(() => seen.responses("POST", answerPath(positron)).map((answer) => answer.status), { timeout: WRITE_WAIT_MS }).toEqual([202]);
   expect(await standing(notes, page, 0), "the notifications once both items are rows no more").toEqual([]);
   await typedOnce("dev-positron", typedPositron, KEPT);
+  await takeSettingsReports(guard, browserName, 1);
+});
+
+// John's report of 2026-12-17: "I was in Firefox and there was no badge on the Inbox tab, but when I clicked the tab, it immediately
+// showed one entry in the Inbox." His switch was on, so the tab listened in the background, and raised its notification; but the title
+// and the tab's icon carried the number of rows the list held as the page was hidden, and a hidden page's list is given nothing. They
+// now carry the number of rows the listener has made known (the session's `hiddenListed`; `listedCarried` of src/core/app/nav.ts).
+//
+// The Inbox here is the fleet's own, whose other rows come and go by the fleet's timing, and this file's pages stand under the worker,
+// where WebKit hands a test's route none of a page's requests, so no case here can list its own rows alone (`ownList` of
+// support/glancePage.ts). The number that is right is therefore read from a second tab of the same device, which is shown, follows the
+// stream with its engine and draws its list: the hidden tab's title and the address of its icon are held to that tab's, which is the
+// very drawing where the count is the same.
+//
+// - A poll is declared while the first tab is hidden: the second tab draws its row, and the hidden tab's title and icon come to read
+//   what the second tab's read, with a count, while its line reads hidden and it draws no row of the poll.
+// - Shown again, it draws the row. Every title the tab was given from the showing until then is kept: each is the title it had as it
+//   was shown or the one it has once it is live. A page that took its list's own number at the showing fell to the number of its
+//   hiding first, and rose again within the sync.
+// - Hidden again, with the poll answered in the second tab: the hidden tab's title and icon follow the second tab's down.
+// - Shown again, the row is gone, and the two tabs agree still.
+
+// The tab's icon, by its link (index.html); the link's address while it names the page's own drawing, a PNG of a canvas; and the number
+// a title carries, 0 where it carries none.
+const TAB_ICON = 'head link[rel="icon"]';
+const DRAWING = /^data:image\/png;base64,[A-Za-z0-9+/]+=*$/;
+const countIn = (title: string): number => Number(/^\((\d+)\) /.exec(title)?.[1] ?? "0");
+// What a tab says on the browser's tab strip: its title and the address of its icon.
+const saidBy = async (page: Page): Promise<[string, string | null]> => [await page.title(), await page.locator(TAB_ICON).getAttribute("href")];
+// How long a hidden tab has to say what a shown one says: a frame of the stream, a drawing of the root, and the icon's, which the root
+// asks for after the frame that follows its drawing, or 100 ms on where the browser draws no frame of a hidden page.
+const TAB_WAIT_MS = 20_000;
+
+// The tab `hidden` says what the shown tab `shown` says, awaited; what they both say then. Where they differ, the two titles are told,
+// and whether it is the icons alone that differ.
+async function agreed(hidden: Page, shown: Page, message: string): Promise<[string, string | null]> {
+  await expect.poll(async () => {
+    const [one, other] = [await saidBy(hidden), await saidBy(shown)];
+    if (one[0] === other[0] && one[1] === other[1]) return "agreed";
+    return "the tab's title: " + one[0] + "; the shown tab's: " + other[0] + (one[0] === other[0] ? "; their icons differ" : "");
+  }, { message, timeout: TAB_WAIT_MS }).toBe("agreed");
+  return saidBy(hidden);
+}
+
+// In the page: every title the document is given from now on is kept on `window`, under `name`, in order.
+function keepTitles(name: string): void {
+  const kept: string[] = [];
+  Reflect.set(window, name, kept);
+  const title = document.querySelector("title");
+  if (title === null) throw new Error("the document has no title to watch");
+  new MutationObserver(() => void kept.push(document.title)).observe(title, { childList: true, characterData: true, subtree: true });
+}
+const TITLES = "inboxE2eTitlesKept";
+
+test("aHiddenPagesTitleAndIconCountTheRowsThatComeAndGoBeforeItIsShown", async ({ fresh, guard, browserName }) => {
+  test.setTimeout(420_000);
+  const { page } = await paired(fresh, "notify-count");
+  await turnedOn(page);
+  const line = page.getByTestId("freshness");
+  const ask = "Does a hidden tab count a row that comes, " + test.info().project.name + " at " + String(Date.now()) + "?";
+
+  // The page is hidden: its engine gives the stream up, and its line says hidden. A second tab of the device is opened, and shown.
+  await setVisibility(page, "hidden");
+  await expect(line).toHaveAttribute("data-state", "hidden");
+  const second = await fresh.newPage();
+  await openStream(second);
+  await agreed(page, second, "the hidden tab says what the shown one says, before anything came");
+
+  // A question comes. The shown tab draws its row; the hidden tab draws none, says hidden, and its title and its icon count the row.
+  const typed = typedIn(PROSE);
+  const poll = declaredPoll(ask);
+  await expect(rowOf(second, poll)).toBeVisible({ timeout: ROW_WAIT_MS });
+  const [risen, risenIcon] = await agreed(page, second, "the hidden tab's title and icon count the row that came, as the shown tab's do");
+  expect(countIn(risen), "the count in the hidden tab's title, with the row that came: " + risen).toBeGreaterThan(0);
+  expect(risenIcon, "the hidden tab's icon is the page's drawing of that count").toMatch(DRAWING);
+  await expect(line).toHaveAttribute("data-state", "hidden");
+  await expect(rowOf(page, poll), "the hidden page draws no row of what it only listened to").toHaveCount(0);
+
+  // Shown again: the page syncs and draws the row. Every title it is given on the way is the one it was shown with or the one it has
+  // once the row is drawn: it never falls to the number of its hiding between the two.
+  await page.evaluate(keepTitles, TITLES);
+  await setVisibility(page, "visible");
+  await live(page);
+  await expect(rowOf(page, poll)).toBeVisible({ timeout: ROW_WAIT_MS });
+  const [shown] = await agreed(page, second, "shown again, the tab says what the other says");
+  const given = await page.evaluate((name) => Reflect.get(window, name) as string[], TITLES);
+  expect(given.filter((title) => title !== risen && title !== shown), "the titles given from the showing to the list, between " + risen + " and " + shown).toEqual([]);
+
+  // Hidden again, and the question is answered in the other tab: the hidden tab's title and icon follow that tab's, whose row is gone.
+  await setVisibility(page, "hidden");
+  await expect(line).toHaveAttribute("data-state", "hidden");
+  await open(second, rowOf(second, poll));
+  await option(second, "A").click();
+  await keepRecorded(second, typed, RECORDED_WAIT_MS);
+  await toTheStream(second);
+  await live(second);
+  await expect(rowOf(second, poll)).toHaveCount(0, { timeout: WRITE_WAIT_MS });
+  await agreed(page, second, "the hidden tab's title and icon count the row no longer, as the shown tab's do");
+  await expect(line).toHaveAttribute("data-state", "hidden");
+
+  // Shown again, the row is gone, and the two tabs say the same.
+  await setVisibility(page, "visible");
+  await live(page);
+  await expect(rowOf(page, poll)).toHaveCount(0, { timeout: ROW_WAIT_MS });
+  await agreed(page, second, "shown again with the row gone, the tab says what the other says");
+  await second.close();
   await takeSettingsReports(guard, browserName, 1);
 });
