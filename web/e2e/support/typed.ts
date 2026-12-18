@@ -25,6 +25,21 @@ export function lastTyped(pane: string): string | undefined {
   return pane.split("\n").filter((line) => line.startsWith("> ")).at(-1);
 }
 
+// How many typed lines of one word a pane may show before it is started again (`oneWordOnly`): well under the
+// eighteen or so that a pane shows, so that the pane is never read full of one word.
+export const ONE_WORD_MOST = 8;
+
+// Whether a pane's typed lines, `typed`, are ONE_WORD_MOST or more and all the same words. Such a pane is on its
+// way to the one state that oneMoreTyped cannot tell, a full pane whose every line is the line looked for, which
+// reads the same after one more: a file of the suite that types `> Keep` and nothing else comes to it by itself
+// when its cases run several times over in one run (seen 2026-12-18: e2e/tab-icon.spec.ts under --repeat-each=8,
+// green three times and red from the fourth, at the first check of dev-prose's pane after its eighteenth
+// `> Keep`). A pane that is read so is started again before it is read (typedIn of fleet.ts), and reads as typed
+// nothing.
+export function oneWordOnly(typed: readonly string[]): boolean {
+  return typed.length >= ONE_WORD_MOST && typed.every((line) => line === typed[0]);
+}
+
 // Whether `now` is `before` with exactly one line typed after it, `line`: the
 // pane has changed, the last of `now` is `line`, and the lines before it are
 // the last lines of `before`, all of them or all but the oldest, which a full
@@ -37,7 +52,10 @@ export function lastTyped(pane: string): string | undefined {
 // before anything was typed. It leaves one case told wrongly, and told as
 // no: a full pane whose every line is `line` reads the same after one more,
 // so that a check there goes red and none passes unheld. No run comes to
-// it, since the specs type other words between.
+// it: a pane of the fleet's that shows ONE_WORD_MOST lines of one word is
+// started again before it is read (oneWordOnly; until 2026-12-18 this
+// said that the specs type other words between, which the files of a
+// short run, and one file repeated, do not).
 export function oneMoreTyped(before: readonly string[], now: readonly string[], line: string): boolean {
   if (now.at(-1) !== line) return false;
   if (now.length === before.length && now.every((one, at) => one === before[at])) return false;

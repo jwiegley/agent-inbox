@@ -20,7 +20,7 @@ import { readEnv } from "./env";
 import { endLoop, inbox, inboxSoon, loopState, pauseLoop, resumeLoop, startLoop } from "./gateway";
 import type { Done } from "./gateway";
 import { RECORDED_WAIT_MS } from "./page";
-import { oneMoreTyped, typedLines } from "./typed";
+import { oneMoreTyped, oneWordOnly, typedLines } from "./typed";
 
 // The tmux session of each pane of the fleet, by the session's title.
 const SESSIONS: Readonly<Record<string, string>> = {
@@ -478,8 +478,17 @@ export function times(whole: string, text: string): number {
 // The lines that the pane of the session `title` shows as typed into it now,
 // oldest first, each as the pane draws it (`> Keep`): read before a test
 // acts, for typedOnce, and held to itself where a test says that nothing was
-// typed.
+// typed. A prose session's pane that shows many lines, all of one word
+// (`oneWordOnly` of typed.ts, which says why), is started again first, as
+// the fixtures start it before a spec file (composerAnew), and reads as
+// typed nothing: so no check begins on a pane that one more line of that
+// word would leave reading as it read. It is the reading a check begins
+// by: what the pane shows once the test has acted is read as it stands
+// (typedOnce), and a pane is never started again under a line just typed.
 export function typedIn(title: string): string[] {
+  const typed = typedLines(paneText(title));
+  if (!PROSE_SESSIONS.includes(title) || !oneWordOnly(typed)) return typed;
+  composerAnew(title);
   return typedLines(paneText(title));
 }
 
@@ -492,7 +501,7 @@ const ONE_MORE = "one line more";
 // in a run whose one fleet has been typed more lines than a pane shows.
 export async function typedOnce(title: string, before: readonly string[], line: string): Promise<void> {
   await expect.poll(() => {
-    const now = typedIn(title);
+    const now = typedLines(paneText(title));
     return oneMoreTyped(before, now, line) ? ONE_MORE : now;
   }, { message: "the pane of " + title + " was typed one line after those it showed, and that line is: " + line, timeout: RECORDED_WAIT_MS }).toBe(ONE_MORE);
 }

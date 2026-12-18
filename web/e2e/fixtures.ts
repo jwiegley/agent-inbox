@@ -708,7 +708,8 @@ function firstOfItsFile(info: TestInfo): boolean {
 // A fleet that hera does not come to list so in BEGAN_WAIT_MS fails no test here: what a session's chat is after
 // every file of the suite is not this fixture's to say (a discussion bound to it, a chat he put down), and a
 // case that needs the list so says it itself (e2e/still.spec.ts). It is noted with the test and in the run's
-// output, with what was read last, so that a red case after it is read with that in hand.
+// output, with what was read last, so that a red case after it is read with that in hand. And each time the two
+// were put back the run's output has a line of it, `fleet [<project>] <the sessions> put back`, with the file.
 async function putBackAtAFilesStart(browser: BrowserType, info: TestInfo): Promise<void> {
   // Read as they are called: the files under support take their waits from this file.
   const { proseAsItBegan, proseStandsAsItBegan } = await import("./support/began");
@@ -720,7 +721,8 @@ async function putBackAtAFilesStart(browser: BrowserType, info: TestInfo): Promi
     await page.goto("/stream");
     await expect(page.getByTestId("freshness")).toHaveAttribute("data-state", "live", { timeout: LIVE_WAIT_MS });
     try {
-      await proseAsItBegan(page, BEGAN_WAIT_MS);
+      const back = await proseAsItBegan(page, BEGAN_WAIT_MS);
+      console.log("fleet [" + info.project.name + "] " + back.join(" and ") + " put back as the fleet began, before " + info.titlePath[0]);
     } catch (error) {
       const what = "the fixture fleet's prose sessions were put back as the fleet began them, and hera did not come to list them so: "
         + String(error).replace(/\s+/g, " ").slice(0, 600);

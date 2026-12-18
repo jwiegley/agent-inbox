@@ -822,9 +822,13 @@ begins as it did before. hera's part is awaited on a device of the
 fixture's own (`proseAsItBegan` of `e2e/support/began.ts`): she has read a
 pass in which neither session asked, which is what makes a question asked
 in the same words a new asking to her, and her Inbox lists the two as the
-fleet began them. Where she does not come to that in 40 s the fixture
-fails nothing and writes a line that begins `fleet [<project>]` to the
-run's output, with what it read. A case whose own run leaves a session
+fleet began them. Each time the two are put back the run's output has a
+line of it, `fleet [<project>] ... put back as the fleet began, before
+<the file>`; where hera does not come to list them so in 40 s the fixture
+fails nothing and the line says that instead, with what it read. Between
+two such starts a pane is started again by itself where it shows eight
+typed lines of one word (`typedIn` of `e2e/support/fleet.ts`): a pane
+full of one word reads the same after one more. A case whose own run leaves a session
 otherwise than its next run needs calls `proseAsItBegan` on its own page
 (`e2e/still.spec.ts`), so that it holds under `--repeat-each` too. What
 the fixtures do not put back: dev-menu and dev-permission, whose question

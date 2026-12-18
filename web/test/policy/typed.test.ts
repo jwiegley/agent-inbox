@@ -3,7 +3,7 @@
 // rest on it, and must hold in a whole run, in which a pane has long been
 // typed more lines than it shows.
 import { describe, expect, it } from "vitest";
-import { oneMoreTyped, typedLines } from "../../e2e/support/typed";
+import { ONE_WORD_MOST, oneMoreTyped, oneWordOnly, typedLines } from "../../e2e/support/typed";
 
 describe("what a fixture pane was typed", () => {
   it("theTypedLinesAreThoseThePaneDrawsAsTyped", () => {
@@ -24,6 +24,24 @@ describe("what a fixture pane was typed", () => {
     const leaving = ["> Keep", "> Hold", ...full.slice(2)];
     expect(oneMoreTyped(leaving, [...leaving.slice(1), "> Keep"], "> Keep")).toBe(true);
     expect(leaving.filter((line) => line === "> Keep").length, "the count a spec once took: the same before and after").toBe([...leaving.slice(1), "> Keep"].filter((line) => line === "> Keep").length);
+  });
+
+  it("aPaneOfOneWordIsToldBeforeItIsFull", () => {
+    const same = (lines: number, word: string = "> Keep"): string[] => Array.from({ length: lines }, () => word);
+    // The state that oneMoreTyped tells wrongly, a full pane of the line looked for, is ONE_WORD_MOST lines of one word long before it is full.
+    expect(oneMoreTyped(same(18), [...same(18).slice(1), "> Keep"], "> Keep"), "a full pane of one word, typed that word once more, reads as typed nothing").toBe(false);
+    expect(ONE_WORD_MOST).toBeLessThan(18);
+    expect(oneWordOnly(same(18))).toBe(true);
+    expect(oneWordOnly(same(ONE_WORD_MOST))).toBe(true);
+    expect(oneWordOnly(same(ONE_WORD_MOST, "> Let go"))).toBe(true);
+    // Fewer lines, or a line of other words among them, wherever it stands: the pane is read as it is.
+    expect(oneWordOnly(same(ONE_WORD_MOST - 1))).toBe(false);
+    expect(oneWordOnly([])).toBe(false);
+    expect(oneWordOnly(["> Let go", ...same(ONE_WORD_MOST)])).toBe(false);
+    expect(oneWordOnly([...same(ONE_WORD_MOST), "> Let go"])).toBe(false);
+    expect(oneWordOnly([...same(4), "> Kept", ...same(4)])).toBe(false);
+    // And a pane started again there has room for every line a check then looks for: one more is told as one more.
+    expect(oneMoreTyped([], ["> Keep"], "> Keep")).toBe(true);
   });
 
   it("nothingTypedTwoLinesTypedAndOtherWordsAreEachNo", () => {
