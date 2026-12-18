@@ -17,6 +17,7 @@ import type { VNode } from "preact";
 import { useRef } from "preact/hooks";
 import type { Layout } from "../../core/app/layout";
 import * as L from "../../core/lines";
+import { filterKindTag } from "../../core/stream/filter";
 import type { StreamFilter } from "../../core/stream/filter";
 import type { FilterParts } from "../../core/stream/tools";
 import { Icon } from "../Icon";
@@ -28,7 +29,7 @@ import { useModal } from "../look/useModal";
 // The filter that narrows nothing.
 const NONE: StreamFilter = { kinds: [], host: null, group: null, riskyOnly: false };
 
-// The look's icon of a kind that has one (the addendum, section 9).
+// The look's icon of a kind that has one (the addendum, section 9). The filter's own kind `ask` (CC-210) has none there, and is drawn under its tag alone.
 const KIND_ICONS: Readonly<Record<string, IconName>> = { poll: "kind-poll", yesno: "kind-yesno", chat: "kind-chat", notice: "kind-notice", survey: "kind-survey" };
 
 // The two parts of which a filter holds one value or none, in the form's
@@ -56,7 +57,9 @@ export interface FilterFormProps {
   onDone: () => void;
 }
 
-// The form: a checkbox for each kind, a select for each of the two parts,
+// The form: a checkbox for each kind, under the tag its rows bear
+// (filterKindTag: `ASK` for a session's question that lists no option, which
+// stands after `POLL`), a select for each of the two parts,
 // whose first choice is none, the checkbox for risky items, and Done. A
 // select's choices are numbered, none as 0, so that no value an agent wrote
 // is ever read as none. A part the stream offers nothing for, and that is
@@ -76,7 +79,7 @@ export function FilterForm({ parts, filter, onChange, onDone }: FilterFormProps)
               <label class="stream-check" key={kind}>
                 <input type="checkbox" class="check" data-testid="filter-kind" data-kind={kind} checked={on.kinds.includes(kind)} onChange={() => toggleKind(kind)} />
                 {icon !== undefined && <Icon name={icon} />}
-                <span class="tag tag--kind">{L.kindTag(kind)}</span>
+                <span class="tag tag--kind">{filterKindTag(kind)}</span>
               </label>
             );
           })}

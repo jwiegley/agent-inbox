@@ -1024,7 +1024,7 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
   // The tools of this drawing (core/stream/tools.ts): Filter while a filter is set, its form is open, or the list draws a row that the form has a
   // part for; Select while the list draws a notice's row, and for as long as he is in its mode. Their room is drawn always, so that no row moves
   // as one comes or goes, and none comes or goes under a pointer that rests on its place.
-  const parts = filterParts(filterChoices(stream.unfiltered), view.filter);
+  const parts = filterParts(filterChoices(stream.unfiltered, stream.whole), view.filter);
   const tools = toolsShown.take(toolsWanted({ rows: drawsARow(screen.sections), notice: drawsANotice(screen.sections), filterSet: view.filter !== null,
     formOpen: filtering, formHasPart: formHasPart(parts), picking: picked !== null }), toolsPointer.value);
 

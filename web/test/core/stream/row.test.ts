@@ -354,7 +354,7 @@ describe("RowContractTests.swift", () => {
     expect([L.askTag, L.askSpoken]).toEqual(["ASK", "Question"]);
     expect([shown.kindLabel, shown.marks, shown.accessibilityLabel.startsWith("Question, blocking, "), shown.accessibilityLabel.endsWith(". type an answer")])
       .toEqual(["ASK", [{ kind: "typed" }], true, true]);
-    // The tag is the row's alone: the item's kind is `poll` as hera sent it, and a filter by kind is of that.
+    // The item's kind is `poll` as hera sent it, and that kind's tag is `POLL` still: the filter by kind knows the question by what it is (stream/filter.ts; CC-210).
     expect([asks.kind, L.kindTag(asks.kind)]).toEqual(["poll", "POLL"]);
     // In the history, where its Reply is gone, it is tagged the same.
     expect(row({ ...asks, stream: null, state: "answered", escapes: { ...asks.escapes, reply: null } }).kindLabel).toBe("ASK");

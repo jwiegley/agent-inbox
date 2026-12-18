@@ -16,7 +16,9 @@
 // Every character outside ASCII is written as its escape: the middle dot is
 // "\u00B7" and the pill's arrow "\u2191".
 import { beforeEach, describe, expect, it } from "vitest";
-import { filterLabel, filterMatches } from "../../../src/core/stream/filter";
+import { asksForWords } from "../../../src/core/item/replyText";
+import * as L from "../../../src/core/lines";
+import { ASK_KIND, filterKind, filterKindTag, filterLabel, filterMatches, NAMED_FIRST } from "../../../src/core/stream/filter";
 import type { StreamFilter } from "../../../src/core/stream/filter";
 import { NO_MARKS } from "../../../src/core/stream/local";
 import type { LocalState, Run } from "../../../src/core/stream/local";
@@ -150,6 +152,10 @@ function arrival(id: string, newId: string, change: Partial<Item> = {}): Item {
 function f(parts: Partial<StreamFilter> = {}): StreamFilter {
   return { kinds: [], host: null, group: null, riskyOnly: false, ...parts };
 }
+
+// A session's own question that lists no option (CC-166; J236, CC-197): the sample's poll of hera's as a page of a
+// call of its session's, with an empty list of options, asked last of all.
+const ASKS: Item = { ...basicItems().find((one) => one.id === "qna:2b3b5c56de32")!, id: "page:" + "5".repeat(32), tag: "5".repeat(16), options: [], since: "2026-11-07T22:30:00.000Z" };
 
 // The sample's questions, chats and notices on the hosts that are reached, each newest first.
 const QUESTIONS = ["stq:nix-steward:nix-4", "stq:ingest-steward:ingest-2", "qna:9f3c0d1e2a4b", "qna:4a5b6c7d8e9f", "qna:7d0e4b1c9a2f", "qna:2b3b5c56de32"];
@@ -885,5 +891,99 @@ describe("the stream's model: this client's own", () => {
     // An item with no group matches no filter on one.
     const gateway: Item = { ...steward, asker: { ...steward.asker, group: null } };
     expect(filterMatches(f({ group: "conductor" }), gateway)).toBe(false);
+  });
+
+  // CC-210. A session's question that lists no option is tagged `ASK` and is a poll on the wire (J236, CC-197): to
+  // the filter it is a kind of its own, `ask`, and no poll. So `POLL` shows the polls that offer options, and `ASK`
+  // the questions that only his words answer, by what the item is as its row reads it.
+  it("aQuestionWithNoOptionIsAnAskToTheFilterAndNoPoll", () => {
+    const poll = item("qna:2b3b5c56de32");
+    expect([asksForWords(ASKS), filterKind(ASKS), ASKS.kind, filterKind(poll), ASK_KIND]).toEqual([true, "ask", "poll", "poll", "ask"]);
+    expect([filterMatches(f({ kinds: ["poll"] }), ASKS), filterMatches(f({ kinds: ["ask"] }), ASKS)]).toEqual([false, true]);
+    expect([filterMatches(f({ kinds: ["poll"] }), poll), filterMatches(f({ kinds: ["ask"] }), poll)]).toEqual([true, false]);
+    // A yes/no that lists none is the same question, and no yes/no; either kind chosen beside `ask` still shows it.
+    const yesNo: Item = { ...ASKS, kind: "yesno" };
+    expect([filterKind(yesNo), filterMatches(f({ kinds: ["yesno"] }), yesNo), filterMatches(f({ kinds: ["yesno", "ask"] }), yesNo)]).toEqual(["ask", false, true]);
+    // The other parts narrow it as they narrow any item, and no part set narrows nothing.
+    expect([filterMatches(f(), ASKS), filterMatches(f({ kinds: ["ask"], host: ASKS.asker.host }), ASKS), filterMatches(f({ kinds: ["ask"], host: "no-such-host" }), ASKS)])
+      .toEqual([true, true, false]);
+    // Every other kind is filtered by its own name, one this build does not know too.
+    for (const kind of ["chat", "notice", "survey", "digest"]) expect(filterKind({ ...poll, kind }), kind).toBe(kind);
+  });
+
+  // The kind is read off the copy that has the item's text, where the caller holds one: a Positron item is kept
+  // without its options (C1.6), so until its text is read nothing says that it lists none, and it is the poll that
+  // its row is tagged. The other parts are read off the item as it is held.
+  it("aWithheldItemIsThePollItIsTaggedUntilItsTextIsRead", () => {
+    const withheld: Item = { ...ASKS, positron: true, withheld: true, options: null };
+    expect([asksForWords(withheld), filterKind(withheld)]).toEqual([false, "poll"]);
+    expect([filterMatches(f({ kinds: ["poll"] }), withheld), filterMatches(f({ kinds: ["ask"] }), withheld)]).toEqual([true, false]);
+    const read: Item = { ...ASKS, positron: true };
+    expect([filterMatches(f({ kinds: ["poll"] }), withheld, read), filterMatches(f({ kinds: ["ask"] }), withheld, read)]).toEqual([false, true]);
+    // Only the kind is the copy's to say.
+    const elsewhere: Item = { ...read, asker: { ...read.asker, host: "clio" } };
+    expect(filterMatches(f({ kinds: ["ask"], host: withheld.asker.host }), withheld, elsewhere)).toBe(true);
+  });
+
+  // The bar and the sheet name `ASK` after `POLL`, by the row's own tag.
+  it("theLabelNamesAskAfterPoll", () => {
+    expect(NAMED_FIRST).toEqual(["poll", "ask", "yesno", "chat", "notice"]);
+    expect(filterLabel(f({ kinds: ["notice", "ask", "yesno", "poll", "chat"] }))).toBe("POLL, ASK, YES/NO, CHAT, NOTICE");
+    expect([filterLabel(f({ kinds: ["ask"] })), filterKindTag("ask"), filterKindTag("poll"), filterKindTag("digest")]).toEqual(["ASK", "ASK", "POLL", "DIGEST"]);
+    expect(filterKindTag(ASK_KIND)).toBe(L.askTag);
+  });
+
+  // A filter that was set to `poll` before this build knew the ask, or is set to it now, shows the polls that offer
+  // options and hides the ask, which its bar counts among what it hides; `ask` shows the ask alone. Nothing that is
+  // counted changes with either: the title and the sections' headers count the rows the Inbox lists.
+  it("aFilterOfPollHidesTheAskAndAFilterOfAskShowsItAlone", () => {
+    const items = [...basicItems(), ASKS];
+    const counts = { ...countsNow(), questions: 8 };
+    const m = modelOf({ items, counts });
+    // The sample's five polls that the stream holds, each with its options; its twelfth item is answered, and in no stream.
+    const polls = ["qna:2b3b5c56de32", "qna:7d0e4b1c9a2f", "qna:c1c2c3c4c5c6", "stq:ingest-steward:ingest-2", "stq:nix-steward:nix-4"];
+    expect(m.orderedIds).toContain(ASKS.id);
+    const unfiltered = numbers(view(m));
+    m.setFilter(f({ kinds: ["poll"] }));
+    expect([m.orderedIds.includes(ASKS.id), [...m.orderedIds].sort()]).toEqual([false, polls]);
+    // Hidden: the ask and the two yes/no, which block, and the two chats and the two notices.
+    expect(view(m).filterBar).toBe("Filtered: POLL \u00B7 7 hidden (3 blocking) \u00B7 Clear");
+    expect(numbers(view(m))).toEqual(unfiltered);
+    m.setFilter(f({ kinds: ["ask"] }));
+    expect(m.orderedIds).toEqual([ASKS.id]);
+    expect(view(m).filterBar).toBe("Filtered: ASK \u00B7 11 hidden (7 blocking) \u00B7 Clear");
+    expect(numbers(view(m))).toEqual(unfiltered);
+    m.setFilter(f({ kinds: ["poll", "ask"] }));
+    expect([...m.orderedIds].sort()).toEqual([...polls, ASKS.id].sort());
+    // What the sheet offers its choices from holds the ask whatever the filter hides.
+    m.setFilter(f({ kinds: ["poll"] }));
+    expect(m.unfiltered.map((one) => one.id)).toContain(ASKS.id);
+  });
+
+  // A Positron ask is held without its options, and is the poll that its row is tagged; once the session holds the
+  // copy with its text (`whole`), the next arranging of the stream has it as the ask that its row is then tagged.
+  it("aPositronAskIsAPollToTheFilterUntilTheSessionHoldsItsText", () => {
+    const withheld: Item = { ...ASKS, positron: true, withheld: true, options: null };
+    const items = [...basicItems(), withheld];
+    const m = modelOf({ items, counts: { ...countsNow(), questions: 8 } });
+    m.setFilter(f({ kinds: ["poll"] }));
+    expect(m.orderedIds).toContain(ASKS.id);
+    m.setFilter(f({ kinds: ["ask"] }));
+    expect(m.orderedIds).toEqual([]);
+    m.whole = (one) => (one.id === ASKS.id ? { ...ASKS, positron: true } : one);
+    update(m, items, { counts: { ...countsNow(), questions: 8 } });
+    expect(m.orderedIds).toEqual([ASKS.id]);
+    expect(view(m).filterBar).toBe("Filtered: ASK \u00B7 11 hidden (7 blocking) \u00B7 Clear");
+    m.setFilter(f({ kinds: ["poll"] }));
+    expect(m.orderedIds).not.toContain(ASKS.id);
+    // The row it stands for is the item as it is held, never the copy.
+    m.setFilter(f({ kinds: ["ask"] }));
+    expect(m.rows).toEqual([withheld]);
+    // The copy gone again, as at a purge, it is the poll it is tagged from the next arranging on.
+    m.whole = (one) => one;
+    update(m, items, { counts: { ...countsNow(), questions: 8 } });
+    expect(m.orderedIds).toEqual([]);
+    m.setFilter(f({ kinds: ["poll"] }));
+    expect(m.orderedIds).toContain(ASKS.id);
   });
 });

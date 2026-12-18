@@ -1539,6 +1539,29 @@ describe("the filter's bar and its form (S5.5)", () => {
     expect([done.tag, done.props.class, textOf(done)]).toEqual(["button", "btn", "Done"]);
   });
 
+  // CC-210. A session's question that lists no option is a choice of its own in the form, after the poll: under
+  // the row's own tag for it, `ASK`, with no icon, since the look draws none for it; and ticking it is a filter of
+  // the kind `ask`, which a filter set to `poll` does not hold.
+  it("theFormOffersTheAskAfterThePollUnderItsRowsTag", () => {
+    const poll = item("c17-poll");
+    const asks: Item = { ...poll, id: "page:" + "5".repeat(32), options: [] };
+    const changes: (StreamFilter | null)[] = [];
+    const drawn = (filter: StreamFilter | null): El[] => expand(FilterForm({ parts: filterParts(filterChoices([item("d3-permission"), asks, poll]), filter), filter,
+      onChange: (next) => { changes.push(next); }, onDone: () => undefined })) as El[];
+    const boxes = (of: El[]): El[] => all(of, (one) => one.props["data-testid"] === "filter-kind");
+    const first = drawn(null);
+    expect(boxes(first).map((box) => [box.props["data-kind"], box.props.checked])).toEqual([["poll", false], ["ask", false], ["yesno", false]]);
+    const labels = all(first, (one) => one.tag === "label" && one.children.some((child) => typeof child !== "string" && child.props["data-testid"] === "filter-kind"));
+    expect(labels.map((label) => textOf(label))).toEqual(["POLL", L.askTag, "YES/NO"]);
+    expect(labels.map((label) => all([label], (one) => one.tag === "svg").map((icon) => icon.props["data-icon"]))).toEqual([["kind-poll"], [], ["kind-yesno"]]);
+    (boxes(first)[1]!.props.onChange as (event: unknown) => void)({});
+    // A filter set to `poll` shows its own box ticked and the ask's not; the ask ticked beside it keeps the poll.
+    const second = drawn({ ...NONE, kinds: ["poll"] });
+    expect(boxes(second).map((box) => [box.props["data-kind"], box.props.checked])).toEqual([["poll", true], ["ask", false], ["yesno", false]]);
+    (boxes(second)[1]!.props.onChange as (event: unknown) => void)({});
+    expect(changes).toEqual([{ ...NONE, kinds: ["ask"] }, { ...NONE, kinds: ["poll", "ask"] }]);
+  });
+
   it("eachChoiceIsAFilterAtOnceAndAFilterThatNarrowsNothingIsNone", () => {
     const pick = (el: El, id: string, value: string): void => (byTestId([el], id).props.onChange as (event: unknown) => void)({ currentTarget: { value } });
     const tick = (box: El): void => (box.props.onChange as (event: unknown) => void)({});
@@ -1964,7 +1987,8 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
   it("theScreenFiltersReviewsAndMarksPickedNoticesReadTogether", () => {
     // The filter's choices are the stream's own whatever the filter hides, and each choice is the model's filter at once.
     // The form's parts are made of them by core, with what the filter is set to, and a part with nothing to choose is none (core/stream/tools.ts).
-    expect(text).toContain("const parts = filterParts(filterChoices(stream.unfiltered), view.filter);");
+    // An item's kind is read off the copy the session holds with its text, as the model's filter reads it (CC-210).
+    expect(text).toContain("const parts = filterParts(filterChoices(stream.unfiltered, stream.whole), view.filter);");
     expect(text).toContain("parts={parts} filter={view.filter} onChange={filterTo}");
     // The tools are drawn by core's rule and no other: Filter and Select each only while it can be used, in a room that is drawn always and hears
     // where a pointer rests; and Filter's place is kept unseen before a Select that stands without it.

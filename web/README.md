@@ -1264,6 +1264,17 @@ anything a second is made by Option-Tab, and a control counts as reached
 that either reached. It is for the desktop projects, and for a screen with
 nothing over it: every control behind a modal sheet is out of the
 keyboard's way while the sheet is open, and would be named.
+Firefox as Playwright drives it never comes round (CC-209): at a
+document's last stop Tab moves the focus nowhere, where a Firefox with a
+window hands it to the browser's own controls and then to the document's
+first stop; and it begins a round after the element that last held the
+focus, though that element has let it go. On a screen whose heading takes
+the focus as it opens, the review and every detail, a round so begun went
+down from the heading and named the navigation, the freshness line and the
+way back as never reached. So in Firefox alone the survey places an empty
+selection at the body's start before a round, which is where Firefox then
+begins: the round goes once down the document by Tab, ends at its guard,
+and misses what it never held. The other engines' rounds place none.
 
 The cases of the lines that pass over a pane (the parity pass's Task 17;
 below, "The waits a spec respects") read a page in one pass.
@@ -1327,6 +1338,7 @@ product is changed by either.
 | `aFaultIsRaisedWhileHeraIsHeard` | `provokeFault` refuses a page that was loaded before `armFaults`, by name; on a profile armed before its pairing, the freshness line's first part reads `This page stopped on an error. Reload it.` while the line's state is `live`, and the guard's `console` holds the page's one report of the fault, which the test takes out |
 | `aControlWithoutANameIsFound` | on the unpaired screen `unnamedControls` is empty and, in the desktop projects, `tabStops` misses nothing; a button planted with no text and no label is the one control `unnamedControls` names; named, and with a second button planted in a part that is `inert`, `tabStops` misses that second one alone and reached the first |
 | `aRoundOfTabIsAsLongAsItsListAndStillNamesTheControlItCannotReach` | the fix wave's Task 56 (the whole-branch review's E2b2), in the desktop projects: on the unpaired screen a list of 450 buttons is planted, more than the 400 presses a round once stopped at, with one button beside them in a part that is `inert`; `tabStops` reaches all 450, and the one control it names as missed is that button. Under the cap of 400, planted and put back, it failed in `webkit-desktop` with 399 of the 450 reached, and passed in `chromium-desktop`. The sweep itself, `tabReachesEveryControlOnEveryScreen` of `e2e/parity.spec.ts`, was seen to fail for a control Tab cannot reach, naming the stream's Filter and Select with their row made `inert` in `src/ui/stream/StreamScreen.tsx` and put back; and with 300 rows joined to the History's first page its round reached 608 stops and missed none, in `webkit-desktop` |
+| `aRoundOfTabBegunUnderAFocusedHeadingReachesWhatStandsBeforeIt` | CC-209, in the desktop projects: after the unpaired screen a button, a heading that takes the focus by script alone and a second button are planted, and the heading holds the focus as the survey begins; `tabStops` misses nothing and reached each button once. With the selection not placed for Firefox it fails in `firefox-desktop`, the screen's own controls and the first button named as never reached, and passes in the other desktop projects, which come round |
 | `theWorkersProfileKeepsTheHoldTheseTestsFound` | the fix wave's Task 57, the file's last test: the two tests above that answer under no hold (`anAnswerIsHeldBackAndThenLetGo`, `aSendIsLostAtTheProxyAndNotRefused`) each read the hold that the record of the worker's profile named, set 0, and wrote the record back in a `finally` (`keptHold`, `setHold`, `writeHold`); a page of that profile loaded now reads a record that names the hold the first of them found, or none where it found none. With the put-back taken out it failed in `chromium-desktop` on 2026-11-28, `Expected: null, Received: 0`. Skipped where no test of the file set a hold in its worker |
 
 Each survey is held there to a fault planted for it, so that a helper which
@@ -7025,6 +7037,7 @@ own, held by `src/core/stream/stable.ts` (`StableStream`) and its tests,
   | Test | Holds |
   |---|---|
   | `theRowOfAQuestionThatOnlyHisWordsAnswerSaysSoAndItsReplyOpensTheItemWithTheFieldReady` | the row with its one mark and no mark for its terminal; Reply, Open, Mark read and the menu at its end, none disabled, the menu with Reply first; Reply opens the item with the field holding the focus, and letters typed there are his answer; Escape leaves the field, its text kept; R on the selected row is the row's Reply, the field then holds what he typed, and its Send waits the settle time; the row's own control opens the item with no focus given; a digit, Y and N answer nothing; nothing is written |
+  | `theFilterByKindShowsAQuestionWithNoOptionUnderAskAndNotUnderPoll` | CC-210, with dev-menu's menu, a poll that offers its options, beside the question: the row tagged `ASK` and the menu's `POLL`; the filter's form, opened once, offers `POLL` and then `ASK`, each under its tag; under `POLL` the menu's row stands, the question's does not, and every row shown is tagged `POLL`; under `ASK` alone the question's row stands, the menu's does not, and every row shown is tagged `ASK`; under both, both, and the bar reads `Filtered: POLL, ASK`; the title's count is the same under each; Done and Clear, and the question's row is back; nothing is written |
   | `itsScreenHasTheFieldWhereTheOptionsWouldStandAndSaysItsCountNearTheLimit` | the question as the heading, the line, the empty field and its Send disabled; no option, no box of options, no Reply, no Chat, no sheet, and no other control of the screen disabled; no count at 399, the count at 400, 500 sent, 501 refused with the reason, and the Send, the field and the bar where they stood throughout; the item's menu, every entry to press; a line break refused and kept; his words in the field after another item was in front and after a load; nothing is written |
   | `aSendThatIsCutOrRefusedSaysSoWithHisWordsKeptAndSentAgainHeraTypesItIntoTheSessionsForm` | a call that is cut: `Not sent \u00B7 Send` under the field and on the strip, the text kept, Send live; hera's refusal under the field in her words, by the send key; then Return, which hera takes (202): the strip says `Replied \u00B7 dev-ask` with its Undo and, once hera has typed his words into the session's form and the session has taken them, `Recorded`; the row is gone; three calls, one answer id, one digest, the same text |
 - **A question whose answer was not delivered comes back and says why**
@@ -7243,9 +7256,19 @@ own, held by `src/core/stream/stable.ts` (`StableStream`) and its tests,
   `src/core/item/replyText.ts`): a session's own question, a `page:`
   item that names its call and no question that the page itself asks,
   with an empty list of options, no form and no mark for the terminal.
-  Its kind is `poll` still on the wire and in the filter by kind, which
-  counts it with the polls; a withheld item, whose options are not told,
-  keeps `POLL` until its text is read. hera's card of it says the same
+  Its kind is `poll` still on the wire; a withheld item, whose options
+  are not told, keeps `POLL` until its text is read. To the filter by
+  kind it is a kind of its own since CC-210, `ask`
+  (`filterKind` of `src/core/stream/filter.ts`), named `ASK` after
+  `POLL` in the bar and in the form: `POLL` shows the polls that offer
+  options, and `ASK` the questions that only his words answer. Until
+  then the filter matched the wire's kind, so that `POLL` showed the
+  `ASK` rows too and the form offered no `ASK`. The kind is read off
+  the copy that has the item's text, the one its row is drawn from, so
+  a Positron question is the `POLL` it is tagged until its text is
+  read, and no read is made for the filter's sake; nothing that is
+  counted changes with a filter. The form draws no icon beside `ASK`,
+  the look having none for it. hera's card of it says the same
   since CC-203: the title of its web push and of its Home Assistant
   notification begins `ASK` where it began `POLL`, and the worker shows
   a push's title as she sends it (`src/sw/push.ts`). A Positron
@@ -7268,7 +7291,11 @@ own, held by `src/core/stream/stable.ts` (`StableStream`) and its tests,
   of `test/ui/item.test.ts`, the three lines in
   `test/core/lines.test.ts`, and in a browser by
   `e2e/box-faces.spec.ts`, in chromium-desktop, webkit-desktop, Firefox
-  and webkit-phone, and by `e2e/typed-reply.spec.ts` for the tag. Every
+  and webkit-phone, and by `e2e/typed-reply.spec.ts` for the tag and for
+  the filter (`theFilterByKindShowsAQuestionWithNoOptionUnderAskAndNotUnderPoll`,
+  with the filter's units in `test/core/stream/model.test.ts`,
+  `test/core/stream/tools.test.ts`, `test/ui/keys.test.ts`,
+  `test/ui/stream.test.ts` and `test/core/app/session.test.ts`). Every
   case stands on the fleet's own session, dev-ask
   (`e2e/support/ask.ts`): each item is hera's own, each answer and Reply
   hers to take, and the box is moved between its faces by keys typed
