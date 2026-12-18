@@ -6302,14 +6302,64 @@ C8.30, CC-187), and takes all the answers in one write. The page's side
   `src/ui/keys.ts`); a form with a risky or protected question is
   submitted by his press on the screen alone, and its Submit is drawn in
   the danger's outline.
-- **Its row** offers no option's button, no key and no swipe that
-  answers, and opens the item, as the row of a question of several does
+- **Its row** has no button, no key and no swipe that answers
   (`hasAnswerableQuestion` of `src/core/stream/rowActions.ts`), and says
   no `type an answer` of a step that takes his words. Whatever
   would send such a form one option from elsewhere is refused by the
   flow with `A form of several questions: open it to answer.`, and a
   screen that keeps no form, a chat's pinned panel, draws the step's
   options as words under that line.
+- **Its row's option buttons open the form with the option chosen**
+  (J239, CC-202). Until 2026-12-17 the row listed the options of the
+  form's step in plain words and took no tap on them, by the rule that a
+  row never hides options it cannot press. John, of a poll of
+  `ares-denote`'s that day: "I see buttons when I click on the entry on
+  the right-hand side, but I don't see buttons on the left. Why even show
+  me the names of the options on the left in the inbox pane if they're
+  not going to be clickable?" He chose: "The option names become buttons.
+  A tap opens the form's screen with that option already chosen for its
+  first question; you answer the rest and Submit there."
+  - **Which question** (`formQuestion` of `rowActions.ts`). The one the
+    row reads: the question at the form's step, as the item of that
+    question (`stepItem`), which the form's own screen draws too. Its
+    enabled options are buttons under their own words, four at the most
+    and then More options, which opens the item; a disabled one stays
+    listed in words under its reason. A question that takes several of
+    its options, or only his words, has no button, and its row opens the
+    item as before.
+  - **Not the first question without a kept answer.** The row would then
+    read one question over another's buttons, and each answer he gave on
+    the form's screen beside the list would change a row that stands,
+    which the list turns into a row of what was with its new form at the
+    end (`src/core/stream/stable.ts`). The row does not change by what he
+    has kept: the list stands still.
+  - **Where.** Under the rule of a row's other buttons (`buttonsMayAct`):
+    the device can act on the item, no write of it is on its way or
+    queued, and its host is reachable; and the form is open, or refused
+    and in the stream still, and is not being read again. That is where
+    the form's screen asks the form itself (the bar's `whole`).
+  - **A press sends nothing** (`RowWrites.choose` of
+    `src/core/stream/rowWrites.ts`; `FormAnswers.choose`). Where the
+    list's stillness takes the press, as it takes an answer's (the row's
+    settle time, the later click of a double click, a row drawn anew),
+    the option is kept as that question's answer where the form's screen
+    keeps its answers, in memory alone, in the place of any he had kept
+    for it; a Positron form's goes with its other answers at a purge.
+    Then the item is opened as Open opens it, and its screen asks the
+    first question without an answer, or shows its review. A form's
+    screen that stands beside the list draws again at that question,
+    whose controls wait their settle time. A press that is not taken
+    does nothing.
+  - **Its keys** (`rowKeyChoice`; the stream's key effect `choose`). A
+    digit, Y and N on the selected row choose what the buttons choose,
+    a fifth option and later ones too, whatever the question's risk, as
+    a digit does on the form's screen: nothing is sent. Where the key
+    names no option, it opens the item. A swipe is as it was, and the
+    row's menu holds no option.
+  - **What a reader of the page hears**: `Open the form with 1: Moss
+    green chosen`, and `, recommended` after it for the recommended
+    option (`chooseAction` of `src/core/lines.ts`); never `Answer`. The
+    button shows the option's own words, as any option button of a row.
 - **Offline** Submit is refused with `Offline: answer it when hera is
   reachable.`, and nothing waits in the outbox, whose entry holds one
   option's key.
@@ -6326,7 +6376,14 @@ file (`gateway/tests/fixtures/form_whole.json`); in a browser by
 (`dev-fleet own-call --choice-form`): each question that follows a press
 is timed in the page, from the click to the change of the question's
 words (`timeTheQuestion` of `e2e/support/wholeForm.ts`), and must stand
-within 300 ms. `e2e/form.spec.ts` keeps the form of the router's cards,
+within 300 ms. The row's option buttons (J239) are held by
+`formRows.test.ts`, the form's cases of `rowWrites.test.ts` and
+`test/ui/stream.test.ts`, and `a choice made on the form's row` of
+`formScreen.test.ts`; in a browser by
+`aTapOnAnOptionOfAFormsRowOpensTheFormWithItChosenAndSubmitSendsBothAnswers`
+of `e2e/form-whole.spec.ts`, against the same form with its questions
+the other way about, the one that takes one option first
+(`dev-fleet own-call --choice-last`). `e2e/form.spec.ts` keeps the form of the router's cards,
 which says no questions and is answered a step at a time.
 
 ### An answer hera keeps since J90
