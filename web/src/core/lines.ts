@@ -1993,7 +1993,7 @@ export function rosterDevice(platform: string, state: string, time: string | nul
 // John's word of 2026-12-17 (J238), of the two checkboxes that stood here, `Web push on this device` and `Notify here while this page is open`:
 // "It sounds like it should either be neither selected or one selected, but never both. If that's the case, why isn't it just a drop-down with 3
 // options?" The one setting of this browser's notifications, a choice of three (core/settings/notify.ts): its name, and after `Off` (`off`) its
-// two other choices, each with the line that stands under it whether or not it is the one chosen. None of the six is in Lines.swift.
+// two other choices, each with the line that stands under it whether or not it is the one chosen. None of the seven is in Lines.swift.
 export const notifications = "Notifications";
 
 // The page's own (core/notifyHere.ts; J224): what raises them and when, what it costs, a tab that follows hera's stream while it is hidden
@@ -2008,6 +2008,11 @@ export const notifyAlways = "Always, by web push";
 
 export const notifyAlwaysSays = "hera sends them through this browser's push service (Mozilla's for Firefox, Apple's for Safari, Google's for Chrome), "
   + "encrypted to this browser, even with no Inbox tab open.";
+
+// What that choice costs a tab that is open all the same (CC-206; audit 51, finding 2): hidden, it follows hera's stream as a tab of the page's own
+// does (net/listen.ts), for the count on its title and its icon alone. It stands after `notifyAlwaysSays`, under the same choice, in a browser whose
+// page in the background runs on, which is one that is offered `While an Inbox tab is open`; on iOS and iPadOS, where no page listens, it is left out.
+export const notifyAlwaysTabSays = "An Inbox tab that is open stays connected to hera in the background, to keep its count current.";
 
 // In the choices' place where this browser can be offered neither: it has no notifications, or no service worker to raise them through.
 export const noNotificationsHere = "This browser cannot show the Inbox's notifications.";

@@ -39,6 +39,12 @@
 // `unsupported`, and the choice of web push where its model reads `off`,
 // `on`, `blocked` or `unknown`. `Off` is drawn with either. Each model says
 // it for itself, and nothing here asks what the browser or the device is.
+// So on iOS and iPadOS, where a page in the background is suspended and the
+// model of the page's own reads `unsupported` (core/notifyHere.ts; CC-206),
+// `While an Inbox tab is open` is never drawn and takes no press, in the
+// Home Screen app and in a Safari tab alike; a browser there whose
+// `notify_here` was left on reads `Off`, or `Always` where it holds a
+// subscription, and nothing is written or ended for it.
 // Where web push needs the installed app, the line that says so stands in
 // its choice's place (the design, 10.2); where hera has no push key, her
 // line and what sets it up do (J141: no control he cannot use). And where
@@ -57,6 +63,22 @@
 // view; else, where the browser refuses the permission, the line that says
 // where the permission is, of notifications, or of web push where that is
 // the one choice offered.
+//
+// The line under `Always, by web push` says one thing more in a browser
+// that is offered the page's own (CC-206): that an Inbox tab which is open
+// stays connected to hera in the background for its count, which is what a
+// hidden page does under that choice (`listensHidden`). Where the page's
+// own is not offered, as on iOS, no page listens and the line says nothing
+// of it.
+//
+// A hidden page (`listensHidden`; app/inboxApp.ts, `#listen`). It follows
+// hera's stream while either choice but `Off` holds, in a browser that is
+// offered the page's own: under `While an Inbox tab is open` for its
+// notifications and its count, as it did; and under `Always`, where the
+// browser says as the page goes hidden that it holds a subscription, for
+// the count on its title and its icon alone (CC-204), raising nothing,
+// since the page's own switch is off or, in a browser left with both on,
+// the cards are hera's ("Never both"). Under `Off` nothing listens.
 //
 // A press (`NotifyChooser.choose`). It is called from the press itself, and
 // the browser's permission, where the choice needs it, is asked before
@@ -135,6 +157,14 @@ function pushHolds(push: PushShown | null): boolean {
   return push !== null && (push.view.name === "on" || (push.view.name === "unknown" && push.holding === true));
 }
 
+// Whether a hidden page follows hera's stream, as the head of this file has it. `here` is the view of the page's own, null in a page
+// without that model; `pushed` is the browser's word, asked as the page went hidden, that it holds a subscription hera may send to
+// (`PushModel.holds`). It listens while the page's own are on, and for its count alone where the browser holds a subscription; never
+// where the page's own cannot be offered, which is where a page in the background does not run on.
+export function listensHidden(here: HereView | null, pushed: boolean): boolean {
+  return here !== null && here !== "unsupported" && (here === "on" || pushed);
+}
+
 // The choice that holds, as the head of this file has it: web push wherever the browser holds a subscription, whatever the page's own switch says.
 export function notifyChosen(push: PushShown | null, here: HereView | null): NotifyChoice {
   return pushHolds(push) ? "always" : here === "on" ? "open" : "off";
@@ -152,7 +182,8 @@ export function notifyDrawn(push: PushShown | null, here: HereView | null, choos
   const options: NotifyOption[] = [];
   if (chosen !== null) options.push(option("off", L.off, null, false));
   if (open) options.push(option("open", L.notifyWhileOpen, L.notifyWhileOpenSays, false));
-  if (always) options.push(option("always", L.notifyAlways, L.notifyAlwaysSays, view !== null && view.name === "unknown"));
+  // In a browser that is offered the page's own, a hidden tab listens under this choice too, for its count: its line says so.
+  if (always) options.push(option("always", L.notifyAlways, open ? L.notifyAlwaysSays + " " + L.notifyAlwaysTabSays : L.notifyAlwaysSays, view !== null && view.name === "unknown"));
   const install = view !== null && view.name === "needsInstall" ? L.installToTurnPushOn : null;
   const serverOff = view !== null && view.name === "serverOff";
   return {

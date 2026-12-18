@@ -409,7 +409,9 @@ describe("the block of this browser's notifications (J238; 10.2)", () => {
   const ON: PushView = { name: "on", host: "web.push.apple.com", state: "ok" };
   const source = readText("src/ui/settings/Notifications.tsx"), screen = readText("src/ui/settings/SettingsScreen.tsx");
   const OPEN_SAYS = "The page raises them itself while a tab of it is open and you are looking elsewhere. That tab stays connected to hera in the background, and no notification leaves this device.";
-  const ALWAYS_SAYS = "hera sends them through this browser's push service (Mozilla's for Firefox, Apple's for Safari, Google's for Chrome), encrypted to this browser, even with no Inbox tab open.";
+  // Under web push, in a browser that is offered the page's own beside it: what the choice is, and that a tab which is open listens for its count (CC-206).
+  const ALWAYS_SAYS = "hera sends them through this browser's push service (Mozilla's for Firefox, Apple's for Safari, Google's for Chrome), encrypted to this browser, even with no Inbox tab open."
+    + " An Inbox tab that is open stays connected to hera in the background, to keep its count current.";
 
   // What is read of a push model of `view`, at rest, with the keys of `over` in place of its own.
   const shown = (view: PushView, over: Partial<PushShown> = {}): PushShown => ({ view, line: null, busy: false, holding: view.name === "on", ...over });

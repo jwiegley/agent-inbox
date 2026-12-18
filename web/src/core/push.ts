@@ -75,8 +75,8 @@
 // One act at a time: `busy` is true while an open or an act runs, and a
 // call made meanwhile does nothing. A call of the port that rejects ends the
 // act where it stands and is handed to `onFault`, but for the question of
-// the browser's subscription, above; no method of the model
-// rejects. Every cell is set guarded: what a listener throws is handed to
+// the browser's subscription, above and under `holds()` below; no method of
+// the model rejects. Every cell is set guarded: what a listener throws is handed to
 // `onFault` too, and stops nothing.
 //
 // What the browser holds (J238). Settings draws one choice of three, of
@@ -90,9 +90,26 @@
 //   browser all the same, where the model has not learned it yet, so that
 //   Settings draws the choice that holds while hera is not heard.
 // - `holds()`: the same, asked of the browser at that moment, for the page
-//   that is about to raise a notification of its own. It says no where push
-//   is not offered here, and where hera said that web push is not set up on
-//   her (`serverOff`): she sends nothing then, whatever the browser holds.
+//   that is about to raise a notification of its own, and for a page that
+//   goes hidden (app/inboxApp.ts, `#listen`). It says no where push is not
+//   offered here, and where hera said that web push is not set up on her
+//   (`serverOff`): she sends nothing then, whatever the browser holds.
+//
+//   A browser that rejects THIS question is not thereby one where web push
+//   cannot be had (CC-206; audit 51, finding 5). The question is asked
+//   before every notification the page raises and at every hiding, far
+//   oftener than an open's, and with no act of his behind it: one rejection
+//   of the many, whatever made the browser answer so that once, would have
+//   taken the choice of web push out of Settings until the page was loaded
+//   again, with a subscription still held. So the
+//   answer is no for that one question and nothing else changes: the view,
+//   what the model has learned (`holding`) and whether push is offered stand
+//   as they were, and the next question is asked of the browser as if this
+//   one had not been. The page then raises that one notification of its
+//   own, beside the card hera may send for the same item where the browser
+//   does hold a subscription: a row said twice, once, is the lesser fault
+//   beside a row said by nobody. Only an open's question, and the one of an
+//   act that follows hera's answer, marks the browser as above.
 import type { AnswerFlow, CallResult } from "./item/answerFlow";
 import { deletePushSubscription, pushState, pushTest, putPushSubscription } from "./net/endpoints";
 import { Cell } from "./observe";
@@ -252,13 +269,22 @@ export class PushModel {
 
   // Whether this browser holds a subscription that hera may send to, asked
   // of the browser now, as the head of this file has it. It waits for no act
-  // and changes nothing but what the model has learned (`holding`); a
-  // browser that rejects the question is one where web push cannot be had,
-  // as at an open (`#mine`). It never rejects.
+  // and changes nothing but what the model has learned (`holding`). It never
+  // rejects: a question the browser rejects is answered no, for this one
+  // question, and marks nothing, unlike an open's (`#mine`). So the page
+  // that asked raises its notification, which may stand beside hera's card
+  // where the browser holds a subscription after all: a possible double
+  // beats silence. Nothing is handed to `onFault` for it, as for an open's.
   async holds(): Promise<boolean> {
     if (!this.#offered || this.view.get().name === "serverOff") return false;
-    const mine = await this.#mine();
-    return mine !== null && mine !== undefined;
+    let mine: BrowserSubscription | null;
+    try {
+      mine = await this.#deps.port.current();
+    } catch {
+      return false;
+    }
+    this.#set(this.holding, mine !== null);
+    return mine !== null;
   }
 
   // Whether an open or an act may begin: push is offered here, and none runs.
@@ -314,10 +340,11 @@ export class PushModel {
     return null;
   }
 
-  // The browser's subscription, null where it holds none. Undefined where
-  // the browser rejects the question: web push cannot be had there, as the
-  // head of this file has it, so push is offered no more, the view is
-  // `unsupported`, and nothing is told as a fault.
+  // The browser's subscription, null where it holds none, as an open or an
+  // act asks it. Undefined where the browser rejects the question: web push
+  // cannot be had there, as the head of this file has it, so push is offered
+  // no more, the view is `unsupported`, and nothing is told as a fault.
+  // `holds` asks the browser by itself and marks nothing.
   async #mine(): Promise<BrowserSubscription | null | undefined> {
     let mine: BrowserSubscription | null;
     try {

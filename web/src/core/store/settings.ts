@@ -56,13 +56,17 @@ export interface Settings {
   // one line or several; null while he has written none, when the build's own
   // is sent (WHY_TEXT of stream/glance.ts), whatever a later build makes of it.
   why_question: string | null;
-  // `Notify here while this page is open` (John, 2026-12-14, J224: "when
-  // that page is loaded and running in Firefox, I will receive
-  // notifications about new inbox entries when they appear"): whether a
-  // page of this browser raises a notification for each new row of the
-  // Inbox while he is not looking at it (core/notifyHere.ts). Off until he
-  // turns it on, in each browser by itself. A boolean and nothing else:
-  // nothing of a notification is ever kept.
+  // `While an Inbox tab is open`, one of the three choices of Settings'
+  // `Notifications` (J238, 2026-12-17; core/settings/notify.ts), which until
+  // then was a checkbox of its own, `Notify here while this page is open`
+  // (John, 2026-12-14, J224: "when that page is loaded and running in
+  // Firefox, I will receive notifications about new inbox entries when they
+  // appear"): whether a page of this browser raises a notification for each
+  // new row of the Inbox while he is not looking at it (core/notifyHere.ts).
+  // Off until he chooses it, in each browser by itself, and set off again
+  // where he chooses `Always, by web push` or `Off`. A boolean and nothing
+  // else: nothing of a notification is ever kept, and the choice of web push
+  // is no key of this record, being the browser's own subscription.
   notify_here: boolean;
 }
 

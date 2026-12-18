@@ -300,6 +300,8 @@ const constants: [string, string][] = [
   ["notifyWhileOpenSays", "The page raises them itself while a tab of it is open and you are looking elsewhere. That tab stays connected to hera in the background, and no notification leaves this device."],
   ["notifyAlways", "Always, by web push"],
   ["notifyAlwaysSays", "hera sends them through this browser's push service (Mozilla's for Firefox, Apple's for Safari, Google's for Chrome), encrypted to this browser, even with no Inbox tab open."],
+  // CC-206 (audit 51, finding 2): what stands after it under the same choice, in a browser whose hidden tab listens for its count.
+  ["notifyAlwaysTabSays", "An Inbox tab that is open stays connected to hera in the background, to keep its count current."],
   ["noNotificationsHere", "This browser cannot show the Inbox's notifications."],
   ["whyQuestion", "Why question"],
   ["whyQuestionSays", "What the Why link sends a paused or blocked Pi session, from the fleet's summary. For this device only; left empty, it is the default again."],

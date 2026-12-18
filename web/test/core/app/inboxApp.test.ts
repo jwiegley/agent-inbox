@@ -34,6 +34,7 @@ import type { SyncChange } from "../../../src/core/net/sync";
 import type { HerePort } from "../../../src/core/notifyHere";
 import type { PushPort } from "../../../src/core/push";
 import { autoApproveDrawn } from "../../../src/core/settings/autoApprove";
+import { notifyDrawn } from "../../../src/core/settings/notify";
 import { chainBroken, chainRewound, newDevice, stranger } from "../../../src/core/security/alarms";
 import { START } from "../../../src/core/security/audit";
 import { SecurityState } from "../../../src/core/security/state";
@@ -416,7 +417,7 @@ describe("the start (7.3, 7.4)", () => {
     await pairedAs(DEVICE, await testKey());
     await new SettingsStore(db).write({ ...DEFAULT_SETTINGS, quick_replies: [], notify_here: true });
     const raised: { title: string; body: string; tag: string; data: unknown }[] = [];
-    const herePort: HerePort = { supported: true, known: Promise.resolve(), permission: () => "granted", requestPermission: async () => "granted", looking: () => false, watch: () => () => undefined,
+    const herePort: HerePort = { supported: true, known: Promise.resolve(), ios: false, permission: () => "granted", requestPermission: async () => "granted", looking: () => false, watch: () => () => undefined,
       show: async (card) => void raised.push(card), closeWhere: async () => undefined };
     f.on("GET", "/v1/sync", ONE_ITEM());
     const app = makeApp({ herePort });
@@ -456,7 +457,7 @@ describe("the start (7.3, 7.4)", () => {
     await pairedAs(DEVICE, await testKey());
     await new SettingsStore(db).write({ ...DEFAULT_SETTINGS, quick_replies: [], notify_here: true });
     const raised: string[] = [];
-    const herePort: HerePort = { supported: true, known: Promise.resolve(), permission: () => "granted", requestPermission: async () => "granted", looking: () => false, watch: () => () => undefined,
+    const herePort: HerePort = { supported: true, known: Promise.resolve(), ios: false, permission: () => "granted", requestPermission: async () => "granted", looking: () => false, watch: () => () => undefined,
       show: async (card) => void raised.push(card.tag), closeWhere: async () => undefined };
     const KEY = "B" + "A".repeat(86), ENDPOINT = "http://127.0.0.1:7446/push/tok";
     let mine: { endpoint: string; p256dh: string; auth: string; serverKey: string } | null = { endpoint: ENDPOINT, p256dh: "p".repeat(87), auth: "a".repeat(22), serverKey: KEY };
@@ -498,7 +499,7 @@ describe("the start (7.3, 7.4)", () => {
     function browser(): { port: HerePort; standing: Map<string, unknown>; raised: string[]; permit: (state: "default" | "granted" | "denied") => void } {
       const standing = new Map<string, unknown>(), raised: string[] = [];
       let permission: "default" | "granted" | "denied" = "granted";
-      const port: HerePort = { supported: true, known: Promise.resolve(), permission: () => permission, requestPermission: async () => permission, looking: () => false, watch: () => () => undefined,
+      const port: HerePort = { supported: true, known: Promise.resolve(), ios: false, permission: () => permission, requestPermission: async () => permission, looking: () => false, watch: () => () => undefined,
         show: async (card) => {
           raised.push(card.tag);
           standing.set(card.tag, card);
@@ -916,6 +917,271 @@ describe("the start (7.3, 7.4)", () => {
         await clock.advance(1);
         expect(since(), String(refused.status)).toHaveLength(10);
         expect([here.raised, app.phase.get(), app.syncState.get(), app.session.get()?.notify?.view.get(), faults], String(refused.status)).toEqual([[], "paired", { name: "hidden" }, "on", []]);
+      }
+    });
+
+    // CC-206 (audit 51, finding 2). The count of a hidden tab (CC-204) stood on the listener, and the listener on `notify_here`; choosing
+    // `Always, by web push` turns `notify_here` off, so under that choice nothing listened, and the title and the tab's icon carried the
+    // number of the hiding: John's report of 2026-12-17 again ("there was no badge on the Inbox tab, but when I clicked the tab, it
+    // immediately showed one entry"). A hidden page listens while either choice but `Off` holds: under web push, where the browser says
+    // as the page goes hidden that it holds a subscription, for its count alone. It raises no card of its own (J238's never-both).
+    describe("and one whose choice is web push listens for its count alone (CC-206)", () => {
+      const KEY = "B" + "A".repeat(86), ENDPOINT = "http://127.0.0.1:7446/push/tok";
+      const SUB = { endpoint: ENDPOINT, p256dh: "p".repeat(87), auth: "a".repeat(22), serverKey: KEY };
+      const HERS: Answer = { status: 200, json: { vapid_public_key: KEY, subscription: { host: "127.0.0.1", endpoint_sha256: sha256Hex(ENDPOINT), created_at: "2026-11-07T22:20:10.000Z",
+        last_ok_at: null, state: "ok" } } };
+      const NO_ROW: Answer = { status: 200, json: { vapid_public_key: KEY, subscription: null } };
+      type Held = typeof SUB | null;
+      // The browser's side of web push, as a test writes it: what it holds, how often it was asked, what its next answer rejects with, and
+      // a gate a test may put before its next answer, which is then of what the browser held as it was asked.
+      function pushBrowser(mine: Held): { port: PushPort; says: { mine: Held; asked: number; fails: Error | null; waits: Promise<void> | null } } {
+        const says: { mine: Held; asked: number; fails: Error | null; waits: Promise<void> | null } = { mine, asked: 0, fails: null, waits: null };
+        const port: PushPort = { supported: true, ios: false, standalone: false, permission: () => "granted", requestPermission: async () => "granted",
+          current: async () => {
+            says.asked += 1;
+            const failed = says.fails, waits = says.waits, held = says.mine;
+            says.fails = null;
+            says.waits = null;
+            if (waits !== null) await waits;
+            if (failed !== null) throw failed;
+            return held;
+          },
+          subscribe: async () => { throw new Error("no test here subscribes"); },
+          unsubscribe: async () => { says.mine = null; }, closeCards: async () => {} };
+        return { port, says };
+      }
+      // The page paired, `notify_here` as `on`, started shown and live on the one poll, its push opened by that sync on what the browser holds.
+      async function liveUnder(here: HerePort, on: boolean, push: ReturnType<typeof pushBrowser>): Promise<InboxApp> {
+        await pairedAs(DEVICE, await testKey());
+        await new SettingsStore(db).write({ ...DEFAULT_SETTINGS, quick_replies: [], notify_here: on });
+        f.on("GET", "/v1/push", push.says.mine === null ? NO_ROW : HERS);
+        f.on("PUT", "/v1/push/subscription", HERS);
+        f.on("GET", "/v1/sync", ONE_ITEM());
+        const app = makeApp({ herePort: here, pushPort: push.port });
+        await app.start(true);
+        await settle();
+        expect([app.syncState.get(), app.push.get()?.view.get().name, app.session.get()?.notify?.view.get()]).toEqual([{ name: "live" }, push.says.mine === null ? "off" : "on", on ? "on" : "off"]);
+        return app;
+      }
+      // The streams hera was asked for, the engine's and the listener's, in order.
+      const streamsAsked = (): string[] => asked().filter((call) => call.startsWith("/v1/stream?"));
+      // What the title and the tab's icon are given, as the root asks core for it.
+      const titled = (app: InboxApp): unknown[] => {
+        const session = app.session.get()!;
+        return [session.hiddenListed.get(), session.stream.view.get().listed, carried(true, session.shownCounts.get(), listedCarried(session.hiddenListed.get(), session.stream.view.get().listed), false)];
+      };
+
+      it("itListensThoughThePagesOwnAreOffAndItsTitleCountsWhatComesAndItRaisesNothing", async () => {
+        const here = browser(), push = pushBrowser(SUB);
+        const app = await liveUnder(here.port, false, push);
+        const asks = push.says.asked;
+        app.setVisible(false);
+        await settle();
+        // The browser was asked, once, as the page went hidden, and holds a subscription: one stream more, from the cursor.
+        expect([push.says.asked - asks, streamsAsked()]).toEqual([1, ["/v1/stream?after=1001", "/v1/stream?after=1001"]]);
+        expect([streams[0]!.cancelled, streams[1]!.cancelled, app.syncState.get()]).toEqual([true, false, { name: "hidden" }]);
+        expect(titled(app)).toEqual([null, 1, { title: "(1) Inbox", icon: 1 }]);
+        // A question arrives while the tab is in the background, live, its stream's replay over: the count rises, and no card is the page's.
+        streams[1]!.push(COUNTS_FRAME + sseOf(itemEvent(1002, "prose-yesno")));
+        await settle();
+        expect([titled(app), here.raised, [...here.standing.keys()], app.session.get()?.notify?.view.get()]).toEqual([[2, 1, { title: "(2) Inbox", icon: 2 }], [], [], "off"]);
+        // It is answered elsewhere: the count falls. Another comes: it rises. Nothing of it is the page's to raise.
+        streams[1]!.push(sseOf(itemEvent(1003, "prose-yesno", { stream: null, state: "answered" })));
+        await settle();
+        expect(titled(app)).toEqual([1, 1, { title: "(1) Inbox", icon: 1 }]);
+        streams[1]!.push(sseOf(itemEvent(1004, "clio-notice")));
+        await settle();
+        expect([titled(app), here.raised]).toEqual([[2, 1, { title: "(2) Inbox", icon: 2 }], []]);
+        // Shown again: the listening ends, the engine's sync brings the rows, and the number is the list's own.
+        f.on("GET", "/v1/sync", page({ events: [itemEvent(1002, "prose-yesno"), itemEvent(1003, "prose-yesno", { stream: null, state: "answered" }), itemEvent(1004, "clio-notice")],
+          next: 1004, head: 1004 }));
+        app.setVisible(true);
+        await settle();
+        expect([streams[1]!.cancelled, app.syncState.get(), titled(app), here.raised, faults]).toEqual([true, { name: "live" }, [null, 2, { title: "(2) Inbox", icon: 2 }], [], []]);
+        // Nothing was written for it: the switch is off, as the choice of web push left it.
+        expect([(await new SettingsStore(db).read())?.notify_here, push.says.mine !== null]).toEqual([false, true]);
+      });
+
+      it("underOffNothingListensThoughTheBrowserIsAskedAndHeraIsAskedNothing", async () => {
+        const here = browser(), push = pushBrowser(null);
+        const app = await liveUnder(here.port, false, push);
+        const asks = push.says.asked, calls = asked().length;
+        app.setVisible(false);
+        await settle();
+        await clock.advance(120_000);
+        // The browser said that it holds none: no stream, no timer, and the one report of his leaving.
+        expect([push.says.asked - asks, asked().slice(calls), streams.length, clock.pending, titled(app)]).toEqual([1, ["/v1/presence?"], 1, 0, [null, 1, { title: "(1) Inbox", icon: 1 }]]);
+        // The switch turned on and off again in another tab, in the middle of this hiding: a page that does not listen begins nothing
+        // then, whatever the browser holds, so the browser is not asked.
+        const session = app.session.get()!;
+        await session.saveSettings({ ...session.settings.get(), notify_here: true });
+        await session.saveSettings({ ...session.settings.get(), notify_here: false });
+        await settle();
+        expect([push.says.asked - asks, streams.length, session.notify?.view.get()]).toEqual([1, 1, "off"]);
+        // And at each hiding it is asked anew: a subscription made since, in another tab, is found at the next.
+        app.setVisible(true);
+        await settle();
+        push.says.mine = SUB;
+        app.setVisible(false);
+        await settle();
+        expect([push.says.asked - asks, streamsAsked().length, streams.at(-1)!.cancelled]).toEqual([2, 3, false]);
+      });
+
+      // A browser that was left with both on: it listens as one whose own are on, at once and with nothing asked for that, and counts; and
+      // the card of a row that comes is hera's, the notifier having asked the browser before it would raise.
+      it("aBrowserLeftWithBothOnListensAndCountsAndRaisesNothing", async () => {
+        const here = browser(), push = pushBrowser(SUB);
+        const app = await liveUnder(here.port, true, push);
+        const asks = push.says.asked;
+        app.setVisible(false);
+        await settle();
+        expect([streamsAsked().length, streams[1]!.cancelled, push.says.asked - asks]).toEqual([2, false, 0]);
+        streams[1]!.push(COUNTS_FRAME + sseOf(itemEvent(1002, "prose-yesno")));
+        await settle();
+        expect([titled(app), here.raised, push.says.asked - asks]).toEqual([[2, 1, { title: "(2) Inbox", icon: 2 }], [], 1]);
+      });
+
+      it("aPageThatOpensHiddenListensFromItsCachesCursorOnceTheBrowserHasSaidThatItHoldsOne", async () => {
+        await pairedAs(DEVICE, await testKey());
+        await plantCache(T0 - 60_000);
+        const here = browser(), push = pushBrowser(SUB);
+        const app = makeApp({ herePort: here.port, pushPort: push.port });
+        await app.start(false);
+        await settle();
+        // No sync, and nothing asked of hera for web push: the browser alone was asked.
+        expect([app.syncState.get(), asked(), push.says.asked, app.push.get()?.view.get().name]).toEqual([{ name: "hidden" }, ["/v1/stream?after=1001"], 1, "off"]);
+        streams[0]!.push(COUNTS_FRAME + sseOf(itemEvent(1002, "prose-yesno")));
+        await settle();
+        expect([titled(app), here.raised]).toEqual([[2, 1, { title: "(2) Inbox", icon: 2 }], []]);
+      });
+
+      it("anAnswerThatComesOnceThePageIsShownAgainBeginsNothing", async () => {
+        const here = browser(), push = pushBrowser(SUB);
+        const app = await liveUnder(here.port, false, push);
+        let answer: () => void = () => undefined;
+        push.says.waits = new Promise<void>((resolve) => { answer = resolve; });
+        app.setVisible(false);
+        await settle();
+        expect(streamsAsked()).toHaveLength(1);
+        // He comes back before the browser has answered: the engine's own sync and stream say everything from here.
+        app.setVisible(true);
+        await settle();
+        const open = streamsAsked().length;
+        answer();
+        await settle();
+        await clock.advance(5_000);
+        expect([streamsAsked().length, app.syncState.get(), streams.filter((body) => !body.cancelled).length, faults]).toEqual([open, { name: "live" }, 1, []]);
+        // And an answer that a later hiding's own has overtaken: asked while the browser held a subscription, which another tab ended
+        // before the page was hidden again. This hiding's answer is no, and the late yes of the hiding before it begins nothing.
+        push.says.waits = new Promise<void>((resolve) => { answer = resolve; });
+        app.setVisible(false);
+        await settle();
+        app.setVisible(true);
+        await settle();
+        const shown = streamsAsked().length, asks = push.says.asked;
+        push.says.mine = null;
+        app.setVisible(false);
+        await settle();
+        expect([push.says.asked - asks, streamsAsked().length - shown]).toEqual([1, 0]);
+        answer();
+        await settle();
+        await clock.advance(5_000);
+        expect([streamsAsked().length - shown, streams.filter((body) => !body.cancelled).length, app.syncState.get(), faults]).toEqual([0, 0, { name: "hidden" }, []]);
+      });
+
+      // The choice is moved in another tab while this one is hidden and listens: the settings' record tells it, and it asks the browser
+      // before it would give its stream up.
+      it("aChoiceMovedInAnotherTabWhileItListensIsFollowedByWhatTheBrowserThenHolds", async () => {
+        // From the page's own to web push: the subscription is made first, the switch turned off after it. It listens on, for its count.
+        const here = browser(), push = pushBrowser(null);
+        const app = await liveUnder(here.port, true, push);
+        const session = app.session.get()!;
+        app.setVisible(false);
+        await settle();
+        expect([streamsAsked().length, streams[1]!.cancelled]).toEqual([2, false]);
+        push.says.mine = SUB;
+        await session.saveSettings({ ...session.settings.get(), notify_here: false });
+        await settle();
+        expect([session.notify?.view.get(), streams[1]!.cancelled, streamsAsked().length]).toEqual(["off", false, 2]);
+        streams[1]!.push(COUNTS_FRAME + sseOf(itemEvent(1002, "prose-yesno")));
+        await settle();
+        expect([titled(app), here.raised]).toEqual([[2, 1, { title: "(2) Inbox", icon: 2 }], []]);
+        // From the page's own to Off: the browser holds none, and the stream is given up.
+        await setUp();
+        const other = browser(), none = pushBrowser(null);
+        const second = await liveUnder(other.port, true, none);
+        second.setVisible(false);
+        await settle();
+        expect(streams[1]!.cancelled).toBe(false);
+        await second.session.get()!.saveSettings({ ...second.session.get()!.settings.get(), notify_here: false });
+        await settle();
+        await clock.advance(60_000);
+        expect([streams[1]!.cancelled, streamsAsked().length, clock.pending]).toEqual([true, 2, 0]);
+      });
+
+      // Audit 51, finding 5: the question is asked before every card the page raises and at every hiding. One rejection of it marked
+      // web push `unsupported` until the page was loaded again. Now it is no for that one question: the page raises that one card, since
+      // a possible double beats silence, and the next card, the next hiding and Settings are as they were.
+      it("aQuestionTheBrowserRejectsOnceIsNoForThatOnceAndWebPushStandsAsItWas", async () => {
+        const here = browser(), push = pushBrowser(SUB);
+        const app = await liveUnder(here.port, true, push);
+        const session = app.session.get()!, model = app.push.get()!;
+        const came = decodeItem(parseJson(fixture("prose-yesno"))), notice = decodeItem(parseJson(fixture("clio-notice")));
+        // The question of this one row is rejected: the page raises its own card for it.
+        push.says.fails = new Error("Error retrieving push subscription.");
+        streams[0]!.push(sseOf(itemEvent(1002, "prose-yesno")));
+        await settle();
+        expect([here.raised, model.view.get().name, model.holding.get(), faults]).toEqual([[came.tag], "on", true, []]);
+        // The later notification is hera's again: the browser is asked, holds one, and the page raises nothing.
+        streams[0]!.push(sseOf(itemEvent(1003, "clio-notice")));
+        await settle();
+        expect([here.raised, session.stream.listedItems.map((item) => item.tag).includes(notice.tag)]).toEqual([[came.tag], true]);
+        // Settings offers web push still, chosen, and an open of it reads hera as ever.
+        await app.openPush();
+        const drawn = notifyDrawn({ view: model.view.get(), line: model.line.get(), busy: model.busy.get(), holding: model.holding.get() }, session.notify!.view.get(), false)!;
+        expect([drawn.chosen, drawn.options.map((option) => [option.choice, option.disabled]), drawn.none]).toEqual(["always", [["off", false], ["open", false], ["always", false]], null]);
+        // A hiding whose question is rejected listens all the same here, the page's own being on; with them off, it does not for that
+        // hiding, and does at the next.
+        await session.saveSettings({ ...session.settings.get(), notify_here: false });
+        await settle();
+        const before = streamsAsked().length;
+        push.says.fails = new Error("Error retrieving push subscription.");
+        app.setVisible(false);
+        await settle();
+        expect([streamsAsked().length - before, model.view.get().name]).toEqual([0, "on"]);
+        f.on("GET", "/v1/sync", page({ events: [], next: 1003, head: 1003 }));
+        app.setVisible(true);
+        await settle();
+        app.setVisible(false);
+        await settle();
+        expect([streamsAsked().length - before, streams.at(-1)!.cancelled, model.view.get().name]).toEqual([2, false, "on"]);
+      });
+
+      // Audit 51, finding 1, at the app: on iOS and iPadOS a page in the background is suspended, so nothing listens there, under either
+      // choice, and the browser is not asked for it.
+      it("onIosNothingListensUnderEitherChoice", async () => {
+        for (const on of [true, false]) {
+          await setUp();
+          const here = browser(), push = pushBrowser(SUB);
+          const app = await liveUnderIos({ ...here.port, ios: true }, on, { ...push.port, ios: true, standalone: true });
+          const asks = push.says.asked;
+          app.setVisible(false);
+          await settle();
+          await clock.advance(120_000);
+          expect([app.session.get()?.notify?.view.get(), streamsAsked().length, push.says.asked - asks, clock.pending, here.raised], String(on)).toEqual(["unsupported", 1, 0, 0, []]);
+        }
+      });
+      async function liveUnderIos(here: HerePort, on: boolean, port: PushPort): Promise<InboxApp> {
+        await pairedAs(DEVICE, await testKey());
+        await new SettingsStore(db).write({ ...DEFAULT_SETTINGS, quick_replies: [], notify_here: on });
+        f.on("GET", "/v1/push", HERS);
+        f.on("PUT", "/v1/push/subscription", HERS);
+        f.on("GET", "/v1/sync", ONE_ITEM());
+        const app = makeApp({ herePort: here, pushPort: port });
+        await app.start(true);
+        await settle();
+        expect([app.syncState.get(), app.push.get()?.view.get().name]).toEqual([{ name: "live" }, "on"]);
+        return app;
       }
     });
   });

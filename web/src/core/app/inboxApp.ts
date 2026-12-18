@@ -91,8 +91,9 @@ import { Cell } from "../observe";
 import type { ChannelPort, LockPort } from "../ports";
 import { PushModel } from "../push";
 import { AutoApproveModel } from "../settings/autoApprove";
+import { listensHidden } from "../settings/notify";
 import type { PushPort } from "../push";
-import type { HerePort } from "../notifyHere";
+import type { HerePort, HereView } from "../notifyHere";
 import type { DeviceAlarm } from "../security/alarms";
 import { Journal } from "../security/journal";
 import { SecurityState } from "../security/state";
@@ -301,9 +302,12 @@ interface InForce {
   readonly client: GatewayClient;
   readonly cache: PairingCache;
   readonly engine: SyncEngine;
-  // What a hidden page follows the stream by while its own notifications are on (net/listen.ts; J224); null where the page was handed no
-  // port for them.
+  // What a hidden page follows the stream by while its own notifications are on, or the browser holds a subscription of web push
+  // (net/listen.ts; J224; CC-206); null where the page was handed no port for its own.
   readonly listener: StreamListener | null;
+  // This pairing's model of web push, which a page that goes hidden asks whether the browser holds a subscription (`#listen`); null where
+  // the page was handed no push port.
+  readonly push: PushModel | null;
   // What the stream's and the item's screens stand on (app/session.ts).
   readonly session: InboxSession;
   // The device's three checks for this pairing (security/watch.ts).
@@ -398,6 +402,8 @@ export class InboxApp {
   readonly #looks = new Set<AbortController>();
   // The page is being unloaded, as it was last told (`leaving`): it looks at nothing more.
   #leaving = false;
+  // Counts the times it was set whether a hidden page listens (`#listen`): what the browser answers a question of an earlier time is dropped.
+  #listenAsked = 0;
   // The last change of what is in force, settled or on its way: the next one begins after it.
   #changes: Promise<void> = Promise.resolve();
   // True from a pairing's beforeCommit until its commit has been made or
@@ -532,8 +538,8 @@ export class InboxApp {
     // The session first, so that a change the engine reports as it starts finds the page visible.
     this.#inForce?.session.setVisible(visible);
     this.#inForce?.engine.setVisible(visible);
-    // A page that is hidden, the engine's stream given up, listens where its own notifications are on: begun as it goes hidden, by a
-    // page that was shown until now, and at no other moment of its hiding.
+    // A page that is hidden, the engine's stream given up, listens where its own notifications are on, or the browser holds a subscription
+    // of web push: begun as it goes hidden, by a page that was shown until now, and at no other moment of its hiding.
     if (!visible && this.#inForce !== null) this.#listen(this.#inForce, was);
     if (visible && this.#inForce === null) void this.#follow();
     if (visible && this.phase.get() !== "starting") void this.pairing.resume();
@@ -547,12 +553,32 @@ export class InboxApp {
   // browser's permission granted, each read again here, so that a
   // permission withdrawn in the browser since his press is found as the
   // page goes hidden, and not only at the press. A page that is shown, one
-  // whose switch is off, and one the browser refuses never listen: for them
-  // hidden is what it always was, and nothing is asked of hera. The
+  // whose choice is `Off`, and one the browser refuses never listen: for
+  // them hidden is what it always was, and nothing is asked of hera. The
   // listening is ended before the engine begins again, and begun after the
   // engine has given its stream up, so the two never run together. The
   // session is told when one ends (`peekEnded`): here, and where one ends
   // by what it threw, with the page still hidden (the listener's `onFault`).
+  //
+  // Under `Always, by web push` it listens too, for its count alone
+  // (CC-206; audit 51, finding 2: with that choice `notify_here` is off, so
+  // nothing listened, and the title and the tab's icon carried the number
+  // of the hiding, John's report of 2026-12-17 again). Where the page's own
+  // are not on but can be offered, the browser is asked whether it holds a
+  // subscription hera may send to (`PushModel.holds`), at that moment and
+  // by no memory of this page's, since another tab may have made or ended
+  // it; the listening is as the answer says (`listensHidden` of
+  // core/settings/notify.ts). A listener that runs goes on until the answer
+  // has come, and the answer of a question that a later call has overtaken
+  // (`#listenAsked`) is dropped, so a page that was shown meanwhile begins
+  // nothing. Such a page raises nothing of its own: its switch is off, or,
+  // in a browser left with both on, the notifier asks the browser before it
+  // raises and leaves the card to hera (notifyHere.ts, "Never both"). What
+  // the listener brings is counted by the session as under the page's own
+  // (`InboxSession.hiddenListed`). A subscription that another tab ends
+  // while this page is hidden and listens for its count is not heard of
+  // here, no setting having changed: the page listens on, for a count and
+  // nothing else, until it is shown, and asks again at its next hiding.
   //
   // A listening begins only where `mayBegin` says so: as the page goes
   // hidden, and as a page opens hidden. Never in the middle of a hiding, as
@@ -563,14 +589,33 @@ export class InboxApp {
   // review of 2026-12-15). Such a page listens from its next hiding. One
   // that listens goes on, and is ended as soon as it may listen no longer.
   #listen(inForce: InForce, mayBegin: boolean): void {
-    const { listener, session } = inForce;
+    const { listener, session, push } = inForce;
     if (listener === null) return;
-    let on = false;
+    // Whatever was asked of the browser before this call is overtaken by it.
+    const asked = ++this.#listenAsked;
+    let here: HereView | null = null;
     if (!this.#visible && !this.#leaving && !this.#closed) {
       const notify = session.notify;
       this.#guarded(() => notify?.look(), (error) => this.#tell(error));
-      on = notify !== null && notify.view.get() === "on";
+      here = notify === null ? null : notify.view.get();
     }
+    // Settled here, with nothing asked: the page's own are on; or nothing the browser could say would make it listen, in this browser or
+    // at this moment, a page that does not listen and may not begin.
+    const sure = listensHidden(here, false), might = listensHidden(here, true) && (mayBegin || listener.listening);
+    if (sure || !might || push === null) return this.#listening(inForce, sure, mayBegin);
+    // Else it listens only where the browser holds a subscription of web push, for its count: the browser is asked now.
+    void push.holds().then((pushed) => {
+      // The answer of a question that nothing has overtaken, for the pairing still in force, in a page still hidden and not on its way out.
+      const stands = this.#inForce === inForce && this.#listenAsked === asked && !this.#visible && !this.#leaving && !this.#closed;
+      if (stands) this.#guarded(() => this.#listening(inForce, listensHidden(here, pushed), mayBegin), (error) => this.#tell(error));
+    });
+  }
+
+  // Has the hidden page's listener of `inForce` listen, or not (`on`), as `#listen` found it: one that listens goes on, one that does not
+  // begins only where `mayBegin`, and one that may listen no longer is ended, and the session told.
+  #listening(inForce: InForce, on: boolean, mayBegin: boolean): void {
+    const { listener, session } = inForce;
+    if (listener === null) return;
     if (on) {
       if (listener.listening || !mayBegin) return;
       // Told as the listening begins, not as each of its streams does: only its first stream's replay raises nothing.
@@ -951,7 +996,7 @@ export class InboxApp {
       onDigestMismatch: this.#fn.onDigestMismatch,
       onFault: (kind, error) => this.#fn.onFault(kind, error, "sync"),
     });
-    // A hidden page's listener, where the page raises its own notifications: over the pairing's client, which signs its request as any read
+    // A hidden page's listener, in a page that was handed a port for its own notifications: over the pairing's client, which signs its request as any read
     // of the device's, and from the cursor the cache holds as it starts. It hands the session each item it brings, and nothing else. What
     // a listening of its own throws is told and no more, as a port's fault is: the listening is over, and the page's next hiding begins another.
     // The session is told there that it has ended, as it is where the app ends one (`#listen`): the listener reads as one that does not
@@ -990,7 +1035,7 @@ export class InboxApp {
       watch.alarms.subscribe((alarms) => this.alarms.set(alarms)),
       watch.acknowledged.subscribe((alarms) => this.acknowledgedAlarms.set(alarms)),
     ];
-    const inForce: InForce = { deviceId: key.deviceId, point: key.point, client, cache, engine, listener, session, watch,
+    const inForce: InForce = { deviceId: key.deviceId, point: key.point, client, cache, engine, listener, push, session, watch,
       unmirror: () => mirrors.forEach((end) => end()) };
     this.#inForce = inForce;
     this.session.set(session);
@@ -1012,7 +1057,7 @@ export class InboxApp {
     session.connectionChanged(engine.state.get().name, engine.connection.get());
     session.setVisible(this.#visible);
     engine.setVisible(this.#visible);
-    // A page that opens hidden listens where its own notifications are on, as one that goes hidden does.
+    // A page that opens hidden listens where its own notifications are on, or the browser holds a subscription, as one that goes hidden does.
     this.#listen(inForce, true);
   }
 

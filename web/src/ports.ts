@@ -531,13 +531,31 @@ function subscriptionOf(made: ManagedSubscription): BrowserSubscription {
 // Whether the browser says it is an iPhone, an iPod or an iPad.
 const IOS_AGENT = /iPhone|iPod|iPad/;
 
+// The browser's own words for what it is, as much as the rule of iOS reads of them.
+export interface BrowserSays { readonly userAgent: string; readonly platform: string; readonly maxTouchPoints: number }
+
+// Whether the page runs on iOS or iPadOS: the one rule of it, which both
+// ports of a browser's notifications read (browserPush, browserHere). An
+// iPhone, an iPod and an iPad that says what it is are told by the user
+// agent. An iPad has said since iPadOS 13 that it is a Mac, in its agent
+// (`Macintosh`) and in its platform (`MacIntel`) alike, so that sites serve
+// it their desktop pages: it is told by its touch points. A Mac has no
+// touch screen and says 0; an iPad says 5. So `MacIntel` with more than one
+// touch point is an iPad, and any other `MacIntel` a Mac. No other platform
+// is asked for its touch points: a Windows or an Android device with a
+// touch screen is no iOS.
+export function iosBrowser(browser: BrowserSays): boolean {
+  return IOS_AGENT.test(browser.userAgent) || (browser.platform === "MacIntel" && browser.maxTouchPoints > 1);
+}
+
 // The browser's side of web push, as the model of push takes it (PushPort
 // of core/push.ts; the design, 10.2); null where there is no navigator.
 //
 // - supported: a service worker, a push manager and notifications all exist.
-// - ios: an iPhone's, an iPod's or an iPad's user agent, or the platform
-//   `MacIntel` with more than one touch point, which is an iPad that says it
-//   is a Mac. On iOS only the Home Screen app may subscribe.
+// - ios: iOS or iPadOS, by the one rule of it (iosBrowser): an iPhone's, an
+//   iPod's or an iPad's user agent, or the platform `MacIntel` with more than
+//   one touch point, which is an iPad that says it is a Mac. On iOS only the
+//   Home Screen app may subscribe.
 // - standalone: the window is an installed app's (installedWindow).
 // - permission, requestPermission: the notifications' own. The prompt is
 //   asked in the call itself, with nothing awaited before it, since a
@@ -588,7 +606,7 @@ export function browserPush(registration: Promise<WorkerRegistration | null> | n
     });
   return {
     supported,
-    ios: IOS_AGENT.test(browser.userAgent) || (browser.platform === "MacIntel" && browser.maxTouchPoints > 1),
+    ios: iosBrowser(browser),
     standalone: installedWindow(win, browser),
     permission: () => (notifications === undefined ? "default" : notifications.permission),
     requestPermission: () => (notifications === undefined ? Promise.resolve("default") : notifications.requestPermission()),
@@ -614,9 +632,10 @@ export function browserPush(registration: Promise<WorkerRegistration | null> | n
 }
 
 // The window and the document, as much as the page's own notifications read
-// of them: the notifications' permission, and whether the document is
-// visible and has the focus.
+// of them: the browser's own words for what it is, the notifications'
+// permission, and whether the document is visible and has the focus.
 interface HereWindow {
+  readonly navigator?: BrowserSays | undefined;
   readonly Notification?: { readonly permission: Permission; requestPermission(): Promise<Permission> } | undefined;
   addEventListener?(type: string, listener: () => void): void;
   removeEventListener?(type: string, listener: () => void): void;
@@ -638,6 +657,11 @@ interface HereDocument {
 //   workers, and resolves with none where the browser refused it. There the
 //   page raises nothing and Settings draws no switch. `known` settles once
 //   that is known.
+// - ios: iOS or iPadOS, by the one rule of it (iosBrowser), which web push's
+//   port reads too. A page there is suspended once it is in the background,
+//   an installed app's and a Safari tab's alike, so its model offers no
+//   notifications of the page's own (core/notifyHere.ts; CC-206). False
+//   for a window that has no navigator.
 // - permission, requestPermission: the notifications' own, as web push's
 //   (browserPush): the prompt is asked in the call itself, with nothing
 //   awaited before it, since a browser shows it only for a press.
@@ -678,6 +702,7 @@ export function browserHere(registration: Promise<WorkerRegistration | null> | n
       return registered;
     },
     known,
+    ios: win.navigator !== undefined && iosBrowser(win.navigator),
     permission: () => (notifications === undefined ? "default" : notifications.permission),
     requestPermission: () => (notifications === undefined ? Promise.resolve("default") : notifications.requestPermission()),
     looking: () => doc.visibilityState === "visible" && doc.hasFocus(),

@@ -21,6 +21,18 @@
 // known a moment after its start: until then the view is `unsupported`
 // too, and the model says again what it reads once the port knows.
 //
+// Not on iOS or iPadOS (CC-206; audit 51, finding 1). A page there is
+// suspended once it is in the background, an installed Home Screen app's
+// and a Safari tab's alike: it follows no stream, and could raise nothing
+// for a row that comes while he is elsewhere, which is all this model is
+// for. So the view there is `unsupported` too (`ios` of the port, the one
+// rule of the browser's side, `iosBrowser` of src/ports.ts): the choice is
+// not drawn, the page raises nothing, a hidden page listens to nothing, and
+// `turnOn` asks and keeps nothing. A browser there whose `notify_here` was
+// left on reads as one whose choice is `Off`, and nothing is written or
+// ended for it; `turnOff`, a press on `Off`, keeps the switch off as
+// anywhere.
+//
 // What raises one. The session tells this model the rows the Inbox lists
 // after each update of its stream (`listed`: the stream model's
 // `listedItems`, the list's own rule for a row), and whether hera is heard
@@ -97,6 +109,13 @@
 // those rows are known already and raise nothing, and the notifications
 // raised meanwhile stand until their items are opened or leave.
 //
+// A hidden page listens under web push too (CC-206; audit 51, finding 2):
+// where the view is not `on` and the browser says, as the page goes hidden,
+// that it holds a subscription, the app has the page listen all the same,
+// for the count on its title and its icon (`InboxSession.hiddenListed`).
+// This model is told the rows as above and raises nothing for them: its
+// switch is off, or the cards are hera's (below, "Never both").
+//
 // What it says (`hereCard`). For a personal item, what its row says: the
 // session's title, and the row's line as its body (`rowWords` of
 // stream/row.ts), cut at BODY_MAX code points. For a Positron item no word
@@ -149,9 +168,11 @@
 // other off; a browser that was left with both on before that choice was
 // one is told nothing and has nothing written: it is web push's, and its
 // pages raise none of their own. What the page raised before is still taken
-// away as its items leave, and its view and a hidden page's listening are
-// as the switch and the permission say. A question the port rejects is told
-// as a fault, and the page raises as one whose browser holds none.
+// away as its items leave, and its view is as the switch and the permission
+// say. A question the port rejects is told as a fault, and the page raises
+// as one whose browser holds none; and the push model answers no, for that
+// one question, where the browser rejects it (push.ts, `holds`): the page
+// raises its card then, since a possible double beats silence.
 //
 // Nothing here is kept, logged or sent: a notification is handed to the
 // browser and to nothing else, and a fault of the browser's is handed to
@@ -181,6 +202,8 @@ export interface HerePort {
   readonly supported: boolean;
   // Settles once it is known whether the page has a registration: `supported` says its last word from then on.
   readonly known: Promise<void>;
+  // iOS or iPadOS, where a page in the background is suspended (iosBrowser of src/ports.ts): the model offers nothing there.
+  readonly ios: boolean;
   permission(): Permission;
   requestPermission(): Promise<Permission>;
   // Whether he is looking at the page: the document is visible and has the focus.
@@ -325,7 +348,7 @@ export class HereNotifier {
   // browser's prompt is the press's own. Granted, the switch is kept on;
   // denied reads `blocked`, and a prompt left open `off`, with nothing kept.
   async turnOn(): Promise<void> {
-    if (!this.#deps.port.supported) return;
+    if (!this.#offered()) return;
     let asked: Promise<Permission>;
     try {
       asked = this.#deps.port.requestPermission();
@@ -589,9 +612,16 @@ export class HereNotifier {
     return this.#viewNow() === "on";
   }
 
+  // Whether the page's own notifications can be had here at all: the browser has them and a registration to raise them through, and
+  // it is no iOS or iPadOS, where a page in the background is suspended and would raise nothing (the head of this file).
+  #offered(): boolean {
+    const { port } = this.#deps;
+    return port.supported && !port.ios;
+  }
+
   #viewNow(): HereView {
     const { port } = this.#deps;
-    if (!port.supported) return "unsupported";
+    if (!this.#offered()) return "unsupported";
     let permission: Permission, kept: boolean;
     try {
       permission = port.permission();

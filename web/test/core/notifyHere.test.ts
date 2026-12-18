@@ -49,6 +49,8 @@ class FakeHere implements HerePort {
   // Every card raised, in order, whatever was closed since.
   readonly raised: HereCard[] = [];
   supported = true;
+  // An iPhone's or an iPad's browser, where a page in the background is suspended.
+  ios = false;
   // The page's registration is known from the first, unless a test says when.
   known: Promise<void> = Promise.resolve();
   state: Permission = "granted";
@@ -203,6 +205,40 @@ describe("the switch (J224)", () => {
     expect(DEFAULT_SETTINGS.notify_here).toBe(false);
     const { model, port } = alone(new FakeHere(), false);
     expect([model.view.get(), port.calls]).toEqual(["off", []]);
+  });
+
+  // CC-206 (audit 51, finding 1). J238: "Only what the browser can do is offered". On iOS and iPadOS a page in the background is suspended,
+  // the Home Screen app's and a Safari tab's alike: the page could raise nothing for a row that comes while he is elsewhere. So the page's
+  // own cannot be had there, whatever the browser has and whatever was kept.
+  it("onIosAndIpadosItCanBeHadNowhereWhateverTheSwitchAndThePermissionSay", async () => {
+    for (const on of [false, true]) {
+      const port = new FakeHere();
+      port.ios = true;
+      const { model, kept, isOn, faults } = alone(port, on);
+      expect(model.view.get(), String(on)).toBe("unsupported");
+      // A press that reached it all the same asks no permission and keeps nothing.
+      await model.turnOn();
+      expect([model.view.get(), port.calls, kept, isOn()], String(on)).toEqual(["unsupported", [], [], on]);
+      // And a page there whose switch was left on raises nothing, for a live row or a catch-up's, and closes nothing.
+      model.listed([sample(POLL)], []);
+      model.heard(true);
+      model.listed([sample(POLL), other(1)], []);
+      model.heard(false);
+      model.listed([sample(POLL), other(1), other(2)], []);
+      model.heard(true);
+      await settle();
+      model.opened(other(1).tag);
+      model.look();
+      expect([port.raised, port.calls, port.asked, model.view.get(), faults], String(on)).toEqual([[], [], 0, "unsupported", []]);
+    }
+    // A press on `Off` is kept there as anywhere: the switch that was left on is off from then.
+    const port = new FakeHere();
+    port.ios = true;
+    const left = alone(port, true);
+    await left.model.turnOff();
+    expect([left.kept, left.isOn(), left.model.view.get()]).toEqual([[false], false, "unsupported"]);
+    // The same browser that is no iOS reads its switch.
+    expect([alone(new FakeHere(), true).model.view.get(), alone(new FakeHere(), false).model.view.get()]).toEqual(["on", "off"]);
   });
 
   it("thePermissionIsAskedFromThePressBeforeAnythingIsAwaited", async () => {

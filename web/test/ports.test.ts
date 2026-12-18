@@ -13,7 +13,7 @@
 // the badge over one for the browser; and what the page hears of its worker.
 import { describe, expect, it } from "vitest";
 import {
-  browserBadge, browserChannel, browserHere, browserLocks, browserPush, browserWorker, copyText, hearWorker, hasKeys, installedWindow, keepRegistration, listOffset, pointerRests, putListAt, typedText,
+  browserBadge, browserChannel, browserHere, browserLocks, browserPush, browserWorker, copyText, hearWorker, hasKeys, installedWindow, iosBrowser, keepRegistration, listOffset, pointerRests, putListAt, typedText,
   registerWorker, watchEveryInput, watchInput,
 } from "../src/ports";
 import { TestClock, settle } from "./support/clock";
@@ -866,6 +866,24 @@ function pushWindow(over: { userAgent?: string; platform?: string; maxTouchPoint
 // hera's VAPID key as C7.10 serves it: 87 characters, the 65 bytes of a point in base64url.
 const SERVER_KEY = "BA" + "-_".repeat(42) + "8";
 
+// What a browser says of itself, and whether it is iOS or iPadOS by the one rule of it (iosBrowser of src/ports.ts; CC-206), which the
+// port of web push and the port of the page's own notifications both read: its user agent, its platform, its touch points, and the answer.
+  const IOS_AGENTS: readonly (readonly [string, string, number, boolean])[] = [
+    ["Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1", "iPhone", 5, true],
+    ["Mozilla/5.0 (iPod touch; CPU iPhone OS 15_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.0 Mobile/15E148 Safari/604.1", "iPod", 5, true],
+    ["Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1", "iPad", 5, true],
+    // An iPad that says it is a Mac: its platform is the Mac's, and it has touch points.
+    ["Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15", "MacIntel", 5, true],
+    ["Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15", "MacIntel", 2, true],
+    // A Mac: no touch point, or the one a trackpad may report.
+    ["Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15", "MacIntel", 0, false],
+    ["Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15", "MacIntel", 1, false],
+    // A touch screen that is no Apple device.
+    ["Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36", "Linux armv81", 5, false],
+    ["Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36", "Win32", 10, false],
+  ];
+
+
 describe("web push as a port (10.2)", () => {
   type PushWin = Parameters<typeof browserPush>[2];
   type Kept = Parameters<typeof browserPush>[0];
@@ -975,21 +993,11 @@ describe("web push as a port (10.2)", () => {
   });
 
   it("iosIsAnIPhonesAnIPodsOrAnIPadsAgentOrAMacWithMoreThanOneTouchPoint", () => {
-    const agents: readonly (readonly [string, string, number, boolean])[] = [
-      ["Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1", "iPhone", 5, true],
-      ["Mozilla/5.0 (iPod touch; CPU iPhone OS 15_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.0 Mobile/15E148 Safari/604.1", "iPod", 5, true],
-      ["Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1", "iPad", 5, true],
-      // An iPad that says it is a Mac: its platform is the Mac's, and it has touch points.
-      ["Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15", "MacIntel", 5, true],
-      ["Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15", "MacIntel", 2, true],
-      // A Mac: no touch point, or the one a trackpad may report.
-      ["Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15", "MacIntel", 0, false],
-      ["Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15", "MacIntel", 1, false],
-      // A touch screen that is no Apple device.
-      ["Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36", "Linux armv81", 5, false],
-      ["Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36", "Win32", 10, false],
-    ];
-    for (const [userAgent, platform, maxTouchPoints, ios] of agents) expect(pushOf(pushWindow({ userAgent, platform, maxTouchPoints }).win).ios, platform + " " + maxTouchPoints).toBe(ios);
+    for (const [userAgent, platform, maxTouchPoints, ios] of IOS_AGENTS) {
+      expect(iosBrowser({ userAgent, platform, maxTouchPoints }), platform + " " + maxTouchPoints).toBe(ios);
+      expect(pushOf(pushWindow({ userAgent, platform, maxTouchPoints }).win).ios, platform + " " + maxTouchPoints).toBe(ios);
+    }
+    expect(IOS_AGENTS.filter(([, , , ios]) => ios)).toHaveLength(5);
   });
 
   it("standaloneIsTheInstalledWindowsWordByItsDisplayModeOrIosOwn", () => {
@@ -1137,6 +1145,19 @@ describe("the page's own notifications as a port (J224)", () => {
     expect(browserHere(null)).toBeNull();
     expect(browserHere(null, undefined, doc("visible", true))).toBeNull();
     expect(browserHere(null, {}, undefined)).toBeNull();
+  });
+
+  // CC-206 (audit 51, finding 1): the page's own are offered on no iOS or iPadOS, where a page in the background is suspended. The port says
+  // which browser it is by the rule web push's port reads, and its model does the rest (core/notifyHere.ts).
+  it("iosIsTheOneRuleThatWebPushsPortReadsAndFalseWhereTheWindowHasNoNavigator", async () => {
+    const { Notification } = notifications();
+    for (const [userAgent, platform, maxTouchPoints, ios] of IOS_AGENTS) {
+      const port = browserHere(Promise.resolve(registrationOf().registration), { Notification, navigator: { userAgent, platform, maxTouchPoints } }, doc("visible", true))!;
+      await port.known;
+      // What it is changes nothing of what the browser has: the registration and the notifications are there on an iPhone too.
+      expect([port.ios, port.supported], platform + " " + maxTouchPoints).toEqual([ios, true]);
+    }
+    expect(browserHere(Promise.resolve(registrationOf().registration), { Notification }, doc("visible", true))!.ios).toBe(false);
   });
 
   it("itIsSupportedOnlyWithNotificationsAndARegistrationToRaiseThemThrough", async () => {

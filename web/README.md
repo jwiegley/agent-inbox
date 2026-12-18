@@ -3669,9 +3669,10 @@ they read the plan otherwise:
   app's, at `/stream`.
 - **Playwright's WebKit with touch is no iOS to the page.** The page reads
   a browser as iOS by its agent, or as an iPad that says it is a Mac by
-  more than one touch point (`browserPush`); the `webkit-phone` project is
-  neither, so Settings offers the switch there and not the line that asks
-  for the Home Screen app.
+  more than one touch point (`iosBrowser` of `src/ports.ts`, which
+  `browserPush` and, since CC-206, `browserHere` both read); the
+  `webkit-phone` project is neither, so Settings offers both choices there
+  and not the line that asks for the Home Screen app.
 - **Each test was seen to fail for its reason**, in `chromium-desktop`, with
   the changes planted in the sources and taken out again: a page that puts
   nothing where hera has a row failed the first test at the reload's `PUT`
@@ -6887,7 +6888,8 @@ own, held by `src/core/stream/stable.ts` (`StableStream`) and its tests,
   its menu those two, the terminal's view, Not a question and Copy id.
   Each is a control he can use (J123, J141): Mark read and Not a question
   are writes hera takes of any question, and a question marked read
-  comes back four hours on while it still waits. Its screen says the
+  comes back 30 minutes on while it still waits (J241; CC-205: four hours
+  until 2026-12-17). Its screen says the
   question, `Answer at the terminal` over hera's line, and offers the
   Terminal view and Not a question; no key answers it. It comes, stands
   and leaves by the list's own rules: at the list's end under NEW while
@@ -10929,7 +10931,10 @@ notification for the row; the count alone did not follow.
   own, `InboxSession.hiddenListed`, which is null while no peeked
   snapshot stands; the root hands `carried` that number in the place of
   `StreamView.listed` while it is not null (`listedCarried` of
-  `src/core/app/nav.ts`). A row that comes raises it and one that leaves
+  `src/core/app/nav.ts`). The listener ran only under the page's own
+  notifications until CC-206; since then it runs under `Always, by web
+  push` as well, for this count alone ("What a browser can do", below). A
+  row that comes raises it and one that leaves
   lowers it, a row the page listed as it was hidden among them; what is no
   row of the Inbox, what a steward says or a question for its terminal
   alone, is not counted. It counts from the listener's first item on, the
@@ -11059,7 +11064,8 @@ asked of hera or of a push service, and the gateway is unchanged
   that refused the page its registration, is not offered the choice
   (`browserHere` of `src/ports.ts`:
   `supported` is true only once the page's registration is known and can
-  show a notification). Another tab of the browser reads a change of the
+  show a notification). Nor is any browser on iOS or iPadOS, since CC-206
+  (below: a page in the background is suspended there). Another tab of the browser reads a change of the
   switch as it reads every setting.
 - *What raises one.* After each update of its stream the session tells the
   model the rows the Inbox lists (`StreamModel.listedItems`, the list's own
@@ -11279,7 +11285,10 @@ besides. So the two are one setting (`src/core/settings/notify.ts`,
   to hera in the background, and no notification leaves this device.` and
   `hera sends them through this browser's push service (Mozilla's for
   Firefox, Apple's for Safari, Google's for Chrome), encrypted to this
-  browser, even with no Inbox tab open.`
+  browser, even with no Inbox tab open.` Since CC-206 the second says one
+  thing more wherever the first choice is offered beside it: `An Inbox tab
+  that is open stays connected to hera in the background, to keep its
+  count current.` (below).
 - *Radio options, and no drop-down*, so that each choice and its line stay
   in sight. Each option is a button of the page (`class="btn btn--row"`,
   `role="radio"`, `aria-checked`), in a group named by the setting's
@@ -11335,15 +11344,18 @@ besides. So the two are one setting (`src/core/settings/notify.ts`,
   not offered, and where hera has no push key (`serverOff`): she sends
   nothing then. What the page raised earlier is still taken away as its
   items leave. A hidden page of a browser left with both on still listens
-  to the stream until he has chosen, as it did before, and raises nothing:
-  whether it listens follows the switch and the permission alone, since a
-  page's memory of what the browser holds may be stale and a page that
-  wrongly did not listen would miss rows.
+  to the stream until he has chosen, as it did before, and raises nothing.
+  Until CC-206 whether a hidden page listens followed the switch and the
+  permission alone; since then it listens under web push too, by the
+  browser's own answer as the page goes hidden and by no memory of the
+  page's (below).
 - *Only what the browser can do is offered* (`notifyDrawn`): the page's own
   where its model does not read `unsupported`, web push where its model
   reads `off`, `on`, `blocked` or `unknown`, and `Off` with either; nothing
-  asks what the browser or the device is. So an installed app on an iPhone
-  shows what its two models report there. In a tab on iOS the install line
+  in the drawing asks what the browser or the device is. So an installed
+  app on an iPhone shows what its two models report there, which since
+  CC-206 is `Off` and `Always, by web push` alone: the model of the page's
+  own reads `unsupported` on iOS and iPadOS (below). In a tab on iOS the install line
   stands in web push's place; where hera has no push key, her line and what
   sets it up do (J141); and where neither choice can be offered and no such
   line stands, one line says `This browser cannot show the Inbox's
@@ -11373,6 +11385,90 @@ besides. So the two are one setting (`src/core/settings/notify.ts`,
   refused permission). That a page raises nothing of its own beside a
   held subscription is held by the units, over the model, the session's
   wiring and the app's; no browser case raises a row for it.
+
+**What a browser can do, a hidden tab's count under web push, and one
+rejected question (CC-206; audit 51 of 2026-12-17, findings 1, 2 and 5).**
+Three corrections of the choice above, each a change of what the page
+does.
+
+- *On iOS and iPadOS `While an Inbox tab is open` is not offered* (finding
+  1). J238 says "Only what the browser can do is offered". iOS suspends a
+  page once it is in the background, an installed Home Screen app's and a
+  Safari tab's alike, so a page there follows no stream and can raise
+  nothing for a row that comes while he is elsewhere; the choice's own
+  line, "That tab stays connected to hera in the background", was false
+  there. And a press on it in the Home Screen app turned the page's own on
+  and then ended the web push subscription, the one carrier that works on
+  the phone (J240). So the model of the page's own reads `unsupported` on
+  iOS and iPadOS (`HereNotifier`, by `ios` of its port): the choice is not
+  drawn, `turnOn` asks no permission and keeps nothing, the page raises
+  nothing, and a hidden page listens to nothing. The Home Screen app is
+  offered `Off` and `Always, by web push`; a Safari tab reads the install
+  line alone. A browser there whose `notify_here` was left on reads `Off`,
+  or `Always` where it holds a subscription, and nothing is written or
+  ended for it; a press on `Off` keeps the switch off as anywhere.
+  **The rule of what iOS is** is one function, `iosBrowser` of
+  `src/ports.ts`, which both ports read (`browserPush` had it inline): an
+  iPhone's, an iPod's or an iPad's user agent; or the platform `MacIntel`
+  with more than one touch point. An iPad has said since iPadOS 13 that it
+  is a Mac, in its agent and its platform alike, and is told by its touch
+  points: a Mac says 0, an iPad 5.
+- *A hidden page listens under `Always, by web push` too, for its count*
+  (finding 2). The count of a tab in the background (CC-204) stood on the
+  hidden page's listener, and the listener on `notify_here`; `Always`
+  turns `notify_here` off, so under that choice nothing listened and the
+  tab showed the number of its hiding: his report of 2026-12-17 again, in
+  his own Firefox once he chose `Always`. Now a hidden page listens while
+  either choice but `Off` holds (`listensHidden` of
+  `src/core/settings/notify.ts`; `InboxApp.#listen`): at once where the
+  page's own are on, as before; and else, in a browser that is offered the
+  page's own, where the browser says as the page goes hidden, or opens
+  hidden, that it holds a subscription hera may send to
+  (`PushModel.holds`, the browser's own answer at that moment). Under
+  `Always` it only keeps the count: the notifier is told the rows as ever
+  and raises nothing, its switch being off or, in a browser left with both
+  on, the browser holding a subscription (never both). Under `Off` nothing
+  listens, and hera is asked nothing. An answer that a later hiding or
+  showing has overtaken is dropped (`#listenAsked`). A choice moved in
+  another tab while this one is hidden and listens reaches it by the
+  settings' record: it asks the browser again before it would give its
+  stream up, so a move from the page's own to web push listens on. Known
+  limit: a subscription another tab ends while this page listens under web
+  push changes no setting, so the page listens on, for a count and nothing
+  else, until it is shown, and asks again at its next hiding. The line
+  under `Always` discloses it, in a browser that is offered the page's own
+  (`notifyAlwaysTabSays`): `An Inbox tab that is open stays connected to
+  hera in the background, to keep its count current.` On iOS, where no
+  page listens, the line is as it was.
+- *One rejected question marks nothing* (finding 5). `PushModel.holds` is
+  asked before every notification the page raises and, now, at every
+  hiding. It went through `#mine`, whose one-way switch is right for an
+  open (a Firefox with no push service behind its manager rejects the
+  question, and Settings must draw no choice he cannot use: the ruling of
+  2026-12-04), so one rejection of the many marked web push `unsupported`
+  until the page was loaded again, with the subscription still held. Now
+  `holds` asks the port by itself: a rejection is no for that one
+  question, the view, `holding` and the offer stand, and nothing is told
+  as a fault. The page raises that one notification of its own, which may
+  stand beside hera's card: a possible double beats silence. An open's
+  question marks the browser as before.
+- *Tests.* `test/ports.test.ts` (`iosIsAnIPhonesAnIPodsOrAnIPadsAgentOrAMacWithMoreThanOneTouchPoint`,
+  the rule itself and each port over one table: iPhone, iPod, iPad, an
+  iPad that says it is a Mac with 5 and with 2 touch points, a Mac with 0
+  and with 1, Android and Windows with touch;
+  `iosIsTheOneRuleThatWebPushsPortReadsAndFalseWhereTheWindowHasNoNavigator`);
+  `test/core/notifyHere.test.ts`
+  (`onIosAndIpadosItCanBeHadNowhereWhateverTheSwitchAndThePermissionSay`);
+  `test/core/settings/notify.test.ts` ("on iOS and iPadOS", four cases
+  over the two models and a scripted hera, the press that ends nothing
+  among them; "a hidden page under either choice but Off", the rule and
+  the line); `test/core/push.test.ts`
+  (`aQuestionTheBrowserRejectsIsAnsweredNoThatOnceAndMarksNothing`,
+  `aRejectedQuestionOfAModelThatHasLearnedNothingLeavesItSoAndItsFirstOpenRunsAsEver`,
+  `anOpensQuestionThatTheBrowserRejectsStillEndsTheOfferAndHoldsAsksNothingAfterIt`);
+  and `test/core/app/inboxApp.test.ts`, "and one whose choice is web push
+  listens for its count alone", eight cases over the app's own engine,
+  listener and push model.
 
 | Test of `e2e/notify-here.spec.ts` | What it holds | Projects |
 |---|---|---|
@@ -12590,7 +12686,7 @@ for the reason under the table.
 
 | Id | Do | Must show | Result | Date |
 |---|---|---|---|---|
-| JS3 | The design's S3. On the iPhone, under his own CA, at `https://inbox.hera.lan`: open the page in Safari, and the app from the Home Screen (`JW5.1`, `JW5.2`), each with a network and then in airplane mode; in the Home Screen app turn `Web push on this device` on and allow the prompt (the runbook's L7, after its L3 to L5); lock the phone and wait for a real session's question; tap its card; then leave a second question's card standing and answer that question elsewhere | A service worker registers in Safari and in the Home Screen app: each draws its shell with no network. A push subscription is granted in the Home Screen app: the box stays ticked, over the push service's host and `ok`. A pushed card shows, and its tap opens the app at the item. A replacement under the same tag takes the card's place. If no worker registers, the phone has no offline shell and the tab still works; if no push comes, web push is the Mac's alone (the design's D8), and `J8.7` and `JW6.4` are not run | | |
+| JS3 | The design's S3. On the iPhone, under his own CA, at `https://inbox.hera.lan`: open the page in Safari, and the app from the Home Screen (`JW5.1`, `JW5.2`), each with a network and then in airplane mode; in the Home Screen app choose `Always, by web push` under `Notifications` and allow the prompt (the runbook's L7, after its L3 to L5; until J238 the checkbox `Web push on this device`); lock the phone and wait for a real session's question; tap its card; then leave a second question's card standing and answer that question elsewhere | A service worker registers in Safari and in the Home Screen app: each draws its shell with no network. A push subscription is granted in the Home Screen app: the choice stays chosen, over the push service's host and `ok`, and `While an Inbox tab is open` is not offered there (CC-206). A pushed card shows, and its tap opens the app at the item. A replacement under the same tag takes the card's place. If no worker registers, the phone has no offline shell and the tab still works; if no push comes, web push is the Mac's alone (the design's D8), and `J8.7` and `JW6.4` are not run | | |
 | JS5 | The design's S5. On the iPhone, tap a Home Assistant notification whose link is a page of `https://inbox.hera.lan`: the package's own card at the first real question (the runbook's J1 and J2), or, before the package is pasted, one notification sent by hand from Home Assistant's own service call with such a page as its `url`. Tap a card's Open button as well. On the Watch, press Open | The link, and the Open button's, open in Safari proper, where the paired key lives: the page is the item's or the stream's, and not `This browser is not paired.` in a view of the companion app. Where it opens in such a view, the companion app is set to open links in Safari (the runbook's H4). What Open does on the Watch is written down | | |
 | JS2.1 | Watch the line for two minutes | It reads Live with its count of seconds, and the count never passes 16: a keepalive every 15 s arrives unbuffered | | |
 | JS2.2 | The same two minutes | It never reads Offline: no hop cuts the stream | | |

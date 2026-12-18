@@ -64,6 +64,8 @@ export class FakeBrowser {
         return browser.registered;
       },
       known: Promise.resolve(),
+      // An iPhone's or an iPad's browser is one to both ports (iosBrowser of src/ports.ts).
+      ios: flags.ios ?? false,
       permission: () => this.permission,
       requestPermission: () => ask("here"),
       looking: () => this.atPage,

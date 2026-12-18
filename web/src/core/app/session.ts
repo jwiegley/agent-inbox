@@ -456,7 +456,10 @@ export class InboxSession {
   // anew, as the peeked items do: the list's own number is the number of
   // the hiding until the sync has brought the rows, and a title given that
   // at once would fall and rise again within the sync. It is null in a page
-  // whose own notifications are off, which listens to nothing.
+  // that listens to nothing: one whose choice of notifications is `Off`. A
+  // page listens under either other choice (CC-206; the app's `#listen`):
+  // for its own notifications, or, where the browser holds a subscription
+  // of web push, for this count alone.
   readonly hiddenListed = new Cell<number | null>(null);
   // The Positron copies of the rows on screen, with their text, by item id: memory only.
   readonly rowCopies = new Cell<ReadonlyMap<string, Item>>(new Map());
@@ -1519,7 +1522,10 @@ export class InboxSession {
   }
 
   // An item snapshot that the listener of a hidden page brought (J224;
-  // net/listen.ts). The session takes nothing of it into what it holds of
+  // net/listen.ts), which listens for the page's own notifications or, under
+  // web push, for its count alone (CC-206): there `notify` is told the rows
+  // all the same, and raises nothing, its switch being off or the browser
+  // holding a subscription. The session takes nothing of it into what it holds of
   // the stream, its cache or any store: it keeps the snapshot beside them,
   // in memory, in the form it may keep one, a Positron item's withheld
   // whatever hera sent (app/peeked.ts), and tells `notify` the rows the

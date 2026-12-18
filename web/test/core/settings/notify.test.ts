@@ -18,7 +18,7 @@ import type { HereView } from "../../../src/core/notifyHere";
 import { Cell } from "../../../src/core/observe";
 import { PushModel } from "../../../src/core/push";
 import type { PushView } from "../../../src/core/push";
-import { NotifyChooser, notifyChosen, notifyDrawn } from "../../../src/core/settings/notify";
+import { NotifyChooser, listensHidden, notifyChosen, notifyDrawn } from "../../../src/core/settings/notify";
 import type { HereHand, NotifyChoice, NotifyDrawn, PushHand, PushShown } from "../../../src/core/settings/notify";
 import { settle } from "../../support/clock";
 import { sha256Hex } from "../../support/node";
@@ -36,8 +36,12 @@ const HOST_REFUSED = "This browser's push service is not one hera sends to.", PU
 // The words of the control, to the letter.
 const OPEN_SAYS = "The page raises them itself while a tab of it is open and you are looking elsewhere. "
   + "That tab stays connected to hera in the background, and no notification leaves this device.";
-const ALWAYS_SAYS = "hera sends them through this browser's push service (Mozilla's for Firefox, Apple's for Safari, Google's for Chrome), "
+// The line of web push by itself, as it stands where no page listens in the background (iOS and iPadOS); what a browser whose hidden tab
+// listens for its count is told besides (CC-206); and the two as one line, which is what such a browser reads under the choice.
+const ALWAYS_ALONE_SAYS = "hera sends them through this browser's push service (Mozilla's for Firefox, Apple's for Safari, Google's for Chrome), "
   + "encrypted to this browser, even with no Inbox tab open.";
+const ALWAYS_TAB_SAYS = "An Inbox tab that is open stays connected to hera in the background, to keep its count current.";
+const ALWAYS_SAYS = ALWAYS_ALONE_SAYS + " " + ALWAYS_TAB_SAYS;
 const NONE_HERE = "This browser cannot show the Inbox's notifications.";
 const BLOCKED = "Notifications are blocked for this site in the browser's settings", PUSH_BLOCKED = "Web push is blocked for this site in the browser's settings";
 const INSTALL = "Install the app to the Home Screen to turn web push on";
@@ -86,8 +90,8 @@ describe("what the block of this browser's notifications draws (J238)", () => {
       ],
     });
     // The words are the client's lines, and the setting's name is its own.
-    expect([L.notifications, L.off, L.notifyWhileOpen, L.notifyWhileOpenSays, L.notifyAlways, L.notifyAlwaysSays, L.noNotificationsHere])
-      .toEqual(["Notifications", "Off", "While an Inbox tab is open", OPEN_SAYS, "Always, by web push", ALWAYS_SAYS, NONE_HERE]);
+    expect([L.notifications, L.off, L.notifyWhileOpen, L.notifyWhileOpenSays, L.notifyAlways, L.notifyAlwaysSays, L.notifyAlwaysTabSays, L.noNotificationsHere])
+      .toEqual(["Notifications", "Off", "While an Inbox tab is open", OPEN_SAYS, "Always, by web push", ALWAYS_ALONE_SAYS, ALWAYS_TAB_SAYS, NONE_HERE]);
     // Exactly one choice is chosen in every drawing that has choices, and each line stands whether or not its choice is the one chosen.
     for (const [shown, here, chosen] of [[push({ name: "off" }), "on", "open"], [push(ON), "off", "always"], [push(ON), "on", "always"], [push({ name: "off" }), "off", "off"]] as const) {
       const block = notifyDrawn(shown, here, false)!;
@@ -138,7 +142,8 @@ describe("what the block of this browser's notifications draws (J238)", () => {
     // Alone, where the page's own cannot be had either: the browser can show them once the app is installed, and the line says that.
     const alone = notifyDrawn(push({ name: "needsInstall" }), "unsupported", false)!;
     expect([alone.options, alone.install, alone.none, alone.line]).toEqual([[], INSTALL, null, null]);
-    // And beside the choices it has.
+    // And beside the choices it has. (No browser reads so since CC-206, the page's own being `unsupported` on iOS: the drawing is of the two
+    // views all the same, and asks nothing of the device.)
     const beside = notifyDrawn(push({ name: "needsInstall" }), "off", false)!;
     expect([offered(beside), beside.install, beside.none]).toEqual([["off", "open"], INSTALL, null]);
   });
@@ -200,6 +205,33 @@ describe("what the block of this browser's notifications draws (J238)", () => {
     for (const view of [{ name: "unsupported" }, { name: "needsInstall" }] as PushView[]) expect(notifyDrawn(push(view, { line: HOST_REFUSED }), "off", false)!.line, view.name).toBeNull();
     // No line at rest.
     for (const [shown, here] of [[push({ name: "off" }), "off"], [push(ON), "on"], [push({ name: "off" }), "on"]] as const) expect(notifyDrawn(shown, here, false)!.line).toBeNull();
+  });
+});
+
+// CC-206 (audit 51, finding 2). With `Always, by web push` chosen `notify_here` is off, so a hidden page listened to nothing, and its
+// title and its tab's icon carried the number of its hiding: John's report of 2026-12-17 again. A hidden page listens under either
+// choice but `Off`; and the line under `Always` says what that costs, in a browser where a page listens at all.
+describe("a hidden page under either choice but Off (CC-206)", () => {
+  it("listensWhileThePagesOwnAreOnAndForItsCountWhereTheBrowserHoldsASubscriptionAndNeverUnderOff", () => {
+    // The page's own on: it listens, whatever the browser holds.
+    expect([listensHidden("on", false), listensHidden("on", true)]).toEqual([true, true]);
+    // The page's own off, or refused by the browser: only where the browser holds a subscription, which is `Always`.
+    for (const here of ["off", "blocked"] as const) expect([listensHidden(here, false), listensHidden(here, true)], here).toEqual([false, true]);
+    // Where the page's own cannot be offered, a page in the background does not run on (iOS and iPadOS), or the page has no model: never.
+    for (const here of ["unsupported", null] as const) expect([listensHidden(here, false), listensHidden(here, true)], String(here)).toEqual([false, false]);
+  });
+
+  it("theLineUnderAlwaysSaysThatAnOpenTabStaysConnectedOnlyWhereThePagesOwnIsOffered", () => {
+    const says = (shown: PushShown, here: HereView | null): string | null => notifyDrawn(shown, here, false)!.options.find((option) => option.choice === "always")!.says;
+    // Wherever `While an Inbox tab is open` is drawn beside it, chosen or not, the line discloses the connection.
+    for (const here of ["off", "on", "blocked"] as const) for (const view of [{ name: "off" }, ON, { name: "blocked" }, UNKNOWN] as PushView[])
+      expect(says(push(view), here), here + " " + view.name).toBe(ALWAYS_SAYS);
+    expect(ALWAYS_SAYS).toBe("hera sends them through this browser's push service (Mozilla's for Firefox, Apple's for Safari, Google's for Chrome), "
+      + "encrypted to this browser, even with no Inbox tab open. An Inbox tab that is open stays connected to hera in the background, to keep its count current.");
+    // Where it is not, no page listens, and the line says nothing of a connection that is not kept.
+    for (const here of ["unsupported", null] as const) for (const view of [{ name: "off" }, ON, UNKNOWN] as PushView[])
+      expect(says(push(view), here), String(here) + " " + view.name).toBe(ALWAYS_ALONE_SAYS);
+    expect(ALWAYS_ALONE_SAYS).not.toContain("background");
   });
 });
 
@@ -497,6 +529,68 @@ describe("a press on a choice, over the two models (J238)", () => {
       expect([holds(), browser.calls.filter((call) => call.startsWith("push:")), sentTo(b.f, "DELETE", SUBSCRIPTION).length, faults], choice)
         .toEqual([[choice, false, choice === "open", null], ["push:current", "push:unsubscribe"], 1, []]);
     }
+  });
+
+  // CC-206 (audit 51, finding 1). J238: "Only what the browser can do is offered". On iOS and iPadOS a page in the background is
+  // suspended, an installed app's and a Safari tab's alike, so `While an Inbox tab is open` can raise nothing there; and a press on it,
+  // in the Home Screen app, turned the page's own on and then ENDED the web push subscription that was the one thing working (J240).
+  describe("on iOS and iPadOS, where a page in the background is suspended (CC-206)", () => {
+    it("theHomeScreenAppIsOfferedOffAndWebPushAndAPressMeantForThePagesOwnEndsNothing", async () => {
+      await page(new FakeBrowser({ ios: true, standalone: true }));
+      await always();
+      // The page's own cannot be had, whatever the permission: its choice is not drawn, and web push is the one chosen.
+      expect([b.session.notify!.view.get(), choices(drawn()), holds()]).toEqual(["unsupported", [["off", false, false], ["always", true, false]], ["always", true, false, null]]);
+      // Its line says nothing of a tab that stays connected, since none does there.
+      expect(drawn().options.map((option) => option.says)).toEqual([null, ALWAYS_ALONE_SAYS]);
+      // A press that reaches the chooser all the same, as from a page drawn before: nothing is asked, kept or ended.
+      await chooser.choose("open");
+      expect([holds(), browser.calls, asked(), kept(), (await b.settings.read())?.notify_here ?? false, chooser.busy.get(), faults])
+        .toEqual([["always", true, false, null], [], [], false, false, false, []]);
+      // Nor does the model of the page's own ask the permission or keep the switch, called by itself.
+      await b.session.notify!.turnOn();
+      expect([browser.calls, kept(), b.session.notify!.view.get()]).toEqual([[], false, "unsupported"]);
+    });
+
+    it("aBrowserThereThatWasLeftAtThePagesOwnReadsOffAndNothingIsWrittenOrEndedForIt", async () => {
+      const iphone = new FakeBrowser({ ios: true, standalone: true });
+      iphone.permission = "granted";
+      await page(iphone);
+      await b.session.saveSettings({ ...b.session.settings.get(), notify_here: true });
+      const written: boolean[] = [];
+      b.session.settings.subscribe((settings) => void written.push(settings.notify_here));
+      await model.open();
+      browser.calls.length = 0;
+      b.f.requests.length = 0;
+      expect([b.session.notify!.view.get(), choices(drawn()), kept(), written]).toEqual(["unsupported", [["off", true, false], ["always", false, false]], true, []]);
+      // And with a subscription beside the switch: it reads `Always`, the subscription stands, and the switch is as it was left.
+      await always();
+      expect([holds(), written, asked().includes("DELETE " + SUBSCRIPTION), browser.calls.includes("push:unsubscribe")]).toEqual([["always", true, true, null], [], false, false]);
+      // A press on `Off` is his own act: it ends the subscription, and keeps the switch off as anywhere.
+      await chooser.choose("off");
+      expect([holds(), browser.calls, asked(), faults]).toEqual([["off", false, false, null], ["push:unsubscribe"], ["DELETE " + SUBSCRIPTION], []]);
+    });
+
+    it("aSafariTabThereIsOfferedNoChoiceAndReadsTheLineOfTheHomeScreenApp", async () => {
+      const tab = new FakeBrowser({ ios: true, standalone: false });
+      tab.permission = "granted";
+      await page(tab);
+      await b.session.saveSettings({ ...b.session.settings.get(), notify_here: true });
+      await model.open();
+      expect([model.view.get().name, b.session.notify!.view.get(), drawn().options, drawn().chosen, drawn().install, drawn().none]).toEqual(["needsInstall", "unsupported", [], null, INSTALL, null]);
+      for (const choice of ["open", "always", "off"] as const) await chooser.choose(choice);
+      expect([browser.calls, asked(), kept()]).toEqual([[], [], true]);
+    });
+
+    it("aMacAndEveryOtherBrowserAreOfferedThePagesOwnAsBefore", async () => {
+      // The flags of a desktop browser, and of an installed app on a Mac or an Android phone, where a page in the background runs on.
+      for (const flags of [{}, { ios: false, standalone: true }] as const) {
+        await page(new FakeBrowser(flags));
+        await model.open();
+        expect(offered(drawn()), JSON.stringify(flags)).toEqual(["off", "open", "always"]);
+        await chooser.choose("open");
+        expect([holds(), drawn().options.map((option) => option.says)], JSON.stringify(flags)).toEqual([["open", false, true, null], [null, OPEN_SAYS, ALWAYS_SAYS]]);
+      }
+    });
   });
 });
 

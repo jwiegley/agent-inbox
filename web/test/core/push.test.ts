@@ -897,10 +897,53 @@ describe("what the browser holds (J238)", () => {
     }
   });
 
-  it("aBrowserThatRejectsTheQuestionHoldsNoneAndIsOfferedNoPushFromThenOn", async () => {
-    port.fails.set("current", new Error("Error retrieving push subscription."));
-    expect([await model.holds(), model.holding.get(), model.view.get(), faults]).toEqual([false, false, { name: "unsupported" }, []]);
+  // CC-206 (audit 51, finding 5). `holds` is asked before every notification the page raises, and at every hiding. Until then one
+  // rejection of it marked web push `unsupported` for as long as the model stood, as an open's does (`#mine`): the choice of web push
+  // left Settings until the page was loaded again, with the subscription still held. Now the answer is no for that one question, so the
+  // page raises that one card (a possible double beats silence), and nothing is marked.
+  it("aQuestionTheBrowserRejectsIsAnsweredNoThatOnceAndMarksNothing", async () => {
+    await on();
     port.calls.length = 0;
-    expect([await model.holds(), port.calls]).toEqual([false, []]);
+    const views: PushView[] = [];
+    model.view.subscribe((view) => void views.push(view));
+    port.fails.set("current", new Error("Error retrieving push subscription."));
+    // No, for this question: the view, what the model learned and whether push is offered stand, and nothing is told as a fault.
+    expect([await model.holds(), model.holding.get(), model.view.get(), port.calls, views, faults])
+      .toEqual([false, true, { name: "on", host: "127.0.0.1", state: "ok" }, ["current"], [], []]);
+    // The next question is asked of the browser as if that one had not been: the later notification is hera's again.
+    port.fails.clear();
+    expect([await model.holds(), model.holding.get(), port.calls]).toEqual([true, true, ["current", "current"]]);
+    // And Settings is as it was: an open reads the browser and hera, and each act runs.
+    const before = asked().length;
+    await model.open();
+    expect([asked().slice(before), shown()]).toEqual([["GET " + PUSH, "PUT " + SUBSCRIPTION], { view: { name: "on", host: "127.0.0.1", state: "ok" }, line: null, busy: false }]);
+    b.f.on("DELETE", SUBSCRIPTION, { status: 200, json: NONE });
+    await model.turnOff();
+    expect([shown().view, model.holding.get(), port.mine]).toEqual([{ name: "off" }, false, null]);
+  });
+
+  it("aRejectedQuestionOfAModelThatHasLearnedNothingLeavesItSoAndItsFirstOpenRunsAsEver", async () => {
+    port.mine = { ...SUB };
+    port.granted();
+    port.fails.set("current", new Error("Error retrieving push subscription."));
+    expect([await model.holds(), await model.holds(), model.holding.get(), model.view.get(), port.calls, faults]).toEqual([false, false, null, { name: "off" }, ["current", "current"], []]);
+    port.fails.clear();
+    b.f.on("GET", PUSH, { status: 200, json: hers("ok") });
+    b.f.on("PUT", SUBSCRIPTION, { status: 200, json: hers("ok") });
+    await model.open();
+    expect([model.view.get().name, model.holding.get(), await model.holds()]).toEqual(["on", true, true]);
+  });
+
+  // An open's question is another matter, and stands as the coordinator ruled it on 2026-12-04: a browser whose push manager rejects it
+  // there is one where web push cannot be had, the view is `unsupported` from then on, and `holds` asks such a browser nothing more.
+  it("anOpensQuestionThatTheBrowserRejectsStillEndsTheOfferAndHoldsAsksNothingAfterIt", async () => {
+    port.granted();
+    port.fails.set("current", new Error("Error retrieving push subscription."));
+    b.f.on("GET", PUSH, { status: 200, json: NONE });
+    await model.open();
+    expect([model.view.get(), model.holding.get(), port.calls, faults]).toEqual([{ name: "unsupported" }, false, ["current"], []]);
+    port.fails.clear();
+    port.mine = { ...SUB };
+    expect([await model.holds(), port.calls]).toEqual([false, ["current"]]);
   });
 });
