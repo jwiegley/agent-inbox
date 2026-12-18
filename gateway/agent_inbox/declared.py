@@ -64,7 +64,9 @@ more:
   taken by the `ask:` item, which keeps its key, its location and the kind `question`, for the daily
   reconciliation, or by the declared chat, where it is the page of the declared message, for rule 3; it adds no
   message and makes no `page:` item (`Declared._takes_page`). A page of another question is any prose
-  question's, and an `ask:` item whose declaration has ended takes none;
+  question's, and an `ask:` item whose declaration has ended takes none; but a pass begun before a declared
+  question ended saw it while it stood, and its page of that question makes nothing either, whenever the pass is
+  read (`_seen_while_asked`; CC-215);
 - a `qna:` card of source `prose-yesno` from a router row created at or after the declared question's `since`
   (`asked_since`) is stored closed, `superseded`, by the engine's registration, and one open already at the
   acceptance closes the same way (`Declared._supersede_prose_cards`);
@@ -1096,7 +1098,13 @@ class Declared:
 
         A page of anything else, the session's next question among them, which may be paged before the gateway
         has read the response that asks it, is no declared question's, and is folded as any prose question's.
-        Either taking is written only when it changes. False for a session with no declared question."""
+        Either taking is written only when it changes. False for a session with no declared question.
+
+        But a page that no standing question takes is still a declared question's own, and makes nothing, where
+        the pass that pages it began before that question's declaration ended (`_seen_while_asked`; CC-215): the
+        scanner saw the question while it stood, and its pass, which is read again whenever `state.json` is
+        written, says nothing of what the session asks since. Nothing is written for it. `snap` holds the pass,
+        as it does wherever the engine registers pages."""
         from agent_inbox.engine import _asks_again, _clean_passes  # the engine's, which imports this module
         db = self.ctx.db
         location, chat_id = sanitize(page.where), f"chat:{session_id}"
@@ -1104,24 +1112,58 @@ class Declared:
         _, paged = prose_message(page, chat_id, snap.now)
         letters = _letters(paged["text"])
 
+        def own(words: str | None, said_at: float) -> bool:
+            """Whether the page is that of a question asked in `words` at `said_at`: its letters among theirs, and
+            no clean pass with no question there begun after `said_at`."""
+            return (bool(letters) and letters in _letters(words or "")
+                    and not (clean_at is not None and clean_at > said_at))
+
         def pages(item: dict) -> bool:
             """Whether the page is that of the question that the `ask:` item `item` asks: its letters among the
             item's context's, and no clean pass with no question there begun after the item's `since`."""
-            return (bool(letters) and letters in _letters(item["context"] or "")
-                    and not (clean_at is not None and clean_at > parse_ts(item["since"])))
+            return own(item["context"], parse_ts(item["since"]))
 
         taker = next((item for item in _standing_asks(db, session_id) if pages(item)), None)
         if taker is None:
             taker, stands = get_item(db, chat_id), standing(db, chat_id)
-            if taker is None or stands is None:
-                return False
-            if not _asks_again(taker, newest_message(db, chat_id, "agent"), paged["text"], clean_at,
-                               key=f"{DECLARED_KEY}{stands['id']}"):
-                return False
+            if taker is None or stands is None or not _asks_again(
+                    taker, newest_message(db, chat_id, "agent"), paged["text"], clean_at,
+                    key=f"{DECLARED_KEY}{stands['id']}"):
+                return _seen_while_asked(db, session_id, snap.state.pass_result.started_at, own)
         native = {**taker["native"], "location": location, "kind": "question", "dedupe_key": page.key}
         if native != taker["native"]:
             self._store({**taker, "native": native}, taker, snap.now)
         return True
+
+
+def _seen_while_asked(db: sqlite3.Connection, session_id: str, began: float, own) -> bool:
+    """Whether a prose question's page of the session `session_id`, of a pass begun at `began`, is the page of a
+    declared question of that session that takes it no longer, seen while that question stood (CC-215; C8.12, "One
+    wait, one row"). `own(words, said_at)` is `Declared._takes_page`'s test of the page against a question asked
+    in `words` at `said_at`, by its letters and its window, the same as while the question stands.
+
+    A declared question is asked from the response that asked it until its declaration ends, and a pass begun
+    before that end saw it inside that time, whenever the gateway reads the pass: an `ask:` item's question, by
+    the item's context and its `since`, whose declaration ended after `began`, or has not ended, the item being one
+    that waits no longer (`_standing_asks`) and whose declaration the tick's evidence has yet to end; and a
+    declared chat's, by the message that its acceptance stored under `declared:<the record's id>`, whose
+    declaration ended after `began`. A chat's declaration that stands is `_takes_page`'s own, and a declared chat
+    whose message is the page that came first holds that page by its key, as any chat does (the engine's
+    `_folded`). A pass begun at or after the end is a new sight of the pane, and its page of the same words a new
+    asking, folded as any prose question's."""
+    rows = db.execute("SELECT id, verdict, item_id FROM declarations WHERE session_id = ? AND ((verdict = 'item' AND "
+                      "(ended_at IS NULL OR ended_at > ?)) OR (verdict = 'chat' AND ended_at > ?))",
+                      (session_id, began, began)).fetchall()
+    for row in rows:
+        if row["verdict"] == "item":
+            asked = get_item(db, row["item_id"])
+            said = None if asked is None else (asked["context"], parse_ts(asked["since"]))
+        else:
+            asked = stored_message(db, f"{DECLARED_KEY}{row['id']}")
+            said = None if asked is None else (asked["text"], parse_ts(asked["at"]))
+        if said is not None and own(*said):
+            return True
+    return False
 
 
 def _keep(db: sqlite3.Connection, declaration: Declaration, session: Session, verdict: str, item_id: str, now: float,

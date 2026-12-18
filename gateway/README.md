@@ -460,6 +460,7 @@ A session that the gateway reads natively can have the same box described twice:
 - A row that is shown and can be answered is not replaced. A card asked again keeps its place from its first version.
 - Nothing waits for a host that the reader has failed to read for five minutes (Health's `pi-unread-<host>`): its cards are shown at once, since nothing will claim them.
 - Nothing waits for a session whose record the reader does not find, which is every fixture session of the development fleet: the fleet's cards appear as fast as before.
+- A declared question's page from a pass older than its end makes nothing (the contracts' CC-215). The scanner's `state.json` holds its last pass until the next one ends and is read again whenever it is written, so a pass begun while a declared question stood can be read after that question was superseded, answered or resolved in its session. Its page of that question is then passed over: no chat message, no `page:` item, no second row beside the session's next poll. A pass begun after the end that pages the same words is a new asking, and is folded into the chat as any prose question's.
 
 To see it: questions closed `superseded` in the store's `items` should now have never had a non-null `stream` in the event log.
 
