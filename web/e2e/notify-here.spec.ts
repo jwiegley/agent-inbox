@@ -112,9 +112,12 @@ async function turnedOn(page: Page): Promise<void> {
   await live(page);
 }
 
-// The notifications that stand, awaited until they are `count`.
+// The notifications that stand, awaited until they are `count`. They are read each by its title and its body, so
+// that a count that is never reached says which stood: a Positron item's is its two fixed lines and no word of it.
+// (Until 2026-12-18 the number alone was read, and a run that found one too many said nothing of whose it was:
+// the long order of that day, once, in webkit-desktop, one standing where none was to stand after both answers.)
 async function standing(notes: Notifications, page: Page, count: number): Promise<RaisedCard[]> {
-  await expect.poll(async () => (await notes.cards(page)).length, { message: "the notifications that stand", timeout: CARD_WAIT_MS }).toBe(count);
+  await expect.poll(async () => (await notes.cards(page)).map((card) => card.title + " | " + card.body), { message: "the notifications that stand", timeout: CARD_WAIT_MS }).toHaveLength(count);
   return notes.cards(page);
 }
 

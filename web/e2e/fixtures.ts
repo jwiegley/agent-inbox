@@ -17,7 +17,7 @@
 // a run with a fleet begins only while the loop's process is there. And two
 // small things of a test itself: whether its project is a phone's, and a
 // measurement noted with it.
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test as base, expect } from "@playwright/test";
 import type { BrowserContext, BrowserType, ConsoleMessage, Page, Request, Response, TestInfo, ViewportSize } from "@playwright/test";
@@ -285,6 +285,19 @@ export async function historyPaced(page: Page): Promise<void> {
   }
 }
 
+// The contexts whose whole network is taken now, which `wholeOffline` of support/worker.ts says as it takes it and
+// gives it back: the one way a test takes a context's network.
+const offline = new WeakSet<BrowserContext>();
+export function networkTaken(context: BrowserContext, off: boolean): void {
+  if (off) offline.add(context);
+  else offline.delete(context);
+}
+
+// What Playwright's Firefox says of a request that failed because its context was offline (`request.failure()`),
+// and the line that the guard writes for it there, in the form of the other engines' own (`watch`, below).
+const FIREFOX_OFFLINE = "NS_ERROR_OFFLINE";
+export const FIREFOX_OFFLINE_LINE = "Failed to load resource: " + FIREFOX_OFFLINE;
+
 // Every page of `context`, now and later, reports to the guard, and each load of one moves the clock of `paced`:
 // the first load of a context that `installs`, one whose pages may register the worker, by the install's worth more.
 async function watch(context: BrowserContext, origin: string, installs: boolean, engine: string): Promise<void> {
@@ -322,9 +335,24 @@ async function watch(context: BrowserContext, origin: string, installs: boolean,
   // test that brought the answer about takes it (`takeLines`); Firefox writes none. So that a spec holds in Firefox what
   // it holds in the other two, and that an answer no test expects fails there too, the guard writes that line itself for
   // a Firefox: the words the other engines use, with the answer's status and its text.
+  //
+  // Nor does Firefox write a line for a request that found no network, which Chromium and WebKit each do where the
+  // whole context is offline (support/worker.ts, `wholeOffline`): that line is a test's one proof that its page did
+  // ask while there was no network. So the guard writes it too, FIREFOX_OFFLINE_LINE, for each request of a context
+  // whose network is taken (`networkTaken`) that Playwright tells as failed for that, no load of a document among
+  // them, of which no engine writes that line. A call that a route cut (`goOffline` of support/page.ts) gets none,
+  // as in WebKit: such a line would be none of Chromium's cut lines that `takeTheCut` takes, and would stand in the
+  // guard and fail the test at its end. So the
+  // context's own state is asked, and not the failure's name alone, which is the same for both (measured 2026-12-18
+  // with Playwright 1.64.1's Firefox: every call of e2e/offline.spec.ts's pages under `wholeOffline`, and every
+  // call that `goOffline` cut in e2e/handover.spec.ts, failed as NS_ERROR_OFFLINE; a stream that the page itself
+  // let go, under either, as NS_BINDING_ABORTED).
   if (engine === "firefox") {
     context.on("response", (response) => {
       if (response.status() >= 400) current?.console.push("Failed to load resource: the server responded with a status of " + String(response.status()) + " (" + response.statusText() + ")");
+    });
+    context.on("requestfailed", (request) => {
+      if (offline.has(context) && !request.isNavigationRequest() && request.failure()?.errorText === FIREFOX_OFFLINE) current?.console.push(FIREFOX_OFFLINE_LINE);
     });
   }
   context.on("response", (response) => {
@@ -676,7 +704,85 @@ export function loopMustRun(): void {
   if (env.fleet && !isLoop(env.loopPid, env.stateDir)) throw new Error(loopGone(env.loopPid));
 }
 
-export const test = base.extend<{ fresh: BrowserContext; guard: Guard; loopAlive: void }, { profile: Profile; pageWorker: PageWorker }>({
+// The spec file whose cases the run last began, with its project, kept in the run's state directory: a run has
+// more worker processes than one, one after another, and a worker that takes over in the middle of a file, as
+// after a case that failed, is not at a file's start.
+const SPEC_BEGUN = "e2e-spec-begun";
+// How long hera has to list the fleet's prose sessions as they were put back, once she has read their pass: a
+// tick or two, and some 10 s for a declared poll that was left standing, whose session she reads again at most
+// that often (C8.12).
+const BEGAN_WAIT_MS = 40_000;
+// How long the whole of it may take beside that wait: a profile opened and paired, its stream loaded, and a pass
+// read by hera, which is her tick's to do.
+const BEGAN_FIXTURE_MS = BEGAN_WAIT_MS + 110_000;
+
+// Whether `info`'s test is the first of its spec file that this run begins in its project; and the file is then
+// the one last begun.
+function firstOfItsFile(info: TestInfo): boolean {
+  const kept = join(readEnv().stateDir, SPEC_BEGUN), now = info.project.name + "\n" + info.file;
+  if (existsSync(kept) && readFileSync(kept, "utf8") === now) return false;
+  writeFileSync(kept, now, { mode: 0o600 });
+  return true;
+}
+
+// Before the first test of each spec file, in a run with a fleet: the fleet's two sessions that take prose are
+// put back as a fleet just started has them (`prosePutBackOn` of support/began.ts; `prosePutBack` of
+// support/fleet.ts says what the files of one run left under each other). Sessions that stand as they began are
+// not touched and nothing is opened for them: a file run alone begins as it always did. Else hera's part is
+// awaited on a device of the fixture's own, paired for it and revoked after it as a test's own profile is
+// (`fresh`), until its Inbox lists the two as the fleet began them: a case that reads the list at once would else
+// read the rows of the file before it for the seconds they still stand.
+//
+// A fleet that hera does not come to list so in BEGAN_WAIT_MS fails no test here: what a session's chat is after
+// every file of the suite is not this fixture's to say (a discussion bound to it, a chat he put down), and a
+// case that needs the list so says it itself (e2e/still.spec.ts). It is noted with the test and in the run's
+// output, with what was read last, so that a red case after it is read with that in hand. That one wait is all
+// that is so excused: a step of the putting back that is not done fails the test it is made before (a command of
+// the fleet's that failed, a pane that drew no composer, a pass that hera did not read, a Done for now that she
+// did not take; `prosePutBackOn` of support/began.ts), as the pairing and the stream's opening do. And each
+// time the two were put back the run's output has a line of it, `fleet [<project>] <the sessions> put back`,
+// with the file.
+async function putBackAtAFilesStart(browser: BrowserType, info: TestInfo): Promise<void> {
+  // Read as they are called: the files under support take their waits from this file.
+  const { prosePutBackOn, proseStandsAsItBegan } = await import("./support/began");
+  const { listsProseAsItBegan, openStream } = await import("./support/page");
+  if (proseStandsAsItBegan()) return;
+  const opened = await open(browser, info.project.use, "began", "block");
+  try {
+    const { page } = await pairIn(opened.context, uniqueName("began"));
+    // At the stream, live, under no hold: what the device writes there, a chat put down, takes effect at hera's next tick.
+    await openStream(page, 0);
+    const put = await prosePutBackOn(page);
+    try {
+      if (put.said) await listsProseAsItBegan(page, put.began, BEGAN_WAIT_MS);
+      console.log("fleet [" + info.project.name + "] " + put.changed.join(" and ") + " put back as the fleet began, before " + info.titlePath[0]);
+    } catch (error) {
+      const what = "the fixture fleet's prose sessions were put back as the fleet began them, and hera did not come to list them so: "
+        + String(error).replace(/\s+/g, " ").slice(0, 600);
+      info.annotations.push({ type: "fleet", description: what });
+      console.log("fleet [" + info.project.name + "] " + what);
+    }
+  } finally {
+    try {
+      await opened.close();
+    } finally {
+      for (const deviceId of pairedIn.get(opened.context) ?? []) revoke(deviceId);
+    }
+  }
+}
+
+// Before every test of a run with a fleet, and before the test acts: a prose session's pane that shows many
+// typed lines, all of one word, is started again (`oneWordPanesAnew` of support/fleet.ts; `oneWordOnly` of
+// support/typed.ts says why), and the run's output has a line of it. It is done here and by no reading of a pane:
+// `typedIn` is what a test reads before it acts and after, where it says that nothing was typed, and a reading
+// that started the pane again would say so of a pane that was typed that word eight times over.
+async function oneWordPanesBegunAnew(info: TestInfo): Promise<void> {
+  const { oneWordPanesAnew } = await import("./support/fleet");
+  for (const title of oneWordPanesAnew())
+    console.log("fleet [" + info.project.name + "] the pane of " + title + ", whose typed lines were all of one word, started again before " + info.titlePath.slice(1).join(" > "));
+}
+
+export const test = base.extend<{ fresh: BrowserContext; guard: Guard; loopAlive: void; proseBegan: void }, { profile: Profile; pageWorker: PageWorker }>({
   // No worker over a page, unless the spec's file allows it (PageWorker, above).
   pageWorker: ["block", { option: true, scope: "worker" }],
 
@@ -703,6 +809,19 @@ export const test = base.extend<{ fresh: BrowserContext; guard: Guard; loopAlive
     loopMustRun();
     await use();
   }, { auto: true }],
+
+  // On every test, before it begins, and after the guard is made, which the pairing of the fixture's own device writes to as any pairing does: in a run with a
+  // fleet, at the first test of a spec file, the fleet's prose sessions are as a fleet just started has them (putBackAtAFilesStart), and at every test no pane
+  // of theirs shows many typed lines of one word (oneWordPanesBegunAnew). Its time is its own, and none of the test's.
+  proseBegan: [async ({ playwright, browserName, guard, loopAlive }, use, info) => {
+    void guard;
+    void loopAlive;
+    if (readEnv().fleet) {
+      if (firstOfItsFile(info)) await putBackAtAFilesStart(playwright[browserName], info);
+      await oneWordPanesBegunAnew(info);
+    }
+    await use();
+  }, { auto: true, timeout: BEGAN_FIXTURE_MS }],
 
   // On every test. Whatever is left in one of the four lists fails the test,
   // unless the test emptied the list itself after asserting on it.

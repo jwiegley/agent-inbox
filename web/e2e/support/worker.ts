@@ -5,7 +5,7 @@
 // Only a spec whose file allows the worker has one to read
 // (`test.use({ pageWorker: "allow" })`, fixtures.ts).
 import type { BrowserContext, Page, Response } from "@playwright/test";
-import { expect, paced, takeLines, WORKER_WAIT_MS } from "../fixtures";
+import { expect, FIREFOX_OFFLINE_LINE, networkTaken, paced, takeLines, WORKER_WAIT_MS } from "../fixtures";
 import type { Guard } from "../fixtures";
 import { dump, member, takeCutLines } from "./page";
 
@@ -96,13 +96,23 @@ export function apiFromWorker(page: Page): { stop(): string[] } {
 // worker's requests too, where `goOffline` (support/page.ts) cuts the calls
 // to hera alone, by a route, which WebKit hands no request of a controlled
 // page to.
+// The guard is told for as long as the network is taken (`networkTaken` of
+// fixtures.ts): a Firefox writes no line of its own for a request that found
+// no network, and the guard writes it for the requests of such a context.
 export async function wholeOffline(context: BrowserContext, off: boolean): Promise<void> {
+  if (off) networkTaken(context, true);
   await context.setOffline(off);
+  if (!off) networkTaken(context, false);
 }
 
 // WebKit's own line in the console for a request that found the context
 // offline (measured with Playwright 1.64.1's build); Chromium's are the lines
-// of a cut (support/page.ts, takeCutLines).
+// of a cut (support/page.ts, takeCutLines); and Firefox's is the guard's
+// (FIREFOX_OFFLINE_LINE of fixtures.ts: Firefox tells such a request to its
+// own Network panel and never to the page's console, measured 2026-12-18
+// with Playwright 1.64.1's build in e2e/offline.spec.ts, the file four times
+// over, where the page's calls were sent and failed, its line read
+// `Offline`, and the console held nothing).
 const WEBKIT_OFFLINE_LINE = "Failed to load resource: WebKit encountered an internal error";
 
 // Every line that the guard's `console` holds for a request made while the
@@ -110,5 +120,5 @@ const WEBKIT_OFFLINE_LINE = "Failed to load resource: WebKit encountered an inte
 // back: a test calls it at its end, since a line arrives a moment after its
 // request. A line of anything else stays, and fails the test.
 export function takeOfflineLines(guard: Guard): number {
-  return takeCutLines(guard) + takeLines(guard, WEBKIT_OFFLINE_LINE);
+  return takeCutLines(guard) + takeLines(guard, WEBKIT_OFFLINE_LINE) + takeLines(guard, FIREFOX_OFFLINE_LINE);
 }

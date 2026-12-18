@@ -806,6 +806,53 @@ the notifier's row 8 asks once more (`row8AStewardsQuestionTakesNoCard` of
 as new, and a new fleet asks `dev-1` again, as a fresh fleet has it where
 the notifier's file runs by itself.
 
+**What a spec file begins on.** A run has one fleet for all its files, and
+two of its sessions take what the cases type and say more with each
+answer: dev-prose and dev-positron, the two with a composer's pane. Before
+the first test of each spec file the fixtures put both back as a fleet
+just started has them (`proseBegan` of `e2e/fixtures.ts`; `prosePutBack`
+of `e2e/support/fleet.ts`, which says what one file left under the next
+before 2026-12-18). It is done in two steps, with hera's reading of a pass
+between them. First each session whose last response is not its first is
+made to ask nothing: dev-positron, whose first response asks nothing, says
+that response again, and dev-prose, whose first asks, says a line of the
+suite's own that asks nothing, where its last response ends with a question
+mark; all of it unposted. Once hera has read a pass in which neither asks,
+which is what makes a question asked in the same words a new asking to
+her, dev-prose says its first response again, and each pane that shows a
+typed line or whose session said anything is started again. Then a chat
+that a session which asks nothing has in the list, as dev-positron's after
+its reply to an answer of his, is put down by Done for now on its screen:
+nothing that session says by itself takes it out. hera then lists
+dev-prose's chat as a row that reads its first question, lists no chat of
+dev-positron's and no declared poll of either, and each session gives its
+scripted replies from the first again (the contracts' CC-211). Sessions
+that stand as they began are not touched, so a file run alone begins as it
+did before. hera's part is awaited on a device of the fixture's own
+(`prosePutBackOn` of `e2e/support/began.ts`, and `listsProseAsItBegan` of
+`e2e/support/page.ts` for her list). Each time the two are put back the
+run's output has a line of it, `fleet [<project>] ... put back as the fleet
+began, before <the file>`. Where hera does not come to list them so in
+40 s the fixture fails nothing and the line says that instead, with what
+it read: what a session's chat is after every file is not the fixture's to
+say. That wait is all that is so excused. A step that is not done fails
+the file's first test: a command of the fleet's that failed, a pane that
+drew no composer, a pass that hera did not read in 30 s, a Done for now
+that she answered with anything but 202. And before every test, the first
+of a file or not, a pane of the two that shows eight typed lines or more,
+all of one word, is started again (`oneWordPanesAnew` of
+`e2e/support/fleet.ts`), with a line of it in the run's output: a pane
+full of one word reads the same after one more. That is done before the
+test acts and by no reading of a pane: `typedIn` only reads, so that a
+check that nothing was typed reads the pane as it stands before and after.
+A case whose own run leaves a session
+otherwise than its next run needs calls `proseAsItBegan` on its own page
+(`e2e/still.spec.ts`), so that it holds under `--repeat-each` too. What
+the fixtures do not put back: dev-menu and dev-permission, whose question
+each case opens or answers for itself (`openForm`,
+`answerMenuInThePane`), the steward's question (above), a discussion that
+a chat's spec bound, and anything of the gateway's own store.
+
 **The specs that restart the gateway** (`e2e/support/restart.ts`,
 `notifier.ts` and `log.ts`; their proof is `e2e/zzzz-harness.spec.ts`). A
 run has one gateway, and hera reads `gateway.toml` and `ha-webhook-url` at
@@ -1679,7 +1726,15 @@ database; `apiFromWorker(page).stop()` gives the URL of every answer under
 navigations and its worker's requests too, where `goOffline` cuts the calls
 to hera alone by a route, which WebKit hands no request of a controlled page
 to. `takeOfflineLines(guard)` takes the engines' own lines for the requests
-that found no network, Chromium's and WebKit's, at a test's end.
+that found no network, Chromium's and WebKit's, at a test's end, and
+Firefox's, which the guard writes: Firefox tells such a request to no
+console, so for as long as `wholeOffline` has a context's network taken the
+guard writes `Failed to load resource: NS_ERROR_OFFLINE` for each of its
+requests that Playwright tells as failed for that, a document's load apart
+(`watch` and `networkTaken` of `e2e/fixtures.ts`). A test whose page asked
+hera with no network takes at least one such line in every engine
+(`e2e/offline.spec.ts`). A call that a route cut gets no line of the
+guard's.
 
 *Web push with no push service* (`push.ts`). `newFakeSubscription()` is a
 subscription of the fleet's fake push service, `{ endpoint, p256dh, auth }`;
@@ -4028,8 +4083,9 @@ leave:
   line is its answer. Each holds whatever the pane held and however full
   it is, but for one case: a full pane whose every typed line is the
   awaited one already reads the same after one line more, and the check
-  there goes red, not green; no run comes to it, as the specs type other
-  words between. A pane that reads as it read before was typed nothing,
+  there goes red, not green; no run comes to it, since a pane that shows
+  eight lines of one word is started again before each test
+  (`oneWordPanesAnew` of `e2e/support/fleet.ts`). A pane that reads as it read before was typed nothing,
   so that no check passes before its answer is typed. A spec that adds
   answers of `dev-positron`, or of `dev-prose`, does the same. `dev-menu`'s pane is another program's, which shows its
   session's last response alone, and is still counted. That pane draws a

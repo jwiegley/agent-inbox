@@ -209,6 +209,49 @@ def test_a_send_types_appends_the_prompt_and_its_scripted_reply_and_sets_the_liv
     assert scripted_reply("dev-prose", len(SCRIPTED["dev-prose"])) == SCRIPTED["dev-prose"][0]  # it goes round
 
 
+def test_a_session_that_says_its_first_response_again_gives_its_replies_from_the_first(tmp_path, capsys, monkeypatch):
+    # CC-211: the browser suite puts a prose session back between two of its files by having it say its first
+    # response again (`dev-fleet later`), and its scripted replies then begin again, as a fleet just started gives
+    # them. Until then the next reply was whichever the sends before had left, and only the second is paged.
+    from agent_inbox.devfleet import panes
+    from agent_inbox.devfleet.talkback import replies_given
+    cfg = dev(tmp_path)
+    monkeypatch.setenv("AGENT_INBOX_STATE", str(tmp_path))
+    typing_recorded(monkeypatch)
+    row = listed(tmp_path, "dev-prose")
+    transcript = Path(row["transcript_path"])
+
+    def last():
+        return records(transcript)[-1]["message"]["content"][0]["text"]
+
+    assert records(transcript)[-1]["message"]["content"][0]["text"] == panes.PROSE  # the fleet's own first record
+    assert replies_given(transcript, "dev-prose", panes.PROSE) == replies_given(transcript, "dev-prose") == 0
+    send(capsys, monkeypatch, PROSE_ID, "Append speed most.")
+    assert last() == scripted_reply("dev-prose", 0)
+    assert replies_given(transcript, "dev-prose", panes.PROSE) == replies_given(transcript, "dev-prose") == 1
+    # the session says its first response again, as `fleet.later` has it say one (`fleet._say`)
+    fleet._say(cfg, fleet._fixture("dev-prose"), row, panes.PROSE, time.time())
+    assert last() == panes.PROSE and read_live(tmp_path, PROSE_ID)["response"] == panes.PROSE
+    assert replies_given(transcript, "dev-prose", panes.PROSE) == 0   # counted from that turn
+    assert replies_given(transcript, "dev-prose") == 1                # and every one, where no first is given
+    send(capsys, monkeypatch, PROSE_ID, "And durability?")
+    assert last() == scripted_reply("dev-prose", 0)                   # the first again, and not the second
+    send(capsys, monkeypatch, PROSE_ID, "And the flush?")
+    assert last() == scripted_reply("dev-prose", 1)
+    # any other words said with no prompt before them leave the count where it was
+    fleet._say(cfg, fleet._fixture("dev-prose"), row, "A word in between.", time.time())
+    send(capsys, monkeypatch, PROSE_ID, "And then?")
+    assert last() == scripted_reply("dev-prose", 2)
+    # a response that only holds the first one's words among others is not it
+    fleet._say(cfg, fleet._fixture("dev-prose"), row, panes.PROSE + " And more.", time.time())
+    send(capsys, monkeypatch, PROSE_ID, "Once more?")
+    assert last() == scripted_reply("dev-prose", 3) == scripted_reply("dev-prose", 0)
+    assert replies_given(transcript, "dev-prose", panes.PROSE) == 4
+    # a session whose row names no first response counts every reply, as before
+    assert fake_cli._first_response(tmp_path, {"id": "no-such-session"}) is None
+    assert fake_cli._first_response(tmp_path, row) == panes.PROSE
+
+
 def test_every_reply_of_the_session_that_the_fleet_binds_asks_and_only_the_second_is_paged_again():
     # C1.8's rule 11 (J82): a chat that a discussion binds is in the stream only while its newest agent turn asks.
     # dev-prose is the one session that the fleet binds a discussion to, so its opening and each of its replies

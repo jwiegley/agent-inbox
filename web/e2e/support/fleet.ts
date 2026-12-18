@@ -13,14 +13,14 @@
 // set to queue what it is sent, dev-menu's form and its menu of seven opened
 // and settled back to its own menu, and a commit made for the router review.
 import { spawnSync } from "node:child_process";
-import { existsSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { expect } from "@playwright/test";
 import { readEnv } from "./env";
 import { endLoop, inbox, inboxSoon, loopState, pauseLoop, resumeLoop, startLoop } from "./gateway";
 import type { Done } from "./gateway";
 import { RECORDED_WAIT_MS } from "./page";
-import { oneMoreTyped, typedLines } from "./typed";
+import { oneMoreTyped, oneWordOnly, typedLines } from "./typed";
 
 // The tmux session of each pane of the fleet, by the session's title.
 const SESSIONS: Readonly<Record<string, string>> = {
@@ -42,6 +42,8 @@ const SESSIONS: Readonly<Record<string, string>> = {
 };
 
 const TMUX_WAIT_MS = 10_000;
+// The prompt of a composer's pane, Claude's selection marker (MARKER of the gateway's devfleet/panes.py).
+const COMPOSER = "\u276F";
 // How many lines the fleet gives each pane (`tmux new-session -y 40`; the gateway's devfleet/fleet.py).
 const PANE_LINES = 40;
 
@@ -476,7 +478,8 @@ export function times(whole: string, text: string): number {
 // The lines that the pane of the session `title` shows as typed into it now,
 // oldest first, each as the pane draws it (`> Keep`): read before a test
 // acts, for typedOnce, and held to itself where a test says that nothing was
-// typed.
+// typed. It reads the pane and does nothing to it: what a check reads before
+// its test acts and after is the pane as it stands.
 export function typedIn(title: string): string[] {
   return typedLines(paneText(title));
 }
@@ -505,6 +508,158 @@ export async function answerMenuInThePane(): Promise<void> {
   if (paneText("dev-menu").includes(MENU_OPEN)) paneKeys("dev-menu", ["Enter"]);
   await expect.poll(() => paneText("dev-menu"), "dev-menu's pane has left its menu").not.toContain(MENU_OPEN);
   scan();
+}
+
+// The fleet's two sessions that take prose, by their titles: each draws a composer under its last response, and
+// above the composer every line it was typed (the gateway's devfleet/panes.py, `prose`).
+export const PROSE_SESSIONS: readonly string[] = ["dev-prose", "dev-positron"];
+
+// A prose session as the fleet began it and as it stands: its first response, which the fleet wrote as it was
+// started and no command of `dev-fleet` writes again (fleet.json's `outputs`), and its last, its live response
+// (`<fleet>/live/<id>.json`, the gateway's devfleet/talkback.py), which is its first until it says more.
+interface Responses { first: string; last: string }
+function responsesOf(title: string): Responses {
+  const directory = readEnv().fleetDir;
+  const text = (value: unknown, what: string): string => {
+    if (typeof value !== "string") throw new Error("the fixture fleet's files name no " + what + " of " + title);
+    return value;
+  };
+  const member = (value: unknown, key: string): unknown => (typeof value === "object" && value !== null ? Reflect.get(value, key) : undefined);
+  const written: unknown = JSON.parse(readFileSync(join(directory, "fleet.json"), "utf8"));
+  const rows: unknown = member(written, "sessions");
+  const row: unknown = Array.isArray(rows) ? rows.find((one: unknown) => member(one, "title") === title) : undefined;
+  const id = text(member(row, "id"), "id");
+  const first = text(member(member(member(written, "outputs"), id), "content"), "first response");
+  const live = join(directory, "live", id + ".json");
+  const said: unknown = existsSync(live) ? member(JSON.parse(readFileSync(live, "utf8")), "response") : undefined;
+  return { first, last: said === undefined ? first : text(said, "live response") };
+}
+
+// What a prose session asks as the fleet begins: the last line of its first response where that ends with a
+// question mark, which the scanner's stand-in pages as a prose question (the gateway's devfleet/fleet.py,
+// `questions`), and null for a session whose first response asks nothing.
+export interface ProseBegan { title: string; asks: string | null }
+
+// The pane of the prose session `title` started again by its own command (`tmux respawn-pane -k`, which runs what
+// the pane was made with): a composer under the session's last response, with no line typed. It is awaited until
+// it is drawn so.
+function composerAnew(title: string): void {
+  tmux(["respawn-pane", "-k", "-t", session(title)]);
+  const until = Date.now() + TMUX_WAIT_MS;
+  for (;;) {
+    const pane = paneText(title);
+    if (pane.includes(COMPOSER) && typedLines(pane).length === 0) return;
+    if (Date.now() > until) throw new Error("the pane of " + title + " drew no empty composer once it was started again; it shows:\n" + pane);
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+  }
+}
+
+// Each prose session's pane that shows many typed lines, all of one word (`oneWordOnly` of typed.ts, which says
+// why), started again as the fixtures start it before a spec file (composerAnew): the fixtures call it before each
+// test, and before the test acts (fixtures.ts, `proseBegan`), so that no check of the test's begins on a pane that
+// one more line of that word would leave reading as it read. No reading of a pane does this (typedIn): a pane
+// started again under a check's first reading or its second would read as typed nothing whatever was typed into
+// it. The titles of the sessions whose panes were started again.
+export function oneWordPanesAnew(): string[] {
+  const anew = PROSE_SESSIONS.filter((title) => oneWordOnly(typedIn(title)));
+  for (const title of anew) composerAnew(title);
+  return anew;
+}
+
+// Whether each prose session stands as the fleet began it: its last response its first, and its pane typed nothing.
+export function proseStandsAsItBegan(): boolean {
+  return PROSE_SESSIONS.every((title) => {
+    const { first, last } = responsesOf(title);
+    return last === first && typedIn(title).length === 0;
+  });
+}
+
+// What a prose session says, unposted, so that a pass of the scanner's finds it asking nothing: no word of it is a
+// question's, and it is no scripted reply of any session.
+const ASKS_NOTHING = "Nothing is asked here: the browser suite puts this session back as the fleet began it.";
+
+// The fleet's prose sessions put back as a fleet just started has them, where a test before left them otherwise.
+// A run has one fleet for all its spec files, and what one file's cases had these two sessions say and take
+// stood under the next file's (the long order of 2026-12-18, eighteen files in one run, where each of these
+// failed and passed alone):
+//
+// - **the typed lines.** A pane shows some eighteen typed lines and lets the oldest go, and most of what the
+//   specs type is one word, `> Keep`. A pane whose every line is that word reads the same after one more
+//   (typed.ts, `oneMoreTyped`, which says so and tells that case as no), so `typedOnce` went red in
+//   e2e/notify-here.spec.ts and e2e/push.spec.ts behind the files that had filled dev-prose's pane with it.
+// - **the session's last response, and its chat with it.** A fleet just started has dev-prose ask its first
+//   question, which the scanner pages and hera folds into the session's chat: that chat is a row of the Inbox,
+//   and it stays one beside a poll the session declares, the page having come before the response that asks
+//   (the contracts' C8.12, "A page that came first"). Once John has answered a poll of the session from the app
+//   the chat's newest message is the session's reply, and the session's next declared poll takes that chat out
+//   of the stream (C8.12; C1.8's rule 10). So a case that asks a poll of dev-prose under a list it watches saw
+//   a row leave that a fresh fleet's list keeps (e2e/still.spec.ts, its first case, behind any file that
+//   answers such a poll), and one that reads the chat's row found none (the same file's third).
+// - **a declared poll that no case answered.** It stands in every later list until its session asks again or
+//   says something else (C8.12, "The session moved on").
+// - **which of its scripted replies the session gives next.** dev-prose has three, in their order and round
+//   again, and only the second ends with its question, which the scanner then pages: the chat comes to the list
+//   as a new row, and a page that listens raises a notification of it. A file run alone meets the first at its
+//   first answer; behind other files it met whichever they had left next (e2e/notify-here.spec.ts, three
+//   notifications standing where two were raised by the case; e2e/still.spec.ts, the chat as the list's last row
+//   where the case's own poll was to be).
+//
+// It is done in two steps, with hera's reading of a pass between them, which the caller awaits (`prosePutBackOn`
+// of support/began.ts, the one caller): a question that a session asks in the words it asked before is a new
+// asking to hera only once a pass that she has read found the session asking nothing (the engine's
+// `_asked_anew`, CC-9), and she reads the newest pass at her tick, every 5 s, so that of two passes made inside
+// one tick she reads the second alone (seen 2026-12-18: three of four runs of one case in chromium-desktop,
+// whose chat went on reading the reply for the 90 s it was awaited, a pass having been made a second before).
+//
+// **The first step**, made here: a session whose last response is not its first, and whose first asks nothing,
+// says its first again (`later`, unposted); one whose first asks says ASKS_NOTHING where its last response ends
+// with a question mark, and nothing where it does not; and one pass is made, in which neither session asks. Each
+// declared poll of a session that said more then leaves as resolved in its session.
+//
+// **The second step**, `finish`, called once hera has read a pass made since `since`: each session whose first
+// response asks says it again, each pane that shows a typed line or whose session said anything here is started
+// again (composerAnew), under the response its session then has, and one more pass is made: the scanner pages
+// what dev-prose asks, and hera folds the page into its chat as that chat's newest message. And a session that
+// has said its first response again gives its scripted replies from the first again: the fleet counts them from
+// the last time the session said those words (the gateway's devfleet/talkback.py, `replies_given`; CC-211).
+//
+// A session that stands as it began, its response its first and its pane typed nothing, is not touched: on a
+// fleet just started this does nothing at all, `changed` is empty and `since` null, and a spec file run alone
+// begins exactly as it did before. Where only a pane was typed into, that pane alone is started again, here,
+// and no pass is made.
+export interface ProsePutBack { began: ProseBegan[]; changed: string[]; since: number | null; finish: () => void }
+export function prosePutBack(): ProsePutBack {
+  const began: ProseBegan[] = [], changed: string[] = [], again: string[] = [], panes: string[] = [];
+  let said = false;
+  for (const title of PROSE_SESSIONS) {
+    const { first, last } = responsesOf(title), asks = first.endsWith("?");
+    began.push({ title, asks: asks ? first.split("\n").at(-1) ?? null : null });
+    const typed = typedIn(title).length > 0;
+    if (last !== first) {
+      if (!asks) later(title, first, { unposted: true });
+      else if (last.endsWith("?")) later(title, ASKS_NOTHING, { unposted: true });
+      if (asks) again.push(title);
+      said = true;
+    }
+    if (last !== first || typed) {
+      changed.push(title);
+      panes.push(title);
+    }
+  }
+  if (!said) {
+    for (const title of panes) composerAnew(title);
+    return { began, changed, since: null, finish: () => undefined };
+  }
+  const since = Date.now();
+  scan();
+  return {
+    began, changed, since,
+    finish: () => {
+      for (const title of again) later(title, responsesOf(title).first, { unposted: true });
+      for (const title of panes) composerAnew(title);
+      if (again.length > 0) scan();
+    },
+  };
 }
 
 // Whether the fleet's directory holds the file `name`, as `ALWAYS-ALLOW-CHOSEN`, which no test may find there.

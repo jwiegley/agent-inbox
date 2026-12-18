@@ -463,6 +463,12 @@ test("theTitleTheBadgeAndTheCountsAgree", async ({ page, fresh }) => {
     await replaceCounts(page, { unread: 44, badge: 9 });
     await syncedWith(page, { unread: 44, badge: 9 });
     await expect(page.locator(LISTED).first()).toBeVisible({ timeout: LIVE_WAIT_MS });
+    // The rows are read once, as soon as the list draws one, and the title and the badge are held to that number:
+    // nothing here waits for the three to come to agree. (Behind a file that left a declared poll of dev-positron
+    // standing the title read `(4)` over three rows, on every project, 2026-12-18: a Positron item's row is drawn
+    // up to READY_WAIT_MS after the title counts it where its text does not come, src/core/stream/stable.ts. No
+    // such poll stands as this file begins: the fixtures put the fleet's prose sessions back before each spec
+    // file, `proseBegan` of fixtures.ts; where hera does not come to list them so, this read fails, red and not green.)
     const listed = await page.locator(LISTED).count();
     expect([44, 9], "the fixture lists another number of rows than the two hera's counts were made to say").not.toContain(listed);
     await expect(page).toHaveTitle("(" + String(listed) + ") Inbox");                    // the count first (J224; `Inbox (n)` until then)
