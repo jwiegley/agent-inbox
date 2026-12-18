@@ -364,9 +364,18 @@ def end_turn(state: Path, row: dict) -> int:
     return len(texts)
 
 
+def _first_response(state: Path, row: dict) -> str | None:
+    """The first response of the session of `row`, as the fleet wrote it: its `content` in fleet.json's `outputs`,
+    which no response of the session's rewrites; None for a session that the file gives none."""
+    written = _fleet(state)["outputs"].get(row["id"])
+    content = written.get("content") if isinstance(written, dict) else None
+    return content if isinstance(content, str) else None
+
+
 def _talk_back(state: Path, row: dict, text: str) -> None:
     """The prompt `text`, exactly, and the session's reply to it, appended to its transcript, the reply its live
-    `response`: the steward's from its files (`fixture_steward`), any other's the next of its scripted ones. The
+    `response`: the steward's from its files (`fixture_steward`), any other's the next of its scripted ones, counted
+    from the last time the session said its first response (`talkback.replies_given`). The
     reply is the live response before it is a record, so that no `session output` finds the transcript's new
     version over the response it had before (`_output`)."""
     transcript = Path(row["transcript_path"])
@@ -374,7 +383,8 @@ def _talk_back(state: Path, row: dict, text: str) -> None:
     if row.get("conductor_name"):
         reply = fixture_steward.respond(state / STEWARDS / row["conductor_name"], text, now)
     else:
-        reply = talkback.scripted_reply(row["title"], talkback.replies_given(transcript, row["title"]))
+        reply = talkback.scripted_reply(row["title"],
+                                        talkback.replies_given(transcript, row["title"], _first_response(state, row)))
     thread = row["claude_session_id"]
     prompt = talkback.user_record(text, parent=talkback.last_uuid(transcript), session_uuid=thread, now=now)
     said = talkback.assistant_record([{"type": "text", "text": reply}], parent=prompt["uuid"], session_uuid=thread,

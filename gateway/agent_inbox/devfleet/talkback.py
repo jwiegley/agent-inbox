@@ -166,14 +166,23 @@ def scripted_reply(title: str, n: int) -> str:
     return replies[n % len(replies)]
 
 
-def replies_given(transcript: Path, title: str) -> int:
-    """How many of `title`'s scripted replies its transcript holds: the `n` of its next."""
+def replies_given(transcript: Path, title: str, first: str | None = None) -> int:
+    """How many of `title`'s scripted replies its transcript holds: the `n` of its next. With `first`, the session's
+    first response as the fleet wrote it, they are counted from the transcript's last turn of the session's that
+    says those words whole: the first record that the fleet writes says them, so a session that has not said them
+    since counts every reply it gave; and one that says them again (`dev-fleet later <title>` with those words,
+    unposted or not) gives its replies from the first again, as a fleet just started does. That is how the suite
+    of the browser's tests puts a session back between two of its files, whose cases else met whichever reply the
+    files before them had left next (the contracts' C4.6; CC-211). With no `first`, every reply is counted."""
     replies = set(SCRIPTED.get(title, _ANY))
     given = 0
     for line in transcript.read_text(encoding="utf-8").splitlines():
         record = json.loads(line) if line.strip() else {}
         content = (record.get("message") or {}).get("content") if record.get("type") == "assistant" else None
-        if isinstance(content, list) and any(block.get("type") == "text" and block.get("text") in replies
-                                             for block in content if isinstance(block, dict)):
+        said = [block.get("text") for block in content
+                if isinstance(block, dict) and block.get("type") == "text"] if isinstance(content, list) else []
+        if first is not None and first in said:
+            given = 0
+        elif any(text in replies for text in said):
             given += 1
     return given
