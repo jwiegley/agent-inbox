@@ -13,7 +13,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { chatEntries } from "../../src/core/chat/entries";
 import { HIS_MS } from "../../src/core/chat/ground";
 import { ListControls } from "../../src/core/chat/listControls";
-import { ChatList, EARLIER_AT_PX, ROOM_SLACK_PX, USER_SCROLL_QUIET_MS, roomFor } from "../../src/core/chat/scroll";
+import { ChatList, EARLIER_AT_PX, USER_SCROLL_QUIET_MS } from "../../src/core/chat/scroll";
 import type { Measure, ScrollInput } from "../../src/core/chat/scroll";
 import { FirstListed, attachListScroll, rowBoxes } from "../../src/ui/chat/listScroll";
 import type { ListScroll } from "../../src/ui/chat/listScroll";
@@ -1028,15 +1028,6 @@ describe("the list under a mouse at rest", () => {
     expect([s.el.writes, s.el.scrollTop, s.standing.at(-1)]).toEqual([[1420], 1420, false]);
     s.el.fire("pointerleave", MOUSE);
     expect([s.el.writes, s.el.scrollTop, s.standing.at(-1)]).toEqual([[1420, 1560], 1560, true]);
-  });
-
-  // The number of the room: what the list lacks under what shows of it at its offset, in whole pixels, and a pixel over;
-  // nothing for a list that reaches the foot of what shows, and nothing at the list's top, where no list is brought back.
-  it("theRoomIsWhatTheListLacksAtItsOffsetAndAPixelOver", () => {
-    expect(ROOM_SLACK_PX).toBe(1);
-    const at = (offset: number, contentHeight: number, visibleHeight: number) => ({ listed: 20, contentHeight, visibleHeight, offset });
-    expect([roomFor(at(1420, 2020, 700)), roomFor(at(1420, 2020, 600)), roomFor(at(1420, 2019.5, 600)), roomFor(at(1400, 2020, 600)), roomFor(at(0, 300, 600))])
-      .toEqual([101, 0, 2, 0, 0]);
   });
 
   // A panel goes: 100 pixels more of the list show, and the browser brings a list at its end back by as much, every row

@@ -25,7 +25,9 @@
 // Time is the test's clock, moved by hand; nothing here sleeps.
 import { beforeEach, describe, expect, it } from "vitest";
 import { HIS_MS } from "../../../src/core/chat/ground";
-import { BOUND_WITHIN_PX, ChatList, ChatScroll, EARLIER_AT_PX, SLACK_PX, USER_SCROLL_QUIET_MS, anchorOf, boundBy, endOffset, keepPlace, standsAtEnd } from "../../../src/core/chat/scroll";
+import {
+  BOUND_WITHIN_PX, ChatList, ChatScroll, EARLIER_AT_PX, ROOM_SLACK_PX, SLACK_PX, USER_SCROLL_QUIET_MS, anchorOf, boundBy, endOffset, keepPlace, roomFor, standsAtEnd,
+} from "../../../src/core/chat/scroll";
 import type { Measure, RowBox, ScrollInput } from "../../../src/core/chat/scroll";
 import { TestClock } from "../../support/clock";
 
@@ -1156,6 +1158,15 @@ describe("the pointer at rest (CC-213)", () => {
     expect(list.laidOut(at(1400, 2100, 600, 13))).toEqual({ type: "end" });
     expect(list.owes).toBe(false);
     expect(list.laidOut(at(1400, 2100, 600, 13))).toBeNull();        // the move was not made: it is not asked for again
+  });
+
+  // The number of the room that the list's adapter holds at its foot: what the list lacks under what shows of it at its
+  // offset, in whole pixels, and a pixel over; nothing for a list that reaches the foot of what shows, and nothing at the
+  // list's top, where no list is brought back.
+  it("theRoomIsWhatTheListLacksAtItsOffsetAndAPixelOver", () => {
+    expect(ROOM_SLACK_PX).toBe(1);
+    expect([roomFor(at(1420, 2020, 700)), roomFor(at(1420, 2020, 600)), roomFor(at(1420, 2019.5, 600)), roomFor(at(1400, 2020, 600)), roomFor(at(0, 300, 600))])
+      .toEqual([101, 0, 2, 0, 0]);
   });
 
   // A clock that was set back forgets his act: the pointer holds at once, and never longer than its time.

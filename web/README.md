@@ -8983,8 +8983,13 @@ rest nowhere, and a device where nothing hovers has no mouse at rest
 (`pointerCanRest`). The chat has no pill: a message that joins meanwhile is
 under what shows until the mouse has left the list. Held by the group `the
 pointer at rest (CC-213)` of `test/core/chat/scroll.test.ts`, the group
-`the list under a mouse at rest` of `test/ui/listScroll.test.ts`, and three
-cases of `e2e/chat-rests.spec.ts` in the desktop projects and Firefox.
+`the list under a mouse at rest` of `test/ui/listScroll.test.ts`, three
+cases of `e2e/chat-rests.spec.ts` in the desktop projects and Firefox, and
+in `e2e/chat-scroll.spec.ts` the Send again case, whose answer hera gives
+late, and `whatJohnDoesByTheKeyboardIsFollowedUnderAMouseAtRest`. A test of
+a desktop project that wants a list followed keeps the mouse off the list:
+Firefox tells a loaded page of a mouse that has not moved, where the test
+last pressed.
 
 **Where a chat opens (J226).** John's word of 2026-12-16: "when I select
 chat questions, they still start at the beginning of the conversation, and
