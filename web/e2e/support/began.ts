@@ -1,8 +1,9 @@
 // The fixture fleet's two prose sessions put back as a fleet just started has them, with hera's part of it awaited
 // on a page: what `prosePutBack` of support/fleet.ts does to the fleet, which says why and what the files of one
 // run left under each other, and the two waits that only a paired page can make. The fixtures call it before the
-// first test of each spec file, on a device of their own (fixtures.ts, `proseBegan`); a case whose own run leaves
-// a session otherwise than it needs it calls it itself, on its own page.
+// first test of each spec file, on a device of their own (fixtures.ts, `proseBegan`), by its two parts, since a
+// list that hera has not come to is the one thing there that fails no test; a case whose own run leaves a
+// session otherwise than it needs it calls the whole itself, on its own page.
 import { expect } from "@playwright/test";
 import type { Page } from "@playwright/test";
 import { parseWireTime } from "../../src/core/wire/time";
@@ -56,21 +57,36 @@ async function chatsPutDown(page: Page, began: readonly ProseBegan[]): Promise<v
   }
 }
 
-// The fleet's prose sessions as a fleet just started has them, and the Inbox of `page` listing them so: `page`
-// is a paired page that stands at the stream, live. Where both stand as they began, nothing is done and nothing
-// awaited. Else the first step is made (`prosePutBack`); hera is awaited until she has read a pass made since;
-// the second step is made; a chat that a session which asks nothing has in the list is put down (chatsPutDown);
-// and the list is awaited until it reads the two as the fleet began them (`listsProseAsItBegan` of
-// support/page.ts), for `within` ms. The titles of the sessions that were put back.
+// What `prosePutBackOn` did: what each prose session asks as the fleet begins, the titles of the sessions that
+// were put back, and whether a session said anything for it, so that hera's list is still to be read
+// (`listsProseAsItBegan` of support/page.ts): where only a pane was started again she has nothing to do.
+export interface ProsePut { began: ProseBegan[]; changed: string[]; said: boolean }
+
+// The fleet's prose sessions put back as a fleet just started has them, with each step of hera's awaited on
+// `page`, a paired page that stands at the stream, live. Where both stand as they began, nothing is done and
+// nothing awaited. Else the first step is made (`prosePutBack`); hera is awaited until she has read a pass made
+// since; the second step is made; and a chat that a session which asks nothing has in the list is put down
+// (chatsPutDown). What is left to await is the list's reading of the two, which is the caller's.
 //
-// A wait that ends unmet throws, with what was read last: the caller says whether that fails its test.
-export async function proseAsItBegan(page: Page, within: number = ROW_WAIT_MS): Promise<string[]> {
+// Every step throws where it is not done, and each of them fails the test that it is made for: a command of the
+// fleet's that failed, a pane that drew no composer, a pass that hera did not read in PASS_READ_MS, a Done for
+// now that she did not take. None of them is a list that she has not come to yet.
+export async function prosePutBackOn(page: Page): Promise<ProsePut> {
   const put = prosePutBack();
-  if (put.since === null) return put.changed;
+  if (put.since === null) return { began: put.began, changed: put.changed, said: false };
   await passReadSince(page, put.since);
   put.finish();
   await chatsPutDown(page, put.began);
-  await listsProseAsItBegan(page, put.began, within);
+  return { began: put.began, changed: put.changed, said: true };
+}
+
+// The fleet's prose sessions as a fleet just started has them, and the Inbox of `page` listing them so: the
+// sessions are put back (`prosePutBackOn`), and the list is awaited until it reads the two as the fleet began
+// them, for `within` ms. The titles of the sessions that were put back. A wait that ends unmet throws, with what
+// was read last, as every step before it does.
+export async function proseAsItBegan(page: Page, within: number = ROW_WAIT_MS): Promise<string[]> {
+  const put = await prosePutBackOn(page);
+  if (put.said) await listsProseAsItBegan(page, put.began, within);
   return put.changed;
 }
 

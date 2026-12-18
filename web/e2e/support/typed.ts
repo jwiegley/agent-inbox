@@ -25,8 +25,8 @@ export function lastTyped(pane: string): string | undefined {
   return pane.split("\n").filter((line) => line.startsWith("> ")).at(-1);
 }
 
-// How many typed lines of one word a pane may show before it is started again (`oneWordOnly`): well under the
-// eighteen or so that a pane shows, so that the pane is never read full of one word.
+// How many typed lines of one word a pane may show as a test begins before it is started again (`oneWordOnly`):
+// well under the eighteen or so that a pane shows, so that no test of the suite's fills the pane with one word.
 export const ONE_WORD_MOST = 8;
 
 // Whether a pane's typed lines, `typed`, are ONE_WORD_MOST or more and all the same words. Such a pane is on its
@@ -34,8 +34,8 @@ export const ONE_WORD_MOST = 8;
 // reads the same after one more: a file of the suite that types `> Keep` and nothing else comes to it by itself
 // when its cases run several times over in one run (seen 2026-12-18: e2e/tab-icon.spec.ts under --repeat-each=8,
 // green three times and red from the fourth, at the first check of dev-prose's pane after its eighteenth
-// `> Keep`). A pane that is read so is started again before it is read (typedIn of fleet.ts), and reads as typed
-// nothing.
+// `> Keep`). A pane that shows so is started again before each test, and before the test acts (oneWordPanesAnew
+// of fleet.ts, which the fixtures call), and never by a reading of it.
 export function oneWordOnly(typed: readonly string[]): boolean {
   return typed.length >= ONE_WORD_MOST && typed.every((line) => line === typed[0]);
 }
@@ -52,10 +52,11 @@ export function oneWordOnly(typed: readonly string[]): boolean {
 // before anything was typed. It leaves one case told wrongly, and told as
 // no: a full pane whose every line is `line` reads the same after one more,
 // so that a check there goes red and none passes unheld. No run comes to
-// it: a pane of the fleet's that shows ONE_WORD_MOST lines of one word is
-// started again before it is read (oneWordOnly; until 2026-12-18 this
-// said that the specs type other words between, which the files of a
-// short run, and one file repeated, do not).
+// it by its tests' sum: a pane of the fleet's that shows ONE_WORD_MOST
+// lines of one word is started again before the next test (oneWordOnly),
+// so that one test would have to type some ten lines of that word itself
+// (until 2026-12-18 this said that the specs type other words between,
+// which the files of a short run, and one file repeated, do not).
 export function oneMoreTyped(before: readonly string[], now: readonly string[], line: string): boolean {
   if (now.at(-1) !== line) return false;
   if (now.length === before.length && now.every((one, at) => one === before[at])) return false;

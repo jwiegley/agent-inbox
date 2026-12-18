@@ -725,7 +725,7 @@ function firstOfItsFile(info: TestInfo): boolean {
 }
 
 // Before the first test of each spec file, in a run with a fleet: the fleet's two sessions that take prose are
-// put back as a fleet just started has them (`proseAsItBegan` of support/began.ts; `prosePutBack` of
+// put back as a fleet just started has them (`prosePutBackOn` of support/began.ts; `prosePutBack` of
 // support/fleet.ts says what the files of one run left under each other). Sessions that stand as they began are
 // not touched and nothing is opened for them: a file run alone begins as it always did. Else hera's part is
 // awaited on a device of the fixture's own, paired for it and revoked after it as a test's own profile is
@@ -735,21 +735,26 @@ function firstOfItsFile(info: TestInfo): boolean {
 // A fleet that hera does not come to list so in BEGAN_WAIT_MS fails no test here: what a session's chat is after
 // every file of the suite is not this fixture's to say (a discussion bound to it, a chat he put down), and a
 // case that needs the list so says it itself (e2e/still.spec.ts). It is noted with the test and in the run's
-// output, with what was read last, so that a red case after it is read with that in hand. And each time the two
-// were put back the run's output has a line of it, `fleet [<project>] <the sessions> put back`, with the file.
+// output, with what was read last, so that a red case after it is read with that in hand. That one wait is all
+// that is so excused: a step of the putting back that is not done fails the test it is made before (a command of
+// the fleet's that failed, a pane that drew no composer, a pass that hera did not read, a Done for now that she
+// did not take; `prosePutBackOn` of support/began.ts), as the pairing and the stream's opening do. And each
+// time the two were put back the run's output has a line of it, `fleet [<project>] <the sessions> put back`,
+// with the file.
 async function putBackAtAFilesStart(browser: BrowserType, info: TestInfo): Promise<void> {
   // Read as they are called: the files under support take their waits from this file.
-  const { proseAsItBegan, proseStandsAsItBegan } = await import("./support/began");
-  const { openStream } = await import("./support/page");
+  const { prosePutBackOn, proseStandsAsItBegan } = await import("./support/began");
+  const { listsProseAsItBegan, openStream } = await import("./support/page");
   if (proseStandsAsItBegan()) return;
   const opened = await open(browser, info.project.use, "began", "block");
   try {
     const { page } = await pairIn(opened.context, uniqueName("began"));
     // At the stream, live, under no hold: what the device writes there, a chat put down, takes effect at hera's next tick.
     await openStream(page, 0);
+    const put = await prosePutBackOn(page);
     try {
-      const back = await proseAsItBegan(page, BEGAN_WAIT_MS);
-      console.log("fleet [" + info.project.name + "] " + back.join(" and ") + " put back as the fleet began, before " + info.titlePath[0]);
+      if (put.said) await listsProseAsItBegan(page, put.began, BEGAN_WAIT_MS);
+      console.log("fleet [" + info.project.name + "] " + put.changed.join(" and ") + " put back as the fleet began, before " + info.titlePath[0]);
     } catch (error) {
       const what = "the fixture fleet's prose sessions were put back as the fleet began them, and hera did not come to list them so: "
         + String(error).replace(/\s+/g, " ").slice(0, 600);
@@ -763,6 +768,17 @@ async function putBackAtAFilesStart(browser: BrowserType, info: TestInfo): Promi
       for (const deviceId of pairedIn.get(opened.context) ?? []) revoke(deviceId);
     }
   }
+}
+
+// Before every test of a run with a fleet, and before the test acts: a prose session's pane that shows many
+// typed lines, all of one word, is started again (`oneWordPanesAnew` of support/fleet.ts; `oneWordOnly` of
+// support/typed.ts says why), and the run's output has a line of it. It is done here and by no reading of a pane:
+// `typedIn` is what a test reads before it acts and after, where it says that nothing was typed, and a reading
+// that started the pane again would say so of a pane that was typed that word eight times over.
+async function oneWordPanesBegunAnew(info: TestInfo): Promise<void> {
+  const { oneWordPanesAnew } = await import("./support/fleet");
+  for (const title of oneWordPanesAnew())
+    console.log("fleet [" + info.project.name + "] the pane of " + title + ", whose typed lines were all of one word, started again before " + info.titlePath.slice(1).join(" > "));
 }
 
 export const test = base.extend<{ fresh: BrowserContext; guard: Guard; loopAlive: void; proseBegan: void }, { profile: Profile; pageWorker: PageWorker }>({
@@ -794,11 +810,15 @@ export const test = base.extend<{ fresh: BrowserContext; guard: Guard; loopAlive
   }, { auto: true }],
 
   // On every test, before it begins, and after the guard is made, which the pairing of the fixture's own device writes to as any pairing does: in a run with a
-  // fleet, at the first test of a spec file, the fleet's prose sessions are as a fleet just started has them (putBackAtAFilesStart). Its time is its own, and none of the test's.
+  // fleet, at the first test of a spec file, the fleet's prose sessions are as a fleet just started has them (putBackAtAFilesStart), and at every test no pane
+  // of theirs shows many typed lines of one word (oneWordPanesBegunAnew). Its time is its own, and none of the test's.
   proseBegan: [async ({ playwright, browserName, guard, loopAlive }, use, info) => {
     void guard;
     void loopAlive;
-    if (readEnv().fleet && firstOfItsFile(info)) await putBackAtAFilesStart(playwright[browserName], info);
+    if (readEnv().fleet) {
+      if (firstOfItsFile(info)) await putBackAtAFilesStart(playwright[browserName], info);
+      await oneWordPanesBegunAnew(info);
+    }
     await use();
   }, { auto: true, timeout: BEGAN_FIXTURE_MS }],
 

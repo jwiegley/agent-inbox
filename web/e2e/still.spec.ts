@@ -230,16 +230,19 @@ test("aRowHeraTakesOverARestingMouseStandsThroughHisNextAnswerAndLeavesWhenTheMo
     // other words and often of another length, and its row keeps the box it had (src/ui/look/keptBox.ts). Until
     // 2026-12-03 the row grew by a line, four seconds after his press, and every row under it would have moved.
     //
-    // hera does one of two things with the chat while its session works on his answer, and which is hers to say:
-    // the chat stays a row, or she takes it out of the stream for that turn and brings it back with the session's
-    // reply (the contracts' C1.8, rule 10, "By its turn"). A session of the fleet's replies at once, so she reads
-    // the reply before she judges the turn or after it, by the phase of her own rounds (seen 2026-12-18, the case
-    // four and five times over in firefox-desktop with every row read ten times a second: the chat's row held
-    // where it stood, 4.5 s after his press, and read the reply 5 to 7 s later, in most runs; in the others it was
-    // a row of what was 100 ms after it was held, reading `No longer waiting`, and the chat's own row came at the
-    // list's end with the reply 5.7 s later. Until then the case read the first alone, and failed at the second
-    // where it asked whether the row was held). Each is held here to the rule this file is of: no row that stood
-    // moves, and what comes stands at the end.
+    // hera has one rule for the chat while its session works on his answer, and the case meets one of two outcomes
+    // of it. A chat whose turn is the agent's leaves the stream at her next tick, once no write of John's is in
+    // flight, and the session's reply brings it back (the contracts' C1.8, rule 10, "By its turn", and "What
+    // answers a message of John's"): the rule leaves her no choice. A session of the fleet's replies at once. So
+    // where she reads the reply before that tick, the chat's turn is the agent's no longer when the tick comes,
+    // and the chat stays a row and reads the reply; and where the tick comes first, the chat leaves for the turn
+    // and comes back with the reply, a new row at the list's end. Which of the two a run meets is where his press
+    // fell in her rounds (seen 2026-12-18, the case four and five times over in firefox-desktop with every row
+    // read ten times a second: the chat's row held where it stood, 4.5 s after his press, and read the reply 5 to
+    // 7 s later, in most runs; in the others it was a row of what was 100 ms after it was held, reading `No longer
+    // waiting`, and the chat's own row came at the list's end with the reply 5.7 s later. Until then the case read
+    // the first alone, and failed at the second where it asked whether the row was held). Each is held here to
+    // the rule this file is of: no row that stood moves, and what comes stands at the end.
     await waitedOut(page, LIST_SETTLE_MS);
     const after = await watchRows(page);
     await expect.poll(async () => ((await chat.count()) === 1 ? chat.getByTestId("row-line").textContent() : said),
@@ -249,9 +252,9 @@ test("aRowHeraTakesOverARestingMouseStandsThroughHisNextAnswerAndLeavesWhenTheMo
     expect(later.moved, "what moved of any row after his answer").toEqual([]);
     const reads = await chat.getByTestId("row-line").textContent(), chatId = (await chat.getAttribute("data-item")) ?? "";
     const wasChat = wasRow(page, chatId), tookTheChat = (await wasChat.count()) > 0;
-    measured("his answer to dev-prose's poll: hera " + (tookTheChat ? "took the chat out of the stream for the turn, and it came back with the reply" : "left the chat a row through the turn"));
+    measured("his answer to dev-prose's poll: the chat " + (tookTheChat ? "left the stream for the turn, and came back with the reply" : "stayed a row through the turn"));
     if (tookTheChat) {
-      // She took the chat for the turn: the row that stood stands as a row of what was, over the mouse, reading what
+      // The chat left for the turn: the row that stood stands as a row of what was, over the mouse, reading what
       // it read; and the chat's own row, with the reply, is one row, the list's last.
       await expect(wasChat, "the chat's row of what was, over the mouse").toHaveCount(1);
       await expect(wasChat.getByTestId("row-line"), "the row of what was reads what the chat's row read").toHaveText(said);

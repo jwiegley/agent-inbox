@@ -812,25 +812,40 @@ answer: dev-prose and dev-positron, the two with a composer's pane. Before
 the first test of each spec file the fixtures put both back as a fleet
 just started has them (`proseBegan` of `e2e/fixtures.ts`; `prosePutBack`
 of `e2e/support/fleet.ts`, which says what one file left under the next
-before 2026-12-18): a session whose last response is not its first says
-its first again, unposted, and its pane, where it shows a typed line, is
-started again. hera then lists dev-prose's chat as a row that reads its
-first question, lists no declared poll of either session, and the session
-gives its scripted replies from the first again (the contracts' CC-211).
-Sessions that stand as they began are not touched, so a file run alone
-begins as it did before. hera's part is awaited on a device of the
-fixture's own (`proseAsItBegan` of `e2e/support/began.ts`): she has read a
-pass in which neither session asked, which is what makes a question asked
-in the same words a new asking to her, and her Inbox lists the two as the
-fleet began them. A chat of dev-positron's that stands in the list, as
-after its reply to an answer of his, is put down there by Done for now:
-nothing that session says by itself takes it out. Each time the two are put back the run's output has a
-line of it, `fleet [<project>] ... put back as the fleet began, before
-<the file>`; where hera does not come to list them so in 40 s the fixture
-fails nothing and the line says that instead, with what it read. Between
-two such starts a pane is started again by itself where it shows eight
-typed lines of one word (`typedIn` of `e2e/support/fleet.ts`): a pane
-full of one word reads the same after one more. A case whose own run leaves a session
+before 2026-12-18). It is done in two steps, with hera's reading of a pass
+between them. First each session whose last response is not its first is
+made to ask nothing: dev-positron, whose first response asks nothing, says
+that response again, and dev-prose, whose first asks, says a line of the
+suite's own that asks nothing, where its last response ends with a question
+mark; all of it unposted. Once hera has read a pass in which neither asks,
+which is what makes a question asked in the same words a new asking to
+her, dev-prose says its first response again, and each pane that shows a
+typed line or whose session said anything is started again. Then a chat
+that a session which asks nothing has in the list, as dev-positron's after
+its reply to an answer of his, is put down by Done for now on its screen:
+nothing that session says by itself takes it out. hera then lists
+dev-prose's chat as a row that reads its first question, lists no chat of
+dev-positron's and no declared poll of either, and each session gives its
+scripted replies from the first again (the contracts' CC-211). Sessions
+that stand as they began are not touched, so a file run alone begins as it
+did before. hera's part is awaited on a device of the fixture's own
+(`prosePutBackOn` of `e2e/support/began.ts`, and `listsProseAsItBegan` of
+`e2e/support/page.ts` for her list). Each time the two are put back the
+run's output has a line of it, `fleet [<project>] ... put back as the fleet
+began, before <the file>`. Where hera does not come to list them so in
+40 s the fixture fails nothing and the line says that instead, with what
+it read: what a session's chat is after every file is not the fixture's to
+say. That wait is all that is so excused. A step that is not done fails
+the file's first test: a command of the fleet's that failed, a pane that
+drew no composer, a pass that hera did not read in 30 s, a Done for now
+that she answered with anything but 202. And before every test, the first
+of a file or not, a pane of the two that shows eight typed lines or more,
+all of one word, is started again (`oneWordPanesAnew` of
+`e2e/support/fleet.ts`), with a line of it in the run's output: a pane
+full of one word reads the same after one more. That is done before the
+test acts and by no reading of a pane: `typedIn` only reads, so that a
+check that nothing was typed reads the pane as it stands before and after.
+A case whose own run leaves a session
 otherwise than its next run needs calls `proseAsItBegan` on its own page
 (`e2e/still.spec.ts`), so that it holds under `--repeat-each` too. What
 the fixtures do not put back: dev-menu and dev-permission, whose question
