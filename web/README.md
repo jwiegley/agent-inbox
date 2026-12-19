@@ -8973,7 +8973,9 @@ back, more of it showing or less of it drawn, the adapter makes the list's
 end (`.chat-end`) taller by what the list lacks (`roomFor`; `setHeld` of
 `viewport.ts`, the one write of a style) and puts the offset back before
 the page is painted, by the assignment of the place kept: the list then
-stands past its end over a gap. A list that stood at its end owes its end
+stands past its end over a gap. The room goes with its adapter (`dispose`):
+the screen keeps the list's element as a key takes it on to the next chat,
+whose adapter holds none and would write none away (audit 56's F1). A list that stood at its end owes its end
 (`owes`), says `data-at-end` no longer while its newest message is out of
 sight, and goes to its end at the layout the adapter makes as the mouse
 leaves. His own is never held: the opening and his acts, what changes in
@@ -8983,7 +8985,7 @@ rest nowhere, and a device where nothing hovers has no mouse at rest
 (`pointerCanRest`). The chat has no pill: a message that joins meanwhile is
 under what shows until the mouse has left the list. Held by the group `the
 pointer at rest (CC-213)` of `test/core/chat/scroll.test.ts`, the group
-`the list under a mouse at rest` of `test/ui/listScroll.test.ts`, three
+`the list under a mouse at rest` of `test/ui/listScroll.test.ts`, four
 cases of `e2e/chat-rests.spec.ts` in the desktop projects and Firefox, and
 in `e2e/chat-scroll.spec.ts` the Send again case, whose answer hera gives
 late, and `whatJohnDoesByTheKeyboardIsFollowedUnderAMouseAtRest`. A test of

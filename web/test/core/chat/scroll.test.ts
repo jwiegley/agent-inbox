@@ -1038,6 +1038,23 @@ describe("the pointer at rest (CC-213)", () => {
     expect(list.laidOut(at(1500, 2200, 600, 14))).toEqual({ type: "end" });   // and followed again, no pointer at rest
   });
 
+  // Audit 56's F2. An end that was paid is owed no more: the screen's move ends what a layout under the pointer
+  // began. A scroll that no input told of, as to a match found in the page, whose offset a drawing reads before its
+  // event comes, is then left where it stands, by a list that is kept as one at its end until that event says
+  // otherwise; owed still, the drawing would have pulled the list back to its end.
+  it("anEndThatWasPaidIsOwedNoMoreAndAScrollThatADrawingReadsFirstIsNotPulledBack", async () => {
+    const list = await restedAtEnd();
+    expect(list.laidOut(at(1400, 2100, 600, 13))).toBeNull();
+    list.rests(false);
+    expect(list.laidOut(at(1400, 2100, 600, 13))).toEqual({ type: "end" });
+    list.applied(1500, at(1500, 2100, 600, 13));
+    expect(list.scrolled(at(1500, 2100, 600, 13))).toBe("own");
+    expect(list.laidOut(at(900, 2100, 600, 13))).toBeNull();
+    expect([list.standsAtEnd, list.owes]).toEqual([true, false]);
+    expect(list.scrolled(at(900, 2100, 600, 13))).toBe("johns");
+    expect([list.standsAtEnd, list.owes]).toEqual([false, false]);
+  });
+
   // A list left past its end, over the room its adapter held, is brought back to it as the pointer leaves.
   it("thePointersLeavingBringsAListPastItsEndBackToIt", async () => {
     const list = await restedAtEnd();

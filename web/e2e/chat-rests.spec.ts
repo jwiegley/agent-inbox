@@ -40,6 +40,8 @@
 //   offset is what it was. The list goes to its end once the mouse has left
 //   it, and not at a move within it. A list John wheeled back is left where
 //   he reads, under the mouse and after it has left, as it ever was;
+// - and the room held at the foot of one chat's list is not left under the
+//   chat that a key goes on to, which the screen draws into the same list;
 // - a question answered elsewhere keeps its options where they stood while
 //   the mouse rests on one, a press on it writes nothing, and its resolved
 //   line comes when the mouse has left;
@@ -65,7 +67,11 @@
 // rest time, 600 ms, where they took one from the settle time's end, 300 ms.
 //
 // The devices write nothing: no message is sent, nothing is typed into a
-// pane, and no item is written to.
+// pane, and no item is written to. But for the one case that goes on from a
+// chat to the next (audit 56's F1): it needs a second chat as a row, and
+// where the stream holds none of dev-menu's it says one message in that
+// chat, which hera holds unsent at the session's open menu and types
+// nowhere.
 import type { BrowserContext, Locator, Page } from "@playwright/test";
 import { HIS_MS } from "../src/core/chat/ground";
 import { SLACK_PX, USER_SCROLL_QUIET_MS } from "../src/core/chat/scroll";
@@ -75,10 +81,11 @@ import { formatWireTime } from "../src/core/wire/time";
 import { fixture } from "../test/support/node";
 import { expect, LIVE_WAIT_MS, paced, test } from "./fixtures";
 import { PROSE, SYNCS } from "./support/appPage";
-import { box, listedChat, listTop, longChat, openChat, ownDevice, pinnedOf, served, wheel } from "./support/chat";
+import { answered, box, chatRow, listedChat, listTop, longChat, openChat, openSessionChat, ownDevice, pinnedOf, said, served, wheel } from "./support/chat";
 import { digestOf, objectOf } from "./support/digest";
 import { readEnv } from "./support/env";
-import { ACT_WAIT_MS, alter, itemWrites, rowOf, setVisibility, stopClock } from "./support/page";
+import { openForm } from "./support/fleet";
+import { ACT_WAIT_MS, alter, backToTheStream, itemWrites, question, RECORDED_WAIT_MS, rowOf, ROW_WAIT_MS, setVisibility, stopClock, WRITE_WAIT_MS } from "./support/page";
 import type { Watched } from "./support/page";
 
 // The poll of the test's own: the wire's sample under this id, tag and router row.
@@ -92,6 +99,10 @@ const INTO_THE_STRIP_PX = 12;
 // How far from the list's top the pointer rests where it rests far from the bottom.
 const FROM_THE_TOP_PX = 30;
 const RESTS_TEST_MS = 240_000;
+// The session whose chat the pass goes on to, or from, beside dev-prose's: it stands at its open menu, and types nothing.
+const MENU = "dev-menu";
+// What a case says in dev-menu's chat where that chat is no row yet.
+const FOR_A_ROW = "For a second chat in the list.";
 // How many messages of the test's own stand before hera's in a chat made long: more than the list shows of them, in every project.
 const LONG = 12;
 // The message that joins a long chat by hera's word: an id that no run's log comes to, and none of longChat's.
@@ -169,37 +180,50 @@ async function staged(page: Page): Promise<Staged> {
 // dev-prose's chat on a device of the test's own, its composer empty, with the syncs in the test's hands: the chat
 // as hera served it, and versions of it and of the test's poll to say, each a `rev` above the one before. With
 // `long` the chat is long enough to scroll: LONG messages of the test's own stand before hera's (longChat), from
-// the read that a load of the page makes, and the chat opens at its end; the staging's end ends that too. The
-// opening is his own, and so is what comes to the list in his own time after it (HIS_MS), which no mouse at rest
-// holds back: the long chat is handed on once twice that time has passed.
+// the read that a load of the page makes, and the chat opens at its end; the staging's end ends that too, and
+// `short` ends it before then, once. The opening is his own, and so is what comes to the list in his own time
+// after it (HIS_MS), which no mouse at rest holds back: the long chat is handed on once twice that time has passed.
+//
+// With `on`, the chat is the one of the session `on.title`, on a device that the case has staged itself, at the
+// list: it is long from its first read on and opened from its row with no load after, so that it stands in the pass
+// as John comes to it, and the control under its composer is whatever that chat has.
 interface Stage {
   page: Page; seen: Watched; stage: Staged; id: string;
+  short(): Promise<void>;
   chatWith(over: Record<string, unknown>, quickReplies?: readonly string[]): Record<string, unknown>;
   poll(answered: boolean): Record<string, unknown>;
 }
-async function inTheChat(fresh: BrowserContext, long: boolean = false): Promise<Stage> {
-  const { page, seen } = await ownDevice(fresh, 0);
-  await openChat(page, PROSE);
+async function inTheChat(fresh: BrowserContext, long: boolean = false, on: { page: Page; seen: Watched; title: string } | null = null): Promise<Stage> {
+  const { page, seen } = on ?? await ownDevice(fresh, 0);
+  let ended = false, endLong: () => Promise<void> = () => Promise.resolve();
+  const short = async (): Promise<void> => {
+    if (ended) return;
+    ended = true;
+    await endLong();
+  };
+  if (long && on !== null) endLong = await longChat(page, { before: LONG, after: 0 });
+  await openChat(page, on?.title ?? PROSE);
   const chat = page.getByTestId("chat");
   const id = (await chat.getAttribute("data-item")) ?? "";
-  let short: () => Promise<void> = () => Promise.resolve();
   if (long) {
-    short = await longChat(page, { before: LONG, after: 0 });
-    await paced(page);
-    await page.reload();
-    await expect(listedChat(page, id)).toBeVisible({ timeout: LIVE_WAIT_MS });
+    if (on === null) {
+      endLong = await longChat(page, { before: LONG, after: 0 });
+      await paced(page);
+      await page.reload();
+      await expect(listedChat(page, id)).toBeVisible({ timeout: LIVE_WAIT_MS });
+    }
     await expect(page.getByTestId("chat-list"), "a chat opens at its end").toHaveAttribute("data-at-end", "true");
     expect(await listTop(page), "the long chat scrolls").toBeGreaterThan(0);
     await page.waitForTimeout(2 * HIS_MS);
   }
   await expect(page.getByTestId("composer")).toHaveValue("");
-  await expect(chat, "the chat is in the stream, its composer empty").toHaveAttribute("data-bottom", "doneForNow", { timeout: ACT_WAIT_MS });
+  if (on === null) await expect(chat, "the chat is in the stream, its composer empty").toHaveAttribute("data-bottom", "doneForNow", { timeout: ACT_WAIT_MS });
   const heras = served(seen, id), first = Number(heras["rev"]);
   const sample = objectOf(JSON.parse(fixture("c17-poll")) as unknown), resolved = objectOf(JSON.parse(fixture("answered")) as unknown);
   let turn = 0;
   const syncs = await staged(page);
   return {
-    page, seen, id, stage: { ...syncs, end: async () => {
+    page, seen, id, short, stage: { ...syncs, end: async () => {
       await syncs.end();
       await short();
     } },
@@ -486,6 +510,92 @@ test("aMessageThatJoinsLeavesAListAtItsEndAsItIsUnderAMouseAtRestUntilTheMouseHa
     expect(await shortOfEnd(page), "at its end").toBeLessThanOrEqual(SLACK_PX);
     const joinedAt = await box(joined);
     expect(joinedAt.y + joinedAt.height, "the message's foot, in sight").toBeLessThanOrEqual(foot + 1);
+  } finally {
+    await stage.end();
+  }
+});
+
+// CC-213, the room across two chats (audit 56's F1). The screen keeps the list's element when a key takes it on to
+// the next chat of the pass, and that chat's own scroll is attached to it: a room held at the list's foot for the
+// first chat, left there, stood under the second for good, which then opened at its end over that much of nothing.
+// Two chats stand next to each other in the list, dev-prose's and dev-menu's, in whichever order hera has them; the
+// first is made long and opened from its row. A question's panel comes while the mouse is off the list, which
+// follows it; the mouse comes to rest high in the list, the question is answered elsewhere, and the room is held:
+// the list's end is taller than its own height, and the list stands where it stood. Then J, by the keyboard, the
+// mouse where it rests: the next chat is drawn, the list's end has its own height again, and the list stands at the
+// end of what it draws, before the mouse has left and after.
+test("aRoomHeldUnderOneChatIsNotLeftUnderTheChatThatAKeyGoesOnTo", async ({ fresh }, info) => {
+  test.skip(info.project.name.endsWith("-phone"), "the desktop projects: a mouse");
+  test.setTimeout(RESTS_TEST_MS);
+  openForm(MENU);
+  const { page, seen } = await ownDevice(fresh, 0);
+  // dev-menu's chat as a row: where the stream holds none, one message said in the chat pushed over the menu's item brings it there (C3.4).
+  await expect(question(page, MENU), "dev-menu's question").toBeVisible({ timeout: ROW_WAIT_MS });
+  if ((await chatRow(page, MENU).count()) === 0) {
+    await openSessionChat(page, MENU);
+    await said(page, seen, FOR_A_ROW);
+    await expect.poll(() => answered(seen).at(-1), { timeout: WRITE_WAIT_MS }).toBe(202);
+    // Back to the menu's item, which the chat was pushed over, and from it to the list.
+    await page.getByTestId("chat-back").click();
+    await backToTheStream(page);
+  }
+  await expect(chatRow(page, MENU), "dev-menu's chat, a row of the Inbox").toBeVisible({ timeout: RECORDED_WAIT_MS });
+  // The list is loaded again, so that both chats stand in their section, neither under what came since the page was opened.
+  await paced(page);
+  await page.reload();
+  await expect(chatRow(page, MENU)).toBeVisible({ timeout: LIVE_WAIT_MS });
+  await expect(chatRow(page, PROSE)).toBeVisible({ timeout: LIVE_WAIT_MS });
+  const ids = { [PROSE]: (await chatRow(page, PROSE).getAttribute("data-item")) ?? "", [MENU]: (await chatRow(page, MENU).getAttribute("data-item")) ?? "" };
+  const listed = await page.locator('[data-testid="row"][data-item]').evaluateAll((rows) => rows.map((row) => row.getAttribute("data-item") ?? ""));
+  const places = { [PROSE]: listed.indexOf(ids[PROSE]), [MENU]: listed.indexOf(ids[MENU]) };
+  expect(Math.abs(places[PROSE] - places[MENU]), "the two chats stand next to each other in the list").toBe(1);
+  const from = places[PROSE] < places[MENU] ? PROSE : MENU, to = from === PROSE ? MENU : PROSE;
+
+  const { stage, poll, short } = await inTheChat(fresh, true, { page, seen, title: from });
+  const list = page.getByTestId("chat-list"), bottom = page.getByTestId("chat-bottom"), panel = pinnedOf(page, POLL);
+  const endHeight = (): Promise<number> => page.getByTestId("chat-end").evaluate((end) => end.getBoundingClientRect().height);
+  try {
+    const lists = await box(list), away = { x: lists.x + lists.width / 2, y: lists.y / 2 };
+    const own = await endHeight();
+    // The panel comes with the mouse on the chat's bar: the list follows it.
+    await page.mouse.move(away.x, away.y);
+    stage.say([poll(false)]);
+    await stage.sync();
+    await rests(page, away);
+    stage.give();
+    await expect(panel, "the panel").toBeVisible({ timeout: ACT_WAIT_MS });
+    await expect(list, "the list followed the panel, no mouse at rest on it").toHaveAttribute("data-at-end", "true");
+    const taller = await box(bottom);
+    // The mouse rests high in the list; the question is answered elsewhere, and the room is held. The list's offset is
+    // read once the mouse rests again after the sync was asked for: the cover of a page told that it is hidden may be
+    // told to the list as the mouse's leaving (`rests`), which brings an end that a late change of the bottom left owed.
+    const high = await highOnAMessage(page);
+    await page.mouse.move(high.x, high.y);
+    await page.waitForTimeout(2 * HIS_MS);
+    stage.say([poll(true)]);
+    await stage.sync();
+    await rests(page, high);
+    const top = await listTop(page);
+    stage.give();
+    await expect(panel, "the panel says that the question is resolved").toHaveAttribute("data-bar", "resolved", { timeout: ACT_WAIT_MS });
+    expect((await box(bottom)).y, "the bottom's top, the options gone: more of the list shows").toBeGreaterThan(taller.y + SLACK_PX);
+    await page.waitForTimeout(HELD_MS);
+    expect(Math.abs((await listTop(page)) - top), "the list's offset, under the mouse at rest").toBeLessThan(STILL_PX);
+    expect(await endHeight(), "the list's end, with the room held over its own height").toBeGreaterThan(own + SLACK_PX);
+
+    // J: the pass goes on to the chat that stands next, drawn into the same list. The first chat's long page is ended first.
+    await short();
+    await page.keyboard.press("j");
+    await expect(listedChat(page, ids[to]), "the chat of " + to + ", which the key went on to").toBeVisible({ timeout: ACT_WAIT_MS });
+    await expect(page.locator('[data-message-id^="m-8000000"]'), "none of the first chat's long page").toHaveCount(0);
+    await page.waitForTimeout(HELD_MS);
+    expect(await endHeight(), "the list's end under the next chat: its own height, no room").toBe(own);
+    expect(await shortOfEnd(page), "the next chat, at the end of what it draws").toBeLessThanOrEqual(SLACK_PX);
+    await expect(list).toHaveAttribute("data-at-end", "true");
+    await page.mouse.move(away.x, away.y);
+    await page.waitForTimeout(HELD_MS);
+    expect(await endHeight(), "and once the mouse has left").toBe(own);
+    expect(await shortOfEnd(page)).toBeLessThanOrEqual(SLACK_PX);
   } finally {
     await stage.end();
   }
