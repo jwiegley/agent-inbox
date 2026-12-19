@@ -1714,6 +1714,35 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     expect(text.indexOf("useLayoutEffect(() => sweeping.current());")).toBeGreaterThan(text.indexOf("drawing.current = true;"));
   });
 
+  // audit-60b, finding 1: a mouse that the list was told had left it for something drawn over it is followed over the whole page, since the list
+  // hears nothing of it while it is covered. A move inside the place the list shows is where it rests now, and lets nothing go; a move out of
+  // that place, or off the page, is his leaving, and the sweep is asked as at any leaving. A move the list itself hears ends the following.
+  // Nothing of it reads `:hover`. What he sees of it is three cases of e2e/still.spec.ts, in the desktop projects.
+  it("aMouseUnderSomethingDrawnOverTheListIsFollowedOverThePageUntilItLeavesByHisHand", () => {
+    expect(text).toContain("import { leftByHisHand, PointersDown } from \"../../core/stream/pointers\";");
+    // The place the list shows: its own box within its scroller's.
+    expect(text).toContain("function shownOf(root: Element): Box | null {\n"
+      + "  const own = root.getBoundingClientRect(), view = root.closest(\".scroll\")?.getBoundingClientRect() ?? own;\n"
+      + "  const box = { left: Math.max(own.left, view.left), top: Math.max(own.top, view.top), right: Math.min(own.right, view.right), bottom: Math.min(own.bottom, view.bottom) };\n"
+      + "  return box.right > box.left && box.bottom > box.top ? box : null;\n}");
+    expect(text).toContain("  const covered = useRef(false);\n");
+    expect(text).toContain("    const leftIt = (): void => {\n      covered.current = false;\n      at.y = null;\n      at.touch = false;\n      sweeping.current();\n    };\n"
+      + "    const movedUnder = (event: PointerEvent): void => {\n      const root = list.current;\n"
+      + "      if (!covered.current || event.pointerType !== \"mouse\" || root === null || (event.target instanceof Node && root.contains(event.target))) return;\n"
+      + "      if (leftByHisHand({ x: event.clientX, y: event.clientY, onThePage: true }, shownOf(root))) leftIt();\n      else at.y = event.clientY;\n    };\n"
+      + "    const wentOff = (event: PointerEvent): void => {\n      if (covered.current && event.pointerType === \"mouse\" && event.relatedTarget === null) leftIt();\n    };\n");
+    // Heard at the window, before anything of the page hears it, for as long as the screen stands.
+    expect(text).toContain("    window.addEventListener(\"pointermove\", movedUnder, true);\n    window.addEventListener(\"pointerout\", wentOff, true);\n");
+    expect(text).toContain("      window.removeEventListener(\"pointermove\", movedUnder, true);\n      window.removeEventListener(\"pointerout\", wentOff, true);\n");
+    // A pointer the list itself sees is followed no more; and the only places that say the mouse is covered, or is not.
+    expect(text).toContain("    at.panned = false;\n    covered.current = false;\n    if (at.timer !== null) clearTimeout(at.timer);\n");
+    expect(text.match(/covered\.current = true;/g)).toHaveLength(1);
+    expect(text.match(/covered\.current = false;/g)).toHaveLength(3);
+    expect(text.match(/leftByHisHand\(/g)).toHaveLength(2);
+    // The sweep's own rule is as it was: where the list knows a height, no `:hover` is asked.
+    expect(text.match(/matches\(\":hover\"\)/g)).toHaveLength(1);
+  });
+
   // audit-53, Q4(a) (J126): the numbers are those of the rows drawn. The list says which items' rows its drawing keeps off (stable.ts, `keptOff`),
   // and the screen tells the stream's model so by the same rule: as the drawing is committed, in a layout effect, which the browser paints only
   // after; never in the drawing itself. The model sets its view only where the ids are others (held where it is run, in model.test.ts), and a
@@ -1768,7 +1797,14 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     // A mouse rests where it was seen through a page that is hidden and shown again: a hidden page ends a finger's rest alone, and a leaving
     // that the list is told of while the page is hidden, as for the cover that lies over it then, is none of his. Nor is a mouse's leaving
     // while the last pointer seen on the list was a finger: no mouse rested there.
-    expect(text).toContain("  const unaimedByLeaving = (event: PointerEvent): void => {\n    if (event.pointerType !== \"mouse\" || aim.current.touch || document.visibilityState === \"hidden\") return;\n    aim.current.y = null;\n    aim.current.touch = false;\n    sweeping.current();\n  };");
+    // Nor is a leaving for anything else the page draws over the list, a sheet above all (audit-60b, finding 1): judged by where the mouse is
+    // (core's leftByHisHand, held in test/core/stream/pointers.test.ts), such a leaving lets nothing go and asks nothing of the sweep; the
+    // mouse rests at the height the engine gave with it. Only a leaving by his hand ends the rest.
+    expect(text).toContain("  const unaimedByLeaving = (event: PointerEvent): void => {\n    if (event.pointerType !== \"mouse\" || aim.current.touch || document.visibilityState === \"hidden\") return;\n");
+    expect(text).toContain("    const root = list.current;\n"
+      + "    if (root !== null && !leftByHisHand({ x: event.clientX, y: event.clientY, onThePage: event.relatedTarget !== null }, shownOf(root))) {\n"
+      + "      aim.current.y = event.clientY;\n      covered.current = true;\n      return;\n    }\n"
+      + "    covered.current = false;\n    aim.current.y = null;\n    aim.current.touch = false;\n    sweeping.current();\n  };");
     expect(text.match(/stable\.sweep\(/g), "the one place the list is asked to let rows go").toHaveLength(1);
     // A row of what was says its own key in the page, by which the screen names it to the list; a row that can be pressed has none.
     const row = readText("src/ui/stream/Row.tsx");
