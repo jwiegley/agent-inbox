@@ -1689,6 +1689,31 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     expect(text).toContain("function sameOrder(a: readonly string[], b: readonly string[]): boolean {\n  return a.length === b.length && a.every((id, place) => id === b[place]);\n}");
   });
 
+  // audit-60, F1 (John's rule of 2026-12-03, of what stands under his cursor): the room at the list's foot that is all the scroller shows is let
+  // go only where no pointer rests on the list, and what rests is the sweep's own finding, by the rule it lets the rows of what was go by: no
+  // pointer down, none seen on the list, and no mouse over it that was never seen to move. The sweep notes it each time it runs, a pointer
+  // taken to rest wherever it returns early; the drawing's settling of the room, which follows the sweep among the layout effects, is handed
+  // it; and where the sweep is no part of a drawing, the moment a pointer stopped resting, the room is let go then, the list's stillness told
+  // that its rows came unasked, and the screen drawn again. What the room does with that is held where it is run (test/ui/extent.test.ts),
+  // and what he sees of it in a browser by aRunOfRowsTakenAtTheListsEndBringsNoRowUnderAMouseAtRestAndTheRoomGoesOnceTheMouseHasLeft.
+  it("theRoomThatIsAllThatShowsIsLetGoByTheSweepsOwnFindingThatNoPointerRests", () => {
+    expect(text).toContain("  const resting = useRef(true);\n  const drawing = useRef(false);\n  drawing.current = true;\n  const sweep = (): void => {\n"
+      + "    const root = list.current;\n    resting.current = true;\n    if (root === null || fingers.current.any) return;\n    const y = aim.current.y;\n"
+      + "    if (y === null && !aim.current.touch && root.matches(\":hover\")) return;\n");
+    expect(text).toContain("    resting.current = y !== null;\n    if (y === null && !drawing.current && whenNoPointerRests(root)) {\n"
+      + "      writes.still.cameUnasked(now());\n      refreshed.value += 1;\n    }\n  };\n  const sweeping = useRef(sweep);");
+    // Nothing else says whether a pointer rests, or that a drawing is under way.
+    expect(text.match(/resting\.current = /g)).toHaveLength(2);
+    expect(text.match(/drawing\.current = /g)).toHaveLength(2);
+    expect(text.match(/whenNoPointerRests\(/g)).toHaveLength(1);
+    // The drawing: the sweep first, then the room, told what the sweep found; and the drawing is over at the last of them.
+    expect(text).toContain("  useLayoutEffect(() => afterDrawing(list.current, keeping.current, empty.current, resting.current));\n"
+      + "  useLayoutEffect(() => closeUp(list.current, closing.current));\n  useLayoutEffect(() => {\n    drawing.current = false;\n  });\n");
+    expect(text.match(/afterDrawing\(/g)).toHaveLength(1);
+    expect(text.indexOf("useLayoutEffect(() => sweeping.current());")).toBeLessThan(text.indexOf("useLayoutEffect(() => afterDrawing("));
+    expect(text.indexOf("useLayoutEffect(() => sweeping.current());")).toBeGreaterThan(text.indexOf("drawing.current = true;"));
+  });
+
   // audit-53, Q4(a) (J126): the numbers are those of the rows drawn. The list says which items' rows its drawing keeps off (stable.ts, `keptOff`),
   // and the screen tells the stream's model so by the same rule: as the drawing is committed, in a layout effect, which the browser paints only
   // after; never in the drawing itself. The model sets its view only where the ids are others (held where it is run, in model.test.ts), and a

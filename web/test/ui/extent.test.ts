@@ -6,7 +6,7 @@
 // that left moves, that the rows under it slide, and that an Undo puts
 // every row back, are read in a browser (e2e/stable.spec.ts).
 import { describe, expect, it } from "vitest";
-import { afterDrawing, beforeHisRowLeaves, beforeRowsOfWhatWasLeave, heldAfter, letGoAsItScrolls, roomFor, SLACK_PX } from "../../src/ui/look/extent";
+import { afterDrawing, beforeHisRowLeaves, beforeRowsOfWhatWasLeave, heldAfter, letGoAsItScrolls, roomFor, SLACK_PX, whenNoPointerRests } from "../../src/ui/look/extent";
 import { readText } from "../support/node";
 
 // A list in its scroller, as the module sees the two: the rows of the list by their items and heights, over `above` pixels of what stands over them; the
@@ -283,8 +283,8 @@ describe("the list keeps its extent", () => {
   // audit-54b, N2: one taking of hera's both takes the rows that are shown and brings one new row. The new row goes after everything (stable.ts), so
   // the rows taken are no tail and stand as rows of what was; the screen then lets them go, and the list keeps its extent as they leave. Until
   // 2026-12-18 it kept it whatever was left to see: the one row that came stood at the list's top, above a screen of blank room, until he
-  // scrolled. The room is there so that nothing in view moves (John's rule is of what stands under his pointer), and where nothing of the list is
-  // in view over it, it keeps nothing: it is let go in that drawing, and the scroller comes back to the rows that are left.
+  // scrolled. Where nothing of the list is in view over the room and no pointer rests on the list, the room keeps nothing: it is let go in that
+  // drawing, and the scroller comes back to the rows that are left. The drawing is told that no pointer rests (`rests` false; the screen's sweep).
   it("theRoomIsLetGoWhereItIsAllThatIsLeftInViewAndHeldWhileAnyPartOfTheListShowsOverIt", () => {
     // Three rows of what was over one that came, in a scroller of 400 that shows the second and the third of them.
     const made = (scrolled: number): ListStandIn => {
@@ -295,7 +295,7 @@ describe("the list keeps its extent", () => {
     const sweep = (page: ListStandIn): void => {
       expect(beforeRowsOfWhatWasLeave(page.list, 0, false, 1)).toBe(true);
       page.rows = page.rows.filter(([id]) => !id.startsWith("was "));
-      afterDrawing(page.list, true);
+      afterDrawing(page.list, true, false, false);
     };
     // What is left, 224 pixels of it, ends above where the scroller stands: the room is all that would show, and is let go; the row is in view.
     const blank = made(500);
@@ -316,7 +316,7 @@ describe("the list keeps its extent", () => {
     sweep(menu);
     expect([menu.held, menu.scrolled]).toEqual([500 + 400 - 224 + SLACK_PX, 500]);
     menu.menuBottom = null;
-    afterDrawing(menu.list, false);
+    afterDrawing(menu.list, false, false, false);
     expect([menu.held, menu.scrolled]).toEqual([0, 0]);
     // A panel that is open and wholly out of view holds nothing.
     const over = made(500);
@@ -328,14 +328,91 @@ describe("the list keeps its extent", () => {
     own.scrollTo(500);
     expect(beforeHisRowLeaves(own.list, his)).toBe(true);
     without(own, "menu");
-    afterDrawing(own.list, true);
+    afterDrawing(own.list, true, false, false);
     expect([own.held, own.scrolled]).toEqual([0, 0]);
     // A list that keeps a row in view keeps its room, as it did (aListAtItsEndStandsWhereItStoodWhenHisRowLeavesAndAnUndoPutsItBack).
     const stands = atItsEnd();
     beforeHisRowLeaves(stands.list, his);
     without(stands, "menu");
-    afterDrawing(stands.list, true);
+    afterDrawing(stands.list, true, false, false);
     expect([stands.held, stands.scrolled]).toEqual([178, 104]);
+  });
+
+  // audit-60, F1 (John, 2026-12-03: "If there is a button under my cursor, there should never, ever, be any way in which the content under that
+  // cursor can change without me explicitly changing it"). Letting the room go brings the scroller back, and the rows that are left come down
+  // into view at once. Let go whatever the pointer, as it first was, a trailing run of rows that hera took under a mouse at rest brought the
+  // row over the run down under that mouse, live, in the frame of the taking (read in three engines: the scroller from 932 to 694), and so did
+  // his own last row's leaving at his click. So a room that is all the scroller shows is kept while a pointer rests on the list, which is what a
+  // caller that says nothing of a pointer is taken to mean, and is let go the moment the pointer rests there no more.
+  it("aRoomThatIsAllThatShowsIsKeptUnderAPointerAtRestAndLetGoOnceItRestsThereNoMore", () => {
+    // The rows that show, a trailing run, are taken under a mouse at rest: two rows are left, out of sight above where the scroller stands.
+    const made = (): ListStandIn => {
+      const page = new ListStandIn({ above: 74, shown: 400, rows: [["a", 300], ["b", 300], ["c", 300], ["d", 300]] });
+      page.scrollTo(700);
+      return page;
+    };
+    const taken = (page: ListStandIn, rests: boolean | undefined): void => {
+      expect(beforeRowsOfWhatWasLeave(page.list, 0, true, 2)).toBe(true);
+      page.rows = page.rows.slice(0, 2);
+      if (rests === undefined) afterDrawing(page.list, true);
+      else afterDrawing(page.list, true, false, rests);
+    };
+    // What a release does there: the scroller comes back by 426 pixels, and the row that was out of sight stands where the mouse is.
+    const bare = made();
+    taken(bare, false);
+    expect([bare.held, bare.scrolled]).toEqual([0, 274]);
+    // Under a pointer at rest the room is kept, whole: the scroller stands, and nothing comes under the pointer. Said, and where nothing is said.
+    for (const rests of [true, undefined]) {
+      const page = made();
+      taken(page, rests);
+      expect([page.held, page.scrolled], String(rests)).toEqual([700 + 400 - 674 + SLACK_PX, 700]);
+      // A drawing that changes no row, and another under the pointer, leave it so.
+      afterDrawing(page.list, false);
+      afterDrawing(page.list, false, false, true);
+      expect([page.held, page.scrolled], String(rests)).toEqual([427, 700]);
+    }
+    // The pointer rests there no more: the room is let go, and the caller is told, once. Asked again, there is nothing to let go.
+    const left = made();
+    taken(left, true);
+    expect([whenNoPointerRests(left.list), left.held, left.scrolled]).toEqual([true, 0, 274]);
+    expect([whenNoPointerRests(left.list), left.written.at(-1)]).toEqual([false, "0px"]);
+    // Or the first drawing after it does, told that none rests.
+    const drawn = made();
+    taken(drawn, true);
+    afterDrawing(drawn.list, false, false, false);
+    expect([drawn.held, drawn.scrolled]).toEqual([0, 274]);
+    // His scroll lets no such room go by itself, a pointer at rest or none: as he scrolls up the room is made what the scroller needs, as ever,
+    // and the rows come into view by his own hand.
+    const scrolled = made();
+    const stop = letGoAsItScrolls(() => scrolled.list);
+    taken(scrolled, true);
+    scrolled.scrollTo(690);
+    expect([scrolled.held, scrolled.scrolled]).toEqual([690 + 400 - 674 + SLACK_PX, 690]);
+    scrolled.scrollTo(300);
+    expect([scrolled.held, scrolled.scrolled]).toEqual([300 + 400 - 674 + SLACK_PX, 300]);
+    stop();
+    // His own last row's leaving under his pointer is no other: kept while the pointer that pressed it rests, and let go after.
+    const own = new ListStandIn({ above: 74, shown: 400, rows: [["steward", 300], ["menu", 600]] });
+    own.scrollTo(500);
+    expect(beforeHisRowLeaves(own.list, his)).toBe(true);
+    without(own, "menu");
+    afterDrawing(own.list, true, false, true);
+    expect([own.held, own.scrolled]).toEqual([500 + 400 - 374 + SLACK_PX, 500]);
+    expect([whenNoPointerRests(own.list), own.held, own.scrolled]).toEqual([true, 0, 0]);
+    // A room with a part of the list in view over it, one under an open panel's foot, and a list that holds no room, are not let go so.
+    const part = new ListStandIn({ above: 74, shown: 400, rows: [["a", 300], ["b", 300], ["c", 300]] });
+    part.scrollTo(574);
+    expect(beforeRowsOfWhatWasLeave(part.list, 0, true, 2)).toBe(true);
+    part.rows = part.rows.slice(0, 2);
+    afterDrawing(part.list, true, false, true);
+    expect([whenNoPointerRests(part.list), part.held, part.scrolled]).toEqual([false, 574 + 400 - 674 + SLACK_PX, 574]);
+    const menu = made();
+    menu.menuBottom = 40;
+    taken(menu, true);
+    expect([whenNoPointerRests(menu.list), menu.scrolled]).toEqual([false, 700]);
+    menu.menuBottom = null;
+    expect([whenNoPointerRests(menu.list), menu.scrolled]).toEqual([true, 274]);
+    expect([whenNoPointerRests(atItsEnd().list), whenNoPointerRests(null)]).toEqual([false, false]);
   });
 
   it("aListWithNoRoomOrNoScrollerHoldsNothing", () => {
@@ -354,7 +431,7 @@ describe("the list keeps its extent", () => {
   it("theStreamHoldsInItsDrawingAndSettlesBeforeTheRowsCloseUp", () => {
     const screen = readText("src/ui/stream/StreamScreen.tsx");
     expect(screen).toContain("keeping.current = beforeHisRowLeaves(list.current, (id) => local.sending.has(id) || local.queued.has(id));");
-    expect(screen).toContain("useLayoutEffect(() => afterDrawing(list.current, keeping.current, empty.current));");
+    expect(screen).toContain("useLayoutEffect(() => afterDrawing(list.current, keeping.current, empty.current, resting.current));");
     expect(screen).toContain("useEffect(() => letGoAsItScrolls(() => list.current), []);");
     // The list is measured for the slide before the room is made tall, and the room is settled before the slide looks where the scroller stands.
     expect(screen.indexOf("keeping.current = beforeHisRowLeaves(")).toBeGreaterThan(screen.indexOf("closing.current = beforeLeaving("));

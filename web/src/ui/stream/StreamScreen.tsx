@@ -100,7 +100,7 @@ import { Button } from "../look/Button";
 import { lastHand } from "../look/hand";
 import { forget, keepBoxes, scrolledBefore } from "../look/keptBox";
 import { menuKeys } from "../look/menuKeys";
-import { afterDrawing, beforeHisRowLeaves, beforeRowsOfWhatWasLeave, letGoAsItScrolls } from "../look/extent";
+import { afterDrawing, beforeHisRowLeaves, beforeRowsOfWhatWasLeave, letGoAsItScrolls, whenNoPointerRests } from "../look/extent";
 import { beforeLeaving, closeUp } from "../look/slide";
 import type { Before } from "../look/slide";
 import { describedBy, ReasonRoom } from "../look/Reason";
@@ -389,8 +389,16 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
   // And a press on a row that has just come up is held by the list's stillness, as it was (stream/stillness.ts).
   const aim = useRef<{ y: number | null; touch: boolean; panned: boolean; tapped: { x: number; y: number } | null; timer: ReturnType<typeof setTimeout> | null }>(
     { y: null, touch: false, panned: false, tapped: null, timer: null });
+  // What the sweep last found of a pointer on the list: whether one rests there, by the rule just given, a pointer
+  // that is down among them; true until the first sweep. And whether a drawing is on its way into the page, from the
+  // drawing itself until its last layout effect. The list's kept extent reads both (look/extent.ts): a room that is
+  // all the scroller shows is let go only where no pointer rests on the list.
+  const resting = useRef(true);
+  const drawing = useRef(false);
+  drawing.current = true;
   const sweep = (): void => {
     const root = list.current;
+    resting.current = true;
     if (root === null || fingers.current.any) return;
     const y = aim.current.y;
     if (y === null && !aim.current.touch && root.matches(":hover")) return;
@@ -403,6 +411,19 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
     // move began (stream/stillness.ts, `swept`).
     if (keys.length > 0 && stable.sweep(keys)) {
       writes.still.swept();
+      refreshed.value += 1;
+    }
+    // A sweep that comes this far and knows no height of a pointer found none at rest on the list: none down, none
+    // seen there, and no mouse over it that was never seen to move. The drawing's own settling of the room is told so
+    // (`afterDrawing`, below). And where this is no drawing, but the moment a pointer stopped resting on the list,
+    // a room that is all the scroller shows is let go now (audit-60, F1; look/extent.ts): it was kept under that
+    // pointer, so that the rows over it did not come down under a mouse at rest, and it keeps nothing once the
+    // pointer has gone. The rows that the scroller then brings into view came by no press of his and in no drawing:
+    // the list's stillness holds every row for its rest time, as a list that came unasked, and the screen is drawn
+    // again so that their controls are drawn waiting.
+    resting.current = y !== null;
+    if (y === null && !drawing.current && whenNoPointerRests(root)) {
+      writes.still.cameUnasked(now());
       refreshed.value += 1;
     }
   };
@@ -836,11 +857,16 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
   // And the list is not made shorter than what is shown of it by such a row's leaving (look/extent.ts): the room at its foot is made to hold the list's
   // length here, in the drawing, after the list is measured and before the page changes; and what the scroller needs of it is settled once the drawing
   // is in the page, before the rows close up, which they do only in a scroller that stood still. The room is let go as he scrolls.
+  // And a room that is all the scroller shows is let go in the drawing only where the sweep, which runs just before, found no pointer at rest on the
+  // list (`resting`; audit-60, F1): under one, the rows that are left would come down under it.
   const keeping = useRef(false);
   const empty = useRef(false);
   keeping.current = beforeHisRowLeaves(list.current, (id) => local.sending.has(id) || local.queued.has(id));
-  useLayoutEffect(() => afterDrawing(list.current, keeping.current, empty.current));
+  useLayoutEffect(() => afterDrawing(list.current, keeping.current, empty.current, resting.current));
   useLayoutEffect(() => closeUp(list.current, closing.current));
+  useLayoutEffect(() => {
+    drawing.current = false;
+  });
   useEffect(() => letGoAsItScrolls(() => list.current), []);
   const rowCopies = signalOf(session.rowCopies).value;
   const fullSwipe = signalOf(session.fullSwipe).value;

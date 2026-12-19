@@ -34,15 +34,23 @@
 // (stable.ts), and where such rows go by themselves, at the list's end, the
 // list keeps its extent as for a row of his (beforeRowsOfWhatWasLeave).
 //
-// And the room is held only while something of the list is in view over it
-// (audit-54b, N2; John's rule is of what stands under his pointer, and the
-// room is there for nothing else). Where a drawing takes out every row that
-// was shown and what is left of the list ends above what the scroller
-// shows, the room is all there is to see: no row and no control stands
-// there to be moved, and the rows that are left, one that came in the same
-// taking among them, stand over a screen of nothing. The room is then let
-// go, in that drawing, before the browser paints it, and the scroller comes
-// back to what the list holds (onlyTheRoomShows).
+// And the room is let go where it is all that shows and no pointer rests on
+// the list (audit-54b, N2, as audit-60's F1 corrected it). Where a drawing
+// takes out every row that was shown and what is left of the list ends
+// above what the scroller shows, the room is all there is to see: the rows
+// that are left, one that came in the same taking among them, stand over a
+// screen of nothing. Letting the room go brings the scroller back, and
+// every row that is left comes down into view at once: under a pointer that
+// rests on the list, on the room itself where the rows under it were taken,
+// a live row would come to stand by no act of his (John, 2026-12-03: "If
+// there is a button under my cursor, there should never, ever, be any way
+// in which the content under that cursor can change without me explicitly
+// changing it"). So the room is let go so only where no pointer rests on
+// the list, as the screen's sweep of the rows of what was judges that
+// (ui/stream/StreamScreen.tsx, `sweep`): in the drawing itself, before the
+// browser paints it (afterDrawing, told so), and, where a pointer rested,
+// the moment it rests there no more (whenNoPointerRests). Until then the
+// room stands under the pointer, and nothing comes into it.
 //
 // Nothing is drawn in the room. Its height is one custom property, which
 // the one module that may write a style writes on the room itself
@@ -137,9 +145,10 @@ export function beforeRowsOfWhatWasLeave(list: Element | null, stay: number, tra
 // Whether the room is all that the scroller shows of the list `list`: the room begins at the scroller's top or above
 // it, so that every part of the list that is in flow, its tools, its bar, its rows and the line of an empty list,
 // ends out of view; and no menu of the list's, the filter's panel or a row's, which hang over what follows them,
-// reaches down into view. Nothing of the list can then stand under a pointer, and the room keeps no row and no
-// control where it is: it is let go (afterDrawing). A room with any part of the list in view over it is held as
-// before, a part of a pixel too: letting go would bring that part down.
+// reaches down into view. The room then keeps no row and no control where it is, and is let go where no pointer
+// rests on the list (afterDrawing, whenNoPointerRests): letting go brings the rows that are left down into view,
+// and under a pointer at rest one of them would come to stand. A room with any part of the list in view over it is
+// held as before, a part of a pixel too: letting go would bring that part down.
 function onlyTheRoomShows(list: Element, parts: { room: HTMLElement; scroller: Element }): boolean {
   const top = parts.scroller.getBoundingClientRect().top;
   return parts.room.getBoundingClientRect().top <= top && [...list.querySelectorAll(".menu")].every((menu) => menu.getBoundingClientRect().bottom <= top);
@@ -148,20 +157,36 @@ function onlyTheRoomShows(list: Element, parts: { room: HTMLElement; scroller: E
 // Called once a drawing is in the page, before the browser paints it, and at
 // each scroll of the list: the room is made what heldAfter gives of where
 // the scroller stands. An empty drawing releases it once the tools and any open filter panel's foot are out of view;
-// and any drawing does, his own row's among them, where the room is all that is left in view (onlyTheRoomShows;
-// audit-54b, N2: until 2026-12-18 a taking that took the shown rows and brought one new row left that row above a
-// screen of blank room, for as long as he did not scroll). A list without a room is left alone.
-export function afterDrawing(list: Element | null, his: boolean, empty = false): void {
+// and a drawing does, his own row's among them, where the room is all that is left in view and the caller says
+// that no pointer rests on the list, `rests` false (onlyTheRoomShows; audit-54b, N2: until 2026-12-18 a taking that
+// took the shown rows and brought one new row left that row above a screen of blank room, for as long as he did not
+// scroll). A caller that says nothing of a pointer is taken to have one at rest: a scroll lets no such room go, and
+// neither does a drawing under a mouse or a finger that rests on the list (audit-60, F1: let go whatever the
+// pointer, the room of a trailing run that hera took under a mouse at rest brought the row over the run down under
+// that mouse, live, in the frame of the taking). A list without a room is left alone.
+export function afterDrawing(list: Element | null, his: boolean, empty = false, rests = true): void {
   const parts = partsOf(list);
   if (list === null || parts === null) return;
   const was = held.get(parts.room) ?? 0;
   if (was === 0) return;
   const { scroller } = parts;
-  if ((empty && emptyCanRelease(list, scroller)) || onlyTheRoomShows(list, parts)) {
+  if ((empty && emptyCanRelease(list, scroller)) || (!rests && onlyTheRoomShows(list, parts))) {
     hold(parts.room, 0);
     return;
   }
   hold(parts.room, heldAfter(was, { scrolled: scroller.scrollTop, shown: scroller.clientHeight, content: scroller.scrollHeight - was }, his));
+}
+
+// Called when a pointer that rested on the list `list` rests there no more, and no other does: a room that is all the
+// scroller shows of the list is let go, and true is given back, for the caller to hold a press on the rows that the
+// scroller then brings into view; false, with nothing written, for a list that holds no room or shows any part of
+// itself over it. It is the other half of afterDrawing's rule: a room kept under a pointer at rest protects what
+// stands under that pointer, and nothing once the pointer has gone.
+export function whenNoPointerRests(list: Element | null): boolean {
+  const parts = partsOf(list);
+  if (list === null || parts === null || (held.get(parts.room) ?? 0) === 0 || !onlyTheRoomShows(list, parts)) return false;
+  hold(parts.room, 0);
+  return true;
 }
 
 // The room of the list that `list` gives is let go as its scroller is scrolled, from now until the function given back is called.
