@@ -338,7 +338,10 @@ export interface SyncDeps {
   // could not be read.
   onMoved: () => Promise<void>;
   // Told each fault once, when it is set and not while it stands, with the
-  // error that set it: for the page's console, through faultReport.
+  // error that set it: for the page's console, through faultReport. And
+  // told an OwedUnsettled, which sets no fault and stands nowhere: a read
+  // of what a resync left owed that settled nothing (#unsettled), under
+  // the kind its cause would be, a repeat of the last one told left out.
   onFault: (kind: FaultKind, error: unknown) => void;
   // Where the device's check of the audit stands (AuditStand): its `seq` is
   // what each page is asked from. It is asked again after a page that
@@ -1122,9 +1125,13 @@ export class SyncEngine {
   // stay owed: onFault is told an OwedUnsettled, under the kind `cause`
   // would be as a round's failure and `internal` where it would be none,
   // hera's refusal and her silence. Nothing is set: #faults and the
-  // connection are #fault's alone. The same class with the same count is
-  // told once until a settling ends with every read answered; what onFault
-  // throws is dropped, as #fault drops it.
+  // connection are #fault's alone. A repeat of the last line told is not
+  // told again, until a settling ends with every read answered or finds
+  // nothing owed: the line is known by its name, the class and the count
+  // both, and by the last one alone, so a read that fails another way, or
+  // with another count, is told, and so is the first line when it comes
+  // again after that one (transport, 429, transport, 429: four lines).
+  // What onFault throws is dropped, as #fault drops it.
   #unsettled(cause: unknown, count: number): void {
     if (this.#stopped) return;
     const told = new OwedUnsettled(cause, count);

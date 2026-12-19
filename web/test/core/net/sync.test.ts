@@ -3052,6 +3052,16 @@ describe("a resync and the words of an item it did not bring (C1.6; CC-195)", ()
     f.on("GET", "/v1/items", (sent) => (sent.query === "state=open" ? { status: 200, json: { items: open, head: 3000 } } : typeof byIds === "function" ? byIds() : byIds));
   }
 
+  // The stream ends, and the round after its delay, however long that is by now, has come to its own stream.
+  async function nextRound(): Promise<void> {
+    s.end();
+    await settle();
+    const state = engine.state.get();
+    if (state.name !== "backoff") throw new Error("the stream's end began no delay: " + state.name);
+    await clock.advance(state.untilMs - clock.now());
+    await settle();
+  }
+
   // No store holds any of the words.
   async function holdsNoWords(): Promise<void> {
     const all = JSON.stringify([await recordsOf("cache"), await recordsOf("drafts"), await recordsOf("outbox")]);
@@ -3200,15 +3210,6 @@ describe("a resync and the words of an item it did not bring (C1.6; CC-195)", ()
     const POLL_OWED = "qna:000000000001";
     // hera fails the read twice, answers it, and fails it for good from then on.
     await away([], inTurn({ fail: true }, { fail: true }, { status: 200, json: { items: [turned] } }, { fail: true }));
-    // The stream ends, and the round after its delay, however long that is by now, has come to its own stream.
-    const nextRound = async (): Promise<void> => {
-      s.end();
-      await settle();
-      const state = engine.state.get();
-      if (state.name !== "backoff") throw new Error("the stream's end began no delay: " + state.name);
-      await clock.advance(state.untilMs - clock.now());
-      await settle();
-    };
     engine.setVisible(true);
     await settle();
     expect(faults).toEqual([UNANSWERED]);
@@ -3223,6 +3224,45 @@ describe("a resync and the words of an item it did not bring (C1.6; CC-195)", ()
     f.on("GET", "/v1/sync", inTurn(RESYNC, page({ next: 3000, head: 3000 })));
     await nextRound();
     expect([engine.state.get(), engine.connection.get().fault, faults, await cache.owed()]).toEqual([{ name: "live" }, null, [UNANSWERED, UNANSWERED], [POLL_OWED]]);
+  });
+
+  // What is left out is a repeat of the last line told, and of no line before it (audit-57, L1): the engine keeps the one name.
+  it("aFailureThatAlternatesIsToldAtEveryRoundSinceEachLineIsAnotherThanTheLastTold", async () => {
+    const UNANSWERED: [FaultKind, string] = ["internal", "sync fault (internal): OwedUnsettled(transport, 1 owed)"];
+    const REFUSED: [FaultKind, string] = ["internal", "sync fault (internal): OwedUnsettled(refused 429, 1 owed)"];
+    const refused: Answer = { status: 429, json: refusal("rate_limited", "Slow down: retry in 2 s.") };
+    // hera fails the read, refuses it, fails it and refuses it, round after round, and no settling comes between.
+    await away([], inTurn({ fail: true }, refused, { fail: true }, refused));
+    engine.setVisible(true);
+    await settle();
+    expect(faults).toEqual([UNANSWERED]);
+    await nextRound();
+    expect(faults).toEqual([UNANSWERED, REFUSED]);
+    await nextRound();
+    expect(faults).toEqual([UNANSWERED, REFUSED, UNANSWERED]);
+    await nextRound();
+    expect([engine.state.get(), engine.connection.get().fault, faults, await cache.owed()]).toEqual([{ name: "live" }, null, [UNANSWERED, REFUSED, UNANSWERED, REFUSED], [HANDOVER]]);
+    // And the fifth round's, refused as the fourth's was, is the repeat that is left out.
+    await nextRound();
+    expect(faults).toEqual([UNANSWERED, REFUSED, UNANSWERED, REFUSED]);
+  });
+
+  // The line is known by its count as by its class (audit-57, L2): the same failure of fewer ids is another line.
+  it("theSameClassWithAnotherCountIsAnotherLineAndIsTold", async () => {
+    const POLL_OWED = "qna:000000000001";
+    await put("drafts", draftKey(POLL_OWED), "half a thought");
+    await away([], { fail: true });
+    engine.setVisible(true);
+    await settle();
+    expect([faults, await cache.owed()]).toEqual([[["internal", "sync fault (internal): OwedUnsettled(transport, 2 owed)"]], [HANDOVER, POLL_OWED]]);
+    // Another tab's engine settles one of the two meanwhile (7.8). The next round's read fails as the last did, of the one id left.
+    await cache.settleOwed([POLL_OWED], [POLL_OWED]);
+    await nextRound();
+    expect([engine.state.get(), engine.connection.get().fault, await cache.owed()]).toEqual([{ name: "live" }, null, [HANDOVER]]);
+    expect(faults).toEqual([["internal", "sync fault (internal): OwedUnsettled(transport, 2 owed)"], ["internal", "sync fault (internal): OwedUnsettled(transport, 1 owed)"]]);
+    // And that line's own repeat is left out.
+    await nextRound();
+    expect(faults).toHaveLength(2);
   });
 
   it("theCountIsOfTheReadThatFailedAndOfEveryReadAfterItWhichIsNotMade", async () => {
@@ -3249,14 +3289,6 @@ describe("a resync and the words of an item it did not bring (C1.6; CC-195)", ()
     const UNANSWERED: [FaultKind, string] = ["internal", "sync fault (internal): OwedUnsettled(transport, 1 owed)"];
     const POLL_OWED = "qna:000000000001";
     await away([], { fail: true });
-    const nextRound = async (): Promise<void> => {
-      s.end();
-      await settle();
-      const state = engine.state.get();
-      if (state.name !== "backoff") throw new Error("the stream's end began no delay: " + state.name);
-      await clock.advance(state.untilMs - clock.now());
-      await settle();
-    };
     engine.setVisible(true);
     await settle();
     expect([faults, await cache.owed()]).toEqual([[UNANSWERED], [HANDOVER]]);

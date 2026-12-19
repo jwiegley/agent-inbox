@@ -145,7 +145,9 @@ export interface AppEnv {
   // Told each fault of the engine once, when it is set, with the error that
   // set it (net/sync.ts), and each fault of the page's own outside the
   // engine, with whose it is: the page writes faultReport's line of it to
-  // its console as an error.
+  // its console as an error. The engine tells one thing more by it that
+  // sets no fault: an OwedUnsettled, a read of what a resync left owed that
+  // settled nothing (net/sync.ts), which is written as the engine's own.
   onFault: (kind: FaultKind, error: unknown, source: FaultSource) => void;
   // The page's side of its service worker (app/update.ts); null where the page has none.
   worker: WorkerPort | null;
