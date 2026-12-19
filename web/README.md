@@ -1897,7 +1897,7 @@ four, with the cases of the parity pass's Task 33 in them; and
 | `aPagePutAwayAndShownAgainMovesNoRowAndWhatCameMeanwhileIsAtTheEnd` | still | John's word of 2026-12-03 (what he sees never changes under him; what is new goes to the end), read at every animation frame: the page put away for 2 s and shown again with nothing new, and put away, a poll declared meanwhile, and shown again: no row that stood has another box, other words or another label on a control in any frame, and the poll stands after every row, under `NEW` (on main's source before the change it fails: four rows down a row's height, 91 ms after the page is shown) | webkit-phone, chromium-desktop |
 | `heraLostAndFoundAgainMovesNoRowAndWhatCameMeanwhileIsAtTheEnd` | still | the same with hera lost and found again, dev-menu's question having come meanwhile: the rows stand through both, and the question is at the end, under `NEW` | webkit-phone, chromium-desktop |
 | `aRowHeraTakesOverARestingMouseStandsThroughHisNextAnswerAndLeavesWhenTheMouseLeavesTheList` | still | J147's rule for a row hera takes over a mouse at rest: dev-menu's question and two polls come while the list is shown, the mouse rests on the first poll's answer, and the question is answered at its terminal: its row stands as a row of what was, every control of it disabled, reading `No longer waiting`, and in every frame the control under the mouse is the same and no row has another box; it stands through his own answer where the mouse rests, at which his poll goes and the next comes up, and through the frames after it, while the session's chat says what he answered and keeps its box (`data-held`, wherever it reads otherwise than when the list was opened); and when the mouse leaves the list for the pane it goes, and no row over it moves. Since CC-219 it keeps each word of an engine that moves the mouse the test left at rest (`movedByNoTest`) and fails on one, naming it | chromium-desktop, firefox-desktop |
-| `aRowOfWhatWasLeavesWhenTheMouseMovesAboveItAndARowTakenUnderOrBesideTheMouseLeavesAtOnce` | still | the rule's other ways, each with a mouse: a row of what was over a mouse at rest stands through the page put away for 2 s and shown again, the control under the mouse the same in every frame and no row with another box (f84dffbc; without it the row goes at the hiding); it goes when the mouse moves onto the row over it, and nothing where the mouse came to rest changes; a row hera takes UNDER the mouse's row is gone at once, the row under the mouse not moved in any frame and its control his again after the settle time; and with the mouse beside the list a poll hera takes is gone at once; in no frame of the last two is a row of what was drawn (let go after the paint it was drawn in one). Since CC-219 the third of these keeps each word of an engine that moves the mouse the test left at rest (`movedByNoTest`), and fails on one, naming it (audit-60c, finding 1) | chromium-desktop, firefox-desktop |
+| `aRowOfWhatWasLeavesWhenTheMouseMovesAboveItAndARowTakenUnderOrBesideTheMouseLeavesAtOnce` | still | the rule's other ways, each with a mouse: a row of what was over a mouse at rest stands through the page put away for 2 s and shown again, the control under the mouse the same in every frame and no row with another box (f84dffbc; without it the row goes at the hiding); it goes when the mouse moves onto the row over it, and nothing where the mouse came to rest changes; a row hera takes UNDER the mouse's row is gone at once, the row under the mouse not moved in any frame and its control his again after the settle time; and with the mouse beside the list a poll hera takes is gone at once; in no frame of the last two is a row of what was drawn (let go after the paint it was drawn in one). Since CC-219 each of the four keeps each word of an engine that moves the mouse the test left at rest (`movedByNoTest`), and the case fails on one, naming it (audit-60c, finding 1; audit-62, F2) | chromium-desktop, firefox-desktop |
 | `aRowHeraTakesOverHisTapStandsThreeSecondsAndATapOnTheRowThatComesUpThenIsHeldForTheRestTime` | still | the rule under a finger, on a list longer than the screen and scrolled to its end, hera's word of the question kept from the page until the test lets it through (`streamsCanBeHeld`): he answers the first poll by a tap, the second comes up, and the page then hears that hera took the question over his tap: its row stands, the second poll's answer in one place meanwhile, until 3 s after his finger lifted (`AIM_MS`), through the scroll the engine makes as the list closes up; it goes then, the poll comes up, a tap at its answer at once finds it waiting and sends nothing, and one after the rest time, 600 ms from the row's going (`REST_MS`: a row another hand brought up; until `fdd73044` the name said the settle time), answers it | webkit-phone |
 | `aRowHeraTakesOverHisTapLeavesWhenHeScrollsTheList` | still | the same list and tap, and then his finger scrolls the list, as the engine tells the page of it (the touch down, moved and cancelled for a pan, and the list scrolled): the row of what was is gone at once, well inside the three seconds | webkit-phone |
 | `aTailTakenAtTheFootDoesNotMoveTheRestingControl` | still | a trailing poll leaves a list at its foot; the setup proves its removal would clamp an unheld scroller, and the surviving control stays beneath the pointer | webkit-desktop, chromium-desktop, firefox-desktop |
@@ -1909,7 +1909,7 @@ four, with the cases of the parity pass's Task 33 in them; and
 | `theKeyMapOpenedAndShutOverAMouseAtRestLetsNoRoomGoAndBringsNoRowUnderIt` | still | audit-60b's finding 1 (CC-217), by its probe P3, on the stage of the case above: the run is taken and the room stands under the mouse; `?` opens the key map, which stands a second and a half, and Escape shuts it. In every frame, those under the sheet among them, the scroller stands where it stood and the room is as tall as all the scroller shows; in the frames with no sheet the mouse's point holds the row hera took and then the room, and nothing else; a press at rest a rest time after the sheet has gone sends nothing and leaves the page on the list. The mouse then leaves the list by a move of his, and the room goes (at 2dfaadca, in all three engines: the row over the run at the mouse's point after the sheet, and then `div.item-bar-offline`, its item's screen, which the press at rest opened) | webkit-desktop, chromium-desktop, firefox-desktop |
 | `thePaletteOpenedAndShutOverAMouseAtRestLetsNoRoomGoAndBringsNoRowUnderIt` | still | the same by the probe P4, the palette opened by Cmd-K (at 2dfaadca, in all three engines: the same two) | webkit-desktop, chromium-desktop, firefox-desktop |
 | `aRowOfWhatWasStandsUnderAMouseAtRestThroughTheKeyMapAndAPressAtRestAnswersNoRowAfterIt` | still | the same hole for the rows of what was, older than the room's (J117, J147; audit-60b's probe P8, alike at dda5e257): on the same stage, one sync says only the row under the mouse answered at its terminal, which has a row after it and so stands as a row of what was; the key map is opened and shut over it. In the frames with no sheet the mouse's point holds the row and then the same row as a row of what was, and nothing else; a press at rest sends no answer; and the row of what was goes when the mouse leaves the list by a move of his (at 2dfaadca, in all three engines: the row after it at the mouse's point once the sheet has gone, and then the room, the press at rest having answered that row) | webkit-desktop, chromium-desktop, firefox-desktop |
-| `aMouseThatLeavesTheWindowThroughItsSideUnderTheKeyMapHasLeftTheListAndTheRoomGoes` | still | audit-60c's finding 2 (CC-219), by its probe c2b, on the stage of the four cases above: the run is taken and the room stands under the mouse; `?` opens the key map, and the case awaits the engine's own word to the list that the mouse left it for the sheet, which is no leaving of his; the room stands. Then the mouse goes off the window in one move from where it rested, 400 px to its left, so that no move over the page says that he left: the room has no height, the scroller is back within what the list holds, and the list itself was told of no leaving but the sheet's. Escape shuts the key map; nothing was sent and the page is on the list (with the window's listener taken out, `wentOff` of `src/ui/stream/StreamScreen.tsx`, in all three engines: `the room, once the mouse has left the window under the key map`, expected 0, received 240 or 239; the four cases above pass without it) | webkit-desktop, chromium-desktop, firefox-desktop |
+| `aMouseThatLeavesTheWindowThroughItsSideUnderTheKeyMapHasLeftTheListAndTheRoomGoes` | still | audit-60c's finding 2 (CC-219), by its probe c2b, on the stage of the four cases above: the run is taken and the room stands under the mouse; `?` opens the key map, and the case awaits the engine's own word to the list that the mouse left it for the sheet, which is no leaving of his; the room stands. Then the mouse goes off the window in one move from where it rested, 400 px to its left, a point the case holds to be outside the window, so that no move over the page says that he left: the room has no height, the scroller is back within what the list holds, and the list itself was told of no leaving but the sheet's. Escape shuts the key map; nothing was sent and the page is on the list (with the window's listener taken out, `wentOff` of `src/ui/stream/StreamScreen.tsx`, in all three engines: `the room, once the mouse has left the window under the key map`, expected 0, received 240 or 239; the four cases above pass without it) | webkit-desktop, chromium-desktop, firefox-desktop |
 | `aMouseThatLeavesTheWindowThroughItsFootUnderTheKeyMapHasLeftTheListAndTheRoomGoes` | still | the same, the mouse 600 px down, through the window's foot (with the listener taken out: the same) | webkit-desktop, chromium-desktop, firefox-desktop |
 | `aRowOfWhatWasStandsUnderAMouseAtRestThroughASheetOfTheItemsScreenBesideTheList` | still | audit-60c's finding 4 (CC-219): a sheet of an item's screen is a dialog over the whole page, the list beside it among it. In the desktop window, eight risky polls of the test's own are the list, filtered to them, the screen of one stands in the pane beside it, and the mouse rests on the list's fifth row; one sync says that row answered at its terminal, and it stands as a row of what was. R opens the Reply sheet of the poll in the pane, whose dialog stands at the mouse's point; it stands eleven seconds, past a tick of the list's own clock, which draws the list again under it (an item's sheet draws the item's screen and not the list), and Escape shuts it. In the frames with no sheet the mouse's point holds the row and then the same row as a row of what was, and nothing else; a press at rest sends nothing and opens no other item; and the row of what was goes when the mouse leaves the list by a move of his (with the leaving's judgment taken out, in all three engines: the sixth row at the mouse's point once the sheet had gone) | webkit-desktop, chromium-desktop, firefox-desktop |
 | `aTapOnARowThatCameUpByAnotherHandsDoingIsHeldForTheRestTime` | still | the lead's ruling of 2026-12-04 (J139 keeps 300 ms for what his own press brought up; what moves by itself holds 600), on dev-menu's question and a declared poll under it, no finger on the list: the question is answered at its terminal, its row goes by itself and the poll comes up; the poll's answer is drawn live within 1,000 ms of that (the screen's settle timer, `58c090b1`), a tap on it 400 ms after the row came up sends nothing, and one at 700 ms answers the poll, once (in chromium-phone at 800 ms or later, no sooner than 400 ms after the first: Chromium counts a second tap within its double-tap interval as a double click, `detail` 2 at a gap of 250 ms and 1 at 400 and 700, WebKit's 1 always, and the stillness takes no later click of a double click; Chromium with a finger is the stricter, and no rule is changed for it) | the phone projects |
@@ -7242,9 +7242,19 @@ own, held by `src/core/stream/stable.ts` (`StableStream`) and its tests,
   (WebKit says nothing when the sheet has gone until the mouse next
   moves, and then not to the room if the mouse goes elsewhere): a move
   out of the room's place is his leaving, and the tools then follow
-  what is wanted. The room is measured for such a move only while the
-  pointer is covered. Held by the five cases of `where a pointer rests
-  by the tools, as an engine tells of it` in
+  what is wanted. A move inside the room's place, under the sheet,
+  leaves the pointer in the room, and on no part of it that the room
+  named before (audit-62, F1): kept as on Filter, where the room last
+  heard it, a mouse moved under the key map from Filter to where Select
+  will stand had Select drawn under it when a notice came, since Select
+  comes and goes beside a Filter the pointer rests on, and a press at
+  rest after the sheet turned its mode on (read in three engines).
+  Filter's box is not asked for the part: in the room nothing comes and
+  nothing goes, which is the stricter of the two wherever the pointer
+  now is, and all it costs is a Select that comes beside Filter only
+  once the room hears the pointer again. The room is measured for such
+  a move only while the pointer is covered. Held by the six cases of
+  `where a pointer rests by the tools, as an engine tells of it` in
   `test/core/stream/tools.test.ts`, the wiring's words in
   `theScreenFiltersReviewsAndMarksPickedNoticesReadTogether` of
   `test/ui/stream.test.ts`, and in a browser by
@@ -7262,7 +7272,14 @@ own, held by `src/core/stream/stable.ts` (`StableStream`) and its tests,
   stands over the mouse at rest`, expected 0, received 1; with the
   following of a covered pointer taken out: `Select, once the mouse has
   left the place of the room under the key map`, expected 1, received
-  0).
+  0); and by
+  `aMouseMovedUnderTheKeyMapFromFilterToWhereSelectWillStandHasNoSelectBroughtUnderIt`
+  there, audit-62's probe: the mouse rests on Filter, the key map comes
+  over it, the mouse moves under it along the tools' line to a point a
+  little way after Filter, and a notice comes; no Select is drawn while
+  the key map stands nor once it is shut, a press at rest turns no mode
+  on, and Select is drawn where the mouse rested once it has left for
+  the list's foot (before the fix, in all three engines: `Select, a notice come while the key map stands over the mouse that moved under it`, expected 0, received 1).
 - **An engine's own move of the mouse is his, and the suite records it**
   (audit-60c, finding 1, and the gate of merge-52, 2026-12-19; CC-219).
   Where an engine tells the list that the mouse went to nothing of the
@@ -7290,35 +7307,52 @@ own, held by `src/core/stream/stable.ts` (`StableStream`) and its tests,
   tells a headless WebKit page of such a move (a mouse at rest for two
   minutes, the control under it disabled, rows taken out and put in over
   it and under it, the element under it replaced or removed, another
-  page and another process of the engine opened and closed). The cause
-  is the machine's: each of the three runs fell at the start of a
-  remote-desktop session (Jump Desktop) to the machine the suite ran on,
-  when its display turned on and a virtual display was made, 10:22:41,
-  12:30:16 and 12:55:02 by the machine's power log. Playwright's WebKit
-  keeps a window of the system's for a headless page, off the screens
-  (at -10000,-10180), where the other two engines keep none; and at the
-  third of those starts a page that did nothing, with Playwright's mouse
-  at rest at 46,271, read its window moved onto the screens (80,2564,
-  then 0,30) and, in the same half second, `pointerout` of the button
-  under the mouse at 600,77, screen 600,107: the system had moved the
-  window, and the engine told the page where the machine's own pointer
-  is. The three cases of a mouse at rest that those runs passed through
-  keep such a word now (`movedByNoTest` of `e2e/still.spec.ts`: the two
-  named, and
-  `aRowHeraTakesOverARestingMouseStandsThroughHisNextAnswerAndLeavesWhenTheMouseLeavesTheList`),
-  from the mouse's coming to rest: every pointer event of a mouse's
-  that the window hears at another point than the test's, and every
-  leave or out to nothing of the page. Each fails on one, with a line
-  that names it, as `pointerleave of the list at 21:06:02.707Z,
-  relatedTarget null, at -50,438 (the test's mouse rests at 276,438),
-  :hover false` (read with the test itself making the move); a word told at the point where the mouse rests, as a
-  leave for the cover of a page that is put away, is none. So a failure
-  of one of these cases in `webkit-desktop` is first held against the
-  machine's log for that minute (`pmset -g log`, a line `Display is
-  turned on`); with the recorder's line it is the engine's move and is
-  run again, and a run in which rows move under the mouse with no such
-  line is a fault of the page's. No other assertion of those cases is
-  changed.
+  page and another process of the engine opened and closed). None of
+  the three runs kept a word of the engine's, and what is known of each
+  is by the machine's power log (`pmset -g log`) and the runs' own
+  times. The third fell at the start of a remote-desktop session (Jump
+  Desktop) to the machine the suite ran on, 12:55:02, when its display
+  turned on and a virtual display was made, and the cause was seen
+  beside it: Playwright's WebKit keeps a window of the system's for a
+  headless page, off the screens (at -10000,-10180), where the other two
+  engines keep none; and at 12:55:04 another page, which did nothing,
+  with Playwright's mouse at rest at 46,271, read its window moved onto
+  the screens (80,2564, then 0,30) and, in the same half second,
+  `pointerout` of the button under the mouse at 600,77, screen 600,107:
+  the system had moved the window, and the engine told the page where
+  the machine's own pointer is. The second fell at such a start too,
+  12:30:16, its rows going within a quarter of a minute of it by the
+  run's own durations; no page read the engine then, and its cause is
+  taken to be the same. The first fell during such a session and not at
+  its start: the session began at 10:22:41, the case twenty seconds
+  later in a new page, and its rows went at about 10:24 (the row that
+  came reads `re-read 10:24`), more than a minute in, with no line of
+  the display or of the session in the log at that minute. Its cause is
+  inferred and not shown: what within a session, besides its start,
+  moves the pointer of such a window is not known. The three cases of a
+  mouse at rest that those runs passed through keep an engine's word
+  now (`movedByNoTest` of `e2e/still.spec.ts`: the two named, and
+  `aRowHeraTakesOverARestingMouseStandsThroughHisNextAnswerAndLeavesWhenTheMouseLeavesTheList`):
+  at each place the case brings the mouse to rest, all four of the case
+  first named among them (audit-62, F2: its first form began at the
+  third), every pointer event of a mouse's that the window hears at
+  another point than the test's, and every leave or out to nothing of
+  the page; the recorder is let go before the test moves the mouse
+  itself. Each case reads it before its own assertions of that rest and
+  fails on one, with a line that names it, as `pointerleave of the list
+  at 21:06:02.707Z, relatedTarget null, at -50,438 (the test's mouse
+  rests at 276,438), :hover false` (read with the test itself making
+  the move); and a case that fails at any other line while its mouse
+  rests, at a wait among them, says the engine's move first where one
+  was kept (`namingAnEnginesMove`). A word told at the point where the
+  mouse rests, as a leave for the cover of a page that is put away, is
+  none. So a failure of one of these cases in `webkit-desktop` is the
+  engine's where the recorder's line says so, and by that line alone:
+  it is then run again. The machine's log for that minute, a line
+  `Display is turned on`, is looked at beside it; a run that fails with
+  no recorder's line is not the machine's for having fallen within a
+  session, and is a fault to be found. No other assertion of those
+  cases is changed.
 - **A question that takes only a typed answer is a row** (J189, John's
   word of 2026-12-08, of two sessions that stood asking him for words of
   his own while the Inbox showed neither: "I'd like to see those too,
