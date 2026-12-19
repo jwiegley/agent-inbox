@@ -1082,21 +1082,24 @@ test("focusingTheComposerBringsTheEndIntoSight", async ({ fresh }, info) => {
 
 // CC-218: a draft that wraps leaves a list at its end at its true end, with a mouse or with none (the mouse stands on
 // the chat's bar in a desktop project, where the stage put it, and a phone project has none; under a mouse at rest
-// on the list it is `whatJohnDoesByTheKeyboardIsFollowedUnderAMouseAtRest`). The fault: the composer's rows were
-// measured with the composer itself set to one row and given its rows back (src/ui/chat/composerFit.ts). For that
-// moment the bottom was shorter and the list taller by the rows the composer had grown, a browser bounded the offset
-// of a list at its end in that layout, and the list stood short of its end by those rows from the next letter on,
-// the last lines of its newest message behind the composer; the bound's scroll event then read as a scroll of
-// John's, and the list was followed no more.
+// on the list it is `whatJohnDoesByTheKeyboardIsFollowedUnderAMouseAtRest`). The fault: the composer's rows are
+// measured with the composer itself set to one row and given its rows back (src/ui/chat/composerFit.ts), and nothing
+// kept the composer's cell as tall as it was meanwhile. For that moment the bottom was shorter and the list taller
+// by the rows the composer had grown, a browser bounded the offset of a list at its end in that layout, and the list
+// stood short of its end by those rows from the next letter on, the last lines of its newest message behind the
+// composer; the bound's scroll event then read as a scroll of John's, and the list was followed no more.
 //
 // John takes the composer and types a draft into it, a piece at a time, until the composer has DRAFT_ROWS rows, and
 // then DRAFT_LETTERS a letter at a time, of which most change no row and one may begin the next, by the width of the
 // project's composer. He takes a piece out again by Backspace, and then the whole draft at once, a composer of one
 // row again; and puts the whole draft in at once, as a paste does, from one row to all its rows in one input. After
 // every step the list stands at the end of what it draws to a pixel, says that it stands at its end, and its newest
-// message ends over the bottom. The measure leaves no field of its own in the page, and its count is the composer's
-// own: the draft, put in once more, takes as many rows by the composer's own box. Nothing is sent, and the
-// composer is left empty.
+// message ends over the bottom. Beside the composer stands the one field that keeps its cell while it is measured
+// (src/ui/chat/Composer.tsx), with the composer's rows and no words, in the composer's own box to half a pixel, and
+// no node comes to the composer's row or leaves it at any step: a node put in at a letter ends the run of typing
+// that an undo takes back in Chromium (audit-59's F1; e2e/chat.spec.ts holds the undo). And the measure's count is
+// the composer's own: the draft, put in once more, takes as many rows by the composer's own box. Nothing is sent,
+// and the composer is left empty.
 test("aDraftThatWrapsLeavesAListAtItsEndAtItsTrueEnd", async ({ fresh }) => {
   const stage = await heldInALongChat(fresh, { says: null });
   const { page } = stage;
@@ -1107,8 +1110,27 @@ test("aDraftThatWrapsLeavesAListAtItsEndAtItsTrueEnd", async ({ fresh }) => {
       await expect(list, "the list says that it stands at its end, after " + after).toHaveAttribute("data-at-end", "true");
       const frame = await box(list), last = await box(newest);
       expect(last.y + last.height, "the newest message's foot against the list's, after " + after).toBeLessThanOrEqual(frame.y + frame.height + KEPT_PX);
-      expect(await page.locator(".chat-compose textarea").count(), "the fields beside Send, after " + after).toBe(1);
+      // The field that keeps the composer's cell: one, with the composer's rows and no words; and no node came to the composer's row or left it.
+      expect(await page.locator("." + FIT_CLASS).evaluateAll((all) => all.map((one) => [(one as HTMLTextAreaElement).value, (one as HTMLTextAreaElement).rows])),
+        "the field that keeps the composer's cell, after " + after).toEqual([["", await composerRows(page)]]);
+      expect(await nodesMoved(), "the nodes that came to the composer's row or left it, after " + after).toBe(0);
+      // It stands where the composer stands, in the composer's own cell: as wide and as tall, to half a pixel.
+      const field = await box(composer), fit = await page.locator("." + FIT_CLASS).evaluate((one) => {
+        const at = one.getBoundingClientRect();
+        return { x: at.x, y: at.y, width: at.width, height: at.height };
+      });
+      expect(Math.max(Math.abs(fit.x - field.x), Math.abs(fit.y - field.y), Math.abs(fit.width - field.width), Math.abs(fit.height - field.height)),
+        "the field that keeps the composer's cell against the composer's own box, after " + after + ": " + JSON.stringify([fit, field])).toBeLessThanOrEqual(STILL_PX);
     };
+    // From here on every node that comes to the composer's row, or leaves it, is counted.
+    const moved = await page.locator(".chat-compose").evaluateHandle((row) => {
+      const seen = { count: 0 };
+      new MutationObserver((records) => {
+        for (const one of records) seen.count += one.addedNodes.length + one.removedNodes.length;
+      }).observe(row, { childList: true, subtree: true });
+      return seen;
+    });
+    const nodesMoved = (): Promise<number> => moved.evaluate((seen) => seen.count);
     await composer.focus();
     await expect(composer).toBeFocused();
     await atItsTrueEnd("his focus in the composer");
@@ -1145,7 +1167,6 @@ test("aDraftThatWrapsLeavesAListAtItsEndAtItsTrueEnd", async ({ fresh }) => {
     await page.keyboard.press("Backspace");
     await expect(composer).toHaveValue("");
     await atItsTrueEnd("the draft taken out again");
-    await expect(page.locator("." + FIT_CLASS), "the field of the measure, in the page").toHaveCount(0);
 
     // The rows are the composer's own count of its text: what the composer itself says of the draft while it has one
     // row, which is how the rows were measured until CC-218. That reading moves the list, so nothing is asked of the
@@ -1182,10 +1203,11 @@ test("aDraftThatWrapsLeavesAListAtItsEndAtItsTrueEnd", async ({ fresh }) => {
 // Between the letter and Escape he types a draft that wraps, to DRAFT_ROWS rows, and takes it out at once (CC-218):
 // the composer grows over a list that shows less with each row, and the list stands at its true end after every
 // piece, to a pixel and with no room held, under the mouse that rests on it, and again over the composer of one row.
-// Until CC-218 the draft of this case was one letter: the composer's rows were measured with the composer itself set
-// to one row (src/ui/chat/composerFit.ts), which laid the list out taller for a moment, and a browser then bounded
-// the offset of a list at its end, mouse or none, which the rule read as a scroll of John's (read at the base of
-// CC-213 in chromium-desktop: a list at its end stood 116 CSS pixels short of it after a draft of five rows).
+// Until CC-218 the draft of this case was one letter: the composer's rows are measured with the composer itself set
+// to one row (src/ui/chat/composerFit.ts), and with nothing to keep the composer's cell meanwhile that laid the list
+// out taller for a moment, and a browser then bounded the offset of a list at its end, mouse or none, which the rule
+// read as a scroll of John's (read at the base of CC-213 in chromium-desktop: a list at its end stood 116 CSS pixels
+// short of it after a draft of five rows).
 test("whatJohnDoesByTheKeyboardIsFollowedUnderAMouseAtRest", async ({ fresh }, info) => {
   test.skip(isPhone(info), DESKTOP_ONLY);
   const stage = await heldInALongChat(fresh, { says: null });

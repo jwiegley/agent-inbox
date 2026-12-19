@@ -9,6 +9,16 @@
 // script sets a height. Dictation is the keyboard's own microphone, and
 // nothing is built for it.
 //
+// Beside the field, in the same cell of the row's grid (chat.css), stands a
+// second text area of the look's field that is no field of John's: it holds
+// no words, ever, has the rows the composer has, is read only, out of the
+// Tab key's order and hidden from a reader's software, and the sheet draws
+// nothing of it (`FIT_CLASS` of composerFit.ts). It keeps the cell as tall
+// as the composer was drawn while the screen measures the draft with the
+// composer at one row (CC-218): nothing around the composer is then laid
+// out otherwise, and the chat's list keeps its offset. It is drawn with the
+// composer and changes with it by its `rows` alone.
+//
 // Its text is the model's draft. What John types goes to the model at each
 // input (`onTyped`), and what the model kept of it is written back where it
 // differs from what was typed, so that what he sees is what is sent. Its
@@ -81,10 +91,12 @@ export function Composer(props: ComposerProps): VNode {
     const kept = props.onTyped(field.value);
     if (field.value !== kept) field.value = kept;
   };
+  const rows = composerRows(props.draft, props.wrapped);
   return (
     <div class="chat-compose">
-      <textarea class="field" data-testid="composer" data-part="composer" autocomplete="off" rows={composerRows(props.draft, props.wrapped)} value={props.draft} aria-label={name}
+      <textarea class="field" data-testid="composer" data-part="composer" autocomplete="off" rows={rows} value={props.draft} aria-label={name}
         ref={props.fieldRef} onInput={typed} onFocus={props.onFocus} onBlur={props.onBlur} />
+      <textarea class="field chat-fit" autocomplete="off" rows={rows} readOnly tabIndex={-1} aria-hidden="true" />
       <Button variants={["primary"]} icon="send" testid="send" disabled={!props.sendable || props.standing} busy={props.sending || (props.sendWaits && "settling")}
         describedBy={props.standing ? STANDING_ID : undefined} onClick={props.onSend}>{L.send}</Button>
     </div>

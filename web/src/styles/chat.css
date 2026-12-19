@@ -213,12 +213,17 @@
 /* The composer and Send beside it, on the composer's last line. The field
    takes what Send leaves, and grows by its rows alone: no hand resizes it.
    The two are the one row of a grid, the field in its first cell and Send
-   in its second, so that the field of the composer's measure can stand in
-   the composer's own cell, as wide as the composer to the pixel (CC-218;
-   ui/chat/composerFit.ts). */
+   in its second, so that the field which keeps the composer's cell during
+   the composer's measure can stand in that same cell, as wide as the
+   composer to the pixel (CC-218; ui/chat/composerFit.ts). The first column
+   is `1fr`, whose least is what its fields need, which is nothing
+   (`min-width: 0`), and not `minmax(0, 1fr)`: where the row is narrower
+   than Send, as in a narrow pane at a large type, Send then shrinks as it
+   did in the flex row this was, and does not lie over the field
+   (audit-59, F2). */
 .chat-compose {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: 1fr auto;
   align-items: end;
   gap: var(--s-3);
 }
@@ -233,12 +238,13 @@
   grid-area: 1 / 2;
 }
 
-/* The field of the composer's measure: a field of one row that holds the
-   draft, put over the composer for the length of one measure and taken out
-   before the page is painted. It is the composer's in everything but its
-   rows, and never taller than the composer, so the row keeps its height
-   and nothing around it is laid out otherwise. Nothing of it is drawn, and
-   no pointer reaches it. */
+/* The field that keeps the composer's cell (ui/chat/Composer.tsx): a
+   field of the look's, with the composer's rows and no words, in the
+   composer's own cell. The screen measures a draft with the composer set
+   to one row for a moment; this field is then what the row is as tall as,
+   so the row keeps its height and nothing around it is laid out otherwise.
+   It is the composer's in everything but its text. Nothing of it is drawn,
+   and no pointer reaches it. */
 .chat-compose > .chat-fit {
   visibility: hidden;
   pointer-events: none;

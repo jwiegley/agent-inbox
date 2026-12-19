@@ -1,51 +1,49 @@
 // How many rows the composer's text takes in its field as it wraps: read
-// for core's rule of the composer's rows (core/chat/bottom.ts), which the
-// field's `rows` then follow. No height is set by a script (the
-// look-and-feel addendum, 4.5), and the field itself is never written: the
-// text is laid out in a field of one row that stands in the composer's own
-// place for the length of the measure (`FIT_CLASS`; chat.css), which is
-// asked for the height of its content and taken out again before anything
-// is painted.
+// of the field itself, for core's rule of the composer's rows
+// (core/chat/bottom.ts), which the field's `rows` then follow. No height
+// is set by a script (the look-and-feel addendum, 4.5): the field is asked
+// for the height of its content while it has one row, and has the rows it
+// had again before anything is painted.
 //
-// Until CC-218 the composer itself was set to one row for the measure and
-// given its rows back. The bottom was shorter by the rows it lost for that
-// moment and the chat's list as much taller, and a browser bounds the offset
-// of a list that then stands beyond its end, in that very layout: a list at
-// its end was left short of it by the rows the composer had grown, at each
-// letter typed into a draft that wraps, and the list's rule read the bound
-// as a scroll of John's (core/chat/scroll.ts). The field of the measure is
-// the composer's in everything but its rows, by the same class in the same
-// cell of the composer's grid, so that it wraps the text as the composer
-// does; one row is no taller than the composer, so the grid's row keeps its
-// height, and nothing else of the page is laid out otherwise for it.
+// Nothing around the composer is laid out otherwise for that moment
+// (CC-218). Beside the composer, in the composer's own cell of its grid,
+// stands a field of the composer's class that holds no words and has the
+// rows the composer was drawn with (`FIT_CLASS`; Composer.tsx, chat.css):
+// while the composer has one row, that field keeps the cell as tall as it
+// was, and with it the chat's bottom and the list over it. Until CC-218
+// nothing kept it: the bottom was shorter by the rows the composer had
+// grown and the list as much taller, a browser bounds the offset of a list
+// that then stands beyond its end, in that very layout, and a list at its
+// end was left short of it by those rows at each letter typed into a draft
+// that wraps, which the list's rule read as a scroll of John's
+// (core/chat/scroll.ts).
+//
+// The measure changes one attribute of the composer, twice, and nothing
+// else of the page: no node is made, put in or taken out, and no field's
+// text is written. Chromium ends the run of typing that one undo takes
+// back at any such change of the document, so a measure that put a field
+// of its own into the page at each letter, as the first form of CC-218
+// did, left Cmd-Z to take the draft back a letter at a press (audit-59,
+// F1). A change of `rows` ends no such run.
 //
 // The count changes with the text and with the field's width, so the
 // screen measures in the layout effect of each drawing whose draft
 // changed, and when the field's width does (`watchWidth`).
 import { wrappedRows } from "../../core/chat/bottom";
 
-// The class of the field of the measure, beside the composer's own: by it
-// the sheet draws nothing of that field and lets no pointer reach it.
+// The class of the field that keeps the composer's cell, beside the look's
+// own: by it the sheet draws nothing of that field and lets no pointer
+// reach it.
 export const FIT_CLASS = "chat-fit";
 
-// The rows the text of `field` takes there now; 1 for a field that stands
-// in no page.
+// The rows the text of `field` takes there now.
 export function measuredRows(field: HTMLTextAreaElement): number {
-  const home = field.parentNode;
-  if (home === null) return 1;
   const style = getComputedStyle(field);
   const padding = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
-  const fit = field.ownerDocument.createElement("textarea");
-  fit.className = field.className + " " + FIT_CLASS;
-  fit.rows = 1;
-  fit.readOnly = true;
-  fit.tabIndex = -1;
-  fit.setAttribute("aria-hidden", "true");
-  fit.setAttribute("autocomplete", "off");
-  fit.value = field.value;
-  home.appendChild(fit);
-  const height = fit.scrollHeight;
-  home.removeChild(fit);
+  const rows = field.rows;
+  field.rows = 1;
+  const height = field.scrollHeight;
+  field.rows = rows;
   return wrappedRows(height, padding, parseFloat(style.lineHeight));
 }
 

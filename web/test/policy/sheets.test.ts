@@ -1400,13 +1400,15 @@ describe("base.css", () => {
     expect(decl(base, ".panel", "flex")).toBe("none");
     expectDecls(chat, ".chat-bottom > .chips", { "flex": "none", "padding": "var(--s-3) var(--s-6)" });
     expect(decl(chat, ".replies", "padding")).toBe(decl(chat, ".chat-bottom > .chips", "padding"));
-    // The composer and Send are the one row of a grid, the field in its first cell and Send in its second, each on the row's last line (CC-218): the field of
-    // the composer's measure (ui/chat/composerFit.ts) stands in the composer's own cell, as wide as the composer, is not drawn and takes no pointer.
-    expectDecls(chat, ".chat-compose", { "display": "grid", "grid-template-columns": "minmax(0, 1fr) auto", "align-items": "end", "gap": "var(--s-3)" });
+    // The composer and Send are the one row of a grid, the field in its first cell and Send in its second, each on the row's last line (CC-218): the field
+    // that keeps the composer's cell during its measure (ui/chat/Composer.tsx, composerFit.ts) stands in the composer's own cell, as wide as the composer,
+    // is not drawn and takes no pointer. The first column is `1fr` and not `minmax(0, 1fr)`: its least is then what the fields need, so Send shrinks in a
+    // row narrower than itself, as it did in the flex row, and does not lie over the composer (audit-59, F2).
+    expectDecls(chat, ".chat-compose", { "display": "grid", "grid-template-columns": "1fr auto", "align-items": "end", "gap": "var(--s-3)" });
     expectDecls(chat, ".chat-compose > .field", { "grid-area": "1 / 1", "min-width": "0", "resize": "none" });
     expectDecls(chat, ".chat-compose > .btn", { "grid-area": "1 / 2" });
     expectDecls(chat, ".chat-compose > .chat-fit", { "visibility": "hidden", "pointer-events": "none" });
-    // The field of the measure is given no place, no size and no look of its own: the composer's rules are its rules, and it wraps as the composer does.
+    // That field is given no place, no size and no look of its own: the composer's rules are its rules, so it is as tall as the composer at the same rows.
     expect(rules(chat).filter((one) => one.selector.includes("chat-fit")).map((one) => [one.selector, one.media, Object.keys(one.decls)]))
       .toEqual([[".chat-compose > .chat-fit", null, ["visibility", "pointer-events"]]]);
     expect(FIT_CLASS).toBe("chat-fit");
