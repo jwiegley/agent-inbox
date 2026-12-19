@@ -9,12 +9,14 @@
 // frame meanwhile (support/still.ts): no row that stood has another box, other words or another label on a control
 // in any frame, and what came stands after every row that stood.
 import type { Locator, Page } from "@playwright/test";
+import { fixture } from "../test/support/node";
 import { expect, measured, pairIn, test } from "./fixtures";
 import { proseAsItBegan } from "./support/began";
+import { digestOf, objectOf } from "./support/digest";
 import { answerMenuInThePane, declare, later, menuOf, openForm, paneKeys, pauseLoop, resumeLoop, scan, settleMenu } from "./support/fleet";
 import { chatRow, openChat } from "./support/chat";
 import { uniqueName } from "./support/gateway";
-import { goOffline, goOnline, LIST_SETTLE_MS, listedIds, longStream, middleOf, nextOf, open, openListAnew, openStream, option, question, ROW_START, ROW_WAIT_MS, rowButton, rowOf, SECOND_WORD_MS, sectionOf, SETTLE_MS, setVisibility, takeCutLines, takeSelectReports, waitedOut,
+import { goOffline, goOnline, join, LIST_SETTLE_MS, listedIds, longStream, middleOf, nextOf, open, openListAnew, openStream, option, pressAtRest, question, ROW_START, ROW_WAIT_MS, rowButton, rowOf, SECOND_WORD_MS, sectionOf, SETTLE_MS, setVisibility, takeCutLines, takeSelectReports, waitedOut,
   WRITE_WAIT_MS } from "./support/page";
 import { heldOnTheStream, holdTheStream, letTheStreamGo, movedOver, streamsCanBeHeld, watchPanel, watchPoint, watchRows } from "./support/still";
 import type { Watched } from "./support/still";
@@ -832,16 +834,45 @@ test("aTailTakenAtTheFootDoesNotMoveTheRestingControl", async ({ fresh }, info) 
   await menu.scrollIntoViewIfNeeded();
   const scroller = page.locator('[data-testid="stream"]').locator('xpath=ancestor::*[contains(concat(" ", normalize-space(@class), " "), " scroll ")][1]');
   await scroller.evaluate((one) => { one.scrollTop = one.scrollHeight - one.clientHeight; });
+  // The coordinator's hardening of 2026-12-18. The point must be dev-menu's first answer as the page says of it, and not only by the button's
+  // box: in a list made longer by what the fleet lists, the button at the foot's scroll stood under what covers the scroller's top, and the
+  // case failed three ways in a week with its point on a section's sticky head (`QUESTIONS 4`), on the freshness line, and on the page's
+  // header (`Inbox 5`). Where the point is not the button's, the scroller is brought back by as little as stands the button clear, under
+  // whatever is stuck at the scroller's top and over its foot, and the point is asked again; the assertions under it hold the scroller to
+  // where the tail's going would still clamp it.
+  const answer = rowButton(menu, "answer:1");
+  const onTheAnswer = (): Promise<boolean> => answer.evaluate((button) => {
+    const box = button.getBoundingClientRect(), hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+    return hit !== null && button.contains(hit);
+  });
+  for (let tries = 0; tries < 3 && !(await onTheAnswer()); tries += 1) {
+    await answer.evaluate((button) => {
+      const scroll = button.closest(".scroll");
+      if (scroll === null) return;
+      const view = scroll.getBoundingClientRect(), box = button.getBoundingClientRect();
+      // What is stuck at the scroller's top: the lowest foot of a section's head that stands there.
+      const stuck = [...scroll.querySelectorAll(".stream-list > li.run-head")].map((head) => head.getBoundingClientRect()).filter((head) => head.top <= view.top + 1)
+        .reduce((foot, head) => Math.max(foot, head.bottom), view.top);
+      const clear = 8;
+      if (box.top < stuck + clear) scroll.scrollTop -= Math.ceil(stuck + clear - box.top);
+      else if (box.bottom > view.bottom - clear) scroll.scrollTop += Math.ceil(box.bottom - (view.bottom - clear));
+    });
+  }
+  expect(await onTheAnswer(), "dev-menu's first answer is what the page has at its own middle, under nothing that covers the scroller").toBe(true);
   const before = await scroller.evaluate((one) => one.scrollTop);
   const pollHeight = await poll.evaluate((one) => one.getBoundingClientRect().height);
   const beforeRange = await scroller.evaluate((one) => one.scrollHeight - one.clientHeight);
   expect(before, "the scroller is at its foot").toBeGreaterThan(0);
   expect(beforeRange - pollHeight, "the tail's removal would clamp an unheld scroller").toBeLessThan(before);
-  const box = await rowButton(menu, "answer:1").boundingBox();
+  const box = await answer.boundingBox();
   if (box === null) throw new Error("dev-menu's first answer has no box");
   const x = box.x + box.width / 2, y = box.y + box.height / 2;
   expect(y).toBeGreaterThan(0);
   expect(y).toBeLessThan(500);
+  expect(await answer.evaluate((button, point) => {
+    const hit = document.elementFromPoint(point.x, point.y);
+    return hit !== null && button.contains(hit);
+  }, { x, y }), "the point the mouse is moved to is dev-menu's first answer").toBe(true);
   await page.mouse.move(x, y);
   await waitedOut(page, LIST_SETTLE_MS);
   const endPoint = await watchPoint(page, x, y), endRows = await watchRows(page);
@@ -992,6 +1023,480 @@ test("anOpenFilterMenuStaysUnderTheRestingPointerWhenTheLastRowsLeave", async ({
   expect(extent.top).toBe(geometry.scroll);
   expect(extent.held, "the room is held while the open panel overhangs").toBeGreaterThan(0);
   await takeSelectReports(guard, browserName, 2);
+});
+
+// Where a page keeps what its list drew, frame by frame, in the case below; in the cases after it, what stood at the mouse's point; and whether an
+// answer could be pressed.
+const LIST_STATES = "__stillListStates";
+const POINT_STATES = "__stillPointStates";
+const HELD_ANSWER = "__stillHeldAnswer";
+
+// audit-54b, N2, fixed 2026-12-18 (CC-217): one taking of hera's both takes the rows that are shown and brings one
+// new row. The new row goes after everything (stable.ts), so the rows taken are no tail: they stand as rows of what
+// was, and the screen then lets them go. The list kept its extent as they left (src/ui/look/extent.ts), whatever was
+// left to see, and the one row that came stood at the list's top, above a screen of blank room, until he scrolled.
+// The room is held so that nothing in view moves; where nothing of the list is in view over it, it keeps nothing,
+// and is let go in that drawing.
+//
+// On a device of the test's own, five risky polls are joined to its syncs, which hera holds none of (the wire sample
+// `c17-poll`, each under an id of its own), and the list is filtered to them and scrolled to its foot, in a window
+// short enough that what one row leaves ends above what the scroller then shows. The mouse rests off the list, on
+// the page's heading, so that every row of what was is let go. Then one sync brings all five as answered at their
+// terminals, and a sixth poll with them: one page of events, which the page takes as one taking.
+//
+// Every frame is read meanwhile: the list is the five, and then the sixth alone, with no frame of an empty list
+// between them, which says that the sixth came in the taking that took the five (in a frame between the two, where
+// one is painted, the five stand as rows of what was over the sixth; with no pointer on the list they are let go
+// before it is). Then the sixth is in view, the room at the list's foot has no height, and the scroller stands
+// where the rows that are left reach. (With the release taken out again the sixth row stood above the window, over
+// a room taller than the scroller's whole view.)
+test("aTakingThatTakesTheShownRowsAndBringsOneRowLeavesNoScreenOfBlankRoom", async ({ fresh, guard, browserName }) => {
+  test.setTimeout(240_000);
+  const { page } = await pairIn(fresh, uniqueName("still-taken"));
+  await page.setViewportSize({ width: 390, height: 420 });
+  const read: unknown = JSON.parse(fixture("c17-poll"));
+  const sample = objectOf(read);
+  // The poll numbered `n`, risky, asked a second after the one before it; with `over`, as hera says it later.
+  const poll = async (n: number, over: Record<string, unknown> = {}): Promise<Record<string, unknown>> => {
+    const router = n.toString(16).padStart(12, "e");
+    const item = { ...sample, id: "qna:" + router, tag: n.toString(16).padStart(16, "e"), since: new Date(Date.now() + n * 1_000).toISOString(),
+      native: { ...objectOf(sample["native"]), router_id: router }, risk: { level: "risky", rule: null, context_word: null }, ...over };
+    return { ...item, display_digest: await digestOf({ item }) };
+  };
+  const shown = await Promise.all([1, 2, 3, 4, 5].map((n) => poll(n)));
+  const ids = shown.map((item) => String(item["id"]));
+  // A routine poll, which the filter hides, said first in each sync and never changed: a sync's first joined event can be one the page's cursor
+  // has passed, where an event of the fleet's own came on the stream meanwhile (src/core/net/sync.ts, `#keep`), and is then not taken; it is
+  // this one, and nothing of the case is lost with it (audit-60's observation on its own probe).
+  const first = await poll(0, { risk: { level: "routine", rule: null, context_word: null } });
+  let end = await join(page, [first, ...shown]);
+  try {
+    await openStream(page);
+    await expect(rowOf(page, ids[4] ?? "")).toBeVisible({ timeout: ROW_WAIT_MS });
+    await page.getByTestId("filter-open").click();
+    await page.locator('[data-testid="filter-kind"][data-kind="poll"]').check();
+    await page.getByTestId("filter-risky").check();
+    await page.getByTestId("filter-done").click();
+    const rows = page.locator('[data-testid="stream"] [data-testid="row"]');
+    await expect(rows, "the list, filtered to the test's five polls").toHaveCount(5);
+    await waitedOut(page, LIST_SETTLE_MS);
+    const scroller = page.locator('[data-testid="stream"]').locator('xpath=ancestor::*[contains(concat(" ", normalize-space(@class), " "), " scroll ")][1]');
+    await scroller.evaluate((one) => { one.scrollTop = one.scrollHeight; });
+    await expect.poll(() => scroller.evaluate((one) => one.scrollTop)).toBeGreaterThan(0);
+    // Where the scroller stands, and where what one row leaves of the list would end: the list's own top in what scrolls, a section's head and a row.
+    const before = await scroller.evaluate((one) => {
+      const list = one.querySelector(".stream-list"), head = one.querySelector(".stream-list > li.run-head"), row = one.querySelector('.stream-list > li[data-testid="row"]');
+      const top = one.getBoundingClientRect().top;
+      return { scrolled: one.scrollTop, range: one.scrollHeight - one.clientHeight, shown: one.clientHeight,
+               left: (list?.getBoundingClientRect().top ?? 0) - top + one.scrollTop + (head?.getBoundingClientRect().height ?? 0) + (row?.getBoundingClientRect().height ?? 0) };
+    });
+    expect(before.scrolled, "the scroller is at its foot").toBeGreaterThanOrEqual(before.range - 1);
+    expect(before.left, "what one row leaves of the list ends above what the scroller shows").toBeLessThan(before.scrolled);
+    // The mouse rests off the list, on the page's heading: no pointer rests on a row, and every row of what was is let go.
+    const heading = await page.getByTestId("stream-title").boundingBox();
+    if (heading === null) throw new Error("the page's heading has no box");
+    const at = { x: heading.x + heading.width / 2, y: heading.y + heading.height / 2 };
+    await page.mouse.move(at.x, at.y);
+    expect(await page.getByTestId("stream").evaluate((root, point) => {
+      const hit = document.elementFromPoint(point.x, point.y);
+      return hit === null || root.contains(hit) || root.matches(":hover");
+    }, at), "whether the mouse rests on the list").toBe(false);
+    // From here on, what the list draws in each frame, said once for as long as it stands: each row by its item, a row of what was as `was` and its item.
+    await page.evaluate((name) => {
+      const states: string[] = [];
+      Reflect.set(window, name, states);
+      const read = (): void => {
+        if (Reflect.get(window, name) !== states) return;
+        const now = [...document.querySelectorAll('[data-testid="stream"] [data-testid="row"]')].map((row) => row.getAttribute("data-item") ?? "was " + (row.getAttribute("data-was") ?? "")).join(", ");
+        if (states.at(-1) !== now) states.push(now);
+        requestAnimationFrame(read);
+      };
+      requestAnimationFrame(read);
+    }, LIST_STATES);
+    // One sync: the five answered at their terminals, and the sixth asked.
+    const gone = { state: "resolved_elsewhere", stream: null, rev: 2, reason: { code: "answered_in_pane", text: "Answered in the pane", at: new Date().toISOString() } };
+    const came = await poll(6);
+    const cameId = String(came["id"]);
+    const taken = await Promise.all([1, 2, 3, 4, 5].map((n) => poll(n, { ...gone, since: shown[n - 1]?.["since"] })));
+    await end();
+    end = await join(page, [first, ...taken, came]);
+    await setVisibility(page, "hidden");
+    await setVisibility(page, "visible");
+    await expect(rowOf(page, cameId), "the row that came").toHaveCount(1, { timeout: ROW_WAIT_MS });
+    for (const id of ids) await expect(rowOf(page, id), "the row of " + id + ", which hera took").toHaveCount(0, { timeout: ROW_WAIT_MS });
+    await expect(page.locator('[data-testid="stream"] [data-testid="row"][data-was]'), "the rows of what was, let go").toHaveCount(0, { timeout: ROW_WAIT_MS });
+    await page.waitForTimeout(1_000);
+    const states = await page.evaluate((name) => {
+      const kept: unknown = Reflect.get(window, name);
+      Reflect.set(window, name, null);
+      return Array.isArray(kept) ? kept.map(String) : [];
+    }, LIST_STATES);
+    // The five as the list had them, newest first; the same as rows of what was over the sixth; and the sixth alone.
+    const five = [...ids].reverse();
+    const stood = five.join(", "), between = [...five.map((id) => "was " + id), cameId].join(", ");
+    expect([states[0], states.at(-1)], "the list as the taking found it, and as it left it").toEqual([stood, cameId]);
+    expect(states.slice(1, -1).filter((state) => state !== between), "what the list drew between the two, but the five as rows of what was over the row that came").toEqual([]);
+    // The row is in view, the room has no height, and the scroller stands within what the list holds.
+    await expect(rowOf(page, cameId), "the row that came, on his screen").toBeInViewport();
+    const after = await scroller.evaluate((one) => ({ scrolled: one.scrollTop, range: one.scrollHeight - one.clientHeight,
+      held: one.querySelector(".stream-held")?.getBoundingClientRect().height ?? -1 }));
+    expect(after.held, "the room held at the list's foot").toBe(0);
+    expect(after.scrolled, "the scroller came back to what the list holds").toBeLessThan(before.scrolled);
+    expect(after.scrolled, "and stands within it").toBeLessThanOrEqual(after.range);
+    await takeSelectReports(guard, browserName, 1);
+  } finally {
+    await end();
+  }
+});
+
+// The stage of the four cases below, each of a mouse at rest on the list while hera takes rows from under it. On a
+// device of the test's own, in a window of 390 by 420, eight risky polls are joined to its syncs (the wire sample
+// `c17-poll`; hera holds none of them), the list is filtered to them, and scrolled so that the rows over the last
+// ones, the run, end 3 px above the scroller's top. The mouse comes to rest on a row of the run, at a point the page
+// says is that row's. From then on every frame is read: what stands at the mouse's point, where the scroller
+// stands, and how tall the room at the list's foot is, each said once for as long as it is so. A frame in which the
+// page is under the cover of a page that is put away is not read, as in a watch of a point (support/still.ts): a
+// taking puts the page away for a moment to have it sync, and nothing is shown him then. A frame in which a sheet
+// stands open over the page says `sheet` for what stands at the point, with the scroller and the room as they are.
+interface PointState { t: number; under: string; scrolled: number; held: number }
+interface RunStage {
+  page: Page; scroller: Locator; rows: Locator;
+  // The mouse's point, what the page said stood there as it came to rest, and the scroller then.
+  at: { x: number; y: number }; under: string; before: { scrolled: number; shown: number };
+  // The rows in their order, by their items: those of the run, and those over it.
+  taken: string[]; kept: string[];
+  // The answers the page has sent, by their items.
+  sent: string[];
+  // One sync says the rows of `which` answered at their terminals, the run where none is named, and every other row as it is; awaited until they are gone as items' rows.
+  takes(which?: readonly string[]): Promise<void>;
+  // The frames read so far.
+  states(): Promise<PointState[]>;
+  // The mouse leaves the list for the page's heading, by a move of his.
+  leaves(): Promise<void>;
+  ends(): Promise<void>;
+}
+
+// The rest time of a row that another hand moved (REST_MS of src/core/stream/stillness.ts).
+const HELD_REST_MS = 600;
+
+async function aRunUnderAMouseAtRest(fresh: Parameters<typeof pairIn>[0], name: string): Promise<RunStage> {
+  const { page } = await pairIn(fresh, uniqueName(name));
+  await page.setViewportSize({ width: 390, height: 420 });
+  const read: unknown = JSON.parse(fixture("c17-poll"));
+  const sample = objectOf(read);
+  const poll = async (n: number, over: Record<string, unknown> = {}): Promise<Record<string, unknown>> => {
+    const router = n.toString(16).padStart(12, "d");
+    const item = { ...sample, id: "qna:" + router, tag: n.toString(16).padStart(16, "d"), since: new Date(Date.now() + n * 1_000).toISOString(),
+      native: { ...objectOf(sample["native"]), router_id: router }, risk: { level: "risky", rule: null, context_word: null }, ...over };
+    return { ...item, display_digest: await digestOf({ item }) };
+  };
+  const shown = await Promise.all([1, 2, 3, 4, 5, 6, 7, 8].map((n) => poll(n)));
+  const ids = shown.map((item) => String(item["id"]));
+  // Said first in each sync and never changed, and hidden by the filter (the case above says why).
+  const first = await poll(0, { risk: { level: "routine", rule: null, context_word: null } });
+  const sent: string[] = [];
+  page.on("request", (request) => {
+    const found = /\/v1\/items\/([^/]+)\/answer$/.exec(new URL(request.url()).pathname);
+    if (request.method() === "POST" && found !== null) sent.push(decodeURIComponent(found[1] ?? ""));
+  });
+  let end = await join(page, [first, ...shown]);
+  try {
+    await openStream(page);
+    await expect(rowOf(page, ids[7] ?? "")).toBeVisible({ timeout: ROW_WAIT_MS });
+    await page.getByTestId("filter-open").click();
+    await page.locator('[data-testid="filter-kind"][data-kind="poll"]').check();
+    await page.getByTestId("filter-risky").check();
+    await page.getByTestId("filter-done").click();
+    const rows = page.locator('[data-testid="stream"] [data-testid="row"]');
+    await expect(rows, "the list, filtered to the test's eight polls").toHaveCount(8);
+    await waitedOut(page, LIST_SETTLE_MS);
+    const scroller = page.locator('[data-testid="stream"]').locator('xpath=ancestor::*[contains(concat(" ", normalize-space(@class), " "), " scroll ")][1]');
+    // The rows in their order, each by its item, with its top and its height in what scrolls; and how far the scroller goes.
+    const layout = await scroller.evaluate((one) => {
+      const top = one.getBoundingClientRect().top;
+      return { range: one.scrollHeight - one.clientHeight, shown: one.clientHeight,
+        rows: [...one.querySelectorAll('.stream-list > li[data-testid="row"]')].map((row) => ({ id: row.getAttribute("data-item") ?? "", top: row.getBoundingClientRect().top - top + one.scrollTop,
+          height: row.getBoundingClientRect().height })) };
+    });
+    // The last row whose top the scroller can put 3 px above its own: from it to the list's end is the run, and the rows over it end out of view.
+    let from = -1;
+    layout.rows.forEach((row, place) => {
+      if (Math.ceil(row.top) + 3 <= layout.range) from = place;
+    });
+    expect(from, "a row that can stand at the scroller's top, with rows over it").toBeGreaterThan(1);
+    const top = layout.rows[from];
+    if (top === undefined) throw new Error("no row at the scroller's top");
+    // A whole number of pixels, which every engine keeps as it is given.
+    const to = Math.ceil(top.top) + 3;
+    await scroller.evaluate((one, place) => { one.scrollTop = place; }, to);
+    await expect.poll(() => scroller.evaluate((one) => one.scrollTop), "the scroller, the run's first row at its top").toBe(to);
+    const taken = layout.rows.slice(from).map((row) => row.id), kept = layout.rows.slice(0, from).map((row) => row.id);
+    // The mouse comes to rest in the scroller's middle, or a little way into the run's second row where that is higher: on a row of the run.
+    const box = await scroller.boundingBox();
+    if (box === null) throw new Error("the scroller has no box");
+    const at = { x: box.x + box.width / 2, y: box.y + Math.min(box.height / 2, top.height + 20) };
+    await page.mouse.move(at.x, at.y - 30);
+    await page.mouse.move(at.x, at.y, { steps: 3 });
+    await waitedOut(page, LIST_SETTLE_MS);
+    const under = await page.evaluate((point) => {
+      const row = document.elementFromPoint(point.x, point.y)?.closest("li[data-item]") ?? null;
+      return row === null ? "no row" : "row " + (row.getAttribute("data-item") ?? "");
+    }, at);
+    expect(taken.map((id) => "row " + id), "the mouse rests on a row of the run, as the page says of its point").toContain(under);
+    const before = await scroller.evaluate((one) => ({ scrolled: one.scrollTop, shown: one.clientHeight }));
+    await page.evaluate(({ name: kept, point }) => {
+      const states: { t: number; under: string; scrolled: number; held: number }[] = [];
+      Reflect.set(window, kept, states);
+      const read = (): void => {
+        if (Reflect.get(window, kept) !== states) return;
+        const hit = document.elementFromPoint(point.x, point.y);
+        if (hit?.closest('[data-testid="cover"]') != null) {
+          requestAnimationFrame(read);
+          return;
+        }
+        const row = hit?.closest("li[data-item]") ?? null, was = hit?.closest("li[data-was]") ?? null;
+        const now = { t: Math.round(performance.now()),
+          under: document.querySelector("dialog[open]") !== null ? "sheet" : row !== null ? "row " + (row.getAttribute("data-item") ?? "") : was !== null ? "was " + (was.getAttribute("data-was") ?? "")
+            : hit?.closest(".stream-held") != null ? "room" : hit === null ? "nothing" : hit.tagName.toLowerCase() + "." + hit.className,
+          scrolled: Math.round(document.querySelector('[data-testid="stream"]')?.closest(".scroll")?.scrollTop ?? -1),
+          held: Math.round(document.querySelector('[data-testid="stream"] > .stream-held')?.getBoundingClientRect().height ?? -1) };
+        const last = states.at(-1);
+        if (last === undefined || last.under !== now.under || last.scrolled !== now.scrolled || last.held !== now.held) states.push(now);
+        requestAnimationFrame(read);
+      };
+      requestAnimationFrame(read);
+    }, { name: POINT_STATES, point: at });
+    return {
+      page, scroller, rows, at, under, before, taken, kept, sent,
+      takes: async (which = taken) => {
+        const gone = { state: "resolved_elsewhere", stream: null, rev: 2, reason: { code: "answered_in_pane", text: "Answered in the pane", at: new Date().toISOString() } };
+        const answered = await Promise.all(which.map((id) => {
+          const n = ids.indexOf(id) + 1;
+          return poll(n, { ...gone, since: shown[n - 1]?.["since"] });
+        }));
+        await end();
+        // The rows that stay are said again first, as they are.
+        end = await join(page, [first, ...shown.filter((item) => !which.includes(String(item["id"]))), ...answered]);
+        await setVisibility(page, "hidden");
+        await setVisibility(page, "visible");
+        for (const id of which) await expect(rowOf(page, id), "the row of " + id + ", which hera took").toHaveCount(0, { timeout: ROW_WAIT_MS });
+      },
+      states: () => page.evaluate((kept) => {
+        const read: unknown = Reflect.get(window, kept);
+        return Array.isArray(read) ? (read as PointState[]).map((one) => ({ ...one })) : [];
+      }, POINT_STATES),
+      leaves: async () => {
+        const heading = await page.getByTestId("stream-title").boundingBox();
+        if (heading === null) throw new Error("the page's heading has no box");
+        const away = { x: heading.x + heading.width / 2, y: heading.y + heading.height / 2 };
+        await page.mouse.move(away.x, away.y, { steps: 4 });
+        expect(await page.getByTestId("stream").evaluate((root, point) => {
+          const hit = document.elementFromPoint(point.x, point.y);
+          return hit === null || root.contains(hit) || root.matches(":hover");
+        }, away), "whether the mouse still rests on the list").toBe(false);
+      },
+      ends: async () => {
+        await page.evaluate((kept) => { Reflect.set(window, kept, null); }, POINT_STATES).catch(() => undefined);
+        await end();
+      },
+    };
+  } catch (fault) {
+    await end();
+    throw fault;
+  }
+}
+
+// audit-60's F1, fixed 2026-12-18 (CC-217), by the auditor's own probe: the release of the case above, let go
+// whatever the pointer, moved a live row under a mouse at rest. hera takes the rows at the list's end, every row that
+// shows, while the mouse rests on one of them. Those rows are a trailing run of rows of what was, which the taking
+// itself leaves out, whatever the pointer (stable.ts, `trailed`); the list keeps its extent, so that the rows over
+// the run stay (extent.ts); and where those rows end above what the scroller shows, the room is all that shows. Let
+// go then, in the frame of the taking, the scroller came back (932 to 694 in the auditor's reading, in three
+// engines) and the row over the run stood under the mouse, live: a click with no move answered it once its rest
+// time was over. John's rule: "If there is a button under my cursor, there should never, ever, be any way in which
+// the content under that cursor can change without me explicitly changing it."
+//
+// On the stage above, one sync says the run answered at its terminals. At the mouse's point stands the row that was
+// taken and then the room, and nothing else, in any frame; the scroller stands where it stood in every frame; the
+// room is as tall as all the scroller shows; and a press there with no move, after the rest time, sends no answer.
+// Then the mouse leaves the list for the page's heading: the room is let go at once, and the rows that are left are
+// on his screen. (With the gate taken out of the drawing's settling, the row over the run stood at the mouse's point
+// after the taking and took the press at rest: its item's screen stood there next. With the release at the mouse's
+// leaving taken out, the room stood on, 239 px of it. The unit cases of test/ui/extent.test.ts hold both halves.)
+//
+// And the rows that the release brings into view came in no drawing and by no press of his, so each waits the rest
+// time of a row that another hand moved (audit-60b, finding 2): the first answer of the last row that is left, which
+// could be pressed before, cannot be pressed in the frame that lets the room go, nor for about 600 ms after it, and
+// can again then. (With the screen's word to the list's stillness taken out, it could be pressed in that frame.)
+test("aRunOfRowsTakenAtTheListsEndBringsNoRowUnderAMouseAtRestAndTheRoomGoesOnceTheMouseHasLeft", async ({ fresh, guard, browserName }, info) => {
+  test.skip(info.project.name.endsWith("-phone"), "the desktop projects: a mouse at rest");
+  test.setTimeout(240_000);
+  const stage = await aRunUnderAMouseAtRest(fresh, "still-run");
+  const { page, scroller, rows, under, before, taken, kept, sent } = stage;
+  try {
+    await stage.takes();
+    await expect(rows, "the rows that are left").toHaveCount(kept.length);
+    // Past the rest time of a row that another hand moved: a press where the mouse rests, with no move.
+    await page.waitForTimeout(HELD_REST_MS + 400);
+    await pressAtRest(page);
+    await page.waitForTimeout(500);
+    const rested = await stage.states();
+    expect([rested[0]?.under, rested[0]?.scrolled, rested[0]?.held], "the first frame read: the row the mouse rests on, the scroller where it was put, and no room").toEqual([under, before.scrolled, 0]);
+    expect([...new Set(rested.map((one) => one.under))], "what stood at the mouse's point, frame by frame: the row hera took, and then the room").toEqual([under, "room"]);
+    expect([...new Set(rested.map((one) => one.scrolled))], "where the scroller stood, frame by frame").toEqual([before.scrolled]);
+    expect(rested.at(-1)?.held ?? 0, "the room, as tall as all the scroller shows: the rows that are left end above it").toBeGreaterThanOrEqual(before.shown);
+    expect(sent, "the answers sent by the press at rest").toEqual([]);
+    // From here on, each frame: the room's height, and whether the first answer of the last row that is left can be pressed.
+    await page.evaluate(({ name, id }) => {
+      const frames: { t: number; held: number; pressed: boolean | null }[] = [];
+      Reflect.set(window, name, frames);
+      const read = (): void => {
+        if (Reflect.get(window, name) !== frames) return;
+        const answer = document.querySelector('[data-testid="stream"] li[data-item="' + id + '"] [data-testid="row-action"][data-action="answer:1"]');
+        const now = { t: Math.round(performance.now()), held: Math.round(document.querySelector('[data-testid="stream"] > .stream-held')?.getBoundingClientRect().height ?? -1),
+          pressed: answer instanceof HTMLButtonElement ? !answer.disabled : null };
+        const last = frames.at(-1);
+        if (last === undefined || last.held !== now.held || last.pressed !== now.pressed) frames.push(now);
+        requestAnimationFrame(read);
+      };
+      requestAnimationFrame(read);
+    }, { name: HELD_ANSWER, id: kept.at(-1) ?? "" });
+    await page.waitForTimeout(100);
+    // The mouse leaves the list for the page's heading: the room is let go, and the rows that are left are on his screen.
+    await stage.leaves();
+    await expect.poll(() => scroller.evaluate((one) => one.querySelector(".stream-held")?.getBoundingClientRect().height ?? -1), "the room, once the mouse has left the list").toBe(0);
+    const after = await scroller.evaluate((one) => ({ scrolled: one.scrollTop, range: one.scrollHeight - one.clientHeight }));
+    expect(after.scrolled, "the scroller came back to what the list holds").toBeLessThan(before.scrolled);
+    expect(after.scrolled, "and stands within it").toBeLessThanOrEqual(after.range);
+    await expect(rowOf(page, kept.at(-1) ?? ""), "the last of the rows that are left, on his screen").toBeInViewport();
+    expect(sent, "the answers sent in all").toEqual([]);
+    // The rows that came into view wait their rest time, from the frame that let the room go.
+    await page.waitForTimeout(HELD_REST_MS + 900);
+    const frames = await page.evaluate((name) => {
+      const read: unknown = Reflect.get(window, name);
+      Reflect.set(window, name, null);
+      return Array.isArray(read) ? (read as { t: number; held: number; pressed: boolean | null }[]).map((one) => ({ ...one })) : [];
+    }, HELD_ANSWER);
+    const gone = frames.findIndex((one) => one.held === 0), again = frames.findIndex((one, place) => place > gone && one.pressed === true);
+    expect([frames[0]?.pressed, frames[0]?.held === 0], "before the mouse left: the answer can be pressed, and the room stands").toEqual([true, false]);
+    expect([gone > 0, frames[gone]?.pressed], "the frame that let the room go, and whether the answer can be pressed in it").toEqual([true, false]);
+    expect(again, "a frame in which the answer can be pressed again").toBeGreaterThan(gone);
+    const waited = (frames[again]?.t ?? 0) - (frames[gone]?.t ?? 0);
+    expect([waited >= HELD_REST_MS - 100, waited <= HELD_REST_MS + 600], "the answer waited its rest time and no more: " + String(waited) + " ms").toEqual([true, true]);
+    await takeSelectReports(guard, browserName, 1);
+  } finally {
+    await stage.ends();
+  }
+});
+
+// audit-60b's finding 1, fixed 2026-12-19 (CC-217), by the auditor's probes P3 and P4: a sheet opened and shut over a
+// mouse at rest. An engine tells the list that the mouse left it as the sheet, a dialog over the whole page, comes to
+// stand under the mouse, though the mouse has not moved. The screen took that for his leaving: with the room held
+// under the mouse (the case above), the room was let go under the sheet, and when the sheet was shut the row over
+// the run stood under the mouse, live; a press at rest then opened its item (in three engines, eight runs of eight;
+// Chromium tells of the leaving as the sheet opens, Firefox some 20 ms on, and WebKit while the list still reads as
+// hovered, so that the room went in the drawing that took the sheet away). A mouse that has not moved rests where
+// it was: its leaving for something the page draws over the list is none of his (`leftByHisHand` of
+// src/core/stream/pointers.ts; `unaimedByLeaving` of src/ui/stream/StreamScreen.tsx).
+//
+// On the stage above, the run is taken and the room stands under the mouse. He presses the sheet's key, the sheet
+// stands for a second and a half, past any rest time, and Escape shuts it. In every frame the scroller stands where
+// it stood and the room is as tall as all the scroller shows, the frames under the sheet among them; at the mouse's
+// point, in the frames with no sheet, stands the row hera took and then the room, and nothing else; and a press at
+// rest, a rest time after the sheet has gone, sends nothing and leaves the page on the list. Then the sheet is
+// opened again and the mouse moves under it to the page's heading, out of the place the list shows: a leaving of
+// his that no engine tells the list of, which believes the mouse gone since the sheet came. The room is let go all
+// the same, since the mouse is followed over the page from the sheet's coming. (With that following taken out, the
+// room stood on.)
+for (const [name, key, sheet] of [
+  ["theKeyMapOpenedAndShutOverAMouseAtRestLetsNoRoomGoAndBringsNoRowUnderIt", "?", '[data-testid="sheet"][data-sheet="keys"]'],
+  ["thePaletteOpenedAndShutOverAMouseAtRestLetsNoRoomGoAndBringsNoRowUnderIt", "Meta+k", '[data-testid="sheet"][data-sheet="palette"]'],
+] as const) {
+  test(name, async ({ fresh, guard, browserName }, info) => {
+    test.skip(info.project.name.endsWith("-phone"), "the desktop projects: a mouse at rest");
+    test.setTimeout(240_000);
+    const stage = await aRunUnderAMouseAtRest(fresh, "still-sheet");
+    const { page, scroller, under, before, sent } = stage;
+    try {
+      await stage.takes();
+      await page.waitForTimeout(400);
+      await page.keyboard.press(key);
+      await expect(page.locator(sheet), "the sheet, over the list").toBeVisible();
+      await page.waitForTimeout(1_500);
+      await page.keyboard.press("Escape");
+      await expect(page.locator(sheet), "the sheet, shut").toHaveCount(0);
+      await page.waitForTimeout(HELD_REST_MS + 400);
+      await pressAtRest(page);
+      await page.waitForTimeout(800);
+      const seen = await stage.states();
+      expect(seen.some((one) => one.under === "sheet"), "whether a frame was read with the sheet open").toBe(true);
+      expect([...new Set(seen.filter((one) => one.under !== "sheet").map((one) => one.under))], "what stood at the mouse's point in the frames with no sheet: the row hera took, and then the room")
+        .toEqual([under, "room"]);
+      expect([...new Set(seen.map((one) => one.scrolled))], "where the scroller stood, frame by frame, under the sheet too").toEqual([before.scrolled]);
+      const room = seen.findIndex((one) => one.under === "room");
+      expect(seen.slice(room).filter((one) => one.held < before.shown).map((one) => String(one.t) + " ms: " + one.under + ", a room of " + String(one.held)),
+        "the frames, from the room's first, in which the room is less than all the scroller shows").toEqual([]);
+      expect([sent, await page.getByTestId("app").getAttribute("data-route")], "what the press at rest sent, and the page's route after it").toEqual([[], "stream"]);
+      // And his own leaving while a sheet stands over the list, of which the list itself hears nothing: the sheet again, and the mouse moved
+      // under it to the page's heading, out of the place the list shows. The room goes, since nothing rests on the list any more.
+      await page.keyboard.press(key);
+      await expect(page.locator(sheet), "the sheet, over the list again").toBeVisible();
+      await page.waitForTimeout(300);
+      expect(await scroller.evaluate((one) => one.querySelector(".stream-held")?.getBoundingClientRect().height ?? -1), "the room, the sheet open again over the mouse at rest").toBeGreaterThanOrEqual(before.shown);
+      await stage.leaves();
+      await expect.poll(() => scroller.evaluate((one) => one.querySelector(".stream-held")?.getBoundingClientRect().height ?? -1), "the room, once the mouse has left the place of the list under the sheet").toBe(0);
+      await page.keyboard.press("Escape");
+      await expect(page.locator(sheet), "the sheet, shut again").toHaveCount(0);
+      expect(sent, "the answers sent in all").toEqual([]);
+      await takeSelectReports(guard, browserName, 1);
+    } finally {
+      await stage.ends();
+    }
+  });
+}
+
+// The same hole for the rows of what was, which is older than the room's (audit-60b's P8, alike at dda5e257 and after
+// it): hera takes the row under the mouse at rest, which has a row after it, so it stands as a row of what was for as
+// long as the mouse rests on it (J117, J147). With the key map opened over it the screen took the engine's word for
+// his leaving and let the row go under the sheet; when the sheet was shut the row after it stood under the mouse,
+// and a press at rest answered it. Now the row of what was stands through the sheet, at the mouse's point in every
+// frame with no sheet; a press at rest a rest time after the sheet has gone sends no answer; and the row goes when the
+// mouse leaves the list by a move of his.
+test("aRowOfWhatWasStandsUnderAMouseAtRestThroughTheKeyMapAndAPressAtRestAnswersNoRowAfterIt", async ({ fresh, guard, browserName }, info) => {
+  test.skip(info.project.name.endsWith("-phone"), "the desktop projects: a mouse at rest");
+  test.setTimeout(240_000);
+  const stage = await aRunUnderAMouseAtRest(fresh, "still-was");
+  const { page, under, before, taken, sent } = stage;
+  try {
+    const id = under.slice("row ".length);
+    expect(taken.indexOf(id), "the row under the mouse has a row after it").toBeLessThan(taken.length - 1);
+    await stage.takes([id]);
+    await expect(wasRow(page, id), "the row of what was, under the mouse").toHaveCount(1);
+    await page.waitForTimeout(HELD_REST_MS + 400);
+    await page.keyboard.press("?");
+    const sheet = page.locator('[data-testid="sheet"][data-sheet="keys"]');
+    await expect(sheet, "the key map, over the list").toBeVisible();
+    await page.waitForTimeout(1_500);
+    await page.keyboard.press("Escape");
+    await expect(sheet, "the key map, shut").toHaveCount(0);
+    await page.waitForTimeout(HELD_REST_MS + 400);
+    await pressAtRest(page);
+    await page.waitForTimeout(800);
+    const seen = await stage.states();
+    expect(seen.some((one) => one.under === "sheet"), "whether a frame was read with the sheet open").toBe(true);
+    expect([...new Set(seen.filter((one) => one.under !== "sheet").map((one) => one.under))], "what stood at the mouse's point in the frames with no sheet: the row, and then the same row as a row of what was")
+      .toEqual([under, "was " + id]);
+    expect([...new Set(seen.map((one) => one.scrolled))], "where the scroller stood, frame by frame, under the sheet too").toEqual([before.scrolled]);
+    expect([sent, await page.getByTestId("app").getAttribute("data-route")], "what the press at rest sent, and the page's route after it").toEqual([[], "stream"]);
+    await expect(wasRow(page, id), "the row of what was, after the press").toHaveCount(1);
+    // His own leaving, after the sheet: the row of what was goes, as it does when a mouse leaves the list.
+    await stage.leaves();
+    await expect(wasRow(page, id), "the row of what was, once the mouse has left the list").toHaveCount(0);
+    expect(sent, "the answers sent in all").toEqual([]);
+    await takeSelectReports(guard, browserName, 1);
+  } finally {
+    await stage.ends();
+  }
 });
 
 // The same rule on an item's own page (src/ui/item/Panel.tsx, `kept.seen`): an option he can see is never moved,

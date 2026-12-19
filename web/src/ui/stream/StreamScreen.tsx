@@ -80,7 +80,8 @@ import * as L from "../../core/lines";
 import { filterChoices } from "../../core/stream/choices";
 import type { StreamFilter } from "../../core/stream/filter";
 import { focusAtShut, focusGoesBack, openerComesIntoView, StreamOver } from "../../core/stream/over";
-import { PointersDown } from "../../core/stream/pointers";
+import { leftByHisHand, PointersDown } from "../../core/stream/pointers";
+import type { Box } from "../../core/stream/pointers";
 import type { RowAction } from "../../core/stream/rowActions";
 import { RowWrites } from "../../core/stream/rowWrites";
 import { ARRIVED_FOR_MS, headerParts, returnStep, rowOfTag, standsAsSheet, stillWhere, streamScreen } from "../../core/stream/screen";
@@ -100,7 +101,7 @@ import { Button } from "../look/Button";
 import { lastHand } from "../look/hand";
 import { forget, keepBoxes, scrolledBefore } from "../look/keptBox";
 import { menuKeys } from "../look/menuKeys";
-import { afterDrawing, beforeHisRowLeaves, beforeRowsOfWhatWasLeave, letGoAsItScrolls } from "../look/extent";
+import { afterDrawing, beforeHisRowLeaves, beforeRowsOfWhatWasLeave, letGoAsItScrolls, whenNoPointerRests } from "../look/extent";
 import { beforeLeaving, closeUp } from "../look/slide";
 import type { Before } from "../look/slide";
 import { describedBy, ReasonRoom } from "../look/Reason";
@@ -125,6 +126,14 @@ const AGE_TICK_MS = 10_000;
 const AIM_MS = 3_000;
 
 // Whether two orders of the list name the same items in the same places.
+// The box the list `root` shows of itself in the window: its own box, within that of the scroller it stands in. Null
+// where nothing of it shows. A mouse inside it is over the place of the list, whatever the page has drawn there.
+function shownOf(root: Element): Box | null {
+  const own = root.getBoundingClientRect(), view = root.closest(".scroll")?.getBoundingClientRect() ?? own;
+  const box = { left: Math.max(own.left, view.left), top: Math.max(own.top, view.top), right: Math.min(own.right, view.right), bottom: Math.min(own.bottom, view.bottom) };
+  return box.right > box.left && box.bottom > box.top ? box : null;
+}
+
 function sameOrder(a: readonly string[], b: readonly string[]): boolean {
   return a.length === b.length && a.every((id, place) => id === b[place]);
 }
@@ -375,6 +384,17 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
   //   away for AIM_MS, a finger's page that was put away.
   // The cover of a hidden page lies over the list, and an engine may tell the list that the mouse left it for the
   // cover: that is no leaving of his (`unaimedByLeaving`; and the hiding itself, at `hidden`, below).
+  // Nor is its leaving for anything else the page draws over the list (audit-60b, finding 1): a sheet, the key map's,
+  // the palette's, the filter's in one column and the review's, each a dialog over the whole page; a line laid over
+  // the scroller. The mouse has not moved: it is over the place the list shows, under what was drawn there, and
+  // rests at the height the engine gave with that leaving (`leftByHisHand` of core/stream/pointers.ts, by where the
+  // mouse is and not by what was drawn, so that no such thing needs naming here). From then on (`covered`) the mouse
+  // is followed over the whole page, since the list hears nothing of it while it is covered: a move inside the
+  // place the list shows is where it rests now, and a move out of that place, or off the page, is his leaving.
+  // Nothing is read off `:hover` meanwhile, which an engine sets right at a time of its own once the thing has gone.
+  // Until 2026-12-19 every such leaving was his: with the key map or the palette opened and shut over a mouse at
+  // rest, the rows of what was over the mouse went, or the room the list held under it, and a live row stood under
+  // the mouse that had not moved (read in three engines; a press at rest then answered that row, or opened it).
   // And a finger has scrolled the list only where the engine took its touch for a pan (the touch's cancel, `panned`),
   // and the list then scrolls. The list scrolls by other hands too: a row that leaves a scrolled list at his own
   // tap lets the engine bring the scroller back, and the screen gives it the place it had (look/keptBox.ts). Such a
@@ -389,8 +409,18 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
   // And a press on a row that has just come up is held by the list's stillness, as it was (stream/stillness.ts).
   const aim = useRef<{ y: number | null; touch: boolean; panned: boolean; tapped: { x: number; y: number } | null; timer: ReturnType<typeof setTimeout> | null }>(
     { y: null, touch: false, panned: false, tapped: null, timer: null });
+  // Whether the mouse was last told to have left the list for something drawn over it, and is followed over the page (above).
+  const covered = useRef(false);
+  // What the sweep last found of a pointer on the list: whether one rests there, by the rule just given, a pointer
+  // that is down among them; true until the first sweep. And whether a drawing is on its way into the page, from the
+  // drawing itself until its last layout effect. The list's kept extent reads both (look/extent.ts): a room that is
+  // all the scroller shows is let go only where no pointer rests on the list.
+  const resting = useRef(true);
+  const drawing = useRef(false);
+  drawing.current = true;
   const sweep = (): void => {
     const root = list.current;
+    resting.current = true;
     if (root === null || fingers.current.any) return;
     const y = aim.current.y;
     if (y === null && !aim.current.touch && root.matches(":hover")) return;
@@ -403,6 +433,19 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
     // move began (stream/stillness.ts, `swept`).
     if (keys.length > 0 && stable.sweep(keys)) {
       writes.still.swept();
+      refreshed.value += 1;
+    }
+    // A sweep that comes this far and knows no height of a pointer found none at rest on the list: none down, none
+    // seen there, and no mouse over it that was never seen to move. The drawing's own settling of the room is told so
+    // (`afterDrawing`, below). And where this is no drawing, but the moment a pointer stopped resting on the list,
+    // a room that is all the scroller shows is let go now (audit-60, F1; look/extent.ts): it was kept under that
+    // pointer, so that the rows over it did not come down under a mouse at rest, and it keeps nothing once the
+    // pointer has gone. The rows that the scroller then brings into view came by no press of his and in no drawing:
+    // the list's stillness holds every row for its rest time, as a list that came unasked, and the screen is drawn
+    // again so that their controls are drawn waiting.
+    resting.current = y !== null;
+    if (y === null && !drawing.current && whenNoPointerRests(root)) {
+      writes.still.cameUnasked(now());
       refreshed.value += 1;
     }
   };
@@ -431,16 +474,39 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
     const hidden = (): void => {
       if (document.visibilityState === "hidden" && at.touch) unaimed();
     };
+    // A mouse under something drawn over the list (`covered`) is heard here, wherever on the page it moves, the list
+    // itself hearing nothing of it: inside the place the list shows it rests at its new height, and nothing is let go
+    // for that; out of that place, or off the page, it has left the list by his hand. A move that the list itself
+    // hears is the list's own to take (`aimed`).
+    const leftIt = (): void => {
+      covered.current = false;
+      at.y = null;
+      at.touch = false;
+      sweeping.current();
+    };
+    const movedUnder = (event: PointerEvent): void => {
+      const root = list.current;
+      if (!covered.current || event.pointerType !== "mouse" || root === null || (event.target instanceof Node && root.contains(event.target))) return;
+      if (leftByHisHand({ x: event.clientX, y: event.clientY, onThePage: true }, shownOf(root))) leftIt();
+      else at.y = event.clientY;
+    };
+    const wentOff = (event: PointerEvent): void => {
+      if (covered.current && event.pointerType === "mouse" && event.relatedTarget === null) leftIt();
+    };
     const scroller = list.current?.closest(".scroll") ?? null;
     window.addEventListener("pointerup", lifted);
     window.addEventListener("pointercancel", lifted);
     scroller?.addEventListener("scroll", scrolled, { passive: true });
     document.addEventListener("visibilitychange", hidden);
+    window.addEventListener("pointermove", movedUnder, true);
+    window.addEventListener("pointerout", wentOff, true);
     return () => {
       window.removeEventListener("pointerup", lifted);
       window.removeEventListener("pointercancel", lifted);
       scroller?.removeEventListener("scroll", scrolled);
       document.removeEventListener("visibilitychange", hidden);
+      window.removeEventListener("pointermove", movedUnder, true);
+      window.removeEventListener("pointerout", wentOff, true);
       if (at.timer !== null) clearTimeout(at.timer);
     };
   }, [stream]);
@@ -453,12 +519,23 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
     at.touch = !mouse;
     at.tapped = mouse ? null : { x: event.clientX, y: event.clientY };
     at.panned = false;
+    covered.current = false;
     if (at.timer !== null) clearTimeout(at.timer);
     at.timer = null;
     if (!at.touch) sweeping.current();
   };
   const unaimedByLeaving = (event: PointerEvent): void => {
     if (event.pointerType !== "mouse" || aim.current.touch || document.visibilityState === "hidden") return;
+    // Told to have left for something of the page, at a point inside the place the list shows: something was drawn
+    // over the list there, and the mouse rests where the engine says it is, under it (the rule above). Nothing is
+    // let go, and nothing is asked of the sweep.
+    const root = list.current;
+    if (root !== null && !leftByHisHand({ x: event.clientX, y: event.clientY, onThePage: event.relatedTarget !== null }, shownOf(root))) {
+      aim.current.y = event.clientY;
+      covered.current = true;
+      return;
+    }
+    covered.current = false;
     aim.current.y = null;
     aim.current.touch = false;
     sweeping.current();
@@ -836,11 +913,16 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
   // And the list is not made shorter than what is shown of it by such a row's leaving (look/extent.ts): the room at its foot is made to hold the list's
   // length here, in the drawing, after the list is measured and before the page changes; and what the scroller needs of it is settled once the drawing
   // is in the page, before the rows close up, which they do only in a scroller that stood still. The room is let go as he scrolls.
+  // And a room that is all the scroller shows is let go in the drawing only where the sweep, which runs just before, found no pointer at rest on the
+  // list (`resting`; audit-60, F1): under one, the rows that are left would come down under it.
   const keeping = useRef(false);
   const empty = useRef(false);
   keeping.current = beforeHisRowLeaves(list.current, (id) => local.sending.has(id) || local.queued.has(id));
-  useLayoutEffect(() => afterDrawing(list.current, keeping.current, empty.current));
+  useLayoutEffect(() => afterDrawing(list.current, keeping.current, empty.current, resting.current));
   useLayoutEffect(() => closeUp(list.current, closing.current));
+  useLayoutEffect(() => {
+    drawing.current = false;
+  });
   useEffect(() => letGoAsItScrolls(() => list.current), []);
   const rowCopies = signalOf(session.rowCopies).value;
   const fullSwipe = signalOf(session.fullSwipe).value;
@@ -894,6 +976,15 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
   useLayoutEffect(() => {
     if (places !== null && !sameOrder(session.listed, places)) session.listed = places;
   });
+  // And the stream's model is told which items' rows this drawing keeps off the list, a Positron row that waits for
+  // its text (stable.ts, `keptOff`): the title, the badge and the sections' headers are counted without them, so that
+  // each says what the list shows (J126; audit-53, Q4(a)). It is told as the drawing is committed, before the browser
+  // paints it, by the same rule: the model sets its view only where the ids are others than it held, and the drawing
+  // that follows is made before any paint, so that no frame shows a number that leads its row or lags it. A screen
+  // that goes keeps nothing off: the numbers are the model's own again.
+  const keptOff = stable.keptOff;
+  useLayoutEffect(() => stream.keepsOff(keptOff));
+  useLayoutEffect(() => () => stream.keepsOff(new Set<string>()), [stream]);
   // A row's write that begins or ends draws the screen again, as a wait that has had its time does.
   void signalOf(writes.busy).value;
   void settled.value;

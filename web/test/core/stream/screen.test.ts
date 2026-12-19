@@ -17,7 +17,7 @@ import { StreamModel } from "../../../src/core/stream/model";
 import { rowActions } from "../../../src/core/stream/rowActions";
 import { headerParts, LinkArrival, returnStep, ReturnPlace, rowOfTag, standsAsSheet, stillWhere, streamScreen, titleRest } from "../../../src/core/stream/screen";
 import type { ScreenRow } from "../../../src/core/stream/screen";
-import { GATHER_MS, StableStream } from "../../../src/core/stream/stable";
+import { GATHER_MS, READY_WAIT_MS, StableStream } from "../../../src/core/stream/stable";
 import { decodeHealth } from "../../../src/core/wire/health";
 import { decodeItem } from "../../../src/core/wire/item";
 import type { Item, ItemOption } from "../../../src/core/wire/item";
@@ -327,6 +327,83 @@ describe("the stream's screen", () => {
 
 describe("what the screen's parts take of it", () => {
   // The root heading draws the name in its own treatment, and what follows the name after it (the look-and-feel addendum, section 11).
+  // audit-53, Q4(a) (J126): what the numbers say and what the list shows agree in every drawing that is painted. A Positron item's row is kept
+  // off the list until its text is in hand, 3 s at the most (stable.ts), and until 2026-12-18 the title and the section's header counted the item
+  // from hera's word of it: `Inbox 2` and `QUESTIONS 2` over one row. The screen tells the model which rows its drawing keeps off as that drawing
+  // is committed, and is drawn again of the model's numbers before any paint (StreamScreen.tsx): `painted` is that second drawing.
+  it("theNumbersAreThoseOfTheRowsDrawnWhileARowWaitsForItsText", () => {
+    const withheld = item("c17-positron");
+    const { model, list } = listOf([item("c17-poll"), withheld]);
+    let coming = true, nowMs = T0;
+    const painted = (): { title: string; heads: string[]; rows: string[]; gathering: boolean } => {
+      const draw = (): ReturnType<typeof streamScreen> => streamScreen({ ...PLAIN, view: model.view.get(), list, nowMs, ready: (one) => !(coming && one.id === POSITRON) });
+      draw();
+      model.keepsOff(list.keptOff);
+      const screen = draw();
+      return { title: model.view.get().title, heads: screen.sections.map((one) => one.header), rows: screen.sections.flatMap((one) => one.rows.map((row) => row.key)), gathering: screen.gathering };
+    };
+    // The list gathers: no row is drawn, and no section's header; the title is the model's.
+    expect(painted()).toEqual({ title: "Inbox 2", heads: [], rows: [], gathering: true });
+    // Drawn without the row that waits: one row, and one in the title and in its header.
+    nowMs += GATHER_MS;
+    expect(painted()).toEqual({ title: "Inbox 1", heads: ["QUESTIONS 1"], rows: [POLL], gathering: false });
+    expect(model.view.get().showing, "the pane beside the list is cleared by the items the list is to show, the one on its way among them").toBe(2);
+    // The text is in hand: the row comes at the end, and the numbers with it, in one drawing.
+    coming = false;
+    expect(painted()).toEqual({ title: "Inbox 2", heads: ["QUESTIONS 2", "NEW"], rows: [POLL, POSITRON], gathering: false });
+
+    // The same for an item that comes to a list that stands, and whose text never comes: counted from the drawing that draws it as it is.
+    const stands = listOf([item("c17-poll")]);
+    const shown = (at: number, ready: boolean): [string, string[]] => {
+      const draw = (): ReturnType<typeof streamScreen> => streamScreen({ ...PLAIN, view: stands.model.view.get(), list: stands.list, nowMs: at, ready: (one) => ready || one.id !== POSITRON });
+      draw();
+      stands.model.keepsOff(stands.list.keptOff);
+      return [stands.model.view.get().title, draw().sections.flatMap((one) => one.rows.map((row) => row.key))];
+    };
+    expect(shown(T0, false)).toEqual(["Inbox 1", [POLL]]);
+    stands.model.update([item("c17-poll"), withheld], counts, null, NO_MARKS);
+    expect(shown(T0 + 1, false)).toEqual(["Inbox 1", [POLL]]);
+    expect(shown(T0 + READY_WAIT_MS, false)).toEqual(["Inbox 1", [POLL]]);
+    expect(shown(T0 + 1 + READY_WAIT_MS, false)).toEqual(["Inbox 2", [POLL, POSITRON]]);
+
+    // And a list whose one item is kept off draws no row and reads clear meanwhile, as it did; the title has no number over it now, where it
+    // read `Inbox 1` over `Nothing waiting` (J126's own picture). That the line says so of an item that waits is an open point of CC-217.
+    const alone = listOf([withheld]);
+    const lone = (at: number): [string, string | null, number] => {
+      const draw = (): ReturnType<typeof streamScreen> => streamScreen({ ...PLAIN, view: alone.model.view.get(), list: alone.list, nowMs: at, ready: () => false });
+      draw();
+      alone.model.keepsOff(alone.list.keptOff);
+      const screen = draw();
+      return [alone.model.view.get().title, screen.clear, screen.sections.length];
+    };
+    lone(T0);
+    expect(lone(T0 + GATHER_MS)).toEqual(["Inbox", "Nothing waiting \u00B7 synced 14:20:05", 0]);
+    expect(lone(T0 + GATHER_MS + READY_WAIT_MS)).toEqual(["Inbox 1", null, 1]);
+  });
+
+  // An open point of CC-217 (audit-60, F3), held here as it stands so that a change of it is seen. A list opened anew while a row waits for its
+  // text, at his filter, set or cleared, gathers again: it draws no row and keeps none off, so the title is the model's whole number again for the
+  // gathering's time; and the row's wait begins anew with the list (`reopen` lets go of every wait, as a purge does), so the title is one lower for
+  // another READY_WAIT_MS from the list's first drawing. In each drawing the number is that of the rows drawn, or the list draws none; what is
+  // open is that the number goes up and down once more than the rows' text asks for. Keeping the waits through `reopen` was weighed and left, by
+  // a reading of `waitsFor` and not by a run: a gathering asks no row whether it may be drawn, so a wait that has had its time would stand through
+  // it, and `waitsFor` would give the screen a timer of a millisecond for as long; and the number would still go up while the list gathers.
+  it("aListOpenedAnewWhileARowWaitsGathersUnderTheModelsNumberAndWaitsForTheRowAnew", () => {
+    const { model, list } = listOf([item("c17-poll"), item("c17-positron")]);
+    const painted = (nowMs: number): string => {
+      const draw = (): ReturnType<typeof streamScreen> => streamScreen({ ...PLAIN, view: model.view.get(), list, nowMs, ready: (one) => one.id !== POSITRON });
+      draw();
+      model.keepsOff(list.keptOff);
+      const screen = draw();
+      return model.view.get().title + " over " + String(screen.sections.flatMap((one) => one.rows).length) + (screen.gathering ? ", gathering" : "");
+    };
+    expect([T0, T0 + GATHER_MS, T0 + GATHER_MS + 1_000].map(painted)).toEqual(["Inbox 2 over 0, gathering", "Inbox 1 over 1", "Inbox 1 over 1"]);
+    list.reopen();
+    const anew = T0 + GATHER_MS + 1_100;
+    expect([anew, anew + GATHER_MS, anew + GATHER_MS + READY_WAIT_MS - 1, anew + GATHER_MS + READY_WAIT_MS].map(painted))
+      .toEqual(["Inbox 2 over 0, gathering", "Inbox 1 over 1", "Inbox 1 over 1", "Inbox 2 over 2"]);
+  });
+
   it("theHeadingsRestIsWhatFollowsTheName", () => {
     expect(titleRest("Inbox 44 \u00B7 11 on clio")).toBe("44 \u00B7 11 on clio");
     expect(titleRest("Inbox 0")).toBe("0");

@@ -710,6 +710,62 @@ describe("the list while it is shown (J91, J100)", () => {
     expect(bench.list.waitsFor(bench.now)).toBeNull();
   });
 
+  // What the numbers of the page are counted without (audit-53, Q4(a); J126): the list says which of the model's items it has no row of because the
+  // row waits for its text, at every taking, so that the title, the badge and a section's header count such an item from the drawing that draws its
+  // row and not from hera's word of it. Until 2026-12-18 nothing said it, and each number stood one over the rows for 1.5 to 3 s.
+  it("theListSaysWhichItemsRowsItKeepsOffAndNoneWhileItGathersOrOnceTheRowIsDrawn", () => {
+    const bench = new Bench();
+    expect([...bench.list.keptOff], "a list that has taken nothing").toEqual([]);
+    bench.coming = new Set([poll]);
+    // A list that gathers draws no row at all, and keeps none off: nothing drawn says another number than the model's.
+    expect([bench.take().gathering, [...bench.list.keptOff]]).toEqual([true, []]);
+    // Drawn without the row once the gathering has had its time: that item, and no other.
+    bench.now += GATHER_MS;
+    const without = bench.take();
+    expect([keys(without).includes(poll), [...bench.list.keptOff]]).toEqual([false, [poll]]);
+    expect(bench.model.orderedIds, "the model lists the item all the while").toContain(poll);
+    // A taking that changes nothing says the same; and the row drawn, with its text or without it, is kept off no more.
+    bench.take();
+    expect([...bench.list.keptOff]).toEqual([poll]);
+    bench.now += READY_WAIT_MS;
+    expect([keys(bench.take()).includes(poll), [...bench.list.keptOff]], "drawn as it is, once it has been waited for").toEqual([true, []]);
+
+    // An item that comes to a list that stands, its text on its way: kept off until the text is in hand, then drawn at the end.
+    const standing = new Bench();
+    const start = standing.take();
+    expect([...standing.list.keptOff]).toEqual([]);
+    const came = { ...basicItems().find((item) => item.id === poll)!, id: "qna:0c0c0c0c0c0c", tag: "0c".repeat(8), since: "2026-11-07T22:19:00.000Z" };
+    standing.items = [...standing.items, came];
+    standing.coming = new Set([came.id]);
+    expect([keys(standing.take()), [...standing.list.keptOff]]).toEqual([keys(start), [came.id]]);
+    standing.coming = new Set();
+    expect([standing.take().appended.map((slot) => slot.key), [...standing.list.keptOff]]).toEqual([[came.id], []]);
+
+    // A row that is drawn and whose text is on its way again is drawn as it was: it has its row, and is none of them.
+    standing.alter(poll, (item) => ({ ...item, rev: item.rev + 1, positron: true, withheld: true, ask: null, options: null }));
+    standing.coming = new Set([poll]);
+    expect([keys(standing.take()).includes(poll), [...standing.list.keptOff]]).toEqual([true, []]);
+    // An item that leaves while its row is kept off is no item of the model's, and is kept off no more.
+    const leaves = new Bench();
+    leaves.coming = new Set([poll]);
+    leaves.take();
+    leaves.now += GATHER_MS;
+    leaves.take();
+    expect([...leaves.list.keptOff]).toEqual([poll]);
+    leaves.leave(poll, "Answered at the terminal: 2");
+    leaves.take();
+    expect([...leaves.list.keptOff]).toEqual([]);
+    // And a list opened anew holds none until it has drawn again.
+    const anew = new Bench();
+    anew.coming = new Set([poll]);
+    anew.take();
+    anew.now += GATHER_MS;
+    anew.take();
+    anew.reopen();
+    expect([...anew.list.keptOff]).toEqual([]);
+    expect([anew.take().gathering, [...anew.list.keptOff]]).toEqual([true, []]);
+  });
+
   it("theFirstDrawingWaitsForHerasFirstWordAndNoLongerThanItsTime", () => {
     const bench = new Bench();
     bench.settled = false;

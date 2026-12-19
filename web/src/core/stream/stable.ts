@@ -35,7 +35,9 @@
 //   READY_WAIT_MS after it was first seen is drawn as it is, withheld, and
 //   its text comes into it where it stands. A row whose text is on its way
 //   again, as after hera's next word of its item, is drawn as it was last
-//   drawn meanwhile, so that it does not shrink and grow.
+//   drawn meanwhile, so that it does not shrink and grow. The list says
+//   which items' rows it keeps off so (`keptOff`), and no number the page
+//   shows counts one of them until its row is drawn (J126; model.ts).
 // - An unreachable host's group that the model has no more stands as it
 //   was, a group of what was (`GroupSlot.was`), where another hand took it:
 //   its host is reachable again, and its items are rows of their own at the
@@ -325,6 +327,7 @@ function standing(rows: StableRows): Set<string> {
 interface Placed { sections: { section: Section; keys: string[] }[]; appended: string[] }
 
 const NOTHING: StableRows = { gathering: true, sections: [], appended: [] };
+const NO_IDS: ReadonlySet<string> = new Set<string>();
 
 export class StableStream {
   // The order as placed; null from a reopen that keeps no row until the next taking that draws.
@@ -367,6 +370,8 @@ export class StableStream {
 
   // The rows of what was that the screen has let go, by their keys, until the next taking takes them out (`swept`).
   readonly #leaving = new Set<string>();
+  // The ids of the items the model lists that the last taking drew no row of (`keptOff`).
+  #keptOff: ReadonlySet<string> = NO_IDS;
 
   // The screen lets go of rows of what was, by their keys: the next taking takes them out, and the rows under them
   // come up. True where one of them is such a row of the list as last drawn; of any other key nothing is kept, so
@@ -389,6 +394,7 @@ export class StableStream {
     this.#leaving.clear();
     this.#placed = null;
     this.#drawn = NOTHING;
+    this.#keptOff = NO_IDS;
     this.#trailed = false;
     this.#askedAt = null;
     this.#stale.clear();
@@ -435,12 +441,22 @@ export class StableStream {
     return this.#placed !== null;
   }
 
+  // The ids of the items the model lists whose rows the last taking kept off the list: each waits for its text
+  // (`ready`), for READY_WAIT_MS at the most, and has no row in what was drawn. A row whose text is on its way again
+  // is drawn as it was and is none of them, and a list that gathers draws no row and keeps none off. It is what the
+  // numbers of the page are counted without (audit-53, Q4(a); `StreamModel.keepsOff`): until 2026-12-18 the title,
+  // the badge and the section's header counted such an item from hera's word of it, 1.5 to 3 s before its row came.
+  get keptOff(): ReadonlySet<string> {
+    return this.#keptOff;
+  }
+
   // What the list draws, given what the model holds now. At a fresh open it
   // gathers, and then places the model's rows as they stand; after that it
   // draws those of them that the model still has, each at its place, and
   // puts what is new at the end.
   take(input: StableInput): StableRows {
     this.#trailed = false;
+    this.#keptOff = NO_IDS;
     const now = current(input);
     this.#read = { local: input.local, nowMs: input.nowMs, timeZone: input.timeZone, fullSwipe: input.fullSwipe };
     const fresh = this.#placed === null;
@@ -486,6 +502,10 @@ export class StableStream {
       }
     }
     this.#drawn = left.rows;
+    // The model's items that this drawing has no row of: each is kept off until its text is in hand (`#place`, `#follow`).
+    const rowed = new Set(this.#all().map((slot) => slot.key));
+    const off = [...now.rows].flatMap(([key, row]) => (row.type === "item" && !rowed.has(key) ? [key] : []));
+    if (off.length > 0) this.#keptOff = new Set(off);
     this.#places = [...placed.sections.flatMap((one) => one.keys), ...placed.appended].flatMap((key) => {
       if (this.#stale.has(key) || this.#gone.has(key)) return [];
       const row = now.rows.get(key);
