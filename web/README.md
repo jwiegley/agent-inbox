@@ -1904,6 +1904,7 @@ four, with the cases of the parity pass's Task 33 in them; and
 | `aTakenOnlyRowLeavesNoBlankHeldRoom` | still | the only shown row leaves a scrolled, filtered list; when the tools are above the viewport, the held room is zero and the filter status remains visible | all four |
 | `aVisibleFilterControlStaysUnderTheRestingPointerWhenTheOnlyRowLeaves` | still | the only row leaves while the mouse rests on the visible filter's Clear; the control remains in place where an unheld scroller would clamp | webkit-desktop, chromium-desktop |
 | `anOpenFilterMenuStaysUnderTheRestingPointerWhenTheLastRowsLeave` | still | the last rows leave while the filter menu overhangs the list and the mouse rests on Done; the menu stays in place | webkit-desktop, chromium-desktop |
+| `aTakingThatTakesTheShownRowsAndBringsOneRowLeavesNoScreenOfBlankRoom` | still | audit-54b's N2 (CC-217), on a device of the test's own in a window of 390 by 420: five risky polls joined to its syncs (the wire sample `c17-poll`; hera holds none), the list filtered to them and scrolled to its foot, where what one row leaves of the list ends above what the scroller shows; the mouse rests off the list, on the page's heading; one sync then brings the five as answered at their terminals and a sixth with them. Read at every frame, the list is the five and then the sixth alone, with no frame of an empty list between; the sixth is in view, the room at the list's foot has no height, and the scroller stands within what the list holds (with the release taken out of `afterDrawing` the row is out of view, `viewport ratio 0`, above a room taller than the scroller's view) | all four, and firefox-desktop |
 | `aTapOnARowThatCameUpByAnotherHandsDoingIsHeldForTheRestTime` | still | the lead's ruling of 2026-12-04 (J139 keeps 300 ms for what his own press brought up; what moves by itself holds 600), on dev-menu's question and a declared poll under it, no finger on the list: the question is answered at its terminal, its row goes by itself and the poll comes up; the poll's answer is drawn live within 1,000 ms of that (the screen's settle timer, `58c090b1`), a tap on it 400 ms after the row came up sends nothing, and one at 700 ms answers the poll, once (in chromium-phone at 800 ms or later, no sooner than 400 ms after the first: Chromium counts a second tap within its double-tap interval as a double click, `detail` 2 at a gap of 250 ms and 1 at 400 and 700, WebKit's 1 always, and the stillness takes no later click of a double click; Chromium with a finger is the stricter, and no rule is changed for it) | the phone projects |
 | `aRowHeraTakesOverARestingMouseWhileThePageIsPutAwayStandsWhenThePageIsShownAgain` | still | J117 through a page's hiding, on two declared polls, the mouse at rest on the second's first answer: the page is put away, the first poll's session asks anew, so that hera takes the row over the mouse, and the page is shown again: the control under the mouse is the same in every frame, the list's last rows are the row of what was, the mouse's row and the new question, and his click answers the row it rested on (red without the guard of `826c8cb6` that a mouse's leaving told while the page is hidden is none of his) | webkit-phone, firefox-desktop |
 | `aQuestionThatChangesLeavesItsRowAsItWasAndItsNewFormAtTheEnd` | still | the same for a question that changes under its item's id, the first step of dev-menu's form answered at its terminal while a mouse rests on its row (J147: a row of what was stands only where a pointer rests on it or under it): the row that stood stands as it was, reading the first step's words and `Changed: see the end`, and the item's row with the second step's words is at the end, under `NEW` | webkit-phone, chromium-desktop |
@@ -6973,6 +6974,99 @@ own, held by `src/core/stream/stable.ts` (`StableStream`) and its tests,
   `test/ui/item.test.ts`, and in a browser by
   `thePaneOfTheListsLastChatStandsWhileHeTypesOnAndIsClearedOnceHisTypingIsOver`
   of `e2e/typed-pane.spec.ts`.
+- **No number counts a row before the list draws it** (audit-53 Q4(a),
+  fixed 2026-12-18; CC-217). The list keeps a Positron item's row off its
+  drawing while the row's text is on its way, `READY_WAIT_MS` at the most
+  (above, "A Positron row waits for its text"), and the numbers were the
+  model's, counted from hera's word of the item: the page's title, the
+  Inbox entry's badge, the list's heading and the questions' header each
+  stood one over the rows drawn until the row came. That was 3 s at a
+  fresh drawing whose text did not come, after the 1.5 s in which the list
+  gathers and draws no row, and as long as the rows' paced read of the
+  text took where hera was heard: J126's own fault, a badge over a list
+  that showed a row fewer, or `Nothing waiting`. The list now says which
+  items' rows its drawing keeps off (`StableStream.keptOff`: the model's
+  items that the taking drew no row of; none while the list gathers, and
+  not a row whose text is on its way again, which is drawn as it was).
+  The screen tells the stream's model so as each drawing is committed,
+  before the browser paints it (`StreamModel.keepsOff`, from a layout
+  effect of `src/ui/stream/StreamScreen.tsx`, as the list's order is told
+  the session), and the model counts `listed`, the title's numbers and
+  each header's without those items. It sets its view only where the ids
+  are others than it held, and the drawing that follows is made before
+  any paint, so the number goes up in the frame that first draws the row
+  and in no frame before it. A screen that goes tells the model that
+  nothing is kept off: with no list on screen the numbers are the
+  model's own. `StreamView.showing`, by which the pane beside the list is
+  cleared (`src/ui/App.tsx`), is no number of the page's and counts such
+  an item still: its row is on its way, and a screen is not cleared from
+  beside a list that is about to draw it. What the page's own
+  notifications read (`listedItems`), the stream's order and the pass are
+  as they were. A list that gathers draws `Loading` and no row under a
+  title that counts every item, as before: nothing drawn says another
+  number. Held by
+  `theListSaysWhichItemsRowsItKeepsOffAndNoneWhileItGathersOrOnceTheRowIsDrawn`
+  of `test/core/stream/stable.test.ts`,
+  `noNumberShownCountsAnItemWhoseRowTheListKeepsOff` of
+  `test/core/stream/model.test.ts`,
+  `theNumbersAreThoseOfTheRowsDrawnWhileARowWaitsForItsText` of
+  `test/core/stream/screen.test.ts`, which draws as the screen does, the
+  wiring's words in
+  `theRowsTheListKeepsOffAreToldTheModelAsTheDrawingIsCommittedAndNoneOnceTheScreenHasGone`
+  of `test/ui/stream.test.ts`, and in a browser by
+  `theNumbersCountAPositronRowFromTheFrameThatDrawsItAndNotBefore` of
+  `e2e/look.spec.ts`, in the four projects and Firefox: on a device of the
+  test's own, a plain poll and a Positron question are joined to its
+  syncs (the wire samples `c17-poll` and `c17-positron`; the Positron row
+  is known by its item's id and `data-withheld`, and by no word), every
+  read of the rows' text is kept back, and each animation frame from the
+  page's start is read, its numbers and its rows in one turn. In no frame
+  that draws the list does the title, the badge or the heading say
+  another count than the rows drawn, nor the headers' sum more; the
+  frames in which the row was kept off span the list's wait, each with
+  the questions' header drawn; and the frame that first draws the row,
+  without its text, has one more in each number. With the model counting
+  the kept rows again, or the screen telling it nothing, that case reads
+  `4 rows, the title 5, the badge 5, the heading 5, the heads 5` in 180
+  frames of `chromium-desktop`, three seconds of them.
+- **The room at the list's foot is let go where it is all that shows**
+  (audit-54b N2, fixed 2026-12-18; CC-217). The list keeps its extent
+  when rows leave a scrolled list (`src/ui/look/extent.ts`; "A row that
+  slid under a pointer at rest", further up), so that nothing in view
+  moves. One taking of hera's that took the rows that were shown and
+  brought one new row left that row at the list's top, above a screen of
+  blank room, until he scrolled: the new row stands after everything
+  (`src/core/stream/stable.ts`), so the rows taken were no tail and stood
+  as rows of what was; the screen let them go, and the room was made what
+  the scroller needed where it stood, whatever was left to see. It is the
+  emptied list's fault (K4 of audit-54) with one row left. The room is
+  there for John's rule and for nothing else: "If there is a button under
+  my cursor, there should never, ever, be any way in which the content
+  under that cursor can change without me explicitly changing it". A
+  room with nothing of the list in view over it keeps nothing where it
+  stands, so `afterDrawing` lets it go, in that drawing and before the
+  browser paints it, and the scroller comes back to what the list holds:
+  where the room begins at the scroller's top or above it, and no menu of
+  the list's, the filter's open panel or a row's, reaches down into view
+  (`onlyTheRoomShows`). That is so for a row of his own that leaves too,
+  where it was all that showed. The empty list's rules stand as they
+  were (`emptyCanRelease`): the room is held while the tools or the open
+  filter panel's foot are in view, and is let go at the first drawing or
+  scroll after they are not. A room with any part of a row in view over
+  it is held as before, until he scrolls or a row comes: letting go would
+  move that part. And nothing comes under a pointer at rest by the
+  release: where a pointer rests on the list, the screen lets go only of
+  the rows of what was wholly under it, so the row it rests on stays in
+  view and the room is not all that shows; and a row that the release
+  brings into view has just come to its place, and takes no press for
+  its rest time (`REST_MS` of `src/core/stream/stillness.ts`). Held by
+  `theRoomIsLetGoWhereItIsAllThatIsLeftInViewAndHeldWhileAnyPartOfTheListShowsOverIt`
+  of `test/ui/extent.test.ts`, on the stand-in for a scroller: let go
+  where what is left ends above the scroller's top or exactly at it,
+  held with 24 pixels of a row in view and under an open panel's foot,
+  let go once the panel is shut; and in a browser by
+  `aTakingThatTakesTheShownRowsAndBringsOneRowLeavesNoScreenOfBlankRoom`
+  of `e2e/still.spec.ts`, which has its row in the table of the cases.
 - **A question that takes only a typed answer is a row** (J189, John's
   word of 2026-12-08, of two sessions that stood asking him for words of
   his own while the Inbox showed neither: "I'd like to see those too,
