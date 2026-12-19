@@ -703,23 +703,102 @@ def test_the_words_carried_with_an_error_leave_the_row_when_the_turn_goes_on_and
     assert rows(ctx)[0]["state"] == "gone" and "Tests pass" not in rows(ctx)[0]["baseline"]
 
 
-def test_words_that_a_held_rows_poll_read_before_any_error_are_carried_by_no_row(tmp_path):
-    # The one case left: a held row's words leave it at each poll that reads no error with them (C8.17; the
-    # coordinator's ruling of 2026-12-06), so an error that only a later poll reads is said alone.
-    ctx, d, record, first = held_at_its_hour(tmp_path)
+def test_words_read_while_the_turn_was_at_work_leave_the_row_when_it_is_held_before_the_error_is_read(tmp_path):
+    # What is still lost (C8.17; the coordinator's rulings of 2026-12-18, 14:50 and 15:38, by the bound of
+    # 2026-12-06): words read with no error yet leave the row whenever it is held before the error is read, and
+    # the error that a later poll reads is said alone. At a held row's later poll:
+    ctx, d, record, first = held_at_its_hour(tmp_path / "late")
     record(first, *HELD_WORK, said("I will look.", "toolUse"), ran(10))
     assert polled(ctx, 4000) == 0 and "said" not in state_of(ctx)["reply"]
     record(first, *HELD_WORK, said("I will look.", "toolUse"), ran(10), failed())
     assert polled(ctx, 4300) == 0 and polled(ctx, 4600, listed=4500) == 0
     assert johns(ctx) == ("held_no_reply", WITH_401, False) and agents(ctx) == []
+    # And at the hour's settle, `sent` to `held`: said in its first minutes, at work past its hour, and then failed
+    ctx, d, record, first = sent(tmp_path / "hour")
+    record(first, said("Running the whole suite.", "toolUse"), ran(10))
+    assert polled(ctx, 120) == 0 and state_of(ctx)["reply"]["said"] == "Running the whole suite."
+    assert polled(ctx, conductor.NO_REPLY_S + 60) == 0 and rows(ctx)[0]["state"] == "held"
+    assert "said" not in state_of(ctx)["reply"] and "Running the whole" not in rows(ctx)[0]["baseline"]
+    record(first, said("Running the whole suite.", "toolUse"), ran(10), failed(f"529 {BODY}"))
+    assert polled(ctx, 4300) == 0 and polled(ctx, 4600, listed=4500) == 0
+    assert johns(ctx)[1] == "Sent; the session's turn ended in an error (HTTP 529)" and agents(ctx) == []
+
+
+def test_the_tail_that_shows_the_turn_going_on_drops_the_words_carried_with_an_error(tmp_path, monkeypatch):
+    # Audit 55c's F4: carried with an error by a read of the place; then the place cannot be read, and the tail
+    # shows a later message in the error's place.
+    ctx, d, record, first = held_at_its_hour(tmp_path)
+    work = [*HELD_WORK, said("Tests pass; pushing now.", "toolUse"), ran(10), failed()]
+    record(first, *work)
+    assert polled(ctx, 4000) == 0 and state_of(ctx)["reply"]["said"] == "Tests pass; pushing now."
+    monkeypatch.setattr(forward, "read", no_chunk)                   # the far command fails from here on
+    assert polled(ctx, 4300) == 0 and state_of(ctx)["reply"]["said"] == "Tests pass; pushing now."   # the error still
+    record(first, *work, said("Trying again.", "toolUse"))           # the request made again: the turn goes on
+    assert polled(ctx, 4600, listed=4500) == 0
+    assert "said" not in state_of(ctx)["reply"] and "Tests pass" not in rows(ctx)[0]["baseline"]
+    assert rows(ctx)[0]["state"] == "held" and agents(ctx) == []
+    assert johns(ctx)[1] == "Held: no reply yet; check the session"
+
+
+def test_a_row_still_sent_keeps_its_words_where_the_tail_shows_the_turn_going_on(tmp_path, monkeypatch):
+    # As at any poll of a `sent` row: they are the reply's, if the turn ends on them.
+    ctx, d, record, first = sent(tmp_path)
+    record(first, said("Half way.", "toolUse"))
+    assert polled(ctx, 5) == 0 and state_of(ctx)["reply"]["said"] == "Half way."
+    monkeypatch.setattr(forward, "read", no_chunk)
+    record(first, said("Half way.", "toolUse"), ran(10))
+    assert polled(ctx, 10) == 0 and state_of(ctx)["reply"]["said"] == "Half way."
+
+
+def test_a_held_row_past_its_day_that_cannot_be_read_keeps_no_tick_from_matching_replies(tmp_path):
+    # Audit 55c's F2 (P1-7): the day's sweep runs before every poll of every send.
+    ctx, d, record, first = sent(tmp_path)
+    with txn(ctx.db):
+        for n, baseline in enumerate(("{not json", "7", "[]", '{"state": 7}', '{"state": {"reply": {"said": 7}}}')):
+            ctx.db.execute("INSERT INTO conductor_sends (send_id, session_id, chat_id, op, prompt, baseline, sent_at, "
+                           "state) VALUES (?, ?, ?, 'message', 'x', ?, ?, 'held')",
+                           (f"s-old-{n}", PI_SID, "chat:other", baseline, float(NOW) - 2 * conductor.LATE_REPLY_S))
+    record(first, said("All quiet."))
+    assert polled(ctx, 5) == 1                                       # the tick goes on, and matches the reply
+    assert [m["text"] for m in agents(ctx)] == ["All quiet."]
+    old = [row["baseline"] for row in ctx.db.execute(
+        "SELECT baseline FROM conductor_sends WHERE send_id LIKE 's-old-%' ORDER BY send_id")]
+    assert old == ["{not json", "7", "[]", '{"state": 7}', '{"state": {"reply": {"said": 7}}}']   # each as it was
+
+
+def test_a_sent_row_that_ends_held_and_is_polled_no_more_keeps_no_words(tmp_path):
+    # Audit 55c's P1-3: words stay only in a row that is polled again.
+    ctx, d, record, first = sent(tmp_path)
+    record(first, said("Tests pass; pushing now.", "toolUse"), ran(10), failed())
+    assert polled(ctx, 5) == 0 and state_of(ctx)["reply"]["said"] == "Tests pass; pushing now."
+    assert state_of(ctx)["reply"]["error"] is True
+    conductor._unmatched(ctx, the_row(ctx), float(NOW + 10))         # as a poll answered out of form ends a row
+    (row,) = rows(ctx)
+    assert row["state"] == "held" and "late" not in json.loads(row["baseline"])
+    assert "said" not in state_of(ctx)["reply"] and "Tests pass" not in row["baseline"]
+
+
+def test_words_before_an_error_that_no_chat_can_take_are_carried_no_further(tmp_path):
+    # Audit 55c's P1-11: a Digest of a steward whose chat cannot be begun, its session naming no conductor.
+    ctx, session, record = pi_ctx(tmp_path)
+    sending(ctx, record, asked("digest"))
+    assert run(send(ctx, session, "digest", chat_id=CHAT, op="digest"))["state"] == "sent"
+    record(asked("digest"), said("Tests pass; pushing now.", "toolUse"), ran(10), failed())
+    assert polled(ctx, 5) == 0 and state_of(ctx)["reply"]["said"] == "Tests pass; pushing now."
+    assert polled(ctx, 15, listed=12) == 0
+    (row,) = rows(ctx)
+    assert (row["state"], row["reply_message_id"], get_item(ctx.db, CHAT)) == ("held", None, None)
+    assert json.loads(row["baseline"])["erred"] is True and "said" not in state_of(ctx)["reply"]
+    assert "Tests pass" not in row["baseline"] and messages(ctx, CHAT) == []
 
 
 def test_a_row_whose_polls_fail_past_its_hour_keeps_no_status_of_a_session_that_became_positrons(tmp_path):
     # Audit 55b's P3: the hour's settle of a row whose polls fail writes the row's own baseline.
     for how in ("group", "host"):
         ctx, d, record, first = sent(tmp_path / how)
-        record(first, failed(f"451 {BODY}"))
+        record(first, said("Tests pass; pushing now.", "toolUse"), ran(10), failed(f"451 {BODY}"))
         assert polled(ctx, 5) == 0 and state_of(ctx)["reply"]["status"] == 451
+        assert state_of(ctx)["reply"]["said"] == "Tests pass; pushing now."
         if how == "group":
             regrouped(ctx)
         else:
@@ -731,7 +810,8 @@ def test_a_row_whose_polls_fail_past_its_hour_keeps_no_status_of_a_session_that_
         assert polled(ctx, conductor.NO_REPLY_S + 60) == 0
         (row,) = rows(ctx)
         assert row["state"] == "held" and json.loads(row["baseline"])["late"] is True
-        assert "status" not in state_of(ctx)["reply"] and state_of(ctx)["reply"]["error"] is True
+        assert state_of(ctx)["reply"] == {"asked": True, "said": "Tests pass; pushing now.", "over": True,
+                                          "last": None, "done": False, "error": True, "errors": 1}   # the words alone
         assert "451" not in json.dumps(state_of(ctx)["reply"]) and johns(ctx)[1] == "Held: no reply yet; check the session"
 
 
@@ -1024,18 +1104,24 @@ def test_a_row_that_cannot_be_read_keeps_no_chat_from_becoming_positrons(tmp_pat
     with txn(ctx.db):
         for n, data in enumerate(("{not json", "[1]", "7", json.dumps({"chat_id": CHAT, "delivery": {"line": WITH_451}}),
                                   json.dumps({"chat_id": "chat:other", "message_id": "m-o", "at": "x",
+                                              "delivery": {"line": WITH_451}}),
+                                  json.dumps({"chat_id": CHAT, "message_id": "bad-5", "delivery": {"line": WITH_451}}),
+                                  json.dumps({"chat_id": CHAT, "message_id": 7, "at": "2026-11-30T02:10:00.000Z",
                                               "delivery": {"line": WITH_451}}))):
             ctx.db.execute("INSERT INTO messages (chat_id, message_id, source_key, seq, rev, at, data) VALUES "
                            "(?, ?, ?, 0, 1, '2026-11-30T02:10:00.000Z', ?)", (CHAT, f"bad-{n}", f"bad:{n}", data))
         ctx.db.execute("UPDATE answers SET receipt = '{not json' WHERE answer_id = ?", (MID,))
         ctx.db.execute("INSERT INTO conductor_sends (send_id, session_id, chat_id, op, prompt, baseline, state) VALUES "
                        "('s-bad', ?, ?, 'message', 'x', '{not json', 'held')", (PI_SID, CHAT))
+    bad = lambda: [tuple(row) for row in ctx.db.execute(
+        "SELECT message_id, chat_id, source_key, rev, data FROM messages WHERE source_key LIKE 'bad:%' ORDER BY 1")]
+    before = bad()
     assert now_positrons(ctx)["positron"] is True and get_item(ctx.db, CHAT)["positron"] is True
+    assert bad() == before and len(before) == 7                     # each as it was, in its chat, by every column
     line = lambda mid: ctx.db.execute("SELECT json_extract(data, '$.delivery.line') FROM messages WHERE chat_id = ? "
                                       "AND message_id = ?", (CHAT, mid)).fetchone()[0]
     assert line(MID) == PLAIN                                        # the row that can be read is rewritten
-    kept = [row["data"] for row in ctx.db.execute("SELECT data FROM messages WHERE message_id LIKE 'bad-%' ORDER BY 1")]
-    assert len(kept) == 5 and "{not json" in kept                    # and those that cannot are as they were
+    assert ctx.db.execute("SELECT count(*) FROM messages WHERE chat_id != ?", (CHAT,)).fetchone()[0] == 0
     assert ctx.db.execute("SELECT receipt FROM answers WHERE answer_id = ?", (MID,)).fetchone()[0] == "{not json"
     good = json.loads(ctx.db.execute("SELECT baseline FROM conductor_sends WHERE send_id != 's-bad'").fetchone()[0])
     assert "status" not in good["state"]["reply"]

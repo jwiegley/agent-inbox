@@ -197,13 +197,14 @@ that is answered is the reply, and wins. What the turn said before it failed doe
 line is the error's, and those words join the chat as the session's message, by the reply's own writer, the row
 held (`_turn_erred`; the coordinator's ruling on audit 55's M2). A row held for want of a reply, which carries no
 words between its polls, carries those from the poll that read them with the error to the poll that says it
-(`_carried`; audit 55b's P1); words that such a row's poll read before any error are carried by no row, and of
-that turn the error alone is said. A send that is let go, its session gone from its host, keeps the line of its
-error. For a Positron session, and for a send whose chat the store does not hold, no
-status is read from the record, kept in the row, said in the line or logged (`_plain`, `_error_line`): the fixed
-line alone; one that an earlier poll kept leaves the row at the next poll and at its settle (`_statusless`,
-`_settled`), and a chat that becomes Positron's later keeps none in its messages (`store.plain_lines`). The copy's
-own read knows no such outcome, and neither does `session output`.
+(`_carried`; audit 55b's P1). Words read while the turn was still at work, no error read yet, leave the row
+whenever it is held before the error is read, at its hour's settle or at a held row's later poll, by the bound of
+2026-12-06: of that turn the error alone is said (the coordinator's rulings of 2026-12-18, 14:50 and 15:38). A
+send that is let go, its session gone from its host, keeps the line of its error. For a Positron session, and for
+a send whose chat the store does not hold, no status is read from the record, kept in the row, said in the line or
+logged (`_plain`, `_error_line`): the fixed line alone; one that an earlier poll kept leaves the row at the next
+poll and at its settle (`_statusless`, `_settled`), and a chat that becomes Positron's later keeps none in its
+messages (`store.plain_lines`). The copy's own read knows no such outcome, and neither does `session output`.
 """
 import asyncio
 import copy
@@ -733,7 +734,11 @@ _FROM, _REPLY = "from", "reply"
 # The most of the session's words that a baseline carries between two polls, in bytes of UTF-8, the newest kept:
 # the reply's own stored form, a chat's message, has no bound, so this is the coordinator's (2026-12-06). They are
 # carried only while the row is `sent`, and leave the baseline when it settles, whatever its end (`_wordless`):
-# a session's words, a Positron session's among them, lie in the store no longer than its reply would.
+# a session's words, a Positron session's among them, lie in the store no longer than its reply would. One
+# exception (CC-212; `_carried`): a held row that is polled again keeps the words that were read with an error,
+# while that error is the turn's newest message and not yet taken for its end, so that the poll which says the
+# error can post them; for a day after the send at the most, when the row is read no more
+# (`_words_past_their_day`).
 SAID_KEPT_MOST = 64 * 1024
 
 
@@ -1248,6 +1253,13 @@ async def _own_poll(ctx: Context, row: sqlite3.Row) -> dict:
                 return dict(LAUNCHER_FAILED)
             reply = await asyncio.to_thread(turn_of, lines, session.tool, row["prompt"], state[_AFTER], plain)
             found = reply.found()
+            if row["state"] == "held" and reply.asked and not reply.error:
+                # The tail shows the turn with no error for its newest message: words that a held row carries
+                # with an error, from a read of the place that this read cannot go on from, are carried no
+                # more, as where the place's own read finds a later message in the error's place (`_carried`;
+                # audit 55c's F4). What else the row kept of the place's read is as it was, and a row still
+                # `sent` keeps its words, as at any poll.
+                state = _wordless({"state": state})["state"]
         content, over = (None, False) if found is None else found
         erred, status = over is not False and reply.erred(), reply.status
         if erred and reply.done:  # the next prompt follows the error: the record says that the turn is over
@@ -1310,7 +1322,9 @@ def _carried(ctx: Context, row: sqlite3.Row, baseline: dict) -> dict:
     only at a later poll (`_own_poll`), and that poll reads no words anew, so that without them the words would
     never join the chat (`_turn_erred`). They leave the row when the error is said and they are posted, when a
     later message of the turn takes the error's place, when the send is let go, and a day after the send, when
-    the row is read no more (`_words_past_their_day`)."""
+    the row is read no more (`_words_past_their_day`). Words with no error read yet are not kept: they leave
+    the row here, at its hour or at a held row's poll, as any held row's do (the coordinator's rulings of
+    2026-12-18, 14:50 and 15:38), and no status is ever kept by this."""
     kept = _settled(ctx, row, baseline)
     state = baseline.get("state") if isinstance(baseline, dict) else None
     reply = state.get(_REPLY) if isinstance(state, dict) else None
@@ -2868,8 +2882,9 @@ def _unmatched(ctx: Context, row: sqlite3.Row, now: float, *, baseline: dict | N
     one its last poll left, John's message reads `Held: no reply yet; check the session`, and the chat's turn follows.
     A chat that had left the stream as `moved_on` while its session worked on the send comes back to it, once no
     other send to it waits, so that the hold's line is seen on the page (C1.8's rule 10). It is logged as `event`.
-    The row keeps none of the words that its polls carried, and for a Positron session's send no status, unless
-    it is one polled again whose turn has an error for its newest message, not yet taken for its end (`_carried`).
+    For a Positron session's send the row keeps no status, whatever else it keeps (`_settled`). It keeps none of
+    the words that its polls carried either, unless it is one polled again whose turn has an error for its newest
+    message, not yet taken for its end: those words stay, and they alone (`_carried`).
     A row whose turn ended in an error ends so too, with `line`, the line that says it, in that line's place, and
     what the log says of it besides in `logged` (`_match`; CC-212)."""
     log_event(event, send=row["send_id"], **logged)
