@@ -66,6 +66,8 @@ export interface StreamView {
   listed: number | null;
   // How many of them the list shows, under the filter: `listed` less what the filter hides. It is what the page reads
   // to know that the list beside the pane shows nothing (App.tsx), where the title and the badge keep the whole number.
+  // It is no number of the page's, and counts an item whose row the list still keeps off (`keepsOff`), which `listed`
+  // does not: the row is on its way, and the pane beside the list is not cleared as beside an Inbox he has emptied.
   showing: number | null;
   // Each section's header, with the number of the section's rows: the words
   // alone before hera's first counts.
@@ -260,6 +262,9 @@ export class StreamModel {
   // still in the stream. Nothing is drawn from it.
   readonly #departures = new Map<string, number>();
 
+  // The ids of the items whose rows the list on screen keeps off its drawing (`keepsOff`); none while no list says so.
+  #keptOff: ReadonlySet<string> = new Set<string>();
+
   // The ids of the reviews the session could not submit by itself, or whose submit he undid: they are rows, with their button (submits.ts).
   readonly unsubmitted = new Set<string>();
 
@@ -315,6 +320,19 @@ export class StreamModel {
   // it.
   clearDeparted(): void {
     this.#departures.clear();
+  }
+
+  // The list on screen says which items' rows it keeps off its drawing, by their ids (stable.ts, `keptOff`): a
+  // Positron item's, until its text is in hand or has been waited for. The numbers are counted without them from
+  // then on (`#drawn`), so that what the title, the badge and a section's header say is what the list shows (J126;
+  // audit-53, Q4(a)): until 2026-12-18 each counted such an item from hera's word of it, and stood one over the
+  // rows for the 1.5 to 3 s before its row was drawn. A list that is on screen no more keeps none off, and says so.
+  // The view is set only where the ids are others than those held; the stream's order, its rows and what left it
+  // are as they were, and the update's number with them.
+  keepsOff(ids: ReadonlySet<string>): void {
+    if (ids.size === this.#keptOff.size && [...ids].every((id) => this.#keptOff.has(id))) return;
+    this.#keptOff = new Set(ids);
+    this.view.set(this.#drawn());
   }
 
   // Sets the filter, or clears it with null. It counts as a touch for the filter's idle clock.
@@ -402,15 +420,18 @@ export class StreamModel {
     // And an item whose answer waits in the outbox is no row (J100; stable.ts draws none), so it is in no number: with
     // hera out of reach, the last question answered left `Inbox 1` and a badge of 1 over a list that read `Nothing
     // waiting`, and the pane was never cleared, for as long as she stayed away (the browser run of 2026-12-03).
-    const counts = latest.counts;
+    // Nor is an item whose row the list on screen keeps off until its text is in hand (`keepsOff`; stable.ts), for as
+    // long as it is kept off: the number goes up in the drawing that draws the row, and not before it.
+    const counts = latest.counts, keptOff = this.#keptOff;
     const rowsIn = (rows: readonly StreamRow[]): Item[] => itemsOf(rows).filter((item) => !latest.waiting.has(item.id));
-    const of = (section: Section): number | null => (counts === null ? null : rowsIn(shown[section]).length);
-    const listed = counts === null ? null : rowsIn(inOrder(shown)).length;
+    const counted = (rows: readonly StreamRow[]): Item[] => rowsIn(rows).filter((item) => !keptOff.has(item.id));
+    const of = (section: Section): number | null => (counts === null ? null : counted(shown[section]).length);
+    const listed = counts === null ? null : counted(inOrder(shown)).length;
     // The title names each unreachable host with the number of its items, as it did from the gateway's counts
     // (C2.6): counted now from the rows too, the items gathered in that host's groups, so that it agrees with the
     // list under it. They are among `listed`, as they were among the gateway's `unread`.
     const onHost = new Map<string, number>();
-    for (const row of inOrder(shown)) if (row.type === "unreachable") onHost.set(row.host, (onHost.get(row.host) ?? 0) + rowsIn([row]).length);
+    for (const row of inOrder(shown)) if (row.type === "unreachable") onHost.set(row.host, (onHost.get(row.host) ?? 0) + counted([row]).length);
     const sections = eachSection(shown, (rows) => under(filter, rows, this.whole));
     return {
       sections,

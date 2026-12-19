@@ -894,6 +894,15 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
   useLayoutEffect(() => {
     if (places !== null && !sameOrder(session.listed, places)) session.listed = places;
   });
+  // And the stream's model is told which items' rows this drawing keeps off the list, a Positron row that waits for
+  // its text (stable.ts, `keptOff`): the title, the badge and the sections' headers are counted without them, so that
+  // each says what the list shows (J126; audit-53, Q4(a)). It is told as the drawing is committed, before the browser
+  // paints it, by the same rule: the model sets its view only where the ids are others than it held, and the drawing
+  // that follows is made before any paint, so that no frame shows a number that leads its row or lags it. A screen
+  // that goes keeps nothing off: the numbers are the model's own again.
+  const keptOff = stable.keptOff;
+  useLayoutEffect(() => stream.keepsOff(keptOff));
+  useLayoutEffect(() => () => stream.keepsOff(new Set<string>()), [stream]);
   // A row's write that begins or ends draws the screen again, as a wait that has had its time does.
   void signalOf(writes.busy).value;
   void settled.value;

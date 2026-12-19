@@ -1689,6 +1689,18 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     expect(text).toContain("function sameOrder(a: readonly string[], b: readonly string[]): boolean {\n  return a.length === b.length && a.every((id, place) => id === b[place]);\n}");
   });
 
+  // audit-53, Q4(a) (J126): the numbers are those of the rows drawn. The list says which items' rows its drawing keeps off (stable.ts, `keptOff`),
+  // and the screen tells the stream's model so by the same rule: as the drawing is committed, in a layout effect, which the browser paints only
+  // after; never in the drawing itself. The model sets its view only where the ids are others (held where it is run, in model.test.ts), and a
+  // screen that goes tells it that none is kept off. The numbers themselves are the model's, and the screen counts nothing.
+  it("theRowsTheListKeepsOffAreToldTheModelAsTheDrawingIsCommittedAndNoneOnceTheScreenHasGone", () => {
+    expect(text).toContain("  const keptOff = stable.keptOff;\n  useLayoutEffect(() => stream.keepsOff(keptOff));\n"
+      + "  useLayoutEffect(() => () => stream.keepsOff(new Set<string>()), [stream]);");
+    expect(text.match(/\.keepsOff\(/g)).toHaveLength(2);
+    // It is read off the list after the drawing's own taking, which is what says it.
+    expect(text.indexOf("const keptOff = stable.keptOff;")).toBeGreaterThan(text.indexOf("const screen = streamScreen({"));
+  });
+
   // J147 (John, 2026-12-04: "I don't want to ever have to click the "Refresh" button. The contents of the Inbox pane should always be current and
   // always be actionable"). A row of what was leaves by itself, and the hard rule (J117: nothing under his pointer changes but by his own act) is
   // kept by which rows the screen lets go, and when. The wiring is held here by its words, and what he sees of it in a browser by e2e/still.spec.ts.

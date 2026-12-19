@@ -870,6 +870,45 @@ describe("the stream's model: this client's own", () => {
     expect(new StreamModel(() => T0).listedItems).toEqual([]);
   });
 
+  // audit-53, Q4(a) (J126: what the numbers say and what the list shows agree). The list on screen keeps a Positron item's row off its drawing until
+  // the row's text is in hand, 3 s at the most (stable.ts, `keptOff`), and until 2026-12-18 the title, the badge's number and the section's header
+  // counted the item from hera's word of it: one over the rows drawn for that long. The list tells the model which rows it keeps off, and every
+  // number shown is counted without them. The stream itself is what it was: its order, its rows, what the page's notifications read and the
+  // update's number; and so is the number the pane beside the list is cleared by, since the row is on its way.
+  it("noNumberShownCountsAnItemWhoseRowTheListKeepsOff", () => {
+    const counts = decodeCounts(BASIC.counts);
+    const m = modelOf({ counts });
+    const whole = view(m);
+    expect([numbers(whole), whole.listed, whole.showing]).toEqual([["Inbox 11 \u00B7 2 on clio", "QUESTIONS 7", "CHATS 2", "NOTICES 2"], 11, 11]);
+    let told = 0;
+    m.view.subscribe(() => {
+      told += 1;
+    });
+    // A question's row and a chat's are kept off: the title and each one's own header are one lower, and nothing else is another.
+    m.keepsOff(new Set(["qna:2b3b5c56de32", "chat:48d63b54-1793914207"]));
+    const less = view(m);
+    expect([numbers(less), less.listed, told]).toEqual([["Inbox 9 \u00B7 2 on clio", "QUESTIONS 6", "CHATS 1", "NOTICES 2"], 9, 1]);
+    expect([less.showing, less.generation, less.sections, m.orderedIds, m.listedItems.map((one) => one.id)], "the stream is what it was").toEqual([11, whole.generation, whole.sections, ORDER, ORDER]);
+    // The same ids told again set nothing, whatever set holds them; an update keeps them out of its numbers.
+    m.keepsOff(new Set(["chat:48d63b54-1793914207", "qna:2b3b5c56de32"]));
+    expect(told).toBe(1);
+    update(m, basicItems(), { counts });
+    expect([view(m).listed, view(m).headers.questions, told]).toEqual([9, "QUESTIONS 6", 2]);
+    // An id of no item of the stream's takes nothing from a number; and under a filter the number is still the whole list's, less the rows kept off.
+    m.keepsOff(new Set(["qna:2b3b5c56de32", "qna:000000000000"]));
+    expect([view(m).listed, view(m).headers.chats]).toEqual([10, "CHATS 2"]);
+    m.setFilter(f({ kinds: ["notice"] }));
+    expect([view(m).listed, view(m).showing, view(m).headers.questions]).toEqual([10, 2, "QUESTIONS 6"]);
+    m.setFilter(null);
+    // The row is drawn, or the list is on screen no more: the numbers are the model's own again.
+    m.keepsOff(new Set());
+    expect([numbers(view(m)), view(m).listed]).toEqual([numbers(whole), 11]);
+    // Before hera's first counts no number is drawn, kept off or not.
+    const unheard = new StreamModel(() => T0);
+    unheard.keepsOff(new Set(["qna:2b3b5c56de32"]));
+    expect([view(unheard).listed, view(unheard).title]).toEqual([null, "Inbox"]);
+  });
+
   it("theIdleTimeAndTheDeparturesKeptAreTheDesignsNumbers", () => {
     expect([FILTER_IDLE_MS, DEPARTURES_KEPT]).toEqual([600_000, 100]);
   });

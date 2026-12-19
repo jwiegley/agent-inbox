@@ -38,18 +38,21 @@ import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { BrowserContext, Page } from "@playwright/test";
 import { ROW_FETCH_PACE_MS } from "../src/core/positron/rowFetch";
+import { READY_WAIT_MS } from "../src/core/stream/stable";
+import { fixture } from "../test/support/node";
 import { expect, FORBIDDEN_LINE, historyPaced, LIVE_WAIT_MS, NOT_FOUND_LINE, paced, pairCode, pairIn, takeLines, takeViolations, test } from "./fixtures";
 import type { Guard } from "./fixtures";
 import { takeSettingsReports } from "./support/appPage";
 import { readEnv } from "./support/env";
 import { unregistered } from "./support/bundle";
+import { digestOf, objectOf } from "./support/digest";
 import { galleryStates, openGallery } from "./support/gallery";
 import { startPair, uniqueName } from "./support/gateway";
 import {
   atRest, backgroundAlpha, BOUNDARY_FLOOR, consoleIs, contrast, cssomAdmitted, drawn, fits, focusKept, idle, leastTarget, phone, ring, screen, SCREENS, screensFor, setTheme, shoot,
   shooting, shotFile, SHOT_REFUSAL, SHOT_THEMES, SHOT_WINDOWS, SHOTS_DIR, stores,
 } from "./support/look";
-import { live, longStream, member, ofOpenItems, openStream, ROW_WAIT_MS, SELECT_REPORT } from "./support/page";
+import { join as joined, live, longStream, member, ofOpenItems, openStream, ROW_WAIT_MS, SELECT_REPORT } from "./support/page";
 import { armFaults, provokeFault } from "./support/parity";
 
 // The five entries of the one navigation, in their order: each one's test id, the path it leads to and the label it shows.
@@ -465,8 +468,10 @@ test("theTitleTheBadgeAndTheCountsAgree", async ({ page, fresh }) => {
     await expect(page.locator(LISTED).first()).toBeVisible({ timeout: LIVE_WAIT_MS });
     // The rows are read once, as soon as the list draws one, and the title and the badge are held to that number:
     // nothing here waits for the three to come to agree. (Behind a file that left a declared poll of dev-positron
-    // standing the title read `(4)` over three rows, on every project, 2026-12-18: a Positron item's row is drawn
-    // up to READY_WAIT_MS after the title counts it where its text does not come, src/core/stream/stable.ts. No
+    // standing the title read `(4)` over three rows, on every project, 2026-12-18: a Positron item's row is kept
+    // off the list for up to READY_WAIT_MS where its text does not come, src/core/stream/stable.ts, and the title
+    // counted it meanwhile. That was audit-53's Q4(a), fixed the same day: no number counts a row before it is
+    // drawn, which theNumbersCountAPositronRowFromTheFrameThatDrawsItAndNotBefore holds, below. No
     // such poll stands as this file begins: the fixtures put the fleet's prose sessions back before each spec
     // file, `proseBegan` of fixtures.ts; where hera does not come to list them so, this read fails, red and not green.)
     const listed = await page.locator(LISTED).count();
@@ -513,6 +518,135 @@ test("theTitleTheBadgeAndTheCountsAgree", async ({ page, fresh }) => {
   await expect(own.locator(TAB_ICON)).toHaveAttribute("href", "/icons/icon-192.png");
   await expect(own.getByTestId("nav-badge-stream")).toHaveCount(0);
   await expect(own.getByTestId("nav-stream")).not.toHaveAttribute("aria-describedby");
+});
+
+// What the numbers of one frame say beside the rows it draws: when it was read, by the page's clock; whether the list
+// says that it gathers; how many rows of items the list draws, and whether the row of the test's Positron item is one
+// of them, and drawn without its text; the number of the page's title, of the Inbox entry's badge and of the list's
+// heading, 0 where one reads none; the sum of the numbers the sections' heads read; and the questions' own, null
+// where that head is not drawn.
+interface NumbersFrame { t: number; gathering: boolean; rows: number; own: "none" | "withheld" | "whole"; title: number; badge: number; heading: number; heads: number;
+  questions: number | null }
+
+// Where a page keeps those frames, and the moment its rows' text was first asked for.
+const NUMBERS = "__lookNumbers";
+const TEXT_ASKED = "__lookTextAsked";
+
+// In the page, from its start: at every animation frame in which the Inbox's list is in the page, what its numbers
+// say and what it draws, read in one turn, so that a frame is what was painted together.
+function beginNumbers(at: { name: string; id: string }): void {
+  const frames: NumbersFrame[] = [];
+  Reflect.set(window, at.name, frames);
+  const number = (text: string | null | undefined): number => {
+    const found = /(\d+)/.exec(text ?? "");
+    return found === null ? 0 : Number(found[1]);
+  };
+  const read = (): void => {
+    const list = document.querySelector('[data-testid="stream"]');
+    if (list !== null) {
+      const rows = [...list.querySelectorAll('[data-testid="row"][data-item]')];
+      const own = rows.find((row) => row.getAttribute("data-item") === at.id);
+      const heads = [...list.querySelectorAll(".stream-list > li.run-head .run-head-count")];
+      const questions = list.querySelector('[data-testid="section-questions"] .run-head-count');
+      frames.push({
+        t: Math.round(performance.now()), gathering: list.getAttribute("data-gathering") === "true", rows: rows.length,
+        own: own === undefined ? "none" : own.getAttribute("data-withheld") === "true" ? "withheld" : "whole",
+        title: number(/^\((\d+)\) /.exec(document.title)?.[1]), badge: number(document.querySelector('[data-testid="nav-badge-stream"]')?.textContent),
+        heading: number(document.querySelector('[data-testid="stream-title"]')?.textContent), heads: heads.reduce((sum, one) => sum + number(one.textContent), 0),
+        questions: questions === null ? null : number(questions.textContent),
+      });
+    }
+    requestAnimationFrame(read);
+  };
+  requestAnimationFrame(read);
+}
+
+// audit-53, Q4(a), fixed 2026-12-18 (CC-217; J126: what the numbers say and what the list shows agree). The list
+// keeps a Positron item's row off its drawing until the row's text is in hand, READY_WAIT_MS at the most
+// (src/core/stream/stable.ts), and until that day the title, the badge, the list's heading and the questions' head
+// counted the item from hera's word of it: each stood one over the rows drawn for 1.5 to 3 s, at every fresh
+// drawing of a list that held such an item whose text did not come at once. Now the list tells the model which rows
+// it keeps off, and no number counts one before its row is drawn.
+//
+// On a device of the test's own, two questions are joined to its syncs, which hera holds none of: a plain poll, so
+// that the questions' head is drawn, and a Positron one, as hera serves such an item, without its text (the wire
+// samples `c17-poll` and `c17-positron`; a Positron row is known here by its item's id and by `data-withheld`, and
+// by no word, since the page holds none of it). Every read of the rows' text is kept back, so that the Positron
+// row's text is on its way for as long as the list waits. The page is loaded with no worker over it and the Inbox
+// opened by its entry, with no second load, so that the routes stand over the page's requests in WebKit too. From
+// the page's start every animation frame is read: its numbers and its rows in one turn.
+//
+// In no frame that draws the list does a number say another count than the rows drawn, from before the Positron
+// row is there, through the frame that first draws it, without its text, to the end; and the frames in which the
+// row was kept off while its text was asked for are many, each with the questions' head drawn, so that the lead
+// would have been seen in them (it was, with the fix taken out: every one of those frames read one over its rows).
+test("theNumbersCountAPositronRowFromTheFrameThatDrawsItAndNotBefore", async ({ fresh }) => {
+  test.setTimeout(180_000);
+  const sample = (name: string): Record<string, unknown> => {
+    const read: unknown = JSON.parse(fixture(name));
+    return objectOf(read);
+  };
+  // The poll under the digest that is its own by the client's function (C5.1); the Positron item as the sample has it, since an item served
+  // without its text has no digest that the client can make, and none is checked.
+  const poll = sample("c17-poll"), positron = sample("c17-positron");
+  const plain = { ...poll, display_digest: await digestOf({ item: poll }) };
+  const id = String(positron["id"]);
+  const { page: own } = await pairIn(fresh, uniqueName("look"));
+  // Every read of the rows' text waits, unanswered, until the case lets it go; the page notes when the first was asked.
+  let letGo: () => void = () => undefined;
+  const released = new Promise<void>((resolve) => { letGo = resolve; });
+  let asked = 0;
+  await own.route((url) => url.pathname === "/v1/items" && url.searchParams.has("ids"), async (route) => {
+    asked += 1;
+    await own.evaluate((name) => {
+      if (Reflect.get(window, name) === undefined) Reflect.set(window, name, Math.round(performance.now()));
+    }, TEXT_ASKED).catch(() => undefined);
+    await released;
+    await route.continue().catch(() => undefined);
+  });
+  const end = await joined(own, [plain, positron]);
+  await own.addInitScript(beginNumbers, { name: NUMBERS, id });
+  try {
+    await loadedAnew(own);
+    await live(own);
+    await own.getByTestId("nav-stream").click();
+    const row = own.locator('[data-testid="stream"] [data-testid="row"][data-item="' + id + '"]');
+    await expect(row, "the Positron row, drawn once it has been waited for").toBeVisible({ timeout: ROW_WAIT_MS });
+    await expect(row, "without its text, which never came").toHaveAttribute("data-withheld", "true");
+    expect(asked, "the reads of the rows' text that were kept back").toBeGreaterThan(0);
+    // A second more, with the row drawn.
+    await own.waitForTimeout(1_000);
+    const { frames, textAsked } = await own.evaluate(({ numbers, text }) => {
+      const kept: unknown = Reflect.get(window, numbers), at: unknown = Reflect.get(window, text);
+      return { frames: Array.isArray(kept) ? (kept as NumbersFrame[]).map((one) => ({ ...one })) : [], textAsked: typeof at === "number" ? at : null };
+    }, { numbers: NUMBERS, text: TEXT_ASKED });
+    expect(textAsked, "when the row's text was first asked for, by the page's clock").not.toBeNull();
+    // The frames that draw the list: it gathers no more, and has a row.
+    const drawn = frames.filter((one) => !one.gathering && one.rows > 0);
+    const said = (one: NumbersFrame): string => String(one.t) + " ms: " + String(one.rows) + " rows, the title " + String(one.title) + ", the badge " + String(one.badge)
+      + ", the heading " + String(one.heading) + ", the heads " + String(one.heads);
+    // Every number is the count of the rows drawn; a head counts no row that is not drawn (a row under NEW whose section has no head is in none).
+    expect(drawn.filter((one) => one.title !== one.rows || one.badge !== one.rows || one.heading !== one.rows || one.heads > one.rows).map(said),
+      "the frames in which a number says another count than the rows the list draws").toEqual([]);
+    // The row was kept off while its text was asked for, in frames that drew the list with the questions' head: the frames the lead stood in.
+    const first = drawn.find((one) => one.own !== "none");
+    if (first === undefined) throw new Error("no frame drew the Positron row");
+    const kept = drawn.filter((one) => one.own === "none" && one.t >= (textAsked ?? 0) && one.t < first.t);
+    expect(kept.length, "the frames that drew the list while the Positron row was kept off it").toBeGreaterThan(20);
+    expect((kept.at(-1)?.t ?? 0) - (kept[0]?.t ?? 0), "how long those frames span, of the list's wait of " + String(READY_WAIT_MS) + " ms").toBeGreaterThan(500);
+    expect(kept.filter((one) => one.questions === null).length, "those of them without the questions' head").toBe(0);
+    // And the row came without its text, the numbers with it in that frame: as many more in each number as there are more rows than in the frame
+    // before, the one row or, where the fleet had a Positron row of its own waiting as long, that one too; and one more under the questions' head.
+    const before = kept.at(-1);
+    if (before === undefined) throw new Error("no frame before the Positron row's first");
+    const more = first.rows - before.rows;
+    expect(more, "the rows that came in the frame that first draws the row").toBeGreaterThanOrEqual(1);
+    expect([first.own, first.title - before.title, first.badge - before.badge, first.heading - before.heading, (first.questions ?? 0) - (before.questions ?? 0)],
+      "the frame that first draws the row, against the one before it").toEqual(["withheld", more, more, more, 1]);
+  } finally {
+    letGo();
+    await end();
+  }
 });
 
 // The badge says its number with its unit, and the entry is described by it. The number is the count of the rows
