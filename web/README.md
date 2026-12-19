@@ -1935,7 +1935,7 @@ four, with the cases of the parity pass's Task 33 in them; and
 | `aNewItemsDepthStartsAtItsOwn` | item | S6.12, the review's N15, by the parity pass's Task 33, on a device of the test's own, the list filtered to its polls: `dev-menu`'s question is served with a context of three hundred paragraphs and every other item with one line (the context is no part of a digest); the long context is scrolled to its end, the down chevron moves the pass on to a poll of one line joined to the page's syncs (the steward's question was the other poll until J125), and that poll's scroller stands at its own top with nothing to scroll; once its screen is left the time log holds the first item skipped at a depth of 99 or 100 and the second left at 0 | all four |
 | `aScreenOpenedAtAnEmptyInboxStandsAndOneTheInboxEmptiedUnderIsCleared` | item | John's word of 2026-12-03 on the pane at an empty Inbox (58b301de), in the desktop projects, on a device of the test's own whose Inbox is emptied for it alone (from a mark of the test's, every item hera serves that profile is one a conductor says, which is no row since J125; hera's own items are untouched): `dev-menu`'s item open beside the list, the page brought back to the front, the heading `Inbox` alone, the list reading that nothing waits (its rows of what was, the list's last, leave by themselves, 98875a4d), the path the stream's and no item shown; then the same item by its link, opened while the Inbox lists nothing, which stands three clearing times on. As first served the clearing took every item's route at an empty Inbox, a Read row's, a Fleet chat's and a link's, 1.5 s after he opened it: the case fails there, on the path |
 | `thePaneOfTheListsLastChatStandsWhileHeTypesOnAndIsClearedOnceHisTypingIsOver` | typed-pane | audit-53 Q4(b), fixed 2026-12-18 (CC-214): nothing is cleared from under what he is typing. On a device of the test's own, under the page's clock stopped, the list filtered to its chats, of which `dev-prose`'s is the one row it shows, and that chat open beside it with words in its composer: hera's mark that the chat needs the pane is put on it in the answer of the page's own sync, as `typed.spec.ts` stages it, so that the composer gives way to the reason's panel and the list shows nothing (J123). He types on, a key every 250 ms for more than four clearing times: after every key the chat stands at its address with its reason, the panel where it stood to the pixel, and nothing is written; a millisecond short of the quiet time after his last key it stands still; and one clearing time on the pane is the stream's, the address `/stream` and no chat beside the list (J126), which also says that the list had emptied under the chat all along. On the source before the fix it fails at the sixth key, 1.5 s after the mark: no chat is on screen | all four, the two phone projects in a tablet's window of 834 by 1112, a phone's having no pane beside the list; and the Firefox of `e2e/flicker/flicker.config.ts` |
-| `lettersTypedOnAfterAChordThatEditsTheComposersTextAreNoKeys` | typed | audit-57's I3, fixed 2026-12-18 (CC-218): a chord that edits a field's text is typing. On the stage of `lettersTypedOnAfterTheComposerWasTakenFromUnderThemAreNoKeys`, which the two cases share (`typedChat`): `dev-prose`'s chat on a device of the test's own, under the test's own clock, hera's mark that the chat needs the pane put on the chat's item in the answer of the page's own sync. His last key before the mark takes the composer is the platform's chord with Backspace, Cmd on the Mac, pressed as a keyboard sends it, the modifier first, and what it leaves in the composer is read; the twelve letters he types on, each 400 ms after the one before, are no keys: the chat stands at its address with its reason, no pane and no sheet over it, and nothing is written; a key a millisecond inside the quiet time is a letter still, and after it `p` opens the pane; with the mark gone the composer holds what the chord left. The second time the chord is an undo, and the keys are his again at a pointer's press. What he typed first stands on a line of its own, which neither chord takes, so the composer holds text throughout. On the source before the fix it fails at the first reading after the letters: no chat is on screen | all four; Firefox |
+| `lettersTypedOnAfterAChordThatEditsTheComposersTextAreNoKeys` | typed | audit-57's I3, fixed 2026-12-18 (CC-218): a chord that edits a field's text is typing. On the stage of `lettersTypedOnAfterTheComposerWasTakenFromUnderThemAreNoKeys`, which the two cases share (`typedChat`): `dev-prose`'s chat on a device of the test's own, under the test's own clock, hera's mark that the chat needs the pane put on the chat's item in the answer of the page's own sync. His last key before the mark takes the composer is the platform's chord with Backspace, Cmd on the Mac, pressed as a keyboard sends it, the modifier first, and what it leaves in the composer is read; the twelve letters he types on, each 400 ms after the one before, are no keys: the chat stands at its address with its reason, no pane and no sheet over it, and nothing is written; a key a millisecond inside the quiet time is a letter still, and after it `p` opens the pane; with the mark gone the composer holds what the chord left. The second time the chord is an undo, which takes back some of what he typed last, and the keys are his again at a pointer's press. What he typed first stands on a line of its own, which neither chord takes, so the composer holds text throughout. On the source before the fix it fails at the first reading after the letters: no chat is on screen | all four; Firefox |
 | `row2ReplyOnTheMenusCard` | dialog | "Phase 2A's dialog run", row 2 | all four |
 | `row3ReplyUndoneInsideItsHold` | dialog | row 3 | all four |
 | `row4ChatAboutThis` | dialog | row 4, as far as the item goes: the strip, the chat's screen, the pane's question | all four |
@@ -6975,23 +6975,33 @@ own, held by `src/core/stream/stable.ts` (`StableStream`) and its tests,
   `thePaneOfTheListsLastChatStandsWhileHeTypesOnAndIsClearedOnceHisTypingIsOver`
   of `e2e/typed-pane.spec.ts`.
 - **A chord that edits a field's text is typing** (audit-57's I3, fixed
-  2026-12-18; CC-218). The watch of his typing took every key with Cmd or
-  Ctrl for an act that ends his typing. A paste, an undo or a line taken
-  out by Cmd-Backspace that was his last key before the composer was
-  taken from under him left the letters he typed on keys of the chat, of
-  which `e` is Done for now; and the clearing of the bullet above, which
-  asks the same watch, cleared the pane at its next look. With a field
-  focused, a chord that edits that field's text is now typed, as any
-  other key into a field is (`editsText` of `src/core/app/typing.ts`):
-  with Cmd or with Ctrl, `V`, `X`, `Z`, Backspace, Delete and `A`; with
-  Ctrl and no Cmd, `Y` and the Mac's text keys `K`, `D`, `H`, `T` and
-  `O`. Select all changes no text and is in for the letter that follows
-  it, which takes the place of the whole text. What acts as it did:
-  Return with Cmd or Ctrl, the palette's and the lists' chords, the
-  modifier's own press, copy, the chords that only move the caret, every
-  other chord, and every chord pressed with no field focused. Held by
-  the group `a chord that edits a field's text is typing` of
-  `test/core/app/typing.test.ts`, and in a browser by
+  2026-12-18; CC-218, with the lead's ruling of 2026-12-19). The watch of
+  his typing took every key with Cmd or Ctrl for an act that ends his
+  typing. A paste, an undo or a line taken out by Cmd-Backspace that was
+  his last key before the composer was taken from under him left the
+  letters he typed on keys of the chat, of which `e` is Done for now; and
+  the clearing of the bullet above, which asks the same watch, cleared
+  the pane at its next look. With a field focused, a chord that edits
+  that field's text is now typed, as any other key into a field is
+  (`editsText` of `src/core/app/typing.ts`): with Cmd or with Ctrl, `V`,
+  `X`, `C`, `Z`, Backspace, Delete and `A`; with Ctrl and no Cmd, `Y` and
+  the Mac's text keys `K`, `D`, `H`, `T` and `O`. Select all changes no
+  text and is in for the letter that follows it, which takes the place
+  of the whole text; copy leaves the field as it was and is in as a part
+  of editing in place. A chord that only moves the caret or the
+  selection is typed too, in a field of text alone (`movesCaret`): Cmd
+  or Ctrl with an arrow, Home or End, and the Mac's Ctrl with `E`, `F`,
+  `B`, `N` or `P`. The listener tells the watch whether the focused
+  field is one of text (`typedIntoNothing` of `src/ui/keys.ts`, by
+  `isTextField` of `src/ui/viewport.ts`): a text area, an input of a
+  text kind or editable content. On a tick box, a radio button, a select
+  or a button such a chord is an act as before: Cmd with the left arrow
+  is the browser's way back there. What acts as it did: Return with Cmd
+  or Ctrl, the palette's and the lists' chords, the modifier's own
+  press, every other chord, and every chord pressed with no field
+  focused. Held by the group `a chord that edits a field's text is
+  typing` of `test/core/app/typing.test.ts` and the listener's case
+  beside it, and in a browser by
   `lettersTypedOnAfterAChordThatEditsTheComposersTextAreNoKeys` of
   `e2e/typed.spec.ts`.
 - **A question that takes only a typed answer is a row** (J189, John's
@@ -9106,29 +9116,38 @@ Firefox tells a loaded page of a mouse that has not moved, where the test
 last pressed.
 
 **A draft that wraps (CC-218).** The composer's rows follow the rows its
-text takes as it wraps (`measuredRows` of `composerFit.ts`). Until
-2026-12-18 the measure set the composer itself to one row, read the height
-of its content and gave it its rows back. For that moment the bottom was
-shorter and the list taller by the rows the composer had grown, and a
-browser bounds the offset of a list that then stands beyond its end, in
-that layout: a list at its end stood short of it by those rows from the
-next letter on, the last lines of its newest message behind the composer,
-mouse or none, and the bound's scroll event read as a scroll of John's, so
-that the list was followed no more. The measure now writes nothing of the
-composer. The draft is put into a field of one row made for the measure,
-of the composer's class and one more (`FIT_CLASS`), which stands in the
-composer's parent while it is asked for the height of its content and is
-taken out before the page is painted. The composer and Send are the one
-row of a grid (`.chat-compose` of `chat.css`), the composer in its first
-cell, and the field of the measure stands in that same cell: as wide as
-the composer to the pixel, so that it wraps as the composer does, and
-never taller, so that the row keeps its height and nothing else is laid
-out otherwise. The sheet draws nothing of it and lets no pointer reach it;
-no style is written from script. The list's rule and its adapter are as
-they were. Held by `test/ui/composerFit.test.ts`, the sheet's case of
-`test/policy/sheets.test.ts`, and in a browser by
-`aDraftThatWrapsLeavesAListAtItsEndAtItsTrueEnd` of
-`e2e/chat-scroll.spec.ts`;
+text takes as it wraps (`measuredRows` of `composerFit.ts`): the composer
+is set to one row, asked for the height of its content and given its rows
+back. Until 2026-12-18 the bottom was shorter for that moment and the list
+taller by the rows the composer had grown, and a browser bounds the offset
+of a list that then stands beyond its end, in that layout: a list at its
+end stood short of it by those rows from the next letter on, the last
+lines of its newest message behind the composer, mouse or none, and the
+bound's scroll event read as a scroll of John's, so that the list was
+followed no more. Now a second text area stands beside the composer, in
+the composer's own cell (`Composer.tsx`): of the look's class and one more
+(`FIT_CLASS`), with the composer's rows and no words, read only, out of
+the Tab order, hidden from a reader's software, and not drawn. While the
+composer has one row it keeps the cell as tall as it was, and nothing
+around the composer is laid out otherwise. The composer and Send are the
+one row of a grid for it (`.chat-compose` of `chat.css`, `1fr auto`); no
+style is written from script. The measure changes the composer's `rows`
+and nothing else of the page: Chromium ends the run of typing that one
+undo takes back at any node put in or taken out and at any field's text
+written while he types, and the first form of this change, which measured
+a field it made at each letter, left Cmd-Z to take a draft back a letter
+at a press (audit-59's F1). The first column is `1fr` and not
+`minmax(0, 1fr)`, so that Send shrinks in a row narrower than itself, as
+in a narrow pane at a large type, and does not lie over the composer
+(F2). The list's rule and its adapter are as they were. Held by
+`test/ui/composerFit.test.ts`,
+`aFieldWithTheComposersRowsAndNoWordsKeepsTheComposersCell` of
+`test/ui/chat.test.ts`, the sheet's case of `test/policy/sheets.test.ts`,
+and in a browser by `aDraftThatWrapsLeavesAListAtItsEndAtItsTrueEnd` of
+`e2e/chat-scroll.spec.ts` and by
+`anUndoInTheComposerTakesBackWhatHeTypedAsItDid` and
+`atALargeTypeInANarrowPaneSendDoesNotLieOverTheComposer` of
+`e2e/chat.spec.ts`;
 `whatJohnDoesByTheKeyboardIsFollowedUnderAMouseAtRest`, which typed one
 letter to stay clear of the fault, types a draft of five rows under the
 mouse at rest besides.
@@ -9433,7 +9452,9 @@ on a loaded machine.
 | `aLongChatOpenedFromItsRowStandsAtItsEnd` | chat-scroll | J226, as John met it: `dev-prose`'s chat, long from its first read on, opened by its row's own control on a device that never drew it, in the pane on a desktop and as the whole screen on a phone. At its first drawing the list stands at its end, by the same measures, with its first message above the list and no mark written; and after John's scroll back the list stays where he put it, at its end no longer | all four |
 | `thePinnedPanelsScrollInThemselvesAndTheComposerStaysInThePane` | chat-scroll | the fix wave's W12, in a window 390 by 480 with one question pinned whole and no field focused: the composer, Send, Done for now and the whole bottom stand within the chat's pane, the list keeps its least height, 4.5rem, and ends where the bottom begins, the pinned panels hold more than their region shows, and the question's last option, scrolled into the region, shows as much of itself as the region can show and takes a press at the middle of what shows; the same with the composer focused and the question collapsed | phone |
 | `focusingTheComposerBringsTheEndIntoSight` | chat-scroll | a list scrolled back by the project's gesture goes to its end when the composer takes the focus; that a send's own act does the same is the two cases of Send again | all four |
-| `aDraftThatWrapsLeavesAListAtItsEndAtItsTrueEnd` | chat-scroll | CC-218, in `dev-menu`'s chat made long, at its end, the mouse on the chat's bar in a desktop project: he types a draft into the composer a piece at a time until it has five rows, then letters one at a time, takes a piece out by Backspace, takes the whole draft out at once and puts it in at once, as a paste does; after every step the list's offset is within a pixel of the end of what it draws, the list says `data-at-end`, its newest message ends over the bottom, and one field stands beside Send; and the draft takes as many rows by the composer's own box, five or a sixth where a word ran over a row's end at the project's width, read last since that reading moves the list. With the measure that set the composer to one row (`composerFit.ts` before CC-218) it fails once the draft has its second row, the list 23 CSS pixels short of its end in `chromium-desktop`. Nothing is sent | all four; Firefox |
+| `aDraftThatWrapsLeavesAListAtItsEndAtItsTrueEnd` | chat-scroll | CC-218, in `dev-menu`'s chat made long, at its end, the mouse on the chat's bar in a desktop project: he types a draft into the composer a piece at a time until it has five rows, then letters one at a time, takes a piece out by Backspace, takes the whole draft out at once and puts it in at once, as a paste does; after every step the list's offset is within a pixel of the end of what it draws, the list says `data-at-end`, its newest message ends over the bottom, the one field that keeps the composer's cell (`.chat-fit`) has the composer's rows, no words and the composer's own box to half a pixel, and no node has come to the composer's row or left it; and the draft takes as many rows by the composer's own box, five or a sixth where a word ran over a row's end at the project's width, read last since that reading moves the list. With that field held to one row it fails once the draft has its second row, the list 23 CSS pixels short of its end in `chromium-desktop`; with a measure that puts a field of its own into the row at each letter, at the count of nodes. Nothing is sent | all four; Firefox |
+| `anUndoInTheComposerTakesBackWhatHeTypedAsItDid` | chat | CC-218 (audit-59's F1), in `dev-prose`'s chat on a device of the test's own: `hello world again` typed into the empty composer and undone by the platform's chord, Cmd with Z on the Mac, until the composer is empty, three presses at the most; then a draft that wraps over more than two rows typed straight after, and undone. What each undo leaves is what the engine left at `dda5e257`, read there in the five projects on 2026-12-19: in Chromium the first leaves the first letter and the second nothing, in WebKit and Firefox the first leaves nothing. With a measure that puts a node into the page at each letter it fails in the two Chromium projects, a letter less at each press. Nothing is sent | all four; Firefox |
+| `atALargeTypeInANarrowPaneSendDoesNotLieOverTheComposer` | chat | CC-218 (audit-59's F2), in `dev-prose`'s chat: the window made 1024 by 700 and then 760 by 600, the root's type set to 32 pixels and the window told of a change of size, at which the page reads its type anew (`data-type` is `large`); with a draft of one letter and with one that fills the composer's rows, the composer has a width and Send begins where the composer ends or after it. It passes at `dda5e257`, whose flex row shrank Send; with the grid's first column `minmax(0, 1fr)` it fails, Send 38 pixels over the composer at 1024. Nothing is sent | desktop; Firefox |
 | `thePlaceIsKeptWhenEarlierMessagesComeAbove` | chat-scroll | scrolled by the project's gesture to within 200 CSS pixels of its top, the list asks for the page before its oldest message; once that page's twenty messages are drawn above, the message that stood first stands where it stood, within 1 CSS pixel | all four |
 | `aShowMoreWhereJohnReadsLeavesTheReadingInPlace` | chat-scroll | a folded message of twenty lines opened by Show more where John reads: its top and the list's offset are what they were. No delivery line changes under it in this case | all four |
 | `theUndoStripMovesNoSendAgainOfTheList` | chat-scroll | the pre-flight ruling D5, under the stopped clock and a hold, with the list away from its end and Send again in view: the session's question is answered on the panel pinned over the composer, and through every step of the strip, its coming with Undo, the bar of its hold, Undo gone, the outcome and its emptying, each read at the change of the document, Send again and the list's offset stand where they stood | all four |
