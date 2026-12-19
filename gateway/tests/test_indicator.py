@@ -186,6 +186,62 @@ def test_the_pages_rule_and_its_fixed_words_stand_as_this_copy_was_made_from_the
             '  return item.kind === "chat" ? "chats" : "notices";\n') in local
 
 
+def test_the_pages_number_of_its_rows_stands_as_the_badge_was_made_from_it():
+    # `lifecycle.inbox_badge` is every row of `inbox_row`, counted once: a notice like a question, and an item on an
+    # unreachable host like any other. That is the page's number only while these lines of the page stand, the ones
+    # between its rule of what is a row and the number on its title and its tab's icon (CC-221; audit-61's F2: the
+    # pin of the rule alone let a page that stopped counting the items under an unreachable host, one that counted
+    # no notice, and one that showed C2.6's count under a pairing all pass here). Where this fails the page's count
+    # has moved: read it again, move `inbox_badge` and its account of what the number leaves out with it
+    # (`lifecycle.inbox_badge`, the README's "What lights it"), and then these lines.
+    model = (WEB / "stream" / "model.ts").read_text(encoding="utf-8")
+    # Which rows there are: every item the rule passes but a review that the page submits by itself and an item
+    # with a write of this page's in flight, both of them the page's own to know (`inbox_badge`'s docstring).
+    assert ("  const inStream = answerable.filter((item) => !submits.includes(item));\n"
+            "  const listed = inStream.filter((item) => !local.sending.has(item.id)).sort(byNewestThenId);\n") in model
+    # Each of them is in one row of its section, a row of its own or its unreachable host's, and the three
+    # sections are all there are: none is dropped for its section or for its host.
+    assert "    const inSection = listed.filter((item) => sectionOf(item) === section);\n" in model
+    assert ('    for (const item of inSection) if (!downHosts.includes(item.asker.host)) rows.push({ type: "item", '
+            "item });\n"
+            "    for (const host of downHosts) {\n"
+            "      const gathered = inSection.filter((item) => item.asker.host === host);\n"
+            '      if (gathered.length > 0) rows.push({ type: "unreachable", section, host, since: down.find((one) => '
+            "one.host === host)?.since ?? null, items: gathered });\n"
+            "    }\n") in model
+    assert ('  return { sections: { questions: rowsOf("questions"), chats: rowsOf("chats"), notices: rowsOf("notices") '
+            "}, counts, ") in model
+    local = (WEB / "stream" / "local.ts").read_text(encoding="utf-8")
+    assert 'export const SECTIONS: readonly Section[] = ["questions", "chats", "notices"];\n' in local
+    # The number is the items of every row, a host's gathered items with the rows of their own, in every section,
+    # less what waits in this page's outbox and what its list keeps off for a moment, the page's own again.
+    assert ('  return rows.flatMap((row) => (row.type === "item" ? [row.item] : row.type === "unreachable" ? row.items '
+            ": []));\n") in model
+    assert "  return SECTIONS.flatMap((section) => sections[section]);\n" in model
+    assert "    const shown = latest.sections;\n" in model
+    assert ("    const rowsIn = (rows: readonly StreamRow[]): Item[] => itemsOf(rows).filter((item) => "
+            "!latest.waiting.has(item.id));\n"
+            "    const counted = (rows: readonly StreamRow[]): Item[] => rowsIn(rows).filter((item) => "
+            "!keptOff.has(item.id));\n") in model
+    assert "    const listed = counts === null ? null : counted(inOrder(shown)).length;\n" in model
+    # And under a pairing the title and the icon carry that number, never hera's `badge` (C2.6); a hidden page's
+    # is the same rule's over the items its listener has brought (`listedItems`, `hiddenListed`).
+    nav = (WEB / "app" / "nav.ts").read_text(encoding="utf-8")
+    assert ("  const count = paired ? listed : titleCount(counts);\n"
+            "  return { title: pageTitle(count, positronOnScreen), icon: count ?? 0 };\n") in nav
+    assert ("export function listedCarried(hidden: number | null, listed: number | null): number | null {\n"
+            "  return hidden ?? listed;\n") in nav
+    assert "    return itemsOf(inOrder(this.#latest.sections));\n" in model
+    assert "    return this.unfiltered.filter((item) => !waiting.has(item.id));\n" in model
+    session = (WEB / "app" / "session.ts").read_text(encoding="utf-8")
+    assert ("    this.hiddenListed.set(this.#peeked.size === 0 || this.counts === null ? null : rows.length);\n"
+            in session)
+    app = (WEB.parent / "ui" / "App.tsx").read_text(encoding="utf-8")
+    assert "  const streamListed = session === null ? null : signalOf(session.stream.view).value.listed;\n" in app
+    assert ("  const { title, icon: iconCount } = carried(session !== null, counts, listedCarried(hiddenListed, "
+            "streamListed), positronOnScreen);\n") in app
+
+
 # gateway.toml's two keys.
 
 def cfg_of(root, text, env="dev"):
