@@ -808,7 +808,8 @@ test("aTailTakenAtTheFootDoesNotMoveTheRestingControl", async ({ fresh }) => {
   test.setTimeout(240_000);
   openForm("dev-menu");
   const { page } = await pairIn(fresh, uniqueName("still-foot"));
-  await page.setViewportSize({ width: 390, height: 450 });
+  // Leave room above the trailing poll for the preceding control, including in the full file's longer fleet.
+  await page.setViewportSize({ width: 390, height: 500 });
   await atTheList(page);
   const chat = chatRow(page, "dev-prose");
   if (await chat.count() > 0) {
@@ -839,7 +840,7 @@ test("aTailTakenAtTheFootDoesNotMoveTheRestingControl", async ({ fresh }) => {
   if (box === null) throw new Error("dev-menu's first answer has no box");
   const x = box.x + box.width / 2, y = box.y + box.height / 2;
   expect(y).toBeGreaterThan(0);
-  expect(y).toBeLessThan(450);
+  expect(y).toBeLessThan(500);
   await page.mouse.move(x, y);
   await waitedOut(page, LIST_SETTLE_MS);
   const endPoint = await watchPoint(page, x, y), endRows = await watchRows(page);
