@@ -1574,7 +1574,12 @@ describe("what the screens leave to plain code (W7, Task 16)", () => {
     const shell = readText("src/ui/App.tsx");
     expect(shell).toContain("  useLayoutEffect(() => {\n    document.title = title;\n  }, [title]);");
     expect(shell.match(/document\.title = /g)).toHaveLength(1);
-    expect(shell.match(/useLayoutEffect\(/g)).toHaveLength(1);
+    // And the tab's icon, which carries the title's count (J228), with it: in a layout effect of its own, the second and last of the root's, and in
+    // no effect after the paint (audit-60, F2; CC-217: told after the paint, the icon stood a frame behind the title where a count led its row for
+    // one drawing that was never painted).
+    expect(shell).toContain("  useLayoutEffect(() => {\n    icon.set(iconCount);\n  }, [icon, iconCount]);");
+    expect(shell.match(/icon\.set\(/g)).toHaveLength(1);
+    expect(shell.match(/useLayoutEffect\(/g)).toHaveLength(2);
   });
 
   // The other direction, which the mend above opened (the fix wave's Task 54, its second fix round; P9, C11.7's title rule). The item's screen is not made

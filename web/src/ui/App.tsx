@@ -848,7 +848,11 @@ export function App({ app, theme, nav, notices, screen, now, timeZone, icon }: A
   useLayoutEffect(() => {
     document.title = title;
   }, [title]);
-  useEffect(() => {
+  // The icon is told as the drawing is committed, as the title is, and not after the paint (audit-60, F2; CC-217). A count that leads its row
+  // for one drawing that is never painted, as when a Positron row comes to a list that keeps it off (stream/stable.ts, `keptOff`), is put right
+  // by the drawing that follows, before any paint: told after the paint, the icon was given that count as the next drawing began, drew it
+  // before the paint, and showed one over the title for a frame (read in a browser: `(4) Inbox` under the icon of 5).
+  useLayoutEffect(() => {
     icon.set(iconCount);
   }, [icon, iconCount]);
 

@@ -523,10 +523,11 @@ test("theTitleTheBadgeAndTheCountsAgree", async ({ page, fresh }) => {
 // What the numbers of one frame say beside the rows it draws: when it was read, by the page's clock; whether the list
 // says that it gathers; how many rows of items the list draws, and whether the row of the test's Positron item is one
 // of them, and drawn without its text; the number of the page's title, of the Inbox entry's badge and of the list's
-// heading, 0 where one reads none; the sum of the numbers the sections' heads read; and the questions' own, null
-// where that head is not drawn.
+// heading, 0 where one reads none; the sum of the numbers the sections' heads read; the questions' own, null
+// where that head is not drawn; and what the tab's icon is, `own` for the page's icon as served and else a mark of
+// the drawing its link names, the same for the same drawing.
 interface NumbersFrame { t: number; gathering: boolean; rows: number; own: "none" | "withheld" | "whole"; title: number; badge: number; heading: number; heads: number;
-  questions: number | null }
+  questions: number | null; icon: string }
 
 // Where a page keeps those frames, and the moment its rows' text was first asked for.
 const NUMBERS = "__lookNumbers";
@@ -541,9 +542,16 @@ function beginNumbers(at: { name: string; id: string }): void {
     const found = /(\d+)/.exec(text ?? "");
     return found === null ? 0 : Number(found[1]);
   };
+  // A mark of the address the icon's link names: thirty-two bits of it, as text.
+  const mark = (address: string): string => {
+    let sum = 0x811c9dc5;
+    for (let at = 0; at < address.length; at += 1) sum = Math.imul(sum ^ address.charCodeAt(at), 0x01000193);
+    return (sum >>> 0).toString(16);
+  };
   const read = (): void => {
     const list = document.querySelector('[data-testid="stream"]');
     if (list !== null) {
+      const address = document.querySelector('head link[rel="icon"]')?.getAttribute("href") ?? "";
       const rows = [...list.querySelectorAll('[data-testid="row"][data-item]')];
       const own = rows.find((row) => row.getAttribute("data-item") === at.id);
       const heads = [...list.querySelectorAll(".stream-list > li.run-head .run-head-count")];
@@ -553,7 +561,7 @@ function beginNumbers(at: { name: string; id: string }): void {
         own: own === undefined ? "none" : own.getAttribute("data-withheld") === "true" ? "withheld" : "whole",
         title: number(/^\((\d+)\) /.exec(document.title)?.[1]), badge: number(document.querySelector('[data-testid="nav-badge-stream"]')?.textContent),
         heading: number(document.querySelector('[data-testid="stream-title"]')?.textContent), heads: heads.reduce((sum, one) => sum + number(one.textContent), 0),
-        questions: questions === null ? null : number(questions.textContent),
+        questions: questions === null ? null : number(questions.textContent), icon: address.startsWith("data:") ? mark(address) : "own",
       });
     }
     requestAnimationFrame(read);
@@ -580,6 +588,11 @@ function beginNumbers(at: { name: string; id: string }): void {
 // row is there, through the frame that first draws it, without its text, to the end; and the frames in which the
 // row was kept off while its text was asked for are many, each with the questions' head drawn, so that the lead
 // would have been seen in them (it was, with the fix taken out: every one of those frames read one over its rows).
+//
+// And the tab's icon carries the title's count in the same frame (J228; audit-60's F2, fixed 2026-12-18): from the
+// first frame in which the icon is a drawing, each count of the title has one drawing of the icon under it, in
+// every frame, and each count its own. Until then the root told the icon after the paint, and as the title went
+// from 5 to 4 and back the icon stood a frame behind it, the drawing of the other count under the title.
 test("theNumbersCountAPositronRowFromTheFrameThatDrawsItAndNotBefore", async ({ fresh }) => {
   test.setTimeout(180_000);
   const sample = (name: string): Record<string, unknown> => {
@@ -643,6 +656,15 @@ test("theNumbersCountAPositronRowFromTheFrameThatDrawsItAndNotBefore", async ({ 
     expect(more, "the rows that came in the frame that first draws the row").toBeGreaterThanOrEqual(1);
     expect([first.own, first.title - before.title, first.badge - before.badge, first.heading - before.heading, (first.questions ?? 0) - (before.questions ?? 0)],
       "the frame that first draws the row, against the one before it").toEqual(["withheld", more, more, more, 1]);
+    // The tab's icon, from the first frame in which it is a drawing: one drawing under each count of the title, and each count its own.
+    const badged = frames.slice(Math.max(0, frames.findIndex((one) => one.icon !== "own")));
+    expect(badged[0]?.icon ?? "own", "whether the icon came to be a drawing").not.toBe("own");
+    const icons = new Map<number, Set<string>>();
+    for (const one of badged) icons.set(one.title, (icons.get(one.title) ?? new Set<string>()).add(one.icon));
+    expect([icons.has(before.title), icons.has(first.title), icons.size >= 2], "the counts the title carried: with the row kept off, and with it").toEqual([true, true, true]);
+    expect([...icons].filter(([, drawings]) => drawings.size !== 1).map(([count, drawings]) => "under " + String(count) + ": " + String(drawings.size) + " drawings"),
+      "the counts of the title under which the icon was another count's drawing in some frame").toEqual([]);
+    expect(new Set([...icons.values()].flatMap((drawings) => [...drawings])).size, "each count's drawing is its own").toBe(icons.size);
   } finally {
     letGo();
     await end();
