@@ -20,13 +20,20 @@
 //   would stand, no tool is drawn until it has left; with one at rest on the
 //   empty list's line, nothing comes under it but the row itself. On a
 //   phone the tools come with the row.
+// - A notice comes while a mouse rests in the tools' room where Select will
+//   stand, so that Select is held off; the key map is opened and shut over
+//   the mouse. Select is not drawn while the sheet stands nor once it has
+//   gone, a press at rest turns no mode on, and Select comes where the mouse
+//   rested once the mouse has left the room by a move of his, made under
+//   the key map opened again (audit-60c, finding 5: a sheet's coming under
+//   the mouse is no leaving of his).
 import type { BrowserContext, Locator, Page } from "@playwright/test";
 import { expect, pairIn, test } from "./fixtures";
 import { declaredPoll, KEEP, noNotice, noticeRow, PROSE, raiseNotice } from "./support/appPage";
 import { objectOf } from "./support/digest";
 import { scan } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
-import { alterOpenItems, HAND_MS, openStream, rowButton, rowOf, ROW_WAIT_MS, takeSelectReports } from "./support/page";
+import { alterOpenItems, HAND_MS, openStream, pressAtRest, rowButton, rowOf, ROW_WAIT_MS, takeSelectReports } from "./support/page";
 
 // How long a state that must not change is looked at: longer than the list's own settle times.
 const STANDS_MS = 2_000;
@@ -262,4 +269,90 @@ test("aFirstRowComingToAnEmptyListBringsNoControlUnderAPointerAtRest", async ({ 
     noNotice();
   }
   await takeSelectReports(guard, browserName, 1, selects);
+});
+
+// audit-60c's finding 5, fixed 2026-12-19 (CC-219): the tools took a sheet's coming for his leaving. An engine tells
+// the tools' room that the mouse left it when the key map, a dialog over the whole page, comes to stand under the
+// mouse, though the mouse has not moved; the screen marked the mouse as gone, and what is drawn of the tools then
+// followed what the list wanted (src/core/stream/tools.ts). So with a notice come while his mouse rested where Select
+// would stand, which holds Select off, `?` and then Escape left Select standing under the unmoved mouse, and a press
+// at rest turned its mode on. Whether he left is judged by where the mouse is, as the list judges it (`ToolsRest`;
+// `leftByHisHand` of src/core/stream/pointers.ts).
+//
+// The fleet's questions are rows and no notice is: Filter stands, and no Select. The mouse comes to rest in the room,
+// after Filter. A notice of the test's own comes by the stream: Select is wanted and is not drawn. The key map is
+// opened, stands a second and a half, and is shut by Escape: no Select is drawn in any of it, no control stands at
+// the mouse's point, and a press there with no move turns no mode on. Then the key map is opened again and the mouse
+// moves under it onto the list's foot, a leaving of his that no engine tells the room of: Select is drawn, the key
+// map still open, and where it stands is where the mouse rested. (Before the fix Select was drawn under the open key
+// map the first time; with the following of a covered pointer taken out, it was not drawn when the mouse had left.)
+test("aSelectHeldOffUnderAMouseAtRestStaysOffThroughTheKeyMapAndComesOnceTheMouseHasLeftTheRoom", async ({ fresh }, info) => {
+  test.skip(info.project.name.endsWith("-phone"), "a mouse at rest: on a phone no pointer rests, and Select comes with its notice");
+  test.setTimeout(TOOLS_TEST_MS);
+  const reason = "tools sheet " + info.project.name + " " + String(Date.now());
+  // No notice of the fleet's is a row at the open: the one that comes is this test's, by the stream.
+  noNotice();
+  scan();
+  await listOnly(fresh, (item) => item["kind"] !== "notice" || JSON.stringify(item).includes(reason));
+  try {
+    const { page } = await pairIn(fresh, uniqueName("tools"));
+    await openStream(page);
+    const filter = filterOf(page), select = selectOf(page), mode = page.getByTestId("select-read");
+    const sheet = page.locator('[data-testid="sheet"][data-sheet="keys"]');
+    await expect(page.locator('[data-testid="row"][data-item]').first(), "the fleet's questions are rows").toBeVisible({ timeout: ROW_WAIT_MS });
+    await expect(filter).toBeVisible();
+    await expect(page.locator('[data-testid="row"][data-kind="notice"]'), "no notice is a row").toHaveCount(0);
+    await expect(select, "Select is not drawn over a list with no notice").toHaveCount(0);
+    // The mouse comes to rest in the room, a little way after Filter: on no control, and on the room itself.
+    const stood = await boxOf(filter), room = await boxOf(roomOf(page));
+    const at = { x: stood.x + stood.width + 40, y: stood.y + stood.height / 2 };
+    await page.mouse.move(at.x, at.y + 6);
+    await page.mouse.move(at.x, at.y, { steps: 2 });
+    const rests = await standsAt(page, at);
+    expect([rests.control, rests.ids[0]], "what stands where the mouse rests: the tools' room, and no control").toEqual([false, "stream-tools"]);
+    await page.waitForTimeout(500);
+
+    // The notice comes: Select is wanted, and is held off under the mouse at rest.
+    raiseNotice(reason);
+    await expect(noticeRow(page, reason)).toBeVisible({ timeout: ROW_WAIT_MS });
+    await page.waitForTimeout(STANDS_MS);
+    await expect(select, "Select, held off under the mouse at rest in the room").toHaveCount(0);
+
+    // The key map is opened and shut over the mouse, which does not move.
+    await page.keyboard.press("?");
+    await expect(sheet, "the key map, over the page").toBeVisible();
+    await page.waitForTimeout(1_500);
+    await expect(select, "Select, while the key map stands over the mouse at rest").toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(sheet, "the key map, shut").toHaveCount(0);
+    await page.waitForTimeout(700);
+    await expect(select, "Select, once the key map has gone, the mouse where it was").toHaveCount(0);
+    expect((await standsAt(page, at)).control, "whether a control stands where the mouse rests").toBe(false);
+    // A press where the mouse rests, with no move: nothing is there to take it.
+    await pressAtRest(page);
+    await page.waitForTimeout(500);
+    expect([await select.count(), await mode.count()], "Select and its mode's Mark read, after a press at rest").toEqual([0, 0]);
+    expect(await boxOf(filter), "Filter, where it stood").toEqual(stood);
+
+    // His own leaving under the key map, of which the room itself hears nothing: the key map again, and the mouse moved under it onto the
+    // list's foot, out of the place the room shows. Select is drawn now, the key map still open, since the mouse is followed over the page
+    // from the sheet's coming; and where it stands is where the mouse rested.
+    await page.keyboard.press("?");
+    await expect(sheet, "the key map, over the page again").toBeVisible();
+    await page.waitForTimeout(500);
+    await expect(select, "Select, the key map open again over the mouse at rest").toHaveCount(0);
+    const size = page.viewportSize();
+    await page.mouse.move(room.x + room.width / 2, (size?.height ?? 900) - 40, { steps: 4 });
+    await expect(select, "Select, once the mouse has left the place of the room under the key map").toHaveCount(1);
+    await page.keyboard.press("Escape");
+    await expect(sheet, "the key map, shut again").toHaveCount(0);
+    await expect(select).toBeVisible();
+    await expect(select).toHaveText("Select");
+    const came = await boxOf(select);
+    expect([at.x > came.x && at.x < came.x + came.width, at.y > came.y && at.y < came.y + came.height], "whether Select stands where the mouse rested: " + JSON.stringify({ at, came })).toEqual([true, true]);
+    await expect(mode, "no mode of Select's is on").toHaveCount(0);
+    expect([await boxOf(filter), await boxOf(roomOf(page))], "Filter and the tools' room, with Select beside it").toEqual([stood, room]);
+  } finally {
+    noNotice();
+  }
 });

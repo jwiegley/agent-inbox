@@ -2067,7 +2067,24 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     // where a pointer rests; and Filter's place is kept unseen before a Select that stands without it.
     expect(text).toContain("const tools = toolsShown.take(toolsWanted({ rows: drawsARow(screen.sections), notice: drawsANotice(screen.sections), filterSet: view.filter !== null,\n"
       + "    formOpen: filtering, formHasPart: formHasPart(parts), picking: picked !== null }), toolsPointer.value);");
-    expect(text).toContain('<div class="stream-tools" data-testid="stream-tools" onPointerEnter={overTools} onPointerMove={overTools} onPointerLeave={offTools}>');
+    expect(text).toContain('<div class="stream-tools" data-testid="stream-tools" ref={toolsRoom} onPointerEnter={overTools} onPointerMove={overTools} onPointerLeave={offTools}>');
+    // Where the pointer rests by the tools is core's record (ToolsRest, held in test/core/stream/tools.test.ts), told of each word an engine gives
+    // of it: the room's own of a pointer in it and of one that left, with where the engine says it is, whether it went to something of the page
+    // (a finger's leaving never did), and the box the room shows of itself; and, heard at the window for as long as the screen stands, a move
+    // elsewhere than in the room and a going to nothing of the page (audit-60c, finding 5: until then any leave of the room was his, a sheet's
+    // among them, and a Select held off under a mouse at rest stood under it once the key map was shut). Nothing else says where it rests.
+    expect(text).toContain("    restsBy(toolsRest.seen(event.target instanceof Element && event.target.closest('[data-testid=\"filter-open\"]') !== null ? \"filter\" : \"room\"));\n");
+    expect(text).toContain("  const offTools = (event: PointerEvent): void => {\n    const room = toolsRoom.current;\n"
+      + "    restsBy(toolsRest.left({ x: event.clientX, y: event.clientY, onThePage: event.pointerType !== \"touch\" && event.relatedTarget !== null }, room === null ? null : shownOf(room)));\n  };\n");
+    expect(text).toContain("    const movedElsewhere = (event: PointerEvent): void => {\n      const room = toolsRoom.current;\n"
+      + "      if (!toolsRest.covered || event.pointerType === \"touch\" || room === null || (event.target instanceof Node && room.contains(event.target))) return;\n"
+      + "      restsBy(toolsRest.moved({ x: event.clientX, y: event.clientY }, shownOf(room)));\n    };\n"
+      + "    const goneOff = (event: PointerEvent): void => {\n      if (event.pointerType !== \"touch\" && event.relatedTarget === null) restsBy(toolsRest.wentOff());\n    };\n"
+      + "    window.addEventListener(\"pointermove\", movedElsewhere, true);\n    window.addEventListener(\"pointerout\", goneOff, true);\n"
+      + "    return () => {\n      window.removeEventListener(\"pointermove\", movedElsewhere, true);\n      window.removeEventListener(\"pointerout\", goneOff, true);\n    };\n  }, [toolsRest]);\n");
+    expect(text).toContain("  const restsBy = (on: ToolsPointer): void => {\n    if (toolsPointer.value !== on) toolsPointer.value = on;\n  };\n");
+    expect(text.match(/toolsPointer\.value = /g)).toHaveLength(1);
+    expect(text.match(/toolsRest\.(seen|left|moved|wentOff)\(/g)).toHaveLength(4);
     expect(text).toContain('{tools.filter && <Button variants={["quiet"]} icon="filter" testid="filter-open" expanded={filtering} onClick={toggleFilter}>{L.filter}</Button>}');
     expect(text).toContain('{tools.select && <Button variants={["quiet"]} testid="stream-select" onClick={toggleSelect}>{picked === null ? L.select : L.done}</Button>}');
     expect(text).toMatch(/\{tools\.room && \(\n\s+<span class="btn btn--quiet stream-tool-room" aria-hidden="true" data-testid="filter-room">/);

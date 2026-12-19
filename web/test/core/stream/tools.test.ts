@@ -6,8 +6,8 @@ import { describe, expect, it } from "vitest";
 import { filterChoices } from "../../../src/core/stream/choices";
 import type { StreamFilter } from "../../../src/core/stream/filter";
 import type { ScreenRow } from "../../../src/core/stream/screen";
-import { drawsANotice, drawsARow, filterParts, formHasPart, ToolsShown, toolsWanted } from "../../../src/core/stream/tools";
-import type { StreamTools } from "../../../src/core/stream/tools";
+import { drawsANotice, drawsARow, filterParts, formHasPart, ToolsRest, ToolsShown, toolsWanted } from "../../../src/core/stream/tools";
+import type { StreamTools, ToolsPointer } from "../../../src/core/stream/tools";
 import { decodeItem } from "../../../src/core/wire/item";
 import type { Item } from "../../../src/core/wire/item";
 import { parseJson } from "../../../src/core/wire/json";
@@ -155,5 +155,94 @@ describe("the tools as they are drawn under a pointer that rests", () => {
     expect(shown.take({ filter: false, select: true }, "away")).toEqual({ filter: false, select: true, room: true });
     // Left, with nothing to pick: neither stands, and no room is kept before nothing.
     expect(shown.take(NO, "away")).toEqual({ filter: false, select: false, room: false });
+  });
+});
+
+// audit-60c, finding 5 (John, 2026-12-03: "If there is a button under my cursor, there should never, ever, be any way in which the content under
+// that cursor can change without me explicitly changing it"). An engine tells the tools' room that the pointer left it whenever what stands
+// under the pointer is the room's no more, and so it does, with no move of his, when the page draws a sheet over the room or the cover of a page
+// that is put away. The screen took every such word for his leaving: a Select held off under a mouse at rest came to stand under it while the key
+// map was open, and a press at rest after the sheet turned its mode on. Whether he left is judged by where the pointer is, as for the list
+// (pointers.ts, `leftByHisHand`): inside the place the room shows, over something of the page, he has not.
+describe("where a pointer rests by the tools, as an engine tells of it (audit-60c)", () => {
+  // The room shows itself from 65 to 121 down the window and from 0 to 390 across it; Select would stand at 150, 93.
+  const shown = { left: 0, top: 65, right: 390, bottom: 121 };
+  const inside = { x: 150, y: 93 };
+
+  it("restsWhereTheRoomLastHeardItAndIsAwayUntilThen", () => {
+    const rest = new ToolsRest();
+    expect(rest.at).toBe("away");
+    expect([rest.seen("room"), rest.at]).toEqual(["room", "room"]);
+    expect([rest.seen("filter"), rest.at]).toEqual(["filter", "filter"]);
+  });
+
+  it("aLeavingForSomethingDrawnOverTheRoomIsNoneOfHisAndThePointerRestsWhereItDid", () => {
+    for (const on of ["room", "filter"] as const) {
+      const rest = new ToolsRest();
+      rest.seen(on);
+      expect(rest.covered, on).toBe(false);
+      // The key map came to stand under the mouse: the engine names the sheet's own element, at the point where the mouse rests.
+      expect([rest.left({ ...inside, onThePage: true }, shown), rest.at, rest.covered], on).toEqual([on, on, true]);
+      // The sheet shut, an engine may say that the pointer is in the room again, or say nothing: it rests where it did either way.
+      expect(rest.at, on).toBe(on);
+      expect([rest.seen(on), rest.covered], on).toEqual([on, false]);
+    }
+  });
+
+  it("aLeavingToOutsideTheRoomOrOffThePageIsHis", () => {
+    const tellings: [string, { x: number; y: number; onThePage: boolean }, { left: number; top: number; right: number; bottom: number } | null][] = [
+      ["onto the list under the room", { x: 150, y: 140, onThePage: true }, shown],
+      ["onto the page's heading over it", { x: 150, y: 40, onThePage: true }, shown],
+      ["off the page, through the room's own edge", { x: 2, y: 93, onThePage: false }, shown],
+      ["a room that shows nothing of itself", { ...inside, onThePage: true }, null],
+    ];
+    for (const [what, to, box] of tellings) {
+      const rest = new ToolsRest();
+      rest.seen("room");
+      expect([rest.left(to, box), rest.at, rest.covered], what).toEqual(["away", "away", false]);
+    }
+    // A pointer that was never heard in the room has nothing to keep: its leaving is a leaving.
+    const never = new ToolsRest();
+    expect(never.left({ ...inside, onThePage: true }, shown)).toBe("away");
+  });
+
+  it("aPointerUnderSomethingDrawnOverTheRoomIsFollowedOverThePageUntilItLeavesByHisHand", () => {
+    const covered = (): ToolsRest => {
+      const rest = new ToolsRest();
+      rest.seen("room");
+      rest.left({ ...inside, onThePage: true }, shown);
+      return rest;
+    };
+    // A move under the sheet inside the room's place: it rests there still.
+    let rest = covered();
+    expect([rest.moved({ x: 200, y: 100 }, shown), rest.at]).toEqual(["room", "room"]);
+    // A move under the sheet out of the room's place is his leaving, of which the room itself hears nothing.
+    expect([rest.moved({ x: 200, y: 300 }, shown), rest.at, rest.covered]).toEqual(["away", "away", false]);
+    // And so is the window's word that the pointer went to nothing of the page.
+    rest = covered();
+    expect([rest.wentOff(), rest.at]).toEqual(["away", "away"]);
+    // Once the room hears the pointer itself, the page's word of a move elsewhere is no news of it: the room's own leave says when it goes.
+    rest = covered();
+    rest.seen("filter");
+    expect([rest.moved({ x: 200, y: 300 }, shown), rest.wentOff(), rest.at]).toEqual(["filter", "filter", "filter"]);
+    // A pointer that is not under anything is not followed: the page's moves say nothing of where it rests by the tools.
+    const open = new ToolsRest();
+    expect([open.moved({ x: 200, y: 300 }, shown), open.wentOff()]).toEqual(["away", "away"]);
+    open.seen("room");
+    expect([open.moved({ x: 200, y: 300 }, shown), open.wentOff(), open.at]).toEqual(["room", "room", "room"]);
+  });
+
+  // The scenario of the finding, by the two records together: a notice comes while the mouse rests where Select would stand, the key map is
+  // opened and shut, and Select is not drawn until the mouse has left by his hand.
+  it("aSelectHeldOffUnderAMouseAtRestStaysOffThroughASheetOpenedAndShutOverIt", () => {
+    const FILTER: StreamTools = { filter: true, select: false }, BOTH: StreamTools = { filter: true, select: true };
+    const rest = new ToolsRest(), drawn = new ToolsShown();
+    const at = (pointer: ToolsPointer): boolean => drawn.take(BOTH, pointer).select;
+    drawn.take(FILTER, rest.at);
+    rest.seen("room");
+    expect(at(rest.at), "the notice came: Select is held off under the mouse").toBe(false);
+    expect(at(rest.left({ ...inside, onThePage: true }, shown)), "the key map opened over the mouse").toBe(false);
+    expect(at(rest.at), "the key map shut, the mouse where it was").toBe(false);
+    expect(at(rest.left({ x: 150, y: 140, onThePage: true }, shown)), "the mouse moved onto the list").toBe(true);
   });
 });

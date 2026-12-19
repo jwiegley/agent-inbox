@@ -87,7 +87,7 @@ import { RowWrites } from "../../core/stream/rowWrites";
 import { ARRIVED_FOR_MS, headerParts, returnStep, rowOfTag, standsAsSheet, stillWhere, streamScreen } from "../../core/stream/screen";
 import type { LinkArrival, ReturnPlace, ScreenRow } from "../../core/stream/screen";
 import { clearOfItsFoot, rowInView, selectedRow, StreamSelection } from "../../core/stream/selection";
-import { drawsANotice, drawsARow, filterParts, formHasPart, ToolsShown, toolsWanted } from "../../core/stream/tools";
+import { drawsANotice, drawsARow, filterParts, formHasPart, ToolsRest, ToolsShown, toolsWanted } from "../../core/stream/tools";
 import type { ToolsPointer } from "../../core/stream/tools";
 import { StableStream } from "../../core/stream/stable";
 import type { RowPress } from "../../core/stream/stillness";
@@ -125,15 +125,16 @@ const AGE_TICK_MS = 10_000;
 // by themselves (`sweep`): he works down the list with a still hand, a tap every 400 to 500 ms.
 const AIM_MS = 3_000;
 
-// Whether two orders of the list name the same items in the same places.
 // The box the list `root` shows of itself in the window: its own box, within that of the scroller it stands in. Null
 // where nothing of it shows. A mouse inside it is over the place of the list, whatever the page has drawn there.
+// The tools' room is asked the same way, of its own box (`offTools`).
 function shownOf(root: Element): Box | null {
   const own = root.getBoundingClientRect(), view = root.closest(".scroll")?.getBoundingClientRect() ?? own;
   const box = { left: Math.max(own.left, view.left), top: Math.max(own.top, view.top), right: Math.min(own.right, view.right), bottom: Math.min(own.bottom, view.bottom) };
   return box.right > box.left && box.bottom > box.top ? box : null;
 }
 
+// Whether two orders of the list name the same items in the same places.
 function sameOrder(a: readonly string[], b: readonly string[]): boolean {
   return a.length === b.length && a.every((id, place) => id === b[place]);
 }
@@ -238,16 +239,41 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
   const picking = useSignal<ReadonlySet<string> | null>(null);
   // The tools over the list as they are drawn (core/stream/tools.ts): which follow what the list wants only where no pointer rests on what would
   // change; and where a pointer that rests stands by them, as the tools' room hears it. A finger rests nowhere.
+  // What an engine tells the room of a pointer's leaving is core's to judge (`ToolsRest`; audit-60c, finding 5): a leaving for something the
+  // page draws over the room, a sheet or the cover of a page that is put away, is none of his, and the pointer rests where it did. From then
+  // on the pointer is followed over the whole page, as the list's own is (`covered`, further down): the room hears nothing of it meanwhile.
+  // A finger's leaving is always a leaving.
   const toolsShown = useMemo(() => new ToolsShown(), [session]);
+  const toolsRest = useMemo(() => new ToolsRest(), []);
+  const toolsRoom = useRef<HTMLDivElement>(null);
   const toolsPointer = useSignal<ToolsPointer>("away");
-  const overTools = (event: PointerEvent): void => {
-    if (event.pointerType === "touch") return;
-    const on = event.target instanceof Element && event.target.closest('[data-testid="filter-open"]') !== null ? "filter" : "room";
+  const restsBy = (on: ToolsPointer): void => {
     if (toolsPointer.value !== on) toolsPointer.value = on;
   };
-  const offTools = (): void => {
-    if (toolsPointer.value !== "away") toolsPointer.value = "away";
+  const overTools = (event: PointerEvent): void => {
+    if (event.pointerType === "touch") return;
+    restsBy(toolsRest.seen(event.target instanceof Element && event.target.closest('[data-testid="filter-open"]') !== null ? "filter" : "room"));
   };
+  const offTools = (event: PointerEvent): void => {
+    const room = toolsRoom.current;
+    restsBy(toolsRest.left({ x: event.clientX, y: event.clientY, onThePage: event.pointerType !== "touch" && event.relatedTarget !== null }, room === null ? null : shownOf(room)));
+  };
+  useEffect(() => {
+    const movedElsewhere = (event: PointerEvent): void => {
+      const room = toolsRoom.current;
+      if (!toolsRest.covered || event.pointerType === "touch" || room === null || (event.target instanceof Node && room.contains(event.target))) return;
+      restsBy(toolsRest.moved({ x: event.clientX, y: event.clientY }, shownOf(room)));
+    };
+    const goneOff = (event: PointerEvent): void => {
+      if (event.pointerType !== "touch" && event.relatedTarget === null) restsBy(toolsRest.wentOff());
+    };
+    window.addEventListener("pointermove", movedElsewhere, true);
+    window.addEventListener("pointerout", goneOff, true);
+    return () => {
+      window.removeEventListener("pointermove", movedElsewhere, true);
+      window.removeEventListener("pointerout", goneOff, true);
+    };
+  }, [toolsRest]);
   // The write of a batch of them is out: Mark read waits, drawn so, until it has its answer.
   const reading = useSignal(false);
   // Moves on each time a wait may have had its time, which draws the screen again; and the timer that moves it, with when it is due.
@@ -385,8 +411,9 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
   // The cover of a hidden page lies over the list, and an engine may tell the list that the mouse left it for the
   // cover: that is no leaving of his (`unaimedByLeaving`; and the hiding itself, at `hidden`, below).
   // Nor is its leaving for anything else the page draws over the list (audit-60b, finding 1): a sheet, the key map's,
-  // the palette's, the filter's in one column and the review's, each a dialog over the whole page; a line laid over
-  // the scroller. The mouse has not moved: it is over the place the list shows, under what was drawn there, and
+  // the palette's, and those of an item's screen or a side screen that stands beside the list, each a dialog over the
+  // whole page (audit-60c, finding 4); a line laid over the scroller. (The filter's sheet and the review's are parts
+  // of the list's own element, as a row's menu is: an engine tells no leaving for them.) The mouse has not moved: it is over the place the list shows, under what was drawn there, and
   // rests at the height the engine gave with that leaving (`leftByHisHand` of core/stream/pointers.ts, by where the
   // mouse is and not by what was drawn, so that no such thing needs naming here). From then on (`covered`) the mouse
   // is followed over the whole page, since the list hears nothing of it while it is covered: a move inside the
@@ -1126,7 +1153,7 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
 
   return (
     <div class="stream" data-testid="stream" data-gathering={screen.gathering ? "true" : undefined} ref={list} onPointerDown={pressed} onPointerMove={seen} onPointerLeave={unaimedByLeaving} onContextMenu={menuAsked} onFocusIn={focusTaken}>
-      <div class="stream-tools" data-testid="stream-tools" onPointerEnter={overTools} onPointerMove={overTools} onPointerLeave={offTools}>
+      <div class="stream-tools" data-testid="stream-tools" ref={toolsRoom} onPointerEnter={overTools} onPointerMove={overTools} onPointerLeave={offTools}>
         {tools.filter && <Button variants={["quiet"]} icon="filter" testid="filter-open" expanded={filtering} onClick={toggleFilter}>{L.filter}</Button>}
         {/* Filter's place, kept unseen before a Select that stands without it, so that Select stands where it stood. */}
         {tools.room && (

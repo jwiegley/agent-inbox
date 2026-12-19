@@ -168,6 +168,60 @@ test("heraLostAndFoundAgainMovesNoRowAndWhatCameMeanwhileIsAtTheEnd", async ({ f
   }
 });
 
+// What an engine tells the page of a mouse that the test did not move. The test's mouse has come to rest at `at`, and
+// from now on the test moves it nowhere: every word of an engine's that puts the mouse elsewhere, or nowhere on the
+// page, is kept, in a line: the event and what it was told to, its time, its relatedTarget, the point the engine
+// gives beside the point the test's mouse rests at, and whether the list reads as hovered. What an engine says of a
+// mouse that stays where it is, a leave for the cover of a page that is put away among it, is told at that point,
+// and is not kept.
+//
+// The list takes such a word as it must. Told that the mouse went to nothing of the page, or to a point outside
+// what the list shows, the engine says that the mouse is over the list no more (`leftByHisHand` of
+// src/core/stream/pointers.ts): no pointer rests on the list from then on, every row of what was is let go, the ones
+// over where the mouse was among them, the rows under them come up, and a row that another hand takes afterwards
+// leaves at once wherever it stands. Told of the mouse at another height of the list, it rests there. That is the
+// list's rule for a mouse that moved, and right by design. So a case whose mouse the test never moves reads no such
+// word; where it reads one, the engine moved the mouse and not the test, the case fails on that line, which names
+// what the engine said, and what stood at the test's point afterwards is no doing of the list's.
+//
+// Three runs met it on 2026-12-19, all in `webkit-desktop` and none in another project (audit-60c's finding 1, in
+// `aRowOfWhatWasLeavesWhenTheMouseMovesAboveItAndARowTakenUnderOrBesideTheMouseLeavesAtOnce`; the gate of merge-52
+// and a run of the case alone, in `whatStandsUnderARestingPointerIsChangedByNoHandButHis`): the rows of what was
+// over the mouse at rest went at one instant, a row taken at the mouse's point after that went at once too, and
+// another question's answer came to stand at the test's point. Each fell at the start of a remote-desktop session
+// (Jump Desktop) to the machine the suite ran on, when its display turned on and a virtual display was made:
+// 10:22:41, 12:30:16 and 12:55:02 by the machine's power log. Playwright's WebKit keeps a window of the system's
+// for a headless page, off the screens (at -10000,-10180), where the other two engines keep none. At the third of
+// those starts a page that did nothing, with Playwright's mouse at rest at 46,271, read its window moved onto the
+// screens (80,2564 and then 0,30) and, in the same half second, `pointerout` of the button under the mouse at
+// 600,77, screen 600,107: the engine had read the pointer anew for the moved window, and that is the machine's own
+// pointer and not the test's. With the test itself moving the mouse off the window at that point of the first case,
+// the failing line comes to the letter, with CC-217's code and at e5a2d99a, before it. So a failure of one of these
+// cases in `webkit-desktop` is first held against the machine's log for that minute (`pmset -g log`, a line
+// `Display is turned on`), and the line this keeps says so by itself.
+const MOUSE_MOVED = "__stillMouseMoved";
+async function movedByNoTest(page: Page, at: { x: number; y: number }): Promise<() => Promise<string[]>> {
+  await page.evaluate(({ kept, rests }) => {
+    const told: string[] = [];
+    Reflect.set(window, kept, told);
+    const root = document.querySelector('[data-testid="stream"]');
+    const named = (one: EventTarget | null): string => (one === root ? "the list" : one instanceof Element ? one.tagName.toLowerCase() + (one.getAttribute("data-testid") === null ? "" : "[" + String(one.getAttribute("data-testid")) + "]") : "null");
+    const heard = (event: PointerEvent): void => {
+      const elsewhere = Math.abs(event.clientX - rests.x) > 2 || Math.abs(event.clientY - rests.y) > 2;
+      // Gone to nothing of the page: a leave or an out that names nothing it went to, wherever the engine says the mouse is.
+      const gone = event.relatedTarget === null && (event.type === "pointerleave" || event.type === "pointerout");
+      if (event.pointerType !== "mouse" || told.length >= 12 || !(elsewhere || gone)) return;
+      if (event.type === "pointerleave" && event.target !== root) return;
+      told.push(event.type + " of " + named(event.target) + " at " + new Date().toISOString().slice(11, 23) + "Z, relatedTarget " + named(event.relatedTarget) + ", at " + String(Math.round(event.clientX)) + ","
+        + String(Math.round(event.clientY)) + " (the test's mouse rests at " + String(Math.round(rests.x)) + "," + String(Math.round(rests.y)) + "), :hover " + String(root?.matches(":hover") ?? null));
+    };
+    for (const type of ["pointerleave", "pointerout", "pointerover", "pointermove"] as const) window.addEventListener(type, heard, { capture: true });
+  }, { kept: MOUSE_MOVED, rests: at });
+  return () => page.evaluate((kept) => [...(Reflect.get(window, kept) as string[])], MOUSE_MOVED);
+}
+// What a case says of such a word: none was told.
+const NO_MOUSE_MOVED = "what an engine told the page of the mouse, which the test left at rest and never moved (an engine's own move of the mouse, as at the start of a remote-desktop session to the machine, and no fault of the list's: see movedByNoTest)";
+
 // A row hera takes, dev-menu's question answered at its terminal, with rows under it. Until 2026-12-03 the row went
 // at once and every row under it came up by its height. From then it stood, as it was drawn, a row of what was: inert,
 // with a line saying that it waits no longer, until the list was opened anew, by his Refresh among other things. Since
@@ -212,6 +266,7 @@ test("aRowHeraTakesOverARestingMouseStandsThroughHisNextAnswerAndLeavesWhenTheMo
     await answer.scrollIntoViewIfNeeded();
     const at = await middleOf(answer);
     await page.mouse.move(at.x, at.y);
+    const moved = await movedByNoTest(page, at);
     await waitedOut(page, LIST_SETTLE_MS);
     const endPoint = await watchPoint(page, at.x, at.y), endRows = await watchRows(page);
     await answerMenuInThePane();
@@ -219,6 +274,7 @@ test("aRowHeraTakesOverARestingMouseStandsThroughHisNextAnswerAndLeavesWhenTheMo
     await expect(was, "the row of what was, over the mouse").toBeVisible({ timeout: ROW_WAIT_MS + 30_000 });
     await page.waitForTimeout(AFTER_MS);
     const point = await endPoint(), seen = await endRows();
+    expect(await moved(), NO_MOUSE_MOVED).toEqual([]);
     still(seen, "a row hera took over a mouse at rest");
     expect([seen.came, seen.stale[menu]], "nothing came, and the row says what became of its item").toEqual([[], "gone: No longer waiting"]);
     expect([point.changed, point.replaced, point.takes], "what changed under the mouse, the frames in which another element stood there, and whether it takes his press").toEqual([[], [], true]);
@@ -252,6 +308,7 @@ test("aRowHeraTakesOverARestingMouseStandsThroughHisNextAnswerAndLeavesWhenTheMo
       { message: "the chat's row reads the session's later word", timeout: ROW_WAIT_MS }).not.toBe(said);
     await page.waitForTimeout(2_000);
     const later = await after();
+    expect(await moved(), NO_MOUSE_MOVED).toEqual([]);
     expect(later.moved, "what moved of any row after his answer").toEqual([]);
     const reads = await chat.getByTestId("row-line").textContent(), chatId = (await chat.getAttribute("data-item")) ?? "";
     const wasChat = wasRow(page, chatId), tookTheChat = (await wasChat.count()) > 0;
@@ -269,6 +326,7 @@ test("aRowHeraTakesOverARestingMouseStandsThroughHisNextAnswerAndLeavesWhenTheMo
       // opened: by that, and by no chance of two lines of one length, it has not moved.
       expect((await chat.getAttribute("data-held")) === "true", "whether the chat's row says that it keeps its box, reading " + JSON.stringify(reads) + " where it stood as " + JSON.stringify(stoodAs)).toBe(reads !== stoodAs);
     }
+    expect(await moved(), NO_MOUSE_MOVED).toEqual([]);
     await expect(was, "the row of what was, the mouse still where it was").toHaveCount(1);
     // The mouse leaves the list: each row of what was goes, the rows under it come up, and no row over the first of them moves.
     const beside = await besideTheList(page, at.y);
@@ -355,9 +413,12 @@ test("aRowOfWhatWasLeavesWhenTheMouseMovesAboveItAndARowTakenUnderOrBesideTheMou
     await answer.scrollIntoViewIfNeeded();
     const above = await middleOf(answer);
     await page.mouse.move(above.x, above.y);
+    const moved = await movedByNoTest(page, above);
     const second = await menuComes(page, first);
     const next = await pollComes(page, "dev-positron", "Is this the poll that comes up under the mouse's row?");
     await saidTwice(page, [mine, second, next]);
+    // The mouse has rested there since, through what came and through whatever hera took over it meanwhile.
+    expect(await moved(), NO_MOUSE_MOVED).toEqual([]);
     endPoint = await watchPoint(page, above.x, above.y);
     endRows = await watchRows(page);
     await answerMenuInThePane();
@@ -366,6 +427,7 @@ test("aRowOfWhatWasLeavesWhenTheMouseMovesAboveItAndARowTakenUnderOrBesideTheMou
     await page.waitForTimeout(2_000);
     point = await endPoint();
     seen = await endRows();
+    expect(await moved(), NO_MOUSE_MOVED).toEqual([]);
     expect([point.changed, point.replaced], "what changed under the mouse, and the frames in which another element stood there").toEqual([[], []]);
     // It waits, as every row does for the settle time after a row left the list or a row's text came, and then takes his press where it stood.
     await expect(answer, "his poll's first answer, under the mouse").toBeEnabled({ timeout: 5_000 });
@@ -670,6 +732,7 @@ test("whatStandsUnderARestingPointerIsChangedByNoHandButHis", async ({ fresh, gu
     if (box === null) throw new Error("the poll's first answer has no box");
     const x = box.x + box.width / 2, y = box.y + box.height / 2;
     await page.mouse.move(x, y);
+    const moved = await movedByNoTest(page, { x, y });
     await waitedOut(page, LIST_SETTLE_MS);
     const end = await watchPoint(page, x, y);
     // Put away and shown again, with nothing new.
@@ -705,6 +768,8 @@ test("whatStandsUnderARestingPointerIsChangedByNoHandButHis", async ({ fresh, gu
     const seen = await end();
     expect(seen.frames, "the frames read").toBeGreaterThan(100);
     expect(seen.stood, "what stood under the pointer").toContain("row " + asked + " | row-action answer:A | ");
+    // The test never moved the mouse: an engine that says it went to nothing of the page moved it, and the list then lets go of the rows of what was over it (`movedByNoTest`, above).
+    expect(await moved(), NO_MOUSE_MOVED).toEqual([]);
     expect([seen.changed, seen.replaced, seen.takes], "what changed under the pointer, the frames in which another element stood there, and whether it takes his press").toEqual([[], [], true]);
     // His own press there answers the row that stood there, and no other.
     await page.mouse.click(x, y);
@@ -1455,6 +1520,67 @@ for (const [name, key, sheet] of [
   });
 }
 
+// audit-60c's finding 2, by its probes c2b: his leaving of the window itself while a sheet stands over the list. The
+// mouse rests on the room, the key map comes to stand under it, and the list is told that the mouse left it for the
+// sheet, which is no leaving of his (the cases above). Then the mouse goes off the window in one move from where it
+// rested, through the window's side or through its foot, so that the last point the page heard of is inside the place
+// the list shows: no move over the page says that he left, and the list, which was told of a leaving already, hears
+// nothing more. Only the window's own word that the mouse went to nothing of the page says so (`wentOff` of
+// src/ui/stream/StreamScreen.tsx), and at it the room is let go, as at any leaving of his. The case reads what the
+// list itself was told, the one leaving for the sheet, so that it holds the window's word and no other. (With that
+// listener taken out the room stood on under a mouse that was no longer over the window, a screen of blank room, 239 or
+// 240 px of it, until the mouse came back: the four cases above pass without it, as audit-60c found.)
+const LIST_LEFT = "__stillListLeft";
+for (const [name, dx, dy] of [
+  ["aMouseThatLeavesTheWindowThroughItsSideUnderTheKeyMapHasLeftTheListAndTheRoomGoes", -400, 0],
+  ["aMouseThatLeavesTheWindowThroughItsFootUnderTheKeyMapHasLeftTheListAndTheRoomGoes", 0, 600],
+] as const) {
+  test(name, async ({ fresh, guard, browserName }, info) => {
+    test.skip(info.project.name.endsWith("-phone"), "the desktop projects: a mouse at rest");
+    test.setTimeout(240_000);
+    const stage = await aRunUnderAMouseAtRest(fresh, "still-off");
+    const { page, scroller, at, before, sent } = stage;
+    const sheet = page.locator('[data-testid="sheet"][data-sheet="keys"]');
+    const roomNow = (): Promise<number> => scroller.evaluate((one) => one.querySelector(".stream-held")?.getBoundingClientRect().height ?? -1);
+    try {
+      await stage.takes();
+      await page.waitForTimeout(400);
+      expect(await roomNow(), "the room, under the mouse at rest").toBeGreaterThanOrEqual(before.shown);
+      // From here on, each leaving that an engine tells the list itself of: what it says the mouse went to.
+      await page.evaluate((kept) => {
+        const told: string[] = [];
+        Reflect.set(window, kept, told);
+        const root = document.querySelector('[data-testid="stream"]');
+        window.addEventListener("pointerleave", (event) => {
+          if (event.target !== root) return;
+          const to = event.relatedTarget;
+          told.push(to === null ? "nothing of the page" : to instanceof Element && to.closest("dialog") !== null ? "the sheet" : "something else of the page");
+        }, { capture: true });
+      }, LIST_LEFT);
+      const told = (): Promise<string[]> => page.evaluate((kept) => [...(Reflect.get(window, kept) as string[])], LIST_LEFT);
+      await page.keyboard.press("?");
+      await expect(sheet, "the key map, over the list").toBeVisible();
+      // The engine says so at a time of its own: at the sheet's coming, or a fifth of a second on (WebKit).
+      await expect.poll(told, "what the list was told the mouse left it for, the key map open over it").toEqual(["the sheet"]);
+      await page.waitForTimeout(300);
+      expect(await roomNow(), "the room, under the key map and the mouse at rest").toBeGreaterThanOrEqual(before.shown);
+      // Off the window in one move, from the point where it rested.
+      await page.mouse.move(at.x + dx, at.y + dy);
+      await expect.poll(roomNow, "the room, once the mouse has left the window under the key map").toBe(0);
+      expect(await told(), "what the list itself was told in all: the leaving for the sheet, and nothing of his own").toEqual(["the sheet"]);
+      const after = await scroller.evaluate((one) => ({ scrolled: one.scrollTop, range: one.scrollHeight - one.clientHeight }));
+      expect([after.scrolled < before.scrolled, after.scrolled <= after.range], "whether the scroller came back to what the list holds, and stands within it").toEqual([true, true]);
+      await page.keyboard.press("Escape");
+      await expect(sheet, "the key map, shut").toHaveCount(0);
+      await page.waitForTimeout(500);
+      expect([await roomNow(), sent, await page.getByTestId("app").getAttribute("data-route")], "the room once the key map is shut, the answers sent, and the page's route").toEqual([0, [], "stream"]);
+      await takeSelectReports(guard, browserName, 1);
+    } finally {
+      await stage.ends();
+    }
+  });
+}
+
 // The same hole for the rows of what was, which is older than the room's (audit-60b's P8, alike at dda5e257 and after
 // it): hera takes the row under the mouse at rest, which has a row after it, so it stands as a row of what was for as
 // long as the mouse rests on it (J117, J147). With the key map opened over it the screen took the engine's word for
@@ -1496,6 +1622,128 @@ test("aRowOfWhatWasStandsUnderAMouseAtRestThroughTheKeyMapAndAPressAtRestAnswers
     await takeSelectReports(guard, browserName, 1);
   } finally {
     await stage.ends();
+  }
+});
+
+// audit-60c's finding 4: a sheet of an item's screen over the list. Beside a detail the list and the item's screen
+// are two panes, and the item's own sheets, Reply among them, are dialogs over the whole page as the key map is
+// (src/ui/item/Sheet.tsx): their backdrop lies over the list, and an engine tells the list that the mouse left it
+// when one comes to stand under a mouse at rest there. The position's judgment names no layer, and holds for these
+// as for the key map: the row of what was under the mouse stands through the sheet.
+//
+// In the desktop window, eight risky polls of the test's own are the list, the screen of one of them stands in the
+// pane beside it, and the mouse rests on the list's fifth row. One sync says that row answered at its terminal: it
+// has rows after it, and stands as a row of what was. R, which is the item's Reply beside the list, opens the Reply
+// sheet of the poll in the pane; it stands eleven seconds, past a tick of the list's own clock, which draws the list
+// again under the sheet, and Escape shuts it. At the mouse's point, in the
+// frames with no sheet, stands the row and then the same row as a row of what was, and nothing else; a press at rest
+// a rest time after the sheet has gone sends nothing and opens no other item (the row that would come up is the
+// sixth, whose own control would stand under the mouse); and the row of what was goes when the mouse leaves the list
+// by a move of his. (With the leaving's judgment taken out, the sixth row stood at the mouse's point once the sheet
+// had gone, and the press at rest opened its item in the pane.)
+test("aRowOfWhatWasStandsUnderAMouseAtRestThroughASheetOfTheItemsScreenBesideTheList", async ({ fresh, guard, browserName }, info) => {
+  test.skip(info.project.name.endsWith("-phone"), "the desktop projects: a mouse at rest, and an item's screen beside the list");
+  test.setTimeout(240_000);
+  const { page } = await pairIn(fresh, uniqueName("still-item-sheet"));
+  const sample = objectOf(JSON.parse(fixture("c17-poll")) as unknown);
+  const poll = async (n: number, over: Record<string, unknown> = {}): Promise<Record<string, unknown>> => {
+    const router = n.toString(16).padStart(12, "d");
+    const item = { ...sample, id: "qna:" + router, tag: n.toString(16).padStart(16, "d"), since: new Date(Date.now() + n * 1_000).toISOString(),
+      native: { ...objectOf(sample["native"]), router_id: router }, risk: { level: "risky", rule: null, context_word: null }, ...over };
+    return { ...item, display_digest: await digestOf({ item }) };
+  };
+  // The first poll is one that his words can answer (the sample's own Reply is the pane's), so that its screen has a Reply.
+  const replied = { escapes: { ...objectOf(sample["escapes"]), reply: { enabled: true, via: "router-text", reason: null } } };
+  const shown = await Promise.all([1, 2, 3, 4, 5, 6, 7, 8].map((n) => poll(n, n === 1 ? replied : {})));
+  const ids = shown.map((item) => String(item["id"]));
+  const first = await poll(0, { risk: { level: "routine", rule: null, context_word: null } });
+  const sent: string[] = [];
+  page.on("request", (request) => {
+    const found = /\/v1\/items\/([^/]+)\/answer$/.exec(new URL(request.url()).pathname);
+    if (request.method() === "POST" && found !== null) sent.push(decodeURIComponent(found[1] ?? ""));
+  });
+  let end = await join(page, [first, ...shown]);
+  try {
+    await openStream(page);
+    await expect(rowOf(page, ids[7] ?? "")).toBeVisible({ timeout: ROW_WAIT_MS });
+    await page.getByTestId("filter-open").click();
+    await page.locator('[data-testid="filter-kind"][data-kind="poll"]').check();
+    await page.getByTestId("filter-risky").check();
+    await page.getByTestId("filter-done").click();
+    const rows = page.locator('[data-testid="stream"] [data-testid="row"]');
+    await expect(rows, "the list, filtered to the test's eight polls").toHaveCount(8);
+    // The first poll's screen, in the pane beside the list: the list stands as it was.
+    const shownId = await open(page, rowOf(page, ids[0] ?? ""));
+    await expect(rows, "the list, beside the item's screen").toHaveCount(8);
+    // The fifth row of the list as it stands, and the row after it, which would come up under the mouse if the fifth went.
+    const listed = await order(page), id = listed[4] ?? "", after = listed[5] ?? "";
+    expect([listed.length, shownId === id || shownId === after], "the rows of the list, and whether the item in the pane is one of the two").toEqual([8, false]);
+    const box = await rowOf(page, id).boundingBox();
+    if (box === null) throw new Error("the fifth row has no box");
+    const at = { x: box.x + ROW_START.x, y: box.y + ROW_START.y };
+    await page.mouse.move(at.x, at.y - 8);
+    await page.mouse.move(at.x, at.y, { steps: 3 });
+    await waitedOut(page, LIST_SETTLE_MS);
+    // From here on, each frame: what stands at the mouse's point, said once for as long as it is so; `sheet` while a dialog is open.
+    await page.evaluate(({ name: kept, point }) => {
+      const states: string[] = [];
+      Reflect.set(window, kept, states);
+      const read = (): void => {
+        if (Reflect.get(window, kept) !== states) return;
+        const hit = document.elementFromPoint(point.x, point.y);
+        if (hit?.closest('[data-testid="cover"]') != null) {
+          requestAnimationFrame(read);
+          return;
+        }
+        const row = hit?.closest("li[data-item]") ?? null, was = hit?.closest("li[data-was]") ?? null;
+        const now = document.querySelector("dialog[open]") !== null ? "sheet" : row !== null ? "row " + (row.getAttribute("data-item") ?? "") : was !== null ? "was " + (was.getAttribute("data-was") ?? "")
+          : hit === null ? "nothing" : hit.tagName.toLowerCase() + "." + hit.className;
+        if (states.at(-1) !== now) states.push(now);
+        requestAnimationFrame(read);
+      };
+      requestAnimationFrame(read);
+    }, { name: POINT_STATES, point: at });
+    const states = (): Promise<string[]> => page.evaluate((kept) => [...(Reflect.get(window, kept) as string[])], POINT_STATES);
+    // One sync says the fifth poll answered at its terminal, and every other row as it is.
+    const gone = { state: "resolved_elsewhere", stream: null, rev: 2, reason: { code: "answered_in_pane", text: "Answered in the pane", at: new Date().toISOString() } };
+    const place = ids.indexOf(id);
+    const answered = await poll(place + 1, { ...gone, since: shown[place]?.["since"] });
+    await end();
+    end = await join(page, [first, ...shown.filter((item) => item["id"] !== id), answered]);
+    await setVisibility(page, "hidden");
+    await setVisibility(page, "visible");
+    await expect(rowOf(page, id), "the row hera took").toHaveCount(0, { timeout: ROW_WAIT_MS });
+    await expect(wasRow(page, id), "the row of what was, under the mouse").toHaveCount(1);
+    await page.waitForTimeout(HELD_REST_MS + 400);
+    // R is the item's Reply, beside the list: its sheet is a dialog over the whole page.
+    const sheet = page.locator('[data-testid="sheet"][data-sheet="reply"]');
+    await page.keyboard.press("r");
+    await expect(sheet, "the Reply sheet of the item's screen, over the page").toBeVisible();
+    expect(await page.evaluate((point) => document.elementFromPoint(point.x, point.y)?.closest("dialog") !== null, at), "whether the sheet's dialog stands at the mouse's point, over the list").toBe(true);
+    // Past a tick of the list's own clock (AGE_TICK_MS of src/ui/stream/StreamScreen.tsx), so that the list is drawn again under the sheet: an item's sheet
+    // that opens and shuts draws the item's screen and not the list, and the list lets go of rows only in a drawing of its own or at a pointer's word.
+    await page.waitForTimeout(11_000);
+    await page.keyboard.press("Escape");
+    await expect(sheet, "the Reply sheet, shut").toHaveCount(0);
+    await page.waitForTimeout(HELD_REST_MS + 400);
+    await pressAtRest(page);
+    await page.waitForTimeout(800);
+    const seen = await states();
+    expect(seen.includes("sheet"), "whether a frame was read with the sheet open").toBe(true);
+    expect([...new Set(seen.filter((one) => one !== "sheet"))], "what stood at the mouse's point in the frames with no sheet: the row, and then the same row as a row of what was (the row after it is " + after + ")")
+      .toEqual(["row " + id, "was " + id]);
+    expect([sent, await page.getByTestId("item").getAttribute("data-item")], "what the press at rest sent, and the item in the pane beside the list").toEqual([[], shownId]);
+    await expect(wasRow(page, id), "the row of what was, after the press").toHaveCount(1);
+    // His own leaving, for the page's heading: the row of what was goes.
+    const heading = await page.getByTestId("stream-title").boundingBox();
+    if (heading === null) throw new Error("the page's heading has no box");
+    await page.mouse.move(heading.x + heading.width / 2, heading.y + heading.height / 2, { steps: 4 });
+    await expect(wasRow(page, id), "the row of what was, once the mouse has left the list").toHaveCount(0);
+    expect(sent, "the answers sent in all").toEqual([]);
+    await takeSelectReports(guard, browserName, 1);
+  } finally {
+    await page.evaluate((kept) => { Reflect.set(window, kept, null); }, POINT_STATES).catch(() => undefined);
+    await end();
   }
 });
 
