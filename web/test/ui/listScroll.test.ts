@@ -166,10 +166,12 @@ interface Stage { clock: TestClock; el: ListStandIn; list: ListTold; scroll: Lis
 
 // A list of twenty messages of which 600 pixels show, so 2,020 drawn and its
 // end at 1,420, with its adapter attached and nothing yet said of where it opens.
-// Its device has a pointer that rests unless `canRest` says not, and its room is its last part.
-function stage(count: number = 20, canRest: boolean = true): Stage {
-  const clock = new TestClock(), el = new ListStandIn(), list = new ListTold(clock.now);
-  el.clientHeight = 600;
+// Its device has a pointer that rests unless `canRest` says not, and its room is its last part. With `kept`, the
+// element is one that a stage before it had, as it then stands, laid anew with this stage's messages: the screen
+// keeps the list's element when it goes on to another chat, and attaches that chat's adapter to it.
+function stage(count: number = 20, canRest: boolean = true, kept: ListStandIn | null = null): Stage {
+  const clock = new TestClock(), el = kept ?? new ListStandIn(), list = new ListTold(clock.now);
+  if (kept === null) el.clientHeight = 600;
   el.lay(messages(count));
   const nearTop: number[] = [], standing: boolean[] = [], moved: number[] = [];
   const scroll = attachListScroll(el as unknown as HTMLElement, list, {
@@ -1161,5 +1163,49 @@ describe("the list under a mouse at rest", () => {
     expect(s.list.holds).toBe(true);
     s.scroll.dispose();
     expect(s.list.holds).toBe(false);
+  });
+
+  // Audit 56's F1. The screen keeps the list's element when a key takes it on to the next chat of the pass: the
+  // adapter of the chat that was is let go, and the next chat's is attached to the same element. A room held for the
+  // first is let go with its adapter: left at the element's foot, the adapter that follows, which holds none, would
+  // never write it away, and the next chat would open at its end over that much of nothing, through every leaving
+  // of the mouse.
+  it("theRoomIsLetGoWithItsAdapterAndTheChatThatFollowsOnTheSameElementStandsAtItsTrueEnd", async () => {
+    const a = await restedAtEnd();
+    a.el.clientHeight = 700;
+    a.el.lay(messages(20));
+    a.observer.observation();
+    expect([a.el.held, a.el.room]).toEqual([[101], 101]);
+    a.scroll.dispose();
+    expect([a.el.held, a.el.room, a.list.holds]).toEqual([[101, 0], 0, false]);
+    // The chat that follows, of thirty messages: 3,020 drawn, of which 700 show, its end at 2,320.
+    const b = stage(30, true, a.el);
+    b.scroll.opened();
+    b.el.fire("scroll");
+    expect([b.el.room, b.el.scrollHeight, b.el.scrollTop, b.standing.at(-1)]).toEqual([0, 3020, 2320, true]);
+    b.el.fire("pointermove", MOUSE);
+    b.el.fire("pointerleave", MOUSE);
+    await b.clock.advance(60_000);
+    b.scroll.committed();
+    expect([b.el.held, b.el.scrollTop]).toEqual([[101, 0], 2320]);
+  });
+
+  // Audit 56's F2. A list within the slack of its end owes nothing: five pixels go from its last message, the room
+  // keeps every row where it stood, and the list stands five past its end, which is at it. The mouse leaves: no
+  // move is owed, and the room is let go all the same, so that no gap of a few pixels stays under the newest
+  // message; the rule is told where the browser then left the offset, as a move of the screen's own.
+  it("aRoomUnderAListWithinTheSlackOfItsEndIsLetGoAsTheMouseLeavesThoughNothingIsOwed", async () => {
+    const s = await restedAtEnd();
+    const shorter = messages(20);
+    shorter[19] = ["m-20", 95];
+    s.el.lay(shorter);
+    expect(s.el.scrollTop).toBe(1415);
+    s.scroll.committed();
+    expect([s.el.held, s.el.scrollTop, s.list.owes, s.standing.at(-1)]).toEqual([[6], 1420, false, true]);
+    s.el.fire("pointerleave", MOUSE);
+    expect([s.el.held, s.el.scrollTop, s.list.owes, s.standing.at(-1)]).toEqual([[6, 0], 1415, false, true]);
+    expect(s.list.moves.at(-1)).toEqual({ offset: 1415, measure: { listed: 20, contentHeight: 2015, visibleHeight: 600, offset: 1415 } });
+    s.el.fire("scroll");
+    expect(s.list.johnScrolls).toBe(false);
   });
 });

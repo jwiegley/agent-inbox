@@ -71,8 +71,12 @@
 // joins takes its place and a scroll of John's back up the list lets it go
 // unseen; a move to the list's end lets it go first; and so does the first
 // step after the mouse has left, which the rule is told as a move of the
-// screen's own where the browser then bounds the offset. The observer does
-// not watch the room (`isRoom`): its height is this file's to write.
+// screen's own where the browser then bounds the offset. And it goes with
+// its adapter (`dispose`): the screen keeps the list's element as a key
+// takes it on to the next chat of the pass, whose own adapter is attached to
+// that element and holds no room, so that one left there would never be
+// written away. The observer does not watch the room (`isRoom`): its height
+// is this file's to write.
 //
 // The screen is told where the list stands after every step
 // (`onStanding`): at its end, but for a list whose end is owed under a mouse
@@ -105,7 +109,9 @@ export interface ListScroll {
   acted(): void;
   // The list was drawn anew, or the browser found a size changed: the place is kept, and a list at its end is kept there.
   committed(): void;
-  // The list's element goes: every listener and the observer with it, a pointer held on it is held no longer, and no mouse rests on it.
+  // The adapter is let go, as the list's element goes, or as the screen keeps that element for the next chat and
+  // attaches that chat's adapter to it: every listener and the observer with it, a pointer held on the list is held
+  // no longer, the room at the list's foot is let go, and no mouse rests on the list.
   dispose(): void;
 }
 
@@ -360,6 +366,8 @@ export function attachListScroll(el: HTMLElement, list: ChatList, p: ListScrollH
       el.removeEventListener("pointerleave", onLeave);
       el.removeEventListener("keydown", onKeyDown);
       lifted();
+      // The room is this adapter's own: one left at the element's foot would stand under the next chat for good, since the adapter that follows holds none and writes none away.
+      hold(0);
       if (resting) list.rests(false);
       resting = false;
       observer.disconnect();
