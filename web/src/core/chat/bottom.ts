@@ -36,8 +36,8 @@ export function composerRows(text: string, wrapped: number = 1): number {
   return wrapped > lines ? Math.min(COMPOSER_ROWS, Math.floor(wrapped)) : lines;
 }
 
-// The rows a field's text takes as it wraps, of the height of the field's
-// content (`scrollHeight`, read while the field has one row), the padding
+// The rows a field's text takes as it wraps, of the height of the text as a
+// field of one row holds it (its `scrollHeight`), the padding
 // above and below it and one line's height, each in CSS pixels: the nearest
 // whole number of lines, since a field of one row is as tall as its least
 // height where that is more than a line. 1 where a measure cannot be read.

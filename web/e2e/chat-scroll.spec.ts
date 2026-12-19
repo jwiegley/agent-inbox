@@ -25,6 +25,8 @@
 //   their own, and the composer, Send and the way out stay in the pane
 //   (the fix wave's ruling W12);
 // - John's focus in the composer brings the end into sight;
+// - a draft that wraps leaves a list at its end at its true end, as it grows
+//   and as it shrinks, by a row and by several at once (CC-218);
 // - the place is kept when earlier messages come above what John reads, and
 //   when a folded message is opened;
 // - no step of the undo strip moves a message of the list (the pre-flight
@@ -69,6 +71,7 @@ import { HIS_MS } from "../src/core/chat/ground";
 import { EARLIER_AT_PX, SLACK_PX, USER_SCROLL_QUIET_MS } from "../src/core/chat/scroll";
 import { OUTCOME_MS } from "../src/core/item/strip";
 import { formatWireTime, parseWireTime } from "../src/core/wire/time";
+import { FIT_CLASS } from "../src/ui/chat/composerFit";
 import { fixture } from "../test/support/node";
 import { expect, isPhone, LIVE_WAIT_MS, paced, takeLines, test } from "./fixtures";
 import {
@@ -129,6 +132,12 @@ const DRAG_MOVES = 10;
 // above it. In CSS pixels.
 const STILL_PX = 0.5;
 const KEPT_PX = 1;
+// A draft that wraps: the words he types into the composer, a piece at a time, until it has this many rows; the most
+// pieces a composer of any width here takes for them; and the letters typed after them, one at a time.
+const DRAFT_WORDS = "words of a draft that wraps, ";
+const DRAFT_ROWS = 5;
+const MOST_DRAFT_PIECES = 80;
+const DRAFT_LETTERS = "and on";
 // The height of a window that stands in for one with the on-screen keyboard open, in CSS pixels.
 const KEYBOARD_PX = 480;
 // A phone's window so short that one whole pinned question, the composer's panel and the list's least height are
@@ -550,6 +559,33 @@ async function watchWhatStands(page: Page, held: string): Promise<() => Promise<
     one.note();
     return one.seen;
   });
+}
+
+// How far the list's offset is from the end of what it draws, in CSS pixels: 0 at its true end.
+function shortOfItsEnd(page: Page): Promise<number> {
+  return page.getByTestId("chat-list").evaluate((element) => element.scrollHeight - element.clientHeight - element.scrollTop);
+}
+
+// The rows the composer has, by its attribute.
+async function composerRows(page: Page): Promise<number> {
+  return Number(await page.getByTestId("composer").getAttribute("rows"));
+}
+
+// He types DRAFT_WORDS into the composer, which has the focus and holds `draft`, a piece at a time, until the
+// composer has `rows` rows; `each` is asked after each piece, with the rows the composer had before it. It gives what
+// the composer then holds.
+async function typedToRows(page: Page, draft: string, rows: number, each: (before: number) => Promise<void>): Promise<string> {
+  const composer = page.getByTestId("composer");
+  let holds = draft;
+  for (let piece = 0; piece < MOST_DRAFT_PIECES && (await composerRows(page)) < rows; piece += 1) {
+    const before = await composerRows(page);
+    await page.keyboard.type(DRAFT_WORDS);
+    holds += DRAFT_WORDS;
+    await expect(composer).toHaveValue(holds);
+    await each(before);
+  }
+  expect(await composerRows(page), "the composer's rows, of a draft that wraps").toBe(rows);
+  return holds;
 }
 
 test.beforeEach(() => {
@@ -1043,6 +1079,90 @@ test("focusingTheComposerBringsTheEndIntoSight", async ({ fresh }, info) => {
   }
 });
 
+// CC-218: a draft that wraps leaves a list at its end at its true end, with a mouse or with none (the mouse stands on
+// the chat's bar in a desktop project, where the stage put it, and a phone project has none; under a mouse at rest
+// on the list it is `whatJohnDoesByTheKeyboardIsFollowedUnderAMouseAtRest`). The fault: the composer's rows were
+// measured with the composer itself set to one row and given its rows back (src/ui/chat/composerFit.ts). For that
+// moment the bottom was shorter and the list taller by the rows the composer had grown, a browser bounded the offset
+// of a list at its end in that layout, and the list stood short of its end by those rows from the next letter on,
+// the last lines of its newest message behind the composer; the bound's scroll event then read as a scroll of
+// John's, and the list was followed no more.
+//
+// John takes the composer and types a draft into it, a piece at a time, until the composer has DRAFT_ROWS rows, and
+// then DRAFT_LETTERS a letter at a time, which change no row. He takes a piece out again by Backspace, and then the
+// whole draft at once, a composer of one row again; and puts the whole draft in at once, as a paste does, from one
+// row to DRAFT_ROWS in one input. After every step the list stands at the end of what it draws to a pixel, says
+// that it stands at its end, and its newest message ends over the bottom. The measure leaves no field of its own in
+// the page, and its count is the composer's own: the draft, put in once more, takes DRAFT_ROWS rows by the
+// composer's own box too. Nothing is sent, and the composer is left empty.
+test("aDraftThatWrapsLeavesAListAtItsEndAtItsTrueEnd", async ({ fresh }) => {
+  const stage = await heldInALongChat(fresh, { says: null });
+  const { page } = stage;
+  try {
+    const list = page.getByTestId("chat-list"), composer = page.getByTestId("composer"), newest = page.getByTestId("message").last();
+    const atItsTrueEnd = async (after: string): Promise<void> => {
+      expect(await rested(page, () => shortOfItsEnd(page)), "the list's offset against its true end, after " + after).toBeLessThanOrEqual(KEPT_PX);
+      await expect(list, "the list says that it stands at its end, after " + after).toHaveAttribute("data-at-end", "true");
+      const frame = await box(list), last = await box(newest);
+      expect(last.y + last.height, "the newest message's foot against the list's, after " + after).toBeLessThanOrEqual(frame.y + frame.height + KEPT_PX);
+      expect(await page.locator(".chat-compose textarea").count(), "the fields beside Send, after " + after).toBe(1);
+    };
+    await composer.focus();
+    await expect(composer).toBeFocused();
+    await atItsTrueEnd("his focus in the composer");
+
+    // The draft grows, a row at a time, and then by letters that change no row.
+    let draft = await typedToRows(page, "", DRAFT_ROWS, (before) => atItsTrueEnd("a piece typed into a draft of " + String(before) + " rows"));
+    for (const letter of DRAFT_LETTERS) {
+      await page.keyboard.type(letter);
+      draft += letter;
+      await expect(composer).toHaveValue(draft);
+      await atItsTrueEnd("the letter " + JSON.stringify(letter) + " typed into a draft of " + String(DRAFT_ROWS) + " rows");
+    }
+    expect(await composerRows(page), "the letters changed no row").toBe(DRAFT_ROWS);
+
+    // It shrinks: by a piece, and then to nothing at once.
+    for (let letter = 0; letter < DRAFT_WORDS.length; letter += 1) await page.keyboard.press("Backspace");
+    await expect(composer).toHaveValue(draft.slice(0, -DRAFT_WORDS.length));
+    await atItsTrueEnd("a piece taken out of the draft");
+    await composer.selectText();
+    await page.keyboard.press("Backspace");
+    await expect(composer).toHaveValue("");
+    expect(await composerRows(page), "the rows of an empty composer").toBe(1);
+    await atItsTrueEnd("the whole draft taken out at once");
+
+    // And grows by every row at once, as at a paste.
+    await page.keyboard.insertText(draft);
+    await expect(composer).toHaveValue(draft);
+    expect(await composerRows(page), "the rows of the draft put in at once").toBe(DRAFT_ROWS);
+    await atItsTrueEnd("the whole draft put in at once");
+    await composer.selectText();
+    await page.keyboard.press("Backspace");
+    await expect(composer).toHaveValue("");
+    await atItsTrueEnd("the draft taken out again");
+    await expect(page.locator("." + FIT_CLASS), "the field of the measure, in the page").toHaveCount(0);
+
+    // The rows are the composer's own count of its text: what the composer itself says of the draft while it has one
+    // row, which is how the rows were measured until CC-218. That reading moves the list, so nothing is asked of the
+    // list after it.
+    await page.keyboard.insertText(draft);
+    await expect(composer).toHaveValue(draft);
+    expect(await composerRows(page), "the rows of the draft put in again").toBe(DRAFT_ROWS);
+    expect(await composer.evaluate((element) => {
+      const field = element as HTMLTextAreaElement, style = getComputedStyle(field), rows = field.rows;
+      field.rows = 1;
+      const height = field.scrollHeight;
+      field.rows = rows;
+      return Math.round((height - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom)) / parseFloat(style.lineHeight));
+    }), "the rows the draft takes in the composer's own box").toBe(DRAFT_ROWS);
+    await composer.selectText();
+    await page.keyboard.press("Backspace");
+    await expect(composer).toHaveValue("");
+  } finally {
+    await stage.restore();
+  }
+});
+
 // CC-213, what is his own by the keyboard. The mouse rests on the list of a long chat that stands at its end, and
 // John works with the keyboard alone, so that the mouse stays where it rests; each step is taken once the time of
 // the act before it has passed (HIS_MS), so that it stands by itself. The composer takes the focus, which collapses
@@ -1053,11 +1173,13 @@ test("focusingTheComposerBringsTheEndIntoSight", async ({ fresh }, info) => {
 // shows less still, and the list keeps its end: a key the chat takes is his own. A mouse at rest holds back what
 // hera brings (chat-rests.spec.ts), and nothing of his. Nothing is sent, and the composer is left empty.
 //
-// The draft is one letter: a draft that wraps is kept out of this case. The composer's rows are measured with the
-// field at one row (src/ui/chat/composerFit.ts), which lays the list out taller for a moment, and a browser then
-// bounds the offset of a list at its end, mouse or none, which the rule reads as a scroll of John's: read at the
-// base of CC-213 in chromium-desktop, a list at its end stood 116 CSS pixels short of it after a draft of five
-// rows. That is another matter than this rule's.
+// Between the letter and Escape he types a draft that wraps, to DRAFT_ROWS rows, and takes it out at once (CC-218):
+// the composer grows over a list that shows less with each row, and the list stands at its true end after every
+// piece, to a pixel and with no room held, under the mouse that rests on it, and again over the composer of one row.
+// Until CC-218 the draft of this case was one letter: the composer's rows were measured with the composer itself set
+// to one row (src/ui/chat/composerFit.ts), which laid the list out taller for a moment, and a browser then bounded
+// the offset of a list at its end, mouse or none, which the rule read as a scroll of John's (read at the base of
+// CC-213 in chromium-desktop: a list at its end stood 116 CSS pixels short of it after a draft of five rows).
 test("whatJohnDoesByTheKeyboardIsFollowedUnderAMouseAtRest", async ({ fresh }, info) => {
   test.skip(isPhone(info), DESKTOP_ONLY);
   const stage = await heldInALongChat(fresh, { says: null });
@@ -1091,6 +1213,22 @@ test("whatJohnDoesByTheKeyboardIsFollowedUnderAMouseAtRest", async ({ fresh }, i
     await expect(composer).toHaveValue("");
     expect(await rested(page, height), "the list shows less over an empty composer").toBeLessThan(typed - SLACK_PX);
     await atItsEnd("the letter he took out");
+
+    // A draft that wraps, typed under the mouse at rest, and taken out at once: the list keeps its true end through every row (CC-218).
+    const atItsTrueEnd = async (after: string): Promise<void> => {
+      expect(await rested(page, () => shortOfItsEnd(page)), "the list's offset against its true end, after " + after).toBeLessThanOrEqual(KEPT_PX);
+    };
+    const oneRow = await rested(page, height);
+    await typedToRows(page, "", DRAFT_ROWS, (before) => atItsTrueEnd("a piece typed into a draft of " + String(before) + " rows"));
+    expect(await rested(page, height), "the list shows less over a composer of " + String(DRAFT_ROWS) + " rows").toBeLessThan(oneRow - SLACK_PX);
+    await atItsEnd("the draft he typed");
+    await atItsTrueEnd("the time of his last key");
+    await composer.selectText();
+    await page.keyboard.press("Backspace");
+    await expect(composer).toHaveValue("");
+    expect(await composerRows(page), "the rows of an empty composer").toBe(1);
+    await atItsTrueEnd("the draft he took out");
+    await atItsEnd("the draft he took out");
 
     // Escape: the focus leaves the composer, and the pinned question stands whole again.
     const empty = await rested(page, height);

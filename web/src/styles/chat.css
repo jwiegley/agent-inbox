@@ -211,17 +211,37 @@
 }
 
 /* The composer and Send beside it, on the composer's last line. The field
-   takes what Send leaves, and grows by its rows alone: no hand resizes it. */
+   takes what Send leaves, and grows by its rows alone: no hand resizes it.
+   The two are the one row of a grid, the field in its first cell and Send
+   in its second, so that the field of the composer's measure can stand in
+   the composer's own cell, as wide as the composer to the pixel (CC-218;
+   ui/chat/composerFit.ts). */
 .chat-compose {
-  display: flex;
-  align-items: flex-end;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
   gap: var(--s-3);
 }
 
 .chat-compose > .field {
-  flex: 1;
+  grid-area: 1 / 1;
   min-width: 0;
   resize: none;
+}
+
+.chat-compose > .btn {
+  grid-area: 1 / 2;
+}
+
+/* The field of the composer's measure: a field of one row that holds the
+   draft, put over the composer for the length of one measure and taken out
+   before the page is painted. It is the composer's in everything but its
+   rows, and never taller than the composer, so the row keeps its height
+   and nothing around it is laid out otherwise. Nothing of it is drawn, and
+   no pointer reaches it. */
+.chat-compose > .chat-fit {
+  visibility: hidden;
+  pointer-events: none;
 }
 
 /* What stands under the composer, or under the reason of a chat that takes
