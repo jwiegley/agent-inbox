@@ -1289,14 +1289,16 @@ test("aFilterThatHidesEveryRowLeavesThePaneClearAsAtAnEmptyInbox", async ({ fres
     await expect(rows, "the rows the list shows under the filter").toHaveCount(0);
     await expect.poll(() => page.locator('[data-testid="stream"] > .stream-held').evaluate((one) => one.getBoundingClientRect().height),
                       { message: "empty list keeps no blank held room" }).toBe(0);
+    // The open desktop panel itself can extend the scroller past the bar, independently of the held room.
+    // Close it before asserting where the filter status rests in the empty list.
+    await page.getByTestId("filter-done").click();
     await expect(page.getByTestId("filter-bar"), "empty list's filter status remains in view").toBeInViewport();
     await expect(page.getByTestId("filter-bar")).toContainText(String(listed) + " hidden");
     // The pane is clear, at the stream's own route; the title still counts what the Inbox lists.
     await expect(item, "the item, beside a list that shows nothing").toHaveCount(0, { timeout: 15_000 });
     await expect(page).toHaveURL(/\/stream$/);
     await expect(page.getByTestId("stream-title")).toHaveText(new RegExp("^Inbox " + String(listed) + "\\b"));
-    // The filter's panel shut and the filter cleared, the rows are back, and the pane stays as he left it.
-    await page.getByTestId("filter-done").click();
+    // The filter cleared, the rows are back, and the pane stays as he left it.
     await page.getByTestId("filter-clear").click();
     await expect(rows).toHaveCount(listed);
     await expect(item).toHaveCount(0);
