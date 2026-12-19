@@ -685,16 +685,17 @@ async def _entered(ctx: Context, session: Session, destination: str | None, term
     return (_UNCERTAIN, None) if shown is None else (_CHOSEN, _synced(given, shown, count))
 
 
-def _said_of(stop: _Stop, terminal: Terminal, form: _Form, asked: object, tried: _Tried) -> dict:
+def _said_of(blind: bool, terminal: Terminal, form: _Form, asked: object, tried: _Tried) -> dict:
     """What the line of a form's stop says beside its cause (CC-191; `native.looked`): `step`, the question that
     the answer was at, from 1, the review the step after the last, None where it stopped before it knew; what
-    the last look of that step's terminal showed, read for that step; `blind`; and the Backspaces sent, with
-    whether the look after the one that took a digit back showed the filter empty (`native._point`). The counts
-    of keys on the same line are that step's terminal's alone, since each question is keyed through a terminal
-    of its own."""
+    the last look of that step's terminal showed, read for that step; `blind`, the stop's own, and false for an
+    end that is no stop of the walk's (`nativetext._Done`; CC-216); and the Backspaces sent, with whether the
+    look after the one that took a digit back showed the filter empty (`native._point`). The counts of keys on
+    the same line are that step's terminal's alone, since each question is keyed through a terminal of its
+    own."""
     step = tried.counted[0] if tried.counted is not None else None
     word = None if asked is None or step is None else lambda lines: form.read(lines, asked, step - 1)
-    return {"step": step, "blind": stop.blind, "erased": terminal.erased, "cleared": terminal.cleared,
+    return {"step": step, "blind": blind, "erased": terminal.erased, "cleared": terminal.cleared,
             **native.looked(terminal, word)}
 
 
@@ -755,7 +756,8 @@ async def send_step(ctx: Context, item: dict, answer: dict, session: Session, te
                     choice=None if boxes is not None or text is not None else int(answer["choice"]))
     except nativetext._Done as done:
         log_event("native.stopped", target=item_id, answer=answer["answer_id"], outcome=done.outcome, cause=None,
-                  digits=terminal.digits, arrows=terminal.arrows, typed=terminal.typed, erased=terminal.erased)
+                  digits=terminal.digits, arrows=terminal.arrows, typed=terminal.typed,
+                  **_said_of(False, terminal, form, asked, tried))
         return native._write(ctx, item_id, answer, done.outcome, ctx.clock.now(), digits=terminal.digits,
                              arrows=way.arrows(terminal), step=tried.counted, more=None if more is None else more())
     except _Moved as moved:
@@ -766,7 +768,8 @@ async def send_step(ctx: Context, item: dict, answer: dict, session: Session, te
     except _Stop as stop:
         why, pointer = _left(stop, terminal, way, tried, text, boxes)
         log_event("native.stopped", target=item_id, answer=answer["answer_id"], outcome=stop.outcome, cause=why,
-                  digits=terminal.digits, arrows=terminal.arrows, **_said_of(stop, terminal, form, asked, tried))
+                  digits=terminal.digits, arrows=terminal.arrows,
+                  **_said_of(stop.blind, terminal, form, asked, tried))
         return native._write(ctx, item_id, answer, stop.outcome, ctx.clock.now(), why=why, pointer=pointer,
                              digits=terminal.digits if tried.called else None, arrows=way.arrows(terminal),
                              step=tried.counted if tried.called else None, more=None if more is None else more())
@@ -923,7 +926,8 @@ async def send_form(ctx: Context, item: dict, answer: dict, session: Session, de
                 tried.counted, tried.stood, tried.wanted = (after.step, count), None, None
     except nativetext._Done as done:
         log_event("native.stopped", target=item_id, answer=answer["answer_id"], outcome=done.outcome, cause=None,
-                  digits=terminal.digits, arrows=terminal.arrows, typed=terminal.typed, erased=terminal.erased)
+                  digits=terminal.digits, arrows=terminal.arrows, typed=terminal.typed,
+                  **_said_of(False, terminal, form, asked, tried))
         return native._write(ctx, item_id, answer, done.outcome, ctx.clock.now(), digits=terminal.digits,
                              arrows=way.arrows(terminal), step=tried.counted, more=more())
     except _Moved as moved:
@@ -936,7 +940,8 @@ async def send_form(ctx: Context, item: dict, answer: dict, session: Session, de
     except _Stop as stop:
         why, pointer = _left(stop, terminal, way, tried, *text_and_boxes())
         log_event("native.stopped", target=item_id, answer=answer["answer_id"], outcome=stop.outcome, cause=why,
-                  digits=terminal.digits, arrows=terminal.arrows, **_said_of(stop, terminal, form, asked, tried))
+                  digits=terminal.digits, arrows=terminal.arrows,
+                  **_said_of(stop.blind, terminal, form, asked, tried))
         return native._write(ctx, item_id, answer, stop.outcome, ctx.clock.now(), why=why, pointer=pointer,
                              digits=terminal.digits if tried.called else None, arrows=way.arrows(terminal),
                              step=tried.counted if tried.called else None, more=more())

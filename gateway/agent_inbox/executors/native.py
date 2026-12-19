@@ -704,6 +704,21 @@ def looked(terminal: Terminal, word: Callable[[list[str]], str] | None) -> dict:
     return {"read": read if read in READS else None, "cols": cols, "rows": len(lines)}
 
 
+def whole_word(found: object, own: Callable[[object], bool]) -> str:
+    """The reader's verdict (`looked`'s `read`) of a dialog that its reader reads whole or not at all: a goal
+    draft's, pi-warden's, Codex's question and its approval, and the limit menu (CC-216). `found` is what that
+    reader made of a screen's lines: None, no dialog there, `no_frame`; a word of the reader's own for why a part
+    of a dialog is not whole, `pointer` where that is its word, a pointer on no row or on more than one, and
+    `unread_frame` for every other; or the dialog whole, `fits` where it is the call's own, as `own` says of it,
+    and `question` where it is another's: another kind of draft, another title, another call's words. The
+    reader's own word is never passed on: what is said is a word of `logrule.READS`."""
+    if found is None:
+        return "no_frame"
+    if isinstance(found, str):
+        return "pointer" if found == "pointer" else "unread_frame"
+    return "fits" if own(found) else "question"
+
+
 def _pi_read(lines: list[str], asked: Asked) -> str:
     """The reader's verdict of a screen's `lines` for the box of the call `asked`, of one question (`looked`)."""
     box = pibox.read_box(lines)
