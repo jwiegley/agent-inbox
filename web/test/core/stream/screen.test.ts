@@ -365,6 +365,43 @@ describe("what the screen's parts take of it", () => {
     expect(shown(T0 + 1, false)).toEqual(["Inbox 1", [POLL]]);
     expect(shown(T0 + READY_WAIT_MS, false)).toEqual(["Inbox 1", [POLL]]);
     expect(shown(T0 + 1 + READY_WAIT_MS, false)).toEqual(["Inbox 2", [POLL, POSITRON]]);
+
+    // And a list whose one item is kept off draws no row and reads clear meanwhile, as it did; the title has no number over it now, where it
+    // read `Inbox 1` over `Nothing waiting` (J126's own picture). That the line says so of an item that waits is an open point of CC-217.
+    const alone = listOf([withheld]);
+    const lone = (at: number): [string, string | null, number] => {
+      const draw = (): ReturnType<typeof streamScreen> => streamScreen({ ...PLAIN, view: alone.model.view.get(), list: alone.list, nowMs: at, ready: () => false });
+      draw();
+      alone.model.keepsOff(alone.list.keptOff);
+      const screen = draw();
+      return [alone.model.view.get().title, screen.clear, screen.sections.length];
+    };
+    lone(T0);
+    expect(lone(T0 + GATHER_MS)).toEqual(["Inbox", "Nothing waiting \u00B7 synced 14:20:05", 0]);
+    expect(lone(T0 + GATHER_MS + READY_WAIT_MS)).toEqual(["Inbox 1", null, 1]);
+  });
+
+  // An open point of CC-217 (audit-60, F3), held here as it stands so that a change of it is seen. A list opened anew while a row waits for its
+  // text, at his filter, set or cleared, gathers again: it draws no row and keeps none off, so the title is the model's whole number again for the
+  // gathering's time; and the row's wait begins anew with the list (`reopen` lets go of every wait, as a purge does), so the title is one lower for
+  // another READY_WAIT_MS from the list's first drawing. In each drawing the number is that of the rows drawn, or the list draws none; what is
+  // open is that the number goes up and down once more than the rows' text asks for. Keeping the waits through `reopen` was weighed and left, by
+  // a reading of `waitsFor` and not by a run: a gathering asks no row whether it may be drawn, so a wait that has had its time would stand through
+  // it, and `waitsFor` would give the screen a timer of a millisecond for as long; and the number would still go up while the list gathers.
+  it("aListOpenedAnewWhileARowWaitsGathersUnderTheModelsNumberAndWaitsForTheRowAnew", () => {
+    const { model, list } = listOf([item("c17-poll"), item("c17-positron")]);
+    const painted = (nowMs: number): string => {
+      const draw = (): ReturnType<typeof streamScreen> => streamScreen({ ...PLAIN, view: model.view.get(), list, nowMs, ready: (one) => one.id !== POSITRON });
+      draw();
+      model.keepsOff(list.keptOff);
+      const screen = draw();
+      return model.view.get().title + " over " + String(screen.sections.flatMap((one) => one.rows).length) + (screen.gathering ? ", gathering" : "");
+    };
+    expect([T0, T0 + GATHER_MS, T0 + GATHER_MS + 1_000].map(painted)).toEqual(["Inbox 2 over 0, gathering", "Inbox 1 over 1", "Inbox 1 over 1"]);
+    list.reopen();
+    const anew = T0 + GATHER_MS + 1_100;
+    expect([anew, anew + GATHER_MS, anew + GATHER_MS + READY_WAIT_MS - 1, anew + GATHER_MS + READY_WAIT_MS].map(painted))
+      .toEqual(["Inbox 2 over 0, gathering", "Inbox 1 over 1", "Inbox 1 over 1", "Inbox 2 over 2"]);
   });
 
   it("theHeadingsRestIsWhatFollowsTheName", () => {
