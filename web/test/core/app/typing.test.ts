@@ -247,7 +247,7 @@ describe("a chord that edits a field's text is typing", () => {
   const ctrl = (key: string, more: Partial<KeyPress> = {}): KeyPress => press(key, { ctrl: true, ...more });
   // Each with what it does to a field's text.
   const edits: readonly (readonly [string, KeyPress])[] = [
-    ["paste, on the Mac", cmd("v")], ["paste, elsewhere", ctrl("v")], ["paste without its look", cmd("V", { shift: true })], ["paste and match the style", cmd("v", { shift: true, alt: true })],
+    ["paste, on the Mac", cmd("v")], ["paste, elsewhere", ctrl("v")], ["paste without its look", cmd("V", { shift: true })], ["paste with Alt held, where the key reads as its letter still", ctrl("v", { shift: true, alt: true })],
     ["cut, on the Mac", cmd("x")], ["cut, elsewhere", ctrl("x")],
     ["undo, on the Mac", cmd("z")], ["undo, elsewhere", ctrl("z")], ["redo, on the Mac", cmd("Z", { shift: true })], ["redo by Shift, elsewhere", ctrl("Z", { shift: true })], ["redo, on Linux", ctrl("y")],
     ["the line to the caret, on the Mac", cmd("Backspace")], ["the word before the caret, elsewhere", ctrl("Backspace")],
@@ -267,6 +267,8 @@ describe("a chord that edits a field's text is typing", () => {
     ["the Mac's caret to the line's end", ctrl("e")], ["a letter on", ctrl("f")], ["a letter back", ctrl("b")], ["a line down", ctrl("n")], ["a line up", ctrl("p")],
     ["the browser's history, on the Mac", cmd("y")], ["a bookmark, on the Mac", cmd("d")], ["a new tab, on the Mac", cmd("t")], ["the browser's find", cmd("f")], ["the page loaded again", cmd("r")],
     ["the browser's way back", cmd("[")], ["a tab closed, elsewhere", ctrl("w")], ["Cmd and Ctrl with the palette's letter", press("k", { meta: true, ctrl: true })],
+    // On the Mac Alt gives V another character, a lozenge with Shift: the chord is then none of the set.
+    ["Safari's paste that matches the style, on the Mac", cmd("\u25CA", { shift: true, alt: true })],
   ];
 
   it("theChordsThatEditAreTheseAndNoOther", () => {

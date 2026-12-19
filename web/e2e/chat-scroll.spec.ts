@@ -67,6 +67,7 @@
 // their Send again, and dev-prose's chat in the stream under a question of
 // the session's.
 import type { BrowserContext, Locator, Page, Route, TestInfo } from "@playwright/test";
+import { COMPOSER_ROWS } from "../src/core/chat/bottom";
 import { HIS_MS } from "../src/core/chat/ground";
 import { EARLIER_AT_PX, SLACK_PX, USER_SCROLL_QUIET_MS } from "../src/core/chat/scroll";
 import { OUTCOME_MS } from "../src/core/item/strip";
@@ -572,8 +573,8 @@ async function composerRows(page: Page): Promise<number> {
 }
 
 // He types DRAFT_WORDS into the composer, which has the focus and holds `draft`, a piece at a time, until the
-// composer has `rows` rows; `each` is asked after each piece, with the rows the composer had before it. It gives what
-// the composer then holds.
+// composer has `rows` rows, or one more where a piece ran over a row that was nearly full; `each` is asked after each
+// piece, with the rows the composer had before it. It gives what the composer then holds.
 async function typedToRows(page: Page, draft: string, rows: number, each: (before: number) => Promise<void>): Promise<string> {
   const composer = page.getByTestId("composer");
   let holds = draft;
@@ -584,7 +585,7 @@ async function typedToRows(page: Page, draft: string, rows: number, each: (befor
     await expect(composer).toHaveValue(holds);
     await each(before);
   }
-  expect(await composerRows(page), "the composer's rows, of a draft that wraps").toBe(rows);
+  expect(await composerRows(page), "the composer's rows, of a draft that wraps").toBeGreaterThanOrEqual(rows);
   return holds;
 }
 
@@ -1089,12 +1090,13 @@ test("focusingTheComposerBringsTheEndIntoSight", async ({ fresh }, info) => {
 // John's, and the list was followed no more.
 //
 // John takes the composer and types a draft into it, a piece at a time, until the composer has DRAFT_ROWS rows, and
-// then DRAFT_LETTERS a letter at a time, which change no row. He takes a piece out again by Backspace, and then the
-// whole draft at once, a composer of one row again; and puts the whole draft in at once, as a paste does, from one
-// row to DRAFT_ROWS in one input. After every step the list stands at the end of what it draws to a pixel, says
-// that it stands at its end, and its newest message ends over the bottom. The measure leaves no field of its own in
-// the page, and its count is the composer's own: the draft, put in once more, takes DRAFT_ROWS rows by the
-// composer's own box too. Nothing is sent, and the composer is left empty.
+// then DRAFT_LETTERS a letter at a time, of which most change no row and one may begin the next, by the width of the
+// project's composer. He takes a piece out again by Backspace, and then the whole draft at once, a composer of one
+// row again; and puts the whole draft in at once, as a paste does, from one row to all its rows in one input. After
+// every step the list stands at the end of what it draws to a pixel, says that it stands at its end, and its newest
+// message ends over the bottom. The measure leaves no field of its own in the page, and its count is the composer's
+// own: the draft, put in once more, takes as many rows by the composer's own box. Nothing is sent, and the
+// composer is left empty.
 test("aDraftThatWrapsLeavesAListAtItsEndAtItsTrueEnd", async ({ fresh }) => {
   const stage = await heldInALongChat(fresh, { says: null });
   const { page } = stage;
@@ -1111,15 +1113,18 @@ test("aDraftThatWrapsLeavesAListAtItsEndAtItsTrueEnd", async ({ fresh }) => {
     await expect(composer).toBeFocused();
     await atItsTrueEnd("his focus in the composer");
 
-    // The draft grows, a row at a time, and then by letters that change no row.
+    // The draft grows, a row at a time, and then by letters, the list asked of after each.
     let draft = await typedToRows(page, "", DRAFT_ROWS, (before) => atItsTrueEnd("a piece typed into a draft of " + String(before) + " rows"));
     for (const letter of DRAFT_LETTERS) {
+      const before = await composerRows(page);
       await page.keyboard.type(letter);
       draft += letter;
       await expect(composer).toHaveValue(draft);
-      await atItsTrueEnd("the letter " + JSON.stringify(letter) + " typed into a draft of " + String(DRAFT_ROWS) + " rows");
+      await atItsTrueEnd("the letter " + JSON.stringify(letter) + " typed into a draft of " + String(before) + " rows");
     }
-    expect(await composerRows(page), "the letters changed no row").toBe(DRAFT_ROWS);
+    // The rows of the whole draft: DRAFT_ROWS, or a row more where the pieces or the letters ran over a row's end; no more than the composer grows to.
+    const rows = await composerRows(page);
+    expect([rows >= DRAFT_ROWS, rows <= COMPOSER_ROWS], "the rows of the draft: " + String(rows)).toEqual([true, true]);
 
     // It shrinks: by a piece, and then to nothing at once.
     for (let letter = 0; letter < DRAFT_WORDS.length; letter += 1) await page.keyboard.press("Backspace");
@@ -1134,7 +1139,7 @@ test("aDraftThatWrapsLeavesAListAtItsEndAtItsTrueEnd", async ({ fresh }) => {
     // And grows by every row at once, as at a paste.
     await page.keyboard.insertText(draft);
     await expect(composer).toHaveValue(draft);
-    expect(await composerRows(page), "the rows of the draft put in at once").toBe(DRAFT_ROWS);
+    expect(await composerRows(page), "the rows of the draft put in at once").toBe(rows);
     await atItsTrueEnd("the whole draft put in at once");
     await composer.selectText();
     await page.keyboard.press("Backspace");
@@ -1147,14 +1152,15 @@ test("aDraftThatWrapsLeavesAListAtItsEndAtItsTrueEnd", async ({ fresh }) => {
     // list after it.
     await page.keyboard.insertText(draft);
     await expect(composer).toHaveValue(draft);
-    expect(await composerRows(page), "the rows of the draft put in again").toBe(DRAFT_ROWS);
-    expect(await composer.evaluate((element) => {
-      const field = element as HTMLTextAreaElement, style = getComputedStyle(field), rows = field.rows;
+    expect(await composerRows(page), "the rows of the draft put in again").toBe(rows);
+    const own = await composer.evaluate((element) => {
+      const field = element as HTMLTextAreaElement, style = getComputedStyle(field), had = field.rows;
       field.rows = 1;
       const height = field.scrollHeight;
-      field.rows = rows;
+      field.rows = had;
       return Math.round((height - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom)) / parseFloat(style.lineHeight));
-    }), "the rows the draft takes in the composer's own box").toBe(DRAFT_ROWS);
+    });
+    expect(Math.min(own, COMPOSER_ROWS), "the rows the draft takes in the composer's own box, to the most the composer grows to").toBe(rows);
     await composer.selectText();
     await page.keyboard.press("Backspace");
     await expect(composer).toHaveValue("");
@@ -1220,7 +1226,7 @@ test("whatJohnDoesByTheKeyboardIsFollowedUnderAMouseAtRest", async ({ fresh }, i
     };
     const oneRow = await rested(page, height);
     await typedToRows(page, "", DRAFT_ROWS, (before) => atItsTrueEnd("a piece typed into a draft of " + String(before) + " rows"));
-    expect(await rested(page, height), "the list shows less over a composer of " + String(DRAFT_ROWS) + " rows").toBeLessThan(oneRow - SLACK_PX);
+    expect(await rested(page, height), "the list shows less over a composer of " + String(await composerRows(page)) + " rows").toBeLessThan(oneRow - SLACK_PX);
     await atItsEnd("the draft he typed");
     await atItsTrueEnd("the time of his last key");
     await composer.selectText();

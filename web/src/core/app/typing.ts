@@ -58,8 +58,12 @@ export const TYPING_QUIET_MS = 1_500;
 export type FocusedField = "none" | "line" | "lines";
 
 // The keys that edit a field's text when Cmd or Ctrl is held with them, a
-// letter in lower case, with Shift and Alt or without: each is the field's
-// own on the Mac, on Linux or on both, and none takes the focus from it.
+// letter in lower case, with Shift or without: each is the field's own on
+// the Mac, on Linux or on both, and none takes the focus from it. Alt held
+// besides changes nothing where the key reads as its letter still. On the
+// Mac Alt gives a key another character, and a chord with it is then none
+// of these: Safari's paste that matches the style, Cmd-Option-Shift-V, is
+// read as an act, as it was.
 //
 // - `v`, paste, with Shift too, which pastes the text without its look.
 // - `x`, cut.
