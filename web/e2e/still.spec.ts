@@ -804,7 +804,8 @@ test("aRowOfWhatWasAtTheListsEndLeavesByItselfAndNothingUnderAPointerMoves", asy
 });
 
 // A trailing row can be made stale and removed before the DOM ever draws data-was. Near the foot, its departure must not clamp the scroller.
-test("aTailTakenAtTheFootDoesNotMoveTheRestingControl", async ({ fresh }) => {
+test("aTailTakenAtTheFootDoesNotMoveTheRestingControl", async ({ fresh }, info) => {
+  test.skip(info.project.name.endsWith("-phone"), "the desktop projects: a finger does not rest on a control between touches");
   test.setTimeout(240_000);
   openForm("dev-menu");
   const { page } = await pairIn(fresh, uniqueName("still-foot"));
