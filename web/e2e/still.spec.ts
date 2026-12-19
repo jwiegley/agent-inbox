@@ -834,16 +834,45 @@ test("aTailTakenAtTheFootDoesNotMoveTheRestingControl", async ({ fresh }, info) 
   await menu.scrollIntoViewIfNeeded();
   const scroller = page.locator('[data-testid="stream"]').locator('xpath=ancestor::*[contains(concat(" ", normalize-space(@class), " "), " scroll ")][1]');
   await scroller.evaluate((one) => { one.scrollTop = one.scrollHeight - one.clientHeight; });
+  // The coordinator's hardening of 2026-12-18. The point must be dev-menu's first answer as the page says of it, and not only by the button's
+  // box: in a list made longer by what the fleet lists, the button at the foot's scroll stood under what covers the scroller's top, and the
+  // case failed three ways in a week with its point on a section's sticky head (`QUESTIONS 4`), on the freshness line, and on the page's
+  // header (`Inbox 5`). Where the point is not the button's, the scroller is brought back by as little as stands the button clear, under
+  // whatever is stuck at the scroller's top and over its foot, and the point is asked again; the assertions under it hold the scroller to
+  // where the tail's going would still clamp it.
+  const answer = rowButton(menu, "answer:1");
+  const onTheAnswer = (): Promise<boolean> => answer.evaluate((button) => {
+    const box = button.getBoundingClientRect(), hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+    return hit !== null && button.contains(hit);
+  });
+  for (let tries = 0; tries < 3 && !(await onTheAnswer()); tries += 1) {
+    await answer.evaluate((button) => {
+      const scroll = button.closest(".scroll");
+      if (scroll === null) return;
+      const view = scroll.getBoundingClientRect(), box = button.getBoundingClientRect();
+      // What is stuck at the scroller's top: the lowest foot of a section's head that stands there.
+      const stuck = [...scroll.querySelectorAll(".stream-list > li.run-head")].map((head) => head.getBoundingClientRect()).filter((head) => head.top <= view.top + 1)
+        .reduce((foot, head) => Math.max(foot, head.bottom), view.top);
+      const clear = 8;
+      if (box.top < stuck + clear) scroll.scrollTop -= Math.ceil(stuck + clear - box.top);
+      else if (box.bottom > view.bottom - clear) scroll.scrollTop += Math.ceil(box.bottom - (view.bottom - clear));
+    });
+  }
+  expect(await onTheAnswer(), "dev-menu's first answer is what the page has at its own middle, under nothing that covers the scroller").toBe(true);
   const before = await scroller.evaluate((one) => one.scrollTop);
   const pollHeight = await poll.evaluate((one) => one.getBoundingClientRect().height);
   const beforeRange = await scroller.evaluate((one) => one.scrollHeight - one.clientHeight);
   expect(before, "the scroller is at its foot").toBeGreaterThan(0);
   expect(beforeRange - pollHeight, "the tail's removal would clamp an unheld scroller").toBeLessThan(before);
-  const box = await rowButton(menu, "answer:1").boundingBox();
+  const box = await answer.boundingBox();
   if (box === null) throw new Error("dev-menu's first answer has no box");
   const x = box.x + box.width / 2, y = box.y + box.height / 2;
   expect(y).toBeGreaterThan(0);
   expect(y).toBeLessThan(500);
+  expect(await answer.evaluate((button, point) => {
+    const hit = document.elementFromPoint(point.x, point.y);
+    return hit !== null && button.contains(hit);
+  }, { x, y }), "the point the mouse is moved to is dev-menu's first answer").toBe(true);
   await page.mouse.move(x, y);
   await waitedOut(page, LIST_SETTLE_MS);
   const endPoint = await watchPoint(page, x, y), endRows = await watchRows(page);
