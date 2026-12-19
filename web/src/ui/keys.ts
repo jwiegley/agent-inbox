@@ -55,6 +55,7 @@ import type { FleetRowTarget } from "../core/side/sections";
 import type { FleetShown } from "../core/side/shown";
 import type { Busy } from "./look/Button";
 import type { Item } from "../core/wire/item";
+import { isTextField } from "./viewport";
 
 // The press a `keydown` event is, under the key map's names: its key, the
 // four modifiers, the keyboard's automatic repeat, and whether the key is a
@@ -99,8 +100,16 @@ export function focusedField(active: { tagName: string; isContentEditable?: bool
 // this of every event before anything else reads it, a key of a text being
 // composed among them, which is typing as any key into a field is; where it
 // says so the event is kept from the browser, and nothing is handed it.
-export function typedIntoNothing(watch: TypingWatch, event: Parameters<typeof pressOf>[0], active: { tagName: string; isContentEditable?: boolean } | null): boolean {
-  return watch.key(pressOf(event), focusedField(active));
+//
+// The watch is told beside the field whether it is a field of text, as the
+// phone keyboard's rule reads one (viewport.ts, `isTextField`): a text area,
+// an input of a text kind or of no stated kind, or content that can be
+// edited. A chord that only moves the caret is typing there and nowhere
+// else (typing.ts, `movesCaret`): on a tick box Cmd with an arrow is the
+// browser's way back.
+export function typedIntoNothing(watch: TypingWatch, event: Parameters<typeof pressOf>[0], active: { tagName: string; type?: string; isContentEditable?: boolean } | null): boolean {
+  const field = focusedField(active);
+  return watch.key(pressOf(event), field, field !== "none" && isTextField(active));
 }
 
 // What the listener reads of the document's active element: its tag, whether

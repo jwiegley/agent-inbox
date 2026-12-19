@@ -314,7 +314,7 @@ test("lettersTypedOnAfterAChordThatEditsTheComposersTextAreNoKeys", async ({ fre
     expect(posts(seen).slice(written), "what was written in all").toEqual([]);
     await page.keyboard.press("Escape");
     await expect(pane).toHaveCount(0);
-    expect(held.startsWith(BEGUN), "the undo left his first line: " + JSON.stringify(held)).toBe(true);
+    expect([held.startsWith(BEGUN), held.length < (first + MORE).length], "the undo took back some of what he typed last, and left his first line: " + JSON.stringify(held)).toEqual([true, true]);
     await givenBack(held);
   } finally {
     stage.give();

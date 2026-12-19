@@ -31,10 +31,13 @@
 // list to be cleared from under him (`typingStill`). Such a chord takes the
 // focus nowhere: the field has it after the chord as before it, so a bare
 // key that finds no field within the quiet time is a letter of his, as after
-// any other key he typed. A chord that acts is as it was, and so is every
-// chord pressed with no field focused, an editing one among them: it edits
-// nothing there, and the modifier's own press, which comes before its
-// letter's, has ended his typing by then.
+// any other key he typed. So is a chord that moves the caret or the
+// selection (`movesCaret`), but only in a field of text: on a tick box or
+// any other control that the watch reads as a field, Cmd with an arrow is
+// the browser's way back, and an act. A chord that acts is as it was, and so
+// is every chord pressed with no field focused, an editing one among them:
+// it edits nothing there, and the modifier's own press, which comes before
+// its letter's, has ended his typing by then.
 //
 // The page's one key listener asks `key` of every press before anything
 // reads it, and tells `acted` of every pointer that comes down (ui/App.tsx).
@@ -67,6 +70,10 @@ export type FocusedField = "none" | "line" | "lines";
 //
 // - `v`, paste, with Shift too, which pastes the text without its look.
 // - `x`, cut.
+// - `c`, copy. It leaves the field as it was, and is here all the same
+//   (the lead's ruling of 2026-12-19 on audit-59): it is a part of editing
+//   in place, what he copies he goes on to paste or to type beside, and
+//   counting it brings no hazard, the focus staying where it was.
 // - `z`, undo, and with Shift redo.
 // - Backspace and Delete: with Cmd the line to the caret and from it, with
 //   Ctrl the word before and after it.
@@ -75,7 +82,7 @@ export type FocusedField = "none" | "line" | "lines";
 //   the whole text, so the letter after it is his typing more surely than
 //   any; and with Ctrl on the Mac it is the caret's move to the line's
 //   start, the field's own too.
-const EDITS: ReadonlySet<string> = new Set(["v", "x", "z", "a", "Backspace", "Delete"]);
+const EDITS: ReadonlySet<string> = new Set(["v", "x", "c", "z", "a", "Backspace", "Delete"]);
 
 // And with Ctrl alone, Cmd not held: `y`, redo on Linux and Windows, and
 // the Mac's own text keys that change the text, which a text field of
@@ -95,17 +102,41 @@ const CTRL_EDITS: ReadonlySet<string> = new Set(["y", "k", "d", "h", "t", "o"]);
 //
 // What is left out, and acts as every chord did: Return with Cmd or Ctrl,
 // which sends, and the palette's and the three lists' chords, which are the
-// page's (keyMap.ts); the modifier's own press; Cmd-C and Ctrl-C, copy,
-// which leaves the field as it was; the chords that only move the caret,
-// an arrow, Home or End with Cmd or Ctrl and the Mac's Ctrl-E, F, B, N and
-// P, which change no text, and of which Cmd with an arrow is the browser's
-// way back wherever the element focused is no field of text, as a tick box
-// is, which the watch reads as a field of one line; and every other chord,
-// the browser's own.
+// page's (keyMap.ts); the modifier's own press; the chords that only move
+// the caret, which are typing in a field of text alone (`movesCaret`); and
+// every other chord, the browser's own.
 export function editsText(press: KeyPress): boolean {
   if (!press.meta && !press.ctrl) return false;
   const key = press.key.length === 1 ? press.key.toLowerCase() : press.key;
   return EDITS.has(key) || (press.ctrl && !press.meta && CTRL_EDITS.has(key));
+}
+
+// The keys that move the caret or the selection of a field of text when
+// Cmd or Ctrl is held with them, with Shift, which selects, or without,
+// and with Alt or without: an arrow, Home and End, to the start or the end
+// of the line or of the text, or by a word.
+const CARETS: ReadonlySet<string> = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"]);
+
+// And with Ctrl alone, Cmd not held, the Mac's own caret keys: `e`, the
+// line's end, `f` and `b`, a letter on and back, `n` and `p`, a line down
+// and up. The line's start, Ctrl-A, is `a` of EDITS.
+const CTRL_CARETS: ReadonlySet<string> = new Set(["e", "f", "b", "n", "p"]);
+
+// Whether `press` is a chord that moves the caret or the selection of a
+// field of text and changes no text: Cmd or Ctrl with a key of CARETS, or
+// Ctrl alone with one of CTRL_CARETS (the lead's ruling of 2026-12-19). It
+// is typing in a field of text only, which the watch is told beside the
+// field (`key`): a text area, an input of a text kind or content that can
+// be edited. Anywhere else it is an act as it was: with the focus on a tick
+// box, a radio button, a select or a button, which take no text, Cmd with
+// the left arrow is the browser's way back, the screen goes by his own act,
+// and the letters after it are his keys. An arrow with Alt alone is no
+// chord to the watch and was never an act: it is typed in any field, as a
+// bare arrow is.
+export function movesCaret(press: KeyPress): boolean {
+  if (!press.meta && !press.ctrl) return false;
+  const key = press.key.length === 1 ? press.key.toLowerCase() : press.key;
+  return CARETS.has(key) || (press.ctrl && !press.meta && CTRL_CARETS.has(key));
 }
 
 export class TypingWatch {
@@ -125,22 +156,28 @@ export class TypingWatch {
     this.#typedAt = null;
   }
 
-  // A key came down while `field` had the focus. It says whether the press
-  // is a letter of his typing that no field takes: the listener then keeps
-  // it from the browser, and no screen, no control and no reader of keys is
-  // handed it.
+  // A key came down while `field` had the focus; `text` says whether that
+  // field is one of text, a text area, an input of a text kind or content
+  // that can be edited, and not a tick box, a radio button, a select or any
+  // other control that is a field of one line. Left unsaid, a field of
+  // lines is one of text and a field of one line is not. It says whether the
+  // press is a letter of his typing that no field takes: the listener then
+  // keeps it from the browser, and no screen, no control and no reader of
+  // keys is handed it.
   //
   // Escape, Tab and a key with Cmd or Ctrl are acts, whatever has the focus,
   // and end his typing; so does Return in a field of one line. But a chord
   // that edits the text of the field that has the focus is typed
-  // (`editsText`), as any other key into a field is. With no field focused,
+  // (`editsText`), as any other key into a field is, and so is a chord that
+  // moves the caret in a field of text (`movesCaret`). With no field focused,
   // a key within TYPING_QUIET_MS of the last typed one is typed too, into
   // nothing, and begins the time anew; a clock that reads before that key
   // was set back, and the time begins anew from what it reads now, so that
   // it never lasts longer than itself. A key after the time is his own, and
   // ends it.
-  key(press: KeyPress, field: FocusedField): boolean {
-    const acts = (press.meta || press.ctrl) && !(field !== "none" && editsText(press));
+  key(press: KeyPress, field: FocusedField, text: boolean = field === "lines"): boolean {
+    const typed = field !== "none" && (editsText(press) || (text && movesCaret(press)));
+    const acts = (press.meta || press.ctrl) && !typed;
     if (press.key === "Escape" || press.key === "Tab" || acts) {
       this.#typedAt = null;
       return false;
