@@ -9,12 +9,14 @@
 // frame meanwhile (support/still.ts): no row that stood has another box, other words or another label on a control
 // in any frame, and what came stands after every row that stood.
 import type { Locator, Page } from "@playwright/test";
+import { fixture } from "../test/support/node";
 import { expect, measured, pairIn, test } from "./fixtures";
 import { proseAsItBegan } from "./support/began";
+import { digestOf, objectOf } from "./support/digest";
 import { answerMenuInThePane, declare, later, menuOf, openForm, paneKeys, pauseLoop, resumeLoop, scan, settleMenu } from "./support/fleet";
 import { chatRow, openChat } from "./support/chat";
 import { uniqueName } from "./support/gateway";
-import { goOffline, goOnline, LIST_SETTLE_MS, listedIds, longStream, middleOf, nextOf, open, openListAnew, openStream, option, question, ROW_START, ROW_WAIT_MS, rowButton, rowOf, SECOND_WORD_MS, sectionOf, SETTLE_MS, setVisibility, takeCutLines, takeSelectReports, waitedOut,
+import { goOffline, goOnline, join, LIST_SETTLE_MS, listedIds, longStream, middleOf, nextOf, open, openListAnew, openStream, option, question, ROW_START, ROW_WAIT_MS, rowButton, rowOf, SECOND_WORD_MS, sectionOf, SETTLE_MS, setVisibility, takeCutLines, takeSelectReports, waitedOut,
   WRITE_WAIT_MS } from "./support/page";
 import { heldOnTheStream, holdTheStream, letTheStreamGo, movedOver, streamsCanBeHeld, watchPanel, watchPoint, watchRows } from "./support/still";
 import type { Watched } from "./support/still";
@@ -992,6 +994,123 @@ test("anOpenFilterMenuStaysUnderTheRestingPointerWhenTheLastRowsLeave", async ({
   expect(extent.top).toBe(geometry.scroll);
   expect(extent.held, "the room is held while the open panel overhangs").toBeGreaterThan(0);
   await takeSelectReports(guard, browserName, 2);
+});
+
+// audit-54b, N2, fixed 2026-12-18 (CC-217): one taking of hera's both takes the rows that are shown and brings one
+// new row. The new row goes after everything (stable.ts), so the rows taken are no tail: they stand as rows of what
+// was, and the screen then lets them go. The list kept its extent as they left (src/ui/look/extent.ts), whatever was
+// left to see, and the one row that came stood at the list's top, above a screen of blank room, until he scrolled.
+// The room is held so that nothing in view moves; where nothing of the list is in view over it, it keeps nothing,
+// and is let go in that drawing.
+//
+// On a device of the test's own, five risky polls are joined to its syncs, which hera holds none of (the wire sample
+// `c17-poll`, each under an id of its own), and the list is filtered to them and scrolled to its foot, in a window
+// short enough that what one row leaves ends above what the scroller then shows. The mouse rests off the list, on
+// the page's heading, so that every row of what was is let go. Then one sync brings all five as answered at their
+// terminals, and a sixth poll with them: one page of events, which the page takes as one taking.
+//
+// Every frame is read meanwhile: the list is the five, and then the sixth alone, with no frame of an empty list
+// between them, which says that the sixth came in the taking that took the five (in a frame between the two, where
+// one is painted, the five stand as rows of what was over the sixth; with no pointer on the list they are let go
+// before it is). Then the sixth is in view, the room at the list's foot has no height, and the scroller stands
+// where the rows that are left reach. (With the release taken out again the sixth row stood above the window, over
+// a room taller than the scroller's whole view.)
+// Where a page keeps what its list drew, frame by frame, in the case below.
+const LIST_STATES = "__stillListStates";
+
+test("aTakingThatTakesTheShownRowsAndBringsOneRowLeavesNoScreenOfBlankRoom", async ({ fresh, guard, browserName }) => {
+  test.setTimeout(240_000);
+  const { page } = await pairIn(fresh, uniqueName("still-taken"));
+  await page.setViewportSize({ width: 390, height: 420 });
+  const read: unknown = JSON.parse(fixture("c17-poll"));
+  const sample = objectOf(read);
+  // The poll numbered `n`, risky, asked a second after the one before it; with `over`, as hera says it later.
+  const poll = async (n: number, over: Record<string, unknown> = {}): Promise<Record<string, unknown>> => {
+    const router = n.toString(16).padStart(12, "e");
+    const item = { ...sample, id: "qna:" + router, tag: n.toString(16).padStart(16, "e"), since: new Date(Date.now() + n * 1_000).toISOString(),
+      native: { ...objectOf(sample["native"]), router_id: router }, risk: { level: "risky", rule: null, context_word: null }, ...over };
+    return { ...item, display_digest: await digestOf({ item }) };
+  };
+  const shown = await Promise.all([1, 2, 3, 4, 5].map((n) => poll(n)));
+  const ids = shown.map((item) => String(item["id"]));
+  let end = await join(page, shown);
+  try {
+    await openStream(page);
+    await expect(rowOf(page, ids[4] ?? "")).toBeVisible({ timeout: ROW_WAIT_MS });
+    await page.getByTestId("filter-open").click();
+    await page.locator('[data-testid="filter-kind"][data-kind="poll"]').check();
+    await page.getByTestId("filter-risky").check();
+    await page.getByTestId("filter-done").click();
+    const rows = page.locator('[data-testid="stream"] [data-testid="row"]');
+    await expect(rows, "the list, filtered to the test's five polls").toHaveCount(5);
+    await waitedOut(page, LIST_SETTLE_MS);
+    const scroller = page.locator('[data-testid="stream"]').locator('xpath=ancestor::*[contains(concat(" ", normalize-space(@class), " "), " scroll ")][1]');
+    await scroller.evaluate((one) => { one.scrollTop = one.scrollHeight; });
+    await expect.poll(() => scroller.evaluate((one) => one.scrollTop)).toBeGreaterThan(0);
+    // Where the scroller stands, and where what one row leaves of the list would end: the list's own top in what scrolls, a section's head and a row.
+    const before = await scroller.evaluate((one) => {
+      const list = one.querySelector(".stream-list"), head = one.querySelector(".stream-list > li.run-head"), row = one.querySelector('.stream-list > li[data-testid="row"]');
+      const top = one.getBoundingClientRect().top;
+      return { scrolled: one.scrollTop, range: one.scrollHeight - one.clientHeight, shown: one.clientHeight,
+               left: (list?.getBoundingClientRect().top ?? 0) - top + one.scrollTop + (head?.getBoundingClientRect().height ?? 0) + (row?.getBoundingClientRect().height ?? 0) };
+    });
+    expect(before.scrolled, "the scroller is at its foot").toBeGreaterThanOrEqual(before.range - 1);
+    expect(before.left, "what one row leaves of the list ends above what the scroller shows").toBeLessThan(before.scrolled);
+    // The mouse rests off the list, on the page's heading: no pointer rests on a row, and every row of what was is let go.
+    const heading = await page.getByTestId("stream-title").boundingBox();
+    if (heading === null) throw new Error("the page's heading has no box");
+    const at = { x: heading.x + heading.width / 2, y: heading.y + heading.height / 2 };
+    await page.mouse.move(at.x, at.y);
+    expect(await page.getByTestId("stream").evaluate((root, point) => {
+      const hit = document.elementFromPoint(point.x, point.y);
+      return hit === null || root.contains(hit) || root.matches(":hover");
+    }, at), "whether the mouse rests on the list").toBe(false);
+    // From here on, what the list draws in each frame, said once for as long as it stands: each row by its item, a row of what was as `was` and its item.
+    await page.evaluate((name) => {
+      const states: string[] = [];
+      Reflect.set(window, name, states);
+      const read = (): void => {
+        if (Reflect.get(window, name) !== states) return;
+        const now = [...document.querySelectorAll('[data-testid="stream"] [data-testid="row"]')].map((row) => row.getAttribute("data-item") ?? "was " + (row.getAttribute("data-was") ?? "")).join(", ");
+        if (states.at(-1) !== now) states.push(now);
+        requestAnimationFrame(read);
+      };
+      requestAnimationFrame(read);
+    }, LIST_STATES);
+    // One sync: the five answered at their terminals, and the sixth asked.
+    const gone = { state: "resolved_elsewhere", stream: null, rev: 2, reason: { code: "answered_in_pane", text: "Answered in the pane", at: new Date().toISOString() } };
+    const came = await poll(6);
+    const cameId = String(came["id"]);
+    const taken = await Promise.all([1, 2, 3, 4, 5].map((n) => poll(n, { ...gone, since: shown[n - 1]?.["since"] })));
+    await end();
+    end = await join(page, [...taken, came]);
+    await setVisibility(page, "hidden");
+    await setVisibility(page, "visible");
+    await expect(rowOf(page, cameId), "the row that came").toHaveCount(1, { timeout: ROW_WAIT_MS });
+    for (const id of ids) await expect(rowOf(page, id), "the row of " + id + ", which hera took").toHaveCount(0, { timeout: ROW_WAIT_MS });
+    await expect(page.locator('[data-testid="stream"] [data-testid="row"][data-was]'), "the rows of what was, let go").toHaveCount(0, { timeout: ROW_WAIT_MS });
+    await page.waitForTimeout(1_000);
+    const states = await page.evaluate((name) => {
+      const kept: unknown = Reflect.get(window, name);
+      Reflect.set(window, name, null);
+      return Array.isArray(kept) ? kept.map(String) : [];
+    }, LIST_STATES);
+    // The five as the list had them, newest first; the same as rows of what was over the sixth; and the sixth alone.
+    const five = [...ids].reverse();
+    const stood = five.join(", "), between = [...five.map((id) => "was " + id), cameId].join(", ");
+    expect([states[0], states.at(-1)], "the list as the taking found it, and as it left it").toEqual([stood, cameId]);
+    expect(states.slice(1, -1).filter((state) => state !== between), "what the list drew between the two, but the five as rows of what was over the row that came").toEqual([]);
+    // The row is in view, the room has no height, and the scroller stands within what the list holds.
+    await expect(rowOf(page, cameId), "the row that came, on his screen").toBeInViewport();
+    const after = await scroller.evaluate((one) => ({ scrolled: one.scrollTop, range: one.scrollHeight - one.clientHeight,
+      held: one.querySelector(".stream-held")?.getBoundingClientRect().height ?? -1 }));
+    expect(after.held, "the room held at the list's foot").toBe(0);
+    expect(after.scrolled, "the scroller came back to what the list holds").toBeLessThan(before.scrolled);
+    expect(after.scrolled, "and stands within it").toBeLessThanOrEqual(after.range);
+    await takeSelectReports(guard, browserName, 1);
+  } finally {
+    await end();
+  }
 });
 
 // The same rule on an item's own page (src/ui/item/Panel.tsx, `kept.seen`): an option he can see is never moved,

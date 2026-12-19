@@ -78,9 +78,10 @@ class ListStandIn {
                                                    children: page.rows }
         : selector === ":scope > .stream-tools > .menu" && page.menuBottom !== null
           ? { getBoundingClientRect: () => ({ bottom: page.menuBottom }) } : null),
-      // A row whose name begins `was ` is a row of what was, and no item's.
+      // A row whose name begins `was ` is a row of what was, and no item's. The list's menus are the filter's panel, where it is open.
       querySelectorAll: (selector: string): unknown[] => (selector === "li[data-item]" ? page.rows.filter(([id]) => !id.startsWith("was ")).map(([id]) => ({ getAttribute: (name: string) => (name === "data-item" ? id : null) }))
-        : selector === "li[data-was]" ? page.rows.filter(([id]) => id.startsWith("was ")) : []),
+        : selector === "li[data-was]" ? page.rows.filter(([id]) => id.startsWith("was "))
+        : selector === ".menu" && page.menuBottom !== null ? [{ getBoundingClientRect: () => ({ bottom: page.menuBottom }) }] : []),
       closest: (selector: string): unknown => (selector === ".scroll" ? scroller : null),
     };
     // A stand-in for the three members of a list that the module reads.
@@ -88,7 +89,9 @@ class ListStandIn {
   }
 
   // The room: one object for as long as the list stands, since what it holds is kept by it. A write of anything but its style's property throws.
+  // It begins where the list's content ends, in the window's own measure, the scroller's top being 0.
   readonly #room = Object.freeze({
+    getBoundingClientRect: (): { top: number } => ({ top: this.content - this.scrolled }),
     style: Object.freeze({
       setProperty: (name: string, value: string): void => {
         if (name !== "--held" || !/^\d+px$/.test(value)) throw new Error("written on the room: " + name + ": " + value);
@@ -275,6 +278,64 @@ describe("the list keeps its extent", () => {
     top.scrollTo(0);
     expect(beforeRowsOfWhatWasLeave(top.list, 0)).toBe(false);
     expect(beforeRowsOfWhatWasLeave(null, 0)).toBe(false);
+  });
+
+  // audit-54b, N2: one taking of hera's both takes the rows that are shown and brings one new row. The new row goes after everything (stable.ts), so
+  // the rows taken are no tail and stand as rows of what was; the screen then lets them go, and the list keeps its extent as they leave. Until
+  // 2026-12-18 it kept it whatever was left to see: the one row that came stood at the list's top, above a screen of blank room, until he
+  // scrolled. The room is there so that nothing in view moves (John's rule is of what stands under his pointer), and where nothing of the list is
+  // in view over it, it keeps nothing: it is let go in that drawing, and the scroller comes back to the rows that are left.
+  it("theRoomIsLetGoWhereItIsAllThatIsLeftInViewAndHeldWhileAnyPartOfTheListShowsOverIt", () => {
+    // Three rows of what was over one that came, in a scroller of 400 that shows the second and the third of them.
+    const made = (scrolled: number): ListStandIn => {
+      const page = new ListStandIn({ above: 74, shown: 400, rows: [["was a", 300], ["was b", 300], ["was c", 300], ["new", 150]] });
+      page.scrollTo(scrolled);
+      return page;
+    };
+    const sweep = (page: ListStandIn): void => {
+      expect(beforeRowsOfWhatWasLeave(page.list, 0, false, 1)).toBe(true);
+      page.rows = page.rows.filter(([id]) => !id.startsWith("was "));
+      afterDrawing(page.list, true);
+    };
+    // What is left, 224 pixels of it, ends above where the scroller stands: the room is all that would show, and is let go; the row is in view.
+    const blank = made(500);
+    sweep(blank);
+    expect([blank.held, blank.scrolled, blank.written]).toEqual([0, 0, ["1124px", "0px"]]);
+    // The same where what is left ends exactly at the scroller's top.
+    const edge = made(224);
+    sweep(edge);
+    expect([edge.held, edge.scrolled]).toEqual([0, 0]);
+    // A part of the row that came is in view, 24 pixels of it: the room is held, and the row stands where it stood.
+    const part = made(200);
+    sweep(part);
+    expect([part.held, part.scrolled]).toEqual([200 + 400 - 224 + SLACK_PX, 200]);
+    // So is it under the filter's open panel, whose foot reaches into view over the room, though every row and the tools are out of it; and it is
+    // let go at the first drawing after the panel is shut.
+    const menu = made(500);
+    menu.menuBottom = 40;
+    sweep(menu);
+    expect([menu.held, menu.scrolled]).toEqual([500 + 400 - 224 + SLACK_PX, 500]);
+    menu.menuBottom = null;
+    afterDrawing(menu.list, false);
+    expect([menu.held, menu.scrolled]).toEqual([0, 0]);
+    // A panel that is open and wholly out of view holds nothing.
+    const over = made(500);
+    over.menuBottom = -10;
+    sweep(over);
+    expect([over.held, over.scrolled]).toEqual([0, 0]);
+    // His own row's leaving is no other: the one row in view, answered, leaves the rows over it out of sight above a blank screen, and the room is let go.
+    const own = new ListStandIn({ above: 74, shown: 400, rows: [["steward", 300], ["menu", 600]] });
+    own.scrollTo(500);
+    expect(beforeHisRowLeaves(own.list, his)).toBe(true);
+    without(own, "menu");
+    afterDrawing(own.list, true);
+    expect([own.held, own.scrolled]).toEqual([0, 0]);
+    // A list that keeps a row in view keeps its room, as it did (aListAtItsEndStandsWhereItStoodWhenHisRowLeavesAndAnUndoPutsItBack).
+    const stands = atItsEnd();
+    beforeHisRowLeaves(stands.list, his);
+    without(stands, "menu");
+    afterDrawing(stands.list, true);
+    expect([stands.held, stands.scrolled]).toEqual([178, 104]);
   });
 
   it("aListWithNoRoomOrNoScrollerHoldsNothing", () => {
