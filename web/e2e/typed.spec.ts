@@ -34,10 +34,16 @@
 //   into it, to the letter, and none of the letters that were taken for
 //   nothing.
 //
+// And the same where his last key before the composer went was a chord that
+// edits its text, Cmd-Backspace the first time and Cmd-Z the second (Ctrl
+// with each outside the Mac): such a chord is typing (CC-218; audit-57's
+// I3), where until then it ended his typing as every chord did, and the
+// letters that followed it were keys of the chat.
+//
 // A device of the test's own, which writes nothing: no message is sent and
 // nothing is typed into a pane. It leaves the device's draft in dev-prose's
 // chat, which goes with the device.
-import type { Page } from "@playwright/test";
+import type { BrowserContext, Locator, Page } from "@playwright/test";
 import { TYPING_QUIET_MS } from "../src/core/app/typing";
 import { SETTLE_MS } from "../src/core/settle";
 import { expect, LIVE_WAIT_MS, test } from "./fixtures";
@@ -109,7 +115,26 @@ test.beforeEach(() => {
   test.skip(!readEnv().fleet, "the run has no fixture fleet (INBOX_E2E_NO_FLEET=1)");
 });
 
-test("lettersTypedOnAfterTheComposerWasTakenFromUnderThemAreNoKeys", async ({ fresh }) => {
+// The stage of the cases: dev-prose's chat on a device of the test's own, under the test's own clock, with what the
+// cases do there.
+interface TypedChat {
+  page: Page;
+  seen: Watched;
+  chat: Locator;
+  composer: Locator;
+  pane: Locator;
+  // The chat's id.
+  id: string;
+  stage: Staged;
+  // The composer is taken from under keys being typed, holding `typed`; with `last`, his last key before it goes is that step's, made once `typed` stands.
+  taken(typed: string, last?: () => Promise<void>): Promise<void>;
+  // He types LETTERS on: none is a key, and nothing was written since the first `written` writes.
+  typedOn(written: number): Promise<void>;
+  // hera's mark is gone, and the composer is back, holding `typed`.
+  givenBack(typed: string): Promise<void>;
+}
+
+async function typedChat(fresh: BrowserContext): Promise<TypedChat> {
   test.setTimeout(TYPED_TEST_MS);
   // The clock is the test's own from before the first page of the profile.
   await fresh.clock.install();
@@ -142,8 +167,9 @@ test("lettersTypedOnAfterTheComposerWasTakenFromUnderThemAreNoKeys", async ({ fr
   };
   // The composer is taken from under keys being typed: `typed` is what it holds as it goes. Its sync is asked and
   // kept back; he types `MORE` into the field, which has the focus, under a clock that stands; and the answer, with
-  // hera's mark, arrives with no key and no time between.
-  const taken = async (typed: string): Promise<void> => {
+  // hera's mark, arrives with no key and no time between. With `last`, that step is his last key: it is made after
+  // `MORE`, under the same clock.
+  const taken = async (typed: string, last?: () => Promise<void>): Promise<void> => {
     stage.mark(true);
     await syncAsked();
     if (!(await composer.evaluate((field) => document.activeElement === field))) {
@@ -156,6 +182,7 @@ test("lettersTypedOnAfterTheComposerWasTakenFromUnderThemAreNoKeys", async ({ fr
     await stopClock(page);
     await page.keyboard.type(MORE);
     await expect(composer).toHaveValue(typed);
+    if (last !== undefined) await last();
     stage.give();
     await expect(chat, "hera's mark took the composer").toHaveAttribute("data-bottom", "needsPane", { timeout: ACT_WAIT_MS });
     await expect(composer).toHaveCount(0);
@@ -187,7 +214,11 @@ test("lettersTypedOnAfterTheComposerWasTakenFromUnderThemAreNoKeys", async ({ fr
     await expect(chat, "the chat takes text again").toHaveAttribute("data-bottom", "send", { timeout: ACT_WAIT_MS });
     await expect(composer, "the composer holds what he typed into it, and no letter that was taken for nothing").toHaveValue(typed);
   };
+  return { page, seen, chat, composer, pane, id, stage, taken, typedOn, givenBack };
+}
 
+test("lettersTypedOnAfterTheComposerWasTakenFromUnderThemAreNoKeys", async ({ fresh }) => {
+  const { page, seen, chat, composer, pane, id, stage, taken, typedOn, givenBack } = await typedChat(fresh);
   try {
     await composer.click();
     await page.keyboard.type(BEGUN);
@@ -222,6 +253,69 @@ test("lettersTypedOnAfterTheComposerWasTakenFromUnderThemAreNoKeys", async ({ fr
     await page.keyboard.press("Escape");
     await expect(pane).toHaveCount(0);
     await givenBack(BEGUN + MORE + MORE);
+  } finally {
+    stage.give();
+    await stage.end();
+  }
+});
+
+// CC-218; audit-57's I3. His last key before the composer goes is a chord that edits its text. Until CC-218 every
+// chord ended his typing (core/app/typing.ts), so the letters he typed on after such a chord were keys of the chat:
+// `j` went on to the next item and `e` was Done for now, a write. The chord is the platform's own, Cmd with the key
+// on the Mac and Ctrl elsewhere, pressed as a keyboard sends it, the modifier first; what it does to the text is the
+// engine's, and the case reads what the composer holds after it, which is what the composer holds again once hera's
+// mark is gone. The first time the chord takes text out, the line to the caret or the word before it, and the keys
+// are his again after the quiet time; the second it is an undo, and they are his again at a pointer's press. What he
+// typed before stands on a line of its own, which neither chord takes, so that the composer holds text throughout
+// and the chat's bottom is the same under both.
+test("lettersTypedOnAfterAChordThatEditsTheComposersTextAreNoKeys", async ({ fresh }) => {
+  const { page, seen, chat, composer, pane, id, stage, taken, typedOn, givenBack } = await typedChat(fresh);
+  // The chord `key` with the platform's modifier is his last key, and `held` then says what the composer holds.
+  let held = "";
+  const chord = (key: string) => async (): Promise<void> => {
+    await page.keyboard.press("ControlOrMeta+" + key);
+    await expect(composer, "the chord left the focus in the composer").toBeFocused();
+    held = await composer.inputValue();
+  };
+  try {
+    await composer.click();
+    await page.keyboard.type(BEGUN);
+    await page.keyboard.press("Enter");
+    const begun = BEGUN + "\n";
+    await expect(composer).toHaveValue(begun);
+    await expect(chat).toHaveAttribute("data-bottom", "send");
+
+    // The first time: text taken out by the chord, and the keys his again after the quiet time with no key.
+    await taken(begun + MORE, chord("Backspace"));
+    expect([held.startsWith(BEGUN), held.length < (begun + MORE).length], "the chord took text out of the composer, and left his first line: " + JSON.stringify(held)).toEqual([true, true]);
+    const written = posts(seen).length;
+    await typedOn(written);
+    await page.clock.runFor(TYPING_QUIET_MS - PACE_MS - 1);
+    await page.keyboard.press("p");
+    await expect(pane, "a key a moment inside the quiet time is a letter still").toHaveCount(0);
+    await page.clock.runFor(TYPING_QUIET_MS);
+    await page.clock.resume();
+    await page.keyboard.press("p");
+    await expect(pane, "after the quiet time `p` opens the pane").toBeVisible({ timeout: ACT_WAIT_MS });
+    expect(posts(seen).slice(written), "what was written meanwhile").toEqual([]);
+    await page.keyboard.press("Escape");
+    await expect(pane).toHaveCount(0);
+    await expect(chat).toHaveAttribute("data-item", id);
+    const first = held;
+    await givenBack(first);
+
+    // The second time: an undo, and the keys his again at a pointer's press, with no time between.
+    await taken(first + MORE, chord("z"));
+    await typedOn(written);
+    await page.getByTestId("chat-reason").click();
+    await page.keyboard.press("p");
+    await page.clock.resume();
+    await expect(pane, "after a pointer's press `p` opens the pane at once").toBeVisible({ timeout: ACT_WAIT_MS });
+    expect(posts(seen).slice(written), "what was written in all").toEqual([]);
+    await page.keyboard.press("Escape");
+    await expect(pane).toHaveCount(0);
+    expect(held.startsWith(BEGUN), "the undo left his first line: " + JSON.stringify(held)).toBe(true);
+    await givenBack(held);
   } finally {
     stage.give();
     await stage.end();

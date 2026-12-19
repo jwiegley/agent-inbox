@@ -9,7 +9,7 @@
 // name.
 import { describe, expect, it } from "vitest";
 import type { KeyPress } from "../../../src/core/app/keyMap";
-import { TYPING_QUIET_MS, TypingWatch } from "../../../src/core/app/typing";
+import { TYPING_QUIET_MS, TypingWatch, editsText } from "../../../src/core/app/typing";
 import { focusedField, typedIntoNothing } from "../../../src/ui/keys";
 import { readText } from "../../support/node";
 
@@ -236,6 +236,127 @@ describe("nothing is cleared from under what he is typing", () => {
     // The one watch, the page's own, which the key listener tells of every key; and the clearing is made anew with it.
     expect(app.match(/typing\.typingStill\(\)/g)).toHaveLength(1);
     expect(app).toContain("  }, [session, onItsWay, layout.value, route.value.name, streamShowing, frontId, awaitsStep, under.had, under.unsent, typing]);");
+  });
+});
+
+// A chord that edits the text of the field it is pressed in is typing (CC-218; audit-57's I3). Until then every chord
+// ended his typing, so a paste, an undo or a line taken out that was his last key before the composer went left his
+// next letters keys of the chat, and the pane to be cleared.
+describe("a chord that edits a field's text is typing", () => {
+  const cmd = (key: string, more: Partial<KeyPress> = {}): KeyPress => press(key, { meta: true, ...more });
+  const ctrl = (key: string, more: Partial<KeyPress> = {}): KeyPress => press(key, { ctrl: true, ...more });
+  // Each with what it does to a field's text.
+  const edits: readonly (readonly [string, KeyPress])[] = [
+    ["paste, on the Mac", cmd("v")], ["paste, elsewhere", ctrl("v")], ["paste without its look", cmd("V", { shift: true })], ["paste and match the style", cmd("v", { shift: true, alt: true })],
+    ["cut, on the Mac", cmd("x")], ["cut, elsewhere", ctrl("x")],
+    ["undo, on the Mac", cmd("z")], ["undo, elsewhere", ctrl("z")], ["redo, on the Mac", cmd("Z", { shift: true })], ["redo by Shift, elsewhere", ctrl("Z", { shift: true })], ["redo, on Linux", ctrl("y")],
+    ["the line to the caret, on the Mac", cmd("Backspace")], ["the word before the caret, elsewhere", ctrl("Backspace")],
+    ["the line from the caret, on the Mac", cmd("Delete")], ["the word after the caret, elsewhere", ctrl("Delete")],
+    ["select all, on the Mac", cmd("a")], ["select all, elsewhere", ctrl("a")], ["select all under Caps Lock", cmd("A")],
+    ["the Mac's line from the caret on", ctrl("k")], ["the Mac's letter after the caret", ctrl("d")], ["the Mac's letter before the caret", ctrl("h")],
+    ["the Mac's two letters changed about", ctrl("t")], ["the Mac's line opened", ctrl("o")],
+  ];
+  // Each with what it is instead.
+  const acts: readonly (readonly [string, KeyPress])[] = [
+    ["send", cmd("Enter")], ["send, by Ctrl", ctrl("Enter")], ["send and next", cmd("Enter", { shift: true })],
+    ["the palette", cmd("k")], ["the stream", cmd("1")], ["the read history", cmd("2")], ["the Fleet", cmd("3")],
+    ["Cmd's own press", cmd("Meta")], ["Ctrl's own press", ctrl("Control")],
+    ["copy, on the Mac", cmd("c")], ["copy, elsewhere", ctrl("c")],
+    ["the caret to the line's start, or the browser's way back", cmd("ArrowLeft")], ["the caret to the line's end", cmd("ArrowRight")], ["the caret to the text's start", cmd("ArrowUp")],
+    ["the caret to the text's end", cmd("ArrowDown")], ["the caret a word back", ctrl("ArrowLeft")], ["the caret to the text's start, elsewhere", ctrl("Home")], ["its end", ctrl("End")],
+    ["the Mac's caret to the line's end", ctrl("e")], ["a letter on", ctrl("f")], ["a letter back", ctrl("b")], ["a line down", ctrl("n")], ["a line up", ctrl("p")],
+    ["the browser's history, on the Mac", cmd("y")], ["a bookmark, on the Mac", cmd("d")], ["a new tab, on the Mac", cmd("t")], ["the browser's find", cmd("f")], ["the page loaded again", cmd("r")],
+    ["the browser's way back", cmd("[")], ["a tab closed, elsewhere", ctrl("w")], ["Cmd and Ctrl with the palette's letter", press("k", { meta: true, ctrl: true })],
+  ];
+
+  it("theChordsThatEditAreTheseAndNoOther", () => {
+    for (const [what, chord] of edits) expect(editsText(chord), what).toBe(true);
+    for (const [what, chord] of acts) expect(editsText(chord), what).toBe(false);
+    // No bare key is a chord, whatever else is held: it is typed into a field as it ever was.
+    for (const key of ["v", "x", "z", "y", "a", "k", "Backspace", "Delete"]) for (const more of [{}, { shift: true }, { alt: true }]) expect(editsText(press(key, more)), key).toBe(false);
+  });
+
+  it("anEditingChordInAFieldIsTypedAndTheLetterAfterTheFieldWentIsTakenForNothing", () => {
+    for (const [what, chord] of edits) {
+      for (const field of ["lines", "line"] as const) {
+        const { watch, pass } = watched();
+        // He has typed nothing before it: the chord alone is his typing, as a paste into an empty composer is. Its modifier comes down first, as a keyboard sends it.
+        expect(watch.key(chord.meta ? press("Meta", { meta: true }) : press("Control", { ctrl: true }), field)).toBe(false);
+        expect(watch.key(chord, field), what + " is the field's, and is not stopped").toBe(false);
+        expect(watch.typingStill(), what + " in " + field).toBe(true);
+        // The field is taken: the letters that follow are letters, each for the quiet time after the one before.
+        pass(TYPING_QUIET_MS - 1);
+        expect(watch.key(press("e"), "none"), "the letter after " + what + " in " + field).toBe(true);
+        pass(TYPING_QUIET_MS - 1);
+        expect(watch.key(press("j"), "none")).toBe(true);
+        // And the keys are his again after the quiet time, counted from his last key.
+        pass(TYPING_QUIET_MS);
+        expect(watch.typingStill()).toBe(false);
+        expect(watch.key(press("e"), "none")).toBe(false);
+      }
+    }
+  });
+
+  it("anEditingChordAfterLettersKeepsHimTypingWhereItEndedHisTypingBefore", () => {
+    // The fault as audit-57 read it: letters, then the chord as his last key, then the composer taken.
+    for (const chord of [cmd("v"), cmd("z"), cmd("Backspace")]) {
+      const { watch, pass } = watched();
+      for (const key of ["T", "h", "e"]) watch.key(press(key), "lines");
+      pass(TYPING_QUIET_MS - 1);
+      watch.key(press("Meta", { meta: true }), "lines");
+      watch.key(chord, "lines");
+      // The time is counted from the chord, his last key, and not from the letters before it.
+      pass(TYPING_QUIET_MS - 1);
+      expect(watch.typingStill(), chord.key).toBe(true);
+      expect(watch.key(press("e"), "none"), chord.key).toBe(true);
+    }
+  });
+
+  it("aChordThatActsEndsHisTypingInAFieldAsItDid", () => {
+    for (const [what, chord] of acts) {
+      for (const field of ["lines", "line"] as const) {
+        const { watch, pass } = watched();
+        watch.key(press("a"), field);
+        pass(100);
+        expect(watch.key(chord, field), what).toBe(false);
+        expect(watch.typingStill(), what + " in " + field).toBe(false);
+        expect(watch.key(press("j"), "none"), "the key after " + what + " in " + field).toBe(false);
+      }
+    }
+  });
+
+  it("withNoFieldFocusedAnEditingChordIsAnActAsEveryChordIsAndIsNeverStopped", () => {
+    for (const [what, chord] of edits) {
+      // His typing just stopped, the field gone, and the chord's modifier held from before: it edits nothing here.
+      const { watch, pass } = watched();
+      watch.key(press("a"), "lines");
+      pass(100);
+      expect(watch.key(press("x"), "none")).toBe(true);
+      expect(watch.key(chord, "none"), what + " is the browser's, and is not stopped").toBe(false);
+      expect(watch.typingStill(), what).toBe(false);
+      expect(watch.key(press("j"), "none"), "the key after " + what).toBe(false);
+      // And where he typed nothing, it begins no typing.
+      const idle = watched();
+      expect(idle.watch.key(chord, "none"), what).toBe(false);
+      expect(idle.watch.typingStill(), what).toBe(false);
+    }
+  });
+
+  it("escapeTabAndReturnInAFieldOfOneLineEndTheTypingAnEditingChordBegan", () => {
+    const ends: readonly (readonly [KeyPress, "lines" | "line"])[] = [[press("Escape"), "lines"], [press("Tab"), "lines"], [press("Enter"), "line"], [cmd("Enter"), "lines"]];
+    for (const [end, field] of ends) {
+      const { watch } = watched();
+      watch.key(cmd("v"), field);
+      expect(watch.typingStill()).toBe(true);
+      watch.key(end, field);
+      expect(watch.typingStill(), end.key).toBe(false);
+      expect(watch.key(press("j"), "none"), end.key).toBe(false);
+    }
+    // And a pointer's press.
+    const { watch } = watched();
+    watch.key(cmd("v"), "lines");
+    watch.acted();
+    expect(watch.typingStill()).toBe(false);
   });
 });
 
