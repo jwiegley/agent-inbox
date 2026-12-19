@@ -1244,12 +1244,18 @@ test("aRunOfRowsTakenAtTheListsEndBringsNoRowUnderAMouseAtRestAndTheRoomGoesOnce
     expect(taken.map((id) => "row " + id), "the mouse rests on a row of the run, as the page says of its point").toContain(under);
     const before = await scroller.evaluate((one) => ({ scrolled: one.scrollTop, shown: one.clientHeight }));
     // From here on, each frame: what stands at the point, where the scroller stands, and the room's height; said once for as long as it is so.
+    // A frame in which the page is under the cover of a page that is put away is not read, as in a watch of a point (support/still.ts): the
+    // case puts the page away for a moment to have it sync, and nothing is shown him then.
     await page.evaluate(({ name, point }) => {
       const states: { under: string; scrolled: number; held: number }[] = [];
       Reflect.set(window, name, states);
       const read = (): void => {
         if (Reflect.get(window, name) !== states) return;
         const hit = document.elementFromPoint(point.x, point.y);
+        if (hit?.closest('[data-testid="cover"]') != null) {
+          requestAnimationFrame(read);
+          return;
+        }
         const row = hit?.closest("li[data-item]") ?? null, was = hit?.closest("li[data-was]") ?? null;
         const now = { under: row !== null ? "row " + (row.getAttribute("data-item") ?? "") : was !== null ? "was " + (was.getAttribute("data-was") ?? "")
           : hit?.closest(".stream-held") != null ? "room" : hit === null ? "nothing" : hit.tagName.toLowerCase() + "." + hit.className,
