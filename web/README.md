@@ -4653,7 +4653,7 @@ What the cases of these waits found of hera and of the fleet:
   and the wait of the row that stayed. When the gateway takes a trailing row,
   the scroller is held too if another row remains. An empty list releases
   the room once the tools and any overhanging filter menu are out of view, so its empty state can be seen without moving a visible tool.
-  At 1280×270 the open menu's own foot pins the scroller; the browser case checks that the room is held, while `test/ui/extent.test.ts` exercises the guard independently.
+  At 1280x270 the open menu's own foot pins the scroller; the browser case checks that the room is held, while `test/ui/extent.test.ts` exercises the guard independently.
 - **After an answer to a declared question the fleet moves that session's
   rows about.** Run after the strip's case, which answers a poll declared
   for `dev-prose`, the notice's case read that session's page and its chat
