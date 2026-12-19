@@ -50,7 +50,11 @@
 // (ui/stream/StreamScreen.tsx, `sweep`): in the drawing itself, before the
 // browser paints it (afterDrawing, told so), and, where a pointer rested,
 // the moment it rests there no more (whenNoPointerRests). Until then the
-// room stands under the pointer, and nothing comes into it.
+// room stands under the pointer, and no row that stood comes into it. A row
+// that comes to the list meanwhile is another matter: it is put at the
+// list's end, which is where the room is, and takes the room's place, as
+// said above, under that pointer too; so did an arrival at the end of a
+// list with a pointer at rest under its last row, before any room was held.
 //
 // Nothing is drawn in the room. Its height is one custom property, which
 // the one module that may write a style writes on the room itself
