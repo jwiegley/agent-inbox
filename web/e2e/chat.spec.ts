@@ -425,6 +425,111 @@ test("aLongLineGrowsTheComposerAndIsCutNowhere", async ({ fresh, browserName }, 
   expect(posted(seen)).toHaveLength(0);
 });
 
+// An undo in the composer takes back what he typed as the engine groups it, and as it did before the composer's rows
+// were measured otherwise (CC-218; audit-59's F1). An engine takes a run of typing back at one undo. Chromium ends
+// such a run at any change of the page's nodes or of a field's text made while he types: the first form of CC-218's
+// measure put a field of its own into the page at each letter and took it out again, and Cmd-Z then took a draft
+// back a letter at a press, seventeen presses for the phrase here. The measure now changes the composer's `rows`
+// alone (src/ui/chat/composerFit.ts), which ends no run.
+//
+// What is held is what each engine did at dda5e257, read there in the five projects on 2026-12-19, of a phrase typed
+// into an empty composer on a device of the test's own: in Chromium the first undo leaves the phrase's first letter,
+// with which the bottom gives up what stands under an empty composer, and the second leaves nothing; in WebKit and
+// in Firefox the first leaves nothing. Twice: a phrase of one row; and a draft that wraps over several rows, typed
+// straight after, so that the measure counted new rows and the composer grew while the run was open. The chord is
+// the platform's own, Cmd with Z on the Mac and Ctrl elsewhere. Nothing is sent, and the composer is left empty.
+test("anUndoInTheComposerTakesBackWhatHeTypedAsItDid", async ({ fresh, browserName }) => {
+  const { page, seen } = await ownDevice(fresh, 0);
+  await openChat(page, PROSE);
+  const composer = page.getByTestId("composer");
+  // What the composer holds once two readings of it 100 ms apart are the same.
+  const held = async (): Promise<string> => {
+    for (let last = await composer.inputValue(), turn = 0; turn < 50; turn += 1) {
+      await page.waitForTimeout(100);
+      const now = await composer.inputValue();
+      if (now === last) return now;
+      last = now;
+    }
+    throw new Error("what the composer holds did not come to rest");
+  };
+  // He types `phrase` into the empty composer and undoes until it is empty again, three times at the most: what it held after each undo.
+  // `typed` is asked once the phrase stands, before the first undo.
+  const undone = async (phrase: string, typed: () => Promise<void> = async () => undefined): Promise<string[]> => {
+    await expect(composer).toHaveValue("");
+    await composer.click();
+    await expect(composer).toBeFocused();
+    await page.keyboard.type(phrase);
+    await expect(composer).toHaveValue(phrase);
+    await typed();
+    const after: string[] = [];
+    for (let press = 0; press < 3 && (after.length === 0 || after[after.length - 1] !== ""); press += 1) {
+      await page.keyboard.press("ControlOrMeta+z");
+      after.push(await held());
+    }
+    return after;
+  };
+  // By the engine, as each did at dda5e257.
+  const left = (phrase: string): string[] => (browserName === "chromium" ? [phrase.slice(0, 1), ""] : [""]);
+  const phrase = "hello world again", wraps = "words of a draft that wraps, ".repeat(8).trim();
+  try {
+    expect(await undone(phrase), "what each undo left of a phrase of one row").toEqual(left(phrase));
+    await expect(composer).toHaveAttribute("rows", "1");
+    // A draft that wraps: the rows were counted anew as he typed, and the composer grew by them, before the undo.
+    expect(await undone(wraps, async () => {
+      expect(Number(await composer.getAttribute("rows")), "the rows of the draft that wraps").toBeGreaterThan(2);
+    }), "what each undo left of a draft that wraps").toEqual(left(wraps));
+    await expect(composer).toHaveAttribute("rows", "1");
+  } finally {
+    // The draft is the store's until the composer is emptied.
+    await composer.fill("");
+  }
+  expect(posted(seen)).toHaveLength(0);
+});
+
+// At a large type in a narrow pane Send does not lie over the composer (CC-218; audit-59's F2). The composer and
+// Send are the one row of a grid. Where that row is narrower than Send and the composer's least together, as in a
+// pane beside the list at a root type of 32 pixels, a first column of `minmax(0, 1fr)` was given nothing and Send
+// its whole width, over the composer; the column is `1fr`, whose least is what the composer needs, and Send shrinks
+// as it did in the flex row the grid took the place of (read at dda5e257: the composer 50 pixels wide, Send beside
+// it). Staged as a reader's own type is: the root's size set and the window told that it changed size, at which the
+// page reads its type anew. In the two windows audit-59 read, 1024 by 700 and 760 by 600, with a draft of one letter
+// and one that fills the composer's rows; in the second the pane leaves the row no width at all, at dda5e257 as
+// now, and the two stand beside each other all the same. The desktop projects: a phone has one pane, as wide as its
+// window. Nothing is sent.
+test("atALargeTypeInANarrowPaneSendDoesNotLieOverTheComposer", async ({ fresh }, info) => {
+  test.skip(info.project.name.endsWith("-phone"), "the desktop projects: a pane beside the list");
+  const { page, seen } = await ownDevice(fresh, 0);
+  await openChat(page, PROSE);
+  const composer = page.getByTestId("composer"), send = page.getByTestId("send");
+  const whole = page.viewportSize();
+  const typeOf = (px: string): Promise<void> => page.evaluate((size) => {
+    document.documentElement.style.fontSize = size;
+    window.dispatchEvent(new Event("resize"));
+  }, px);
+  try {
+    for (const size of [{ width: 1024, height: 700 }, { width: 760, height: 600 }]) {
+      await page.setViewportSize(size);
+      await typeOf("32px");
+      await expect(page.getByTestId("app")).toHaveAttribute("data-type", "large");
+      for (const draft of ["x", "a draft that fills the rows of a composer this narrow"]) {
+        await composer.fill(draft);
+        await expect(composer).toHaveValue(draft);
+        await page.waitForTimeout(FRAMES_MS);
+        const where = JSON.stringify(size) + ", " + JSON.stringify(draft);
+        const field = await box(composer), button = await box(send);
+        expect(field.width, "the composer's width: " + where).toBeGreaterThan(0);
+        expect(button.x, "Send begins where the composer ends, or after it: " + where).toBeGreaterThanOrEqual(field.x + field.width - 0.5);
+      }
+      await composer.fill("");
+    }
+  } finally {
+    await composer.fill("");
+    await typeOf("");
+    if (whole !== null) await page.setViewportSize(whole);
+  }
+  expect(posted(seen)).toHaveLength(0);
+});
+
 test("row8AQueuedMessageReadsHerasLine", async ({ fresh }) => {
   test.setTimeout(LONG_TEST_MS);
   const { page, seen } = await ownDevice(fresh, 0);

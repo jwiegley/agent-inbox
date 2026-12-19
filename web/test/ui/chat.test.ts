@@ -715,6 +715,27 @@ describe("the chat's pinned bottom", () => {
     expect(((root.children[2] as El).children as El[]).map((el) => el.props.class)).toEqual(["chat-compose", "field-status chat-line", "chat-acts"]);
   });
 
+  // CC-218: beside the composer, in its cell of the row's grid, stands a field of the look's that keeps the cell as tall as the composer was drawn while
+  // the screen measures the draft with the composer at one row (ui/chat/composerFit.ts), so that the list over the bottom is laid out no otherwise.
+  it("aFieldWithTheComposersRowsAndNoWordsKeepsTheComposersCell", () => {
+    const fitOf = (nodes: Node[]): El[] => all(nodes, (el) => String(el.props.class ?? "").split(" ").includes("chat-fit"));
+    for (const [draft, composerWrapped] of [["", 1], ["one line", 1], ["a long line that wraps", 3], ["one\ntwo", 1], ["one\ntwo", 5], ["1\n2\n3\n4\n5\n6\n7\n8", 1], ["a very long line", 40]] as const) {
+      const { nodes } = bottom(viewOf({ draft, bottom: { type: draft === "" ? "doneForNow" : "send" } }), { composerWrapped });
+      const composer = byTestId(nodes, "composer"), fits = fitOf(nodes);
+      expect(fits, draft).toHaveLength(1);
+      const [fit] = fits as [El];
+      // The look's field and one class more, and the composer's rows, whatever they are.
+      expect([fit.tag, fit.props.class, fit.props.rows], draft).toEqual(["textarea", "field chat-fit", composer.props.rows]);
+      // It holds no words, the draft least of all, and nothing is typed into it or heard of it: no text, no name, no part of the chat, no handler.
+      expect(Object.keys(fit.props).sort(), draft).toEqual(["aria-hidden", "autocomplete", "class", "readOnly", "rows", "tabIndex"]);
+      expect([fit.props["aria-hidden"], fit.props.autocomplete, fit.props.readOnly, fit.props.tabIndex, fit.children], draft).toEqual(["true", "off", true, -1, []]);
+      // It stands in the composer's row, after the composer and before Send: the row's three parts, the composer first in the document.
+      const row = all(nodes, (el) => el.props.class === "chat-compose");
+      expect(row).toHaveLength(1);
+      expect(((row[0] as El).children as El[]).map((el) => el.props["data-testid"] ?? el.props.class), draft).toEqual(["composer", "field chat-fit", "send"]);
+    }
+  });
+
   it("aComposerThatHoldsTextOffersSendAndNothingUnderIt", () => {
     const { nodes, done, blurs } = bottom(viewOf({ draft: "Skip them\nand migrate.", bottom: { type: "send" }, line: "Not sent \u00B7 Send" }));
     expect(ids(nodes)).toEqual(["chat-bottom", "chat-pins", "replies", "composer", "send", "chat-line"]);

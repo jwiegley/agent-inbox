@@ -4,6 +4,7 @@
 // that adds a class adds its rows here; the rest of a rule is the sheet's own.
 import { describe, expect, it } from "vitest";
 import { INSPECTOR_ROOM } from "../../src/core/side/inspector";
+import { FIT_CLASS } from "../../src/ui/chat/composerFit";
 import { decl, expectDecls, rules } from "../support/css";
 import { listFiles, readText } from "../support/node";
 
@@ -1399,8 +1400,18 @@ describe("base.css", () => {
     expect(decl(base, ".panel", "flex")).toBe("none");
     expectDecls(chat, ".chat-bottom > .chips", { "flex": "none", "padding": "var(--s-3) var(--s-6)" });
     expect(decl(chat, ".replies", "padding")).toBe(decl(chat, ".chat-bottom > .chips", "padding"));
-    expectDecls(chat, ".chat-compose", { "display": "flex", "align-items": "flex-end", "gap": "var(--s-3)" });
-    expectDecls(chat, ".chat-compose > .field", { "flex": "1", "min-width": "0", "resize": "none" });
+    // The composer and Send are the one row of a grid, the field in its first cell and Send in its second, each on the row's last line (CC-218): the field
+    // that keeps the composer's cell during its measure (ui/chat/Composer.tsx, composerFit.ts) stands in the composer's own cell, as wide as the composer,
+    // is not drawn and takes no pointer. The first column is `1fr` and not `minmax(0, 1fr)`: its least is then what the fields need, so Send shrinks in a
+    // row narrower than itself, as it did in the flex row, and does not lie over the composer (audit-59, F2).
+    expectDecls(chat, ".chat-compose", { "display": "grid", "grid-template-columns": "1fr auto", "align-items": "end", "gap": "var(--s-3)" });
+    expectDecls(chat, ".chat-compose > .field", { "grid-area": "1 / 1", "min-width": "0", "resize": "none" });
+    expectDecls(chat, ".chat-compose > .btn", { "grid-area": "1 / 2" });
+    expectDecls(chat, ".chat-compose > .chat-fit", { "visibility": "hidden", "pointer-events": "none" });
+    // That field is given no place, no size and no look of its own: the composer's rules are its rules, so it is as tall as the composer at the same rows.
+    expect(rules(chat).filter((one) => one.selector.includes("chat-fit")).map((one) => [one.selector, one.media, Object.keys(one.decls)]))
+      .toEqual([[".chat-compose > .chat-fit", null, ["visibility", "pointer-events"]]]);
+    expect(FIT_CLASS).toBe("chat-fit");
     expectDecls(chat, ".chat-acts", { "display": "flex", "flex-wrap": "wrap", "gap": "var(--s-3)" });
     expectDecls(chat, ".chat-acts:empty", { "display": "none" });
     // The panel the composer stands in is the base's, which adds the inset once; no rule of the chat's adds it again, or gives the field a height.
