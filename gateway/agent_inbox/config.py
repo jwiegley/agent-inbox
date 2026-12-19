@@ -461,13 +461,16 @@ def _pi_idle_send(raw: dict) -> str:
 
 
 def _indicator_argv(raw: dict, key: str) -> tuple[str, ...]:
-    """The argv that `key` holds, in its form (INDICATOR_KEYS): a ValueError says the form and never the value."""
+    """The argv that `key` holds, in its form (INDICATOR_KEYS): a ValueError says the form, each of its four rules,
+    whichever of them the value broke (CC-221; audit-61's F5: a word of 1,025 characters was refused by the two
+    rules it kept), and never the value."""
     value = raw[key]
     if not (isinstance(value, list) and 1 <= len(value) <= INDICATOR_ARGS_MOST
             and all(isinstance(word, str) and 0 < len(word) <= INDICATOR_ARG_MOST and "\0" not in word
                     for word in value)):
         raise ValueError(f"gateway.toml: {key} must be a command as a list of 1 to {INDICATOR_ARGS_MOST} strings, "
-                         "the program first, none of them empty")
+                         f"the program first, none of them empty, none longer than {INDICATOR_ARG_MOST:,} "
+                         "characters and none with a NUL")
     return tuple(value)
 
 

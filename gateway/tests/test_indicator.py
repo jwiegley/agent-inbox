@@ -225,8 +225,9 @@ def test_a_command_out_of_its_form_is_refused_by_its_keys_name_and_never_by_its_
     other = next(name for name in INDICATOR_KEYS if name != key)
     with pytest.raises(ValueError) as refused:
         cfg_of(tmp_path, DEV + f'{key} = {bad}\n{other} = ["/x"]\n')
+    # every rule of the form, whichever one the value broke (CC-221), and nothing of the value
     assert str(refused.value) == (f"gateway.toml: {key} must be a command as a list of 1 to 16 strings, the program "
-                                  "first, none of them empty")
+                                  "first, none of them empty, none longer than 1,024 characters and none with a NUL")
 
 
 def test_a_command_takes_sixteen_words_of_1024_characters(tmp_path):
