@@ -41,8 +41,29 @@
 // Select stands after Filter. Where Select is drawn and Filter is not, in
 // its mode over a list that another hand emptied, Filter's place is kept
 // unseen before it (`room`), so that the control he is on does not move.
+//
+// And where the pointer rests is his to change, and no one else's
+// (`ToolsRest`; audit-60c, finding 5). An engine tells the room that the
+// pointer left it whenever what stands under the pointer is the room's no
+// more, and so it does, with no move of his, when the page draws something
+// over the room: a sheet, which is a dialog over the whole page, the key
+// map's and the palette's among them, or the cover of a page that is put
+// away. Until 2026-12-19 every such word was his leaving: with a notice
+// come while his mouse rested where Select would stand, so that Select was
+// held off, the key map opened and shut brought Select under the mouse
+// that had not moved, and a press at rest turned its mode on. Whether he
+// left is judged by where the pointer is, as the list judges it
+// (pointers.ts, `leftByHisHand`): told to have left for something of the
+// page, at a point inside the place the room shows, the pointer is under
+// something drawn over the room and rests where it did; it has left where
+// it is outside that place, or went to nothing of the page. From such a
+// word on the pointer is followed over the whole page, since the room
+// hears nothing of it while it is covered: a move out of the room's place,
+// or off the page, is his leaving.
 import type { FilterChoices } from "./choices";
 import type { StreamFilter } from "./filter";
+import { leftByHisHand } from "./pointers";
+import type { Box } from "./pointers";
 import type { ScreenRow } from "./screen";
 
 // The parts of the filter's form, each as the values it offers, in the form's order: the kinds as checkboxes, and one select for each of the two.
@@ -109,5 +130,60 @@ export class ToolsShown {
     else if (pointer === "filter") this.#held = { filter: held.filter, select: wanted.select };
     const shown = this.#held ?? wanted;
     return { ...shown, room: shown.select && !shown.filter };
+  }
+}
+
+// Where a pointer that rests stands by the tools, as the room and the page hear of it (the head of this file): what
+// `ToolsShown.take` is given. It keeps where the room last heard the pointer, and whether the pointer was since told
+// to have left for something drawn over the room (covered), from when the page's own word of it is taken. Each
+// telling gives back where the pointer rests after it. It lasts as long as the list's screen that made it.
+export class ToolsRest {
+  #at: ToolsPointer = "away";
+  #covered = false;
+
+  // Where the pointer rests by the tools.
+  get at(): ToolsPointer {
+    return this.#at;
+  }
+
+  // Whether the pointer was told to have left for something drawn over the room, and is followed over the page: only then does the screen
+  // measure the room for a move it hears elsewhere.
+  get covered(): boolean {
+    return this.#covered;
+  }
+
+  // The room heard the pointer in it, coming or moving: on Filter, or elsewhere in the room.
+  seen(on: "filter" | "room"): ToolsPointer {
+    this.#covered = false;
+    this.#at = on;
+    return on;
+  }
+
+  // An engine says that the pointer left the room: `to` is where it says the pointer is, and whether it went to
+  // something of the page; `shown` is the box the room shows of itself in the window, null where it shows none.
+  // Still inside that box, over something of the page, the pointer is under something drawn over the room: it rests
+  // where it did, and is followed from here (`moved`, `wentOff`). Anywhere else, it has left by his hand.
+  left(to: { x: number; y: number; onThePage: boolean }, shown: Box | null): ToolsPointer {
+    if (this.#at === "away" || leftByHisHand(to, shown)) return this.#gone();
+    this.#covered = true;
+    return this.#at;
+  }
+
+  // The page heard the pointer move at `to`, elsewhere than in the room. While the pointer is under something drawn
+  // over the room, a move out of the place the room shows is his leaving; inside it, the pointer rests there still.
+  // A pointer that is not covered is the room's own to tell of, and this says nothing of it.
+  moved(to: { x: number; y: number }, shown: Box | null): ToolsPointer {
+    return this.#covered && leftByHisHand({ ...to, onThePage: true }, shown) ? this.#gone() : this.#at;
+  }
+
+  // The page heard the pointer go to nothing of the page, as when it leaves the window: his leaving, where it was covered.
+  wentOff(): ToolsPointer {
+    return this.#covered ? this.#gone() : this.#at;
+  }
+
+  #gone(): ToolsPointer {
+    this.#covered = false;
+    this.#at = "away";
+    return "away";
   }
 }
