@@ -184,21 +184,36 @@ test("heraLostAndFoundAgainMovesNoRowAndWhatCameMeanwhileIsAtTheEnd", async ({ f
 // word; where it reads one, the engine moved the mouse and not the test, the case fails on that line, which names
 // what the engine said, and what stood at the test's point afterwards is no doing of the list's.
 //
+// A case installs it at each place it brings the mouse to rest (`movedByNoTest`), reads it before its own assertions
+// of that rest, and lets it go before the test moves the mouse itself (`restsNoMore`). And a case that fails at any
+// line while its mouse rests, at a wait among them, says an engine's move first where one was kept
+// (`namingAnEnginesMove`): the rows that an engine's move lets go are what the case's own lines then read as a fault.
+//
 // Three runs met it on 2026-12-19, all in `webkit-desktop` and none in another project (audit-60c's finding 1, in
 // `aRowOfWhatWasLeavesWhenTheMouseMovesAboveItAndARowTakenUnderOrBesideTheMouseLeavesAtOnce`; the gate of merge-52
 // and a run of the case alone, in `whatStandsUnderARestingPointerIsChangedByNoHandButHis`): the rows of what was
 // over the mouse at rest went at one instant, a row taken at the mouse's point after that went at once too, and
-// another question's answer came to stand at the test's point. Each fell at the start of a remote-desktop session
-// (Jump Desktop) to the machine the suite ran on, when its display turned on and a virtual display was made:
-// 10:22:41, 12:30:16 and 12:55:02 by the machine's power log. Playwright's WebKit keeps a window of the system's
-// for a headless page, off the screens (at -10000,-10180), where the other two engines keep none. At the third of
-// those starts a page that did nothing, with Playwright's mouse at rest at 46,271, read its window moved onto the
-// screens (80,2564 and then 0,30) and, in the same half second, `pointerout` of the button under the mouse at
-// 600,77, screen 600,107: the engine had read the pointer anew for the moved window, and that is the machine's own
-// pointer and not the test's. With the test itself moving the mouse off the window at that point of the first case,
-// the failing line comes to the letter, with CC-217's code and at e5a2d99a, before it. So a failure of one of these
-// cases in `webkit-desktop` is first held against the machine's log for that minute (`pmset -g log`, a line
-// `Display is turned on`), and the line this keeps says so by itself.
+// another question's answer came to stand at the test's point. None of the three kept a word of the engine's. What
+// is known of each, by the machine's power log (`pmset -g log`) and the runs' own times:
+// - the third fell at the start of a remote-desktop session (Jump Desktop) to the machine the suite ran on, 12:55:02,
+//   when its display turned on and a virtual display was made, and the cause was seen beside it. Playwright's WebKit
+//   keeps a window of the system's for a headless page, off the screens (at -10000,-10180), where the other two
+//   engines keep none; and at 12:55:04 another page, which did nothing, with Playwright's mouse at rest at 46,271,
+//   read its window moved onto the screens (80,2564 and then 0,30) and, in the same half second, `pointerout` of the
+//   button under the mouse at 600,77, screen 600,107: the engine had read the pointer anew for the moved window, and
+//   that is the machine's own pointer and not the test's;
+// - the second fell at such a start too, 12:30:16, its rows going within a quarter of a minute of it by the run's own
+//   durations; no page read the engine then, and its cause is taken to be the same;
+// - the first fell DURING such a session and not at its start: the session began at 10:22:41, the case twenty
+//   seconds later, in a new page, and its rows went at about 10:24 (the row that came reads `re-read 10:24`), more
+//   than a minute in, with no line of the display or of the session in the log at that minute; the session ended at
+//   10:26:48. Its cause is inferred, and not shown: what within a session, besides its start, moves the pointer of
+//   such a window is not known.
+// With the test itself moving the mouse off the window at that point of the first case, the failing line comes to
+// the letter, with CC-217's code and at e5a2d99a, before it: so each run is what an engine's move makes, whatever
+// made the engine move. A failure of one of these cases in `webkit-desktop` is the engine's where this recorder's
+// line says so, and by that line alone. The machine's log for that minute, a line `Display is turned on`, is looked
+// at beside it; a run that fails with no recorder's line is not the machine's for having fallen within a session.
 const MOUSE_MOVED = "__stillMouseMoved";
 async function movedByNoTest(page: Page, at: { x: number; y: number }): Promise<() => Promise<string[]>> {
   await page.evaluate(({ kept, rests }) => {
@@ -210,14 +225,32 @@ async function movedByNoTest(page: Page, at: { x: number; y: number }): Promise<
       const elsewhere = Math.abs(event.clientX - rests.x) > 2 || Math.abs(event.clientY - rests.y) > 2;
       // Gone to nothing of the page: a leave or an out that names nothing it went to, wherever the engine says the mouse is.
       const gone = event.relatedTarget === null && (event.type === "pointerleave" || event.type === "pointerout");
-      if (event.pointerType !== "mouse" || told.length >= 12 || !(elsewhere || gone)) return;
+      if (Reflect.get(window, kept) !== told || event.pointerType !== "mouse" || told.length >= 12 || !(elsewhere || gone)) return;
       if (event.type === "pointerleave" && event.target !== root) return;
       told.push(event.type + " of " + named(event.target) + " at " + new Date().toISOString().slice(11, 23) + "Z, relatedTarget " + named(event.relatedTarget) + ", at " + String(Math.round(event.clientX)) + ","
         + String(Math.round(event.clientY)) + " (the test's mouse rests at " + String(Math.round(rests.x)) + "," + String(Math.round(rests.y)) + "), :hover " + String(root?.matches(":hover") ?? null));
     };
     for (const type of ["pointerleave", "pointerout", "pointerover", "pointermove"] as const) window.addEventListener(type, heard, { capture: true });
   }, { kept: MOUSE_MOVED, rests: at });
-  return () => page.evaluate((kept) => [...(Reflect.get(window, kept) as string[])], MOUSE_MOVED);
+  const read = (): Promise<string[]> => page.evaluate((kept) => [...((Reflect.get(window, kept) as string[] | null) ?? [])], MOUSE_MOVED);
+  RESTING.set(page, read);
+  return read;
+}
+// The recorder of each page whose mouse the test has brought to rest.
+const RESTING = new WeakMap<Page, () => Promise<string[]>>();
+// The test is about to move the mouse itself: what the window hears from here on is the test's own, and is kept by no recorder.
+async function restsNoMore(page: Page): Promise<void> {
+  RESTING.delete(page);
+  await page.evaluate((kept) => { Reflect.set(window, kept, null); }, MOUSE_MOVED);
+}
+// What a case that failed while its mouse rested fails with: the engine's own move of the mouse first, where one was kept, and then what
+// the case itself read; the fault as it is where none was, or where the page can be asked no more.
+async function namingAnEnginesMove(page: Page, fault: unknown): Promise<unknown> {
+  const read = RESTING.get(page), said = fault instanceof Error ? fault.message : String(fault);
+  if (read === undefined || said.includes(NO_MOUSE_MOVED)) return fault;
+  const told = await read().catch((): string[] => []);
+  if (told.length === 0) return fault;
+  return new Error(NO_MOUSE_MOVED + ":\n  " + told.join("\n  ") + "\nand the case then failed with:\n" + said, { cause: fault });
 }
 // What a case says of such a word: none was told.
 const NO_MOUSE_MOVED = "what an engine told the page of the mouse, which the test left at rest and never moved (an engine's own move of the mouse, as at the start of a remote-desktop session to the machine, and no fault of the list's: see movedByNoTest)";
@@ -332,6 +365,7 @@ test("aRowHeraTakesOverARestingMouseStandsThroughHisNextAnswerAndLeavesWhenTheMo
     const beside = await besideTheList(page, at.y);
     const stoodOrder = await order(page), over = stoodOrder.slice(0, stoodOrder.findIndex((id) => id.startsWith("was ")));
     const endLeft = await watchRows(page);
+    await restsNoMore(page);
     await page.mouse.move(beside.x, beside.y);
     await expect(was, "the row of what was, the mouse beside the list").toHaveCount(0, { timeout: 2_000 });
     await expect(wasChat, "the chat's row of what was, where she took the chat, the mouse beside the list").toHaveCount(0, { timeout: 2_000 });
@@ -347,6 +381,8 @@ test("aRowHeraTakesOverARestingMouseStandsThroughHisNextAnswerAndLeavesWhenTheMo
     }
     expect(await order(page), "the rows that stand, in their order: every row that stood but those of what was").toEqual(stoodOrder.filter((id) => !id.startsWith("was ")));
     await answered(page, next);
+  } catch (fault) {
+    throw await namingAnEnginesMove(page, fault);
   } finally {
     await answerMenuInThePane();
   }
@@ -374,6 +410,7 @@ test("aRowOfWhatWasLeavesWhenTheMouseMovesAboveItAndARowTakenUnderOrBesideTheMou
     await answer.scrollIntoViewIfNeeded();
     const under = await middleOf(answer);
     await page.mouse.move(under.x, under.y);
+    let moved = await movedByNoTest(page, under);
     await waitedOut(page, LIST_SETTLE_MS);
     await answerMenuInThePane();
     const was = wasRow(page, first);
@@ -387,6 +424,7 @@ test("aRowOfWhatWasLeavesWhenTheMouseMovesAboveItAndARowTakenUnderOrBesideTheMou
     await setVisibility(page, "visible");
     await page.waitForTimeout(AFTER_MS);
     let point = await endPoint(), seen = await endRows();
+    expect(await moved(), NO_MOUSE_MOVED).toEqual([]);
     // No row has another box, and the rows stand in their order: a Positron row, as the poll a case before this one left, reads its first line
     // alone while its text is away (C1.6), in the box it had.
     expect([seen.frames > 10, seen.moved, seen.last], "a page put away and shown again under a mouse at rest, a row of what was over it: what moved, and the rows at the end").toEqual([true, [], seen.stood]);
@@ -399,11 +437,14 @@ test("aRowOfWhatWasLeavesWhenTheMouseMovesAboveItAndARowTakenUnderOrBesideTheMou
     const over = { x: box.x + ROW_START.x, y: box.y + ROW_START.y };
     endPoint = await watchPoint(page, over.x, over.y);
     endRows = await watchRows(page);
+    await restsNoMore(page);
     await page.mouse.move(over.x, over.y);
+    moved = await movedByNoTest(page, over);
     await expect(was, "the row of what was, the mouse above it").toHaveCount(0, { timeout: 2_000 });
     await page.waitForTimeout(1_000);
     point = await endPoint();
     seen = await endRows();
+    expect(await moved(), NO_MOUSE_MOVED).toEqual([]);
     // The row's own control stands there in every frame, the same element: its words are the row's, with its age, which a minute's turn may change.
     expect([point.stood.startsWith("row " + (rows[place - 1] ?? "") + " | row-open "), point.replaced], "whether the control of the row over it stood where the mouse came to rest, and the frames in which another element stood there").toEqual([true, []]);
     expect(movedOver(seen, first), "what moved of the rows over it").toEqual([]);
@@ -412,8 +453,9 @@ test("aRowOfWhatWasLeavesWhenTheMouseMovesAboveItAndARowTakenUnderOrBesideTheMou
     // The mouse rests on his poll, and hera takes a row under it, which has a row under it: gone at once.
     await answer.scrollIntoViewIfNeeded();
     const above = await middleOf(answer);
+    await restsNoMore(page);
     await page.mouse.move(above.x, above.y);
-    const moved = await movedByNoTest(page, above);
+    moved = await movedByNoTest(page, above);
     const second = await menuComes(page, first);
     const next = await pollComes(page, "dev-positron", "Is this the poll that comes up under the mouse's row?");
     await saidTwice(page, [mine, second, next]);
@@ -438,7 +480,9 @@ test("aRowOfWhatWasLeavesWhenTheMouseMovesAboveItAndARowTakenUnderOrBesideTheMou
 
     // The mouse rests beside the list, and his poll's session moves on: hera takes the poll, which has a row under it. Gone at once.
     const beside = await besideTheList(page, above.y);
+    await restsNoMore(page);
     await page.mouse.move(beside.x, beside.y);
+    moved = await movedByNoTest(page, beside);
     await page.waitForTimeout(500);
     endPoint = await watchPoint(page, beside.x, beside.y);
     endRows = await watchRows(page);
@@ -448,10 +492,14 @@ test("aRowOfWhatWasLeavesWhenTheMouseMovesAboveItAndARowTakenUnderOrBesideTheMou
     await page.waitForTimeout(2_000);
     point = await endPoint();
     seen = await endRows();
+    expect(await moved(), NO_MOUSE_MOVED).toEqual([]);
     await expect(page.locator('[data-testid="stream"] [data-testid="row"][data-was]'), "the rows of what was, the mouse beside the list").toHaveCount(0);
     expect([point.changed, point.replaced], "what changed under the mouse, beside the list").toEqual([[], []]);
     expect(Object.values(seen.wasFrames).reduce((sum, frames) => sum + frames, 0), "the frames in which a row of what was was drawn").toBe(0);
+    await restsNoMore(page);
     await answered(page, next);
+  } catch (fault) {
+    throw await namingAnEnginesMove(page, fault);
   } finally {
     await answerMenuInThePane();
   }
@@ -774,6 +822,8 @@ test("whatStandsUnderARestingPointerIsChangedByNoHandButHis", async ({ fresh, gu
     // His own press there answers the row that stood there, and no other.
     await page.mouse.click(x, y);
     await expect(poll).toHaveCount(0, { timeout: WRITE_WAIT_MS });
+  } catch (fault) {
+    throw await namingAnEnginesMove(page, fault);
   } finally {
     settleMenu();
   }
@@ -1564,8 +1614,11 @@ for (const [name, dx, dy] of [
       await expect.poll(told, "what the list was told the mouse left it for, the key map open over it").toEqual(["the sheet"]);
       await page.waitForTimeout(300);
       expect(await roomNow(), "the room, under the key map and the mouse at rest").toBeGreaterThanOrEqual(before.shown);
-      // Off the window in one move, from the point where it rested.
-      await page.mouse.move(at.x + dx, at.y + dy);
+      // Off the window in one move, from the point where it rested: the point it goes to is outside the window, so that the window hears no
+      // move over the page, and only its word that the mouse went to nothing of it (audit-62, I3).
+      const size = page.viewportSize(), off = { x: at.x + dx, y: at.y + dy };
+      expect(size !== null && (off.x < 0 || off.x >= size.width || off.y < 0 || off.y >= size.height), "whether the point the mouse goes to is off the window: " + JSON.stringify({ off, size })).toBe(true);
+      await page.mouse.move(off.x, off.y);
       await expect.poll(roomNow, "the room, once the mouse has left the window under the key map").toBe(0);
       expect(await told(), "what the list itself was told in all: the leaving for the sheet, and nothing of his own").toEqual(["the sheet"]);
       const after = await scroller.evaluate((one) => ({ scrolled: one.scrollTop, range: one.scrollHeight - one.clientHeight }));
