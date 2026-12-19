@@ -1144,19 +1144,27 @@ def _seen_while_asked(db: sqlite3.Connection, session_id: str, began: float, own
 
     A declared question is asked from the response that asked it until its declaration ends, and a pass begun
     before that end saw it inside that time, whenever the gateway reads the pass: an `ask:` item's question, by
-    the item's context and its `since`, whose declaration ended after `began`, or has not ended, the item being one
-    that waits no longer (`_standing_asks`) and whose declaration the tick's evidence has yet to end; and a
-    declared chat's, by the message that its acceptance stored under `declared:<the record's id>`, whose
-    declaration ended after `began`. A chat's declaration that stands is `_takes_page`'s own, and a declared chat
-    whose message is the page that came first holds that page by its key, as any chat does (the engine's
-    `_folded`). A pass begun at or after the end is a new sight of the pane, and its page of the same words a new
-    asking, folded as any prose question's."""
-    rows = db.execute("SELECT id, verdict, item_id FROM declarations WHERE session_id = ? AND ((verdict = 'item' AND "
-                      "(ended_at IS NULL OR ended_at > ?)) OR (verdict = 'chat' AND ended_at > ?))",
+    the item's context and its `since`, whose declaration ended after `began`; and a declared chat's, by the
+    message that its acceptance stored under `declared:<the record's id>`, whose declaration ended after `began`.
+    An `ask:` item that its own answer closed waits no longer (`_standing_asks`) before its declaration is ended,
+    which the tick's evidence does after the tick's pages, and not at all while hera's last listing failed
+    (`Declared._declared_evidence`): its question ended when the item stopped waiting, the time of its reason, so
+    that a listing that fails for long passes over no pass begun after that (`_stopped_after`). A chat's
+    declaration that stands is `_takes_page`'s own, and a declared chat whose message is the page that came first
+    holds that page by its key, as any chat does (the engine's `_folded`). A pass begun at or after the end is a
+    new sight of the pane, and its page of the same words a new asking, folded as any prose question's.
+
+    `began` is the pass's start as the scanner wrote it, to the whole second (`readers.scanstate`), and the ends
+    are the gateway's own clock: a pass begun in the second in which a question ended reads as begun before the
+    end, and its page of that question waits for the pass after it."""
+    rows = db.execute("SELECT id, verdict, item_id, ended_at FROM declarations WHERE session_id = ? AND ((verdict = "
+                      "'item' AND (ended_at IS NULL OR ended_at > ?)) OR (verdict = 'chat' AND ended_at > ?))",
                       (session_id, began, began)).fetchall()
     for row in rows:
         if row["verdict"] == "item":
             asked = get_item(db, row["item_id"])
+            if asked is not None and row["ended_at"] is None and not _stopped_after(asked, began):
+                continue
             said = None if asked is None else (asked["context"], parse_ts(asked["since"]))
         else:
             asked = stored_message(db, f"{DECLARED_KEY}{row['id']}")
@@ -1164,6 +1172,16 @@ def _seen_while_asked(db: sqlite3.Connection, session_id: str, began: float, own
         if said is not None and own(*said):
             return True
     return False
+
+
+def _stopped_after(item: dict, began: float) -> bool:
+    """Whether `item`, an `ask:` item that waits no longer and whose declaration has not ended, stopped waiting
+    after `began` (`_seen_while_asked`; CC-215): its reason, which every close of an item stamps
+    (`lifecycle.close`), is later than `began`. An item with no reason has no time at which it is known to have
+    stopped, and proves nothing. An item that still waits is never asked this to any effect: its declaration
+    stands, and `Declared._takes_page` has already put the page to it by the same test."""
+    at = (item["reason"] or {}).get("at")
+    return at is not None and parse_ts(at) > began
 
 
 def _keep(db: sqlite3.Connection, declaration: Declaration, session: Session, verdict: str, item_id: str, now: float,

@@ -20,6 +20,7 @@ from tests import test_typed_answer as typed
 from tests import test_typed_ask as typed_ask
 from tests import test_warden_dialog_answer as warden
 from tests.helpers import events
+from tests.piboxes import box as pi_box
 from tests.test_native_answer import answer, receipt
 
 pytestmark = pytest.mark.usefixtures("no_waits")
@@ -79,6 +80,17 @@ def test_a_goal_drafts_stop_before_any_key_says_what_the_look_showed(tmp_path, c
     assert said(line, "cause", *LOOK, "blind", "arrows") == (cause, read, None, rows, False, 0)
     assert "step" not in line and "erased" not in line and "cleared" not in line     # no form, and no Backspace ever
     assert "Tidy" not in caplog.text and "scratch" not in caplog.text and "index" not in caplog.text
+
+
+def test_cols_is_the_width_of_a_pi_ask_user_frame_that_the_last_look_shows_whatever_dialog_was_meant(tmp_path, caplog):
+    # `cols` is null for these dialogs only because they have no frame of pi-ask-user's: where the look shows one,
+    # as a session that went on to ask a question of its own, its width is said, and `read` says no dialog.
+    ctx, pane, item = goal.made(tmp_path)
+    pane.lines = pi_box("Which one?", [("Index", None), ("Contents", None)])
+    answer(ctx, item, "1")
+    line = stopped_line(caplog)
+    assert said(line, "cause", "read", "cols", "rows") == ("no_box", "no_frame", 80, len(pane.lines))
+    assert "Which one" not in caplog.text
 
 
 def test_a_goal_drafts_stop_at_the_record_read_again_before_enter_is_blind_and_the_screen_fitted(tmp_path, caplog,
@@ -220,6 +232,15 @@ def test_a_codex_questions_stop_before_any_key_says_what_the_look_showed(tmp_pat
     rows = None if read == "no_look" else len(pane.shown())
     assert said(line, "cause", *LOOK, "blind", "arrows") == (cause, read, None, rows, False, 0)
     assert "step" not in line and "erased" not in line
+
+
+def test_a_codex_dialog_of_one_question_is_not_the_own_of_a_call_of_several(tmp_path, caplog):
+    ctx, pane, item = codex.made(tmp_path)
+    pane.record = [codex.meta(), codex.started(), codex.ask("call_q", codex.COLOUR, codex.SIZE)]
+    pane.save()                                                      # the record's call now asks two questions, and
+    answer(ctx, item, "2")                                           # the screen shows the first's dialog, whole
+    line = stopped_line(caplog)
+    assert pane.keys == [] and said(line, "cause", "read", "blind") == ("other_box", "question", False)
 
 
 def test_a_codex_questions_stop_at_the_record_read_again_before_enter_is_blind(tmp_path, caplog):
@@ -511,6 +532,21 @@ def test_a_pi_typed_answers_end_with_its_text_taken_out_again_says_the_editor(tm
     line = stopped_line(caplog)
     assert said(line, "outcome", "cause", "read", "blind", "typed", "erased") == (
         "draft_mismatch", None, "editor", False, len(typed.TEXT), len(typed.TEXT))
+
+
+def test_a_pi_typed_answers_digit_taken_back_on_the_way_to_the_typed_row_says_whether_the_filter_was_seen_empty(
+        tmp_path, caplog):
+    ctx, pane = typed.made_pi(tmp_path)
+
+    def fewer(key):                                                  # between the look and the walk's first digit: a
+        if key == "2":                                               # box of one option, where the digit is text
+            pane.options = pane.options[:1]
+    pane.on_key = fewer
+    assert typed.reply(ctx, typed.TEXT, typed.PI_ID)[0] == 202
+    line = stopped_line(caplog)
+    assert pane.keys == ["2", "BSpace"] and pane.query == ""
+    assert said(line, "cause", "digits", "typed", "erased", "cleared", "blind") == ("digit_typed", 1, 0, 1, True, False)
+    assert line["read"] == "options"                                 # what stood there after it: a box of one
 
 
 # Pi's own input form, of a question with no options (CC-166).

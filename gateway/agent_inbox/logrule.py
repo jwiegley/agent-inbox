@@ -42,6 +42,18 @@ _SERVICE_WORD = re.compile(r"[A-Za-z0-9_.-]{1,64}")
 #   unseen        the same, with a comment's row that its window hides (`pibox.UNSEEN`)
 #   filter, question, options, comment, pointer, typed
 #                 why the box is not the call's, the reader's own word (`pibox.fits`, `claudebox.fits`)
+# The other dialogs' lines say the same words of their own readers (CC-216; `executors.native.whole_word`), a goal
+# draft's dialog, pi-warden's, Codex's question and its approval, and the limit menu, each read whole or not at
+# all: `no_frame`, no such dialog on the screen; `unread_frame`, a part of one that its reader refuses, whatever the
+# part; `fits`, the dialog whole and the call's own; and with a wider meaning than above
+#   question      the dialog whole, and another's: a draft of another kind, a menu under another title, another
+#                 call's command or question
+#   pointer       the dialog with its pointer on no row, or on more than one
+# And of a typed answer to a Pi question with no options, which is asked in Pi's own input form
+# (`executors.nativetext._read`): `fits`, the call's form with nothing on its line; `question`, a form of other
+# words than the call's; `unread_frame`, no form and a frame of pi-ask-user's; `no_frame`, neither; and
+#   typed         the call's form with words on its line
+# `cols` is the width of pi-ask-user's frame on the look, whatever dialog the answer meant: None where it shows none.
 READS = frozenset({"no_look", "scrolled", "no_frame", "unread_frame", "editor", "review", "other_page", "fits",
                    "unseen", "filter", "question", "options", "comment", "pointer", "typed"})
 COUNT_MOST = 99999  # the most that a count of HELD's may be

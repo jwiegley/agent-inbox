@@ -10,6 +10,8 @@ question, folded that question into the session's chat, which then stood in the 
 import pytest
 
 from agent_inbox.declared import standing
+from agent_inbox.lifecycle import close
+from agent_inbox.readers.catalog import HostState
 from agent_inbox.sources import Output
 from agent_inbox.store import get_item, newest_message, put_item
 from tests.helpers import CTX_NOW, open_ids
@@ -19,7 +21,7 @@ from tests.test_declared_accept import (ARES, ARGV, ASK, BODY, SESSIONS, TRON, a
                                         page_pass, said, scene, tick_at, verdict_of)
 from tests.test_declared_accept import no_judging_failed  # noqa: F401  (autouse here too: no judging of this file fails)
 from tests.test_declared_cards import at_its_prompt
-from tests.test_declared_chat import CANARY, CHAT, accepted_chat
+from tests.test_declared_chat import CANARY, CHAT, SAID, accepted_chat
 
 WHERE = "local/ares-pipeline"                                    # ARES's location, as the scanner names it
 POLL = ["--ask", "Second?", "--option", "A|Now", "--option", "B|Later"]      # the session's next question, with options
@@ -36,6 +38,14 @@ def paged(ctx, engine, sources, question):
     sources.outputs[ARES] = Output("unchanged", version="v1")    # the response that asked stands
     page_pass(sources, where=WHERE, question=question, at=CTX_NOW + 6); tick_at(ctx, engine, sources, CTX_NOW + 7)
     return sources.state.pass_result.pages[0].key
+
+
+def answered(ctx, made, at):
+    """The poll of `made` closed at `at` by its own answer's check, `refused` with its question gone, as C8.12's
+    `changed` row leaves it (`executors.declared._moved`): out of the stream, its reason stamped `at`. Its
+    declaration is not ended by this: the tick's evidence ends it."""
+    item = close(get_item(ctx.db, "ask:" + made["id"]), "refused", "refused", at, "America/Los_Angeles")
+    return put_item(ctx.db, {**item, "stream": None}, at, ctx.tag_key)
 
 
 def asks_again(ctx, engine, sources, spool, argv, *, tick=True):
@@ -141,8 +151,7 @@ def test_the_page_of_a_poll_that_its_own_answer_closed_makes_no_chat_row_before_
     # that pages its question is read first.
     ctx, engine, sources, spool, made = accepted_ask(tmp_path)
     paged(ctx, engine, sources, ASK)
-    item = get_item(ctx.db, "ask:" + made["id"])
-    put_item(ctx.db, {**item, "state": "refused", "stream": None}, CTX_NOW + 8, ctx.tag_key)
+    answered(ctx, made, CTX_NOW + 8)
     assert verdict_of(ctx, made["id"])["ended_at"] is None
     tick_at(ctx, engine, sources, CTX_NOW + 9)
     assert verdict_of(ctx, made["id"])["ended_at"] == CTX_NOW + 9                     # ended by this tick, after its pages
@@ -207,3 +216,113 @@ def test_a_pass_begun_at_the_instant_the_declared_chats_question_ended_is_not_be
     source_key, message = newest_message(ctx.db, CHAT, "agent")                       # a new sight of the pane: folded
     assert (message["format"], message["ask"]) == ("pane", CANARY[1]) and message_count(ctx, CHAT, "agent") == 3
     assert second["id"] != made["id"]
+
+
+# The session worked before it asked: a clean pass at its place from before the declaration closes no window.
+
+def test_a_poll_whose_place_was_clean_before_it_was_asked_still_passes_over_its_stale_page(tmp_path):
+    ctx, engine, sources, spool = scene(tmp_path)
+    at_its_prompt(sources)
+    page_pass(sources, where=WHERE, question=None, at=CTX_NOW + 1); tick_at(ctx, engine, sources, CTX_NOW + 2)
+    made = declare(spool.path, ARGV, now=CTX_NOW + 2)
+    said(sources, BODY, at=CTX_NOW + 4); tick_at(ctx, engine, sources, CTX_NOW + 5)    # asked after that clean pass
+    second = asks_again(ctx, engine, sources, spool, POLL, tick=False)
+    page_pass(sources, where=WHERE, question=ASK, at=CTX_NOW + 23); tick_at(ctx, engine, sources, CTX_NOW + 25)
+    assert verdict_of(ctx, made["id"])["ended_at"] == CTX_NOW + 25
+    assert get_item(ctx.db, CHAT) is None and open_ids(ctx) == ["ask:" + second["id"]]
+
+
+def test_a_declared_chat_whose_place_was_clean_before_it_was_asked_still_passes_over_its_stale_page(tmp_path):
+    ctx, engine, sources, spool = scene(tmp_path)
+    at_its_prompt(sources)
+    page_pass(sources, where=WHERE, question=None, at=CTX_NOW + 1); tick_at(ctx, engine, sources, CTX_NOW + 2)
+    made = declare(spool.path, [*CANARY, "--blocking"], now=CTX_NOW + 2)
+    said(sources, SAID, at=CTX_NOW + 4); tick_at(ctx, engine, sources, CTX_NOW + 5)
+    second = asks_again(ctx, engine, sources, spool, WORDS, tick=False)
+    page_pass(sources, where=WHERE, question=CANARY[1], at=CTX_NOW + 23); tick_at(ctx, engine, sources, CTX_NOW + 25)
+    assert verdict_of(ctx, made["id"])["ended_at"] == CTX_NOW + 25
+    source_key, message = newest_message(ctx.db, CHAT, "agent")
+    assert (source_key, message["ask"]) == ("declared:" + second["id"], "Second?")
+    assert message_count(ctx, CHAT, "agent") == 2 and standing(ctx.db, CHAT)["id"] == second["id"]
+
+
+def test_a_declared_chats_window_is_closed_by_a_clean_pass_after_its_message(tmp_path):
+    # As for a poll: the question left the pane while it stood, so the same words paged later are asked anew,
+    # though the pass that pages them began before the declaration ended.
+    ctx, engine, sources, spool, made = accepted_chat(tmp_path, "--blocking")
+    at_its_prompt(sources)
+    sources.outputs[ARES] = Output("unchanged", version="v1")
+    page_pass(sources, where=WHERE, question=None, at=CTX_NOW + 6); tick_at(ctx, engine, sources, CTX_NOW + 7)
+    asks_again(ctx, engine, sources, spool, WORDS, tick=False)
+    page_pass(sources, where=WHERE, question=CANARY[1], at=CTX_NOW + 23); tick_at(ctx, engine, sources, CTX_NOW + 25)
+    assert verdict_of(ctx, made["id"])["ended_at"] == CTX_NOW + 25
+    source_key, message = newest_message(ctx.db, CHAT, "agent")
+    assert (message["format"], message["ask"]) == ("pane", CANARY[1]) and message_count(ctx, CHAT, "agent") == 3
+
+
+# The pass's own times: its start, and that to the scanner's whole second.
+
+def test_a_pass_that_straddles_the_end_is_read_by_its_start(tmp_path):
+    # Begun a second before the end and completed at it (`page_pass` completes a pass a second after it began).
+    ctx, engine, sources, spool, made = accepted_ask(tmp_path)
+    paged(ctx, engine, sources, ASK)
+    second = asks_again(ctx, engine, sources, spool, POLL)
+    sources.outputs[ARES] = Output("unchanged", version="v2")
+    page_pass(sources, where=WHERE, question=ASK, at=CTX_NOW + 24); tick_at(ctx, engine, sources, CTX_NOW + 27)
+    assert (sources.state.pass_result.started_at, sources.state.pass_result.completed_at) == (CTX_NOW + 24, CTX_NOW + 25)
+    assert verdict_of(ctx, made["id"])["ended_at"] == CTX_NOW + 25
+    assert get_item(ctx.db, CHAT) is None and open_ids(ctx) == ["ask:" + second["id"]]
+
+
+def test_a_pass_begun_in_the_second_in_which_the_poll_ended_reads_as_begun_before_the_end(tmp_path):
+    # The scanner writes a pass's start to the whole second and the gateway ends a declaration at its own tick's
+    # time: a pass begun 0.4 s after the end reads as begun 0.5 s before it, and its page waits one pass. No
+    # second of grace is given beyond that: a pass of the next second is after the end.
+    ctx, engine, sources, spool, made = accepted_ask(tmp_path)
+    paged(ctx, engine, sources, ASK)
+    asks_again(ctx, engine, sources, spool, POLL, tick=False); tick_at(ctx, engine, sources, CTX_NOW + 25.5)
+    assert verdict_of(ctx, made["id"])["ended_at"] == CTX_NOW + 25.5
+    sources.outputs[ARES] = Output("unchanged", version="v2")
+    page_pass(sources, where=WHERE, question=ASK, at=CTX_NOW + 25.9); tick_at(ctx, engine, sources, CTX_NOW + 27)
+    assert sources.state.pass_result.started_at == CTX_NOW + 25 and message_count(ctx, CHAT, "agent") == 0
+    page_pass(sources, where=WHERE, question=ASK, at=CTX_NOW + 26.2); tick_at(ctx, engine, sources, CTX_NOW + 28)
+    assert sources.state.pass_result.started_at == CTX_NOW + 26 and message_count(ctx, CHAT, "agent") == 1
+
+
+# A poll that its own answer closed, while the evidence that ends its declaration does not come.
+
+HERA_DOWN = {"hera": HostState(False, CTX_NOW, CTX_NOW)}         # hera's last listing failed: no declaration is judged
+
+
+def test_while_heras_listing_fails_an_answered_polls_words_are_passed_over_only_by_a_pass_begun_before_its_answer(tmp_path):
+    ctx, engine, sources, spool, made = accepted_ask(tmp_path)
+    paged(ctx, engine, sources, ASK)                                 # the pass of CTX_NOW + 6
+    answered(ctx, made, CTX_NOW + 8)
+    sources.hosts = dict(HERA_DOWN)
+    tick_at(ctx, engine, sources, CTX_NOW + 9)                       # no evidence is judged: the declaration stands on
+    assert verdict_of(ctx, made["id"])["ended_at"] is None and get_item(ctx.db, CHAT) is None
+    tick_at(ctx, engine, sources, CTX_NOW + 60)                      # the pass from before the answer, however late
+    assert verdict_of(ctx, made["id"])["ended_at"] is None and get_item(ctx.db, CHAT) is None
+    page_pass(sources, where=WHERE, question=ASK, at=CTX_NOW + 100); tick_at(ctx, engine, sources, CTX_NOW + 101)
+    assert verdict_of(ctx, made["id"])["ended_at"] is None           # still not ended, and the new pass is folded:
+    assert message_count(ctx, CHAT, "agent") == 1 and open_ids(ctx) == [CHAT]     # asked anew, after the answer
+
+
+def test_a_pass_begun_at_the_instant_the_poll_stopped_waiting_is_not_before_it(tmp_path):
+    ctx, engine, sources, spool, made = accepted_ask(tmp_path)
+    paged(ctx, engine, sources, ASK)
+    answered(ctx, made, CTX_NOW + 8)
+    sources.hosts = dict(HERA_DOWN)
+    page_pass(sources, where=WHERE, question=ASK, at=CTX_NOW + 8); tick_at(ctx, engine, sources, CTX_NOW + 9)
+    assert verdict_of(ctx, made["id"])["ended_at"] is None and message_count(ctx, CHAT, "agent") == 1
+
+
+def test_a_poll_out_of_its_run_with_no_reason_has_no_time_at_which_it_stopped_and_takes_no_page(tmp_path):
+    # No close of the gateway's leaves an item so; a row written so by hand proves nothing, and its page is folded.
+    ctx, engine, sources, spool, made = accepted_ask(tmp_path)
+    paged(ctx, engine, sources, ASK)
+    item = get_item(ctx.db, "ask:" + made["id"])
+    put_item(ctx.db, {**item, "state": "answered", "stream": None}, CTX_NOW + 8, ctx.tag_key)
+    sources.hosts = dict(HERA_DOWN)
+    tick_at(ctx, engine, sources, CTX_NOW + 9)
+    assert verdict_of(ctx, made["id"])["ended_at"] is None and message_count(ctx, CHAT, "agent") == 1
