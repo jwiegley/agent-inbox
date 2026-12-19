@@ -297,6 +297,7 @@ The file's keys are those of `KEYS` (`gw/config.py`); a key that is not listed i
 | `remote_delivery_proven` | default `false` | a boolean | left out until the design's supervised deliveries pass | no |
 | `asks_model` | default `"off"` | `"off"` or `"jev"` | John's choice (`README`, "State and `gateway.toml`") | no |
 | `pi_idle_send` | default `"send"` | `"send"` or `"hold"` | left out | no |
+| `indicator_on`, `indicator_off` | optional, set together or not at all: with neither nothing is run, and one without the other is refused (CC-220) | each a command's whole argv, a list of 1 to 16 strings, the program first, run with no shell | John's two commands for his clock, `["/Users/johnw/src/scripts/indicator", "1"]` and `["/Users/johnw/src/scripts/indicator", "--off", "1"]` (`README`, "An indicator that follows the Inbox's badge"); the program by its full path, since the LaunchAgent's `PATH` does not hold the directory of John's scripts | no |
 | `address_per_minute` | refused in production: the development gateway's alone | | never written | |
 | `app_repo`, `lan`, `wg` | no keys of the file: they were the native app's, and each is refused as unlisted | | never written | |
 | `ha_host` | one of the notifier's five, set together or not at all | one unicast IPv4 address | `"<HA_addr>"`: Home Assistant's address as hera's nginx sees it, the address the vhost's `/v1/ha/` location allows | an address |

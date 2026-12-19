@@ -1,6 +1,7 @@
 """The item's lifecycle (design §4.7, §5.1, §5.3, §9.8; contracts C1.4, C1.5 and C2.6): the run of the unread stream
-that an item's state puts it in, a change of state with its reason, the return to the stream, Mark read, and the counts
-that sync and the event stream serve.
+that an item's state puts it in, a change of state with its reason, the return to the stream, Mark read, the counts
+that sync and the event stream serve, and the number that a paired page's title and its tab's icon carry, as the
+store's items give it (`inbox_badge`; CC-220), which the gateway's indicator follows.
 
 The gateway decides the stream (C1.1, CC-8), and these are its rules. No function here changes its argument: each
 returns a copy, for the engine and the writes to store. Nothing here assumes that an item which left the stream stays
@@ -12,7 +13,9 @@ from collections.abc import Iterable
 from agent_inbox.clock import ts
 from agent_inbox.sanitize import sanitize, strip_ansi
 from agent_inbox.shape.escapes import closed_escapes, reopened_escapes
-from agent_inbox.vocab import POSITRON_REASONS, REASONS, line, positron_line
+from agent_inbox.shape.pages import LOCAL_ONLY
+from agent_inbox.vocab import (CHAT_UNDER_QUESTION, POSITRON_REASONS, REASONS, TYPED_ANSWER, line,
+                               positron_line)
 
 # C1.4's states, and the three that keep an item in its run of the unread stream. `refused` stays in its run only
 # while its question is open (`stream_of`).
@@ -187,3 +190,67 @@ def counts(items: Iterable[dict], unreachable: set[str]) -> dict:
             badge += 1
     return {"unread": runs["blocking"] + runs["rest"], **runs, **groups, "badge": badge, "check": check,
             "unreachable": dict(sorted(away.items()))}
+
+
+def inbox_row(item: dict) -> bool:
+    """Whether `item` is one that the paired page's Inbox lists: the page's own rule of what is a row, mirrored here
+    (web/src/core/stream/model.ts, `arrange` and its `rowOfTheInbox`; CC-220, John's J242 of 2026-12-19). The page
+    decides its rows by itself, from the items that hera serves; this is hera's copy of that rule, for the one number
+    she needs of it (`inbox_badge`), and it changes whenever the page's does. An item is a row when all of these
+    hold:
+
+    - it is in the stream: its stored `stream` is not None (C1.1);
+    - no conductor and no steward asks or says it (J125, J131): its `asker.conductor` and its `asker.steward` are
+      both None. This is the page's `said`, by the asker ALONE, and not `said` above, which also takes a source of
+      SAID_SOURCES: the page reads no source, so an item of a steward's source that named no steward would be a
+      row there, and is one here;
+    - it is not the director's word that a Pi session's goal draft could not be verified (J148): a chat whose `ask`
+      holds the director's fixed words (`shape.pages.LOCAL_ONLY`), found anywhere in it, as the page finds them;
+    - and John can do something with it here (J123, J189, CC-170), which is any one of: it stands among the notices,
+      an item of any kind but `poll`, `yesno` and `chat` (_GROUPS), which is told to him whatever it offers; it has
+      no `marks.needs_pane`; its mark is `vocab.TYPED_ANSWER`, a session's own question that only his words answer;
+      or it is a chat whose mark is `vocab.CHAT_UNDER_QUESTION`, which stays the row it was while its session
+      stands in a question. Every other item that needs its terminal is no row.
+
+    The host is not asked: an item on a host that the catalog marks unreachable is no row of its own on the page,
+    which gathers it under its host's row, and the page's number counts the gathered items with the rows
+    (`StreamView.listed`). So such an item is counted here like any other, where C2.6's `badge` leaves it out."""
+    if item["stream"] is None:
+        return False
+    asker, needs = item["asker"], item["marks"]["needs_pane"]
+    if asker["conductor"] is not None or asker["steward"] is not None:
+        return False
+    if item["kind"] == "chat" and LOCAL_ONLY in (item["ask"] or ""):
+        return False
+    return (_GROUPS.get(item["kind"], "notices") == "notices" or needs is None or needs == TYPED_ANSWER
+            or (item["kind"] == "chat" and needs == CHAT_UNDER_QUESTION))
+
+
+def inbox_badge(items: Iterable[dict]) -> int:
+    """The number that a paired page's title and its tab's icon would carry over `items` (web/src/core/app/nav.ts,
+    `carried` and `listedCarried`; J126, J228): how many of them the Inbox lists (`inbox_row`), those gathered under
+    an unreachable host's row among them. It is not C2.6's `badge`, the blocking and time-sensitive rows on
+    reachable hosts, nor its `unread`, which counts the items that only a terminal answers and that are no rows
+    (J123). The gateway's indicator is lit while it is above 0 (`indicator.Indicator`; CC-220).
+
+    It is the page's number as the STORE gives it, so it leaves out what only a page knows, each of which takes a
+    row off one page for a moment and none of which hera can read:
+
+    - a press whose calls are still out: the page lists no row of an item it is sending (`local.sending`), none
+      whose answer waits in its outbox (J100), and none of a chat that a press on the fleet's summary is writing to
+      (`local.quiet`; J198). Each ends in a write that hera takes, which moves the item's `stream`, or in the row
+      back on the page;
+    - a row that the list keeps off until a Positron item's text is in hand (`keepsOff`; CC-217), 1.5 to 3 s;
+    - a review whose one button is Submit answers, which the page submits for him and does not list
+      (web/src/core/stream/submits.ts, `submitOnly`). It is left out on purpose, and no rule here stands in for
+      it: hera takes such a review herself in the write that would have stored it open, so that it is never in the
+      stream at all (`executors.ownsubmit`), and one that IS in the stream is one that her own submit did not take
+      or could not deliver: its answer came to nothing, it was tried already as it reads, or the switches refuse
+      an answer. The page lists that one too, by the answer on it (`cameBack`) or once its own submit is refused
+      (`unsubmitted`), which is the page's own memory and no field of the item; until then the page's number is
+      one under this one for the moment of its try. Counting it errs towards a light that is lit while a question
+      waits, which is the side to err on.
+
+    So this number and a page's can differ for the seconds of a press, and agree again at its end; whether either
+    is above 0 can differ only while the one row left is in such a moment."""
+    return sum(1 for item in items if inbox_row(item))

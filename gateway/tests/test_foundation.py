@@ -418,9 +418,11 @@ def test_config_takes_every_key_it_lists(tmp_path):
                          'positron_hosts = []\nfactor = "localauth"\nfactor_helper_sha256 = "' + "a" * 64 + '"\n'
                          'conductor_dir = "~/c"\nagent_deck = "agent-deck"\n'
                          'agent_mail = "agent-mail"\nremote_delivery_proven = false\nasks_model = "off"\n'
-                         'pi_idle_send = "hold"\n')
+                         'pi_idle_send = "hold"\nindicator_on = ["/opt/light", "1"]\n'
+                         'indicator_off = ["/opt/light", "--off", "1"]\n')
     config = load_config("prod", state_dir=tmp_path)
     assert (config.factor_helper_sha256, config.pi_idle_send) == ("a" * 64, "hold")
+    assert (config.indicator.on, config.indicator.off) == (("/opt/light", "1"), ("/opt/light", "--off", "1"))  # CC-220
     keys = set(tomllib.loads((tmp_path / "gateway.toml").read_text()))
     # every key the configuration lists, `agent_mail` among them, and no other, but the notifier's, which are whole or
     # absent together and have their own tests below (C7.6), and web push's `push_contact`, which has its in

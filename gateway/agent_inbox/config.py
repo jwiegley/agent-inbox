@@ -1,6 +1,7 @@
 """Configuration and paths: `gateway.toml`, the state directory (C0.1, C4.6), the web mode's
 keys (C0.7), the tag key, the notifier's configuration with its webhook's address (C7.6), web push's, `push_contact`
-with the VAPID key (C7.10), and the limit by address, which development's file alone may set (C3.1, C4.6)."""
+with the VAPID key (C7.10), the limit by address, which development's file alone may set (C3.1, C4.6), and the
+indicator's two commands (CC-220)."""
 import base64
 import ipaddress
 import os
@@ -88,12 +89,23 @@ _VAPID_KEY = re.compile(r"[A-Za-z0-9_-]{43}")
 # is a fifth of the rate (`limits.AddressLimiter.of`).
 ADDRESS_PER_MINUTE = 1200
 ADDRESS_PER_MINUTE_RANGE = (60, 6000)
+# The indicator's configuration (CC-220; John's J242 of 2026-12-19): the two keys that are set together or not at
+# all, in the order in which a missing one is named. `indicator_on` is the command that the gateway runs when the
+# Inbox comes to list something, and `indicator_off` the one it runs when the Inbox lists nothing more
+# (`indicator.Indicator`). Each is the command's whole argv, a list of 1 to INDICATOR_ARGS_MOST texts, the program
+# first: none of them empty, none longer than INDICATOR_ARG_MOST characters, and none with a NUL, which no argv can
+# carry. It is run as it stands, with no shell, so no word of it is expanded, split or looked up but the program,
+# which the gateway's own PATH finds where it is no path.
+INDICATOR_KEYS = ("indicator_on", "indicator_off")
+INDICATOR_ARGS_MOST = 16
+INDICATOR_ARG_MOST = 1024
 # The keys that gateway.toml may hold, each a row of the README's table. Any other is refused by its name, so that a
 # misspelt key, `positron_host` for `positron_hosts`, fails closed rather than leaving its setting at the default (the
 # coordinator's ruling on the whole-branch review's triage).
 KEYS = frozenset({"name", "port", "tz", "positron_hosts", "factor", HELPER_SHA256_KEY, "conductor_dir",
                   "agent_deck", "agent_mail", "remote_delivery_proven", *HA_KEYS, *HA_OPTIONS,
-                  "listen", *WEB_KEYS, "push_contact", "address_per_minute", "asks_model", "pi_idle_send"})
+                  "listen", *WEB_KEYS, "push_contact", "address_per_minute", "asks_model", "pi_idle_send",
+                  *INDICATOR_KEYS})
 # `asks_model`'s values (the contracts' C1.8, rule 11): `off`, the fixed rule alone, and `jev`, a model's reading
 # of a chat's newest agent turn through OpenRouter (`asksmodel`). The development gateway is always `off`.
 ASKS_MODELS = ("off", "jev")
@@ -191,6 +203,14 @@ class HaConfig:
 
 
 @dataclass(frozen=True)
+class IndicatorConfig:
+    """The indicator's configuration (CC-220): gateway.toml's `indicator_on` and `indicator_off`, each a command's
+    argv as written, the program first."""
+    on: tuple[str, ...]  # run when the Inbox comes to list something
+    off: tuple[str, ...]  # run when it lists nothing more
+
+
+@dataclass(frozen=True)
 class Webhook:
     """The webhook's address in its parts (C7.6). The path holds the webhook's id, a bearer secret, so the `repr`
     leaves it out: what a log line or a traceback shows of a Webhook is its scheme, host and port."""
@@ -225,6 +245,8 @@ class Config(StatePaths):
     # gateway.toml says otherwise, and always `off` in development, whatever its file says
     asks_model: str = "off"
     pi_idle_send: str = "send"  # one of PI_IDLE_SENDS (C8.17)
+    # The indicator's two commands, whole (CC-220); None with neither key: nothing is then run, and no loop made
+    indicator: IndicatorConfig | None = None
 
 
 def _setting(raw: dict, key: str, kind: type, default):
@@ -438,6 +460,33 @@ def _pi_idle_send(raw: dict) -> str:
     return value
 
 
+def _indicator_argv(raw: dict, key: str) -> tuple[str, ...]:
+    """The argv that `key` holds, in its form (INDICATOR_KEYS): a ValueError says the form and never the value."""
+    value = raw[key]
+    if not (isinstance(value, list) and 1 <= len(value) <= INDICATOR_ARGS_MOST
+            and all(isinstance(word, str) and 0 < len(word) <= INDICATOR_ARG_MOST and "\0" not in word
+                    for word in value)):
+        raise ValueError(f"gateway.toml: {key} must be a command as a list of 1 to {INDICATOR_ARGS_MOST} strings, "
+                         "the program first, none of them empty")
+    return tuple(value)
+
+
+def _indicator(raw: dict) -> IndicatorConfig | None:
+    """The indicator's configuration, whole or absent (CC-220): None with neither of INDICATOR_KEYS, and the
+    indicator is then off; with one of them the other is required, named in the refusal with the one that is there,
+    so that a light that could be lit and never put out, or the reverse, never runs; and each is held to its form
+    (`_indicator_argv`). Nothing of either command is looked for or run here: a program that is not there is the
+    indicator's to find, and to log, when it runs it. Both environments take the keys: the development gateway
+    runs whatever its own file names, over its fixture fleet's items."""
+    on, off = INDICATOR_KEYS
+    if on not in raw and off not in raw:
+        return None
+    for key, other in ((on, off), (off, on)):
+        if key not in raw:
+            raise ValueError(f"gateway.toml: {key} is required with {other}")
+    return IndicatorConfig(on=_indicator_argv(raw, on), off=_indicator_argv(raw, off))
+
+
 def load_config(env: str = "prod", state_dir: Path | None = None) -> Config:
     """Read `gateway.toml` from the state directory (the environment's own unless one is given).
     A key that is not listed (`KEYS`), named in the refusal, and a value that is missing where required, of the wrong
@@ -448,7 +497,8 @@ def load_config(env: str = "prod", state_dir: Path | None = None) -> Config:
     `listen`, where the file holds it, must be `loopback`, the one listener there is (C0.1); any other value, one
     of another type among them, is a ValueError. The web mode's keys are read after it (`_web_mode`); `push_contact`
     after them (`_push_contact`); `address_per_minute` after it, which development alone takes
-    (`_address_per_minute`); and `asks_model`, which development reads and never takes (`_asks_model`)."""
+    (`_address_per_minute`); and `asks_model`, which development reads and never takes (`_asks_model`). The
+    indicator's two keys are whole or absent, as the notifier's are (`_indicator`; CC-220)."""
     paths = StatePaths.of(env, state_dir)
     state_dir = paths.state_dir
     with open(paths.config_path, "rb") as f:
@@ -505,6 +555,7 @@ def load_config(env: str = "prod", state_dir: Path | None = None) -> Config:
         address_per_minute=address_per_minute,
         asks_model=asks_model,
         pi_idle_send=_pi_idle_send(raw),
+        indicator=_indicator(raw),
     )
 
 

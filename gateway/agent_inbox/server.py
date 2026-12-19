@@ -58,7 +58,8 @@ conductor route's replies, settles the steward answers and John's discussion mes
 scheduler of each (ruling F-10); the catalog's three cadences; the fleet collector's two reads of agent-mail; the
 holds; the reader of the Pi and the Claude sessions' own files (`readers.pinative.PiNative.run`, C8.13, C8.14); the
 notifier's step, where there is a notifier; the answer intake's look at what its tasks left (`api.ha.run`),
-where gateway.toml holds Home Assistant's keys; the pending devices every minute;
+where gateway.toml holds Home Assistant's keys; the indicator's readings, where it holds the indicator's two
+(`indicator.Indicator.run`; CC-220); the pending devices every minute;
 compaction and pruning every hour; and the listener's retry. It stops on SIGTERM, or SIGINT at a terminal: it stops
 listening first, ending the event streams at once (`end_streams_at_shutdown`), and gives a request still at work
 `api.app.SHUTDOWN_TIMEOUT_S` before it is cancelled; then it gives the loops WIND_DOWN_S to end, the holds' appliers at
@@ -93,6 +94,7 @@ from agent_inbox.executors.discussion import delivery
 from agent_inbox.fleet import FleetCollector
 from agent_inbox.health import Health, Notices
 from agent_inbox.holds import Holds
+from agent_inbox.indicator import Indicator
 from agent_inbox.redelivery import Redelivery
 from agent_inbox.launch import data_dir
 from agent_inbox.limits import AddressLimiter, Switches
@@ -687,7 +689,9 @@ def _loops(ctx: Context, stop: asyncio.Event, listeners: Listeners) -> dict[str,
     context has one (`readers.pinative.PiNative.run`, C8.13, C8.14); the
     notifier's step, where the context has a notifier (`Notifier.run`); the answer intake's look at what its tasks
     left, every `api.ha.LOOK_S` (`api.ha.run`), only where gateway.toml holds Home Assistant's keys, a notifier of
-    web push alone having no intake; every minute the pending devices past their 10 minutes (C6.3);
+    web push alone having no intake; the indicator's, a reading every `indicator.STEP_S` and the command that it
+    makes due, only where gateway.toml holds the indicator's two keys (`indicator.Indicator.run`; CC-220); every
+    minute the pending devices past their 10 minutes (C6.3);
     every hour the log's compaction (C2.5) and
     the store's pruning (§12.9); and every LISTEN_RETRY_S the listener of `listeners`, where its address could not be
     bound, tried again (`_rebind`)."""
@@ -741,6 +745,8 @@ def _loops(ctx: Context, stop: asyncio.Event, listeners: Listeners) -> dict[str,
         loops["notifier"] = ctx.notifier.run(stop)
     if ctx.cfg.ha is not None:
         loops["ha"] = ha.run(ctx, stop)
+    if ctx.cfg.indicator is not None:  # CC-220: with neither key of gateway.toml there is no loop, and nothing runs
+        loops["indicator"] = Indicator(ctx).run(stop)
     return loops
 
 

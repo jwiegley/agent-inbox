@@ -70,10 +70,14 @@ Each gateway keeps its state in a directory of mode 0700: `~/.local/share/agent-
 | `address_per_minute` | 1200 | the development gateway's alone: the requests a minute that one client address has before authentication (below, "Limits"), a whole number from 60 to 6,000, with bursts of a fifth of it in whole requests. A value of another type or out of the range is refused, `gateway.toml: address_per_minute must be a whole number from 60 to 6000`. Production refuses the key itself, whatever it holds, `gateway.toml: address_per_minute is the development gateway's alone`, and its limit is 1,200 a minute with bursts of 240. The web client's end-to-end run writes 3,000 into its own gateway's file, since every request of a run comes from one address |
 | `asks_model` | `"off"` | whether a model reads the newest agent turn of a judged chat, to say whether it asks John a question that needs his own written answer (below, "The Inbox page holds only what is current"): `"off"`, the fixed rule alone, or `"jev"`, TypeSafe's Jev through OpenRouter, with the key that Pi keeps under `openrouter-j`. Any other value is refused, `gateway.toml: asks_model must be "off" or "jev"`. Its bar was set from the live chats of 2026-11-28 to 2026-12-01. The development gateway is always `"off"`, whatever the file says, and a Positron item's turn is never sent |
 | `pi_idle_send` | `"send"` | what the gateway does where a chat message that it typed into a Pi session stands behind that session's idle dialog (`Session idle for ...; Enter send`; below, "A chat message, carried by the gateway itself"): `"send"`, one Enter, the dialog's plain send, or `"hold"`, no key, the message then reading `Held: input may have landed; check the session`. Any other value is refused, `gateway.toml: pi_idle_send must be "send" or "hold"` |
+| `indicator_on` | none | optional, with `indicator_off` or not at all: the command that lights an indicator outside the page while the Inbox lists something (below, "An indicator that follows the Inbox's badge"). The command's whole argv as a list of 1 to 16 strings, the program first, none of them empty; it is run as written, with no shell |
+| `indicator_off` | none | optional, with `indicator_on` or not at all: the command that puts the indicator out once the Inbox lists nothing, in the same form |
 
 The seven `ha_` keys are for notifications through Home Assistant. The first five are the notifier's configuration, and they are set together or not at all. With none of the seven, the notifier is off. With some of the five and not all, with one of the two options and not the five, or with a value out of its form, `gateway.toml` is refused as it is for a key it does not list, and the line names the key: a half-written configuration never runs. The webhook's address is not a key, since the id in it is a secret: the section "Notifications through Home Assistant" says where it goes.
 
 `push_contact` is web push's one key (below, "Web push"). Its value is `mailto:<name>@<host>` or an `https://` address, in printable ASCII with no space, and one out of that form is refused by a line that says the form and never the value, which is an address of John's. The VAPID key that goes with it is no key of `gateway.toml`, as the webhook's address is none: "Web push" says where it goes.
+
+`indicator_on` and `indicator_off` are the indicator's two keys (below, "An indicator that follows the Inbox's badge"). They are set together or not at all: with neither, nothing is run; with one and not the other, `gateway.toml` is refused, `gateway.toml: indicator_off is required with indicator_on`, or the reverse, so that a light that could be lit and never put out never runs. A value out of its form is refused by its key's name, `gateway.toml: indicator_on must be a command as a list of 1 to 16 strings, the program first, none of them empty`: a single string is no list, a word is at most 1,024 characters, and none holds a NUL.
 
 The smallest file is an empty one, the development gateway's (below, "The web mode in development"). Production's, behind hera's own nginx (below, "The web mode"), names no address of hera's, since its one listener is 127.0.0.1, and no forwarder, since hera's nginx is the one proxy. One of its two placeholders stands for what the packaging supplies, the store path of the built bundle; the other, web push's contact, is John's to choose, and its line is left out where web push is not wanted (below, "Web push"). As written here the file is refused, a placeholder being no value of its key's form:
 
@@ -397,6 +401,48 @@ Web push is a second carrier of the same decisions (the web app's design, sectio
 **A new key** ends every subscription. A push service takes a message for a subscription from the key it was made under alone, so a start under another key removes them all, each recorded as a `push-unsubscribe` whose reason is `key`, and each browser, reading another public key than the one it subscribed under, subscribes again at its next open. So `vapid new` is run once and its key kept; to replace the item, the keychain command takes `-U`, written before `-w`.
 
 **Turning it off.** Remove `push_contact` from `gateway.toml` and restart the gateway. Web push then sends nothing, a browser's calls answer 409 `push_off`, but for the removal of its own subscription, which is never refused, and `notifier.push` reads `{"state": "off", "devices": 0}`; Home Assistant's path goes on as it was. That start clears an open `Web push down` notice, since nothing is down while nothing is sent. The subscriptions stay in the store, unused, each with the outage it was in, and serve again once `push_contact` is back under the same key. If Home Assistant kept the notifier on meanwhile, what was queued for the browsers is still queued then, and `Web push down` is raised again, as a new notice, if every browser's push service still refuses; if web push was the one carrier, that start is a turning on, which drops what was queued, and nothing is down until messages fail anew. The keychain item may stay, since nothing reads it without the key of `gateway.toml`. For one browser alone, the control in its Settings is enough.
+
+## An indicator that follows the Inbox's badge
+
+John's word of 2026-12-19 (J242; the contracts' CC-220): "I have an AWTRIX-NG clock that I can talk to using my script /Users/johnw/src/scripts/indicator. I want you to flag indicator 1 if there are outstanding unread items in the agent-inbox (i.e., if there would be a badge showing in my browser), and then turn off the indicator once they are all answered."
+
+The gateway knows nothing of the clock. It runs one command when the Inbox comes to list something and another when it lists nothing more, and `gateway.toml` names the two. John's own:
+
+```toml
+indicator_on = ["/Users/johnw/src/scripts/indicator", "1"]
+indicator_off = ["/Users/johnw/src/scripts/indicator", "--off", "1"]
+```
+
+Each is the command's whole argv, run as written with no shell: no word of it is split or expanded, and the program is named by its full path, since the LaunchAgent's `PATH` does not hold the directory of John's scripts. With neither key there is no indicator, no loop for it, and nothing is run. Both environments take the keys: a development gateway runs whatever its own file names, over its fixture fleet's items, so its file names John's script only where a light from fixtures is wanted.
+
+**What lights it.** The indicator is lit while a paired browser's title and tab icon would carry a number, and dark while they would carry none. That number is the rows the Inbox lists, with the items gathered under an unreachable host's row (`lifecycle.inbox_badge`, the gateway's copy of the page's own rule, `rowOfTheInbox` of `web/src/core/stream/model.ts`). An item counts when it is in the stream and:
+
+- no conductor and no steward asks or says it;
+- it is not the director's word that a goal draft could not be verified;
+- and John can do something with it in the Inbox: it is a notice, or an item of any kind but a question and a chat; or nothing marks it for its terminal; or it is a session's question that takes a typed answer (`A typed answer: answer at the terminal`); or it is a chat marked only while its session stands in a question.
+
+A question or a chat that only its terminal answers lights nothing, as it is no row. It is not the app badge's number (C2.6's `badge`, the blocking and time-sensitive rows on reachable hosts) and not `unread`.
+
+The number is counted from the store, so it leaves out what only a page knows: a row that a page has taken off its list while a press's calls are out, an answer waiting in a page's outbox, a row kept off for the second or two until a Positron item's text is in hand, and a review that a page submits by itself. Each lasts the moment of a press, and ends in a write that moves the item or in the row back on the page. The gateway submits such a review itself before it is ever in the stream ("A call of several questions, answered a question at a time"), so one that is in the stream is one left to John, and it is counted.
+
+**When the commands run** (`gateway/agent_inbox/indicator.py`). A loop of its own reads the store every 5 s; the engine's tick never waits on a command.
+
+| When | What runs |
+|---|---|
+| at the start | the command of the state that stands, lit or dark, at once: a stop may have left the light either way |
+| a change | the other command, once two readings in a row, 5 s apart, agree on the change: a row that leaves as another arrives does not flash the light |
+| every 15 minutes | the command of the state that stands, again, since the clock forgets its indicators when it restarts |
+| after a command that failed | the command of what is wanted then, 30 s later, then 1, 2, 4 and 8 minutes after each further failure, and every 10 minutes from then on. A change that held meanwhile is sent at once, and the retry sends the newest state, never the one that failed for its own sake |
+
+A command has failed when it exits other than 0, runs past 10 s, or cannot be started. John's script gives its own call 5 s.
+
+**In `gateway.log`**, with no word of any item and nothing of the command but its program, which the runner logs by its length and SHA-256 (`run.done`, `run.timeout`, `run.unstarted`):
+
+- `indicator.set`, a command that exited 0, with `state`, `on` or `off`, and `why`: `start`, `change` or `retry`. A 15-minute re-send that exits 0 writes no line but the runner's.
+- `indicator.failed`, with `state`, the exit `code` (null for a timeout and for a program not started), `timed_out`, and `retry_s`, the seconds until the next try.
+- `indicator.step_failed`, with the error's class: a reading that could not be taken. The loop goes on.
+
+**Turning it off.** Remove both keys and restart the gateway. Nothing then runs, and the light stays as the last command left it: `indicator --off 1` at a prompt puts it out.
 
 ## The Inbox page holds only what is current
 
