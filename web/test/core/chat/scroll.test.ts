@@ -984,13 +984,35 @@ describe("the pointer at rest (CC-213)", () => {
     const list = listAtEnd();
     expect(list.holds).toBe(false);                                  // no pointer rests on it
     list.rests(true);
-    expect(list.holds).toBe(false);                                  // the opening is his own, and fresh
+    expect(list.holds).toBe(true);                                   // opening positions once; an unrelated layout is held
+    list.his();
+    expect(list.holds).toBe(false);                                  // his explicit act is fresh
     await clock.advance(HIS_MS - 1);
     expect(list.holds).toBe(false);
     await clock.advance(1);
     expect(list.holds).toBe(true);
     list.rests(false);
     expect(list.holds).toBe(false);
+  });
+
+  it("openingDoesNotCancelOrExtendAnEarlierExplicitAct", async () => {
+    const list = new ChatList(clock.now);
+    list.rests(true);
+    list.his();
+    await clock.advance(HIS_MS - 10);
+    list.open(at(0));
+    expect(list.holds).toBe(false);
+    await clock.advance(9);
+    expect(list.holds).toBe(false);
+    await clock.advance(1);
+    expect(list.holds).toBe(true);
+  });
+
+  it("anUnrelatedQuestionNeverMovesTheListUnderARestingPointerImmediatelyAfterOpening", () => {
+    const list = listAtEnd();
+    list.rests(true);
+    expect(list.laidOut(at(1400, 2000, 460))).toBeNull();
+    expect([list.standsAtEnd, list.owes]).toEqual([true, true]);
   });
 
   // The three things hera brings to a list at its end, each under a mouse at
@@ -1092,16 +1114,15 @@ describe("the pointer at rest (CC-213)", () => {
     expect(list.owes).toBe(true);
   });
 
-  // The chat's opening is his own too: what is drawn in his own time after it is followed under a mouse that the chat came under.
-  it("theChatsOpeningIsHisOwnUnderAPointerAtRest", async () => {
+  // An empty opening positions its first entries once, but does not grant unrelated changes a grace window.
+  it("anEmptyOpeningPositionsItsFirstEntriesButHoldsLaterChanges", async () => {
     const list = new ChatList(clock.now);
     list.rests(true);
     expect(list.open(at(0, 0, 600, 0))).toBeNull();
     await clock.advance(HIS_MS - 1);
     expect(list.laidOut(at(0))).toEqual({ type: "end" });            // its entries are drawn
     list.applied(1400, at(1400));
-    await clock.advance(1);
-    expect(list.laidOut(at(1400, 2000, 460))).toBeNull();            // a question pinned later is hera's
+    expect(list.laidOut(at(1400, 2000, 460))).toBeNull();            // an unrelated question, still within opening's old window
     expect(list.owes).toBe(true);
   });
 

@@ -368,16 +368,21 @@ test("aPanelComesAtOnceWhereTheMouseRestsFarFromItsGround", async ({ fresh }, in
   test.setTimeout(RESTS_TEST_MS);
   const { page, stage, poll } = await inTheChat(fresh);
   try {
-    const lists = await box(page.getByTestId("chat-list"));
+    const list = page.getByTestId("chat-list");
+    const initial = await list.evaluate((el) => ({ content: el.scrollHeight, visible: el.clientHeight }));
+    expect(initial.content, "the short chat fits before the panel").toBeLessThanOrEqual(initial.visible);
+    const lists = await box(list);
     const high = { x: lists.x + lists.width / 2, y: lists.y + FROM_THE_TOP_PX };
     await page.mouse.move(high.x, high.y);
     const stood = await under(page, high);
+    expect(await page.evaluate(({ x, y }) => !!document.elementFromPoint(x, y)?.closest('[data-testid="message"]'), high),
+      "a message is under the pointer").toBe(true);
     stage.say([poll(false)]);
     await stage.sync();
     await rests(page, high);
     stage.give();
     await expect(pinnedOf(page, POLL), "the panel, with the mouse at rest far over it").toBeVisible({ timeout: ACT_WAIT_MS });
-    expect(await under(page, high), "what stands under the mouse, which a chat away from its end keeps where it is").toEqual(stood);
+    expect(await under(page, high), "what stands under the mouse after the panel arrives").toEqual(stood);
   } finally {
     await stage.end();
   }

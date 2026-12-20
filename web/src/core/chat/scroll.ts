@@ -21,8 +21,8 @@
 // brought there by the first layout that the pointer no longer holds, which
 // the screen makes as the pointer leaves the list. A move of the pointer
 // within the list ends nothing, as on the bottom's ground. What is his own
-// is never held: his act and the chat's opening, each of which goes to the
-// end at once; whatever changes in the HIS_MS after either, after a key of
+// is never held: his act and the chat's initial placement each go to the
+// end at once; whatever changes in the HIS_MS after his act, after a key of
 // his, or after a drawing in which a write of his is on its way or has just
 // ended (`his`), which is the page's own work between his act and its
 // drawing; and his scroll, which is judged as ever. A finger is no pointer
@@ -250,7 +250,9 @@ export class ChatList {
   #bound: number | null = null;
   // A mouse rests on the list, as the screen last said.
   #rests = false;
-  // When John last did something that is no scroll: his act, the chat's opening, and what the screen says is his own (`his`); none before the first.
+  // An empty opening has not yet placed its first drawn entries.
+  #initialPosition = false;
+  // When John last did something that is no scroll: his act or what the screen says is his own (`his`); none before the first.
   #hisAt: number | null = null;
   // A layout was judged under a pointer at rest since the screen's last move: only then is an end owed.
   #held = false;
@@ -327,10 +329,10 @@ export class ChatList {
   // move to the end is answered while the measure lists an entry, null while
   // it lists none: the list stands at its end from here on either way, so
   // one whose entries are drawn later goes there once they are, by `laidOut`.
-  // The screen calls this when the list is first drawn listed. The opening
-  // is his own, as an act is (`his`).
+  // The screen calls this when the list is first drawn listed. The initial
+  // positioning is his own; a later unrelated layout is not part of that act.
   open(measure: Measure): Move | null {
-    this.#hisAt = this.#now();
+    this.#initialPosition = measure.listed === 0;
     const move = this.#scroll.opened();
     this.#last = { ...measure };
     this.#bound = null;
@@ -453,12 +455,14 @@ export class ChatList {
   laidOut(measure: Measure): Move | null {
     const old = this.#last ?? measure;
     const scrolls = this.johnScrolls;
+    const initial = this.#initialPosition && measure.listed > 0;
+    if (initial) this.#initialPosition = false;
     const move = this.#scroll.measured(old, measure, scrolls);
     if (!scrolls && boundBy(old, measure)) this.#bound = measure.offset;
     else if (measure.offset !== this.#bound) this.#bound = null;
     this.#last = { ...measure };
     if (scrolls) return move;
-    if (this.holds) {
+    if (this.holds && !initial) {
       this.#held = true;
       return null;
     }
