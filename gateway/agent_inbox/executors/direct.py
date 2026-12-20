@@ -114,7 +114,12 @@ async def send(ctx, session, item: dict, answer: dict) -> dict:
     the editor's whole one (its `form`, with the bridge's `opening`), or a tap on one option of a question that
     one tap answers (`bridge.one_tap`), which goes as the editor's whole answer of that one choice (CC-222;
     `bridge.tapped`). It is bound to the item it was given on (`display_digest`): nothing is sent unless the
-    session's live record, the owner's own description and the stored item still agree with it."""
+    session's live record, the owner's own description and the stored item still agree with it.
+
+    The gateway's own answer, Auto-approve's (`executors.ownsubmit`; CC-222, John's J246), goes by this same path
+    as a tap, under the pseudo device `receipts.GATEWAY_DEVICE`. Of it the recheck before the attempt asks the
+    write switches alone, no device having given it (`Holds.write_refusal`; the coordinator's ruling of 2026-12-20);
+    every other check here stands for it as for a device's answer."""
     item_id = item['id']
     direct = item.get('direct')
     form = answer.get('form')

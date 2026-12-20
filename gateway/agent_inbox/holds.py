@@ -73,7 +73,7 @@ from agent_inbox.lifecycle import close, reopen, stream_of
 from agent_inbox.logrule import log_event
 from agent_inbox.model import broker_owned
 from agent_inbox.pairing import roster
-from agent_inbox.receipts import holds_answer, new_receipt, record_receipt, with_receipt
+from agent_inbox.receipts import GATEWAY_DEVICE, holds_answer, new_receipt, record_receipt, with_receipt
 from agent_inbox.shape import escapes
 from agent_inbox.store import append_event, get_item, head_seq, items_by_ids, put_item, txn
 from agent_inbox.vocab import RECEIPTS, GatewayError, already_answered_line
@@ -380,8 +380,13 @@ class Holds:
         return None
 
     def write_refusal(self, device_id: str, now: float) -> str | None:
-        """Recheck the roster and global switches after any wait before dispatch."""
-        if self._revoked(device_id):
+        """Recheck the roster and global switches after any wait before dispatch: `revoked` for a device that the
+        roster no longer holds active, an id that it holds no device under among them (`_revoked`); `not_sent`
+        while the kill switch or the breaker stands. The gateway's own answer, Auto-approve's (C8.22), is written
+        under the pseudo device `receipts.GATEWAY_DEVICE`, which is no device of the roster and the id of no
+        device's request: no device gave it, so none can have been revoked since, and the switches alone are asked
+        of it (CC-222; the coordinator's ruling of 2026-12-20 on J246). Every other id meets both, as before."""
+        if device_id != GATEWAY_DEVICE and self._revoked(device_id):
             return "revoked"
         return "not_sent" if self._switched_off(now) else None
 

@@ -37,7 +37,11 @@ his three seconds to take a tap back; this is no tap, no device is there to offe
 the review submits had its own hold when he made it. The audit keeps the acceptance as `own-submit`, and the
 executor's own `native-answer` records, the `calling` one and its outcome, all under the gateway's pseudo device
 (`receipts.GATEWAY_DEVICE`), which is no device of the roster and has no row of `answers`. The switches are asked
-as the answer call asks them (`api.writes._check_switches`), so nothing is typed while answers are off.
+as the answer call asks them (`api.writes._check_switches`), so nothing is typed while answers are off. A question of
+Pi's question bridge is answered through the bridge (`executors.direct.send`), as a device's tap on its option is,
+bound to the item as it was taken (its display digest, which `dispatch` hands on); the recheck there before the
+answer is sent asks the write switches alone of the pseudo device, which no device's roster row or request can name
+(`Holds.write_refusal`; CC-222, the coordinator's ruling of 2026-12-20 on John's J246).
 
 **Once.** The answer that came to nothing is the first guard against a second try: every try that fails leaves
 one on the item. A second guard stands beside it, whatever the item's answer says: what was tried is kept in the
@@ -72,6 +76,11 @@ so that the History lists what went through.
   writes files: that one is John's, whatever its labels and its level; and never a tab of pi-goal-x's
   questionnaire nor its task list's confirmation (C8.29), by the head of the call's id: a draft's answers are
   his own, and Confirm replaces the plan of a goal that then goes on by itself;
+- a question of Pi's question bridge (`direct`) as any other (John's J246 of 2026-12-20: "Why would the gateway
+  refuse direct-bridge questions? It should not."): one that one tap answers carries its options as the item's
+  own (CC-222), and the rest of this rule reads them. But never one that pi-goal-x's tools ask through the bridge,
+  its draft, its questionnaire or its task list's confirmation (C8.29, by the specification's owner: BRIDGE_TAKEN
+  names the two owners whose questions are taken, pi-ask-user's and pi-warden's), whatever their labels;
 - no form: a call of one question. A step of a call of several is his, and its review is a submit, above;
 - with exactly two options, both enabled, keyed `1` and `2` as the shaper keys them; and not one whose box
   stands at its editor of a typed answer (`options_via`; CC-196), where an option is no selection: a tap there
@@ -115,7 +124,7 @@ from agent_inbox.executors import native
 from agent_inbox.ids import new_uuid
 from agent_inbox.lifecycle import said, stream_of
 from agent_inbox.logrule import log_event
-from agent_inbox.model import SELECT_MANY, display_digest, display_doc
+from agent_inbox.model import SELECT_MANY, broker_owned, display_digest, display_doc
 from agent_inbox.readers import claudenative, codexnative, goaldialogs
 from agent_inbox.receipts import GATEWAY_DEVICE, OWN_BY, as_write, holds_answer, new_receipt
 from agent_inbox.store import get_item, meta_get, meta_set, txn
@@ -151,6 +160,10 @@ DECLINING = ("no", "deny", "reject", "cancel", "hold", "wait", "not yet", "decli
              "defer", "pause", "do not", "don't", "don\u2019t", "refuse", "not now", "stay", "later")
 _LEVELS = ("routine", "risky")  # the levels approved, by name: `protected` is not, nor one this build does not know
 _APPROVE_KEYS = ("1", "2")  # the two options, as the shapers key them
+# The owners of Pi's question bridge (questionbridge.OWNERS) whose questions Auto-approve may take: pi-ask-user's and
+# pi-warden's. pi-goal-x's three, `propose_goal_draft`, `goal_questionnaire` and `set_goal_tasks`, are John's through
+# the bridge as their dialogs are at the terminal (C8.29; CC-222), and an owner this build does not know is no one's.
+BRIDGE_TAKEN = ("ask_user", "warden")
 
 
 def _begins(words: tuple[str, ...]) -> re.Pattern[str]:
@@ -202,6 +215,10 @@ def approve_only(item: dict) -> str | None:
         return None
     if call_id.startswith((goaldialogs.QUEST_CALL, *goaldialogs.TASKS_CALLS)):  # pi-goal-x's dialogs: John's (C8.29)
         return None
+    direct = item.get("direct")
+    if direct is not None and not (isinstance(direct, dict) and isinstance(direct.get("spec"), dict)
+                                   and direct["spec"].get("owner") in BRIDGE_TAKEN):
+        return None  # and pi-goal-x's questions through the bridge, which are his as its dialogs are (C8.29; CC-222)
     if item["kind"] not in _KINDS or item["state"] != "open" or item["form"] is not None:
         return None
     if said(item) or item["risk"]["level"] not in _LEVELS:
@@ -261,9 +278,8 @@ def take(ctx: Context, item: dict, now: float) -> dict | None:
 
     In the caller's transaction, with the write of the item that it returns: the try is kept and the acceptance
     recorded here, AUDIT_OP for a review and APPROVE_OP for an approval, so that they stand or fall with that
-    write. The caller then hands the stored item to `dispatch`, once its transaction is over."""
-    if item.get("direct"):
-        return None
+    write. The caller then hands the stored item to `dispatch`, once its transaction is over. A question of Pi's
+    question bridge is taken by the same rule as any other (CC-222; John's J246): until then none was."""
     key, op = submit_only(item), AUDIT_OP
     if key is None:
         key, op = approve_only(item), APPROVE_OP
@@ -305,8 +321,11 @@ def dispatch(ctx: Context, item: dict) -> None:
     which the context keeps until it ends, as it keeps the task of an answer accepted from a notification
     (`Context.ha_tasks`): a stop waits for it with the loops. From this moment the answer is this process's
     (`native._SENDING`), so that the tick's settle of answers cut off, which may come before the task has begun,
-    passes over it."""
+    passes over it. An answer to a question of Pi's question bridge carries the item's display digest, to which
+    the bridge binds it (`executors.direct.send`; CC-222): the item as the gateway took it."""
     write = as_write(item["answer"])
+    if broker_owned(item):
+        write = {**write, "display_digest": item["display_digest"]}
     answer_id = write["answer_id"]
     native._SENDING[(GATEWAY_DEVICE, answer_id)] = ctx.clock.monotonic()
     task = ctx.drain.carry(_carry(ctx, item["id"], write))
