@@ -43,6 +43,7 @@ import { formDigestDocument } from "../digest";
 import * as L from "../lines";
 import { Cell } from "../observe";
 import { KNOWN, isKnown } from "../wire/enums";
+import { hasUnknownValues } from "../wire/item";
 import type { Escape, FormQuestion, Item } from "../wire/item";
 import { typedRefusal } from "./replyText";
 
@@ -105,6 +106,37 @@ export function fitsDirect(direct: Direct, answers: DirectAnswer[]): boolean {
     const keys = q.options.map((_, n) => String(n + 1)).filter(key => a.choices?.includes(key));
     return keys.length > 0 && keys.length === a.choices.length && keys.every((key, n) => a.choices?.[n] === key);
   });
+}
+
+// Whether one tap answers a question of Pi's question bridge whose specification is `spec` (CC-222; John's J245 of
+// 2026-12-20: "It should only need a click of "Allow once", on a button within the inbox list or the right-side
+// entry."): it asks one question, which has at least one option and takes one of them and nothing else, no typed
+// words, note or skip. It is hera's own rule (the gateway's questionbridge.one_tap), by which she gives the item of
+// such a question its options.
+export function oneTap(spec: Direct["spec"]): boolean {
+  const only = spec.questions.length === 1 ? spec.questions[0] : undefined;
+  return only !== undefined && only.options.length > 0 && !only.allowMultiple && !only.allowFreeform && !only.allowComment && !only.allowSkip;
+}
+
+// Whether `item` is a question of Pi's question bridge that one tap answers, on its row and on its screen: hera gave
+// it its options, by the rule that `oneTap` reads here too. Its row draws them as buttons, as any question's does
+// (stream/rowActions.ts), and its screen is any question's, its answer bar and all, with what the bridge's editor
+// shows over its choices read alone (ui/item/DirectQuestions.tsx, DirectContext). A tap on an option is the
+// answer of one option that any item takes (`AnswerFlow.answer`), and hera delivers it through the bridge. Every
+// other bridge question, and one from a gateway that gives none its options, is answered whole by the editor.
+export function tapsDirect(item: Item): boolean {
+  return item.direct !== undefined && (item.options ?? []).length > 0 && oneTap(item.direct.spec);
+}
+
+// Whether `item`, a copy that a row holds, is a question of Pi's question bridge that one tap answers whose bridge
+// block the copy lacks. Every row's copy lacks it: hera serves the block (`direct`) with the item read whole alone
+// (C3.2; the gateway's model.contextless), and the display digest that a tap binds covers it (C5.1), so the page
+// cannot bind a tap to such a copy. Such a row has its buttons all the same, under every other guard of a device
+// that may act, and a press reads the item whole first and answers that copy (`AnswerFlow.answer`; CC-222). hera
+// gives a bridge question options only where one tap answers it (`oneTap`), which the copy read whole bears out.
+export function readsBridgeFirst(item: Item): boolean {
+  return item.direct === undefined && (item.native.tool_use_id ?? "").startsWith("broker:") && (item.options ?? []).length > 0
+    && !item.withheld && item.marks.needs_pane === null && !hasUnknownValues(item);
 }
 
 export function wholeQuestions(item: Item): readonly FormQuestion[] | null {

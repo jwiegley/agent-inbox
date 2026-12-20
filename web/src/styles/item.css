@@ -230,7 +230,8 @@
   text-align: start;
 }
 
-.direct-questions legend {
+.direct-questions legend,
+.direct-questions .direct-question {
   font-weight: 600;
 }
 

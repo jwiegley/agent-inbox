@@ -126,6 +126,7 @@ import { ItemScreenModel, formPlace } from "../../core/item/screenModel";
 import { wordsLost } from "../../core/item/notDelivered";
 import { typedState } from "../../core/item/replyText";
 import { ConditionSheet as Condition, TextSheet, formWords } from "../../core/item/sheets";
+import { tapsDirect } from "../../core/item/wholeForm";
 import * as L from "../../core/lines";
 import { detailAskedBy } from "../../core/side/detailScreens";
 import { screenOf, sideScreenOf, stateFor } from "../../core/side/screens";
@@ -147,7 +148,7 @@ import { ConditionSheet } from "./ConditionSheet";
 import { Context } from "./Context";
 import { DropConfirm } from "./DropConfirm";
 import { FormReview } from "./FormReview";
-import { DirectQuestions } from "./DirectQuestions";
+import { DirectContext, DirectQuestions } from "./DirectQuestions";
 import { opensWithTheFocus } from "./focusHome";
 import { ItemBar, itemMenu } from "./ItemBar";
 import { flowsNow, watchFit } from "./itemFit";
@@ -1058,7 +1059,13 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   // The panel, pinned under what scrolls or, where the item is one page, the last part of it. The context behind or in
   // front of its button has the pane's own layout, and no page.
   const paged = flow.value && !offered;
-  const direct = screen?.bar.type === "options" ? screen.item.direct : undefined;
+  // A question of Pi's question bridge is answered whole by the bridge's editor (DirectQuestions), its choices, its
+  // words and its Review; but one that one tap answers (`tapsDirect`; CC-222, John's J245) has the screen of any
+  // question, its answer bar of the question's own options and its context, with what the editor shows over its
+  // choices read alone (DirectContext).
+  const bridged = screen?.bar.type === "options" ? screen.item.direct : undefined;
+  const tapped = screen !== null && bridged !== undefined && tapsDirect(screen.item);
+  const direct = tapped ? undefined : bridged;
   const panel = screen === null || direct ? null
     : <Panel screen={screen} armedKey={view?.armedKey ?? null} contextOffered={offered} contextFront={front} busy={holds} collapsed={null} actions={actions} headed flows={paged} kept={kept} field={field} boxes={boxes} />;
   return (
@@ -1087,6 +1094,7 @@ export function ItemScreen(props: ItemScreenProps): VNode {
         {screen !== null && direct && view?.shown && <DirectQuestions key={direct.opening} direct={direct} shown={view.shown}
           busy={holds} holdMs={current?.directHoldMs() ?? 3000} risk={screen.item.risk.level}
           submit={(reviewed, answers) => void current?.submitDirect(reviewed, answers)} />}
+        {screen !== null && tapped && bridged !== undefined && <DirectContext direct={bridged} ask={screen.item.ask} />}
         {/* The review of a form that the model asks itself: every question with what he chose, each answer of his a way back to its question. */}
         {screen !== null && view?.whole != null && view.whole.review !== null && <FormReview rows={view.whole.review} busy={holds} onChange={(question) => void current?.changeAnswer(question)} />}
         {screen !== null && !direct && <Context part="body" screen={screen} keptBar={kept?.bar ?? null} timeZone={timeZone} origin={location.origin} onSession={asker} captureOpen={shownId !== null && captureOf.value === shownId}

@@ -172,7 +172,7 @@
 // every write with C11.1's `device_revoked` line before anything is signed,
 // sends and keeps nothing, and drops every reply that comes back for a call
 // made before.
-import { digestDocument, digestOf, formDigestDocument } from "../digest";
+import { digestDocument, digestOf, formDigestDocument, sameServedDigest, servedDigestDiffers } from "../digest";
 import * as L from "../lines";
 import { GatewayError } from "../net/client";
 import type { GatewayClient } from "../net/client";
@@ -198,6 +198,7 @@ import { formatWireTime, parseWireTime } from "../wire/time";
 import type { HoldAccepted } from "../wire/writes";
 import { deviceCanAct } from "./canAct";
 import { answerKey, answerLabel, chosenOf, labelOfKey, severalKey, takesSeveral } from "./several";
+import { ItemCopies } from "./copies";
 import type { Shown } from "./copies";
 import { atTheTerminal, chatAction, replyAction } from "./escapeAction";
 import { walkEnded } from "./goalReview";
@@ -205,7 +206,7 @@ import { notDelivered } from "./notDelivered";
 import { conditionRefusal, looksLikeCommand, replyRefusal, replyRefusalOn } from "./replyText";
 import type { SheetDraft, SheetForm } from "./sheetDraft";
 import { AFTER_HOLD_MS, OUTCOME_MS, stripRests, withoutUndo } from "./strip";
-import { DIRECT_BODY_MAX, answersWhole, directBytes, fits, fitsDirect, wholeQuestions } from "./wholeForm";
+import { DIRECT_BODY_MAX, answersWhole, directBytes, fits, fitsDirect, readsBridgeFirst, tapsDirect, wholeQuestions } from "./wholeForm";
 import type { Submission } from "./wholeForm";
 import type { FormAnswer } from "./wholeForm";
 import type { Strip, StripTone } from "./strip";
@@ -1213,6 +1214,13 @@ export class AnswerFlow {
   // option, as an answer of one is for a question that takes several; with no key, or one that is no enabled option of the
   // version; and while hera is out of reach, since such an answer does not wait in the outbox.
   async answer(shown: Shown<Item>, key: string, condition: string | null, path: AnswerPath, answerId?: string, several?: readonly string[]): Promise<FlowResult> {
+    // A question of Pi's question bridge that one tap answers, as a row's copy holds it, without the bridge's block that the digest covers: the
+    // item is read whole first, and that copy answered, the version the row drew (`#readBridge`; CC-222, John's J245).
+    if (readsBridgeFirst(shown.item)) {
+      const whole = await this.#readBridge(shown);
+      if (whole.type === "done") return whole.result;
+      shown = whole.shown;
+    }
     // Up to the strip nothing waits, but for a tap made while the page is on its way to hera (`#arrived`).
     let tap = this.#changing(() => this.#tap(shown, key, condition, path, answerId, true, several));
     if (tap.type === "waits") {
@@ -2734,6 +2742,42 @@ export class AnswerFlow {
   async #dialogArrived(asked: DialogAsked): Promise<DialogTap> {
     const tap = this.#changing(() => this.#dialogTap(asked, true));
     return tap.type !== "waits" ? tap : this.#arrived(tap.until, [asked.item.id], L.sending(null), () => this.#dialogTap(asked, false));
+  }
+
+  // The item of `shown`, a question of Pi's question bridge whose copy lacks the bridge's block (`readsBridgeFirst`), read whole for a tap on
+  // one of its options (CC-222), and shown as the version to answer: where hera serves it under the digest of the copy that the row drew, the
+  // page's own digest of what came is that digest (C5.1), and one tap answers it (`tapsDirect`). Else the refusal that the tap comes to, with
+  // nothing sent: offline, or where the read brings no word of hera's, that it waits for hera, since an answer that the bridge binds never
+  // waits in the outbox; her own refusal of the read, in her words; and for any other copy, that the question changed, its item told to
+  // whoever shows it (`onItemChanged`), so that it is read again.
+  async #readBridge(shown: Shown<Item>): Promise<{ type: "read"; shown: Shown<Item> } | { type: "done"; result: FlowResult }> {
+    const item = shown.item;
+    const done = (result: FlowResult): { type: "done"; result: FlowResult } => ({ type: "done", result });
+    if (this.#closed) return done(refused(L.deviceRevoked));
+    if (this.#deps.offline()) return done(this.#changing(() => this.#refuse(L.riskyOutbox, item.id)));
+    const reply = await this.call(() => readItem(item.id));
+    if (this.#closed || reply.type === "dropped") return done(refused(L.deviceRevoked));
+    if (reply.type === "refused" && isHerasOwn(reply.refusal)) {
+      const line = reply.refusal.error.reason;
+      return done(this.#changing(() => this.#refuse(line, item.id)));
+    }
+    if (reply.type !== "accepted") return done(this.#changing(() => this.#refuse(L.riskyOutbox, item.id)));
+    const read = reply.value.item;
+    let differs: boolean;
+    try {
+      differs = await servedDigestDiffers(read);
+    } catch {
+      differs = true;
+    }
+    if (read.id !== item.id || read.withheld || !sameServedDigest(read, item) || differs || !tapsDirect(read)) {
+      try {
+        this.#deps.onItemChanged?.(item.id);
+      } catch {
+        // The refusal stands.
+      }
+      return done(this.#changing(() => this.#refuse(L.questionChanged, item.id)));
+    }
+    return { type: "read", shown: new ItemCopies().show(read) };
   }
 
   // The tap, up to its line on the strip: `answer` says in which order.

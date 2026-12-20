@@ -9,6 +9,25 @@ import { direct as L, reviewQuestion } from "../../core/lines";
 import { Button } from "../look/Button";
 import type { Busy } from "../look/Button";
 
+// What the editor shows over a question's choices, read alone, for a question
+// that one tap answers (CC-222; John's J245; core's item/wholeForm.ts,
+// `tapsDirect`), whose screen is any question's, its answer bar of the
+// question's own options and its context: the heading and the question's
+// words, each where the item's ask is not it, and the review, which says
+// what is decided (pi-warden's is the call itself, as JSON). Null where
+// there is none of them. A function of its props that calls no hook.
+export function DirectContext({ direct, ask }: { direct: Direct; ask: string | null }): VNode | null {
+  const { heading, review, questions } = direct.spec;
+  const words = questions[0]?.question;
+  const head = heading !== undefined && heading !== ask, said = words !== undefined && words !== ask;
+  if (!head && review === undefined && !said) return null;
+  return <section class="item-context direct-questions" data-testid="direct-context">
+    {head && <h3>{heading}</h3>}
+    {review !== undefined && <p class="direct-description" dir="ltr" data-testid="direct-review">{review}</p>}
+    {said && <p class="direct-question" data-testid="direct-question">{words}</p>}
+  </section>;
+}
+
 // Never journal drafts. A review covers the version shown, not merely
 // the opening: even a risk change requires a fresh review.
 export function DirectQuestions({ direct, shown, busy, risk, submit, holdMs }: {

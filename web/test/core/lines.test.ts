@@ -157,6 +157,8 @@ const constants: [string, string][] = [
   ["answeredAtTheTerminal", "answered at the terminal"],
   ["formOnItsScreen", "A form of several questions: open it to answer."],
   ["formChanged", "The form changed: answer it again."],
+  // CC-222 (John's J245): a row's tap on a question of Pi's question bridge whose item, read whole, is not the version the row drew.
+  ["questionChanged", "The question changed: answer it again."],
   ["formAnswers", "answers"],
   ["yourAnswers", "Your answers"],
   ["typedWaits", "The session waits for your typed answer."],

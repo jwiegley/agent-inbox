@@ -688,8 +688,8 @@ class NativeAsks:
             call = json.loads(row["data"])
             if not is_native(call) or parse_ts(call["since"]) > made or not _stood_at(call, made):
                 continue
-            # A broker owns the session's sole dialog throughout this interval.
-            # Its choices live in the signed spec, never in top-level options.
+            # A broker owns the session's sole dialog throughout this interval. Its choices are the signed
+            # spec's, which its item carries as options too where one tap answers it (CC-222): no count is asked.
             if broker_owned(call):
                 return True
             if len(call["options"] or ()) != len(card["options"] or ()):

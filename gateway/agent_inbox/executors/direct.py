@@ -110,9 +110,17 @@ async def reconcile(ctx):
 
 
 async def send(ctx, session, item: dict, answer: dict) -> dict:
+    """Deliver `answer` to the question `item` through Pi's question bridge, and write its outcome. The answer is
+    the editor's whole one (its `form`, with the bridge's `opening`), or a tap on one option of a question that
+    one tap answers (`bridge.one_tap`), which goes as the editor's whole answer of that one choice (CC-222;
+    `bridge.tapped`). It is bound to the item it was given on (`display_digest`): nothing is sent unless the
+    session's live record, the owner's own description and the stored item still agree with it."""
     item_id = item['id']
     direct = item.get('direct')
-    form = answer.get('form') or {}
+    form = answer.get('form')
+    if form is None and direct and isinstance(answer.get('choice'), str) and bridge.one_tap(direct['spec']):
+        form = bridge.tapped(direct, answer['choice'])  # a tap on one of the item's options (CC-222; J245)
+    form = form or {}
     writer, answer_id = answer['device_id'], answer['answer_id']
     called = False
 

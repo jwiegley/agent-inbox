@@ -1022,6 +1022,8 @@ export const submitAnswers = "Submit answers";
 export const answeredAtTheTerminal = "answered at the terminal";
 export const formOnItsScreen = "A form of several questions: open it to answer.";
 export const formChanged = "The form changed: answer it again.";
+// Own (CC-222). A tap on a row's option of a question of Pi's question bridge, whose item read whole is not the one the row drew (AnswerFlow).
+export const questionChanged = "The question changed: answer it again.";
 export function allQuestions(n: number): string {
   return "All " + String(n) + " questions";
 }

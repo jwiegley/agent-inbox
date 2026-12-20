@@ -40,6 +40,7 @@ import * as L from "../../src/core/lines";
 import { AnswerBar } from "../../src/ui/item/AnswerBar";
 import type { BarActions, Boxes, TypedField } from "../../src/ui/item/AnswerBar";
 import { Context } from "../../src/ui/item/Context";
+import { DirectContext } from "../../src/ui/item/DirectQuestions";
 import { DropConfirm } from "../../src/ui/item/DropConfirm";
 import { ItemBar, itemMenu, menuFocus } from "../../src/ui/item/ItemBar";
 import { MoreOptionsSheet } from "../../src/ui/item/MoreOptionsSheet";
@@ -56,6 +57,7 @@ import { GENERATOR_B64URL, T0, scalarOneKey } from "../support/keys";
 import { TestChannel, TestLocks } from "../support/locks";
 import { readText } from "../support/node";
 import { item } from "../support/pages";
+import { bridgeItem, bridgeQuestion, direct, WARDEN, WARDEN_ASK, WARDEN_REVIEW } from "../support/bridge";
 import { ScriptedFetch } from "../support/scriptedFetch";
 import { all, byTestId, expand, textOf } from "../support/vnode";
 import type { El, Node } from "../support/vnode";
@@ -2182,5 +2184,50 @@ describe("the undo strip (S6.5, S6.6; 4.11)", () => {
     expect(text).not.toContain("armedNow");
     expect(text.match(/'\[data-testid="panel-question"\]'\)\?\.focus\(\{ preventScroll: true \}\)/g)).toHaveLength(1);
     expect(readText("src/ui/keys.ts")).toContain('if (action?.type !== "confirm" && pressesControl(active, press)) return { type: "leave" };');
+  });
+});
+
+// A question of Pi's question bridge (CC-222; John's J245 of 2026-12-20: "I don't want to have to select "Allow once"
+// and then "Review" and then "Submit to Pi"."). One that one tap answers has the screen of any question: the answer
+// bar of its own options, each answering at one press, armed for a protected one as for any; its context; and what
+// the bridge's editor shows over its choices, read alone (DirectContext). A question of any other shape keeps the
+// editor (DirectQuestions), its choices, its words and its Review, and no answer bar. The screen itself is not
+// mounted here: its choice is core's (`tapsDirect`, held in wholeForm's cases) and its wiring is read from its text.
+describe("a question of Pi's question bridge", () => {
+  it("thatOneTapAnswersHasTheAnswerBarOfItsOwnOptionsAndNotTheEditor", () => {
+    const warden = bridgeItem(WARDEN, "protected"), screen = screenOf(warden);
+    expect([screen.bar.type, screen.bar.type === "options" && screen.bar.armed]).toEqual(["options", true]);
+    const pressed = recorder();
+    const answers = withId(barOf(screen, pressed.actions), "option");
+    expect(answers.map((el) => [el.props["data-key"], textOf(el)])).toEqual([["1", "1Allow once"], ["2", "2Deny"]]);
+    expect(answers.map((el) => String(el.props.class).includes("btn--danger"))).toEqual([true, true]);
+    // The screen draws the panel and its bar for such a question, and the editor for every other.
+    const text = readText("src/ui/item/ItemScreen.tsx");
+    expect(text).toContain("const tapped = screen !== null && bridged !== undefined && tapsDirect(screen.item);");
+    expect(text).toContain("const direct = tapped ? undefined : bridged;");
+    expect(text).toContain("const panel = screen === null || direct ? null");
+    expect(text).toContain("{screen !== null && direct && view?.shown && <DirectQuestions key={direct.opening} direct={direct} shown={view.shown}");
+    expect(text).toContain("{screen !== null && tapped && bridged !== undefined && <DirectContext direct={bridged} ask={screen.item.ask} />}");
+    expect(text).toContain('{screen !== null && !direct && <Context part="body" screen={screen}');
+    // A question of any other shape carries no options of hera's: its bar has no option to press, and the editor answers it.
+    const other = bridgeItem(direct("ask_user", [bridgeQuestion("Pick a sample", ["Alpha", "Beta"], { allowComment: true })]));
+    expect([other.options, withId(barOf(screenOf(other), recorder().actions), "option")]).toEqual([[], []]);
+  });
+
+  it("drawsTheReviewAndTheWordsThatTheAskIsNotAndNothingWhereThereIsNone", () => {
+    // pi-warden's: no heading, its question the ask, and its review the call as JSON, from left to right, whole.
+    const drawn = expand(DirectContext({ direct: WARDEN, ask: WARDEN_ASK }));
+    expect(ids(drawn)).toEqual(["direct-context", "direct-review"]);
+    const review = byTestId(drawn, "direct-review");
+    expect([review.tag, review.props.dir, review.props.class, textOf(review)]).toEqual(["p", "ltr", "direct-description", WARDEN_REVIEW]);
+    // A heading that is the ask is not said again, and the question's own words are said under the review.
+    const headed = direct("ask_user", [bridgeQuestion("Pick a sample", ["Alpha", "Beta"])], { heading: "Samples" });
+    const under = expand(DirectContext({ direct: headed, ask: "Samples" }));
+    expect([ids(under), textOf(byTestId(under, "direct-question"))]).toEqual([["direct-context", "direct-question"], "Pick a sample"]);
+    expect(all(under, (el) => el.tag === "h3")).toEqual([]);
+    // A heading that the ask is not, as from a page that shows another ask, is said as the editor says it.
+    expect(all(expand(DirectContext({ direct: headed, ask: "Pick a sample" })), (el) => el.tag === "h3").map(textOf)).toEqual(["Samples"]);
+    // ask_user's question alone, the ask itself: nothing more to say, and no block.
+    expect(DirectContext({ direct: direct("ask_user", [bridgeQuestion("Pick a sample", ["Alpha", "Beta"])]), ask: "Pick a sample" })).toBeNull();
   });
 });

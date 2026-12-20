@@ -4,12 +4,13 @@
 // answers, in memory, by the item's id. The forms are the gateway's own, from
 // its vector file; every expected value is written out here.
 import { describe, expect, it } from "vitest";
-import { DIRECT_BODY_MAX, directBytes, FormAnswers, answerSaid, answersWhole, fits, reviewItem, riskOfAnswers, stepItem, wholeQuestions } from "../../../src/core/item/wholeForm";
+import { DIRECT_BODY_MAX, directBytes, FormAnswers, answerSaid, answersWhole, fits, oneTap, reviewItem, riskOfAnswers, stepItem, tapsDirect, wholeQuestions } from "../../../src/core/item/wholeForm";
 import type { FormAnswer } from "../../../src/core/item/wholeForm";
 import { digestDocument } from "../../../src/core/digest";
 import { deviceCanAct } from "../../../src/core/item/canAct";
 import type { Form, FormQuestion, Item } from "../../../src/core/wire/item";
 import { formItem } from "../../support/formVectors";
+import { bridgeItem, bridgeQuestion, direct, WARDEN } from "../../support/bridge";
 import { item } from "../../support/pages";
 
 it("the direct limit includes the entire signed envelope, not just the selections", () => {
@@ -21,6 +22,41 @@ it("the direct limit includes the entire signed envelope, not just the selection
   expect(directBytes(form, 10000)).toBe(bytes + 1);
   form.answers[0]!.comment = "x".repeat(300 - (bytes - DIRECT_BODY_MAX));
   expect(directBytes(form, 3000)).toBe(DIRECT_BODY_MAX);
+});
+
+// One tap on a question of Pi's question bridge (CC-222; John's J245 of 2026-12-20: "It should only need a click of
+// "Allow once", on a button within the inbox list or the right-side entry."): one question of one choice, with at least
+// one option and nothing else taken, which hera gives its options; every other shape is answered whole by the editor.
+describe("oneTap", () => {
+  it("isOneQuestionOfOneChoiceWithAnOptionAndNothingElseTaken", () => {
+    expect(oneTap(WARDEN.spec)).toBe(true);
+    expect(oneTap(direct("ask_user", [bridgeQuestion("Go on?", ["Go"])]).spec)).toBe(true);
+    const others: [string, ReturnType<typeof direct>][] = [
+      ["two questions", direct("ask_user", [bridgeQuestion("Pick", ["A", "B"]), bridgeQuestion("Pick again", ["C", "D"])])],
+      ["several choices", direct("ask_user", [bridgeQuestion("Pick", ["A", "B"], { allowMultiple: true })])],
+      ["typed words", direct("ask_user", [bridgeQuestion("Pick", ["A", "B"], { allowFreeform: true })])],
+      ["typed words alone", direct("ask_user", [bridgeQuestion("Say", [], { allowFreeform: true })])],
+      ["a note", direct("ask_user", [bridgeQuestion("Pick", ["A", "B"], { allowComment: true })])],
+      ["a skip", direct("ask_user", [bridgeQuestion("Pick", ["A", "B"], { allowSkip: true })])],
+      ["no option", direct("ask_user", [bridgeQuestion("Pick", [])])],
+    ];
+    for (const [name, of] of others) expect(oneTap(of.spec), name).toBe(false);
+  });
+
+  it("aBridgeItemIsTappedWhereHeraGaveItTheOptionsOfThatShapeAndNoWhereElse", () => {
+    expect(tapsDirect(bridgeItem(WARDEN, "protected"))).toBe(true);
+    expect(tapsDirect(bridgeItem(direct("ask_user", [bridgeQuestion("Pick", ["A", "B"])])))).toBe(true);
+    // Every other shape: hera gives it no options, and its screen draws the editor.
+    const editor = bridgeItem(direct("ask_user", [bridgeQuestion("Pick", ["A", "B"], { allowFreeform: true })]));
+    expect([editor.options, tapsDirect(editor)]).toEqual([[], false]);
+    // A gateway from before CC-222 gives no bridge question its options: every one is the editor's, the one-tap shape's too.
+    expect(tapsDirect(bridgeItem(WARDEN, "protected", { options: [] }))).toBe(false);
+    // Options that hera gave a shape that one tap does not answer are not taken for one: the editor answers it.
+    const several = direct("ask_user", [bridgeQuestion("Pick", ["A", "B"], { allowMultiple: true })]);
+    expect(tapsDirect({ ...bridgeItem(several), options: bridgeItem(WARDEN).options })).toBe(false);
+    // An item of no bridge has no such screen, whatever its options.
+    expect(tapsDirect(item("c17-poll"))).toBe(false);
+  });
 });
 
 // The claude form: paint (one of three, or his words), tools (several of three), shelf (one of ten, or his words), at its first step.

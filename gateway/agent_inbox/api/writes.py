@@ -41,6 +41,13 @@ entered: once it has ended, its words leave the row (`receipts.forget_words`). T
 carries no word, and the record keeps a typed answer as its hash (`_recorded_body`). Its applier is the answer's own,
 which hands the `form` on with the answer (`executors.nativeform.send_form`).
 
+**A question of Pi's question bridge** (an item with `direct`) is answered through the bridge and never by keys. Its
+editor's answer is the whole one, a `form` with the bridge's `opening` (`_check_form`). And where one tap answers the
+question (CC-222; John's J245), the item carries its options, and a tap on one, from its row or its screen, is the
+answer of one option that any item takes, after the bridge's own checks (`_check_bridge`): Warden's interlock, and
+the bridge's hosts and hold. The applier hands either to the native executor with the display digest, and the
+bridge's executor delivers it (`executors.direct.send`), a tap as the editor's whole answer of that one choice.
+
 `DELETE /v1/holds/{hold_id}` (C3.3) undoes a hold for the device that placed it, while it is held. Its record keeps the
 request's signature and names its verdict: `Holds.cancel` writes the accepted one in the cancel's transaction, and a
 refusal is recorded under the same op, `hold-cancel`, with its code (`api.app._refusal_recorded`).
@@ -136,7 +143,7 @@ from agent_inbox.holds import HOLD_MS_MOST
 from agent_inbox.lifecycle import mark_read, reopen, stream_of
 from agent_inbox.logrule import log_event
 from agent_inbox.formsteps import QUESTIONS_MOST
-from agent_inbox.model import SELECT_MANY, answer_key, form_digest
+from agent_inbox.model import SELECT_MANY, answer_key, broker_owned, form_digest
 from agent_inbox.readers.catalog import Session
 from agent_inbox.readers.routerstore import RouterRow
 from agent_inbox.readers.stewards import StewardFiles, ready
@@ -653,10 +660,17 @@ def _check_item(ctx: Context, item: dict | None, given: dict, row: RouterRow | N
     that one that ends with U+2028, which splitlines drops and the send would type, fails closed too; else `malformed`
     (C3.3, C0.6: C11.1 has no line for more).
     The path (8): a risky
-    or protected item refuses `swipe` (`risky_path`) and an answer from the outbox (`risky_outbox`)."""
+    or protected item refuses `swipe` (`risky_path`) and an answer from the outbox (`risky_outbox`).
+
+    A question of Pi's question bridge (`direct`) is answered here where one tap answers it, by one of the options
+    that it then carries (CC-222; John's J245), after the bridge's own checks (`_check_bridge`) and then every check
+    above; one that carries none is answered whole by the bridge's editor (`_check_form`), and an option for it is
+    `page_outdated`."""
     _check_open(ctx, item, row, files, now)
     if item.get("direct"):
-        raise GatewayError("page_outdated")
+        if not item["options"]:
+            raise GatewayError("page_outdated")
+        _check_bridge(ctx, item, given)
     mark = item["marks"]["needs_pane"]
     choices = given.get("choices")  # an answer of several options (CC-179); a notification's answer has no such key
     served = {option["key"]: option for option in item["options"] or ()}
@@ -712,6 +726,24 @@ def _check_open(ctx: Context, item: dict | None, row: RouterRow | None, files: S
         raise not_answerable(item)
 
 
+def _check_bridge(ctx: Context, item: dict, given: dict) -> None:
+    """The checks that an answer to a question of Pi's question bridge (`item["direct"]`) meets beyond any other
+    answer's, a tap on one of its options (`_check_item`; CC-222) and its editor's whole answer (`_check_form`)
+    alike, each refused as `needs_pane`. Warden's interlock, for a question that pi-warden asks: its host one of
+    the Warden question hosts, its level `protected`, and no answer by a swipe or from the outbox; a tap on the
+    row's button and on the screen's, which are both `screen`, and the screen's armed key, `keyboard`, go
+    through. Then for every question: its host one of the question hosts, and a hold of more than 0, which an
+    answer with none, a notification's (`api.ha`), has not. A Warden answer needed a hold of 3 s or more until
+    CC-222. John chooses his hold, from 0 to 5 s and doubled at his word (web/src/core/item/hold.ts), and his one
+    tap goes through at his own setting."""
+    if item["direct"]["spec"]["owner"] == "warden" and (
+            item["asker"]["host"] not in ctx.warden_question_hosts or item["risk"]["level"] != "protected"
+            or given["path"] == "swipe" or given["outbox"]):
+        raise GatewayError("needs_pane")
+    if item["asker"]["host"] not in ctx.question_hosts or given.get("hold_ms", 0) <= 0:
+        raise GatewayError("needs_pane")
+
+
 def _check_form(ctx: Context, item: dict | None, given: dict, row: RouterRow | None, files: StewardFiles | None,
                 now: float) -> tuple[dict, str]:
     """The checks of `given`, the answer of a whole form (C8.30), on `item`, in the place of `_check_item`'s and in
@@ -738,12 +770,7 @@ def _check_form(ctx: Context, item: dict | None, given: dict, row: RouterRow | N
         direct = item.get("direct")
         if not direct or whole.get("opening") != direct["opening"] or given["display_digest"] != item["display_digest"]:
             raise GatewayError("item_changed")
-        if direct["spec"]["owner"] == "warden" and (
-                item["asker"]["host"] not in ctx.warden_question_hosts or item["risk"]["level"] != "protected"
-                or given["path"] != "screen" or given["outbox"] or given["hold_ms"] < 3000):
-            raise GatewayError("needs_pane")
-        if item["asker"]["host"] not in ctx.question_hosts or given["hold_ms"] <= 0:
-            raise GatewayError("needs_pane")
+        _check_bridge(ctx, item, given)
         try:
             questionbridge.resolve(direct["spec"], whole["answers"])
         except ValueError:
@@ -1083,10 +1110,13 @@ async def _apply_answer(ctx: Context, hold: dict, *, state: str = "held") -> Not
         record_receipt(db, device_id, answer_id, receipt)
     ctx.bus.notify()
     whole = given.get("form")  # the answer of a whole form (C8.30) hands its form on; no other answer has the key
+    # An answer that Pi's question bridge delivers, its editor's whole one or a tap on an option (CC-222), is bound
+    # there to what the item showed, and says whether it is tried again (`executors.direct.send`).
+    bridged = (whole is not None and "opening" in whole) or broker_owned(item)
     await send(ctx, item, {"answer_id": answer_id, "device_id": device_id, "choice": given["choice"],
                            "choices": given.get("choices"), **({} if whole is None else {"form": whole}),
                            **({"display_digest": given["display_digest"], "retry": state == "delivering"}
-                              if whole and "opening" in whole else {}),
+                              if bridged else {}),
                            "condition": given["condition"], "path": given["path"], "given_at": given["given_at"],
                            "outbox": given["outbox"], "hold_id": hold["hold_id"],
                            "signature": json.loads(stored["signature"])})
