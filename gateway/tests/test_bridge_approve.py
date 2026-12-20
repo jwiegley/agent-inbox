@@ -2,10 +2,11 @@
 refuse direct-bridge questions? It should not. Protected questions I can understand, but auto-allow means
 auto-allow."). By the predicate that it takes any question by (C8.22), a bridge question that one tap answers is
 answered by the gateway itself, delivered through the bridge as a device's tap is, and audited as APPROVE_OP;
-pi-goal-x's questions through the bridge stay John's (C8.29), and so does a protected one. The recheck before the
-bridge's attempt asks the write switches alone of the gateway's own pseudo device, and the roster and the switches of
-every other writer (`Holds.write_refusal`; the coordinator's ruling of 2026-12-20). The session's record and its broker
-are scripted as `tests.test_bridge_tap` scripts them; every word here is made up."""
+pi-goal-x's questions through the bridge stay John's (C8.29), and so does a protected one while Auto-approve's
+second box is off (J247). The recheck before the bridge's attempt asks the write switches alone of the gateway's
+own pseudo device, and the roster and the switches of every other writer (`Holds.write_refusal`; the coordinator's
+ruling of 2026-12-20). The session's record and its broker are scripted as `tests.test_bridge_tap` scripts them;
+every word here is made up."""
 import json
 import uuid
 
@@ -235,3 +236,28 @@ def test_the_gateways_own_bridge_answer_is_not_sent_while_the_kill_switch_or_the
             left["answer"]["receipt"]["code"]) == ("open", "policy", "refused", "not_sent")
     assert len(records(ctx, APPROVE_OP)) == 1 and records(ctx, "native-answer") == []
 
+
+# pi-warden's question through the bridge with Auto-approve's second box on too (John's J247 of 2026-12-20, "Auto-allow
+# even for risky operations"): it is always protected, so the gateway allows it only with both boxes on.
+
+def test_with_both_boxes_on_pi_wardens_question_is_allowed_by_the_gateway_through_the_bridge(tmp_path):
+    ctx, pane = bridged(tmp_path, "warden")
+    switch(ctx, True)
+    settings.set_auto_approve_protected(ctx.db, True, "7c1e2b9a40d3", ctx.clock.now())
+    tick(ctx)
+    item = get_item(ctx.db, item_id(pane))
+    assert pane.calls == ["describe", "submit"] and pane.submitted == [[{"choices": ["1"]}]] and pane.keys == []
+    decision, = [one["data"] for one in pane.entries if one.get("customType") == "agent-inbox.decision.v1"]
+    assert decision["outcome"] == "allowed" and decision["receipt"]["binding"] == pane.bound
+    assert (item["state"], item["risk"]["level"], item["answer"]["by"], item["answer"]["choice"]) == (
+        "answered", "protected", "policy", "1")
+    (accepted,) = records(ctx, APPROVE_OP)
+    assert (accepted["device_id"], accepted["target"], accepted["verdict"]) == (GATEWAY_DEVICE, item["id"], "accepted")
+
+
+def test_the_second_box_alone_leaves_pi_wardens_question_his(tmp_path):
+    ctx, pane = bridged(tmp_path, "warden")
+    settings.set_auto_approve_protected(ctx.db, True, "7c1e2b9a40d3", ctx.clock.now())
+    tick(ctx)
+    item = get_item(ctx.db, item_id(pane))
+    assert (item["state"], item["answer"], pane.calls, records(ctx, APPROVE_OP)) == ("open", None, [], [])

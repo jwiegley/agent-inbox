@@ -21,7 +21,7 @@ import type { Layout } from "../../src/core/app/layout";
 import type { Route } from "../../src/core/app/routes";
 import { NoticeBoard } from "../../src/core/notice";
 import type { PushView } from "../../src/core/push";
-import { autoApproveDrawn } from "../../src/core/settings/autoApprove";
+import { autoApproveDrawn, autoApproveProtectedDrawn } from "../../src/core/settings/autoApprove";
 import type { HereView } from "../../src/core/notifyHere";
 import { notifyDrawn } from "../../src/core/settings/notify";
 import type { PushShown } from "../../src/core/settings/notify";
@@ -655,15 +655,92 @@ describe("hera's Auto-approve, in Settings", () => {
     // And the control draws no block where core draws none: a gateway that does not offer the setting leaves Settings without it,
     // no box and no line (J99, J123). The view then has every other part where it stands without the block.
     const control = readText("src/ui/settings/AutoApprove.tsx");
-    expect(control).toContain("if (drawn === null) return null;\n  return <AutoApproveBlock drawn={drawn} onSet={(enabled) => void model.set(enabled)} />;");
+    // Since CC-222 it hands the block its second box too, which core draws of its own model under the first's (`autoApproveProtectedDrawn`).
+    expect(control).toContain("if (drawn === null) return null;\n  const below = second === null ? null : autoApproveProtectedDrawn(");
+    expect(control).toContain("return <AutoApproveBlock drawn={drawn} onSet={(enabled) => void model.set(enabled)} below={below} onSetBelow={(enabled) => void second?.set(enabled)} />;");
     expect(autoApproveDrawn({ known: null, atOpening: true, busy: false, line: null, heard: true, offlineLine: OFFLINE })).toBeNull();
     // J117: whether hera had said is asked once as the showing opens, for the pairing's model, and handed to every drawing of it:
     // a Settings that is drawn never gains the block, which would move every setting under it.
     expect(control).toContain("const atOpening = useMemo(() => saidAtOpening(model), [model]);");
     expect(control).toContain("autoApproveDrawn({ known: signalOf(model.known).value, atOpening, busy:");
-    expect(control.match(/saidAtOpening\(/g)).toHaveLength(1);
+    // Once for each of the two models since CC-222: Auto-approve's, and its second box's.
+    expect(control).toContain("const secondAtOpening = useMemo(() => saidAtOpening(second), [second]);");
+    expect(control).toContain("autoApproveProtectedDrawn({ known: signalOf(second.known).value, atOpening: secondAtOpening,");
+    expect(control.match(/saidAtOpening\(/g)).toHaveLength(2);
+    // And hera is read once as Settings shows, by Auto-approve's model, which hands her answer on to the second box's (inboxApp).
+    expect(control.match(/\.open\(\)/g)).toHaveLength(1);
+    expect(control).toContain("if (model !== null && heard) void model.open();");
+    expect(readText("src/core/app/inboxApp.ts")).toContain("handOn: (settings) => autoApproveProtected.heard(settings.auto_approve_protected) });");
     expect(autoApproveDrawn({ known: ON, atOpening: false, busy: false, line: null, heard: true, offlineLine: OFFLINE })).toBeNull();
     expect(withId(viewOf(model(), { autoApprove: null }).nodes, "auto-approve")).toEqual([]);
+  });
+});
+
+// John's J247 of 2026-12-20 (CC-222): a second checkbox under Auto-approve, "Auto-allow even for risky operations", drawn
+// as core drew it of its own model, in the same block.
+describe("Auto-approve's second box, in Settings", () => {
+  const ON = { enabled: true, changed_at: "2026-11-07T22:20:06.000Z", changed_by: "7c1e2b9a40d3" };
+  const OFF = { enabled: false, changed_at: null, changed_by: null };
+  const OFFLINE = "Offline \u00B7 last synced 22:20";
+  type Shown = Parameters<typeof autoApproveDrawn>[0];
+  // The block of both models, Auto-approve's as `above` says and its second box's as `over` says, with what each hand was handed noted.
+  function blockOf(over: Partial<Shown> = {}, above: Partial<Shown> = {}): { nodes: El[]; noted: boolean[]; notedBelow: boolean[] } {
+    const noted: boolean[] = [], notedBelow: boolean[] = [];
+    const drawn = autoApproveDrawn({ known: ON, atOpening: true, busy: false, line: null, heard: true, offlineLine: OFFLINE, ...above });
+    if (drawn === null) throw new Error("hera has said nothing of Auto-approve: Settings draws no block");
+    const below = autoApproveProtectedDrawn({ known: OFF, atOpening: true, busy: false, line: null, heard: true, offlineLine: OFFLINE, ...over, first: drawn });
+    return { nodes: expand(AutoApproveBlock({ drawn, onSet: (enabled) => void noted.push(enabled), below, onSetBelow: (enabled) => void notedBelow.push(enabled) })) as El[],
+      noted, notedBelow };
+  }
+  const second = (nodes: El[]): El => byTestId(nodes, "auto-approve-protected-toggle");
+  const lines = (nodes: El[]): string[] => withId(nodes, "auto-approve-protected-line").map(textOf);
+
+  it("isASecondCheckboxUnderAutoApprovesNamedAsJohnNamedItWithItsOwnLinesRoom", () => {
+    const { nodes } = blockOf();
+    const [block] = nodes;
+    expect((block!.children as El[]).map((child) => [child.tag, child.props.class]))
+      .toEqual([["label", "settings-check"], ["p", "field-status"], ["div", "settings-said"], ["label", "settings-check"], ["div", "settings-said"]]);
+    const label = all(nodes, (el) => el.tag === "label")[1]!;
+    expect([textOf(label), second(nodes).props.type, second(nodes).props.class]).toEqual(["Auto-allow even for risky operations", "checkbox", "check"]);
+    // Where it stands, Auto-approve's line says that a protected question comes to him unless it is checked.
+    expect(textOf(byTestId(nodes, "auto-approve-says")))
+      .toBe("Approves a session's plain approve-or-not and authorize-or-not questions for you. Protected ones still come to you unless the box below is checked, and each approval is listed under Read.");
+    // The box is described by the line under it, whose room is there whatever it holds.
+    const rooms = all(nodes, (el) => el.props.class === "settings-said");
+    expect([rooms.length, second(nodes).props["aria-describedby"], rooms[1]!.props.role, rooms[1]!.children]).toEqual([2, String(rooms[1]!.props.id), "status", []]);
+    expect(rooms[1]!.props.id).not.toBe(rooms[0]!.props.id);
+  });
+
+  it("isDrawnAsHeraHasItAndIsDisabledWhileSheHasAutoApproveOff", () => {
+    const of = (over: Partial<Shown>, above: Partial<Shown> = {}): unknown[] => {
+      const { nodes } = blockOf(over, above);
+      return [second(nodes).props.checked, second(nodes).props.disabled, second(nodes).props["aria-busy"], lines(nodes)];
+    };
+    expect(of({})).toEqual([false, false, undefined, []]);
+    expect(of({ known: ON })).toEqual([true, false, undefined, []]);
+    expect(of({ known: ON }, { known: OFF })).toEqual([true, true, undefined, []]);
+    expect(of({ heard: false }, { heard: false })).toEqual([false, true, undefined, [OFFLINE]]);
+    expect(of({ busy: true })).toEqual([false, true, "true", []]);
+    const refused = blockOf({ line: "Not sent: the request was not understood." }).nodes;
+    expect([lines(refused), byTestId(refused, "auto-approve-protected-line").props["data-tone"]]).toEqual([["Not sent: the request was not understood."], "attention"]);
+  });
+
+  it("aPressAsksForWhatTheSecondBoxWouldReadAndTheBoxThenSaysWhatHeraHas", () => {
+    for (const enabled of [true, false]) {
+      const { nodes, noted, notedBelow } = blockOf({ known: { ...ON, enabled } });
+      const pressed = { checked: !enabled };
+      (second(nodes).props.onChange as (event: unknown) => void)({ currentTarget: pressed });
+      expect([notedBelow, noted, pressed.checked]).toEqual([[!enabled], [], enabled]);
+    }
+  });
+
+  it("isNotDrawnWhereCoreDrawsNoneAndAutoApprovesBlockIsThenAsItWas", () => {
+    const drawn = autoApproveDrawn({ known: ON, atOpening: true, busy: false, line: null, heard: true, offlineLine: OFFLINE })!;
+    for (const below of [null, undefined]) {
+      const nodes = expand(AutoApproveBlock({ drawn, onSet: () => undefined, below, onSetBelow: () => undefined })) as El[];
+      expect([withId(nodes, "auto-approve-protected-toggle"), all(nodes, (el) => el.props.class === "settings-said").length, textOf(byTestId(nodes, "auto-approve-says"))])
+        .toEqual([[], 1, "Approves a session's plain approve-or-not and authorize-or-not questions for you. Protected ones still come to you, and each approval is listed under Read."]);
+    }
   });
 });
 

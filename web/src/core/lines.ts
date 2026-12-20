@@ -2042,6 +2042,12 @@ export const autoApprove = "Auto-approve";
 export const autoApproveSays = "Approves a session's plain approve-or-not and authorize-or-not questions for you. "
   + "Protected ones still come to you, and each approval is listed under Read.";
 
+// John's J247 of 2026-12-20 (CC-222): a second checkbox under Auto-approve, named so, with which hera approves a
+// protected question too while Auto-approve is on. Where it is drawn, Auto-approve's line says so in its place.
+export const autoApproveProtected = "Auto-allow even for risky operations";
+export const autoApproveSaysBeside = "Approves a session's plain approve-or-not and authorize-or-not questions for you. "
+  + "Protected ones still come to you unless the box below is checked, and each approval is listed under Read.";
+
 // The design, 10.2. In the place of the setting's choice of web push where push needs the installed app.
 export const installToTurnPushOn = "Install the app to the Home Screen to turn web push on";
 

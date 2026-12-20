@@ -537,8 +537,9 @@ describe("base.css", () => {
     // The sixth is the disabled one of a row of what was, in the place of the row's own while the rows are picked (Row.tsx's WasRow);
     // the seventh hera's Auto-approve, in Settings (AutoApprove.tsx); the eighth a box of a choice of several, on an item's bar (AnswerBar.tsx; CC-179).
     // Until J238 (2026-12-17) there were nine: web push's switch and the one of the page's own notifications, in Settings, which are one choice of three since.
-    expect(sources.match(/type="checkbox"/g)).toHaveLength(7);
-    expect(sources.match(/<input type="checkbox" class="check" /g)).toHaveLength(7);
+    // And since CC-222 (J247, 2026-12-20) Auto-approve's second box under it, "Auto-allow even for risky operations" (AutoApprove.tsx): eight.
+    expect(sources.match(/type="checkbox"/g)).toHaveLength(8);
+    expect(sources.match(/<input type="checkbox" class="check" /g)).toHaveLength(8);
     // A radio (J238): one of a group of choices of which one is chosen. The choice is a row button that says so, in the plain weight as a segment
     // is, and the mark before its words is the look's own in every engine: a round well of the checkbox's size; chosen, the accent's fill with a
     // round dot in its text colour and the words in the heavier weight, so the state is a shape and a weight besides a colour. These are its rules

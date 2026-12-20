@@ -371,6 +371,9 @@ export class InboxApp {
   // them at the open: what the cache held is drawn as hera last had it, and
   // takes no press until she is heard.
   readonly autoApprove: Cell<AutoApproveModel | null> = new Cell<AutoApproveModel | null>(null);
+  // Its second box, "Auto-allow even for risky operations" (John's J247 of
+  // 2026-12-20; CC-222), held and told the same way by a model of its own.
+  readonly autoApproveProtected: Cell<AutoApproveModel | null> = new Cell<AutoApproveModel | null>(null);
   // Whether John asked to pair this browser again, from the control of a
   // rewound audit's alarm (J51): the pairing screen then stands over the
   // paired page with its paste field (`pairingInFront`). False at the start,
@@ -947,8 +950,12 @@ export class InboxApp {
     const push = port === null ? null : new PushModel({ call: (endpoint) => session.flow.call(endpoint), port, offlineLine: () => session.offlineLine(),
       onFault: (error) => this.#tell(error) });
     pushOf.model = push;
+    // Auto-approve's second box (CC-222) is read by Auto-approve's own read, whose answer is handed on to it, so that Settings asks once.
+    const autoApproveProtected = new AutoApproveModel({ call: (endpoint) => session.flow.call(endpoint), offlineLine: () => session.offlineLine(),
+      onFault: (error) => this.#tell(error), key: "auto_approve_protected" });
+    autoApproveProtected.heard(kept?.health?.auto_approve_protected ?? null);
     const autoApprove = new AutoApproveModel({ call: (endpoint) => session.flow.call(endpoint), offlineLine: () => session.offlineLine(),
-      onFault: (error) => this.#tell(error) });
+      onFault: (error) => this.#tell(error), handOn: (settings) => autoApproveProtected.heard(settings.auto_approve_protected) });
     autoApprove.heard(kept?.health?.auto_approve ?? null);
     // Whether this pairing's push has been opened by its sync: once, after
     // the first change that carries hera's time, through the app's one door
@@ -1046,6 +1053,7 @@ export class InboxApp {
     this.#guarded(() => this.acknowledgedAlarms.set(watch.acknowledged.get()), sessionFault);
     this.#guarded(() => this.push.set(push), sessionFault);
     this.#guarded(() => this.autoApprove.set(autoApprove), sessionFault);
+    this.#guarded(() => this.autoApproveProtected.set(autoApproveProtected), sessionFault);
     // What the cache held: shown, and neither set as the badge nor heard as
     // the bundle hera serves, which only a change of the engine says (`#changed`).
     this.counts.set(kept?.counts ?? null);
@@ -1111,6 +1119,7 @@ export class InboxApp {
     if (change.counts !== null) this.counts.set(change.counts);
     if (change.health !== null) this.health.set(change.health);
     if (change.health !== null) this.autoApprove.get()?.heard(change.health.auto_approve ?? null);
+    if (change.health !== null) this.autoApproveProtected.get()?.heard(change.health.auto_approve_protected ?? null);
     if (change.roster !== null) this.roster.set(change.roster);
   }
 
@@ -1296,6 +1305,7 @@ export class InboxApp {
     this.#guarded(() => this.acknowledgedAlarms.set(NO_ALARMS), told);
     this.#guarded(() => this.push.set(null), told);
     this.#guarded(() => this.autoApprove.set(null), told);
+    this.#guarded(() => this.autoApproveProtected.set(null), told);
     this.session.set(null);
     this.syncState.set(NO_STATE);
     this.connection.set(this.#closed ? TAKEN : NO_CONNECTION);

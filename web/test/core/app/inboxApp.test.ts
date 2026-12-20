@@ -1341,6 +1341,50 @@ describe("the engine's changes (7.4, 7.6 item 5)", () => {
     expect([model.known.get(), app.health.get()?.auto_approve]).toEqual([on, null]);
   });
 
+  // Its second box, "Auto-allow even for risky operations" (J247; CC-222), reaches a model of its own the same ways, and a gateway that
+  // has none says nothing of it, so that the box is never drawn there.
+  it("theSecondBoxReachesItsOwnModelByTheSyncAndByAHealthFrame", async () => {
+    await pairedAs(DEVICE, await testKey());
+    const off = { enabled: false, changed_at: null, changed_by: null }, on = { enabled: true, changed_at: "2026-11-07T22:20:20.000Z", changed_by: "0f0e0d0c0b0a" };
+    f.on("GET", "/v1/sync", page({ next: 1001, head: 1001, health: { at: "2026-11-07T22:20:05.000Z", auto_approve: on, auto_approve_protected: off } }));
+    const app = makeApp();
+    expect(app.autoApproveProtected.get()).toBeNull();
+    await app.start(true);
+    await settle();
+    const first = app.autoApprove.get()!, second = app.autoApproveProtected.get()!;
+    expect([first === second, first.known.get(), second.known.get(), app.health.get()?.auto_approve_protected]).toEqual([false, on, off, off]);
+    streams[0]!.push("event: health\ndata: " + JSON.stringify({ at: "2026-11-07T22:20:21.000Z", auto_approve: on, auto_approve_protected: on }) + "\n\n");
+    await settle();
+    expect([first.known.get(), second.known.get(), f.requests.filter((request) => request.path.startsWith("/v1/settings"))]).toEqual([on, on, []]);
+    const drawn = (): unknown => autoApproveDrawn({ known: second.known.get(), atOpening: true, busy: false, line: null, heard: true, offlineLine: "Offline" });
+    expect(drawn()).toEqual({ checked: true, disabled: false, busy: false, line: null, attention: false });
+    // A snapshot that says nothing of it leaves what was heard.
+    streams[0]!.push('event: health\ndata: {"at":"2026-11-07T22:20:40.000Z"}\n\n');
+    await settle();
+    expect([second.known.get(), app.health.get()?.auto_approve_protected]).toEqual([on, null]);
+    // Settings shown: Auto-approve's read, the one call, brings the second box's value too.
+    const later = { enabled: false, changed_at: "2026-11-07T22:20:50.000Z", changed_by: "0f0e0d0c0b0a" };
+    f.on("GET", "/v1/settings", { status: 200, json: { auto_approve: on, auto_approve_protected: later } });
+    await first.open();
+    expect([second.known.get(), f.requests.filter((request) => request.path.startsWith("/v1/settings")).map((request) => request.method + " " + request.path)])
+      .toEqual([later, ["GET /v1/settings"]]);
+  });
+
+  it("aGatewayWithoutTheSecondBoxLeavesItsModelKnowingNothing", async () => {
+    await pairedAs(DEVICE, await testKey());
+    const on = { enabled: true, changed_at: "2026-11-07T22:20:20.000Z", changed_by: "0f0e0d0c0b0a" };
+    f.on("GET", "/v1/sync", page({ next: 1001, head: 1001, health: { at: "2026-11-07T22:20:05.000Z", auto_approve: on } }));
+    f.on("POST", "/v1/settings/auto-approve-protected", { status: 404, text: "404: Not Found" });
+    const app = makeApp();
+    await app.start(true);
+    await settle();
+    const second = app.autoApproveProtected.get()!;
+    await second.open();
+    await second.set(true);
+    expect([app.autoApprove.get()!.known.get(), second.known.get(), second.line.get(), f.requests.filter((request) => request.path.startsWith("/v1/settings"))])
+      .toEqual([on, null, null, []]);
+  });
+
   it("countsAndHealthOfAFrameReachTheCells", async () => {
     await pairedAs(DEVICE, await testKey());
     const phone = {

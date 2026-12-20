@@ -852,6 +852,7 @@ describe("the journal's id of every call (the design, 5.5; Review Focus 3)", () 
     pushTest: () => pushTest(),
     gatewaySettings: () => endpoints.gatewaySettings(),
     setAutoApprove: () => endpoints.setAutoApprove(true),
+    setAutoApproveProtected: () => endpoints.setAutoApproveProtected(true),
   };
 
   // The id of its own a call names, and what it is journalled as (C0.5): an
@@ -881,10 +882,27 @@ describe("the journal's id of every call (the design, 5.5; Review Focus 3)", () 
       expect([set.method, set.path, set.query, set.body, set.signWith, set.journal])
         .toEqual(["POST", "/v1/settings/auto-approve", [], { enabled, write_id: W1 }, "sig", { id: W1, kind: "write" }]);
     }
-    const answer = { auto_approve: { enabled: true, changed_at: "2026-12-03T22:20:05.000Z", changed_by: "7c1e2b9a40d3" } };
+    // Since CC-222 the answer carries the second box beside it; a gateway before it answers Auto-approve alone, and its second box reads null.
+    const answer = { auto_approve: { enabled: true, changed_at: "2026-12-03T22:20:05.000Z", changed_by: "7c1e2b9a40d3" },
+      auto_approve_protected: { enabled: false, changed_at: null, changed_by: null } };
     expect([read.decode(answer), endpoints.setAutoApprove(true).decode(answer)]).toEqual([answer, answer]);
+    expect(read.decode({ auto_approve: answer.auto_approve })).toEqual({ auto_approve: answer.auto_approve, auto_approve_protected: null });
     expect(() => read.decode(null)).toThrow(DecodeError);
     expect(() => endpoints.setAutoApprove(true).decode({ enabled: true, changed_at: null, changed_by: null })).toThrow(DecodeError);
+  });
+
+  // Auto-approve's second box (CC-222; J247): a call of its own, of the same form, whose answer is the same settings.
+  it("theSecondBoxIsSetByItsOwnCallOfTheSameForm", () => {
+    const W1 = "0b1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e";
+    for (const enabled of [true, false]) {
+      const set = endpoints.setAutoApproveProtected(enabled, W1);
+      expect([set.method, set.path, set.query, set.body, set.signWith, set.journal])
+        .toEqual(["POST", "/v1/settings/auto-approve-protected", [], { enabled, write_id: W1 }, "sig", { id: W1, kind: "write" }]);
+    }
+    const answer = { auto_approve: { enabled: true, changed_at: "2026-12-03T22:20:05.000Z", changed_by: "7c1e2b9a40d3" },
+      auto_approve_protected: { enabled: true, changed_at: "2026-12-20T22:20:05.000Z", changed_by: "7c1e2b9a40d3" } };
+    expect(endpoints.setAutoApproveProtected(true).decode(answer)).toEqual(answer);
+    expect(() => endpoints.setAutoApproveProtected(true).decode({ auto_approve_protected: answer.auto_approve_protected })).toThrow(DecodeError);
   });
 
   it("everyWriteThatCarriesAnIdNamesItForTheJournal", () => {
@@ -926,6 +944,8 @@ describe("the journal's id of every call (the design, 5.5; Review Focus 3)", () 
     pushTest: (id) => pushTest(id),
     // John's word of 2026-12-03: hera's Auto-approve, turned on or off.
     setAutoApprove: (id) => endpoints.setAutoApprove(true, id),
+    // J247: its second box, "Auto-allow even for risky operations" (CC-222).
+    setAutoApproveProtected: (id) => endpoints.setAutoApproveProtected(true, id),
     // W7's Task 50: a chat opened without a hold, from an item and by its session.
     openChat: (id) => openChat(STQ, id),
     // J90: Try again, of the notice of an answer that was not delivered; Answer differently is the same constructor's.
