@@ -59,7 +59,9 @@
 // it is outside that place, or went to nothing of the page. From such a
 // word on the pointer is followed over the whole page, since the room
 // hears nothing of it while it is covered: a move out of the room's place,
-// or off the page, is his leaving.
+// or off the page, is his leaving; and a move inside that place leaves it
+// in the room, on no part the room named before, so that nothing comes or
+// goes under it (audit-62, F1).
 import type { FilterChoices } from "./choices";
 import type { StreamFilter } from "./filter";
 import { leftByHisHand } from "./pointers";
@@ -170,10 +172,19 @@ export class ToolsRest {
   }
 
   // The page heard the pointer move at `to`, elsewhere than in the room. While the pointer is under something drawn
-  // over the room, a move out of the place the room shows is his leaving; inside it, the pointer rests there still.
+  // over the room, a move out of the place the room shows is his leaving. A move inside it leaves the pointer in the
+  // room, and on no part of it that the room named before (audit-62, F1): the room said `filter` of where the pointer
+  // was, and of where it is now, under the sheet, nothing says but the point. So it rests in the `room`, under which
+  // nothing comes and nothing goes until it has left: kept as on Filter, a mouse moved under the key map from Filter
+  // to where Select will stand had Select drawn under it when a notice came. Filter's box is not asked for the part:
+  // `room` is the stricter of the two wherever the pointer is, Filter's own place among it, and what it costs is a
+  // Select that comes beside Filter only once the room hears the pointer again.
   // A pointer that is not covered is the room's own to tell of, and this says nothing of it.
   moved(to: { x: number; y: number }, shown: Box | null): ToolsPointer {
-    return this.#covered && leftByHisHand({ ...to, onThePage: true }, shown) ? this.#gone() : this.#at;
+    if (!this.#covered) return this.#at;
+    if (leftByHisHand({ ...to, onThePage: true }, shown)) return this.#gone();
+    this.#at = "room";
+    return this.#at;
   }
 
   // The page heard the pointer go to nothing of the page, as when it leaves the window: his leaving, where it was covered.

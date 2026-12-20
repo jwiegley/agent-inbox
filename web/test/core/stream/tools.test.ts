@@ -203,7 +203,7 @@ describe("where a pointer rests by the tools, as an engine tells of it (audit-60
     }
     // A pointer that was never heard in the room has nothing to keep: its leaving is a leaving.
     const never = new ToolsRest();
-    expect(never.left({ ...inside, onThePage: true }, shown)).toBe("away");
+    expect([never.left({ ...inside, onThePage: true }, shown), never.covered]).toEqual(["away", false]);
   });
 
   it("aPointerUnderSomethingDrawnOverTheRoomIsFollowedOverThePageUntilItLeavesByHisHand", () => {
@@ -230,6 +230,36 @@ describe("where a pointer rests by the tools, as an engine tells of it (audit-60
     expect([open.moved({ x: 200, y: 300 }, shown), open.wentOff()]).toEqual(["away", "away"]);
     open.seen("room");
     expect([open.moved({ x: 200, y: 300 }, shown), open.wentOff(), open.at]).toEqual(["room", "room", "room"]);
+  });
+
+  // audit-62, F1. A pointer that moves under the sheet, inside the room's place, rests in the room and on no part of it that the room named
+  // before: the room heard it on Filter, and where it is now under the sheet nothing says but the point. Kept as on Filter, a mouse moved
+  // under the key map from Filter to where Select will stand had Select drawn under it when a notice came (ToolsShown lets Select come and go
+  // beside a Filter the pointer rests on), and a press at rest after the sheet turned its mode on. In the room, nothing comes and nothing goes
+  // until it has left: the stricter of the two, wherever in the room the pointer now is, Filter's own place among it.
+  it("aCoveredPointerThatMovesInsideTheRoomsPlaceRestsInTheRoomAndOnFilterNoMore", () => {
+    const FILTER: StreamTools = { filter: true, select: false }, BOTH: StreamTools = { filter: true, select: true };
+    const rest = new ToolsRest(), drawn = new ToolsShown();
+    drawn.take(FILTER, rest.at);
+    rest.seen("filter");
+    expect(drawn.take(FILTER, rest.at).select, "no notice, no Select").toBe(false);
+    // The key map comes over the mouse at rest on Filter, at 40, 93: it rests on Filter still.
+    expect([rest.left({ x: 40, y: 93, onThePage: true }, shown), rest.covered]).toEqual(["filter", true]);
+    // Under the sheet he moves along the tools' line to 150, 93, where Select will stand: inside the room's place.
+    expect([rest.moved(inside, shown), rest.at, rest.covered], "where the pointer rests after the move under the sheet").toEqual(["room", "room", true]);
+    // A notice comes while the sheet stands: Select is not drawn where the mouse now rests, nor once the sheet has gone.
+    expect(drawn.take(BOTH, rest.at), "the tools, a notice come under the sheet").toEqual({ filter: true, select: false, room: false });
+    // The mouse leaves the room's place by his hand: Select comes.
+    expect(drawn.take(BOTH, rest.moved({ x: 150, y: 300 }, shown)).select).toBe(true);
+    // The same of a covered pointer back over Filter's own place under the sheet: it is in the room, and Filter stands as it stood.
+    const back = new ToolsRest();
+    back.seen("room");
+    back.left({ ...inside, onThePage: true }, shown);
+    expect([back.moved({ x: 40, y: 93 }, shown), back.at]).toEqual(["room", "room"]);
+    // A pointer that is not covered keeps what the room last said of it: the page's moves are no news of it.
+    const heard = new ToolsRest();
+    heard.seen("filter");
+    expect([heard.moved(inside, shown), heard.at]).toEqual(["filter", "filter"]);
   });
 
   // The scenario of the finding, by the two records together: a notice comes while the mouse rests where Select would stand, the key map is
