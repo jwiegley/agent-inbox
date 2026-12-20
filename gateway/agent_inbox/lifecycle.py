@@ -234,12 +234,17 @@ def inbox_badge(items: Iterable[dict]) -> int:
     (J123). The gateway's indicator is lit while it is above 0 (`indicator.Indicator`; CC-220).
 
     It is the page's number as the STORE gives it, so it leaves out what only a page knows, each of which takes a
-    row off one page for a moment and none of which hera can read:
+    row off ONE page, none of which hera can read, and not all of which pass in a moment (CC-221; audit-61's F4:
+    this said that each lasted the seconds of a press):
 
-    - a press whose calls are still out: the page lists no row of an item it is sending (`local.sending`), none
-      whose answer waits in its outbox (J100), and none of a chat that a press on the fleet's summary is writing to
-      (`local.quiet`; J198). Each ends in a write that hera takes, which moves the item's `stream`, or in the row
-      back on the page;
+    - a press whose calls are still out: the page lists no row of an item it is sending (`local.sending`), and none
+      of a chat that a press on the fleet's summary is writing to (`local.quiet`; J198). Each lasts the seconds of
+      its calls, and ends in a write that hera takes, which moves the item's `stream`, or in the row back on the
+      page;
+    - an answer that waits in a page's outbox (`local.queued`; J100): the page lists no row of its item and counts
+      it in no number, and hera, who has not been given the answer, holds the item open in the stream. That lasts
+      for as long as that page cannot reach her, as when Clio is off hera's network, and ends when the outbox is
+      delivered or emptied;
     - a row that the list keeps off until a Positron item's text is in hand (`keepsOff`; CC-217), 1.5 to 3 s;
     - a review whose one button is Submit answers, which the page submits for him and does not list
       (web/src/core/stream/submits.ts, `submitOnly`). It is left out on purpose, and no rule here stands in for
@@ -248,9 +253,16 @@ def inbox_badge(items: Iterable[dict]) -> int:
       or could not deliver: its answer came to nothing, it was tried already as it reads, or the switches refuse
       an answer. The page lists that one too, by the answer on it (`cameBack`) or once its own submit is refused
       (`unsubmitted`), which is the page's own memory and no field of the item; until then the page's number is
-      one under this one for the moment of its try. Counting it errs towards a light that is lit while a question
-      waits, which is the side to err on.
+      one under this one. On a page that is shown and hears hera that is 3.5 s at the most, before its own try.
+      A page that is NOT shown, a tab in the background, does not try at all (web/src/core/app/session.ts,
+      `#autoSubmit`, which returns where the page is not visible), and neither lists nor counts the review until
+      it is shown again, however long that is.
 
-    So this number and a page's can differ for the seconds of a press, and agree again at its end; whether either
-    is above 0 can differ only while the one row left is in such a moment."""
+    Each of the four errs towards a light that is lit over a page that carries no number, which is the side to
+    err on while a question may wait. So this number and one page's can differ for the seconds of a press or of a
+    drawing, for as long as an answer waits in that page's outbox, and for as long as a tab in the background
+    holds such a review; whether either is above 0 differs only while the one row left is in one of these. And
+    the indicator itself follows this number late, both ways: by the hold of two readings
+    (`indicator.HOLD_STEPS`) it is lit 5 to 10 s after the first row is stored and dark 5 to 10 s after the last
+    has left, and its command's own time comes after that."""
     return sum(1 for item in items if inbox_row(item))

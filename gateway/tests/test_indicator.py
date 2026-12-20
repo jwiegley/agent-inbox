@@ -186,6 +186,62 @@ def test_the_pages_rule_and_its_fixed_words_stand_as_this_copy_was_made_from_the
             '  return item.kind === "chat" ? "chats" : "notices";\n') in local
 
 
+def test_the_pages_number_of_its_rows_stands_as_the_badge_was_made_from_it():
+    # `lifecycle.inbox_badge` is every row of `inbox_row`, counted once: a notice like a question, and an item on an
+    # unreachable host like any other. That is the page's number only while these lines of the page stand, the ones
+    # between its rule of what is a row and the number on its title and its tab's icon (CC-221; audit-61's F2: the
+    # pin of the rule alone let a page that stopped counting the items under an unreachable host, one that counted
+    # no notice, and one that showed C2.6's count under a pairing all pass here). Where this fails the page's count
+    # has moved: read it again, move `inbox_badge` and its account of what the number leaves out with it
+    # (`lifecycle.inbox_badge`, the README's "What lights it"), and then these lines.
+    model = (WEB / "stream" / "model.ts").read_text(encoding="utf-8")
+    # Which rows there are: every item the rule passes but a review that the page submits by itself and an item
+    # with a write of this page's in flight, both of them the page's own to know (`inbox_badge`'s docstring).
+    assert ("  const inStream = answerable.filter((item) => !submits.includes(item));\n"
+            "  const listed = inStream.filter((item) => !local.sending.has(item.id)).sort(byNewestThenId);\n") in model
+    # Each of them is in one row of its section, a row of its own or its unreachable host's, and the three
+    # sections are all there are: none is dropped for its section or for its host.
+    assert "    const inSection = listed.filter((item) => sectionOf(item) === section);\n" in model
+    assert ('    for (const item of inSection) if (!downHosts.includes(item.asker.host)) rows.push({ type: "item", '
+            "item });\n"
+            "    for (const host of downHosts) {\n"
+            "      const gathered = inSection.filter((item) => item.asker.host === host);\n"
+            '      if (gathered.length > 0) rows.push({ type: "unreachable", section, host, since: down.find((one) => '
+            "one.host === host)?.since ?? null, items: gathered });\n"
+            "    }\n") in model
+    assert ('  return { sections: { questions: rowsOf("questions"), chats: rowsOf("chats"), notices: rowsOf("notices") '
+            "}, counts, ") in model
+    local = (WEB / "stream" / "local.ts").read_text(encoding="utf-8")
+    assert 'export const SECTIONS: readonly Section[] = ["questions", "chats", "notices"];\n' in local
+    # The number is the items of every row, a host's gathered items with the rows of their own, in every section,
+    # less what waits in this page's outbox and what its list keeps off for a moment, the page's own again.
+    assert ('  return rows.flatMap((row) => (row.type === "item" ? [row.item] : row.type === "unreachable" ? row.items '
+            ": []));\n") in model
+    assert "  return SECTIONS.flatMap((section) => sections[section]);\n" in model
+    assert "    const shown = latest.sections;\n" in model
+    assert ("    const rowsIn = (rows: readonly StreamRow[]): Item[] => itemsOf(rows).filter((item) => "
+            "!latest.waiting.has(item.id));\n"
+            "    const counted = (rows: readonly StreamRow[]): Item[] => rowsIn(rows).filter((item) => "
+            "!keptOff.has(item.id));\n") in model
+    assert "    const listed = counts === null ? null : counted(inOrder(shown)).length;\n" in model
+    # And under a pairing the title and the icon carry that number, never hera's `badge` (C2.6); a hidden page's
+    # is the same rule's over the items its listener has brought (`listedItems`, `hiddenListed`).
+    nav = (WEB / "app" / "nav.ts").read_text(encoding="utf-8")
+    assert ("  const count = paired ? listed : titleCount(counts);\n"
+            "  return { title: pageTitle(count, positronOnScreen), icon: count ?? 0 };\n") in nav
+    assert ("export function listedCarried(hidden: number | null, listed: number | null): number | null {\n"
+            "  return hidden ?? listed;\n") in nav
+    assert "    return itemsOf(inOrder(this.#latest.sections));\n" in model
+    assert "    return this.unfiltered.filter((item) => !waiting.has(item.id));\n" in model
+    session = (WEB / "app" / "session.ts").read_text(encoding="utf-8")
+    assert ("    this.hiddenListed.set(this.#peeked.size === 0 || this.counts === null ? null : rows.length);\n"
+            in session)
+    app = (WEB.parent / "ui" / "App.tsx").read_text(encoding="utf-8")
+    assert "  const streamListed = session === null ? null : signalOf(session.stream.view).value.listed;\n" in app
+    assert ("  const { title, icon: iconCount } = carried(session !== null, counts, listedCarried(hiddenListed, "
+            "streamListed), positronOnScreen);\n") in app
+
+
 # gateway.toml's two keys.
 
 def cfg_of(root, text, env="dev"):
@@ -225,8 +281,9 @@ def test_a_command_out_of_its_form_is_refused_by_its_keys_name_and_never_by_its_
     other = next(name for name in INDICATOR_KEYS if name != key)
     with pytest.raises(ValueError) as refused:
         cfg_of(tmp_path, DEV + f'{key} = {bad}\n{other} = ["/x"]\n')
+    # every rule of the form, whichever one the value broke (CC-221), and nothing of the value
     assert str(refused.value) == (f"gateway.toml: {key} must be a command as a list of 1 to 16 strings, the program "
-                                  "first, none of them empty")
+                                  "first, none of them empty, none longer than 1,024 characters and none with a NUL")
 
 
 def test_a_command_takes_sixteen_words_of_1024_characters(tmp_path):
@@ -238,7 +295,8 @@ def test_a_command_takes_sixteen_words_of_1024_characters(tmp_path):
 # The indicator.
 
 class Clock:
-    """The fake clock's hand: a command that fails or passes, by the script it is given, each call kept."""
+    """The fake clock's hand: a command that fails or passes, by the script it is given, each call kept. An
+    exception in the script is raised to the caller, as a runner that fails itself raises it."""
 
     def __init__(self, ctx, results=()):
         self.ctx, self.calls, self.results = ctx, [], list(results)
@@ -246,7 +304,10 @@ class Clock:
 
     async def __call__(self, argv, *, timeout, env=None, quiet=False):
         self.calls.append((tuple(argv), timeout, env, quiet))
-        return self.results.pop(0) if self.results else TextResult(0, "", False)
+        result = self.results.pop(0) if self.results else TextResult(0, "", False)
+        if isinstance(result, BaseException):
+            raise result
+        return result
 
     @property
     def sent(self):
@@ -258,6 +319,10 @@ class Clock:
 
 
 FAILED, TIMED_OUT, UNSTARTED = TextResult(7, "", False), TextResult(None, None, True), TextResult(None, None, False)
+# What a runner raised and never answered: asyncio's own where no thread can be started, which is no OSError
+# (audit-61's F3), with words that no line may hold; and one that IS an OSError, which the real runner answers for
+# only at the child's start
+NO_THREAD, RAISED_OS = RuntimeError("can't start new thread: Deploy now?"), BrokenPipeError("Deploy now?")
 
 
 def lit_ctx(tmp_path, results=(), *, rows=1):
@@ -391,15 +456,18 @@ def test_the_state_that_stands_is_sent_again_every_fifteen_minutes_with_no_line_
     assert clock.sent == ["off"]                            # dark is sent again too: the clock may have come back lit
 
 
-@pytest.mark.parametrize("failure,code,timed_out", [(FAILED, 7, False), (TIMED_OUT, None, True),
-                                                    (UNSTARTED, None, False)])
+@pytest.mark.parametrize("failure,code,timed_out,raised", [
+    (FAILED, 7, False, {}), (TIMED_OUT, None, True, {}), (UNSTARTED, None, False, {}),
+    # a runner that raised is a command that failed like these, with its error's class and never its words (CC-221)
+    (NO_THREAD, None, False, {"error": "runtimeerror"}), (RAISED_OS, None, False, {"error": "brokenpipeerror"})])
 def test_a_command_that_fails_is_tried_again_after_30_s_then_1_2_4_8_and_every_10_minutes(tmp_path, caplog, failure,
-                                                                                         code, timed_out):
+                                                                                         code, timed_out, raised):
     caplog.set_level(logging.INFO, logger="agent_inbox")
     ctx, clock, light = lit_ctx(tmp_path, [failure] * 8)
-    run(light.step())
+    run(light.step())                                       # `step`, so that nothing a runner raised is caught for it
     assert clock.sent == ["on"]
-    said_ = [{"event": "indicator.failed", "state": "on", "code": code, "timed_out": timed_out, "retry_s": 30}]
+    said_ = [{"event": "indicator.failed", "state": "on", "code": code, "timed_out": timed_out, "retry_s": 30,
+              **raised}]
     assert lines(caplog) == said_
     for wait in (30, 60, 120, 240, 480, 600, 600):
         steps(ctx, light, int(wait / STEP_S) - 1)
@@ -498,6 +566,163 @@ def test_no_line_of_the_log_holds_a_word_of_an_item_or_of_the_command(tmp_path, 
     assert {key for e in said_ for key in e} == {"at", "event", "state", "why", "code", "timed_out", "retry_s"}
 
 
+def test_a_runner_that_raises_at_every_call_is_run_once_a_wait_and_not_once_a_step(tmp_path, caplog, monkeypatch):
+    # audit-61's probe of F3: the loop itself, 30 steps of it with no wait of the ladder's over (the fake clock
+    # stands), against a runner that raises at each call. It ran the command at every step, 26 times in 0.3 s, and
+    # wrote `indicator.step_failed` each time; a returned failure ran it once.
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    monkeypatch.setattr(indicator, "STEP_S", 0.001)
+    ctx, clock, light = lit_ctx(tmp_path, [NO_THREAD] * 40)
+    reads, read = [], light._read
+
+    def counted():
+        reads.append(len(reads))
+        return read()
+
+    light._read = counted
+
+    async def served():
+        stop = asyncio.Event()
+        loop = asyncio.create_task(light.run(stop))
+        while len(reads) < 30 and not loop.done():
+            await asyncio.sleep(0.001)
+        assert not loop.done()
+        stop.set()
+        await asyncio.wait_for(loop, 5)
+
+    run(served())
+    assert len(reads) >= 30 and clock.sent == ["on"]
+    said_ = events(caplog)
+    assert lines(caplog) == [{"event": "indicator.failed", "state": "on", "code": None, "timed_out": False,
+                              "retry_s": 30, "error": "runtimeerror"}]
+    assert "thread" not in json.dumps(said_) and "Deploy" not in json.dumps(said_)
+    ctx.clock.advance(30)                                   # and at the wait's end the loop's next step tries again
+    reads.clear()
+    run(served())
+    assert clock.sent == ["on"]
+    assert [(e["event"], e.get("retry_s")) for e in lines(caplog)] == [("indicator.failed", 60)]
+
+
+def test_a_runner_that_raises_and_then_answers_ends_its_run_of_failures(tmp_path, caplog):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx, clock, light = lit_ctx(tmp_path, [NO_THREAD, FAILED, NO_THREAD, TextResult(0, "", False), NO_THREAD])
+    run(light.turn())
+    steps(ctx, light, 6 + 12 + 24)                          # 30, 60 and 120 s on: raised or returned, one run of them
+    assert clock.sent == ["on"] * 4
+    assert [(e["event"], e.get("retry_s"), e.get("error"), e.get("why")) for e in lines(caplog)] == [
+        ("indicator.failed", 30, "runtimeerror", None), ("indicator.failed", 60, None, None),
+        ("indicator.failed", 120, "runtimeerror", None), ("indicator.set", None, None, "retry")]
+    assert (light._shown, light._failures) == (True, 0)
+    steps(ctx, light, int(RESEND_S / STEP_S))               # the re-send raises: unknown again, and 30 s, not 240
+    assert clock.sent == ["on"] and light._shown is None
+    assert lines(caplog) == [{"event": "indicator.failed", "state": "on", "code": None, "timed_out": False,
+                              "retry_s": 30, "error": "runtimeerror"}]
+    answer(ctx)                                             # and a change that held is sent at once, as after any
+    steps(ctx, light, 2)
+    assert clock.sent == ["off"] and lines(caplog) == [{"event": "indicator.set", "state": "off", "why": "change"}]
+
+
+def turns(ctx, light, n=1):
+    """`n` turns of the loop, STEP_S apart on the clock, each after its wait: `steps`, with the loop's own catch."""
+    for _ in range(n):
+        ctx.clock.advance(STEP_S)
+        run(light.turn())
+
+
+def test_readings_that_keep_failing_are_logged_at_the_first_and_then_once_a_wait_of_the_ladder(tmp_path, caplog):
+    # audit-61's F3, its second half: a store that could not be read wrote a line every 5 s, 720 an hour.
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx, clock, light = lit_ctx(tmp_path)
+    run(light.turn())
+    assert clock.sent == ["on"] and lines(caplog) == [{"event": "indicator.set", "state": "on", "why": "start"}]
+    read, reads = light._read, []
+
+    def unread():
+        reads.append(len(reads))
+        raise RuntimeError("Deploy now?")
+
+    light._read = unread
+    turns(ctx, light)
+    failed = {"event": "indicator.step_failed", "error": "runtimeerror"}
+    assert lines(caplog) == [{**failed, "failures": 1, "quiet_s": 30}]
+    count = 1
+    for wait in (30, 60, 120, 240, 480, 600, 600):
+        turns(ctx, light, int(wait / STEP_S) - 1)
+        assert lines(caplog) == [], wait                    # one reading short of the wait: read each time, and no line
+        turns(ctx, light)
+        count += int(wait / STEP_S)
+        after = {30: 60, 60: 120, 120: 240, 240: 480}.get(wait, 600)
+        assert lines(caplog) == [{**failed, "failures": count, "quiet_s": after}], wait
+    assert len(reads) == count == 427 and clock.sent == []  # 35 minutes 30 s of readings, 8 lines, and no command
+    light._read = read
+    turns(ctx, light)
+    assert lines(caplog) == [{"event": "indicator.step_recovered", "failures": 427}]
+    turns(ctx, light, 5)
+    assert lines(caplog) == []                              # said once
+    light._read = unread
+    turns(ctx, light)
+    assert lines(caplog) == [{**failed, "failures": 1, "quiet_s": 30}]     # a new run of them starts the ladder anew
+    turns(ctx, light, 5)
+    assert lines(caplog) == []
+    turns(ctx, light)
+    assert lines(caplog) == [{**failed, "failures": 7, "quiet_s": 60}]
+    assert "Deploy" not in json.dumps(events(caplog))
+
+
+def test_a_reading_that_fails_changes_nothing_of_the_light_and_is_no_reading_of_the_hold(tmp_path, caplog):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx, clock, light = lit_ctx(tmp_path, [FAILED])
+    run(light.turn())
+    assert clock.sent == ["on"]                             # failed: its retry is due 30 s on
+    read = light._read
+
+    def unread():
+        raise OSError("disk I/O error")
+
+    light._read = unread
+    lines(caplog)
+    turns(ctx, light, 8)                                    # 40 s of readings that fail: no retry goes out meanwhile
+    assert clock.sent == [] and [(e["event"], e["failures"]) for e in lines(caplog)] == [
+        ("indicator.step_failed", 1), ("indicator.step_failed", 7)]
+    light._read = read
+    turns(ctx, light)                                       # the first reading that is taken: the retry, overdue
+    assert clock.sent == ["on"] and lines(caplog) == [{"event": "indicator.set", "state": "on", "why": "retry"},
+                                                      {"event": "indicator.step_recovered", "failures": 8}]
+    answer(ctx)
+    turns(ctx, light)                                       # dark, once
+    light._read = unread
+    turns(ctx, light, 3)
+    light._read = read
+    turns(ctx, light)                                       # dark, twice: the readings between were none
+    assert clock.sent == ["off"]
+    assert [e["event"] for e in lines(caplog)] == ["indicator.step_failed", "indicator.set",
+                                                   "indicator.step_recovered"]
+
+
+class NoException(BaseException):
+    """What is raised and is no Exception, as a cancellation is none."""
+
+
+@pytest.mark.parametrize("left", [asyncio.CancelledError(), NoException()])
+def test_what_is_no_exception_is_no_failure_of_a_command_or_of_a_reading_and_leaves_the_loop(tmp_path, caplog, left):
+    # The wind-down cancels a loop that is still at work (`server._wind_down`): a cancellation that was taken for a
+    # failure would be logged, waited on, and the loop would go on past its own cancelling.
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx, clock, light = lit_ctx(tmp_path / "command", [left])
+    with pytest.raises(type(left)):
+        run(light.turn())
+    assert clock.sent == ["on"] and lines(caplog) == [] and (light._failures, light._raised) == (0, 0)
+
+    def unread():
+        raise left
+
+    ctx, clock, light = lit_ctx(tmp_path / "reading")
+    light._read = unread
+    with pytest.raises(type(left)):
+        run(light.turn())
+    assert clock.sent == [] and lines(caplog) == [] and (light._failures, light._raised) == (0, 0)
+
+
 def test_a_step_that_cannot_read_the_store_is_logged_and_the_loop_goes_on_until_the_stop(tmp_path, caplog, monkeypatch):
     caplog.set_level(logging.INFO, logger="agent_inbox")
     monkeypatch.setattr(indicator, "STEP_S", 0.01)
@@ -524,7 +749,8 @@ def test_a_step_that_cannot_read_the_store_is_logged_and_the_loop_goes_on_until_
     run(served())
     assert clock.sent == ["on", "off"]                      # lit at once; dark at the second dark reading in a row
     assert lines(caplog) == [{"event": "indicator.set", "state": "on", "why": "start"},
-                             {"event": "indicator.step_failed", "error": "runtimeerror"},
+                             {"event": "indicator.step_failed", "error": "runtimeerror", "failures": 1, "quiet_s": 30},
+                             {"event": "indicator.step_recovered", "failures": 1},
                              {"event": "indicator.set", "state": "off", "why": "change"}]
 
 
