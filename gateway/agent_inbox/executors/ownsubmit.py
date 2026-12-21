@@ -103,6 +103,13 @@ so that the History lists what went through.
   back after he marked it read (`marks.returned`) or that its steward says is still open (`marks.still_open`).
   A question that he answered, held, took back or put off has had his eye, and is his.
 
+One question read from a terminal's screen is taken all the same, by all of the above but the option lists
+(CC-231): pi-goal-x's proposal of a goal draft that a script's call opened (`readers.selectscreen`), by its row
+titled exactly `Confirm` (John's J254 of 2026-12-21: "Auto-accept should always accept "Confirm" and "Enabled" for
+these types of questions", as CC-226 takes the bridge's), whose executor turns the auditor on before the row
+(`executors.nativeselect`). No other dialog read so is taken, whatever its labels, and one whose titles are not
+exact is shown as it comes (`shape.selectdialog.confirms`).
+
 The labels are read here and nowhere kept: no record, no log line and no error of this module names a word of
 one, a Positron item's or any other's. The option lists are short on purpose. A question of two that this rule
 does not know is asked of John as it always was, and that is the safe side to err on: the rule approves nothing
@@ -134,6 +141,7 @@ from agent_inbox.logrule import log_event
 from agent_inbox.model import SELECT_MANY, broker_owned, display_digest, display_doc
 from agent_inbox.readers import claudenative, codexnative, goaldialogs
 from agent_inbox.receipts import GATEWAY_DEVICE, OWN_BY, as_write, holds_answer, new_receipt
+from agent_inbox.shape import selectdialog
 from agent_inbox.store import get_item, meta_get, meta_set, txn
 from agent_inbox.vocab import RECEIPTS, SUBMIT_ANSWERS, GatewayError, line
 
@@ -235,6 +243,8 @@ def approve_only(item: dict, *, protected: bool = False) -> str | None:
     marks = item["marks"]
     if marks["needs_pane"] is not None or marks["returned"] or marks["still_open"] or item["answer"] is not None:
         return None
+    if selectdialog.is_select(item):  # a script's select dialog, read from its screen (CC-231): J254's Confirm alone
+        return selectdialog.confirms(item)
     options = item["options"] or []
     if len(options) != 2 or tuple(one["key"] for one in options) != _APPROVE_KEYS:
         return None
