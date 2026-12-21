@@ -25,15 +25,33 @@ def test_a_listing_keeps_a_session_whatever_its_title():
     assert _listing([{}], 'hera', None) is None
 
 
-@pytest.mark.parametrize(('title', 'bridged'), [('huquq-private', True), ('huququllah', True), ('Huquq', True),
-                                                ('pi-work', True), ('', False), (None, False)])
-def test_the_bridge_takes_a_question_whatever_its_sessions_title(tmp_path, title, bridged):
-    """J249 (CC-223): no title makes a question terminal-only. One of huquq-private, huququllah or Huquq is a bridge
-    question as one of pi-work is: the bridge asks its owner to describe it and keeps its route. A session with no
-    title, "" or None, still leaves its question to its terminal, asking nothing and keeping no route, by the
-    bridge's no-title rule, which J249 left as it was."""
-    import asyncio
+NO_TITLE = object()  # a catalog row that gives no title at all
+
+
+def pi_titled(title):
+    """`tests.test_piasks.PI` under `title`; under NO_TITLE, as the catalog reads a row that gives none: None."""
     import dataclasses
+    from agent_inbox.readers.catalog import parse_session
+    from tests.test_piasks import PI
+    if title is not NO_TITLE:
+        return dataclasses.replace(PI, title=title)
+    row = {'id': PI.id, 'tool': PI.tool, 'status': PI.status, 'group': PI.group, 'tmux_session': PI.tmux_session}
+    session = parse_session(row, PI.host, None)
+    assert session.title is None
+    return session
+
+
+# Every title, and every want of one (J249; CC-223, CC-223b).
+TITLES = pytest.mark.parametrize('title', ['huquq-private', 'huququllah', 'Huquq', 'pi-work', '', None, NO_TITLE],
+                                 ids=['huquq-private', 'huququllah', 'Huquq', 'pi-work', 'empty', 'None', 'missing'])
+
+
+@TITLES
+def test_the_bridge_takes_a_question_whatever_its_sessions_title(tmp_path, title):
+    """J249 (CC-223, CC-223b): no title makes a question terminal-only, and neither does the want of one. A question
+    of huquq-private, huququllah or Huquq, or of a session with no title ("", None, or a row that gives none), is a
+    bridge question as one of pi-work is: the bridge asks its owner to describe it and keeps its route."""
+    import asyncio
     from agent_inbox.readers.pinative import Asked, Reading
     from agent_inbox.readers.run import RunResult
     from tests.helpers import make_ctx
@@ -54,36 +72,26 @@ def test_the_bridge_takes_a_question_whatever_its_sessions_title(tmp_path, title
     asked = Asked(bound['call'], None, question['question'], None,
                   tuple((option['title'], None) for option in question['options']), multiple=True)
     reading = Reading('pending', asked, opening=bound, assistant_id=bound['entry'])
-    seen = asyncio.run(bridge.observe(ctx, dataclasses.replace(PI, title=title), reading, True, None))
+    seen = asyncio.run(bridge.observe(ctx, pi_titled(title), reading, True, None))
     routes = ctx.db.execute("SELECT key FROM meta WHERE key GLOB 'pi_route:*'").fetchall()
-    if bridged:
-        assert not seen.asked.terminal_only and ops == ['describe'] and len(routes) == 1
-        assert seen.asked.direct['opening'] == bridge.digest(bound) and seen.asked.direct['spec'] == SPEC
-    else:
-        assert seen.asked.terminal_only and seen.asked.direct is None and ops == [] and routes == []
+    assert not seen.asked.terminal_only and ops == ['describe'] and len(routes) == 1
+    assert seen.asked.direct['opening'] == bridge.digest(bound) and seen.asked.direct['spec'] == SPEC
 
 
-@pytest.mark.parametrize(('title', 'eligible'), [('huquq-private', True), ('huququllah', True), ('Huquq', True),
-                                                 ('pi-work', True), ('', False), (None, False)])
-def test_a_bridge_answer_may_go_to_a_session_whatever_its_title(title, eligible):
-    """J249 (CC-223): `executors.direct.destination` takes huquq-private, huququllah and Huquq as it takes pi-work,
-    as Pi sessions of a question host. A session with no title, "" or None, it still refuses, by its no-title rule,
-    which J249 left as it was."""
-    import dataclasses
+@TITLES
+def test_a_bridge_answer_may_go_to_a_session_whatever_its_title(title):
+    """J249 (CC-223, CC-223b): `executors.direct.destination` takes huquq-private, huququllah and Huquq, and a session
+    with no title ("", None, or a row that gives none), as it takes pi-work, as Pi sessions of a question host."""
     from types import SimpleNamespace
     from agent_inbox.clock import FakeClock
     from agent_inbox.executors import direct
     from tests.helpers import CTX_NOW
     from tests.test_native_answer import Catalog
-    from tests.test_piasks import PI
 
-    session = dataclasses.replace(PI, title=title)
-    ctx = SimpleNamespace(question_hosts=frozenset({PI.host}), catalog=Catalog(session), clock=FakeClock(CTX_NOW))
-    if eligible:
-        assert direct.destination(ctx, session) is None  # hera's own session: no ssh destination
-    else:
-        with pytest.raises(ValueError, match='^ineligible$'):
-            direct.destination(ctx, session)
+    session = pi_titled(title)
+    ctx = SimpleNamespace(question_hosts=frozenset({session.host}), catalog=Catalog(session),
+                          clock=FakeClock(CTX_NOW))
+    assert direct.destination(ctx, session) is None  # hera's own session: no ssh destination
 
 
 @pytest.mark.parametrize('failure', ['timeout', 'exit', 'queued', 'none'])

@@ -364,7 +364,7 @@ async def observe(ctx, session, reading, ok: bool, destination: str | None):
     key = 'broker:' + digest(bound) if bound else call
     terminal = dataclasses.replace(reading, asked=dataclasses.replace(asked, direct=None, call_id=key,
                                                                      terminal_only=True))
-    if (not ok or not session.title
+    if (not ok
             or not reading.assistant_id or source.get('host') != session.host or source.get('deck') != session.id
             or not isinstance(source.get('session'), str) or session.host not in getattr(ctx, 'question_hosts', ())
             or source.get('v') != 1):

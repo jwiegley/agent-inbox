@@ -76,6 +76,7 @@ and access. Close pending dialogs before renaming a session private. Never
 use a private session as a test fixture.
 
 *J249 (2026-12-20, CC-223) removed the gateway's exclusion above: the gateway keeps no session out by its title, huquq-private included.*
+*CC-223b (2026-12-20, under J249) removed the gateway's Pi no-title rule that came with that exclusion: an untitled Pi session is read, bridged and answered as any other.*
 
 Pi retains its own file descriptor for the opening lock. The helper verifies
 the descriptor and acquires the lock, then exits. Its exit cannot release the
