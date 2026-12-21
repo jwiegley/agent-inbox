@@ -117,6 +117,7 @@ from agent_inbox.readers.catalog import Session
 from agent_inbox.readers.codexnative import CodexApproval, CodexAsked
 from agent_inbox.readers.pinative import UNREAD_AFTER_S, GoalAsked, Reading
 from agent_inbox.readers.scanstate import HERA
+from agent_inbox.readers.selectscreen import SelectAsked
 from agent_inbox.readers.wardenheld import WardenAsked, WardenHeld
 from agent_inbox.shape.cards import classify
 from agent_inbox.shape.claudeask import shape_claude_ask
@@ -127,6 +128,7 @@ from agent_inbox.shape.goaldraft import shape_goal_draft
 from agent_inbox.shape.limitmenu import shape_limit_menu
 from agent_inbox.shape.fleet import halted
 from agent_inbox.shape.piask import NATIVE_TEXT, native_id, shape_pi_ask
+from agent_inbox.shape.selectdialog import shape_select_dialog
 from agent_inbox.shape.wardendialog import shape_warden_dialog
 from agent_inbox.shape.wardenhold import shape_warden_hold
 from agent_inbox.sources import Snapshot
@@ -189,13 +191,15 @@ def _shaped(session: Session, asked: object, *, positron_hosts: tuple[str, ...],
     (`shape.wardendialog`); a Codex session's `request_user_input` call by its own (`shape.codexask`, C8.27), and
     a call that Codex asks an approval for, whose dialog the reader saw whole, by that module's other (C8.28); the
     tab that pi-goal-x's questionnaire shows and its task list's confirmation, each by its own (`shape.goalask`;
-    C8.29); a call of several questions at the step that `progress` says (C8.18)."""
+    C8.29); a select dialog that a script's call opened, which the reader saw the same twice, by its own
+    (`shape.selectdialog`; CC-231); a call of several questions at the step that `progress` says (C8.18)."""
     shape = shape_claude_ask if isinstance(asked, claudenative.Asked) else \
         shape_codex_ask if isinstance(asked, CodexAsked) else \
         shape_codex_approval if isinstance(asked, CodexApproval) else \
         shape_limit_menu if isinstance(asked, claudenative.LimitAsked) else \
         shape_warden_hold if isinstance(asked, WardenHeld) else \
         shape_warden_dialog if isinstance(asked, WardenAsked) else \
+        shape_select_dialog if isinstance(asked, SelectAsked) else \
         shape_goal_draft if isinstance(asked, GoalAsked) else \
         shape_quest if isinstance(asked, QuestAsked) else \
         shape_tasks if isinstance(asked, TasksAsked) else \

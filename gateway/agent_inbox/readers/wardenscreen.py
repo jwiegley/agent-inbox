@@ -38,6 +38,9 @@ the calls, by the host's own one command (`readers.pinative.PiNative.refresh_ear
   cannot be answered (J99), and the session is one of Health's unread sessions, `dialog_unread`, once
   `pinative.DIALOG_UNREAD_AFTER_S` have passed since the first such look of those calls, as for a goal draft's
   dialog: it waits on John, and no item says so.
+- no dialog of pi-warden's, and none of pi-goal-x's that its readers make a question of
+  (`readers.goaldialogs`): a select dialog in their questionnaire's frame, a script's among them, is what
+  `readers.selectscreen` makes of it (CC-231).
 - a look that failed, a pane in a mode of tmux's own, no terminal that the gateway may look at: where the
   reading kept till now was one of these calls' dialog, whose item may stand, `unknown`, `screen-unread`, which
   closes nothing; else the record's own reading, `none`, as before there was any look: the record does not say
@@ -51,7 +54,7 @@ import asyncio
 from typing import TYPE_CHECKING
 
 from agent_inbox.logrule import log_event
-from agent_inbox.readers import goaldialogs
+from agent_inbox.readers import goaldialogs, selectscreen
 from agent_inbox.readers.catalog import Session
 from agent_inbox.readers.scanstate import HERA
 from agent_inbox.readers.wardenheld import CONFIRM_CALL, WardenAsked, command_of, path_of
@@ -166,7 +169,8 @@ def _kept(reader: "PiNative", session: Session, reading: "Reading", ids: tuple[s
         kept = reader._readings.get(session.id)
         stood = kept is not None and kept.state == "pending" and (
             (isinstance(kept.asked, WardenAsked) and kept.asked.call_id in {CONFIRM_CALL + call_id for call_id in ids})
-            or goaldialogs.call_of(getattr(kept.asked, "call_id", "")) in ids)  # or one of pi-goal-x's two
+            or goaldialogs.call_of(getattr(kept.asked, "call_id", "")) in ids  # or one of pi-goal-x's two
+            or selectscreen.call_of(getattr(kept.asked, "call_id", "")) in ids)  # or a select dialog's (CC-231)
         return found if stood else reading
     return found if isinstance(found, Reading) else reading
 
@@ -202,8 +206,9 @@ async def _on_screen(reader: "PiNative", session: Session, reading: "Reading") -
     if why is not None:
         return unknown("screen-unread"), why
     box = wardenbox.read(screen[1:])
-    if box is None:  # none of pi-warden's: one of pi-goal-x's two, where a call of its tools waits (C8.29)
-        return goaldialogs.on_screen(reading, screen[1:])
+    if box is None:  # none of pi-warden's: one of pi-goal-x's two, where a call of its tools waits (C8.29), or else
+        # a select dialog in their frame, a script's among them (CC-231)
+        return selectscreen.after(reader, session, reading, screen[1:], *goaldialogs.on_screen(reading, screen[1:]))
     if isinstance(box, str):
         return unknown("screen-unfit"), box
     call_id = wardenbox.asked_by(box, reading.waiting)
