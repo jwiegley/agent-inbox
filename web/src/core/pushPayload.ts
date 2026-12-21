@@ -11,9 +11,11 @@
 // therefore written here again; test/core/pushPayload.test.ts holds them to
 // `isTag` and to the routes' own reading.
 
-// A payload as hera composes it: nine keys. `tag` is the notification's tag,
+// A payload as hera composes it: ten keys. `tag` is the notification's tag,
 // `path` the page a tap on the card opens, `badge` the count of what is
-// unread when the payload was made, and `at` that moment.
+// unread when the payload was made, `at` that moment, and `stale` the tags
+// of this browser's cards whose items have closed with nothing to say so,
+// which the worker takes away (John's J261 of 2026-12-21; CC-232).
 export interface PushPayload {
   v: 1;
   kind: "item" | "replacement" | "summary" | "test";
@@ -24,6 +26,7 @@ export interface PushPayload {
   path: string;
   badge: number;
   at: string;
+  stale: string[];
 }
 
 // The longest text that is read at all, counted as the string's own length.
@@ -56,16 +59,33 @@ export function isOpenPath(path: unknown): path is string {
   return path === STREAM_PATH || (path.startsWith(ITEM_PREFIX) && TAG.test(path.slice(ITEM_PREFIX.length)));
 }
 
+// The tags that `value` names, a payload's `stale`: a list of strings each of
+// the tag's form, copied; none for anything else, as for a payload from
+// before J261, which has no such key. A list out of its form is passed over
+// whole, as a key beyond the payload's is, so that a push still shows its
+// card and takes nothing away.
+function staleOf(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const tags: string[] = [];
+  for (const one of value as unknown[]) {
+    if (typeof one !== "string" || !TAG.test(one)) return [];
+    tags.push(one);
+  }
+  return tags;
+}
+
 // The payload that `text` is, or null: for a text longer than PUSH_MAX_CHARS,
 // one that is no JSON, and one that is no object holding every one of the
-// nine keys in its form (a list holds none of them). `v` is exactly 1; `kind`
-// and `level` are each one of their words; `tag` has the tag's form; `title`
-// and `body` are strings, an empty one too (a Positron item's title is
-// empty); `badge` is a safe integer of 0 or more; `at` is a string. `path` is
-// one `isOpenPath` takes that agrees with the kind and the tag: an item's
-// card and the line of one that closed open that very item, the summary and
-// a test the stream. A key beyond the nine is passed over (C0.2), and what is
-// returned holds the nine and no other, so nothing a payload carries besides
+// nine keys that a card needs, each in its form (a list holds none of them).
+// `v` is exactly 1; `kind` and `level` are each one of their words; `tag` has
+// the tag's form; `title` and `body` are strings, an empty one too (a
+// Positron item's title is empty); `badge` is a safe integer of 0 or more;
+// `at` is a string. `path` is one `isOpenPath` takes that agrees with the
+// kind and the tag: an item's card and the line of one that closed open that
+// very item, the summary and a test the stream. The tenth, `stale`, is the
+// tags of the cards to take away (`staleOf`), none where it is absent or out
+// of its form. A key beyond the ten is passed over (C0.2), and what is
+// returned holds the ten and no other, so nothing a payload carries besides
 // them goes any further.
 export function checkPush(text: string): PushPayload | null {
   if (text.length > PUSH_MAX_CHARS) return null;
@@ -93,5 +113,5 @@ export function checkPush(text: string): PushPayload | null {
   if (!isOpenPath(path)) return null;
   const own = kind === "item" || kind === "replacement" ? ITEM_PREFIX + tag : STREAM_PATH;
   if (path !== own) return null;
-  return { v, kind, tag, title, body, level, path, badge, at };
+  return { v, kind, tag, title, body, level, path, badge, at, stale: staleOf(held.get("stale")) };
 }

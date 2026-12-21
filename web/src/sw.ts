@@ -41,8 +41,11 @@ const deps: SwDeps = {
 
 // The badge is the app's where the browser has one (the Badging API), and is
 // asked for by its name, since the library's types say it is always there.
+// The notifications shown are the registration's own, which a push reads to
+// take away the cards that its payload names (J261).
 const pushDeps: PushDeps = {
   show: (title, options) => self.registration.showNotification(title, options),
+  shown: () => self.registration.getNotifications(),
   setBadge: "setAppBadge" in self.navigator ? (count) => self.navigator.setAppBadge(count) : null,
   clearBadge: "clearAppBadge" in self.navigator ? () => self.navigator.clearAppBadge() : null,
 };

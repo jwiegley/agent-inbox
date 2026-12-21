@@ -1,7 +1,7 @@
 // A push in the service worker (the design, 10.2, "In the service worker";
-// D8): the card of a push, the badge, and a click on the card. The worker's
-// entry hands in what it has of the browser, so each rule is tested without
-// one.
+// D8): the card of a push, the cards it takes away, the badge, and a click on
+// the card. The worker's entry hands in what it has of the browser, so each
+// rule is tested without one.
 //
 // Every push shows a card, since a browser ends a subscription that pushes
 // silently. A push comes through a relay that is not hera, so nothing of a
@@ -10,6 +10,7 @@
 // opens the stream. A click opens one of two paths of the worker's own
 // origin, the stream's or an item's, and no address of a payload's making.
 import { checkPush, isOpenPath } from "../core/pushPayload";
+import type { PushPayload } from "../core/pushPayload";
 
 // The card of a push that could not be read. Its two lines are the
 // contracts' own (C11.11: the summary's title, and the body of an item that
@@ -37,7 +38,11 @@ export interface Card {
 // for the level `passive` and held on screen for `time-sensitive`, since the
 // web has no levels (10.2). For anything else, the fixed card.
 export function cardOf(text: string | null): Card {
-  const payload = text === null ? null : checkPush(text);
+  return cardFrom(text === null ? null : checkPush(text));
+}
+
+// The card of `payload`, as `cardOf` says, or the fixed card for none.
+function cardFrom(payload: PushPayload | null): Card {
   if (payload === null)
     return { title: FALLBACK_TITLE, options: { body: FALLBACK_BODY, tag: FALLBACK_TAG, silent: false, requireInteraction: false, data: { path: STREAM_PATH } }, badge: null };
   return {
@@ -47,28 +52,59 @@ export function cardOf(text: string | null): Card {
   };
 }
 
-// What a push takes of the worker: the showing of a notification, and the
-// app's badge, each half null where the browser has none.
+// A notification that the worker's registration shows, as a push reads it:
+// its tag, and its closing.
+export interface Shown {
+  readonly tag: string;
+  close(): void;
+}
+
+// What a push takes of the worker: the showing of a notification, the
+// notifications that its registration shows, and the app's badge, each half
+// null where the browser has none. `shown` is absent where the browser lists
+// none, and a push then takes nothing away.
 export interface PushDeps {
   show(title: string, options: Card["options"]): Promise<void>;
+  shown?(): Promise<readonly Shown[]>;
   setBadge: ((count: number) => Promise<void>) | null;
   clearBadge: (() => Promise<void>) | null;
 }
 
-// A push: its card is shown, and then the badge is set from its count where
-// the browser has one, a count above 0 set and 0 cleared; the fixed card
-// leaves the badge as it stood. A card that could not be shown is the push's
-// failure, and the badge is then left alone. A badge that fails is dropped:
-// the card is what the push owes.
+// A push: its card is shown; then the cards that its payload names in
+// `stale` are taken away, each notification the registration shows under one
+// of those tags closed, which shows nothing (John's J261 of 2026-12-21: an
+// item that closed well is said by no push of its own, so the next push takes
+// its card away); and then the badge is set from its count where the browser
+// has one, a count above 0 set and 0 cleared. The fixed card takes nothing
+// away and leaves the badge as it stood. A card that could not be shown is
+// the push's failure, and nothing is then taken away and the badge is left
+// alone. What fails in taking away, and a badge that fails, is dropped: the
+// card is what the push owes.
 export async function onPush(text: string | null, deps: PushDeps): Promise<void> {
-  const card = cardOf(text);
+  const payload = text === null ? null : checkPush(text);
+  const card = cardFrom(payload);
   await deps.show(card.title, card.options);
+  if (payload !== null) await takeAway(payload.stale, card.options.tag, deps);
   if (card.badge === null) return;
   try {
     if (card.badge > 0) await deps.setBadge?.(card.badge);
     else await deps.clearBadge?.();
   } catch {
     // Dropped.
+  }
+}
+
+// The cards of `stale` taken away: of the notifications the registration
+// shows, each under one of those tags is closed, and never one under `own`,
+// the tag of the card the push has just shown, which the push owes. Nothing
+// is asked of the browser where `stale` names none.
+async function takeAway(stale: readonly string[], own: string, deps: PushDeps): Promise<void> {
+  if (stale.length === 0 || deps.shown === undefined) return;
+  const gone = new Set(stale);
+  try {
+    for (const card of await deps.shown()) if (card.tag !== own && gone.has(card.tag)) card.close();
+  } catch {
+    // Dropped: the card is shown.
   }
 }
 
