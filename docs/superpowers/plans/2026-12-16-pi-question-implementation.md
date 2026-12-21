@@ -74,6 +74,8 @@ not a lock on renaming. A concurrent rename can take effect between a check
 and access. Close pending dialogs before renaming a session private. Never
 use a private session as a test fixture.
 
+*J249 (2026-12-20, CC-223) removed the gateway's exclusion above: the gateway keeps no session out by its title, huquq-private included.*
+
 Pi retains its own file descriptor for the opening lock. The helper verifies
 the descriptor and acquires the lock, then exits. Its exit cannot release the
 dialog for scanner registration or keyboard writes while Pi holds that descriptor.
