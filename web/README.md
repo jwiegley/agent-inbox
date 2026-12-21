@@ -6411,19 +6411,54 @@ C8.30, CC-187), and takes all the answers in one write. The page's side
   A tap opens the form's screen with that option already chosen for its
   first question; you answer the rest and Submit there."
   - **Which question** (`formQuestion` of `rowActions.ts`). The one the
-    row reads: the question at the form's step, as the item of that
-    question (`stepItem`), which the form's own screen draws too. Its
+    row reads, as the item of that question (`stepItem`), which the form's
+    own screen draws too: until 2026-12-21 the question at the form's
+    step, and since J251 the first he has not answered (below). Its
     enabled options are buttons under their own words, four at the most
     and then More options, which opens the item; a disabled one stays
     listed in words under its reason. A question that takes several of
     its options, or only his words, has no button, and its row opens the
-    item as before.
-  - **Not the first question without a kept answer.** The row would then
-    read one question over another's buttons, and each answer he gave on
-    the form's screen beside the list would change a row that stands,
-    which the list turns into a row of what was with its new form at the
-    end (`src/core/stream/stable.ts`). The row does not change by what he
-    has kept: the list stands still.
+    item as before, at that question.
+  - **It follows the form, a question at a time** (J251, CC-225). Until
+    2026-12-21 the row read the question at the form's step whatever he
+    had kept, so that the list stood still as he answered beside it. John,
+    that day: "Once I click to select something for question one, the
+    inbox item should actually update to show question two of four with
+    the buttons for those questions. ... But this idea that you only ever
+    show me the first question in the inbox, I don't like that and I would
+    like that fixed." The row reads the page's own memory of the form's
+    answers, the one the form's screen keeps and draws, never a copy of
+    it (`rowStep` and `rowItem` of `src/core/item/wholeForm.ts`,
+    `FormAnswers.next`; the device's marks carry the session's
+    `FormAnswers` as `forms`, and the list draws again at each change of
+    it, `FormAnswers.draft`): the first question from the form's step on
+    without an answer of his, its step's mark `Question 2 of 4`, its words
+    as the row's line, its `!`, and its buttons. A press on the row keeps
+    the answer and the row reads the next question; an answer on the
+    form's screen beside the list moves it the same way. The move is his
+    own act, and the row changes where it stands: whether a row asks
+    otherwise and is put at the list's end, and the box it keeps, are read
+    of the row its item alone draws (`own` of `src/core/stream/stable.ts`),
+    so that the next step hera serves, an answer at the terminal among
+    them, is a new row that starts from her step, as before. The row never
+    changes an answer: he changes his answers on the form's screen.
+  - **Its Submit** (J251). Once each question from the form's step on
+    has an answer of his, the row reads the page's review, `Review` and
+    `Submit these answers?`, and offers its one button, `Submit answers`,
+    drawn as the review's own. A press is the form's one write, made as
+    the review's Submit makes it, by the path `screen`, under the hold and
+    the strip's one Undo, with what hera's refusal does to his answers
+    (`formWrite` of `src/core/app/session.ts`, which the review's Submit
+    calls too; `submitForm`, `RowWrites.submit`). No swipe and no key
+    submits from the row.
+  - **No answer by a double click** (J251). The next question's buttons
+    come where the last one's stood, and Submit where the last option
+    stood. A row whose form came to another step, whatever made the move,
+    takes no press for the list's rest time, REST_MS (`stepped` of
+    `src/core/stream/stillness.ts`, by `RowActions.step`): its controls
+    are drawn waiting for the settle time, a press on one of its buttons
+    after that within the rest time is refused with `The list moved.
+    Press again.`, each one, and a key only selects the row.
   - **Where.** Under the rule of a row's other buttons (`buttonsMayAct`):
     the device can act on the item, no write of it is on its way or
     queued, and its host is reachable; and the form is open, or refused
@@ -6437,16 +6472,17 @@ C8.30, CC-187), and takes all the answers in one write. The page's side
     keeps its answers, in memory alone, in the place of any he had kept
     for it; a Positron form's goes with its other answers at a purge.
     Then the item is opened as Open opens it, and its screen asks the
-    first question without an answer, or shows its review. A form's
-    screen that stands beside the list draws again at that question,
-    whose controls wait their settle time. A press that is not taken
-    does nothing.
+    first question without an answer, or shows its review, and so does
+    the row (J251). A form's screen that stands beside the list draws
+    again at that question, whose controls wait their settle time. A
+    press that is not taken does nothing.
   - **Its keys** (`rowKeyChoice`; the stream's key effect `choose`). A
     digit, Y and N on the selected row choose what the buttons choose,
-    a fifth option and later ones too, whatever the question's risk, as
-    a digit does on the form's screen: nothing is sent. Where the key
-    names no option, it opens the item. A swipe is as it was, and the
-    row's menu holds no option.
+    for the question the row reads, a fifth option and later ones too,
+    whatever the question's risk, as a digit does on the form's screen:
+    nothing is sent. Where the key names no option, and at the review,
+    it opens the item. A swipe is as it was, and the row's menu holds no
+    option.
   - **What a reader of the page hears**: `Open the form with 1: Moss
     green chosen`, and `, recommended` after it for the recommended
     option (`chooseAction` of `src/core/lines.ts`); never `Answer`. The
@@ -6474,7 +6510,15 @@ within 300 ms. The row's option buttons (J239) are held by
 `aTapOnAnOptionOfAFormsRowOpensTheFormWithItChosenAndSubmitSendsBothAnswers`
 of `e2e/form-whole.spec.ts`, against the same form with its questions
 the other way about, the one that takes one option first
-(`dev-fleet own-call --choice-last`). `e2e/form.spec.ts` keeps the form of the router's cards,
+(`dev-fleet own-call --choice-last`). The row that follows the form
+(J251) is held by the J251 cases of `formRows.test.ts`,
+`rowWrites.test.ts` and `formScreen.test.ts`, over a four-question form
+(`fourQuestionForm` of `test/support/formVectors.ts`), and in a browser
+by `aDoubleClickOnTheFirstQuestionsOptionOnTheRowAnswersItAloneAndTheRowsSubmitSendsTheForm`
+(`--choice-last`) and
+`anAnswerOnTheFormsScreenBringsTheNextQuestionsButtonsToTheRowAndADoubleClickOnItsOptionNeverPressesSubmit`
+(`--choice-form`) of `e2e/form-whole.spec.ts`, each submitting from the
+row, which the fleet's form receives whole. `e2e/form.spec.ts` keeps the form of the router's cards,
 which says no questions and is answered a step at a time.
 
 ### An answer hera keeps since J90
