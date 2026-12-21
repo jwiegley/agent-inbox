@@ -1,6 +1,5 @@
 import type { VNode } from "preact";
-import { useEffect, useState } from "preact/hooks";
-import { sameServedDigest } from "../../core/digest";
+import { useState } from "preact/hooks";
 import type { Shown } from "../../core/item/copies";
 import type { Item } from "../../core/wire/item";
 import type { Direct, DirectAnswer } from "../../core/wire/direct";
@@ -28,23 +27,23 @@ export function DirectContext({ direct, ask }: { direct: Direct; ask: string | n
   </section>;
 }
 
-// Never journal drafts. A review covers the version shown, not merely
-// the opening: even a risk change requires a fresh review.
+// Never journal drafts. Send binds the answers to the version shown at
+// the press (`shown`), and sends them at once, under the hold and its Undo:
+// there is no review step (CC-226; John's J255 of 2026-12-21: "I don't
+// even want a "Review" button on any of these multi-question forms. Click
+// Send should send, never ask me whether I want to submit the questions I
+// just selected."). A version that hera serves under another digest is the
+// bar's `changed`, under which the editor is not drawn: the answers chosen
+// on the version before go with it.
 export function DirectQuestions({ direct, shown, busy, risk, submit, holdMs }: {
   direct: Direct; shown: Shown<Item>; holdMs: number; busy: Busy; risk: string;
-  submit: (reviewed: Shown<Item>, answers: DirectAnswer[]) => void;
+  submit: (shown: Shown<Item>, answers: DirectAnswer[]) => void;
 }): VNode {
   const { questions, heading } = direct.spec;
   const [answers, setAnswers] = useState<DirectAnswer[]>(() => questions.map(() => ({})));
-  const [reviewed, setReview] = useState<Shown<Item> | null>(null);
-  const review = reviewed !== null && sameServedDigest(reviewed.item, shown.item);
-  useEffect(() => {
-    if (reviewed && !review) setReview(null);
-  }, [reviewed, review]);
   const bytes = directBytes({ v: 1, opening: direct.opening, answers }, holdMs);
   const valid = fitsDirect(direct, answers) && bytes <= DIRECT_BODY_MAX;
   const change = (i: number, answer: DirectAnswer): void => {
-    setReview(null);
     setAnswers(old => old.map((a, n) => n === i ? answer : a));
   };
   return <section class="item-context direct-questions" data-testid="direct-questions">
@@ -82,36 +81,25 @@ export function DirectQuestions({ direct, shown, busy, risk, submit, holdMs }: {
       return <fieldset key={i} disabled={busy !== false}>
         <legend data-testid={i === 0 ? "panel-question" : undefined}>{questions.length > 1 ? reviewQuestion(i + 1, q.question) : q.question}</legend>
         {q.context && <p>{q.context}</p>}
-        {review ? <div class="direct-review">
-          {answer.skip && <em>{L.skip}</em>}
-          {q.options.map((o, n) => keys.includes(String(n + 1)) && <p key={n}><strong>{o.title}</strong>{o.description && L.detail(o.description)}</p>)}
-          {answer.text && <p>{answer.text}</p>}
-          {answer.comment && <p>{L.note(answer.comment)}</p>}
-        </div> : <>
-          {q.allowMultiple && q.options.length > 0 && <p>{L.many}</p>}
-          {!answer.skip && q.options.map((o, n) => {
-            const key = String(n + 1);
-            return <Button key={key} busy={busy} pressed={keys.includes(key)} onClick={() => toggle(key)}>
-              <strong>{o.title}</strong>{o.description && <span class="direct-description">{o.description}</span>}
-            </Button>;
-          })}
-          {q.allowFreeform && !answer.skip && field("text")}
-          {q.allowComment && keys.length > 0 && field("comment")}
-          {q.allowSkip && <Button variants={["quiet"]} busy={busy} pressed={!!answer.skip}
-            onClick={() => change(i, answer.skip ? {} : { skip: true })}>{answer.skip ? L.instead : L.skip}</Button>}
-        </>}
+        {q.allowMultiple && q.options.length > 0 && <p>{L.many}</p>}
+        {!answer.skip && q.options.map((o, n) => {
+          const key = String(n + 1);
+          return <Button key={key} busy={busy} pressed={keys.includes(key)} onClick={() => toggle(key)}>
+            <strong>{o.title}</strong>{o.description && <span class="direct-description">{o.description}</span>}
+          </Button>;
+        })}
+        {q.allowFreeform && !answer.skip && field("text")}
+        {q.allowComment && keys.length > 0 && field("comment")}
+        {q.allowSkip && <Button variants={["quiet"]} busy={busy} pressed={!!answer.skip}
+          onClick={() => change(i, answer.skip ? {} : { skip: true })}>{answer.skip ? L.instead : L.skip}</Button>}
       </fieldset>;
     })}
     <small>{L.size(bytes)}</small>
     {risk !== "routine" && <p role="alert"><strong>{L.risk(risk)}</strong></p>}
     <div class="direct-actions">
-      <Button busy={busy} variants={["quiet"]} onClick={() => {
-        if (review) setReview(null);
-        else setAnswers(questions.map(() => ({})));
-      }}>{review ? L.edit : L.clear}</Button>
-      {review ? <Button key="send" busy={busy} variants={[risk === "routine" ? "primary" : "danger"]} disabled={!valid}
-        testid="send-direct" onClick={() => submit(reviewed, answers)}>{L.send}</Button>
-        : <Button key="review" busy={busy} variants={["primary"]} disabled={!valid} testid="review-direct" onClick={() => setReview(shown)}>{L.review}</Button>}
+      <Button busy={busy} variants={["quiet"]} onClick={() => setAnswers(questions.map(() => ({})))}>{L.clear}</Button>
+      <Button key="send" busy={busy} variants={[risk === "routine" ? "primary" : "danger"]} disabled={!valid}
+        testid="send-direct" onClick={() => submit(shown, answers)}>{L.send}</Button>
     </div>
   </section>;
 }

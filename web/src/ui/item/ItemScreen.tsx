@@ -1108,7 +1108,7 @@ export function ItemScreen(props: ItemScreenProps): VNode {
         {screen !== null && paged && panel}
         {screen !== null && direct && view?.shown && <DirectQuestions key={direct.opening} direct={direct} shown={view.shown}
           busy={holds} holdMs={current?.directHoldMs() ?? 3000} risk={screen.item.risk.level}
-          submit={(reviewed, answers) => void current?.submitDirect(reviewed, answers)} />}
+          submit={(version, answers) => void current?.submitDirect(version, answers)} />}
         {screen !== null && tapped && bridged !== undefined && <DirectContext direct={bridged} ask={screen.item.ask} />}
         {/* The review of a form that the model asks itself: every question with what he chose, each answer of his a way back to its question. */}
         {screen !== null && view?.whole != null && view.whole.review !== null && <FormReview rows={view.whole.review} busy={holds} onChange={(question) => void current?.changeAnswer(question)} />}

@@ -60,7 +60,9 @@ function oneOptionSent(seen: Parameters<typeof answersSent>[0], key: string): vo
   expect(Object.keys(sent[0] as object), "no editor's form in a tap's answer").not.toContain("form");
 }
 
-// The question of a shape that one tap does not answer: the bridge's editor, its choices, its words and a note, then Review and Send.
+// The question of a shape that one tap does not answer: the bridge's editor, its choices, its words and a note, then Send,
+// which sends at once: there is no Review step (CC-226; John's J255 of 2026-12-21: "Click Send should send, never ask me
+// whether I want to submit the questions I just selected").
 for (const mode of ["mixed", "private"]) {
   test(`Pi broker: ${mode} answer from a paired browser`, async ({ fresh, guard }) => {
     test.skip(!readEnv().fleet || !process.env.AGENT_INBOX_ASK_LIVE_EXT, "requires fixture fleet and managed Pi package");
@@ -78,8 +80,8 @@ for (const mode of ["mixed", "private"]) {
       await editor.getByRole("button", { name: "Alpha" }).click();
       await editor.getByLabel(/Optional comment/).fill(mode === "private" ? "private-probe-comment" : "Both samples");
       await editor.getByLabel(/Your answer/).fill(text);
-      await editor.getByTestId("review-direct").click();
-      expect(answersSent(seen)).toHaveLength(0);
+      expect(answersSent(seen), "choosing and typing send nothing").toHaveLength(0);
+      await expect(editor.getByTestId("review-direct"), "no Review step").toHaveCount(0);
       if (mode === "private") {
         await expect(editor).toContainText("private-probe-prompt");
         expect(await dump(page)).not.toContain("private-probe-");
@@ -298,8 +300,7 @@ test("Pi broker: the one more control of a question that takes typed words sends
     await expect(control).toHaveCount(0);
     const words = "Gamma, as I said in the plan";
     await editor.getByLabel(/Your answer/).fill(words);
-    await editor.getByTestId("review-direct").click();
-    expect(answersSent(seen), "Review sends nothing").toHaveLength(0);
+    expect(answersSent(seen), "typing sends nothing").toHaveLength(0);
     await editor.getByTestId("send-direct").click();
     await expect.poll(() => answersTaken(seen), { timeout: WRITE_WAIT_MS }).toEqual([202]);
     await expect.poll(() => fixture("result"), { timeout: RESULT_WAIT_MS, intervals: [2000] }).toContain(words);

@@ -22,13 +22,11 @@ import type { RouterCapabilities } from "./wire/health";
 export const direct = {
   answer: "Your answer", additional: "Additional answer", comment: "Optional comment",
   skip: "Skip this question", instead: "Answer instead", many: "Select all that apply.",
-  edit: "Edit answers", clear: "Clear answers", review: "Review", send: "Send to Pi",
+  clear: "Clear answers", send: "Send to Pi",
   risk: (level: string) => (level === "protected" ? "Protected" : "Risky") + " decision. Review all answers before sending.",
   count: (value: string, limit: number) => String([...value].length) + " / " + String(limit)
     + (value.trim() !== value ? " \u00b7 Remove leading or trailing whitespace" : ""),
   size: (bytes: number) => String(bytes) + " bytes \u00b7 64 KiB maximum including request fields",
-  detail: (description: string) => " \u2014 " + description,
-  note: (comment: string) => "Comment: " + comment,
 };
 
 // The order of names
