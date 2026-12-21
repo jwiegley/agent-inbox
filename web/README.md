@@ -6294,7 +6294,11 @@ did she serve the next, 4.3 s from his press for a session on hera and
 5.8 s for Pi on a remote host, measured over five days of his forms. He
 chose (J221): "The page gets all of a form's questions up front: you tap
 through them with no wait, and one Submit sends them all in the background
-while you go on to the next item, with one Undo for the whole form."
+while you go on to the next item, with one Undo for the whole form." And on
+2026-12-21 (J255, CC-228): "I don't even want a "Review" button on any of
+these multi-question forms. Click Send should send, never ask me whether I
+want to submit the questions I just selected." So the page's review went:
+his answer to the form's last question without one is the one write.
 
 hera says every question of such a form on its item (`form.questions`;
 C8.30, CC-187), and takes all the answers in one write. The page's side
@@ -6321,28 +6325,41 @@ C8.30, CC-187), and takes all the answers in one write. The page's side
   (`stepItem`), and is never answered: a write carries the version of
   the form's own item (`ItemView.shown`). A tap, a digit, the boxes'
   Next or his typed words keep that question's answer and show the next
-  at once. Nothing is sent and no request is made.
+  at once. Nothing is sent and no request is made, until his answer to
+  the last question without one (below). Under each question the screen
+  lists what he has answered of the others, under `Your answers`
+  (`FormAnswers.answered`; `src/ui/item/FormReview.tsx`, once the
+  review's list): a question the dialog already held an answer for as
+  hera kept it, and one answered at the terminal says so; a press on an
+  answer of his goes back to its question, the boxes or the words as he
+  had them, and answering there goes on to the first question without
+  an answer.
 - **Each question that comes waits its settle time** (`SETTLE_MS`,
   300 ms), as any item that comes to the screen: the second tap of a
   double tap answers one question and never the next, checks no box of
-  it, and presses neither Submit nor an answer listed in the review.
-- **The review is the page's own**: `Review`, `Submit these answers?`,
-  every question with what he chose (`src/ui/item/FormReview.tsx`), and
-  the one filled button `Submit answers`. A question the dialog already
-  held an answer for is listed as hera kept it, and one answered at the
-  terminal says so. A press on an answer of his goes back to its
-  question, the boxes or the words as he had them, and answering there
-  returns to the review.
-- **Submit is one write** (`AnswerFlow.answerForm`): every answer from
-  the form's step on, bound to the display digest of the version on
-  screen and to the form's own digest of every question and option he
-  saw (`formDigestDocument` of `src/core/digest.ts`; the body is
-  `formAnswerBody` of `src/core/net/endpoints.ts`). The screen goes on at
-  the press as from any answer (`#made`), to the list's top row. The
+  it, and presses no answer listed under it; so a double tap on the
+  question before the last never sends the form (J255).
+- **No review** (J255, CC-228). Until 2026-12-21 the last question was
+  followed by the page's own review, `Review`, `Submit these answers?`,
+  every question with what he chose and the one filled button `Submit
+  answers`. Now the question whose answer leaves no question without
+  one (`FormAnswers.completes`) sends the form at that answer: a tap on
+  its option, its boxes' button, which reads `Submit 2` there and
+  `Next 2` before it, or his typed words' Send. It is drawn at the level
+  of risk of the write (`sendingItem`), so that a routine question
+  whose answer sends a protected form is drawn in the danger's outline.
+- **The last answer is one write** (`AnswerFlow.answerForm`): every
+  answer from the form's step on, bound to the display digest of the
+  version on screen and to the form's own digest of every question and
+  option he saw (`formDigestDocument` of `src/core/digest.ts`; the body
+  is `formAnswerBody` of `src/core/net/endpoints.ts`). The screen goes on
+  at the press as from any answer (`#made`), to the list's top row. The
   strip reads `Submitting answers \u00B7 <title> \u00B7 Undo` through the hold,
   and the item's line `Sending answers`, then hera's word of each
   question she has entered. One Undo takes the whole write back, and
-  brings the form back at its review with his answers.
+  brings the form back at its last question with his answers, where an
+  answer, the last again or one he changes from the list, sends it
+  again.
 - **hera's refusal** brings the item back as a row, as any refused answer
   (J100), and the strip says that the answers were not sent and why. His
   answers stand, except where she says that the item changed, is gone,
@@ -6387,14 +6404,17 @@ C8.30, CC-187), and takes all the answers in one write. The page's side
   `src/core/wire/item.ts` nulls `form.questions`), and the cache keeps no
   question's context of any item.
 - **Keys and risk** (S6.7). A digit chooses a question's answer whatever
-  the question's risk, and arms nothing: nothing is sent. At the review
-  Return submits a form whose questions are all routine, where no control
-  has the focus (the key map's `send`; `reviewSubmits` of
-  `src/ui/keys.ts`); a form with a risky or protected question is
-  submitted by his press on the screen alone, and its Submit is drawn in
-  the danger's outline.
-- **Its row** has no button, no key and no swipe that answers
-  (`hasAnswerableQuestion` of `src/core/stream/rowActions.ts`), and says
+  the question's risk, and arms nothing: nothing is sent. On the
+  question whose answer sends the form, a digit, Y, N or the boxes'
+  send key sends it, by the path `keyboard`, where every question it
+  answers is routine; on a form with a risky or protected question a key
+  there does nothing, and the form is sent by his press on the screen
+  alone. Return submits nothing: from J221 to J255 a bare Return at the
+  review submitted a routine form (the key map's `submits`,
+  `reviewSubmits`), and that went with the review.
+- **Its row** has no button, no key and no swipe that answers one step
+  of it (`hasAnswerableQuestion` of `src/core/stream/rowActions.ts`; but
+  its last question's buttons send the form whole, below), and says
   no `type an answer` of a step that takes his words. Whatever
   would send such a form one option from elsewhere is refused by the
   flow with `A form of several questions: open it to answer.`, and a
@@ -6448,18 +6468,21 @@ C8.30, CC-187), and takes all the answers in one write. The page's side
     row is put at the list's end, so that the next step hera serves, an
     answer at the terminal among them, starts from her step there. The row
     never changes an answer: he changes his answers on the form's screen.
-  - **Its Submit** (J251). Once each question from the form's step on
-    has an answer of his, the row reads the page's review, `Review` and
-    `Submit these answers?`, and offers its one button, `Submit answers`,
-    drawn as the review's own. A press is the form's one write, made as
-    the review's Submit makes it, by the path `screen`, under the hold and
-    the strip's one Undo, with what hera's refusal does to his answers
-    (`formWrite` of `src/core/app/session.ts`, which the review's Submit
-    calls too; `submitForm`, `RowWrites.submit`). No swipe and no key
-    submits from the row.
+  - **Its last question sends the form** (J255, CC-228). From J251 to
+    J255 the row read the page's review once each question had an answer,
+    and offered its `Submit answers`. Now the buttons of the question
+    whose answer leaves none without one (`rowStep`'s `last`) carry
+    `whole` beside `question`: a press keeps the option and is the form's
+    one write at once, made as the same answer on the form's screen makes
+    it, by the path `screen`, under the hold and the strip's one Undo,
+    with what hera's refusal does to his answers (`formWrite` of
+    `src/core/app/session.ts`; `submitForm`, `RowWrites.send`), and opens
+    nothing. They are drawn at the level of risk of that write. Once every
+    question has an answer, as after the Undo, the row reads the last
+    question, whose press sends the form again. No swipe sends it.
   - **No answer by a double click** (J251). The next question's buttons
-    come where the last one's stood, and Submit where the last option
-    stood. A row whose form came to another step, whatever made the move,
+    come where the last one's stood, and on the last question they send
+    the form (J255). A row whose form came to another step, whatever made the move,
     takes no press for the list's rest time, REST_MS (`stepped` of
     `src/core/stream/stillness.ts`, by `RowActions.step`): its controls
     are drawn waiting for the settle time, a press on one of its buttons
@@ -6482,24 +6505,30 @@ C8.30, CC-187), and takes all the answers in one write. The page's side
     keeps its answers, in memory alone, in the place of any he had kept
     for it; a Positron form's goes with its other answers at a purge.
     Then the item is opened as Open opens it, and its screen asks the
-    first question without an answer, or shows its review, and so does
-    the row (J251). A form's screen that stands beside the list draws
-    again at that question, whose controls wait their settle time. A
-    press that is not taken does nothing.
+    first question without an answer, and so does the row (J251). A
+    form's screen that stands beside the list draws again at that
+    question, whose controls wait their settle time. A press that is not
+    taken does nothing. But a press on the last question's buttons sends
+    the form (above).
   - **Its keys** (`rowKeyChoice`; the stream's key effect `choose`). A
     digit, Y and N on the selected row choose what the buttons choose,
     for the question the row reads, a fifth option and later ones too,
     whatever the question's risk, as a digit does on the form's screen:
-    nothing is sent. Where the key names no option, and at the review,
-    it opens the item. A swipe is as it was, and the row's menu holds no
-    option.
+    nothing is sent. On the last question the key sends the form, by the
+    path `keyboard`, where every question it answers is routine, and opens
+    the item on any other form (the effect's `sends`). Where the key names
+    no option it opens the item. A swipe is as it was, and the row's menu
+    holds no option.
   - **What a reader of the page hears**: `Open the form with 1: Moss
     green chosen`, and `, recommended` after it for the recommended
-    option (`chooseAction` of `src/core/lines.ts`); never `Answer`. The
-    button shows the option's own words, as any option button of a row.
-- **Offline** Submit is refused with `Offline: answer it when hera is
-  reachable.`, and nothing waits in the outbox, whose entry holds one
-  option's key.
+    option (`chooseAction` of `src/core/lines.ts`); and on the last
+    question, whose press answers it and sends the form, `Answer 1: Moss
+    green` (J255). The button shows the option's own words, as any option
+    button of a row.
+- **Offline** the one write is refused with `Offline: answer it when
+  hera is reachable.`, which the question whose answer sends the form
+  says before his press, and nothing waits in the outbox, whose entry
+  holds one option's key.
 - **The time log** takes one record for the form, as answered, with no
   option's key.
 
@@ -6517,19 +6546,25 @@ within 300 ms. The row's option buttons (J239) are held by
 `formRows.test.ts`, the form's cases of `rowWrites.test.ts` and
 `test/ui/stream.test.ts`, and `a choice made on the form's row` of
 `formScreen.test.ts`; in a browser by
-`aTapOnAnOptionOfAFormsRowOpensTheFormWithItChosenAndSubmitSendsBothAnswers`
+`aTapOnAnOptionOfAFormsRowOpensTheFormWithItChosenAndTheLastAnswerSendsBoth`
 of `e2e/form-whole.spec.ts`, against the same form with its questions
 the other way about, the one that takes one option first
 (`dev-fleet own-call --choice-last`). The row that follows the form
 (J251) is held by the J251 cases of `formRows.test.ts`,
 `rowWrites.test.ts` and `formScreen.test.ts`, over a four-question form
 (`fourQuestionForm` of `test/support/formVectors.ts`), and in a browser
-by `aDoubleClickOnTheFirstQuestionsOptionOnTheRowAnswersItAloneAndTheRowsSubmitSendsTheForm`
+by `aDoubleClickOnTheFirstQuestionsOptionOnTheRowAnswersItAloneAndTheLastAnswerSendsTheForm`
 (`--choice-last`) and
-`anAnswerOnTheFormsScreenBringsTheNextQuestionsButtonsToTheRowAndADoubleClickOnItsOptionNeverPressesSubmit`
-(`--choice-form`) of `e2e/form-whole.spec.ts`, each submitting from the
-row, which the fleet's form receives whole. `e2e/form.spec.ts` keeps the form of the router's cards,
-which says no questions and is answered a step at a time.
+`anAnswerOnTheFormsScreenBringsTheLastQuestionsButtonsToTheRowAndADoubleClickOnOneSendsTheFormOnce`
+(`--choice-form`) of `e2e/form-whole.spec.ts`, which the fleet's form
+receives whole. The last answer that sends the form (J255) is held by
+the J255 cases of `wholeForm.test.ts`, `formScreen.test.ts`,
+`formRows.test.ts` and `rowWrites.test.ts` (among them a double click on
+the question before the last, which sends nothing), and in a browser by
+every case of `e2e/form-whole.spec.ts` that sends the form, and by its
+double tap on the Next of the question before the last.
+`e2e/form.spec.ts` keeps the form of the router's cards, which says no
+questions and is answered a step at a time.
 
 ### An answer hera keeps since J90
 
