@@ -19,8 +19,11 @@ Under the session's lock, which every executor shares:
    (`changed`).
 3. **It must stand the same twice before the first key** (as `executors.nativechecks.stands`; C8.16): STANDS_S
    after that look a second look must show the same dialog, every word, the pointer and the auditor where they
-   were, and the record, read after it, the call waiting still. Else nothing is sent: the look's own reason for a
-   dialog that is gone or another, `dialog_moved` for one that changed meanwhile, someone being at the terminal.
+   were, and the record, read after it, the call waiting still. And just before the first key, after that read
+   (an ssh command for another host's session) and the store's two writes, one look more must show it so again
+   (`_ready`): a key, the auditor's least of all, is never sent on a look older than those. Else nothing is
+   sent: the look's own reason for a dialog that is gone or another, `dialog_moved` for one that changed
+   meanwhile, someone being at the terminal.
 4. **The auditor is on before any row is moved to** (J254: "that should always be enabled"): where the dialog has
    the auditor's line and it says disabled, its key is sent once, and the screen must show, within
    `native.LOOKS_MOST` looks, the same dialog, the pointer where it was, and the line saying enabled. Else nothing
@@ -37,7 +40,9 @@ Under the session's lock, which every executor shares:
    looks in a row, a pane with no dialog of the frame or another dialog in it, or else a result of the call in the
    record, says that Enter was taken: `sent`, `dialog_closed`. The call's result is the script's, and says nothing
    of the row taken. A dialog that is there still with no result, and a look that could not be had, are
-   `uncertain`, never a success.
+   `uncertain`, never a success: so is the same dialog asked again at once, which no look can tell from this one
+   standing. The reader is told of the Enter (`selectscreen.answered`), so that the dialog asked again is
+   another question, with an item of its own.
 
 The audit's records and the settling of an answer whose executor was cut off are `executors.native`'s own; the
 outcome's record counts the arrows, and the auditor's key as `toggles`.
@@ -58,6 +63,9 @@ ARROWS_MOST = selectbox.ROWS_MOST - 1  # the arrows of one answer at the most: f
 DONE = "dialog_closed"  # the receipt's code of an answer whose dialog was seen gone (`vocab.RECEIPTS`, `sent`)
 STANDS_S = nativechecks.STANDS_S  # between the two looks before the first key (the module's step 3)
 RESULT_READS = 3  # the reads of the record for the call's result after Enter, `native.CONFIRM_EVERY_S` apart
+# The item's waiting call as the record shows it: its id, its tool, when its message was written, and the sequence
+# under which the item's question was asked (`readers.selectscreen`, "The sequence")
+Call = tuple[str, str, float | None, int]
 
 
 def _named(item: dict, call_id: object) -> bool:
@@ -67,10 +75,10 @@ def _named(item: dict, call_id: object) -> bool:
     return named is not None and isinstance(call_id, str) and call_id.startswith(named)
 
 
-async def _gate(ctx: Context, item: dict, session: Session, destination: str | None) -> tuple[str, str, float | None]:
-    """The item's call as the session's record shows it now, its id, its tool and when its message was written:
-    waiting, and alone (the module's step 1); or the stop: `gone` where it waits no more, `not_sent` where it
-    waits beside another call or the record cannot be read."""
+async def _gate(ctx: Context, item: dict, session: Session, destination: str | None) -> Call:
+    """The item's call as the session's record shows it now, its id, its tool and when its message was written,
+    with the item's own sequence: waiting, and alone (the module's step 1); or the stop: `gone` where it waits no
+    more, `not_sent` where it waits beside another call or the record cannot be read."""
     reading, _ = await read_now(ctx, session, destination)
     if reading.state == "unknown":
         raise _Stop(_NOT_SENT, "no_record")
@@ -80,11 +88,11 @@ async def _gate(ctx: Context, item: dict, session: Session, destination: str | N
     call = selectscreen.waiting_call(reading)
     if call is None:
         raise _Stop(_NOT_SENT, "changed")
-    return call[0], call[1], reading.waiting_at
+    return call[0], call[1], reading.waiting_at, selectscreen.seq_of(item["native"]["tool_use_id"]) or 1
 
 
 def _whole(screen: list[str] | None, session: Session, item: dict,
-           call: tuple[str, str, float | None]) -> tuple[selectbox.Box, SelectAsked]:
+           call: Call) -> tuple[selectbox.Box, SelectAsked]:
     """The item's dialog that a look's `screen` shows whole, under the waiting call `call`, and the question that
     it asks there; or the stop that says why it shows none: a look that failed or a pane in a mode of tmux's own,
     as `native.unseen` says them; `no_box` for no dialog of the frame; `other_box` for one that is not whole, or
@@ -97,18 +105,18 @@ def _whole(screen: list[str] | None, session: Session, item: dict,
         raise _Stop(_NOT_SENT, "no_box")
     if not isinstance(box, selectbox.Box):
         raise _Stop(_NOT_SENT, "other_box")
-    asked = selectscreen.asked_on(call[0], call[1], call[2], box)
+    asked = selectscreen.asked_on(call[0], call[1], call[2], box, call[3])
     if native_id(session.id, asked.call_id) != item["id"]:
         raise _Stop(_NOT_SENT, "other_box")
     return box, asked
 
 
-def _read(lines: list[str], session: Session, item: dict, call: tuple[str, str, float | None]) -> str:
+def _read(lines: list[str], session: Session, item: dict, call: Call) -> str:
     """The reader's verdict of a screen's `lines` for the item's dialog, for the line of a stop (`native.looked`,
     `native.whole_word`; CC-216): the dialog is the item's own where its question is the item's, as `_whole` has
     it."""
     return native.whole_word(selectbox.read(lines), lambda box: native_id(
-        session.id, selectscreen.select_call(call[0], box)) == item["id"])
+        session.id, selectscreen.select_call(call[0], box, call[3])) == item["id"])
 
 
 def _shown(ctx: Context, item: dict, session: Session, asked: SelectAsked, row: int) -> bool:
@@ -123,7 +131,7 @@ def _shown(ctx: Context, item: dict, session: Session, asked: SelectAsked, row: 
 
 
 async def _stands(ctx: Context, session: Session, destination: str | None, terminal: Terminal, item: dict,
-                  call: tuple[str, str, float | None], first: selectbox.Box) -> None:
+                  call: Call, first: selectbox.Box) -> None:
     """Before the first key (the module's step 3): STANDS_S after the look that showed `first`, a second look must
     show the same dialog, every word, its pointer and its auditor where they were, and the record, read after
     that look, the call waiting still. Or stop, with nothing sent: the look's own reason, `dialog_moved`, or the
@@ -136,7 +144,17 @@ async def _stands(ctx: Context, session: Session, destination: str | None, termi
         raise _Stop(_GONE)
 
 
-async def _auditor_on(terminal: Terminal, session: Session, item: dict, call: tuple[str, str, float | None],
+async def _ready(terminal: Terminal, session: Session, item: dict, call: Call, first: selectbox.Box) -> None:
+    """Just before the first key, the auditor's or an arrow (the module's step 3): one look more, which must show
+    the dialog as the first look showed it, every word, its pointer and its auditor. The record's read and the
+    store's two writes since the second look may have taken a while, an ssh command among them. Or stop, with
+    nothing sent: the look's own reason, or `dialog_moved`."""
+    box, _ = _whole(await terminal.look(), session, item, call)
+    if box != first:
+        raise _Stop(_NOT_SENT, "dialog_moved")
+
+
+async def _auditor_on(terminal: Terminal, session: Session, item: dict, call: Call,
                       first: selectbox.Box) -> None:
     """Turn the auditor on where the dialog has its line and it says disabled (the module's step 4): its key once,
     and the same dialog seen with the pointer where it was and the line saying enabled, within `native.LOOKS_MOST`
@@ -157,7 +175,7 @@ async def _auditor_on(terminal: Terminal, session: Session, item: dict, call: tu
     raise _Stop(_NOT_SENT, "auditor_off")
 
 
-async def _arrow(terminal: Terminal, session: Session, item: dict, call: tuple[str, str, float | None], key: str,
+async def _arrow(terminal: Terminal, session: Session, item: dict, call: Call, key: str,
                  was: int) -> int:
     """Send the arrow `key`, and return the row that the pointer is then seen on, in the dialog whole still: it
     must be seen on another row than `was`, within `native.LOOKS_MOST` looks `native.SETTLE_S` apart. Or stop
@@ -183,7 +201,7 @@ async def _arrow(terminal: Terminal, session: Session, item: dict, call: tuple[s
     raise _Stop(_NOT_SENT, "arrow_stuck" if whole else "arrow_sent")
 
 
-async def _walk(terminal: Terminal, session: Session, item: dict, call: tuple[str, str, float | None], rows: int,
+async def _walk(terminal: Terminal, session: Session, item: dict, call: Call, rows: int,
                 wanted: int, stood: int) -> None:
     """Bring the pointer to the row `wanted` from `stood`, the row that the looks before the first key showed it
     on, by the row that each look shows (the module's step 5); or stop `not_sent` (`_arrow`). The pointer never
@@ -195,7 +213,7 @@ async def _walk(terminal: Terminal, session: Session, item: dict, call: tuple[st
         at = await _arrow(terminal, session, item, call, "Down" if at < wanted else "Up", at)
 
 
-async def _closed(terminal: Terminal, session: Session, item: dict, call: tuple[str, str, float | None]) -> bool:
+async def _closed(terminal: Terminal, session: Session, item: dict, call: Call) -> bool:
     """After Enter: whether the screen is seen without the item's dialog at two looks in a row, within
     `native.LOOKS_MOST` looks `native.SETTLE_S` apart (the module's step 7): a pane that shows no dialog of the
     frame, or one that shows another dialog whole. One look can fall between two drawings of the screen, so one
@@ -207,7 +225,7 @@ async def _closed(terminal: Terminal, session: Session, item: dict, call: tuple[
         screen = await terminal.look()
         box = None if unseen(screen) is not None else selectbox.read(screen[1:])
         other = isinstance(box, selectbox.Box) and native_id(
-            session.id, selectscreen.select_call(call[0], box)) != item["id"]
+            session.id, selectscreen.select_call(call[0], box, call[3])) != item["id"]
         gone = gone + 1 if unseen(screen) is None and (box is None or other) else 0
         if gone == 2:
             return True
@@ -250,6 +268,7 @@ async def send_choice(ctx: Context, item: dict, answer: dict, session: Session, 
             if not native._calling(ctx, item_id, answer):
                 raise _Stop(_NOT_SENT, "unbegun")
             called, stood = True, first.pointer
+            await _ready(terminal, session, item, call, first)
             await _auditor_on(terminal, session, item, call, first)
             await _walk(terminal, session, item, call, first.rows, wanted, stood)
             # The screen cannot tell this call's dialog from the same dialog under it again: the record can.
@@ -267,6 +286,8 @@ async def send_choice(ctx: Context, item: dict, answer: dict, session: Session, 
             if last.pointer != wanted:
                 raise _Stop(_NOT_SENT, "arrow_stuck")
             await terminal.enter()
+            # This question's sequence is over: the same dialog asked again under the call is another question
+            selectscreen.answered(ctx.pinative, session.id, asked.call_id)
             closed = await _closed(terminal, session, item, call)
             outcome, done = (_ANSWERED, DONE) if closed or await _came(ctx, session, destination, call[0]) \
                 else (_UNCERTAIN, None)

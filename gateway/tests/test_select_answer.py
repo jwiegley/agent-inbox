@@ -70,12 +70,13 @@ def outcomes(ctx):
 
 # The whole path.
 
-def test_a_tap_looks_twice_walks_the_pointer_and_enter_closes_the_dialog(tmp_path):
+def test_a_tap_looks_three_times_walks_the_pointer_and_enter_closes_the_dialog(tmp_path):
     ctx, pane, item = made(tmp_path)
     assert is_select(item) and item["marks"]["needs_pane"] is None
     status, body = answer(ctx, item, "2")
     assert status == 202 and pane.keys == ["Down", "Enter"] and pane.chosen == [(2, True)]
-    assert argvs(pane)[:4] == [look_argv(target_of(NAME)), look_argv(PANE), key_argv(PANE, "Down"), look_argv(PANE)]
+    assert argvs(pane)[:5] == [look_argv(target_of(NAME)), look_argv(PANE), look_argv(PANE), key_argv(PANE, "Down"),
+                               look_argv(PANE)]                       # the first, the second, the last before a key
     enter = argvs(pane).index(key_argv(PANE, "Enter"))
     assert all(argv == look_argv(PANE) for argv in argvs(pane)[enter + 1:])  # after Enter: looks, and no key
     assert receipt(ctx) | {"at": None} == SENT
@@ -115,7 +116,7 @@ def test_a_remote_sessions_and_a_positron_sessions_dialog_are_answered_the_same(
     assert pane.keys == ["Down", "Down", "Enter"] and receipt(ctx)["state"] == "sent"
     if far:
         steps = [argv[10] for argv, stdin in pane.calls if stdin == REMOTE_STEP]   # an arrow's step looks after it
-        assert steps[:6] == ["look", "look", "down", "down", "look", "enter"] and set(steps[6:]) <= {"look"}
+        assert steps[:7] == ["look", "look", "look", "down", "down", "look", "enter"] and set(steps[7:]) <= {"look"}
 
 
 # Twice before the first key.
@@ -158,13 +159,57 @@ def test_a_call_answered_at_the_terminal_between_the_two_looks_is_gone(tmp_path)
     assert pane.keys == [] and state(ctx, item) == ("resolved_elsewhere", None, "answered_in_pane")
 
 
+@pytest.mark.parametrize("change, why", [
+    ("gone", "no_box"),                    # the dialog answered at the terminal: Pi's composer stands
+    ("next", "other_box"),                 # the script's next proposal, its auditor on
+    ("pointer", "dialog_moved"),           # someone at the terminal
+])
+def test_a_change_after_the_second_look_and_before_the_first_key_sends_nothing(tmp_path, change, why):
+    """The look just before the first key, after the record's read and the store's two writes: an `a` that landed
+    in the composer, or in the script's next proposal, would type a letter or turn that auditor off (the review of
+    CC-231). The auditor reads disabled, so that the first key would be `a`."""
+    ctx, pane, item = made(tmp_path, dataclasses.replace(DRAFT, auditor=False))
+    following = dataclasses.replace(DRAFT, context=(*DRAFT.context[:-1], "[ ] t2: Run the scratch checks"))
+
+    def changed(looked):
+        if looked == 3:                                                    # after the record, before the first key
+            if change == "gone":
+                pane.dialog = None
+            elif change == "next":
+                pane.dialog, pane.pointer = following, 1
+            else:
+                pane.pointer = 2
+    pane.on_look = changed
+    answer(ctx, item, "1")
+    assert pane.keys == [] and pane.chosen == [] and receipt(ctx)["code"] == why
+    assert [(one["status"], one.get("reason"), one.get("toggles")) for one in records(ctx)] == [
+        ("calling", None, None), ("not_sent", why, 0)]
+
+
+def test_the_same_dialog_asked_again_after_the_gateways_answer_is_a_new_item(tmp_path):
+    """The script asks the same dialog again at once: no look can tell it from the one answered, so that answer is
+    `uncertain`; but the gateway's own Enter ends the question's sequence, and the dialog asked again is another
+    question with an item of its own, never the answered one (the review of CC-231)."""
+    ctx, pane, item = made(tmp_path, then=DRAFT)
+    answer(ctx, item, "2")
+    assert pane.keys == ["Down", "Enter"] and pane.chosen == [(2, True)] and pane.dialog == DRAFT
+    assert receipt(ctx)["state"] == "uncertain"
+    for _ in range(2):                                                     # a first sight of it, and the second
+        run(ctx.pinative.refresh_local())
+    run(ctx.engine.tick())
+    again = [one for one in (json.loads(row["data"]) for row in ctx.db.execute(
+        "SELECT data FROM items WHERE id LIKE 'page:%'")) if one["id"] != item["id"]]
+    assert [(one["state"], one["stream"], one["ask"]) for one in again] == [("open", "blocking", "Confirm Goal Draft")]
+    assert again[0]["native"]["tool_use_id"].split(":")[2] == "2"          # its sequence
+
+
 # The auditor (J254).
 
 def test_an_auditor_that_reads_disabled_is_turned_on_by_its_key_once_before_any_row(tmp_path):
     ctx, pane, item = made(tmp_path, dataclasses.replace(DRAFT, auditor=False))
     answer(ctx, item, "2")
     assert pane.keys == ["a", "Down", "Enter"] and pane.chosen == [(2, True)]
-    assert argvs(pane)[2] == type_argv(PANE, "a")                          # after the two looks, before any arrow
+    assert argvs(pane)[3] == type_argv(PANE, "a")                          # after the three looks, before any arrow
     assert outcomes(ctx) == [("calling", None, None, None), ("answered", None, 1, 1)]
 
 
@@ -183,7 +228,7 @@ def test_a_far_sessions_auditor_is_turned_on_by_the_type_step_of_its_one_key(tmp
     answer(ctx, item, "2")
     assert pane.keys == ["a", "Down", "Enter"] and pane.chosen == [(2, True)]
     steps = [argv[10] for argv, stdin in pane.calls if stdin is not None and argv[10] in ("look", "type", "down")]
-    assert steps[:4] == ["look", "look", "type", "down"]
+    assert steps[:5] == ["look", "look", "look", "type", "down"]
 
 
 def test_an_auditor_already_on_takes_no_key(tmp_path):
