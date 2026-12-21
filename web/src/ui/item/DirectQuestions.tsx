@@ -27,6 +27,32 @@ export function DirectContext({ direct, ask }: { direct: Direct; ask: string | n
   </section>;
 }
 
+// The box of his own words, for a question of the bridge that one tap
+// answers and that allows them (CC-226; John's word of 2026-12-21: "Only if
+// I select the "Submit custom response" button should I then receive a text
+// box in which to give that response and submit it."), drawn in the answer
+// bar's place once he has pressed that control: the field and its count,
+// and Send, and nothing else, no option to tick and no Review. Send sends
+// his words alone, at once, under the hold and its Undo (the screen model's
+// `sendCustom`). `text` is the screen's own, and `valid` whether the
+// question takes it. A function of its props that calls no hook.
+export function DirectText({ text, limit, valid, busy, risk, onInput, onSend }: {
+  text: string; limit: number; valid: boolean; busy: Busy; risk: string;
+  onInput: (text: string) => void; onSend: () => void;
+}): VNode {
+  return <section class="item-context direct-questions" data-testid="direct-text">
+    <label class="direct-field">{L.answer}
+      <textarea value={text} rows={4} autoComplete="off" spellcheck={false} disabled={busy !== false}
+        onInput={event => onInput(event.currentTarget.value.replace(/\r\n?/g, "\n"))} />
+      <small>{L.count(text, limit)}</small>
+    </label>
+    <div class="direct-actions">
+      <Button key="send" busy={busy} variants={[risk === "routine" ? "primary" : "danger"]} disabled={!valid}
+        testid="send-direct" onClick={onSend}>{L.send}</Button>
+    </div>
+  </section>;
+}
+
 // Never journal drafts. Send binds the answers to the version shown at
 // the press (`shown`), and sends them at once, under the hold and its Undo:
 // there is no review step (CC-226; John's J255 of 2026-12-21: "I don't

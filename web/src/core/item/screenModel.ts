@@ -224,7 +224,7 @@ import { ItemPager } from "./pager";
 import { typedRefusal } from "./replyText";
 import { severalKey } from "./several";
 import type { Walk } from "./pager";
-import { reviewItem, riskOfAnswers, stepItem } from "./wholeForm";
+import { fitsDirect, reviewItem, riskOfAnswers, stepItem } from "./wholeForm";
 import type { FormAnswer, ReviewRow } from "./wholeForm";
 import type { DirectAnswer } from "../wire/direct";
 
@@ -297,11 +297,13 @@ export interface ItemView {
   // On a form that the screen asks itself (item/wholeForm.ts; J221): where it stands. Null on any other item, and on such a form while the
   // screen draws the item's own fields, as under hera's line that it needs the pane or that its host is out of reach.
   whole: WholeView | null;
-  // Whether the screen draws the bridge's editor (ui/item/DirectQuestions.tsx) in the place of the item's answer bar, at his press on
-  // `Answer in your own words` (`openEditor`; CC-226, John's J252): on a question of Pi's question bridge that one tap answers and that
-  // allows typed words, a note or a skip too, while the bar offers that control. False on any other item, and on such a one until he
-  // presses it, each time the screen comes to it.
-  editor: boolean;
+  // What of the bridge's own the screen draws in the place of the item's answer bar, at his press on a control of that bar (CC-226): on
+  // a question of Pi's question bridge that one tap answers, `custom`, the box of his typed words and its Send, at `Submit custom
+  // response` (`openCustom`; John's word of 2026-12-21: "Only if I select the "Submit custom response" button should I then receive a
+  // text box in which to give that response and submit it."), and `note`, the bridge's editor, at `Answer with a note` (`openEditor`),
+  // each while the bar offers its control. Null on any other item, and on such a one until he presses it, each time the screen comes
+  // to it.
+  opened: "custom" | "note" | null;
 }
 
 // Where the screen of a form answered whole stands (`ItemView.whole`).
@@ -344,7 +346,7 @@ export interface ScreenDeps {
 
 const NOTHING_SHOWN: ItemView = { id: null, position: null, hasPrevious: false, screen: null, shown: null, armedKey: null,
   ended: false, positron: false, waits: false, away: false, earlier: null, notDelivered: null, closedOut: false, awaits: false, unasked: false, kept: null, whole: null,
-  editor: false };
+  opened: null };
 
 // What can be answered on a screen, as far as a change of it begins the wait:
 // the item, the version of it on screen, and which bar stands under it.
@@ -464,9 +466,9 @@ export class ItemScreenModel {
   #tookCleared: string | null = null;
   // The item on screen that John made a write on and that stands for it: the item a sheet's Send is out for.
   #stood: string | null = null;
-  // The item shown whose question of Pi's question bridge he chose to answer in the bridge's editor (`openEditor`), for as long as it is the
-  // item shown; null for any other.
-  #editor: string | null = null;
+  // The item shown whose answer bar he put the box of his words or the bridge's editor in the place of (`openCustom`, `openEditor`), and
+  // which, for as long as it is the item shown; null for any other.
+  #opened: { id: string; what: "custom" | "note" } | null = null;
   // The item a text sheet's Send is out for, from its press until the screen says what the Send came to (`sheetSending`).
   #sheetOut: string | null = null;
   // The item whose write he undid, while it still stands as the one he acted on: until it is his to answer again (`undo`).
@@ -628,8 +630,8 @@ export class ItemScreenModel {
     let face: Face = { id, version: null, bar: null };
     // No other item is the one he acted on.
     if (this.#stood !== id) this.#stood = null;
-    // Nor the one whose editor he opened: the screen that comes to an item, that one again among them, draws its answer bar first.
-    if (this.#editor !== id) this.#editor = null;
+    // Nor the one whose box or editor he opened: the screen that comes to an item, that one again among them, draws its answer bar first.
+    if (this.#opened?.id !== id) this.#opened = null;
     if (id !== null) {
       this.#closedOut = false;
       this.#pressed = false;
@@ -725,8 +727,9 @@ export class ItemScreenModel {
     const lined = bar === "settled" || bar === "resolved" || (!his && bar === "changed") || replaced;
     const kept = id !== null && this.#live !== null && lined
       ? { bar: this.#live.bar, armedKey: this.#live.armedKey, offlineLine: this.#live.offlineLine, seen: !his } : null;
-    // The bridge's editor in the bar's place, where he opened it on this item and its bar offers it still.
-    const editor = id !== null && this.#editor === id && screen?.bar.type === "options" && screen.bar.editor === true;
+    // The box of his words or the bridge's editor in the bar's place, where he opened it on this item and its bar offers it still.
+    const what = this.#opened?.id === id ? this.#opened.what : null;
+    const opened = id === null || what === null || screen?.bar.type !== "options" || screen.bar[what] !== true ? null : what;
     this.view.set({
       id,
       position: id === null || counts === null ? null : position(id, walk.order, counts.unread), hasPrevious: this.#pager.previous(walk) !== null,
@@ -734,7 +737,7 @@ export class ItemScreenModel {
       ended: this.#pager.hasEnded(walk) && !(walk.order.length === 0 && this.#syncedMs() === null),
       positron: item?.positron === true, waits, away, earlier, notDelivered: back, closedOut: id === null && this.#closedOut,
       awaits: id === null && this.#stepCleared !== null,
-      unasked: id === null && this.#closedOut && !this.#pressed, kept, whole, editor,
+      unasked: id === null && this.#closedOut && !this.#pressed, kept, whole, opened,
     });
     // The item shown is free once it is drawn with no write of this device's out to it, and for as long.
     const marks = this.#session.flow.marks.get();
@@ -1002,10 +1005,11 @@ export class ItemScreenModel {
   // item's too, under the hold. Null, with nothing sent, when the bar on
   // screen offers no such option, enabled, while the screen's controls
   // wait, while a screen pushed over the item covers it, and while the
-  // bridge's editor stands in the bar's place (`openEditor`).
+  // box of his words or the bridge's editor stands in the bar's place
+  // (`openCustom`, `openEditor`).
   tapOption(key: string): Promise<FlowResult | null> {
     const bar = this.view.get().screen?.bar;
-    if (this.#holds() || this.view.get().editor || bar === undefined || bar.type !== "options" || bar.several === true
+    if (this.#holds() || this.view.get().opened !== null || bar === undefined || bar.type !== "options" || bar.several === true
       || !(bar.moreSheet ?? bar.buttons).some((button) => button.key === key && button.enabled))
       return Promise.resolve(null);
     // On a form that the screen asks itself: the question's answer is kept and the next shows, with nothing sent; the review's one button submits.
@@ -1067,28 +1071,59 @@ export class ItemScreenModel {
     return bar.moreSheet;
   }
 
-  // A press on `Answer in your own words` (CC-226; John's J252 of
-  // 2026-12-21), the one more control of the bar of a question of Pi's
-  // question bridge that one tap answers and that allows typed words, a
-  // note or a skip too (the bar's `editor`; item/wholeForm.ts,
-  // `offersEditor`): the screen draws the bridge's editor in the bar's
-  // place (`ItemView.editor`) for as long as it shows the item, and nothing
-  // is sent. His answer is then the editor's, its Review and its Send
-  // (`submitDirect`), and no option of the bar that is not drawn answers,
-  // by a tap or a key, nor stays armed. Unlike the press that opens the
-  // sheet of every option (`moreOptions`), it begins no wait: nothing of the
-  // editor answers at a press, its choice waiting for its Review and its
-  // Send, so the second tap of a double tap sends nothing, and its field
-  // takes his words at once. False, and nothing changes, where the bar on
-  // screen offers no such control, while the screen's controls wait, and
-  // while a screen pushed over the item covers it.
+  // A press on `Submit custom response` (CC-226; John's word of 2026-12-21:
+  // "Only if I select the "Submit custom response" button should I then
+  // receive a text box in which to give that response and submit it."), a
+  // control of the bar of a question of Pi's question bridge that one tap
+  // answers and that allows his typed words (the bar's `custom`;
+  // item/bridgeAsks.ts): the screen draws the box of his words and its Send
+  // in the bar's place (`ItemView.opened`, `custom`) for as long as it
+  // shows the item, and nothing is sent. Send is `sendCustom`. And a press
+  // on `Answer with a note` (the bar's `note`), on one that allows a note
+  // beside its choice: the bridge's editor in the bar's place (`note`),
+  // whose Send is `submitDirect`. While either stands, no option of the
+  // bar, which is not drawn, answers by a tap or a key, nor stays armed.
+  // Unlike the press that opens the sheet of every option (`moreOptions`),
+  // neither begins a wait: nothing in either answers at a press, so the
+  // second tap of a double tap sends nothing, and a field takes his words
+  // at once. False, and nothing changes, where the bar on screen offers no
+  // such control, while the screen's controls wait, while a screen pushed
+  // over the item covers it, and where one stands already.
+  openCustom(): boolean {
+    return this.#open("custom");
+  }
+
   openEditor(): boolean {
+    return this.#open("note");
+  }
+
+  #open(what: "custom" | "note"): boolean {
     const view = this.view.get(), bar = view.screen?.bar;
-    if (this.#closed || this.#holds() || view.id === null || view.editor || bar === undefined || bar.type !== "options" || bar.editor !== true) return false;
-    this.#editor = view.id;
+    if (this.#closed || this.#holds() || view.id === null || view.opened !== null || bar === undefined || bar.type !== "options" || bar[what] !== true) return false;
+    this.#opened = { id: view.id, what };
     this.#armed = null;
     this.refresh();
     return true;
+  }
+
+  // Send, under the box of his words (`openCustom`): his words alone, `{text}`, the answer of a question of the bridge that allows them
+  // (its `allowFreeform`; `_resolved` takes either a choice or words), as the editor's whole answer of the version on screen, sent at
+  // once under the hold and its Undo, the screen going on as from any answer (`submitDirect`; J255). Null, with nothing sent, where no
+  // such box stands, and where the words are none the question takes (`fitsDirect`: empty, padded, too long, or holding a control).
+  sendCustom(text: string): Promise<FlowResult | null> {
+    const view = this.view.get(), direct = view.shown?.item.direct;
+    if (view.opened !== "custom" || view.shown === null || direct === undefined || !fitsDirect(direct, [{ text }])) return Promise.resolve(null);
+    return this.submitDirect(view.shown, [{ text }]);
+  }
+
+  // A press on `Skip this question` (the bar's `skips`; CC-226), on a question of the bridge that allows a skip: it is answered skipped,
+  // `{skip: true}`, at once, as the editor's whole answer of the version on screen under the hold and its Undo (`submitDirect`). Null,
+  // with nothing sent, where the bar on screen offers no such control, while the box of his words or the editor stands in its place,
+  // and while the screen's controls wait or a screen covers it.
+  skipQuestion(): Promise<FlowResult | null> {
+    const view = this.view.get(), bar = view.screen?.bar;
+    if (this.#holds() || view.shown === null || view.opened !== null || bar === undefined || bar.type !== "options" || bar.skips !== true) return Promise.resolve(null);
+    return this.submitDirect(view.shown, [{ skip: true }]);
   }
 
   // A digit, Y or N, or Return (section 8; S6.7), on the screen as it is
@@ -1098,11 +1133,12 @@ export class ItemScreenModel {
   // answers the option armed, while the screen still offers it. Null for a
   // key that arms, and for one that does nothing here: while the screen's
   // controls wait, while a screen pushed over the item covers it, and while
-  // the bridge's editor stands in the bar's place (`openEditor`), whose own
-  // controls take his presses, no key does anything, and none arms.
+  // the box of his words or the bridge's editor stands in the bar's place
+  // (`openCustom`, `openEditor`), whose own controls take his presses, no
+  // key does anything, and none arms.
   key(action: KeyAction): Promise<FlowResult | null> {
     const view = this.view.get(), screen = view.screen;
-    if (screen === null || this.#holds() || view.editor) return Promise.resolve(null);
+    if (screen === null || this.#holds() || view.opened !== null) return Promise.resolve(null);
     // At the review of a form that the screen asks itself, Return submits where every question it answers is routine, and no other key does
     // anything: a form that is not all routine is submitted by his press on the screen alone (S6.7).
     const form = this.#formNow();

@@ -132,16 +132,6 @@ export function tapsDirect(item: Item): boolean {
   return item.direct !== undefined && (item.options ?? []).length > 0 && oneTap(item.direct.spec);
 }
 
-// Whether the screen of `item`, a question of Pi's question bridge that one tap answers (`tapsDirect`), offers the
-// bridge's editor too: its question also allows typed words, a note or a skip, which no tap gives (CC-226; John's
-// J252). A tap sends its choice alone; for the rest the answer bar offers one more control, `Answer in your own
-// words`, which opens the editor (ui/item/DirectQuestions.tsx) for that answer, its Review and its Send as before
-// (core's answerBar.ts, `editor`; the screen model's `openEditor`).
-export function offersEditor(item: Item): boolean {
-  const only = item.direct?.spec.questions[0];
-  return tapsDirect(item) && only !== undefined && (only.allowFreeform || only.allowComment || only.allowSkip);
-}
-
 // Whether `item`, a copy that a row holds, is a question of Pi's question bridge that one tap answers whose bridge
 // block the copy lacks. Every row's copy lacks it: hera serves the block (`direct`) with the item read whole alone
 // (C3.2; the gateway's model.contextless), and the display digest that a tap binds covers it (C5.1), so the page

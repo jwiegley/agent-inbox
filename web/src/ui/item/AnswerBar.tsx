@@ -9,10 +9,11 @@
 //   marked, every one in the danger's outline on a risky or protected item,
 //   a disabled one with the gateway's reason under it; `More options` past
 //   four, which waits as the options do, since its press is refused for as
-//   long and its sheet's options are theirs; `Answer in your own words` on
-//   a question of Pi's question bridge that allows more than its one tap
-//   gives (the bar's `editor`; CC-226), which waits as they do too and
-//   opens the bridge's editor; Reply, Chat and More, each
+//   long and its sheet's options are theirs; on a question of Pi's question
+//   bridge that allows more than its one tap gives (CC-226), `Submit custom
+//   response`, `Skip this question` and `Answer with a note`, each where the
+//   bar says the question allows it (`custom`, `skips`, `note`), each waiting
+//   as the options do; Reply, Chat and More, each
 //   only where it is enabled; and, where the panel offers it,
 //   the Context button. While a key has armed an option (S6.7) that option
 //   is drawn armed, the confirming control stands beside the options, and a
@@ -77,9 +78,12 @@ export interface BarActions {
   more: () => void;
   // The sheet of every option, past four, given its press.
   moreOptions?: (event: MouseEvent) => void;
-  // `Answer in your own words`, on the bar of a question of Pi's question bridge that one tap answers and that allows typed words, a note
-  // or a skip too (the bar's `editor`; CC-226, John's J252): the bridge's editor in the bar's place.
-  editor?: () => void;
+  // On the bar of a question of Pi's question bridge that one tap answers and that allows more (CC-226): `Submit custom response`, the box
+  // of his words in the bar's place (the bar's `custom`); `Skip this question`, which answers it skipped at once (`skips`); and `Answer
+  // with a note`, the bridge's editor in the bar's place (`note`).
+  custom?: () => void;
+  skipAnswer?: () => void;
+  note?: () => void;
   // The Context button: the context comes in front of the panel, or goes back behind it.
   context: () => void;
   // The pane of the session that asks the item; null for an item no session asks.
@@ -319,7 +323,9 @@ function AnswersRoom(props: { answers: OptionsBar; itemId: string; contextOffere
     <p key="armed" class="vh" />,
     <div key="escapes" class="item-escapes">
       {answers.moreSheet !== null && <Button variants={["quiet"]} disabled>{L.moreOptions}</Button>}
-      {answers.editor === true && <Button variants={["quiet"]} disabled>{L.answerInYourOwnWords}</Button>}
+      {answers.custom === true && <Button variants={["quiet"]} disabled>{L.submitCustomResponse}</Button>}
+      {answers.skips === true && <Button variants={["quiet"]} disabled>{L.direct.skip}</Button>}
+      {answers.note === true && <Button variants={["quiet"]} disabled>{L.answerWithANote}</Button>}
       {kept(answers.more)}
       {kept(answers.reply)}
       {kept(answers.chat)}
@@ -512,7 +518,9 @@ export function AnswerBar({ bar, itemId, offlineLine, armedKey, contextOffered, 
           {armed !== null && <Button variants={["danger"]} testid="bar-confirm" name={L.confirm} busy={busy} onClick={actions.confirm}>{L.returnToConfirm}</Button>}
           <div class="item-escapes">
             {bar.moreSheet !== null && <Button variants={["quiet"]} testid="more-options" busy={busy} onClick={actions.moreOptions}>{L.moreOptions}</Button>}
-            {bar.editor === true && <Button variants={["quiet"]} testid="open-editor" busy={busy} onClick={actions.editor}>{L.answerInYourOwnWords}</Button>}
+            {bar.custom === true && <Button variants={["quiet"]} testid="custom-response" busy={busy} onClick={actions.custom}>{L.submitCustomResponse}</Button>}
+            {bar.skips === true && <Button variants={["quiet"]} testid="skip-answer" busy={busy} onClick={actions.skipAnswer}>{L.direct.skip}</Button>}
+            {bar.note === true && <Button variants={["quiet"]} testid="answer-with-note" busy={busy} onClick={actions.note}>{L.answerWithANote}</Button>}
             <Escape which="more" button={bar.more} busy={busy} onPress={actions.more} />
             <Escape which="reply" button={bar.reply} busy={busy} onPress={actions.reply} />
             <Escape which="chat" button={bar.chat} busy={busy} onPress={actions.chat} />

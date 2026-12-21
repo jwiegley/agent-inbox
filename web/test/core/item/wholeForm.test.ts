@@ -4,7 +4,7 @@
 // answers, in memory, by the item's id. The forms are the gateway's own, from
 // its vector file; every expected value is written out here.
 import { describe, expect, it } from "vitest";
-import { DIRECT_BODY_MAX, directBytes, FormAnswers, answerSaid, answersWhole, fits, offersEditor, oneTap, reviewItem, riskOfAnswers, stepItem, tapsDirect, wholeQuestions } from "../../../src/core/item/wholeForm";
+import { DIRECT_BODY_MAX, directBytes, FormAnswers, answerSaid, answersWhole, fits, oneTap, reviewItem, riskOfAnswers, stepItem, tapsDirect, wholeQuestions } from "../../../src/core/item/wholeForm";
 import type { FormAnswer } from "../../../src/core/item/wholeForm";
 import { digestDocument } from "../../../src/core/digest";
 import { deviceCanAct } from "../../../src/core/item/canAct";
@@ -66,26 +66,6 @@ describe("oneTap", () => {
     expect(tapsDirect({ ...bridgeItem(several), options: bridgeItem(WARDEN).options })).toBe(false);
     // An item of no bridge has no such screen, whatever its options.
     expect(tapsDirect(item("c17-poll"))).toBe(false);
-  });
-});
-
-// The editor beside one tap (CC-226; John's J252 of 2026-12-21): a question of Pi's question bridge that one tap answers
-// and that allows typed words, a note or a skip too offers the bridge's editor, for those, behind one control of its
-// screen. No other item does: pi-warden's question takes nothing a tap does not give, and a question that one tap does
-// not answer is the editor's alone already.
-describe("offersEditor", () => {
-  it("isAQuestionThatOneTapAnswersThatAllowsTypedWordsANoteOrASkipToo", () => {
-    const pick = (flags: Partial<DirectQuestion>, over: Partial<Item> = {}): Item => bridgeItem(direct("ask_user", [bridgeQuestion("Pick", ["A", "B"], flags)]), "routine", over);
-    for (const flags of [{ allowFreeform: true }, { allowComment: true }, { allowSkip: true }, { allowFreeform: true, allowComment: true, allowSkip: true }])
-      expect(offersEditor(pick(flags)), JSON.stringify(flags)).toBe(true);
-    expect([offersEditor(bridgeItem(WARDEN, "protected")), offersEditor(pick({}))]).toEqual([false, false]);
-    expect(offersEditor(pick({ allowMultiple: true, allowFreeform: true }))).toBe(false);
-    // A gateway from before CC-226 gives such a question no options: its screen is the editor's whole, with no control to open it.
-    expect(offersEditor(pick({ allowFreeform: true }, { options: [] }))).toBe(false);
-    // A row's copy, which lacks the bridge's block, and an item of no bridge.
-    const row: Item = { ...pick({ allowFreeform: true }) };
-    delete row.direct;
-    expect([offersEditor(row), offersEditor(item("c17-poll"))]).toEqual([false, false]);
   });
 });
 

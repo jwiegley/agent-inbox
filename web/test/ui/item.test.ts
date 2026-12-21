@@ -34,13 +34,14 @@ import { openDb } from "../../src/core/store/db";
 import { SettingsStore } from "../../src/core/store/settings";
 import { NO_MARKS } from "../../src/core/stream/local";
 import type { Item } from "../../src/core/wire/item";
+import type { DirectQuestion } from "../../src/core/wire/direct";
 import { Frame } from "../../src/ui/Frame";
 import { typedState } from "../../src/core/item/replyText";
 import * as L from "../../src/core/lines";
 import { AnswerBar } from "../../src/ui/item/AnswerBar";
 import type { BarActions, Boxes, TypedField } from "../../src/ui/item/AnswerBar";
 import { Context } from "../../src/ui/item/Context";
-import { DirectContext } from "../../src/ui/item/DirectQuestions";
+import { DirectContext, DirectText } from "../../src/ui/item/DirectQuestions";
 import { DropConfirm } from "../../src/ui/item/DropConfirm";
 import { ItemBar, itemMenu, menuFocus } from "../../src/ui/item/ItemBar";
 import { MoreOptionsSheet } from "../../src/ui/item/MoreOptionsSheet";
@@ -82,8 +83,8 @@ function recorder(): { done: string[]; actions: BarActions } {
     done.push(word);
   };
   return { done, actions: { answer: (key) => done.push("answer:" + key), confirm: note("confirm"), reply: note("reply"), chat: note("chat"), more: note("more"),
-    moreOptions: note("moreOptions"), editor: note("editor"), context: note("context"), pane: note("pane"), notAQuestion: note("noise"), next: note("next"),
-    showNewVersion: note("new") } };
+    moreOptions: note("moreOptions"), custom: note("custom"), skipAnswer: note("skip"), note: note("note"), context: note("context"), pane: note("pane"),
+    notAQuestion: note("noise"), next: note("next"), showNewVersion: note("new") } };
 }
 
 // A bar of `screen`, drawn with nothing armed, no Context button and no write under way, unless `over` says otherwise.
@@ -779,8 +780,9 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
     expect(text).toContain("const holds = waitDrawn(busy.value, view?.waits === true);");
     expect(text).not.toMatch(/busy\.value \|\|/);
     // The fifth is the review's list of a form that the model asks itself, whose answers wait as the panel's controls do (FormReview.tsx; J221).
-    // The sixth gates the direct question editor and its review with the same settle interval.
-    expect(text.match(/busy=\{holds\}/g)).toHaveLength(6);
+    // The sixth gates the direct question editor and its Send with the same settle interval, and the seventh the box of his
+    // custom response and its Send (CC-226).
+    expect(text.match(/busy=\{holds\}/g)).toHaveLength(7);
     expect(text).not.toMatch(/settling|SETTLE_MS|first\.current/);
   });
 
@@ -2192,8 +2194,9 @@ describe("the undo strip (S6.5, S6.6; 4.11)", () => {
 // and then "Review" and then "Submit to Pi"."). One that one tap answers has the screen of any question: the answer
 // bar of its own options, each answering at one press, armed for a protected one as for any; its context; and what
 // the bridge's editor shows over its choices, read alone (DirectContext). A question of any other shape keeps the
-// editor (DirectQuestions), its choices, its words and its Review, and no answer bar. The screen itself is not
-// mounted here: its choice is core's (`tapsDirect`, held in wholeForm's cases) and its wiring is read from its text.
+// editor (DirectQuestions), its choices, its words and its Send, which sends at once (J255), and no answer bar. The
+// screen itself is not mounted here: its choice is core's (`tapsDirect`, held in wholeForm's cases, and the model's
+// `opened`, held in its own) and its wiring is read from its text.
 describe("a question of Pi's question bridge", () => {
   it("thatOneTapAnswersHasTheAnswerBarOfItsOwnOptionsAndNotTheEditor", () => {
     const warden = bridgeItem(WARDEN, "protected"), screen = screenOf(warden);
@@ -2204,58 +2207,95 @@ describe("a question of Pi's question bridge", () => {
     expect(answers.map((el) => String(el.props.class).includes("btn--danger"))).toEqual([true, true]);
     // The screen draws the panel and its bar for such a question, and the editor for every other.
     const text = readText("src/ui/item/ItemScreen.tsx");
-    expect(text).toContain("const tapped = screen !== null && bridged !== undefined && tapsDirect(screen.item) && view?.editor !== true;");
-    expect(text).toContain("const direct = tapped ? undefined : bridged;");
-    expect(text).toContain("const panel = screen === null || direct ? null");
+    expect(text).toContain("const tapped = screen !== null && bridged !== undefined && tapsDirect(screen.item) && opened === null;");
+    expect(text).toContain("const direct = tapped || custom !== undefined ? undefined : bridged;");
+    expect(text).toContain("const panel = screen === null || direct || custom ? null");
     expect(text).toContain("{screen !== null && direct && view?.shown && <DirectQuestions key={direct.opening} direct={direct} shown={view.shown}");
-    expect(text).toContain("{screen !== null && tapped && bridged !== undefined && <DirectContext direct={bridged} ask={screen.item.ask} />}");
+    expect(text).toContain("{screen !== null && (tapped || custom !== undefined) && bridged !== undefined && <DirectContext direct={bridged} ask={screen.item.ask} />}");
     expect(text).toContain('{screen !== null && !direct && <Context part="body" screen={screen}');
     // A question of any other shape carries no options of hera's: its bar has no option to press, and the editor answers it.
     // (Until CC-226 a question of one choice that took a note was such a one; J252 made it one tap's, below.)
     const other = bridgeItem(direct("ask_user", [bridgeQuestion("Pick a sample", ["Alpha", "Beta"], { allowMultiple: true, allowComment: true })]));
-    expect([other.options, withId(barOf(screenOf(other), recorder().actions), "option"), withId(barOf(screenOf(other), recorder().actions), "open-editor")])
-      .toEqual([[], [], []]);
+    const drawnOther = barOf(screenOf(other), recorder().actions);
+    expect([other.options, ...["option", "custom-response", "answer-with-note", "skip-answer"].map((id) => withId(drawnOther, id))]).toEqual([[], [], [], [], []]);
   });
 
-  // CC-226 (John's J252 of 2026-12-21: "I want *any* poll question to always operate in the same, optimal fashion where
-  // the buttons are in the inbox and clicking an answer instantly begins sending it in the background and moves me then to
-  // the next item"). A question of one choice that allows typed words, a note or a skip too has the screen of one that
-  // one tap answers, its answer bar of its own options, and one more control, `Answer in your own words`, which opens the
-  // bridge's editor in the bar's place (the screen model's `openEditor`, held in its own cases). pi-warden's question,
-  // which takes nothing a tap does not give, has no such control.
-  it("thatAllowsTypedWordsANoteOrASkipTooHasTheAnswerBarAndOneMoreControlThatOpensTheEditor", () => {
-    for (const flags of [{ allowFreeform: true }, { allowComment: true }, { allowSkip: true }]) {
-      const worded = bridgeItem(direct("ask_user", [bridgeQuestion("Pick a sample", ["Alpha", "Beta"], flags)])), screen = screenOf(worded);
-      const name = JSON.stringify(flags), pressed = recorder(), drawn = barOf(screen, pressed.actions);
-      expect([screen.bar.type, screen.bar.type === "options" && screen.bar.editor], name).toEqual(["options", true]);
+  // CC-226 (John's J252 of 2026-12-21, and his word of that day: "It doesn't ask for me to select an option *and* provide
+  // supplemental text. It asks for an option selection OR an explanatory text. Therefore, the options should appear as
+  // buttons as they normally do and selecting one should instantly submit the response. Only if I select the "Submit
+  // custom response" button should I then receive a text box in which to give that response and submit it."). A question
+  // of one choice that allows more than a tap gives has the answer bar of its own options, and after them, among the
+  // bar's escapes: `Submit custom response` for his typed words, `Skip this question` for a skip, and `Answer with a
+  // note` for a note beside a choice, each where the question allows it. pi-warden's question has none of them.
+  it("thatAllowsMoreThanATapHasItsOptionsThenSubmitCustomResponseSkipAndANoteEachWhereItIsAllowed", () => {
+    const CONTROLS = [["custom-response", L.submitCustomResponse, "custom"], ["skip-answer", L.direct.skip, "skip"], ["answer-with-note", L.answerWithANote, "note"]] as const;
+    const cases: [Partial<DirectQuestion>, string[]][] = [
+      [{ allowFreeform: true }, ["custom-response"]], [{ allowSkip: true }, ["skip-answer"]], [{ allowComment: true }, ["answer-with-note"]],
+      [{ allowFreeform: true, allowComment: true }, ["custom-response", "answer-with-note"]],
+      [{ allowFreeform: true, allowComment: true, allowSkip: true }, ["custom-response", "skip-answer", "answer-with-note"]],
+    ];
+    for (const [flags, offered] of cases) {
+      const screen = screenOf(bridgeItem(direct("ask_user", [bridgeQuestion("Pick a sample", ["Alpha", "Beta"], flags)])));
+      const name = JSON.stringify(flags), drawn = barOf(screen, recorder().actions);
+      if (screen.bar.type !== "options") throw new Error("no options bar: " + name);
+      expect([screen.bar.custom, screen.bar.skips, screen.bar.note], name).toEqual([flags.allowFreeform, flags.allowSkip, flags.allowComment]);
+      // Its options answer at one tap as ever.
       expect(withId(drawn, "option").map((el) => [el.props["data-key"], textOf(el)]), name).toEqual([["1", "1Alpha"], ["2", "2Beta"]]);
-      const control = withId(drawn, "open-editor");
-      expect(control.map((el) => [el.tag, textOf(el), el.props.class]), name).toEqual([["button", L.answerInYourOwnWords, "btn btn--quiet"]]);
-      expect(control[0]!.props.disabled, name).toBeFalsy();
-      // It stands among the bar's escapes, under the options, and a press asks the screen for the editor; nothing is answered.
-      expect(all(drawn, (el) => el.props.class === "item-escapes").flatMap((row) => withId([row], "open-editor")), name).toHaveLength(1);
-      press(control[0]!);
-      expect(pressed.done, name).toEqual(["editor"]);
-      // It waits as the options do: while a write is under way or the screen's controls wait.
-      expect(withId(barOf(screen, recorder().actions, { busy: true }), "open-editor")[0]!.props.disabled, name).toBeTruthy();
+      // Each control it allows, in this order, among the bar's escapes and after the options, quiet, its words exact; and a press asks the screen for it.
+      const escapes = all(drawn, (el) => el.props.class === "item-escapes");
+      const controls = CONTROLS.filter(([id]) => offered.includes(id));
+      expect(escapes.flatMap((row) => all([row], (el) => CONTROLS.some(([id]) => id === el.props["data-testid"]))).map((el) => [el.props["data-testid"], el.tag, textOf(el), el.props.class]), name)
+        .toEqual(controls.map(([id, words]) => [id, "button", words, "btn btn--quiet"]));
+      for (const [id, , action] of controls) {
+        const pressed = recorder();
+        press(withId(barOf(screen, pressed.actions), id)[0]!);
+        expect(pressed.done, name + " " + id).toEqual([action]);
+        // Each waits as the options do: while a write is under way or the screen's controls wait.
+        expect(withId(barOf(screen, recorder().actions, { busy: true }), id)[0]!.props.disabled, name + " " + id).toBeTruthy();
+      }
     }
+    // John's own words, to the letter.
+    expect(L.submitCustomResponse).toBe("Submit custom response");
     // One tap gives pi-warden's question all it takes, and a question of one choice that allows nothing more: no control.
     for (const plain of [bridgeItem(WARDEN, "protected"), bridgeItem(direct("ask_user", [bridgeQuestion("Pick a sample", ["Alpha", "Beta"])]))]) {
-      const screen = screenOf(plain);
-      expect([screen.bar.type === "options" && screen.bar.editor === undefined, withId(barOf(screen, recorder().actions), "open-editor")]).toEqual([true, []]);
+      const drawn = barOf(screenOf(plain), recorder().actions);
+      expect(CONTROLS.map(([id]) => withId(drawn, id))).toEqual([[], [], []]);
     }
-    // While its host is out of reach the answers' room keeps the control's place, inert and named by nothing.
-    const worded = screenOf(bridgeItem(direct("ask_user", [bridgeQuestion("Pick a sample", ["Alpha", "Beta"], { allowFreeform: true })])));
-    if (worded.bar.type !== "options") throw new Error("no options bar");
-    const away = expand(AnswerBar({ bar: { type: "unreachable", line: "ares unreachable: answer when it is back.", answers: worded.bar }, itemId: BRIDGE_ID, offlineLine: null,
+    // While its host is out of reach the answers' room keeps each control's place, inert and named by nothing.
+    const every = screenOf(bridgeItem(direct("ask_user", [bridgeQuestion("Pick a sample", ["Alpha", "Beta"], { allowFreeform: true, allowComment: true, allowSkip: true })])));
+    if (every.bar.type !== "options") throw new Error("no options bar");
+    const away = expand(AnswerBar({ bar: { type: "unreachable", line: "ares unreachable: answer when it is back.", answers: every.bar }, itemId: BRIDGE_ID, offlineLine: null,
       armedKey: null, contextOffered: false, contextFront: false, busy: false, actions: recorder().actions }));
-    const room = all(away, (el) => el.tag === "button" && textOf(el) === L.answerInYourOwnWords);
-    expect(room.map((el) => [el.props.disabled, el.props["data-testid"]])).toEqual([[true, undefined]]);
-    // The screen's wiring: the bar's control asks the model, and the editor stands in the bar's place where the model says so.
+    const room = all(away, (el) => el.tag === "button" && CONTROLS.some(([, words]) => words === textOf(el)));
+    expect(room.map((el) => [textOf(el), el.props.disabled, el.props["data-testid"]])).toEqual(CONTROLS.map(([, words]) => [words, true, undefined]));
+  });
+
+  // The box of his words (DirectText): the field and its count and Send, and nothing else, no option to tick and no Review.
+  // Send asks the screen to send what the field holds; it is disabled where the question takes no such words.
+  it("theBoxOfHisWordsIsAFieldAndSendAndNothingElse", () => {
+    const sent: string[] = [], typed: string[] = [];
+    const box = (text: string, valid: boolean, busy: boolean | "settling" = false): Node[] => expand(DirectText({ text, limit: 4000, valid, busy, risk: "routine",
+      onInput: (words) => void typed.push(words), onSend: () => void sent.push(text) }));
+    const empty = box("", false);
+    expect(ids(empty)).toEqual(["direct-text", "send-direct"]);
+    expect(all(empty, (el) => el.tag === "button").map(textOf)).toEqual([L.direct.send]);           // Send alone: no option, no Clear, no Review
+    expect(all(empty, (el) => el.tag === "textarea").map((el) => [el.props.value, el.props.autoComplete, el.props.spellcheck, el.props.disabled])).toEqual([["", "off", false, false]]);
+    expect(byTestId(empty, "send-direct").props.disabled).toBe(true);
+    const ready = box("Gamma, please", true);
+    expect([byTestId(ready, "send-direct").props.disabled, textOf(all(ready, (el) => el.tag === "small")[0]!)]).toEqual([undefined, "13 / 4000"]);
+    press(byTestId(ready, "send-direct"));
+    expect(sent).toEqual(["Gamma, please"]);
+    // The field's words come to the screen with their line ends as Pi takes them.
+    (all(ready, (el) => el.tag === "textarea")[0]!.props.onInput as (event: unknown) => void)({ currentTarget: { value: "one\r\ntwo\rthree" } });
+    expect(typed).toEqual(["one\ntwo\nthree"]);
+    // While a write is under way the field takes no typing.
+    expect(all(box("Gamma", true, true), (el) => el.tag === "textarea")[0]!.props.disabled).toBe(true);
+    // The screen's wiring: the box stands only where the model says it was opened, and its Send is the model's, of the field's words.
     const text = readText("src/ui/item/ItemScreen.tsx");
-    expect(text).toContain("    editor: () => void current?.openEditor(),\n");
-    expect(text).toContain("const tapped = screen !== null && bridged !== undefined && tapsDirect(screen.item) && view?.editor !== true;");
-    expect(text).toContain("const direct = tapped ? undefined : bridged;");
+    expect(text).toContain('const custom = screen !== null && bridged !== undefined && opened === "custom" ? bridged : undefined;');
+    expect(text).toContain("{screen !== null && custom !== undefined && view?.shown && <DirectText text={customText.value} limit={custom.textLimit}");
+    expect(text).toContain("onSend={() => void current?.sendCustom(customText.value)} />}");
+    expect(text).toContain("    custom: () => void current?.openCustom(),\n    note: () => void current?.openEditor(),\n    skipAnswer: () => void current?.skipQuestion(),\n");
   });
 
   it("drawsTheReviewAndTheWordsThatTheAskIsNotAndNothingWhereThereIsNone", () => {

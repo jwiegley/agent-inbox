@@ -1022,8 +1022,10 @@ export const formOnItsScreen = "A form of several questions: open it to answer."
 export const formChanged = "The form changed: answer it again.";
 // Own (CC-222). A tap on a row's option of a question of Pi's question bridge, whose item read whole is not the one the row drew (AnswerFlow).
 export const questionChanged = "The question changed: answer it again.";
-// Own (CC-226). The one more control of the answer bar of a question of Pi's question bridge that one tap answers and that allows typed words, a note or a skip too (John's J252): it opens the bridge's editor.
-export const answerInYourOwnWords = "Answer in your own words";
+// John's own words of 2026-12-21 (CC-226): the control after the options of a question of Pi's question bridge that allows his typed words, which opens the box of them.
+export const submitCustomResponse = "Submit custom response";
+// Own (CC-226). The control after the options of a question of Pi's question bridge that allows a note beside a choice: it opens the bridge's editor.
+export const answerWithANote = "Answer with a note";
 export function allQuestions(n: number): string {
   return "All " + String(n) + " questions";
 }
