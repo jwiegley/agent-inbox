@@ -1,7 +1,9 @@
 // John's own quick replies over a chat's composer (the look-and-feel
 // addendum, section 8): the list he keeps in his settings, one for every
 // chat, drawn as a strip of chips directly above the composer. A tap sends
-// the reply as his message, as a chip of the chat's own does. This says
+// the reply as his message, as a chip of the chat's own does, and at once:
+// his press confirms whatever hera would ask of it, a command or a steward's
+// control, and no question is drawn (J253; ChatModel.sendOwnReply). This says
 // when the strip is drawn and when its chips take no tap; a screen draws
 // what it gives, and decides nothing.
 //

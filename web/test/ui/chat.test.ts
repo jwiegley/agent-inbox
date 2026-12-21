@@ -670,7 +670,7 @@ describe("the chat's pinned bottom", () => {
     const note = (word: string) => (): void => {
       done.push(word);
     };
-    const nodes = expand(ChatBottom({ view, replies: { words: [], disabled: false, settling: false }, sending: false, tapWord: (word) => note("word:" + word), onSend: note("send"),
+    const nodes = expand(ChatBottom({ view, replies: { words: [], disabled: false, settling: false }, sending: false, tapWord: (word, own) => note((own === true ? "own:" : "word:") + word), onSend: note("send"),
       onTyped: (text) => {
         done.push("typed:" + text);
         return text;
@@ -921,8 +921,9 @@ describe("the chat's pinned bottom", () => {
     const replies = withId(nodes, "reply");
     expect(replies.map((el) => [el.tag, el.props.class, el.props["data-word"], textOf(el), el.props.disabled])).toEqual([
       ["button", "btn chip", "Go ahead", "Go ahead", undefined], ["button", "btn chip", "Not now", "Not now", undefined]]);
+    // A tap is his own reply's, which the screen sends at once (J253), and no chip's word.
     press(replies[0]!);
-    expect(done).toEqual(["word:Go ahead"]);
+    expect(done).toEqual(["own:Go ahead"]);
     // Where core says they take no tap, every one is disabled, and stands all the same.
     const off = withId(bottom(viewOf({ draft: "x", bottom: { type: "send" } }), { replies: { words: ["Go ahead", "Not now"], disabled: true, settling: false } }).nodes, "reply");
     expect(off.map((el) => [el.props["data-word"], el.props.disabled, el.props["data-settling"]])).toEqual([["Go ahead", true, undefined], ["Not now", true, undefined]]);
@@ -1053,12 +1054,14 @@ describe("the chat's pinned bottom", () => {
     expect(screen).toContain("const sendAndNext = atTap(drawn, (tap) => {\n    if (model === null) return;\n    toEnd();\n"
       + "    void writes.run(() => thenIfStillShown(model.sendThenNext(tap, parks()), shows, goOnLate));\n  });");
     // A word's tap is his act on the chips, the replies and the control under the composer, said to the record of the resting pointer before the write (core/chat/ground.ts).
-    expect(screen).toContain("const tapWord = (word: string): (() => void) => atTap(drawn, (tap) => {\n    if (model === null) return;\n    rests.acted(LEAVE);\n    for (const key of [CHIPS, REPLIES]) rests.answered(key);\n"
-      + "    toEnd();\n    void writes.run(() => thenIfStillShown(model.sendQuickReply(word, tap, parks()), shows, goOnLate));\n  });");
+    // One of his own quick replies goes by the model's send that sends it at once (J253), and a chip of the chat's own by the send of a chip's word.
+    expect(screen).toContain("const tapWord = (word: string, own: boolean = false): (() => void) => atTap(drawn, (tap) => {\n    if (model === null) return;\n    rests.acted(LEAVE);\n"
+      + "    for (const key of [CHIPS, REPLIES]) rests.answered(key);\n    toEnd();\n"
+      + "    void writes.run(() => thenIfStillShown(own ? model.sendOwnReply(word, tap, parks()) : model.sendQuickReply(word, tap, parks()), shows, goOnLate));\n  });");
     expect(screen.match(/atTap\(drawn, /g)).toHaveLength(3);
-    // No send is made but in such an act: the model's three sends are named once each, and the key's hands are the buttons' own listeners.
+    // No send is made but in such an act: the model's four sends are named once each, and the key's hands are the buttons' own listeners.
     // Send and next is named twice, once more for the Send that parks.
-    for (const [sent, times] of [[/model\.send\(/g, 1], [/model\.sendThenNext\(/g, 2], [/model\.sendQuickReply\(/g, 1]] as const)
+    for (const [sent, times] of [[/model\.send\(/g, 1], [/model\.sendThenNext\(/g, 2], [/model\.sendQuickReply\(/g, 1], [/model\.sendOwnReply\(/g, 1]] as const)
       expect(screen.match(sent), String(sent)).toHaveLength(times);
     expect(screen).toMatch(/chatKey\(action, \{ bottom: view\?\.bottom\.type \?\? null, over: over\.kind\(\) \}, \{\n\s+send,\n\s+sendAndNext,\n\s+next: goOn,/);
     expect(screen).toContain("tapWord={tapWord} onSend={send}");

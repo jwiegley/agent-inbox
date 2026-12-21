@@ -103,7 +103,8 @@
 //   focus the composer lost; it says of itself only what the record answers;
 // - what stands over the chat (chat/over.ts): the confirmation hera asks
 //   for, which the model opens and this screen draws while core's record
-//   says so, and which is cancelled when the root is covered, and when hera
+//   says so (never for a quick reply of John's own, which his press
+//   confirmed: J253), and which is cancelled when the root is covered, and when hera
 //   asks for it behind a pinned question's sheet. Its Send
 //   waits with the bottom, as the model's view says in each drawing: hera's
 //   answer brings the confirmation, and no press of John's. And a pinned
@@ -625,13 +626,14 @@ export function ChatScreen(props: ChatScreenProps): VNode {
     toEnd();
     void writes.run(() => thenIfStillShown(model.sendThenNext(tap, parks()), shows, goOnLate));
   });
-  // A chip of the chat's own, and a quick reply of John's: the word goes as his message, with what the list had drawn at the tap.
-  const tapWord = (word: string): (() => void) => atTap(drawn, (tap) => {
+  // A chip of the chat's own, and a quick reply of John's (`own`): the word goes as his message, with what the list had drawn at the tap. His
+  // own goes at once, his press the confirmation of whatever hera would ask of it (J253; the model's `sendOwnReply`).
+  const tapWord = (word: string, own: boolean = false): (() => void) => atTap(drawn, (tap) => {
     if (model === null) return;
     rests.acted(LEAVE);
     for (const key of [CHIPS, REPLIES]) rests.answered(key);
     toEnd();
-    void writes.run(() => thenIfStillShown(model.sendQuickReply(word, tap, parks()), shows, goOnLate));
+    void writes.run(() => thenIfStillShown(own ? model.sendOwnReply(word, tap, parks()) : model.sendQuickReply(word, tap, parks()), shows, goOnLate));
   });
   // The leaving of the chat, and Not a question: the model's held write, and on at once.
   const leave = (): void => {
