@@ -146,6 +146,18 @@ def own_answers(spec: dict) -> dict[int, str]:
     return {1: keys[0]}
 
 
+def disowned(spec: dict, answers: object) -> bool:
+    """Whether `answers`, a whole answer to `spec`, answers a question that the gateway answers itself
+    (`own_answers`) otherwise than the gateway does: a goal draft's Completion auditor anything but Enabled, as the
+    editor of a page served before CC-226 lets him answer it (John's J254: "that should always be enabled"). False
+    for a specification with no such question, and for answers that are no list of one a question, which `resolve`
+    refuses."""
+    own = own_answers(spec)
+    if not own or not isinstance(answers, list) or len(answers) != len(spec['questions']):
+        return False
+    return any(answers[at] != {'choices': [key]} for at, key in own.items())
+
+
 def shown(spec: dict) -> list[dict]:
     """The questions of `spec` that its item asks: every one but those that the gateway answers itself
     (`own_answers`)."""

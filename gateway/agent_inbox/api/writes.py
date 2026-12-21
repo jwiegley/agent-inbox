@@ -778,6 +778,8 @@ def _check_form(ctx: Context, item: dict | None, given: dict, row: RouterRow | N
         if not direct or whole.get("opening") != direct["opening"] or given["display_digest"] != item["display_digest"]:
             raise GatewayError("item_changed")
         _check_bridge(ctx, item, given)
+        if questionbridge.disowned(direct["spec"], whole["answers"]):
+            raise GatewayError("invalid_choice")  # a goal draft's auditor is Enabled, by the gateway (J254; CC-226)
         try:
             questionbridge.resolve(direct["spec"], whole["answers"])
         except ValueError:

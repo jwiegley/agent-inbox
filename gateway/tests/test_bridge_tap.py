@@ -669,13 +669,30 @@ def test_a_tap_on_a_goal_drafts_question_sends_its_auditors_enabled_with_it(tmp_
     assert get_item(ctx.db, item["id"])["state"] == "answered"
 
 
-def test_the_editors_whole_answer_of_both_questions_still_answers_a_goal_draft(tmp_path):
-    # The page served before CC-226 draws a goal draft's editor, both questions, and this gateway takes its answer.
+def test_the_editors_whole_answer_of_both_questions_answers_a_goal_draft_only_with_its_auditor_enabled(tmp_path):
+    # The page served before CC-226 draws a goal draft's editor, both questions. Its whole answer is taken where the
+    # auditor is Enabled, and refused as no option of the question's (`invalid_choice`, a refusal that page shows
+    # already) where it is anything else, nothing sent (J254: "that should always be enabled"; round 2 of CC-226).
     ctx, pane, item = made(tmp_path, "propose_goal_draft", GOAL_DRAFT)
-    status, said = whole(ctx, item, [{"choices": ["1"]}, {"choices": ["2"]}])
+    for refused in ([{"choices": ["1"]}, {"choices": ["2"]}], [{"choices": ["1"]}, {"choices": ["1", "2"]}]):
+        status, said = whole(ctx, item, refused)
+        assert (status, said["error"]["code"]) == (422, "invalid_choice") and pane.calls == [] and pane.submitted == []
+    # A whole answer that is no list of one a question is malformed, as before, whatever it says of the auditor.
+    assert whole(ctx, item, [{"choices": ["1"]}])[1]["error"]["code"] == "malformed" and pane.calls == []
+    status, said = whole(ctx, item, [{"choices": ["1"]}, {"choices": ["1"]}])
     assert (status, said["settled"]["state"]) == (202, "recorded")
-    assert pane.submitted == [[{"choices": ["1"]}, {"choices": ["2"]}]] and pane.outcome() == "created"
-    assert pane.entries[-1]["message"]["details"]["inbox"]["auditor"] is False
+    assert pane.submitted == [[{"choices": ["1"]}, {"choices": ["1"]}]] and pane.outcome() == "created"
+    assert pane.entries[-1]["message"]["details"]["inbox"]["auditor"] is True
+
+
+def test_only_a_goal_draft_whose_auditor_is_the_gateways_refuses_another_answer_of_it():
+    # Every other specification takes what it took: a draft of other titles answers its auditor as its editor does.
+    assert bridge.disowned(GOAL_DRAFT, [{"choices": ["3"]}, {"choices": ["2"]}])
+    assert bridge.disowned(GOAL_DRAFT, [{"choices": ["3"]}, {"choices": ["1"], "comment": "x"}])
+    assert not bridge.disowned(GOAL_DRAFT, [{"choices": ["3"]}, {"choices": ["1"]}])
+    assert not bridge.disowned(GOAL_DRAFT, [{"choices": ["3"]}]) and not bridge.disowned(GOAL_DRAFT, "answers")
+    for spec in ANOTHER_GOAL_DRAFT.values():
+        assert not bridge.disowned(spec, [{"choices": ["2"]} for _ in spec["questions"]])
 
 
 def varied(change):
