@@ -30,7 +30,7 @@
 // test asserts requests, ids and hera's lines, never the chat's whole
 // content, and runs under no hold on a device of its own (ownDevice).
 import type { Locator, Page, Route } from "@playwright/test";
-import { expect, LIVE_WAIT_MS, paced, test } from "./fixtures";
+import { expect, LIVE_WAIT_MS, paced, takeLines, test } from "./fixtures";
 import { syncNow } from "./support/appPage";
 import { agentIds, agentsAfter, answered, atTheList, chatRow, giveReplies, openChat, ownDevice, posted, reopened, REPLY_WAIT_MS, rowLeft, taps } from "./support/chat";
 import { objectOf } from "./support/digest";
@@ -51,6 +51,9 @@ const CONTROL_REPLY = "pause";
 const CONTROL_EFFECT = "pause dev-prose: it stops nudging and offering";
 // The window's own note of whether a chat's confirmation (ConfirmDialog.tsx) was drawn at any moment.
 const CONFIRM_DRAWN = "__inboxConfirmDrawn";
+// The browser's line for hera's question as the test stages it (the guard writes it itself for a Firefox, fixtures.ts): a route's 422
+// carries Playwright's words for its status, where hera's own carries `Unprocessable Content`.
+const STAGED_LINE = "Failed to load resource: the server responded with a status of 422 (Unprocessable Entity)";
 // The line under the composer (C11.7) of a chat that is not listed.
 const OFFLINE_OPENS = "Offline: opens when hera answers";
 // How often a message is sent while one of the session's is on its way.
@@ -443,7 +446,7 @@ test("aQuickReplyThatReadsAsACommandGoesAtOnceAsOne", async ({ fresh }) => {
 // the page at once: the same message goes again under its id, with its first tap's value and `confirm` naming the
 // control, and nothing is drawn. hera's question is staged for the first send alone; the second goes to hera, who
 // takes it, and the pane holds the reply once.
-test("aConfirmationHeraAsksOfAQuickReplyIsGivenAtOnceAndNeverDrawn", async ({ fresh }) => {
+test("aConfirmationHeraAsksOfAQuickReplyIsGivenAtOnceAndNeverDrawn", async ({ fresh, guard }) => {
   test.setTimeout(LONG_TEST_MS);
   const { page, seen } = await ownDevice(fresh, 0);
   await giveReplies(page, [CONTROL_REPLY]);
@@ -465,4 +468,7 @@ test("aConfirmationHeraAsksOfAQuickReplyIsGivenAtOnceAndNeverDrawn", async ({ fr
   await typedOnce(PROSE, typed, "> " + CONTROL_REPLY);
   expect(await confirmDrawn(page), "a confirmation, drawn at any moment").toBe(false);
   await expect(page.getByTestId("confirm")).toHaveCount(0);
+  // hera's staged question is the test's own doing.
+  await expect.poll(() => guard.console, "the browser's line for the staged question").toContain(STAGED_LINE);
+  expect(takeLines(guard, STAGED_LINE)).toBe(1);
 });
