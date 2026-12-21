@@ -62,8 +62,9 @@ test.beforeEach(() => {
 // head and in the Inbox's, with its kind, its session, its question and the
 // mark that it is answered at its terminal; no option's button and no option
 // listed, since it has none. What it offers is what he can use (J123, J141):
-// its own control, which opens it, Open and Mark read at its end, and its
-// menu, whose entries are those two, the terminal's view, Not a question
+// its own control, which opens it, Mark read at its end (with Open before
+// it until J253), and its menu, whose entries are Open and Mark read, the
+// terminal's view, Not a question
 // and Copy id; none is disabled once the list has settled, and there is no
 // answer, no Chat and no More options. Mark read is a write hera takes: the
 // row goes at his press, hera holds the mark, and his Undo brings the row
@@ -92,7 +93,7 @@ test("aTypedAnswerQuestionIsARowWithItsMarkAndEveryControlOfItIsOneHeCanUse", as
   // What the row offers, the list settled: nothing of it is disabled.
   await waitedOut(page, LIST_SETTLE_MS);
   await expect(row.locator('button[data-settling="true"]')).toHaveCount(0);
-  expect(await controlsOf(row), "the row's controls").toEqual([["row-open", null, false], ["row-action", "open", false], ["row-action", "read", false], ["row-more", null, false]]);
+  expect(await controlsOf(row), "the row's controls").toEqual([["row-open", null, false], ["row-action", "read", false], ["row-more", null, false]]);
   // Its menu, by the button at the row's end under a mouse, and by the menu's own gesture on a phone.
   if (phone) await row.dispatchEvent("contextmenu");
   else {

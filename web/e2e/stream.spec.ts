@@ -62,7 +62,8 @@ import {
   ROW_WAIT_MS, rowButton, rowOf, SECOND_WORD_MS, SETTLE_MS, setVisibility, standInClipboard, stopClock, swipe, SWIPE_FINGER, takeCutLines, takeSelectReports, waitedOut, watch,
   WRITE_WAIT_MS,
 } from "./support/page";
-import { dump, openListAnew, sectionOf } from "./support/page";
+import { cancelled, dump, openListAnew, sectionOf } from "./support/page";
+import { chatRow, ownDevice } from "./support/chat";
 import { holdBack, refuse } from "./support/parity";
 import { placeFrames, watchPlace, watchPlaceFromLoad } from "./support/placed";
 
@@ -590,6 +591,58 @@ test("copyIdOnARowsMenuSaysCopiedOnTheNotice", async ({ page, profile }, info) =
   await expect.poll(taken, "what Copy id put on the clipboard").toEqual([id]);
   await expect.poll(said, { message: "what the notice said, from before the press", timeout: ACT_WAIT_MS }).toEqual([["", "neutral"], ["Copied", "success"], ["", "neutral"]]);
   await expect(page.getByTestId("item"), "no item's screen opened").toHaveCount(0);
+  expect(itemWrites(seen), "nothing was written to any item").toEqual([]);
+});
+
+// John's J253 (2026-12-21: "I see three implicit buttons show up: open, a little dialogue icon, and then the dot, dot,
+// dot. I don't need open, because clicking on the item already opens it. So what I want you to do is change open to
+// read"). Under a pointer that hovers, the row of dev-prose's chat ends with its leave action, Done for now under its
+// words, then Chat and More: no Open, the row's own control opening it. A press on Done for now leaves the chat by the
+// write of its menu's entry, one POST of `done`, under the hold and the strip's Undo, which brings the row back; and the
+// menu's own Done for now makes the same write. The device is the test's own, with a hold.
+test("aChatsRowEndsWithDoneForNowThenChatAndMoreAndItsPressIsTheMenusWrite", async ({ fresh }, info) => {
+  test.skip(info.project.name.endsWith("-phone"), "the desktop projects: a pointer that hovers");
+  test.setTimeout(STILLNESS_TEST_MS);
+  const { page, seen } = await ownDevice(fresh, HOLD_S);
+  const prose = chatRow(page, "dev-prose"), line = page.getByTestId("strip-line"), undo = page.getByTestId("strip-undo");
+  await expect(prose).toBeVisible({ timeout: ROW_WAIT_MS });
+  const id = (await prose.getAttribute("data-item")) ?? "";
+  expect(id, "the row is a chat's").toMatch(/^chat:/);
+  const done = "/v1/chats/" + id + "/done";
+  // What stands at the row's end, each by its test id, what it does, its words and its name.
+  const atItsEnd = (): Promise<(string | null)[][]> => prose.locator(".row-actions > button").evaluateAll((all) => all.map((one) =>
+    [one.getAttribute("data-testid"), one.getAttribute("data-action"), (one.textContent ?? "").trim(), one.getAttribute("aria-label")]));
+  // The chat was left by the test's `count`th Done for now: one POST of `done` more, held, the strip's line with its Undo, and the row gone; and
+  // the Undo brings the row back, hera having cancelled the hold.
+  const leftAndBack = async (count: number): Promise<void> => {
+    await expect(line).toHaveText("Done for now \u00B7 dev-prose");
+    await expect(undo).toBeVisible();
+    await expect.poll(() => seen.responses("POST", "/done").length, { timeout: WRITE_WAIT_MS }).toBe(count);
+    expect(seen.responses("POST", "/done").map((answer) => answer.status), "hera held each").toEqual(Array.from({ length: count }, () => 202));
+    expect(seen.paths("POST").filter((path) => path.endsWith("/done")), "one POST of done for each press").toEqual(Array.from({ length: count }, () => done));
+    const hold = String(member(seen.responses("POST", "/done")[count - 1]?.json, "hold_id"));
+    await expect(rowOf(page, id), "the chat's row has left the list").toHaveCount(0, { timeout: WRITE_WAIT_MS });
+    await undo.click();
+    await cancelled(seen, hold);
+    await expect(rowOf(page, id), "the row, back at the Undo").toBeVisible({ timeout: WRITE_WAIT_MS });
+  };
+
+  await waitedOut(page, LIST_SETTLE_MS);
+  await prose.scrollIntoViewIfNeeded();
+  await prose.hover();
+  await expect(prose.locator(".row-actions")).toHaveCSS("opacity", "1");
+  expect(await atItsEnd(), "the row's end under the pointer").toEqual([["row-action", "done", "Done for now", null], ["row-action", "chat", "", "Chat"], ["row-more", null, "", "More"]]);
+  await rowButton(prose, "done").click();
+  await leftAndBack(1);
+
+  // The menu's Done for now, on the row come back: the same write.
+  await waitedOut(page, LIST_SETTLE_MS);
+  await prose.hover();
+  await prose.getByTestId("row-more").click();
+  await prose.getByTestId("row-menu").locator('[data-testid="menu-item"][data-action="done"]').click();
+  await leftAndBack(2);
+  const [byButton, byMenu] = seen.bodies("POST", "/done").map((body) => ({ ...objectOf(body), write_id: null }));
+  expect(byButton, "the button's write is the menu's, but for its own write_id").toEqual(byMenu);
   expect(itemWrites(seen), "nothing was written to any item").toEqual([]);
 });
 

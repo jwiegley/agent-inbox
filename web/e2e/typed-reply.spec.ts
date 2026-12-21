@@ -89,8 +89,9 @@ test.afterEach(() => {
 
 // The row, once the question is asked: with its one mark,
 // `type an answer`, and no mark for its terminal; no option's button and no
-// option listed. At its end Reply stands first, then Open and Mark read,
-// which stay, and its menu has Reply first; none is disabled once the list
+// option listed. At its end Reply stands first, then Mark read, which stays
+// (and Open between them until J253: the row's own control opens it), and
+// its menu has Reply first; none is disabled once the list
 // has settled (J123). Reply opens the item's screen with the field holding
 // the focus, so that what he types next is his answer and no key of the
 // page's. Escape leaves the field, the text kept. R on the selected row is
@@ -115,8 +116,7 @@ test("theRowOfAQuestionThatOnlyHisWordsAnswerSaysSoAndItsReplyOpensTheItemWithTh
   // What the row offers, the list settled: Reply first, and nothing of it disabled.
   await waitedOut(page, LIST_SETTLE_MS);
   await expect(row.locator('button[data-settling="true"]')).toHaveCount(0);
-  expect(await controlsOf(row), "the row's controls").toEqual([["row-open", null, false], ["row-action", "reply", false], ["row-action", "open", false], ["row-action", "read", false],
-    ["row-more", null, false]]);
+  expect(await controlsOf(row), "the row's controls").toEqual([["row-open", null, false], ["row-action", "reply", false], ["row-action", "read", false], ["row-more", null, false]]);
   await expect(rowButton(row, "reply")).toHaveText("Reply");
   if (phone) await row.dispatchEvent("contextmenu");
   else {
