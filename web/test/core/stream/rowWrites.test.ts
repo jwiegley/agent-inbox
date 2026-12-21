@@ -91,8 +91,8 @@ class Screen {
         this.chosen.push([of.id, question, key]);
         return this.forms.choose(of, question, key);
       },
-      // A form's Submit (J251): the one write of what he answered, made on the version drawn.
-      submit: (shown: Shown<Item>) => took({ op: "submit", id: shown.item.id, item: shown.item }),
+      // A form's one write (J255), at a press on its last question without an answer: what he answered, made on the version drawn.
+      submit: (shown: Shown<Item>, path: AnswerPath) => took({ op: "submit", id: shown.item.id, item: shown.item, path }),
       // A chat's Done for now is handed no version: it carries the chat itself.
       write: (op: WriteOp, shown: Shown<Item> | null) => {
         const of = op.type === "done" ? op.chat : shown?.item;
@@ -681,11 +681,12 @@ describe("a press on an option of a form answered whole (J239)", () => {
 // show question two of four with the buttons for those questions"): the row reads the page's draft, and moves to the
 // next question where it stands at his answer, on the row or on the form's screen. Its new buttons take no press for
 // the list's rest time, whatever made the move, so that the second click of a double click answers nothing of the
-// question that came; and its Submit, once each question has an answer, is the form's one write.
+// question that came; and a press on the last question without an answer is the form's one write (J255: "Click Send
+// should send"), which that hold keeps from the second click of a double click on the question before.
 describe("the row of a form answered whole follows the form (J251)", () => {
   // The four-question form, as the list's top row over a poll.
   const form = (): Item => fourQuestionForm("event", { since: "2026-11-07T22:19:00.000Z" });
-  const titles = (screen: Screen, id: string): unknown[] => drawnActions(screen, id).map((action) => (action.type === "answer" ? [action.title, action.whole === true ? "whole" : action.question] : action.type));
+  const titles = (screen: Screen, id: string): unknown[] => drawnActions(screen, id).map((action) => (action.type === "answer" ? [action.title, action.question, ...(action.whole === true ? ["whole"] : [])] : action.type));
 
   it("aPressMovesTheRowToTheNextQuestionWhoseButtonsTakeNoPressForTheRestTime", () => {
     const one = form(), screen = settled([one, second]);
@@ -727,13 +728,16 @@ describe("the row of a form answered whole follows the form (J251)", () => {
     expect([titles(screen, one.id), drawnRow(screen, one.id).actions.step]).toEqual([[], 3]);
     expect(screen.forms.answer(one, 3, { choices: ["2"] })).toBe(true);
     screen.draw();
-    expect(titles(screen, one.id)).toEqual([["Moss green", 4], ["Barn red", 4], ["Slate grey", 4]]);
+    // The last without an answer: its buttons send the form (J255).
+    expect(titles(screen, one.id)).toEqual([["Moss green", 4, "whole"], ["Barn red", 4, "whole"], ["Slate grey", 4, "whole"]]);
     // The new buttons take no press for the rest time, though no press on the row moved it.
+    const [, barn] = drawnActions(screen, one.id);
+    if (barn === undefined) throw new Error("no second option");
     screen.pass(LIST_SETTLE_MS);
     screen.hover(one.id);
-    expect(screen.rows.choose(one.id, 4, "2", CLICK)).toBe(false);
+    expect([screen.rows.act(one.id, barn, CLICK), screen.calls]).toEqual([true, []]);
     screen.pass(REST_MS - LIST_SETTLE_MS);
-    expect(screen.rows.choose(one.id, 4, "2", CLICK)).toBe(true);
+    expect([screen.rows.act(one.id, barn, CLICK), screen.calls.map((call) => [call.op, call.path])]).toEqual([true, [["submit", "screen"]]]);
   });
 
   // The form as hera serves it once its first question was answered at the terminal: at its second step, under another digest.
@@ -844,32 +848,54 @@ describe("the row of a form answered whole follows the form (J251)", () => {
     expect(screen.rows.choose(one.id, 2, "1", CLICK)).toBe(true);
   });
 
-  it("itsSubmitIsTheFormsOneWriteHeldAsTheNewButtonsAreAndNeverASwipes", async () => {
+  it("aDoubleClickOnTheQuestionBeforeTheLastSendsNothingAndTheLastsPressIsTheFormsOneWriteAndNeverASwipes", async () => {
+    const one = form(), screen = settled([one, second]);
+    // He has answered the first and the third questions on the form's screen: the row reads the second, the last but one without an answer.
+    for (const [number, answer] of [[1, { choice: "2" }], [3, { choices: ["1", "3"] }]] as const) screen.forms.answer(one, number, answer);
+    screen.draw();
+    screen.pass(REST_MS);
+    screen.hover(one.id);
+    expect([drawnRow(screen, one.id).actions.step, titles(screen, one.id).slice(0, 2)]).toEqual([2, [["Shelf 1", 2], ["Shelf 2", 2]]]);
+    // A double click on its second shelf. The first press keeps it, and the row reads the last question where the shelves stood, whose
+    // buttons send the form (J255); the second press lands on one of them, and sends nothing.
+    expect(screen.rows.choose(one.id, 2, "2", CLICK)).toBe(true);
+    screen.draw();
+    const [, barn] = drawnActions(screen, one.id);
+    expect([barn, drawnRow(screen, one.id).row.marks[0]]).toEqual([
+      { type: "answer", key: "2", title: "Barn red", label: "Barn red", recommended: false, question: 4, whole: true }, { kind: "step", text: "Question 4 of 4" }]);
+    if (barn === undefined) throw new Error("no second option");
+    expect([screen.rows.act(one.id, barn, { by: "button", clicks: 2 }), screen.calls, screen.forms.stand(one)?.answers.size]).toEqual([true, [], 3]);
+    // Past the settle time, inside the rest time, the pointer moved over it: refused as the list's moving, and a key only selects the row.
+    screen.pass(LIST_SETTLE_MS);
+    screen.hover(one.id);
+    const refused = screen.rows.still.refused.get();
+    expect([screen.rows.act(one.id, barn, CLICK), screen.calls, screen.rows.still.refused.get() - refused]).toEqual([true, [], 1]);
+    screen.selection.selected.set(one.id);
+    expect([screen.key({ type: "choose", index: 1 }), screen.calls]).toEqual([{ type: "select", id: one.id }, []]);
+    screen.pass(REST_MS - LIST_SETTLE_MS);
+    // A swipe never sends it.
+    expect([screen.rows.act(one.id, barn, { by: "swipe", clicks: 0 }), screen.calls]).toEqual([true, []]);
+    // A press, once the rest time has passed: his choice is kept, and the form's one write is made at once on the version drawn, by the
+    // screen's path, the row's controls waiting until it has its answer. Nothing is opened: the rows made it all (`act` is true).
+    expect(screen.rows.act(one.id, barn, CLICK)).toBe(true);
+    expect([screen.calls.map((call) => [call.op, call.id, call.path, call.item.form?.step]), [...screen.rows.busy.get()], screen.forms.stand(one)?.answers.get(4), screen.chosen.length])
+      .toEqual([[["submit", one.id, "screen", 1]], [one.id], { choice: "2" }, 2]);
+    // A second press while it is under way is no second write.
+    expect([screen.rows.act(one.id, barn, CLICK), screen.calls.length]).toEqual([true, 1]);
+    await screen.end();
+    expect([...screen.rows.busy.get()]).toEqual([]);
+  });
+
+  it("aKeyOnTheLastQuestionSendsARoutineFormByTheKeyboardsPathAndOpensNothing", () => {
     const one = form(), screen = settled([one, second]);
     for (const [number, answer] of [[1, { choice: "2" }], [2, { choice: "3" }], [3, { choices: ["1", "3"] }]] as const) screen.forms.answer(one, number, answer);
     screen.draw();
     screen.pass(REST_MS);
-    expect(screen.rows.choose(one.id, 4, "1", CLICK)).toBe(true);
-    screen.draw();
-    const [submit] = drawnActions(screen, one.id);
-    expect([submit, drawnRow(screen, one.id).row.marks[0], drawnRow(screen, one.id).row.line]).toEqual([
-      { type: "answer", key: "1", title: "Submit answers", label: "Submit answers", recommended: false, submit: true, whole: true }, { kind: "step", text: "Review" }, "Submit these answers?"]);
-    if (submit === undefined) throw new Error("no Submit");
-    // The second click of the double click on the last question's option lands on Submit: nothing is sent.
-    expect([screen.rows.act(one.id, submit, { by: "button", clicks: 2 }), screen.calls]).toEqual([true, []]);
-    screen.pass(LIST_SETTLE_MS);
-    screen.hover(one.id);
-    expect([screen.rows.act(one.id, submit, CLICK), screen.calls]).toEqual([true, []]);
-    screen.pass(REST_MS - LIST_SETTLE_MS);
-    // A swipe never sends it, nor the menu's press of a write it does not hold.
-    expect([screen.rows.act(one.id, submit, { by: "swipe", clicks: 0 }), screen.calls]).toEqual([true, []]);
-    // A press, once the rest time has passed: the one write, on the version drawn, the row's controls waiting until it has its answer.
-    expect(screen.rows.act(one.id, submit, CLICK)).toBe(true);
-    expect([screen.calls.map((call) => [call.op, call.id, call.item.form?.step]), [...screen.rows.busy.get()], screen.chosen.length]).toEqual([[["submit", one.id, 1]], [one.id], 1]);
-    // A second press while it is under way is no second write.
-    expect([screen.rows.act(one.id, submit, CLICK), screen.calls.length]).toEqual([true, 1]);
-    await screen.end();
-    expect([...screen.rows.busy.get()]).toEqual([]);
+    screen.selection.selected.set(one.id);
+    // The key's choice is sent at once, and handed back as an answer made, which the screen opens nothing for.
+    expect(screen.key({ type: "choose", index: 2 })).toEqual({ type: "answer", id: one.id, key: "3" });
+    expect([screen.calls.map((call) => [call.op, call.path]), screen.forms.stand(one)?.answers.get(4), screen.chosen]).toEqual([[["submit", "keyboard"]], { choice: "3" },
+      [[one.id, 4, "3"]]]);
   });
 });
 

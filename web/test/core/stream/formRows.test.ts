@@ -5,11 +5,13 @@
 // 2026-12-17: "The option names become buttons. A tap opens the form's
 // screen with that option already chosen for its first question; you answer
 // the rest and Submit there"). And the row follows the form a question at a
-// time, from the page's draft, to its review's Submit (J251, John,
-// 2026-12-21: "Once I click to select something for question one, the inbox
-// item should actually update to show question two of four with the buttons
-// for those questions"). The forms are the gateway's own, from its vector
-// file, and the claude form with a fourth question.
+// time, from the page's draft (J251, John, 2026-12-21: "Once I click to
+// select something for question one, the inbox item should actually update
+// to show question two of four with the buttons for those questions"), to
+// the last question without an answer, whose press sends the form whole:
+// there is no review (J255, the same day: "Click Send should send"). The
+// forms are the gateway's own, from its vector file, and the claude form
+// with a fourth question.
 import { describe, expect, it } from "vitest";
 import { answerBar } from "../../../src/core/item/answerBar";
 import { notDelivered } from "../../../src/core/item/notDelivered";
@@ -78,11 +80,12 @@ describe("its option buttons, which open the form with the option chosen (J239)"
 
   it("aFormThatHeraHoldsAtALaterStepOffersThatStepsQuestion", () => {
     // The pi form stands at its second question, the first answered in the dialog; that question is protected, and its buttons are drawn so.
+    // It is the form's last: a press on one sends the form whole (J255).
     const pi = formItem("pi", "event"), actions = rowActions(pi, NO_MARKS, true, false);
     expect([pi.form?.step, presentRow(pi, NO_MARKS, T0, "UTC").line]).toEqual([2, "Shall I drop the old list of guests?"]);
     expect(actions.options).toEqual([
-      { type: "answer", key: "1", title: "Keep it", label: "Keep it", recommended: false, danger: true, question: 2 },
-      { type: "answer", key: "2", title: "Drop it", label: "Drop it", recommended: false, danger: true, question: 2 }]);
+      { type: "answer", key: "1", title: "Keep it", label: "Keep it", recommended: false, danger: true, question: 2, whole: true },
+      { type: "answer", key: "2", title: "Drop it", label: "Drop it", recommended: false, danger: true, question: 2, whole: true }]);
     // No swipe and no key answers it, and none is full.
     expect([actions.leading, actions.leadingFullSwipe]).toEqual([[{ type: "open" }], false]);
   });
@@ -166,16 +169,17 @@ describe("the row of a form answered whole follows the form, a question at a tim
   // The four-question form, and the device's marks with its draft.
   const four = (over: Partial<Item> = {}): Item => fourQuestionForm("event", over);
   const drafted = (forms: FormAnswers): LocalState => ({ ...NO_MARKS, forms });
-  // What the row shows and offers: its step's mark, its line, its option buttons each as [key, title, question or `whole`], the step it
-  // reads, and the options it lists in plain words.
+  // What the row shows and offers: its step's mark, its line, its option buttons each as [key, title, question], and `whole` after them
+  // where a press sends the form (J255), the step it reads, and the options it lists in plain words.
   const row = (of: Item, local: LocalState): unknown[] => {
     const shown = presentRow(of, local, T0, "UTC"), actions = rowActions(of, local, true, false);
     const marks = shown.marks.filter((mark) => mark.kind === "step").map((mark) => (mark.kind === "step" ? mark.text : ""));
-    return [marks, shown.line, actions.options.map((action) => (action.type === "answer" ? [action.key, action.title, action.whole === true ? "whole" : action.question] : action.type)),
-      actions.step, actions.listed?.labels ?? null];
+    return [marks, shown.line, actions.options.map((action) => (action.type === "answer" ? [action.key, action.title, action.question, ...(action.whole === true ? ["whole"] : [])]
+      : action.type)), actions.step, actions.listed?.labels ?? null];
   };
+  const SENDS = [["1", "Moss green", 4, "whole"], ["2", "Barn red", 4, "whole"], ["3", "Slate grey", 4, "whole"]];
 
-  it("readsQuestionOneThenEachQuestionHeHasNotAnsweredAndThenTheReviewsSubmit", () => {
+  it("readsQuestionOneThenEachQuestionHeHasNotAnsweredAndItsLastSendsTheForm", () => {
     const forms = new FormAnswers(), local = drafted(forms), one = four();
     expect(row(one, local)).toEqual([["Question 1 of 4"], PAINT, [["1", "Moss green", 1], ["2", "Barn red", 1], ["3", "Slate grey", 1]], 1, null]);
     // A press on its row keeps the answer, and the row reads the second question, with that question's buttons.
@@ -185,33 +189,38 @@ describe("the row of a form answered whole follows the form, a question at a tim
     expect(forms.answer(one, 2, { choice: "3" })).toBe(true);
     expect(row(one, local)).toEqual([["Question 3 of 4"], TOOLS, [], 3, ["Hammer", "Spirit level", "Tape measure"]]);
     expect(forms.answer(one, 3, { choices: ["1", "3"] })).toBe(true);
-    expect(row(one, local)).toEqual([["Question 4 of 4"], GATE_ASK, [["1", "Moss green", 4], ["2", "Barn red", 4], ["3", "Slate grey", 4]], 4, null]);
-    // Each answered: the review's one button, Submit answers, drawn as the review's own and sending the form whole, under the review's line.
-    expect(forms.choose(one, 4, "1")).toBe(true);
-    expect(row(one, local)).toEqual([["Review"], "Submit these answers?", [["1", "Submit answers", "whole"]], "review", null]);
-    const [submit] = rowActions(one, local, true, false).options;
-    expect(submit).toEqual({ type: "answer", key: "1", title: "Submit answers", label: "Submit answers", recommended: false, submit: true, whole: true });
-    // It is a write the row offers, held as an answer's is, and named as hera's own review's one option is.
-    expect([submit !== undefined && startsWrite(submit), offeredWrites(rowActions(one, local, true, false)), submit === undefined ? null : rowActionName(submit)])
-      .toEqual([true, ["read", "notAQuestion", "answer:1"], "Answer 1: Submit answers"]);
-    // The swipes and the menu are as they were: they open the form, and hold no answer and no Submit.
+    // The last without an answer: its buttons send the form whole (J255). There is no review, and no Submit answers.
+    expect(row(one, local)).toEqual([["Question 4 of 4"], GATE_ASK, SENDS, 4, null]);
+    const [moss] = rowActions(one, local, true, false).options;
+    expect(moss).toEqual({ type: "answer", key: "1", title: "Moss green", label: "Moss green", recommended: false, question: 4, whole: true });
+    // Each is a write the row offers, held as an answer's is, and named as an answer, for it answers.
+    expect([moss !== undefined && startsWrite(moss), offeredWrites(rowActions(one, local, true, false)), moss === undefined ? null : rowActionName(moss)])
+      .toEqual([true, ["read", "notAQuestion", "answer:1", "answer:2", "answer:3"], "Answer 1: Moss green"]);
+    // The swipes and the menu are as they were: they open the form, and hold no answer.
     const actions = rowActions(one, local, true, false);
     expect([actions.leading, actions.leadingFullSwipe, actions.menu.filter((action) => action.type === "answer")]).toEqual([[{ type: "open" }], false, []]);
+    // Each answered, as after the Undo of the form's write: the row reads the last question still, whose press sends the form again.
+    expect(forms.choose(one, 4, "1")).toBe(true);
+    expect(row(one, local)).toEqual([["Question 4 of 4"], GATE_ASK, SENDS, 4, null]);
     // Nothing of the row changes an answer: he changes his answers on the form's screen, and the row reads what is left to answer.
     expect(forms.open(one, 2)).toBe(true);
-    expect(row(one, local)[3]).toBe("review");
-    // The row of a protected question, or of a review that sends one, is drawn in the danger's outline, as on the form's screen.
+    expect(row(one, local)[3]).toBe(4);
+    // The row of a protected question whose answer sends the form is drawn in the danger's outline, as on the form's screen.
     const risky = four({ form: { ...(one.form as Form), questions: (one.form?.questions ?? []).map((question, at) => (at === 3 ? { ...question, risk: "protected" } : question)) } });
     const kept = new FormAnswers();
     for (const [number, answer] of [[1, { choice: "1" }], [2, { choice: "1" }], [3, { choices: ["2"] }]] as const) kept.answer(risky, number, answer);
     expect([rowActions(risky, drafted(kept), true, false).options.map((action) => action.type === "answer" && action.danger === true), presentRow(risky, drafted(kept), T0, "UTC").bang])
       .toEqual([[true, true, true], true]);
-    kept.answer(risky, 4, { choice: "2" });
-    expect([rowActions(risky, drafted(kept), true, false).options, presentRow(risky, drafted(kept), T0, "UTC").bang]).toEqual([
-      [{ type: "answer", key: "1", title: "Submit answers", label: "Submit answers", recommended: false, submit: true, danger: true, whole: true }], true]);
+    // And so is a routine question whose answer sends a form of which another question is protected: the press sends that write (S6.7).
+    const behind = four({ form: { ...(one.form as Form), questions: (one.form?.questions ?? []).map((question, at) => (at === 1 ? { ...question, risk: "protected" } : question)) } });
+    const before = new FormAnswers();
+    for (const [number, answer] of [[1, { choice: "1" }], [2, { choice: "1" }], [3, { choices: ["2"] }]] as const) before.answer(behind, number, answer);
+    expect([rowActions(behind, drafted(before), true, false).options.map((action) => action.type === "answer" && action.danger === true), presentRow(behind, drafted(before), T0, "UTC").bang,
+      rowActions(behind, drafted(new FormAnswers()), true, false).options.map((action) => action.type === "answer" && action.danger === true)])
+      .toEqual([[true, true, true], true, [false, false, false]]);
   });
 
-  it("itsKeysFollowTheQuestionItReadsAndNoKeySubmits", () => {
+  it("itsKeysFollowTheQuestionItReadsAndOnTheLastSendARoutineForm", () => {
     const forms = new FormAnswers(), local = drafted(forms), one = four();
     expect(rowKeyChoice(one, local, false, { type: "choose", index: 1 })).toEqual({ question: 1, key: "2" });
     forms.choose(one, 1, "2");
@@ -221,10 +230,17 @@ describe("the row of a form answered whole follows the form, a question at a tim
     forms.answer(one, 2, { choice: "1" });
     for (const key of KEYS) expect(rowKeyChoice(one, local, false, key), key.type).toBeNull();
     forms.answer(one, 3, { choices: ["2"] });
-    expect(rowKeyChoice(one, local, false, { type: "choose", index: 2 })).toEqual({ question: 4, key: "3" });
-    // At the review no key submits: the key opens the form, whose screen submits by his press.
+    // The last without an answer, of a form whose every question is routine: the key's choice sends the form (J255), as any answer by a key.
+    expect(rowKeyChoice(one, local, false, { type: "choose", index: 2 })).toEqual({ question: 4, key: "3", sends: true });
     forms.answer(one, 4, { choice: "3" });
-    for (const key of KEYS) expect(rowKeyChoice(one, local, false, key), key.type).toBeNull();
+    expect(rowKeyChoice(one, local, false, { type: "choose", index: 0 })).toEqual({ question: 4, key: "1", sends: true });
+    // Of a form with a protected question no key sends it: the key opens the form, whose screen sends it by his press (S6.7). Before its last
+    // question a key chooses all the same, and sends nothing.
+    const guarded = four({ form: { ...(one.form as Form), questions: (one.form?.questions ?? []).map((question, at) => (at === 1 ? { ...question, risk: "protected" } : question)) } });
+    const its = new FormAnswers();
+    expect(rowKeyChoice(guarded, drafted(its), false, { type: "choose", index: 1 })).toEqual({ question: 1, key: "2" });
+    for (const [number, answer] of [[1, { choice: "1" }], [2, { choice: "1" }], [3, { choices: ["2"] }]] as const) its.answer(guarded, number, answer);
+    for (const key of KEYS) expect(rowKeyChoice(guarded, drafted(its), false, key), key.type).toBeNull();
     // And none answers, at any step.
     expect(KEYS.map((key) => rowKeyAnswer(one, local, false, key))).toEqual([null, null, null, null]);
   });
@@ -276,13 +292,16 @@ describe("the keys of such a row (J239; KeyMap.option)", () => {
     const one = form();
     expect(KEYS.map((key) => rowKeyChoice(one, NO_MARKS, false, key))).toEqual([{ question: 1, key: "1" }, { question: 1, key: "2" }, null, null]);
     expect(rowKeyChoice(one, NO_MARKS, false, { type: "choose", index: 3 })).toBeNull();
-    // A protected question's too, as a digit chooses on the form's own screen whatever the risk: nothing is sent.
+    // A protected question's too, as a digit chooses on the form's own screen whatever the risk: nothing is sent. But not one whose answer
+    // would send the form (J255): no key sends a form that is not all routine, and it opens the form, as the pi form's last does.
+    const guarded = form({ form: { ...(one.form as Form), questions: (one.form?.questions ?? []).map((question, at) => (at === 0 ? { ...question, risk: "protected" } : question)) } });
+    expect([rowKeyChoice(guarded, NO_MARKS, false, { type: "choose", index: 1 }), rowKeyAnswer(guarded, NO_MARKS, false, { type: "choose", index: 1 })]).toEqual([{ question: 1, key: "2" }, null]);
     const pi = formItem("pi", "event");
-    expect([rowKeyChoice(pi, NO_MARKS, false, { type: "choose", index: 1 }), rowKeyAnswer(pi, NO_MARKS, false, { type: "choose", index: 1 })]).toEqual([{ question: 2, key: "2" }, null]);
+    expect([rowKeyChoice(pi, NO_MARKS, false, { type: "choose", index: 1 }), rowKeyAnswer(pi, NO_MARKS, false, { type: "choose", index: 1 })]).toEqual([null, null]);
     // The key names an option of the form's own question, as its button does, whatever the item's fields beside it hold.
     expect(rowKeyChoice({ ...one, options: (one.options ?? []).slice(1) }, NO_MARKS, false, { type: "choose", index: 0 })).toEqual({ question: 1, key: "1" });
-    // A digit past the row's four buttons chooses its option, which the form's screen has.
-    expect(rowKeyChoice(atStep(3), NO_MARKS, false, { type: "choose", index: 4 })).toEqual({ question: 3, key: "5" });
+    // A digit past the row's four buttons chooses its option, which the form's screen has; at the form's last question it sends the form.
+    expect(rowKeyChoice(atStep(3), NO_MARKS, false, { type: "choose", index: 4 })).toEqual({ question: 3, key: "5", sends: true });
     // Y and N, on a form whose question is a yes/no of two options of which one refuses.
     const yesno = (): Item => {
       const options = (one.options ?? []).slice(0, 2).map((option, at) => ({ ...option, label: at === 0 ? "Yes, paint it" : "No, leave it" }));

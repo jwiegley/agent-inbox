@@ -208,9 +208,8 @@ export function rowWords(item: Item): { title: string; line: string | null } {
 // `timeZone` is the zone of the clock times it shows.
 //
 // The row of a form answered whole reads the step its own draft has come to (J251; `rowItem` of item/wholeForm.ts):
-// the first question he has not answered, from the form's step on, or the review once he has answered each. Its line
-// is that question's words, its step's mark `Question {n} of {m}` or `Review`, and its marks, its tag and its `!` are
-// that question's or that review's.
+// the first question he has not answered, from the form's step on; there is no review (J255). Its line is that
+// question's words, its step's mark `Question {n} of {m}`, and its marks, its tag and its `!` are that question's.
 //
 // `accessibilityLabel` is `{kind}, {blocking, }{risky, |protected, }{title},
 // on {host}, {age}. {line}`, then each mark's words after `. `, as in `Poll,

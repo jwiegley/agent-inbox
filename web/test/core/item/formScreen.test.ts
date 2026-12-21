@@ -3,8 +3,13 @@
 // you tap through them with no wait, and one Submit sends them all in the
 // background while you go on to the next item, with one Undo for the whole
 // form"): the screen's model asks the questions itself, keeps each answer in
-// the session's memory and shows the next at once, with no request; reviews
-// them; and Submit is one write, from which the screen goes on at the press.
+// the session's memory and shows the next at once, with no request, listing
+// under each what he has answered of the others; and his answer to the last
+// question without one is the one write, from which the screen goes on at
+// the press. There is no review (J255, John, 2026-12-21: "I don't even want a
+// "Review" button on any of these multi-question forms. Click Send should
+// send, never ask me whether I want to submit the questions I just
+// selected").
 //
 // The forms are the gateway's own, from its vector file. hera is scripted: a
 // case's page is visible, she is heard, and the list holds the form over one
@@ -105,16 +110,16 @@ function optionsBar(m: ItemScreenModel): Extract<AnswerBar, { type: "options" }>
   return bar;
 }
 
-// He answers the claude form's three questions on its screen: the second paint, the first and third tools, and his words for the shelf.
-async function answeredAll(s: Stage, m: ItemScreenModel): Promise<void> {
+// He answers the claude form's first two questions on its screen, the second paint and the first and third tools, and the
+// screen stands at the last, the shelf, whose answer sends the form (J255), its controls past their settle time.
+async function answeredTwo(s: Stage, m: ItemScreenModel): Promise<void> {
   await m.tapOption("2");
   await s.b.clock.advance(SETTLE_MS);
   m.toggleOption("1");
   m.toggleOption("3");
   await m.submitChecked();
   await s.b.clock.advance(SETTLE_MS);
-  expect(m.answerWords(WORDS)).toBeNull();
-  await s.b.clock.advance(SETTLE_MS);
+  expect([shows(m)[1], m.view.get().whole?.sends]).toEqual(["Question 3 of 3", true]);
 }
 
 // hera's 202 for the form's write, held 3 s.
@@ -138,7 +143,7 @@ describe("the form's questions, asked by its screen (the brief's point 3; the de
     expect(labels(m)).toEqual(["Moss green", "Barn red", "Slate grey"]);
     const first = m.view.get();
     expect([first.screen?.content.context, first.screen?.content.context?.includes("All 3 questions"), first.whole, first.waits]).toEqual(
-      [formItem("claude", "whole").form?.questions?.[0]?.context, false, { question: 1, review: null, returns: false }, false]);
+      [formItem("claude", "whole").form?.questions?.[0]?.context, false, { question: 1, answers: [], sends: false }, false]);
     // What a write would carry is the item's own version, at the step hera has it at: the question's item is drawn and never answered.
     expect([first.shown?.item.form?.step, first.shown?.item.form?.questions?.length, first.screen?.item.form?.questions]).toEqual([1, 3, null]);
     const before = s.b.f.requests.length;
@@ -147,19 +152,19 @@ describe("the form's questions, asked by its screen (the brief's point 3; the de
     expect(shows(m)).toEqual([s.form.id, "Question 2 of 3", TOOLS, "options", "2"]);
     expect([optionsBar(m).several, m.view.get().waits, s.b.f.requests.length - before, s.b.session.flow.strip.get(), [...s.b.session.local.get().sending]])
       .toEqual([true, true, 0, null, []]);
+    // Under it, what he has answered of the others: his paint, a way back to its question.
+    expect(m.view.get().whole).toEqual({ question: 2, answers: [{ number: 1, ask: PAINT, said: "Barn red", his: true }], sends: false });
     // The boxes of a question that takes several, and their Next.
     await s.b.clock.advance(SETTLE_MS);
     expect([m.toggleOption("1"), m.toggleOption("3"), s.b.session.checks.checked(m.view.get().screen!.item)]).toEqual([true, true, ["1", "3"]]);
     expect(await m.submitChecked()).toBeNull();
     expect(shows(m)).toEqual([s.form.id, "Question 3 of 3", SHELF, "options", "3"]);
-    // The third takes one option or his words: its Reply is a typed answer's.
-    expect([optionsBar(m).reply, optionsBar(m).moreSheet?.length]).toEqual([{ title: L.reply, enabled: true }, 10]);
-    await s.b.clock.advance(SETTLE_MS);
-    expect(m.answerWords(WORDS)).toBeNull();
-    // Then the review, of the page's own.
-    expect(shows(m)).toEqual([s.form.id, "Review", "Submit these answers?", "options", "review"]);
-    expect([labels(m), optionsBar(m).submit, optionsBar(m).armed, m.view.get().whole]).toEqual([["Submit answers"], true, false, { question: null, returns: true, review: [
-      { number: 1, ask: PAINT, said: "Barn red", his: true }, { number: 2, ask: TOOLS, said: "Hammer, Tape measure", his: true }, { number: 3, ask: SHELF, said: WORDS, his: true }] }]);
+    // The third takes one option or his words: its Reply is a typed answer's. It is the last, and his answer to it sends the form (J255):
+    // there is no review, and no Submit answers; it is drawn as a question, with his two answers under it.
+    expect([optionsBar(m).reply, optionsBar(m).moreSheet?.length, labels(m).includes("Submit answers"), "submit" in optionsBar(m), optionsBar(m).armed])
+      .toEqual([{ title: L.reply, enabled: true }, 10, false, false, false]);
+    expect(m.view.get().whole).toEqual({ question: 3, sends: true, answers: [{ number: 1, ask: PAINT, said: "Barn red", his: true },
+      { number: 2, ask: TOOLS, said: "Hammer, Tape measure", his: true }] });
     // Through all of it nothing was sent, and nothing asked of hera.
     expect([s.b.f.requests.length - before, sentTo(s.b.f, "POST", s.path)]).toEqual([0, []]);
     m.close(); await settle();
@@ -177,12 +182,18 @@ describe("the form's questions, asked by its screen (the brief's point 3; the de
     expect([m.view.get().waits, m.toggleOption("1")]).toEqual([true, false]);
     await s.b.clock.advance(1);
     expect([m.view.get().waits, m.toggleOption("1")]).toEqual([false, true]);
-    // And the last question's second tap presses neither Submit nor an answer listed in the review.
+    // And a double tap on the Next of the question before the last (J255): the last question comes at the first, and its answer would
+    // send the form; the second tap, on its option, its typed answer, its key or an answer listed under it, sends nothing and keeps nothing.
     await m.submitChecked();
+    expect([shows(m)[1], m.view.get().whole?.sends, m.view.get().waits]).toEqual(["Question 3 of 3", true, true]);
+    expect([await m.tapOption("4"), await m.submitChecked(), m.changeAnswer(1), await m.key({ type: "choose", index: 3 }), m.answerWords("words")]).toEqual(
+      [null, null, false, null, L.notTaken]);
+    expect([shows(m)[1], sentTo(s.b.f, "POST", s.path), s.b.session.forms.stand(s.form)?.answers.size]).toEqual(["Question 3 of 3", [], 2]);
+    // Once its settle time has passed, his press sends it: the one write.
     await s.b.clock.advance(SETTLE_MS);
-    await m.tapOption("4");
-    expect([shows(m)[1], m.view.get().waits, await m.tapOption("1"), m.changeAnswer(1), await m.key({ type: "confirm" })]).toEqual(["Review", true, null, false, null]);
-    expect([shows(m)[1], sentTo(s.b.f, "POST", s.path)]).toEqual(["Review", []]);
+    s.b.f.on("POST", s.path, held(s));
+    expect(await m.tapOption("4")).toEqual({ type: "held", holdId: H });
+    expect(bodiesTo(s.b.f, s.path).map((body) => (body["form"] as { answers: unknown }).answers)).toEqual([[{ choice: "1" }, { choices: ["1"] }, { choice: "4" }]]);
     m.close(); await settle();
   });
 
@@ -200,41 +211,45 @@ describe("the form's questions, asked by its screen (the brief's point 3; the de
   it("aFormAtALaterStepAsksFromThereAndListsWhatTheDialogHolds", async () => {
     const s = await staged("pi"), m = await opened(s);
     expect(shows(m)).toEqual([s.form.id, "Question 2 of 2", "Shall I drop the old list of guests?", "options", "2"]);
-    await m.tapOption("2");
-    expect(m.view.get().whole).toEqual({ question: null, returns: false, review: [{ number: 1, ask: "Which basket for the picnic?", said: "Wicker", his: false },
-      { number: 2, ask: "Shall I drop the old list of guests?", said: "Drop it", his: true }] });
+    // Its one question is its last, whose answer sends it; under it, the first question as the dialog holds it.
+    expect(m.view.get().whole).toEqual({ question: 2, sends: true, answers: [{ number: 1, ask: "Which basket for the picnic?", said: "Wicker", his: false }] });
     // An answer the dialog holds is no way back.
-    await s.b.clock.advance(SETTLE_MS);
-    expect([m.changeAnswer(1), shows(m)[1]]).toEqual([false, "Review"]);
+    expect([m.changeAnswer(1), shows(m)[1], sentTo(s.b.f, "POST", s.path)]).toEqual([false, "Question 2 of 2", []]);
     m.close(); await settle();
   });
 });
 
-describe("the review (point 4)", () => {
-  it("aPressOnAnAnswerGoesBackToItsQuestionAndAnsweringThereReturnsToTheReview", async () => {
+// J255: there is no review to go back from. Under each question the screen lists what he has answered of the others, and
+// a press on an answer of his there goes back to its question; the form then goes on from it to the first without one.
+describe("his answers, listed under each question (point 4; J255)", () => {
+  it("aPressOnAnAnswerListedUnderAQuestionGoesBackToItAndTheFormGoesOnFromThere", async () => {
     const s = await staged(), m = await opened(s);
-    await answeredAll(s, m);
-    expect(m.changeAnswer(1)).toBe(true);
-    expect([shows(m)[1], shows(m)[2], m.view.get().waits]).toEqual(["Question 1 of 3", PAINT, true]);
+    // His words for the paint, and two boxes for the tools: the last question stands, his two answers under it.
+    expect(m.answerWords(WORDS)).toBeNull();
+    await s.b.clock.advance(SETTLE_MS);
+    m.toggleOption("1");
+    m.toggleOption("3");
+    await m.submitChecked();
+    await s.b.clock.advance(SETTLE_MS);
+    expect([shows(m)[1], m.view.get().whole?.answers.map((row) => [row.number, row.said, row.his])]).toEqual(["Question 3 of 3", [[1, WORDS, true], [2, "Hammer, Tape measure", true]]]);
+    // A typed answer's question comes back with his words for its field to open on; another answer takes their place, and the form goes on
+    // to the first question without an answer, the last, sending nothing.
+    expect([m.changeAnswer(1), m.keptWords()]).toEqual([true, WORDS]);
+    expect([shows(m)[1], shows(m)[2], m.view.get().waits, m.view.get().whole?.sends]).toEqual(["Question 1 of 3", PAINT, true, false]);
     await s.b.clock.advance(SETTLE_MS);
     await m.tapOption("3");
-    expect([shows(m)[1], m.view.get().whole?.review?.map((row) => row.said)]).toEqual(["Review", ["Slate grey", "Hammer, Tape measure", WORDS]]);
-    // A question of several comes back with the boxes he had checked; another choice of them returns to the review.
+    expect([shows(m)[1], m.view.get().whole?.answers.map((row) => row.said), m.keptWords()]).toEqual(["Question 3 of 3", ["Slate grey", "Hammer, Tape measure"], ""]);
+    // A question of several comes back with the boxes he had checked; another choice of them goes on likewise.
     await s.b.clock.advance(SETTLE_MS);
     expect(m.changeAnswer(2)).toBe(true);
     expect([shows(m)[1], s.b.session.checks.checked(m.view.get().screen!.item)]).toEqual(["Question 2 of 3", ["1", "3"]]);
     await s.b.clock.advance(SETTLE_MS);
     m.toggleOption("1");
     await m.submitChecked();
-    expect(m.view.get().whole?.review?.map((row) => row.said)).toEqual(["Slate grey", "Tape measure", WORDS]);
-    // A typed answer's question comes back with his words for its field to open on.
+    expect([shows(m)[1], m.view.get().whole?.answers.map((row) => row.said)]).toEqual(["Question 3 of 3", ["Slate grey", "Tape measure"]]);
+    // No question that the list holds no answer of his for: the one on screen, and none of the form. Nothing was sent.
     await s.b.clock.advance(SETTLE_MS);
-    expect([m.changeAnswer(3), m.keptWords()]).toEqual([true, WORDS]);
-    await s.b.clock.advance(SETTLE_MS);
-    expect([m.answerWords("Shelf nine"), m.view.get().whole?.review?.[2]?.said, m.keptWords()]).toEqual([null, "Shelf nine", ""]);
-    // No question that the review lists no answer of his for.
-    await s.b.clock.advance(SETTLE_MS);
-    expect([m.changeAnswer(0), m.changeAnswer(4), shows(m)[1]]).toEqual([false, false, "Review"]);
+    expect([m.changeAnswer(3), m.changeAnswer(0), m.changeAnswer(4), shows(m)[1], sentTo(s.b.f, "POST", s.path)]).toEqual([false, false, false, "Question 3 of 3", []]);
     m.close(); await settle();
   });
 
@@ -259,7 +274,7 @@ describe("the review (point 4)", () => {
 // answer the rest and Submit there"): the press on the form's row keeps the option in the session's memory, by the
 // form as the list drew it, and the form's screen is opened.
 describe("a choice made on the form's row in the list (J239)", () => {
-  it("theScreenOpensAtTheNextQuestionWithTheChoiceMadeAndSubmitSendsIt", async () => {
+  it("theScreenOpensAtTheNextQuestionWithTheChoiceMadeAndTheLastAnswerSendsIt", async () => {
     const s = await staged();
     const before = s.b.f.requests.length;
     // The row is drawn of the stream's item, as an event serves it; the screen reads the item whole. The choice is of the form either way.
@@ -268,17 +283,14 @@ describe("a choice made on the form's row in the list (J239)", () => {
     const m = await opened(s);
     expect(shows(m)).toEqual([s.form.id, "Question 2 of 3", TOOLS, "options", "2"]);
     expect(s.b.session.line.get()).not.toBe(L.formChanged);
-    // He answers the rest there: the review lists the row's choice as an answer of his, which a press goes back to.
+    // He answers the rest there: the last question lists the row's choice as an answer of his, which a press goes back to.
     m.toggleOption("1");
     await m.submitChecked();
     await s.b.clock.advance(SETTLE_MS);
-    await m.tapOption("3");
-    expect(m.view.get().whole?.review).toEqual([{ number: 1, ask: PAINT, said: "Barn red", his: true }, { number: 2, ask: TOOLS, said: "Hammer", his: true },
-      { number: 3, ask: SHELF, said: "Shelf 3", his: true }]);
-    // Submit is the one write, and carries the row's choice first.
-    await s.b.clock.advance(SETTLE_MS);
+    expect(m.view.get().whole?.answers).toEqual([{ number: 1, ask: PAINT, said: "Barn red", his: true }, { number: 2, ask: TOOLS, said: "Hammer", his: true }]);
+    // His answer to the last is the one write (J255), and carries the row's choice first.
     s.b.f.on("POST", s.path, held(s));
-    expect(await m.tapOption("1")).toEqual({ type: "held", holdId: H });
+    expect(await m.tapOption("3")).toEqual({ type: "held", holdId: H });
     expect(bodiesTo(s.b.f, s.path).map((body) => (body["form"] as { answers: unknown }).answers)).toEqual([[{ choice: "2" }, { choices: ["1"] }, { choice: "3" }]]);
     m.close(); await settle();
   });
@@ -332,20 +344,24 @@ describe("a choice made on the form's row in the list (J239)", () => {
   });
 });
 
-describe("Submit (points 5 and 10)", () => {
+// J255: the answer to the last question without one sends the form, the one write, on its screen by a tap, the boxes'
+// Submit, his words' Send or a key; there is no review and no Submit answers.
+describe("the last answer sends the form, one write (points 5 and 10; J255)", () => {
   it("isOneWriteOfTheVectorsBodyAndTheScreenGoesOnAtThePress", async () => {
     const s = await staged(), m = await opened(s);
-    await answeredAll(s, m);
+    await answeredTwo(s, m);
     let open: () => void = () => undefined;
     const answered = new Promise<void>((resolve) => { open = resolve; });
     s.b.f.on("POST", s.path, () => answered.then(() => held(s)));
-    const submitting = m.tapOption("1");
+    // His words for the last question, by its field's Send: they are kept, and the form goes at once.
+    expect(m.answerWords(WORDS)).toBeNull();
     // At the press, hera not yet heard from: the list's top row that is left shows, and the strip says the write, with its Undo.
     expect([m.view.get().id, m.view.get().whole, m.view.get().closedOut]).toEqual([POLL, null, false]);
     expect(s.b.session.flow.strip.get()).toMatchObject({ text: SUBMITTING, undoable: true, target: s.form.id });
     expect(s.b.session.local.get().sendingLines.get(s.form.id)).toBe("Sending answers");
     open();
-    expect(await submitting).toEqual({ type: "held", holdId: H });
+    await settle();
+    expect([s.b.session.flow.strip.get()?.text, s.b.session.flow.strip.get()?.undoable, [...s.b.session.local.get().sending]]).toEqual([SUBMITTING, true, [s.form.id]]);
     // One write, and its body is the vector file's but for the id and the moment, which are the press's own.
     const sent = bodiesTo(s.b.f, s.path), expected = formVector("claude").write;
     expect(sent).toHaveLength(1);
@@ -357,9 +373,9 @@ describe("Submit (points 5 and 10)", () => {
     m.close(); await settle();
   });
 
-  it("theSubmitOfALoneFormLeavesNoPaneWaitingForANextQuestion", async () => {
+  it("theLastAnswerOfALoneFormLeavesNoPaneWaitingForANextQuestion", async () => {
     const s = await staged(), m = await opened(s);
-    await answeredAll(s, m);
+    await answeredTwo(s, m);
     // The form is the Inbox's one row: the poll under it is answered elsewhere.
     const gone = s.b.session.stream.rows.filter((row) => row.id !== s.form.id).map((row): Item => ({ ...row, rev: row.rev + 1, stream: null, state: "answered" }));
     await s.b.session.changed(change({ items: gone.map((one) => one.id), snapshots: gone }));
@@ -367,19 +383,19 @@ describe("Submit (points 5 and 10)", () => {
     m.refresh();
     expect([gone.length > 0, s.b.session.stream.orderedIds]).toEqual([true, [s.form.id]]);
     s.b.f.on("POST", s.path, held(s));
-    await m.tapOption("1");
-    // The pass ended at his Submit, and the pane waits for nothing: no next question of the form is to come, as one comes of a form's step (`awaits`).
+    await m.tapOption("4");
+    // The pass ended at his last answer, and the pane waits for nothing: no next question of the form is to come, as one comes of a form's step (`awaits`).
     const view = m.view.get();
     expect([view.id, view.closedOut, view.awaits, view.unasked]).toEqual([null, true, false, false]);
     m.close(); await settle();
   });
 
-  // The design's review focus 6.
-  it("undoInsideTheHoldGivesTheFormBackAtItsReviewWithHisAnswers", async () => {
+  // The design's review focus 6. The Undo is the way back once the form is sent (J255): there is no review to return to.
+  it("undoInsideTheHoldGivesTheFormBackAtItsLastQuestionWithHisAnswers", async () => {
     const s = await staged(), m = await opened(s);
-    await answeredAll(s, m);
+    await answeredTwo(s, m);
     s.b.f.on("POST", s.path, held(s));
-    await m.tapOption("1");
+    await m.tapOption("4");
     const answerId = String(bodiesTo(s.b.f, s.path)[0]?.["answer_id"]);
     // hera holds it: the item is out of the stream meanwhile.
     await s.b.session.changed(change({ items: [s.form.id], snapshots: [withAnswer(s, 2, "held", null, answerId, { state: "held", code: "form", text: SUBMITTING })] }));
@@ -389,12 +405,13 @@ describe("Submit (points 5 and 10)", () => {
     await s.b.session.changed(change({ items: [s.form.id], snapshots: [withAnswer(s, 3, "open", "blocking", answerId, { state: "cancelled", code: null, text: "Undone" })] }));
     m.refresh();
     await settle();
-    // The pass is back on the form, at its review, with what he chose; nothing more was sent.
-    expect(shows(m)).toEqual([s.form.id, "Review", "Submit these answers?", "options", "review"]);
-    expect([m.view.get().whole?.review?.map((row) => row.said), sentTo(s.b.f, "POST", s.path).length]).toEqual([["Barn red", "Hammer, Tape measure", WORDS], 1]);
-    // And it is his to submit again, under another id.
+    // The pass is back on the form, at its last question, with what he chose of the others under it; nothing more was sent.
+    expect(shows(m)).toEqual([s.form.id, "Question 3 of 3", SHELF, "options", "3"]);
+    expect([m.view.get().whole?.answers.map((row) => row.said), m.view.get().whole?.sends, s.b.session.forms.stand(s.form)?.answers.get(3), sentTo(s.b.f, "POST", s.path).length])
+      .toEqual([["Barn red", "Hammer, Tape measure"], true, { choice: "4" }, 1]);
+    // And his answer there sends it again, under another id.
     await s.b.clock.advance(SETTLE_MS);
-    await m.tapOption("1");
+    await m.tapOption("4");
     const again = bodiesTo(s.b.f, s.path);
     expect([again.length, again[1]?.["answer_id"] !== answerId, again[1]?.["form"]]).toEqual([2, true, again[0]?.["form"]]);
     m.close(); await settle();
@@ -402,18 +419,22 @@ describe("Submit (points 5 and 10)", () => {
 
   it("aRefusalThatNamesAQuestionOpensTheFormThereWithHisAnswersKept", async () => {
     const s = await staged(), m = await opened(s);
-    await answeredAll(s, m);
+    await answeredTwo(s, m);
     s.b.f.on("POST", s.path, { status: 422, json: { error: { code: "invalid_choice", reason: "Not an option of this question.", args: { question: 2 }, retry_after_s: null } } });
-    expect(await m.tapOption("1")).toEqual({ type: "refused", line: "Not an option of this question.", code: "invalid_choice", question: 2 });
+    expect(await m.tapOption("4")).toEqual({ type: "refused", line: "Not an option of this question.", code: "invalid_choice", question: 2 });
     // The item is a row again, as after any refused answer (J100), and the strip says that the answers were not sent.
     expect([s.b.session.stream.orderedIds.includes(s.form.id), s.b.session.flow.strip.get()?.text]).toEqual([true, "Not sent \u00B7 answers \u00B7 shed-notes \u00B7 Not an option of this question."]);
     m.close();
-    // Opened again, its screen asks the question hera named, the boxes as he had them; answering it returns to the review, the other answers standing.
+    // Opened again, its screen asks the question hera named, the boxes as he had them, the other answers standing under it. Every other
+    // question has one: his answer there sends the form again (J255), the one write, with the others as they stood.
     const again = await opened(s);
-    expect([shows(again)[1], s.b.session.checks.checked(again.view.get().screen!.item)]).toEqual(["Question 2 of 3", ["1", "3"]]);
+    expect([shows(again)[1], s.b.session.checks.checked(again.view.get().screen!.item), again.view.get().whole?.sends, again.view.get().whole?.answers.map((row) => row.said)])
+      .toEqual(["Question 2 of 3", ["1", "3"], true, ["Barn red", "Shelf 4"]]);
     again.toggleOption("3");
-    await again.submitChecked();
-    expect(again.view.get().whole?.review?.map((row) => row.said)).toEqual(["Barn red", "Hammer", WORDS]);
+    s.b.f.on("POST", s.path, held(s));
+    expect(await again.submitChecked()).toEqual({ type: "held", holdId: H });
+    expect(bodiesTo(s.b.f, s.path).map((body) => (body["form"] as { answers: unknown }).answers)).toEqual([[{ choice: "2" }, { choices: ["1", "3"] }, { choice: "4" }],
+      [{ choice: "2" }, { choices: ["1"] }, { choice: "4" }]]);
     again.close(); await settle();
   });
 
@@ -422,27 +443,28 @@ describe("Submit (points 5 and 10)", () => {
       [503, "session_working", true], [429, "rate_limited", true], [422, "secret_text", true]];
     for (const [status, code, kept] of outcomes) {
       const s = await staged(), m = await opened(s);
-      await answeredAll(s, m);
+      await answeredTwo(s, m);
       s.b.f.on("POST", s.path, { status, json: refusal(code, "hera's line for " + code) });
-      const result = await m.tapOption("1");
+      const result = await m.tapOption("4");
       expect(result?.type, code).toBe("refused");
       expect(s.b.session.forms.stand(s.form)?.answers.size, code).toBe(kept ? 3 : 0);
       m.close(); await settle();
     }
     // `not_answerable` of one answer, with its question, lets them go too (A4).
     const s = await staged(), m = await opened(s);
-    await answeredAll(s, m);
+    await answeredTwo(s, m);
     s.b.f.on("POST", s.path, { status: 409, json: { error: { code: "not_answerable", reason: "This question takes no typed answer.", args: { question: 3 }, retry_after_s: null } } });
-    await m.tapOption("1");
+    expect(m.answerWords(WORDS)).toBeNull();
+    await settle();
     expect(s.b.session.forms.stand(s.form)).toEqual({ question: 1, answers: new Map() });
     m.close(); await settle();
   });
 
   it("atMalformedTheItemIsAnsweredAStepAtATimeForTheRestOfTheSession", async () => {
     const s = await staged(), m = await opened(s);
-    await answeredAll(s, m);
+    await answeredTwo(s, m);
     s.b.f.on("POST", s.path, { status: 400, json: refusal("malformed", "Could not read the request.") });
-    expect(await m.tapOption("1")).toEqual({ type: "refused", line: "Could not read the request.", code: "malformed" });
+    expect(await m.tapOption("4")).toEqual({ type: "refused", line: "Could not read the request.", code: "malformed" });
     m.close();
     // The screen draws the item's own step, as hera has it, and a tap is one answer of one step, as before.
     const again = await opened(s);
@@ -456,7 +478,7 @@ describe("Submit (points 5 and 10)", () => {
 });
 
 describe("keys and risk (point 7; S6.7)", () => {
-  it("aDigitChoosesALocalAnswerAndReturnSubmitsARoutineForm", async () => {
+  it("aDigitChoosesALocalAnswerAndOnTheLastQuestionSendsARoutineForm", async () => {
     const s = await staged(), m = await opened(s);
     expect(await m.key({ type: "choose", index: 1 })).toBeNull();
     expect([shows(m)[1], s.b.session.forms.stand(s.form)?.answers.get(1)]).toEqual(["Question 2 of 3", { choice: "2" }]);
@@ -466,13 +488,12 @@ describe("keys and risk (point 7; S6.7)", () => {
     await m.key({ type: "choose", index: 2 });
     await m.submitChecked("keyboard");
     await s.b.clock.advance(SETTLE_MS);
-    await m.key({ type: "choose", index: 3 });
-    expect([shows(m)[1], m.view.get().whole?.returns, m.view.get().armedKey]).toEqual(["Review", true, null]);
-    await s.b.clock.advance(SETTLE_MS);
-    // At the review a digit presses nothing; Return submits, by the keyboard's path.
-    expect([await m.key({ type: "choose", index: 0 }), sentTo(s.b.f, "POST", s.path).length]).toEqual([null, 0]);
+    // The last question, whose answer sends the form (J255): Return arms nothing and sends nothing, there being no review.
+    expect([shows(m)[1], m.view.get().whole?.sends, m.view.get().armedKey, await m.key({ type: "confirm" }), sentTo(s.b.f, "POST", s.path).length])
+      .toEqual(["Question 3 of 3", true, null, null, 0]);
+    // Every question of the form is routine: a digit there answers it and sends the form at once, by the keyboard's path.
     s.b.f.on("POST", s.path, held(s));
-    expect(await m.key({ type: "confirm" })).toEqual({ type: "held", holdId: H });
+    expect(await m.key({ type: "choose", index: 3 })).toEqual({ type: "held", holdId: H });
     const sent = bodiesTo(s.b.f, s.path)[0] ?? {};
     expect([sent["path"], (sent["form"] as { answers: unknown[] }).answers, m.view.get().id]).toEqual(["keyboard", [{ choice: "2" }, { choices: ["1", "3"] }, { choice: "4" }], POLL]);
     await settle();
@@ -480,16 +501,12 @@ describe("keys and risk (point 7; S6.7)", () => {
     m.close(); await settle();
   });
 
-  it("aProtectedQuestionIsChosenByAKeyAndItsFormIsSubmittedByHisPressAlone", async () => {
+  it("aProtectedFormIsSentByHisPressAloneAndNoKeyAnswersTheQuestionThatWouldSendIt", async () => {
     const s = await staged("pi"), m = await opened(s);
-    // The question is protected: its options are drawn so, and a key chooses all the same, arming nothing: nothing is sent.
-    expect([optionsBar(m).armed, m.view.get().screen?.item.risk.level]).toEqual([true, "protected"]);
-    expect(await m.key({ type: "choose", index: 0 })).toBeNull();
-    expect([shows(m)[1], m.view.get().armedKey, m.view.get().whole?.returns, optionsBar(m).armed, sentTo(s.b.f, "POST", s.path).length]).toEqual(["Review", null, false, true, 0]);
-    await s.b.clock.advance(SETTLE_MS);
-    // No key submits it, and none arms its Submit.
-    for (const action of [{ type: "confirm" }, { type: "choose", index: 0 }, { type: "yes" }] as const) expect(await m.key(action), action.type).toBeNull();
-    expect([m.view.get().armedKey, sentTo(s.b.f, "POST", s.path).length]).toEqual([null, 0]);
+    // The question is protected, and its answer sends the form (J255): its options are drawn so, and no key answers it, arms it or sends it.
+    expect([optionsBar(m).armed, m.view.get().screen?.item.risk.level, m.view.get().whole?.sends]).toEqual([true, "protected", true]);
+    for (const action of [{ type: "choose", index: 0 }, { type: "confirm" }, { type: "yes" }, { type: "no" }] as const) expect(await m.key(action), action.type).toBeNull();
+    expect([shows(m)[1], m.view.get().armedKey, s.b.session.forms.stand(s.form)?.answers.size, sentTo(s.b.f, "POST", s.path).length]).toEqual(["Question 2 of 2", null, 0, 0]);
     // His press on the screen does, as the vector's write.
     s.b.f.on("POST", s.path, { status: 202, json: { hold_id: H, due_at: formatWireTime(s.b.clock.now() + 3000), op: "answer", target: s.form.id, answer_id: null, message_id: null,
       replayed: false, receipt: null } });
@@ -503,7 +520,12 @@ describe("keys and risk (point 7; S6.7)", () => {
 describe("memory only (point 6; A7)", () => {
   it("nothingOfHisAnswersReachesAStoreAndAPurgeLeavesAPersonalFormsAnswers", async () => {
     const s = await staged(), m = await opened(s);
-    await answeredAll(s, m);
+    // His words for the paint, and two boxes for the tools: the last question, which would send the form, is not answered.
+    expect(m.answerWords(WORDS)).toBeNull();
+    await s.b.clock.advance(SETTLE_MS);
+    m.toggleOption("1");
+    m.toggleOption("3");
+    await m.submitChecked();
     await settle();
     // His typed words are in no store of the device, the drafts' among them, and no draft of the item is kept by the flow.
     for (const name of STORES) expect(JSON.stringify(await recordsOf(s.b.db, name)).includes("by the window"), name).toBe(false);
@@ -512,13 +534,13 @@ describe("memory only (point 6; A7)", () => {
     const words = formWords(() => m.view.get().shown, "", () => null);
     words.type("half a thought");
     expect([words.state.get().text, s.b.session.flow.sheetDrafts.get().size, await recordsOf(s.b.db, "drafts"), words.hint]).toEqual(["half a thought", 0, [], L.oneLineHintTyped]);
-    // A purge of Positron text, as at every hide of the page, leaves a personal form's answers: the form stands at its review, as he left it
-    // (the coordinator's ruling of 2026-12-14: a phone's page is hidden at each switch of apps).
+    // A purge of Positron text, as at every hide of the page, leaves a personal form's answers: the form stands at its last question, as he
+    // left it, his answers under it (the coordinator's ruling of 2026-12-14: a phone's page is hidden at each switch of apps).
     s.b.session.setVisible(false);
     s.b.session.setVisible(true);
     m.refresh();
     await settle();
-    expect([shows(m)[1], s.b.session.forms.stand(s.form)?.answers.size, m.view.get().whole?.review?.map((row) => row.said)]).toEqual(["Review", 3, ["Barn red", "Hammer, Tape measure", WORDS]]);
+    expect([shows(m)[1], s.b.session.forms.stand(s.form)?.answers.size, m.view.get().whole?.answers.map((row) => row.said)]).toEqual(["Question 3 of 3", 2, [WORDS, "Hammer, Tape measure"]]);
     // And still nothing of them is in a store.
     for (const name of STORES) expect(JSON.stringify(await recordsOf(s.b.db, name)).includes("by the window"), name).toBe(false);
     m.close(); await settle();
@@ -538,7 +560,7 @@ describe("memory only (point 6; A7)", () => {
 
   it("theAnswersOfAFormThatHasLeftTheStreamForGoodAreLetGoAndNotWhileHisOwnWriteHasItOut", async () => {
     const s = await staged(), m = await opened(s);
-    await answeredAll(s, m);
+    await answeredTwo(s, m);
     m.close();
     const kept = (): number | undefined => s.b.session.forms.stand(s.form)?.answers.size;
     const A = "3f2b8c1d-6a4e-4f7b-9c0d-5e1a2b3c4d5e";
@@ -546,15 +568,15 @@ describe("memory only (point 6; A7)", () => {
     // of the stream, and his answers stand for its coming back.
     for (const [rev, now] of [[2, "held"], [3, "sending"], [4, "delivering"], [5, "undelivered"]] as const) {
       await s.b.session.changed(change({ items: [s.form.id], snapshots: [withAnswer(s, rev, now, null, A, { state: now === "delivering" ? "retrying" : now, code: null, text: "On its way" })] }));
-      expect(kept(), now).toBe(3);
+      expect(kept(), now).toBe(2);
     }
     // The question comes back because his answers were not delivered, as hera gives it back: open, in its run, under the digest it had, the
-    // answer that was not delivered on it. Its screen stands at the review, with what he answered.
+    // answer that was not delivered on it. Its screen stands where he left it, with what he answered under it.
     const back = { ...withAnswer(s, 6, "open", s.form.stream, A, { state: "undelivered", code: "at_terminal", text: "Not delivered: answer at the terminal" }) };
     await s.b.session.changed(change({ items: [s.form.id], snapshots: [back] }));
     await settle();
     const again = await opened(s);
-    expect([kept(), shows(again)[1], again.view.get().whole?.review?.map((row) => row.said)]).toEqual([3, "Review", ["Barn red", "Hammer, Tape measure", WORDS]]);
+    expect([kept(), shows(again)[1], again.view.get().whole?.answers.map((row) => row.said)]).toEqual([2, "Question 3 of 3", ["Barn red", "Hammer, Tape measure"]]);
     again.close();
     // Recorded: the item is closed, at its review, and nothing of what he answered lingers.
     const closed = { ...withAnswer(s, 7, "answered", null, A, { state: "recorded", code: null, text: "Recorded" }), form: { step: 4, steps: 4, review: true, questions: null } };
@@ -609,21 +631,24 @@ describe("memory only (point 6; A7)", () => {
 });
 
 describe("offline (point 9)", () => {
-  it("submitIsRefusedWithTheOfflineLineAndNothingWaitsInTheOutbox", async () => {
+  it("theLastAnswerIsRefusedWithTheOfflineLineAndNothingWaitsInTheOutbox", async () => {
     const s = await staged(), m = await opened(s);
-    await answeredAll(s, m);
     state.live = false;
     s.b.session.connectionChanged("backoff", CONNECTION);
     m.refresh();
     await s.b.clock.advance(SETTLE_MS);
-    // The review says that Submit waits in no outbox; a question says nothing of the outbox, since nothing of it is sent.
-    expect([shows(m)[1], m.view.get().screen?.offlineLine]).toEqual(["Review", "Offline: answer it when hera is reachable."]);
-    expect(await m.tapOption("1")).toEqual({ type: "refused", line: "Offline: answer it when hera is reachable." });
+    // A question whose answer only keeps it says nothing of the outbox, since nothing of it is sent; he answers it all the same.
+    expect([shows(m)[1], m.view.get().screen?.offlineLine]).toEqual(["Question 1 of 3", null]);
+    await answeredTwo(s, m);
+    // The last question, whose answer sends the form (J255), says that the write waits in no outbox.
+    expect(m.view.get().screen?.offlineLine).toBe("Offline: answer it when hera is reachable.");
+    expect(await m.tapOption("4")).toEqual({ type: "refused", line: "Offline: answer it when hera is reachable." });
     expect([shows(m)[1], sentTo(s.b.f, "POST", s.path), await recordsOf(s.b.db, "outbox"), [...s.b.session.local.get().queued], s.b.session.forms.stand(s.form)?.answers.size])
-      .toEqual(["Review", [], [], [], 3]);
+      .toEqual(["Question 3 of 3", [], [], [], 3]);
+    // Every question has its answer now: his answer to any of them would send the form, and its screen says so too.
     await s.b.clock.advance(SETTLE_MS);
     expect(m.changeAnswer(1)).toBe(true);
-    expect([shows(m)[1], m.view.get().screen?.offlineLine]).toEqual(["Question 1 of 3", null]);
+    expect([shows(m)[1], m.view.get().whole?.sends, m.view.get().screen?.offlineLine]).toEqual(["Question 1 of 3", true, "Offline: answer it when hera is reachable."]);
     m.close(); await settle();
   });
 });
@@ -685,7 +710,7 @@ describe("where the screen draws the item's own fields (point 11; A1's last)", (
     m.takeNewVersion();
     await settle();
     expect([shows(m), s.b.session.line.get(), s.b.session.forms.stand(moved(s.form))?.answers.size]).toEqual([[s.form.id, "Question 2 of 3", TOOLS, "options", "2"], "The form changed: answer it again.", 0]);
-    expect(m.view.get().whole).toEqual({ question: 2, review: null, returns: false });
+    expect(m.view.get().whole).toEqual({ question: 2, answers: [{ number: 1, ask: PAINT, said: "Slate grey", his: false }], sends: false });
     m.close(); await settle();
   });
 });
@@ -698,10 +723,14 @@ describe("a Positron form (A7)", () => {
     // As the stream holds it: withheld, no questions. Its screen waits for its text, and the session's snapshot stays without a question.
     expect([s.b.session.stored(s.form.id)?.withheld, s.b.session.stored(s.form.id)?.form?.questions]).toEqual([true, null]);
     const m = await opened(s);
-    // Read whole, in memory, it is asked as any form.
+    // Read whole, in memory, it is asked as any form: his words for its paint, two boxes for its tools, and the last question stands.
     expect(shows(m)).toEqual([s.form.id, "Question 1 of 3", PAINT, "options", "1"]);
-    await answeredAll(s, m);
-    expect(shows(m)[1]).toBe("Review");
+    expect(m.answerWords(WORDS)).toBeNull();
+    await s.b.clock.advance(SETTLE_MS);
+    m.toggleOption("1");
+    m.toggleOption("3");
+    await m.submitChecked();
+    expect(shows(m)[1]).toBe("Question 3 of 3");
     await settle();
     // No store of the device holds a word of its questions or of his answer, and the session's snapshot none.
     for (const name of STORES) {
@@ -753,12 +782,12 @@ describe("a Positron form (A7)", () => {
   it("aRefusalThatComesAfterAPurgeKeepsNothingOfItAgain", async () => {
     for (const [name, hides] of [["positron", true], ["positron", false], ["claude", true]] as const) {
       const s = await staged(name), m = await opened(s), said = name + (hides ? ", hidden" : "");
-      await answeredAll(s, m);
+      await answeredTwo(s, m);
       let reply: (answer: Scripted) => void = () => undefined;
       s.b.f.on("POST", s.path, () => new Promise<Scripted>((resolve) => {
         reply = resolve;
       }));
-      const pressed = m.tapOption("1");
+      const pressed = m.tapOption("4");
       await settle();
       // The write is out. The page is hidden, and hera's refusal comes then.
       if (hides) s.b.session.setVisible(false);
@@ -776,17 +805,21 @@ describe("a Positron form (A7)", () => {
   // The review of this work, finding 1: under the line that the item changed the screen keeps the question it asked, and drew it again
   // after a purge, with its words.
   it("underTheLineThatItChangedNothingOfItStandsOnScreenAfterAPurge", async () => {
-    for (const at of ["a question", "the review"] as const) {
+    for (const at of ["a question", "the last question"] as const) {
       const s = await staged("positron"), m = await opened(s);
       const words = [...questionWords(formVector("positron").whole), "by the window"];
-      if (at === "the review") await answeredAll(s, m);
-      else await m.tapOption("2");
-      expect(shows(m)[1], at).toBe(at === "the review" ? "Review" : "Question 2 of 3");
+      if (at === "the last question") {
+        expect(m.answerWords(WORDS)).toBeNull();
+        await s.b.clock.advance(SETTLE_MS);
+        m.toggleOption("1");
+        await m.submitChecked();
+      } else await m.tapOption("2");
+      expect(shows(m)[1], at).toBe(at === "the last question" ? "Question 3 of 3" : "Question 2 of 3");
       // Its digest changes under him, as at a step taken at the terminal: the question he was reading stays, under the bar that says so.
       await s.b.session.changed(change({ items: [s.form.id], snapshots: [{ ...s.form, rev: 7, seq: s.form.seq + 7, display_digest: "7".repeat(64) }] }));
       m.refresh();
       const changed = m.view.get();
-      expect([changed.screen?.bar.type, changed.screen?.content.question, changed.whole !== null], at).toEqual(["changed", at === "the review" ? "Submit these answers?" : TOOLS, true]);
+      expect([changed.screen?.bar.type, changed.screen?.content.question, changed.whole !== null], at).toEqual(["changed", at === "the last question" ? SHELF : TOOLS, true]);
       expect(words.some((word) => JSON.stringify(changed).includes(word)), at).toBe(true);
       // The page is hidden: the purge takes the question, its options, its context and his answers from the view, and they do not come back with the page.
       s.b.session.setVisible(false);
@@ -837,11 +870,12 @@ describe("a sheet over a question is that question's", () => {
     await sheet.send();
     // His words are the question's answer, the sheet has ended, and the second question's screen draws none.
     expect([sheet.state.get().closed, shows(m)[1], s.b.session.forms.stand(s.form)?.answers.get(1), over.drawn(m.view.get(), false).sheet]).toEqual(["sent", "Question 2 of 3", { text: "Ochre" }, null]);
-    // By the rule itself: a sheet opened at one place of the form stands at no other, and one that names no place on no form's own screen.
-    const at = (question: number | null): ItemView => ({ ...m.view.get(), whole: { question, review: null, returns: false } });
+    // By the rule itself: a sheet opened at one place of the form stands at no other, one that names a place no question has (the review's,
+    // until J255) at none, and one that names no place on no form's own screen.
+    const at = (question: number): ItemView => ({ ...m.view.get(), whole: { question, answers: [], sends: false } });
     const open = { kind: "reply" as const, itemId: s.form.id };
-    expect([sheetStands({ ...open, at: "2" }, at(2), false), sheetStands({ ...open, at: "2" }, at(3), false), sheetStands({ ...open, at: "3" }, at(null), false),
-      sheetStands(open, at(2), false), sheetStands({ kind: "reply", itemId: s.form.id, at: "review" }, at(null), false)]).toEqual([true, false, false, false, true]);
+    expect([sheetStands({ ...open, at: "2" }, at(2), false), sheetStands({ ...open, at: "2" }, at(3), false), sheetStands({ ...open, at: "review" }, at(3), false),
+      sheetStands(open, at(2), false), formPlace(at(3))]).toEqual([true, false, false, false, "3"]);
     expect([formPlace(null), formPlace({ ...m.view.get(), whole: null }), stepItem(s.form, 2)?.ask]).toEqual([null, null, TOOLS]);
     over.gone();
     m.close(); await settle();
@@ -852,7 +886,7 @@ describe("a sheet over a question is that question's", () => {
 // show question two of four with the buttons for those questions. And I can still, as always, select that item and read
 // the full context for answering those questions on the right-hand side"): the form's row reads the session's own draft,
 // the answers that the form's screen keeps and draws, through the device's marks the session hands the list; and its
-// Submit, once he has answered each question, is the one write that the review's Submit makes.
+// press on the last question without an answer is the one write that that answer on the form's screen makes (J255).
 describe("the form's row in the list follows the form, a question at a time (J251)", () => {
   // The four-question form on the page, its screen reading it whole.
   const fourStaged = (): Promise<Stage> => staged("claude", { given: fourQuestionForm("event"), whole: fourQuestionDocument("whole") });
@@ -862,7 +896,7 @@ describe("the form's row in the list follows the form, a question at a time (J25
     return [shown.marks.find((mark) => mark.kind === "step"), shown.line, rowActions(s.form, local, true, false).options.map((action) => (action.type === "answer" ? action.title : action.type))];
   };
 
-  it("followsAPressOnTheRowAndAnAnswerOnTheFormsScreenToItsReviewsSubmit", async () => {
+  it("followsAPressOnTheRowAndAnAnswerOnTheFormsScreenToItsLastQuestion", async () => {
     const s = await fourStaged();
     expect(row(s)).toEqual([{ kind: "step", text: "Question 1 of 4" }, PAINT, ["Moss green", "Barn red", "Slate grey"]]);
     // A press on its row: the rows hand the choice to the session's answers of its forms (the stream's screen, `choose`).
@@ -877,46 +911,50 @@ describe("the form's row in the list follows the form, a question at a time (J25
     m.toggleOption("2");
     await m.submitChecked();
     expect([shows(m)[1], row(s)]).toEqual(["Question 4 of 4", [{ kind: "step", text: "Question 4 of 4" }, GATE_ASK, ["Moss green", "Barn red", "Slate grey"]]]);
-    // The last by the row: the row offers the review's Submit answers, and the screen beside it shows the review with what he chose.
-    expect(s.b.session.forms.choose(s.form, 4, "1")).toBe(true);
-    expect([shows(m)[1], row(s), m.view.get().whole?.review?.map((one) => one.said)]).toEqual(["Review", [{ kind: "step", text: "Review" }, "Submit these answers?", ["Submit answers"]],
-      ["Barn red", "Shelf 3", "Spirit level", "Moss green"]]);
+    // The last: the screen beside the list asks it, his three answers under it, and its answer sends the form, on the screen or on the row
+    // (J255): no review and no Submit answers come after it.
+    expect([m.view.get().whole?.sends, m.view.get().whole?.answers.map((one) => one.said), rowActions(s.form, s.b.session.local.get(), true, false).options[0]]).toEqual([true,
+      ["Barn red", "Shelf 3", "Spirit level"], { type: "answer", key: "1", title: "Moss green", label: "Moss green", recommended: false, question: 4, whole: true }]);
     // Nothing was sent, and nothing asked of hera for it.
     expect(sentTo(s.b.f, "POST", s.path)).toEqual([]);
     m.close(); await settle();
   });
 
-  it("itsSubmitSendsTheWriteTheReviewsSubmitSendsUnderTheSameStrip", async () => {
-    // Two pages with the same answers: one submits at the review on the form's screen, the other by the form's row in the list.
-    const review = await staged(), screen = await opened(review);
-    await answeredAll(review, screen);
-    review.b.f.on("POST", review.path, held(review));
-    expect(await screen.tapOption("1")).toEqual({ type: "held", holdId: H });
-    const strip = review.b.session.flow.strip.get();
+  it("theLastAnswerOnTheRowSendsTheWriteThatTheLastAnswerOnTheScreenSendsUnderTheSameStrip", async () => {
+    // Two pages with the same answers: one answers the last question on the form's screen, the other on the form's row in the list.
+    const onScreen = await staged(), screen = await opened(onScreen);
+    await answeredTwo(onScreen, screen);
+    onScreen.b.f.on("POST", onScreen.path, held(onScreen));
+    expect(await screen.tapOption("4")).toEqual({ type: "held", holdId: H });
+    const strip = onScreen.b.session.flow.strip.get();
     screen.close();
     const list = await staged(), beside = await opened(list);
-    await answeredAll(list, beside);
+    await answeredTwo(list, beside);
     beside.close();
-    const [submit] = rowActions(list.form, list.b.session.local.get(), true, false).options;
-    expect(submit).toMatchObject({ title: "Submit answers", submit: true, whole: true });
+    // The row's button for the fourth shelf is an answer, of the last question, that sends the form whole.
+    const [, , , fourth] = rowActions(list.form, list.b.session.local.get(), true, false).options;
+    expect(fourth).toEqual({ type: "answer", key: "4", title: "Shelf 4", label: "Shelf 4", recommended: false, question: 3, whole: true });
+    // Its press, as the rows make it (stream/rowWrites.ts, `send`): the choice is kept, and the form's write made at once.
     list.b.f.on("POST", list.path, held(list));
-    expect(await list.b.session.submitForm(rowVersion(list.form))).toEqual({ type: "held", holdId: H });
-    // The same body, but for the write's own id; the same strip, its Undo and the hold it undoes; the item sending, as it is after the review's.
+    expect(list.b.session.forms.choose(list.form, 3, "4")).toBe(true);
+    expect(await list.b.session.submitForm(rowVersion(list.form), "screen")).toEqual({ type: "held", holdId: H });
+    // The same body, but for the write's own id; the same strip, its Undo and the hold it undoes; the item sending, as it is after the screen's.
     const own = (body: Record<string, unknown>): Record<string, unknown> => ({ ...body, answer_id: "" });
-    expect([bodiesTo(list.b.f, list.path).map(own), bodiesTo(list.b.f, list.path).length]).toEqual([bodiesTo(review.b.f, review.path).map(own), 1]);
+    expect([bodiesTo(list.b.f, list.path).map(own), bodiesTo(list.b.f, list.path).length]).toEqual([bodiesTo(onScreen.b.f, onScreen.path).map(own), 1]);
     expect([list.b.session.flow.strip.get(), strip?.text, strip?.undoable]).toEqual([strip, SUBMITTING, true]);
-    expect([[...list.b.session.local.get().sending], [...review.b.session.local.get().sending]]).toEqual([[list.form.id], [review.form.id]]);
+    expect([[...list.b.session.local.get().sending], [...onScreen.b.session.local.get().sending]]).toEqual([[list.form.id], [onScreen.form.id]]);
     await settle();
   });
 
-  it("aRefusalOfItsSubmitDoesToHisAnswersWhatARefusalOfTheReviewsDoes", async () => {
+  it("aRefusalOfTheRowsWriteDoesToHisAnswersWhatARefusalOfTheScreensDoes", async () => {
     // hera names the third question: his answers stand, and the form's screen opens there; she says that the item changed: they are let go.
     const s = await staged(), m = await opened(s);
-    await answeredAll(s, m);
+    await answeredTwo(s, m);
     m.close();
+    s.b.session.forms.choose(s.form, 3, "4");
     s.b.f.on("POST", s.path, { status: 422, json: { error: { code: "invalid_choice", reason: "Not an option of this question.", args: { question: 3 }, retry_after_s: null } } });
     expect(await s.b.session.submitForm(rowVersion(s.form))).toEqual({ type: "refused", line: "Not an option of this question.", code: "invalid_choice", question: 3 });
-    expect([s.b.session.forms.stand(s.form)?.question, s.b.session.forms.stand(s.form)?.answers.size, s.b.session.forms.next(s.form)]).toEqual([3, 3, null]);
+    expect([s.b.session.forms.stand(s.form)?.question, s.b.session.forms.stand(s.form)?.answers.size, s.b.session.forms.next(s.form)]).toEqual([3, 3, 3]);
     s.b.f.on("POST", s.path, { status: 409, json: { error: { code: "item_changed", reason: "This question changed.", args: {}, retry_after_s: null } } });
     expect(await s.b.session.submitForm(rowVersion(s.form))).toMatchObject({ type: "refused", code: "item_changed" });
     expect([s.b.session.forms.stand(s.form), s.b.session.forms.next(s.form)]).toEqual([{ question: 1, answers: new Map() }, 1]);

@@ -49,13 +49,15 @@ import { rowKeyAnswer, rowKeyChoice, typesAnswer } from "./rowActions";
 // - open: the item `id` is opened.
 // - answer: the item `id` is answered with the option `key`, from the keyboard.
 // - choose: the option `key` is kept as the answer of the question `question` of the form `id`, which is then
-//   opened (J239). Nothing is sent.
+//   opened (J239). Nothing is sent; but where `sends` is set, that answer leaves no question of the form without
+//   one, and the form is sent whole with it, by the keyboard's path, and not opened (J255).
 // - read: the item `id` is marked read.
 // - done: the chat `id` is left with Done for now.
 // - undo: John's latest write is undone within its hold.
 // - reply: the item `id` is opened with the field of its typed answer ready.
 export type StreamKeyEffect = { type: "select"; id: string | null } | { type: "open"; id: string } | { type: "answer"; id: string; key: string }
-  | { type: "choose"; id: string; question: number; key: string } | { type: "read"; id: string } | { type: "done"; id: string } | { type: "undo" } | { type: "reply"; id: string } | null;
+  | { type: "choose"; id: string; question: number; key: string; sends?: true } | { type: "read"; id: string } | { type: "done"; id: string } | { type: "undo" }
+  | { type: "reply"; id: string } | null;
 
 // The rows the keys move through, in the order drawn: the list as it stands
 // while it is shown (StableStream).
@@ -194,7 +196,9 @@ export class StreamSelection {
   //   (rowKeyAnswer), and open it where the row may not answer or the key
   //   names no option of it. On the row of a form answered whole they choose
   //   the option that its button would (rowKeyChoice; J239): the option is
-  //   kept for the form's question, and the form is opened.
+  //   kept for the form's question, and the form is opened; or, on the
+  //   question whose answer leaves none without one, the form is sent with
+  //   it (J255), where every question it answers is routine.
   // - markReadOrDone: marks the selected notice or question read; and
   //   leaves the selected chat, an item that is a chat by its id, with Done
   //   for now, since hera refuses every read of one (C3.3, `use_done`).

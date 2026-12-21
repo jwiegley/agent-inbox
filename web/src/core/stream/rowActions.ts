@@ -16,7 +16,7 @@
 import { deviceCanAct, isRefusing, optionAtDigit, paneSession } from "../item/canAct";
 import { takesWords } from "../item/replyText";
 import { takesSeveral } from "../item/several";
-import { answersWhole, readsBridgeFirst, rowItem, rowStep } from "../item/wholeForm";
+import { answersWhole, readsBridgeFirst, riskOfAnswers, rowItem, rowStep } from "../item/wholeForm";
 import { optionsReason } from "../item/itemScreen";
 import { chatAction } from "../item/escapeAction";
 import * as L from "../lines";
@@ -37,11 +37,11 @@ import type { LocalState } from "./local";
 //   of. Such a button answers nothing and sends nothing: a press keeps the
 //   option as that question's answer, as a press on the form's own screen
 //   does, and opens the form, which then asks its next question; and the row
-//   reads that next question too (J251). `whole` is set, and only then
-//   present, on the one button of the row of such a form once each of its
-//   questions has an answer of his (J251): Submit answers, its review's own,
-//   with `submit`, which sends every answer of the page's draft as the form's
-//   one write, as the review's Submit on the form's screen does.
+//   reads that next question too (J251). `whole` is set besides, and only
+//   then present, on the buttons of the question whose answer leaves no
+//   question of the form without one (J255): a press keeps the option and
+//   sends every answer of the page's draft as the form's one write at once,
+//   as that answer on the form's own screen does, and opens nothing.
 // - more: more options than the row shows: opens the item.
 // - open: opens the item. It is all the leading edge offers for a risky or
 //   protected item, or one that a swipe cannot answer.
@@ -56,10 +56,12 @@ export type RowAction = { type: "answer"; key: string; title: string; label: str
   | { type: "read" } | { type: "doneForNow" } | { type: "chat" } | { type: "openPane" } | { type: "notAQuestion" } | { type: "copyId" } | { type: "reply" };
 
 // The action's accessible name (S5.6): `Answer 1: File (2) only, recommended`, `Mark read`, `Copy id`. And of a form's
-// option, which answers nothing (J239): `Open the form with 1: Moss green chosen, recommended`.
+// option, which answers nothing (J239): `Open the form with 1: Moss green chosen, recommended`; but an option of the
+// question whose answer sends the form (J255; `whole`) answers, and is named as any answer is.
 export function rowActionName(action: RowAction): string {
   switch (action.type) {
-    case "answer": return action.question === undefined ? L.answerAction(action.key, action.label, action.recommended) : L.chooseAction(action.key, action.label, action.recommended);
+    case "answer": return action.question === undefined || action.whole === true ? L.answerAction(action.key, action.label, action.recommended)
+      : L.chooseAction(action.key, action.label, action.recommended);
     case "more": return L.moreOptions;
     case "open": return L.openAction;
     case "read": return L.markReadAction;
@@ -98,13 +100,12 @@ export interface RowActions {
   // leading edge offers no answer, but for a form answered whole (J239),
   // whose leading edge only opens it: its buttons are the options of the
   // question its row reads, each of which opens the form with that option
-  // chosen (`question`); or, once he has answered each, its review's Submit
-  // answers (`whole`; J251).
+  // chosen (`question`); or, on the question whose answer leaves none
+  // without one, sends the form whole with it (`whole`; J255).
   options: RowAction[];
   // The step of a form answered whole that the row reads (J251; `rowStep` of item/wholeForm.ts): the number of its
-  // question, or `review`; left out of every other row. The list's stillness holds the row's presses where it moves
-  // (stillness.ts).
-  step?: number | "review";
+  // question; left out of every other row. The list's stillness holds the row's presses where it moves (stillness.ts).
+  step?: number;
   // The options the row lists and offers no button for (the owner's ruling
   // of 2026-11-30: an item's options are never hidden because they cannot
   // be pressed); null where the item has none to list.
@@ -155,10 +156,10 @@ function buttonsMayAct(item: Item, local: LocalState, hostUnreachable: boolean):
 // takes several of its options, which no one option answers; nor a form
 // that is answered whole on its own screen, by the device's marks `local`.
 function hasAnswerableQuestion(item: Item, local: LocalState): boolean {
-  // Nor a form whose answers hera takes whole (item/wholeForm.ts; J221): its own screen asks every question of it, and one Submit there sends
-  // them all. A row's button, its swipe and its key each answer one step, which such a form is not answered by: nothing of the row answers
-  // one step of it. Its buttons and its keys choose for the question it reads and open it (`formQuestion`; J239), and at its review its one
-  // button, Submit answers, sends the form whole (J251).
+  // Nor a form whose answers hera takes whole (item/wholeForm.ts; J221): its own screen asks every question of it, and one write sends them
+  // all. A row's button, its swipe and its key each answer one step, which such a form is not answered by: nothing of the row answers one
+  // step of it. Its buttons and its keys choose for the question it reads and open it (`formQuestion`; J239), and on the question whose
+  // answer leaves none without one they send the form whole (J255).
   if (answersWhole(item, local.stepwise)) return false;
   return asksOneOption(item);
 }
@@ -181,24 +182,28 @@ function asksOneOption(item: Item): boolean {
 //
 // It is the step the row reads (`rowStep` of item/wholeForm.ts; J251): the first question, from the form's step on,
 // that has no answer of his in the page's draft, by its number from 1 and as the item of that question (`stepItem`),
-// of which the form's own screen draws it too; or, once each has an answer, the form's review (`reviewItem`), `number`
-// null, whose one option is Submit answers. So the options under a row's line are that line's own, what a press keeps
-// is an option the screen would have offered, and the row's Submit sends what the review's would. The row follows the
-// form a question at a time, from the one draft that the form's screen keeps (J251, John, 2026-12-21: "Once I click to
-// select something for question one, the inbox item should actually update to show question two of four with the
-// buttons for those questions. ... But this idea that you only ever show me the first question in the inbox, I don't
-// like that and I would like that fixed"): a press on the row keeps its option and the row reads the next question,
-// and an answer he gives on the form's screen beside the list moves the row the same way. The move is his own act, the
-// row changes where it stands (stable.ts, `own`), and its new buttons take no press for the list's rest time
-// (stillness.ts, `step`), so that the second click of a double click answers nothing of the question that came. A
-// press keeps its option in place of any he had kept for that question, and the form's screen opens at the first
-// question without an answer, or at its review. The row itself never changes an answer: he reads and changes his
-// answers on the form's screen.
+// of which the form's own screen draws it too. So the options under a row's line are that line's own, and what a press
+// keeps is an option the screen would have offered. The row follows the form a question at a time, from the one draft
+// that the form's screen keeps (J251, John, 2026-12-21: "Once I click to select something for question one, the inbox
+// item should actually update to show question two of four with the buttons for those questions. ... But this idea
+// that you only ever show me the first question in the inbox, I don't like that and I would like that fixed"): a press
+// on the row keeps its option and the row reads the next question, and an answer he gives on the form's screen beside
+// the list moves the row the same way. The move is his own act, the row changes where it stands (stable.ts, `own`),
+// and its new buttons take no press for the list's rest time (stillness.ts, `step`), so that the second click of a
+// double click answers nothing of the question that came. A press keeps its option in place of any he had kept for
+// that question, and the form's screen opens at the first question without an answer. The row itself never changes an
+// answer: he reads and changes his answers on the form's screen.
+//
+// And there is no review (J255, John, 2026-12-21: "I don't even want a "Review" button on any of these multi-question
+// forms. Click Send should send"): where his answer to the question the row reads leaves none without one (`last`),
+// a press on its option sends the form whole at once, as that answer on the form's screen does, under the hold and the
+// strip's one Undo; the same rest time guards those buttons, so that a double click on the question before them never
+// sends the form.
 //
 // Null for any item that is no such form (`answersWhole`), and where the step the row reads is a question that takes
 // several of its options or only his words, or has no enabled option, and for a form that is being re-read or is not
 // open: its row opens the item, as before, at the question it reads.
-function formQuestion(item: Item, local: LocalState): { number: number | null; asked: Item } | null {
+function formQuestion(item: Item, local: LocalState): { number: number; asked: Item; last: boolean } | null {
   const step = rowStep(item, local.stepwise, local.forms);
   return step !== null && asksOneOption(step.asked) ? step : null;
 }
@@ -232,16 +237,17 @@ export function rowActions(item: Item, local: LocalState, fullSwipeEnabled: bool
   // and is drawn in the danger's outline (`danger`); a swipe and a key still answer a routine item only.
   // A form answered whole has them too (J239), of the step its row reads (`formQuestion`; J251), under the same rule
   // of the device, the item's writes and its host: each option opens the form with its option chosen (`question`),
-  // and none answers; and the review's Submit answers sends his answers (`whole`). `asked` is the item the buttons
-  // and the listed options are of: the item itself, or that question's or that review's (`rowItem`).
+  // and none answers; but where his answer to that question leaves none without one, each sends the form whole with
+  // it (`whole`; J255), drawn at the level of risk of that write (`sendingItem`). `asked` is the item the buttons and
+  // the listed options are of: the item itself, or that question's (`rowItem`).
   const form = formQuestion(item, local), asked = form?.asked ?? rowItem(item, local.stepwise, local.forms);
   if (buttonsMayAct(item, local, hostUnreachable) && (form !== null || hasAnswerableQuestion(item, local))) {
     const enabled = (asked.options ?? []).filter((option) => option.enabled);
     // The row's option buttons keep the producer's order, the order a digit
     // answers in, whatever the full swipe puts first on its edge.
-    const submits = form?.number === null || (item.form !== null && item.form.review && (item.options ?? []).length === 1);
+    const submits = item.form !== null && item.form.review && (item.options ?? []).length === 1;
     const danger = asked.risk.level !== "routine";
-    const of = form === null ? {} : form.number === null ? { whole: true as const } : { question: form.number };
+    const of = form === null ? {} : { question: form.number, ...(form.last ? { whole: true as const } : {}) };
     shown = enabled.slice(0, ROW_OPTIONS_MOST).map((option): RowAction => {
       const label = option.label ?? option.key;
       return { type: "answer", key: option.key, title: label, label, recommended: option.recommended, ...(submits ? { submit: true as const } : {}),
@@ -291,13 +297,13 @@ export function rowActions(item: Item, local: LocalState, fullSwipeEnabled: bool
 
   const step = rowStep(item, local.stepwise, local.forms);
   return { leading, leadingFullSwipe, trailing, trailingFullSwipe, menu, options: shown, listed: listedOptions(asked, shown),
-    ...(step === null ? {} : { step: step.number ?? "review" }) };
+    ...(step === null ? {} : { step: step.number }) };
 }
 
 // The options of `item` that its row lists in plain words, given the buttons
 // the row shows, `shown` (rowActions). A withheld item's options are not
 // held, and none is listed. For a form answered whole, `item` is the item of
-// the question or the review its row reads (`formQuestion`, `rowItem`).
+// the question its row reads (`formQuestion`, `rowItem`).
 function listedOptions(item: Item, shown: readonly RowAction[]): ListedOptions | null {
   const all = item.options ?? [];
   const buttons = shown.filter((action) => action.type === "answer").length;
@@ -339,8 +345,8 @@ export function rowButtons(actions: RowActions): RowButtons {
 
 // The writes a row offers, by its buttons, its menu, a swipe or a key, each
 // by a word of its own: `answer:<key>` for an answer, for a form's option
-// that opens the form with it chosen (J239), and for the Submit answers of
-// a form's review (J251); and the action's type
+// that opens the form with it chosen (J239), and for one that sends the
+// form whole with it (J255); and the action's type
 // for Mark read, Done for now, Chat and Not a question. The menu holds both
 // swipes' actions, and the option buttons may hold one answer more, the
 // fourth option's, so the two name them all. The list's stillness reads them
@@ -396,11 +402,12 @@ function keyOption(item: Item, key: RowKey): string | null {
 // question's risk, as a digit does on the form's own screen: nothing is sent. It is the question the row reads (J251):
 // the first he has not answered in the page's draft. A digit, Y and N name the option they would answer on the row of
 // that question asked alone (`keyOption`); and one the row has no button for, a fifth or a later one, is chosen as its
-// button on the form's screen would choose it. No key submits from the row: at the form's review it opens the item,
-// whose screen submits by his press, or by Return where every question is routine (S6.7).
-export function rowKeyChoice(item: Item, local: LocalState, hostUnreachable: boolean, key: RowKey): { question: number; key: string } | null {
+// button on the form's screen would choose it. On the question whose answer leaves none without one (J255) the key's
+// choice sends the form whole (`sends`), as any answer by a key is sent, only where every question the form answers is
+// routine (`riskOfAnswers`; S6.7): on any other form such a key opens the item, whose screen sends it by his press.
+export function rowKeyChoice(item: Item, local: LocalState, hostUnreachable: boolean, key: RowKey): { question: number; key: string; sends?: true } | null {
   const form = formQuestion(item, local);
-  if (form === null || form.number === null || !buttonsMayAct(item, local, hostUnreachable)) return null;
+  if (form === null || !buttonsMayAct(item, local, hostUnreachable) || (form.last && riskOfAnswers(item) !== "routine")) return null;
   const option = keyOption(form.asked, key);
-  return option === null ? null : { question: form.number, key: option };
+  return option === null ? null : { question: form.number, key: option, ...(form.last ? { sends: true as const } : {}) };
 }

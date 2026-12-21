@@ -93,14 +93,15 @@
 // - whether it is the page's one pane (`single`): a pass that ended at an
 //   act of John's that closed its item then gives way to the list, where
 //   beside a list the detail stands empty (J104, J126);
-// - a form that the model asks itself, question after question, and then
-//   reviews (core's item/wholeForm.ts; J221; the model's `view.whole`). The
-//   model draws each question as an item and takes every press; what the
-//   screen keeps for it is the value of a typed answer's field and sheet,
-//   which hands his words to the model and keeps no draft (core's
-//   `formWords`), a scroller of its own for each question, and the
-//   review's list of what he chose (FormReview.tsx), a press on an answer
-//   of which goes back to its question.
+// - a form that the model asks itself, question after question, and sends
+//   at his answer to the last without one, with no review (core's
+//   item/wholeForm.ts; J221, J255; the model's `view.whole`). The model
+//   draws each question as an item and takes every press; what the screen
+//   keeps for it is the value of a typed answer's field and sheet, which
+//   hands his words to the model and keeps no draft (core's `formWords`), a
+//   scroller of its own for each question, and under the question the list
+//   of what he has answered of the others (FormReview.tsx), a press on an
+//   answer of which goes back to its question.
 //
 // The strip is the page's: the frame hands it in with what it pins, and its
 // Undo comes back here as the key map's `undo`.
@@ -137,7 +138,7 @@ import type { JsonValue } from "../../core/wire/json";
 import { copyText } from "../../ports";
 import { signalOf } from "../cells";
 import { ChatScreen, useChatKept } from "../chat/ChatScreen";
-import { detailTaker, itemKeyState, itemScreenKey, reviewSubmits, takerOf, typedFieldKey, waitDrawn } from "../keys";
+import { detailTaker, itemKeyState, itemScreenKey, takerOf, typedFieldKey, waitDrawn } from "../keys";
 import type { ChatTaker, ItemKeyState, KeyTaker } from "../keys";
 import { lastHand } from "../look/hand";
 import { menuKeys } from "../look/menuKeys";
@@ -424,11 +425,11 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   // Positron item's value goes at a purge of Positron text (C1.6), as its sheet goes (core/item/over.ts): what he
   // typed is not left standing in a field, and the new value opens on what the flow keeps, which is nothing.
   const fieldBar = view !== null && view.screen !== null && (takesField(view.screen.bar) || (view.kept !== null && takesField(view.kept.bar)));
-  // Where the screen stands in a form that its model asks itself (`view.whole`; J221): the question's number or the review, null on any other
-  // item. And whether it asks a question of such a form now, whose field and sheet are the form's own (core's `formWords`): what he types there
-  // is that question's answer, kept by the model in the session's memory, sent nowhere and kept as no draft (the forms' design, A7). The
-  // Reply's own value, below, is then none.
-  const place = formPlace(view), asksItself = view?.whole != null && view.whole.question !== null;
+  // Where the screen stands in a form that its model asks itself (`view.whole`; J221): the question's number, null on any other item. And
+  // whether it asks a question of such a form now, whose field and sheet are the form's own (core's `formWords`): what he types there is that
+  // question's answer, kept by the model in the session's memory and kept as no draft (the forms' design, A7), sent only in the form's one
+  // write, which his answer to its last question without one makes (J255). The Reply's own value, below, is then none.
+  const place = formPlace(view), asksItself = view?.whole != null;
   const wordsBar = fieldBar && !asksItself;
   const fieldSends = useSignal(0);
   const versionOf = useRef<() => Shown<Item> | null>(() => null);
@@ -540,8 +541,8 @@ export function ItemScreen(props: ItemScreenProps): VNode {
     }
     root.current?.querySelector<HTMLElement>('[data-testid="panel-question"]')?.focus({ preventScroll: true });
   }, [current, shownId]);
-  // And so once a form that the model asks itself has gone on to its next
-  // question, or to its review (J221): the question that comes takes the
+  // And so once a form that the model asks itself has gone on to another of
+  // its questions (J221): the question that comes takes the
   // focus as the question of an item that comes does, the control that had
   // it having gone with the question before, and under the same rule: not
   // where he has put the focus outside this screen.
@@ -691,7 +692,8 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   const sendField = (): boolean => {
     const item = view?.screen?.item ?? null;
     if (typed === null || item === null || shownId === null) return false;
-    // The field of a question that the model asks itself: its Send keeps his words as that question's answer, and nothing is sent.
+    // The field of a question that the model asks itself: its Send keeps his words as that question's answer, and nothing is sent but the
+    // form's one write where they answer its last question without one (J255), which the model makes.
     if (asksItself) {
       void typed.send().then(() => {
         if (typed.state.get().closed !== null) fieldSends.value += 1;
@@ -727,9 +729,11 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   // The boxes of a choice of several (CC-179, J202): where the item in front is a question that takes several of its options
   // (the bar's `several`), the screen hands its bar the boxes he has checked, which the session keeps by the item (core's
   // Checks), so that they stand after a step away and back and after an Undo of his answer. A press on a box is the model's,
-  // which sends nothing; Submit is the model's too, and sends what is checked. While the bar he pressed on is kept in its
-  // place, the boxes are drawn as they last stood on that bar, inert: the item may be another question by then, a form's
-  // next step, whose own boxes are none of these.
+  // which sends nothing; Submit is the model's too, and sends what is checked. On a step of a form it is the step's Next;
+  // but on the question of a form that the model asks itself whose answer sends the form (J255; `view.whole.sends`) it
+  // is Submit, which sends the form. While the bar he pressed on is kept in its place, the boxes are drawn as they last
+  // stood on that bar, inert: the item may be another question by then, a form's next step, whose own boxes are none of
+  // these.
   const livesBoxes = view !== null && view.screen !== null && takesBoxes(view.screen.bar);
   const boxesBar = livesBoxes || (view !== null && view.kept !== null && takesBoxes(view.kept.bar));
   void signalOf(session.checks.changes).value;
@@ -739,7 +743,7 @@ export function ItemScreen(props: ItemScreenProps): VNode {
     if (!boxesBar || item === null || shownId === null) return undefined;
     const checked = livesBoxes ? session.checks.checked(item) : stoodBoxes.current?.id === shownId ? stoodBoxes.current.checked : [];
     if (livesBoxes) stoodBoxes.current = { id: shownId, checked };
-    return { question: item.ask, checked, cleared: livesBoxes && session.checks.cleared(item), step: item.form !== null && !item.form.review,
+    return { question: item.ask, checked, cleared: livesBoxes && session.checks.cleared(item), step: item.form !== null && !item.form.review && view?.whole?.sends !== true,
       onToggle: (key) => {
         current?.toggleOption(key);
         return session.checks.checked(item).includes(key);
@@ -792,12 +796,6 @@ export function ItemScreen(props: ItemScreenProps): VNode {
     send: () => {
       const standing = over.standing;
       if (standing !== null) return send(standing);
-      // Return at the review of a form that the model asks itself, all of whose questions are routine (J221; S6.7): the model's Submit, by the
-      // keyboard's path. The model takes it or refuses it, as it does the press on Submit answers.
-      if (view?.whole?.returns === true && !stood.menu && holds === false) {
-        void current?.key({ type: "confirm" });
-        return true;
-      }
       // With no sheet over the item, the send key made on a box of a question that takes several (keyStep of keys.ts) submits its checked
       // boxes, where Submit takes a press.
       if (!livesBoxes || boxes === undefined || boxes.checked.length === 0 || holds !== false || stood.menu) return false;
@@ -814,19 +812,14 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   // while it takes no key of its row. While a chat's screen stands in this
   // one's place the taker is that screen's (detailTaker): the keys are a
   // chat's, and what lies over the screen is what stands over the chat.
-  // And while the screen shows the review of a form that its model asks
-  // itself, all of whose questions are routine, it says so (`submits`, which
-  // plain code judges: reviewSubmits of keys.ts): a bare Return is then the
-  // key map's `send`, which this screen takes for that review's Submit
-  // (above), where no control has the focus.
+  // (Until J255 a bare Return here submitted the review of a form that the
+  // model asks itself; there is no review, and his answer to the form's last
+  // question sends it, by a key too where the form is routine.)
   const taking = useRef({ onKey, armed: false });
   taking.current = { onKey, armed: stands().armed };
-  const submitting = useRef(false);
-  submitting.current = reviewSubmits(stands(), view?.whole?.returns === true);
   const keys = props.keys;
   useEffect(() => {
-    const taker = detailTaker(takerOf(over, { armed: () => taking.current.armed, submits: () => submitting.current, act: (action) => taking.current.onKey(action) }),
-      () => chatKeys.current);
+    const taker = detailTaker(takerOf(over, { armed: () => taking.current.armed, act: (action) => taking.current.onKey(action) }), () => chatKeys.current);
     keys.current = taker;
     return () => {
       if (keys.current === taker) keys.current = null;
@@ -1095,8 +1088,8 @@ export function ItemScreen(props: ItemScreenProps): VNode {
           busy={holds} holdMs={current?.directHoldMs() ?? 3000} risk={screen.item.risk.level}
           submit={(reviewed, answers) => void current?.submitDirect(reviewed, answers)} />}
         {screen !== null && tapped && bridged !== undefined && <DirectContext direct={bridged} ask={screen.item.ask} />}
-        {/* The review of a form that the model asks itself: every question with what he chose, each answer of his a way back to its question. */}
-        {screen !== null && view?.whole != null && view.whole.review !== null && <FormReview rows={view.whole.review} busy={holds} onChange={(question) => void current?.changeAnswer(question)} />}
+        {/* What a form that the model asks itself holds answered of its other questions, under the question it asks (J255): each answer of his a way back to its question. */}
+        {screen !== null && view?.whole != null && view.whole.answers.length > 0 && <FormReview rows={view.whole.answers} busy={holds} onChange={(question) => void current?.changeAnswer(question)} />}
         {screen !== null && !direct && <Context part="body" screen={screen} keptBar={kept?.bar ?? null} timeZone={timeZone} origin={location.origin} onSession={asker} captureOpen={shownId !== null && captureOf.value === shownId}
           onCapture={() => { captureOf.value = captureOf.value === shownId ? null : shownId; }} />}
       </div>
