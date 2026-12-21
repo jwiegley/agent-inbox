@@ -73,10 +73,15 @@
 // Where the subscription is ended the cards the browser still shows are
 // closed too, being the earlier device's (`#closeCards`).
 //
-// The app badge (S5.3; the design, section 8) carries hera's count
-// (C2.6 `badge`), which the page never computes: it is set at each change of
-// the engine that carries counts, a page's and a `counts` frame's alike, and
-// to 0 once a revocation's wipe was made.
+// The app badge (S5.3; the design, section 8), the Dock's or a home
+// screen's, carries the number the page's title and the tab's icon carry
+// (J250; CC-224): the root tells the app that number as each drawing that
+// changes it, or that follows hera's counts, is committed (`titleCarries`;
+// ui/App.tsx, `carried` of app/nav.ts), and while a pairing is in force it
+// is set to it, and to 0 while none is. No change of the engine sets it of
+// itself: until CC-224 it carried hera's count (C2.6 `badge`), the blocking
+// and time-sensitive rows alone, set at each change that carried counts. It
+// is set to 0 once a revocation's wipe was made.
 //
 // The screens read the cells and call the methods. Nothing here draws.
 import { KeyStore, fingerprint } from "../crypto/key";
@@ -156,7 +161,7 @@ export interface AppEnv {
   // The browser's side of the notifications the page raises by itself (J224; notifyHere.ts), which each pairing's session is handed; left out
   // or null in a page that is handed none.
   herePort?: HerePort | null;
-  // The app badge, whose `set` is called as its own member with hera's count; null in a browser without one.
+  // The app badge, whose `set` is called as its own member with the number the page's title carries; null in a browser without one.
   badge: { set(count: number): void } | null;
   // Reloads the page.
   reload: () => void;
@@ -1046,8 +1051,8 @@ export class InboxApp {
     this.#guarded(() => this.acknowledgedAlarms.set(watch.acknowledged.get()), sessionFault);
     this.#guarded(() => this.push.set(push), sessionFault);
     this.#guarded(() => this.autoApprove.set(autoApprove), sessionFault);
-    // What the cache held: shown, and neither set as the badge nor heard as
-    // the bundle hera serves, which only a change of the engine says (`#changed`).
+    // What the cache held: shown, and not heard as the bundle hera serves,
+    // which only a change of the engine says (`#changed`).
     this.counts.set(kept?.counts ?? null);
     this.health.set(kept?.health ?? null);
     this.roster.set(kept?.roster ?? null);
@@ -1099,14 +1104,13 @@ export class InboxApp {
 
   // A change of the engine in force: the counts, the health and the roster
   // it carries, each as hera sent it. Before the cells take them, so that no
-  // listener of a cell that throws keeps either back: the app badge is set
-  // to the count hera gave with any counts (C2.6), and the watch of updates
-  // hears the bundle any health names, null where it names none, which is a
-  // moment of the tab's own (`#heard`). This is the
-  // one place either is done from: never a subscription to the cells, which
-  // the cache's own values are put into at the open.
+  // listener of a cell that throws keeps it back: the watch of updates hears
+  // the bundle any health names, null where it names none, which is a
+  // moment of the tab's own (`#heard`). This is the one place it is done
+  // from: never a subscription to the cells, which the cache's own values
+  // are put into at the open. The counts set no app badge (CC-224): the
+  // badge is the title's number, which the root tells (`titleCarries`).
   #changed(change: SyncChange): void {
-    if (change.counts !== null) this.#setBadge(change.counts.badge);
     if (change.health !== null) void this.#heard(change.health.web?.bundle ?? null);
     if (change.counts !== null) this.counts.set(change.counts);
     if (change.health !== null) this.health.set(change.health);
@@ -1148,6 +1152,26 @@ export class InboxApp {
   // never throws.
   #tell(error: unknown): void {
     this.#sessionFault(error, () => undefined);
+  }
+
+  // The page's title and the tab's icon carry `count` now, 0 where they carry
+  // none: the root tells it as each drawing that changes the number is
+  // committed, and again at each drawing that follows hera's counts, the
+  // number it hands the icon (ui/App.tsx; `carried` of app/nav.ts), so that
+  // a badge a push left at another number is put right at the page's next
+  // sync. While a pairing is in force the app badge is set to it, where the
+  // browser has one, so that the badge, the Dock's or a home screen's, says
+  // what the title says (J250; CC-224): the rows the Inbox lists, those
+  // gathered under an unreachable host's row among them, and not hera's
+  // `badge` (C2.6), the blocking and time-sensitive rows alone, which the
+  // badge carried until CC-224. While none is in force the title carries
+  // hera's `badge` where it carries a number (`titleCount`), which only a
+  // pairing's end leaves standing, until the next is opened or for good
+  // where a later build took the database (`#taken`): the badge is set to 0
+  // then, and carries no count of hers. What the port throws is told, and
+  // stops nothing (`#setBadge`).
+  titleCarries(count: number): void {
+    this.#setBadge(this.session.get() === null ? 0 : count);
   }
 
   // Sets the app badge to `count`, where the browser has one. What the port throws is told, and stops nothing.

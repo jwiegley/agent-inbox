@@ -332,8 +332,8 @@ describe("the tab's icon carries the title's count (J228)", () => {
 // What the link is given, and what is drawn on it, by what the port does over the stand-in: until the audit of 2026-12-16 (finding 7)
 // these were read from the text of src/ui/tabIcon.ts, src/main.tsx and src/ui/App.tsx. What the page's start and its root make of the
 // port is a browser's to show (e2e/tab-icon.spec.ts, e2e/last-row.spec.ts and e2e/look.spec.ts); the one number the title and the
-// icon carry is `carried` of core/app/nav.ts (test/core/app/nav.test.ts); and the app's badge, which is hera's own count and no
-// business of the icon's, is `theBadgeIsHerasCountAtEachSyncAndEachFrame`.
+// icon carry is `carried` of core/app/nav.ts (test/core/app/nav.test.ts); and the app's badge, which since J250 is given that same
+// number and is no business of the icon's port (CC-224), is test/core/app/sessionApp.test.ts's, under "the badge is the title's number".
 describe("the tab's icon: what its link is given (J228)", () => {
   it("theLinkIsOnlyEverGivenAPngOfTheCanvassOrWhatItNamed", async () => {
     // Whatever a canvas gives for its PNG that is no PNG's data: URL is given to no link, and is told as a drawing that failed.

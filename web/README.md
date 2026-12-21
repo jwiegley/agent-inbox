@@ -6729,10 +6729,12 @@ own, held by `src/core/stream/stable.ts` (`StableStream`) and its tests,
   (2026-12-03; "What the Inbox lists, and what it counts", below) each of
   these numbers counts the rows the Inbox lists, and hera's counts say
   only that she has been heard: no number is drawn before them. The
-  app's badge on the device's own icon is hera's number as it was sent,
+  app's badge on the device's own icon was hera's number as it was sent,
   C2.6's `badge`, which counts the open blocking and time-sensitive
-  items alone: it can be lower than the Inbox entry's number, which
-  counts every row, the chats and notices in the rest among them.
+  items alone, and could be lower than the Inbox entry's number, which
+  counts every row, the chats and notices in the rest among them. Since
+  J250 (CC-224) it is the title's number, as the page draws it and, while
+  no page runs, as a push carries hera's copy of it.
 - **A fresh open, and nothing else, sorts the list.** At a fresh open the
   list takes the model's rows as they stand: the sections that have a row,
   in the page's order, each newest `since` first (J94; below). A fresh open is
@@ -11359,9 +11361,15 @@ with a push and with a tap on its card is above ("The manifest and the icons":
 "A push", "A click on a card"); the page that is told a path by the worker
 checks it again, and opens only `/stream` or `/item/` with 16 hex digits. The
 app's badge is set through the Badging API where the browser has one, to
-hera's own number, by the page at each of her counts and by the worker at a
-push (C2.6's `badge`: blocking and time-sensitive items alone, so it can be
-lower than the Inbox entry's number, which counts every row since J126).
+the number the page's title carries (J250; CC-224): by the page, at each
+change of that number while a pairing is in force (`titleCarries` of
+`src/core/app/inboxApp.ts`, which `src/ui/App.tsx` tells with the number it
+gives the tab's icon), and again each time hera's counts are heard, which
+puts right a badge that a push left at another number while the page heard
+nothing; and by the worker at a push, whose `badge` is hera's copy of the
+same number (`lifecycle.inbox_badge`; C7.10). Until CC-224 both
+were hera's C2.6 `badge`, blocking and time-sensitive items alone, which
+was lower than the Inbox entry's number wherever a chat or a notice waited.
 In every browser, with an app badge or without, the Inbox entry's number is
 in the page's title and, since J228, drawn on the tab's icon (below).
 
@@ -11391,8 +11399,8 @@ count reached him nowhere. The root now gives the tab's icon the very
 number it gives the title, one function for the two (`carried` of
 `src/core/app/nav.ts`, which the root asks for both): the rows the Inbox
 lists, and hera's `badge` on a page with no pairing; never hera's number
-under a pairing, which is the app badge's alone and would stand beside a
-title that reads another.
+under a pairing, which was the app badge's alone until J250 (CC-224) and
+would stand beside a title that reads another.
 
 - *The drawing* (`src/ui/tabIcon.ts`, `browserIcon`). The page's own icon,
   the one its `<link rel="icon">` names as the page is served
@@ -13473,7 +13481,7 @@ Each uses real sessions and none is struck, but for the one clause of `JD.1`.
 | JD.13 | On the iPhone, in the Inbox's list: after an answer, tap the very edge of the undo strip where a row lies under it; and where a notice stands over a row, tap the notice's lower edge | No row opens and nothing is written. Where a row does open, that is written down | A finger's tap on the strip's own ground, and on the notice's, ends there (the parity pass's Task 18, after Playwright's WebKit gave a tap 1.5 px inside the notice's lower edge to the row beneath). Whether an iPhone does as that engine did was not known | | |
 | JD.14 | In the Mac's browser, on a page that has shown no Fleet yet: press Cmd-K, type a session's name and press Return at once | Whether the Return is dropped, the palette standing with its entry found and nothing said, is written down, and whether he meets it in ordinary use | The palette takes no entry for the settle time, 300 ms, after its entries arrived, and says nothing of a Return it did not take (the parity pass's Task 25) | | |
 | JD.15 | With Voice Control on, on the iPhone, in Safari and in the app on the Home Screen: on the stream, on an item whose question offers its options, in a chat, and, after an answer, while the strip's Undo stands, speak the words that a button shows, each button in turn | Each button answers to the label it shows, and Undo is reached inside the hold. A button that does not answer to the words it shows, or that answers only to another name, is written down, with the screen it stands on | Every control of every screen has a name, held headless (`everyControlHasANameOnEveryScreen`). Nothing is built for Voice Control itself, which no headless engine runs: whether a button whose name is longer than the words it shows answers to those words was not known | | |
-| JD.16 | With the app installed, in the Mac's Dock (`J8.9`) and on the phone's Home Screen (`JW5.1`, `JW5.2`), while the navigation's Inbox entry carries a count: look at the app's icon; answer a question that the count holds, and look again; and on the phone look once before web push is turned on there and once after (`JW6.4`) | Whether the icon carries a badge, what its number is beside the count of the Inbox entry and of the page's title, and whether it follows hera's count down and goes at 0, is written down for the Dock and for the Home Screen each; and whether the phone's icon carries one at all before web push is on | The page sets the app's badge through the Badging API where the browser has one, to hera's own count (C2.6's `badge`: the open blocking and time-sensitive items, which she counts whether or not the Inbox lists them), at each of her counts, and clears it at 0 (`browserBadge` of `src/ports.ts`, `#setBadge` of `src/core/app/inboxApp.ts`; `theBadgeIsHerasCountAtEachSyncAndEachFrame`); the worker sets it from a push's count, which is hers too. So the installed app's badge can read another number than the Inbox entry and the page's title, which since J126 count the rows the Inbox lists, as does the tab's icon since J228 (`src/ui/tabIcon.ts`): until J228's note of 2026-12-16 this row said the app's badge carried the title's count, which the code never did, and nothing of it was changed. No prompt is asked at pairing for it. No headless engine draws an app's icon: the title's count and the navigation's are held by `theTitleTheBadgeAndTheCountsAgree`, with the tab's icon since J228, and the worker's call by `test/sw/push.test.ts` | | |
+| JD.16 | With the app installed, in the Mac's Dock (`J8.9`) and on the phone's Home Screen (`JW5.1`, `JW5.2`), while the navigation's Inbox entry carries a count: look at the app's icon; answer a question that the count holds, and look again; and on the phone look once before web push is turned on there and once after (`JW6.4`) | Whether the icon carries a badge, what its number is beside the count of the Inbox entry and of the page's title, and whether it follows the title's count down and goes at 0, is written down for the Dock and for the Home Screen each; and whether the phone's icon carries one at all before web push is on | Since J250 (CC-224) the page sets the app's badge through the Badging API where the browser has one, while a pairing is in force, to the number the page's title and the tab's icon carry, the rows the Inbox lists with those gathered under an unreachable host's row, and clears it at 0 (`browserBadge` of `src/ports.ts`, `titleCarries` of `src/core/app/inboxApp.ts`, which `src/ui/App.tsx` tells; `theBadgeCountsAChatANoticeAndTheRowsGatheredUnderAnUnreachableHost`); the worker sets it from a push's count, which is hera's copy of that number (`lifecycle.inbox_badge`). Until CC-224 both were hera's own count (C2.6's `badge`: the open blocking and time-sensitive items, which she counts whether or not the Inbox lists them), set at each of her counts, so the installed app's badge could read another number than the Inbox entry and the page's title, which since J126 count the rows the Inbox lists, as does the tab's icon since J228 (`src/ui/tabIcon.ts`); and until J228's note of 2026-12-16 this row said the app's badge carried the title's count, which the code did not do until CC-224. No prompt is asked at pairing for it. No headless engine draws an app's icon: the title's count and the navigation's are held by `theTitleTheBadgeAndTheCountsAgree`, with the tab's icon since J228 and the numbers the page gives the Badging API since CC-224, and the worker's call by `test/sw/push.test.ts` | | |
 
 `JD.3` and `JD.10` are run in a real session's chat, and their taps are real
 (the whole-branch review's D2). A tap on a chip sends the chip's short

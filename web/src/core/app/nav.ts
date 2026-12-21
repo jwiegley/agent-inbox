@@ -89,10 +89,12 @@ export function titleCount(counts: Counts | null): number | null {
 // What the page's title and the tab's icon carry, of one number (J126,
 // J228): under a pairing the number of rows the Inbox lists (`listed`, null
 // before its list is drawn), and hera's count, by `titleCount`, where no
-// pairing is in force; never hera's number under a pairing, which is the app
-// badge's alone. The title is `pageTitle`'s of that number, and the icon is
-// given the same, 0 for none: a pinned tab, which shows its icon and no
-// title, says what the title says.
+// pairing is in force; never hera's number under a pairing. The title is
+// `pageTitle`'s of that number, and the icon is given the same, 0 for none:
+// a pinned tab, which shows its icon and no title, says what the title says.
+// Since J250 the root gives the app the icon's number too (CC-224;
+// ui/App.tsx, `titleCarries` of app/inboxApp.ts), which sets the app badge,
+// the Dock's or a home screen's, to it while a pairing is in force.
 export function carried(paired: boolean, counts: Counts | null, listed: number | null, positronOnScreen: boolean): { title: string; icon: number } {
   const count = paired ? listed : titleCount(counts);
   return { title: pageTitle(count, positronOnScreen), icon: count ?? 0 };
