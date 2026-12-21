@@ -1855,6 +1855,7 @@ four, with the cases of the parity pass's Task 33 in them; and
 | `theFilterNamesWhatItHides` | stream | S5.5: the filter's bar says what it shows and how many rows it hides, and Clear brings them back | all four |
 | `aRowsButtonsAndMenuWithoutTouch` | stream | S5.6 without touch: a row's own buttons under a hover, its More, and the context menu; and while the row's buttons are shown its age, where they stand, is not drawn (`visibility: hidden`) and keeps its room, so that no icon of theirs is drawn over it | desktop |
 | `copyIdOnARowsMenuSaysCopiedOnTheNotice` | stream | John's J62 (the parity pass's Task 49): `Copy id` of `dev-menu`'s row's menu hands the test's own clipboard the row's id, the menu is gone, and the page's notice, recorded from before the press, said nothing, then `Copied` in the success tone, then nothing again; no item's screen opened and nothing was written to any item | desktop |
+| `aChatsRowEndsWithDoneForNowThenChatAndMoreAndItsPressIsTheMenusWrite` | stream | John's J253 (CC-227): under a pointer that hovers, `dev-prose`'s chat row ends with Done for now under its words, Chat and More, and no Open; a press on Done for now is one POST of `done`, held, the strip's Undo bringing the row back; the menu's Done for now then makes the same write, the two bodies equal but for their own `write_id` | desktop |
 | `aSwipeAnswersARoutineRowAndOnlyThat` | stream | S5.6's guards: the label before the release, the hold, a risky row's Open alone, the screen's left edge | phone |
 | `theKeysOfTheStream` | stream | the design's section 8, the stream's keys: J, K, Return, a digit and Y on the selected row, and none while a field has the focus; the row whose answer is undone is back at the list's end (J117), and the keys walk the list as it then stands | desktop |
 | `aHeldDigitAnswersOnce` | stream | section 8: a key held down acts once | desktop |
@@ -1980,7 +1981,9 @@ by running them:
   Chat, More) have a button over the middle, where Playwright presses: there
   a press meant to open the row presses A, or Open. So `open` and `openItem`
   of `e2e/support/page.ts` press at `ROW_START`, `{ x: 20, y: 20 }`, and a
-  spec that presses a row's control itself does the same.
+  spec that presses a row's control itself does the same. (Since J253 no
+  Open stands at a row's end: a notice's end is Mark read, Chat and More,
+  and a chat's Done for now, under its words, Chat and More.)
 - **A session's question is found by its kind.** After a Chat on `dev-menu`
   or a No, then chat on `dev-permission`, the stream holds that session's
   chat too, under the same title and below its question, so the last row of
@@ -2106,6 +2109,8 @@ open decision 3; W7 takes them should one engine not be enough).
 | `aChatNotListedTakesNoSend` | handover | 7.7's point 6: in a chat that is not listed, a text written and Send pressed ask nothing of hera and keep nothing in the outbox, and the composer keeps the text; once hera answers the chat lists, and Send sends the text with what the document lists at that tap | all four |
 | `twoTabsSendAQueuedMessageOnce` | handover | 7.8: a message that waited while two tabs were open on its chat goes once when both find hera again together, under the id it was kept by | all four |
 | `aQuickReplyNamesWhatTheDomListedAtItsTap` | handover | the pre-flight ruling D22: one of John's own quick replies, given through the page's own settings record, is a tap that sends, and its message names what the document listed at that tap | all four |
+| `aQuickReplyThatReadsAsACommandGoesAtOnceAsOne` | handover | John's J253 (CC-227): his own reply `/status` is sent once, at the tap, with `as_command` true, and hera takes it; no confirmation is drawn at any moment (a `MutationObserver` in the page notes any), and the pane holds the reply once | all four |
+| `aConfirmationHeraAsksOfAQuickReplyIsGivenAtOnceAndNeverDrawn` | handover | J253: hera's `confirm_control` for his own reply `pause`, staged for its first send alone in her own form; the page sends the same message again at once, under its id and with its first tap's value, `confirm` naming the control, which hera takes; nothing is drawn, and the pane holds the reply once | all four |
 | `row1AReplyUnderTheOpeningIsTypedUnderIt` | zzz-handover-rows | the gateway's row 1, the app's row 1: a message sent at once after a discussion's opening names the opening, is typed under the director's lead with the opening as its context, is never held, and the session's reply joins | chromium-desktop |
 | `row2AStaleReplyIsHeldAndSendAgainGoesUnderTheNewerMessage` | zzz-handover-rows | the gateway's rows 2 and 3, the app's row 2: a message that waited in the outbox while the session said more names the message it was written under, in every send of it, the one hera takes made only once the chat on screen lists the later message (the parity pass's Task 35), and is held, `Held: nothing sent`, with Send again and nothing typed; the later message is in the chat once, its newest; Send again, tapped with it on screen, names it and is typed with it as its context | chromium-desktop |
 | `row3ALaterMessageBringsTheChatBackToTheStream` | zzz-handover-rows | the gateway's row 3, seen apart, and the app's row 3: a chat left by Done for now is back in the stream within 15 s of a later message, which the chat holds once, as its newest; where the list stands away from its top, as in a whole run, whose list is longer than its window and was scrolled to the chat's row at its opening, the row waits behind the pill as every arrival does (S5.7), and the case presses the pill | chromium-desktop |
@@ -3924,7 +3929,7 @@ for each project.
 |---|---|---|---|
 | `noTextOfAPositronItemOutlivesItsScreen` | positron | P9 for the row and the item's screen, on a question declared for `dev-positron`: its row reads `Positron item`, with no line of the question, until the row's read has brought its text; its screen is titled `Positron item` and its entry of the history holds its item's id and no word; after a reload the bar reads `Positron item` until the item is read whole again; and the dump then holds no word of the question, of its options, of its session or of that session's pane, under a URL that is `/item/` and 16 hex | all four |
 | `hidingThePageCoversItAndDropsTheText` | positron | the cover and the purge (section 8): hidden, the page is covered and the row under the cover reads `Positron item`; shown again it reads so until the read it then makes has brought the text back | all four |
-| `offlineAPositronItemTakesNoAnswerAndNoSwipe` | positron | C1.6 out of hera's reach: loaded again offline, the row reads `Positron item` and offers no answer, a full swipe names nothing and leaves Open, the item's bar is `loading` with no option, and nothing is written or queued; in reach again the text is read and the question answered | all four; the swipe in the phone projects |
+| `offlineAPositronItemTakesNoAnswerAndNoSwipe` | positron | C1.6 out of hera's reach: loaded again offline, the row reads `Positron item` and offers no answer, and since J253 (CC-227) no Open among its buttons, a full swipe names nothing and leaves Open, the item's bar is `loading` with no option, and nothing is written or queued; in reach again the text is read and the question answered | all four; the swipe in the phone projects |
 | `aPositronItemWhoseReadHeraRefusesSaysHerLineInItsBarWithTheTerminalView` | positron | the audit of 2026-12-04, 18 (`refusedRead` of `src/core/app/session.ts`; `loading` of `src/core/item/answerBar.ts`): a question declared for `dev-positron`, the rows' read of its text and the read of the item whole both refused as hera refuses a device past its rate, 429 with a wait of 30 s, which no read waits out: the row reads `Positron item`, and the item's bar reads hera's line, `Too many requests: wait 30 s.`, in the place of the wait's `Positron item`, with `Terminal view` under it, its one control; the line stands past the notice's two seconds; Terminal view pushes the session's pane, whose way back returns to the item under the same bar; nothing is written to the item. Then hera answers, the page is put away and brought back, the text comes with its answers and the question is answered | all four (run in chromium-desktop and webkit-phone) |
 | `afterMarkReadAndAHiddenPageTheStreamHoldsNoPositronText` | positron | C1.6 on the stream's screen, case 48 of the reviews' list (below, "The cases the reviews' fixes owe, by number"): a Positron row marked read from the list with its text on it, by its own button or, on a phone, by the button that a swipe from its trailing edge leaves: the strip names its session; hidden, the page is covered, the strip's line names `Positron item` in the session's place, and nothing the page draws or keeps holds a word of the question, of its options or of its session; shown again the line stays so, and the row that Undo brings back reads `Positron item` until its text is read again | all four; the swipe in the phone projects |
 | `aPositronReplysTextIsGoneAfterAHiddenPageAndStandsThroughTenIdleMinutes` | positron | C1.6 and section 8, case 34 of the reviews' list, by the parity pass's Task 34, as J208 turned it, on a device of the test's own whose clock is the test's: a question declared for `dev-positron`, which read whole is served with a router's Reply beside what hera said of it (no Positron item of the fleet has a Reply, and no digest covers one); words are typed into the Reply's sheet and never sent; hidden, the page is covered, no sheet stands under the cover, no field holds the words and nothing the page keeps does; shown again no sheet opens by itself, and the Reply opened by hand once the text is back holds nothing; the words typed again and ten idle minutes by the page's clock, set back to the time it is: the sheet stands with the words in its field, the item behind it reads its question, no bar waits for text, and the item was read whole no second time; his Cancel, and no write to any item was made and nothing the page keeps holds the words; the question is then answered by its option | all four |
@@ -3942,7 +3947,7 @@ for each project.
 | `aRowOfSevenOptionsHasTheButtonsOfARowOfThreeAndOpensAtItsStart` | states | the ruling Q27, on `c17-poll` with seven options beside the same poll with three: since J82 the row of seven draws its first four options and More options, in its words, as buttons under its lines, in a block that keeps to the row's width, and at its end Mark read and the menu's More, as the row of three does (until then: three answers, Mark read and More options as an icon at its end, and no More of its menu's); the buttons at its end begin no nearer the row's start than the other row's, end where they end and stand on one line; under a pointer that hovers, the row's own control is what a press meets at the row's start and just before the buttons, and a button inside them; a press at the row's start opens it; and under a pointer that hovers More options opens it too | all four; More options' press in the desktop projects |
 | `aStewardThatHasNotReadItsLabelsOffersMoreAndThePane` | states | S6.4: the sample `c17-steward`, opened by the link to its tag (a steward's question is no row of the Inbox since J125, which the case holds first): both options disabled under hera's reason, More and the Pane enabled | all four |
 | `anItemThatNeedsThePaneIsNoRowOfTheInbox` | states | J123 (until it, S6.4's row marked `needs the pane` with no answer): `c17-poll` with `marks.needs_pane` beside the same poll under another id without the mark: the second is a row with its three answers, the first is none, and the Inbox's title counts the rows it lists | all four |
-| `anUnreachableHostsItemsGatherAndTakeNoAnswer` | states | S4.8: the samples `clio-menu` and `clio-notice` under a host out of reach for an hour: one shut group in each run, reading `clio unreachable since` its time and `1 item`, the heading the number of the items listed and then `2 on clio`, both counted from the rows (J126; by the gateway's counts until then), and the opened group's row offering Open and no answer | all four |
+| `anUnreachableHostsItemsGatherAndTakeNoAnswer` | states | S4.8: the samples `clio-menu` and `clio-notice` under a host out of reach for an hour: one shut group in each run, reading `clio unreachable since` its time and `1 item`, the heading the number of the items listed and then `2 on clio`, both counted from the rows (J126; by the gateway's counts until then), and the opened group's row offering no answer, its one button at its end Mark read (Open before it until J253, CC-227) | all four |
 | `anUnreachableHostsItemSaysHerasLineForItsAnswersWhichComeStillAndWaitWhenTheHostIsBack` | states | the audit of 2026-12-04, for the item's own screen (`unreachable` of `src/core/item/answerBar.ts`; `AnswersRoom` of `src/ui/item/AnswerBar.tsx`): the sample `clio-menu` under a host out of reach, opened from its group: the bar reads `clio unreachable: answer when it is back.`, hera's own line for the refusal, in the answers' place; no option, no escape and no confirming control is there, the first answer's box is laid out and neither shown nor reached, and a press there and, with a keyboard, `1` and Return write nothing to the item. Then hera's own health, which names no host out of reach, comes: read at every frame, the panel, its bar, the first answer's place, what scrolls and the item's head keep their boxes; at the frame the answers are first drawn the one at that place takes no press, and it takes one only after the rest time, 600 ms less 50 for the frame's own time. A mouse rests on that place in the desktop projects. It fails without the rest time's hold (`296 ms`) and without the room (`the first answer's room` has no box) | chromium-desktop and webkit-phone (run there; nothing of it is a project's own) |
 | `anAnswerThatSettledUncertainOffersTheSessionsTerminalViewAndChatWithTheSession` | states | the audit of 2026-12-04 (`toSession` of `src/core/item/answerBar.ts`): the sample poll joined as an answer that settled `uncertain`: its bar reads hera's reason and, under it, `Terminal view` and `Chat with the session`, its only controls, both live; Terminal view pushes the pane of the session that asks the item, whose way back returns to the item under the same bar; Chat with the session asks hera once for that session's chat (`POST /v1/chats` with the session), which she refuses, 422, for a session she does not hold, and nothing is written to the item | chromium-desktop and webkit-phone (run there) |
 | `anItemResolvedWhileReadKeepsItsTextUnderItsReason` | states | S6.8, on the fleet's own: `dev-menu`'s question answered in its pane while its item is on screen: the bar reads hera's reason with Next, the question still shows with no option, and Next goes on | all four |
@@ -3985,6 +3990,10 @@ leave:
   offer Open where their answers would stand, and still Mark read, and Chat
   where the session takes one. The cases hold the answering edge: no
   `answer:` among the row's buttons, and Open alone beside the other edge's.
+  Since J253 (CC-227) Open is no button at a row's end: the leading edge
+  still offers it alone, on a swipe and in the menu, and the cases hold
+  that no `answer:` and no Open is among the row's buttons, the other
+  edge's alone.
 - **A row of more than three options had its buttons across its first
   line, and has the buttons of a row of three now.** As Task 34 found it,
   such a row drew three answers, More options in its words, Mark read and
@@ -4018,7 +4027,12 @@ leave:
   buttons at the end are Mark read, Chat and the menu's More whatever the
   number of options (`rowButtons`). The case holds the same of the end's
   buttons as before, and that the options' block stands under the row's
-  own control and inside the row's width.
+  own control and inside the row's width. Since J253 (CC-227) no Open
+  stands at a row's end either, on any row, the row's own control opening
+  it: the end is the item's own leave action, Mark read on a question or
+  a notice and Done for now on a chat, then Chat where the row offers it,
+  then the menu's More (below, "A row's end and his own quick replies,
+  since J253").
 - **A question answered in its pane leaves by whichever of hera's rules sees
   the pane first** (above, "The W2 runbook rows"): the case of an item
   resolved while it is read takes `Answered in the pane` or `Question gone`
@@ -7423,7 +7437,8 @@ own, held by `src/core/stream/stable.ts` (`StableStream`) and its tests,
   row whatever its mark; a notice is one, as before. The row is as any
   question's that answers nothing here: its kind, its session, its
   question and the mark `answer at the terminal`; no option's button and
-  none listed, since it has none; at its end Open and Mark read, and in
+  none listed, since it has none; at its end Open and Mark read (Mark
+  read alone since J253, CC-227: the row's own control opens it), and in
   its menu those two, the terminal's view, Not a question and Copy id.
   Each is a control he can use (J123, J141): Mark read and Not a question
   are writes hera takes of any question, and a question marked read
@@ -7458,7 +7473,7 @@ own, held by `src/core/stream/stable.ts` (`StableStream`) and its tests,
 
   | Test | Holds |
   |---|---|
-  | `aTypedAnswerQuestionIsARowWithItsMarkAndEveryControlOfItIsOneHeCanUse` | the row among the questions, counted in their head and in the Inbox's, with its mark, no option's button and none listed; its controls, none disabled once the list has settled: its own, Open, Mark read and its menu, whose entries are Open, Mark read, the terminal's view, Not a question and Copy id; Mark read takes the row at his press, hera answers 202 and holds it, and his Undo brings the row back, which stands past the hold's end |
+  | `aTypedAnswerQuestionIsARowWithItsMarkAndEveryControlOfItIsOneHeCanUse` | the row among the questions, counted in their head and in the Inbox's, with its mark, no option's button and none listed; its controls, none disabled once the list has settled: its own, Mark read (and Open before it until J253, CC-227) and its menu, whose entries are Open, Mark read, the terminal's view, Not a question and Copy id; Mark read takes the row at his press, hera answers 202 and holds it, and his Undo brings the row back, which stands past the hold's end |
   | `itsScreenSaysWhereItIsAnsweredAndTheTerminalsViewAndTheWayBackTakeHisPress` | from the row: the question as the heading, the bar `needsPane` with `Answer at the terminal` over hera's line, the Terminal view and Not a question, no option, Reply, Chat or field, and no control of the screen disabled but the pass's Previous or Next item at the walk's end; the context under its label, shut, opening in place; the Terminal view is dev-menu's pane with its menu, and its way back the item's screen; the step back is the list with the row, read; nothing was written to the item |
   | `theRowComesAtTheListsEndMovesNoRowAndLeavesWhenItsQuestionIsAnsweredAtTheTerminal` | the list shown, the menu not asked, a mouse at rest on the first row: the question asked, its row comes last, under NEW, no row that stood changed or moved, and the point under the mouse read the same and took his press in every frame; answered in its pane, the row leaves and no row over it moves |
 - **A question that only his words answer takes them in the Inbox**
@@ -7475,7 +7490,9 @@ own, held by `src/core/stream/stable.ts` (`StableStream`) and its tests,
   *The row* says so in one mark, `type an answer` (`typed` of
   `src/core/stream/row.ts`), and offers the act: Reply first at its end
   and on its leading edge, then Open and Mark read, which stay, and Reply
-  first in its menu (`typesAnswer` of `src/core/stream/rowActions.ts`,
+  first in its menu (since J253, CC-227, its end is Reply and Mark read,
+  Open staying on its leading edge and in its menu; `typesAnswer` of
+  `src/core/stream/rowActions.ts`,
   the one rule a button and a key read: the question open, not being read
   again, no answer of his on its way, its host in reach; whatever its
   risk, since Reply writes nothing). Reply, and R on the selected row,
@@ -7563,7 +7580,7 @@ own, held by `src/core/stream/stable.ts` (`StableStream`) and its tests,
 
   | Test | Holds |
   |---|---|
-  | `theRowOfAQuestionThatOnlyHisWordsAnswerSaysSoAndItsReplyOpensTheItemWithTheFieldReady` | the row with its one mark and no mark for its terminal; Reply, Open, Mark read and the menu at its end, none disabled, the menu with Reply first; Reply opens the item with the field holding the focus, and letters typed there are his answer; Escape leaves the field, its text kept; R on the selected row is the row's Reply, the field then holds what he typed, and its Send waits the settle time; the row's own control opens the item with no focus given; a digit, Y and N answer nothing; nothing is written |
+  | `theRowOfAQuestionThatOnlyHisWordsAnswerSaysSoAndItsReplyOpensTheItemWithTheFieldReady` | the row with its one mark and no mark for its terminal; Reply, Mark read and the menu at its end (Open between them until J253, CC-227), none disabled, the menu with Reply first; Reply opens the item with the field holding the focus, and letters typed there are his answer; Escape leaves the field, its text kept; R on the selected row is the row's Reply, the field then holds what he typed, and its Send waits the settle time; the row's own control opens the item with no focus given; a digit, Y and N answer nothing; nothing is written |
   | `theFilterByKindShowsAQuestionWithNoOptionUnderAskAndNotUnderPoll` | CC-210, with dev-menu's menu, a poll that offers its options, beside the question: the row tagged `ASK` and the menu's `POLL`; the filter's form, opened once, offers `POLL` and then `ASK`, each under its tag; under `POLL` the menu's row stands, the question's does not, and every row shown is tagged `POLL`; under `ASK` alone the question's row stands, the menu's does not, and every row shown is tagged `ASK`; under both, both, and the bar reads `Filtered: POLL, ASK`; the title's count is the same under each; Done and Clear, and the question's row is back; nothing is written |
   | `itsScreenHasTheFieldWhereTheOptionsWouldStandAndSaysItsCountNearTheLimit` | the question as the heading, the line, the empty field and its Send disabled; no option, no box of options, no Reply, no Chat, no sheet, and no other control of the screen disabled; no count at 399, the count at 400, 500 sent, 501 refused with the reason, and the Send, the field and the bar where they stood throughout; the item's menu, every entry to press; a line break refused and kept; his words in the field after another item was in front and after a load; nothing is written |
   | `aSendThatIsCutOrRefusedSaysSoWithHisWordsKeptAndSentAgainHeraTypesItIntoTheSessionsForm` | a call that is cut: `Not sent \u00B7 Send` under the field and on the strip, the text kept, Send live; hera's refusal under the field in her words, by the send key; then Return, which hera takes (202): the strip says `Replied \u00B7 dev-ask` with its Undo and, once hera has typed his words into the session's form and the session has taken them, `Recorded`; the row is gone; three calls, one answer id, one digest, the same text |
@@ -7834,9 +7851,9 @@ own, held by `src/core/stream/stable.ts` (`StableStream`) and its tests,
   | Test | Holds |
   |---|---|
   | `aBoxAtItsTypedAnswerKeepsItsOptionsUnderOneLineAndATapIsTypedAsItsLabel` | `pi-ask --options --editor`: the row tagged `POLL`, its three options its buttons, no option listed in words, no mark `type an answer` or for the terminal, nothing disabled; its screen's line `A tap is sent as your typed answer`, once, in the offline line's room and over the options; the three options, each to press, no reason under them, no field in the answers' place, the Reply there; a tap on the second, which hera takes (202): `Answered The archive store \u00B7 dev-ask`, then `Recorded`, the row gone; no other write to any item |
-  | `aBoxWhoseEditorHoldsWordsIsARowHeCanOnlyOpenThatSaysWhereItIsAnswered` | `pi-ask --options --words`: the row lists the three options under hera's other reason; Open, Mark read and the menu, none disabled, no Reply; its screen has the three options, none to press, with the reason, no field, no Reply, no Chat, and the Terminal view live; nothing is written |
+  | `aBoxWhoseEditorHoldsWordsIsARowHeCanOnlyOpenThatSaysWhereItIsAnswered` | `pi-ask --options --words`: the row lists the three options under hera's other reason; Mark read and the menu (Open before them until J253, CC-227), none disabled, no Reply; its screen has the three options, none to press, with the reason, no field, no Reply, no Chat, and the Terminal view live; nothing is written |
   | `aBoxThatGoesToItsEmptyEditorUnderHisPointerMovesNothingAndAPressThereIsTyped` | `pi-ask --options`, the item's screen shown and a mouse at rest on its first option, then Up and Enter typed into the pane: the line comes once hera's reader has looked; in every frame no control of the panel changed or was covered, the point under the mouse reads as it read and takes his press, the first option's box is where it was; no row moved or came and none is a row of what was; a press where the mouse rests, a tap on a phone, is taken (202): `Answered The scratch store \u00B7 dev-ask`, then `Recorded`, the row gone |
-  | `aBoxWhoseEditorTakesWordsUnderHisPointerMovesNothingAndItsNewFormComesAtTheListsEnd` | `pi-ask --options`, a mouse at rest on the row's first option, then the editor opened and words typed into the pane: under the mouse the same control with the same words at the same place in every frame, once become the row of what was's own, which takes no press; no other row moved; the row of what was says `Changed: see the end`; the new form is the list's last row, its options listed under hera's reason, Open as its act; a press where the mouse rests answers nothing; on a phone the row of what was leaves by itself; nothing is written |
+  | `aBoxWhoseEditorTakesWordsUnderHisPointerMovesNothingAndItsNewFormComesAtTheListsEnd` | `pi-ask --options`, a mouse at rest on the row's first option, then the editor opened and words typed into the pane: under the mouse the same control with the same words at the same place in every frame, once become the row of what was's own, which takes no press; no other row moved; the row of what was says `Changed: see the end`; the new form is the list's last row, its options listed under hera's reason, its own control as its act and Mark read at its end (Open too until J253, CC-227); a press where the mouse rests answers nothing; on a phone the row of what was leaves by itself; nothing is written |
   | `aTapAtABoxThatHasJustGoneToItsTypedAnswerIsTypedAtOnceOrAtItsSecondTry` | `pi-ask --options`, Up and Enter typed into the pane, and a tap on the row's first option before hera's reader has looked: `Answered The scratch store \u00B7 dev-ask`, then either `Recorded`, or her line on the strip and the question back with that line and his answer named, its options its buttons still and none listed; then its screen's line and a second tap there, `Answered`, then `Recorded`; the row gone; hera's answers to his taps 202, one or two, and no Reply sent |
 - **A chat's mark that comes and goes** (CC-170). While hera's reader
   reads a call pending in a session, that session's chat of the direct
@@ -9356,6 +9373,78 @@ groups `an answer that hera delivers a step at a time` and `a walk of a
 task list's review that stopped` of `test/core/item/answerFlow.test.ts`,
 and `where a scroller stands once a kept bar is drawn` of
 `test/core/item/layout.test.ts`.
+
+### A row's end and his own quick replies, since J253
+
+John's J253 (2026-12-21; CC-227): "In the web app, when I hover my cursor
+over an entry in the inbox or click on it, I see three implicit buttons
+show up: open, a little dialogue icon, and then the dot, dot, dot. I don't
+need open, because clicking on the item already opens it. So what I want
+you to do is change open to read, and that will mark the item read or
+done, whatever you call that option. And then the other thing I want you
+to change is that I created a predefined response button so that when I
+click it, it sends a predefined text, but you ask me for confirmation
+before sending that text. I don't want confirmation. I want pressing the
+button to immediately send that text. That's the whole goal: super high
+efficiency." (His speech-to-text wrote "red" for "read".)
+
+- **A row's end.** The buttons at a row's end, shown under a pointer that
+  hovers and to the keyboard, are the item's own leave action, Mark read
+  on a question or a notice and Done for now on a chat, then Chat where
+  the row offers it, then the menu's More; Reply stands first on the row
+  of a question that only his words answer (`rowButtons` of
+  `src/core/stream/rowActions.ts`, which takes the trailing edge whole).
+  Open is no button there, on any row: the row's own control opens the
+  item, and Open stays on the leading swipe, in the menu and at the keys.
+  Until J253 the leading edge's Open stood first where the row answered
+  nothing, and a chat's Done for now was no button of its row (the
+  pre-flight's D16), so a chat's row ended Open, Chat and More. Done for
+  now is drawn under its words, as on the trailing swipe's edge. Its
+  button is the very action of the menu's entry and of the trailing
+  swipe, and its press the same write (`RowWrites.act` of
+  `src/core/stream/rowWrites.ts`): it waits while a write of the row's
+  runs, and the list's stillness judges its press as it judges Mark
+  read's, by the press and not by the action. What a row offers as
+  writes is as it was, the menu having named Done for now already, so the
+  stillness counts nothing new.
+- **His own quick replies go at once.** A tap on one of his own replies
+  (the look's section 8) sends it as a chip's word is sent, by the same
+  waits, and asks nothing (`sendOwnReply` of `src/core/chat/model.ts`).
+  The text goes as written, with `as_command` where it reads as a command
+  by hera's own rule, its first character that is no white space `!` or
+  `/` (`looksLikeCommand` of `src/core/item/replyText.ts`, the page's
+  copy of `sanitize.looks_like_command`). Where hera asks a confirmation
+  all the same, of a steward's control (`confirm_control`) or of a
+  command her rule reads where the page's does not (`confirm_command`),
+  the page gives it at once, as the confirmation's Send would: the same
+  message again, under its id and with its first tap's value, `confirm`
+  naming the control or `as_command` true (`withConfirmed`, `#refused`).
+  No confirmation is drawn, and no line stands meanwhile. A press
+  confirms each kind once: a second question of a kind already confirmed,
+  as hera's second control of a text that holds two, which takes two
+  messages (C8.6), is her line under the composer, and nothing is asked.
+  The hold and its Undo stay, being no question. A chip of the chat's
+  own, hera's words, and a text typed in the composer keep their
+  confirmations as before. While hera cannot be reached, a reply that
+  goes as a command waits in no outbox, which keeps no confirmation
+  (`#keep`), and comes back to the composer as `Not sent \u00B7 Send`, from
+  which Send asks as a typed message does; any other reply is queued as
+  before.
+
+Held by `theRowsEndIsItsLeaveActionThenChatAndNeverOpen` and
+`aChatsDoneForNowIsAWriteOfItsRowAndTheFirstButtonAtItsEnd` of
+`test/core/stream/rowActions.test.ts`,
+`theLeaveButtonAtARowsEndMakesTheWriteOfItsMenusEntry` of
+`test/core/stream/rowWrites.test.ts`,
+`aRiskyRowOffersMarkReadAndAStewardsItsChat` of `test/ui/stream.test.ts`,
+the group `his own quick replies go at once (J253)` of
+`test/core/chat/modelSend.test.ts`, and
+`johnsOwnRepliesAreAGroupOfChipsThatIsAlwaysThereAndHoldsNothingWithNoReply`
+of `test/ui/chat.test.ts`; and in a browser by
+`aChatsRowEndsWithDoneForNowThenChatAndMoreAndItsPressIsTheMenusWrite` of
+`e2e/stream.spec.ts`, and `aQuickReplyThatReadsAsACommandGoesAtOnceAsOne`
+and `aConfirmationHeraAsksOfAQuickReplyIsGivenAtOnceAndNeverDrawn` of
+`e2e/handover.spec.ts`.
 
 ## W3: what is built
 
