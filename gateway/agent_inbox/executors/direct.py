@@ -3,11 +3,13 @@ import asyncio
 import json
 
 from agent_inbox import questionbridge as bridge, redelivery
-from agent_inbox.executors import native
+from agent_inbox.executors import native, ownsubmit
 from agent_inbox.launch import development_env
+from agent_inbox.logrule import log_event
 from agent_inbox.model import display_digest
 from agent_inbox.readers import catalog
 from agent_inbox.readers.catalog import REMOTE_PERIOD_S, STALE_AFTER_S
+from agent_inbox.receipts import GATEWAY_DEVICE
 from agent_inbox.shape.piask import native_id
 from agent_inbox.store import get_item, meta_get, txn
 
@@ -119,7 +121,11 @@ async def send(ctx, session, item: dict, answer: dict) -> dict:
     The gateway's own answer, Auto-approve's (`executors.ownsubmit`; CC-222, John's J246), goes by this same path
     as a tap, under the pseudo device `receipts.GATEWAY_DEVICE`. Of it the recheck before the attempt asks the
     write switches alone, no device having given it (`Holds.write_refusal`; the coordinator's ruling of 2026-12-20);
-    every other check here stands for it as for a device's answer."""
+    every other check here stands for it as for a device's answer. And at that last check, with no wait between it
+    and the attempt's reservation, it asks Auto-approve's settings once more (`ownsubmit.approving`: Auto-approve
+    for a routine or a risky question, both boxes for a protected one): either box turned off while the record and
+    the description were awaited leaves it `Not sent`, logged as `direct.switched_off` (CC-222's second round). A
+    device's answer is not asked them."""
     item_id = item['id']
     direct = item.get('direct')
     form = answer.get('form')
@@ -162,6 +168,9 @@ async def send(ctx, session, item: dict, answer: dict) -> dict:
             if (display != answer['display_digest'] or destination(ctx, session) != host
                     or ctx.switches.target_paused(session.id, now) or ctx.holds.write_refusal(writer, now)
                     or (bound['owner'] == 'warden' and session.host not in ctx.warden_question_hosts)):
+                return settle(native._NOT_SENT)
+            if writer == GATEWAY_DEVICE and stored['form'] is None and not ownsubmit.approving(ctx.db, stored):
+                log_event('direct.switched_off', target=item_id, answer=answer_id)
                 return settle(native._NOT_SENT)
             with txn(ctx.db):
                 if meta_get(ctx.db, 'pi_attempt:' + bridge.digest([writer, answer_id])) is not None:
