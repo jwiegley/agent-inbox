@@ -798,6 +798,52 @@ describe("the row of a form answered whole follows the form (J251)", () => {
     expect(drawnRow(screen, one.id).actions.step).toBe(2);
   });
 
+  // The coordinator's ruling of 2026-12-21 on the review of CC-225 (P2), on inbox-ext's probe: the hold of a step stands through the row's
+  // absence from a drawing, and its coming back moves it no later. His filter of the notices alone takes the row out, and clearing it brings
+  // the row back, each a fresh open of the list (J91), as the stream's screen makes it.
+  const notices = { kinds: ["notice"], host: null, group: null, riskyOnly: false };
+  const filtered = (screen: Screen, filter: typeof notices | null): void => {
+    screen.rows.still.pressed(screen.now);
+    screen.model.setFilter(filter);
+    screen.list.reopen();
+    screen.draw();
+  };
+
+  it("theHoldOfAStepStandsThroughTheRowsAbsenceFromADrawingAndItsComingBackMovesItNoLater", () => {
+    const one = form(), screen = settled([one, second]);
+    expect(screen.rows.choose(one.id, 1, "2", CLICK)).toBe(true);
+    screen.draw();
+    screen.pass(150);
+    filtered(screen, notices);
+    expect(drawnKeys(screen)).toEqual([]);
+    screen.pass(100);
+    filtered(screen, null);
+    expect(drawnKeys(screen)).toEqual([one.id, SECOND]);
+    // 560 ms after the step, the row past its settle time and the pointer moved over it: the hold stands, and the press is refused.
+    screen.pass(310);
+    screen.hover(one.id);
+    expect([screen.rows.still.stepped(one.id, screen.now), screen.rows.waits(one.id), screen.rows.choose(one.id, 2, "1", CLICK)]).toEqual([true, false, false]);
+    // 600 ms after it the hold has had its time, the row's coming back at 250 ms having moved it no later: the press is taken.
+    screen.pass(REST_MS - 560);
+    expect([screen.rows.still.stepped(one.id, screen.now), screen.rows.choose(one.id, 2, "1", CLICK)]).toEqual([false, true]);
+  });
+
+  it("theHoldOfAStepThatHasHadItsTimeWhileTheRowWasAwayHoldsNothingWhenItComesBack", () => {
+    const one = form(), screen = settled([one, second]);
+    expect(screen.rows.choose(one.id, 1, "2", CLICK)).toBe(true);
+    screen.draw();
+    screen.pass(150);
+    filtered(screen, notices);
+    screen.pass(REST_MS);
+    expect(screen.rows.still.stepped(one.id, screen.now)).toBe(false);
+    filtered(screen, null);
+    // Back at 750 ms, the row waits its settle time, as one his own press brought, and then takes a press: no hold of the step is begun anew.
+    expect([screen.rows.waits(one.id), screen.rows.still.stepped(one.id, screen.now)]).toEqual([true, false]);
+    screen.pass(LIST_SETTLE_MS);
+    screen.hover(one.id);
+    expect(screen.rows.choose(one.id, 2, "1", CLICK)).toBe(true);
+  });
+
   it("itsSubmitIsTheFormsOneWriteHeldAsTheNewButtonsAreAndNeverASwipes", async () => {
     const one = form(), screen = settled([one, second]);
     for (const [number, answer] of [[1, { choice: "2" }], [2, { choice: "3" }], [3, { choices: ["1", "3"] }]] as const) screen.forms.answer(one, number, answer);

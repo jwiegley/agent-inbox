@@ -182,7 +182,11 @@
 // them, by a button, its menu, a swipe or a key: its controls are drawn
 // waiting for the settle time, as a row that came to its place, and a press
 // on one of its buttons after that, within the rest time, is refused as the
-// list's moving, the screen saying so, each one (`stepped`).
+// list's moving, the screen saying so, each one (`stepped`). The hold is the
+// item's, and stands through the row's absence from a drawing, a filter's, a
+// group's that is shut, a scroll's or a sort's: the row that comes back takes
+// no press until the time it would have, and its coming back moves that time
+// no later. A hold that has had its time is let go, the row drawn or not.
 //
 // Time is the page's clock, handed in. Nothing here is drawn or timed: the
 // screen draws again once a wait has had its time (waitsFor).
@@ -324,10 +328,9 @@ export function placesIn(screen: StreamScreenModel): number {
 // group of his (pressed): a finger's tap is held for the rest time on such a
 // row, as a pointer at rest is.
 //
-// And, of the row of a form answered whole, the step it reads (`step`), and when it last came to another step,
-// null for a row that has not moved so while it was drawn (`steppedAt`; J251).
+// And, of the row of a form answered whole, the step it reads (`step`; J251).
 interface Still { place: number; since: number; his: boolean; byOther: boolean; moved: boolean; asked: boolean; moves: number; changedAt: number | null; writes: ReadonlySet<string>; grewAt: number | null; blocks: string | undefined;
-  step: number | "review" | undefined; steppedAt: number | null }
+  step: number | "review" | undefined }
 
 export class RowStillness {
   // Counts the presses on a row's own button that were refused though the
@@ -337,6 +340,11 @@ export class RowStillness {
   readonly refused = new Cell<number>(0);
   // Each item's row as last noted, by the item's id.
   #rows: ReadonlyMap<string, Still> = new Map<string, Still>();
+  // When the row of each item last came to another step of its form (J251), by the item's id, while that hold runs:
+  // kept through the row's absence from a drawing, so that its coming back moves the hold no later and lets none of it
+  // go; let go once the hold has had its time, so that it keeps no item for longer (the coordinator's ruling of
+  // 2026-12-21 on the review of CC-225, P2).
+  readonly #stepped = new Map<string, number>();
   // Where a pointer was last seen over the list; null before the first.
   #pointer: { x: number; y: number } | null = null;
   // How many places the list had at the last drawing that said so; null before the first.
@@ -448,21 +456,25 @@ export class RowStillness {
       const grew = before !== undefined && writes.some((write) => !before.writes.has(write));
       // The row of a form that came to another of its steps (J251), whatever made the move: it holds its place from now, and takes no press for REST_MS.
       const stepped = before !== undefined && before.step !== undefined && step !== undefined && before.step !== step;
+      if (stepped) this.#stepped.set(id, nowMs);
       const stays = before !== undefined && before.place === place && !grew && (!left || sweptOnly) && !resized && !stepped;
       let changedAt = before?.changedAt ?? null;
       if (before !== undefined && before.moves !== moves) changedAt = nowMs;
       else if (changedAt !== null && changedAt > nowMs) changedAt = nowMs;
       let grewAt = before?.grewAt ?? null;
       if (grew || (grewAt !== null && grewAt > nowMs)) grewAt = nowMs;
-      let steppedAt = before?.steppedAt ?? null;
-      if (stepped || (steppedAt !== null && steppedAt > nowMs)) steppedAt = nowMs;
       next.set(id, {
         place, since: stays && before.since <= nowMs ? before.since : nowMs, his: stays ? before.his : johns && !grew,
         byOther: stays ? before.byOther : before !== undefined && !((johns || own) && !grew), moved: stays && before.moved, asked: stays && before.asked, moves, changedAt,
-        writes: new Set(writes), grewAt, blocks, step, steppedAt,
+        writes: new Set(writes), grewAt, blocks, step,
       });
     }
     this.#rows = next;
+    // The hold of a step, drawn or not: let go once it has had its time; started again by a clock that went back, so that none outlasts its length.
+    for (const [id, at] of [...this.#stepped]) {
+      if (at > nowMs) this.#stepped.set(id, nowMs);
+      else if (nowMs - at >= REST_MS) this.#stepped.delete(id);
+    }
   }
 
   // A pointer was seen over the list, moving or coming down, at the point
@@ -529,10 +541,11 @@ export class RowStillness {
   }
 
   // Whether the row of the item `id` is the row of a form answered whole that came to another of its steps within
-  // REST_MS before `nowMs` (J251): it takes no press meanwhile, by a button, the menu, a swipe or a key.
+  // REST_MS before `nowMs` (J251), whether or not it has been drawn since: it takes no press meanwhile, by a button,
+  // the menu, a swipe or a key.
   stepped(id: string, nowMs: number): boolean {
-    const at = this.#rows.get(id)?.steppedAt ?? null;
-    return at !== null && !(nowMs - at >= REST_MS);
+    const at = this.#stepped.get(id);
+    return at !== undefined && !(nowMs - at >= REST_MS);
   }
 
   // How many times the version of the row of the item `id` had moved at the last drawing; null for a row that was not in it.
