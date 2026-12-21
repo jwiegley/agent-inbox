@@ -309,7 +309,8 @@ describe("RowContractTests.swift", () => {
   // Allow once and Deny: "It should only need a click of "Allow once", on a button within the inbox list or the
   // right-side entry."): hera gives it its options, and its row draws them as any question's, a protected one's in the
   // danger's outline, each a deliberate tap that answers by the screen's path (rowWrites.ts); a swipe and a key still
-  // answer only what is routine. A bridge question of any other shape has no options, and its row opens it.
+  // answer only what is routine. Since CC-226 (J252) that is a question of one choice whatever else it allows. A bridge
+  // question of any other shape has no options, and its row opens it.
   it("aBridgeQuestionThatOneTapAnswersHasItsOptionsAsTheRowsButtons", () => {
     const danger = (key: string, label: string): RowAction => ({ type: "answer", key, title: label, label, recommended: false, danger: true });
     // The copy a row holds, as every event and list read serves it: without the bridge's block, which the digest covers, so that
@@ -335,8 +336,13 @@ describe("RowContractTests.swift", () => {
     // Under the guards of the device its buttons go as any question's: its answer on its way, and its host out of reach.
     for (const guarded of [rowActions(warden, sending(warden.id), true, false), rowActions(warden, queued(warden.id), true, false), rowActions(warden, NO_MARKS, true, true)])
       expect(guarded.options).toEqual([]);
+    // Since CC-226 (John's J252) a question of one choice that takes typed words too has its options from hera, and its row its buttons, its
+    // swipe and its keys as any routine question's: its words are its screen's, behind one control of its own.
+    const worded = rowCopy(bridgeItem(direct("ask_user", [bridgeQuestion("Pick a sample", ["Alpha", "Beta"], { allowFreeform: true })])));
+    expect([readsBridgeFirst(worded), rowButtons(actions(worded)).options, actions(worded).leading.map((action) => action.type),
+      rowKeyAnswer(worded, NO_MARKS, false, { type: "choose", index: 1 })]).toEqual([true, [answer("1", "Alpha", "Alpha"), answer("2", "Beta", "Beta")], ["answer", "answer"], "2"]);
     // A bridge question of any other shape: no options from hera, no button, and the row opens it.
-    const editor = rowCopy(bridgeItem(direct("ask_user", [bridgeQuestion("Pick a sample", ["Alpha", "Beta"], { allowFreeform: true })])));
+    const editor = rowCopy(bridgeItem(direct("ask_user", [bridgeQuestion("Pick a sample", ["Alpha", "Beta"], { allowMultiple: true, allowFreeform: true })])));
     expect([editor.options, readsBridgeFirst(editor), rowButtons(actions(editor)).options, actions(editor).leading]).toEqual([[], false, [], [OPEN]]);
     // And every other guard of a device that may act stands for such a copy: a mark that sends it to the pane, a value this build does not
     // know, a withheld copy, and the copy of an item that is no bridge question's.

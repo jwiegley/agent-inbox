@@ -28,11 +28,11 @@ export const WARDEN = direct("warden", [{ ...bridgeQuestion(WARDEN_ASK, ["Allow 
 
 // The item of `of` at the level `level`: its ask the heading or the first question's words, its context that
 // question's, and its options keyed from 1 in order, each labelled by its title, all enabled, where the
-// specification asks one question of one choice, with at least one option and nothing else taken; none for any other.
+// specification asks one question of one choice, with at least one option, whatever else it allows (CC-226, John's
+// J252; until then nothing else taken); none for any other.
 export function bridgeItem(of: Direct, level = "routine", over: Partial<Item> = {}): Item {
   const base = item("c17-poll"), first = of.spec.questions[0]!;
-  const one = of.spec.questions.length === 1 && first.options.length > 0 && !first.allowMultiple && !first.allowFreeform && !first.allowComment
-    && !first.allowSkip;
+  const one = of.spec.questions.length === 1 && first.options.length > 0 && !first.allowMultiple;
   const options: ItemOption[] = one ? first.options.map((option, n) => ({ key: String(n + 1), label: option.title, description: option.description ?? null,
     recommended: false, enabled: true, disabled_reason: null })) : [];
   return { ...base, id: BRIDGE_ID, ask: of.spec.heading ?? first.question, context: first.context ?? null, options, direct: of,

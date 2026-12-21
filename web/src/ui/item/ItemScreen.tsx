@@ -554,6 +554,17 @@ export function ItemScreen(props: ItemScreenProps): VNode {
     if (active !== null && active !== document.body && root.current?.contains(active) !== true) return;
     root.current?.querySelector<HTMLElement>(ASKED)?.focus({ preventScroll: true });
   }, [shownId, place]);
+  // And so once the bridge's editor has come in the bar's place at his press on `Answer in your own words` (CC-226;
+  // `view.editor`): the control he pressed went with the bar, and the editor takes the focus at the field of his words,
+  // or at its first control where it has no field yet, under the same rule.
+  const editing = view?.editor === true;
+  useEffect(() => {
+    if (!editing) return;
+    const active = document.activeElement;
+    if (active !== null && active !== document.body && root.current?.contains(active) !== true) return;
+    const editor = root.current?.querySelector<HTMLElement>('[data-testid="direct-questions"]') ?? null;
+    (editor?.querySelector<HTMLElement>("textarea") ?? editor?.querySelector<HTMLElement>("button") ?? null)?.focus({ preventScroll: true });
+  }, [shownId, editing]);
 
   // A pass that ended at an act of John's that closed the item it showed
   // (J104; the model's `closedOut`): beside a list the detail stands empty,
@@ -994,6 +1005,8 @@ export function ItemScreen(props: ItemScreenProps): VNode {
     moreOptions: (event) => {
       if (current?.moreOptions() != null) over.open(view, { kind: "more-options" }, pressed(event));
     },
+    // `Answer in your own words` (CC-226): the bridge's editor in the bar's place, where the model says it stands (`view.editor`).
+    editor: () => void current?.openEditor(),
     context: () => {
       contextFront.value = !contextFront.value;
     },
@@ -1062,9 +1075,11 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   // A question of Pi's question bridge is answered whole by the bridge's editor (DirectQuestions), its choices, its
   // words and its Review; but one that one tap answers (`tapsDirect`; CC-222, John's J245) has the screen of any
   // question, its answer bar of the question's own options and its context, with what the editor shows over its
-  // choices read alone (DirectContext).
+  // choices read alone (DirectContext). Since CC-226 (J252) that is a question of one choice whatever else it allows;
+  // where it allows typed words, a note or a skip too, the bar's `Answer in your own words` puts the editor in the
+  // bar's place, for that answer (`view.editor`).
   const bridged = screen?.bar.type === "options" ? screen.item.direct : undefined;
-  const tapped = screen !== null && bridged !== undefined && tapsDirect(screen.item);
+  const tapped = screen !== null && bridged !== undefined && tapsDirect(screen.item) && view?.editor !== true;
   const direct = tapped ? undefined : bridged;
   const panel = screen === null || direct ? null
     : <Panel screen={screen} armedKey={view?.armedKey ?? null} contextOffered={offered} contextFront={front} busy={holds} collapsed={null} actions={actions} headed flows={paged} kept={kept} field={field} boxes={boxes} />;

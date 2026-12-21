@@ -112,12 +112,14 @@ export function fitsDirect(direct: Direct, answers: DirectAnswer[]): boolean {
 
 // Whether one tap answers a question of Pi's question bridge whose specification is `spec` (CC-222; John's J245 of
 // 2026-12-20: "It should only need a click of "Allow once", on a button within the inbox list or the right-side
-// entry."): it asks one question, which has at least one option and takes one of them and nothing else, no typed
-// words, note or skip. It is hera's own rule (the gateway's questionbridge.one_tap), by which she gives the item of
-// such a question its options.
+// entry."): it asks one question, which has at least one option and takes one of them, whatever else it allows,
+// typed words, a note or a skip (CC-226; his J252 of 2026-12-21: "I want *any* poll question to always operate in
+// the same, optimal fashion where the buttons are in the inbox"). It is hera's own rule (the gateway's
+// questionbridge.one_tap), by which she gives the item of such a question its options. Until J252 a question that
+// also allowed words, a note or a skip was the editor's alone.
 export function oneTap(spec: Direct["spec"]): boolean {
   const only = spec.questions.length === 1 ? spec.questions[0] : undefined;
-  return only !== undefined && only.options.length > 0 && !only.allowMultiple && !only.allowFreeform && !only.allowComment && !only.allowSkip;
+  return only !== undefined && only.options.length > 0 && !only.allowMultiple;
 }
 
 // Whether `item` is a question of Pi's question bridge that one tap answers, on its row and on its screen: hera gave
@@ -128,6 +130,16 @@ export function oneTap(spec: Direct["spec"]): boolean {
 // other bridge question, and one from a gateway that gives none its options, is answered whole by the editor.
 export function tapsDirect(item: Item): boolean {
   return item.direct !== undefined && (item.options ?? []).length > 0 && oneTap(item.direct.spec);
+}
+
+// Whether the screen of `item`, a question of Pi's question bridge that one tap answers (`tapsDirect`), offers the
+// bridge's editor too: its question also allows typed words, a note or a skip, which no tap gives (CC-226; John's
+// J252). A tap sends its choice alone; for the rest the answer bar offers one more control, `Answer in your own
+// words`, which opens the editor (ui/item/DirectQuestions.tsx) for that answer, its Review and its Send as before
+// (core's answerBar.ts, `editor`; the screen model's `openEditor`).
+export function offersEditor(item: Item): boolean {
+  const only = item.direct?.spec.questions[0];
+  return tapsDirect(item) && only !== undefined && (only.allowFreeform || only.allowComment || only.allowSkip);
 }
 
 // Whether `item`, a copy that a row holds, is a question of Pi's question bridge that one tap answers whose bridge

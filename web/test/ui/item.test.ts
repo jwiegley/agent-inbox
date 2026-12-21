@@ -57,7 +57,7 @@ import { GENERATOR_B64URL, T0, scalarOneKey } from "../support/keys";
 import { TestChannel, TestLocks } from "../support/locks";
 import { readText } from "../support/node";
 import { item } from "../support/pages";
-import { bridgeItem, bridgeQuestion, direct, WARDEN, WARDEN_ASK, WARDEN_REVIEW } from "../support/bridge";
+import { BRIDGE_ID, bridgeItem, bridgeQuestion, direct, WARDEN, WARDEN_ASK, WARDEN_REVIEW } from "../support/bridge";
 import { ScriptedFetch } from "../support/scriptedFetch";
 import { all, byTestId, expand, textOf } from "../support/vnode";
 import type { El, Node } from "../support/vnode";
@@ -82,7 +82,8 @@ function recorder(): { done: string[]; actions: BarActions } {
     done.push(word);
   };
   return { done, actions: { answer: (key) => done.push("answer:" + key), confirm: note("confirm"), reply: note("reply"), chat: note("chat"), more: note("more"),
-    moreOptions: note("moreOptions"), context: note("context"), pane: note("pane"), notAQuestion: note("noise"), next: note("next"), showNewVersion: note("new") } };
+    moreOptions: note("moreOptions"), editor: note("editor"), context: note("context"), pane: note("pane"), notAQuestion: note("noise"), next: note("next"),
+    showNewVersion: note("new") } };
 }
 
 // A bar of `screen`, drawn with nothing armed, no Context button and no write under way, unless `over` says otherwise.
@@ -2203,15 +2204,58 @@ describe("a question of Pi's question bridge", () => {
     expect(answers.map((el) => String(el.props.class).includes("btn--danger"))).toEqual([true, true]);
     // The screen draws the panel and its bar for such a question, and the editor for every other.
     const text = readText("src/ui/item/ItemScreen.tsx");
-    expect(text).toContain("const tapped = screen !== null && bridged !== undefined && tapsDirect(screen.item);");
+    expect(text).toContain("const tapped = screen !== null && bridged !== undefined && tapsDirect(screen.item) && view?.editor !== true;");
     expect(text).toContain("const direct = tapped ? undefined : bridged;");
     expect(text).toContain("const panel = screen === null || direct ? null");
     expect(text).toContain("{screen !== null && direct && view?.shown && <DirectQuestions key={direct.opening} direct={direct} shown={view.shown}");
     expect(text).toContain("{screen !== null && tapped && bridged !== undefined && <DirectContext direct={bridged} ask={screen.item.ask} />}");
     expect(text).toContain('{screen !== null && !direct && <Context part="body" screen={screen}');
     // A question of any other shape carries no options of hera's: its bar has no option to press, and the editor answers it.
-    const other = bridgeItem(direct("ask_user", [bridgeQuestion("Pick a sample", ["Alpha", "Beta"], { allowComment: true })]));
-    expect([other.options, withId(barOf(screenOf(other), recorder().actions), "option")]).toEqual([[], []]);
+    // (Until CC-226 a question of one choice that took a note was such a one; J252 made it one tap's, below.)
+    const other = bridgeItem(direct("ask_user", [bridgeQuestion("Pick a sample", ["Alpha", "Beta"], { allowMultiple: true, allowComment: true })]));
+    expect([other.options, withId(barOf(screenOf(other), recorder().actions), "option"), withId(barOf(screenOf(other), recorder().actions), "open-editor")])
+      .toEqual([[], [], []]);
+  });
+
+  // CC-226 (John's J252 of 2026-12-21: "I want *any* poll question to always operate in the same, optimal fashion where
+  // the buttons are in the inbox and clicking an answer instantly begins sending it in the background and moves me then to
+  // the next item"). A question of one choice that allows typed words, a note or a skip too has the screen of one that
+  // one tap answers, its answer bar of its own options, and one more control, `Answer in your own words`, which opens the
+  // bridge's editor in the bar's place (the screen model's `openEditor`, held in its own cases). pi-warden's question,
+  // which takes nothing a tap does not give, has no such control.
+  it("thatAllowsTypedWordsANoteOrASkipTooHasTheAnswerBarAndOneMoreControlThatOpensTheEditor", () => {
+    for (const flags of [{ allowFreeform: true }, { allowComment: true }, { allowSkip: true }]) {
+      const worded = bridgeItem(direct("ask_user", [bridgeQuestion("Pick a sample", ["Alpha", "Beta"], flags)])), screen = screenOf(worded);
+      const name = JSON.stringify(flags), pressed = recorder(), drawn = barOf(screen, pressed.actions);
+      expect([screen.bar.type, screen.bar.type === "options" && screen.bar.editor], name).toEqual(["options", true]);
+      expect(withId(drawn, "option").map((el) => [el.props["data-key"], textOf(el)]), name).toEqual([["1", "1Alpha"], ["2", "2Beta"]]);
+      const control = withId(drawn, "open-editor");
+      expect(control.map((el) => [el.tag, textOf(el), el.props.class]), name).toEqual([["button", L.answerInYourOwnWords, "btn btn--quiet"]]);
+      expect(control[0]!.props.disabled, name).toBeFalsy();
+      // It stands among the bar's escapes, under the options, and a press asks the screen for the editor; nothing is answered.
+      expect(all(drawn, (el) => el.props.class === "item-escapes").flatMap((row) => withId([row], "open-editor")), name).toHaveLength(1);
+      press(control[0]!);
+      expect(pressed.done, name).toEqual(["editor"]);
+      // It waits as the options do: while a write is under way or the screen's controls wait.
+      expect(withId(barOf(screen, recorder().actions, { busy: true }), "open-editor")[0]!.props.disabled, name).toBeTruthy();
+    }
+    // One tap gives pi-warden's question all it takes, and a question of one choice that allows nothing more: no control.
+    for (const plain of [bridgeItem(WARDEN, "protected"), bridgeItem(direct("ask_user", [bridgeQuestion("Pick a sample", ["Alpha", "Beta"])]))]) {
+      const screen = screenOf(plain);
+      expect([screen.bar.type === "options" && screen.bar.editor === undefined, withId(barOf(screen, recorder().actions), "open-editor")]).toEqual([true, []]);
+    }
+    // While its host is out of reach the answers' room keeps the control's place, inert and named by nothing.
+    const worded = screenOf(bridgeItem(direct("ask_user", [bridgeQuestion("Pick a sample", ["Alpha", "Beta"], { allowFreeform: true })])));
+    if (worded.bar.type !== "options") throw new Error("no options bar");
+    const away = expand(AnswerBar({ bar: { type: "unreachable", line: "ares unreachable: answer when it is back.", answers: worded.bar }, itemId: BRIDGE_ID, offlineLine: null,
+      armedKey: null, contextOffered: false, contextFront: false, busy: false, actions: recorder().actions }));
+    const room = all(away, (el) => el.tag === "button" && textOf(el) === L.answerInYourOwnWords);
+    expect(room.map((el) => [el.props.disabled, el.props["data-testid"]])).toEqual([[true, undefined]]);
+    // The screen's wiring: the bar's control asks the model, and the editor stands in the bar's place where the model says so.
+    const text = readText("src/ui/item/ItemScreen.tsx");
+    expect(text).toContain("    editor: () => void current?.openEditor(),\n");
+    expect(text).toContain("const tapped = screen !== null && bridged !== undefined && tapsDirect(screen.item) && view?.editor !== true;");
+    expect(text).toContain("const direct = tapped ? undefined : bridged;");
   });
 
   it("drawsTheReviewAndTheWordsThatTheAskIsNotAndNothingWhereThereIsNone", () => {

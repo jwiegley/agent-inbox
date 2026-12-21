@@ -46,6 +46,7 @@ import { TestChannel, TestLocks } from "../../support/locks";
 import { fixture, readText, webSample } from "../../support/node";
 import { refusal } from "../../support/pages";
 import { CONNECTION, DEVICE, NO_CACHE, change, gate, listable, wholeOf } from "../../support/session";
+import { BRIDGE_ID, bridgeItem, bridgeQuestion, direct } from "../../support/bridge";
 import { ORIGIN, ScriptedFetch } from "../../support/scriptedFetch";
 import type { Answer as Scripted } from "../../support/scriptedFetch";
 
@@ -3693,6 +3694,94 @@ describe("the item screen's model: a question that takes several of its options"
     const [first, , third] = labels();
     expect(session.flow.strip.get()?.text).toBe(L.chosenStep(L.optionSaid("1, 3", String(first) + ", " + String(third)), 1, 2, "ares-pipeline"));
     expect([await m.submitChecked(), m.toggleOption("2"), posts().length]).toEqual([null, false, 1]);
+    m.close(); await settle();
+  });
+});
+
+// A question of Pi's question bridge that asks one question of one choice and allows typed words too, as pi-ask-user's
+// questions do unless the call says not (CC-226; John's J252 of 2026-12-21: "I want *any* poll question to always operate
+// in the same, optimal fashion where the buttons are in the inbox and clicking an answer instantly begins sending it in
+// the background and moves me then to the next item"). One tap answers it, from its bar and from its row, with its
+// choice alone, and the screen goes on from it as from any answer, by the one rule of J104 and J223 (`#made`,
+// `#takenElsewhere`). His own words are the editor's, which the bar's one more control puts in the bar's place.
+describe("the item screen's model: a question of the bridge of one choice that allows typed words too (CC-226)", () => {
+  const BRIDGE_ANSWER = "/v1/items/" + BRIDGE_ID + "/answer";
+  const OPENING = "a".repeat(64);
+  let asked: Item;
+
+  // The question as hera serves it whole, the bridge's block in it, under the digest the page makes of it; and as a sync
+  // serves it to the list, without that block and its context. The fleet's permission dialog stands after it.
+  beforeEach(async () => {
+    asked = listable(bridgeItem(direct("ask_user", [bridgeQuestion("Pick a sample", ["Alpha", "Beta"], { allowFreeform: true })])));
+    asked.display_digest = (await digestOfItem(asked))!;
+    const row: Item = { ...asked, context: null };
+    delete row.direct;
+    await synced([row, item("permission-r8", { context: null })]);
+    f.on("GET", wholeOf(BRIDGE_ID), { status: 200, json: { item: JSON.parse(JSON.stringify(asked)) as Record<string, unknown> } });
+  });
+
+  it("aTapOnItsBarAnswersWithTheChoiceAloneAndTheScreenGoesOnToTheNextItemAtThePress", async () => {
+    const m = await opened(BRIDGE_ID);
+    const v = m.view.get();
+    expect([v.id, v.position, v.screen!.bar.type, v.screen!.bar.type === "options" && v.screen!.bar.editor, v.editor, v.shown!.item.direct?.opening])
+      .toEqual([BRIDGE_ID, "1 of 3", "options", true, false, OPENING]);
+    f.on("POST", BRIDGE_ANSWER, { status: 202, json: { ...ACCEPTED, target: BRIDGE_ID } });
+    expect(await m.tapOption("2")).toEqual({ type: "held", holdId: H });
+    // The answer of one option, bound to the question read whole, with no form of the editor's: hera sends that choice alone through the bridge.
+    const body = sentBody();
+    expect(body).toMatchObject({ choice: "2", condition: null, path: "screen", outbox: false, display_digest: asked.display_digest });
+    expect(Object.keys(body)).not.toContain("form");
+    // At the press, under the hold and its Undo: the next item shows, whole, and nothing of the bridge's question stands.
+    const next = m.view.get();
+    expect([next.id, next.editor, next.kept, next.closedOut, session.flow.strip.get()?.undoable]).toEqual([PERMISSION, false, null, false, true]);
+    expect(posts()).toHaveLength(1);
+    m.close(); await settle();
+  });
+
+  it("aTapOnItsRowTakesThePaneOnFromItAsAnAnswerFromAnyRowDoes", async () => {
+    const m = await opened(BRIDGE_ID);
+    f.on("POST", BRIDGE_ANSWER, { status: 202, json: { ...ACCEPTED, target: BRIDGE_ID } });
+    const before = readsOf(BRIDGE_ID);
+    // The row's copy lacks the bridge's block: the flow reads the question whole and answers that copy, at one tap.
+    expect(await session.flow.answer(fromItsRow(BRIDGE_ID), "1", null, "screen")).toEqual({ type: "held", holdId: H });
+    expect([readsOf(BRIDGE_ID) - before, sentBody()]).toEqual([1, expect.objectContaining({ choice: "1", path: "screen", display_digest: asked.display_digest })]);
+    m.refresh();
+    expect([m.view.get().id, m.view.get().closedOut]).toEqual([PERMISSION, false]);
+    m.close(); await settle();
+  });
+
+  it("itsControlPutsTheEditorInTheBarsPlaceWhereNoTapOrKeyAnswersAndItsSendTakesHisWords", async () => {
+    const m = await opened(BRIDGE_ID);
+    expect(m.openEditor()).toBe(true);
+    const v = m.view.get();
+    // Nothing is sent, and the editor's controls wait for nothing: none of them answers at a press.
+    expect([v.id, v.editor, v.screen!.bar.type, v.waits, posts().length]).toEqual([BRIDGE_ID, true, "options", false, 0]);
+    // A second press opens nothing more, and the bar's options, which are not drawn, answer nothing by a tap or a key.
+    expect([m.openEditor(), await m.tapOption("1"), await m.key({ type: "choose", index: 0 }), await m.key({ type: "yes" }), await m.key({ type: "confirm" }),
+      posts().length, m.view.get().editor]).toEqual([false, null, null, null, null, 0, true]);
+    // The editor's Send: his words as the editor's whole answer of the version on screen, under the hold; the screen goes on as from any answer.
+    f.on("POST", BRIDGE_ANSWER, { status: 202, json: { ...ACCEPTED, target: BRIDGE_ID } });
+    expect(await m.submitDirect(v.shown!, [{ text: "Gamma, please" }])).toEqual({ type: "held", holdId: H });
+    expect(sentBody()).toMatchObject({ choice: null, path: "screen", form: { v: 1, opening: OPENING, answers: [{ text: "Gamma, please" }] } });
+    expect([m.view.get().id, m.view.get().editor]).toEqual([PERMISSION, false]);
+    m.close(); await settle();
+  });
+
+  it("theEditorStandsOnlyWhileTheScreenShowsItsItemAndOnlyWhereTheBarOffersIt", async () => {
+    const m = await opened(BRIDGE_ID);
+    m.setCovered(true);
+    expect([m.openEditor(), m.view.get().editor]).toEqual([false, false]);
+    m.setCovered(false);
+    expect(m.openEditor()).toBe(true);
+    // J: the screen goes to the row under, whose bar offers no editor, and the control there opens nothing.
+    m.skip();
+    await clock.advance(SETTLE_MS);
+    expect([m.view.get().id, m.view.get().editor, m.openEditor()]).toEqual([PERMISSION, false, false]);
+    // Back to the bridge's question: its answer bar first, as at every coming of the screen to it.
+    m.previous();
+    await clock.advance(SETTLE_MS);
+    expect([m.view.get().id, m.view.get().editor, m.view.get().screen!.bar.type]).toEqual([BRIDGE_ID, false, "options"]);
+    expect(m.openEditor()).toBe(true);
     m.close(); await settle();
   });
 });

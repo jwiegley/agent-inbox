@@ -4,15 +4,20 @@
 // 2026-12-20: "It should only need a click of "Allow once", on a button within the inbox list or the right-side
 // entry."): hera gives its item its options, the row draws them as buttons and the item's screen as its answer bar,
 // and a press is the answer of one option, under the device's hold with its Undo, which hera delivers through the
-// bridge. pi-warden's question of a bash call is such a question, protected, Allow once and Deny. A question of any
-// other shape keeps the bridge's editor: choices, words and a note, then Review and Send to Pi.
+// bridge. pi-warden's question of a bash call is such a question, protected, Allow once and Deny. Since CC-226 (his
+// J252 of 2026-12-21: "I want *any* poll question to always operate in the same, optimal fashion where the buttons are
+// in the inbox and clicking an answer instantly begins sending it in the background and moves me then to the next
+// item") so is a question of one choice that takes typed words too, as pi-ask-user's do by default: one tap sends its
+// choice alone, and the screen's one more control, `Answer in your own words`, opens the editor for his words. A
+// question of any other shape keeps the bridge's editor: choices, words and a note, then Review and Send to Pi.
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./fixtures";
 import { readEnv } from "./support/env";
 import { answersSent, answersTaken, atTheStream } from "./support/wholeForm";
-import { dump, LIST_SETTLE_MS, option, ROW_START, ROW_WAIT_MS, waitedOut, WRITE_WAIT_MS } from "./support/page";
+import { openForm } from "./support/fleet";
+import { AT_ONCE_MS, dump, LIST_SETTLE_MS, listedIds, nextOf, onlyQuestions, option, ROW_START, ROW_WAIT_MS, timeTheAdvance, waitedOut, WRITE_WAIT_MS } from "./support/page";
 import { press } from "./support/wardenPage";
 
 function fixture(action: string): string {
@@ -190,6 +195,117 @@ test("Pi broker: pi-warden's question is answered at one tap on its screen", asy
     await expect(page.getByTestId("strip-line")).toHaveText(/^Answered Deny \u00B7 /);
     await expect.poll(() => fixture("result"), { timeout: RESULT_WAIT_MS, intervals: [2000] }).toBe("denied and did not run");
     oneOptionSent(seen, "2");
+    expect(guard.violations).toEqual([]);
+  } finally {
+    fixture("stop");
+  }
+});
+
+// A question of one choice that takes his typed words too (the fixture's `freeform`: Alpha and Beta, and a typed answer),
+// answered at one tap on its row (CC-226; J252): the row's buttons are its options, a tap answers it under the row's hold
+// and Undo with that choice alone, and the item leaves the list at once.
+test("Pi broker: a question of one choice that takes typed words too is answered at one tap on its row", async ({ fresh, guard }, info) => {
+  test.skip(!readEnv().fleet || !process.env.AGENT_INBOX_ASK_LIVE_EXT, "requires fixture fleet and managed Pi package");
+  test.setTimeout(150_000);
+  const phone = info.project.name.endsWith("-phone");
+  const { page, seen } = await atTheStream(fresh, "broker");
+  try {
+    fixture("freeform");
+    const row = await rowOf(page, "Pick a sample");
+    await expect.poll(() => rowButtons(row), { timeout: ROW_WAIT_MS }).toEqual([["Alpha", "btn", "answer:1"], ["Beta", "btn", "answer:2"]]);
+    await waitedOut(page, LIST_SETTLE_MS);
+    await press(row.getByTestId("row-options").locator('[data-action="answer:2"]'), phone);
+    await expect(page.getByTestId("strip-line")).toHaveText(/^Answered Beta \u00B7 /);
+    await expect(page.getByTestId("strip-undo")).toBeVisible();
+    await expect(page.getByTestId("row").filter({ hasText: "Pick a sample" }), "the item left the list while its answer is held").toHaveCount(0);
+    await expect.poll(() => answersTaken(seen), { timeout: WRITE_WAIT_MS }).toEqual([202]);
+    await expect.poll(() => fixture("result"), { timeout: RESULT_WAIT_MS, intervals: [2000] }).toContain("User answered: Beta");
+    oneOptionSent(seen, "2");
+    await expect(page.getByTestId("direct-questions"), "no editor was drawn").toHaveCount(0);
+    expect(guard.violations).toEqual([]);
+  } finally {
+    fixture("stop");
+  }
+});
+
+// The same question answered at one tap on its screen: its answer bar of its options, the one more control and no editor;
+// a press sends the choice alone, under the hold and its Undo, and the screen goes on at once to the list's top row, as
+// from any answer (J104, J223), while the answer is still held. dev-menu's question stands in the list for it to go to.
+test("Pi broker: a question of one choice that takes typed words too is answered at one tap on its screen, which goes on", async ({ fresh, guard }, info) => {
+  test.skip(!readEnv().fleet || !process.env.AGENT_INBOX_ASK_LIVE_EXT, "requires fixture fleet and managed Pi package");
+  test.setTimeout(150_000);
+  const { page, seen } = await atTheStream(fresh, "broker");
+  try {
+    openForm("dev-menu");
+    fixture("freeform");
+    const row = await rowOf(page, "Pick a sample");
+    await onlyQuestions(page);
+    await expect(row).toHaveCount(1);
+    const id = await row.getAttribute("data-item");
+    if (id === null) throw new Error("the question's row names no item");
+    await expect.poll(async () => nextOf(await listedIds(page), id), { message: "another question stands in the list", timeout: ROW_WAIT_MS }).not.toBeNull();
+    await waitedOut(page, LIST_SETTLE_MS);
+    const follows = nextOf(await listedIds(page), id);
+    await row.getByTestId("row-open").click({ position: ROW_START });
+    const item = page.getByTestId("item");
+    await expect(item).toHaveAttribute("data-item", id);
+    await expect(item).toHaveAttribute("data-bar", "options", { timeout: ROW_WAIT_MS });
+    await expect.poll(() => barOptions(page), { timeout: ROW_WAIT_MS }).toEqual([["Alpha", false, "1"], ["Beta", false, "2"]]);
+    await expect(page.getByTestId("open-editor")).toHaveText("Answer in your own words");
+    for (const absent of ["direct-questions", "review-direct", "send-direct"]) await expect(page.getByTestId(absent), absent + " is not drawn").toHaveCount(0);
+    await expect(option(page, "2")).toBeEnabled();
+    const took = await timeTheAdvance(page, id);
+    await option(page, "2").click();
+    // At the press the screen shows the list's top row, while the strip holds the answer with its Undo: it is sent in the background.
+    await expect(item, "the screen went on from the question at the press").toHaveAttribute("data-item", String(follows));
+    await expect(page.getByTestId("strip-line")).toHaveText(/^Answered Beta \u00B7 /);
+    await expect(page.getByTestId("strip-undo")).toBeVisible();
+    const ms = await took();
+    console.log("measured [" + info.project.name + "] a bridge question that takes typed words: the next item " + String(ms) + " ms after the click");
+    expect(ms, "the next item stood on screen after the click").not.toBeNull();
+    expect(ms ?? AT_ONCE_MS, "milliseconds from the click to the next item").toBeLessThan(AT_ONCE_MS);
+    await expect.poll(() => answersTaken(seen), { timeout: WRITE_WAIT_MS }).toEqual([202]);
+    await expect.poll(() => fixture("result"), { timeout: RESULT_WAIT_MS, intervals: [2000] }).toContain("User answered: Beta");
+    oneOptionSent(seen, "2");
+    await expect(item, "and it stays where the press took it").toHaveAttribute("data-item", String(follows));
+    expect(guard.violations).toEqual([]);
+  } finally {
+    fixture("stop");
+  }
+});
+
+// The same question answered in his own words: the screen's one more control puts the bridge's editor in the answer bar's
+// place, and its field, Review and Send to Pi send his typed answer through the bridge, as the editor ever did.
+test("Pi broker: the one more control of a question that takes typed words sends his own words by the editor", async ({ fresh, guard }, info) => {
+  test.skip(!readEnv().fleet || !process.env.AGENT_INBOX_ASK_LIVE_EXT, "requires fixture fleet and managed Pi package");
+  test.setTimeout(150_000);
+  const phone = info.project.name.endsWith("-phone");
+  const { page, seen } = await atTheStream(fresh, "broker");
+  try {
+    fixture("freeform");
+    const row = await rowOf(page, "Pick a sample");
+    await row.getByTestId("row-open").click({ position: ROW_START });
+    await expect(page.getByTestId("item")).toHaveAttribute("data-bar", "options", { timeout: ROW_WAIT_MS });
+    await expect.poll(() => barOptions(page), { timeout: ROW_WAIT_MS }).toEqual([["Alpha", false, "1"], ["Beta", false, "2"]]);
+    const control = page.getByTestId("open-editor");
+    await expect(control).toBeEnabled();
+    await press(control, phone);
+    const editor = page.getByTestId("direct-questions");
+    await expect(editor).toBeVisible();
+    await expect(editor.getByLabel(/Your answer/), "the field of his words takes the focus").toBeFocused();
+    // The editor stands in the bar's place: no option of the bar, and no control that opens it again.
+    await expect(page.getByTestId("option"), "no answer bar under the editor").toHaveCount(0);
+    await expect(control).toHaveCount(0);
+    const words = "Gamma, as I said in the plan";
+    await editor.getByLabel(/Your answer/).fill(words);
+    await editor.getByTestId("review-direct").click();
+    expect(answersSent(seen), "Review sends nothing").toHaveLength(0);
+    await editor.getByTestId("send-direct").click();
+    await expect.poll(() => answersTaken(seen), { timeout: WRITE_WAIT_MS }).toEqual([202]);
+    await expect.poll(() => fixture("result"), { timeout: RESULT_WAIT_MS, intervals: [2000] }).toContain(words);
+    const sent = answersSent(seen);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ choice: null, path: "screen", outbox: false, form: { v: 1, answers: [{ text: words }] } });
     expect(guard.violations).toEqual([]);
   } finally {
     fixture("stop");

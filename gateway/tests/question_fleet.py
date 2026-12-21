@@ -1,6 +1,7 @@
 """A real Pi in the disposable web fixture fleet, with a scripted provider.
 
-Its question is pi-ask-user's (`single`, `mixed`, `private`; the build that AGENT_INBOX_ASK_LIVE_EXT names), or, for
+Its question is pi-ask-user's (`single`, `freeform`, `mixed`, `private`; the build that AGENT_INBOX_ASK_LIVE_EXT
+names; `freeform` is `single` that also takes typed words, as pi-ask-user's questions do by default, CC-226), or, for
 `warden`, pi-warden's of a bash call that a rule of its own holds for confirmation (CC-222): the running system's
 build, or the one that AGENT_INBOX_WARDEN_LIVE_EXT names (`tests.livebuilds`), opened through the bridge as
 PI_QUESTION_WARDEN asks. `result` says what came of the question: the call's result, or pi-warden's decision with
@@ -97,7 +98,8 @@ def main(state: Path, action: str):
         row['group'] = 'Positron'
     deck.write_text('#!/bin/sh\necho '+shlex.quote(json.dumps(row))+'\n')
     deck.chmod(0o700)
-    params = {'question': 'Pick a sample', 'options': [{'title': 'Alpha'}, {'title': 'Beta'}], 'allowFreeform': False}
+    params = {'question': 'Pick a sample', 'options': [{'title': 'Alpha'}, {'title': 'Beta'}],
+              'allowFreeform': action == 'freeform'}
     if action == 'private':
         params['question'] = 'Pick a sample private-probe-prompt'
     if action in ('mixed', 'private'):

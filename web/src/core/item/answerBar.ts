@@ -16,7 +16,7 @@ import { chatAction, replyAction } from "./escapeAction";
 import { walkEndedOf } from "./goalReview";
 import { isTypedAnswer, takesWords, tapsAreTyped } from "./replyText";
 import { answerKey, takesSeveral } from "./several";
-import { answersWhole } from "./wholeForm";
+import { answersWhole, offersEditor } from "./wholeForm";
 
 // One option as a button: on the answer bar, in its "More options" sheet, and
 // in the scrolling Options block (S6.2 to S6.4).
@@ -82,6 +82,13 @@ export function typeSizeFor(rootFontPx: number): TypeSize {
 //   sent as his typed answer, that option's label (item/replyText.ts,
 //   `tapsAreTyped`; J237, CC-196): the buttons answer as ever, and the bar
 //   says so in one line over them, in the room of the offline line.
+//   `editor` is set, and only then present, for a question of Pi's question
+//   bridge that one tap answers and that also allows typed words, a note or
+//   a skip (item/wholeForm.ts, `offersEditor`; CC-226, John's J252): its
+//   buttons answer as ever, each with its choice alone, and the bar offers
+//   one more control, `Answer in your own words`, which opens the bridge's
+//   editor for that answer in the bar's place (the screen model's
+//   `openEditor`).
 // - stewardNotReady: a steward question whose steward has not read S2 and S3:
 //   its options disabled under `reason`, laid out in `style` as the options'
 //   bar would lay them out, with More, which answers nothing (S6.4, C1.2).
@@ -118,7 +125,8 @@ export function typeSizeFor(rootFontPx: number): TypeSize {
 //   on its way and he would wait for nothing (the audit of 2026-12-04, 18).
 export type AnswerBar =
   | { type: "options"; buttons: OptionButton[]; moreSheet: OptionButton[] | null; reply: EscapeButton | null; chat: EscapeButton | null;
-      more: EscapeButton | null; style: PanelStyle; armed: boolean; submit?: true; words?: true; several?: true; whole?: true; typedTaps?: true }
+      more: EscapeButton | null; style: PanelStyle; armed: boolean; submit?: true; words?: true; several?: true; whole?: true; typedTaps?: true;
+      editor?: true }
   | { type: "stewardNotReady"; reason: string; buttons: OptionButton[]; more: EscapeButton | null; style: PanelStyle }
   | { type: "needsPane"; reason: string } | { type: "notice"; chat: EscapeButton | null; undelivered?: Undelivered }
   | { type: "settled"; line: string; toSession?: true }
@@ -354,7 +362,9 @@ export function answerBar(item: Item, shownVersion: Item | null, size: TypeSize,
     more, style: styleOf(buttons, size), armed: isRiskyOrProtected(item), ...(submits ? { submit: true as const } : {}), ...(words ? { words: true as const } : {}),
     ...(several ? { several: true as const } : {}), ...(whole ? { whole: true as const } : {}),
     // The box of the session's question stands at its empty editor: a tap is sent as the option's label, typed (J237, CC-196).
-    ...(tapsAreTyped(item) && !several && !whole && !words ? { typedTaps: true as const } : {}) };
+    ...(tapsAreTyped(item) && !several && !whole && !words ? { typedTaps: true as const } : {}),
+    // A question of Pi's question bridge that one tap answers and that allows more besides: the editor too, behind one control (CC-226).
+    ...(offersEditor(item) ? { editor: true as const } : {}) };
   return hostDown ? { type: "unreachable", line: L.unreachableAnswerWhenBack(item.asker.host), answers } : answers;
 }
 
