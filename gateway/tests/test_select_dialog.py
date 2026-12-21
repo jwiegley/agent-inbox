@@ -12,8 +12,9 @@ import pytest
 from agent_inbox.engine import Engine
 from agent_inbox.executors import selectbox
 from agent_inbox.readers import goaldialogs, wardenscreen
-from agent_inbox.readers.pinative import DIALOG_UNREAD, DIALOG_UNREAD_AFTER_S, PiNative, Reading, unknown
-from agent_inbox.readers.selectscreen import ONCE, SCRIPT, SELECT_CALL, after, call_of, select_call, waiting_call
+from agent_inbox.readers.pinative import DIALOG_UNREAD_AFTER_S, PiNative, Reading, unknown
+from agent_inbox.readers.selectscreen import (ONCE, SCRIPT, SELECT_CALL, after, answered, call_of, select_call,
+                                              seq_of, waiting_call)
 from agent_inbox.shape.piask import native_id
 from agent_inbox.shape.risk import VOCAB
 from agent_inbox.shape.selectdialog import (GOAL_RULE, READ, SELECT_RULE, confirms, is_draft, is_select,
@@ -90,7 +91,8 @@ def test_a_dialog_that_pi_goal_xs_readers_name_a_scripts_is_read_the_same():
 def test_every_other_word_of_pi_goal_xs_readers_stands_whatever_the_screen_shows(found, why):
     reader = held()
     look(reader, drawn())
-    assert look(reader, drawn(), found=found, why=why) == (found, why) and reader._screens == {}
+    assert look(reader, drawn(), found=found, why=why) == (found, why)
+    assert look(reader, drawn()) == (unknown(ONCE), None)                       # the last look's dialog forgotten
 
 
 def test_a_task_list_or_a_questionnaire_of_several_under_a_script_stays_the_scripts():
@@ -112,7 +114,7 @@ def test_the_questionnaire_of_one_question_under_a_script_is_read_by_this_reader
 def test_no_frame_leaves_the_word_as_it_was_and_forgets_the_dialog():
     reader = held()
     look(reader, drawn())
-    assert look(reader, composer()) == (None, goaldialogs.NO_DIALOG) and reader._screens == {}
+    assert look(reader, composer()) == (None, goaldialogs.NO_DIALOG)
     assert look(reader, drawn()) == (unknown(ONCE), None)                       # a first look again
 
 
@@ -123,11 +125,18 @@ def test_two_calls_that_wait_are_no_dialog_of_either():
     assert waiting_call(waiting(script())) == ("k1", "codemode") and waiting_call(waiting()) is None
 
 
-def test_a_part_of_the_frame_is_unfit_by_the_readers_own_word():
+def test_a_part_of_the_frame_leaves_pi_goal_xs_word_as_it_was_and_is_no_alarm():
+    """A part of a frame may be a command's or a script's printed text, as a line beginning like the keys': no
+    question, and no alarm (the review of CC-231)."""
     lines = drawn()
     lines[[at for at, line in enumerate(lines) if line.startswith("  2. ")][0]] = "> 2. Continue chatting \u2014 keep refining"
     reader = held()
-    assert look(reader, lines) == (UNFIT, "pointer") and reader._screens == {}
+    look(reader, drawn())
+    assert selectbox.read(lines) == "pointer" and look(reader, lines) == (None, goaldialogs.NO_DIALOG)
+    assert look(reader, lines, found=UNFIT, why=SCRIPT) == (UNFIT, SCRIPT)
+    printed = [*composer()[:2], " \u2191\u2193 navigate \u2022 the help text of a command", *composer()[2:]]
+    assert selectbox.read(printed) == "hint" and look(reader, printed) == (None, goaldialogs.NO_DIALOG)
+    assert look(reader, drawn()) == (unknown(ONCE), None)                       # and the dialog is seen anew
 
 
 # The question's id.
@@ -141,6 +150,86 @@ def test_the_questions_id_is_its_calls_and_a_digest_that_a_panes_width_leaves_al
     assert select_call("k2", box) != select_call("k1", box) and select_call("k1", box).startswith(SELECT_CALL)
     assert call_of(select_call("a:b#c", box)) == "a:b#c"
     assert [call_of(one) for one in ("k1", "pi-goal-question:k1#1", SELECT_CALL + "k1", None)] == [None] * 4
+
+
+OBJECTIVE = "Tidy the scratch fixture store, and write one index file for every page that the notes hold."
+
+
+@pytest.mark.parametrize("width, lines", [
+    (120, ["\u2502   " + OBJECTIVE]),
+    (70, ["\u2502   Tidy the scratch fixture store, and write one index file for", "\u2502   every page that the notes hold."]),
+    (40, ["\u2502   Tidy the scratch fixture store,", "\u2502   and write one index file for every", "\u2502   page that the notes hold."]),
+])
+def test_a_line_of_the_boxs_side_wrapped_by_a_narrower_pane_keeps_the_questions_id(width, lines):
+    """pi-goal-x puts the box's side before each wrapped part of a line that has one (`questionnaire/render.ts`,
+    `addWrappedPipe`): a pane's width must not change the question's id (the review of CC-231)."""
+    whole = dataclasses.replace(DRAFT, context=(*DRAFT.context[:20], "\u2502   " + OBJECTIVE, *DRAFT.context[20:]))
+    wrapped = dataclasses.replace(DRAFT, context=(*DRAFT.context[:20], *lines, *DRAFT.context[20:]))
+    assert select_call("k1", selectbox.read(screen(frame(wrapped, 1, width=width)))) == \
+        select_call("k1", selectbox.read(drawn(whole)))
+
+
+def test_the_sequence_is_in_the_id_and_read_back_from_it():
+    box = selectbox.read(drawn())
+    assert select_call("k1", box) == select_call("k1", box, 1) != select_call("k1", box, 2)
+    assert (call_of(select_call("a:b", box, 7)), seq_of(select_call("a:b", box, 7))) == ("a:b", 7)
+    assert seq_of("k1") is None and seq_of(SELECT_CALL + "0123456789ab:0:k1") is None
+
+
+# The sequence: the same dialog asked again under the same call.
+
+def asked_now(reader, dialog=DRAFT, pointer=1, **more):
+    """The question that two looks in a row make of `dialog`, the first of them asserted a first sight."""
+    assert look(reader, drawn(dialog, pointer), **more) == (unknown(ONCE), None)
+    reading, why = look(reader, drawn(dialog, pointer), **more)
+    assert why is None and reading.state == "pending"
+    return reading.asked
+
+
+def test_a_question_seen_gone_while_its_call_waits_is_another_when_it_is_asked_again():
+    reader = held()
+    first = asked_now(reader)
+    assert look(reader, composer()) == (None, goaldialogs.NO_DIALOG)             # gone; the script asks it again
+    again = asked_now(reader)
+    assert again.call_id != first.call_id and (seq_of(first.call_id), seq_of(again.call_id)) == (1, 2)
+    assert call_of(again.call_id) == call_of(first.call_id) == "k1"
+
+
+def test_a_dialog_between_two_askings_of_another_makes_three_questions():
+    reader = held()
+    first, between = asked_now(reader), asked_now(reader, QUEST, 2)
+    third = asked_now(reader)
+    assert len({first.call_id, between.call_id, third.call_id}) == 3 and seq_of(third.call_id) == 3
+
+
+def test_a_question_rewrapped_or_its_pointer_moved_is_the_same_question():
+    reader = held()
+    first = asked_now(reader)
+    rewrapped = dataclasses.replace(DRAFT, context=(*DRAFT.context[:-1], "[ ] t2: Run the", "scratch tests"))
+    assert look(reader, drawn(rewrapped)) == (unknown(ONCE), None)              # its lines changed: looked at again
+    reading, _ = look(reader, drawn(rewrapped, 3))
+    assert reading.asked.call_id == first.call_id and reading.asked.pointer == 3
+
+
+def test_a_dialog_never_made_a_question_is_not_counted_gone():
+    reader = held()
+    assert look(reader, drawn()) == (unknown(ONCE), None)
+    look(reader, composer())                                                    # a flash, and gone
+    assert seq_of(asked_now(reader).call_id) == 1
+
+
+def test_the_gateways_own_enter_ends_the_questions_sequence_though_no_look_saw_it_gone():
+    reader = held()
+    first = asked_now(reader)
+    answered(reader, SID, first.call_id)
+    again = asked_now(reader)                                                   # asked again at once
+    assert seq_of(again.call_id) == 2
+    answered(reader, SID, first.call_id)                                        # an older word changes nothing
+    assert look(reader, drawn())[0].asked.call_id == again.call_id
+    other = held()
+    answered(other, SID, first.call_id)                                         # a reader that kept nothing
+    assert seq_of(asked_now(other).call_id) == 2
+    answered(None, SID, first.call_id)                                          # and no reader at all
 
 
 # The item.
@@ -304,21 +393,27 @@ def test_a_dialog_seen_once_and_gone_makes_no_item(tmp_path):
     assert stored(ctx) == []
 
 
-def test_a_part_of_the_frame_reaches_health_and_the_log_names_no_word(tmp_path, caplog):
+@pytest.mark.parametrize("shown", ["two pointers", "printed keys"])
+def test_a_part_of_the_frame_during_a_long_call_is_no_question_and_never_healths(tmp_path, caplog, shown):
+    """A command or a script that prints a line like the keys', or a frame not whole: the record's own `none`,
+    as before CC-231, and no unread session after DIALOG_UNREAD_AFTER_S (the review of CC-231)."""
     caplog.set_level(logging.INFO, logger="agent_inbox")
     ctx, pane = made(tmp_path)
     lines = drawn()
-    lines[[at for at, line in enumerate(lines) if line.startswith("  3. ")][0]] = "> 3. Cancel \u2014 discard this draft"
+    if shown == "two pointers":
+        lines[[at for at, line in enumerate(lines) if line.startswith("  3. ")][0]] = "> 3. Cancel \u2014 discard this draft"
+    else:
+        lines = [*composer()[:3], " \u2191\u2193 navigate \u2022 Enter select \u2022 Esc cancel (a command's help)",
+                 *composer()[3:]]
     pane.lines = lines
-    assert read(ctx, 2) == UNFIT
+    assert read(ctx, 2).state == "none"
     ctx.clock.advance(DIALOG_UNREAD_AFTER_S)
-    read(ctx)
-    assert [(one["session_id"], one["cause"]) for one in ctx.pinative.unread_sessions(ctx.clock.now())] == [
-        (SID, DIALOG_UNREAD)]
+    assert read(ctx).state == "none" and ctx.pinative.unread_sessions(ctx.clock.now()) == []
+    run(ctx.engine.tick())
+    assert stored(ctx) == []
     logged = [json.loads(record.getMessage()) for record in caplog.records if record.name == "agent_inbox"]
-    assert [(line["event"], line["cause"]) for line in logged if line["event"] == "pinative.warden_unseen"] == [
-        ("pinative.warden_unseen", "pointer")]
-    assert "Goal Draft" not in caplog.text and "scratch" not in caplog.text
+    assert [line for line in logged if line["event"] == "pinative.warden_unseen" and line["cause"] != "no-dialog"] == []
+    assert "Goal Draft" not in caplog.text and "scratch" not in caplog.text and "command" not in caplog.text
 
 
 def test_a_far_sessions_dialog_is_read_the_same(tmp_path):
