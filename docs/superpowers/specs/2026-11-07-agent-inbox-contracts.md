@@ -4424,6 +4424,7 @@ These are no line of the app's: `agent-inbox revoke` and `agent-inbox pair`'s of
 | `dialog_moved` | `Not sent: the dialog changed at the terminal while it was read` |
 | `boxes_left` | `Not sent: stopped with {n} checked; finish or clear it at the terminal` |
 | `box_unseen` | `Not sent: a box may be checked; finish or clear it at the terminal` |
+| `auditor_off` | `Not sent: the auditor did not turn on; its key may have been pressed` |
 | `other_step` | `Not sent: the dialog is at another step, which is shown here now` |
 | `review_ask` | `Submit these answers?` |
 | `submit_answers` | `Submit answers` |

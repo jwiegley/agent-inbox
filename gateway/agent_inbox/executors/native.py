@@ -99,6 +99,9 @@ one message into the session's chat by the direct route, and no key of this modu
 answer to a hold's item (`shape.wardenhold.is_hold`), with this module's write. **pi-warden's own dialog**, which
 its confirm mode opens, is answered by `executors.nativewarden`, with this module's terminal and its write: one
 arrow at the most and Enter. `_send` hands it every answer to that dialog's item (`shape.wardendialog.is_dialog`).
+**A select dialog that a script's call opened** (CC-231), read from the screen, is answered by
+`executors.nativeselect`, with this module's terminal and its write: arrows, pi-goal-x's auditor's own key where
+its line says disabled, and Enter. `_send` hands it every answer to such an item (`shape.selectdialog.is_select`).
 
 **A call of several questions** (C8.18) is answered a question a tap by `executors.nativeform`, with this
 module's terminal, its keys, its record reads and its write: `_send` hands it every answer to an item that is a
@@ -157,7 +160,8 @@ from agent_inbox.receipts import (GATEWAY_DEVICE, as_write, holds_answer, line_r
                                   with_receipt)
 from agent_inbox.receipts import kept_receipt as _kept  # under the name that the dialogs' executors call it by
 from agent_inbox.sanitize import NATIVE_TEXT_MOST
-from agent_inbox.shape import claudeask, codexask, escapes, goalask, goaldraft, limitmenu, wardendialog, wardenhold
+from agent_inbox.shape import (claudeask, codexask, escapes, goalask, goaldraft, limitmenu, selectdialog, wardendialog,
+                               wardenhold)
 from agent_inbox.shape.piask import NATIVE_TEXT, answerable, native_id, served
 from agent_inbox.store import get_item, put_item, txn
 from agent_inbox.vocab import GOAL_NOT_DONE, NATIVE_NOT_SENT, REVIEW_FINISHED
@@ -890,6 +894,9 @@ async def _send_terminal(ctx: Context, item: dict, answer: dict, session: Sessio
     if wardendialog.is_dialog(item):  # pi-warden's own dialog: an arrow at the most and Enter, as a goal draft's
         from agent_inbox.executors import nativewarden  # which builds on this module
         return await nativewarden.send_choice(ctx, item, answer, session, terminal, destination)
+    if selectdialog.is_select(item):  # a script's select dialog (CC-231): arrows, the auditor's key, and Enter
+        from agent_inbox.executors import nativeselect  # which builds on this module
+        return await nativeselect.send_choice(ctx, item, answer, session, terminal, destination)
     if goalask.is_quest(item) or goalask.is_tasks(item):  # pi-goal-x's questionnaire and its task list (C8.29)
         from agent_inbox.executors import nativegoalask  # which builds on this module
         return await nativegoalask.send_choice(ctx, item, answer, session, terminal, destination)
