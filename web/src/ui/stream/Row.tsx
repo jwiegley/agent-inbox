@@ -21,16 +21,18 @@
 // lines and are shown always, so that a tap answers from the list, and Tab
 // comes to them in their order right after the row's own control. Then the
 // row's own buttons at its end, in the look's place for them, which shows
-// them under a pointer that hovers and to the keyboard: Open where the row
-// answers nothing, Mark read and Chat, and at their end More, which opens
-// the row's menu, as the browser's context menu on the row does; the menu
-// itself while it is open; and, while notices are picked to be marked read
-// together, a notice's checkbox before its control. Which buttons those are
-// is core's to say (rowButtons): no answer stands at the row's end, so the
-// buttons there never run back over the start of the row's first line,
-// where a press opens the row, and no answer is offered twice. A row that
-// may not be answered from the list has no option button, and says why by
-// its marks as it always did. The options under the row of a form answered
+// them under a pointer that hovers and to the keyboard: the item's own leave
+// action, Mark read on a question or a notice and Done for now on a chat,
+// Chat, and at their end More, which opens the row's menu, as the browser's
+// context menu on the row does; Reply first on the row of a question that
+// only his words answer; the menu itself while it is open; and, while
+// notices are picked to be marked read together, a notice's checkbox before
+// its control. Which buttons those are is core's to say (rowButtons): no
+// answer stands at the row's end, so the buttons there never run back over
+// the start of the row's first line, where a press opens the row, and no
+// answer is offered twice; nor Open, since that press opens it (J253). A
+// row that may not be answered from the list has no option button, and says
+// why by its marks as it always did. The options under the row of a form answered
 // whole (J239) are drawn as any, and are no answers: core names each as what
 // it does, `Open the form with 1: Moss green chosen`, and the screen, handed
 // its press, has the choice kept and opens the form. At the form's review
@@ -70,7 +72,7 @@ import { actionCode, actionIcon, RowMenu } from "./RowMenu";
 
 // What a row offers without being opened, and what its screen does with it.
 export interface RowControls {
-  // The row's actions: its buttons are the leading ones and then the trailing ones, and its menu the menu's.
+  // The row's actions: its buttons are core's of them (rowButtons), and its menu the menu's.
   actions: RowActions;
   // The row's menu is open.
   menuOpen: boolean;

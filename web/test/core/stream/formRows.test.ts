@@ -67,8 +67,8 @@ describe("its option buttons, which open the form with the option chosen (J239)"
     // A screen reader hears that the button opens the form, and not that it answers.
     expect(actions.options.map(rowActionName)).toEqual(["Open the form with 1: Moss green chosen", "Open the form with 2: Barn red chosen", "Open the form with 3: Slate grey chosen"]);
     expect(rowActionName({ type: "answer", key: "2", title: "Barn red", label: "Barn red", recommended: true, question: 1 })).toBe("Open the form with 2: Barn red chosen, recommended");
-    // The buttons stand under the row's lines only: the row's end has Open still, and no answer.
-    expect(rowButtons(actions).actions.map((action) => action.type)).toEqual(["open", "read"]);
+    // The buttons stand under the row's lines only: the row's end has no answer, and Mark read alone, Open being gone from it since J253.
+    expect(rowButtons(actions).actions.map((action) => action.type)).toEqual(["read"]);
     // The list's stillness holds their presses as it holds an answer's: each is a write the row offers, by its key.
     expect([actions.options.every(startsWrite), offeredWrites(actions)]).toEqual([true, ["read", "notAQuestion", "answer:1", "answer:2", "answer:3"]]);
     // And a row's box is made by them, as by any option buttons: another question's options are another shape.

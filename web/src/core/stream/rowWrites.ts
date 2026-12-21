@@ -1,10 +1,10 @@
 // The writes a row of the stream starts without being opened (S5.6; the
 // design, section 8): an answer by one of its buttons, by its menu, by a key
 // or by a swipe, Mark read, Not a question, and a chat's Done for now by
-// its menu, a swipe or E. What each is made on, and whether it is made at
-// all, is decided here, in plain code that a test
-// drives with a flow of its own; the stream's screen draws, reads the page,
-// and hands each press on (the screens' review, U4).
+// its button at the row's end (J253), its menu, a swipe or E. What each is
+// made on, and whether it is made at all, is decided here, in plain code
+// that a test drives with a flow of its own; the stream's screen draws,
+// reads the page, and hands each press on (the screens' review, U4).
 //
 // What a press is made on (the design, 7.6 item 4): the version of the row as
 // it is drawn, so that what is sent is the digest of the words John saw in

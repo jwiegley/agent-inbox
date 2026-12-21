@@ -359,13 +359,15 @@ describe("RowContractTests.swift", () => {
     expect(rowButtons(actions(poll({ options: numbered(7) }))).options.at(-1)).toEqual(MORE);
     const chatty = (count: number): Item => ({ ...withChat("c17-poll", { enabled: true, via: "conductor", reason: null }), options: numbered(count) });
     expect([rowButtons(actions(chatty(3))).actions, rowButtons(actions(chatty(7))).actions]).toEqual([[READ, CHAT_ACTION], [READ, CHAT_ACTION]]);
-    // A row that offers Open alone has Open; with the menu's button, four at the most.
-    expect(rowButtons(actions(item("d3-permission")))).toEqual({ options: [], actions: [OPEN, READ] });
-    expect(rowButtons(actions(item(CHAT)))).toEqual({ options: [], actions: [OPEN, CHAT_ACTION] });
+    // A row whose leading edge offers Open alone has no Open at its end since J253, where the row's own control opens it: its leave action, and
+    // Chat where it offers one; with the menu's button, four at the most.
+    expect(rowButtons(actions(item("d3-permission")))).toEqual({ options: [], actions: [READ] });
+    expect(rowButtons(actions(item(CHAT)))).toEqual({ options: [], actions: [DONE_FOR_NOW, CHAT_ACTION] });
     for (const of of [poll(), poll({ options: numbered(7) }), chatty(3), chatty(7), item("d3-permission"), item(STEWARD), item(NOTICE), item(CHAT)]) {
       const own = rowButtons(actions(of));
       expect(own.actions.length + 1, of.id).toBeLessThanOrEqual(4);
-      expect(own.actions.some((action) => action.type === "answer" || action.type === "more" || action.type === "doneForNow"), of.id).toBe(false);
+      expect(own.actions.some((action) => action.type === "answer" || action.type === "more" || action.type === "open"), of.id).toBe(false);
+      expect(own.actions[0], of.id).toEqual(of.kind === "chat" ? DONE_FOR_NOW : READ);
       expect(own.options.filter((action) => action.type === "answer").length, of.id).toBeLessThanOrEqual(ROW_OPTIONS_MOST);
     }
   });
@@ -373,29 +375,30 @@ describe("RowContractTests.swift", () => {
   // A session's own question that takes only a typed answer, as hera shapes one (J189; `shape_native` of the
   // gateway with no option): no option, the mark that it is answered at its terminal, and neither a Reply nor a
   // Chat, each for hera's one line. It is a row of the Inbox since 2026-12-08, and its row offers nothing he cannot
-  // use (J123): at its end Open and Mark read, no option's button and none listed, since it has none; in its menu
-  // those two, the terminal's view, Not a question and Copy id, and no answer, no Chat and no More options; no swipe
-  // and no key answers it; and the writes it offers are the two that hera takes of any question, Mark read and Not
-  // a question.
+  // use (J123): at its end Mark read, and Open too until J253, no option's button and none listed, since it has none;
+  // in its menu Open and Mark read, the terminal's view, Not a question and Copy id, and no answer, no Chat and no
+  // More options; no swipe and no key answers it; and the writes it offers are the two that hera takes of any
+  // question, Mark read and Not a question.
   it("aTypedAnswerQuestionsRowOffersOpenAndMarkReadAndNothingItCannotDo", () => {
     const TYPED = "A typed answer: answer at the terminal", offEscape = { enabled: false, via: null, reason: TYPED };
     const base = marked("c17-poll", { needs_pane: TYPED }, { options: [] });
     const typed: Item = { ...base, escapes: { ...base.escapes, reply: offEscape, chat: offEscape } };
     const a = actions(typed);
-    expect(rowButtons(a)).toEqual({ options: [], actions: [{ type: "open" }, { type: "read" }] });
+    expect(rowButtons(a)).toEqual({ options: [], actions: [{ type: "read" }] });
     expect([a.leading, a.leadingFullSwipe, a.trailing, a.trailingFullSwipe, a.options, a.listed]).toEqual([[{ type: "open" }], false, [{ type: "read" }], false, [], null]);
     expect(a.menu.map((action) => action.type)).toEqual(["open", "read", "openPane", "notAQuestion", "copyId"]);
     expect(offeredWrites(a)).toEqual(["read", "notAQuestion"]);
     for (const key of [{ type: "choose", index: 0 }, { type: "yes" }, { type: "no" }] as const) expect(rowKeyAnswer(typed, NO_MARKS, false, key), key.type).toBeNull();
     // With the full swipe off, and with an answer of his on its way, the row is the same but for what an item on its way never offers.
     expect([rowButtons(actions(typed, NO_MARKS, false)), actions(typed, NO_MARKS, false).menu.map((action) => action.type)])
-      .toEqual([{ options: [], actions: [{ type: "open" }, { type: "read" }] }, ["open", "read", "openPane", "notAQuestion", "copyId"]]);
+      .toEqual([{ options: [], actions: [{ type: "read" }] }, ["open", "read", "openPane", "notAQuestion", "copyId"]]);
   });
 
   // J189 and CC-166 (John, 2026-12-08, of the row above once it was served: "it's visible in the Inbox but I can't
   // actually answer"): hera types his answer into such a question herself, and serves it with no option, no mark for
-  // its terminal and its Reply enabled via `native-text`. Its row offers the act: Reply first at its end and on its
-  // leading edge, then Open and Mark read, which stay; in its menu Reply first too. Reply opens the item with the field
+  // its terminal and its Reply enabled via `native-text`. Its row offers the act: Reply first at its end, then Mark
+  // read, which stays (and Open between them until J253); first on its leading edge, then Open, which stays there; in
+  // its menu Reply first too. Reply opens the item with the field
   // ready and writes nothing, so no swipe is a full one for it; it is offered whatever the item's risk, as the tap on
   // an option's own button is; and digits, Y and N answer nothing there, as on any row with no option. Where the row's
   // buttons may not act, an answer of his on its way or queued, its host out of reach, the question being read again
@@ -406,7 +409,7 @@ describe("RowContractTests.swift", () => {
     const base = item("c17-poll", { options: [] });
     const words: Item = { ...base, escapes: { ...base.escapes, reply: { enabled: true, via: "native-text", reason: null }, chat: offEscape } };
     const a = actions(words);
-    expect(rowButtons(a)).toEqual({ options: [], actions: [{ type: "reply" }, { type: "open" }, { type: "read" }] });
+    expect(rowButtons(a)).toEqual({ options: [], actions: [{ type: "reply" }, { type: "read" }] });
     expect([a.leading, a.leadingFullSwipe, a.trailing, a.trailingFullSwipe, a.options, a.listed]).toEqual([[{ type: "reply" }, { type: "open" }], false, [{ type: "read" }], false, [], null]);
     expect(a.menu.map((action) => action.type)).toEqual(["reply", "open", "read", "openPane", "notAQuestion", "copyId"]);
     expect([rowActionName({ type: "reply" }), startsWrite({ type: "reply" })]).toEqual(["Reply", false]);
@@ -416,7 +419,7 @@ describe("RowContractTests.swift", () => {
     // Whatever its risk, and with the full swipe off.
     const risky: Item = { ...words, risk: { ...words.risk, level: "risky" } };
     expect([typesAnswer(risky, NO_MARKS, false), rowButtons(actions(risky)).actions[0], rowButtons(actions(words, NO_MARKS, false)).actions]).toEqual(
-      [true, { type: "reply" }, [{ type: "reply" }, { type: "open" }, { type: "read" }]]);
+      [true, { type: "reply" }, [{ type: "reply" }, { type: "read" }]]);
     // Refused and in the stream still, it is asked again.
     expect(typesAnswer({ ...words, state: "refused" }, NO_MARKS, false)).toBe(true);
     // No Reply where the buttons may not act: the row is then Open's, as it was.
@@ -433,7 +436,7 @@ describe("RowContractTests.swift", () => {
     }
     // The question hera cannot type into (J189's first form) has no Reply, and one with options and a typed row keeps its option buttons.
     const terminal: Item = { ...marked("c17-poll", { needs_pane: TYPED }, { options: [] }), escapes: { ...base.escapes, reply: offEscape, chat: offEscape } };
-    expect([typesAnswer(terminal, NO_MARKS, false), rowButtons(actions(terminal))]).toEqual([false, { options: [], actions: [{ type: "open" }, { type: "read" }] }]);
+    expect([typesAnswer(terminal, NO_MARKS, false), rowButtons(actions(terminal))]).toEqual([false, { options: [], actions: [{ type: "read" }] }]);
     const both: Item = { ...item("c17-poll"), escapes: words.escapes };
     expect([typesAnswer(both, NO_MARKS, false), rowButtons(actions(both)).options.length, actions(both).menu.map((action) => action.type).includes("reply")]).toEqual([false, 3, false]);
   });
@@ -444,7 +447,8 @@ describe("RowContractTests.swift", () => {
   // lists the options, each label whole, under that reason said once, and Reply is its first act, as for a question
   // with no option; no option's button, no key and no swipe answers it. With words in the editor: every option and
   // the Reply disabled with her other reason. The row is the question, its options listed under that reason, and
-  // Open; it is a row he can only open, and its line says that it is answered at the terminal (J189).
+  // Mark read at its end (and Open before it until J253); it is a row he can only open, by its own control, and its
+  // line says that it is answered at the terminal (J189).
   it("theRowOfAQuestionWhoseBoxStandsAtItsTypedAnswerListsItsOptionsUnderOneReasonAndOffersReplyWhereHeraDoes", () => {
     const OPEN = "The box is at its typed answer: reply in words", HOLDS = "Something is typed in the question's box: answer at the terminal";
     const TYPED = "A typed answer: answer at the terminal", base = item("c17-poll");
@@ -457,14 +461,14 @@ describe("RowContractTests.swift", () => {
     expect([rowButtons(list).options.length, list.listed, typesAnswer(faced(null, true), NO_MARKS, false), list.menu.map((action) => action.type).includes("reply")]).toEqual([3, null, false, false]);
     // At its editor, empty.
     const editor = faced(OPEN, true), e = actions(editor);
-    expect(rowButtons(e)).toEqual({ options: [], actions: [{ type: "reply" }, { type: "open" }, { type: "read" }] });
+    expect(rowButtons(e)).toEqual({ options: [], actions: [{ type: "reply" }, { type: "read" }] });
     expect([e.listed, e.leading, e.leadingFullSwipe]).toEqual([{ labels, more: false, reason: OPEN }, [{ type: "reply" }, { type: "open" }], false]);
     expect(e.menu.map((action) => action.type).slice(0, 3)).toEqual(["reply", "open", "read"]);
     expect(typesAnswer(editor, NO_MARKS, false)).toBe(true);
     for (const key of [{ type: "choose", index: 0 }, { type: "yes" }, { type: "no" }] as const) expect(rowKeyAnswer(editor, NO_MARKS, false, key), key.type).toBeNull();
     // Its editor holding words.
     const words = faced(HOLDS, false), w = actions(words);
-    expect(rowButtons(w)).toEqual({ options: [], actions: [{ type: "open" }, { type: "read" }] });
+    expect(rowButtons(w)).toEqual({ options: [], actions: [{ type: "read" }] });
     expect([w.listed, typesAnswer(words, NO_MARKS, false), w.menu.map((action) => action.type).includes("reply")]).toEqual([{ labels, more: false, reason: HOLDS }, false, false]);
   });
 
@@ -511,16 +515,52 @@ describe("RowContractTests.swift", () => {
   // The chat plan's Task 17 (row X6; the pre-flight's D16): a chat's Done for
   // now is a write of its row's, as Mark read is, which the row's controls
   // wait for and the list's stillness counts among what the row offers; it
-  // is in the row's menu and first on its trailing edge, and no button of
-  // the row's own.
-  it("aChatsDoneForNowIsAWriteOfItsRowAndNoButtonOfIt", () => {
+  // is in the row's menu and first on its trailing edge. Until J253 it was no
+  // button of the row's own; it is now the first at the row's end, where
+  // Open stood.
+  it("aChatsDoneForNowIsAWriteOfItsRowAndTheFirstButtonAtItsEnd", () => {
     expect([DONE_FOR_NOW, READ, NOT_A_QUESTION, CHAT_ACTION, OPEN, MORE, OPEN_PANE, COPY_ID].map(startsWrite)).toEqual([true, true, true, true, false, false, false, false]);
     const chat = actions(item(CHAT));
     expect([chat.trailing, chat.menu]).toEqual([[DONE_FOR_NOW, CHAT_ACTION], [OPEN, DONE_FOR_NOW, CHAT_ACTION, OPEN_PANE, COPY_ID]]);
     expect(offeredWrites(chat)).toEqual(["doneForNow", "chat"]);
-    expect(rowButtons(chat)).toEqual({ options: [], actions: [OPEN, CHAT_ACTION] });
+    expect(rowButtons(chat)).toEqual({ options: [], actions: [DONE_FOR_NOW, CHAT_ACTION] });
     // A question's row offers none.
     expect(offeredWrites(actions(poll()))).toEqual(["answer:1", "answer:2", "answer:3", "read", "notAQuestion"]);
+  });
+
+  // J253 (John, 2026-12-21: "I don't need open, because clicking on the item already opens it. So what I want you to
+  // do is change open to read, and that will mark the item read or done"). The buttons at a row's end are the item's
+  // own leave action, Mark read on a question or a notice and Done for now on a chat, then Chat where the row offers
+  // it (and the row draws its menu's More after them, Row.tsx): on a question that the row answers, one that it may
+  // not answer and whose leading edge offers Open alone, a notice and a chat, and in an unreachable host's group. No
+  // Open stands there on any of them, and each keeps Open in its menu and on its leading edge. The leave action at the
+  // end is the very action of the menu's entry and of the trailing swipe, which writes as Mark read does, and the
+  // writes a row offers are as they were, so the list's stillness counts nothing new. A row with no leave action, which
+  // no item's row is today, has Chat alone at its end.
+  it("theRowsEndIsItsLeaveActionThenChatAndNeverOpen", () => {
+    const chatty = withChat("c17-poll", { enabled: true, via: "conductor", reason: null });
+    const rows: [string, RowActions, RowAction[]][] = [
+      ["a question the row answers", actions(poll()), [READ]],
+      ["a question with Chat", actions(chatty), [READ, CHAT_ACTION]],
+      ["a risky question", actions(item("d3-permission")), [READ]],
+      ["a question on an unreachable host", rowActions(poll(), NO_MARKS, true, true), [READ]],
+      ["a notice", actions(item(NOTICE)), [READ]],
+      ["a chat", actions(item(CHAT)), [DONE_FOR_NOW, CHAT_ACTION]],
+    ];
+    for (const [name, a, end] of rows) {
+      expect(rowButtons(a).actions, name).toEqual(end);
+      expect(rowButtons(a).actions.map((action) => action.type), name).not.toContain("open");
+      // The leave action is the trailing edge's first and the menu's own entry, a write, as Mark read is.
+      expect([rowButtons(a).actions[0], startsWrite(end[0]!)], name).toEqual([a.trailing[0], true]);
+      expect(a.menu, name).toContainEqual(end[0]);
+      // Open is the row's still where it was before J253: in its menu wherever its leading edge offers it, where the row answers nothing.
+      expect(a.menu.some((action) => action.type === "open"), name).toBe(a.leading.some((action) => action.type === "open"));
+    }
+    expect([actions(item("d3-permission")).leading, actions(item(NOTICE)).leading, actions(item(CHAT)).leading]).toEqual([[OPEN], [OPEN], [OPEN]]);
+    // What the stillness reads of a row is its writes, which the menu named whole before J253.
+    expect([offeredWrites(actions(item(CHAT))), offeredWrites(actions(item(NOTICE)))]).toEqual([["doneForNow", "chat"], ["read"]]);
+    // No leave action offered: Chat alone.
+    expect(rowButtons({ ...actions(item(CHAT)), trailing: [CHAT_ACTION] }).actions).toEqual([CHAT_ACTION]);
   });
 
   it("aDisabledOptionIsNeverOfferedAndDoesNotCount", () => {
