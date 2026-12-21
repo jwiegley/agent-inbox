@@ -29,7 +29,7 @@ from agent_inbox.clock import ts
 from agent_inbox.ids import TMUX_NAME
 from agent_inbox.model import SELECT_MANY, blank_item, option
 from agent_inbox.formsteps import QUESTIONS_MOST, Progress, fit
-from agent_inbox.questionbridge import one_tap
+from agent_inbox.questionbridge import one_tap, shown
 from agent_inbox.readers.catalog import Session, is_positron
 from agent_inbox.readers.pinative import Asked, call_key
 from agent_inbox.sanitize import exact_line, sanitize, strip_ansi
@@ -229,17 +229,22 @@ def shape_pi_ask(session: Session, asked: Asked, *, positron_hosts: tuple[str, .
     the item's own: keyed `1` to `n` in the specification's order, each labelled with its title and described by
     its description, every one enabled, the box's limit of nine digits being no limit of the bridge's; a tap on one
     is answered as any option is (`api.writes`) and delivered as the editor's whole answer of that one choice
-    (`questionbridge.tapped`, `executors.direct`). Any other has no options, and the page's editor answers it."""
+    (`questionbridge.tapped`, `executors.direct`). Any other has no options, and the page's editor answers it.
+    The question that the item asks is the one that it shows (`questionbridge.shown`): of pi-goal-x's goal-draft
+    confirmation, the question beside its Completion auditor, which the gateway answers Enabled itself (CC-226,
+    John's J254); its risk is assessed over every question all the same."""
     if asked.direct:
         spec = asked.direct["spec"]
         questions = spec["questions"]
-        ask = spec.get("heading") or questions[0]["question"]
-        item = shape_native(session, asked.call_id, asked.asked_at, ask, questions[0].get("context"), [],
+        asks = shown(spec)
+        first = asks[0] if len(asks) == 1 else questions[0]
+        ask = spec.get("heading") or first["question"]
+        item = shape_native(session, asked.call_id, asked.asked_at, ask, first.get("context"), [],
                             positron_hosts=positron_hosts, first_seen=first_seen, needs=None)
         item["direct"] = asked.direct
         if one_tap(spec):  # one tap answers it, on its row and on its screen (CC-222; J245)
             item["options"] = [option(str(number), one["title"], one.get("description"))
-                               for number, one in enumerate(questions[0]["options"], 1)]
+                               for number, one in enumerate(first["options"], 1)]
         floor, rule = {
             "warden": ("protected", "warden-confirm"),
             "propose_goal_draft": ("risky", "goal-draft"),

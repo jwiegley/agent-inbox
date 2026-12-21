@@ -122,6 +122,37 @@ def resolve(spec: dict, answers: list) -> list[dict]:
     return [_resolved(q, a) for q, a in zip(spec['questions'], answers)]
 
 
+# pi-goal-x's goal-draft confirmation, by its exact titles (CC-226; John's J254 of 2026-12-21: "I don't want to see
+# the second "Completion auditor" question, since that should always be enabled"): its owner, the title of its
+# second question, and the title of that question's option that the gateway answers it with.
+GOAL_DRAFT = 'propose_goal_draft'
+AUDITOR = 'Completion auditor'
+ENABLED = 'Enabled'
+
+
+def own_answers(spec: dict) -> dict[int, str]:
+    """The questions of `spec` that the gateway answers itself and never shows, by their place, each with the key of
+    its answer (CC-226; John's J254): of pi-goal-x's goal-draft confirmation, a specification of two questions whose
+    owner is GOAL_DRAFT, the second, titled exactly AUDITOR, answered by its one option titled exactly ENABLED, where
+    that question takes one choice and nothing else. Empty for every other specification, a goal draft whose titles
+    are not those or whose shape is another among them: it is shown as it comes."""
+    questions = spec['questions']
+    if spec['owner'] != GOAL_DRAFT or len(questions) != 2:
+        return {}
+    auditor = questions[1]
+    keys = [str(n) for n, one in enumerate(auditor['options'], 1) if one['title'] == ENABLED]
+    if auditor['question'] != AUDITOR or len(keys) != 1 or any(auditor[f] for f in FLAGS):
+        return {}
+    return {1: keys[0]}
+
+
+def shown(spec: dict) -> list[dict]:
+    """The questions of `spec` that its item asks: every one but those that the gateway answers itself
+    (`own_answers`)."""
+    own = own_answers(spec)
+    return [q for at, q in enumerate(spec['questions']) if at not in own]
+
+
 def one_tap(spec: dict) -> bool:
     """Whether one tap answers `spec` (CC-226; John's J252 of 2026-12-21: "I want *any* poll question to always
     operate in the same, optimal fashion where the buttons are in the inbox"): it asks one question, which has at
@@ -129,15 +160,20 @@ def one_tap(spec: dict) -> bool:
     or a skip. Its item carries those options as its own (`shape.piask.shape_pi_ask`), and a tap on one is the
     answer that `tapped` makes of it, that choice alone, which `_resolved` takes from such a question whatever it
     allows besides. From CC-222 (J245) until J252 a question that also allowed typed words, a note or a skip was
-    the editor's alone."""
-    questions = spec['questions']
-    return len(questions) == 1 and bool(questions[0]['options']) and not questions[0]['allowMultiple']
+    the editor's alone. The question that it asks is the one it shows (`shown`): pi-goal-x's goal-draft
+    confirmation asks one, its Completion auditor being the gateway's to answer (J254)."""
+    asked = shown(spec)
+    return len(asked) == 1 and bool(asked[0]['options']) and not asked[0]['allowMultiple']
 
 
 def tapped(direct: dict, key: str) -> dict:
     """What a tap on the option `key` of a question that one tap answers (`one_tap`) gives the bridge: the
-    editor's whole answer (C3.3's `form` with its `opening`) of that one choice, which `resolve` then checks."""
-    return {'v': 1, 'opening': direct['opening'], 'answers': [{'choices': [key]}]}
+    editor's whole answer (C3.3's `form` with its `opening`) of that one choice, and of each question that the
+    gateway answers itself its own answer (`own_answers`; J254: a goal draft's Completion auditor, Enabled), in
+    the specification's order, which `resolve` then checks."""
+    own = own_answers(direct['spec'])
+    answers = [{'choices': [own.get(at, key)]} for at in range(len(direct['spec']['questions']))]
+    return {'v': 1, 'opening': direct['opening'], 'answers': answers}
 
 
 def _summary(answer: dict) -> str:
