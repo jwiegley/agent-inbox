@@ -739,7 +739,8 @@ export function browserHere(registration: Promise<WorkerRegistration | null> | n
 // without one. In every browser the count John sees is the title's
 // (pageTitle of core/app/routes.ts) and, since J228, the same number drawn
 // on the tab's icon (ui/tabIcon.ts), which a pinned tab shows where it
-// shows no title.
+// shows no title; and since J250 the badge is set to that number too while
+// a pairing is in force (CC-224; `titleCarries` of core/app/inboxApp.ts).
 export function browserBadge(browser: { setAppBadge?(count?: number): Promise<void>; clearAppBadge?(): Promise<void> } = navigator): { set(count: number): void } | null {
   if (typeof browser.setAppBadge !== "function" || typeof browser.clearAppBadge !== "function") return null;
   return {

@@ -1,7 +1,8 @@
 """The item's lifecycle (design §4.7, §5.1, §5.3, §9.8; contracts C1.4, C1.5 and C2.6): the run of the unread stream
 that an item's state puts it in, a change of state with its reason, the return to the stream, Mark read, the counts
 that sync and the event stream serve, and the number that a paired page's title and its tab's icon carry, as the
-store's items give it (`inbox_badge`; CC-220), which the gateway's indicator follows.
+store's items give it (`inbox_badge`; CC-220), which the gateway's indicator follows and each push carries as its
+`badge` (CC-224).
 
 The gateway decides the stream (C1.1, CC-8), and these are its rules. No function here changes its argument: each
 returns a copy, for the engine and the writes to store. Nothing here assumes that an item which left the stream stays
@@ -231,7 +232,9 @@ def inbox_badge(items: Iterable[dict]) -> int:
     `carried` and `listedCarried`; J126, J228): how many of them the Inbox lists (`inbox_row`), those gathered under
     an unreachable host's row among them. It is not C2.6's `badge`, the blocking and time-sensitive rows on
     reachable hosts, nor its `unread`, which counts the items that only a terminal answers and that are no rows
-    (J123). The gateway's indicator is lit while it is above 0 (`indicator.Indicator`; CC-220).
+    (J123). The gateway's indicator is lit while it is above 0 (`indicator.Indicator`; CC-220), and each push
+    carries it as its `badge`, which the service worker sets the app badge to (`notify.push.PushSender._badge`;
+    J250, CC-224).
 
     It is the page's number as the STORE gives it, so it leaves out what only a page knows, each of which takes a
     row off ONE page, none of which hera can read, and not all of which pass in a moment (CC-221; audit-61's F4:

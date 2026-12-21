@@ -19,13 +19,14 @@ from agent_inbox.api.reads import current_counts
 from agent_inbox.clock import ts
 from agent_inbox.devfleet import fakepush
 from agent_inbox.health import Notices
-from agent_inbox.lifecycle import close, stream_of
-from agent_inbox.model import summary_tag, tag_of
+from agent_inbox.lifecycle import close, inbox_badge, stream_of
+from agent_inbox.model import blank_item, summary_tag, tag_of
 from agent_inbox.notify import compose, push, pushcall, webpush
 from agent_inbox.notify.compose import encode
 from agent_inbox.notify.pushcall import Answer
 from agent_inbox.pairing import revoke_device
-from agent_inbox.store import get_item, meta_get, notification, put_item, set_notified, txn
+from agent_inbox.readers.catalog import HostState
+from agent_inbox.store import get_item, meta_get, notification, open_items, put_item, set_notified, txn
 from agent_inbox.vocab import NOTIFICATION, REPLACEMENTS
 from tests.helpers import CTX_NOW, blocking_chat, contract_blocks, enrol_web, poll, push_ctx, pushes, run
 from tests.test_policy import leave
@@ -64,7 +65,7 @@ def test_a_card_goes_encrypted_to_its_device_under_its_tag_and_is_recorded(tmp_p
     (pushed,) = pushes(ctx)
     assert pushed == (mac, {"v": 1, "kind": "item", "tag": item["tag"], "title": made["title"], "body": made["body"],
                             "level": "active", "path": "/item/" + item["tag"],
-                            "badge": current_counts(ctx)["badge"], "at": ts(CTX_NOW)})
+                            "badge": inbox_badge(open_items(ctx.db)), "at": ts(CTX_NOW)})
     assert list(pushed[1]) == ["v", "kind", "tag", "title", "body", "level", "path", "badge", "at"]
     call = fakepush.calls(ctx.cfg)[0]
     assert (call["ttl"], call["topic"], call["urgency"], call["vapid"]) == (86400, item["tag"], "high", "ok")
@@ -78,6 +79,33 @@ def test_a_card_goes_encrypted_to_its_device_under_its_tag_and_is_recorded(tmp_p
     assert run(sender.pump(ctx.clock.now())) == 1 and fakepush.calls(ctx.cfg)[1]["urgency"] == "low"
     row = ctx.db.execute("SELECT first_at, last_at, count, level FROM push_cards").fetchone()
     assert tuple(row) == (CTX_NOW, CTX_NOW + 30, 2, "passive")
+
+
+def test_a_pushs_badge_is_the_number_on_the_pages_title_and_not_c2_6s(tmp_path):
+    # John's J250 of 2026-12-20 ("it wasn't showing me a badge"; CC-224): the service worker sets the app badge, the
+    # Dock's or a home screen's, to a push's `badge`, which is the number that a paired page's title carries
+    # (`lifecycle.inbox_badge`, J242's count). A chat and a notice that neither block nor are time-sensitive are rows
+    # of the Inbox, and so is a question on an unreachable host, gathered under its host's row; C2.6's `badge`, which
+    # a push carried until CC-224, counts none of the three.
+    ctx, _, (mac,) = push_ctx(tmp_path)
+    sender, item = ctx.notifier.push, poll(ctx)
+    ctx.catalog.set_hosts({**ctx.catalog.hosts(), "clio": HostState(False, CTX_NOW - 600, None)})
+    poll(ctx, item_id="qna:00000000000c", asker={**item["asker"], "host": "clio"})
+    chat = blocking_chat(ctx)
+    chat = {**chat, "blocking": {**chat["blocking"], "value": False}}
+    put_item(ctx.db, {**chat, "stream": stream_of(chat)}, ctx.clock.now(), ctx.tag_key)
+    notice = {**blank_item("pipe:router-changed:1", "notice", "menu"), "since": ts(CTX_NOW), "ask": "Router changed"}
+    put_item(ctx.db, {**notice, "stream": stream_of(notice)}, ctx.clock.now(), ctx.tag_key)
+    held = open_items(ctx.db)
+    assert sorted((one["kind"], one["stream"], one["blocking"]["value"]) for one in held) == [
+        ("chat", "rest", False), ("notice", "rest", False), ("poll", "blocking", True), ("poll", "blocking", True)]
+    assert (inbox_badge(held), current_counts(ctx)["badge"]) == (4, 1)
+    send(ctx, mac, item["tag"], level="active", decision=1)
+    send(ctx, mac, tag_of("push-test", ctx.tag_key), "test")
+    assert run(sender.pump(CTX_NOW)) == 2
+    assert [(body["kind"], body["badge"]) for _, body in pushes(ctx)] == [("item", 4), ("test", 4)]
+    # Its card is the item's as before (C7.10): only the badge's number is another.
+    assert pushes(ctx)[0][1]["title"] == card_of(ctx, item)["title"]
 
 
 def test_a_devices_queue_keeps_one_card_a_tag_and_each_device_has_its_own(tmp_path):
@@ -848,6 +876,6 @@ def test_a_sender_given_no_post_sends_by_the_one_call_and_the_served_fake_opens_
     assert (call["ttl"], call["topic"], call["urgency"]) == (86400, item["tag"], "high")
     assert call["payload"] == {"v": 1, "kind": "item", "tag": item["tag"], "title": made["title"], "body": made["body"],
                                "level": "active", "path": "/item/" + item["tag"],
-                               "badge": current_counts(ctx)["badge"], "at": ts(CTX_NOW)}
+                               "badge": inbox_badge(open_items(ctx.db)), "at": ts(CTX_NOW)}
     assert cards(ctx) == {(mac, item["tag"]): ("sent", 1)} and push.subscription(ctx.db, mac)["last_ok_at"] == CTX_NOW
     assert notification(ctx.db, item["tag"])["result"] == "pushed"

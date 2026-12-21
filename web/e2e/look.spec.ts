@@ -42,7 +42,7 @@ import { READY_WAIT_MS } from "../src/core/stream/stable";
 import { fixture } from "../test/support/node";
 import { expect, FORBIDDEN_LINE, historyPaced, LIVE_WAIT_MS, NOT_FOUND_LINE, paced, pairCode, pairIn, takeLines, takeViolations, test } from "./fixtures";
 import type { Guard } from "./fixtures";
-import { takeSettingsReports } from "./support/appPage";
+import { syncNow, takeSettingsReports } from "./support/appPage";
 import { readEnv } from "./support/env";
 import { unregistered } from "./support/bundle";
 import { digestOf, objectOf } from "./support/digest";
@@ -450,6 +450,32 @@ const LISTED = '[data-testid="stream"] [data-testid="row"][data-item]';
 // The tab's icon, by its link.
 const TAB_ICON = 'head link[rel="icon"]';
 
+// Where a page's init script keeps what the page gives the app badge (`recordAppBadge`).
+const APP_BADGE = "inboxE2eAppBadge";
+
+// In the page, before its own script: the Badging API's two calls are the test's, in every engine, so that every
+// project's page has an app badge to set, Firefox's among them, which has no such API, and no call reaches an engine's
+// own; each count the page sets is kept in order, 0 for each clearing (`browserBadge` of src/ports.ts calls the one or
+// the other). Nothing of the page's own code is changed.
+function recordAppBadge(name: string): void {
+  const given: (number | null)[] = [];
+  Reflect.set(globalThis, name, given);
+  Object.defineProperty(navigator, "setAppBadge", { configurable: true, value: (count?: number): Promise<void> => {
+    given.push(typeof count === "number" ? count : null);
+    return Promise.resolve();
+  } });
+  Object.defineProperty(navigator, "clearAppBadge", { configurable: true, value: (): Promise<void> => {
+    given.push(0);
+    return Promise.resolve();
+  } });
+}
+
+// What the page now shown has given the app badge since it was loaded, in order.
+async function appBadgeOf(page: Page): Promise<(number | null)[]> {
+  const given: unknown = await page.evaluate((name) => Reflect.get(globalThis, name), APP_BADGE);
+  return Array.isArray(given) ? given.map((one): number | null => (typeof one === "number" ? one : null)) : [];
+}
+
 // J126 (John, 2026-12-03, with a screenshot of an empty list under a badge of 1: "If the inbox is empty, there should
 // be no content on the right and no badge"): the badge and the page's title are counted from the rows the Inbox
 // lists, where they were hera's badge count, which counts an item answered and held, one that needs its terminal and
@@ -457,8 +483,12 @@ const TAB_ICON = 'head link[rel="icon"]';
 // the title and the badge say the number of the list's rows; and a device of the test's own, to which her syncs
 // carry her counts and no item, and her list of the open items none either, which a newly paired device reads before
 // its first sync (net/sync.ts), has the word alone for its title, and no badge.
+// J250 (John, 2026-12-20: "it wasn't showing me a badge"; CC-224): and the app badge, the Dock's or a home screen's,
+// is given the title's number too, never hera's: the list's rows on the one page, and none on the other.
 test("theTitleTheBadgeAndTheCountsAgree", async ({ page, fresh }) => {
   const badge = page.getByTestId("nav-badge-stream");
+  // Every load of the page from here on keeps what it gives the app badge.
+  await page.addInitScript(recordAppBadge, APP_BADGE);
   await screen("stream").open(page);
   await holdStream(page);
   try {
@@ -480,6 +510,10 @@ test("theTitleTheBadgeAndTheCountsAgree", async ({ page, fresh }) => {
     await expect(badge).toHaveText(new RegExp("^" + String(listed) + " "));
     // And the tab's icon carries a count too, the page's own drawing (J228; src/ui/tabIcon.ts): which count, the device below says.
     await expect(page.locator(TAB_ICON)).toHaveAttribute("href", /^data:image\/png;base64,/);
+    // And the app badge was given that number last, as the title was, and neither of hera's two at any time since the load (J250).
+    await expect.poll(async () => (await appBadgeOf(page)).at(-1), "the number the app badge was given last").toBe(listed);
+    const given = await appBadgeOf(page);
+    expect(given.filter((count) => count === 44 || count === 9), "hera's numbers among what the app badge was given: " + JSON.stringify(given)).toEqual([]);
   } finally {
     await unheld(page);
   }
@@ -508,6 +542,8 @@ test("theTitleTheBadgeAndTheCountsAgree", async ({ page, fresh }) => {
     listedNone += 1;
     await route.fulfill({ response, json: { ...body, items: [] } });
   });
+  // Every page of the device's own keeps what it gives the app badge too.
+  await fresh.addInitScript(recordAppBadge, APP_BADGE);
   const { page: own } = await pairIn(fresh, uniqueName("look"));
   await openStream(own);
   await expect.poll(() => emptied, "the device's syncs, each answered with hera's counts made nine and with no item").toBeGreaterThan(0);
@@ -518,6 +554,16 @@ test("theTitleTheBadgeAndTheCountsAgree", async ({ page, fresh }) => {
   await expect(own.locator(TAB_ICON)).toHaveAttribute("href", "/icons/icon-192.png");
   await expect(own.getByTestId("nav-badge-stream")).toHaveCount(0);
   await expect(own.getByTestId("nav-stream")).not.toHaveAttribute("aria-describedby");
+  // And the app badge was given none, though hera counts nine: each thing it was given is a clearing (J250; CC-224).
+  const ownGiven = await appBadgeOf(own);
+  expect(ownGiven.length, "the page gave the app badge nothing").toBeGreaterThan(0);
+  expect(ownGiven.filter((count) => count !== 0), "what the app badge was given beside its clearing: " + JSON.stringify(ownGiven)).toEqual([]);
+  // A badge set behind the page's back, as the worker sets it at a push while the page hears nothing, is put right at the page's next
+  // sync: the title's number is given again as hera's counts are heard, though it has not changed.
+  await own.evaluate((count) => navigator.setAppBadge(count), 7);
+  expect((await appBadgeOf(own)).at(-1), "the test's own setting").toBe(7);
+  await syncNow(own);
+  await expect.poll(async () => (await appBadgeOf(own)).at(-1), "the number the app badge was given after the page's sync").toBe(0);
 });
 
 // What the numbers of one frame say beside the rows it draws: when it was read, by the page's clock; whether the list

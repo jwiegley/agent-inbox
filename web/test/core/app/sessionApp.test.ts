@@ -1,6 +1,7 @@
 // One pairing's new parts in the app's wiring (the design, 7.3, 9.3 and
-// 10.2; S5.3, S5.4 and S12.1): the badge at each change that carries counts
-// and at a revocation, the bundle hera serves heard from a change and never
+// 10.2; S5.3, S5.4 and S12.1): the badge, which is the number the page's
+// title carries and no change's count (J250; CC-224), and its clearing at a
+// revocation, the bundle hera serves heard from a change and never
 // from the cache, what a reload would lose, the history and the router
 // review of a session, and web push opened once for a pairing and ended
 // with it.
@@ -30,6 +31,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HIDE_LOOK_MS } from "../../../src/core/app/inboxApp";
 import type { AppEnv, InboxApp } from "../../../src/core/app/inboxApp";
+import { carried, listedCarried } from "../../../src/core/app/nav";
 import { POLL_MS } from "../../../src/core/app/pairingFlow";
 import type { ScreenNow } from "../../../src/core/app/session";
 import { nothingToLose } from "../../../src/core/app/update";
@@ -47,7 +49,9 @@ import { fromBase64Url } from "../../../src/core/wire/hex";
 import { withheldForm } from "../../../src/core/wire/item";
 import type { Item } from "../../../src/core/wire/item";
 import { parseJson } from "../../../src/core/wire/json";
+import type { Counts } from "../../../src/core/wire/sync";
 import { formatWireTime } from "../../../src/core/wire/time";
+import { browserBadge } from "../../../src/ports";
 import { BUNDLE, makeApp, pairedAs, setUp } from "../../support/app";
 import type { AppBench } from "../../support/app";
 import { rawMessagesOf } from "../../support/chat";
@@ -90,6 +94,40 @@ class Badge {
   set(count: number): void {
     this.sets.push(count);
   }
+}
+
+// What the root hands the page's title, the tab's icon and the app badge, as src/ui/App.tsx asks it of core: `carried` over
+// `listedCarried`, of the session in force's cells, and of the app's counts where none is in force.
+function titled(app: InboxApp): { title: string; icon: number } {
+  const session = app.session.get();
+  const counts = session === null ? app.counts.get() : session.shownCounts.get();
+  const listed = session === null ? null : session.stream.view.get().listed, hidden = session === null ? null : session.hiddenListed.get();
+  return carried(session !== null, counts, listedCarried(hidden, listed), false);
+}
+
+// The root's part for the badge, as src/ui/App.tsx plays it: the number its title carries is told to the app now, and again wherever
+// that number or the counts it is drawn by have changed, by a cell of the session in force, by hera's counts where none is, or by the
+// session's own coming and going. The root draws once for what changes together, where this tells at each cell. The function returned
+// ends the telling.
+function rootOver(app: InboxApp): () => void {
+  let told: { icon: number; counts: Counts | null } | null = null, ends: (() => void)[] = [];
+  const tell = (): void => {
+    const session = app.session.get();
+    const counts = session === null ? app.counts.get() : session.shownCounts.get(), { icon } = titled(app);
+    if (told === null || told.icon !== icon || told.counts !== counts) app.titleCarries(icon);
+    told = { icon, counts };
+  };
+  const follow = (): void => {
+    for (const end of ends) end();
+    const session = app.session.get();
+    ends = session === null ? [] : [session.stream.view.subscribe(tell), session.hiddenListed.subscribe(tell), session.shownCounts.subscribe(tell)];
+    tell();
+  };
+  const unfollow = [app.session.subscribe(follow), app.counts.subscribe(tell)];
+  follow();
+  return () => {
+    for (const end of [...unfollow, ...ends]) end();
+  };
 }
 
 // The page's side of a service worker that never waits: it counts the looks for an update it was asked for.
@@ -272,67 +310,162 @@ describe("the app's wiring of one pairing's badge, updates and push", () => {
   describe("SyncEngineTests.swift", () => {
     // The second half of SyncEngineTests.appliesTheFixtureAndSetsTheBadge, on
     // the log of the sample stream-basic, and the badge of
-    // SyncEngineContractTests.theLiveLoopAppliesEachFrameAndReportsIt.
-    it("theBadgeIsHerasCountAtEachSyncAndEachFrame", async () => {
+    // SyncEngineContractTests.theLiveLoopAppliesEachFrameAndReportsIt, as
+    // J250 changed them (John, 2026-12-20: "it wasn't showing me a badge";
+    // CC-224). There the badge was hera's count (C2.6), set at each sync and
+    // each frame that carried counts; now it is the number the page's title
+    // carries, which the root tells the app (`titleCarries`), and no sync and
+    // no frame sets it.
+    it("noSyncAndNoFrameSetsTheBadgeAndTheTitlesNumberDoes", async () => {
       const basic = JSON.parse(fixture("stream-basic")) as { events: { seq: number; item: string }[]; counts: unknown };
       b.f.on("GET", "/v1/sync", page({ events: basic.events.map((entry) => itemEvent(entry.seq, entry.item)), next: 1012, head: 1012, counts: basic.counts }));
       const badge = new Badge();
       const app = await started({ badge });
-      // The count is hera's (C2.6): eleven items are unread, and the badge is the 6 hera says.
-      expect([app.syncState.get(), app.counts.get()?.unread, badge.sets]).toEqual([{ name: "live" }, 11, [6]]);
+      // hera counts eleven unread and a badge of 6, and neither is set.
+      expect([app.syncState.get(), app.counts.get()?.unread, app.counts.get()?.badge, badge.sets]).toEqual([{ name: "live" }, 11, 6, []]);
       b.streams[0]!.push(countsFrame(2));
       await settle();
       b.streams[0]!.push(countsFrame(5));
       await settle();
-      expect(badge.sets).toEqual([6, 2, 5]);
-      // A counts frame that cannot be read, a health frame and an item's event carry no counts: nothing is set.
+      // A counts frame that cannot be read, a health frame and an item's event: nothing is set either.
       b.streams[0]!.push("event: counts\ndata: {}\n\n");
       b.streams[0]!.push(healthFrame({ at: "2026-11-07T22:20:20.000Z" }));
       b.streams[0]!.push(sseOf(itemEvent(1013, "prose-yesno", { id: "qna:0a0b0c0d0e0f" })));
       await settle();
-      expect([app.health.get()?.at, badge.sets]).toEqual(["2026-11-07T22:20:20.000Z", [6, 2, 5]]);
-      // The next sync's page sets it again, to the count that page carries.
+      expect([app.counts.get()?.badge, app.health.get()?.at, badge.sets]).toEqual([5, "2026-11-07T22:20:20.000Z", []]);
+      // Nor does the next sync's page, whatever count it carries.
       b.f.on("GET", "/v1/sync", page({ next: 1013, head: 1013, counts: countsOf(4) }));
       await shownAgain(app);
-      expect(badge.sets).toEqual([6, 2, 5, 4]);
+      expect([app.counts.get()?.badge, badge.sets]).toEqual([4, []]);
+      // The root tells the app the number its title carries, and the badge is set to it, and to 0 where the title carries none.
+      const { title, icon } = titled(app);
+      app.titleCarries(icon);
+      app.titleCarries(0);
+      expect([title, badge.sets]).toEqual(["(" + String(icon) + ") Inbox", [icon, 0]]);
     });
   });
 
   describe("SyncEngineContractTests.swift", () => {
-    // SyncEngineContractTests.revocationWipesClearsTheBadgeAndSaysSo, and the badges of SyncEngineRevocationTests' one test.
+    // SyncEngineContractTests.revocationWipesClearsTheBadgeAndSaysSo, and the badges of SyncEngineRevocationTests' one test. The 1 is the
+    // title's number, which the root tells the app (`rootOver`, as src/ui/App.tsx does), the first 0 the wipe's own, and the second the
+    // root's, once the page is unpaired and its title carries no number.
     it("revocationClearsTheBadge", async () => {
       b.f.on("GET", "/v1/sync", ONE_ITEM());
       const badge = new Badge();
       const app = await started({ badge });
-      expect(badge.sets).toEqual([1]);
+      expect(badge.sets).toEqual([]);
+      rootOver(app);
+      expect([titled(app), badge.sets]).toEqual([{ title: "(1) Inbox", icon: 1 }, [1]]);
       // A sync that got no answer says nothing of the count.
       b.f.on("GET", "/v1/sync", { fail: true });
       await shownAgain(app);
       expect([app.syncState.get().name, badge.sets]).toEqual(["backoff", [1]]);
       b.f.on("GET", "/v1/sync", REVOKED);
       await b.clock.advance(1_000);
-      expect([app.phase.get(), app.counts.get(), badge.sets]).toEqual(["unpaired", null, [1, 0]]);
+      expect([app.phase.get(), app.counts.get(), badge.sets]).toEqual(["unpaired", null, [1, 0, 0]]);
     });
 
     // SyncEngineContractTests.theBadgeIsSetOnceTheSyncIsCaughtUp, changed by
-    // the plan: the badge is set at each change that
-    // carries counts, as the title's count is, so each page of a catch-up
-    // sets it, and the last set is the count of the page that reached head.
-    it("eachPageOfACatchUpSetsTheBadgeAndTheLastIsTheHeads", async () => {
+    // the plan, which set the badge at each change that carried counts, so
+    // that each page of a catch-up set it; and by J250 (CC-224): the badge is
+    // the title's number, which the root tells, so no page of a catch-up sets
+    // it, the one that reached head no more than the others.
+    it("noPageOfACatchUpSetsTheBadge", async () => {
       b.f.on("GET", "/v1/sync", inTurn(page({ next: 1, head: 3, counts: countsOf(7) }), page({ next: 2, head: 3, counts: countsOf(8) }),
         page({ next: 3, head: 3, counts: countsOf(9) })));
       const badge = new Badge();
       const app = await started({ badge });
-      expect([sentTo(b.f, "GET", "/v1/sync").length, app.counts.get()?.badge, badge.sets]).toEqual([3, 9, [7, 8, 9]]);
+      expect([sentTo(b.f, "GET", "/v1/sync").length, app.counts.get()?.badge, badge.sets]).toEqual([3, 9, []]);
     });
 
-    // A browser without the Badging API hands the app no badge: the count is the cell's, which the title carries.
+    // A browser without the Badging API hands the app no badge: the count is the cell's, which the title carries, and the title's
+    // number told to the app sets nothing and throws nothing.
     it("aPageWithoutABadgeGoesOnWithItsCounts", async () => {
       b.f.on("GET", "/v1/sync", inTurn(ONE_ITEM(), REVOKED));
       const app = await started();
       expect([app.syncState.get(), app.counts.get()?.badge]).toEqual([{ name: "live" }, 1]);
+      app.titleCarries(titled(app).icon);
       await shownAgain(app);
-      expect(app.phase.get()).toBe("unpaired");
+      expect([app.phase.get(), b.faults]).toEqual(["unpaired", []]);
+    });
+  });
+
+  // J250 (John, 2026-12-20: "it wasn't showing me a badge"; CC-224). The app badge, the Dock's or a home screen's, is the number the
+  // page's title and the tab's icon carry: the rows the Inbox lists, those gathered under an unreachable host's row among them. It is
+  // not hera's `badge` (C2.6), the blocking and time-sensitive rows on reachable hosts alone, which it carried until CC-224, and which
+  // here counts none of the three rows: a chat and a notice, neither blocking nor time-sensitive, and clio's question, while clio is
+  // unreachable. The badge is the browser's own, through the page's port (ports.ts), so a count of 0 clears it.
+  describe("the badge is the title's number (J250; CC-224)", () => {
+    // The health of the sample stream-basic, the Swift fake's: clio unreachable since 21:02.
+    const CLIO_DOWN = (JSON.parse(fixture("stream-basic")) as { health: unknown }).health;
+    // A browser's two calls of the Badging API, in order, as `set 3` and `clear`.
+    function browser(): { calls: string[]; setAppBadge: (count?: number) => Promise<void>; clearAppBadge: () => Promise<void> } {
+      const calls: string[] = [];
+      return { calls, setAppBadge: (count) => { calls.push("set " + String(count)); return Promise.resolve(); }, clearAppBadge: () => { calls.push("clear"); return Promise.resolve(); } };
+    }
+
+    it("theBadgeCountsAChatANoticeAndTheRowsGatheredUnderAnUnreachableHost", async () => {
+      // hera's counts as C2.6 has them: three unread, clio's two among them, and a badge of 0.
+      const heras = { unread: 3, blocking: 1, rest: 2, badge: 0, check: 0, unreachable: { clio: 2 } };
+      b.f.on("GET", "/v1/sync", page({ events: [itemEvent(1001, "chat-discussion"), itemEvent(1002, "clio-notice"), itemEvent(1003, "clio-menu")],
+        next: 1003, head: 1003, counts: heras, health: CLIO_DOWN }));
+      const bar = browser();
+      const app = await started({ badge: browserBadge(bar) });
+      const session = app.session.get()!;
+      // The rows: the chat, and clio's question and notice, each gathered under clio's row in its section.
+      const kinds = (rows: readonly { type: string }[]): string[] => rows.map((row) => row.type);
+      const { sections } = session.stream.view.get();
+      expect([kinds(sections.questions), kinds(sections.chats), kinds(sections.notices)]).toEqual([["unreachable"], ["item"], ["unreachable"]]);
+      // No change of hera's set the badge, and the root's telling sets it to the title's 3, where hera's badge is 0.
+      expect([app.counts.get()?.badge, bar.calls]).toEqual([0, []]);
+      const end = rootOver(app);
+      expect([titled(app), bar.calls]).toEqual([{ title: "(3) Inbox", icon: 3 }, ["set 3"]]);
+      // The chat is answered elsewhere: two rows, and the badge follows the title.
+      b.streams[0]!.push(sseOf(itemEvent(1004, "chat-discussion", { stream: null, state: "answered" })));
+      await settle();
+      expect([titled(app), bar.calls]).toEqual([{ title: "(2) Inbox", icon: 2 }, ["set 3", "set 2"]]);
+      // clio's notice is marked read, though clio is still out of reach: one row, its question, still gathered under clio's row.
+      b.streams[0]!.push(sseOf(itemEvent(1005, "clio-notice", { stream: null, state: "marked_read" })));
+      await settle();
+      expect([titled(app), kinds(session.stream.view.get().sections.questions), bar.calls]).toEqual([{ title: "(1) Inbox", icon: 1 }, ["unreachable"],
+        ["set 3", "set 2", "set 1"]]);
+      // And its question leaves: nothing is listed, the title carries no number, and the badge is cleared.
+      b.streams[0]!.push(sseOf(itemEvent(1006, "clio-menu", { stream: null, state: "answered" })));
+      await settle();
+      expect([titled(app), bar.calls]).toEqual([{ title: "Inbox", icon: 0 }, ["set 3", "set 2", "set 1", "clear"]]);
+      end();
+    });
+
+    // Where no pairing is in force the title carries hera's `badge` (`titleCount`, C2.6) where it carries a number, which only a
+    // pairing's end leaves standing: here a database a later build has taken, which ends the pairing in force for good (7.3). The
+    // title then reads hera's 5, where it read the list's 1; the badge is cleared, and carries no count of hers.
+    it("whereNoPairingIsInForceTheBadgeCarriesNoneThoughTheTitleCarriesHerasCount", async () => {
+      b.f.on("GET", "/v1/sync", page({ events: [itemEvent(1001, "c17-poll")], next: 1001, head: 1001, counts: countsOf(5) }));
+      const badge = new Badge();
+      const app = await started({ badge });
+      rootOver(app);
+      expect([titled(app), badge.sets]).toEqual([{ title: "(1) Inbox", icon: 1 }, [1]]);
+      const later = b.factory.open("inbox", 2);
+      await new Promise<void>((resolve, reject) => {
+        later.addEventListener("success", () => resolve());
+        later.addEventListener("error", () => reject(later.error));
+      });
+      await settle();
+      expect([app.session.get(), titled(app), badge.sets, b.faults]).toEqual([null, { title: "(5) Inbox", icon: 5 }, [1, 0], ["internal"]]);
+      later.result.close();
+    });
+
+    // What the port throws is told, once, as the page's own `internal` fault, and stops nothing: the next number is set.
+    it("whatTheBadgeThrowsIsToldAndStopsNothing", async () => {
+      b.f.on("GET", "/v1/sync", ONE_ITEM());
+      let refuses = true;
+      const set: number[] = [];
+      const app = await started({ badge: { set: (count) => { if (refuses) throw new Error("no badge"); set.push(count); } } });
+      expect(() => app.titleCarries(1)).not.toThrow();
+      expect([b.faults, set]).toEqual([["internal"], []]);
+      refuses = false;
+      app.titleCarries(2);
+      expect([b.faults, set, app.syncState.get()]).toEqual([["internal"], [2], { name: "live" }]);
     });
   });
 
@@ -352,11 +485,11 @@ describe("the app's wiring of one pairing's badge, updates and push", () => {
       await settle();
       // The cached health is shown, and says nothing of an update: after a reload into a new bundle it still names the old one.
       expect([app.health.get()?.web?.bundle, app.update.state.get(), worker.updates]).toEqual([CACHED, "current", 0]);
-      // The cached counts are shown too, and are no count of hera's to set the badge to.
+      // The cached counts are shown too, and set no badge, as hera's own do not (CC-224): the badge is the title's number.
       expect([app.counts.get()?.badge, badge.sets]).toEqual([3, []]);
       answer(page({ next: 1001, head: 1001, health: serving(SERVED) }));
       await settle();
-      expect([app.update.state.get(), worker.updates, badge.sets]).toEqual(["ready", 1, [1]]);
+      expect([app.update.state.get(), worker.updates, badge.sets]).toEqual(["ready", 1, []]);
       // A health frame that names the same bundle has the worker look for nothing again; one that names the page's own makes it current.
       b.streams[0]!.push(healthFrame(serving(SERVED)));
       await settle();
@@ -556,6 +689,8 @@ describe("the app's wiring of one pairing's badge, updates and push", () => {
       await follower.start(true);
       await unseeing.start(true);
       await settle();
+      // The badge is the title's number, which this window's root tells (`rootOver`; CC-224).
+      rootOver(unseeing);
       expect([first.calls, second.calls, third.calls, badge.sets]).toEqual([["current"], ["current"], ["current"], [1]]);
       b.f.on("GET", "/v1/sync", REVOKED);
       await shownAgain(app);
@@ -564,8 +699,8 @@ describe("the app's wiring of one pairing's badge, updates and push", () => {
       expect([follower.phase.get(), second.calls, follower.push.get()]).toEqual(["unpaired", ["current"], null]);
       blind = true;
       await shownAgain(unseeing);
-      // Its badge is cleared all the same: the count was the revoked device's.
-      expect([unseeing.phase.get(), third.calls, unseeing.push.get(), badge.sets]).toEqual(["unpaired", ["current"], null, [1, 0]]);
+      // Its badge is cleared all the same, the count being the revoked device's: by the wipe, and by its root once its title carries no number.
+      expect([unseeing.phase.get(), third.calls, unseeing.push.get(), badge.sets]).toEqual(["unpaired", ["current"], null, [1, 0, 0]]);
       // The device's cards are closed where the subscription is ended, by the window that wiped, and by no other (the fix wave's X8).
       expect([first.closes, second.closes, third.closes]).toEqual([1, 0, 0]);
     });

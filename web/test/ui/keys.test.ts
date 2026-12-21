@@ -1574,12 +1574,19 @@ describe("what the screens leave to plain code (W7, Task 16)", () => {
     const shell = readText("src/ui/App.tsx");
     expect(shell).toContain("  useLayoutEffect(() => {\n    document.title = title;\n  }, [title]);");
     expect(shell.match(/document\.title = /g)).toHaveLength(1);
-    // And the tab's icon, which carries the title's count (J228), with it: in a layout effect of its own, the second and last of the root's, and in
+    // And the tab's icon, which carries the title's count (J228), with it: in a layout effect of its own, the second of the root's, and in
     // no effect after the paint (audit-60, F2; CC-217: told after the paint, the icon stood a frame behind the title where a count led its row for
     // one drawing that was never painted).
     expect(shell).toContain("  useLayoutEffect(() => {\n    icon.set(iconCount);\n  }, [icon, iconCount]);");
     expect(shell.match(/icon\.set\(/g)).toHaveLength(1);
-    expect(shell.match(/useLayoutEffect\(/g)).toHaveLength(2);
+    // And the app badge, the Dock's or a home screen's, which is given the icon's own number (J250; CC-224), in the third and last: the one place
+    // the root tells the app its title's number (`titleCarries`), so that the badge and the title cannot differ, and no number of hera's is
+    // given in its place. It is told again each time hera's counts are heard, which puts right a badge a push left at another number (held in
+    // a browser by theTitleTheBadgeAndTheCountsAgree of e2e/look.spec.ts). That a change of the engine sets no badge of its own is
+    // test/core/app/sessionApp.test.ts's.
+    expect(shell).toContain("  useLayoutEffect(() => {\n    app.titleCarries(iconCount);\n  }, [app, iconCount, counts]);");
+    expect(shell.match(/titleCarries\(/g)).toHaveLength(1);
+    expect(shell.match(/useLayoutEffect\(/g)).toHaveLength(3);
   });
 
   // The other direction, which the mend above opened (the fix wave's Task 54, its second fix round; P9, C11.7's title rule). The item's screen is not made

@@ -855,6 +855,14 @@ export function App({ app, theme, nav, notices, screen, now, timeZone, icon }: A
   useLayoutEffect(() => {
     icon.set(iconCount);
   }, [icon, iconCount]);
+  // And the app badge, the Dock's or a home screen's, is given the same number, as the drawing is committed (J250; CC-224): the app
+  // sets the badge to it while a pairing is in force (`titleCarries`), so that the badge says what the title says, and never hera's
+  // `badge` (C2.6). A push sets the badge to hera's copy of this number (sw/push.ts; the contracts' C7.10), and does so while the page
+  // is hidden and hears nothing of her, so the number is given again each time her counts are heard (`counts`), the number as it then
+  // stands: a badge a push left at another number is put right at the page's next sync, though the title's number has not changed.
+  useLayoutEffect(() => {
+    app.titleCarries(iconCount);
+  }, [app, iconCount, counts]);
 
   // The session's passing line (D14's two, a refusal with no row to sit on,
   // and what became of a `Copy id`, J62) is the page's notice for as long as
