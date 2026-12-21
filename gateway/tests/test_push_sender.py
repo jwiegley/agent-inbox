@@ -19,17 +19,18 @@ from agent_inbox.api.reads import current_counts
 from agent_inbox.clock import ts
 from agent_inbox.devfleet import fakepush
 from agent_inbox.health import Notices
-from agent_inbox.lifecycle import close, inbox_badge, stream_of
+from agent_inbox.lifecycle import close, inbox_badge, reopen, stream_of
 from agent_inbox.model import blank_item, summary_tag, tag_of
-from agent_inbox.notify import compose, push, pushcall, webpush
+from agent_inbox.notify import compose, policy, push, pushcall, webpush
 from agent_inbox.notify.compose import encode
 from agent_inbox.notify.pushcall import Answer
 from agent_inbox.pairing import revoke_device
 from agent_inbox.readers.catalog import HostState
 from agent_inbox.store import get_item, meta_get, notification, open_items, put_item, set_notified, txn
 from agent_inbox.vocab import NOTIFICATION, REPLACEMENTS
-from tests.helpers import CTX_NOW, blocking_chat, contract_blocks, enrol_web, poll, push_ctx, pushes, run
-from tests.test_policy import leave
+from tests.helpers import (CTX_NOW, blocking_chat, contract_blocks, enrol_web, ha_due, ha_step, poll, push_ctx,
+                           pushes, run)
+from tests.test_policy import answer_refused, leave
 
 D1 = json.loads(contract_blocks("1.7")[0])
 NOTHING = "0" * 22
@@ -65,8 +66,8 @@ def test_a_card_goes_encrypted_to_its_device_under_its_tag_and_is_recorded(tmp_p
     (pushed,) = pushes(ctx)
     assert pushed == (mac, {"v": 1, "kind": "item", "tag": item["tag"], "title": made["title"], "body": made["body"],
                             "level": "active", "path": "/item/" + item["tag"],
-                            "badge": inbox_badge(open_items(ctx.db)), "at": ts(CTX_NOW)})
-    assert list(pushed[1]) == ["v", "kind", "tag", "title", "body", "level", "path", "badge", "at"]
+                            "badge": inbox_badge(open_items(ctx.db)), "at": ts(CTX_NOW), "stale": []})
+    assert list(pushed[1]) == ["v", "kind", "tag", "title", "body", "level", "path", "badge", "at", "stale"]
     call = fakepush.calls(ctx.cfg)[0]
     assert (call["ttl"], call["topic"], call["urgency"], call["vapid"]) == (86400, item["tag"], "high", "ok")
     assert dict(ctx.db.execute("SELECT * FROM push_cards").fetchone()) == {
@@ -167,7 +168,7 @@ def test_a_sessions_question_that_lists_no_option_reaches_the_phone_as_ask_and_n
     for item in (asked, listed):
         send(ctx, mac, item["tag"], level="active")
     run(ctx.notifier.push.pump(CTX_NOW))
-    leave(ctx, asked["id"])                                 # answered in its pane: its close's line, the same title
+    answer_refused(ctx, asked["id"])                        # refused, its question gone: its line, the same title
     send(ctx, mac, asked["tag"], "replacement", line={"code": "withdrawn", "args": {}})
     run(ctx.notifier.push.pump(CTX_NOW))
     assert [(payload["kind"], payload["title"]) for _, payload in pushes(ctx)] == [
@@ -183,7 +184,7 @@ def test_a_positron_items_payload_says_only_positron_item_and_no_payload_holds_i
                   options=[{**D1["options"][0], "label": words[3]}, {**D1["options"][1], "label": words[4]}])
     send(ctx, mac, hidden["tag"], level="active")
     run(ctx.notifier.push.pump(CTX_NOW))
-    leave(ctx, hidden["id"])                                # answered in its pane: a withdrawal's line
+    answer_refused(ctx, hidden["id"])                       # refused, its question gone: a withdrawal's line
     send(ctx, mac, hidden["tag"], "replacement", line={"code": "withdrawn", "args": {}})
     run(ctx.notifier.push.pump(CTX_NOW))
     first, second = [payload for _, payload in pushes(ctx)]
@@ -211,7 +212,7 @@ def test_no_payload_passes_3000_bytes_and_one_that_would_takes_the_unfit_line(tm
     small = sender.payload(row, CTX_NOW)
     assert small["body"] == NOTIFICATION["unfit"][0] and small["title"] == card_of(ctx, big[0])["title"]
     assert len(encode(small)) <= 300
-    leave(ctx, big[0]["id"])
+    answer_refused(ctx, big[0]["id"])
     send(ctx, mac, big[0]["tag"], "replacement", line={"code": "withdrawn", "args": {}})
     with txn(ctx.db):
         ctx.db.execute("INSERT INTO push_cards VALUES (?, ?, ?, 'active', 1.0, 1.0, 1, 'sent', NULL)",
@@ -625,7 +626,7 @@ def test_a_replacement_goes_only_to_a_device_that_was_sent_the_card(tmp_path):  
     with txn(ctx.db):
         ctx.notifier.push.join(joined, item, CTX_NOW, decision=2, counts=False)
         ctx.db.execute("DELETE FROM push_queue")            # its summary is not this test's
-    leave(ctx, item["id"])
+    answer_refused(ctx, item["id"])                         # a close that failed: its line is said (J261)
     ctx.clock.t += 30
     ctx.notifier.push.withdraw(ctx.clock.now())
     assert queue_of(ctx) == [(shown, "replacement", item["tag"], None)]
@@ -653,9 +654,9 @@ def test_a_chat_that_leaves_because_it_asks_nothing_is_sent_no_line(tmp_path):
     with txn(ctx.db):
         put_item(ctx.db, close(get_item(ctx.db, chat["id"]), "resolved_elsewhere", "nothing_asked", CTX_NOW,
                                ctx.cfg.tz), CTX_NOW, ctx.tag_key)
-    leave(ctx, other["id"])
+    answer_refused(ctx, other["id"])
     ctx.notifier.push.withdraw(CTX_NOW)
-    assert queue_of(ctx) == [(mac, "replacement", other["tag"], None)]   # the poll's line, and none for the chat
+    assert queue_of(ctx) == [(mac, "replacement", other["tag"], None)]   # the refused poll's line, none for the chat
     stamped = {row["item_id"]: row["closed_at"] for row in ctx.db.execute("SELECT * FROM push_cards")}
     assert stamped == {chat["id"]: CTX_NOW, other["id"]: CTX_NOW}
     run(ctx.notifier.push.pump(CTX_NOW))
@@ -669,14 +670,14 @@ def test_an_item_that_comes_back_and_closes_again_is_withdrawn_again(tmp_path):
     item = poll(ctx)
     send(ctx, mac, item["tag"], level="active")
     run(ctx.notifier.push.pump(CTX_NOW))
-    leave(ctx, item["id"]); ctx.notifier.push.withdraw(CTX_NOW); run(ctx.notifier.push.pump(CTX_NOW))
+    answer_refused(ctx, item["id"]); ctx.notifier.push.withdraw(CTX_NOW); run(ctx.notifier.push.pump(CTX_NOW))
     with txn(ctx.db):                                       # back in the unread stream, as after an Undo
         put_item(ctx.db, {**get_item(ctx.db, item["id"]), "state": "open", "stream": "blocking", "reason": None},
                  CTX_NOW, ctx.tag_key)
     ctx.notifier.push.withdraw(CTX_NOW)
     assert ctx.db.execute("SELECT closed_at FROM push_cards").fetchone()["closed_at"] is None
     assert ctx.notifier.push.queued() == []
-    leave(ctx, item["id"]); ctx.notifier.push.withdraw(CTX_NOW)
+    answer_refused(ctx, item["id"]); ctx.notifier.push.withdraw(CTX_NOW)
     assert queue_of(ctx) == [(mac, "replacement", item["tag"], None)]
 
 
@@ -688,7 +689,7 @@ def test_one_close_is_one_decision_and_counts_only_while_home_assistant_is_not_o
             send(ctx, device, item["tag"], level="active")
         send(ctx, mac, other["tag"], level="active")
         assert run(sender.pump(CTX_NOW)) == 3 and ctx.notifier.sender.sent_today(CTX_NOW) == 0
-        leave(ctx, item["id"]); leave(ctx, other["id"])
+        answer_refused(ctx, item["id"]); answer_refused(ctx, other["id"])
         sender.withdraw(CTX_NOW)
         queued = {(row["device_id"], row["tag"]): (row["what"], row["decision"], row["counts"], json.loads(row["line"]))
                   for row in sender.queued()}
@@ -750,7 +751,7 @@ def test_a_replacement_leaves_a_queued_replacement_of_its_tag_and_device_as_it_i
         send(ctx, device, item["tag"], level="active")
     run(sender.pump(CTX_NOW))
     fakepush.answer_with(ctx.cfg, 503)
-    leave(ctx, item["id"]); sender.withdraw(CTX_NOW); run(sender.pump(CTX_NOW))            # the line, not accepted
+    answer_refused(ctx, item["id"]); sender.withdraw(CTX_NOW); run(sender.pump(CTX_NOW))  # the line, not accepted
     first = [dict(row) for row in sender.queued()]
     assert {(row["device_id"], row["what"], row["attempts"]) for row in first} == {(mac, "replacement", 1),
                                                                                    (pad, "replacement", 1)}
@@ -758,7 +759,7 @@ def test_a_replacement_leaves_a_queued_replacement_of_its_tag_and_device_as_it_i
         put_item(ctx.db, {**get_item(ctx.db, item["id"]), "state": "open", "stream": "blocking", "reason": None},
                  CTX_NOW, ctx.tag_key)
     sender.withdraw(CTX_NOW)
-    leave(ctx, item["id"]); sender.withdraw(CTX_NOW + 1)
+    answer_refused(ctx, item["id"]); sender.withdraw(CTX_NOW + 1)
     assert [dict(row) for row in sender.queued()] == first
     send(ctx, mac, item["tag"], level="passive", now=CTX_NOW + 2)                           # a card behind the line
     send(ctx, mac, item["tag"], "replacement", now=CTX_NOW + 3, line={"code": "withdrawn", "args": {}})
@@ -876,6 +877,172 @@ def test_a_sender_given_no_post_sends_by_the_one_call_and_the_served_fake_opens_
     assert (call["ttl"], call["topic"], call["urgency"]) == (86400, item["tag"], "high")
     assert call["payload"] == {"v": 1, "kind": "item", "tag": item["tag"], "title": made["title"], "body": made["body"],
                                "level": "active", "path": "/item/" + item["tag"],
-                               "badge": inbox_badge(open_items(ctx.db)), "at": ts(CTX_NOW)}
+                               "badge": inbox_badge(open_items(ctx.db)), "at": ts(CTX_NOW), "stale": []}
     assert cards(ctx) == {(mac, item["tag"]): ("sent", 1)} and push.subscription(ctx.db, mac)["last_ok_at"] == CTX_NOW
     assert notification(ctx.db, item["tag"])["result"] == "pushed"
+
+
+# John's J261 of 2026-12-21 (CC-232): "I do not ever want to receive notifications that an answer has been submitted.
+# Just don't." Apple's web push shows every push as a banner, a passive line too, so a close that went well is sent
+# nothing at all; a close that failed is sent its line as before; a new question's card is as it was; and each push
+# names, in its `stale`, the cards of the closes that went well, which the device's service worker takes away.
+
+# The closes that went well, each as `lifecycle.close` makes it: the state, the reason's code, its variant and what
+# its text takes.
+WENT_WELL = {
+    "answered from the app": ("answered", "answered", 0, {"key": "1", "secs": 4}),
+    "a form's answers submitted": ("answered", "answered", 3, {"secs": 9}),
+    "answered at the terminal": ("resolved_elsewhere", "answered_in_pane", 1, {"key": "2"}),
+    "resolved in the session": ("resolved_elsewhere", "resolved_in_session", 0, {}),
+    "superseded": ("resolved_elsewhere", "superseded", 0, {}),
+    "its question gone": ("resolved_elsewhere", "question_gone", 0, {}),
+    "answered on Discord": ("answered_on_discord", "answered_on_discord", 0, {}),
+    "approved by policy": ("policy", "policy", 0, {}),
+    "marked read": ("marked_read", "marked_read", 0, {}),
+    "a default applied": ("defaulted", "default_applied", 0, {"default": "Keep", "hhmm": "22:21"}),
+}
+
+
+def ends(ctx, item_id, state, code, variant=0, **args):
+    """The item closed `state`, for `code`, at the clock's time, and stored."""
+    with txn(ctx.db):
+        put_item(ctx.db, close(get_item(ctx.db, item_id), state, code, ctx.clock.now(), ctx.cfg.tz, variant=variant,
+                               **args), ctx.clock.now(), ctx.tag_key)
+
+
+@pytest.mark.parametrize("state, code, variant, args", WENT_WELL.values(), ids=WENT_WELL.keys())
+def test_a_close_that_went_well_is_sent_no_push_and_the_next_card_names_it_for_the_device_to_take_away(
+        tmp_path, state, code, variant, args):
+    ctx, posts, (mac,) = push_ctx(tmp_path)
+    item = poll(ctx)
+    ha_due(ctx)                                             # the notifier's own steps: the question's card
+    assert [(device, payload["kind"], payload["tag"]) for device, payload in pushes(ctx)] == [
+        (mac, "item", item["tag"])]
+    ends(ctx, item["id"], state, code, variant, **args)
+    ha_step(ctx, 1); ha_step(ctx, 30); ha_step(ctx, 600)
+    assert len(pushes(ctx)) == 1 and ctx.notifier.push.queued() == [] and posts == []     # nothing, then or later
+    assert cards(ctx) == {(mac, item["tag"]): ("sent", 1)}                                  # the card stands as it was
+    assert ctx.db.execute("SELECT closed_at FROM push_cards").fetchone()["closed_at"] == CTX_NOW + 21  # dealt with once
+    other = poll(ctx, item_id="qna:aaaaaaaaaaaa")           # a new question: its card is as it ever was
+    ha_due(ctx)
+    (device, card), = pushes(ctx)[1:]
+    assert (device, card["kind"], card["tag"], card["path"]) == (mac, "item", other["tag"], "/item/" + other["tag"])
+    assert card["body"] == card_of(ctx, get_item(ctx.db, other["id"]))["body"]
+    assert card["stale"] == [item["tag"]]                   # and it names the closed one's card, to be taken away
+
+
+@pytest.mark.parametrize("state, code, variant, args", WENT_WELL.values(), ids=WENT_WELL.keys())
+def test_the_withdrawal_of_a_close_that_went_well_queues_nothing_and_takes_no_decision(tmp_path, state, code, variant,
+                                                                                       args):
+    # The withdrawal's own decision, before any attempt: no line is queued for any device, whose card's row is
+    # stamped all the same, so that the close is dealt with once.
+    ctx, _, (mac, pad) = push_ctx(tmp_path, browsers=2)
+    sender, item = ctx.notifier.push, poll(ctx)
+    for device in (mac, pad):
+        send(ctx, device, item["tag"], level="active")
+    run(sender.pump(CTX_NOW))
+    ends(ctx, item["id"], state, code, variant, **args)
+    sender.withdraw(CTX_NOW + 1)
+    assert sender.queued() == [] and meta_get(ctx.db, "notify_decision") is None
+    rows = ctx.db.execute("SELECT device_id, result, closed_at FROM push_cards").fetchall()
+    assert {row["device_id"]: (row["result"], row["closed_at"]) for row in rows} == {
+        mac: ("sent", CTX_NOW + 1), pad: ("sent", CTX_NOW + 1)}
+
+
+@pytest.mark.parametrize("state, code, args", [
+    ("refused", "refused", {}),                             # his answer refused, its question gone
+    ("resolved_elsewhere", "not_done", {"reason": "the draft changed"})], ids=["refused", "not done"])
+def test_a_close_that_failed_is_still_sent_its_line_which_no_push_names_stale(tmp_path, state, code, args):
+    ctx, posts, (mac,) = push_ctx(tmp_path)
+    item = poll(ctx)
+    ha_due(ctx)
+    with txn(ctx.db):
+        out = close(get_item(ctx.db, item["id"]), state, code, ctx.clock.now(), ctx.cfg.tz, **args)
+        put_item(ctx.db, {**out, "stream": stream_of(out, question_open=False)}, ctx.clock.now(), ctx.tag_key)
+    assert policy.failed(get_item(ctx.db, item["id"]))
+    ha_step(ctx, 1)
+    device, line = pushes(ctx)[-1]
+    assert (device, line["kind"], line["tag"], line["level"], line["path"]) == (
+        mac, "replacement", item["tag"], "passive", "/item/" + item["tag"])
+    assert line["body"] == compose.replacement_text(get_item(ctx.db, item["id"]), "withdrawn", ctx.cfg.tz,
+                                                    origin=ctx.cfg.origin)
+    assert line["body"].startswith(get_item(ctx.db, item["id"])["reason"]["text"]) and posts == []
+    assert cards(ctx) == {(mac, item["tag"]): ("replaced", 2)}
+    other = poll(ctx, item_id="qna:aaaaaaaaaaaa")
+    ha_due(ctx)
+    assert pushes(ctx)[-1][1]["tag"] == other["tag"] and pushes(ctx)[-1][1]["stale"] == []   # the line stands
+
+
+def test_stale_names_the_devices_own_cards_of_closes_that_went_well_newest_first_and_nothing_else(tmp_path):
+    ctx, _, (mac, pad) = push_ctx(tmp_path, browsers=2)
+    sender = ctx.notifier.push
+    first, second, failed, waiting, joined, back = (poll(ctx, item_id=f"qna:{n:012x}") for n in range(1, 7))
+    for item in (first, second, failed, waiting, back):
+        send(ctx, mac, item["tag"], level="active")
+    send(ctx, pad, second["tag"], level="active")
+    run(sender.pump(CTX_NOW))
+    with txn(ctx.db):
+        sender.join(mac, joined, CTX_NOW, decision=9, counts=False)
+        ctx.db.execute("DELETE FROM push_queue")            # the summary is not this test's
+    for n, (item, ending) in enumerate(((first, leave), (second, leave), (failed, answer_refused), (joined, leave),
+                                        (back, leave)), 1):
+        ending(ctx, item["id"])
+        sender.withdraw(CTX_NOW + n)
+    with txn(ctx.db):                                       # back in the unread stream, as after an Undo
+        put_item(ctx.db, reopen(get_item(ctx.db, back["id"])), CTX_NOW, ctx.tag_key)
+    sender.withdraw(CTX_NOW + 6)
+    assert sender._stale(mac, "0" * 16) == [second["tag"], first["tag"]]                    # the newest close first
+    assert sender._stale(pad, "0" * 16) == [second["tag"]]                                   # each device its own
+    assert sender._stale(mac, second["tag"]) == [first["tag"]]                               # never the push's own tag
+    run(sender.pump(CTX_NOW + 7))                           # the refused one's line, which names neither of them
+    (line,) = [payload for device, payload in pushes(ctx)[6:] if payload["kind"] == "replacement"]
+    assert line["tag"] == failed["tag"] and line["stale"] == [second["tag"], first["tag"]]
+    send(ctx, mac, waiting["tag"], level="passive", now=CTX_NOW + 8)
+    run(sender.pump(CTX_NOW + 8))
+    assert pushes(ctx)[-1][1]["stale"] == [second["tag"], first["tag"]]                     # every push names them
+    assert list(pushes(ctx)[-1][1])[-1] == "stale"
+
+
+def test_stale_names_at_most_its_bound_and_never_takes_the_room_of_what_is_shown(tmp_path, monkeypatch):
+    ctx, _, (mac,) = push_ctx(tmp_path)
+    sender = ctx.notifier.push
+    items = [poll(ctx, item_id=f"qna:{n:012x}") for n in range(1, 6)]
+    for item in items:
+        send(ctx, mac, item["tag"], level="active")
+    run(sender.pump(CTX_NOW))
+    for n, item in enumerate(items[:4], 1):
+        leave(ctx, item["id"])
+        sender.withdraw(CTX_NOW + n)
+    newest = [item["tag"] for item in reversed(items[:4])]
+    assert push.STALE_MOST == 64 and sender._stale(mac, items[4]["tag"]) == newest
+    monkeypatch.setattr(push, "STALE_MOST", 3)
+    send(ctx, mac, items[4]["tag"], level="passive", now=CTX_NOW + 9)
+    assert sender.payload(sender.queued(mac)[0], CTX_NOW + 9)["stale"] == newest[:3]
+    monkeypatch.setattr(push, "STALE_MOST", 64)
+    bare = sender.payload(sender.queued(mac)[0], CTX_NOW + 9)
+    room = len(encode({**bare, "stale": []})) + 18 + 19      # the room of two tags exactly
+    monkeypatch.setattr(push, "PAYLOAD_MAX", room)
+    tight = sender.payload(sender.queued(mac)[0], CTX_NOW + 9)
+    assert tight["stale"] == newest[:2] and tight["body"] == bare["body"] and len(encode(tight)) == room
+    monkeypatch.setattr(push, "PAYLOAD_MAX", room - 1)
+    assert sender.payload(sender.queued(mac)[0], CTX_NOW + 9)["stale"] == newest[:1]
+
+
+def test_a_line_whose_item_closed_again_and_well_before_its_attempt_is_dropped_unposted(tmp_path, any_status):
+    """M10's one line a tag, read at its attempt (`_line`): a line queued for a close that failed, its item back and
+    closed again, well, while the line waited unaccepted, says nothing; the row goes, and the card is named stale."""
+    ctx, _, (mac,) = push_ctx(tmp_path)
+    sender, item = ctx.notifier.push, poll(ctx)
+    send(ctx, mac, item["tag"], level="active")
+    run(sender.pump(CTX_NOW))
+    fakepush.answer_with(ctx.cfg, 503)
+    answer_refused(ctx, item["id"]); sender.withdraw(CTX_NOW); run(sender.pump(CTX_NOW))  # the line, not accepted
+    with txn(ctx.db):
+        put_item(ctx.db, reopen(get_item(ctx.db, item["id"])), CTX_NOW, ctx.tag_key)
+    sender.withdraw(CTX_NOW + 1)
+    leave(ctx, item["id"]); sender.withdraw(CTX_NOW + 2)
+    assert [row["what"] for row in sender.queued()] == ["replacement"]                     # the first line's row, kept
+    fakepush.answer_with(ctx.cfg, 201)
+    assert pump_at(ctx, 60) == 0 and sender.queued() == []
+    assert [payload["kind"] for _, payload in pushes(ctx)] == ["item"]
+    assert sender._stale(mac, "0" * 16) == [item["tag"]]

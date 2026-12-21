@@ -1,7 +1,8 @@
 """Every path of a notification, end to end (design §9, §12.7, §18; C4.6, C7.2 to C7.9; rulings-2c.md, 8 and 11):
 the gateway's notifier and its answer intake joined to the development fleet's fake Home Assistant, with nothing
 faked between them. A routine answer, from the iPhone and from the Watch, a risky one's two steps with its unlock,
-Later, a reply and Done for now, a withdrawal's replacement and its clear, a voided nonce, each refusal of C7.3, a
+Later, a reply and Done for now, a withdrawal, its replacement and its clear for a close that failed and its clear
+alone for one that went well (J261), a voided nonce, each refusal of C7.3, a
 late tap of an old card while a fresh one stands, the reports, each as C7.4 reads it, and Home Assistant
 unreachable.
 
@@ -32,7 +33,7 @@ from agent_inbox.devfleet import fakeha
 from agent_inbox.devfleet.fleet import FleetError
 from agent_inbox.executors.discussion import stored_message, turn_key
 from agent_inbox.health import Notices
-from agent_inbox.lifecycle import close
+from agent_inbox.lifecycle import close, stream_of
 from agent_inbox.model import summary_tag
 from agent_inbox.notify.compose import encode
 from agent_inbox.notify.webhook import NotAccepted
@@ -361,7 +362,8 @@ async def answered_in_the_pane(ctx: Context, item: dict) -> None:
     await step(ctx)
 
 
-def test_a_withdrawals_replacement_and_clear(tmp_path):
+def test_a_withdrawal_of_a_close_that_went_well_is_its_clear_alone(tmp_path):
+    # John's J261 of 2026-12-21: "I do not ever want to receive notifications that an answer has been submitted."
     ctx, _ = ha_ctx(tmp_path)
     item = poll(ctx)
     tag = item["tag"]
@@ -369,9 +371,35 @@ def test_a_withdrawals_replacement_and_clear(tmp_path):
     async def go():
         async with joined(ctx) as j:
             await answered_in_the_pane(ctx, item)
+            card, clear = bodies(j.cfg)
+            assert clear == {"v": 1, "op": "clear", "tag": tag}             # the clear, with no line before it
+            assert fakeha.standing(j.cfg) == {}                             # nothing stands under the tag
+            await step(ctx, 30); await step(ctx, 3600)
+            assert len(bodies(j.cfg)) == 2 and j.posted == [] and j.reports == []   # once, and never a line
+    run(go())
+    row = notification(ctx.db, tag)
+    assert (row["result"], row["count"], row["cleared_at"]) == ("cleared", 1, CTX_NOW + 50)
+    assert nonce_states(ctx) == {"void"}
+    assert get_item(ctx.db, item["id"])["notified"]["result"] == "cleared"
+
+
+def test_a_withdrawals_replacement_and_clear_for_a_close_that_failed(tmp_path):
+    ctx, _ = ha_ctx(tmp_path)
+    item = poll(ctx)
+    tag = item["tag"]
+
+    async def go():
+        async with joined(ctx) as j:
+            await due(ctx)
+            ctx.clock.t = CTX_NOW + 50                                      # 14:21:00
+            now = ctx.clock.now()
+            with txn(ctx.db):                                               # his answer refused, its question gone
+                out = close(get_item(ctx.db, item["id"]), "refused", "refused", now, ctx.cfg.tz)
+                put_item(ctx.db, {**out, "stream": stream_of(out, question_open=False)}, now, ctx.tag_key)
+            await step(ctx)
             card, replacement, clear = bodies(j.cfg)
-            assert replacement == {**card, "body": "Answered at the terminal: 2 · 14:21", "level": "passive",
-                                   "buttons": []}                           # passive, with no button, under the title
+            assert replacement == {**card, "body": "Changed or answered at the terminal; nothing sent · 14:21",
+                                   "level": "passive", "buttons": []}       # passive, with no button, under the title
             assert clear == {"v": 1, "op": "clear", "tag": tag}             # and then the clear
             assert fakeha.standing(j.cfg) == {}                             # nothing stands under the tag
             await step(ctx, 30)
@@ -398,10 +426,10 @@ def test_a_voided_nonce(tmp_path):
                 409, "nonce_invalid", True, None)
             await step(ctx)
             line = bodies(j.cfg)[-1]
-            assert len(bodies(j.cfg)) == 4 and fakeha.standing(j.cfg) == {tag: line}   # `Not sent` stands under the tag
+            assert len(bodies(j.cfg)) == 3 and fakeha.standing(j.cfg) == {tag: line}   # `Not sent` stands under the tag
             assert line == {**card, "body": "Not sent", "level": "passive", "buttons": []}
             await step(ctx, 30)
-            assert len(bodies(j.cfg)) == 4 and j.reports == []              # and no card follows it: the item is closed
+            assert len(bodies(j.cfg)) == 3 and j.reports == []              # and no card follows it: the item is closed
     run(go())
     assert launched == [] and answers_rows(ctx) == []
     assert get_item(ctx.db, item["id"])["state"] == "resolved_elsewhere"
@@ -411,13 +439,13 @@ def test_a_voided_nonce(tmp_path):
 
 # What the gateway posts after a tap that it refused from H5 on, each body as its op and the number of its buttons:
 # the line alone; the line and then a card of the item's; and, for an item answered elsewhere, the line and then the
-# withdrawal's replacement and its clear. The card after `expired` is the item's card again, which C7.3's H6
+# withdrawal's clear, with no line of the close's own (J261). The card after `expired` is the item's card again, which C7.3's H6
 # paragraph sends after a nonce past its day (the fix wave's F5 with F9, and R3 of its round R), and that row fails
 # without it. The card after `changed` is the changed item's own fresh notification (C7.8), which the same step
 # queues with or without that paragraph: the card again after a tap of other words, and after a voided nonce, is held
 # by `test_a_late_tap_of_an_old_card_while_a_fresh_one_stands` below and by the intake's own tests.
 LINE, CARD, CLEAR = ("notify", 0), ("notify", 4), ("clear", 0)
-POSTED_AFTER = {"replay": [], "expired": [LINE, CARD], "changed": [LINE, CARD], "answered": [LINE, LINE, CLEAR],
+POSTED_AFTER = {"replay": [], "expired": [LINE, CARD], "changed": [LINE, CARD], "answered": [LINE, CLEAR],
                 "paused": [LINE], "unlock": [LINE], "needs_pane": [LINE]}
 # The word of the `ha-refused` notice that a refusal for the secret, the host or the user raises (C7.4).
 REFUSED_WORDS = {"secret": "secret", "host": "host", "user": "user", "no_user": "user"}
@@ -514,9 +542,8 @@ def test_each_refusal_end_to_end(tmp_path, how, status, code, line):
         assert launched == [] and answers_rows(ctx) == []                   # nothing was sent for the tap
         assert [(record["verdict"], record["answer_id"]) for record in ha_answers(ctx)] == [(code, None)]
         assert (after[0]["body"], after[0]["level"]) == (line, "passive")
-        if how == "answered":                                               # the withdrawal follows the line
-            assert (after[1]["body"], phone, stored["state"]) == ("Answered on Discord · 14:20", {},
-                                                                  "answered_on_discord")
+        if how == "answered":                                               # the withdrawal's clear follows the line
+            assert (after[1]["op"], phone, stored["state"]) == ("clear", {}, "answered_on_discord")
             assert nonce_states(ctx) == {"used", "void"}
         elif how in ("expired", "changed"):                                 # the item's card again, its buttons working
             again = after[1]

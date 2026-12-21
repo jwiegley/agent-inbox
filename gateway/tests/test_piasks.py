@@ -1079,7 +1079,7 @@ def test_it_notifies_as_a_blocking_question_once_with_no_answer_button_and_its_c
     closed = put_item(ctx.db, close(get_item(ctx.db, ID), "resolved_elsewhere", "superseded", ctx.clock.now(),
                                     ctx.cfg.tz), ctx.clock.now(), ctx.tag_key)
     step(5)
-    assert [post["op"] for post in posts] == ["notify", "notify", "clear"]  # its line, and then the card is cleared
+    assert [post["op"] for post in posts] == ["notify", "clear"]  # the card is cleared, with no line (J261)
     assert all(post["tag"] == item["tag"] for post in posts)
     said = len(posts)
     # And gives it back: an item notifies once, so nothing more is sent for it.

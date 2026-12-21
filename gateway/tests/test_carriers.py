@@ -31,8 +31,8 @@ from agent_inbox.store import get_item, meta_get, meta_set, notification, set_no
 from tests.helpers import (CTX_NOW, HA_SECRET_SHA256, client_for, enrol_web, ha_burst, ha_ctx, ha_due, ha_step, poll,
                            push_ctx, pushes, run)
 from tests.test_ha_intake import code_of, intake, tap
-from tests.test_policy import (SUMMARY_TAG, Notices, accept_into, arrivals, day_count, leave, mark_still_open, queue,
-                               refuse, summaries)
+from tests.test_policy import (SUMMARY_TAG, Notices, accept_into, answer_refused, arrivals, day_count, leave,
+                               mark_still_open, queue, refuse, summaries)
 from tests.test_policy import cards as ha_cards
 from tests.test_push_sender import any_status, cards  # noqa: F401  (`any_status` is a fixture, taken by its name)
 
@@ -330,7 +330,7 @@ def test_home_assistant_withdraws_nothing_it_never_showed(tmp_path):            
     ha_due(ctx)
     assert posts == [] and kinds(ctx) == [(mac, "item", item["tag"], "active")]
     assert notification(ctx.db, item["tag"])["result"] == "pushed"
-    leave(ctx, item["id"])
+    answer_refused(ctx, item["id"])                         # a close that failed, which the Mac is sent the line of
     ctx.notifier.ha.post = accept_into(posts)
     ha_step(ctx, 5)                                         # its queued card's turn: dropped, the item having left
     assert posts == [] and queue(ctx) == []                 # no line, no clear: its own card never stood
@@ -347,7 +347,7 @@ def test_each_carrier_withdraws_its_own_card_once_and_the_device_gets_no_clear(t
     ctx, posts, (mac,) = push_ctx(tmp_path, ha=True)
     item = poll(ctx)
     ha_due(ctx)
-    leave(ctx, item["id"]); ha_step(ctx); ha_step(ctx, 5)
+    answer_refused(ctx, item["id"]); ha_step(ctx); ha_step(ctx, 5)     # a close that failed: each says its line
     assert [(post["op"], post.get("body")) for post in posts[1:]] == [
         ("notify", posts[1]["body"]), ("clear", None)] and posts[1]["buttons"] == []
     assert [kind for _, kind, _, _ in kinds(ctx)] == ["item", "replacement"]
@@ -507,7 +507,7 @@ def test_push_alone_is_a_whole_configuration(tmp_path):
     assert notifier.health(ctx.clock.now()) == {"state": "off", "since": None, "sent_today": 1, "limit": 500,
                                                 "mode": "normal", "device": None,
                                                 "push": {"state": "ok", "devices": 1}}
-    leave(ctx, item["id"]); ha_step(ctx)
+    answer_refused(ctx, item["id"]); ha_step(ctx)           # a close that failed: its line, one decision more
     assert kinds(ctx)[-1][1] == "replacement" and today(ctx) == 2 and posts == []
 
 
@@ -559,7 +559,7 @@ def test_a_change_between_the_iphone_and_push_is_a_turning_on(tmp_path, any_stat
     assert ctx.notifier.push.queued() == [] and len(pushes(ctx)) == 1                      # nothing wanted before goes
     assert {notification(ctx.db, each["tag"])["result"] for each in (item, waiting)} == {"cleared"}
     assert cards(ctx)[(mac, item["tag"])] == ("sent", 1)    # the Mac's card stands, and is withdrawn at its close
-    leave(ctx, item["id"]); ha_step(ctx)
+    answer_refused(ctx, item["id"]); ha_step(ctx)           # one that failed, whose line it is sent
     assert kinds(ctx)[-1] == (mac, "replacement", item["tag"], "passive")
     assert meta_get(ctx.db, "ha_outage") is None            # Home Assistant holds nothing down while it is off
 
@@ -644,7 +644,7 @@ def test_a_turning_on_never_loses_a_close_whose_line_was_still_queued(tmp_path, 
     item = poll(ctx)
     ha_due(ctx)                                             # a card on the phone and one on the Mac
     fakepush.answer_with(ctx.cfg, 503)
-    leave(ctx, item["id"]); ha_step(ctx)                    # the Mac's line is queued, and not accepted
+    answer_refused(ctx, item["id"]); ha_step(ctx)           # the Mac's line is queued, and not accepted
     assert [row["what"] for row in ctx.notifier.push.queued(mac)] == ["replacement"]
     assert ctx.db.execute("SELECT closed_at FROM push_cards").fetchone()["closed_at"] == ctx.clock.now()
     revoke_device(ctx.db, ctx.cfg.ha.iphone, ctx.clock.now(), ha_iphone=ctx.cfg.ha.iphone)
@@ -676,7 +676,7 @@ def test_a_join_leaves_a_device_whose_own_card_stands_as_it_is(tmp_path):
         assert [kind for _, kind, _, _ in kinds(ctx, mac)] == ["item"]                 # no summary of the Mac's
         assert [kind for _, kind, _, _ in kinds(ctx, pad)] == ["item", "summary"]
         assert int(meta_get(ctx.db, "notify_decision")) == decisions + 1
-        leave(ctx, item["id"]); ha_step(ctx); ha_step(ctx, 5)
+        answer_refused(ctx, item["id"]); ha_step(ctx); ha_step(ctx, 5)            # a close that failed
         assert kinds(ctx, mac)[-1] == (mac, "replacement", item["tag"], "passive")
         assert [kind for _, kind, _, _ in kinds(ctx, pad)] == ["item", "summary"]      # which only joined: no line
         with txn(ctx.db):                                   # and where every device's card stands, no decision is taken
@@ -790,5 +790,5 @@ def test_an_iphone_made_active_beside_a_subscription_is_a_turning_on(tmp_path, a
     new = poll(ctx, item_id="qna:cccccccccccc")
     ha_due(ctx)                                             # what arrives from then on goes by both
     assert ha_cards(posts) == [(new["tag"], "active")] and kinds(ctx)[-1] == (mac, "item", new["tag"], "active")
-    leave(ctx, stands["id"]); ha_step(ctx)                  # and the Mac's own card is withdrawn at its close
+    answer_refused(ctx, stands["id"]); ha_step(ctx)         # and the Mac's own card is withdrawn at its close
     assert kinds(ctx)[-1] == (mac, "replacement", stands["tag"], "passive") and len(posts) == 1

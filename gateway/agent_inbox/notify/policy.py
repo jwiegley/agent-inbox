@@ -4,8 +4,9 @@ waiting. Its second: what a blocking item that falls due gets, a place of its gr
 its own, or a part in the one summary, by the day's mode. Its third: the outages, Home Assistant's, a host's and the
 scanner's, during which and for 180 s after which the items they concern join the summary; the steward's re-page;
 and the fresh notification of an item that changed under its own. Its fourth (§9.3, §9.7; C7.9, C11.5): the
-withdrawal of a card whose item closed, by a line that says how and then a clear; and the one line that says how an
-answer or a reply from a card ended, where it did not end well.
+withdrawal of a card whose item closed, by a clear, after the line that says how only where the close says that an act
+of John's did not go through (J261); and the one line that says how an answer or a reply from a card ended, where it
+did not end well.
 
 What the policy remembers of an item is its row of `ha_arrivals`, beside the queue and outside the item as it is
 served, so that a restart loses none of it: `seen_at`, the moment the store was first seen to hold the item in the
@@ -106,6 +107,12 @@ _HOST_NOTICE = "pipe:host-"  # C11.8: the notice of an unreachable host, `pipe:h
 # gone (`closed`).
 CLOSES = frozenset({"answered", "resolved_elsewhere", "answered_on_discord", "defaulted", "policy", "marked_read",
                     "done_for_now", "cleared"})
+# C1.5's reasons that say an act of John's did not go through (J261; CC-232): an answer refused, its question changed
+# or answered at the terminal, and a goal draft's Confirm that its session refused, which are the two a close carries;
+# and an answer uncertain, not applied, not sent at a restart or not delivered, the reasons of states that are no
+# close (C1.4), named so that a close which ever carries one is said too. A close for one of these is the one that
+# sends its line (`failed`); he needs to know of each, and of no outcome that went well.
+FAILED = frozenset({"refused", "not_done", "uncertain", "not_applied", "not_sent_restart", "not_delivered"})
 _CARD_MAY_STAND = ("sent", "replaced")  # C7.9: a `notifications` row's `result` while a card of it may be on the phone
 # C7.9: the receipts of an answer from a notification that closed its item itself: recorded, applied, and for a
 # steward's question delivered, `sent`, which answers its item (C8.17; John's ruling of 2026-12-02 on J99).
@@ -258,8 +265,9 @@ def turn_on(ctx: Context, now: float) -> None:
     nothing can reach the phone; but what it ended is kept (`meta.ha_phone_cards`, `_keep_phone_cards`), and the
     turning on that finds a phone of that name again gives the rows back as they stood (`_stand_again`), so that
     they go by the rule above: a card whose item still waits is posted again with buttons that work, and one whose
-    item closed meanwhile is withdrawn at the first step, by its line and its clear. Under another name, or a
-    device's id, what was kept is forgotten and nothing is sent: those cards were never that phone's.
+    item closed meanwhile is withdrawn at the first step, by its clear and, for a close that failed, its line before it.
+    Under another name, or a device's id, what was kept is forgotten and nothing is sent: those cards were never that
+    phone's.
 
     And where the phone only moves from one pairing of its name to another while the notifier is on, a newer
     pairing confirmed beside the older, or the newer of two revoked, there is no turning on at all
@@ -357,9 +365,9 @@ def drop_unposted(db: sqlite3.Connection, now: float) -> None:
 
     A `replacement` or a `clear` dropped for an item that has closed, while its `notifications` row is still `sent`
     or `replaced`, is a withdrawal that was never made, or never ended: the item's `closed_at` is set null again, so
-    that the first step of the notifier on that iPhone takes the close as it took it before, with its line and its
-    clear (`withdraw`). On another iPhone the turning on ends the row first and stamps the close itself. An item
-    that has not closed holds no `closed_at` to lose.
+    that the first step of the notifier on that iPhone takes the close as it took it before, with its clear and, for a
+    close that failed, its line (`withdraw`). On another iPhone the turning on ends the row first and stamps the close
+    itself. An item that has not closed holds no `closed_at` to lose.
 
     An `item` row dropped under a `sent` card whose buttons carry a nonce (`carries_nonce`) leaves that card with no
     button that works where the row has had an attempt, a re-page's or a fresh card's, whose composed body voided
@@ -718,6 +726,16 @@ def closed(item: dict) -> bool:
     return item["stream"] is None and (item["state"] in CLOSES or item["state"] == "refused")
 
 
+def failed(item: dict) -> bool:
+    """Whether `item` has closed (`closed`) for a reason that says an act of John's did not go through (FAILED): the
+    one close that a carrier is sent the line of (C7.9, C11.5; John's J261 of 2026-12-21, CC-232). Every other close,
+    an answer from any device or at the terminal, an item resolved elsewhere, his own Mark read or Done for now, a
+    default applied or a notice cleared, is said by no notification: its card is taken away with no word, Home
+    Assistant's by the clear (`withdraw`) and a push device's by the device itself at its next push
+    (`PushSender.withdraw`, `PushSender.payload`'s `stale`)."""
+    return closed(item) and (item["reason"] or {}).get("code") in FAILED
+
+
 def closed_by_own(db: sqlite3.Connection, item: dict) -> bool:
     """Whether the close of `item` is its own notification's (C7.9), for which nothing more is sent. It is in three
     cases.
@@ -728,10 +746,10 @@ def closed_by_own(db: sqlite3.Connection, item: dict) -> bool:
     its `answer_id`, has no line queued or sent for it, its `lined` absent or `none`, and was made at or after the
     `notifications` row's `last_at`. The row is what tells an answer that went well from one whose line went out
     first: an answer said `Uncertain: check the session` or `Unconfirmed: check the terminal` and recorded later holds
-    that line's code, so its item's close is withdrawn as any other is: the line, true no longer, is replaced by the
-    one that says how the item closed, and then cleared. `lined` is still absent at the step of a close that came
-    with its record, since the outcomes are judged after the withdrawals. And an answer older than the body that
-    stands, one that a re-page or a fresh card has followed on an item that came back, is not that card's.
+    that line's code, so its item's close is withdrawn as any other is: the clear takes that line, true no longer, off
+    the phone, after the one that says how the item closed where that close failed. `lined` is still absent at the step
+    of a close that came with its record, since the outcomes are judged after the withdrawals. And an answer older than
+    the body that stands, one that a re-page or a fresh card has followed on an item that came back, is not that card's.
 
     The intake, whose Mark read or Done for now closed it, stamped its row's `closed_at` in closing it.
 
@@ -761,34 +779,6 @@ def closed_by_own(db: sqlite3.Connection, item: dict) -> bool:
                       (item["tag"], HA_DEVICE, item["id"], NO_LINE)).fetchone() is not None
 
 
-def left_by_his_reply(db: sqlite3.Connection, item: dict) -> bool:
-    """Whether `item` is a chat that left the stream because John answered it (C1.8's rule 10, "By its turn"): its
-    reason is `moved_on`, and it holds a message of John's written at or after the last body that was accepted
-    under its tag, the card that stands. A chat that left as `moved_on` with no such message left because its
-    session went on by itself, which its card's line says."""
-    if item["chat"] is None or (item["reason"] or {}).get("code") != "moved_on":
-        return False
-    card = notification(db, item["tag"])
-    newest = db.execute("SELECT MAX(at) FROM messages WHERE chat_id = ? AND json_extract(data, '$.from') = 'john'",
-                        (item["id"],)).fetchone()[0]
-    return card is not None and card["last_at"] is not None and newest is not None \
-        and parse_ts(newest) >= card["last_at"]
-
-
-def a_stall(item: dict) -> bool:
-    """Whether `item` is the page of a stall, the scanner's `No meaningful pane progress for the policy threshold.`:
-    a `page:` item whose `native.kind` is `stall`, which only a store written before J92 holds."""
-    return item["id"].startswith("page:") and (item.get("native") or {}).get("kind") == "stall"
-
-
-def left_unasked(item: dict) -> bool:
-    """Whether `item` is a chat that left the stream because its newest agent turn asks nothing which needs John's
-    own written answer (C1.8's rule 11; his decision of 2026-12-01, J93): its reason is `nothing_asked`. It leaves
-    quietly: a card that then read `Nothing asked` would be one more notification of a chat that he does not
-    want to hear of."""
-    return item["chat"] is not None and (item["reason"] or {}).get("code") == "nothing_asked"
-
-
 def note_returns(db: sqlite3.Connection) -> None:
     """Each step, after the changed item: each row of `ha_arrivals` that holds a `closed_at` while its item is back in
     the unread stream has it set null, so that the item's next close is dealt with as its first was (C7.9). Nothing
@@ -805,23 +795,23 @@ def withdraw(ctx: Context, now: float) -> None:
     has a `notifications` row and has no `closed_at` in its row of `ha_arrivals` is dealt with once, in one
     transaction: its unused nonces are voided (C7.5), whoever closed it; `closed_at` is stamped `now`; and, where a
     card of it may stand on the phone, the `notifications` row's `result` being `sent` or `replaced`, and the close
-    is not its own notification's (`closed_by_own`), the line that says how it closed is queued under its tag
-    (`Notifier.send_line`, the code `withdrawn`: the item's reason, read at each attempt) and then a clear. An item
-    that only joined the summary, and one whose card was cleared or reported invalid, sends neither. Items are taken
-    in the order of their last change.
+    is not its own notification's (`closed_by_own`), a clear is queued under its tag, which takes the card off the
+    phone and shows nothing. An item that only joined the summary, and one whose card was cleared or reported
+    invalid, sends no clear. Items are taken in the order of their last change.
 
-    A chat that John's own reply took out of the stream (`left_by_his_reply`; C1.8's rule 10) sends the clear and
-    no line: he answered it, in the app or on Discord, and a card that then read `Session moved on` would tell him
-    of his own act as if it were the session's. So does a stall's page (`a_stall`): a stall is no item and asks for
-    nothing (John's ruling of 2026-12-01, J92), and the close of one that stood before that ruling, its card on the
-    phone, is no news either. And so does a chat that left because it asks nothing which needs his own written
-    answer (`left_unasked`; C1.8's rule 11): it leaves quietly.
+    Only a close that says an act of John's did not go through (`failed`: his answer refused, or a goal draft's
+    Confirm) is said: the line that says how it closed is queued under its tag before the clear
+    (`Notifier.send_line`, the code `withdrawn`: the item's reason, read at each attempt). Every other close sends
+    the clear and no line (John's J261 of 2026-12-21, CC-232: "I do not ever want to receive notifications that an
+    answer has been submitted. Just don't."): an answer from any device or at the terminal, an item resolved
+    elsewhere, a chat that his own reply or its session took on or that asks nothing (C1.8's rules 10 and 11), his
+    own Mark read or Done for now, a default applied, a notice cleared and a stall's page that stood before J92.
 
     A clear that still waits in the queue for the tag, an earlier withdrawal's that Home Assistant never took, is
-    dropped first: the queue keeps one clear a tag, and this one's place is after this line. A `notifications` row
-    is made only for an item that fell due, which has its row of `ha_arrivals` from then on, so the item of every
-    card has a row to stamp: a declaration that makes a chat arrive again sets its row back to `waiting` and never
-    removes it (`arrive_again`). Nothing is written while no close waits."""
+    dropped first: the queue keeps one clear a tag, and this one's place is after this close's line, where it has
+    one. A `notifications` row is made only for an item that fell due, which has its row of `ha_arrivals` from then
+    on, so the item of every card has a row to stamp: a declaration that makes a chat arrive again sets its row back
+    to `waiting` and never removes it (`arrive_again`). Nothing is written while no close waits."""
     db, sender = ctx.db, ctx.notifier.sender
     rows = db.execute("SELECT items.data, notifications.result FROM items "
                       "JOIN notifications ON notifications.item_id = items.id "
@@ -837,7 +827,7 @@ def withdraw(ctx: Context, now: float) -> None:
             db.execute("UPDATE ha_arrivals SET closed_at = ? WHERE item_id = ?", (now, item["id"]))
             if result in _CARD_MAY_STAND and not own:
                 sender.drop(tag=item["tag"], what="clear")
-                if not left_by_his_reply(db, item) and not a_stall(item) and not left_unasked(item):
+                if failed(item):
                     ctx.notifier.send_line(item["tag"], "withdrawn", now)
                 sender.enqueue(item["tag"], "clear", now)
 
@@ -1035,10 +1025,10 @@ def _stand_again(ctx: Context, now: float) -> None:
     card is on the phone, and the store says so again. A row that anything has written since is left as it is.
     And where the item of a row given back has closed, with its close stamped at that moment or after it, by that
     turning on or by a step while nothing could reach the phone, the stamp is taken off, so that the first step
-    deals with the close as it would have (`withdraw`): its line and its clear, or nothing where the close was the
-    card's own. A close stamped before that moment was dealt with while the card could be reached, and stays so.
-    Nothing is written while nothing was kept, which is every such turning on but the one after a time by push
-    alone; the turning on then forgets what was kept."""
+    deals with the close as it would have (`withdraw`): its clear, with its line before it where the close failed, or
+    nothing where the close was the card's own. A close stamped before that moment was dealt with while the card could
+    be reached, and stays so. Nothing is written while nothing was kept, which is every such turning on but the one
+    after a time by push alone; the turning on then forgets what was kept."""
     db, kept = ctx.db, _phone_cards(ctx.db)
     if kept is None:
         return

@@ -29,7 +29,7 @@ from tests.helpers import (CTX_NOW, HA_SECRET_SHA256, client_for, enrol_web, ha_
 from tests.test_ha_dispatch import YES_NO, launcher, press
 from tests.test_ha_intake import code_of, ha_answers, tap
 from tests.test_pairing import qrencode_on_path
-from tests.test_policy import leave
+from tests.test_policy import answer_refused, leave
 from tests.test_vocab import contract_table, quoted
 from tests.test_web_pairing import PROD_TOML, paired
 
@@ -372,7 +372,7 @@ def test_revoked_and_paired_again_under_the_name_the_waiting_card_works_and_the_
     assert ctx.notifier.on() is push                                    # with a push device, on by push alone
     if push:                                                            # a turning on: the cards are ended in the store
         assert meta_get(ctx.db, "ha_on_device") == "push" and notification(ctx.db, waits["tag"])["result"] == "cleared"
-    leave(ctx, closes["id"])                                            # one of the two closes meanwhile
+    answer_refused(ctx, closes["id"])                                   # one of the two closes meanwhile, failed
     ha_step(ctx, 5)
     assert len(posts) == 2                                              # nothing can reach the phone
     again = enrol_web(ctx, 9, NAME)                                     # `agent-inbox pair --name "Phone Safari"`
@@ -403,7 +403,7 @@ def test_paired_again_beside_the_older_entry_the_phone_moves_to_the_newer_with_n
     assert len(posts) == 2 and nonce_states(ctx, waits["tag"]) == {"unused": 3}     # the cards stand, and work
     ha_step(ctx, 15)
     assert said(posts[2:]) == [("notify", due["tag"], 4)]              # what waited falls due: nothing was settled
-    leave(ctx, closes["id"])
+    answer_refused(ctx, closes["id"])
     ha_step(ctx, 5)
     withdrawn = [("notify", closes["tag"], 0), ("clear", closes["tag"], 0)]
     assert said(posts[3:]) == withdrawn                                 # and a close is withdrawn at once
@@ -425,7 +425,7 @@ def test_the_newer_of_two_revoked_the_older_is_the_phone_again_with_its_cards(tm
     ha_step(ctx)
     revoke_device(ctx.db, newer, ctx.clock.now(), ha_iphone=NAME)   # the phone's pairing: its nonces go
     assert nonce_states(ctx, waits["tag"]) == {"void": 3}
-    leave(ctx, closes["id"])
+    answer_refused(ctx, closes["id"])
     ha_step(ctx, 5)
     assert ctx.notifier.ha_on() and meta_get(ctx.db, "ha_on_device") == older   # the older is the phone again
     assert said(posts[2:]) == [("notify", waits["tag"], 4),             # the waiting card again, its buttons working
@@ -481,7 +481,7 @@ def test_the_phones_cards_are_kept_through_push_alone_however_long_and_through_a
     ha_step(ctx)
     kept = json.loads(meta_get(ctx.db, "ha_phone_cards"))
     assert kept == {"name": NAME, "at": ctx.clock.now(), "cards": {waits["tag"]: "sent", closes["tag"]: "sent"}}
-    leave(ctx, closes["id"])
+    answer_refused(ctx, closes["id"])
     ha_step(ctx, 3600); ha_step(ctx, 86400)
     ctx.notifier = Notifier(ctx, ctx.notifier.hook, post=ctx.notifier.ha.post, push=ctx.notifier.push)
     ctx.notifier.at_start(ctx.clock.now())                              # the gateway started again meanwhile
@@ -528,7 +528,7 @@ def test_under_another_name_or_an_id_the_cards_are_another_phones_and_nothing_is
     ctx.notifier = Notifier(ctx, ctx.notifier.hook, post=ctx.notifier.ha.post, push=ctx.notifier.push)
     ctx.notifier.at_start(ctx.clock.now())
     ha_step(ctx, 5)
-    leave(ctx, closes["id"]); ha_step(ctx, 5); ha_step(ctx, 3600)
+    answer_refused(ctx, closes["id"]); ha_step(ctx, 5); ha_step(ctx, 3600)
     assert meta_get(ctx.db, "ha_on_device") == other and len(posts) == 2
     assert [notification(ctx.db, item["tag"])["result"] for item in (waits, closes)] == ["cleared", "cleared"]
     assert meta_get(ctx.db, "ha_phone_cards") is None                   # forgotten: they were never this phone's
@@ -542,7 +542,7 @@ def test_a_name_changed_with_home_assistant_alone_is_another_phone_as_it_was(tmp
     ctx.notifier.at_start(ctx.clock.now())
     ha_step(ctx, 5)
     on = ctx.clock.now()
-    leave(ctx, closes["id"]); ha_step(ctx, 5); ha_step(ctx, 3600)
+    answer_refused(ctx, closes["id"]); ha_step(ctx, 5); ha_step(ctx, 3600)
     assert meta_get(ctx.db, "ha_on_device") == other and len(posts) == 2
     assert [(row["result"], row["cleared_at"]) for row in ctx.db.execute("SELECT * FROM notifications")] == [
         ("cleared", on)] * 2
@@ -632,7 +632,7 @@ def test_a_withdrawal_queued_when_the_newer_of_two_is_revoked_is_made_when_home_
     newer = later(ctx, 9, dt=5)
     ha_step(ctx)
     good, ctx.notifier.ha.post = ctx.notifier.ha.post, refuse
-    leave(ctx, closes["id"])
+    answer_refused(ctx, closes["id"])
     ha_step(ctx, 1)                                                     # the line and the clear are queued, not taken
     assert [(row["tag"], row["what"]) for row in ctx.notifier.sender.queued()] == [
         (closes["tag"], "replacement"), (closes["tag"], "clear")]
@@ -650,7 +650,7 @@ def test_a_withdrawal_queued_when_the_newer_of_two_is_revoked_is_made_when_home_
 def test_a_withdrawal_queued_when_the_one_phone_is_revoked_is_made_at_the_pairing_made_again(tmp_path, push):
     ctx, posts, the_phone, waits, closes = carded(tmp_path, push)
     good, ctx.notifier.ha.post = ctx.notifier.ha.post, refuse
-    leave(ctx, closes["id"])
+    answer_refused(ctx, closes["id"])
     ha_step(ctx, 1)
     assert [(row["tag"], row["what"]) for row in ctx.notifier.sender.queued()] == [
         (closes["tag"], "replacement"), (closes["tag"], "clear")]
@@ -676,7 +676,7 @@ def test_under_an_id_the_revocation_drops_the_queue_as_it_stood_as_it_did(tmp_pa
     closes = poll(ctx)
     ha_due(ctx)
     ctx.notifier.ha.post = refuse
-    leave(ctx, closes["id"])
+    answer_refused(ctx, closes["id"])
     ha_step(ctx, 1)
     stamped = ctx.db.execute("SELECT closed_at FROM ha_arrivals").fetchone()[0]
     revoke_device(ctx.db, key, ctx.clock.now(), ha_iphone=key)

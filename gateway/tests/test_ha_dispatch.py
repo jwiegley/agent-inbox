@@ -712,8 +712,7 @@ def test_a_tap_on_an_item_answered_meanwhile_names_the_winner(tmp_path):
     run(go())
     assert [(p["op"], p["tag"], p.get("body"), p.get("level"), p.get("buttons")) for p in posts[1:]] == [
         ("notify", item["tag"], "Not sent: already answered on Discord: 2", "passive", []),
-        ("notify", item["tag"], "Answered on Discord · 14:20", "passive", []),   # the withdrawal's replacement,
-        ("clear", item["tag"], None, None, None)]                                # and its clear
+        ("clear", item["tag"], None, None, None)]   # the withdrawal's clear, with no line of the close's own (J261)
     assert launched == [] and ctx.db.execute("SELECT COUNT(*) FROM answers").fetchone()[0] == 0
     assert get_item(ctx.db, item["id"])["state"] == "answered_on_discord"
     assert nonce_states(ctx) == ["used", "void", "void"]
@@ -945,7 +944,7 @@ def test_an_answer_whose_item_closed_before_its_task_began_is_sent_nothing_and_s
     assert (answers_row(ctx, answer_id)["state"], answers_row(ctx, answer_id)["receipt"]) == ("refused", not_sent)
     ha_step(ctx)
     assert [(p["op"], p.get("body")) for p in posts[1:]] == [
-        ("notify", "Answered on Discord · 14:20"), ("clear", None), ("notify", "Not sent")]
+        ("clear", None), ("notify", "Not sent")]                            # the close said by no line (J261)
     # a receipt that the item's close gave the answer meanwhile is left as it stands
     again, _ = card(ctx, item_id="qna:0000000000a2")
     answer_id = ha_answer_row(ctx, again, "refused", "Not sent: item changed")

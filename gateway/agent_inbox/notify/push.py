@@ -37,11 +37,15 @@ under the summary's tag says when the device last accepted one, by which its lev
 whose items are all gone stands as it was until John clears it.
 
 A device deals with an item's close itself (10.3, item 4; C7.9, "Withdrawal"), once, by its own row of `push_cards`
-under the item's tag, whatever Home Assistant does with its own card: the row's `closed_at` is stamped, and a device
-whose own card stands there is sent the line that says how the item closed, a `replacement`, and never a clear, which
-would be a push that shows nothing (`PushSender.withdraw`). So the card of an item resolved elsewhere stays on the
-device as a quiet line until John clears it, and a device that only joined its summary, or that subscribed after
-the card went, is sent nothing.
+under the item's tag, whatever Home Assistant does with its own card: the row's `closed_at` is stamped, and where the
+close says that an act of John's did not go through (`policy.failed`), a device whose own card stands there is sent the
+line that says how the item closed, a `replacement` (`PushSender.withdraw`). Every other close is sent nothing (John's
+J261 of 2026-12-21; CC-232): every push is a notification that the browser shows, and Apple's web push shows each one, a
+passive line too, as a new banner; he wants none for an outcome that went well. No device is ever sent a clear either,
+which would be a push that shows nothing. The device takes such a close's card away itself: each push names in its
+`stale` the tags of that device's own cards that stand for items which closed with no line to say so, the newest closes
+first (`PushSender.payload`), and the service worker closes those of them that it still shows (web/src/sw/push.ts). A
+device that only joined its summary, or that subscribed after the card went, is sent nothing and is named nothing.
 
 What a push service answers decides what becomes of a row (10.2, "Answers"; C7.10). 201 alone is an acceptance. A
 404 or a 410 says that the subscription is gone: it reads `expired`, and its queue and its cards go with it
@@ -97,6 +101,10 @@ PAYLOAD_MAX = 3000
 # The key of `meta` that holds the number of the policy's latest decision that reached a push device
 # (`next_decision`); absent until there is one.
 DECISION_KEY = "notify_decision"
+# The most tags that a payload's `stale` names (J261; C7.10): the device's newest closes whose cards stand, of which
+# those that failed are not named, their lines standing (`PushSender._stale`). A tag is 18 bytes of the payload and
+# 19 after the first, so the 64 take at most 1,215 of its 3,000, and fewer where its body leaves less room.
+STALE_MOST = 64
 # The key of `meta` that holds the summaries owed to devices (C7.8), a JSON object `{"<device>": <the moment of the
 # first join for which no summary was queued>}`: a device is of it from a join that the mode `health_only` queued no
 # summary for until a summary is queued for it or its 3,600 s end (`PushSender.queue_owed`). Absent while none is owed.
@@ -104,8 +112,8 @@ OWED_KEY = "push_summary_owed"
 
 _WHATS = ("item", "replacement", "summary", "test")  # C7.5: what a row of a device's queue is to send; never a clear
 _CARD_STANDS = ("sent", "replaced")  # a `push_cards` row's `result` while a card of the device's own stands under it
-# The `line` of the one replacement a push device is queued: the line of an item's close (C11.5), which takes nothing,
-# the item's reason being read at each attempt (`PushSender._line`).
+# The `line` of the one replacement a push device is queued: the line of an item's close that failed (C11.5; J261),
+# which takes nothing, the item's reason being read at each attempt (`PushSender._line`).
 _WITHDRAWN = {"code": "withdrawn", "args": {}}
 _NO_NONCE = "0" * 22  # what stands where Home Assistant's body has a nonce: a push has no button, and so none
 _DOWN = "push-down"  # C11.8: the check whose episode is every push device in its outage at once (C7.10)
@@ -300,8 +308,8 @@ def holders(db: sqlite3.Connection) -> list[str]:
     device which is not active, however it came to (S3 of the whole-branch review), is no holder's: nothing is
     posted to it, health does not count it, and `push-down` does not wait on it (`PushSender._down_since`), since
     no one can use a revoked device (the design of 2026-11-16, 6.3). That is all that is said of it: a card, a
-    re-page and a join queue it nothing, the dispatcher asking for the holders, but the close of an item whose
-    card stands on it still queues it a line (`PushSender.withdraw`), which the pump never takes up."""
+    re-page and a join queue it nothing, the dispatcher asking for the holders, but the close that failed of an item
+    whose card stands on it still queues it a line (`PushSender.withdraw`), which the pump never takes up."""
     rows = db.execute(f"SELECT push_subscriptions.device_id FROM push_subscriptions {_HELD_BY_ACTIVE} "
                       "ORDER BY push_subscriptions.created_at, push_subscriptions.device_id")
     return [row["device_id"] for row in rows]
@@ -413,9 +421,9 @@ class PushSender:
         And no close is lost with the queue (the coordinator's ruling on Task 22's parked finding): a `replacement`
         that is dropped here is a withdrawal that was never made, so the `closed_at` of its device's row under its
         tag is set null first, and the first withdrawal after the turning on, that step's own, takes the close
-        again and queues the line anew, as the drop of Home Assistant's queue gives a close back
-        (`policy.drop_unposted`). A row whose line was accepted keeps its stamp. No record is written, as none is
-        for a message that was sent."""
+        again and queues the line anew where the close still failed, as the drop of Home Assistant's queue gives a
+        close back (`policy.drop_unposted`). A row whose line was accepted keeps its stamp. No record is written, as
+        none is for a message that was sent."""
         db = self.ctx.db
         with txn(db):
             db.execute("UPDATE push_cards SET closed_at = NULL WHERE closed_at IS NOT NULL AND EXISTS (SELECT 1 "
@@ -531,15 +539,17 @@ class PushSender:
         First, each row that holds a `closed_at` while its item is back in the unread stream has it set null, so
         that the item's next close is dealt with as its first was, as `policy.note_returns` does for Home
         Assistant. Then each row that names an item which has closed (`policy.closed`) and has no `closed_at` is
-        dealt with once, in one transaction for the item: its `closed_at` is `now`; and where its `result` is `sent`
-        or `replaced`, a card of the device's own standing under the tag, a `replacement` is queued for that device
-        whose line is `withdrawn`, the line that says how the item closed, read at each attempt (`_line`), which
-        removes a card still queued for the tag (`enqueue`). A row that reads `summarized` is stamped and sent
-        nothing, and so is every row of a chat that left because it asks nothing which needs John's own written
-        answer (`policy.left_unasked`; C1.8's rule 11), which leaves quietly; and a device that has no row, having
-        subscribed after the card went, is not looked at: a line goes only where that device was sent the card. No
-        clear is ever queued, since a clear would be a push that shows nothing: the line stands on the device until
-        John clears it.
+        dealt with once, in one transaction for the item: its `closed_at` is `now`; and where the close says that an
+        act of John's did not go through (`policy.failed`) and the row's `result` is `sent` or `replaced`, a card of
+        the device's own standing under the tag, a `replacement` is queued for that device whose line is
+        `withdrawn`, the line that says how the item closed, read at each attempt (`_line`), which removes a card
+        still queued for the tag (`enqueue`). Every other close is stamped and sent nothing (John's J261 of
+        2026-12-21): an answer from any device or at the terminal, an item resolved elsewhere, a chat that asks
+        nothing (C1.8's rule 11), and every close that is no failure. Its card stands until the device takes it away
+        at its next push, which names the tag in its `stale` (`payload`). A row that reads `summarized` is stamped
+        and sent nothing; and a device that has no row, having subscribed after the card went, is not looked at: a
+        line goes only where that device was sent the card. No clear is ever queued, since a clear would be a push
+        that shows nothing: a line stands on the device until John clears it.
 
         What one close queues for the devices shares one decision number (`next_decision`), taken only where a
         device's own card stands, and its first acceptance counts toward the day only while Home Assistant is not
@@ -557,15 +567,15 @@ class PushSender:
                           "WHERE items.stream IS NULL AND push_cards.closed_at IS NULL "
                           "ORDER BY items.seq, push_cards.device_id").fetchall()
         ended: dict[str, list[sqlite3.Row]] = {}
-        quiet = set()
+        said = set()
         for row in rows:
             item = json.loads(row["data"])
             if policy.closed(item):
                 ended.setdefault(item["id"], []).append(row)
-                if policy.left_unasked(item):
-                    quiet.add(item["id"])
+                if policy.failed(item):
+                    said.add(item["id"])
         for item_id, its in ended.items():
-            shown = [row for row in its if row["result"] in _CARD_STANDS and item_id not in quiet]
+            shown = [row for row in its if row["result"] in _CARD_STANDS and item_id in said]
             with txn(db):
                 db.execute("UPDATE push_cards SET closed_at = ? WHERE item_id = ? AND closed_at IS NULL",
                            (now, item_id))
@@ -579,26 +589,52 @@ class PushSender:
 
     def payload(self, row: sqlite3.Row, now: float) -> dict | None:
         """The payload of `row`, a row of a device's queue, for one attempt at `now`, or None for a row that is no
-        longer wanted, which the pump then drops unposted. Its nine keys, in this order: `v`, 1; `kind`, what the
+        longer wanted, which the pump then drops unposted. Its ten keys, in this order: `v`, 1; `kind`, what the
         row is; `tag`, the row's; `title` and `body`, the composer's (`_said`); `level`; `path`, the page that a
         tap opens, `/item/<tag>` or `/stream`; `badge`, the number that a paired page's title carries, as the store
-        has it at the attempt (`_badge`); and `at`, the attempt's time. It holds no button, no nonce, no item id
-        and no link but `path`.
+        has it at the attempt (`_badge`); `at`, the attempt's time; and `stale`, the tags of the device's own cards
+        that stand for items which closed with no line to say so, the newest close first (`_stale`), which the
+        service worker takes away (John's J261 of 2026-12-21; CC-232), a list that may be empty. It holds no button,
+        no nonce, no item id and no link but `path`.
 
         A payload of more than PAYLOAD_MAX bytes as it is posted (`compose.encode`) keeps its title and takes the
         line that says so for its body: a replacement `Not sent`, any other the composer's unfit line. The
         composer holds a title and a body to the webhook's own 3,000 bytes, in a body that holds more beside them
         than a payload does, so none passes while the two bounds agree; the rule is here so that no row can hold
-        its queue for good."""
+        its queue for good. That is judged with `stale` empty, and `stale` then takes as many of its tags as the
+        room left holds, so that what is taken away never takes the place of what is shown."""
         said = self._said(row, now)
         if said is None:
             return None
         title, body, level, path = said
         made = {"v": 1, "kind": row["what"], "tag": row["tag"], "title": title, "body": body, "level": level,
-                "path": path, "badge": self._badge(), "at": ts(now)}
+                "path": path, "badge": self._badge(), "at": ts(now), "stale": []}
         if len(encode(made)) > PAYLOAD_MAX:
             made["body"] = REPLACEMENTS["not_sent"] if row["what"] == "replacement" else NOTIFICATION["unfit"][0]
+        for tag in self._stale(row["device_id"], row["tag"]):
+            made["stale"].append(tag)
+            if len(encode(made)) > PAYLOAD_MAX:
+                made["stale"].pop()
+                break
         return made
+
+    def _stale(self, device_id: str, tag: str) -> list[str]:
+        """The tags that the device's payload under `tag` names in its `stale` (J261; C7.10), the newest close first:
+        of the device's STALE_MOST newest closes whose cards stand, its rows of `push_cards` stamped with a
+        `closed_at` (`withdraw`) that read `sent` or `replaced`, those whose items are closed (`policy.closed`) for a
+        reason that is no failure (`policy.failed`). A close that failed is not named, since its line stands on the
+        device for John to read; a row whose item came back into the stream has had its stamp taken off; and `tag`
+        is never named, so that a push never names the card that it shows itself. Only those closes' items are read,
+        whatever the 30 days of closed items hold."""
+        rows = self.ctx.db.execute(
+            "SELECT newest.tag, items.stream, items.state, json_extract(items.data, '$.reason.code') AS code "
+            "FROM (SELECT tag, item_id, closed_at FROM push_cards WHERE device_id = ? AND tag != ? "
+            "AND closed_at IS NOT NULL AND result IN (?, ?) ORDER BY closed_at DESC, tag LIMIT ?) AS newest "
+            "JOIN items ON items.id = newest.item_id ORDER BY newest.closed_at DESC, newest.tag",
+            (device_id, tag, *_CARD_STANDS, STALE_MOST)).fetchall()
+        closes = [(row["tag"], {"stream": row["stream"], "state": row["state"], "reason": {"code": row["code"]}})
+                  for row in rows]
+        return [stale for stale, close in closes if policy.closed(close) and not policy.failed(close)]
 
     def _said(self, row: sqlite3.Row, now: float) -> tuple[str, str, str | None, str] | None:
         """What `row`'s payload says at `now`, its title, its body, its level and its path, or None for a row that
@@ -640,11 +676,12 @@ class PushSender:
         Positron item, whose line is the reason's Positron form; `passive`; and the item's page as its path. That
         is the one line a push device is ever sent, whatever the row's `line` names. None where the store no
         longer holds the item; where no body was ever accepted under the device's row of the tag, so that there is
-        nothing for the line to take the place of; and where the item is not closed with a reason
-        (`policy.closed`), having come back into the stream while its withdrawal waited."""
+        nothing for the line to take the place of; and where the item is not closed for a reason that failed
+        (`policy.failed`): one that came back into the stream while its withdrawal waited, and one that, back and
+        closed again meanwhile, closed for a reason that is no failure, which no notification says (J261)."""
         ctx, tag = self.ctx, row["tag"]
         item, stands = item_by_tag(ctx.db, tag), self._stands(row["device_id"], tag)
-        if item is None or stands is None or not stands["count"] or not (policy.closed(item) and item["reason"]):
+        if item is None or stands is None or not stands["count"] or not policy.failed(item):
             return None
         text = replacement_text(item, "withdrawn", ctx.cfg.tz, origin=ctx.cfg.origin)
         made = compose_replacement(item, text, key=ctx.tag_key, origin=ctx.cfg.origin)

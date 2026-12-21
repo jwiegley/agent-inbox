@@ -15,10 +15,11 @@ notification of its own or joined to the summary; the summary is queued where on
 Home Assistant's and then each push device's own (`PushSender.queue_owed`), and Home Assistant's clear where none
 of its items is left; a steward's re-page is queued, and the fresh notification of an item that changed under its
 own; an item back in the stream is one whose next close will be dealt with; the card of an item that closed is
-withdrawn, Home Assistant's by a line and then a clear, and then each push device's own by the line alone
-(`PushSender.withdraw`); the outcome of an answer or a reply from a card that did not end well is queued as its
-line (`policy`); the queue is pumped, and then each push device's (`sender`, the dispatcher's pump); and the
-episodes of its notices are brought up to date. While it is off a step forgets that it was on, does that
+withdrawn, Home Assistant's by a clear and then each push device's own (`PushSender.withdraw`), and only a close
+that failed is said, by its line, before Home Assistant's clear and as the one push a device is sent of the close
+(`policy.failed`; John's J261 of 2026-12-21); the outcome of an answer or a reply from a card that did not end well
+is queued as its line (`policy`); the queue is pumped, and then each push device's (`sender`, the dispatcher's
+pump); and the episodes of its notices are brought up to date. While it is off a step forgets that it was on, does that
 upkeep, and nothing else: nothing is noted, composed, queued or posted, and no nonce is issued.
 
 The episodes are `ha-down`'s, the sender's (C7.9), and two of the notifier's own (C7.4). `ha-refused`'s: the intake
@@ -513,8 +514,9 @@ class Notifier:
         None for a line that is no longer to be said.
 
         A code of `vocab.REPLACEMENTS` is `compose.replacement_text`'s. `withdrawn`, the item's reason and its time,
-        is said only while the item is closed (`policy.closed`) and has a reason: one that came back into the stream
-        while its withdrawal waited in the queue has that reason no longer, and None drops the row; the clear queued
+        is said only while the item is closed for a reason that failed (`policy.failed`; J261): one that came back
+        into the stream while its withdrawal waited in the queue has that reason no longer, nor does one that came
+        back and closed again meanwhile for a reason that is no failure, and None drops the row; the clear queued
         behind it still takes the card, whose buttons are void, off the phone.
 
         The three read at the attempt are taken as they stand (C11.5): `receipt`, the `receipt.text` of the answer
@@ -525,7 +527,7 @@ class Notifier:
         pass its 3,000 bytes is `Not sent`, and nothing is guessed."""
         code, args = line["code"], line["args"]
         if code in REPLACEMENTS:
-            if code == "withdrawn" and not (policy.closed(item) and item["reason"]):
+            if code == "withdrawn" and not policy.failed(item):
                 return None
             return replacement_text(item, code, self.ctx.cfg.tz, origin=self.ctx.cfg.origin, **args)
         db = self.ctx.db

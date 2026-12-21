@@ -10,8 +10,8 @@ changed item's fresh card, an answer's line, the card behind a refused tap and w
 are never another carrier's. The decisions, `unsent`, `card`, `follows`, `again`, `join` and `all_out`, are the only
 places where the policy reaches a second carrier through the dispatcher, and the pump the one place where its queue
 is sent. A push device is queued for in four places more, each the push sender's own and none the dispatcher's: the
-line of a close (`PushSender.withdraw`), a summary that was owed (`PushSender.queue_owed`), the join of its queued
-first cards when its own outage opens (`PushSender._join_queued`), and a browser's test (`api.push`).
+line of a close that failed (`PushSender.withdraw`; J261), a summary that was owed (`PushSender.queue_owed`), the join
+of its queued first cards when its own outage opens (`PushSender._join_queued`), and a browser's test (`api.push`).
 
 A card, a re-page and a join are queued for Home Assistant as the policy queued them before the dispatcher stood
 here, and beside it for each device that holds a push subscription (`PushSender.devices`), in the caller's
