@@ -157,6 +157,8 @@ const constants: [string, string][] = [
   ["answeredAtTheTerminal", "answered at the terminal"],
   ["formOnItsScreen", "A form of several questions: open it to answer."],
   ["formChanged", "The form changed: answer it again."],
+  // CC-222 (John's J245): a row's tap on a question of Pi's question bridge whose item, read whole, is not the version the row drew.
+  ["questionChanged", "The question changed: answer it again."],
   ["formAnswers", "answers"],
   ["yourAnswers", "Your answers"],
   ["typedWaits", "The session waits for your typed answer."],
@@ -308,6 +310,8 @@ const constants: [string, string][] = [
   ["useTheDefault", "Use the default"],
   ["autoApprove", "Auto-approve"],
   ["autoApproveSays", "Approves a session's plain approve-or-not and authorize-or-not questions for you. Protected ones still come to you, and each approval is listed under Read."],
+  ["autoApproveProtected", "Auto-allow even for risky operations"],
+  ["autoApproveSaysBeside", "Approves a session's plain approve-or-not and authorize-or-not questions for you. Protected ones still come to you unless the box below is checked, and each approval is listed under Read."],
   ["installToTurnPushOn", "Install the app to the Home Screen to turn web push on"],
   ["sendATest", "Send a test"],
   ["keyMap", "Key map"],

@@ -936,3 +936,19 @@ export function setAutoApprove(enabled: boolean, writeId: string = newUuid()): E
     decode: (answer) => decodeGatewaySettings(answer),
   };
 }
+
+// `POST /v1/settings/auto-approve-protected`: turns Auto-approve's second
+// box on or off ("Auto-allow even for risky operations", John's J247 of
+// 2026-12-20; CC-222), as `setAutoApprove` turns Auto-approve, with the same
+// answer: hera then takes a protected question too, while Auto-approve is on.
+export function setAutoApproveProtected(enabled: boolean, writeId: string = newUuid()): Endpoint<GatewaySettings> {
+  return {
+    method: "POST",
+    path: "/v1/settings/auto-approve-protected",
+    query: [],
+    body: written({ enabled }, writeId),
+    signWith: "sig",
+    journal: writeJournal(writeId),
+    decode: (answer) => decodeGatewaySettings(answer),
+  };
+}

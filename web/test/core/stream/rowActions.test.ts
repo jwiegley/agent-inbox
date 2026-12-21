@@ -6,7 +6,8 @@
 // Every character outside ASCII is written as its escape: the middle dot is
 // "\u00B7", the star "\u2605", the dash of the second option "\u2014".
 import { describe, expect, it } from "vitest";
-import { paneSession } from "../../../src/core/item/canAct";
+import { deviceCanAct, paneSession } from "../../../src/core/item/canAct";
+import { readsBridgeFirst } from "../../../src/core/item/wholeForm";
 import { DEFAULT_SETTINGS } from "../../../src/core/store/settings";
 import type { Settings } from "../../../src/core/store/settings";
 import type { TimingRecord } from "../../../src/core/store/timing";
@@ -21,6 +22,7 @@ import type { Escape, Item, ItemOption } from "../../../src/core/wire/item";
 import { parseJson } from "../../../src/core/wire/json";
 import { webSample } from "../../support/node";
 import { item } from "../../support/pages";
+import { bridgeItem, bridgeQuestion, direct, WARDEN } from "../../support/bridge";
 
 // The routine poll with three enabled options, the first recommended, which most cases change one thing of.
 function poll(overrides: Partial<Item> = {}): Item {
@@ -303,6 +305,53 @@ describe("RowContractTests.swift", () => {
   // on every row. So they never run back over the start of the first line,
   // where a press opens the row, and no answer is offered twice to Tab. A
   // chat's Done for now is no button of its row.
+  // A question of Pi's question bridge that one tap answers (CC-222; John's J245 of 2026-12-20, of pi-warden's question,
+  // Allow once and Deny: "It should only need a click of "Allow once", on a button within the inbox list or the
+  // right-side entry."): hera gives it its options, and its row draws them as any question's, a protected one's in the
+  // danger's outline, each a deliberate tap that answers by the screen's path (rowWrites.ts); a swipe and a key still
+  // answer only what is routine. A bridge question of any other shape has no options, and its row opens it.
+  it("aBridgeQuestionThatOneTapAnswersHasItsOptionsAsTheRowsButtons", () => {
+    const danger = (key: string, label: string): RowAction => ({ type: "answer", key, title: label, label, recommended: false, danger: true });
+    // The copy a row holds, as every event and list read serves it: without the bridge's block, which the digest covers, so that
+    // the device cannot bind a tap to it by itself; the row has its buttons all the same, and a press reads the item whole first.
+    const rowCopy = (of: Item): Item => {
+      const copy: Item = { ...of, context: null };
+      delete copy.direct;
+      return copy;
+    };
+    const warden = rowCopy(bridgeItem(WARDEN, "protected"));
+    expect([deviceCanAct(warden), readsBridgeFirst(warden), deviceCanAct(bridgeItem(WARDEN, "protected"))]).toEqual([false, true, true]);
+    for (const fullSwipe of [true, false]) {
+      const a = rowActions(warden, NO_MARKS, fullSwipe, false);
+      expect([rowButtons(a).options, a.leading, a.leadingFullSwipe, a.listed]).toEqual([[danger("1", "Allow once"), danger("2", "Deny")], [OPEN], false, null]);
+      expect(offeredWrites(a)).toEqual(expect.arrayContaining(["answer:1", "answer:2"]));
+    }
+    expect(rowKeyAnswer(warden, NO_MARKS, false, { type: "choose", index: 0 })).toBeNull();
+    // A routine one: its buttons, and its swipe and its keys as any routine question's.
+    const routine = rowCopy(bridgeItem(direct("ask_user", [bridgeQuestion("Pick a sample", ["Alpha", "Beta"])])));
+    const a = actions(routine);
+    expect(rowButtons(a).options).toEqual([answer("1", "Alpha", "Alpha"), answer("2", "Beta", "Beta")]);
+    expect([a.leading.map((action) => action.type), rowKeyAnswer(routine, NO_MARKS, false, { type: "choose", index: 1 })]).toEqual([["answer", "answer"], "2"]);
+    // Under the guards of the device its buttons go as any question's: its answer on its way, and its host out of reach.
+    for (const guarded of [rowActions(warden, sending(warden.id), true, false), rowActions(warden, queued(warden.id), true, false), rowActions(warden, NO_MARKS, true, true)])
+      expect(guarded.options).toEqual([]);
+    // A bridge question of any other shape: no options from hera, no button, and the row opens it.
+    const editor = rowCopy(bridgeItem(direct("ask_user", [bridgeQuestion("Pick a sample", ["Alpha", "Beta"], { allowFreeform: true })])));
+    expect([editor.options, readsBridgeFirst(editor), rowButtons(actions(editor)).options, actions(editor).leading]).toEqual([[], false, [], [OPEN]]);
+    // And every other guard of a device that may act stands for such a copy: a mark that sends it to the pane, a value this build does not
+    // know, a withheld copy, and the copy of an item that is no bridge question's.
+    const guarded: [string, Item][] = [
+      ["needs the pane", { ...warden, marks: { ...warden.marks, needs_pane: "Needs the pane for now" } }],
+      ["a level this build does not know", { ...warden, risk: { ...warden.risk, level: "critical" } }],
+      ["withheld", withheldForm(warden)],
+      ["no broker's", { ...warden, native: { ...warden.native, tool_use_id: "toolu_1" } }],
+    ];
+    for (const [name, one] of guarded) {
+      expect(readsBridgeFirst(one), name).toBe(false);
+      if (name !== "no broker's") expect(rowButtons(actions(one)).options, name).toEqual([]);
+    }
+  });
+
   it("theRowsOwnButtonsAreItsOptionsAndAtItsEndNoAnswer", () => {
     const three = rowButtons(actions(poll({ options: numbered(3) })));
     expect(three).toEqual({ options: actions(poll({ options: numbered(3) })).options, actions: [READ] });

@@ -37,7 +37,11 @@ his three seconds to take a tap back; this is no tap, no device is there to offe
 the review submits had its own hold when he made it. The audit keeps the acceptance as `own-submit`, and the
 executor's own `native-answer` records, the `calling` one and its outcome, all under the gateway's pseudo device
 (`receipts.GATEWAY_DEVICE`), which is no device of the roster and has no row of `answers`. The switches are asked
-as the answer call asks them (`api.writes._check_switches`), so nothing is typed while answers are off.
+as the answer call asks them (`api.writes._check_switches`), so nothing is typed while answers are off. A question of
+Pi's question bridge is answered through the bridge (`executors.direct.send`), as a device's tap on its option is,
+bound to the item as it was taken (its display digest, which `dispatch` hands on); the recheck there before the
+answer is sent asks the write switches alone of the pseudo device, which no device's roster row or request can name
+(`Holds.write_refusal`; CC-222, the coordinator's ruling of 2026-12-20 on John's J246).
 
 **Once.** The answer that came to nothing is the first guard against a second try: every try that fails leaves
 one on the item. A second guard stands beside it, whatever the item's answer says: what was tried is kept in the
@@ -56,7 +60,8 @@ A task that a stop cuts off is settled by the next start, or the next tick, as a
 
 **Auto-approve** (C8.22; John's word of 2026-12-03: "a global checkbox labelled 'Auto-approve' which, when checked,
 will cause all questions that simply ask for Approval to be automatically approved without presenting them to me";
-and his choice of its scope the same evening, "All but protected"). While the setting is on
+and his choice of its scope the same evening, "All but protected", which a second box of his widens to the protected,
+J247 of 2026-12-20, "Auto-allow even for risky operations"). While the setting is on
 (`settings.auto_approve_on`, read from the store at each asking), a second kind of item is the gateway's own to
 answer, by everything above: taken in the write that would have stored it `open`, answered `by` `policy` with no
 hold, carried by the native executor, tried once, and an ordinary question with its buttons where the delivery
@@ -72,6 +77,11 @@ so that the History lists what went through.
   writes files: that one is John's, whatever its labels and its level; and never a tab of pi-goal-x's
   questionnaire nor its task list's confirmation (C8.29), by the head of the call's id: a draft's answers are
   his own, and Confirm replaces the plan of a goal that then goes on by itself;
+- a question of Pi's question bridge (`direct`) as any other (John's J246 of 2026-12-20: "Why would the gateway
+  refuse direct-bridge questions? It should not."): one that one tap answers carries its options as the item's
+  own (CC-222), and the rest of this rule reads them. But never one that pi-goal-x's tools ask through the bridge,
+  its draft, its questionnaire or its task list's confirmation (C8.29, by the specification's owner: BRIDGE_TAKEN
+  names the two owners whose questions are taken, pi-ask-user's and pi-warden's), whatever their labels;
 - no form: a call of one question. A step of a call of several is his, and its review is a submit, above;
 - with exactly two options, both enabled, keyed `1` and `2` as the shaper keys them; and not one whose box
   stands at its editor of a typed answer (`options_via`; CC-196), where an option is no selection: a tap there
@@ -85,7 +95,9 @@ so that the History lists what went through.
   feature keeps its one name, its setting, its audit's word and its closing line. And four words more decline or
   put off (his J194 of the same day, "All four (Recommended)"): `Refuse`, `Not now`, `Stay` and `Later` begin a
   declining label as `Reject` and `Not yet` do, `Refused`, `Staying` and `Laterally` as little as `Nothing` does;
-- `routine` or `risky`, by name: never `protected`, and never a level that this build does not know;
+- `routine` or `risky`, by name; `protected` too, but only while Auto-approve's second box is on as well (John's
+  J247 of 2026-12-20, "Auto-allow even for risky operations"; `settings.auto_approve_protected_on`): every protected
+  question of this shape then, a push's and pi-warden's among them; and never a level that this build does not know;
 - with no `marks.needs_pane`, and not a conductor's or a steward's, as above;
 - and untouched: with no answer on it, his or the gateway's, however that answer ended, and not one that came
   back after he marked it read (`marks.returned`) or that its steward says is still open (`marks.still_open`).
@@ -98,7 +110,8 @@ that it cannot name.
 
 **Off at once.** `take` reads the setting, and `_carry` reads it once more before it hands the answer to the
 executor: an approval taken while the setting was on, whose task begins after it was turned off, is `Not sent`
-and its item an ordinary question. An answer already with the executor goes on to its end.
+and its item an ordinary question; and so is a protected one whose second box was turned off meanwhile (`_approving`).
+An answer already with the executor goes on to its end.
 """
 import asyncio
 import copy
@@ -115,7 +128,7 @@ from agent_inbox.executors import native
 from agent_inbox.ids import new_uuid
 from agent_inbox.lifecycle import said, stream_of
 from agent_inbox.logrule import log_event
-from agent_inbox.model import SELECT_MANY, display_digest, display_doc
+from agent_inbox.model import SELECT_MANY, broker_owned, display_digest, display_doc
 from agent_inbox.readers import claudenative, codexnative, goaldialogs
 from agent_inbox.receipts import GATEWAY_DEVICE, OWN_BY, as_write, holds_answer, new_receipt
 from agent_inbox.store import get_item, meta_get, meta_set, txn
@@ -150,7 +163,12 @@ APPROVING = ("approve", "yes", "proceed", "allow", "go ahead", "confirm", "conti
 DECLINING = ("no", "deny", "reject", "cancel", "hold", "wait", "not yet", "decline", "stop", "skip", "abort",
              "defer", "pause", "do not", "don't", "don\u2019t", "refuse", "not now", "stay", "later")
 _LEVELS = ("routine", "risky")  # the levels approved, by name: `protected` is not, nor one this build does not know
+PROTECTED = "protected"  # and the level that Auto-approve's second box adds while it is on (J247; CC-222)
 _APPROVE_KEYS = ("1", "2")  # the two options, as the shapers key them
+# The owners of Pi's question bridge (questionbridge.OWNERS) whose questions Auto-approve may take: pi-ask-user's and
+# pi-warden's. pi-goal-x's three, `propose_goal_draft`, `goal_questionnaire` and `set_goal_tasks`, are John's through
+# the bridge as their dialogs are at the terminal (C8.29; CC-222), and an owner this build does not know is no one's.
+BRIDGE_TAKEN = ("ask_user", "warden")
 
 
 def _begins(words: tuple[str, ...]) -> re.Pattern[str]:
@@ -186,9 +204,10 @@ def submit_only(item: dict) -> str | None:
     return only["key"]
 
 
-def approve_only(item: dict) -> str | None:
+def approve_only(item: dict, *, protected: bool = False) -> str | None:
     """The key of the option of `item` that approves, where `item` is a question that Auto-approve answers (the
-    module's "Which question"); None for any other item. It says nothing of the setting, which `take` asks."""
+    module's "Which question"); None for any other item. It says nothing of the settings, which `take` asks
+    (`_approving`); `protected` says whether a protected question is named too, as the second box allows."""
     call_id = (item.get("native") or {}).get("tool_use_id")
     if not item["id"].startswith("page:") or not isinstance(call_id, str) or not call_id:
         return None
@@ -202,9 +221,13 @@ def approve_only(item: dict) -> str | None:
         return None
     if call_id.startswith((goaldialogs.QUEST_CALL, *goaldialogs.TASKS_CALLS)):  # pi-goal-x's dialogs: John's (C8.29)
         return None
+    direct = item.get("direct")
+    if direct is not None and not (isinstance(direct, dict) and isinstance(direct.get("spec"), dict)
+                                   and direct["spec"].get("owner") in BRIDGE_TAKEN):
+        return None  # and pi-goal-x's questions through the bridge, which are his as its dialogs are (C8.29; CC-222)
     if item["kind"] not in _KINDS or item["state"] != "open" or item["form"] is not None:
         return None
-    if said(item) or item["risk"]["level"] not in _LEVELS:
+    if said(item) or item["risk"]["level"] not in ((*_LEVELS, PROTECTED) if protected else _LEVELS):
         return None
     marks = item["marks"]
     if marks["needs_pane"] is not None or marks["returned"] or marks["still_open"] or item["answer"] is not None:
@@ -219,6 +242,15 @@ def approve_only(item: dict) -> str | None:
     if len(approving) != 1 or len(declining) != 1 or approving[0] is declining[0]:
         return None
     return approving[0]["key"]
+
+
+def _approving(db: sqlite3.Connection, item: dict) -> bool:
+    """Whether Auto-approve takes `item` now, a question that `approve_only` names at its level, by the settings as
+    the store holds them: a routine or a risky one while Auto-approve is on, and a protected one while its second
+    box is on as well (J247; `settings.auto_approve_protected_on`, which asks both)."""
+    if item["risk"]["level"] in _LEVELS:
+        return settings.auto_approve_on(db)
+    return settings.auto_approve_protected_on(db)
 
 
 def _tried(db: sqlite3.Connection) -> dict[str, dict]:
@@ -261,13 +293,12 @@ def take(ctx: Context, item: dict, now: float) -> dict | None:
 
     In the caller's transaction, with the write of the item that it returns: the try is kept and the acceptance
     recorded here, AUDIT_OP for a review and APPROVE_OP for an approval, so that they stand or fall with that
-    write. The caller then hands the stored item to `dispatch`, once its transaction is over."""
-    if item.get("direct"):
-        return None
+    write. The caller then hands the stored item to `dispatch`, once its transaction is over. A question of Pi's
+    question bridge is taken by the same rule as any other (CC-222; John's J246): until then none was."""
     key, op = submit_only(item), AUDIT_OP
     if key is None:
-        key, op = approve_only(item), APPROVE_OP
-        if key is None or not settings.auto_approve_on(ctx.db):
+        key, op = approve_only(item, protected=True), APPROVE_OP
+        if key is None or not _approving(ctx.db, item):
             return None
     try:
         asyncio.get_running_loop()
@@ -305,8 +336,11 @@ def dispatch(ctx: Context, item: dict) -> None:
     which the context keeps until it ends, as it keeps the task of an answer accepted from a notification
     (`Context.ha_tasks`): a stop waits for it with the loops. From this moment the answer is this process's
     (`native._SENDING`), so that the tick's settle of answers cut off, which may come before the task has begun,
-    passes over it."""
+    passes over it. An answer to a question of Pi's question bridge carries the item's display digest, to which
+    the bridge binds it (`executors.direct.send`; CC-222): the item as the gateway took it."""
     write = as_write(item["answer"])
+    if broker_owned(item):
+        write = {**write, "display_digest": item["display_digest"]}
     answer_id = write["answer_id"]
     native._SENDING[(GATEWAY_DEVICE, answer_id)] = ctx.clock.monotonic()
     task = ctx.drain.carry(_carry(ctx, item["id"], write))
@@ -326,7 +360,7 @@ async def _carry(ctx: Context, item_id: str, write: dict) -> None:
         if item is None or item["state"] != "sending" or not holds_answer(item, GATEWAY_DEVICE, answer_id):
             log_event("ownsubmit.not_sent", target=item_id, answer=answer_id)
             return
-        if item["form"] is None and not settings.auto_approve_on(ctx.db):  # turned off since it was taken
+        if item["form"] is None and not _approving(ctx.db, item):  # turned off since it was taken, either box
             log_event("ownsubmit.switched_off", target=item_id, answer=answer_id)
             native._write(ctx, item_id, write, native._NOT_SENT, ctx.clock.now(), why="unbegun")
             return

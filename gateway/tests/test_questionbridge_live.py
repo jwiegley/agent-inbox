@@ -440,6 +440,73 @@ db.close()
     assert calls.count('submit') == 1
 
 
+@pytest.mark.parametrize(('managed_pane', 'name', 'key', 'outcome'), [
+    ('ask_user', 'ask_user', '2', 'User answered: Beta'),
+    ('warden', 'bash', '1', 'allowed'),
+    ('warden', 'bash', '2', 'denied'),
+], indirect=['managed_pane'])
+def test_one_tap_to_pi_and_back(managed_pane, tmp_path, name, key, outcome):
+    """CC-222 (John's J245): a question that one tap answers carries its options, and a tap on one, the answer of
+    one option that any item takes, is delivered through the real broker as the editor's whole answer of that one
+    choice; pi-warden's protected question at a hold under three seconds too."""
+    import uuid
+    from agent_inbox.clock import ts
+    from agent_inbox.readers.run import run_json
+    from agent_inbox.store import get_item, open_items
+    from tests.test_form_whole_live import Whole
+    from tests.test_form_submit import post, receipt
+
+    pane, helper = managed_pane
+    gateway = held_reader(Whole(tmp_path/'gateway', pane, pane.env['TMUX_TMPDIR']))
+    ctx = gateway.ctx
+    ctx.question_hosts = ctx.warden_question_hosts = frozenset({'hera'})
+    submitted = []
+
+    async def run(argv, **kwargs):
+        if argv == [ctx.cfg.agent_deck, 'list', '--json']:
+            return await run_json([str(Path(helper).with_name('agent-deck')), *argv[1:]], **kwargs)
+        assert argv == ['pi-question-client']
+        message = json.loads(kwargs['stdin'])
+        if message['op'] == 'submit':
+            submitted.append(message['answers'])
+        return await run_json([helper], **kwargs)
+
+    ctx.run = run
+    if name == 'bash':
+        pane.arm((name, {'command': 'printf x >> question_fixture'}))
+        pane.say('Count the fixture')
+    else:
+        pane.arm((name, {'question': 'Pick one fixture', 'options': [{'title': 'Alpha'}, {'title': 'Beta'}],
+                         'allowFreeform': False}))
+        pane.say('Ask the fixture question')
+    pane.wait(lambda: opening(pane), 'broker opening', within=15)
+    gateway.rounds()
+    assert not gateway.seen
+    item, = open_items(ctx.db)
+    labels = ['Allow once', 'Deny'] if name == 'bash' else ['Alpha', 'Beta']
+    assert item.get('direct') and [one['label'] for one in item['options']] == labels, item['options']
+    body = dict(answer_id=str(uuid.uuid4()), given_at=ts(ctx.clock.now()), hold_ms=1000, outbox=False,
+                path='screen', display_digest=item['display_digest'], choice=key, condition=None)
+    status, response = post(ctx, item['id'], body)
+    assert status == 202 and response['receipt']['state'] == 'held', response
+    assert gateway.due() == [] and not gateway.seen                # nothing typed: the bridge alone carries it
+    assert receipt(ctx)['state'] == 'recorded', (receipt(ctx), submitted)
+    assert submitted == [[{'choices': [key]}]]
+    assert get_item(ctx.db, item['id'])['state'] == 'answered'
+    if name == 'bash':
+        pane.wait(lambda: any(e.get('customType') == 'agent-inbox.decision.v1' for e in bridge.ancestry(tail(pane))),
+                  'decision')
+        proof = next(e['data'] for e in bridge.ancestry(tail(pane)) if e.get('customType') == 'agent-inbox.decision.v1')
+        assert proof['outcome'] == outcome
+        if outcome == 'allowed':
+            pane.wait(lambda: (pane.base/'proj/question_fixture').exists(), 'the allowed call ran', within=12)
+        else:
+            assert not (pane.base/'proj/question_fixture').exists()
+    else:
+        pane.wait(lambda: pane.results(name), 'tool result', within=12)
+        assert pane.results(name) == [outcome]
+
+
 @pytest.mark.parametrize(('managed_pane', 'name', 'picks', 'outcome'), [
     ('goal', 'goal_questionnaire', [{'choices': ['1']}, {'text': 'Line one\nLine two'}], 'answered'),
     ('goal', 'propose_goal_draft', [{'choices': ['2']}, {'choices': ['1']}], 'continue'),

@@ -1,4 +1,10 @@
-"""A real Pi in the disposable web fixture fleet, with a scripted provider."""
+"""A real Pi in the disposable web fixture fleet, with a scripted provider.
+
+Its question is pi-ask-user's (`single`, `mixed`, `private`; the build that AGENT_INBOX_ASK_LIVE_EXT names), or, for
+`warden`, pi-warden's of a bash call that a rule of its own holds for confirmation (CC-222): the running system's
+build, or the one that AGENT_INBOX_WARDEN_LIVE_EXT names (`tests.livebuilds`), opened through the bridge as
+PI_QUESTION_WARDEN asks. `result` says what came of the question: the call's result, or pi-warden's decision with
+whether its call ran."""
 import dataclasses
 import hashlib
 import json
@@ -14,7 +20,13 @@ from pathlib import Path
 from agent_inbox.config import load_config
 from agent_inbox.devfleet import fleet
 from agent_inbox.questionbridge import OPEN, CLOSE
-from tests.livebuilds import pi_agent_dir
+from agent_inbox.questionowners import DECISION
+from tests.livebuilds import live_build, pi_agent_dir
+
+# pi-warden's rule for the fixture's call: a bash command that names the fixture's file waits for confirmation
+WARDEN_RULE = dict(id='fixture', pattern='question_fixture', severity='confirm', action='dialog')
+WARDEN_CONFIG = dict(enabled=True, typesafe=False, mode='confirm', action=dict(commandRules=[WARDEN_RULE]))
+WARDEN_CALL = {'command': 'printf x >> question_fixture'}
 
 
 def main(state: Path, action: str):
@@ -35,6 +47,13 @@ def main(state: Path, action: str):
     if action in ('result', 'privacy'):
         record, = directory.glob('*.jsonl')
         entries = [json.loads(line) for line in record.read_bytes().split(b'\n')[:-1]]
+        decisions = [e['data'] for e in entries if e.get('customType') == DECISION]
+        if decisions:  # pi-warden's question: its decision, and whether the call it held then ran, in Pi's own cwd
+            decision, = decisions
+            cwd, = [Path(e['cwd']) for e in entries if e.get('type') == 'session']
+            ran = (cwd/'question_fixture').read_text() if (cwd/'question_fixture').exists() else None
+            print(decision['outcome'] + {'x': ' and ran', None: ' and did not run'}.get(ran, ' and ran ' + repr(ran)))
+            return
         messages = [e['message'] for e in entries if e.get('message', {}).get('role') == 'toolResult']
         if not messages:
             return
@@ -62,8 +81,14 @@ def main(state: Path, action: str):
     temp = Path(tempfile.mkdtemp(dir=state, prefix='direct-'))
     pi = Path(shutil.which('pi')).resolve()
     faux = pi.parents[1]/'lib/node_modules/@earendil-works/pi-coding-agent/node_modules/@earendil-works/pi-ai/dist/providers/faux.js'
-    ext = Path(os.environ['AGENT_INBOX_ASK_LIVE_EXT']).resolve(strict=True)
-    assert faux.is_file() and (ext.parent/'broker.ts').is_file()
+    warden = action == 'warden'
+    if warden:
+        ext = Path(live_build('pi-warden', 'share/pi-packages/pi-warden/extensions/index.js',
+                              'AGENT_INBOX_WARDEN_LIVE_EXT')).resolve(strict=True)
+        assert faux.is_file() and (ext.parents[1]/'dist/question-owners.js').is_file()
+    else:
+        ext = Path(os.environ['AGENT_INBOX_ASK_LIVE_EXT']).resolve(strict=True)
+        assert faux.is_file() and (ext.parent/'broker.ts').is_file()
     at = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
     row = dict(id=fixture.id, title=fixture.title, path=str(state/'fleet'), group=fixture.group, tool='pi',
                status='running', tmux_session=target, last_activity_at=at, viewers=[], profile='default')
@@ -77,11 +102,16 @@ def main(state: Path, action: str):
         params['question'] = 'Pick a sample private-probe-prompt'
     if action in ('mixed', 'private'):
         params = {'questions': [{**params, 'allowMultiple': True}, {'question': 'Sample notes'}], 'allowComment': True}
-    (temp/'script').write_text(json.dumps({'queue': [{'call': {'name': 'ask_user', 'args': params}}]}))
+    call = {'name': 'bash', 'args': WARDEN_CALL} if warden else {'name': 'ask_user', 'args': params}
+    (temp/'script').write_text(json.dumps({'queue': [{'call': call}]}))
+    if warden:  # pi-warden's own config, in the agent directory that it reads (which pi_agent_dir then takes as it is)
+        (temp/'agent'/'pi-warden').mkdir(parents=True)
+        (temp/'agent'/'pi-warden'/'config.json').write_text(json.dumps(WARDEN_CONFIG))
     keep = dict(HOME=str(temp), PATH=str(temp)+os.pathsep+os.environ['PATH'], TMUX_TMPDIR=str(cfg.tmux_tmpdir),
                 TMPDIR=str(temp), TERM='xterm-256color', LANG='en_US.UTF-8', AGENTDECK_INSTANCE_ID=fixture.id,
                 **{"PI_CODING_AGENT_DIR": pi_agent_dir(temp/'agent')}, PI_AI_FAUX=str(faux), PI_QUESTION_HOST='hera',
-                FAUX_LOG=str(temp/'log'), FAUX_SCRIPT=str(temp/'script'))
+                FAUX_LOG=str(temp/'log'), FAUX_SCRIPT=str(temp/'script'),
+                **({'PI_QUESTION_WARDEN': '1'} if warden else {}))
     argv = ['env', '-i', *(f'{name}={value}' for name, value in keep.items()), 'pi', '--offline', '--no-approve',
             '--no-context-files', '--no-extensions', '--no-skills', '--no-prompt-templates', '--no-mcp', '-e', str(ext),
             '-e', str(Path(__file__).parent/'fixtures/goal_state_faux.ts'), '--provider', 'faux', '--model', 'faux-1',

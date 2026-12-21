@@ -37,6 +37,14 @@
 // fourth's first question; and a Reject at the terminal, by the test as John
 // there, of the third's question and the fourth's second, so that neither
 // stands for the tests that follow.
+//
+// And Auto-approve's second box, "Auto-allow even for risky operations"
+// (John's J247 of 2026-12-20; CC-222): under Auto-approve's, as hera has
+// it, taking no press while Auto-approve is off and kept as he set it
+// meanwhile, a tick of its own call; and with both on, the next protected
+// question of dev-approve's is approved by hera and is never a row. Each
+// test leaves it off too (`leftOff`), and Auto-approve's line beside it
+// says that a protected question comes to him unless it is checked.
 import type { BrowserContext, Locator, Page, Route } from "@playwright/test";
 import { decisionSummary } from "../src/core/lines";
 import { fixture } from "../test/support/node";
@@ -49,11 +57,11 @@ import { uniqueName } from "./support/gateway";
 import { alter, goOffline, goOnline, live, member, openStream, RECORDED_WAIT_MS, rowButton, setVisibility, takeCutLines, watch, WRITE_ID } from "./support/page";
 import type { Watched } from "./support/page";
 
-// The block's own words (src/core/lines.ts).
-const LABEL = "Auto-approve";
-const SAYS = "Approves a session's plain approve-or-not and authorize-or-not questions for you. Protected ones still come to you, and each approval is listed under Read.";
-// The setting's two calls (C3.9).
-const SET = "/v1/settings/auto-approve", SETTINGS = "/v1/settings";
+// The block's own words (src/core/lines.ts): its line as the development gateway has it, with the second box under it (CC-222).
+const LABEL = "Auto-approve", PROTECTED_LABEL = "Auto-allow even for risky operations";
+const SAYS = "Approves a session's plain approve-or-not and authorize-or-not questions for you. Protected ones still come to you unless the box below is checked, and each approval is listed under Read.";
+// The setting's two calls (C3.9), and the second box's own.
+const SET = "/v1/settings/auto-approve", SETTINGS = "/v1/settings", SET_PROTECTED = "/v1/settings/auto-approve-protected";
 // hera's line for a call out of form (the gateway's vocab.py), and the browser's own line in the console for that answer.
 const MALFORMED = "Malformed request.";
 const BAD_REQUEST_LINE = "Failed to load resource: the server responded with a status of 400 (Bad Request)";
@@ -67,6 +75,8 @@ const SAME_PX = 0.5;
 const block = (page: Page): Locator => page.getByTestId("auto-approve");
 const box = (page: Page): Locator => page.getByTestId("auto-approve-toggle");
 const line = (page: Page): Locator => page.getByTestId("auto-approve-line");
+const second = (page: Page): Locator => page.getByTestId("auto-approve-protected-toggle");
+const secondLine = (page: Page): Locator => page.getByTestId("auto-approve-protected-line");
 
 // A device of the test's own, paired in `fresh`, at Settings, live, its box as hera has it, off: its page and its id.
 async function atSettings(fresh: BrowserContext): Promise<{ page: Page; deviceId: string }> {
@@ -76,12 +86,23 @@ async function atSettings(fresh: BrowserContext): Promise<{ page: Page; deviceId
   await live(page);
   await expect(box(page)).toBeEnabled();
   await expect(box(page), "the run's gateway has Auto-approve off between tests").not.toBeChecked();
+  await expect(second(page), "and its second box off, which takes no press while Auto-approve is off").not.toBeChecked();
+  await expect(second(page)).toBeDisabled();
   return { page, deviceId };
 }
 
-// The setting is put back off through `page`, where it reads on and the box can be pressed, so that the next test finds it as this one did.
+// The setting is put back off through `page`, where it reads on and the box can be pressed, so that the next test finds it as this one did; and
+// its second box first, which takes a press only while Auto-approve is on.
 async function leftOff(page: Page): Promise<void> {
-  if (page.isClosed() || await box(page).count() === 0 || !(await box(page).isChecked()) || !(await box(page).isEnabled())) return;
+  if (page.isClosed() || await box(page).count() === 0 || !(await box(page).isEnabled())) return;
+  if (await second(page).count() > 0 && await second(page).isChecked()) {
+    if (!(await box(page).isChecked())) await box(page).click();
+    await expect(box(page)).toBeChecked();
+    await expect(second(page)).toBeEnabled();
+    await second(page).click();
+    await expect(second(page)).not.toBeChecked();
+  }
+  if (!(await box(page).isChecked())) return;
   await box(page).click();
   await expect(box(page)).not.toBeChecked();
 }
@@ -113,7 +134,8 @@ test("theBoxIsNamedAndSaysWhatItDoesAndATickAsksHeraAndTurnsWhenSheAnswers", asy
   const { page, deviceId } = await atSettings(fresh);
   try {
     // One checkbox, named as he named it, with its line; as hera has it, off, and his to press. Her settings were read when Settings showed.
-    await expect(block(page).locator("label")).toHaveText(LABEL);
+    // Since CC-222 the block holds its second box's label too, under Auto-approve's.
+    await expect(block(page).locator("label")).toHaveText([LABEL, PROTECTED_LABEL]);
     await expect(page.getByTestId("auto-approve-says")).toHaveText(SAYS);
     await expect(line(page)).toHaveCount(0);
     await expect.poll(() => seen.responses("GET", SETTINGS).map((answer) => answer.status), "her settings are read when Settings shows").toContain(200);
@@ -133,6 +155,58 @@ test("theBoxIsNamedAndSaysWhatItDoesAndATickAsksHeraAndTurnsWhenSheAnswers", asy
     expect([sets(seen).map((sent) => sent.enabled), new Set(sets(seen).map((sent) => sent.writeId)).size]).toEqual([[true, false], 2]);
     await expect.poll(() => answers(seen).map((answer) => [answer.status, member(answer.held, "enabled")]), "hera's answers to both").toEqual([[200, true], [200, false]]);
     expectStill(await places(page), before, "after the second press");
+  } finally {
+    await leftOff(page);
+  }
+  await takeSettingsReports(guard, browserName, 1);
+});
+
+// John's J247 of 2026-12-20 (CC-222): the second box under Auto-approve's, which takes a press only while Auto-approve is on, and keeps what
+// he set while it is off.
+test("theSecondBoxStandsUnderAutoApproveTakesAPressOnlyWhileItIsOnAndATickAsksHera", async ({ fresh, guard, browserName }) => {
+  const seen = watch(fresh);
+  const { page, deviceId } = await atSettings(fresh);
+  const sent = (): unknown[] => seen.bodies("POST", SET_PROTECTED).map((body) => member(body, "enabled"));
+  const held = (): unknown[][] => seen.responses("POST", SET_PROTECTED).map((answer) =>
+    [answer.status, member(member(answer.json, "auto_approve_protected"), "enabled"), member(member(answer.json, "auto_approve_protected"), "changed_by")]);
+  try {
+    // Under Auto-approve's, named as he named it, off as hera has it, with no line; and with Auto-approve off a press sends nothing.
+    await expect(block(page).locator("label").nth(1)).toHaveText(PROTECTED_LABEL);
+    await expect(secondLine(page)).toHaveCount(0);
+    const before = await places(page);
+    await second(page).click({ force: true });
+    await page.waitForTimeout(NOTHING_SENT_MS);
+    expect(sent(), "a press of the second box while Auto-approve is off").toEqual([]);
+    await expect(second(page)).not.toBeChecked();
+
+    // Auto-approve on: the second box takes a press, which asks hera by its own call and turns once she has answered.
+    await box(page).click();
+    await expect(box(page)).toBeChecked();
+    await expect(second(page)).toBeEnabled();
+    await second(page).click();
+    await expect(second(page)).toBeChecked();
+    await expect(second(page)).toBeEnabled();
+    expect(sent()).toEqual([true]);
+    await expect.poll(held, "hera's answer to the tick").toEqual([[200, true, deviceId]]);
+    expectStill(await places(page), before, "after the second box's tick");
+
+    // Auto-approve off: the second box is as hera keeps it, ticked, and takes no press; on again, it is as he left it.
+    await box(page).click();
+    await expect(box(page)).not.toBeChecked();
+    await expect(second(page)).toBeDisabled();
+    await expect(second(page)).toBeChecked();
+    expectStill(await places(page), before, "with Auto-approve off");
+    await box(page).click();
+    await expect(box(page)).toBeChecked();
+    await expect(second(page)).toBeEnabled();
+    await expect(second(page)).toBeChecked();
+
+    // Unticked: a second write of its own, under another id.
+    await second(page).click();
+    await expect(second(page)).not.toBeChecked();
+    expect([sent(), new Set(seen.bodies("POST", SET_PROTECTED).map((body) => member(body, "write_id"))).size]).toEqual([[true, false], 2]);
+    await expect.poll(() => held().map((answer) => answer[1]), "hera's answers to both").toEqual([true, false]);
+    expectStill(await places(page), before, "after the second box's second press");
   } finally {
     await leftOff(page);
   }
@@ -265,14 +339,20 @@ async function atTheStream(fresh: BrowserContext): Promise<Page> {
   return page;
 }
 
-// The setting ticked, or unticked, in Settings, as hera then has it; and the stream again.
-async function setTo(page: Page, on: boolean): Promise<void> {
+// The setting ticked, or unticked, in Settings, as hera then has it, and its second box ticked too where `protectedToo` says; and the stream again.
+async function setTo(page: Page, on: boolean, protectedToo: boolean = false): Promise<void> {
   await openSettings(page);
   await live(page);
   await expect(box(page)).toBeEnabled();
   if (await box(page).isChecked() !== on) await box(page).click();
   await (on ? expect(box(page)).toBeChecked() : expect(box(page)).not.toBeChecked());
   await expect(box(page)).toBeEnabled();
+  if (protectedToo) {
+    await expect(second(page)).toBeEnabled();
+    if (!(await second(page).isChecked())) await second(page).click();
+    await expect(second(page)).toBeChecked();
+    await expect(second(page)).toBeEnabled();
+  }
   await toTheStream(page);
 }
 
@@ -429,6 +509,26 @@ test("aProtectedQuestionIsARowAsBeforeAndIsNeverApproved", async ({ fresh, guard
     expect(paneText(OWN), "the pane of a question that is his alone").not.toContain("Approved:");
     expect(paneText(OWN)).toContain(BUILD);
     await rejectedInThePane(page);
+  } finally {
+    await ended(page);
+  }
+  await takeSettingsReports(guard, browserName, 2);
+});
+
+// J247 (CC-222): with the second box on as well, a protected question of this shape is approved by hera as a plain one is.
+test("withBothBoxesOnAProtectedQuestionIsApprovedByHeraAndIsNeverARow", async ({ fresh, guard, browserName }) => {
+  test.setTimeout(OWN_TEST_MS);
+  const page = await atTheStream(fresh);
+  try {
+    await setTo(page, true, true);
+    const seen = await watchOwnRows(page);
+    ownCall({ protected: true });
+    // The pane asks it at once; hera reads a call only after 16 s or more (OWN_WAIT_MS).
+    await expect.poll(() => paneText(OWN), { message: "the pane asks the protected question", timeout: 5_000 }).toContain(BUILD);
+    await expect.poll(() => paneText(OWN), { message: "hera approves the protected question in the pane, by herself", timeout: OWN_WAIT_MS }).toContain(APPROVED);
+    await page.waitForTimeout(AFTER_MS);
+    expect((await seen()).rows, "the rows of dev-approve's that the list drew at any time").toEqual([]);
+    await expect(ownRows(page)).toHaveCount(0);
   } finally {
     await ended(page);
   }

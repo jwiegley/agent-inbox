@@ -29,6 +29,7 @@ from agent_inbox.clock import ts
 from agent_inbox.ids import TMUX_NAME
 from agent_inbox.model import SELECT_MANY, blank_item, option
 from agent_inbox.formsteps import QUESTIONS_MOST, Progress, fit
+from agent_inbox.questionbridge import one_tap
 from agent_inbox.readers.catalog import Session, is_positron
 from agent_inbox.readers.pinative import Asked, call_key
 from agent_inbox.sanitize import exact_line, sanitize, strip_ansi
@@ -220,7 +221,14 @@ def shape_pi_ask(session: Session, asked: Asked, *, positron_hosts: tuple[str, .
     still says that one is open (NO_QUESTION). Its risk is `assess` over the ask and the options, with the context
     as context. Its `since` is the time of the call's own entry, where it gives one that is not after `first_seen`,
     when the gateway first saw the call, and else `first_seen`: a far host's clock never puts an item ahead of
-    hera's."""
+    hera's.
+
+    A call that Pi's question bridge opened (`asked.direct`, its specification checked) is answered through the
+    bridge, never by keys. Where one tap answers it (`questionbridge.one_tap`; CC-222, John's J245) its options are
+    the item's own: keyed `1` to `n` in the specification's order, each labelled with its title and described by
+    its description, every one enabled, the box's limit of nine digits being no limit of the bridge's; a tap on one
+    is answered as any option is (`api.writes`) and delivered as the editor's whole answer of that one choice
+    (`questionbridge.tapped`, `executors.direct`). Any other has no options, and the page's editor answers it."""
     if asked.direct:
         spec = asked.direct["spec"]
         questions = spec["questions"]
@@ -228,6 +236,9 @@ def shape_pi_ask(session: Session, asked: Asked, *, positron_hosts: tuple[str, .
         item = shape_native(session, asked.call_id, asked.asked_at, ask, questions[0].get("context"), [],
                             positron_hosts=positron_hosts, first_seen=first_seen, needs=None)
         item["direct"] = asked.direct
+        if one_tap(spec):  # one tap answers it, on its row and on its screen (CC-222; J245)
+            item["options"] = [option(str(number), one["title"], one.get("description"))
+                               for number, one in enumerate(questions[0]["options"], 1)]
         floor, rule = {
             "warden": ("protected", "warden-confirm"),
             "propose_goal_draft": ("risky", "goal-draft"),

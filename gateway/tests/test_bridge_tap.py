@@ -1,0 +1,476 @@
+"""One tap on a question of Pi's question bridge (CC-222; John's J245 of 2026-12-20, of pi-warden's "warden: allow
+this bash call?": "It should only need a click of "Allow once", on a button within the inbox list or the right-side
+entry."): which specifications carry their options as the item's own (`questionbridge.one_tap`, `shape.piask`), the
+answer call that takes a tap on one, from the row or from the screen (`api.writes._check_item`, `_check_bridge`), and
+its delivery through the bridge as the editor's whole answer of that one choice (`executors.direct.send`).
+
+The session's record is a list of Pi's own entries, chained as Pi chains them, and `pi-question-client` is answered
+as pi-ask-user's broker answers it (question.ts, `Pending.request`): `describe` with the specification, `submit`
+accepted, and the owner's result then written to the record as the owner writes it, ask_user's tool result and
+pi-warden's decision (`agent-inbox.decision.v1`). Nothing here types a key. Every word here is made up."""
+import dataclasses
+import json
+import uuid
+
+import pytest
+
+from agent_inbox import questionbridge as bridge
+from agent_inbox import questionowners
+from agent_inbox.api import writes
+from agent_inbox.api.app import build_app
+from agent_inbox.canonical import canonical_json
+from agent_inbox.clock import ts
+from agent_inbox.engine import Engine
+from agent_inbox.model import display_digest
+from agent_inbox.readers.pinative import Asked, judge
+from agent_inbox.readers.run import RunResult, TextResult
+from agent_inbox.shape.piask import native_id, shape_pi_ask
+from agent_inbox.store import get_item, put_item, txn
+from agent_inbox.vocab import GatewayError
+from tests.fakes import FakeSources
+from tests.helpers import CTX_NOW, client_for, enrol, make_ctx, run, settled, signed
+from tests.test_native_answer import Catalog
+from tests.test_piasks import PI, SID
+
+pytestmark = pytest.mark.usefixtures("no_waits")
+
+AT = "2026-11-30T02:10:00.000Z"
+PI_SESSION = "0d9c8b7a-6f5e-4d3c-8b2a-1f0e9d8c7b6a"  # Pi's own id of the session, which the binding names
+EPOCH, OPENING = "e" * 32, "0" * 31 + "1"
+ENTRY, CALL = "assistant1", "call_1"
+COMMAND = "printf x >> question_fixture"
+WARDEN_ASK = "warden: allow this bash call?"
+WARDEN_CONTEXT = "Why: fixture rule\n\nRemote decision expires after 5 minutes. Approval is not proof of execution."
+# agent-deck's row of the session, as the executor lists it afresh before it reads the record (`direct.live_record`)
+LISTED = {"id": SID, "title": PI.title, "group": PI.group, "tool": "pi", "status": "waiting",
+          "tmux_session": PI.tmux_session, "path": "/work", "last_activity_at": "2026-11-30T02:00:00Z",
+          "viewers": [], "profile": "default"}
+
+
+def flags(**over):
+    return {"allowMultiple": False, "allowFreeform": False, "allowComment": False, "allowSkip": False, **over}
+
+
+def question(words="Pick a sample", options=("Alpha", "Beta"), **over):
+    return {"question": words, "options": [{"title": title} for title in options], **flags(**over)}
+
+
+def spec_of(owner="ask_user", *questions, **more):
+    """A specification as the owner's broker describes it: ask_user's one question by default, and pi-warden's
+    question of a bash call for `warden`, with its review, the call as JSON."""
+    if owner == "warden":
+        review = json.dumps({"tool": "bash", "arguments": {"command": COMMAND},
+                             "policy": {"level": "confirm", "mode": "confirm", "dialogRule": True}}, indent=2)
+        return {"owner": "warden", "review": review, "questions": list(questions) or [
+            {**question(WARDEN_ASK, ("Allow once", "Deny")), "context": WARDEN_CONTEXT}], **more}
+    return {"owner": owner, "questions": list(questions) or [question()], **more}
+
+
+def reply(data):
+    """What `pi-question-client` prints, as the bridge reads it (`questionbridge.exchange`)."""
+    return RunResult(0, data, len(canonical_json(data)), bridge.digest(data), False)
+
+
+class Pane:
+    """A Pi session stopped in a call that the bridge opened: its record, and the client that reaches its broker.
+    `calls` are the ops asked of the client in their order, and `submitted` the answers of each submit."""
+
+    def __init__(self, owner="ask_user", spec=None):
+        self.owner, self.spec = owner, spec or spec_of(owner)
+        if owner == "warden":
+            call = {"type": "toolCall", "id": CALL, "name": "bash", "arguments": {"command": COMMAND}}
+        else:
+            one = self.spec["questions"][0]
+            arguments = {"question": one["question"], "options": one["options"], "allowFreeform": one["allowFreeform"]}
+            call = {"type": "toolCall", "id": CALL, "name": owner, "arguments": arguments}
+        self.bound = dict(v=1, host="hera", deck=SID, session=PI_SESSION, epoch=EPOCH, entry=ENTRY, call=CALL,
+                          owner=owner, opening=OPENING, revision=1, digest=bridge.digest(self.spec))
+        self.entries = [{"type": "session", "version": 3, "id": PI_SESSION, "timestamp": AT, "cwd": "/work"}]
+        self.add({"type": "custom", "customType": bridge.START, "data": {
+            "v": 1, "deck": SID, "session": PI_SESSION, "host": "hera", "epoch": EPOCH, "owners": [owner]}})
+        self.add({"type": "message", "message": {"role": "user", "content": "Go on."}})
+        self.add({"type": "message", "id": ENTRY, "message": {
+            "role": "assistant", "content": [{"type": "text", "text": "Let me ask."}, call], "stopReason": "toolUse",
+            "model": "m", "provider": "p"}})
+        self.add({"type": "custom", "customType": bridge.OPEN, "data": self.bound})
+        self.calls, self.submitted, self.keys = [], [], []
+
+    def add(self, entry):
+        """`entry` written to the record after the last, its parent, as Pi writes each."""
+        parent = next((one["id"] for one in reversed(self.entries) if one["type"] != "session"), None)
+        self.entries.append({"id": f"e{len(self.entries):07x}", "timestamp": AT, **entry, "parentId": parent})
+
+    def lines(self):
+        return [json.dumps(one).encode() for one in self.entries]
+
+    def direct(self):
+        return {"v": 1, "opening": bridge.digest(self.bound), "spec": self.spec, "textLimit": 4000,
+                "commentLimit": 500}
+
+    def reading(self):
+        """The record as the reader's round reads it, the bridge's opening seen and described
+        (`questionbridge.observe`) while the call stands."""
+        reading = judge(self.lines(), whole=True)
+        if reading.state != "pending" or reading.opening != self.bound:
+            return reading
+        asked = dataclasses.replace(reading.asked, direct=self.direct(), call_id="broker:" + bridge.digest(self.bound),
+                                    terminal_only=False)
+        return dataclasses.replace(reading, asked=asked)
+
+    async def run(self, argv, *, stdin=None, timeout=None, env=None, max_stdout=None):
+        if argv[1:] == ["list", "--json"]:
+            return reply([LISTED])
+        assert argv == ["pi-question-client"] and timeout == 12
+        message = json.loads(stdin)
+        assert message["binding"] == self.bound
+        self.calls.append(message["op"])
+        if message["op"] == "describe":
+            return reply({"state": "open", "binding": self.bound, "spec": self.spec, "remaining": None})
+        assert message["op"] == "submit" and set(message) == {"op", "binding", "attempt", "display", "answers"}
+        answers = message["answers"]
+        self.submitted.append(answers)
+        receipt = {"binding": self.bound, "attempt": message["attempt"], "display": message["display"],
+                   "response": bridge.digest(answers)}
+        self.add({"type": "custom", "customType": bridge.CLOSE, "data": {"binding": self.bound, "state": "accepted"}})
+        if self.owner == "warden":
+            outcome = ("allowed", "denied")[int(answers[0]["choices"][0]) - 1]
+            self.add({"type": "custom", "customType": questionowners.DECISION,
+                      "data": {"receipt": receipt, "outcome": outcome}})
+            self.add({"type": "message", "message": {"role": "toolResult", "toolCallId": CALL, "toolName": "bash",
+                                                     "isError": False, "content": [{"type": "text", "text": "x"}]}})
+        else:
+            self.add({"type": "message", "message": {"role": "toolResult", "toolCallId": CALL, "toolName": self.owner,
+                                                     "isError": False, **bridge.ask_result(self.spec, answers,
+                                                                                           receipt)}})
+        return reply({"state": "accepted", "attempt": message["attempt"]})
+
+    async def terminal(self, argv, *, timeout=None, env=None, quiet=False):
+        """tmux, which a bridge question never needs: a look is answered as of no pane, and a key fails the test."""
+        assert "send-keys" not in argv, argv
+        self.keys.append(argv)
+        return TextResult(1, "", False)
+
+    def result(self):
+        """The text of the call's result, as the model reads it; None before there is one."""
+        found = [one["message"] for one in self.entries if one.get("message", {}).get("role") == "toolResult"]
+        return found[0]["content"][0]["text"] if found else None
+
+
+class Reader:
+    """The reader as the executor and the engine ask it: the round's reading of the session, and the record read
+    now (`PiNative.record_now`)."""
+
+    def __init__(self, pane):
+        self.pane = pane
+
+    def readings(self):
+        return {SID: (self.pane.reading(), CTX_NOW)}
+
+    def failing(self):
+        return {}
+
+    def unread_sessions(self, now):
+        return []
+
+    async def record_now(self, session, seen=None, destination=None, *, require_held=False):
+        assert session.id == SID and destination is None and require_held
+        lines = self.pane.lines()
+        return judge(lines, whole=True), lines
+
+
+def item_id(pane):
+    return native_id(SID, "broker:" + bridge.digest(pane.bound))
+
+
+def bridged(tmp_path, owner="ask_user", spec=None, *, hosts=("hera",), warden_hosts=("hera",)):
+    """A context whose reader holds the session stopped in the bridge's question, its record and its broker
+    scripted, and whose engine has not ticked yet: `(ctx, pane)`."""
+    pane = Pane(owner, spec)
+    ctx = make_ctx(tmp_path / "state")
+    ctx.question_hosts, ctx.warden_question_hosts = frozenset(hosts), frozenset(warden_hosts)
+    ctx.catalog, ctx.pinative = Catalog(PI), Reader(pane)
+    ctx.run, ctx.run_text = pane.run, pane.terminal
+    ctx.sources = FakeSources(now=CTX_NOW, sessions={SID: PI}, hosts=ctx.catalog.hosts(), stewards={})
+    ctx.engine = Engine(ctx, ctx.sources)
+    ctx.holds.attach(ctx.engine)
+    with txn(ctx.db):  # the route that the reader's round chose for the call (`questionbridge.route`)
+        assert bridge.route(ctx.db, deck=SID, session=PI_SESSION, entry=ENTRY, call=CALL, enrolled=True,
+                            live=pane.bound, read_at=CTX_NOW) == "direct"
+    return ctx, pane
+
+
+def made(tmp_path, owner="ask_user", spec=None, **hosts):
+    """A context whose engine has made the item of the bridge's question (`bridged`): `(ctx, pane, item)`.
+    `ctx.device` is an enrolled device."""
+    ctx, pane = bridged(tmp_path, owner, spec, **hosts)
+    run(ctx.engine.tick())
+    ctx.device = enrol(ctx)
+    return ctx, pane, get_item(ctx.db, item_id(pane))
+
+
+def post(ctx, item, body):
+    async def go():
+        async with client_for(build_app(ctx)) as client:
+            got = await signed(client, "POST", f"/v1/items/{item['id']}/answer", body=json.dumps(body).encode(),
+                               keyid=ctx.device + ".sig", scalar=1, created=int(ctx.clock.now()))
+            return got.status, await got.json()
+    return run(go())
+
+
+def tap(ctx, item, key, *, path="screen", hold_ms=3000, outbox=False, **over):
+    """A tap on the option `key` of `item`, as the page sends one from a row's button or the screen's answer bar
+    (C3.3), and, where it is taken, its hold let fall due and the answer carried: `(status, body)`."""
+    ctx.answer_id = str(uuid.uuid4())
+    body = {"answer_id": ctx.answer_id, "choice": key, "condition": None, "display_digest": item["display_digest"],
+            "given_at": ts(ctx.clock.now()), "hold_ms": hold_ms, "outbox": outbox, "path": path, **over}
+    status, said = post(ctx, item, body)
+    if status == 202:
+        async def due():
+            ctx.clock.advance(hold_ms / 1000 + 1)
+            await ctx.holds.tick(ctx.clock.now())
+            return await settled(ctx, ctx.device, ctx.answer_id)
+        said["settled"] = run(due())
+    return status, said
+
+
+def whole(ctx, item, answers, *, hold_ms=3000, path="screen"):
+    """The editor's whole answer of `item`, as the page served now sends it for every bridge question (C3.3's
+    `form` with its `opening`), its hold let fall due: `(status, body)`."""
+    ctx.answer_id = str(uuid.uuid4())
+    body = {"answer_id": ctx.answer_id, "choice": None, "condition": None, "display_digest": item["display_digest"],
+            "given_at": ts(ctx.clock.now()), "hold_ms": hold_ms, "outbox": False, "path": path,
+            "form": {"v": 1, "opening": item["direct"]["opening"], "answers": answers}}
+    status, said = post(ctx, item, body)
+    if status == 202:
+        async def due():
+            ctx.clock.advance(hold_ms / 1000 + 1)
+            await ctx.holds.tick(ctx.clock.now())
+            return await settled(ctx, ctx.device, ctx.answer_id)
+        said["settled"] = run(due())
+    return status, said
+
+
+def native_records(ctx):
+    return [json.loads(row["body"]) for row in ctx.db.execute(
+        "SELECT body FROM audit WHERE op = 'native-answer' ORDER BY seq")]
+
+
+# Which specifications one tap answers, and the options that their items carry.
+
+def shaped(spec):
+    """The item that the shaper makes of the bridge's question `spec`, as the reader's round hands it over."""
+    direct = {"v": 1, "opening": "a" * 64, "spec": spec, "textLimit": 4000, "commentLimit": 500}
+    asked = Asked("broker:" + "a" * 64, None, "Review in Pi", None, (), direct=direct)
+    return shape_pi_ask(PI, asked, positron_hosts=(), first_seen=CTX_NOW)
+
+
+def test_a_question_of_one_choice_carries_its_options_keyed_in_order_labelled_by_their_titles_all_enabled():
+    spec = spec_of("ask_user", {"question": "Pick a sample", "context": "Two would do.", "options": [
+        {"title": "Alpha", "description": "The first."}, {"title": "Beta"}], **flags()})
+    assert bridge.one_tap(spec)
+    item = shaped(spec)
+    assert item["options"] == [
+        {"key": "1", "label": "Alpha", "description": "The first.", "recommended": False, "enabled": True,
+         "disabled_reason": None},
+        {"key": "2", "label": "Beta", "description": None, "recommended": False, "enabled": True,
+         "disabled_reason": None}]
+    assert (item["ask"], item["context"], item["select"], item["marks"]["needs_pane"]) == (
+        "Pick a sample", "Two would do.", None, None)
+    assert "options_via" not in item and item["direct"]["spec"] == spec and item["risk"]["level"] == "routine"
+    assert item["escapes"]["reply"]["enabled"] is False and item["escapes"]["chat"]["enabled"] is False
+
+
+def test_pi_wardens_question_carries_allow_once_and_deny_and_stays_protected():
+    item = shaped(spec_of("warden"))
+    assert [(one["key"], one["label"], one["enabled"]) for one in item["options"]] == [
+        ("1", "Allow once", True), ("2", "Deny", True)]
+    assert (item["ask"], item["risk"]["level"], item["risk"]["rule"]) == (WARDEN_ASK, "protected", "warden-confirm")
+
+
+def test_every_option_is_enabled_past_the_ninth_since_the_bridge_takes_no_digit():
+    spec = spec_of("ask_user", question("Pick one", [f"Choice {n}" for n in range(1, 13)]))
+    item = shaped(spec)
+    assert [one["key"] for one in item["options"]] == [str(n) for n in range(1, 13)]
+    assert all(one["enabled"] and one["disabled_reason"] is None for one in item["options"])
+    assert [one["label"] for one in item["options"]] == [f"Choice {n}" for n in range(1, 13)]
+
+
+def test_a_single_option_is_one_tap_too():
+    assert [one["label"] for one in shaped(spec_of("ask_user", question("Go on?", ["Go"])))["options"]] == ["Go"]
+
+
+OTHER_SHAPES = {
+    "two questions": spec_of("ask_user", question(), question("Pick another", ("Gamma", "Delta"))),
+    "several choices": spec_of("ask_user", question(allowMultiple=True)),
+    "typed words": spec_of("ask_user", question(allowFreeform=True)),
+    "typed words alone": spec_of("ask_user", question(options=(), allowFreeform=True)),
+    "a note": spec_of("ask_user", question(allowComment=True)),
+    "a skip": spec_of("ask_user", question(allowSkip=True), question("Pick another", ("Gamma", "Delta"))),
+    "a goal draft's two questions": spec_of("propose_goal_draft", question("Confirm the draft?", (
+        "Confirm", "Continue chatting", "Discard draft")), question("Auditor?", ("Enabled", "Disabled")),
+        review="{}"),
+}
+
+
+@pytest.mark.parametrize("spec", OTHER_SHAPES.values(), ids=OTHER_SHAPES.keys())
+def test_a_question_of_any_other_shape_carries_no_options_and_keeps_the_editor(spec):
+    assert not bridge.one_tap(spec)
+    item = shaped(spec)
+    assert item["options"] == [] and item["direct"]["spec"] == spec and item["marks"]["needs_pane"] is None
+
+
+def test_the_shapes_held_are_the_brief_list_and_none_is_missed():
+    assert set(OTHER_SHAPES) >= {"two questions", "several choices", "typed words", "a note", "a skip"}
+    for flag in bridge.FLAGS:
+        assert not bridge.one_tap(spec_of("ask_user", question(**{flag: True})))
+    assert bridge.tapped({"opening": "b" * 64}, "2") == {"v": 1, "opening": "b" * 64, "answers": [{"choices": ["2"]}]}
+
+
+# A tap, from the row and from the screen, delivered through the bridge.
+
+@pytest.mark.parametrize("key, title", [("1", "Alpha"), ("2", "Beta")])
+def test_a_tap_answers_the_question_through_the_bridge_as_the_editors_answer_of_that_one_choice(tmp_path, key,
+                                                                                              title):
+    # The row's option button and the screen's answer bar both send `screen` (web/src/core/stream/rowWrites.ts,
+    # `answer`; web/src/core/item/screenModel.ts, `tapOption`): one request for both, which the gateway takes alike.
+    ctx, pane, item = made(tmp_path)
+    assert item["state"] == "open" and [one["label"] for one in item["options"]] == ["Alpha", "Beta"]
+    status, said = tap(ctx, item, key)
+    assert status == 202 and said["receipt"]["state"] == "held"
+    assert said["settled"]["state"] == "recorded"
+    assert pane.submitted == [[{"choices": [key]}]] and pane.calls == ["describe", "submit"]
+    assert pane.result() == f"User answered: {title}" and pane.keys == []
+    stored = get_item(ctx.db, item["id"])
+    assert (stored["state"], stored["stream"], stored["answer"]["choice"], stored["answer"]["by"]) == (
+        "answered", None, key, "app")
+    assert stored["reason"]["text"].startswith(f"Answered {key}")
+    assert [(one["device_id"], one["status"]) for one in native_records(ctx)] == [
+        (ctx.device, "calling"), (ctx.device, "answered")]
+
+
+def test_pi_wardens_allow_once_is_one_tap_from_the_row_or_the_screen(tmp_path):
+    ctx, pane, item = made(tmp_path, "warden")
+    assert (item["risk"]["level"], [one["label"] for one in item["options"]]) == ("protected", ["Allow once", "Deny"])
+    status, said = tap(ctx, item, "1")
+    assert status == 202 and said["settled"]["state"] == "recorded"
+    assert pane.submitted == [[{"choices": ["1"]}]] and pane.keys == []
+    decision, = [one["data"] for one in pane.entries if one.get("customType") == questionowners.DECISION]
+    assert decision["outcome"] == "allowed" and decision["receipt"]["binding"] == pane.bound
+    assert get_item(ctx.db, item["id"])["state"] == "answered"
+
+
+def test_pi_wardens_deny_is_one_tap_too_and_the_screens_armed_key_is_taken(tmp_path):
+    # On the screen a key arms a protected option and Return sends it, by the path `keyboard`
+    # (web/src/core/item/screenModel.ts, `key`): a deliberate act of his as the tap is, and no swipe.
+    ctx, pane, item = made(tmp_path, "warden")
+    status, said = tap(ctx, item, "2", path="keyboard")
+    assert status == 202 and said["settled"]["state"] == "recorded"
+    assert pane.submitted == [[{"choices": ["2"]}]]
+    assert [one["data"]["outcome"] for one in pane.entries if one.get("customType") == questionowners.DECISION] == [
+        "denied"]
+
+
+@pytest.mark.parametrize("hold_ms", [1000, 2000])
+def test_a_warden_answer_at_a_hold_under_three_seconds_goes_through_at_his_own_setting(tmp_path, hold_ms):
+    # John's hold is 0 to 5 s, doubled at his word (web/src/core/item/hold.ts): the 3 s floor is gone, for a tap and
+    # for the editor's whole answer alike.
+    ctx, pane, item = made(tmp_path / "tap", "warden")
+    assert tap(ctx, item, "1", hold_ms=hold_ms)[1]["settled"]["state"] == "recorded"
+    ctx, pane, item = made(tmp_path / "whole", "warden")
+    status, said = whole(ctx, item, [{"choices": ["1"]}], hold_ms=hold_ms)
+    assert status == 202 and said["settled"]["state"] == "recorded" and pane.submitted == [[{"choices": ["1"]}]]
+
+
+REFUSED = {
+    "an answer from the outbox": dict(outbox=True),
+    "an answer by a swipe": dict(path="swipe"),
+    "a hold of 0": dict(hold_ms=0),
+}
+
+
+@pytest.mark.parametrize("over", REFUSED.values(), ids=REFUSED.keys())
+def test_wardens_interlock_refuses_what_it_did_and_nothing_is_sent(tmp_path, over):
+    ctx, pane, item = made(tmp_path, "warden")
+    status, said = tap(ctx, item, "1", **over)
+    assert (status, said["error"]["code"]) == (422, "needs_pane")
+    assert pane.calls == [] and pane.submitted == [] and get_item(ctx.db, item["id"])["state"] == "open"
+
+
+def test_wardens_interlock_refuses_a_host_that_is_no_warden_host(tmp_path):
+    ctx, pane, item = made(tmp_path, "warden", warden_hosts=())
+    assert item["state"] == "open"
+    status, said = tap(ctx, item, "1")
+    assert (status, said["error"]["code"]) == (422, "needs_pane") and pane.calls == []
+
+
+@pytest.mark.parametrize("level", ["routine", "risky"])
+def test_wardens_interlock_refuses_a_level_other_than_protected(tmp_path, level):
+    ctx, pane, item = made(tmp_path, "warden")
+    with txn(ctx.db):
+        lowered = put_item(ctx.db, {**item, "risk": {**item["risk"], "level": level}}, ctx.clock.now(), ctx.tag_key)
+    status, said = tap(ctx, lowered, "1")
+    assert (status, said["error"]["code"]) == (422, "needs_pane") and pane.calls == []
+
+
+def test_every_bridge_answer_keeps_its_host_and_a_hold_of_more_than_zero(tmp_path):
+    ctx, pane, item = made(tmp_path / "hold")
+    assert tap(ctx, item, "1", hold_ms=0)[1]["error"]["code"] == "needs_pane"
+    ctx, pane, item = made(tmp_path / "host", hosts=())
+    assert tap(ctx, item, "1")[1]["error"]["code"] == "needs_pane"
+    assert pane.calls == []
+
+
+@pytest.mark.parametrize("owner", ["ask_user", "warden"])
+def test_an_answer_with_no_hold_as_a_notifications_is_refused_by_the_bridges_check(tmp_path, owner):
+    # A notification's answer (api.ha) has no hold, and no notification offers a `page:` item's options (compose's
+    # _row); still the check that it meets (writes._check_item) refuses one as it refuses a hold of 0.
+    ctx, pane, item = made(tmp_path, owner)
+    given = {"choice": "1", "condition": None, "display_digest": item["display_digest"], "path": "notification",
+             "outbox": False}
+    with pytest.raises(GatewayError) as refused:
+        writes._check_item(ctx, get_item(ctx.db, item["id"]), given, None, None, ctx.clock.now())
+    assert refused.value.code == "needs_pane" and pane.calls == []
+
+
+def test_a_routine_bridge_question_takes_a_swipe_and_the_outbox_as_any_routine_question_does(tmp_path):
+    ctx, pane, item = made(tmp_path / "swipe")
+    assert tap(ctx, item, "2", path="swipe")[1]["settled"]["state"] == "recorded"
+    ctx, pane, item = made(tmp_path / "outbox")
+    assert tap(ctx, item, "2", outbox=True)[1]["settled"]["state"] == "recorded"
+
+
+def test_the_choice_is_checked_as_any_options_is(tmp_path):
+    ctx, pane, item = made(tmp_path)
+    assert tap(ctx, item, "3")[1]["error"]["code"] == "invalid_choice"
+    assert tap(ctx, item, "1", display_digest="0" * 64)[1]["error"]["code"] == "item_changed"
+    assert tap(ctx, item, None, choices=["1", "2"])[1]["error"]["code"] == "malformed"
+    assert tap(ctx, item, "1", condition="Only this once.")[1]["error"]["code"] == "condition_not_allowed"
+    assert pane.calls == []
+
+
+def test_a_bridge_question_of_another_shape_still_refuses_an_option_as_a_page_from_before(tmp_path):
+    spec = spec_of("ask_user", question(allowFreeform=True))
+    ctx, pane, item = made(tmp_path, spec=spec)
+    assert item["options"] == []
+    assert tap(ctx, item, "1")[1]["error"]["code"] == "page_outdated" and pane.calls == []
+    status, said = whole(ctx, item, [{"text": "Something else"}])
+    assert status == 202 and said["settled"]["state"] == "recorded" and pane.submitted == [[{"text": "Something else"}]]
+
+
+# Old and new together: the page served now draws the editor for every bridge question and sends its whole answer.
+
+def test_the_editors_whole_answer_still_answers_a_question_that_one_tap_answers(tmp_path):
+    ctx, pane, item = made(tmp_path)
+    assert item["options"] and item["display_digest"] == display_digest(item)
+    status, said = whole(ctx, item, [{"choices": ["2"]}])
+    assert status == 202 and said["settled"]["state"] == "recorded"
+    assert pane.submitted == [[{"choices": ["2"]}]] and pane.result() == "User answered: Beta"
+
+
+def test_a_tap_and_the_editors_answer_of_one_choice_deliver_the_same_answers(tmp_path):
+    tapped_ctx, tapped, item = made(tmp_path / "tap")
+    tap(tapped_ctx, item, "2")
+    whole_ctx, edited, item = made(tmp_path / "whole")
+    whole(whole_ctx, item, [{"choices": ["2"]}])
+    assert tapped.submitted == edited.submitted == [[{"choices": ["2"]}]]
+    assert tapped.result() == edited.result() == "User answered: Beta"

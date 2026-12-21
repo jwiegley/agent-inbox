@@ -126,7 +126,7 @@ def client_for(app: web.Application) -> TestClient:
 _NAMES_A_WRITE = {
     "POST": re.compile(r"/v1/(?:items/read|items/[^/]+/(?:more|drop|read|chat)|chats|chats/[^/]+/done|"
                        r"stewards/[^/]+/digest|decisions/[^/]+/[^/]+/undo|router/approve|push/test|"
-                       r"settings/auto-approve)"),
+                       r"settings/auto-approve(?:-protected)?)"),
     "PUT": re.compile(r"/v1/push/subscription"),
     "DELETE": re.compile(r"/v1/(?:holds/[^/]+|push/subscription)")}
 

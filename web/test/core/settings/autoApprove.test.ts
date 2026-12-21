@@ -8,11 +8,12 @@
 //
 // Every character outside ASCII is written as its escape.
 import { describe, expect, it } from "vitest";
-import { AutoApproveModel, autoApproveDrawn, saidAtOpening } from "../../../src/core/settings/autoApprove";
+import { AutoApproveModel, autoApproveDrawn, autoApproveProtectedDrawn, saidAtOpening } from "../../../src/core/settings/autoApprove";
+import type { SettingKey } from "../../../src/core/settings/autoApprove";
 import * as L from "../../../src/core/lines";
 import type { AutoApprove } from "../../../src/core/wire/settings";
 import { settle } from "../../support/clock";
-import { AUTO_APPROVE_PATH, FakeGatewaySettings, MALFORMED, SETTINGS_PATH } from "../../support/gatewaySettings";
+import { AUTO_APPROVE_PATH, FakeGatewaySettings, MALFORMED, PROTECTED_PATH, SETTINGS_PATH } from "../../support/gatewaySettings";
 import { T0 } from "../../support/keys";
 import { A_WRITE_ID } from "../../support/scriptedFetch";
 import { DEVICE, bench, bodiesTo, gate, live, sentTo } from "../../support/session";
@@ -21,13 +22,14 @@ import type { Bench } from "../../support/session";
 const OFF: AutoApprove = { enabled: false, changed_at: null, changed_by: null };
 const OFFLINE = "Offline \u00B7 last synced 22:20";
 
-// A page of the device, hera heard, with the model of its pairing; `hera` is the gateway it talks to, a new one unless given.
-async function page(hera: FakeGatewaySettings = new FakeGatewaySettings(() => T0 + 1_000)): Promise<{ b: Bench; hera: FakeGatewaySettings; model: AutoApproveModel; faults: unknown[] }> {
+// A page of the device, hera heard, with the model of its pairing; `hera` is the gateway it talks to, a new one unless given; `key` the setting
+// that the model holds, Auto-approve unless it is named.
+async function page(hera: FakeGatewaySettings = new FakeGatewaySettings(() => T0 + 1_000), key?: SettingKey): Promise<{ b: Bench; hera: FakeGatewaySettings; model: AutoApproveModel; faults: unknown[] }> {
   const b = await bench();
   await live(b);
   hera.on(b.f, DEVICE);
   const faults: unknown[] = [];
-  const model = new AutoApproveModel({ call: (endpoint) => b.session.flow.call(endpoint), offlineLine: () => OFFLINE, onFault: (error) => void faults.push(error) });
+  const model = new AutoApproveModel({ call: (endpoint) => b.session.flow.call(endpoint), offlineLine: () => OFFLINE, onFault: (error) => void faults.push(error), key });
   return { b, hera, model, faults };
 }
 
@@ -206,5 +208,107 @@ describe("what the box draws", () => {
   it("isNamedAsJohnNamedIt", () => {
     expect(L.autoApprove).toBe("Auto-approve");
     expect(L.autoApproveSays).toBe("Approves a session's plain approve-or-not and authorize-or-not questions for you. Protected ones still come to you, and each approval is listed under Read.");
+  });
+});
+
+// Auto-approve's second box, "Auto-allow even for risky operations" (John's J247 of 2026-12-20; CC-222): a setting of
+// hera's beside Auto-approve, held by a model of the same kind under its own key, whose write is a call of its own.
+describe("Auto-approve's second box, as Settings holds it", () => {
+  const ON: AutoApprove = { enabled: true, changed_at: "2026-11-07T22:20:06.000Z", changed_by: DEVICE };
+
+  it("itsPressAsksHeraByItsOwnCallAndTakesItsOwnSettingOfHerAnswer", async () => {
+    const { b, hera, model } = await page(undefined, "auto_approve_protected");
+    model.heard(hera.healthProtected());
+    expect(model.known.get()).toEqual(OFF);
+    await model.set(true);
+    expect([model.known.get(), model.busy.get(), model.line.get(), hera.autoApproveProtected, hera.autoApprove]).toEqual([ON, false, null, ON, OFF]);
+    expect([bodiesTo(b.f, PROTECTED_PATH).map((body) => body.enabled), sentTo(b.f, "POST", AUTO_APPROVE_PATH)]).toEqual([[true], []]);
+    await model.set(false);
+    const ids = bodiesTo(b.f, PROTECTED_PATH).map((body) => body.write_id);
+    expect([model.known.get()?.enabled, hera.autoApproveProtected.enabled, new Set(ids).size]).toEqual([false, false, 2]);
+  });
+
+  it("settingsShownReadsItsOwnSettingAndHerRefusalIsSaidBesideItsBox", async () => {
+    const { b, hera, model } = await page(undefined, "auto_approve_protected");
+    model.heard(hera.healthProtected());
+    hera.autoApproveProtected = { enabled: true, changed_at: "2026-11-07T22:20:07.000Z", changed_by: "0f0e0d0c0b0a" };
+    await model.open();
+    expect([asked(b), model.known.get()]).toEqual([["GET " + SETTINGS_PATH], hera.autoApproveProtected]);
+    b.f.on("POST", PROTECTED_PATH, { status: 400, json: { error: { code: "malformed", reason: MALFORMED, args: {}, retry_after_s: null } } });
+    await model.set(false);
+    expect([model.known.get(), model.busy.get(), model.line.get()]).toEqual([hera.autoApproveProtected, false, MALFORMED]);
+  });
+
+  // Settings asks hera once as it shows: Auto-approve's model hands every answer it takes on, its read's and its write's, each with both settings.
+  it("autoApprovesAnswersAreHandedOnSoThatOneReadServesBoth", async () => {
+    const hera = new FakeGatewaySettings(() => T0 + 1_000);
+    const b = await bench();
+    await live(b);
+    hera.on(b.f, DEVICE);
+    const second = new AutoApproveModel({ call: (endpoint) => b.session.flow.call(endpoint), offlineLine: () => OFFLINE, key: "auto_approve_protected" });
+    const handed: unknown[] = [];
+    const first = new AutoApproveModel({ call: (endpoint) => b.session.flow.call(endpoint), offlineLine: () => OFFLINE,
+      handOn: (settings) => { handed.push(settings); second.heard(settings.auto_approve_protected); } });
+    first.heard(hera.health());
+    second.heard(hera.healthProtected());
+    hera.autoApproveProtected = { enabled: true, changed_at: "2026-11-07T22:20:07.000Z", changed_by: "0f0e0d0c0b0a" };
+    await first.open();
+    expect([asked(b), second.known.get(), handed]).toEqual([["GET " + SETTINGS_PATH], hera.autoApproveProtected, [hera.settings()]]);
+    await first.set(true);
+    expect([handed.length, handed.at(-1), second.known.get()]).toEqual([2, hera.settings(), hera.autoApproveProtected]);
+    // A refusal, and an answer that is not hera's, hands nothing on.
+    b.f.on("POST", AUTO_APPROVE_PATH, { fail: true });
+    await first.set(false);
+    expect(handed).toHaveLength(2);
+  });
+
+  // A gateway before CC-222 never says it has the box, and is asked nothing of it; a read whose answer says nothing of it changes nothing, and
+  // an answer to its write that says nothing of it is followed by a read.
+  it("aGatewayBeforeItIsAskedNothingAndAnAnswerWithoutItChangesNothing", async () => {
+    const { b, hera, model } = await page(undefined, "auto_approve_protected");
+    model.heard(null);
+    await model.open();
+    await model.set(true);
+    expect([model.known.get(), model.busy.get(), model.line.get(), asked(b)]).toEqual([null, false, null, []]);
+    model.heard(OFF);
+    b.f.on("GET", SETTINGS_PATH, { status: 200, json: { auto_approve: ON } });
+    await model.open();
+    expect(model.known.get()).toEqual(OFF);
+    b.f.on("POST", PROTECTED_PATH, { status: 200, json: { auto_approve: hera.health() } });
+    await model.set(true);
+    expect([asked(b).slice(-2), model.known.get(), model.line.get()]).toEqual([["POST " + PROTECTED_PATH, "GET " + SETTINGS_PATH], OFF, null]);
+  });
+});
+
+describe("what the second box draws", () => {
+  const ON: AutoApprove = { enabled: true, changed_at: "2026-11-07T22:20:06.000Z", changed_by: DEVICE };
+  type Shown = Parameters<typeof autoApproveDrawn>[0];
+  const first = (over: Partial<Shown> = {}) => autoApproveDrawn({ known: ON, atOpening: true, busy: false, line: null, heard: true, offlineLine: OFFLINE, ...over });
+  const below = (over: Partial<Shown> = {}, above: Partial<Shown> = {}) =>
+    autoApproveProtectedDrawn({ known: OFF, atOpening: true, busy: false, line: null, heard: true, offlineLine: OFFLINE, ...over, first: first(above) });
+
+  it("isDrawnByAutoApprovesRulesAndIsDisabledWhileHeraHasAutoApproveOff", () => {
+    expect(below()).toEqual({ checked: false, disabled: false, busy: false, line: null, attention: false });
+    expect(below({ known: ON })).toEqual({ checked: true, disabled: false, busy: false, line: null, attention: false });
+    // Auto-approve off: as she has it, and no press, since it is in force only while Auto-approve is on.
+    expect(below({}, { known: OFF })).toEqual({ checked: false, disabled: true, busy: false, line: null, attention: false });
+    expect(below({ known: ON }, { known: OFF })).toEqual({ checked: true, disabled: true, busy: false, line: null, attention: false });
+    // The same busy state, line and attention as Auto-approve's box.
+    expect(below({ heard: false }, { heard: false })).toEqual({ checked: false, disabled: true, busy: false, line: OFFLINE, attention: false });
+    expect(below({ busy: true })).toEqual({ checked: false, disabled: true, busy: true, line: null, attention: false });
+    expect(below({ line: "Not sent." })).toEqual({ checked: false, disabled: false, busy: false, line: "Not sent.", attention: true });
+    expect(below({ line: "Not sent." }, { known: OFF })).toEqual({ checked: false, disabled: true, busy: false, line: "Not sent.", attention: true });
+  });
+
+  it("isNothingUntilHeraHasSaidSheHasItNorInAShowingThatBeganWithoutItNorWithoutAutoApprovesBox", () => {
+    for (const over of [{ known: null }, { atOpening: false }, { known: null, heard: false }]) expect(below(over)).toBeNull();
+    expect(autoApproveProtectedDrawn({ known: ON, atOpening: true, busy: false, line: null, heard: true, offlineLine: OFFLINE, first: null })).toBeNull();
+    expect(autoApproveProtectedDrawn({ known: ON, atOpening: true, busy: false, line: null, heard: true, offlineLine: OFFLINE, first: first({ atOpening: false }) })).toBeNull();
+  });
+
+  it("isNamedAsJohnNamedIt", () => {
+    expect(L.autoApproveProtected).toBe("Auto-allow even for risky operations");
+    expect(L.autoApproveSaysBeside).toBe("Approves a session's plain approve-or-not and authorize-or-not questions for you. "
+      + "Protected ones still come to you unless the box below is checked, and each approval is listed under Read.");
   });
 });

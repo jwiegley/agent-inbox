@@ -114,12 +114,13 @@ def test_the_setting_is_off_until_a_device_sets_it_and_then_says_who_and_when(tm
     ctx = make_ctx(tmp_path)
     ctx.device = enrol(ctx)
     assert settings.auto_approve(ctx.db) == OFF and not settings.auto_approve_on(ctx.db)
-    assert call(ctx, "GET", "/v1/settings") == (200, {"auto_approve": OFF})
+    assert call(ctx, "GET", "/v1/settings") == (200, {"auto_approve": OFF, "auto_approve_protected": OFF})
     write_id = str(uuid.uuid4())
     status, body = call(ctx, "POST", "/v1/settings/auto-approve", {"enabled": True, "write_id": write_id})
     on = {"enabled": True, "changed_at": ts(ctx.clock.now()), "changed_by": ctx.device}
-    assert (status, body) == (200, {"auto_approve": on})
-    assert call(ctx, "GET", "/v1/settings") == (200, {"auto_approve": on}) and settings.auto_approve_on(ctx.db)
+    assert (status, body) == (200, {"auto_approve": on, "auto_approve_protected": OFF})  # the read's body: both (CC-222)
+    assert call(ctx, "GET", "/v1/settings") == (200, {"auto_approve": on, "auto_approve_protected": OFF})
+    assert settings.auto_approve_on(ctx.db)
     (record,) = records(ctx, "auto-approve-set")
     assert {key: record[key] for key in ("device_id", "write_id", "verdict", "enabled")} == {
         "device_id": ctx.device, "write_id": write_id, "verdict": "accepted", "enabled": True}
@@ -173,7 +174,7 @@ def test_health_says_the_setting_so_that_every_page_hears_a_change(tmp_path):
     ctx = make_ctx(tmp_path)
     health = Health(ctx)
     before = health.snapshot(CTX_NOW)
-    assert before["auto_approve"] == OFF and list(before)[-3:] == ["auto_approve", "web", "proxy"]
+    assert before["auto_approve"] == OFF and list(before)[-4:] == ["auto_approve", "auto_approve_protected", "web", "proxy"]
     switch(ctx, True)
     after = health.snapshot(CTX_NOW)
     assert after["auto_approve"]["enabled"] is True
@@ -212,7 +213,7 @@ def test_a_set_sends_the_health_frame_to_every_open_stream_the_setting_devices_o
                 assert [said(frame) for frame in await frames(stream, 1)] == [on]
             got = await signed(client, "GET", "/v1/settings", keyid=ctx.device + ".sig", scalar=1,
                                created=int(ctx.clock.now()))
-            assert await got.json() == {"auto_approve": on}
+            assert await got.json() == {"auto_approve": on, "auto_approve_protected": OFF}
     run(go())
 
 

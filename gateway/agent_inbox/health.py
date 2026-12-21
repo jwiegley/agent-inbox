@@ -585,8 +585,9 @@ class Health:
         state, the catalog's as it stands, and its rows of the stream; the write switches; the router copy as its
         guard reports it (`CopyGuard.status`); the notifier as it reports itself (`Notifier.health`), off where the
         context has none; the executors' writes in hand; the latest reconciliation,
-        null before the first; Auto-approve as the store holds it (`settings.auto_approve`; C8.22), one read by
-        the store's key, so that every page hears a change of it by its next health frame; and, last, the web
+        null before the first; Auto-approve as the store holds it (`settings.auto_approve`; C8.22), and its second
+        box (`settings.auto_approve_protected`; CC-222), each one read by the store's key, so that every page hears a
+        change of either by its next health frame; and, last, the web
         mode's two, `web`, the bundle served and its origin (`_web`), and
         `proxy`, whether every request came with its forwarded address (`_proxy`).
         It is read for every sync and every round of each stream, so what it reads of the store is index-backed
@@ -619,6 +620,7 @@ class Health:
             "executors": _executors(db) if self._executors is None else dict(self._executors),
             "reconciliation": self._reconciliation,
             "auto_approve": settings.auto_approve(db),
+            "auto_approve_protected": settings.auto_approve_protected(db),
             "web": _web(self.ctx),
             "proxy": _proxy(self.ctx),
         }

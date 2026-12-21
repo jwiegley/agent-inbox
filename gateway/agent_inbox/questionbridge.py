@@ -22,6 +22,7 @@ LIMIT = 256 * 1024
 _HEX = re.compile('[0-9a-f]{32}')
 _HASH = re.compile('[0-9a-f]{64}')
 _FIELDS = {'v', 'host', 'deck', 'session', 'epoch', 'entry', 'call', 'owner', 'opening', 'revision', 'digest'}
+FLAGS = ('allowMultiple', 'allowFreeform', 'allowComment', 'allowSkip')  # what a question takes beyond one choice
 
 
 def digest(value: object) -> str:
@@ -65,7 +66,7 @@ def check_spec(bound: dict, spec: dict) -> None:
             or not 1 <= len(spec['questions']) <= 4
             or ('heading' in spec and not _visible(spec['heading'], 65536))):
         raise ValueError('invalid specification')
-    flags = {'allowMultiple', 'allowFreeform', 'allowComment', 'allowSkip'}
+    flags = set(FLAGS)
     count = len(spec['questions'])
     for q in spec['questions']:
         if (not isinstance(q, dict) or set(q) - flags - {'question', 'context', 'options'}
@@ -119,6 +120,20 @@ def resolve(spec: dict, answers: list) -> list[dict]:
     if not isinstance(answers, list) or len(answers) != len(spec['questions']):
         raise ValueError('incomplete')
     return [_resolved(q, a) for q, a in zip(spec['questions'], answers)]
+
+
+def one_tap(spec: dict) -> bool:
+    """Whether one tap answers `spec` (CC-222; John's J245): it asks one question, which has at least one option
+    and takes one of them and nothing else, no typed words, note or skip. Its item carries those options as its
+    own (`shape.piask.shape_pi_ask`), and a tap on one is the answer that `tapped` makes of it."""
+    questions = spec['questions']
+    return len(questions) == 1 and bool(questions[0]['options']) and not any(questions[0][f] for f in FLAGS)
+
+
+def tapped(direct: dict, key: str) -> dict:
+    """What a tap on the option `key` of a question that one tap answers (`one_tap`) gives the bridge: the
+    editor's whole answer (C3.3's `form` with its `opening`) of that one choice, which `resolve` then checks."""
+    return {'v': 1, 'opening': direct['opening'], 'answers': [{'choices': [key]}]}
 
 
 def _summary(answer: dict) -> str:

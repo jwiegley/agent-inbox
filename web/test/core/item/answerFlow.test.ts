@@ -55,6 +55,8 @@ import { from, item, manifest } from "../../support/pages";
 import { ORIGIN, ScriptedFetch } from "../../support/scriptedFetch";
 import type { Answer as Scripted } from "../../support/scriptedFetch";
 import { DEVICE, answerOf, deletes, gate, holdOf, refuses, show, until } from "../../support/session";
+import { wholeOf } from "../../support/session";
+import { BRIDGE_ID, bridgeItem, WARDEN } from "../../support/bridge";
 
 const STREAM = manifest("stream-basic"), DIALOGS = manifest("dialog-basic"), DECLARED = manifest("declared-basic"), FLEET = manifest("fleet-basic");
 
@@ -3865,5 +3867,85 @@ describe("a walk of a task list's review that stopped", () => {
     const { w, id } = await walked();
     w.flow.itemsChanged([stoppedItem(id, "later_code", "Refused: something a later gateway says")], null);
     expect([w.flow.strip.get(), sending(w)]).toEqual([outcome(w, "Refused: something a later gateway says", POLL), []]);
+  });
+});
+
+// A tap on a row's option of a question of Pi's question bridge that one tap answers (CC-222; John's J245 of 2026-12-20:
+// "It should only need a click of "Allow once", on a button within the inbox list"). The row's copy, as every event and
+// every list read serves it, lacks the bridge's block, which the display digest covers: the flow reads the item whole
+// first, and answers that copy, by the ordinary answer of one option, where it is the version the row drew.
+describe("a question of Pi's question bridge, answered from its row", () => {
+  const BRIDGE_ANSWER = answerOf(BRIDGE_ID);
+  let w: World;
+  beforeEach(async () => {
+    w = await world();
+  });
+
+  // The item whole, as `GET /v1/items/<id>` serves it, under its own digest; and the row's copy of it, as an event serves it.
+  async function served(): Promise<{ whole: Item; row: Item }> {
+    const whole = bridgeItem(WARDEN, "protected");
+    whole.display_digest = (await digestOfItem(whole))!;
+    const row: Item = { ...whole, context: null };
+    delete row.direct;
+    return { whole, row };
+  }
+  const json = (of: Item): Scripted => ({ status: 200, json: { item: JSON.parse(JSON.stringify(of)) as Record<string, unknown> } });
+  const asked = (): string[] => w.f.requests.map((one) => one.method + " " + one.path);
+
+  it("readsTheItemWholeAndAnswersThatCopyByTheOrdinaryAnswerOfOneOption", async () => {
+    const { whole, row } = await served();
+    expect(await digestOfItem(row)).toBeNull();                                         // the row's copy cannot be bound by itself
+    w.f.on("GET", wholeOf(BRIDGE_ID), json(whole));
+    w.f.on("POST", BRIDGE_ANSWER, { status: 202, json: { ...ACCEPTED, target: BRIDGE_ID } });
+    expect(await w.flow.answer(new ItemCopies().show(row), "1", null, "screen")).toEqual({ type: "held", holdId: H });
+    expect(asked()).toEqual(["GET " + wholeOf(BRIDGE_ID), "POST " + BRIDGE_ANSWER]);
+    const { answer_id: answerId, ...body } = bodyOf(w.f, 1);
+    expect(isUuid(String(answerId))).toBe(true);
+    expect(body).toEqual({ choice: "1", condition: null, display_digest: whole.display_digest, given_at: "2026-11-07T22:20:05.000Z", hold_ms: 3000,
+      outbox: false, path: "screen" });
+    expect(w.flow.strip.get()).toMatchObject({ text: "Answered Allow once \u00B7 ares-pipeline \u00B7 Undo", undoable: true, target: BRIDGE_ID });
+  });
+
+  it("offlineItIsRefusedAtTheTapAndNothingIsReadOrKept", async () => {
+    const { row } = await served();
+    w.knobs.offline = true;
+    // A routine one too: an answer that the bridge binds never waits in the outbox, whose entry could not bind it.
+    const routine: Item = { ...row, risk: { ...row.risk, level: "routine", rule: null } };
+    for (const one of [row, routine])
+      expect(await w.flow.answer(new ItemCopies().show(one), "1", null, "screen")).toEqual({ type: "refused", line: L.riskyOutbox });
+    expect([asked(), await w.outbox.all(), w.flow.marks.get().queued.size]).toEqual([[], [], 0]);
+  });
+
+  it("aCopyOfAnotherVersionIsRefusedAsChangedAndItsItemReadAgain", async () => {
+    const named: string[] = [];
+    w = await world({ onItemChanged: (id) => named.push(id) });
+    const { whole, row } = await served();
+    const later = { ...whole, rev: whole.rev + 1, risk: { ...whole.risk, level: "risky" } };
+    later.display_digest = (await digestOfItem(later))!;
+    w.f.on("GET", wholeOf(BRIDGE_ID), json(later));
+    expect(await w.flow.answer(new ItemCopies().show(row), "1", null, "screen")).toEqual({ type: "refused", line: L.questionChanged });
+    expect([asked(), named]).toEqual([["GET " + wholeOf(BRIDGE_ID)], [BRIDGE_ID]]);
+  });
+
+  it("aCopyWhoseDigestThePageDoesNotMakeAsHeraServedItIsRefusedAndNothingIsSent", async () => {
+    const { whole, row } = await served();
+    const odd = "0".repeat(64);
+    w.f.on("GET", wholeOf(BRIDGE_ID), json({ ...whole, display_digest: odd }));
+    expect(await w.flow.answer(new ItemCopies().show({ ...row, display_digest: odd }), "1", null, "screen")).toEqual({ type: "refused", line: L.questionChanged });
+    expect(asked()).toEqual(["GET " + wholeOf(BRIDGE_ID)]);
+  });
+
+  it("herasRefusalOfTheReadIsSaidInHerWordsAndNoWordOfHersIsWaitedFor", async () => {
+    const { row } = await served();
+    w.f.on("GET", wholeOf(BRIDGE_ID), { status: 404, json: { error: { code: "not_found", reason: "No such item.", args: {} } } });
+    expect(await w.flow.answer(new ItemCopies().show(row), "1", null, "screen")).toEqual({ type: "refused", line: "No such item." });
+    expect(asked()).toEqual(["GET " + wholeOf(BRIDGE_ID)]);
+  });
+
+  it("aCopyThatHoldsTheBlockAlreadyIsAnsweredWithNoRead", async () => {
+    const { whole } = await served();
+    w.f.on("POST", BRIDGE_ANSWER, { status: 202, json: { ...ACCEPTED, target: BRIDGE_ID } });
+    expect(await w.flow.answer(new ItemCopies().show(whole), "2", null, "screen")).toEqual({ type: "held", holdId: H });
+    expect(asked()).toEqual(["POST " + BRIDGE_ANSWER]);
   });
 });

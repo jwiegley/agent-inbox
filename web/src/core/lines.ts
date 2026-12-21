@@ -1022,6 +1022,8 @@ export const submitAnswers = "Submit answers";
 export const answeredAtTheTerminal = "answered at the terminal";
 export const formOnItsScreen = "A form of several questions: open it to answer.";
 export const formChanged = "The form changed: answer it again.";
+// Own (CC-222). A tap on a row's option of a question of Pi's question bridge, whose item read whole is not the one the row drew (AnswerFlow).
+export const questionChanged = "The question changed: answer it again.";
 export function allQuestions(n: number): string {
   return "All " + String(n) + " questions";
 }
@@ -2039,6 +2041,12 @@ export const autoApprove = "Auto-approve";
 // Since his word of 2026-12-08 (J193) it answers "not just questions of 'approve or not' but also those that ask 'authorize or not'", under the one name.
 export const autoApproveSays = "Approves a session's plain approve-or-not and authorize-or-not questions for you. "
   + "Protected ones still come to you, and each approval is listed under Read.";
+
+// John's J247 of 2026-12-20 (CC-222): a second checkbox under Auto-approve, named so, with which hera approves a
+// protected question too while Auto-approve is on. Where it is drawn, Auto-approve's line says so in its place.
+export const autoApproveProtected = "Auto-allow even for risky operations";
+export const autoApproveSaysBeside = "Approves a session's plain approve-or-not and authorize-or-not questions for you. "
+  + "Protected ones still come to you unless the box below is checked, and each approval is listed under Read.";
 
 // The design, 10.2. In the place of the setting's choice of web push where push needs the installed app.
 export const installToTurnPushOn = "Install the app to the Home Screen to turn web push on";

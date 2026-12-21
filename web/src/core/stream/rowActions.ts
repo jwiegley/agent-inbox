@@ -16,7 +16,7 @@
 import { deviceCanAct, isRefusing, optionAtDigit, paneSession } from "../item/canAct";
 import { takesWords } from "../item/replyText";
 import { takesSeveral } from "../item/several";
-import { answersWhole, stepItem } from "../item/wholeForm";
+import { answersWhole, readsBridgeFirst, stepItem } from "../item/wholeForm";
 import { optionsReason } from "../item/itemScreen";
 import { chatAction } from "../item/escapeAction";
 import * as L from "../lines";
@@ -129,10 +129,12 @@ function mayAct(item: Item, local: LocalState, hostUnreachable: boolean): boolea
 }
 
 // Whether the row's own buttons may answer the item: as mayAct, whatever the item's risk. A button is a deliberate
-// tap on the option's own words, as on the item's screen.
+// tap on the option's own words, as on the item's screen. A question of Pi's question bridge that one tap answers is
+// one the device may act on from its row though the row's copy lacks the bridge's block (`readsBridgeFirst`;
+// CC-222): its answer reads the item whole first.
 function buttonsMayAct(item: Item, local: LocalState, hostUnreachable: boolean): boolean {
   const onItsWay = local.sending.has(item.id) || local.queued.has(item.id);
-  return deviceCanAct(item) && !onItsWay && !hostUnreachable;
+  return (deviceCanAct(item) || readsBridgeFirst(item)) && !onItsWay && !hostUnreachable;
 }
 
 // Whether the item is a question a row could answer, apart from what the

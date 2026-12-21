@@ -171,14 +171,14 @@ function health(): Health {
     notifier: { state: "down", since: "2026-11-07T22:02:00.000Z", sent_today: 301, limit: 500, mode: "summaries", device: null, push: null },
     executors: { router: 1, discussion: 2, conductor: 3 },
     reconciliation: { date: "2026-11-07", discord_pages: 142, app_items: 141, missing: 1, app_only: 2, missed_menus: 3 },
-    web: null, proxy: null, auto_approve: null,
+    web: null, proxy: null, auto_approve: null, auto_approve_protected: null,
   };
 }
 
 // A snapshot with nothing in it: every block null.
 function noHealth(): Health {
   return { at: null, gateway: null, scanner: null, hosts: null, sources: null, unread_sessions: null, writes: null, router_copy: null, notifier: null,
-    executors: null, reconciliation: null, web: null, proxy: null, auto_approve: null };
+    executors: null, reconciliation: null, web: null, proxy: null, auto_approve: null, auto_approve_protected: null };
 }
 
 describe("WireModelsTests.swift", () => {
@@ -1134,6 +1134,7 @@ describe("health in the web mode (C10.1, CC-81)", () => {
                   "last_refresh": {"at": "2026-11-07T03:00:00.000Z", "status": "ok", "cause": null}}],
       "reconciliation": {"date": "2026-11-07", "discord_pages": 142, "app_items": 142, "missing": 0, "app_only": 0, "missed_menus": 1},
       "auto_approve": {"enabled": true, "changed_at": "2026-11-07T22:00:00.000Z", "changed_by": "7c1e2b9a40d3"},
+      "auto_approve_protected": {"enabled": false, "changed_at": null, "changed_by": null},
       "web": {"bundle": "${hex("b", 64)}", "origin": "https://inbox.hera.lan"},
       "proxy": "ok"
     }`;
@@ -1141,11 +1142,12 @@ describe("health in the web mode (C10.1, CC-81)", () => {
   it("theSnapshotIsReadKeyForKeyAsC101GivesIt", () => {
     const h = decodeHealth(parseJson(EXAMPLE));
     // Exactly C10.1's keys, in its order, less `builds`, the native devices' builds, which the page passes over as it does a key it does not know:
-    // `auto_approve` before `web`, so that `web` and `proxy` are the last two (CC-120).
+    // `auto_approve` before `web`, so that `web` and `proxy` are the last two (CC-120), and its second box after it (CC-222).
     expect(Object.keys(h)).toEqual(["at", "gateway", "scanner", "hosts", "sources", "unread_sessions", "writes", "router_copy", "notifier", "executors",
-      "reconciliation", "auto_approve", "web", "proxy"]);
+      "reconciliation", "auto_approve", "auto_approve_protected", "web", "proxy"]);
     expect(h.unread_sessions).toEqual([{ session_id: "1f2a3b4c-1793950000", host: "clio", cause: "host_unread", since: "2026-11-07T21:02:00.000Z" }]);
     expect(h.auto_approve).toEqual({ enabled: true, changed_at: "2026-11-07T22:00:00.000Z", changed_by: "7c1e2b9a40d3" });
+    expect(h.auto_approve_protected).toEqual({ enabled: false, changed_at: null, changed_by: null });
     const example = Object.fromEntries(Object.entries(object(EXAMPLE)).filter(([key]) => key !== "builds"));
     expect(Object.keys(example)).toEqual(Object.keys(h));
     expect(h.web).toEqual({ bundle: hex("b", 64), origin: "https://inbox.hera.lan" });
