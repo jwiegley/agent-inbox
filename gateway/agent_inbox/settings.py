@@ -9,8 +9,11 @@ restarts and every device reads the same, and off until a device sets it. What r
 reads the store at each asking and keeps no copy, so a change holds from the write on.
 
 The value of each is `{"enabled", "changed_at", "changed_by"}`: whether it is on, when it was last set (C0.3) and the
-id of the device that set it, both null while it was never set. A value in the store that is not of this form reads
-as off, never as on: nothing is approved on the strength of a value that no call wrote. Each set is one record of the
+id of the device that set it, both null while it was never set. A value in the store that is not of the form that a
+call writes reads as off, never as on: nothing is approved on the strength of a value that no call wrote. So an
+`enabled` counts only beside a time of C0.3's and the id of a device, or the gateway's own word
+(`receipts.GATEWAY_DEVICE`), and any other value of either setting, `enabled` with a null, a number or a word of
+another kind beside it among them, reads as never set (CC-222's second round). Each set is one record of the
 audit, the setting's own op (SET_OP, PROTECTED_SET_OP), which names the device, the write's id and the value set, in
 the transaction that writes the value.
 
@@ -21,7 +24,9 @@ import json
 import sqlite3
 
 from agent_inbox.audit import append_audit, audit_body
-from agent_inbox.clock import ts
+from agent_inbox.clock import is_timestamp, ts
+from agent_inbox.ids import DEVICE_ID
+from agent_inbox.receipts import GATEWAY_DEVICE
 from agent_inbox.store import meta_get, meta_set, txn
 
 AUTO_APPROVE = "auto_approve"  # meta's key, and the setting's name on the wire (C3.9, C10.1)
@@ -38,7 +43,8 @@ def _never_set() -> dict:
 
 def _setting(db: sqlite3.Connection, key: str) -> dict:
     """The setting `key` as the store holds it now, in C3.9's shape; off, as never set, where the store holds none
-    or holds a value out of that shape."""
+    or holds a value out of the form that a call writes (`_set`): `enabled` a boolean beside a time of C0.3's and the
+    id of a device, or the gateway's own word."""
     kept = meta_get(db, key)
     if kept is None:
         return _never_set()
@@ -48,8 +54,9 @@ def _setting(db: sqlite3.Connection, key: str) -> dict:
         return _never_set()
     if not isinstance(value, dict) or tuple(sorted(value)) != tuple(sorted(_KEYS)):
         return _never_set()
-    if type(value["enabled"]) is not bool or not all(
-            one is None or isinstance(one, str) for one in (value["changed_at"], value["changed_by"])):
+    by = value["changed_by"]
+    if type(value["enabled"]) is not bool or not is_timestamp(value["changed_at"]) or not isinstance(by, str) or not (
+            DEVICE_ID.fullmatch(by) or by == GATEWAY_DEVICE):
         return _never_set()
     return {key: value[key] for key in _KEYS}
 

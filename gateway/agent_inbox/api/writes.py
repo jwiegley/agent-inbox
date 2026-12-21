@@ -159,6 +159,7 @@ from agent_inbox.withdrawal import OPEN_ROWS, steward_outcome
 
 ANSWER_PATHS = ("screen", "swipe", "keyboard")  # C3.3: where on the device the answer was given
 FORM_PATHS = ("screen", "keyboard")  # C8.30: and the answer of a whole form, which no swipe gives
+_PRESSED = ("screen", "keyboard")  # where a bridge answer may come at a hold of 0 (`_check_bridge`)
 CONDITION_MOST = 300  # C3.3: a steward's condition is one line of at most 300 characters
 READ_REASONS = ("read", "noise")  # C3.3: Mark read, and Not a question (§6.10)
 READ_BATCH_MOST = 200  # C3.3: the most notices that one batch marks read
@@ -732,15 +733,19 @@ def _check_bridge(ctx: Context, item: dict, given: dict) -> None:
     alike, each refused as `needs_pane`. Warden's interlock, for a question that pi-warden asks: its host one of
     the Warden question hosts, its level `protected`, and no answer by a swipe or from the outbox; a tap on the
     row's button and on the screen's, which are both `screen`, and the screen's armed key, `keyboard`, go
-    through. Then for every question: its host one of the question hosts, and a hold of more than 0, which an
-    answer with none, a notification's (`api.ha`), has not. A Warden answer needed a hold of 3 s or more until
-    CC-222. John chooses his hold, from 0 to 5 s and doubled at his word (web/src/core/item/hold.ts), and his one
-    tap goes through at his own setting."""
+    through. Then for every question: its host one of the question hosts, and a hold, which an answer with none,
+    a notification's (`api.ha`), has not. A Warden answer needed a hold of 3 s or more until CC-222, and every
+    bridge answer one of more than 0 until its second round. John chooses his hold, from 0 to 5 s and doubled at
+    his word (web/src/core/item/hold.ts), and by J245 ("It should only need a click") his tap goes through at his
+    own setting, 0 among them, from the screen or by its key; at 0 an answer by a swipe or from the outbox is
+    refused still. A hold out of its range never reaches here: the call refuses it first (C3.3)."""
     if item["direct"]["spec"]["owner"] == "warden" and (
             item["asker"]["host"] not in ctx.warden_question_hosts or item["risk"]["level"] != "protected"
             or given["path"] == "swipe" or given["outbox"]):
         raise GatewayError("needs_pane")
-    if item["asker"]["host"] not in ctx.question_hosts or given.get("hold_ms", 0) <= 0:
+    hold = given.get("hold_ms")
+    if item["asker"]["host"] not in ctx.question_hosts or hold is None or (
+            hold <= 0 and (given["path"] not in _PRESSED or given["outbox"])):
         raise GatewayError("needs_pane")
 
 

@@ -8,11 +8,12 @@ own pseudo device, and the roster and the switches of every other writer (`Holds
 ruling of 2026-12-20). The session's record and its broker are scripted as `tests.test_bridge_tap` scripts them;
 every word here is made up."""
 import json
+import logging
 import uuid
 
 import pytest
 
-from agent_inbox import settings
+from agent_inbox import questionbridge, settings
 from agent_inbox.clock import ts
 from agent_inbox.executors import direct as executor
 from agent_inbox.executors import ownsubmit
@@ -21,7 +22,7 @@ from agent_inbox.limits import make_kill_switch
 from agent_inbox.pairing import revoke_device
 from agent_inbox.receipts import GATEWAY_DEVICE, new_receipt
 from agent_inbox.store import get_item, put_item, txn
-from tests.helpers import enrol, make_ctx, run, until
+from tests.helpers import enrol, events, make_ctx, run, until
 from tests.test_bridge_tap import PI, bridged, item_id, made, question, spec_of, tap
 
 pytestmark = pytest.mark.usefixtures("no_waits")
@@ -261,3 +262,89 @@ def test_the_second_box_alone_leaves_pi_wardens_question_his(tmp_path):
     tick(ctx)
     item = get_item(ctx.db, item_id(pane))
     assert (item["state"], item["answer"], pane.calls, records(ctx, APPROVE_OP)) == ("open", None, [], [])
+
+
+# Auto-approve's settings asked again at the last moment before the bridge's attempt (CC-222's second round, P1: the
+# coordinator's ruling on inbox-ext's review). `_carry` looks once before it hands the answer on; the bridge's executor
+# then awaits the session's live record and the owner's description. A box turned off during either wait leaves the
+# gateway's answer not sent, nothing reserved and nothing submitted, a protected one's as a plain one's.
+
+def taken_and_carried(ctx, item):
+    """`item` taken by the gateway while the settings let it, and its answer carried to its end."""
+    async def go():
+        with txn(ctx.db):
+            taken = ownsubmit.take(ctx, get_item(ctx.db, item["id"]), ctx.clock.now())
+            assert taken is not None, "the settings let the gateway take it"
+            stored = put_item(ctx.db, taken, ctx.clock.now(), ctx.tag_key)
+        ownsubmit.dispatch(ctx, stored)
+        await until(lambda: not ctx.ha_tasks, timeout=30)
+    run(go())
+
+
+def meanwhile(monkeypatch, at, turn_off):
+    """`turn_off` run while the bridge's executor awaits `at`: the session's live record, or the owner's description."""
+    if at == "record":
+        record_now = executor.live_record
+
+        async def reading(c, session, host):
+            turn_off()
+            return await record_now(c, session, host)
+        monkeypatch.setattr(executor, "live_record", reading)
+    else:
+        exchange = questionbridge.exchange
+
+        async def asking(run_, destination, bound, op, **fields):
+            if op == "describe":
+                turn_off()
+            return await exchange(run_, destination, bound, op, **fields)
+        monkeypatch.setattr(questionbridge, "exchange", asking)
+
+
+def nothing_reserved_or_submitted(ctx, pane, item, caplog):
+    left = get_item(ctx.db, item["id"])
+    assert pane.calls == ["describe"] and pane.submitted == [] and pane.result() is None
+    assert ctx.db.execute("SELECT COUNT(*) FROM meta WHERE key LIKE 'pi_attempt:%'").fetchone()[0] == 0
+    assert (left["state"], left["answer"]["by"], left["answer"]["receipt"]["state"],
+            left["answer"]["receipt"]["code"]) == ("open", "policy", "refused", "not_sent")
+    assert len(records(ctx, APPROVE_OP)) == 1 and records(ctx, "native-answer") == []
+    assert [(one["target"], one["answer"]) for one in events(caplog) if one["event"] == "direct.switched_off"] == [
+        (item["id"], left["answer"]["answer_id"])]
+
+
+@pytest.mark.parametrize("at", ["record", "describe"])
+def test_auto_approve_turned_off_while_the_bridge_is_asked_leaves_its_answer_not_sent(tmp_path, monkeypatch, caplog,
+                                                                                         at):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx, pane, item = approving(tmp_path, on=False)
+    assert (item["state"], item["risk"]["level"]) == ("open", "routine")
+    switch(ctx, True)
+    meanwhile(monkeypatch, at, lambda: switch(ctx, False))
+    taken_and_carried(ctx, item)
+    nothing_reserved_or_submitted(ctx, pane, item, caplog)
+
+
+@pytest.mark.parametrize("at", ["record", "describe"])
+def test_the_second_box_turned_off_while_the_bridge_is_asked_leaves_a_protected_answer_not_sent(tmp_path, monkeypatch,
+                                                                                                   caplog, at):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx, pane = bridged(tmp_path, "warden")
+    tick(ctx)
+    ctx.device = enrol(ctx)
+    item = get_item(ctx.db, item_id(pane))
+    assert (item["state"], item["risk"]["level"]) == ("open", "protected")
+    switch(ctx, True)
+    settings.set_auto_approve_protected(ctx.db, True, "7c1e2b9a40d3", ctx.clock.now())
+    meanwhile(monkeypatch, at, lambda: settings.set_auto_approve_protected(ctx.db, False, "7c1e2b9a40d3",
+                                                                            ctx.clock.now()))
+    taken_and_carried(ctx, item)
+    nothing_reserved_or_submitted(ctx, pane, item, caplog)
+    assert settings.auto_approve_on(ctx.db)                  # Auto-approve stands: its second box alone was turned off
+
+
+def test_a_devices_tap_is_sent_whatever_the_settings_become_meanwhile(tmp_path, monkeypatch):
+    # The recheck is the gateway's own answer's alone: John's tap is his, whatever Auto-approve says.
+    ctx, pane, item = made(tmp_path)
+    switch(ctx, True)
+    meanwhile(monkeypatch, "describe", lambda: switch(ctx, False))
+    status, said = tap(ctx, item, "1")
+    assert (status, said["settled"]["state"]) == (202, "recorded") and pane.submitted == [[{"choices": ["1"]}]]

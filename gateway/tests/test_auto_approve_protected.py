@@ -13,6 +13,7 @@ from agent_inbox.clock import ts
 from agent_inbox.executors import ownsubmit
 from agent_inbox.executors.ownsubmit import APPROVE_OP, approve_only
 from agent_inbox.limits import make_kill_switch
+from agent_inbox.receipts import GATEWAY_DEVICE
 from agent_inbox.store import get_item, meta_set, put_item, txn
 from tests.helpers import enrol, make_ctx, run, until
 from tests.test_auto_approve import OFF, PLAN, PROTECTED, answers_of, asked, call, made, records, switch, tick, versions
@@ -152,6 +153,58 @@ def test_a_value_of_the_second_box_out_of_its_form_reads_as_off(tmp_path):
         with txn(ctx.db):
             meta_set(ctx.db, settings.AUTO_APPROVE_PROTECTED, value)
         assert settings.auto_approve_protected(ctx.db) == OFF and not settings.auto_approve_protected_on(ctx.db)
+
+
+# A value of either setting that no call wrote reads off, however it says `enabled` (CC-222's second round, P2b): an
+# `enabled` counts only with a time of C0.3's and the id of a device, or the gateway's own word, as a call writes them.
+ON_AT, BY = "2026-12-20T22:20:05.000Z", "7c1e2b9a40d3"
+UNWRITTEN = {
+    "no time and no setter": {"enabled": True, "changed_at": None, "changed_by": None},
+    "a time and no setter": {"enabled": True, "changed_at": ON_AT, "changed_by": None},
+    "a setter and no time": {"enabled": True, "changed_at": None, "changed_by": BY},
+    "a time that is no time": {"enabled": True, "changed_at": "yesterday", "changed_by": BY},
+    "a time as a number": {"enabled": True, "changed_at": 1797000000, "changed_by": BY},
+    "a time of another form": {"enabled": True, "changed_at": "2026-12-20T22:20:05Z", "changed_by": BY},
+    "a setter that is no device": {"enabled": True, "changed_at": ON_AT, "changed_by": "phone"},
+    "a device id in capitals": {"enabled": True, "changed_at": ON_AT, "changed_by": BY.upper()},
+    "a setter that is no text": {"enabled": True, "changed_at": ON_AT, "changed_by": 7},
+}
+
+
+@pytest.mark.parametrize("key", [settings.AUTO_APPROVE, settings.AUTO_APPROVE_PROTECTED])
+@pytest.mark.parametrize("value", UNWRITTEN.values(), ids=UNWRITTEN.keys())
+def test_an_enabled_value_that_no_call_wrote_reads_off(tmp_path, key, value):
+    ctx = make_ctx(tmp_path)
+    switch(ctx, True)
+    second(ctx, True)
+    with txn(ctx.db):
+        meta_set(ctx.db, key, json.dumps(value))
+    assert settings.every(ctx.db)[key] == OFF and not settings.auto_approve_protected_on(ctx.db)
+    assert settings.auto_approve_on(ctx.db) is (key != settings.AUTO_APPROVE)
+
+
+@pytest.mark.parametrize("key", [settings.AUTO_APPROVE, settings.AUTO_APPROVE_PROTECTED])
+def test_a_value_as_a_call_writes_it_reads_as_it_stands_the_gateways_own_word_among_them(tmp_path, key):
+    ctx = make_ctx(tmp_path)
+    for value in ({"enabled": True, "changed_at": ON_AT, "changed_by": BY},
+                  {"enabled": True, "changed_at": ON_AT, "changed_by": GATEWAY_DEVICE},
+                  {"enabled": False, "changed_at": ON_AT, "changed_by": BY}):
+        with txn(ctx.db):
+            meta_set(ctx.db, key, json.dumps(value))
+        assert settings.every(ctx.db)[key] == value
+    setter = settings.set_auto_approve if key == settings.AUTO_APPROVE else settings.set_auto_approve_protected
+    written = setter(ctx.db, True, BY, ctx.clock.now())     # and what a real call writes reads as it stands
+    assert settings.every(ctx.db)[key] == written == {"enabled": True, "changed_at": ts(ctx.clock.now()),
+                                                      "changed_by": BY}
+
+
+def test_a_question_stays_his_under_an_enabled_value_that_no_call_wrote(tmp_path):
+    ctx, pane = made(tmp_path, on=False)
+    with txn(ctx.db):
+        meta_set(ctx.db, settings.AUTO_APPROVE, json.dumps(UNWRITTEN["no time and no setter"]))
+    tick(ctx)
+    item = get_item(ctx.db, ID)
+    assert (item["state"], item["answer"], pane.keys, records(ctx, APPROVE_OP)) == ("open", None, [], [])
 
 
 def test_health_says_the_second_box_beside_the_first(tmp_path):

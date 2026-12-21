@@ -110,8 +110,11 @@ that it cannot name.
 
 **Off at once.** `take` reads the setting, and `_carry` reads it once more before it hands the answer to the
 executor: an approval taken while the setting was on, whose task begins after it was turned off, is `Not sent`
-and its item an ordinary question; and so is a protected one whose second box was turned off meanwhile (`_approving`).
-An answer already with the executor goes on to its end.
+and its item an ordinary question; and so is a protected one whose second box was turned off meanwhile (`approving`).
+An answer to a question of Pi's question bridge is asked the settings once more by the bridge's executor, at the last
+moment before its attempt is reserved, with no wait between (`executors.direct.send`; CC-222's second round): the
+bridge's executor awaits the session's record and the owner's description first, and a box turned off meanwhile
+leaves the answer `Not sent` there. Any other answer already with the executor goes on to its end.
 """
 import asyncio
 import copy
@@ -207,7 +210,7 @@ def submit_only(item: dict) -> str | None:
 def approve_only(item: dict, *, protected: bool = False) -> str | None:
     """The key of the option of `item` that approves, where `item` is a question that Auto-approve answers (the
     module's "Which question"); None for any other item. It says nothing of the settings, which `take` asks
-    (`_approving`); `protected` says whether a protected question is named too, as the second box allows."""
+    (`approving`); `protected` says whether a protected question is named too, as the second box allows."""
     call_id = (item.get("native") or {}).get("tool_use_id")
     if not item["id"].startswith("page:") or not isinstance(call_id, str) or not call_id:
         return None
@@ -244,10 +247,11 @@ def approve_only(item: dict, *, protected: bool = False) -> str | None:
     return approving[0]["key"]
 
 
-def _approving(db: sqlite3.Connection, item: dict) -> bool:
+def approving(db: sqlite3.Connection, item: dict) -> bool:
     """Whether Auto-approve takes `item` now, a question that `approve_only` names at its level, by the settings as
     the store holds them: a routine or a risky one while Auto-approve is on, and a protected one while its second
-    box is on as well (J247; `settings.auto_approve_protected_on`, which asks both)."""
+    box is on as well (J247; `settings.auto_approve_protected_on`, which asks both). Asked by `take`, by `_carry`
+    and, for a question of Pi's question bridge, by the bridge's executor at its last check (`executors.direct`)."""
     if item["risk"]["level"] in _LEVELS:
         return settings.auto_approve_on(db)
     return settings.auto_approve_protected_on(db)
@@ -298,7 +302,7 @@ def take(ctx: Context, item: dict, now: float) -> dict | None:
     key, op = submit_only(item), AUDIT_OP
     if key is None:
         key, op = approve_only(item, protected=True), APPROVE_OP
-        if key is None or not _approving(ctx.db, item):
+        if key is None or not approving(ctx.db, item):
             return None
     try:
         asyncio.get_running_loop()
@@ -360,7 +364,7 @@ async def _carry(ctx: Context, item_id: str, write: dict) -> None:
         if item is None or item["state"] != "sending" or not holds_answer(item, GATEWAY_DEVICE, answer_id):
             log_event("ownsubmit.not_sent", target=item_id, answer=answer_id)
             return
-        if item["form"] is None and not _approving(ctx.db, item):  # turned off since it was taken, either box
+        if item["form"] is None and not approving(ctx.db, item):  # turned off since it was taken, either box
             log_event("ownsubmit.switched_off", target=item_id, answer=answer_id)
             native._write(ctx, item_id, write, native._NOT_SENT, ctx.clock.now(), why="unbegun")
             return
