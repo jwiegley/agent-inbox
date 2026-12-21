@@ -284,19 +284,13 @@ def _listing(rows: object, host: str, remote: str | None) -> dict[str, Session] 
     if not isinstance(rows, list):
         return None
     sessions: dict[str, Session] = {}
-    parsed = False
     for row in rows:
         try:
             session = parse_session(row, host, remote)
         except ValueError:
             continue
-        # A listing containing only private sessions is a successful empty listing.
-        # Treating it as a read failure would keep their previous, public identities.
-        parsed = True
-        if session.title and "huquq" in session.title.casefold():
-            continue
         sessions[session.id] = session
-    return sessions if parsed or not rows else None
+    return sessions if sessions or not rows else None
 
 
 def _real(path: object) -> str | None:

@@ -17,7 +17,7 @@ class _RemoteUnavailable(ValueError):
 
 
 def destination(ctx, session):
-    if (not session or session.tool != 'pi' or not session.title or 'huquq' in session.title.casefold()
+    if (not session or session.tool != 'pi' or not session.title
             or session.host not in ctx.question_hosts or session.archived or native.pinative.halted(session)):
         raise ValueError('ineligible')
     current = ctx.catalog.session(session.id)

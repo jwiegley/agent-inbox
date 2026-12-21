@@ -1833,7 +1833,7 @@ class PiNative:
         hosts = catalog.hosts()
         found: dict[str, list[Session]] = {}
         for session in catalog.sessions().values():
-            if session.tool == "pi" and (not session.title or "huquq" in session.title.casefold()):
+            if session.tool == "pi" and not session.title:
                 continue
             state = hosts.get(session.host)
             read = session.tool in TOOLS or (session.tool == "codex" and session.host == HERA

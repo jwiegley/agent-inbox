@@ -824,6 +824,22 @@ def test_a_listing_skips_rows_it_cannot_read_and_fails_when_it_can_read_none(tmp
     assert cat.sessions() == {} and cat.hosts()["hera"].reachable and cat.status_of_source() == "ok"
 
 
+def test_the_catalog_lists_every_session_whatever_its_title(tmp_path):
+    """J249 (CC-223): no title keeps a session out of a listing. huquq-private, huququllah and Huquq, which a title
+    holding "huquq" kept out until now, are listed as pi-work is, and so is a session with no title, "" or None,
+    as it always was: the page's list of sessions and everything else that the catalog feeds hold them all."""
+    titles = {"1a2b3c4d-1794000600": "huquq-private", "2b3c4d5e-1794000700": "huququllah",
+              "3c4d5e6f-1794000800": "Huquq", "4d5e6f7a-1794000900": "pi-work", "5e6f7a8b-1794001000": "",
+              "6f7a8b9c-1794001100": None}
+    replies = replies_for()
+    replies[("list",)] = [{**ROWS[0], "id": session_id, "title": title, "tool": "pi"}
+                          for session_id, title in titles.items()]
+    cat, _ = make_catalog(tmp_path, scripted(replies))
+    run(cat.refresh_local())
+    assert {session.id: session.title for session in cat.sessions().values()} == titles
+    assert cat.hosts()["hera"].reachable and cat.status_of_source() == "ok"
+
+
 def test_a_session_a_remote_lists_is_that_remotes_whichever_listing_came_last(tmp_path):
     cat, _ = make_catalog(tmp_path, scripted(replies_for()))
     run(cat.refresh_local())

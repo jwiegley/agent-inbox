@@ -153,11 +153,16 @@ def test_controlled_send_loses_after_inspection(managed_pane, monkeypatch):
     assert after.returncode == 0 and after.stdout == b'ready\n'
     asyncio.run(dispatch())
     assert sent == ['Enter']
-    # Without a broker lock, the title alone must still exclude recapture.
+    # Without a broker lock, no title excludes recapture any longer (J249): the session renamed huquq-private,
+    # huququllah or Huquq is to the helper what it is when renamed any other way, pi-renamed.
     deck = Path(helper).with_name('agent-deck')
-    deck.write_text(deck.read_text().replace('pi-work', 'Huquq'))
-    private = inspect()
-    assert private.returncode != 0 and private.stdout == b''
+    listing = deck.read_text()
+    looks = []
+    for title in ('pi-renamed', 'huquq-private', 'huququllah', 'Huquq'):
+        deck.write_text(listing.replace('pi-work', title))
+        renamed = inspect()
+        looks.append((renamed.returncode, renamed.stdout))
+    assert looks == looks[:1] * 4
 
 
 def test_local_edit_claims_dialog(managed_pane):
@@ -227,7 +232,7 @@ def held_reader(gateway):
 
 @pytest.mark.parametrize('case', ['ok', 'lost-ack', 'late-record', 'undo', 'lost-race', 'restart-held',
                                   'restart-before-call', 'restart-after-call', 'lost-transport', 'stale-client',
-                                  'rediscovery', 'two-devices', 'expired', 'record-unavailable', 'private-rename',
+                                  'rediscovery', 'two-devices', 'expired', 'record-unavailable', 'rename',
                                   'risk-raised', 'missing-route', 'paused'])
 def test_signed_hold_to_pi_and_back(tmp_path, managed_pane, case, monkeypatch):
     import uuid
@@ -324,15 +329,17 @@ def test_signed_hold_to_pi_and_back(tmp_path, managed_pane, case, monkeypatch):
         assert 'submit' not in calls and not pane.results('ask_user')
     if case == 'expired':
         pane.wait(lambda: pane.results('ask_user'), 'terminal timeout', within=8)
-    if case == 'private-rename':
+    if case == 'rename':
+        # No title is private (J249): huquq-private is a new title like any other, and what refuses the answer is
+        # the rename itself, the listing's title against the catalog's (`executors.direct.destination`).
         deck = Path(helper).with_name('agent-deck')
-        deck.write_text(deck.read_text().replace('pi-work', 'Huquq'))
+        deck.write_text(deck.read_text().replace('pi-work', 'huquq-private'))
         bound = opening(pane)
         assert request(helper, 'describe', bound) == {'state': 'changed'}
         assert request(helper, 'submit', bound, attempt='f'*32, display=item['display_digest'],
                        answers=body['form']['answers']) == {'state': 'changed'}
         async def forbidden(*args, **kwargs):
-            pytest.fail('read a renamed private record')
+            pytest.fail('read a renamed record')
         monkeypatch.setattr(ctx.pinative, 'record_now', forbidden)
         assert gateway.due() == []
         assert receipt(ctx)['state'] == 'refused' and 'submit' not in calls and not pane.results('ask_user')

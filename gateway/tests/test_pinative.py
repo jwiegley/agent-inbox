@@ -632,6 +632,25 @@ def test_the_reader_reads_heras_listed_pi_sessions_and_no_others(tmp_path):
     assert readings["6f7a8b9c-1794001100"][0] == Reading("unknown", None, "no-directory")
 
 
+def test_the_reader_reads_a_pi_session_whatever_its_title(tmp_path):
+    """J249 (CC-223): no title keeps a Pi session from the reader. huquq-private, huququllah and Huquq, which a title
+    holding "huquq" kept from it until now, are read as pi-work is. A Pi session with no title, "" or None, is
+    still skipped, by the Pi no-title rule, which J249 left as it was: the question bridge's rule of 2026-12-16
+    that a Pi session's eligibility fails closed on a missing title. Each session here has a file of the test's
+    own, so a session that is skipped is one that was not read."""
+    read = {SID: "huquq-private", OTHER: "huququllah", "3c4d5e6f-1794000800": "Huquq",
+            "4d5e6f7a-1794000900": "pi-work"}
+    skipped = {"5e6f7a8b-1794001000": "", "6f7a8b9c-1794001100": None}
+    for session_id in {**read, **skipped}:
+        write(tmp_path, session_id, entries=[header(), assistant(ask())])
+    ctx, reader = reader_of([pi(session_id, title=title) for session_id, title in {**read, **skipped}.items()],
+                            tmp_path)
+    run(reader.refresh_local())
+    readings = reader.readings()
+    assert set(readings) == set(read)
+    assert all(readings[session_id][0].state == "pending" for session_id in read)
+
+
 def test_a_host_whose_listing_was_not_got_is_not_read_and_a_session_no_longer_listed_is_forgotten(tmp_path):
     write(tmp_path, entries=[header(), assistant(ask())])
     ctx, reader = reader_of([pi()], tmp_path)
