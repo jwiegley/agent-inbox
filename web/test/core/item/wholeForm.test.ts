@@ -11,7 +11,7 @@ import { deviceCanAct } from "../../../src/core/item/canAct";
 import type { Form, FormQuestion, Item } from "../../../src/core/wire/item";
 import type { DirectQuestion } from "../../../src/core/wire/direct";
 import { formItem } from "../../support/formVectors";
-import { bridgeItem, bridgeQuestion, direct, WARDEN } from "../../support/bridge";
+import { bridgeItem, bridgeQuestion, direct, GOAL_DRAFT, WARDEN } from "../../support/bridge";
 import { item } from "../../support/pages";
 
 it("the direct limit includes the entire signed envelope, not just the selections", () => {
@@ -48,6 +48,9 @@ describe("oneTap", () => {
       ["no option", direct("ask_user", [bridgeQuestion("Pick", [])])],
     ];
     for (const [name, of] of others) expect(oneTap(of.spec), name).toBe(false);
+    // pi-goal-x's goal draft, of two questions, whose Completion auditor hera answers (J254; held in bridgeAsks' cases): one tap
+    // answers the question beside it. Its questionnaire of the same two questions is no such draft.
+    expect([oneTap(GOAL_DRAFT.spec), oneTap({ ...GOAL_DRAFT.spec, owner: "goal_questionnaire" })]).toEqual([true, false]);
   });
 
   it("aBridgeItemIsTappedWhereHeraGaveItTheOptionsOfThatShapeAndNoWhereElse", () => {
@@ -64,6 +67,9 @@ describe("oneTap", () => {
     // Options that hera gave a shape that one tap does not answer are not taken for one: the editor answers it.
     const several = direct("ask_user", [bridgeQuestion("Pick", ["A", "B"], { allowMultiple: true })]);
     expect(tapsDirect({ ...bridgeItem(several), options: bridgeItem(WARDEN).options })).toBe(false);
+    // A goal draft whose auditor is hera's: tapped, by the options of the question beside it (J254).
+    const draft = bridgeItem(GOAL_DRAFT, "risky");
+    expect([(draft.options ?? []).map((one) => one.label), tapsDirect(draft)]).toEqual([["Confirm", "Continue chatting", "Discard draft"], true]);
     // An item of no bridge has no such screen, whatever its options.
     expect(tapsDirect(item("c17-poll"))).toBe(false);
   });

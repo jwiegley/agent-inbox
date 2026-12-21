@@ -76,6 +76,7 @@ export type FormAnswer = { choice: string } | { choices: readonly string[] } | {
 // nothing he had answered before it could be sent, where a step at a time
 // sends each answer as it is given.
 import type { Direct, DirectAnswer, DirectForm } from "../wire/direct";
+import { askedQuestion } from "./bridgeAsks";
 
 export type Submission = readonly FormAnswer[] | { direct: DirectForm };
 
@@ -116,10 +117,11 @@ export function fitsDirect(direct: Direct, answers: DirectAnswer[]): boolean {
 // typed words, a note or a skip (CC-226; his J252 of 2026-12-21: "I want *any* poll question to always operate in
 // the same, optimal fashion where the buttons are in the inbox"). It is hera's own rule (the gateway's
 // questionbridge.one_tap), by which she gives the item of such a question its options. Until J252 a question that
-// also allowed words, a note or a skip was the editor's alone.
+// also allowed words, a note or a skip was the editor's alone. The question is the one its screen asks
+// (item/bridgeAsks.ts): of pi-goal-x's goal draft, the one beside its Completion auditor, which hera answers (J254).
 export function oneTap(spec: Direct["spec"]): boolean {
-  const only = spec.questions.length === 1 ? spec.questions[0] : undefined;
-  return only !== undefined && only.options.length > 0 && !only.allowMultiple;
+  const only = askedQuestion(spec);
+  return only !== null && only.options.length > 0 && !only.allowMultiple;
 }
 
 // Whether `item` is a question of Pi's question bridge that one tap answers, on its row and on its screen: hera gave

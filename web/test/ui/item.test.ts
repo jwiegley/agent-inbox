@@ -58,7 +58,7 @@ import { GENERATOR_B64URL, T0, scalarOneKey } from "../support/keys";
 import { TestChannel, TestLocks } from "../support/locks";
 import { readText } from "../support/node";
 import { item } from "../support/pages";
-import { BRIDGE_ID, bridgeItem, bridgeQuestion, direct, WARDEN, WARDEN_ASK, WARDEN_REVIEW } from "../support/bridge";
+import { BRIDGE_ID, bridgeItem, bridgeQuestion, direct, GOAL_DRAFT, WARDEN, WARDEN_ASK, WARDEN_REVIEW } from "../support/bridge";
 import { ScriptedFetch } from "../support/scriptedFetch";
 import { all, byTestId, expand, textOf } from "../support/vnode";
 import type { El, Node } from "../support/vnode";
@@ -2313,5 +2313,8 @@ describe("a question of Pi's question bridge", () => {
     expect(all(expand(DirectContext({ direct: headed, ask: "Pick a sample" })), (el) => el.tag === "h3").map(textOf)).toEqual(["Samples"]);
     // ask_user's question alone, the ask itself: nothing more to say, and no block.
     expect(DirectContext({ direct: direct("ask_user", [bridgeQuestion("Pick a sample", ["Alpha", "Beta"])]), ask: "Pick a sample" })).toBeNull();
+    // pi-goal-x's goal draft (J254): its review alone, its question being the ask; nothing of the Completion auditor, which hera answers.
+    const draft = expand(DirectContext({ direct: GOAL_DRAFT, ask: "Review goal draft" }));
+    expect([ids(draft), textOf(draft).includes("Completion auditor"), textOf(draft).includes("Enabled")]).toEqual([["direct-context", "direct-review"], false, false]);
   });
 });

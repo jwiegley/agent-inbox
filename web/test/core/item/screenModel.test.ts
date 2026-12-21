@@ -47,7 +47,7 @@ import { TestChannel, TestLocks } from "../../support/locks";
 import { fixture, readText, webSample } from "../../support/node";
 import { refusal } from "../../support/pages";
 import { CONNECTION, DEVICE, NO_CACHE, change, gate, listable, wholeOf } from "../../support/session";
-import { BRIDGE_ID, bridgeItem, bridgeQuestion, direct } from "../../support/bridge";
+import { BRIDGE_ID, bridgeItem, bridgeQuestion, direct, GOAL_DRAFT } from "../../support/bridge";
 import { ORIGIN, ScriptedFetch } from "../../support/scriptedFetch";
 import type { Answer as Scripted } from "../../support/scriptedFetch";
 
@@ -3712,11 +3712,11 @@ describe("the item screen's model: a question of the bridge of one choice that a
   const OPENING = "a".repeat(64);
   let asked: Item;
 
-  // A session whose sync brought the bridge's question that allows `flags`, as a sync serves it to the list, without the
-  // bridge's block and its context, and the fleet's permission dialog after it; hera serves the question whole with the
-  // block, under the digest the page makes of it.
-  async function syncedWith(flags: Partial<DirectQuestion>): Promise<void> {
-    asked = listable(bridgeItem(direct("ask_user", [bridgeQuestion("Pick a sample", ["Alpha", "Beta"], flags)])));
+  // A session whose sync brought the bridge's question that allows `flags` (or the item `whole`), as a sync serves it to the
+  // list, without the bridge's block and its context, and the fleet's permission dialog after it; hera serves the question
+  // whole with the block, under the digest the page makes of it.
+  async function syncedWith(flags: Partial<DirectQuestion>, whole?: Item): Promise<void> {
+    asked = listable(whole ?? bridgeItem(direct("ask_user", [bridgeQuestion("Pick a sample", ["Alpha", "Beta"], flags)])));
     asked.display_digest = (await digestOfItem(asked))!;
     const row: Item = { ...asked, context: null };
     delete row.direct;
@@ -3832,6 +3832,21 @@ describe("the item screen's model: a question of the bridge of one choice that a
     const bar = m.view.get().screen!.bar;
     expect(bar.type === "options" && [bar.custom, bar.note, bar.skips]).toEqual([undefined, undefined, undefined]);
     expect([m.openCustom(), m.openEditor(), await m.skipQuestion(), await m.sendCustom("Gamma"), posts().length]).toEqual([false, false, null, null, 0]);
+    m.close(); await settle();
+  });
+
+  // pi-goal-x's goal draft, risky (John's J254): its screen asks Review goal draft alone and offers none of the three; a tap on its bar is
+  // that choice alone, as any question's of one choice, and hera adds the Completion auditor's Enabled herself (questionbridge.tapped).
+  it("aGoalDraftsTapIsItsReviewsChoiceAloneAndTheScreenGoesOn", async () => {
+    await syncedWith({}, bridgeItem(GOAL_DRAFT, "risky"));
+    const m = await opened(BRIDGE_ID);
+    const bar = m.view.get().screen!.bar;
+    expect(bar.type === "options" && [bar.buttons.map((one) => one.label), bar.custom, bar.note, bar.skips])
+      .toEqual([["Confirm", "Continue chatting", "Discard draft"], undefined, undefined, undefined]);
+    f.on("POST", BRIDGE_ANSWER, { status: 202, json: { ...ACCEPTED, target: BRIDGE_ID } });
+    expect(await m.tapOption("1")).toEqual({ type: "held", holdId: H });
+    const body = sentBody();
+    expect([body["choice"], body["path"], Object.keys(body).includes("form"), m.view.get().id]).toEqual(["1", "screen", false, PERMISSION]);
     m.close(); await settle();
   });
 });

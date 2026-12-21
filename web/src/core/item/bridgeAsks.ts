@@ -11,12 +11,30 @@
 // - `custom`: Submit custom response, a text box and its Send, whose answer is his words alone, `{text}`;
 // - `note`: Answer with a note, the bridge's editor, where he picks an option and adds a note (allowComment);
 // - `skip`: Skip this question, whose answer is `{skip: true}`, sent at once (allowSkip).
+//
+// pi-goal-x's goal-draft confirmation asks two questions, and hera answers the second, its Completion auditor, Enabled
+// herself and never shows it (John's J254 of 2026-12-21: "I don't want to see the second "Completion auditor" question,
+// since that should always be enabled"): its screen asks the first, which one tap answers, and hera sends both answers.
+// It is hera's rule (the gateway's questionbridge.own_answers), by these exact titles, as it is written out here.
 import type { Direct, DirectQuestion } from "../wire/direct";
 
-// The one question that the screen of a question of the bridge whose specification is `spec` asks: its only one;
-// null for a specification of several.
+// The owner of pi-goal-x's goal draft, the title of its second question, and that question's option that hera answers it with.
+const GOAL_DRAFT = "propose_goal_draft", AUDITOR = "Completion auditor", ENABLED = "Enabled";
+
+// Whether the second question of `spec` is hera's to answer and never shown (J254): a goal draft of two questions, the
+// second titled exactly AUDITOR, of one choice and nothing more, with one option titled exactly ENABLED.
+function auditorIsHeras(spec: Direct["spec"]): boolean {
+  const auditor = spec.questions[1];
+  return spec.owner === GOAL_DRAFT && spec.questions.length === 2 && auditor !== undefined && auditor.question === AUDITOR
+    && auditor.options.filter((option) => option.title === ENABLED).length === 1
+    && !auditor.allowMultiple && !auditor.allowFreeform && !auditor.allowComment && !auditor.allowSkip;
+}
+
+// The one question that the screen of a question of the bridge whose specification is `spec` asks: its only one, or of
+// a goal-draft confirmation whose Completion auditor is hera's the first (J254); null for a specification of several.
 export function askedQuestion(spec: Direct["spec"]): DirectQuestion | null {
-  return spec.questions.length === 1 ? spec.questions[0] ?? null : null;
+  if (spec.questions.length === 1 || auditorIsHeras(spec)) return spec.questions[0] ?? null;
+  return null;
 }
 
 // What the question that the screen asks allows beside a tap on one of its options, as above.

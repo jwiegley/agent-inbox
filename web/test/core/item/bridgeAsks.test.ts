@@ -6,7 +6,7 @@
 import { describe, expect, it } from "vitest";
 import { askedQuestion, beyondTaps } from "../../../src/core/item/bridgeAsks";
 import type { DirectQuestion } from "../../../src/core/wire/direct";
-import { bridgeQuestion, direct, WARDEN } from "../../support/bridge";
+import { bridgeQuestion, direct, GOAL_DRAFT, WARDEN } from "../../support/bridge";
 
 describe("askedQuestion", () => {
   it("isTheOnlyQuestionOfASpecificationOfOneAndNoneOfSeveral", () => {
@@ -14,6 +14,24 @@ describe("askedQuestion", () => {
     expect(askedQuestion(direct("ask_user", [only]).spec)).toBe(only);
     expect(askedQuestion(WARDEN.spec)).toBe(WARDEN.spec.questions[0]);
     expect(askedQuestion(direct("ask_user", [only, bridgeQuestion("Pick again", ["Gamma"])]).spec)).toBeNull();
+  });
+
+  // pi-goal-x's goal draft (CC-226; John's J254): its Completion auditor is hera's to answer Enabled, and its screen asks
+  // the question beside it, by those exact titles; a draft of any other titles or shape asks both, which the editor answers.
+  it("isAGoalDraftsFirstQuestionWhereItsCompletionAuditorIsHerasAndNoneOtherwise", () => {
+    expect(askedQuestion(GOAL_DRAFT.spec)).toBe(GOAL_DRAFT.spec.questions[0]);
+    expect(beyondTaps(GOAL_DRAFT.spec)).toEqual({ custom: false, note: false, skip: false });
+    const [review, auditor] = GOAL_DRAFT.spec.questions as [DirectQuestion, DirectQuestion];
+    const others: [string, DirectQuestion[], string][] = [
+      ["its auditor titled otherwise", [review, { ...auditor, question: "Completion Auditor" }], "propose_goal_draft"],
+      ["no option titled Enabled", [review, { ...auditor, options: [{ title: "Enable" }, { title: "Disabled" }] }], "propose_goal_draft"],
+      ["two options titled Enabled", [review, { ...auditor, options: [{ title: "Enabled" }, { title: "Enabled" }] }], "propose_goal_draft"],
+      ["an auditor that takes typed words", [review, { ...auditor, allowFreeform: true }], "propose_goal_draft"],
+      ["the auditor first", [auditor, review], "propose_goal_draft"],
+      ["a third question", [review, auditor, { ...auditor, question: "Another" }], "propose_goal_draft"],
+      ["the questionnaire's", [review, auditor], "goal_questionnaire"],
+    ];
+    for (const [name, questions, owner] of others) expect(askedQuestion(direct(owner, questions).spec), name).toBeNull();
   });
 });
 
