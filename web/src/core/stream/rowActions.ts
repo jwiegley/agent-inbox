@@ -157,7 +157,8 @@ function buttonsMayAct(item: Item, local: LocalState, hostUnreachable: boolean):
 function hasAnswerableQuestion(item: Item, local: LocalState): boolean {
   // Nor a form whose answers hera takes whole (item/wholeForm.ts; J221): its own screen asks every question of it, and one Submit there sends
   // them all. A row's button, its swipe and its key each answer one step, which such a form is not answered by: nothing of the row answers
-  // it. Its buttons and its keys choose for its question and open it (`formQuestion`; J239).
+  // one step of it. Its buttons and its keys choose for the question it reads and open it (`formQuestion`; J239), and at its review its one
+  // button, Submit answers, sends the form whole (J251).
   if (answersWhole(item, local.stepwise)) return false;
   return asksOneOption(item);
 }
@@ -337,8 +338,9 @@ export function rowButtons(actions: RowActions): RowButtons {
 }
 
 // The writes a row offers, by its buttons, its menu, a swipe or a key, each
-// by a word of its own: `answer:<key>` for an answer, and for a form's option
-// that opens the form with it chosen (J239), and the action's type
+// by a word of its own: `answer:<key>` for an answer, for a form's option
+// that opens the form with it chosen (J239), and for the Submit answers of
+// a form's review (J251); and the action's type
 // for Mark read, Done for now, Chat and Not a question. The menu holds both
 // swipes' actions, and the option buttons may hold one answer more, the
 // fourth option's, so the two name them all. The list's stillness reads them

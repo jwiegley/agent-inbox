@@ -33,7 +33,9 @@
 // its marks as it always did. The options under the row of a form answered
 // whole (J239) are drawn as any, and are no answers: core names each as what
 // it does, `Open the form with 1: Moss green chosen`, and the screen, handed
-// its press, has the choice kept and opens the form.
+// its press, has the choice kept and opens the form. At the form's review
+// the row's one button, Submit answers, is drawn as the review's own, and
+// its press is the form's one write (J251).
 // The actions and their names are core's (stream/rowActions.ts); what a row
 // is handed of them in a drawing is made here (rowControls); and what
 // each does is the screen's: the row hands it each press with the way it came,
