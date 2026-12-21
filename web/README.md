@@ -6435,13 +6435,19 @@ C8.30, CC-187), and takes all the answers in one write. The page's side
     without an answer of his, its step's mark `Question 2 of 4`, its words
     as the row's line, its `!`, and its buttons. A press on the row keeps
     the answer and the row reads the next question; an answer on the
-    form's screen beside the list moves it the same way. The move is his
-    own act, and the row changes where it stands: whether a row asks
-    otherwise and is put at the list's end, and the box it keeps, are read
-    of the row its item alone draws (`own` of `src/core/stream/stable.ts`),
-    so that the next step hera serves, an answer at the terminal among
-    them, is a new row that starts from her step, as before. The row never
-    changes an answer: he changes his answers on the form's screen.
+    form's screen beside the list moves it the same way. Only an answer of
+    his own on this page moves the row where it stands
+    (`#hisAnswerMoved` of `src/core/stream/stable.ts`, the coordinator's
+    ruling on the review of CC-225, P1): hera serves the item at the same
+    revision under the same digest, the row drawn by its item alone is as
+    it was (`own`), and the row reads a later step. Any other change of
+    what the row reads, hera's change of the item, a draft that the page
+    lets go of with the form it was of, the device's marks, is the list's
+    rule for a row whose item hera changed: where it reads or offers
+    otherwise, a row of what was stands inert where it stood and the new
+    row is put at the list's end, so that the next step hera serves, an
+    answer at the terminal among them, starts from her step there. The row
+    never changes an answer: he changes his answers on the form's screen.
   - **Its Submit** (J251). Once each question from the form's step on
     has an answer of his, the row reads the page's review, `Review` and
     `Submit these answers?`, and offers its one button, `Submit answers`,
@@ -6458,7 +6464,11 @@ C8.30, CC-187), and takes all the answers in one write. The page's side
     `src/core/stream/stillness.ts`, by `RowActions.step`): its controls
     are drawn waiting for the settle time, a press on one of its buttons
     after that within the rest time is refused with `The list moved.
-    Press again.`, each one, and a key only selects the row.
+    Press again.`, each one, and a key only selects the row. The hold is
+    the item's (`#stepped`; the same ruling, P2): it stands through the
+    row's absence from a drawing, a filter's, a group's that is shut or a
+    sort's, its coming back moves it no later, and it is let go once it
+    has had its time.
   - **Where.** Under the rule of a row's other buttons (`buttonsMayAct`):
     the device can act on the item, no write of it is on its way or
     queued, and its host is reachable; and the form is open, or refused
