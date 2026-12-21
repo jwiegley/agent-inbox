@@ -1116,11 +1116,13 @@ export function ItemScreen(props: ItemScreenProps): VNode {
         {screen !== null && paged && panel}
         {screen !== null && direct && view?.shown && <DirectQuestions key={direct.opening} direct={direct} shown={view.shown}
           busy={holds} holdMs={current?.directHoldMs() ?? 3000} risk={screen.item.risk.level}
-          submit={(version, answers) => void current?.submitDirect(version, answers)} />}
+          submit={(version, answers) => void current?.submitDirect(version, answers)}
+          onCancel={opened === "note" ? () => void current?.cancelOpened() : undefined} />}
         {screen !== null && (tapped || custom !== undefined) && bridged !== undefined && <DirectContext direct={bridged} ask={screen.item.ask} />}
         {screen !== null && custom !== undefined && view?.shown && <DirectText text={customText.value} limit={custom.textLimit}
           valid={fitsDirect(custom, [{ text: customText.value }])} busy={holds} risk={screen.item.risk.level}
-          onInput={(text) => { customText.value = text; }} onSend={() => void current?.sendCustom(customText.value)} />}
+          onInput={(text) => { customText.value = text; }} onSend={() => void current?.sendCustom(customText.value)}
+          onCancel={() => void current?.cancelOpened()} />}
         {/* The review of a form that the model asks itself: every question with what he chose, each answer of his a way back to its question. */}
         {screen !== null && view?.whole != null && view.whole.review !== null && <FormReview rows={view.whole.review} busy={holds} onChange={(question) => void current?.changeAnswer(question)} />}
         {screen !== null && !direct && <Context part="body" screen={screen} keptBar={kept?.bar ?? null} timeZone={timeZone} origin={location.origin} onSession={asker} captureOpen={shownId !== null && captureOf.value === shownId}

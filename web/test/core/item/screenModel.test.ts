@@ -3780,6 +3780,32 @@ describe("the item screen's model: a question of the bridge of one choice that a
     m.close(); await settle();
   });
 
+  // Cancel (the second round of CC-226): the box goes, the bar comes back with its options and its control, nothing is sent, and the
+  // options answer at a tap as before; the box comes again at a press, empty. Nothing to cancel where no box or editor stands.
+  it("cancelPutsTheAnswerBarBackInTheBoxsPlaceAndSendsNothing", async () => {
+    const m = await opened(BRIDGE_ID);
+    expect(m.cancelOpened()).toBe(false);
+    expect(m.openCustom()).toBe(true);
+    expect(m.cancelOpened()).toBe(true);
+    const v = m.view.get(), bar = v.screen!.bar;
+    expect([v.id, v.opened, bar.type, bar.type === "options" && [bar.buttons.map((one) => one.key), bar.custom], v.waits, posts().length])
+      .toEqual([BRIDGE_ID, null, "options", [["1", "2"], true], false, 0]);
+    expect([m.cancelOpened(), await m.sendCustom("Gamma"), posts().length]).toEqual([false, null, 0]);
+    expect([m.openCustom(), m.cancelOpened(), m.view.get().opened]).toEqual([true, true, null]);
+    f.on("POST", BRIDGE_ANSWER, { status: 202, json: { ...ACCEPTED, target: BRIDGE_ID } });
+    expect(await m.tapOption("2")).toEqual({ type: "held", holdId: H });
+    expect([sentBody()["choice"], m.view.get().id]).toEqual(["2", PERMISSION]);
+    m.close(); await settle();
+  });
+
+  it("cancelPutsTheAnswerBarBackInTheNoteEditorsPlace", async () => {
+    await syncedWith({ allowComment: true });
+    const m = await opened(BRIDGE_ID);
+    expect([m.openEditor(), m.view.get().opened, m.cancelOpened(), m.view.get().opened, m.view.get().screen!.bar.type, posts().length])
+      .toEqual([true, "note", true, null, "options", 0]);
+    m.close(); await settle();
+  });
+
   it("theBoxStandsOnlyWhileTheScreenShowsItsItemAndOnlyWhereTheBarOffersIt", async () => {
     const m = await opened(BRIDGE_ID);
     m.setCovered(true);

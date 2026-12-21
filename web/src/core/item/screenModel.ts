@@ -1106,6 +1106,16 @@ export class ItemScreenModel {
     return true;
   }
 
+  // Cancel, under the box of his words or the note's editor (CC-226, its second round): the answer bar comes back in
+  // their place, its options and every control after them, and nothing is sent; the box's words go with it. False,
+  // and nothing changes, where neither stands.
+  cancelOpened(): boolean {
+    if (this.#closed || this.view.get().opened === null) return false;
+    this.#opened = null;
+    this.refresh();
+    return true;
+  }
+
   // Send, under the box of his words (`openCustom`): his words alone, `{text}`, the answer of a question of the bridge that allows them
   // (its `allowFreeform`; `_resolved` takes either a choice or words), as the editor's whole answer of the version on screen, sent at
   // once under the hold and its Undo, the screen going on as from any answer (`submitDirect`; J255). Null, with nothing sent, where no

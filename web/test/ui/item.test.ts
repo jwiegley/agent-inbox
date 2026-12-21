@@ -2270,31 +2270,41 @@ describe("a question of Pi's question bridge", () => {
     expect(room.map((el) => [textOf(el), el.props.disabled, el.props["data-testid"]])).toEqual(CONTROLS.map(([, words]) => [words, true, undefined]));
   });
 
-  // The box of his words (DirectText): the field and its count and Send, and nothing else, no option to tick and no Review.
-  // Send asks the screen to send what the field holds; it is disabled where the question takes no such words.
-  it("theBoxOfHisWordsIsAFieldAndSendAndNothingElse", () => {
-    const sent: string[] = [], typed: string[] = [];
+  // The box of his words (DirectText): the field and its count, Cancel and Send, and nothing else, no option to tick and no
+  // Review. Send asks the screen to send what the field holds; it is disabled where the question takes no such words. Cancel
+  // asks the screen for its answer bar back, whatever the field holds (the second round of CC-226).
+  it("theBoxOfHisWordsIsAFieldWithCancelAndSendAndNothingElse", () => {
+    const sent: string[] = [], typed: string[] = [], cancelled: string[] = [];
     const box = (text: string, valid: boolean, busy: boolean | "settling" = false): Node[] => expand(DirectText({ text, limit: 4000, valid, busy, risk: "routine",
-      onInput: (words) => void typed.push(words), onSend: () => void sent.push(text) }));
+      onInput: (words) => void typed.push(words), onSend: () => void sent.push(text), onCancel: () => void cancelled.push(text) }));
     const empty = box("", false);
-    expect(ids(empty)).toEqual(["direct-text", "send-direct"]);
-    expect(all(empty, (el) => el.tag === "button").map(textOf)).toEqual([L.direct.send]);           // Send alone: no option, no Clear, no Review
+    expect(ids(empty)).toEqual(["direct-text", "cancel-direct", "send-direct"]);
+    expect(all(empty, (el) => el.tag === "button").map(textOf)).toEqual([L.cancel, L.direct.send]);  // no option, no Clear, no Review
     expect(all(empty, (el) => el.tag === "textarea").map((el) => [el.props.value, el.props.autoComplete, el.props.spellcheck, el.props.disabled])).toEqual([["", "off", false, false]]);
-    expect(byTestId(empty, "send-direct").props.disabled).toBe(true);
+    expect([byTestId(empty, "send-direct").props.disabled, byTestId(empty, "cancel-direct").props.disabled, byTestId(empty, "cancel-direct").props.class]).toEqual([true, undefined, "btn btn--quiet"]);
+    press(byTestId(empty, "cancel-direct"));
+    expect([cancelled, sent]).toEqual([[""], []]);
     const ready = box("Gamma, please", true);
     expect([byTestId(ready, "send-direct").props.disabled, textOf(all(ready, (el) => el.tag === "small")[0]!)]).toEqual([undefined, "13 / 4000"]);
     press(byTestId(ready, "send-direct"));
     expect(sent).toEqual(["Gamma, please"]);
+    press(byTestId(ready, "cancel-direct"));
+    expect([cancelled, sent]).toEqual([["", "Gamma, please"], ["Gamma, please"]]);
     // The field's words come to the screen with their line ends as Pi takes them.
     (all(ready, (el) => el.tag === "textarea")[0]!.props.onInput as (event: unknown) => void)({ currentTarget: { value: "one\r\ntwo\rthree" } });
     expect(typed).toEqual(["one\ntwo\nthree"]);
-    // While a write is under way the field takes no typing.
-    expect(all(box("Gamma", true, true), (el) => el.tag === "textarea")[0]!.props.disabled).toBe(true);
+    // While a write is under way the field takes no typing, and neither button a press.
+    const busy = box("Gamma", true, true);
+    expect([all(busy, (el) => el.tag === "textarea")[0]!.props.disabled, byTestId(busy, "cancel-direct").props.disabled, byTestId(busy, "send-direct").props.disabled])
+      .toEqual([true, true, true]);
     // The screen's wiring: the box stands only where the model says it was opened, and its Send is the model's, of the field's words.
     const text = readText("src/ui/item/ItemScreen.tsx");
     expect(text).toContain('const custom = screen !== null && bridged !== undefined && opened === "custom" ? bridged : undefined;');
     expect(text).toContain("{screen !== null && custom !== undefined && view?.shown && <DirectText text={customText.value} limit={custom.textLimit}");
-    expect(text).toContain("onSend={() => void current?.sendCustom(customText.value)} />}");
+    expect(text).toContain("onSend={() => void current?.sendCustom(customText.value)}\n          onCancel={() => void current?.cancelOpened()} />}");
+    // The note's editor has its Cancel where it stands in the bar's place, and no other editor has one.
+    expect(text).toContain('onCancel={opened === "note" ? () => void current?.cancelOpened() : undefined} />}');
+    expect(readText("src/ui/item/DirectQuestions.tsx")).toContain('{onCancel !== undefined && <Button key="cancel" busy={busy} variants={["quiet"]} testid="cancel-direct" onClick={onCancel}>{cancel}</Button>}');
     expect(text).toContain("    custom: () => void current?.openCustom(),\n    note: () => void current?.openEditor(),\n    skipAnswer: () => void current?.skipQuestion(),\n");
   });
 

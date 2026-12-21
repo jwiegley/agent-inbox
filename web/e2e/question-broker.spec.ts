@@ -296,9 +296,9 @@ test("Pi broker: a question of one choice that takes typed words too is answered
 
 // The same question answered in his own words (John's word of 2026-12-21: "Only if I select the "Submit custom response"
 // button should I then receive a text box in which to give that response and submit it."): the press puts the box of his
-// words in the answer bar's place, a field and Send and nothing else, its field taking the focus; Send sends his words
-// alone, at once, under the hold and its Undo, with no Review (J255), and the screen goes on as from any answer.
-test("Pi broker: Submit custom response sends his own words alone from a box with Send and nothing else", async ({ fresh, guard }, info) => {
+// words in the answer bar's place, a field, Cancel and Send and nothing else, its field taking the focus; Send sends his
+// words alone, at once, under the hold and its Undo, with no Review (J255), and the screen goes on as from any answer.
+test("Pi broker: Submit custom response sends his own words alone from a box with Cancel and Send and nothing else", async ({ fresh, guard }, info) => {
   test.skip(!readEnv().fleet || !process.env.AGENT_INBOX_ASK_LIVE_EXT, "requires fixture fleet and managed Pi package");
   test.setTimeout(150_000);
   const phone = info.project.name.endsWith("-phone");
@@ -320,9 +320,9 @@ test("Pi broker: Submit custom response sends his own words alone from a box wit
     await expect(box).toBeVisible();
     const field = box.getByLabel(/Your answer/);
     await expect(field, "the box's field takes the focus").toBeFocused();
-    // The box stands in the bar's place: its field and Send and nothing else, no option to tick and no Review.
+    // The box stands in the bar's place: its field, Cancel and Send and nothing else, no option to tick and no Review.
     await expect(page.getByTestId("option"), "no answer bar under the box").toHaveCount(0);
-    await expect(box.getByRole("button")).toHaveCount(1);
+    await expect(box.getByRole("button")).toHaveText(["Cancel", "Send to Pi"]);
     for (const absent of ["direct-questions", "review-direct", "custom-response"]) await expect(page.getByTestId(absent), absent + " is not drawn").toHaveCount(0);
     const send = box.getByTestId("send-direct");
     await expect(send, "no words yet").toBeDisabled();
@@ -338,6 +338,49 @@ test("Pi broker: Submit custom response sends his own words alone from a box wit
     expect(sent).toHaveLength(1);
     expect(sent[0]).toMatchObject({ choice: null, path: "screen", outbox: false, form: { v: 1, answers: [{ text: words }] } });
     expect((sent[0] as { form: { answers: unknown[] } }).form.answers, "his words alone: no choice, no note").toEqual([{ text: words }]);
+    expect(guard.violations).toEqual([]);
+  } finally {
+    fixture("stop");
+  }
+});
+
+// Cancel under the box of his words (the second round of CC-226): the answer bar comes back in the box's place, its options
+// and Submit custom response, and nothing is sent; the box comes again empty at a press; and an option then answers at a
+// tap with that choice alone, as ever.
+test("Pi broker: Cancel under Submit custom response brings the options back and sends nothing", async ({ fresh, guard }, info) => {
+  test.skip(!readEnv().fleet || !process.env.AGENT_INBOX_ASK_LIVE_EXT, "requires fixture fleet and managed Pi package");
+  test.setTimeout(150_000);
+  const phone = info.project.name.endsWith("-phone");
+  const { page, seen } = await atTheStream(fresh, "broker");
+  try {
+    const before = await listedIds(page);
+    fixture("freeform");
+    const row = await newRowOf(page, "Pick a sample", before);
+    await row.getByTestId("row-open").click({ position: ROW_START });
+    const item = page.getByTestId("item");
+    await expect(item).toHaveAttribute("data-bar", "options", { timeout: ROW_WAIT_MS });
+    await expect.poll(() => barOptions(page), { timeout: ROW_WAIT_MS }).toEqual([["Alpha", false, "1"], ["Beta", false, "2"]]);
+    await press(page.getByTestId("custom-response"), phone);
+    const box = page.getByTestId("direct-text");
+    await box.getByLabel(/Your answer/).fill("Gamma, after all");
+    await expect(page.getByTestId("option"), "no answer bar under the box").toHaveCount(0);
+    await press(box.getByTestId("cancel-direct"), phone);
+    // The bar is back in the box's place, its options and its control, and nothing was sent.
+    await expect(box).toHaveCount(0);
+    await expect.poll(() => barOptions(page), { timeout: ROW_WAIT_MS }).toEqual([["Alpha", false, "1"], ["Beta", false, "2"]]);
+    await expect(page.getByTestId("custom-response")).toBeVisible();
+    await waitedOut(page, LIST_SETTLE_MS);
+    expect(answersSent(seen), "Cancel sends nothing").toHaveLength(0);
+    // The box comes again at a press, empty, and goes again at its Cancel.
+    await press(page.getByTestId("custom-response"), phone);
+    await expect(box.getByLabel(/Your answer/), "the words went with the box").toHaveValue("");
+    await press(box.getByTestId("cancel-direct"), phone);
+    await expect(box).toHaveCount(0);
+    // An option of the bar answers at a tap as ever: that choice alone.
+    await press(option(page, "2"), phone);
+    await expect.poll(() => answersTaken(seen), { timeout: WRITE_WAIT_MS }).toEqual([202]);
+    await expect.poll(() => fixture("result"), { timeout: RESULT_WAIT_MS, intervals: [2000] }).toContain("User answered: Beta");
+    oneOptionSent(seen, "2");
     expect(guard.violations).toEqual([]);
   } finally {
     fixture("stop");
