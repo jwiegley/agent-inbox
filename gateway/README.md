@@ -421,7 +421,7 @@ Each is the command's whole argv, run as written with no shell: no word of it is
 - it is not the director's word that a goal draft could not be verified;
 - and John can do something with it in the Inbox: it is a notice, or an item of any kind but a question and a chat; or nothing marks it for its terminal; or it is a session's question that takes a typed answer (`A typed answer: answer at the terminal`); or it is a chat marked only while its session stands in a question.
 
-A question or a chat that only its terminal answers lights nothing, as it is no row. It is not the app badge's number (C2.6's `badge`, the blocking and time-sensitive rows on reachable hosts) and not `unread`.
+A question or a chat that only its terminal answers lights nothing, as it is no row. The number is not C2.6's `badge` (the blocking and time-sensitive rows on reachable hosts) and not `unread`. Since J250 (CC-224) it is the app badge's number too, the Dock's or a home screen's: each push carries it as its `badge` (`PushSender._badge`), which the service worker sets the badge to, and a page that runs sets the badge to its own title's number. Until then the app badge carried C2.6's `badge`.
 
 The number is counted from the store, so it leaves out what only a page knows, and the clock and one browser can differ by it. Each case is a row that one page has taken off its list while the item is still open on hera, so each leaves the light lit over a page that carries no number, never the reverse:
 

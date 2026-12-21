@@ -68,7 +68,7 @@ from typing import TYPE_CHECKING
 from agent_inbox.audit import append_audit, audit_body
 from agent_inbox.clock import ts
 from agent_inbox.health import Notices
-from agent_inbox.lifecycle import SAID_SQL, counts
+from agent_inbox.lifecycle import SAID_SQL, inbox_badge
 from agent_inbox.logrule import ServiceWord, Sha256, log_event
 from agent_inbox.model import summary_tag
 from agent_inbox.notify import policy, pushcall, webpush
@@ -581,8 +581,9 @@ class PushSender:
         """The payload of `row`, a row of a device's queue, for one attempt at `now`, or None for a row that is no
         longer wanted, which the pump then drops unposted. Its nine keys, in this order: `v`, 1; `kind`, what the
         row is; `tag`, the row's; `title` and `body`, the composer's (`_said`); `level`; `path`, the page that a
-        tap opens, `/item/<tag>` or `/stream`; `badge`, C2.6's count as the store has it at the attempt
-        (`_badge`); and `at`, the attempt's time. It holds no button, no nonce, no item id and no link but `path`.
+        tap opens, `/item/<tag>` or `/stream`; `badge`, the number that a paired page's title carries, as the store
+        has it at the attempt (`_badge`); and `at`, the attempt's time. It holds no button, no nonce, no item id
+        and no link but `path`.
 
         A payload of more than PAYLOAD_MAX bytes as it is posted (`compose.encode`) keeps its title and takes the
         line that says so for its body: a replacement `Not sent`, any other the composer's unfit line. The
@@ -669,11 +670,14 @@ class PushSender:
         return made["title"], made["body"], made["level"], "/stream"
 
     def _badge(self) -> int:
-        """C2.6's `badge` as the store has it now, as `api.reads.current_counts` computes it: `lifecycle.counts`
-        over the open items, a host whose last listing failed counting as unreachable, and with no catalog none."""
-        hosts = {} if self.ctx.catalog is None else self.ctx.catalog.hosts()
-        away = {host for host, state in hosts.items() if not state.reachable}
-        return counts(open_items(self.ctx.db), away)["badge"]
+        """J242's count as the store has it now: the number that a paired page's title and its tab's icon carry, the
+        rows that the Inbox lists with those gathered under an unreachable host's row (`lifecycle.inbox_badge`, which
+        says what of a page it cannot know). The service worker sets the app badge to it (web/src/sw/push.ts), the
+        Dock's or a home screen's, while no page runs, and a page that runs sets that badge to its title's own number
+        (web/src/ui/App.tsx), so that both say what the title says (John's J250 of 2026-12-20: "it wasn't showing me
+        a badge"; CC-224). Until CC-224 it was C2.6's `badge`, the blocking and time-sensitive rows on reachable hosts
+        alone, which left out every chat and nearly every notice."""
+        return inbox_badge(open_items(self.ctx.db))
 
     # Sending.
 
