@@ -2364,9 +2364,9 @@ class PiNative:
         `questionbridge.observe` gives. That reading is the record's own word, and no look's: what a look kept of
         the record as it stood before the opening (`_scripted`: a call at work, `wardenscreen`; the call before
         its opening was written, `_ask_screened`; a goal draft, `_goal_screened`) is the record no more, and is
-        let go, so that a round which finds the file as it was screens the bridge's reading again and never that
-        older one, whose call is not the opening's and which would close the question's item as answered at the
-        terminal while it waits there (CC-230)."""
+        let go. A round that finds the file as it was then screens the bridge's reading again, and never that
+        older one, which shows no call pending, or the call by its own id and not the bridge's, and so would
+        close the question's item as answered at the terminal while it waits there (CC-230)."""
         from agent_inbox.readers import claudenative, menuscreen, wardenscreen  # which import this module
         if session.tool == "pi" and (reading.opening or reading.enrollment) and isinstance(reading.asked, Asked):
             from agent_inbox import questionbridge
