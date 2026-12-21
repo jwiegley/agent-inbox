@@ -11,7 +11,7 @@ import { underQuestion } from "../chat/underQuestion";
 import { notDelivered } from "../item/notDelivered";
 import { asksForWords, takesWords } from "../item/replyText";
 import { takesSeveral } from "../item/several";
-import { answersWhole } from "../item/wholeForm";
+import { answersWhole, rowItem } from "../item/wholeForm";
 import { hasUnknownValues } from "../wire/item";
 import type { Item } from "../wire/item";
 import { parseWireTime } from "../wire/time";
@@ -207,13 +207,19 @@ export function rowWords(item: Item): { title: string; line: string | null } {
 // The row of `item` as of `nowMs`, with the device's own marks `local`.
 // `timeZone` is the zone of the clock times it shows.
 //
+// The row of a form answered whole reads the step its own draft has come to (J251; `rowItem` of item/wholeForm.ts):
+// the first question he has not answered, from the form's step on, or the review once he has answered each. Its line
+// is that question's words, its step's mark `Question {n} of {m}` or `Review`, and its marks, its tag and its `!` are
+// that question's or that review's.
+//
 // `accessibilityLabel` is `{kind}, {blocking, }{risky, |protected, }{title},
 // on {host}, {age}. {line}`, then each mark's words after `. `, as in `Poll,
 // blocking, ares-pipeline, on hera, 11 minutes ago. Write the migration for
 // file (2) only, or both?`.
 export function presentRow(item: Item, local: LocalState, nowMs: number, timeZone: string): RowPresentation {
-  const { title, line } = rowWords(item);
-  const marks = marksOf(item, local.queued.has(item.id), timeZone, answersWhole(item, local.stepwise));
+  const reads = rowItem(item, local.stepwise, local.forms);
+  const { title, line } = rowWords(reads);
+  const marks = marksOf(reads, local.queued.has(item.id), timeZone, answersWhole(item, local.stepwise));
 
   // An item built by hand whose `since` is no time counts as asked now.
   const sinceMs = parseWireTime(item.since) ?? nowMs;
@@ -222,8 +228,8 @@ export function presentRow(item: Item, local: LocalState, nowMs: number, timeZon
   const said = [...(returned ? [notSent] : []), ...(back === null ? [] : [back]), ...marks.map(markText)];
   const after = line === null ? said : [line, ...said];
   // A session's question that lists no option is no poll: its tag, and what a reader hears in the kind's place, say so (J236, CC-197).
-  const asks = asksForWords(item);
-  const spoken = rowSpoken(asks ? askSpoken : kindSpoken(item.kind), item.blocking.value, riskSpoken(item.risk.level), title, item.asker.host,
+  const asks = asksForWords(reads);
+  const spoken = rowSpoken(asks ? askSpoken : kindSpoken(item.kind), item.blocking.value, riskSpoken(reads.risk.level), title, item.asker.host,
     ageSpoken(sinceMs, nowMs), after);
 
   let dimmed: string | null = null;
@@ -231,7 +237,7 @@ export function presentRow(item: Item, local: LocalState, nowMs: number, timeZon
   else if (item.marks.rereading) dimmed = changedInThePane;
 
   return {
-    kindLabel: asks ? askTag : kindTag(item.kind), bang: item.risk.level !== "routine", title, host: item.asker.host, age: ageShort(sinceMs, nowMs), line, marks, notSent: returned, notDelivered: back,
+    kindLabel: asks ? askTag : kindTag(item.kind), bang: reads.risk.level !== "routine", title, host: item.asker.host, age: ageShort(sinceMs, nowMs), line, marks, notSent: returned, notDelivered: back,
     dimmed, unopened: !local.opened.has(item.id), accessibilityLabel: spoken,
   };
 }

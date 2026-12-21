@@ -19,6 +19,9 @@ import { formWords } from "../../../src/core/item/sheets";
 import { stepItem } from "../../../src/core/item/wholeForm";
 import * as L from "../../../src/core/lines";
 import { SETTLE_MS } from "../../../src/core/settle";
+import { presentRow } from "../../../src/core/stream/row";
+import { rowActions } from "../../../src/core/stream/rowActions";
+import { rowVersion } from "../../../src/core/stream/rowWrites";
 import { REST_MS } from "../../../src/core/stream/stillness";
 import { decodeHealth } from "../../../src/core/wire/health";
 import { parseJson } from "../../../src/core/wire/json";
@@ -26,7 +29,7 @@ import { STORES } from "../../../src/core/store/db";
 import type { Form, Item } from "../../../src/core/wire/item";
 import { formatWireTime, parseWireTime } from "../../../src/core/wire/time";
 import { TestClock, settle } from "../../support/clock";
-import { formItem, formVector, questionWords } from "../../support/formVectors";
+import { formItem, formVector, fourQuestionDocument, fourQuestionForm, GATE_ASK, questionWords } from "../../support/formVectors";
 import type { VectorName } from "../../support/formVectors";
 import { refusal } from "../../support/pages";
 import type { Answer as Scripted } from "../../support/scriptedFetch";
@@ -842,5 +845,84 @@ describe("a sheet over a question is that question's", () => {
     expect([formPlace(null), formPlace({ ...m.view.get(), whole: null }), stepItem(s.form, 2)?.ask]).toEqual([null, null, TOOLS]);
     over.gone();
     m.close(); await settle();
+  });
+});
+
+// J251 (John, 2026-12-21: "Once I click to select something for question one, the inbox item should actually update to
+// show question two of four with the buttons for those questions. And I can still, as always, select that item and read
+// the full context for answering those questions on the right-hand side"): the form's row reads the session's own draft,
+// the answers that the form's screen keeps and draws, through the device's marks the session hands the list; and its
+// Submit, once he has answered each question, is the one write that the review's Submit makes.
+describe("the form's row in the list follows the form, a question at a time (J251)", () => {
+  // The four-question form on the page, its screen reading it whole.
+  const fourStaged = (): Promise<Stage> => staged("claude", { given: fourQuestionForm("event"), whole: fourQuestionDocument("whole") });
+  // The form's row as the list draws it, of the session's own marks: its step's mark, its line, and its buttons.
+  const row = (s: Stage): unknown[] => {
+    const local = s.b.session.local.get(), shown = presentRow(s.form, local, s.b.clock.now(), "UTC");
+    return [shown.marks.find((mark) => mark.kind === "step"), shown.line, rowActions(s.form, local, true, false).options.map((action) => (action.type === "answer" ? action.title : action.type))];
+  };
+
+  it("followsAPressOnTheRowAndAnAnswerOnTheFormsScreenToItsReviewsSubmit", async () => {
+    const s = await fourStaged();
+    expect(row(s)).toEqual([{ kind: "step", text: "Question 1 of 4" }, PAINT, ["Moss green", "Barn red", "Slate grey"]]);
+    // A press on its row: the rows hand the choice to the session's answers of its forms (the stream's screen, `choose`).
+    expect(s.b.session.forms.choose(s.form, 1, "2")).toBe(true);
+    expect(row(s)).toEqual([{ kind: "step", text: "Question 2 of 4" }, SHELF, ["Shelf 1", "Shelf 2", "Shelf 3", "Shelf 4", "more"]]);
+    // The form's screen beside the list asks that question, and an answer there moves the row to the third, which takes several.
+    const m = await opened(s);
+    expect(shows(m)[1]).toBe("Question 2 of 4");
+    await m.tapOption("3");
+    expect([shows(m)[1], row(s)]).toEqual(["Question 3 of 4", [{ kind: "step", text: "Question 3 of 4" }, TOOLS, []]]);
+    await s.b.clock.advance(SETTLE_MS);
+    m.toggleOption("2");
+    await m.submitChecked();
+    expect([shows(m)[1], row(s)]).toEqual(["Question 4 of 4", [{ kind: "step", text: "Question 4 of 4" }, GATE_ASK, ["Moss green", "Barn red", "Slate grey"]]]);
+    // The last by the row: the row offers the review's Submit answers, and the screen beside it shows the review with what he chose.
+    expect(s.b.session.forms.choose(s.form, 4, "1")).toBe(true);
+    expect([shows(m)[1], row(s), m.view.get().whole?.review?.map((one) => one.said)]).toEqual(["Review", [{ kind: "step", text: "Review" }, "Submit these answers?", ["Submit answers"]],
+      ["Barn red", "Shelf 3", "Spirit level", "Moss green"]]);
+    // Nothing was sent, and nothing asked of hera for it.
+    expect(sentTo(s.b.f, "POST", s.path)).toEqual([]);
+    m.close(); await settle();
+  });
+
+  it("itsSubmitSendsTheWriteTheReviewsSubmitSendsUnderTheSameStrip", async () => {
+    // Two pages with the same answers: one submits at the review on the form's screen, the other by the form's row in the list.
+    const review = await staged(), screen = await opened(review);
+    await answeredAll(review, screen);
+    review.b.f.on("POST", review.path, held(review));
+    expect(await screen.tapOption("1")).toEqual({ type: "held", holdId: H });
+    const strip = review.b.session.flow.strip.get();
+    screen.close();
+    const list = await staged(), beside = await opened(list);
+    await answeredAll(list, beside);
+    beside.close();
+    const [submit] = rowActions(list.form, list.b.session.local.get(), true, false).options;
+    expect(submit).toMatchObject({ title: "Submit answers", submit: true, whole: true });
+    list.b.f.on("POST", list.path, held(list));
+    expect(await list.b.session.submitForm(rowVersion(list.form))).toEqual({ type: "held", holdId: H });
+    // The same body, but for the write's own id; the same strip, its Undo and the hold it undoes; the item sending, as it is after the review's.
+    const own = (body: Record<string, unknown>): Record<string, unknown> => ({ ...body, answer_id: "" });
+    expect([bodiesTo(list.b.f, list.path).map(own), bodiesTo(list.b.f, list.path).length]).toEqual([bodiesTo(review.b.f, review.path).map(own), 1]);
+    expect([list.b.session.flow.strip.get(), strip?.text, strip?.undoable]).toEqual([strip, SUBMITTING, true]);
+    expect([[...list.b.session.local.get().sending], [...review.b.session.local.get().sending]]).toEqual([[list.form.id], [review.form.id]]);
+    await settle();
+  });
+
+  it("aRefusalOfItsSubmitDoesToHisAnswersWhatARefusalOfTheReviewsDoes", async () => {
+    // hera names the third question: his answers stand, and the form's screen opens there; she says that the item changed: they are let go.
+    const s = await staged(), m = await opened(s);
+    await answeredAll(s, m);
+    m.close();
+    s.b.f.on("POST", s.path, { status: 422, json: { error: { code: "invalid_choice", reason: "Not an option of this question.", args: { question: 3 }, retry_after_s: null } } });
+    expect(await s.b.session.submitForm(rowVersion(s.form))).toEqual({ type: "refused", line: "Not an option of this question.", code: "invalid_choice", question: 3 });
+    expect([s.b.session.forms.stand(s.form)?.question, s.b.session.forms.stand(s.form)?.answers.size, s.b.session.forms.next(s.form)]).toEqual([3, 3, null]);
+    s.b.f.on("POST", s.path, { status: 409, json: { error: { code: "item_changed", reason: "This question changed.", args: {}, retry_after_s: null } } });
+    expect(await s.b.session.submitForm(rowVersion(s.form))).toMatchObject({ type: "refused", code: "item_changed" });
+    expect([s.b.session.forms.stand(s.form), s.b.session.forms.next(s.form)]).toEqual([{ question: 1, answers: new Map() }, 1]);
+    // With no answer to a question, nothing is sent.
+    const before = sentTo(s.b.f, "POST", s.path).length;
+    expect([await s.b.session.submitForm(rowVersion(s.form)), sentTo(s.b.f, "POST", s.path).length - before]).toEqual([null, 0]);
+    await settle();
   });
 });

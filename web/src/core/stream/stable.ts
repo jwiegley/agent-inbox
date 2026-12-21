@@ -75,7 +75,10 @@
 // last drawn, and so does a row that offers answers and whose item now
 // reads or offers otherwise: each is `stale`, a row of what was, which the
 // screen draws inert, its options where they were, with a line saying what
-// became of it. The item's new form is put at the end, as an arrival is. A
+// became of it. The item's new form is put at the end, as an arrival is.
+// What he answers of a form answered whole is his own press: its row reads
+// the next question he has not answered in the page's draft (J251), and moves
+// to it where it stands, as it reads otherwise by nothing of hera's (`own`). A
 // row whose question hera reads again (the item's mark) is drawn as it was
 // meanwhile, inert, and is the row it was once hera has read, where it then
 // asks the same; where it asks otherwise it is a row of what was. A
@@ -122,6 +125,12 @@ export interface ItemSlot {
   // that offers no answer, a chat's or a notice's, reads its item's new words where it stands, and the screen holds
   // it to the height it had (ui/look/keptBox.ts) until the list is opened anew, so that no row under it moves.
   held: boolean;
+  // The row as its item alone draws it, without the page's draft of a form (J251): its shape, and whether it offers
+  // answers. They are the row's own for every row but a form answered whole's, which reads the next question he has
+  // not answered and moves to it, where it stands, at his own answer, on the row or on the form's screen beside the
+  // list. Whether such a row asks otherwise (`#asksOtherwise`), and the box it keeps (`held`), are of its item alone:
+  // a form's next step that hera serves is a new row, as ever, and a move of the draft is the same row.
+  own: { shape: string; offers: boolean };
 }
 
 // What became of the item of a row that is drawn as it was: `gone` and `changed` (above); and `reading`, hera reads
@@ -600,12 +609,13 @@ export class StableStream {
     const shape = shapeOf(row, actions), counted = this.#shapes.get(item.id);
     const nth = counted === undefined ? 1 : counted.shape === null || counted.shape === shape ? counted.nth : counted.nth + 1;
     this.#shapes.set(item.id, { nth, shape });
+    const own = actions.step === undefined ? { shape, offers: offersAnswers(actions) } : this.#own(from, input, grouped);
     const whole = !from.withheld && input.ready(item);
-    // The box is of the shape the row was first drawn whole in; in any other the row is held to it.
+    // The box is of the shape the row was first drawn whole in, by its item alone; in any other the row is held to it.
     const box = whole ? this.#boxes.get(item.id) : undefined;
-    if (whole && box === undefined) this.#boxes.set(item.id, shape);
+    if (whole && box === undefined) this.#boxes.set(item.id, own.shape);
     const slot: ItemSlot = { type: "item", key: item.id, id: item.id, nth, item: from, grouped, run: runOf(item), row, actions, shape, whole, stale: null,
-      held: box !== undefined && box !== shape };
+      held: box !== undefined && box !== own.shape, own };
     this.#last.set(item.id, slot);
     return slot;
   }
@@ -791,9 +801,17 @@ export class StableStream {
     // (READY_WAIT_MS), it has no box to keep: whole, it would be taller where it stands by its line and its answers, and every row under it
     // would move. It stands as it was, and its whole row is at the end.
     if (!last.whole) return !this.#boxes.has(item.id);
-    const actions = rowActions(from, input.local, input.fullSwipe, last.grouped);
-    if (!offersAnswers(last.actions) && !offersAnswers(actions)) return false;
-    return shapeOf(presentRow(from, input.local, input.nowMs, input.timeZone), actions) !== last.shape;
+    const own = this.#own(from, input, last.grouped);
+    if (!last.own.offers && !own.offers) return false;
+    return own.shape !== last.own.shape;
+  }
+
+  // The row of `from` as its item alone draws it, with the device's marks but without the page's draft of a form
+  // (`ItemSlot.own`; J251): its shape, and whether it offers answers.
+  #own(from: Item, input: StableInput, grouped: boolean): ItemSlot["own"] {
+    const local = input.local.forms === undefined ? input.local : { ...input.local, forms: undefined };
+    const actions = rowActions(from, local, input.fullSwipe, grouped);
+    return { shape: shapeOf(presentRow(from, local, input.nowMs, input.timeZone), actions), offers: offersAnswers(actions) };
   }
 }
 
@@ -807,7 +825,8 @@ function offersAnswers(actions: RowActions): boolean {
 function withheldSlot(slot: ItemSlot, read: Pick<StableInput, "local" | "nowMs" | "timeZone" | "fullSwipe">): ItemSlot {
   const item = slot.item.withheld ? slot.item : withheldForm(slot.item);
   const row = presentRow(item, read.local, read.nowMs, read.timeZone), actions = rowActions(item, read.local, read.fullSwipe, slot.grouped);
-  return { ...slot, item, whole: false, row, actions, shape: shapeOf(row, actions) };
+  const shape = shapeOf(row, actions);
+  return { ...slot, item, whole: false, row, actions, shape, own: { shape, offers: offersAnswers(actions) } };
 }
 
 // The model's rows that the list may draw now: each by its key, and each section's keys in the model's order.

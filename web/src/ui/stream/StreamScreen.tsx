@@ -210,6 +210,7 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
   const writes = useMemo(() => new RowWrites({
     answer: (shown, key, path) => session.flow.answer(shown, key, null, path),
     choose: (item, question, key) => session.forms.choose(item, question, key),
+    submit: (shown) => session.submitForm(shown),
     swipeAnswer: (shown, key, full) => session.swipeAnswer(shown, key, full),
     write: (op, shown) => session.flow.write(op, shown),
   }, now), [session, now]);
@@ -765,7 +766,9 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
   // An option of a form answered whole (J239) answers nothing: where the
   // rows take its press, they keep the option as the answer of the form's
   // question, in the session's memory alone, and the form is opened as Open
-  // opens it; its screen then asks the next question.
+  // opens it; its screen then asks the next question, and so does the row
+  // (J251). The Submit of such a row is the form's one write, which the rows
+  // make (`writes.act`).
   const act = (itemId: string, action: RowAction, press: RowPress): void => {
     shut();
     if (writes.act(itemId, action, press)) return;
@@ -964,6 +967,10 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
   // go of the moment hera's hold on its write is over (stable.ts), and not
   // at whatever drawing comes next.
   void signalOf(session.changes).value;
+  // And each change of what he has answered of a form: the row of a form answered whole reads the next question he has
+  // not answered, or its review, from the page's draft (J251; the device's marks' `forms`), whether he answered on the
+  // row or on the form's screen beside the list.
+  void signalOf(session.forms.draft).value;
   const reach = signalOf(app.syncState).value.name;
   const screen = streamScreen({
     view, list: stable, local, rowCopies, openGroups: openGroups.value, synced: signalOf(session.synced).value, lastSyncedMs: signalOf(app.connection).value.lastSyncedMs,

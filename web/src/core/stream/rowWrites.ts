@@ -25,7 +25,11 @@
 // A press on a form's option (J239) writes nothing to hera: the option is
 // kept as the answer of the form's question, by the form as its row is
 // drawn, where the press is taken as an answer's would be, and the screen
-// then opens the form (choose).
+// then opens the form (choose). The row then reads the form's next question
+// (J251), and once he has answered each, its review's Submit answers: a press
+// on that is the form's one write, of every answer he gave, made on the form
+// as its row is drawn, as the review's Submit on the form's screen makes it
+// (submit).
 //
 // A chat's Done for now is made on the chat as its row is drawn too, and
 // sends no digest: the chat's own item is no version John answers, and the
@@ -61,10 +65,12 @@ export function rowVersion(item: Item): Shown<Item> {
 // the chat itself. An answer by a swipe is the session's own, which logs it
 // for the rule that turns the full swipe off. And where a form's choice is
 // kept (J239): the session's answers of its forms, by the form as its row is
-// drawn; nothing of it goes to the flow.
+// drawn; nothing of it goes to the flow. And where a form's Submit goes (J251): the session's one write of the form's
+// answers, which reads them from what he answered at the press, by the path `screen`, as the review's Submit makes it.
 export interface RowFlow {
   answer: (shown: Shown<Item>, key: string, path: AnswerPath) => Promise<unknown>;
   choose: (item: Item, question: number, key: string) => boolean;
+  submit: (shown: Shown<Item>) => Promise<unknown>;
   swipeAnswer: (shown: Shown<Item>, key: string, full: boolean) => Promise<unknown>;
   write: (op: WriteOp, shown: Shown<Item> | null) => Promise<unknown>;
 }
@@ -146,11 +152,13 @@ export class RowWrites {
   // tap's when it came from a swipe: that is the session's swipe answer
   // (swipeAnswer). Nor is a form's option ever sent (J239): it is no answer,
   // nothing is done with it here, and the screen hands its press to `choose`.
+  // A form's Submit (J251) is its one write (`submit`).
   act(id: string, action: RowAction, press: RowPress): boolean {
     switch (action.type) {
       case "answer":
         if (action.question !== undefined) return false;
-        if (press.by !== "swipe") this.answer(id, action.key, press);
+        if (action.whole === true) this.submit(id, press);
+        else if (press.by !== "swipe") this.answer(id, action.key, press);
         return true;
       case "read":
         this.write(id, { type: "read" }, press);
@@ -191,6 +199,14 @@ export class RowWrites {
     return true;
   }
 
+  // A press on the Submit answers of the row of the item `id`, a form answered whole whose every question he has
+  // answered (J251): where `press` is taken, as an answer's is, the form's one write, of what he answered, on the
+  // version drawn, its row's controls waiting until it has its answer. No swipe offers it, and none makes it.
+  submit(id: string, press: RowPress): void {
+    const shown = press.by === "swipe" ? null : this.#taken(id, press);
+    if (shown !== null) this.#during(id, () => this.#flow.submit(shown));
+  }
+
   // An answer by a swipe on the row (S5.6), on the version drawn: by a full
   // swipe, whose release is no click, or by a tap on a button a swipe left,
   // whose click's count is `clicks`.
@@ -228,7 +244,8 @@ export class RowWrites {
   // marks, and where the focus and the selected row are on the page. A row
   // whose writes have just grown where it stands is to a key as one just
   // drawn anew for a changed version: the key only selects it. So is every
-  // row while the list that came by no press of his holds (the stillness's `holds`).
+  // row while the list that came by no press of his holds (the stillness's `holds`),
+  // and the row of a form that has just come to another of its steps (`stepped`; J251).
   // A form's choice (J239) is kept here, where the key is taken, and handed
   // back for the screen to open the form; where it is not taken, the key
   // only selects the row.
@@ -236,7 +253,8 @@ export class RowWrites {
     const now = this.#now();
     const effect = selection.effect(action, {
       model: p.model, openGroups: p.openGroups, local: p.local, focused: p.focused, inView: p.inView,
-      item: (id) => this.item(id), unreachable: (id) => this.grouped(id), changed: (id) => this.still.changed(id, now) || this.still.grew(id, now) || this.still.holds(now),
+      item: (id) => this.item(id), unreachable: (id) => this.grouped(id),
+      changed: (id) => this.still.changed(id, now) || this.still.grew(id, now) || this.still.holds(now) || this.still.stepped(id, now),
     });
     if (effect?.type === "answer") this.answer(effect.id, effect.key, { by: "key" });
     else if (effect?.type === "choose") return this.choose(effect.id, effect.question, effect.key, { by: "key" }) ? effect : { type: "select", id: effect.id };

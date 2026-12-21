@@ -61,3 +61,26 @@ export function questionWords(whole: JsonObject): string[] {
   });
   return words;
 }
+
+// The words of the fourth question of `fourQuestionDocument`, a second paint.
+export const GATE_ASK = "Which paint for the garden gate?";
+
+// The claude form of the file with four questions (J251's cases, of a form's row that follows the form a question at a
+// time): the paint, which takes one option or his words; the shelf, the file's third, one of ten options; the tools,
+// the file's second, which take several; and a paint for the gate, the paint's own question in other words. Five
+// steps with the review, at its first. As an event serves it (`event`) or as the fetch of the one item does (`whole`).
+export function fourQuestionDocument(served: "event" | "whole"): JsonObject {
+  const document = structuredClone(formVector("claude")[served]);
+  const form = objectOf(document["form"], "claude.form"), questions = form["questions"];
+  if (!Array.isArray(questions) || questions.length !== 3) throw new Error("form_whole.json: the claude form has no three questions");
+  const [paint, tools, shelf] = questions.map((question, at) => objectOf(question, "claude.form.questions[" + String(at) + "]"));
+  if (paint === undefined || tools === undefined || shelf === undefined) throw new Error("form_whole.json: the claude form has no three questions");
+  form["steps"] = 5;
+  form["questions"] = [paint, shelf, tools, { ...paint, ask: GATE_ASK }];
+  return document;
+}
+
+// The same, decoded, with the keys of `over` in place of its own.
+export function fourQuestionForm(served: "event" | "whole", over: Partial<Item> = {}): Item {
+  return { ...decodeItem(fourQuestionDocument(served)), ...over };
+}

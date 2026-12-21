@@ -2,6 +2,7 @@
 // serves: the marks of its own writes and of what John has opened (S5.2, S6.5,
 // S9.5). LocalState of StreamModel.swift, carried, with the run hera puts an
 // item in and the section of the page the item shows in.
+import type { FormDraft } from "../item/wholeForm";
 import type { Item } from "../wire/item";
 
 // The two runs hera sorts the stream's items into, an item's `stream` (S5.1;
@@ -46,6 +47,12 @@ export interface LocalState {
   // one write of their answers as a body she cannot read (the flow's
   // `stepwise`; item/wholeForm.ts). Left out while there is none.
   stepwise?: ReadonlySet<string>;
+  // What he has answered of the forms answered whole, the page's draft that a form's own screen keeps and draws
+  // (item/wholeForm.ts): the row of such a form reads the next question he has not answered, or the review (J251;
+  // `rowStep`). It is the session's own record, read live at each drawing and never copied: it changes with no new
+  // state here, and the stream's screen draws again at each change of it (`FormAnswers.draft`). Left out where no row
+  // reads it, and the row then reads the form's step.
+  forms?: FormDraft;
   // The sessions whose chat a press of the fleet's summary is writing into
   // now (J198; `InboxSession.quickSay`), by the session's id: such a chat is
   // no row of the Inbox while the press's calls are out (model.ts, `arrange`).

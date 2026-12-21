@@ -238,7 +238,7 @@ describe("a row of the stream (S5.2)", () => {
     const of = item("c17-poll");
     const live = presented(of, NO_MARKS);
     const sent = (): Promise<{ type: "held" }> => Promise.resolve({ type: "held" });
-    const controls = rowControls(live, { writes: new RowWrites({ answer: sent, swipeAnswer: sent, choose: () => false, write: sent }, () => T0), menuId: null, picked: null }, { onAct: () => undefined, onMenu: () => undefined, onPick: () => undefined });
+    const controls = rowControls(live, { writes: new RowWrites({ answer: sent, swipeAnswer: sent, choose: () => false, submit: sent, write: sent }, () => T0), menuId: null, picked: null }, { onAct: () => undefined, onMenu: () => undefined, onPick: () => undefined });
     const [before] = expand(Row({ ...PLAIN, row: live, controls })) as [El];
     const was: Extract<ScreenRow, { type: "was" }> = { type: "was", key: "was:1:" + of.id, itemId: of.id, stale: "gone", line: L.rowGone, row: live.row, item: of, run: live.run, actions: live.actions, whole: true, held: false };
     const [li] = expand(WasRow({ row: was, kind: "poll", since: PLAIN.since, timeZone: LA, picking: false })) as [El];
@@ -457,7 +457,7 @@ describe("a row's own buttons, its menu and its checkbox (S5.6)", () => {
       model.update(polls, counts, null, local);
       return new Promise(() => undefined);
     };
-    const writes = new RowWrites({ answer: (shown) => sent(shown.item.id), swipeAnswer: (shown) => sent(shown.item.id), choose: () => false, write: (_op, shown) => sent(shown?.item.id ?? "") }, () => now);
+    const writes = new RowWrites({ answer: (shown) => sent(shown.item.id), swipeAnswer: (shown) => sent(shown.item.id), choose: () => false, submit: (shown) => sent(shown.item.id), write: (_op, shown) => sent(shown?.item.id ?? "") }, () => now);
     const hands = { onAct: (id: string, action: RowAction, press: RowPress): void => void writes.act(id, action, press), onMenu: (): void => undefined, onPick: (): void => undefined };
     // One drawing: the rows of the screen's value, each with what its row is handed, made as the screen makes it (rowControls).
     const draw = (): El[] => {
@@ -525,7 +525,7 @@ describe("a row's own buttons, its menu and its checkbox (S5.6)", () => {
         model.update(polls, counts, null, local);
         return new Promise(() => undefined);
       };
-      const writes = new RowWrites({ answer: (shown) => sent(shown.item.id), swipeAnswer: (shown) => sent(shown.item.id), choose: () => false, write: (_op, shown) => sent(shown?.item.id ?? "") }, () => now);
+      const writes = new RowWrites({ answer: (shown) => sent(shown.item.id), swipeAnswer: (shown) => sent(shown.item.id), choose: () => false, submit: (shown) => sent(shown.item.id), write: (_op, shown) => sent(shown?.item.id ?? "") }, () => now);
       const hands = { onAct: (id: string, action: RowAction, press: RowPress): void => void writes.act(id, action, press), onMenu: (): void => undefined, onPick: (): void => undefined };
       const draw = (): El[] => {
         const screen = streamScreen({ view: model.view.get(), list, local, rowCopies: new Map(), openGroups: new Set<string>(), synced: true, lastSyncedMs: T0, nowMs: now, timeZone: LA });
@@ -605,7 +605,7 @@ describe("a row's own buttons, its menu and its checkbox (S5.6)", () => {
       return new Promise(() => undefined);
     };
     const writes = new RowWrites({ answer: (shown, key) => sent(shown.item.id + " answer " + key), swipeAnswer: (shown, key) => sent(shown.item.id + " swipe " + key), choose: () => false,
-      write: (op, shown) => sent((shown?.item.id ?? "") + " " + op.type) }, () => now);
+      submit: (shown) => sent(shown.item.id + " submit"), write: (op, shown) => sent((shown?.item.id ?? "") + " " + op.type) }, () => now);
     model.update([poll], counts, null, NO_MARKS);
     writes.drew(streamScreen({ view: model.view.get(), list, local: NO_MARKS, rowCopies: new Map(), openGroups: new Set<string>(), synced: true, lastSyncedMs: T0, nowMs: now,
       timeZone: LA }), (id) => list.nthOf(id));
@@ -655,7 +655,7 @@ describe("a row's own buttons, its menu and its checkbox (S5.6)", () => {
       return new Promise(() => undefined);
     };
     const writes = new RowWrites({ answer: (shown, key) => sent(shown.item.id + " answer " + key), swipeAnswer: (shown, key) => sent(shown.item.id + " swipe " + key), choose: () => false,
-      write: (op, shown) => sent((shown?.item.id ?? "") + " " + op.type) }, () => now);
+      submit: (shown) => sent(shown.item.id + " submit"), write: (op, shown) => sent((shown?.item.id ?? "") + " " + op.type) }, () => now);
     const hands = { onAct: (id: string, action: RowAction, press: RowPress): void => void writes.act(id, action, press), onMenu: (): void => undefined, onPick: (): void => undefined };
     model.update([poll, notice], counts, null, NO_MARKS);
     // One drawing, as the screen makes it: the rows are told of it, and each row is handed its controls. The row of the poll, drawn.
@@ -1952,8 +1952,10 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
   // (stream/rowWrites.ts, held by rowWrites.test.ts with a flow of its own);
   // what is read from the screen's text here is the wiring.
   it("theScreenAnswersOnTheVersionDrawnAndWritesThroughTheFlow", () => {
-    // The rows' writes go through the session's flow, a swipe's answer through the session, and are timed by the page's clock.
-    expect(text).toMatch(/const writes = useMemo\(\(\) => new RowWrites\(\{\n\s+answer: \(shown, key, path\) => session\.flow\.answer\(shown, key, null, path\),\n\s+choose: \(item, question, key\) => session\.forms\.choose\(item, question, key\),\n\s+swipeAnswer: \(shown, key, full\) => session\.swipeAnswer\(shown, key, full\),\n\s+write: \(op, shown\) => session\.flow\.write\(op, shown\),\n\s+\}, now\), \[session, now\]\);/);
+    // The rows' writes go through the session's flow, a swipe's answer and a form's Submit (J251) through the session, and are timed by the page's clock.
+    expect(text).toMatch(/const writes = useMemo\(\(\) => new RowWrites\(\{\n\s+answer: \(shown, key, path\) => session\.flow\.answer\(shown, key, null, path\),\n\s+choose: \(item, question, key\) => session\.forms\.choose\(item, question, key\),\n\s+submit: \(shown\) => session\.submitForm\(shown\),\n\s+swipeAnswer: \(shown, key, full\) => session\.swipeAnswer\(shown, key, full\),\n\s+write: \(op, shown\) => session\.flow\.write\(op, shown\),\n\s+\}, now\), \[session, now\]\);/);
+    // The list is drawn again at each change of what he has answered of a form, whose row reads the page's draft (J251).
+    expect(text).toContain("void signalOf(session.forms.draft).value;");
     // They are told of each drawing in the drawing itself, with the one value core gives, whose rows carry the items they were drawn from.
     // Between the two stands the one line that keeps the list's extent where rows of what was leave at its end by themselves (702661c7).
     expect(text).toMatch(/const screen = streamScreen\(\{[^;]+\}\);\n(\s*\/\/[^\n]*\n)+\s*const remaining = screen\.sections\.reduce\([^\n]+\);\n\s*empty\.current = remaining === 0;\n\s*if \(!keeping\.current && beforeRowsOfWhatWasLeave\([^\n]+\) keeping\.current = true;\n(\s*\/\/[^\n]*\n)+\s*writes\.still\.marked\(new Set\(\[\.\.\.local\.sending, \.\.\.local\.queued\]\)\);\n\s*writes\.drew\(screen, \(id\) => stable\.nthOf\(id\)\);/);

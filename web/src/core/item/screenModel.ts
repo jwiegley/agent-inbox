@@ -117,8 +117,8 @@
 // its Undo brings the form back at its review, his answers standing. hera's
 // refusal brings the item back as any refused answer's (J100); his answers
 // stand unless she says the item changed, is gone, is answered or takes no
-// such answer, and where she names a question the form opens there
-// (`#formRefused`). The question that comes waits its settle time as any
+// such answer, and where she names a question the form opens there (the
+// session's `formWrite`). The question that comes waits its settle time as any
 // item that comes (`waits`): the second tap of a double tap answers one
 // question, and never the next, nor presses Submit. A key chooses an answer
 // whatever the question's risk, since nothing is sent; Return submits a form
@@ -336,9 +336,6 @@ export interface ScreenDeps {
   setTimeout: (fn: () => void, ms: number) => unknown;
   clearTimeout: (id: unknown) => void;
 }
-
-// hera's refusals of a form's one write after which his answers are of nothing he can submit again (the forms' design, A4).
-const ANSWERS_GONE: ReadonlySet<string> = new Set(["item_changed", "not_found", "already_answered", "not_answerable"]);
 
 const NOTHING_SHOWN: ItemView = { id: null, position: null, hasPrevious: false, screen: null, shown: null, armedKey: null,
   ended: false, positron: false, waits: false, away: false, earlier: null, notDelivered: null, closedOut: false, awaits: false, unasked: false, kept: null, whole: null };
@@ -830,20 +827,14 @@ export class ItemScreenModel {
   changeAnswer(question: number): boolean {
     const form = this.#formNow(), rows = this.view.get().whole?.review ?? null;
     if (form === null || form.question !== null || rows === null || this.#holds() || !rows.some((row) => row.number === question && row.his)) return false;
-    return this.#openQuestion(form.shown.item, question);
-  }
-
-  // The form `item` opens at its question `question` at its next drawing, a question of several with the boxes he had checked.
-  #openQuestion(item: Item, question: number): boolean {
-    const forms = this.#session.forms, answer = forms.stand(item)?.answers.get(question), asked = stepItem(item, question);
-    if (answer !== undefined && "choices" in answer && asked !== null) this.#session.checks.put(asked, answer.choices);
-    return forms.open(item, question);
+    return this.#session.openFormQuestion(form.shown.item, question);
   }
 
   // Submit, at the review of a form that the screen asks itself: every
   // answer goes in one write, by `path`, bound to the version on screen
-  // (`AnswerFlow.answerForm`), and the screen goes on at the press as from
-  // any answer (`#made`). The time log closes the item as answered, with no
+  // (the session's `formWrite`, which the Submit of the form's row in the
+  // list makes too; J251), and the screen goes on at the press as from any
+  // answer (`#made`). The time log closes the item as answered, with no
   // option's key. Null, with nothing sent, while a question has no answer.
   directHoldMs(): number { return Math.max(3000, this.#session.flow.holdMs()); }
 
@@ -859,27 +850,7 @@ export class ItemScreenModel {
   #submitForm(shown: Shown<Item>, path: "screen" | "keyboard"): Promise<FlowResult | null> {
     const answers = this.#session.forms.whole(shown.item);
     if (answers === null) return Promise.resolve(null);
-    const item = shown.item, purges = this.#session.purges.get();
-    return this.#made(item.id, async () => this.#formRefused(item, await this.#session.flow.answerForm(shown, answers, path), purges), "answered", null, path);
-  }
-
-  // What hera's refusal of a form's one write does to his answers (the
-  // forms' design, A4), `result` being what the write came to: they are let
-  // go where she says that the item changed, is gone, is answered already or
-  // takes no such answer, and where she does not take the write at all, the
-  // form being answered a step at a time from then on; they stand at any
-  // other refusal, hers or the device's own, and where hers names a question
-  // the form opens at that question when its screen is next drawn. Not a
-  // Positron form's once a purge has come since his press, `purges` being
-  // the session's count at the press: `item` is the form with its text, as
-  // he pressed on it, the purge took what he had answered of it, and to
-  // open it at a question would keep its questions' words in memory again.
-  #formRefused(item: Item, result: FlowResult, purges: number): FlowResult {
-    if (result.type !== "refused") return result;
-    const code = result.code;
-    if (code !== undefined && (ANSWERS_GONE.has(code) || (code === "malformed" && result.question === undefined))) this.#session.forms.forget(item.id);
-    else if (result.question !== undefined && !(item.positron && this.#session.purges.get() !== purges)) this.#openQuestion(item, result.question);
-    return result;
+    return this.#made(shown.item.id, () => this.#session.formWrite(shown, answers, path), "answered", null, path);
   }
 
   // Whether no next question is to come of the form `step`, whose question

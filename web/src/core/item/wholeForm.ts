@@ -17,8 +17,10 @@
 // What is here: which items are such forms (`wholeQuestions`); an answer to
 // one question and whether it fits it (`FormAnswer`, `fits`); the item of one
 // question, and of the review, as the screen draws them with the code that
-// draws a step (`stepItem`, `reviewItem`); and what he has answered, by the
-// item's id, for the session (`FormAnswers`).
+// draws a step (`stepItem`, `reviewItem`); what he has answered, by the
+// item's id, for the session (`FormAnswers`); and the step that the row of
+// such a form in the Inbox's list reads from it, the next question he has
+// not answered or the review (`rowStep`, `rowItem`; J251).
 //
 // Memory only (the forms' design, A7 and A8). Nothing here is stored: an
 // answer is kept by the item's id for as long as the page lives, as the
@@ -159,6 +161,32 @@ export function answersWhole(item: Item, stepwise: ReadonlySet<string> | undefin
   return wholeQuestions(item) !== null && stepwise?.has(item.id) !== true;
 }
 
+// The step of the form `item` that its row in the Inbox's list reads (J251; John, 2026-12-21: "Once I click to select
+// something for question one, the inbox item should actually update to show question two of four with the buttons for
+// those questions"): the first question, from the form's step on, that has no answer of his in the page's draft
+// `forms`, the very answers the form's own screen keeps and draws (`FormAnswers`, read and never copied), as the item of
+// that question (`stepItem`); and, once each has one, the form's review (`reviewItem`), `number` null. With no draft
+// to read, the question at the form's step. Null for any item that is no form answered whole (`answersWhole`, by
+// `stepwise`).
+export function rowStep(item: Item, stepwise: ReadonlySet<string> | undefined, forms: FormDraft | undefined): { number: number | null; asked: Item } | null {
+  if (item.form === null || !answersWhole(item, stepwise)) return null;
+  const number = forms === undefined ? item.form.step : forms.next(item);
+  const asked = number === null ? reviewItem(item) : stepItem(item, number);
+  return asked === null ? null : { number, asked };
+}
+
+// The item that the row of `item` reads (J251): the item itself, as hera serves it, where the row reads the form's step,
+// and for any item that is no form answered whole; else the item of the question that the row reads, or of the
+// review (`rowStep`). Its words, its marks and its options are the row's.
+export function rowItem(item: Item, stepwise: ReadonlySet<string> | undefined, forms: FormDraft | undefined): Item {
+  const step = rowStep(item, stepwise, forms);
+  return step === null || step.number === item.form?.step ? item : step.asked;
+}
+
+// What the rows of the Inbox's list read of his answers (J251): the session's `FormAnswers` itself, read at each drawing
+// and never written there.
+export type FormDraft = Pick<FormAnswers, "next">;
+
 // Whether `question` takes several of its options.
 function takesMany(question: FormQuestion): boolean {
   return question.select === MANY;
@@ -285,6 +313,11 @@ export class FormAnswers {
   // that draws a form to draw again: hera's refusal of a form's write, his press on an answer in its review, and his press on an option's
   // button of the form's row in the list (`choose`).
   readonly changes = new Cell<number>(0);
+  // Counts every change of what he has answered that an act of his or hera's word made: an answer kept, on the form's
+  // screen or by a press on its row in the list (`answer`, `choose`), the question its screen opens at (`open`), and a
+  // form's answers let go at hera's refusal (`forget`). The rows of the Inbox's list read his answers (J251; `next`),
+  // and the stream's screen draws them again at each.
+  readonly draft = new Cell<number>(0);
   readonly #kept = new Map<string, Kept>();
   // The items whose answers were let go because hera serves another form under the id, each until its screen has said so (`changed`).
   readonly #changed = new Set<string>();
@@ -308,6 +341,21 @@ export class FormAnswers {
   // of his that fits it; and the review once each has one. Null where
   // `item` is no form answered whole.
   stand(item: Item): FormStand | null {
+    const read = this.#read(item);
+    return read === null ? null : { question: read.at ?? read.first, answers: read.answers };
+  }
+
+  // The question the row of `item` in the Inbox's list reads (J251; `rowStep`): the first, from the form's step on,
+  // that has no answer of his that fits it, whatever question its screen shows, since the row never changes an answer;
+  // null once each has one, where the row offers the review's Submit, and for an item that is no form answered whole.
+  next(item: Item): number | null {
+    return this.#read(item)?.first ?? null;
+  }
+
+  // His answers to the questions of `item` from its step on that still fit them, by the question's number; the first
+  // of those questions that has none, null once each has one; and the question he went back to, or that a refusal
+  // named, while the form still asks it, else null. Null where `item` is no form answered whole.
+  #read(item: Item): { answers: Map<number, FormAnswer>; first: number | null; at: number | null } | null {
     const questions = wholeQuestions(item), form = item.form;
     if (questions === null || form === null) return null;
     const kept = this.#of(item);
@@ -319,7 +367,7 @@ export class FormAnswers {
     let first: number | null = null;
     for (let number = form.step; number <= questions.length && first === null; number += 1) if (!answers.has(number)) first = number;
     const at = kept?.at ?? null;
-    return { question: at !== null && at >= form.step && at <= questions.length ? at : first, answers };
+    return { answers, first, at: at !== null && at >= form.step && at <= questions.length ? at : null };
   }
 
   // He answered the question `number` of `item` with `answer`: it is kept,
@@ -335,13 +383,15 @@ export class FormAnswers {
     kept.at = null;
     this.#kept.set(item.id, kept);
     this.#changed.delete(item.id);
+    this.draft.set(this.draft.get() + 1);
     return true;
   }
 
-  // He chose the option `key` for the question `number` of `item` by a press on its row in the Inbox's list (J239;
-  // stream/rowActions.ts): it is kept as an answer given on the form's own screen is (`answer`), in memory alone, a
-  // Positron form's with every other of its answers until a purge, and nothing is sent. It is told (`changes`), since
-  // no screen of the form made it: one that stands beside the list draws the form again, at the question that follows.
+  // He chose the option `key` for the question `number` of `item` by a press on its row in the Inbox's list (J239,
+  // J251; stream/rowActions.ts): it is kept as an answer given on the form's own screen is (`answer`), in memory alone,
+  // a Positron form's with every other of its answers until a purge, and nothing is sent; and the row reads the next
+  // question he has not answered (`next`). It is told (`changes`), since no screen of the form made it: one that
+  // stands beside the list draws the form again, at the question that follows.
   // False, with nothing kept and nothing told, where `answer` keeps nothing.
   choose(item: Item, number: number, key: string): boolean {
     if (!this.answer(item, number, { choice: key })) return false;
@@ -358,6 +408,7 @@ export class FormAnswers {
     const kept = this.#of(item) ?? { of, answers: new Map<number, FormAnswer>(), at: null, positron: item.positron };
     kept.at = number;
     this.#kept.set(item.id, kept);
+    this.draft.set(this.draft.get() + 1);
     this.changes.set(this.changes.get() + 1);
     return true;
   }
@@ -401,7 +452,9 @@ export class FormAnswers {
   // changed, is gone, is answered already or takes no such answer (A4).
   forget(id: string): void {
     this.#changed.delete(id);
-    if (this.#kept.delete(id)) this.changes.set(this.changes.get() + 1);
+    if (!this.#kept.delete(id)) return;
+    this.draft.set(this.draft.get() + 1);
+    this.changes.set(this.changes.get() + 1);
   }
 
   // Whether an answer of his to any form is kept: what a page loaded anew would lose, which no store holds.

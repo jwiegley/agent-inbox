@@ -188,7 +188,8 @@ import { ItemCopies } from "../item/copies";
 import type { Shown } from "../item/copies";
 import { carriedFrom } from "../item/carried";
 import { Checks } from "../item/checks";
-import { FormAnswers } from "../item/wholeForm";
+import { FormAnswers, stepItem } from "../item/wholeForm";
+import type { FormAnswer } from "../item/wholeForm";
 import { FieldAsked } from "../item/fieldAsked";
 import { deviceCanAct } from "../item/canAct";
 import { submitOnly } from "../stream/submits";
@@ -382,6 +383,9 @@ interface OpenPane { screen: PaneScreenModel; screens: number }
 // policy, defaulted, resolved_elsewhere, answered_on_discord, cleared and done_for_now close the item; marked_read is his own putting
 // away of the question, which comes back 30 minutes on (J241) and is then answered from its first question.
 const OWN_WRITE_OUT: ReadonlySet<string> = new Set(["held", "sending", "delivering", "undelivered"]);
+
+// hera's refusals of a form's one write after which his answers are of nothing he can submit again (the forms' design, A4; `formWrite`).
+const ANSWERS_GONE: ReadonlySet<string> = new Set(["item_changed", "not_found", "already_answered", "not_answerable"]);
 
 // The snapshot as the session may keep it: a Positron item's in its withheld
 // form, whatever hera sent (C1.6), as the cache keeps it.
@@ -1474,6 +1478,46 @@ export class InboxSession {
     return result;
   }
 
+  // The one write of a form answered whole (C8.30; J221): his answers from its step on, `answers`, bound to the version
+  // `shown`, by `path`, under the hold and the strip's one Undo (`AnswerFlow.answerForm`). It is the Submit of the
+  // form's review on its screen (item/screenModel.ts), and the Submit of its row in the Inbox's list (J251;
+  // `submitForm`): one write, made one way, whichever of the two he pressed.
+  //
+  // What hera's refusal of it does to his answers (the forms' design, A4), `result` being what the write came to:
+  // they are let go where she says that the item changed, is gone, is answered already or takes no such answer, and
+  // where she does not take the write at all, the form being answered a step at a time from then on; they stand at
+  // any other refusal, hers or the device's own, and where hers names a question the form opens at that question when
+  // its screen is next drawn (`openFormQuestion`). Not a Positron form's once a purge has come since his press: `shown`
+  // is the form with its text, as he pressed on it, the purge took what he had answered of it, and to open it at a
+  // question would keep its questions' words in memory again.
+  async formWrite(shown: Shown<Item>, answers: readonly FormAnswer[], path: "screen" | "keyboard"): Promise<FlowResult> {
+    const item = shown.item, purges = this.purges.get();
+    const result = await this.flow.answerForm(shown, answers, path);
+    if (result.type !== "refused") return result;
+    const code = result.code;
+    if (code !== undefined && (ANSWERS_GONE.has(code) || (code === "malformed" && result.question === undefined))) this.forms.forget(item.id);
+    else if (result.question !== undefined && !(item.positron && this.purges.get() !== purges)) this.openFormQuestion(item, result.question);
+    return result;
+  }
+
+  // The Submit of the row of a form answered whole in the Inbox's list, once he has answered each of its questions
+  // (J251; stream/rowWrites.ts): what he answered of the form `shown`, read at the press, sent as its review's Submit
+  // sends it on the form's screen (`formWrite`), by the path `screen`. Null, with nothing sent, where a question from
+  // the form's step on has no answer of his that fits it.
+  async submitForm(shown: Shown<Item>): Promise<FlowResult | null> {
+    const answers = this.forms.whole(shown.item);
+    return answers === null ? null : this.formWrite(shown, answers, "screen");
+  }
+
+  // The form `item` opens at its question `question` when its screen is next drawn (`FormAnswers.open`), a question
+  // that takes several with the boxes he had checked: his press on an answer of his in the form's review, or hera's
+  // refusal of the form's write that names the question. False where the form asks no such question.
+  openFormQuestion(item: Item, question: number): boolean {
+    const answer = this.forms.stand(item)?.answers.get(question), asked = stepItem(item, question);
+    if (answer !== undefined && "choices" in answer && asked !== null) this.checks.put(asked, answer.choices);
+    return this.forms.open(item, question);
+  }
+
   // Keeps `next` as John's settings, as `settingsChanged` reads them beside
   // the ones in force (settings/rules.ts): the hold in its range, and a change
   // of the full-swipe setting clearing the trip and its counts. They are in
@@ -2091,7 +2135,7 @@ export class InboxSession {
     if (this.#localOf === null || this.#localOf.marks !== marks || this.#localOf.opened !== this.#opened || this.#localOf.quiet !== this.#quiet) {
       this.#localOf = { marks, opened: this.#opened, quiet: this.#quiet };
       this.local.set({ sending: marks.sending, queued: marks.queued, notSent: marks.notSent, opened: this.#opened,
-        sendingLines: marks.sendingLines, reviewLines: marks.reviewLines, returned: marks.returned, quiet: this.#quiet,
+        sendingLines: marks.sendingLines, reviewLines: marks.reviewLines, returned: marks.returned, quiet: this.#quiet, forms: this.forms,
         ...(marks.stepwise === undefined ? {} : { stepwise: marks.stepwise }) });
     }
     // The numbers at his press: an item a write of this device's has just

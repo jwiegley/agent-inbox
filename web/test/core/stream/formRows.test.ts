@@ -4,8 +4,12 @@
 // for the question the row reads and open the form (J239, John's choice of
 // 2026-12-17: "The option names become buttons. A tap opens the form's
 // screen with that option already chosen for its first question; you answer
-// the rest and Submit there"). The forms are the gateway's own, from its
-// vector file.
+// the rest and Submit there"). And the row follows the form a question at a
+// time, from the page's draft, to its review's Submit (J251, John,
+// 2026-12-21: "Once I click to select something for question one, the inbox
+// item should actually update to show question two of four with the buttons
+// for those questions"). The forms are the gateway's own, from its vector
+// file, and the claude form with a fourth question.
 import { describe, expect, it } from "vitest";
 import { answerBar } from "../../../src/core/item/answerBar";
 import { notDelivered } from "../../../src/core/item/notDelivered";
@@ -17,7 +21,7 @@ import type { RowAction, RowKey } from "../../../src/core/stream/rowActions";
 import { shapeOf } from "../../../src/core/stream/stable";
 import { FormAnswers, wholeQuestions } from "../../../src/core/item/wholeForm";
 import type { Form, FormQuestion, Item } from "../../../src/core/wire/item";
-import { formItem } from "../../support/formVectors";
+import { formItem, fourQuestionForm, GATE_ASK } from "../../support/formVectors";
 import { T0 } from "../../support/keys";
 
 const KEYS: RowKey[] = [{ type: "choose", index: 0 }, { type: "choose", index: 1 }, { type: "yes" }, { type: "no" }];
@@ -150,6 +154,120 @@ describe("its option buttons, which open the form with the option chosen (J239)"
     expect([unread.choose(positron, 1, "2"), unread.any()]).toEqual([true, true]);
     unread.forgetPositron(() => false);
     expect(unread.any()).toBe(false);
+  });
+});
+
+// J251 (John, 2026-12-21: "Once I click to select something for question one, the inbox item should actually update to
+// show question two of four with the buttons for those questions ... this idea that you only ever show me the first
+// question in the inbox, I don't like that"): the row reads the page's draft, the very answers the form's screen keeps,
+// as the session hands it to every row (the device's marks' `forms`).
+describe("the row of a form answered whole follows the form, a question at a time (J251)", () => {
+  const PAINT = "Which paint for the garden shed?", SHELF = "Which shelf takes the jars?", TOOLS = "Which tools go in the crate?";
+  // The four-question form, and the device's marks with its draft.
+  const four = (over: Partial<Item> = {}): Item => fourQuestionForm("event", over);
+  const drafted = (forms: FormAnswers): LocalState => ({ ...NO_MARKS, forms });
+  // What the row shows and offers: its step's mark, its line, its option buttons each as [key, title, question or `whole`], the step it
+  // reads, and the options it lists in plain words.
+  const row = (of: Item, local: LocalState): unknown[] => {
+    const shown = presentRow(of, local, T0, "UTC"), actions = rowActions(of, local, true, false);
+    const marks = shown.marks.filter((mark) => mark.kind === "step").map((mark) => (mark.kind === "step" ? mark.text : ""));
+    return [marks, shown.line, actions.options.map((action) => (action.type === "answer" ? [action.key, action.title, action.whole === true ? "whole" : action.question] : action.type)),
+      actions.step, actions.listed?.labels ?? null];
+  };
+
+  it("readsQuestionOneThenEachQuestionHeHasNotAnsweredAndThenTheReviewsSubmit", () => {
+    const forms = new FormAnswers(), local = drafted(forms), one = four();
+    expect(row(one, local)).toEqual([["Question 1 of 4"], PAINT, [["1", "Moss green", 1], ["2", "Barn red", 1], ["3", "Slate grey", 1]], 1, null]);
+    // A press on its row keeps the answer, and the row reads the second question, with that question's buttons.
+    expect(forms.choose(one, 1, "2")).toBe(true);
+    expect(row(one, local)).toEqual([["Question 2 of 4"], SHELF, [["1", "Shelf 1", 2], ["2", "Shelf 2", 2], ["3", "Shelf 3", 2], ["4", "Shelf 4", 2], "more"], 2, []]);
+    // An answer given on the form's screen moves it the same way: the third question takes several, and has no button.
+    expect(forms.answer(one, 2, { choice: "3" })).toBe(true);
+    expect(row(one, local)).toEqual([["Question 3 of 4"], TOOLS, [], 3, ["Hammer", "Spirit level", "Tape measure"]]);
+    expect(forms.answer(one, 3, { choices: ["1", "3"] })).toBe(true);
+    expect(row(one, local)).toEqual([["Question 4 of 4"], GATE_ASK, [["1", "Moss green", 4], ["2", "Barn red", 4], ["3", "Slate grey", 4]], 4, null]);
+    // Each answered: the review's one button, Submit answers, drawn as the review's own and sending the form whole, under the review's line.
+    expect(forms.choose(one, 4, "1")).toBe(true);
+    expect(row(one, local)).toEqual([["Review"], "Submit these answers?", [["1", "Submit answers", "whole"]], "review", null]);
+    const [submit] = rowActions(one, local, true, false).options;
+    expect(submit).toEqual({ type: "answer", key: "1", title: "Submit answers", label: "Submit answers", recommended: false, submit: true, whole: true });
+    // It is a write the row offers, held as an answer's is, and named as hera's own review's one option is.
+    expect([submit !== undefined && startsWrite(submit), offeredWrites(rowActions(one, local, true, false)), submit === undefined ? null : rowActionName(submit)])
+      .toEqual([true, ["read", "notAQuestion", "answer:1"], "Answer 1: Submit answers"]);
+    // The swipes and the menu are as they were: they open the form, and hold no answer and no Submit.
+    const actions = rowActions(one, local, true, false);
+    expect([actions.leading, actions.leadingFullSwipe, actions.menu.filter((action) => action.type === "answer")]).toEqual([[{ type: "open" }], false, []]);
+    // Nothing of the row changes an answer: he changes his answers on the form's screen, and the row reads what is left to answer.
+    expect(forms.open(one, 2)).toBe(true);
+    expect(row(one, local)[3]).toBe("review");
+    // The row of a protected question, or of a review that sends one, is drawn in the danger's outline, as on the form's screen.
+    const risky = four({ form: { ...(one.form as Form), questions: (one.form?.questions ?? []).map((question, at) => (at === 3 ? { ...question, risk: "protected" } : question)) } });
+    const kept = new FormAnswers();
+    for (const [number, answer] of [[1, { choice: "1" }], [2, { choice: "1" }], [3, { choices: ["2"] }]] as const) kept.answer(risky, number, answer);
+    expect([rowActions(risky, drafted(kept), true, false).options.map((action) => action.type === "answer" && action.danger === true), presentRow(risky, drafted(kept), T0, "UTC").bang])
+      .toEqual([[true, true, true], true]);
+    kept.answer(risky, 4, { choice: "2" });
+    expect([rowActions(risky, drafted(kept), true, false).options, presentRow(risky, drafted(kept), T0, "UTC").bang]).toEqual([
+      [{ type: "answer", key: "1", title: "Submit answers", label: "Submit answers", recommended: false, submit: true, danger: true, whole: true }], true]);
+  });
+
+  it("itsKeysFollowTheQuestionItReadsAndNoKeySubmits", () => {
+    const forms = new FormAnswers(), local = drafted(forms), one = four();
+    expect(rowKeyChoice(one, local, false, { type: "choose", index: 1 })).toEqual({ question: 1, key: "2" });
+    forms.choose(one, 1, "2");
+    // The second question's: a digit past its four buttons chooses as its button on the form's screen would.
+    expect([rowKeyChoice(one, local, false, { type: "choose", index: 1 }), rowKeyChoice(one, local, false, { type: "choose", index: 4 })]).toEqual([{ question: 2, key: "2" }, { question: 2, key: "5" }]);
+    // The third takes several: no key chooses, and the key opens the form, as its row's press does.
+    forms.answer(one, 2, { choice: "1" });
+    for (const key of KEYS) expect(rowKeyChoice(one, local, false, key), key.type).toBeNull();
+    forms.answer(one, 3, { choices: ["2"] });
+    expect(rowKeyChoice(one, local, false, { type: "choose", index: 2 })).toEqual({ question: 4, key: "3" });
+    // At the review no key submits: the key opens the form, whose screen submits by his press.
+    forms.answer(one, 4, { choice: "3" });
+    for (const key of KEYS) expect(rowKeyChoice(one, local, false, key), key.type).toBeNull();
+    // And none answers, at any step.
+    expect(KEYS.map((key) => rowKeyAnswer(one, local, false, key))).toEqual([null, null, null, null]);
+  });
+
+  it("aQuestionThatTakesOnlyHisWordsHasNoButtonsAndItsRowOpensTheForm", () => {
+    // The second question as one that only his words answer: every option disabled, and a typed answer taken.
+    const one = four(), off = (question: FormQuestion): FormQuestion => ({ ...question, typed: true,
+      options: question.options.map((option) => ({ ...option, enabled: false, disabled_reason: "The box is at its typed answer: reply in words" })) });
+    const words = four({ form: { ...(one.form as Form), questions: (one.form?.questions ?? []).map((question, at) => (at === 1 ? off(question) : question)) } });
+    const forms = new FormAnswers(), local = drafted(forms);
+    forms.choose(words, 1, "1");
+    const actions = rowActions(words, local, true, false);
+    expect([actions.options, actions.leading, actions.step, presentRow(words, local, T0, "UTC").line]).toEqual([[], [{ type: "open" }], 2, SHELF]);
+    expect([typesAnswer(words, local, false), rowKeyChoice(words, local, false, { type: "choose", index: 0 })]).toEqual([false, null]);
+    // Its words answer it on the form's screen, and the row goes on.
+    expect(forms.answer(words, 2, { text: "The top one" })).toBe(true);
+    expect(rowActions(words, local, true, false).step).toBe(3);
+  });
+
+  it("aStepThatHeraMovedStartsTheRowFromHerasStep", () => {
+    const forms = new FormAnswers(), local = drafted(forms), one = four();
+    forms.choose(one, 1, "2");
+    forms.answer(one, 2, { choice: "1" });
+    expect(row(one, local)[3]).toBe(3);
+    // He answered the first question at the terminal: hera serves the form at its second step, the first done. What he had answered on the
+    // page is of a form that is no more, and the row starts from hera's step.
+    const was = one.form as Form, questions = (was.questions ?? []).map((question, at) => ({ ...question, done: at === 0 }));
+    const moved = four({ ask: SHELF, options: questions[1]?.options ?? [], form: { ...was, step: 2, questions } });
+    expect(row(moved, local)).toEqual([["Question 2 of 4"], SHELF, [["1", "Shelf 1", 2], ["2", "Shelf 2", 2], ["3", "Shelf 3", 2], ["4", "Shelf 4", 2], "more"], 2, []]);
+    // From there it follows the draft as before: an answer to the second, and the row reads the third.
+    forms.choose(moved, 2, "4");
+    expect(row(moved, local)[3]).toBe(3);
+    // A press on a question before hera's step keeps nothing, and moves nothing.
+    expect([forms.choose(moved, 1, "1"), row(moved, local)[3]]).toEqual([false, 3]);
+  });
+
+  it("withNoDraftToReadItReadsTheFormsStepAndAnotherFormsDraftLeavesItBe", () => {
+    const one = four(), forms = new FormAnswers(), other = formItem("claude", "event", { id: "page:" + "0".repeat(32) });
+    // The device's marks without the draft, as a list of another screen has them: the form's step, as hera serves it.
+    forms.choose(one, 1, "2");
+    expect([row(one, NO_MARKS)[3], row(one, drafted(forms))[3], row(other, drafted(forms))[3]]).toEqual([1, 2, 1]);
+    // A form answered a step at a time reads nothing of a draft.
+    expect(rowActions(one, { ...drafted(forms), stepwise: new Set([one.id]) }, true, false).step).toBeUndefined();
   });
 });
 
