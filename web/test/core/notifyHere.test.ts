@@ -1578,7 +1578,7 @@ describe("a hidden page's peeked items raise and close its notifications (J224)"
     await b.session.changed(page([...STREAM, personal]));
     b.session.connectionChanged("live", CONNECTION);
     await settle();
-    // He has answered the personal form's first question on its screen: kept in memory, for the review.
+    // He has answered the personal form's first question on its screen: kept in memory, until his last answer sends the form (J255).
     expect(b.session.forms.answer(formItem("claude", "whole"), 1, { choice: "2" })).toBe(true);
     const keptAnswers = (): unknown => JSON.stringify([b.session.forms.stand(formItem("claude", "whole")), b.session.forms.any(), b.session.forms.changes.get()]);
     b.session.setVisible(false);

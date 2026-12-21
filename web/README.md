@@ -6482,8 +6482,8 @@ C8.30, CC-187), and takes all the answers in one write. The page's side
     question, whose press sends the form again. No swipe sends it.
   - **No answer by a double click** (J251). The next question's buttons
     come where the last one's stood, and on the last question they send
-    the form (J255). A row whose form came to another step, whatever made the move,
-    takes no press for the list's rest time, REST_MS (`stepped` of
+    the form (J255). A row whose form came to another step, whatever made
+    the move, takes no press for the list's rest time, REST_MS (`stepped` of
     `src/core/stream/stillness.ts`, by `RowActions.step`): its controls
     are drawn waiting for the settle time, a press on one of its buttons
     after that within the rest time is refused with `The list moved.
@@ -6562,7 +6562,8 @@ the J255 cases of `wholeForm.test.ts`, `formScreen.test.ts`,
 `formRows.test.ts` and `rowWrites.test.ts` (among them a double click on
 the question before the last, which sends nothing), and in a browser by
 every case of `e2e/form-whole.spec.ts` that sends the form, and by its
-double tap on the Next of the question before the last.
+double tap on the Next of the question before the last, followed by a tap
+on the last question's option 150 ms after Next, which takes no press.
 `e2e/form.spec.ts` keeps the form of the router's cards, which says no
 questions and is answered a step at a time.
 

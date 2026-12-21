@@ -25,7 +25,8 @@
 //   answers, and nothing was typed into the pane;
 // - a double tap, two presses 150 ms apart at one point, on the boxes' Next
 //   of the question before the last: it answers that question and never the
-//   last that came, whose option would send the form;
+//   last that came; and a tap on the last question's option 150 ms after
+//   Next, which would send the form, takes no press;
 // - a page loaded anew in the middle begins the form again;
 // - the row of a form whose first question takes one option (J239; the
 //   fleet's form with its questions the other way about, `--choice-last`):
@@ -225,7 +226,9 @@ test("anAnswerIsChangedFromTheListUnderTheLastQuestionAndUndoBringsTheFormBackWi
 // came wherever the layout puts one there, the form is first walked once, a press at a time, for the places of its
 // controls, short of the last answer, which would send it, and the page loaded anew, which begins the form again; the
 // double tap is then made at a point that Next shares with a control of what comes, or at its middle where they share
-// none. Each press is read in the page as it comes down: its time, the question on screen, and the control under it.
+// none. Since that point is no option of the last question in any layout of the fleet's form, a tap at the middle of
+// that option SECOND_PRESS_MS after Next follows: the press that would send the form, which takes none. Each press is
+// read in the page as it comes down: its time, the question on screen, and the control under it.
 interface Placed { readonly key: string | null; readonly kind: string; readonly x: number; readonly y: number; readonly width: number; readonly height: number }
 
 function placed(controls: Locator): Promise<Placed[]> {
@@ -285,18 +288,18 @@ test("aDoubleTapAnswersOneQuestionOfTheFormAndNeverTheLastThatComesWhichWouldSen
     });
     const taps = (): Promise<[number, string][]> => page.evaluate(() => Reflect.get(window, "__formTaps") as [number, string][]);
     // Two presses at one point, the second SECOND_PRESS_MS after the first: a finger's on a phone, a mouse's elsewhere.
+    const pressAt = async (x: number, y: number): Promise<void> => {
+      if (phone) await page.touchscreen.tap(x, y);
+      else {
+        await page.mouse.move(x, y);
+        await page.mouse.down();
+        await page.mouse.up();
+      }
+    };
     const twice = async (x: number, y: number): Promise<void> => {
-      const press = async (): Promise<void> => {
-        if (phone) await page.touchscreen.tap(x, y);
-        else {
-          await page.mouse.move(x, y);
-          await page.mouse.down();
-          await page.mouse.up();
-        }
-      };
-      await press();
+      await pressAt(x, y);
       await page.waitForTimeout(SECOND_PRESS_MS);
-      await press();
+      await pressAt(x, y);
     };
 
     // Twice on the boxes' Next: the last question stands, and stays: the second press, on its option, which would send the form, or on his
@@ -318,6 +321,31 @@ test("aDoubleTapAnswersOneQuestionOfTheFormAndNeverTheLastThatComesWhichWouldSen
     // One answer, the one he pressed for, and nothing was sent.
     expect(await answersListed(page), "what the two presses answered").toEqual([["1. " + NOTES_ASK, "Beta ledger", true]]);
     expect(answersSent(seen), "nothing was sent").toEqual([]);
+
+    // And a tap that follows his Next too soon, SECOND_PRESS_MS after it, at the middle of the last question's first option, where that
+    // option comes: it would send the form (J255), and takes no press. He goes back to the first question by his listed answer for it.
+    const plain = comingAt.find((one) => one.kind === "option" && one.key === "1");
+    if (plain === undefined) throw new Error("the last question's first option was not found: " + JSON.stringify(comingAt));
+    const listed = item.locator('[data-testid="review-answer"][data-question="1"]');
+    await expect(listed).toBeEnabled();
+    await listed.click();
+    await expect(page.getByTestId("panel-question"), "back at the first question").toHaveText(NOTES_ASK);
+    await waitedOut(page, SETTLE_MS);
+    await expect(next).toBeEnabled();
+    await pressAt(nextAt.x + nextAt.width / 2, nextAt.y + nextAt.height / 2);
+    await page.waitForTimeout(SECOND_PRESS_MS);
+    await pressAt(plain.x + plain.width / 2, plain.y + plain.height / 2);
+    await expect(page.getByTestId("panel-question"), "the last question, at his Next").toHaveText(BANNER_ASK);
+    const all = await taps(), [atNext, atOption] = all.slice(-2);
+    const soon = Math.round((atOption?.[0] ?? 0) - (atNext?.[0] ?? 0));
+    expect(atNext?.[1], "what his Next landed on").toBe(formStep(1, STEPS, false) + ": bar-submit");
+    test.skip(soon >= SETTLE_MS - 40, "the tap came " + String(soon) + " ms after his Next: this machine cannot press inside the settle time now");
+    console.log("measured [" + info.project.name + "] a tap on the last question's option " + String(soon) + " ms after Next, on " + String(atOption?.[1]));
+    expect(atOption?.[1], "what a tap " + String(soon) + " ms after his Next landed on").toBe(formStep(2, STEPS, false) + ": option disabled");
+    await page.waitForTimeout(NOTHING_SENT_MS);
+    await expect(page.locator('[data-testid="item"][data-item="' + id + '"]'), "the screen is the form's still").toHaveCount(1);
+    await expect(page.getByTestId("panel-step"), "the last question still, unanswered").toHaveText(formStep(2, STEPS, false));
+    expect(answersSent(seen), "nothing was sent by the tap that came too soon").toEqual([]);
   } finally {
     endOwnCall();
   }
