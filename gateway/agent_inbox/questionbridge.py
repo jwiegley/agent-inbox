@@ -123,11 +123,15 @@ def resolve(spec: dict, answers: list) -> list[dict]:
 
 
 def one_tap(spec: dict) -> bool:
-    """Whether one tap answers `spec` (CC-222; John's J245): it asks one question, which has at least one option
-    and takes one of them and nothing else, no typed words, note or skip. Its item carries those options as its
-    own (`shape.piask.shape_pi_ask`), and a tap on one is the answer that `tapped` makes of it."""
+    """Whether one tap answers `spec` (CC-226; John's J252 of 2026-12-21: "I want *any* poll question to always
+    operate in the same, optimal fashion where the buttons are in the inbox"): it asks one question, which has at
+    least one option and takes one of them (`allowMultiple` false), whatever else it allows: typed words, a note
+    or a skip. Its item carries those options as its own (`shape.piask.shape_pi_ask`), and a tap on one is the
+    answer that `tapped` makes of it, that choice alone, which `_resolved` takes from such a question whatever it
+    allows besides. From CC-222 (J245) until J252 a question that also allowed typed words, a note or a skip was
+    the editor's alone."""
     questions = spec['questions']
-    return len(questions) == 1 and bool(questions[0]['options']) and not any(questions[0][f] for f in FLAGS)
+    return len(questions) == 1 and bool(questions[0]['options']) and not questions[0]['allowMultiple']
 
 
 def tapped(direct: dict, key: str) -> dict:

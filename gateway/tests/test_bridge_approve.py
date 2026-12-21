@@ -29,6 +29,9 @@ pytestmark = pytest.mark.usefixtures("no_waits")
 
 APPROVAL = spec_of("ask_user", question("Shall I go on with the plan as written?", ("Approve", "Reject")))
 REVERSED = spec_of("ask_user", question("Shall I go on with the plan as written?", ("No, hold on", "Yes, proceed")))
+# pi-ask-user's question of Yes and No that also takes his typed words, as its questions do unless the call says not
+# (CC-226; John's J252): one tap answers it, so it carries its options, and the predicate reads them (J246)
+FREEFORM = spec_of("ask_user", question("Shall I go on with the plan as written?", ("Yes", "No"), allowFreeform=True))
 # pi-goal-x's questionnaire through the bridge, one question of one choice whose labels the predicate would take
 QUESTIONNAIRE = spec_of("goal_questionnaire", question("Shall the goal keep its fixture tasks?", ("Yes", "No")))
 
@@ -161,6 +164,36 @@ def test_pi_wardens_question_is_protected_and_stays_his_while_auto_approve_alone
     assert pane.calls == [] and records(ctx, APPROVE_OP) == []
     assert approve_only(item) is None                                 # by its level alone: Allow once approves
     assert approve_only({**item, "risk": {**item["risk"], "level": "risky"}}) == "1"
+
+
+def test_a_routine_yes_or_no_question_that_takes_typed_words_too_is_taken_while_auto_approve_is_on(tmp_path):
+    # CC-226's brief: more ask_user questions carry two options now, and Auto-approve takes those whose labels
+    # approve and decline, as intended. The approval is the choice alone, with no words of anyone's.
+    ctx, pane, item = approving(tmp_path, spec=FREEFORM)
+    assert pane.calls == ["describe", "submit"] and pane.submitted == [[{"choices": ["1"]}]] and pane.keys == []
+    assert pane.result() == "User answered: Yes"
+    assert (item["state"], item["stream"], item["risk"]["level"], item["answer"]["by"], item["answer"]["device_id"],
+            item["answer"]["choice"]) == ("answered", None, "routine", "policy", None, "1")
+    (accepted,) = records(ctx, APPROVE_OP)
+    assert (accepted["device_id"], accepted["target"], accepted["verdict"]) == (GATEWAY_DEVICE, item["id"], "accepted")
+
+
+def test_while_it_is_off_such_a_question_comes_to_him_with_its_two_buttons(tmp_path):
+    ctx, pane, item = approving(tmp_path, spec=FREEFORM, on=False)
+    assert (item["state"], item["stream"], item["answer"], pane.calls) == ("open", "blocking", None, [])
+    assert [(one["key"], one["label"], one["enabled"]) for one in item["options"]] == [
+        ("1", "Yes", True), ("2", "No", True)]
+    assert records(ctx, APPROVE_OP) == []
+
+
+def test_a_goal_question_of_one_choice_that_takes_typed_words_is_one_taps_and_never_auto_approves(tmp_path):
+    # pi-goal-x's questionnaire takes his words unless its call says not (`allow_custom`): such a question of one
+    # choice carries its options since CC-226, and stays his all the same (BRIDGE_TAKEN; C8.29).
+    spec = spec_of("goal_questionnaire", question("Shall the goal keep its fixture tasks?", ("Yes", "No"),
+                                                  allowFreeform=True))
+    ctx, pane, item = approving(tmp_path, "goal_questionnaire", spec)
+    assert [one["label"] for one in item["options"]] == ["Yes", "No"] and item["risk"]["level"] == "routine"
+    assert (item["state"], item["answer"], pane.calls, records(ctx, APPROVE_OP)) == ("open", None, [], [])
 
 
 def test_pi_goal_xs_questions_through_the_bridge_are_never_taken(tmp_path):

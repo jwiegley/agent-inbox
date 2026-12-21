@@ -81,7 +81,10 @@ class Pane:
             call = {"type": "toolCall", "id": CALL, "name": "bash", "arguments": {"command": COMMAND}}
         else:
             one = self.spec["questions"][0]
-            arguments = {"question": one["question"], "options": one["options"], "allowFreeform": one["allowFreeform"]}
+            # The call's arguments as pi-ask-user's are, which the reader compares with the specification
+            # (`questionbridge.agrees`): its question, its options, and whether it takes typed words and several.
+            arguments = {"question": one["question"], "options": one["options"], "allowFreeform": one["allowFreeform"],
+                         "allowMultiple": one["allowMultiple"]}
             call = {"type": "toolCall", "id": CALL, "name": owner, "arguments": arguments}
         self.bound = dict(v=1, host="hera", deck=SID, session=PI_SESSION, epoch=EPOCH, entry=ENTRY, call=CALL,
                           owner=owner, opening=OPENING, revision=1, digest=bridge.digest(self.spec))
@@ -299,12 +302,13 @@ def test_a_single_option_is_one_tap_too():
     assert [one["label"] for one in shaped(spec_of("ask_user", question("Go on?", ["Go"])))["options"]] == ["Go"]
 
 
+# The shapes that one tap does not answer. Until CC-226 a question of one choice that also took typed words or a note
+# was among them; John's J252 of 2026-12-21 made it one tap's (below).
 OTHER_SHAPES = {
     "two questions": spec_of("ask_user", question(), question("Pick another", ("Gamma", "Delta"))),
     "several choices": spec_of("ask_user", question(allowMultiple=True)),
-    "typed words": spec_of("ask_user", question(allowFreeform=True)),
+    "several choices and typed words": spec_of("ask_user", question(allowMultiple=True, allowFreeform=True)),
     "typed words alone": spec_of("ask_user", question(options=(), allowFreeform=True)),
-    "a note": spec_of("ask_user", question(allowComment=True)),
     "a skip": spec_of("ask_user", question(allowSkip=True), question("Pick another", ("Gamma", "Delta"))),
     "a goal draft's two questions": spec_of("propose_goal_draft", question("Confirm the draft?", (
         "Confirm", "Continue chatting", "Discard draft")), question("Auditor?", ("Enabled", "Disabled")),
@@ -320,9 +324,10 @@ def test_a_question_of_any_other_shape_carries_no_options_and_keeps_the_editor(s
 
 
 def test_the_shapes_held_are_the_brief_list_and_none_is_missed():
-    assert set(OTHER_SHAPES) >= {"two questions", "several choices", "typed words", "a note", "a skip"}
-    for flag in bridge.FLAGS:
-        assert not bridge.one_tap(spec_of("ask_user", question(**{flag: True})))
+    # CC-226's brief: of the four flags, only several choices keep a question of one from one tap now (J252).
+    assert set(OTHER_SHAPES) >= {"two questions", "several choices", "a skip"}
+    assert [flag for flag in bridge.FLAGS if not bridge.one_tap(spec_of("ask_user", question(**{flag: True})))] == [
+        "allowMultiple"]
     assert bridge.tapped({"opening": "b" * 64}, "2") == {"v": 1, "opening": "b" * 64, "answers": [{"choices": ["2"]}]}
 
 
@@ -467,7 +472,8 @@ def test_the_choice_is_checked_as_any_options_is(tmp_path):
 
 
 def test_a_bridge_question_of_another_shape_still_refuses_an_option_as_a_page_from_before(tmp_path):
-    spec = spec_of("ask_user", question(allowFreeform=True))
+    # Several choices and typed words: since CC-226 typed words alone no longer make a question of one the editor's.
+    spec = spec_of("ask_user", question(allowMultiple=True, allowFreeform=True))
     ctx, pane, item = made(tmp_path, spec=spec)
     assert item["options"] == []
     assert tap(ctx, item, "1")[1]["error"]["code"] == "page_outdated" and pane.calls == []
@@ -492,3 +498,99 @@ def test_a_tap_and_the_editors_answer_of_one_choice_deliver_the_same_answers(tmp
     whole(whole_ctx, item, [{"choices": ["2"]}])
     assert tapped.submitted == edited.submitted == [[{"choices": ["2"]}]]
     assert tapped.result() == edited.result() == "User answered: Beta"
+
+
+# A question of one choice that allows more besides (CC-226; John's J252 of 2026-12-21: "I want *any* poll question to
+# always operate in the same, optimal fashion where the buttons are in the inbox and clicking an answer instantly begins
+# sending it in the background and moves me then to the next item."). pi-ask-user's question of one choice allows typed
+# words unless its call says otherwise (allowFreeform), and a note where its host allows one (allowComment); a skip is
+# a batch's alone. One tap answers it, with the choice alone; what more it allows goes by the editor's whole answer.
+
+TAKES_MORE = {
+    "typed words": dict(allowFreeform=True),
+    "a note": dict(allowComment=True),
+    "typed words and a note": dict(allowFreeform=True, allowComment=True),
+}
+
+
+def test_one_tap_answers_a_question_of_one_choice_whatever_else_it_allows():
+    for flag in ("allowFreeform", "allowComment", "allowSkip"):
+        assert bridge.one_tap(spec_of("ask_user", question(**{flag: True}))), flag
+    assert bridge.one_tap(spec_of("ask_user", question(allowFreeform=True, allowComment=True, allowSkip=True)))
+    for name, spec in {
+        "several choices": spec_of("ask_user", question(allowMultiple=True)),
+        "several choices and all the rest": spec_of("ask_user", question(
+            allowMultiple=True, allowFreeform=True, allowComment=True, allowSkip=True)),
+        "two questions that take typed words": spec_of(
+            "ask_user", question(allowFreeform=True), question("Pick another", ("Gamma", "Delta"), allowFreeform=True)),
+        "typed words and no option": spec_of("ask_user", question(options=(), allowFreeform=True)),
+    }.items():
+        assert not bridge.one_tap(spec), name
+    # A skip needs a batch: the bridge refuses a specification of one question that allows one before any item is made.
+    alone = spec_of("ask_user", question(allowSkip=True))
+    with pytest.raises(ValueError, match="invalid question"):
+        bridge.check_spec(Pane("ask_user", alone).bound, alone)
+
+
+@pytest.mark.parametrize("flag", ["allowFreeform", "allowComment", "allowSkip"])
+def test_the_bridge_takes_the_choice_alone_from_such_a_question(flag):
+    spec = spec_of("ask_user", question(**{flag: True}))
+    answers = bridge.tapped({"opening": "b" * 64}, "2")["answers"]
+    assert answers == [{"choices": ["2"]}]
+    assert bridge.resolve(spec, answers) == [
+        {"status": "answered", "response": {"kind": "selection", "selections": ["Beta"]}}]
+
+
+@pytest.mark.parametrize("more", TAKES_MORE.values(), ids=TAKES_MORE.keys())
+def test_such_a_question_carries_its_options_as_any_that_one_tap_answers(more):
+    spec = spec_of("ask_user", {"question": "Pick a sample", "context": "Or say which.", "options": [
+        {"title": "Alpha", "description": "The first."}, {"title": "Beta"}], **flags(**more)})
+    item = shaped(spec)
+    assert item["options"] == [
+        {"key": "1", "label": "Alpha", "description": "The first.", "recommended": False, "enabled": True,
+         "disabled_reason": None},
+        {"key": "2", "label": "Beta", "description": None, "recommended": False, "enabled": True,
+         "disabled_reason": None}]
+    assert (item["ask"], item["context"], item["select"], item["marks"]["needs_pane"]) == (
+        "Pick a sample", "Or say which.", None, None)
+    assert "options_via" not in item and item["direct"]["spec"] == spec and item["risk"]["level"] == "routine"
+
+
+@pytest.mark.parametrize("path", ["screen", "keyboard"])
+@pytest.mark.parametrize("more", TAKES_MORE.values(), ids=TAKES_MORE.keys())
+def test_a_tap_on_such_a_question_is_answered_through_the_bridge_with_the_choice_alone(tmp_path, more, path):
+    # The row's option button and the screen's answer bar both send `screen`, and the screen's key `keyboard`.
+    ctx, pane, item = made(tmp_path, spec=spec_of("ask_user", question(**more)))
+    assert [one["label"] for one in item["options"]] == ["Alpha", "Beta"]
+    status, said = tap(ctx, item, "2", path=path)
+    assert (status, said["receipt"]["state"], said["settled"]["state"]) == (202, "held", "recorded")
+    assert pane.submitted == [[{"choices": ["2"]}]] and pane.calls == ["describe", "submit"] and pane.keys == []
+    assert pane.result() == "User answered: Beta"
+    stored = get_item(ctx.db, item["id"])
+    assert (stored["state"], stored["stream"], stored["answer"]["choice"], stored["answer"]["by"]) == (
+        "answered", None, "2", "app")
+
+
+def test_his_own_words_and_a_note_still_go_by_the_editors_whole_answer(tmp_path):
+    ctx, pane, item = made(tmp_path / "words", spec=spec_of("ask_user", question(allowFreeform=True)))
+    assert item["options"]
+    status, said = whole(ctx, item, [{"text": "Gamma, please"}])
+    assert (status, said["settled"]["state"]) == (202, "recorded") and pane.submitted == [[{"text": "Gamma, please"}]]
+    assert pane.result() == "User answered: Gamma, please"
+    ctx, pane, item = made(tmp_path / "note", spec=spec_of("ask_user", question(allowComment=True)))
+    status, said = whole(ctx, item, [{"choices": ["1"], "comment": "Only this once"}])
+    assert (status, said["settled"]["state"]) == (202, "recorded")
+    assert pane.submitted == [[{"choices": ["1"], "comment": "Only this once"}]]
+    assert pane.result() == "User answered: Alpha \u2014 Only this once"
+
+
+def test_a_tap_on_such_a_question_meets_the_bridges_checks_as_any_tap_does(tmp_path):
+    spec = spec_of("ask_user", question(allowFreeform=True))
+    for path in ("screen", "keyboard"):  # a hold of 0 from a press (CC-222's second round)
+        ctx, pane, item = made(tmp_path / path, spec=spec)
+        assert tap(ctx, item, "1", hold_ms=0, path=path)[1]["settled"]["state"] == "recorded"
+    for name, over in (("swipe", dict(path="swipe")), ("outbox", dict(outbox=True))):
+        ctx, pane, item = made(tmp_path / name, spec=spec)
+        assert tap(ctx, item, "1", hold_ms=0, **over)[1]["error"]["code"] == "needs_pane" and pane.calls == []
+    ctx, pane, item = made(tmp_path / "host", spec=spec, hosts=())
+    assert tap(ctx, item, "1")[1]["error"]["code"] == "needs_pane" and pane.calls == []

@@ -79,7 +79,9 @@ so that the History lists what went through.
   his own, and Confirm replaces the plan of a goal that then goes on by itself;
 - a question of Pi's question bridge (`direct`) as any other (John's J246 of 2026-12-20: "Why would the gateway
   refuse direct-bridge questions? It should not."): one that one tap answers carries its options as the item's
-  own (CC-222), and the rest of this rule reads them. But never one that pi-goal-x's tools ask through the bridge,
+  own (CC-222), one of one choice whatever else it allows since CC-226 (J252), so that a pi-ask-user question of
+  two that also takes his typed words is taken by its labels as any other, and the rest of this rule reads them.
+  But never one that pi-goal-x's tools ask through the bridge,
   its draft, its questionnaire or its task list's confirmation (C8.29, by the specification's owner: BRIDGE_TAKEN
   names the two owners whose questions are taken, pi-ask-user's and pi-warden's), whatever their labels;
 - no form: a call of one question. A step of a call of several is his, and its review is a submit, above;

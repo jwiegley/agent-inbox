@@ -224,7 +224,8 @@ def shape_pi_ask(session: Session, asked: Asked, *, positron_hosts: tuple[str, .
     hera's.
 
     A call that Pi's question bridge opened (`asked.direct`, its specification checked) is answered through the
-    bridge, never by keys. Where one tap answers it (`questionbridge.one_tap`; CC-222, John's J245) its options are
+    bridge, never by keys. Where one tap answers it (`questionbridge.one_tap`; CC-222, John's J245, and since CC-226,
+    his J252, a question of one choice whatever else it allows) its options are
     the item's own: keyed `1` to `n` in the specification's order, each labelled with its title and described by
     its description, every one enabled, the box's limit of nine digits being no limit of the bridge's; a tap on one
     is answered as any option is (`api.writes`) and delivered as the editor's whole answer of that one choice
