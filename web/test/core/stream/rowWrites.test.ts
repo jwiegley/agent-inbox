@@ -26,7 +26,7 @@ import { CHANGED_SETTLE_MS, LIST_SETTLE_MS, REST_MS } from "../../../src/core/st
 import type { RowPress } from "../../../src/core/stream/stillness";
 import { decodeHealth } from "../../../src/core/wire/health";
 import type { Health } from "../../../src/core/wire/health";
-import type { Item, ItemOption } from "../../../src/core/wire/item";
+import type { Form, Item, ItemOption } from "../../../src/core/wire/item";
 import { parseJson } from "../../../src/core/wire/json";
 import { T0 } from "../../support/keys";
 import { fixture } from "../../support/node";
@@ -692,9 +692,10 @@ describe("the row of a form answered whole follows the form (J251)", () => {
     expect(titles(screen, one.id)).toEqual([["Moss green", 1], ["Barn red", 1], ["Slate grey", 1]]);
     expect(screen.rows.choose(one.id, 1, "2", CLICK)).toBe(true);
     // The drawing his press brings: the row stands where it stood, at the second question, with that question's buttons, and no row of what was.
+    // It is held to no box of the question before: it takes the height of what it reads now.
     screen.draw();
-    expect([titles(screen, one.id), drawnRow(screen, one.id).row.marks[0], drawnKeys(screen)])
-      .toEqual([[["Shelf 1", 2], ["Shelf 2", 2], ["Shelf 3", 2], ["Shelf 4", 2], "more"], { kind: "step", text: "Question 2 of 4" }, [one.id, SECOND]]);
+    expect([titles(screen, one.id), drawnRow(screen, one.id).row.marks[0], drawnKeys(screen), drawnRow(screen, one.id).held])
+      .toEqual([[["Shelf 1", 2], ["Shelf 2", 2], ["Shelf 3", 2], ["Shelf 4", 2], "more"], { kind: "step", text: "Question 2 of 4" }, [one.id, SECOND], false]);
     const refused = screen.rows.still.refused.get();
     // The second click of a double click, inside the settle time: its buttons are drawn waiting, and it keeps nothing.
     expect([screen.rows.waits(one.id), screen.rows.choose(one.id, 2, "1", { by: "button", clicks: 2 })]).toEqual([true, false]);
@@ -733,6 +734,22 @@ describe("the row of a form answered whole follows the form (J251)", () => {
     expect(screen.rows.choose(one.id, 4, "2", CLICK)).toBe(false);
     screen.pass(REST_MS - LIST_SETTLE_MS);
     expect(screen.rows.choose(one.id, 4, "2", CLICK)).toBe(true);
+  });
+
+  it("aStepThatHeraMovedIsANewRowAtTheListsEndThatStartsFromHerStep", () => {
+    const one = form(), screen = settled([one, second]);
+    expect(screen.rows.choose(one.id, 1, "2", CLICK)).toBe(true);
+    screen.draw();
+    expect(drawnRow(screen, one.id).actions.step).toBe(2);
+    // He answered the first question at the terminal too: hera serves the form at its second step, under another digest. Its row of what was
+    // stands where the form's row stood, and the form's new row is at the list's end, from her step: his answers on the page went with the form
+    // they were of.
+    const was = one.form as Form, questions = (was.questions ?? []).map((question, at) => ({ ...question, done: at === 0 }));
+    const moved: Item = { ...one, rev: one.rev + 1, ask: "Which shelf takes the jars?", options: questions[1]?.options ?? [], display_digest: "c".repeat(64),
+      form: { ...was, step: 2, questions } };
+    screen.take([moved, second]);
+    expect(drawnKeys(screen)).toEqual([expect.stringMatching(/^was:/), SECOND, one.id]);
+    expect([drawnRow(screen, one.id).actions.step, drawnRow(screen, one.id).row.marks[0], screen.forms.stand(moved)?.answers.size]).toEqual([2, { kind: "step", text: "Question 2 of 4" }, 0]);
   });
 
   it("itsSubmitIsTheFormsOneWriteHeldAsTheNewButtonsAreAndNeverASwipes", async () => {
