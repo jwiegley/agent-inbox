@@ -2358,10 +2358,19 @@ class PiNative:
 
         And for a Pi session whose record shows a goal draft's call pending (C8.23): what `_goal_screened` gives;
         and for one whose record shows a call with no result yet, which pi-warden may hold in its dialog: what
-        `readers.wardenscreen.screened` gives."""
+        `readers.wardenscreen.screened` gives.
+
+        And for a Pi session whose record shows an opening of Pi's question bridge, or its enrollment: what
+        `questionbridge.observe` gives. That reading is the record's own word, and no look's: what a look kept of
+        the record as it stood before the opening (`_scripted`: a call at work, `wardenscreen`; the call before
+        its opening was written, `_ask_screened`; a goal draft, `_goal_screened`) is the record no more, and is
+        let go, so that a round which finds the file as it was screens the bridge's reading again and never that
+        older one, whose call is not the opening's and which would close the question's item as answered at the
+        terminal while it waits there (CC-230)."""
         from agent_inbox.readers import claudenative, menuscreen, wardenscreen  # which import this module
         if session.tool == "pi" and (reading.opening or reading.enrollment) and isinstance(reading.asked, Asked):
             from agent_inbox import questionbridge
+            self._scripted.pop(session.id, None)
             ok, destination = self._pane(session)
             return await questionbridge.observe(self._ctx, session, reading, ok, destination)
         if session.tool == "pi":  # a call with no result yet may be one that pi-warden holds in its dialog
