@@ -8,8 +8,8 @@
 // - the question of three boxes: its row, its screen's boxes and Submit, the answer of several as the page sends
 //   it, its Undo inside the hold, and the answer delivered: hera's receipt, and the pane saying what was chosen;
 // - the form, which its own screen asks whole (J221): its question of boxes, whose button is the step's Next; its
-//   question of one option; the page's review, whose Submit is the one write of both answers; and the dialog's
-//   review, which hera submits;
+//   question of one option, the last, whose tap is the one write of both answers (J255: there is no page's review);
+//   and the dialog's review, which hera submits;
 // - a Submit whose reply is lost: sent once more with the same body, and delivered once;
 // - boxes already checked at the terminal when his answer comes: the question is back with hera's line of it and his
 //   box, and is delivered once the terminal's box is cleared;
@@ -264,11 +264,11 @@ test("aChoiceOfSeveralOfTheFleetsSessionIsCheckedBoxByBoxSubmittedUndoneAndDeliv
 // The fleet's form: a question of boxes, a question of one option, and the review. hera says both questions on the form's item
 // (C8.30), so its screen asks them itself (J221, the owner's choice of 2026-12-14: "you tap through them with no wait, and one Submit
 // sends them all"): the question of boxes is drawn as the question of boxes is, with the step's Next where that has Submit, and its
-// Next sends nothing and shows the second question on the same screen; that one is drawn with its buttons and no box, and its tap
-// shows the page's review. Submit there is one write, which names the checked keys for the first question (`choices`) and one option
-// for the second (`choice`); hera enters both in the pane's dialog and submits its review, and the pane says both answers. Until J221
-// each question was an answer of its own, and from J223 the screen went on from the form at each of them (form-whole.spec.ts holds the
-// rest of the whole form's rule).
+// Next sends nothing and shows the second question on the same screen; that one is drawn with its buttons and no box, and its tap is
+// the one write (J255, John, 2026-12-21: "Click Send should send"; until then it showed the page's review, whose Submit made it),
+// which names the checked keys for the first question (`choices`) and one option for the second (`choice`); hera enters both in the
+// pane's dialog and submits its review, and the pane says both answers. Until J221 each question was an answer of its own, and from
+// J223 the screen went on from the form at each of them (form-whole.spec.ts holds the rest of the whole form's rule).
 test("aFormsQuestionOfBoxesAndItsQuestionOfOneOptionGoInOneWriteAndItsReviewIsSubmitted", async ({ fresh }) => {
   test.setTimeout(CHOICE_TEST_MS);
   const { page, seen } = await atTheStream(fresh);
@@ -302,17 +302,10 @@ test("aFormsQuestionOfBoxesAndItsQuestionOfOneOptionGoInOneWriteAndItsReviewIsSu
     await expect(item.getByTestId("bar-checks")).toHaveCount(0);
     await expect(item.getByTestId("option")).toHaveText([/Plain/, /Striped/]);
     expect(answersSent(seen), "the boxes' Next sent nothing").toEqual([]);
+    // Its tap, the form's last answer, is one write (J255), which names the checked keys for the first question and one option for the second.
     await expect(option(page, "2")).toBeEnabled({ timeout: ROW_WAIT_MS });
     await option(page, "2").click();
-
-    // The page's review, and its Submit: one write, which names the checked keys for the first question and one option for the second.
-    await expect(page.getByTestId("panel-step"), "the page's review of the form").toHaveText(formStep(3, 3, true));
-    expect(answersSent(seen), "the option's tap sent nothing").toEqual([]);
-    const submit = item.getByTestId("option");
-    await expect(submit).toHaveText([/Submit answers/]);
-    await expect(submit).toBeEnabled({ timeout: ROW_WAIT_MS });
-    await submit.click();
-    await expect(formsScreen, "the screen went on from the form at his Submit").toHaveCount(0);
+    await expect(formsScreen, "the screen went on from the form at his last answer").toHaveCount(0);
     await expect.poll(() => answersTaken(seen), { message: "hera's word on the form's one write", timeout: WRITE_WAIT_MS }).toEqual([202]);
     const sent = Object(answersSent(seen)[0]), form = Object(Reflect.get(sent, "form"));
     expect([Reflect.get(sent, "choice"), "choices" in sent, Reflect.get(form, "from"), Reflect.get(form, "answers")], "the write's choice, whether it names choices beside its form, and its form")

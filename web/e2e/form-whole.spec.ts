@@ -8,39 +8,39 @@
 // --choice-form`; support/wholeForm.ts), which hera serves as one item that
 // says both. Each case pairs a device of its own, under a hold of HOLD_S,
 // and takes the session away at its end:
+// There is no review (J255, John, 2026-12-21: "I don't even want a "Review"
+// button on any of these multi-question forms. Click Send should send, never
+// ask me whether I want to submit the questions I just selected"): his
+// answer to the form's last question without one is the one write.
+//
 // - the form from its row to its answers entered: the row answers nothing
-//   and opens the item; each question that follows a press stands on screen
+//   and opens the item; the question that follows a press stands on screen
 //   within NEXT_QUESTION_MS of the click, by the page's own clock, with
-//   nothing sent; the page's review lists what he chose; Submit is one
-//   write that names both answers, the screen leaves the form at that
-//   press, the strip says so with its Undo, hera records it, and the pane
-//   says what was chosen;
-// - going back from the review to change an answer, and Undo inside the
-//   hold: the form is back at its review with his answers, and nothing was
-//   typed into the pane;
+//   nothing sent and his first answer listed under it; his answer to it,
+//   the last, is one write that names both answers, the screen leaves the
+//   form at that press, the strip says so with its Undo, hera records it,
+//   and the pane says what was chosen;
+// - going back from the list under the last question to change an answer,
+//   and Undo inside the hold: the form is back at its last question with his
+//   answers, and nothing was typed into the pane;
 // - a double tap, two presses 150 ms apart at one point, on the boxes' Next
-//   and on the second question's option: each answers its own question and
-//   never the one that came, nor presses the review's Submit;
+//   of the question before the last: it answers that question and never the
+//   last that came, whose option would send the form;
 // - a page loaded anew in the middle begins the form again;
 // - the row of a form whose first question takes one option (J239; the
 //   fleet's form with its questions the other way about, `--choice-last`):
 //   the row has that question's options as buttons, each named as opening
 //   the form; a tap on one sends nothing and opens the form at its second
-//   question; the review lists the tapped option as his answer; and Submit
-//   is the one write, which names both. Where the list stands beside the
-//   form, its row follows the form (J251): the second question, then the
-//   review with its Submit;
+//   question, which lists the tapped option as his answer; and his answer
+//   there, its boxes' Submit, is the one write, which names both. Where the
+//   list stands beside the form, its row follows the form (J251);
 // - the row follows the form a question at a time (J251): a double click on
 //   the first question's option on the row answers that question alone and
 //   brings `Question 2 of 2` to the row, which takes several and has no
-//   button; an answer on the form's screen brings the review's Submit
-//   answers to the row; and the row's Submit is the one write, which the
-//   fleet's form receives whole;
-// - and the same on the form whose first question takes several: its answer
-//   on the form's screen brings the second question's buttons to the row,
-//   and a double click on the one that a Submit answers comes under answers
-//   that question and never presses Submit; the row's Submit then sends the
-//   form whole.
+//   button; his answer to it on the form's screen sends the form whole;
+// - and on the form whose first question takes several: its answer on the
+//   form's screen brings the last question's buttons to the row, each named
+//   as the answer it is, and a double click on one sends the form once.
 import type { Locator, Page } from "@playwright/test";
 import { formStep } from "../src/core/lines";
 import { REST_MS } from "../src/core/stream/stillness";
@@ -48,14 +48,14 @@ import { expect, test } from "./fixtures";
 import { readEnv } from "./support/env";
 import { endOwnCall, ownCall, paneText } from "./support/fleet";
 import { backToTheStream, HOLD_S, LIST_SETTLE_MS, member, middleOf, option, RECORDED_WAIT_MS, rowButton, ROW_START, ROW_WAIT_MS, SETTLE_MS, waitedOut, WRITE_WAIT_MS } from "./support/page";
-import { answersSent, answersTaken, atTheStream, BANNER_ASK, BANNERS, boxes, ENTERED_MS, NEXT_QUESTION_MS, NOTES, NOTES_ASK, OWN, ownRows, reviewed, REVIEW_ASK, SUBMIT, timeTheQuestion }
+import { answersListed, answersSent, answersTaken, atTheStream, BANNER_ASK, BANNERS, boxes, ENTERED_MS, NEXT_QUESTION_MS, NOTES, NOTES_ASK, OWN, ownRows, timeTheQuestion }
   from "./support/wholeForm";
 
 // How long a case may take: hera's reading of the call, the page's waits, the answers' entering, and the fleet's taking the session away.
 const FORM_TEST_MS = 240_000;
 // How long nothing more is sent after a press, before the case says that there was nothing.
 const NOTHING_SENT_MS = 1_500;
-// The steps of the fleet's form: its two questions and the review.
+// The steps of the fleet's form: its two questions and hera's review of the pane's dialog (C1.2's Form), which the page never shows.
 const STEPS = 3;
 
 test.beforeEach(() => {
@@ -92,18 +92,31 @@ async function answerTheBoxes(page: Page, keys: readonly string[]): Promise<numb
   return took();
 }
 
-// On the form's second question, the option `key` is tapped; the review then stands. The time from the click to it, in the page.
-async function answerTheBanner(page: Page, key: string): Promise<number | null> {
+// On the form's second question, its last, the option `key` is tapped: his answer to it sends the form whole at once (J255), and the
+// screen goes on from the form `id` at the press.
+async function sendTheBanner(page: Page, id: string, key: string): Promise<void> {
   await expect(page.getByTestId("panel-step")).toHaveText(formStep(2, STEPS, false));
   await expect(page.getByTestId("item").getByTestId("option")).toHaveText(BANNERS.map(([, label]) => new RegExp(label)));
   await expect(option(page, key)).toBeEnabled();
-  const took = await timeTheQuestion(page);
   await option(page, key).click();
-  await expect(page.getByTestId("panel-question"), "the page's review of the form").toHaveText(REVIEW_ASK);
-  return took();
+  await expect(page.locator('[data-testid="item"][data-item="' + id + '"]'), "the screen went on from the form at his last answer").toHaveCount(0);
 }
 
-test("aWholeFormIsAnsweredOnItsScreenWithEachQuestionAtOnceAndOneSubmit", async ({ fresh, guard }, info) => {
+// The form's one write, made at his last answer (J255), `from` saying where: the strip says it with its Undo, hera takes it, enters in the
+// pane's dialog every answer `answers` from the form's first step and records it, the pane says `noted`, and there was no other write.
+async function sentWhole(page: Page, seen: Parameters<typeof answersSent>[0], answers: unknown[], noted: string, from: string): Promise<void> {
+  await expect(page.getByTestId("strip-line")).toHaveText(new RegExp("^Submitting answers \u00B7 " + OWN));
+  await expect(page.getByTestId("strip-undo")).toBeVisible();
+  await expect.poll(() => answersTaken(seen), { message: "hera's word on the form's one write, " + from, timeout: WRITE_WAIT_MS }).toEqual([202]);
+  const sent = answersSent(seen)[0], form = member(sent, "form");
+  expect([member(sent, "choice"), "choices" in Object(sent), member(sent, "path")], "the body beside its form").toEqual([null, false, "screen"]);
+  expect([member(form, "from"), member(form, "answers")], "the form's answers, from its first step").toEqual([1, answers]);
+  await expect(page.getByTestId("strip-line")).toHaveText(/Recorded$/, { timeout: HOLD_S * 1_000 + RECORDED_WAIT_MS + ENTERED_MS });
+  await expect.poll(() => paneText(OWN), { message: "the pane says what was chosen", timeout: ENTERED_MS }).toContain(noted);
+  expect(answersSent(seen).length, "one write for the whole form").toBe(1);
+}
+
+test("aWholeFormIsAnsweredOnItsScreenWithEachQuestionAtOnceAndItsLastAnswerSendsIt", async ({ fresh, guard }, info) => {
   test.setTimeout(FORM_TEST_MS);
   const { page, seen } = await atTheStream(fresh, "form-whole");
   try {
@@ -119,24 +132,16 @@ test("aWholeFormIsAnsweredOnItsScreenWithEachQuestionAtOnceAndOneSubmit", async 
     await expect(formsScreen, "the screen stayed on the form").toHaveCount(1);
     await expect(page.getByTestId("bar-changed")).toHaveCount(0);
     await expect(page.getByTestId("item").getByTestId("bar-checks"), "the second question has no box").toHaveCount(0);
-
-    // Its option: the review stands at once, the page's own, and still nothing was sent.
-    const review = await answerTheBanner(page, "2");
-    console.log("measured [" + info.project.name + "] a whole form: its review " + String(review) + " ms after the click on the second question's option");
-    expect(review, "the review stood on screen after the click on the option").not.toBeNull();
-    expect(review ?? NEXT_QUESTION_MS, "milliseconds from the click on the option to the review").toBeLessThan(NEXT_QUESTION_MS);
-    await expect(page.getByTestId("panel-step")).toHaveText(formStep(STEPS, STEPS, true));
-    expect(await reviewed(page), "the review lists each question with what he chose").toEqual([["1. " + NOTES_ASK, "Beta ledger, Gamma index", true], ["2. " + BANNER_ASK, "Striped", true]]);
-    const submit = page.getByTestId("item").getByTestId("option");
-    await expect(submit).toHaveText([new RegExp(SUBMIT)]);
-    await expect(submit).toHaveClass(/btn--primary/);
+    // It is the last (J255): its own options, and no review or Submit answers to come after them; his first answer is listed under it.
+    await expect(page.getByTestId("item").getByTestId("option"), "the last question's own options").toHaveText(BANNERS.map(([, label]) => new RegExp(label)));
+    await expect(page.getByTestId("form-review").locator("strong").first(), "the list's line").toHaveText("Your answers");
+    expect(await answersListed(page), "his first answer, listed under the last question").toEqual([["1. " + NOTES_ASK, "Beta ledger, Gamma index", true]]);
     await page.waitForTimeout(NOTHING_SENT_MS);
     expect(answersSent(seen), "nothing was sent while he answered").toEqual([]);
 
-    // Submit: the screen leaves the form at the press, the strip says the one write with its Undo, and hera takes it.
-    await expect(submit).toBeEnabled();
-    await submit.click();
-    await expect(formsScreen, "the screen went on from the form at his Submit").toHaveCount(0);
+    // Striped, his last answer: the screen leaves the form at the press, the strip says the one write with its Undo, and hera takes it.
+    await sendTheBanner(page, id, "2");
+    await expect(formsScreen, "the screen went on from the form at his last answer").toHaveCount(0);
     await expect(page.getByTestId("strip-line")).toHaveText(new RegExp("^Submitting answers \u00B7 " + OWN));
     await expect(page.getByTestId("strip-undo")).toBeVisible();
     await expect.poll(() => answersTaken(seen), { message: "hera's word on the form's one write", timeout: WRITE_WAIT_MS }).toEqual([202]);
@@ -159,16 +164,16 @@ test("aWholeFormIsAnsweredOnItsScreenWithEachQuestionAtOnceAndOneSubmit", async 
   }
 });
 
-test("anAnswerIsChangedFromTheReviewAndUndoBringsTheFormBackWithHisAnswers", async ({ fresh }, info) => {
+test("anAnswerIsChangedFromTheListUnderTheLastQuestionAndUndoBringsTheFormBackWithHisAnswers", async ({ fresh }, info) => {
   test.setTimeout(FORM_TEST_MS);
   const { page, seen } = await atTheStream(fresh, "form-undo");
   try {
     const id = await openTheForm(page);
     await answerTheBoxes(page, ["1"]);
-    await answerTheBanner(page, "1");
-    expect(await reviewed(page)).toEqual([["1. " + NOTES_ASK, "Alpha notes", true], ["2. " + BANNER_ASK, "Plain", true]]);
+    expect(await answersListed(page), "his first answer, listed under the last question").toEqual([["1. " + NOTES_ASK, "Alpha notes", true]]);
 
-    // A press on his first answer goes back to its question, the box as he had it; another box and Next return to the review.
+    // A press on his first answer goes back to its question, the box as he had it; another box and Next go on to the last question again, the
+    // first without an answer, and send nothing (J255: the form goes only at his answer to the last).
     const answer = page.locator('[data-testid="review-answer"][data-question="1"]');
     await expect(answer).toBeEnabled();
     const back = await timeTheQuestion(page);
@@ -179,28 +184,29 @@ test("anAnswerIsChangedFromTheReviewAndUndoBringsTheFormBackWithHisAnswers", asy
     expect(await boxes(page), "the boxes as he had checked them").toEqual([["1", true], ["2", false], ["3", false]]);
     await waitedOut(page, SETTLE_MS);
     await page.getByTestId("item").locator('[data-testid="check-row"][data-key="3"]').click();
+    await expect(page.getByTestId("item").getByTestId("bar-submit"), "the boxes' Next: the last question has no answer yet").toHaveText("Next 2");
     await page.getByTestId("item").getByTestId("bar-submit").click();
-    await expect(page.getByTestId("panel-question"), "the review again").toHaveText(REVIEW_ASK);
-    expect(await reviewed(page)).toEqual([["1. " + NOTES_ASK, "Alpha notes, Gamma index", true], ["2. " + BANNER_ASK, "Plain", true]]);
+    await expect(page.getByTestId("panel-question"), "the last question again").toHaveText(BANNER_ASK);
+    expect(await answersListed(page)).toEqual([["1. " + NOTES_ASK, "Alpha notes, Gamma index", true]]);
     expect(answersSent(seen), "nothing was sent while he answered").toEqual([]);
 
-    // Submit, and Undo inside the hold: hera cancels the hold, and types nothing.
-    const submit = page.getByTestId("item").getByTestId("option");
-    await expect(submit).toBeEnabled();
-    await submit.click();
-    await expect(page.locator('[data-testid="item"][data-item="' + id + '"]'), "the screen went on from the form at his Submit").toHaveCount(0);
+    // Plain, his last answer, sends the form; and Undo inside the hold: hera cancels the hold, and types nothing.
+    await waitedOut(page, SETTLE_MS);
+    await sendTheBanner(page, id, "1");
     await expect.poll(() => answersTaken(seen), { message: "hera's word on the form's one write", timeout: WRITE_WAIT_MS }).toEqual([202]);
+    expect(member(member(answersSent(seen)[0], "form"), "answers"), "the form's answers").toEqual([{ choices: ["1", "3"] }, { choice: "1" }]);
     await page.getByTestId("strip-undo").click();
     await expect.poll(() => seen.responses("DELETE", "").filter((one) => one.status === 200).length, { message: "hera cancelled the hold", timeout: WRITE_WAIT_MS }).toBe(1);
-    // The form is back, a row of the list where the list stands alone, and at its review with what he chose.
+    // The form is back, a row of the list where the list stands alone, and at its last question with what he chose of the first listed under
+    // it: there is no review to come back to.
     const row = page.locator('[data-testid="row"][data-item="' + id + '"]');
     if (await page.getByTestId("stream").isVisible() && !(await page.locator('[data-testid="item"][data-item="' + id + '"]').isVisible())) {
       await expect(row, "the form is a row again").toHaveCount(1, { timeout: ROW_WAIT_MS });
       await row.getByTestId("row-open").click({ position: ROW_START });
     }
     await expect(page.getByTestId("item"), "the form's screen again").toHaveAttribute("data-item", id, { timeout: ROW_WAIT_MS });
-    await expect(page.getByTestId("panel-question"), "at its review").toHaveText(REVIEW_ASK, { timeout: ROW_WAIT_MS });
-    expect(await reviewed(page), "with his answers").toEqual([["1. " + NOTES_ASK, "Alpha notes, Gamma index", true], ["2. " + BANNER_ASK, "Plain", true]]);
+    await expect(page.getByTestId("panel-question"), "at its last question").toHaveText(BANNER_ASK, { timeout: ROW_WAIT_MS });
+    expect(await answersListed(page), "with his answers").toEqual([["1. " + NOTES_ASK, "Alpha notes, Gamma index", true]]);
     // Past the hold's time nothing was entered in the pane: its dialog stands at its first question, and the session said nothing.
     await page.waitForTimeout(HOLD_S * 1_000 + 2_000);
     const pane = paneText(OWN);
@@ -213,13 +219,13 @@ test("anAnswerIsChangedFromTheReviewAndUndoBringsTheFormBackWithHisAnswers", asy
 
 // The design's review focus 5, in a browser: he taps twice where he meant to tap once. The question that comes at the
 // first press stands where the one he answered stood, and its controls wait their settle time (SETTLE_MS): the second
-// press, SECOND_PRESS_MS after the first and at the same point, answers nothing of it. On the boxes' Next that leaves
-// the second question unanswered; on the second question's option it leaves the review standing, its Submit not
-// pressed, and nothing sent. So that the second press meets a control of what came wherever the layout puts one
-// there, the form is first walked once, a press at a time, for the places of its controls, and the page loaded anew,
-// which begins the form again; each double tap is then made at a point that the control he answers by shares with
-// one of what comes, or at its middle where they share none. Each press is read in the page as it comes down: its
-// time, the question on screen, and the control under it.
+// press, SECOND_PRESS_MS after the first and at the same point, answers nothing of it. On the boxes' Next of the
+// question before the last that leaves the last unanswered, and the form unsent: its option, which would send the
+// form (J255), and his first answer listed under it take no press. So that the second press meets a control of what
+// came wherever the layout puts one there, the form is first walked once, a press at a time, for the places of its
+// controls, short of the last answer, which would send it, and the page loaded anew, which begins the form again; the
+// double tap is then made at a point that Next shares with a control of what comes, or at its middle where they share
+// none. Each press is read in the page as it comes down: its time, the question on screen, and the control under it.
 interface Placed { readonly key: string | null; readonly kind: string; readonly x: number; readonly y: number; readonly width: number; readonly height: number }
 
 function placed(controls: Locator): Promise<Placed[]> {
@@ -240,7 +246,7 @@ function sharedPoint(mine: Placed, coming: readonly Placed[]): { x: number; y: n
   return { x: mine.x + mine.width / 2, y: mine.y + mine.height / 2, with: null };
 }
 
-test("aDoubleTapAnswersOneQuestionOfTheFormAndNotTheOneThatComes", async ({ fresh }, info) => {
+test("aDoubleTapAnswersOneQuestionOfTheFormAndNeverTheLastThatComesWhichWouldSendIt", async ({ fresh }, info) => {
   test.setTimeout(FORM_TEST_MS);
   const phone = info.project.name.includes("phone");
   // From his press to the second press at the same point: inside the settle time of the question that came.
@@ -249,19 +255,15 @@ test("aDoubleTapAnswersOneQuestionOfTheFormAndNotTheOneThatComes", async ({ fres
   try {
     const id = await openTheForm(page);
     const item = page.getByTestId("item"), next = item.getByTestId("bar-submit"), second = item.locator('[data-testid="check-row"][data-key="2"]');
-    // The form walked once for where its controls stand: the boxes' Next, the second question's options, and the review's listed answers and Submit.
+    // The form walked once for where its controls stand: the boxes' Next, and on the last question its options and his answer listed under it.
     await waitedOut(page, SETTLE_MS);
     await second.click();
     await expect(next).toBeEnabled();
     const [nextAt] = await placed(next);
     await next.click();
     await expect(page.getByTestId("panel-question")).toHaveText(BANNER_ASK);
-    const optionsAt = await placed(item.getByTestId("option"));
-    await waitedOut(page, SETTLE_MS);
-    await option(page, "1").click();
-    await expect(page.getByTestId("panel-question")).toHaveText(REVIEW_ASK);
-    const reviewAt = await placed(item.locator('[data-testid="option"], [data-testid="review-answer"]'));
-    if (nextAt === undefined || optionsAt.length !== BANNERS.length || reviewAt.length !== 3) throw new Error("the form's controls were not found: " + JSON.stringify([nextAt, optionsAt, reviewAt]));
+    const comingAt = await placed(item.locator('[data-testid="option"], [data-testid="review-answer"]'));
+    if (nextAt === undefined || comingAt.length !== BANNERS.length + 1) throw new Error("the form's controls were not found: " + JSON.stringify([nextAt, comingAt]));
     // The page loaded anew begins the form again, nothing answered.
     await page.reload();
     await expect(page.getByTestId("item"), "the form's screen after the reload").toHaveAttribute("data-item", id, { timeout: ROW_WAIT_MS });
@@ -297,41 +299,24 @@ test("aDoubleTapAnswersOneQuestionOfTheFormAndNotTheOneThatComes", async ({ fres
       await press();
     };
 
-    // Twice on the boxes' Next: the second question stands, and stays: the second press answered nothing of it.
-    const onNext = sharedPoint(nextAt, optionsAt);
+    // Twice on the boxes' Next: the last question stands, and stays: the second press, on its option, which would send the form, or on his
+    // answer listed under it, answered nothing, and sent nothing.
+    const onNext = sharedPoint(nextAt, comingAt);
     await twice(onNext.x, onNext.y);
-    await expect(page.getByTestId("panel-question"), "the second question, at his first press").toHaveText(BANNER_ASK);
-    let made = await taps();
+    await expect(page.getByTestId("panel-question"), "the last question, at his first press").toHaveText(BANNER_ASK);
+    const made = await taps();
     const first = Math.round((made[1]?.[0] ?? 0) - (made[0]?.[0] ?? 0));
     expect(made[0]?.[1], "what his first press landed on").toBe(formStep(1, STEPS, false) + ": bar-submit");
     test.skip(first >= SETTLE_MS - 40, "the second press came " + String(first) + " ms after the first: this machine cannot press inside the settle time now");
-    console.log("measured [" + info.project.name + "] a double tap on Next" + (onNext.with === null ? ", which shares no point with an option of the question that comes" : "") + ": the second press " + String(first) + " ms after the first, on " + String(made[1]?.[1]));
-    // The second press met the question that came, its option waiting, or nothing of it under the point.
-    expect(made[1]?.[1], "what a second press " + String(first) + " ms after his Next landed on").toBe(formStep(2, STEPS, false) + (onNext.with === null ? ": no control" : ": option disabled"));
+    console.log("measured [" + info.project.name + "] a double tap on Next" + (onNext.with === null ? ", which shares no point with a control of the question that comes" : "") + ": the second press " + String(first) + " ms after the first, on " + String(made[1]?.[1]));
+    // The second press met the question that came, its option or his listed answer waiting, or nothing of it under the point.
+    expect(made[1]?.[1], "what a second press " + String(first) + " ms after his Next landed on").toBe(formStep(2, STEPS, false) + (onNext.with === null ? ": no control" : ": " + onNext.with + " disabled"));
     await page.waitForTimeout(NOTHING_SENT_MS);
-    await expect(page.getByTestId("panel-step"), "the second question still, unanswered").toHaveText(formStep(2, STEPS, false));
+    await expect(page.getByTestId("panel-step"), "the last question still, unanswered").toHaveText(formStep(2, STEPS, false));
     await expect(page.getByTestId("panel-question")).toHaveText(BANNER_ASK);
-
-    // Twice on an option of the second question, one that a control of the review will stand under where there is one: the review stands, and stays.
-    const chosen = optionsAt.find((one) => sharedPoint(one, reviewAt).with !== null) ?? optionsAt[0];
-    const label = BANNERS.find(([key]) => key === chosen?.key)?.[1];
-    if (chosen === undefined || chosen.key === null || label === undefined) throw new Error("no option of the second question to press");
-    const onOption = sharedPoint(chosen, reviewAt);
-    await expect(option(page, chosen.key)).toBeEnabled();
-    await twice(onOption.x, onOption.y);
-    await expect(page.getByTestId("panel-question"), "the review, at his first press").toHaveText(REVIEW_ASK);
-    made = await taps();
-    const then = Math.round((made[3]?.[0] ?? 0) - (made[2]?.[0] ?? 0));
-    expect(made[2]?.[1], "what his third press landed on").toBe(formStep(2, STEPS, false) + ": option");
-    test.skip(then >= SETTLE_MS - 40, "the second press came " + String(then) + " ms after the first: this machine cannot press inside the settle time now");
-    console.log("measured [" + info.project.name + "] a double tap on the option " + chosen.key + (onOption.with === null ? ", which shares no point with a control of the review" : "") + ": the second press " + String(then) + " ms after the first, on " + String(made[3]?.[1]));
-    // The second press met the review, its Submit or its listed answer waiting, or nothing of it under the point.
-    expect(made[3]?.[1], "what a second press " + String(then) + " ms after his answer landed on").toBe(formStep(STEPS, STEPS, true) + (onOption.with === null ? ": no control" : ": " + onOption.with + " disabled"));
-    await page.waitForTimeout(NOTHING_SENT_MS);
-    await expect(page.getByTestId("panel-step"), "the review still").toHaveText(formStep(STEPS, STEPS, true));
-    await expect(page.locator('[data-testid="item"]'), "the screen is the form's still").toHaveCount(1);
-    // One answer for each question, each the one he pressed on, and nothing was sent.
-    expect(await reviewed(page), "what the four presses answered").toEqual([["1. " + NOTES_ASK, "Beta ledger", true], ["2. " + BANNER_ASK, label, true]]);
+    await expect(page.locator('[data-testid="item"][data-item="' + id + '"]'), "the screen is the form's still").toHaveCount(1);
+    // One answer, the one he pressed for, and nothing was sent.
+    expect(await answersListed(page), "what the two presses answered").toEqual([["1. " + NOTES_ASK, "Beta ledger", true]]);
     expect(answersSent(seen), "nothing was sent").toEqual([]);
   } finally {
     endOwnCall();
@@ -370,8 +355,9 @@ test("aPageLoadedAnewInTheMiddleBeginsTheFormAgain", async ({ fresh }) => {
 // J239 (John, 2026-12-17, of a form's row that listed its options in plain words and took no tap: "Why even show me
 // the names of the options on the left in the inbox pane if they're not going to be clickable?"; his choice: "The
 // option names become buttons. A tap opens the form's screen with that option already chosen for its first question;
-// you answer the rest and Submit there"). The form is the fleet's with the question that takes one option first.
-test("aTapOnAnOptionOfAFormsRowOpensTheFormWithItChosenAndSubmitSendsBothAnswers", async ({ fresh, guard }) => {
+// you answer the rest and Submit there"). The form is the fleet's with the question that takes one option first. His answer to its
+// last question is the one write (J255): there is no review and no Submit answers.
+test("aTapOnAnOptionOfAFormsRowOpensTheFormWithItChosenAndTheLastAnswerSendsBoth", async ({ fresh, guard }) => {
   test.setTimeout(FORM_TEST_MS);
   const { page, seen } = await atTheStream(fresh, "form-row");
   try {
@@ -411,35 +397,22 @@ test("aTapOnAnOptionOfAFormsRowOpensTheFormWithItChosenAndSubmitSendsBothAnswers
       await expect(page.locator('[data-was="' + id + '"]'), "no row of what was came of the tap").toHaveCount(0);
     }
 
-    // He answers the rest there: a box and Next, and the review lists the row's option as his answer to the first question.
+    // He answers the rest there: the row's option is listed under the last question as his answer to the first, and the box's button is the
+    // form's Submit, not the step's Next, since its answer sends the form (J255).
+    expect(await answersListed(page), "the tapped option, listed under the last question").toEqual([["1. " + BANNER_ASK, "Striped", true]]);
     await waitedOut(page, SETTLE_MS);
     await page.getByTestId("item").locator('[data-testid="check-row"][data-key="2"]').click();
-    const next = page.getByTestId("item").getByTestId("bar-submit");
-    await expect(next).toBeEnabled();
-    await next.click();
-    await expect(page.getByTestId("panel-question"), "the page's review of the form").toHaveText(REVIEW_ASK);
-    expect(await reviewed(page), "the review lists the tapped option and the box").toEqual([["1. " + BANNER_ASK, "Striped", true], ["2. " + NOTES_ASK, "Beta ledger", true]]);
-    expect(answersSent(seen), "nothing was sent before Submit").toEqual([]);
-    // And the row beside it is at the review too, with its one button.
-    if (await page.getByTestId("stream").isVisible()) {
-      await expect(beside.getByTestId("row-mark").first(), "the row beside the form, at its review").toHaveText(formStep(STEPS, STEPS, true));
-      await expect(beside.locator('[data-testid="row-options"] [data-testid="row-action"]')).toHaveText([SUBMIT]);
-    }
+    const send = page.getByTestId("item").getByTestId("bar-submit");
+    await expect(send).toHaveText("Submit 1");
+    await expect(send).toHaveAccessibleName("Submit: 1 option chosen");
+    expect(answersSent(seen), "nothing was sent before his last answer").toEqual([]);
 
-    // Submit: one write that names both answers, the row's first, and hera takes it.
-    const submit = page.getByTestId("item").getByTestId("option");
-    await expect(submit).toHaveText([new RegExp(SUBMIT)]);
-    await expect(submit).toBeEnabled();
-    await submit.click();
-    await expect(page.locator('[data-testid="item"][data-item="' + id + '"]'), "the screen went on from the form at his Submit").toHaveCount(0);
-    await expect.poll(() => answersTaken(seen), { message: "hera's word on the form's one write", timeout: WRITE_WAIT_MS }).toEqual([202]);
-    const sent = answersSent(seen)[0], form = member(sent, "form");
-    expect([member(sent, "choice"), "choices" in Object(sent), member(sent, "path")], "the body beside its form").toEqual([null, false, "screen"]);
-    expect([member(form, "from"), member(form, "answers")], "the form's answers, from its first step").toEqual([1, [{ choice: "2" }, { choices: ["2"] }]]);
+    // Its press: one write that names both answers, the row's first, and hera takes it; the screen goes on from the form at the press.
+    await expect(send).toBeEnabled();
+    await send.click();
+    await expect(page.locator('[data-testid="item"][data-item="' + id + '"]'), "the screen went on from the form at his last answer").toHaveCount(0);
     // hera enters them in the pane's dialog and submits its review: her receipt on the strip, and the pane saying both answers.
-    await expect(page.getByTestId("strip-line")).toHaveText(/Recorded$/, { timeout: HOLD_S * 1_000 + RECORDED_WAIT_MS + ENTERED_MS });
-    await expect.poll(() => paneText(OWN), { message: "the pane says what was chosen", timeout: ENTERED_MS }).toContain("Noted: Striped; Beta ledger.");
-    expect(answersSent(seen).length, "one write for the whole form").toBe(1);
+    await sentWhole(page, seen, [{ choice: "2" }, { choices: ["2"] }], "Noted: Striped; Beta ledger.", "from its screen");
     // The form is answered, and is no row any more.
     if (!(await page.getByTestId("stream").isVisible())) await backToTheStream(page);
     await expect(page.locator('[data-testid="row"][data-item="' + id + '"]'), "the form's row, its answers recorded").toHaveCount(0, { timeout: ROW_WAIT_MS });
@@ -452,9 +425,10 @@ test("aTapOnAnOptionOfAFormsRowOpensTheFormWithItChosenAndSubmitSendsBothAnswers
 // J251 (John, 2026-12-21: "Once I click to select something for question one, the inbox item should actually update to
 // show question two of four with the buttons for those questions. And I can still, as always, select that item and read
 // the full context for answering those questions on the right-hand side"): the row follows the form a question at a
-// time, from the draft that the form's screen keeps, to its review's Submit answers, which is the form's one write. The
-// fleet's two forms each have one question of boxes, which no row's button answers: the row reads it with no button,
-// and it is answered on the form's screen.
+// time, from the draft that the form's screen keeps, to its last question without an answer, whose press is the form's
+// one write (J255). The fleet's two forms each have one question of boxes, which no row's button answers: the row reads
+// it with no button, and it is answered on the form's screen. So the double click on the question before the last whose
+// second press would meet the last question's button is the units' (test/core/stream/rowWrites.test.ts).
 
 // From his press to the second press of a double click at the same point: inside the list's rest time (REST_MS) that
 // the row's new step waits, and inside the settle time (SETTLE_MS) of the form's screen that a press opens in one pane.
@@ -501,28 +475,7 @@ async function rowReads(row: Locator, step: string, ask: string, buttons: readon
   await expect(row.getByTestId("row-listed-option"), "the options the row lists in words at " + step).toHaveText([...listed]);
 }
 
-// The row's Submit answers, pressed once the row has stood its rest time: the one write of the form, which hera takes and enters in the pane's
-// dialog, every answer `answers` from its first step, and the pane says `noted`.
-async function rowSubmits(page: Page, row: Locator, seen: Parameters<typeof answersSent>[0], answers: unknown[], noted: string): Promise<void> {
-  await waitedOut(page, REST_MS);
-  await row.hover();
-  const submit = rowButton(row, "answer:1");
-  await expect(submit).toHaveText(SUBMIT);
-  await expect(submit).toHaveClass(/btn--primary/);
-  await expect(submit).toBeEnabled();
-  await submit.click();
-  await expect(page.getByTestId("strip-line")).toHaveText(new RegExp("^Submitting answers \u00B7 " + OWN));
-  await expect(page.getByTestId("strip-undo")).toBeVisible();
-  await expect.poll(() => answersTaken(seen), { message: "hera's word on the form's one write, from its row", timeout: WRITE_WAIT_MS }).toEqual([202]);
-  const sent = answersSent(seen)[0], form = member(sent, "form");
-  expect([member(sent, "choice"), "choices" in Object(sent), member(sent, "path")], "the body beside its form").toEqual([null, false, "screen"]);
-  expect([member(form, "from"), member(form, "answers")], "the form's answers, from its first step").toEqual([1, answers]);
-  await expect(page.getByTestId("strip-line")).toHaveText(/Recorded$/, { timeout: HOLD_S * 1_000 + RECORDED_WAIT_MS + ENTERED_MS });
-  await expect.poll(() => paneText(OWN), { message: "the pane says what was chosen", timeout: ENTERED_MS }).toContain(noted);
-  expect(answersSent(seen).length, "one write for the whole form").toBe(1);
-}
-
-test("aDoubleClickOnTheFirstQuestionsOptionOnTheRowAnswersItAloneAndTheRowsSubmitSendsTheForm", async ({ fresh, guard }, info) => {
+test("aDoubleClickOnTheFirstQuestionsOptionOnTheRowAnswersItAloneAndTheLastAnswerSendsTheForm", async ({ fresh, guard }, info) => {
   test.setTimeout(FORM_TEST_MS);
   const phone = info.project.name.includes("phone");
   const { page, seen } = await atTheStream(fresh, "form-follow");
@@ -555,22 +508,20 @@ test("aDoubleClickOnTheFirstQuestionsOptionOnTheRowAnswersItAloneAndTheRowsSubmi
     await rowReads(row, formStep(2, STEPS, false), NOTES_ASK, [], NOTES.map(([, label]) => label));
     await expect(page.locator('[data-was="' + id + '"]'), "no row of what was came of the press").toHaveCount(0);
 
-    // He answers it on the form's screen, opened from the row where the list stands alone; the row then offers the review's Submit answers.
+    // He answers it on the form's screen, opened from the row where the list stands alone, Striped from the row listed under it. It is the
+    // last: its boxes' Submit is the form's one write (J255), which hera enters whole in the fleet's form.
     if (!(await page.getByTestId("item").isVisible())) {
       await row.getByTestId("row-open").click({ position: ROW_START });
       await expect(page.getByTestId("panel-step"), "the row opened the form at the question it reads").toHaveText(formStep(2, STEPS, false));
     }
+    expect(await answersListed(page), "Striped from the row, under the last question").toEqual([["1. " + BANNER_ASK, "Striped", true]]);
+    expect(answersSent(seen), "nothing was sent before his last answer").toEqual([]);
     await waitedOut(page, SETTLE_MS);
     await page.getByTestId("item").locator('[data-testid="check-row"][data-key="2"]').click();
+    await expect(page.getByTestId("item").getByTestId("bar-submit")).toHaveText("Submit 1");
     await page.getByTestId("item").getByTestId("bar-submit").click();
-    await expect(page.getByTestId("panel-question"), "the page's review of the form").toHaveText(REVIEW_ASK);
-    expect(await reviewed(page), "the review: Striped from the row, Beta ledger from the screen").toEqual([["1. " + BANNER_ASK, "Striped", true], ["2. " + NOTES_ASK, "Beta ledger", true]]);
-    await theList(page);
-    await rowReads(row, formStep(STEPS, STEPS, true), REVIEW_ASK, [SUBMIT], []);
-    expect(answersSent(seen), "nothing was sent before the row's Submit").toEqual([]);
-
-    // The row's Submit: the one write, which hera enters whole in the fleet's form.
-    await rowSubmits(page, row, seen, [{ choice: "2" }, { choices: ["2"] }], "Noted: Striped; Beta ledger.");
+    await expect(page.locator('[data-testid="item"][data-item="' + id + '"]'), "the screen went on from the form at his last answer").toHaveCount(0);
+    await sentWhole(page, seen, [{ choice: "2" }, { choices: ["2"] }], "Noted: Striped; Beta ledger.", "from its screen");
     await theList(page);
     await expect(page.locator('[data-testid="row"][data-item="' + id + '"]'), "the form's row, its answers recorded").toHaveCount(0, { timeout: ROW_WAIT_MS });
     expect(guard.violations).toEqual([]);
@@ -579,7 +530,7 @@ test("aDoubleClickOnTheFirstQuestionsOptionOnTheRowAnswersItAloneAndTheRowsSubmi
   }
 });
 
-test("anAnswerOnTheFormsScreenBringsTheNextQuestionsButtonsToTheRowAndADoubleClickOnItsOptionNeverPressesSubmit", async ({ fresh, guard }, info) => {
+test("anAnswerOnTheFormsScreenBringsTheLastQuestionsButtonsToTheRowAndADoubleClickOnOneSendsTheFormOnce", async ({ fresh, guard }, info) => {
   test.setTimeout(FORM_TEST_MS);
   const phone = info.project.name.includes("phone");
   const { page, seen } = await atTheStream(fresh, "form-follow-last");
@@ -588,33 +539,25 @@ test("anAnswerOnTheFormsScreenBringsTheNextQuestionsButtonsToTheRowAndADoubleCli
     const id = await openTheForm(page);
     await answerTheBoxes(page, ["2", "3"]);
     await expect(page.getByTestId("panel-step")).toHaveText(formStep(2, STEPS, false));
-    // The answer on the form's screen brings the second question to the row, with its buttons, each opening the form with its option chosen.
+    // The answer on the form's screen brings the last question to the row, with its buttons: each answers it, and sends the form whole with
+    // it (J255), and is named as the answer it is.
     await theList(page);
     const row = ownRows(page);
     await rowReads(row, formStep(2, STEPS, false), BANNER_ASK, BANNERS.map(([, label]) => label), []);
     expect(await row.locator('[data-testid="row-options"] [data-testid="row-action"]').evaluateAll((all) => all.map((one) => one.getAttribute("aria-label"))), "what a screen reader hears")
-      .toEqual(BANNERS.map(([key, label]) => "Open the form with " + key + ": " + label + " chosen"));
+      .toEqual(BANNERS.map(([key, label]) => "Answer " + key + ": " + label));
+    expect(answersSent(seen), "nothing was sent before his last answer").toEqual([]);
 
-    // A double click on Plain, the button where the review's Submit answers comes: the second press presses no Submit.
+    // A double click on Plain, once the row has stood its rest time: the first press is the form's one write, made from the row, and the
+    // second sends nothing more.
     await waitedOut(page, REST_MS);
     await row.hover();
     await expect(rowButton(row, "answer:1")).toBeEnabled();
     const made = await pressedTwice(page, phone, await middleOf(rowButton(row, "answer:1")));
     const apart = Math.round((made[1]?.[0] ?? 0) - (made[0]?.[0] ?? 0));
     expect(made[0]?.[1], "what his first press came down on").toBe("row-action answer:1 Plain");
-    test.skip(apart >= (phone ? SETTLE_MS : REST_MS) - 40, "the second press came " + String(apart) + " ms after the first: this machine cannot press inside the wait now");
     console.log("measured [" + info.project.name + "] a double click on the row's last question: the second press " + String(apart) + " ms after the first, on " + String(made[1]?.[1]));
-    // Beside the form the second press met the row's Submit that came where Plain stood, which took no press.
-    if (!phone) expect(made[1]?.[1], "what his second press came down on").toMatch(/^row-action answer:1 Submit answers/);
-    await page.waitForTimeout(NOTHING_SENT_MS);
-    expect(answersSent(seen), "nothing was sent").toEqual([]);
-    await expect(page.getByTestId("panel-question"), "the form's screen at its review").toHaveText(REVIEW_ASK);
-    expect(await reviewed(page), "one answer for each question, the row's Plain the second").toEqual([["1. " + NOTES_ASK, "Beta ledger, Gamma index", true], ["2. " + BANNER_ASK, "Plain", true]]);
-    await theList(page);
-    await rowReads(row, formStep(STEPS, STEPS, true), REVIEW_ASK, [SUBMIT], []);
-
-    // The row's Submit, once it has stood: the one write, which hera enters whole in the fleet's form.
-    await rowSubmits(page, row, seen, [{ choices: ["2", "3"] }, { choice: "1" }], "Noted: Beta ledger, Gamma index; Plain.");
+    await sentWhole(page, seen, [{ choices: ["2", "3"] }, { choice: "1" }], "Noted: Beta ledger, Gamma index; Plain.", "from its row");
     await theList(page);
     await expect(page.locator('[data-testid="row"][data-item="' + id + '"]'), "the form's row, its answers recorded").toHaveCount(0, { timeout: ROW_WAIT_MS });
     expect(guard.violations).toEqual([]);
