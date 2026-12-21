@@ -370,10 +370,10 @@ def test_pi_wardens_deny_is_one_tap_too_and_the_screens_armed_key_is_taken(tmp_p
         "denied"]
 
 
-@pytest.mark.parametrize("hold_ms", [1000, 2000])
+@pytest.mark.parametrize("hold_ms", [0, 1000, 2000])
 def test_a_warden_answer_at_a_hold_under_three_seconds_goes_through_at_his_own_setting(tmp_path, hold_ms):
     # John's hold is 0 to 5 s, doubled at his word (web/src/core/item/hold.ts): the 3 s floor is gone, for a tap and
-    # for the editor's whole answer alike.
+    # for the editor's whole answer alike, and since CC-222's second round a hold of 0 too, from the screen.
     ctx, pane, item = made(tmp_path / "tap", "warden")
     assert tap(ctx, item, "1", hold_ms=hold_ms)[1]["settled"]["state"] == "recorded"
     ctx, pane, item = made(tmp_path / "whole", "warden")
@@ -384,7 +384,8 @@ def test_a_warden_answer_at_a_hold_under_three_seconds_goes_through_at_his_own_s
 REFUSED = {
     "an answer from the outbox": dict(outbox=True),
     "an answer by a swipe": dict(path="swipe"),
-    "a hold of 0": dict(hold_ms=0),
+    "an answer from the outbox at a hold of 0": dict(outbox=True, hold_ms=0),
+    "an answer by a swipe at a hold of 0": dict(path="swipe", hold_ms=0),
 }
 
 
@@ -394,6 +395,14 @@ def test_wardens_interlock_refuses_what_it_did_and_nothing_is_sent(tmp_path, ove
     status, said = tap(ctx, item, "1", **over)
     assert (status, said["error"]["code"]) == (422, "needs_pane")
     assert pane.calls == [] and pane.submitted == [] and get_item(ctx.db, item["id"])["state"] == "open"
+
+
+@pytest.mark.parametrize("path", ["screen", "keyboard"])
+def test_a_warden_tap_at_a_hold_of_0_is_taken_from_the_screen_or_by_its_armed_key(tmp_path, path):
+    # J245, "It should only need a click" (CC-222's second round): at whatever hold his settings allow, 0 among them.
+    ctx, pane, item = made(tmp_path, "warden")
+    status, said = tap(ctx, item, "1", hold_ms=0, path=path)
+    assert (status, said["settled"]["state"]) == (202, "recorded") and pane.submitted == [[{"choices": ["1"]}]]
 
 
 def test_wardens_interlock_refuses_a_host_that_is_no_warden_host(tmp_path):
@@ -412,9 +421,18 @@ def test_wardens_interlock_refuses_a_level_other_than_protected(tmp_path, level)
     assert (status, said["error"]["code"]) == (422, "needs_pane") and pane.calls == []
 
 
-def test_every_bridge_answer_keeps_its_host_and_a_hold_of_more_than_zero(tmp_path):
-    ctx, pane, item = made(tmp_path / "hold")
-    assert tap(ctx, item, "1", hold_ms=0)[1]["error"]["code"] == "needs_pane"
+def test_every_bridge_answer_keeps_its_host_and_takes_a_hold_of_0_from_the_screen_or_the_keyboard_alone(tmp_path):
+    for path in ("screen", "keyboard"):                      # at his word, a hold of 0 (CC-222's second round)
+        ctx, pane, item = made(tmp_path / path)
+        assert tap(ctx, item, "1", hold_ms=0, path=path)[1]["settled"]["state"] == "recorded"
+        assert pane.submitted == [[{"choices": ["1"]}]]
+    for name, over in (("swipe", dict(path="swipe")), ("outbox", dict(outbox=True))):
+        ctx, pane, item = made(tmp_path / name)
+        assert tap(ctx, item, "1", hold_ms=0, **over)[1]["error"]["code"] == "needs_pane" and pane.calls == []
+    for name, odd in (("negative", -1), ("missing", None)):  # out of its range: the call's own refusal, first (C3.1)
+        ctx, pane, item = made(tmp_path / name)
+        status, said = tap(ctx, item, "1", hold_ms=odd)
+        assert (status, said["error"]["code"]) == (422, "invalid_hold") and pane.calls == []
     ctx, pane, item = made(tmp_path / "host", hosts=())
     assert tap(ctx, item, "1")[1]["error"]["code"] == "needs_pane"
     assert pane.calls == []
@@ -423,7 +441,7 @@ def test_every_bridge_answer_keeps_its_host_and_a_hold_of_more_than_zero(tmp_pat
 @pytest.mark.parametrize("owner", ["ask_user", "warden"])
 def test_an_answer_with_no_hold_as_a_notifications_is_refused_by_the_bridges_check(tmp_path, owner):
     # A notification's answer (api.ha) has no hold, and no notification offers a `page:` item's options (compose's
-    # _row); still the check that it meets (writes._check_item) refuses one as it refuses a hold of 0.
+    # _row); still the check that it meets (writes._check_item) refuses one, at no hold of the app's.
     ctx, pane, item = made(tmp_path, owner)
     given = {"choice": "1", "condition": None, "display_digest": item["display_digest"], "path": "notification",
              "outbox": False}
