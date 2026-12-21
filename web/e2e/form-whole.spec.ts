@@ -27,13 +27,27 @@
 //   the row has that question's options as buttons, each named as opening
 //   the form; a tap on one sends nothing and opens the form at its second
 //   question; the review lists the tapped option as his answer; and Submit
-//   is the one write, which names both.
+//   is the one write, which names both. Where the list stands beside the
+//   form, its row follows the form (J251): the second question, then the
+//   review with its Submit;
+// - the row follows the form a question at a time (J251): a double click on
+//   the first question's option on the row answers that question alone and
+//   brings `Question 2 of 2` to the row, which takes several and has no
+//   button; an answer on the form's screen brings the review's Submit
+//   answers to the row; and the row's Submit is the one write, which the
+//   fleet's form receives whole;
+// - and the same on the form whose first question takes several: its answer
+//   on the form's screen brings the second question's buttons to the row,
+//   and a double click on the one that a Submit answers comes under answers
+//   that question and never presses Submit; the row's Submit then sends the
+//   form whole.
 import type { Locator, Page } from "@playwright/test";
 import { formStep } from "../src/core/lines";
+import { REST_MS } from "../src/core/stream/stillness";
 import { expect, test } from "./fixtures";
 import { readEnv } from "./support/env";
 import { endOwnCall, ownCall, paneText } from "./support/fleet";
-import { backToTheStream, HOLD_S, LIST_SETTLE_MS, member, option, RECORDED_WAIT_MS, rowButton, ROW_START, ROW_WAIT_MS, SETTLE_MS, waitedOut, WRITE_WAIT_MS } from "./support/page";
+import { backToTheStream, HOLD_S, LIST_SETTLE_MS, member, middleOf, option, RECORDED_WAIT_MS, rowButton, ROW_START, ROW_WAIT_MS, SETTLE_MS, waitedOut, WRITE_WAIT_MS } from "./support/page";
 import { answersSent, answersTaken, atTheStream, BANNER_ASK, BANNERS, boxes, ENTERED_MS, NEXT_QUESTION_MS, NOTES, NOTES_ASK, OWN, ownRows, reviewed, REVIEW_ASK, SUBMIT, timeTheQuestion }
   from "./support/wholeForm";
 
@@ -386,10 +400,14 @@ test("aTapOnAnOptionOfAFormsRowOpensTheFormWithItChosenAndSubmitSendsBothAnswers
     expect(await boxes(page), "the second question's boxes, none checked").toEqual(NOTES.map(([key]) => [key, false]));
     await page.waitForTimeout(NOTHING_SENT_MS);
     expect(answersSent(seen), "the tap sent nothing").toEqual([]);
-    // Where the list stands beside the form, the row stands as it stood, the same question's buttons under it.
+    // Where the list stands beside the form, the row follows it where it stands (J251): the second question, which takes several, so that it
+    // has no button and lists its options in words.
+    const beside = page.getByTestId("stream").locator('[data-testid="row"][data-item="' + id + '"]');
     if (await page.getByTestId("stream").isVisible()) {
-      await expect(page.locator('[data-testid="row"][data-item="' + id + '"] [data-testid="row-options"] [data-testid="row-action"]'), "the row beside the form")
-        .toHaveText(BANNERS.map(([, label]) => label));
+      await expect(beside.getByTestId("row-mark").first(), "the row beside the form, at the form's second question").toHaveText(formStep(2, STEPS, false));
+      await expect(beside.getByTestId("row-line")).toHaveText(NOTES_ASK);
+      await expect(beside.locator('[data-testid="row-options"] [data-testid="row-action"]'), "no button of a question that takes several").toHaveCount(0);
+      await expect(beside.getByTestId("row-listed-option")).toHaveText(NOTES.map(([, label]) => label));
       await expect(page.locator('[data-was="' + id + '"]'), "no row of what was came of the tap").toHaveCount(0);
     }
 
@@ -402,6 +420,11 @@ test("aTapOnAnOptionOfAFormsRowOpensTheFormWithItChosenAndSubmitSendsBothAnswers
     await expect(page.getByTestId("panel-question"), "the page's review of the form").toHaveText(REVIEW_ASK);
     expect(await reviewed(page), "the review lists the tapped option and the box").toEqual([["1. " + BANNER_ASK, "Striped", true], ["2. " + NOTES_ASK, "Beta ledger", true]]);
     expect(answersSent(seen), "nothing was sent before Submit").toEqual([]);
+    // And the row beside it is at the review too, with its one button.
+    if (await page.getByTestId("stream").isVisible()) {
+      await expect(beside.getByTestId("row-mark").first(), "the row beside the form, at its review").toHaveText(formStep(STEPS, STEPS, true));
+      await expect(beside.locator('[data-testid="row-options"] [data-testid="row-action"]')).toHaveText([SUBMIT]);
+    }
 
     // Submit: one write that names both answers, the row's first, and hera takes it.
     const submit = page.getByTestId("item").getByTestId("option");
@@ -419,6 +442,180 @@ test("aTapOnAnOptionOfAFormsRowOpensTheFormWithItChosenAndSubmitSendsBothAnswers
     expect(answersSent(seen).length, "one write for the whole form").toBe(1);
     // The form is answered, and is no row any more.
     if (!(await page.getByTestId("stream").isVisible())) await backToTheStream(page);
+    await expect(page.locator('[data-testid="row"][data-item="' + id + '"]'), "the form's row, its answers recorded").toHaveCount(0, { timeout: ROW_WAIT_MS });
+    expect(guard.violations).toEqual([]);
+  } finally {
+    endOwnCall();
+  }
+});
+
+// J251 (John, 2026-12-21: "Once I click to select something for question one, the inbox item should actually update to
+// show question two of four with the buttons for those questions. And I can still, as always, select that item and read
+// the full context for answering those questions on the right-hand side"): the row follows the form a question at a
+// time, from the draft that the form's screen keeps, to its review's Submit answers, which is the form's one write. The
+// fleet's two forms each have one question of boxes, which no row's button answers: the row reads it with no button,
+// and it is answered on the form's screen.
+
+// From his press to the second press of a double click at the same point: inside the list's rest time (REST_MS) that
+// the row's new step waits, and inside the settle time (SETTLE_MS) of the form's screen that a press opens in one pane.
+const SECOND_PRESS_MS = 150;
+
+// Two presses at the point `at`, the second SECOND_PRESS_MS after the first: a finger's on a phone, a mouse's
+// elsewhere. What each came down on, read in the page as it came down: its time by the page's clock, and the control
+// under it by its test id, its action and its words, `disabled` after a disabled one; `no control` where none stood.
+async function pressedTwice(page: Page, phone: boolean, at: { x: number; y: number }): Promise<[number, string][]> {
+  await page.evaluate(() => {
+    const kept: [number, string][] = [];
+    Reflect.set(window, "__rowPresses", kept);
+    window.addEventListener("pointerdown", (event) => {
+      const control = document.elementFromPoint(event.clientX, event.clientY)?.closest("button, label") ?? null;
+      const off = control instanceof HTMLButtonElement && control.disabled;
+      const said = control === null ? "no control" : [control.getAttribute("data-testid") ?? control.tagName, control.getAttribute("data-action") ?? "", control.textContent?.trim() ?? ""].join(" ");
+      kept.push([performance.now(), said + (off ? " disabled" : "")]);
+    }, { capture: true });
+  });
+  const press = async (): Promise<void> => {
+    if (phone) await page.touchscreen.tap(at.x, at.y);
+    else {
+      await page.mouse.move(at.x, at.y);
+      await page.mouse.down();
+      await page.mouse.up();
+    }
+  };
+  await press();
+  await page.waitForTimeout(SECOND_PRESS_MS);
+  await press();
+  return page.evaluate(() => Reflect.get(window, "__rowPresses") as [number, string][]);
+}
+
+// The rows of the list where it stands: beside the form's screen, or alone once the screen's way back is taken.
+async function theList(page: Page): Promise<void> {
+  if (!(await page.getByTestId("stream").isVisible())) await backToTheStream(page);
+}
+
+// The form's row in the list reads `step` of the fleet's form, `ask` its line, with the buttons `buttons` and the options listed in words `listed`.
+async function rowReads(row: Locator, step: string, ask: string, buttons: readonly string[], listed: readonly string[]): Promise<void> {
+  await expect(row.getByTestId("row-mark").first(), "the form's row, at " + step).toHaveText(step);
+  await expect(row.getByTestId("row-line")).toHaveText(ask);
+  await expect(row.locator('[data-testid="row-options"] [data-testid="row-action"]'), "the row's buttons at " + step).toHaveText([...buttons]);
+  await expect(row.getByTestId("row-listed-option"), "the options the row lists in words at " + step).toHaveText([...listed]);
+}
+
+// The row's Submit answers, pressed once the row has stood its rest time: the one write of the form, which hera takes and enters in the pane's
+// dialog, every answer `answers` from its first step, and the pane says `noted`.
+async function rowSubmits(page: Page, row: Locator, seen: Parameters<typeof answersSent>[0], answers: unknown[], noted: string): Promise<void> {
+  await waitedOut(page, REST_MS);
+  await row.hover();
+  const submit = rowButton(row, "answer:1");
+  await expect(submit).toHaveText(SUBMIT);
+  await expect(submit).toHaveClass(/btn--primary/);
+  await expect(submit).toBeEnabled();
+  await submit.click();
+  await expect(page.getByTestId("strip-line")).toHaveText(new RegExp("^Submitting answers \u00B7 " + OWN));
+  await expect(page.getByTestId("strip-undo")).toBeVisible();
+  await expect.poll(() => answersTaken(seen), { message: "hera's word on the form's one write, from its row", timeout: WRITE_WAIT_MS }).toEqual([202]);
+  const sent = answersSent(seen)[0], form = member(sent, "form");
+  expect([member(sent, "choice"), "choices" in Object(sent), member(sent, "path")], "the body beside its form").toEqual([null, false, "screen"]);
+  expect([member(form, "from"), member(form, "answers")], "the form's answers, from its first step").toEqual([1, answers]);
+  await expect(page.getByTestId("strip-line")).toHaveText(/Recorded$/, { timeout: HOLD_S * 1_000 + RECORDED_WAIT_MS + ENTERED_MS });
+  await expect.poll(() => paneText(OWN), { message: "the pane says what was chosen", timeout: ENTERED_MS }).toContain(noted);
+  expect(answersSent(seen).length, "one write for the whole form").toBe(1);
+}
+
+test("aDoubleClickOnTheFirstQuestionsOptionOnTheRowAnswersItAloneAndTheRowsSubmitSendsTheForm", async ({ fresh, guard }, info) => {
+  test.setTimeout(FORM_TEST_MS);
+  const phone = info.project.name.includes("phone");
+  const { page, seen } = await atTheStream(fresh, "form-follow");
+  try {
+    ownCall({ choice: "last" });
+    const row = ownRows(page);
+    await expect(row, "hera reads the call, and its item is a row").toHaveCount(1, { timeout: ROW_WAIT_MS });
+    const id = (await row.getAttribute("data-item")) ?? "";
+    await rowReads(row, formStep(1, STEPS, false), BANNER_ASK, BANNERS.map(([, label]) => label), []);
+
+    // A double click on Striped, once the row has stood its settle time.
+    await waitedOut(page, LIST_SETTLE_MS);
+    await row.hover();
+    await expect(rowButton(row, "answer:2")).toBeEnabled();
+    const made = await pressedTwice(page, phone, await middleOf(rowButton(row, "answer:2")));
+    const apart = Math.round((made[1]?.[0] ?? 0) - (made[0]?.[0] ?? 0));
+    expect(made[0]?.[1], "what his first press came down on").toBe("row-action answer:2 Striped");
+    test.skip(apart >= (phone ? SETTLE_MS : REST_MS) - 40, "the second press came " + String(apart) + " ms after the first: this machine cannot press inside the wait now");
+    console.log("measured [" + info.project.name + "] a double click on the row's first question: the second press " + String(apart) + " ms after the first, on " + String(made[1]?.[1]));
+    // The first press kept Striped and opened the form at its second question; the second answered nothing of it, and nothing was sent.
+    await expect(page.getByTestId("item"), "the first press opened the form").toHaveAttribute("data-item", id);
+    await expect(page.getByTestId("panel-step")).toHaveText(formStep(2, STEPS, false));
+    await expect(page.getByTestId("panel-question")).toHaveText(NOTES_ASK);
+    await page.waitForTimeout(NOTHING_SENT_MS);
+    expect(await boxes(page), "no box of the second question checked").toEqual(NOTES.map(([key]) => [key, false]));
+    expect(answersSent(seen), "nothing was sent").toEqual([]);
+
+    // The row reads the second question, `Question 2 of 2`: it takes several, so it has no button and lists its options in words.
+    await theList(page);
+    await rowReads(row, formStep(2, STEPS, false), NOTES_ASK, [], NOTES.map(([, label]) => label));
+    await expect(page.locator('[data-was="' + id + '"]'), "no row of what was came of the press").toHaveCount(0);
+
+    // He answers it on the form's screen, opened from the row where the list stands alone; the row then offers the review's Submit answers.
+    if (!(await page.getByTestId("item").isVisible())) {
+      await row.getByTestId("row-open").click({ position: ROW_START });
+      await expect(page.getByTestId("panel-step"), "the row opened the form at the question it reads").toHaveText(formStep(2, STEPS, false));
+    }
+    await waitedOut(page, SETTLE_MS);
+    await page.getByTestId("item").locator('[data-testid="check-row"][data-key="2"]').click();
+    await page.getByTestId("item").getByTestId("bar-submit").click();
+    await expect(page.getByTestId("panel-question"), "the page's review of the form").toHaveText(REVIEW_ASK);
+    expect(await reviewed(page), "the review: Striped from the row, Beta ledger from the screen").toEqual([["1. " + BANNER_ASK, "Striped", true], ["2. " + NOTES_ASK, "Beta ledger", true]]);
+    await theList(page);
+    await rowReads(row, formStep(STEPS, STEPS, true), REVIEW_ASK, [SUBMIT], []);
+    expect(answersSent(seen), "nothing was sent before the row's Submit").toEqual([]);
+
+    // The row's Submit: the one write, which hera enters whole in the fleet's form.
+    await rowSubmits(page, row, seen, [{ choice: "2" }, { choices: ["2"] }], "Noted: Striped; Beta ledger.");
+    await theList(page);
+    await expect(page.locator('[data-testid="row"][data-item="' + id + '"]'), "the form's row, its answers recorded").toHaveCount(0, { timeout: ROW_WAIT_MS });
+    expect(guard.violations).toEqual([]);
+  } finally {
+    endOwnCall();
+  }
+});
+
+test("anAnswerOnTheFormsScreenBringsTheNextQuestionsButtonsToTheRowAndADoubleClickOnItsOptionNeverPressesSubmit", async ({ fresh, guard }, info) => {
+  test.setTimeout(FORM_TEST_MS);
+  const phone = info.project.name.includes("phone");
+  const { page, seen } = await atTheStream(fresh, "form-follow-last");
+  try {
+    // The fleet's form whose first question takes several: its row has no button, and opens the form.
+    const id = await openTheForm(page);
+    await answerTheBoxes(page, ["2", "3"]);
+    await expect(page.getByTestId("panel-step")).toHaveText(formStep(2, STEPS, false));
+    // The answer on the form's screen brings the second question to the row, with its buttons, each opening the form with its option chosen.
+    await theList(page);
+    const row = ownRows(page);
+    await rowReads(row, formStep(2, STEPS, false), BANNER_ASK, BANNERS.map(([, label]) => label), []);
+    expect(await row.locator('[data-testid="row-options"] [data-testid="row-action"]').evaluateAll((all) => all.map((one) => one.getAttribute("aria-label"))), "what a screen reader hears")
+      .toEqual(BANNERS.map(([key, label]) => "Open the form with " + key + ": " + label + " chosen"));
+
+    // A double click on Plain, the button where the review's Submit answers comes: the second press presses no Submit.
+    await waitedOut(page, REST_MS);
+    await row.hover();
+    await expect(rowButton(row, "answer:1")).toBeEnabled();
+    const made = await pressedTwice(page, phone, await middleOf(rowButton(row, "answer:1")));
+    const apart = Math.round((made[1]?.[0] ?? 0) - (made[0]?.[0] ?? 0));
+    expect(made[0]?.[1], "what his first press came down on").toBe("row-action answer:1 Plain");
+    test.skip(apart >= (phone ? SETTLE_MS : REST_MS) - 40, "the second press came " + String(apart) + " ms after the first: this machine cannot press inside the wait now");
+    console.log("measured [" + info.project.name + "] a double click on the row's last question: the second press " + String(apart) + " ms after the first, on " + String(made[1]?.[1]));
+    // Beside the form the second press met the row's Submit that came where Plain stood, which took no press.
+    if (!phone) expect(made[1]?.[1], "what his second press came down on").toMatch(/^row-action answer:1 Submit answers/);
+    await page.waitForTimeout(NOTHING_SENT_MS);
+    expect(answersSent(seen), "nothing was sent").toEqual([]);
+    await expect(page.getByTestId("panel-question"), "the form's screen at its review").toHaveText(REVIEW_ASK);
+    expect(await reviewed(page), "one answer for each question, the row's Plain the second").toEqual([["1. " + NOTES_ASK, "Beta ledger, Gamma index", true], ["2. " + BANNER_ASK, "Plain", true]]);
+    await theList(page);
+    await rowReads(row, formStep(STEPS, STEPS, true), REVIEW_ASK, [SUBMIT], []);
+
+    // The row's Submit, once it has stood: the one write, which hera enters whole in the fleet's form.
+    await rowSubmits(page, row, seen, [{ choices: ["2", "3"] }, { choice: "1" }], "Noted: Beta ledger, Gamma index; Plain.");
+    await theList(page);
     await expect(page.locator('[data-testid="row"][data-item="' + id + '"]'), "the form's row, its answers recorded").toHaveCount(0, { timeout: ROW_WAIT_MS });
     expect(guard.violations).toEqual([]);
   } finally {
