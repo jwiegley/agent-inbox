@@ -633,22 +633,23 @@ def test_the_reader_reads_heras_listed_pi_sessions_and_no_others(tmp_path):
 
 
 def test_the_reader_reads_a_pi_session_whatever_its_title(tmp_path):
-    """J249 (CC-223): no title keeps a Pi session from the reader. huquq-private, huququllah and Huquq, which a title
-    holding "huquq" kept from it until now, are read as pi-work is. A Pi session with no title, "" or None, is
-    still skipped, by the Pi no-title rule, which J249 left as it was: the question bridge's rule of 2026-12-16
-    that a Pi session's eligibility fails closed on a missing title. Each session here has a file of the test's
-    own, so a session that is skipped is one that was not read."""
-    read = {SID: "huquq-private", OTHER: "huququllah", "3c4d5e6f-1794000800": "Huquq",
-            "4d5e6f7a-1794000900": "pi-work"}
-    skipped = {"5e6f7a8b-1794001000": "", "6f7a8b9c-1794001100": None}
-    for session_id in {**read, **skipped}:
-        write(tmp_path, session_id, entries=[header(), assistant(ask())])
-    ctx, reader = reader_of([pi(session_id, title=title) for session_id, title in {**read, **skipped}.items()],
-                            tmp_path)
+    """J249 (CC-223, CC-223b): no title keeps a Pi session from the reader, and neither does the want of one.
+    huquq-private, huququllah and Huquq, which a title holding "huquq" kept from it, are read as pi-work is, and so
+    is a Pi session with no title: "", None, and a row that gives no title at all, which the catalog reads as None.
+    Each session here has a file of the test's own, so a session that is read is one whose file was read."""
+    titled = {SID: "huquq-private", OTHER: "huququllah", "3c4d5e6f-1794000800": "Huquq",
+              "4d5e6f7a-1794000900": "pi-work", "5e6f7a8b-1794001000": "", "6f7a8b9c-1794001100": None}
+    row = dict(json.loads((FIX / "catalog_list.json").read_text())[0], id="7a8b9c0d-1794001200", tool="pi")
+    del row["title"]  # agent-deck's row gives no title at all
+    missing = parse_session(row, "hera", None)
+    sessions = [pi(session_id, title=title) for session_id, title in titled.items()] + [missing]
+    for session in sessions:
+        write(tmp_path, session.id, entries=[header(), assistant(ask())])
+    ctx, reader = reader_of(sessions, tmp_path)
     run(reader.refresh_local())
     readings = reader.readings()
-    assert set(readings) == set(read)
-    assert all(readings[session_id][0].state == "pending" for session_id in read)
+    assert missing.title is None and set(readings) == {session.id for session in sessions}
+    assert all(reading.state == "pending" for reading, *_ in readings.values())
 
 
 def test_a_host_whose_listing_was_not_got_is_not_read_and_a_session_no_longer_listed_is_forgotten(tmp_path):
