@@ -18,7 +18,8 @@ import { expect, test } from "./fixtures";
 import { readEnv } from "./support/env";
 import { answersSent, answersTaken, atTheStream } from "./support/wholeForm";
 import { openForm } from "./support/fleet";
-import { AT_ONCE_MS, dump, LIST_SETTLE_MS, listedIds, nextOf, onlyQuestions, option, ROW_START, ROW_WAIT_MS, timeTheAdvance, waitedOut, WRITE_WAIT_MS } from "./support/page";
+import { AT_ONCE_MS, dump, LIST_SETTLE_MS, listedIds, nextOf, onlyQuestions, option, ROW_START, ROW_WAIT_MS, takeSelectReports, timeTheAdvance, waitedOut,
+  WRITE_WAIT_MS } from "./support/page";
 import { press } from "./support/wardenPage";
 
 function fixture(action: string): string {
@@ -246,7 +247,7 @@ test("Pi broker: a question of one choice that takes typed words too is answered
 // and no editor; a press sends the choice alone, under the hold and its Undo, and the screen goes on at once to the
 // list's top row, as from any answer (J104, J223), while the answer is still held. dev-menu's question stands in the
 // list for it to go to.
-test("Pi broker: a question of one choice that takes typed words too is answered at one tap on its screen, which goes on", async ({ fresh, guard }, info) => {
+test("Pi broker: a question of one choice that takes typed words too is answered at one tap on its screen, which goes on", async ({ fresh, guard, browserName }, info) => {
   test.skip(!readEnv().fleet || !process.env.AGENT_INBOX_ASK_LIVE_EXT, "requires fixture fleet and managed Pi package");
   test.setTimeout(150_000);
   const { page, seen } = await atTheStream(fresh, "broker");
@@ -285,6 +286,8 @@ test("Pi broker: a question of one choice that takes typed words too is answered
     await expect.poll(() => fixture("result"), { timeout: RESULT_WAIT_MS, intervals: [2000] }).toContain("User answered: Beta");
     oneOptionSent(seen, "2");
     await expect(item, "and it stays where the press took it").toHaveAttribute("data-item", String(follows));
+    // The filter was drawn once: WebKit's own reports of its two selects are taken out of the guard (support/page.ts).
+    await takeSelectReports(guard, browserName, 1);
     expect(guard.violations).toEqual([]);
   } finally {
     fixture("stop");
