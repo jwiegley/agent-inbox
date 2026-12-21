@@ -1227,7 +1227,7 @@ describe("nothing is drawn before a row that stood, and no two rows that stood c
   // A stand-in for a row's slot: the rule reads its key, its item's id and what became of it, and nothing else. The rest is one sample's, made once.
   const of = basicItems()[0]!;
   const sample: ItemSlot = { type: "item", key: "", id: "", nth: 1, item: of, grouped: false, run: "rest", row: presentRow(of, NO_MARKS, T0, LA), actions: rowActions(of, NO_MARKS, true, false),
-    shape: "", whole: true, stale: null, held: false, own: { shape: "", offers: false } };
+    shape: "", whole: true, stale: null, held: false, own: "" };
   const item = (key: string, id: string = key, stale: ItemSlot["stale"] = null): ItemSlot => ({ ...sample, key, id, stale });
   const list = (sections: [Section, string[]][], appended: string[], stale: Record<string, string> = {}): StableRows => {
     const slot = (key: string): Slot => (key in stale ? item(key, stale[key], "changed") : item(key));

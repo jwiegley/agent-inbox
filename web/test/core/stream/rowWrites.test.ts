@@ -736,20 +736,66 @@ describe("the row of a form answered whole follows the form (J251)", () => {
     expect(screen.rows.choose(one.id, 4, "2", CLICK)).toBe(true);
   });
 
-  it("aStepThatHeraMovedIsANewRowAtTheListsEndThatStartsFromHerStep", () => {
-    const one = form(), screen = settled([one, second]);
-    expect(screen.rows.choose(one.id, 1, "2", CLICK)).toBe(true);
-    screen.draw();
-    expect(drawnRow(screen, one.id).actions.step).toBe(2);
-    // He answered the first question at the terminal too: hera serves the form at its second step, under another digest. Its row of what was
-    // stands where the form's row stood, and the form's new row is at the list's end, from her step: his answers on the page went with the form
-    // they were of.
+  // The form as hera serves it once its first question was answered at the terminal: at its second step, under another digest.
+  const atHerSecondStep = (one: Item): Item => {
     const was = one.form as Form, questions = (was.questions ?? []).map((question, at) => ({ ...question, done: at === 0 }));
-    const moved: Item = { ...one, rev: one.rev + 1, ask: "Which shelf takes the jars?", options: questions[1]?.options ?? [], display_digest: "c".repeat(64),
-      form: { ...was, step: 2, questions } };
+    return { ...one, rev: one.rev + 1, ask: "Which shelf takes the jars?", options: questions[1]?.options ?? [], display_digest: "c".repeat(64), form: { ...was, step: 2, questions } };
+  };
+
+  it("aStepThatHeraMovedStartsTheRowFromHerStepAsANewRowAtTheListsEndWhereItReadsOtherwise", () => {
+    const one = form(), screen = settled([one, second]);
+    // He answered the first two questions on the page: the row reads the third.
+    expect([screen.rows.choose(one.id, 1, "2", CLICK), screen.forms.answer(one, 2, { choice: "1" })]).toEqual([true, true]);
+    screen.draw();
+    expect(drawnRow(screen, one.id).actions.step).toBe(3);
+    // He answered the first question at the terminal too. What he answered on the page went with the form it was of, and the row would read
+    // hera's step, the second question, which is not what it read: its row of what was stands where it stood, and the form's new row, from her
+    // step, is at the list's end.
+    const moved = atHerSecondStep(one);
     screen.take([moved, second]);
     expect(drawnKeys(screen)).toEqual([expect.stringMatching(/^was:/), SECOND, one.id]);
     expect([drawnRow(screen, one.id).actions.step, drawnRow(screen, one.id).row.marks[0], screen.forms.stand(moved)?.answers.size]).toEqual([2, { kind: "step", text: "Question 2 of 4" }, 0]);
+  });
+
+  it("aStepThatHeraMovedToTheQuestionTheRowReadsLeavesTheRowWhereItStands", () => {
+    const one = form(), screen = settled([one, second]);
+    expect(screen.rows.choose(one.id, 1, "2", CLICK)).toBe(true);
+    screen.draw();
+    // hera's step is the question the row read: it reads and offers what it did, and stands where it stood, no row of what was beside it.
+    const moved = atHerSecondStep(one);
+    screen.take([moved, second]);
+    expect([drawnKeys(screen), drawnRow(screen, one.id).actions.step, drawnRow(screen, one.id).item.rev, screen.forms.stand(moved)?.answers.size]).toEqual([[one.id, SECOND], 2, moved.rev, 0]);
+  });
+
+  // The coordinator's ruling of 2026-12-21 on the review of CC-225 (P1), on inbox-ext's probe: only an answer of his own, on the row or on the
+  // form's screen in this page, moves the row where it stands. A draft that the page lets go of, with the form hera changed, is her change.
+  it("aDraftThePageLetsGoWithTheFormHeraChangedLeavesTheRowInertWhereItStoodAndTheNewRowLast", () => {
+    const one = form(), screen = settled([one, second]);
+    expect(screen.rows.choose(one.id, 1, "2", CLICK)).toBe(true);
+    screen.draw();
+    screen.pass(REST_MS);
+    expect([drawnKeys(screen), drawnRow(screen, one.id).actions.step, titles(screen, one.id).length]).toEqual([[one.id, SECOND], 2, 5]);
+    // hera serves the item anew, at a later revision under another digest, the words of its third question changed: the form he answered is
+    // no more, and the page lets his answer go with it.
+    const was = one.form as Form, questions = (was.questions ?? []).map((question, at) => (at === 2 ? { ...question, ask: "Which shelf takes the jam?" } : question));
+    const changed: Item = { ...one, rev: one.rev + 1, display_digest: "d".repeat(64), form: { ...was, questions } };
+    screen.take([changed, second]);
+    // The row stands where it stood, inert, as it was: the second question and its five controls. The form's row is at the list's end, from
+    // its first question, and nothing of his answer is kept.
+    const keys = drawnKeys(screen), old = drawnRows(screen)[0];
+    expect(keys).toEqual([expect.stringMatching(/^was:/), SECOND, one.id]);
+    expect(old?.type === "was" ? [old.stale, old.itemId, old.row.marks[0], old.actions.options.length] : old?.type).toEqual(["changed", one.id, { kind: "step", text: "Question 2 of 4" }, 5]);
+    expect([drawnRow(screen, one.id).actions.step, titles(screen, one.id), screen.forms.stand(changed)?.answers.size]).toEqual([1, [["Moss green", 1], ["Barn red", 1], ["Slate grey", 1]], 0]);
+  });
+
+  // And an answer of his that comes with a change of hera's to the item, both between two drawings: the change is hers, and the row stands as it was.
+  it("anAnswerOfHisThatComesWithHerasChangeOfTheItemLeavesTheRowAsItWasAndTheNewRowLast", () => {
+    const one = form(), screen = settled([one, second]);
+    expect(screen.rows.choose(one.id, 1, "2", CLICK)).toBe(true);
+    screen.take([{ ...one, rev: one.rev + 1, marks: { ...one.marks, still_open: true } }, second]);
+    const old = drawnRows(screen)[0];
+    expect([drawnKeys(screen), old?.type === "was" ? old.row.marks[0] : old?.type]).toEqual([[expect.stringMatching(/^was:/), SECOND, one.id], { kind: "step", text: "Question 1 of 4" }]);
+    expect(drawnRow(screen, one.id).actions.step).toBe(2);
   });
 
   it("itsSubmitIsTheFormsOneWriteHeldAsTheNewButtonsAreAndNeverASwipes", async () => {
@@ -786,17 +832,20 @@ function drawnActions(screen: Screen, id: string): RowAction[] {
   return drawnRow(screen, id).actions.options;
 }
 
-// The keys of the rows the screen draws now, in order: an item's row by its item's id, a row of what was by its own key.
-function drawnKeys(screen: Screen): string[] {
+// The rows the screen draws now, in order, at the list's own level.
+function drawnRows(screen: Screen): ScreenRow[] {
   const drawn = streamScreen({ view: screen.model.view.get(), list: screen.list, local: screen.local, rowCopies: screen.rowCopies, openGroups: screen.open, synced: true, lastSyncedMs: T0,
     nowMs: screen.now, timeZone: LA });
-  return drawn.sections.flatMap((section) => section.rows.map((row) => (row.type === "item" ? row.itemId : row.key)));
+  return drawn.sections.flatMap((section) => section.rows);
+}
+
+// The keys of the rows the screen draws now, in order: an item's row by its item's id, a row of what was by its own key.
+function drawnKeys(screen: Screen): string[] {
+  return drawnRows(screen).map((row) => (row.type === "item" ? row.itemId : row.key));
 }
 
 // The row of the item `id`, as the screen last drew it.
 function drawnRow(screen: Screen, id: string): Extract<ScreenRow, { type: "item" }> {
-  const drawn = streamScreen({ view: screen.model.view.get(), list: screen.list, local: screen.local, rowCopies: screen.rowCopies, openGroups: screen.open, synced: true, lastSyncedMs: T0,
-    nowMs: screen.now, timeZone: LA });
-  for (const section of drawn.sections) for (const row of section.rows) if (row.type === "item" && row.itemId === id) return row;
+  for (const row of drawnRows(screen)) if (row.type === "item" && row.itemId === id) return row;
   throw new Error("no row of " + id);
 }

@@ -77,8 +77,9 @@
 // screen draws inert, its options where they were, with a line saying what
 // became of it. The item's new form is put at the end, as an arrival is.
 // What he answers of a form answered whole is his own press: its row reads
-// the next question he has not answered in the page's draft (J251), and moves
-// to it where it stands, as it reads otherwise by nothing of hera's (`own`). A
+// the next question he has not answered in the page's draft (J251), and an
+// answer of his own on this page moves it there where it stands; any other
+// change of what it reads is under the rule above (`#hisAnswerMoved`). A
 // row whose question hera reads again (the item's mark) is drawn as it was
 // meanwhile, inert, and is the row it was once hera has read, where it then
 // asks the same; where it asks otherwise it is a row of what was. A
@@ -90,6 +91,7 @@
 // reads its item's new words where it stands, as before: nothing of it is
 // pressed for an answer, and a chat that says more would else leave a row
 // of what it said at every line.
+import { sameServedDigest } from "../digest";
 import { withheldForm } from "../wire/item";
 import type { Item } from "../wire/item";
 import { runOf, SECTIONS } from "./local";
@@ -125,12 +127,10 @@ export interface ItemSlot {
   // that offers no answer, a chat's or a notice's, reads its item's new words where it stands, and the screen holds
   // it to the height it had (ui/look/keptBox.ts) until the list is opened anew, so that no row under it moves.
   held: boolean;
-  // The row as its item alone draws it, without the page's draft of a form (J251): its shape, and whether it offers
-  // answers. They are the row's own for every row but a form answered whole's, which reads the next question he has
-  // not answered and moves to it, where it stands, at his own answer, on the row or on the form's screen beside the
-  // list. Whether such a row asks otherwise (`#asksOtherwise`), and the box it keeps (`held`), are of its item alone:
-  // a form's next step that hera serves is a new row, as ever, and a move of the draft is the same row.
-  own: { shape: string; offers: boolean };
+  // The shape the row is drawn in by its item alone, without the page's draft of a form (J251): its `shape` for every
+  // row but a form answered whole's, which reads the next question he has not answered. By it the list knows a move of
+  // such a row that an answer of his own made, and nothing else (`#hisAnswerMoved`).
+  own: string;
 }
 
 // What became of the item of a row that is drawn as it was: `gone` and `changed` (above); and `reading`, hera reads
@@ -609,13 +609,18 @@ export class StableStream {
     const shape = shapeOf(row, actions), counted = this.#shapes.get(item.id);
     const nth = counted === undefined ? 1 : counted.shape === null || counted.shape === shape ? counted.nth : counted.nth + 1;
     this.#shapes.set(item.id, { nth, shape });
-    const own = actions.step === undefined ? { shape, offers: offersAnswers(actions) } : this.#own(from, input, grouped);
+    const own = actions.step === undefined ? shape : this.#own(from, input, grouped);
     const whole = !from.withheld && input.ready(item);
-    // The box is of the shape the row was first drawn whole in, by its item alone; in any other the row is held to it.
-    const box = whole ? this.#boxes.get(item.id) : undefined;
-    if (whole && box === undefined) this.#boxes.set(item.id, own.shape);
+    // The box is of the shape the row was first drawn whole in; in any other the row is held to it. But a row that an answer of his own moved
+    // to a later step of its form (J251) takes the box of what it reads now: his act changed it where it stands.
+    const moved = whole && before !== undefined && before.whole && before.grouped === grouped && this.#hisAnswerMoved(before, from, actions, input, own);
+    let box = whole ? this.#boxes.get(item.id) : undefined;
+    if (whole && (box === undefined || moved)) {
+      box = shape;
+      this.#boxes.set(item.id, box);
+    }
     const slot: ItemSlot = { type: "item", key: item.id, id: item.id, nth, item: from, grouped, run: runOf(item), row, actions, shape, whole, stale: null,
-      held: box !== undefined && box !== own.shape, own };
+      held: box !== undefined && box !== shape, own };
     this.#last.set(item.id, slot);
     return slot;
   }
@@ -791,6 +796,12 @@ export class StableStream {
   // way is the same row meanwhile, and one whose text comes back into the box it had; one that was never drawn
   // whole is a new row once it is. A row that offers no answer, before and now, reads its new words where it
   // stands, in the box it had (`held`).
+  //
+  // But not the row of a form answered whole that an answer of his own on this page moved to a later step of its
+  // form, on the row or on the form's screen beside the list (J251; `#hisAnswerMoved`): it is the same row, which
+  // reads its next question, or its review, where it stands. Any other change of what such a row reads is under the
+  // rule above, as before J251: hera's change of the item, a draft that the page let go of with the form it was of,
+  // the device's marks (the coordinator's ruling of 2026-12-21 on the review of CC-225, P1).
   #asksOtherwise(last: ItemSlot, item: Item, input: StableInput): boolean {
     if (!input.ready(item)) return false;
     const from = input.shown(item);
@@ -801,17 +812,29 @@ export class StableStream {
     // (READY_WAIT_MS), it has no box to keep: whole, it would be taller where it stands by its line and its answers, and every row under it
     // would move. It stands as it was, and its whole row is at the end.
     if (!last.whole) return !this.#boxes.has(item.id);
-    const own = this.#own(from, input, last.grouped);
-    if (!last.own.offers && !own.offers) return false;
-    return own.shape !== last.own.shape;
+    const actions = rowActions(from, input.local, input.fullSwipe, last.grouped);
+    if (!offersAnswers(last.actions) && !offersAnswers(actions)) return false;
+    return shapeOf(presentRow(from, input.local, input.nowMs, input.timeZone), actions) !== last.shape && !this.#hisAnswerMoved(last, from, actions, input);
   }
 
-  // The row of `from` as its item alone draws it, with the device's marks but without the page's draft of a form
-  // (`ItemSlot.own`; J251): its shape, and whether it offers answers.
-  #own(from: Item, input: StableInput, grouped: boolean): ItemSlot["own"] {
+  // Whether the row `last`, a form answered whole's, reads a later step of its form now by an answer of his own on this
+  // page and by nothing else (J251), `actions` being what it offers now of `from`, the item it is drawn from now, and
+  // `own` what its item alone draws, where the caller has it. hera serves the item as she served it then, at the same
+  // revision under the same digest; drawn by its item alone the row is as it was (`own`), so that the device's marks
+  // are as they were for it; and it reads a later question, or the review. Nothing but an answer of his moves the
+  // page's draft on: a draft that is let go, hera's refusal, a purge, and an answer of his that no longer fits a
+  // question that hera changed each take it back, and hera's own change is another revision.
+  #hisAnswerMoved(last: ItemSlot, from: Item, actions: RowActions, input: StableInput, own?: string): boolean {
+    const was = last.actions.step, now = actions.step;
+    if (was === undefined || now === undefined || was === "review" || (now !== "review" && now <= was)) return false;
+    return from.rev === last.item.rev && sameServedDigest(from, last.item) && (own ?? this.#own(from, input, last.grouped)) === last.own;
+  }
+
+  // The shape of the row of `from` as its item alone draws it, with the device's marks but without the page's draft of
+  // a form (`ItemSlot.own`; J251).
+  #own(from: Item, input: StableInput, grouped: boolean): string {
     const local = input.local.forms === undefined ? input.local : { ...input.local, forms: undefined };
-    const actions = rowActions(from, local, input.fullSwipe, grouped);
-    return { shape: shapeOf(presentRow(from, local, input.nowMs, input.timeZone), actions), offers: offersAnswers(actions) };
+    return shapeOf(presentRow(from, local, input.nowMs, input.timeZone), rowActions(from, local, input.fullSwipe, grouped));
   }
 }
 
@@ -826,7 +849,7 @@ function withheldSlot(slot: ItemSlot, read: Pick<StableInput, "local" | "nowMs" 
   const item = slot.item.withheld ? slot.item : withheldForm(slot.item);
   const row = presentRow(item, read.local, read.nowMs, read.timeZone), actions = rowActions(item, read.local, read.fullSwipe, slot.grouped);
   const shape = shapeOf(row, actions);
-  return { ...slot, item, whole: false, row, actions, shape, own: { shape, offers: offersAnswers(actions) } };
+  return { ...slot, item, whole: false, row, actions, shape, own: shape };
 }
 
 // The model's rows that the list may draw now: each by its key, and each section's keys in the model's order.
