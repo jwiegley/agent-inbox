@@ -161,6 +161,8 @@ const constants: [string, string][] = [
   ["submitCustomResponse", "Submit custom response"],
   ["answerWithANote", "Answer with a note"],
   ["formAnswers", "answers"],
+  // CC-236: what a chat's message that did not go is named by on the strip. The word is this client's.
+  ["chatMessage", "message"],
   ["yourAnswers", "Your answers"],
   ["typedWaits", "The session waits for your typed answer."],
   ["typedAnswer", "Your answer"],
@@ -405,6 +407,8 @@ describe("the lines this client composes", () => {
     expect(L.answerNotSent("Birch", "inbox-selftest-live", "Too many requests: wait 1 s.")).toBe("Not sent \u00B7 Birch \u00B7 inbox-selftest-live \u00B7 Too many requests: wait 1 s.");
     expect(L.answerNotSent("1", "ares-pipeline", L.neverReachedHeraBack)).toBe("Not sent \u00B7 1 \u00B7 ares-pipeline \u00B7 it did not reach hera: the question is back in the list");
     expect(L.answerNotSent("1", "ares-pipeline", L.notSentHeraRefused(404))).toBe("Not sent \u00B7 1 \u00B7 ares-pipeline \u00B7 hera refused (404)");
+    // hera's refusal of an answer that closed its question, said after what named the answer, with nothing before it (CC-236).
+    expect(L.answerRefused("Birch", "inbox-selftest-live", "Already answered at the terminal")).toBe("Birch \u00B7 inbox-selftest-live \u00B7 Already answered at the terminal");
     // An answer's one more try, in its hold's form: the strip draws each without the Undo its template ends in.
     expect([L.answerSendingAgain("Birch", "inbox-selftest-live"), L.answerWaitingToSend("1", "ares-pipeline")]).toEqual([
       "Sending again \u00B7 Birch \u00B7 inbox-selftest-live \u00B7 Undo", "Waiting to send \u00B7 1 \u00B7 ares-pipeline \u00B7 Undo"]);

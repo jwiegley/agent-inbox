@@ -855,6 +855,12 @@ export function answerNotSent(said: string, title: string, why: string): string 
 // What a reason of the device's own begins with where it says the same already (`notSentHeraRefused`): the line says it once.
 const NOT_SENT_HEAD = "Not sent: ";
 
+// Own (CC-236). hera's refusal of an answer that closed its question with it, said once a newer answer's Undo has let the strip go: which answer
+// of which session's it was, by what the strip named them, and her line as it stands. Her line says what became of it, so nothing is put before it.
+export function answerRefused(said: string, title: string, line: string): string {
+  return said + " \u00B7 " + title + " \u00B7 " + line;
+}
+
 // Own. Why, for an answer whose call got no reply and which hera, heard a minute on, never took: where its question stands in the list again,
 // and where it has left meanwhile.
 export const neverReachedHera = "it did not reach hera";
@@ -1037,6 +1043,9 @@ export const answerWithANote = "Answer with a note";
 // delivered. And what a question that came back says he had answered, in the place of `Your answer: {key}`; and, since
 // J255, the line over the list of what a form holds answered of its other questions, under the question its screen asks.
 export const formAnswers = "answers";
+
+// Own (CC-236). What a chat's message is named by where the strip says that it did not go, in the place of an answer's option (`answerNotSent`).
+export const chatMessage = "message";
 export const yourAnswers = "Your answers";
 
 // J221, CC-188. A question in the list of what a form holds answered (until J255 the review's list), under its number, as

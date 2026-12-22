@@ -4838,36 +4838,6 @@ describe("his own quick replies go at once (J253)", () => {
     expect([posts(), (await outbox.all()).map((entry) => entry.text), view(model).line]).toEqual([[], ["Noted, go on."], QUEUED]);
   });
 
-  // CC-236: a reply refused, or never sent, once he has left the chat is lost without a word no more: its words go back as the
-  // chat's draft, where its next composer finds them (`putTextBack`); a steward's control's question is such a refusal too. One
-  // whose send got no answer may be with hera: it waits in the outbox under its id, marked tried, and goes again by itself.
-  it("aReplyRefusedOrUnsentOnceHeLeftTheChatGoesBackAsItsDraft", async () => {
-    const refusals: [string, Scripted][] = [["Run the migration.", refuses(409, "chat_closed", "Chat closed: open it again.")],
-      ["Close it out", refuses(422, "confirm_control", CONTROL, { control: "close", effect })]];
-    for (const [text, refusal] of refusals) {
-      const { model } = await settledChat();
-      const asks = gate("POST", POST, refusal);
-      const sending = model.sendOwnReply(text, tap(model));
-      await posted(posts().length + 1);
-      model.close();
-      asks.open();
-      expect(await sending, text).toBe(false);
-      await settle();
-      expect(await drafts.get(CHAT), text).toContain(text);
-      await drafts.set(CHAT, null, { positron: false });
-    }
-    // No answer: it waits in the outbox, under its id.
-    const { model } = await settledChat();
-    const lost = gate("POST", POST, { fail: true });
-    const sending = model.sendOwnReply("Noted, go on.", tap(model));
-    await posted(posts().length + 1);
-    model.close();
-    lost.open();
-    await sending;
-    await settle();
-    expect([(await outbox.all()).map((entry) => [entry.id, entry.text]), await drafts.get(CHAT)]).toEqual([[[String(sentBody(-1).message_id), "Noted, go on."]], null]);
-  });
-
   // The review's finding on an answer that comes once he has left the chat (J or K, Escape): hera's question of a command
   // lands on a model whose screen has gone. His reply goes again at once all the same, as a command, under its id and with
   // its first tap's value, and the hold hera places is the flow's, with its Undo on the strip: nothing of it is lost.

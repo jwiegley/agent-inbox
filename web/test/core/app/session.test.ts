@@ -34,6 +34,7 @@ import { entryId } from "../../../src/core/chat/entries";
 import type { ChatModel, ChatView } from "../../../src/core/chat/model";
 import { answerBar } from "../../../src/core/item/answerBar";
 import { ConditionSheet } from "../../../src/core/item/sheets";
+import type { Strip } from "../../../src/core/item/strip";
 import { hm } from "../../../src/core/lines";
 import { historyScreen } from "../../../src/core/history/screen";
 import { mergeDisplay } from "../../../src/core/positron/merge";
@@ -67,8 +68,8 @@ import { A_WRITE_ID } from "../../support/scriptedFetch";
 import type { Answer as Scripted } from "../../support/scriptedFetch";
 import { BATCH, CONNECTION, COUNTS, DEVICE, H, H2, HEALTH, ITEMS, MENU, NOTICE, NO_CACHE, PERMISSION, POLL, POLL_READ, POLL_TAG, POSITRON, PRESENCE,
   RECORDED, STEWARD, STEWARD_TAG, STQ, STREAM, accepted, answerOf, answerOfDevice, bench, bodiesTo, bodyOf, cancelled, change, deletes, displayed,
-  fetchedPositron, following, frame, gate, generation, hold, holdOf, live, logged, page, queued, readOf, recordsOf, sample, sending, sentTo, show,
-  until, wholeOf } from "../../support/session";
+  fetchedPositron, following, frame, gate, generation, hold, holdOf, live, logged, page, queued, readOf, recordsOf, refuses, sample, sending, sentTo,
+  show, until, wholeOf } from "../../support/session";
 import type { Bench } from "../../support/session";
 
 // Keeps an answer `key` to `to` in the outbox of `db`, given at `givenAtMs` by the path `path`, as an earlier visit left it.
@@ -2389,6 +2390,110 @@ describe("the chats of a pairing: this client's own", () => {
     await p.session.changed(change({ holds: [hold(H, "message", TALK, "cancelled")] }));
     expect([p.session.chatModel(TALK), await new DraftStore(p.db).get(TALK)]).toEqual([null, "Keep it greppable."]);
     expect(await counted(p)).toEqual([nothing, false, null]);
+  });
+});
+
+// CC-236. John taps one of his own quick replies and leaves its chat, by J, K, Escape or another row, before hera has answered. The session
+// keeps the model for the call that is out (`pendingHolds` counts it), and no screen draws it (`undrawn`): hera's refusal came to nobody, her
+// question of a steward's control among them, and the reply went with the model at the next change, lost without a word. Now his words are the
+// chat's next composer's, and the strip says that the message did not go, naming its chat. The cases leave the chat as its screen does, by
+// `closeChat`, with the call held.
+describe("a quick reply refused once he has left its chat (CC-236)", () => {
+  const REPLY = "Close it out", WHY = "Confirm: close the topic +nix-config.";
+  const CONTROL: Scripted = { status: 422, json: { error: { code: "confirm_control", reason: WHY, args: { control: "close", effect: "close the topic +nix-config" },
+    retry_after_s: null } } };
+  // The model of `chat` with its first drawing's wait over, so that his reply goes at the tap.
+  async function settled(b: Bench, chat: Item): Promise<ChatModel> {
+    const model = await opened(b, chat);
+    await b.clock.advance(SETTLE_MS);
+    return model;
+  }
+
+  // What the strip says of a message to the chat `id` that did not go, as it came at `b`'s now.
+  const said = (b: Bench, id: string, title: string, why: string): Strip => ({ text: "Not sent \u00B7 message \u00B7 " + title + " \u00B7 " + why, undoable: false, tone: "danger",
+    target: id, untilMs: null, holdId: null, opens: id, sinceMs: b.clock.now() });
+
+  // His reply tapped in the chat of `model`, its call held; then he leaves the chat, which its screen says by closing it, and `meanwhile` is done
+  // before `answer` comes.
+  async function refusedOnceHeLeft(b: Bench, model: ChatModel, answer: Scripted, meanwhile: () => Promise<unknown> = async () => undefined): Promise<void> {
+    const id = view(model).id, held = gate(b.f, "POST", chatOf(id), answer);
+    const sending = model.sendOwnReply(REPLY, tapOn(model));
+    await until(() => sentTo(b.f, "POST", chatOf(id)).length === 1);
+    b.session.closeChat(id);
+    expect(b.session.chatModel(id), "kept for the call that is out").toBe(model);
+    await meanwhile();
+    held.open();
+    expect(await sending).toBe(false);
+    await settle();
+  }
+
+  it("itsWordsAreTheChatsDraftAndTheStripSaysThatTheMessageDidNotGo", async () => {
+    const PROXY: Scripted = { status: 403, text: "<html><body>403 Forbidden</body></html>" };
+    for (const [answer, why] of [[CONTROL, WHY], [refuses(409, "chat_closed", "Chat closed: open it again."), "Chat closed: open it again."],
+      [PROXY, "hera refused (403)"]] as const) {
+      const b = await following();
+      b.f.on("GET", chatOf(TALK), fixturePage());
+      const model = await settled(b, sample(TALK));
+      await refusedOnceHeLeft(b, model, answer);
+      expect(b.session.flow.strip.get(), why).toEqual(said(b, TALK, "ingest-worker-3", why));
+      // Nothing is asked of a man who is not there, and nothing more was sent. The model goes at the next change, and the words are kept.
+      expect([view(model).prompt, sentTo(b.f, "POST", chatOf(TALK)).length]).toEqual([null, 1]);
+      await b.session.changed(change());
+      expect(b.session.chatModel(TALK)).toBeNull();
+      expect(view(await opened(b, sample(TALK))).draft).toBe(REPLY);
+    }
+  });
+
+  // A newer write's Undo is never taken from the strip: the line waits, and is said once the strip is free.
+  it("theLineWaitsBehindANewerUndo", async () => {
+    const b = await following();
+    b.f.on("GET", chatOf(TALK), fixturePage());
+    b.f.on("POST", answerOf(POLL), accepted(H, "answer", POLL));
+    const model = await settled(b, sample(TALK));
+    await refusedOnceHeLeft(b, model, CONTROL, () => b.session.flow.answer(show(sample(POLL)), "1", null, "screen"));
+    expect([b.session.flow.strip.get()?.undoable, b.session.flow.strip.get()?.target]).toEqual([true, POLL]);
+    b.f.on("DELETE", holdOf(H), cancelled(H, "answer", POLL));
+    expect(await b.session.flow.undo()).toEqual({ type: "undone" });
+    expect(b.session.flow.strip.get()).toEqual(said(b, TALK, "ingest-worker-3", WHY));
+  });
+
+  // A Positron chat's model is no composer while no screen draws it, and no store may hold his words: the flow keeps them for the chat's next
+  // composer, under their id, and the line names no title once Positron text is purged. A call that got no answer waits in no outbox there
+  // either, and is said the same way.
+  it("aPositronChatsWordsAreKeptInMemoryForItsNextComposer", async () => {
+    for (const [answer, why] of [[CONTROL, WHY], [{ fail: true }, OFFLINE_SINCE]] as const) {
+      const b = await bench();
+      await live(b);
+      const archive = item("chat-handover", { positron: true, seq: 1013 });
+      b.f.on("GET", wholeOf(ARCHIVE), { status: 200, json: { item: archive } });
+      b.f.on("GET", chatOf(ARCHIVE), chatPage(rawMessagesOf(ARCHIVE)));
+      await b.session.changed(page([withheldForm(archive)]));
+      const model = await settled(b, b.session.stored(ARCHIVE)!);
+      await refusedOnceHeLeft(b, model, answer);
+      expect(b.session.flow.strip.get(), why).toEqual(said(b, ARCHIVE, "archive-migrate", why));
+      await b.session.changed(change());
+      expect(b.session.chatModel(ARCHIVE)).toBeNull();
+      const again = await opened(b, b.session.stored(ARCHIVE)!);
+      expect([view(again).draft, view(again).line], why).toEqual([REPLY, NOT_SENT]);
+      for (const [name, text] of await everyStore(b)) expect(text, name + " holds John's words").not.toContain(REPLY);
+      b.session.purge();
+      expect(b.session.flow.strip.get()?.text).toBe("Not sent \u00B7 message \u00B7 Positron item \u00B7 " + why);
+    }
+  });
+
+  // A personal chat's call that got no answer waits in the outbox, as on the screen, and the strip says nothing of it: it goes again by itself.
+  it("aCallThatGotNoAnswerWaitsInTheOutboxAsOnTheScreen", async () => {
+    const b = await following();
+    b.f.on("GET", chatOf(TALK), fixturePage());
+    const model = await settled(b, sample(TALK));
+    const held = gate(b.f, "POST", chatOf(TALK), { fail: true });
+    const sending = model.sendOwnReply(REPLY, tapOn(model));
+    await until(() => sentTo(b.f, "POST", chatOf(TALK)).length === 1);
+    b.session.closeChat(TALK);
+    held.open();
+    await sending;
+    await settle();
+    expect([(await recordsOf(b.db, "outbox")).length, b.session.flow.strip.get(), await recordsOf(b.db, "drafts")]).toEqual([1, null, []]);
   });
 });
 
