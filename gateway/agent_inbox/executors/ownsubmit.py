@@ -90,8 +90,9 @@ so that the History lists what went through.
   offers an option titled exactly `Confirm`, taken by that option, its auditor Enabled with it; and since CC-233
   (John's J263 of 2026-12-21: "With Auto-approve on, the gateway answers "Confirm task list" itself and you never
   see the question, like goal drafts") a task list's confirmation (`set_goal_tasks`) in the one shape that
-  pi-goal-x asks it, one question titled `Review task list` of the options `Confirm task list` and `Keep current
-  tasks`, in that order, taking nothing beyond one choice, taken by `Confirm task list` (CONFIRMS, `_confirms`).
+  pi-goal-x asks it, whole: no heading, one question titled `Review task list` of the options `Confirm task list`
+  and `Keep current tasks`, in that order and with no description, taking nothing beyond one choice, taken by
+  `Confirm task list` (CONFIRMS, `_confirms`).
   Each by those exact titles and by no label's first word, at its level as any question is, and else shown as it
   comes. The questionnaire, which asks of the goal's content, is never taken;
 - no form: a call of one question. A step of a call of several is his, and its review is a submit, above;
@@ -186,10 +187,12 @@ _APPROVE_KEYS = ("1", "2")  # the two options, as the shapers key them
 BRIDGE_TAKEN = ("ask_user", "warden")
 # But pi-goal-x's two confirmations through the bridge: its goal draft's, whose Completion auditor the gateway answers
 # Enabled itself, by its option titled exactly CONFIRM (CC-226; John's J254); and its task list's, in the one shape
-# that pi-goal-x asks it (question-owners.ts of its build 0.37.1), its question TASKS_ASK and its options TASKS
-# exactly, by the first (CC-233; John's J263). Never its questionnaire.
+# that pi-goal-x asks it (extensions/question-owners.js of its build 0.37.1), whole: the members TASKS_SPEC of its
+# specification and so no heading, its question TASKS_ASK, and its options TASKS exactly, each its title alone, by the
+# first (CC-233; John's J263). Never its questionnaire.
 CONFIRMS = ("propose_goal_draft", "set_goal_tasks")
 CONFIRM = "Confirm"
+TASKS_SPEC = frozenset({"owner", "review", "questions"})
 TASKS_ASK = "Review task list"
 TASKS = ("Confirm task list", "Keep current tasks")
 
@@ -231,15 +234,17 @@ def _confirms(spec: dict) -> tuple[str, str] | None:
     """The key and the title of the option by which Auto-approve takes pi-goal-x's confirmation `spec` (the module's
     "Which question"), one tap answering it (`questionbridge.one_tap`): of a goal draft whose Completion auditor the
     gateway answers Enabled itself (`questionbridge.own_answers`), its one option titled exactly CONFIRM (J254); of
-    a task list's confirmation in its one shape, its question titled TASKS_ASK, its options TASKS exactly and in
-    their order, and nothing taken beyond one choice, the first, `Confirm task list` (J263). None for any other
+    a task list's confirmation in its one shape, whole, its specification of the members TASKS_SPEC and no other,
+    a heading among them, its question titled TASKS_ASK, its options TASKS exactly and in their order with no
+    description, and nothing taken beyond one choice, the first, `Confirm task list` (J263). None for any other
     specification, and for one out of its form: such a question is shown as it comes."""
     try:
         if spec["owner"] not in CONFIRMS or not questionbridge.one_tap(spec):
             return None
-        if spec["owner"] == "set_goal_tasks":  # its one shape, by every title of it (J263; CC-233)
+        if spec["owner"] == "set_goal_tasks":  # its one shape, whole, by every title of it (J263; CC-233)
             (asked,) = spec["questions"]
-            if (asked["question"] != TASKS_ASK or tuple(one["title"] for one in asked["options"]) != TASKS
+            if (set(spec) != TASKS_SPEC or asked["question"] != TASKS_ASK
+                    or asked["options"] != [{"title": title} for title in TASKS]
                     or any(asked[flag] for flag in questionbridge.FLAGS)):
                 return None
             return "1", TASKS[0]
