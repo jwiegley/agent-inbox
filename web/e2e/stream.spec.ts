@@ -596,8 +596,9 @@ test("copyIdOnARowsMenuSaysCopiedOnTheNotice", async ({ page, profile }, info) =
 
 // John's J253 (2026-12-21: "I see three implicit buttons show up: open, a little dialogue icon, and then the dot, dot,
 // dot. I don't need open, because clicking on the item already opens it. So what I want you to do is change open to
-// read"). Under a pointer that hovers, the row of dev-prose's chat ends with its leave action, Done for now under its
-// words, then Chat and More: no Open, the row's own control opening it. A press on Done for now leaves the chat by the
+// read"). Under a pointer that hovers, the row of dev-prose's chat ends with its leave action, Done for now, drawn as Mark
+// read is, the look's check under its own name (in its words until the review of CC-227, which widened the row's end over
+// its title), then Chat and More: no Open, the row's own control opening it. A press on Done for now leaves the chat by the
 // write of its menu's entry, one POST of `done`, under the hold and the strip's Undo, which brings the row back; and the
 // menu's own Done for now makes the same write. The device is the test's own, with a hold.
 test("aChatsRowEndsWithDoneForNowThenChatAndMoreAndItsPressIsTheMenusWrite", async ({ fresh }, info) => {
@@ -609,9 +610,10 @@ test("aChatsRowEndsWithDoneForNowThenChatAndMoreAndItsPressIsTheMenusWrite", asy
   const id = (await prose.getAttribute("data-item")) ?? "";
   expect(id, "the row is a chat's").toMatch(/^chat:/);
   const done = "/v1/chats/" + id + "/done";
-  // What stands at the row's end, each by its test id, what it does, its words and its name.
+  // What stands at the row's end, each by its test id, what it does, its words, its name and its icon.
   const atItsEnd = (): Promise<(string | null)[][]> => prose.locator(".row-actions > button").evaluateAll((all) => all.map((one) =>
-    [one.getAttribute("data-testid"), one.getAttribute("data-action"), (one.textContent ?? "").trim(), one.getAttribute("aria-label")]));
+    [one.getAttribute("data-testid"), one.getAttribute("data-action"), (one.textContent ?? "").trim(), one.getAttribute("aria-label"),
+      one.querySelector("[data-icon]")?.getAttribute("data-icon") ?? null]));
   // The chat was left by the test's `count`th Done for now: one POST of `done` more, held, the strip's line with its Undo, and the row gone; and
   // the Undo brings the row back, hera having cancelled the hold.
   const leftAndBack = async (count: number): Promise<void> => {
@@ -631,7 +633,8 @@ test("aChatsRowEndsWithDoneForNowThenChatAndMoreAndItsPressIsTheMenusWrite", asy
   await prose.scrollIntoViewIfNeeded();
   await prose.hover();
   await expect(prose.locator(".row-actions")).toHaveCSS("opacity", "1");
-  expect(await atItsEnd(), "the row's end under the pointer").toEqual([["row-action", "done", "Done for now", null], ["row-action", "chat", "", "Chat"], ["row-more", null, "", "More"]]);
+  expect(await atItsEnd(), "the row's end under the pointer").toEqual([["row-action", "done", "", "Done for now", "check"], ["row-action", "chat", "", "Chat", "chat"],
+    ["row-more", null, "", "More", "more"]]);
   await rowButton(prose, "done").click();
   await leftAndBack(1);
 

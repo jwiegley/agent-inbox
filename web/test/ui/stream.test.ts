@@ -891,9 +891,10 @@ describe("a row's own buttons, its menu and its checkbox (S5.6)", () => {
       controls: { ...controlsOf(inOutbox), actions: rowActions(inOutbox, { ...NO_MARKS, queued: new Set([POLL]) }, true, false) } })) as [El];
     expect([all([queuedRow], (el) => el.props.class === "row-options"), buttons(queuedRow).map((button) => button.props["data-action"]), all([queuedRow], (el) => el.props["data-testid"] === "row-mark").map(textOf)])
       .toEqual([[], ["read"], ["queued"]]);
-    // A chat's Done for now is the first button at its row's end since J253, where Open stood, under its words, as on the trailing swipe's edge; then
-    // Chat and the menu's More. Until J253 it was no button of the row's (the pre-flight's D16). Its menu has it too, under its words, and a press on
-    // either hands the screen the one action, by the way it came; both are writes that wait with the row's.
+    // A chat's Done for now is the first button at its row's end since J253, where Open stood, drawn as Mark read is, the look's check under its
+    // own name (in its words until the review of CC-227, which widened the row's end over its title), as on the trailing swipe's edge; then Chat and
+    // the menu's More. Until J253 it was no button of the row's (the pre-flight's D16). Its menu has it too, the check before its words, and a press
+    // on either hands the screen the one action, by the way it came; both are writes that wait with the row's.
     // A session's chat: a steward's own line is no row of the Inbox since J125 (John's word of 2026-12-03).
     const chat = item("c17-steward", { id: "chat:48d63b54-1793914207", kind: "chat", options: null, asker: item("chat-discussion").asker });
     const actions = rowActions(chat, NO_MARKS, true, false);
@@ -901,11 +902,12 @@ describe("a row's own buttons, its menu and its checkbox (S5.6)", () => {
     const acted: [string, RowAction, RowPress][] = [];
     const [talk] = expand(Row({ ...PLAIN, row: itemRow([chat], chat.id), controls: { ...controlsOf(chat, { onAct: (id, action, press) => acted.push([id, action, press]) }), menuOpen: true } })) as [El];
     expect(buttons(talk).map((button) => button.props["data-action"])).toEqual(actions.trailing.map(actionCode));
-    expect(cluster(talk)).toEqual([["row-action", "done", "btn btn--quiet", "Done for now", undefined, undefined], ["row-action", "chat", "btn btn--icon btn--quiet", "", "Chat", "chat"],
+    expect(cluster(talk)).toEqual([["row-action", "done", "btn btn--icon btn--quiet", "", "Done for now", "check"], ["row-action", "chat", "btn btn--icon btn--quiet", "", "Chat", "chat"],
       atEnd[1]]);
     const done = all([talk], (el) => String(el.props["data-action"] ?? "").startsWith("done"));
-    expect(done.map((el) => [el.props["data-testid"], el.props.class, textOf(el), el.props.disabled, el.props["data-focus"]])).toEqual([
-      ["row-action", "btn btn--quiet", "Done for now", undefined, undefined], ["menu-item", "btn btn--row", "Done for now", undefined, undefined]]);
+    expect(done.map((el) => [el.props["data-testid"], el.props.class, textOf(el), el.props["aria-label"], el.props.disabled, el.props["data-focus"]])).toEqual([
+      ["row-action", "btn btn--icon btn--quiet", "", "Done for now", undefined, undefined], ["menu-item", "btn btn--row", "Done for now", undefined, undefined, undefined]]);
+    expect(done.map((el) => (el.children[0] as El | undefined)?.props?.["data-icon"])).toEqual(["check", "check"]);
     expect(all([talk], (el) => el.props["data-testid"] === "menu-item").map((entry) => entry.props["data-action"])).toEqual(actions.menu.map(actionCode));
     (done[0]!.props.onClick as (event: unknown) => void)({ detail: 1 });
     (done[1]!.props.onClick as (event: unknown) => void)({ detail: 1 });
@@ -1120,11 +1122,13 @@ describe("a swipe on a row (S5.6)", () => {
       const [li] = expand(Row({ ...PLAIN, row: itemRow([risky], risky.id), controls: controlsOf(risky), swipe: swipeOf({ edge: "leading" }) })) as [El];
       expect(revealed(li).map((button) => [button.props["data-action"], textOf(button)]), name).toEqual([["open", "Open"]]);
     }
-    // A chat's trailing edge leaves Done for now, under its words, and Chat: each a tap's, and a write that waits with the row's.
+    // A chat's trailing edge leaves Done for now, the look's check under its name (in its words until the review of CC-227), and Chat: each a
+    // tap's, and a write that waits with the row's.
     const chat = item("chat-discussion");
     const taps: [RowAction, number][] = [];
     const [talk] = expand(Row({ ...PLAIN, row: itemRow([chat], chat.id), controls: controlsOf(chat), swipe: swipeOf({ edge: "trailing", onAct: (action, clicks) => taps.push([action, clicks]) }) })) as [El];
-    expect(revealed(talk).map((button) => [button.props["data-action"], textOf(button), button.props.disabled])).toEqual([["done", "Done for now", undefined], ["chat", "", undefined]]);
+    expect(revealed(talk).map((button) => [button.props["data-action"], textOf(button), button.props["aria-label"], button.props.disabled])).toEqual([
+      ["done", "", "Done for now", undefined], ["chat", "", "Chat", undefined]]);
     (revealed(talk)[0]!.props.onClick as (event: unknown) => void)({ detail: 1 });
     expect(taps).toEqual([[{ type: "doneForNow" }, 1]]);
     const [busy] = expand(Row({ ...PLAIN, row: itemRow([chat], chat.id), controls: controlsOf(chat, { busy: true }), swipe: swipeOf({ edge: "trailing" }) })) as [El];

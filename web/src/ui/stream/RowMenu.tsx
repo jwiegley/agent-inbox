@@ -61,6 +61,9 @@ export function menuFocus(actions: readonly RowAction[]): string | null {
 export function actionIcon(action: RowAction): IconName | undefined {
   switch (action.type) {
     case "read": return "check";
+    // A chat's Done for now is its Read, and draws the same check; its name stays its own (J253's review: in its words it
+    // widened a chat row's end over its title).
+    case "doneForNow": return "check";
     case "chat": return "chat";
     case "openPane": return "pane";
     case "copyId": return "copy";
