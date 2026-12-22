@@ -3757,6 +3757,24 @@ describe("the item screen's model: a question of the bridge of one choice that a
     m.close(); await settle();
   });
 
+  // CC-236 (John's J256): his words in the box are kept in memory by item id, for the box to start from (ui/item/ItemScreen.tsx), so that
+  // an Undo of them sent does not empty it. A purge of Positron text takes those of an item that is Positron's, or that the page no longer
+  // knows; an item's go once it has left the stream for good, and not while his write of it is held; all go when the pairing ends.
+  it("hisWordsAreKeptByItemIdThroughTheHoldAndGoAtAPurgeOfAPositronItemsOrOnceTheItemHasLeft", async () => {
+    await synced([listable(asked), item("permission-r8", { context: null }), item("c17-positron")]);
+    for (const id of [BRIDGE_ID, POSITRON, "qna:000000000009"]) session.customWords.set(id, "Gamma " + id);
+    session.purge();
+    expect([...session.customWords.keys()]).toEqual([BRIDGE_ID]);
+    // Held: his write of it is out, and its Undo gives the item back, with the words.
+    await session.changed(changeWith({ ...session.stored(BRIDGE_ID)!, stream: null, state: "held" }));
+    expect(session.customWords.get(BRIDGE_ID)).toBe("Gamma " + BRIDGE_ID);
+    await session.changed(changeWith({ ...session.stored(BRIDGE_ID)!, stream: null, state: "answered" }));
+    expect(session.customWords.size).toBe(0);
+    session.customWords.set(BRIDGE_ID, "Gamma");
+    session.close();
+    expect(session.customWords.size).toBe(0);
+  });
+
   it("submitCustomResponsePutsTheBoxInTheBarsPlaceOnlyAtItsPressAndItsSendSendsHisWordsAlone", async () => {
     const m = await opened(BRIDGE_ID);
     expect(m.view.get().opened).toBeNull();                                           // no box until he presses for it

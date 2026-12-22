@@ -572,16 +572,26 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   // And so once the box of his words or the bridge's editor has come in the bar's place at his press on `Submit custom
   // response` or `Answer with a note` (CC-226; `view.opened`): the control he pressed went with the bar, and what came
   // takes the focus at its field, or at its first control where it has no field yet, under the same rule. The box
-  // begins empty each time it comes.
+  // begins with the words he had typed into it on this item and not cancelled, kept in memory by the session
+  // (`customWords`; CC-236): an Undo of them sent, a step to another item, or a host out of reach for a moment does
+  // not empty it. A Positron item's go at a purge. And once the box or the editor has gone by his Cancel or Escape, the
+  // question takes the focus, where the focus stands nowhere (over.ts's focusGoesBack, as the menu's opener).
   const opened = view?.opened ?? null;
+  const wasOpened = useRef<{ id: string | null; opened: "custom" | "note" | null }>({ id: null, opened: null });
   useEffect(() => {
-    customText.value = "";
-    if (opened === null) return;
+    const before = wasOpened.current;
+    wasOpened.current = { id: shownId, opened };
+    customText.value = shownId === null ? "" : session.customWords.get(shownId) ?? "";
+    if (opened === null) {
+      if (before.opened !== null && before.id === shownId && focusGoesBack(focusAtShut(document.activeElement, document.body)))
+        root.current?.querySelector<HTMLElement>(ASKED)?.focus({ preventScroll: true });
+      return;
+    }
     const active = document.activeElement;
     if (active !== null && active !== document.body && root.current?.contains(active) !== true) return;
     const came = root.current?.querySelector<HTMLElement>('[data-testid="direct-text"], [data-testid="direct-questions"]') ?? null;
     (came?.querySelector<HTMLElement>("textarea") ?? came?.querySelector<HTMLElement>("button") ?? null)?.focus({ preventScroll: true });
-  }, [shownId, opened, customText]);
+  }, [shownId, opened, customText, session, view?.positron === true ? purged : 0]);
 
   // A pass that ended at an act of John's that closed the item it showed
   // (J104; the model's `closedOut`): beside a list the detail stands empty,
@@ -818,11 +828,18 @@ export function ItemScreen(props: ItemScreenProps): VNode {
     },
     undo: () => void current?.undo(),
     shut: () => over.shut(),
-    disarm: () => current?.disarm() === true,
+    // Escape lets the box of his words or the note's editor go first, as its Cancel does, and only then an armed answer (CC-236): a second Escape goes back.
+    disarm: () => current?.cancelOpened() === true || current?.disarm() === true,
     back,
     send: () => {
       const standing = over.standing;
       if (standing !== null) return send(standing, "keyboard");
+      // The send key sends the box of his words, as Return in it does (CC-236, John's J115), on a routine question alone (S6.7).
+      if (opened === "custom") {
+        if (screen?.item.risk.level !== "routine" || holds !== false) return false;
+        void current?.sendCustom(customText.value);
+        return true;
+      }
       // With no sheet over the item, the send key made on a box of a question that takes several (keyStep of keys.ts) submits its checked
       // boxes, where Submit takes a press.
       if (!livesBoxes || boxes === undefined || boxes.checked.length === 0 || holds !== false || stood.menu) return false;
@@ -1126,8 +1143,8 @@ export function ItemScreen(props: ItemScreenProps): VNode {
         {screen !== null && (tapped || custom !== undefined) && bridged !== undefined && <DirectContext direct={bridged} ask={screen.item.ask} />}
         {screen !== null && custom !== undefined && view?.shown && <DirectText text={customText.value} limit={custom.textLimit}
           valid={fitsDirect(custom, [{ text: customText.value }])} busy={holds} risk={screen.item.risk.level}
-          onInput={(text) => { customText.value = text; }} onSend={() => void current?.sendCustom(customText.value)}
-          onCancel={() => void current?.cancelOpened()} />}
+          onInput={(text) => { customText.value = text; session.customWords.set(screen.item.id, text); }} onSend={() => void current?.sendCustom(customText.value)}
+          onCancel={() => { session.customWords.delete(screen.item.id); void current?.cancelOpened(); }} />}
         {/* What a form that the model asks itself holds answered of its other questions, under the question it asks (J255): each answer of his a way back to its question. */}
         {screen !== null && view?.whole != null && view.whole.answers.length > 0 && <FormReview rows={view.whole.answers} busy={holds} onChange={(question) => void current?.changeAnswer(question)} />}
         {screen !== null && !direct && <Context part="body" screen={screen} keptBar={kept?.bar ?? null} timeZone={timeZone} origin={location.origin} onSession={asker} captureOpen={shownId !== null && captureOf.value === shownId}

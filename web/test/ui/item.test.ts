@@ -2083,8 +2083,8 @@ describe("the undo strip (S6.5, S6.6; 4.11)", () => {
     expect(text).toMatch(/useEffect\(\(\) => \{\n\s+current\?\.setCovered\(covered\);\n\s+\}, \[current, covered\]\);/);
     expect(text).toContain("taking.current = { onKey, armed: stands().armed };");
     expect(text).not.toMatch(/takesItsKeys|armedKey !==/);
-    // Escape lets the model's armed answer go before it goes back.
-    expect(text).toContain("disarm: () => current?.disarm() === true,");
+    // Escape lets the box of his words or the note's editor go, then the model's armed answer, before it goes back (CC-236).
+    expect(text).toContain("disarm: () => current?.cancelOpened() === true || current?.disarm() === true,");
     // What stands over the item, its sheet and its menu, is core's record (item/over.ts, held by screenModel.test.ts): the screen makes one over the session's purges, asks it in
     // each drawing what stands over the view drawn, under a screen pushed over the item or the cover of a hidden page too, and draws that. It keeps no sheet and no menu of its
     // own, judges none, and hears no purge for them.
@@ -2302,11 +2302,58 @@ describe("a question of Pi's question bridge", () => {
     const text = readText("src/ui/item/ItemScreen.tsx");
     expect(text).toContain('const custom = screen !== null && bridged !== undefined && opened === "custom" ? bridged : undefined;');
     expect(text).toContain("{screen !== null && custom !== undefined && view?.shown && <DirectText text={customText.value} limit={custom.textLimit}");
-    expect(text).toContain("onSend={() => void current?.sendCustom(customText.value)}\n          onCancel={() => void current?.cancelOpened()} />}");
+    expect(text).toContain("onSend={() => void current?.sendCustom(customText.value)}\n          onCancel={() => { session.customWords.delete(screen.item.id); void current?.cancelOpened(); }} />}");
     // The note's editor has its Cancel where it stands in the bar's place, and no other editor has one.
     expect(text).toContain('onCancel={opened === "note" ? () => void current?.cancelOpened() : undefined} />}');
     expect(readText("src/ui/item/DirectQuestions.tsx")).toContain('{onCancel !== undefined && <Button key="cancel" busy={busy} variants={["quiet"]} testid="cancel-direct" onClick={onCancel}>{cancel}</Button>}');
     expect(text).toContain("    custom: () => void current?.openCustom(),\n    note: () => void current?.openEditor(),\n    skipAnswer: () => void current?.skipQuestion(),\n");
+  });
+
+  // CC-236 (John's J253 and J256, and J115 of the Reply's sheet): Return in the box sends it, Shift-Return makes a line break, and on a
+  // risky question, or where Send takes no press, Return does nothing. The phone's key says Send.
+  it("returnInTheBoxOfHisWordsSendsItAsInTheReplysSheet", () => {
+    const keyOf = (over: Partial<{ key: string; shiftKey: boolean; metaKey: boolean; repeat: boolean }> = {}) => {
+      let prevented = false;
+      return { event: { key: "Enter", shiftKey: false, metaKey: false, ctrlKey: false, altKey: false, repeat: false, isComposing: false, ...over,
+        preventDefault: () => { prevented = true; } }, prevented: () => prevented };
+    };
+    const field = (valid: boolean, risk: string, busy: boolean | "settling", sent: string[]): El => all(expand(DirectText({ text: "Gamma", limit: 4000, valid, busy, risk,
+      onInput: () => undefined, onSend: () => void sent.push("sent"), onCancel: () => undefined })), (el) => el.tag === "textarea")[0]!;
+    const sent: string[] = [];
+    const routine = field(true, "routine", false, sent);
+    expect(routine.props.enterkeyhint).toBe("send");
+    const onKey = routine.props.onKeyDown as (event: unknown) => void;
+    const plain = keyOf();
+    onKey(plain.event);
+    expect([sent, plain.prevented()]).toEqual([["sent"], true]);
+    // Shift-Return is the browser's line break; Cmd-Return the page's send key; a repeat sends nothing more.
+    for (const over of [{ shiftKey: true }, { metaKey: true }]) {
+      const one = keyOf(over);
+      onKey(one.event);
+      expect([sent.length, one.prevented()], JSON.stringify(over)).toEqual([1, false]);
+    }
+    const held = keyOf({ repeat: true });
+    onKey(held.event);
+    expect([sent.length, held.prevented()]).toEqual([1, true]);
+    // No key sends a risky answer, nor words the question does not take, nor while the controls wait: Return does nothing.
+    for (const [valid, risk, busy] of [[true, "risky", false], [true, "protected", false], [false, "routine", false], [true, "routine", "settling"], [true, "routine", true]] as const) {
+      const none: string[] = [];
+      const one = keyOf();
+      (field(valid, risk, busy, none).props.onKeyDown as (event: unknown) => void)(one.event);
+      expect([none, one.prevented()], String(valid) + risk + String(busy)).toEqual([[], true]);
+    }
+  });
+
+  // CC-236: the screen's wiring of the box. Escape lets it go before it goes back; the send key sends it on a routine question; his words are
+  // kept in memory by item id (the session's `customWords`) and the box starts from them, and its Cancel drops them.
+  it("theScreenKeepsHisWordsAndEscapeAndTheSendKeyAreTheBoxs", () => {
+    const text = readText("src/ui/item/ItemScreen.tsx");
+    expect(text).toContain("disarm: () => current?.cancelOpened() === true || current?.disarm() === true,");
+    expect(text).toContain('      if (opened === "custom") {\n        if (screen?.item.risk.level !== "routine" || holds !== false) return false;\n        void current?.sendCustom(customText.value);');
+    expect(text).toContain('customText.value = shownId === null ? "" : session.customWords.get(shownId) ?? "";');
+    expect(text).toContain("onInput={(text) => { customText.value = text; session.customWords.set(screen.item.id, text); }}");
+    expect(text).toContain("onCancel={() => { session.customWords.delete(screen.item.id); void current?.cancelOpened(); }} />}");
+    expect(text).toContain("if (before.opened !== null && before.id === shownId && focusGoesBack(focusAtShut(document.activeElement, document.body)))");
   });
 
   it("drawsTheReviewAndTheWordsThatTheAskIsNotAndNothingWhereThereIsNone", () => {

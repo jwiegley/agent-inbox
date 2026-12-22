@@ -6,6 +6,7 @@ import type { Direct, DirectAnswer } from "../../core/wire/direct";
 import { DIRECT_BODY_MAX, directBytes, fitsDirect } from "../../core/item/wholeForm";
 import { cancel, direct as L, reviewQuestion } from "../../core/lines";
 import { Button } from "../look/Button";
+import { returnStep } from "./returnSends";
 import type { Busy } from "../look/Button";
 
 // What the editor shows over a question's choices, read alone, for a question
@@ -36,15 +37,24 @@ export function DirectContext({ direct, ask }: { direct: Direct; ask: string | n
 // sends his words alone, at once, under the hold and its Undo (the screen
 // model's `sendCustom`); Cancel brings the answer bar back and sends
 // nothing (`cancelOpened`; the second round of CC-226). `text` is the
-// screen's own, and `valid` whether the question takes it. A function of
-// its props that calls no hook.
+// screen's own, and `valid` whether the question takes it. Return in the
+// field sends, as in the Reply's sheet (returnSends.ts; John's J115), and
+// Shift-Return makes a line break; on a risky question no key sends
+// (S6.7), and Return does nothing (CC-236). A function of its props that
+// calls no hook.
 export function DirectText({ text, limit, valid, busy, risk, onInput, onSend, onCancel }: {
   text: string; limit: number; valid: boolean; busy: Busy; risk: string;
   onInput: (text: string) => void; onSend: () => void; onCancel: () => void;
 }): VNode {
+  const keyed = (event: KeyboardEvent): void => {
+    const step = returnStep(event, valid && busy === false && risk === "routine");
+    if (step === "leave") return;
+    event.preventDefault();
+    if (step === "send") onSend();
+  };
   return <section class="item-context direct-questions" data-testid="direct-text">
     <label class="direct-field">{L.answer}
-      <textarea value={text} rows={4} autoComplete="off" spellcheck={false} disabled={busy !== false}
+      <textarea value={text} rows={4} autoComplete="off" spellcheck={false} disabled={busy !== false} enterkeyhint="send" onKeyDown={keyed}
         onInput={event => onInput(event.currentTarget.value.replace(/\r\n?/g, "\n"))} />
       <small>{L.count(text, limit)}</small>
     </label>
