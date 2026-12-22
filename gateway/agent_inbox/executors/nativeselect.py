@@ -41,8 +41,8 @@ Under the session's lock, which every executor shares:
    record, says that Enter was taken: `sent`, `dialog_closed`. The call's result is the script's, and says nothing
    of the row taken. A dialog that is there still with no result, and a look that could not be had, are
    `uncertain`, never a success: so is the same dialog asked again at once, which no look can tell from this one
-   standing. The reader is told of the Enter (`selectscreen.answered`), so that the dialog asked again is
-   another question, with an item of its own.
+   standing. The reader is told of the Enter, and the store keeps it (`selectscreen.answered`), so that the
+   dialog asked again is another question, with an item of its own, after a restart too.
 
 The audit's records and the settling of an answer whose executor was cut off are `executors.native`'s own; the
 outcome's record counts the arrows, and the auditor's key as `toggles`.

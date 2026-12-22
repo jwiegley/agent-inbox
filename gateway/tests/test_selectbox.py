@@ -168,6 +168,16 @@ def test_the_keys_line_whole_or_cut_stands_at_the_foot_over_a_rule_with_pis_foot
     assert not selectbox.at_foot([*drafted()[:-3], ""])                        # its rule gone, and its foot
 
 
+def test_the_question_of_what_stands_at_the_foot_is_the_line_under_its_top_rule_a_parts_too():
+    lines = drafted()
+    assert selectbox.question_at_foot(lines) == "Confirm Goal Draft"
+    assert selectbox.question_at_foot(captured("draft-50x40-p1")) == "Confirm Goal Draft"
+    top = next(at for at, line in enumerate(lines) if line == RULE * 120)
+    assert selectbox.question_at_foot([*lines[:top], RULE * 80, *lines[top + 1:]]) is None     # another rule's
+    assert selectbox.question_at_foot([*lines[:top + 1], "", *lines[top + 2:]]) is None         # no line of words
+    assert selectbox.question_at_foot([*drafted()[:-3], ""]) is None                            # not at the foot
+
+
 def test_a_top_rule_of_another_width_or_none_is_named_frame():
     lines = drafted()
     top = next(at for at, line in enumerate(lines) if line == RULE * 120)

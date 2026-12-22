@@ -11,11 +11,11 @@ import pytest
 
 from agent_inbox.engine import Engine
 from agent_inbox.executors import selectbox
-from agent_inbox.readers import goaldialogs, wardenscreen
+from agent_inbox.readers import goaldialogs, selectscreen, wardenscreen
 from agent_inbox.readers.pinative import DIALOG_UNREAD_AFTER_S, PiNative, Reading, unknown
 from agent_inbox.readers.selectscreen import (ONCE, SCRIPT, SELECT_CALL, after, answered, asked_on, call_of,
                                               select_call, seq_of, waiting_call)
-from agent_inbox.shape.piask import native_id
+from agent_inbox.shape.piask import CALL_ID_MOST, native_id
 from agent_inbox.shape.risk import VOCAB
 from agent_inbox.shape.selectdialog import (GOAL_RULE, READ, SELECT_RULE, confirms, is_draft, is_select,
                                             shape_select_dialog)
@@ -237,8 +237,8 @@ def asked_now(reader, dialog=DRAFT, pointer=1, **more):
 def test_a_question_seen_gone_while_its_call_waits_is_another_when_it_is_asked_again():
     reader = held()
     first = asked_now(reader)
-    for _ in range(2):                                                          # gone; the script asks it again
-        assert look(reader, composer()) == (None, goaldialogs.NO_DIALOG)
+    assert look(reader, composer()) == (unknown(ONCE), goaldialogs.NO_DIALOG)   # one look: it stands
+    assert look(reader, composer()) == (None, goaldialogs.NO_DIALOG)             # gone; the script asks it again
     again = asked_now(reader)
     assert again.call_id != first.call_id and (seq_of(first.call_id), seq_of(again.call_id)) == (1, 2)
     assert call_of(again.call_id) == call_of(first.call_id) == "k1"
@@ -246,10 +246,11 @@ def test_a_question_seen_gone_while_its_call_waits_is_another_when_it_is_asked_a
 
 def test_one_look_with_no_frame_is_no_sign_that_the_question_is_gone():
     """One look can fall between two drawings of the screen, as the executor has it (`nativeselect._closed`): the
-    question stands through it, and goes only at the second such look in a row (the review of CC-231)."""
+    question stands through it, `unknown`, which closes nothing and is no dialog for Health, and goes only at the
+    second such look in a row (the review of CC-231)."""
     reader = held()
     first = asked_now(reader)
-    assert look(reader, composer()) == (None, goaldialogs.NO_DIALOG)
+    assert look(reader, composer()) == (unknown(ONCE), goaldialogs.NO_DIALOG)
     assert asked_now(reader).call_id == first.call_id                           # the same question
     look(reader, composer())
     look(reader, screen(frame(DRAFT, 1, width=40)))                             # a part of it ends the run
@@ -278,6 +279,80 @@ def test_the_editor_of_his_own_answer_is_the_dialogs_own_and_no_sign_that_it_is_
     assert seq_of(on("one-open")[0].asked.call_id) == 2
 
 
+@pytest.mark.parametrize("name", ["tasks-open", "many-open"])
+def test_another_dialog_of_pi_goal_xs_under_the_script_counts_toward_the_questions_going(name):
+    """A task list's box, or a questionnaire of several questions, that the script opened after the question:
+    pi-goal-x's readers name it the script's, and it is no frame of this reader's, but it is not the question's own
+    as its editor is. At the second look the question is gone, and the record's own `none` withdraws its item,
+    while the script's dialog is Health's by pi-goal-x's word (the review of CC-231)."""
+    reader = held()
+
+    def on(screen_name):
+        return after(reader, PI, waiting(script()), quest_screen(screen_name), UNFIT, SCRIPT)
+    on("one-open")
+    first = on("one-open")[0].asked
+    assert on(name) == (UNFIT, SCRIPT)                                          # pi-goal-x's word: one look
+    assert on(name) == (None, SCRIPT)                                           # the second: its item withdrawn
+    on("one-open")
+    assert on("one-open")[0].asked.call_id != first.call_id and seq_of(on("one-open")[0].asked.call_id) == 2
+
+
+def quest_wrapped():
+    """pi-goal-x's questionnaire of one question with its first row's label wrapped: a part of a frame, `rows`."""
+    lines = drawn(QUEST, 2)
+    at = row_at(lines, 1)
+    return [*lines[:at], "  1. The scratch", "store", *lines[at + 1:]]
+
+
+def test_a_part_of_another_dialog_at_the_foot_sees_the_question_gone_at_once():
+    """The draft answered at the terminal and the script's next question at once, its row wrapped: a part of a
+    frame whose question's line is another's. The question is gone, and its item is withdrawn by the record's own
+    `none`, while Health's run begins by the part's word; a part of the same question's frame withdraws nothing,
+    its first line in a narrower pane among them (the review of CC-231)."""
+    reader = held()
+    first = asked_now(reader)
+    assert selectbox.read(quest_wrapped()) == "rows" and selectbox.question_at_foot(quest_wrapped()) == QUEST.question
+    assert look(reader, quest_wrapped()) == (None, "rows")
+    assert look(reader, quest_wrapped()) == (UNFIT, "rows")                      # no question stands any more
+    assert seq_of(asked_now(reader).call_id) == 2 != seq_of(first.call_id)
+    assert look(reader, quest_wrapped(), found=UNFIT, why=SCRIPT) == (None, SCRIPT)  # where pi-goal-x reads it whole
+    assert seq_of(asked_now(reader).call_id) == 3
+    long = dataclasses.replace(DRAFT, question="Confirm Goal Draft for the scratch fixture store and its index")
+    second = asked_now(reader, long)
+    wrapped = dataclasses.replace(long, question="Confirm Goal Draft for the scratch fixture store and its",
+                                  context=("index", *long.context))             # as pi-goal-x wraps it at 58
+    narrow = screen(frame(wrapped, 1, width=58))
+    assert look(reader, narrow) == (UNFIT, "hint") and asked_now(reader, long).call_id == second.call_id
+
+
+def test_the_store_is_asked_for_the_sequence_only_at_the_first_frame_whole(monkeypatch):
+    """Every call that runs long is a waiting call to this reader, a command's among them: no look of its pane that
+    shows no frame whole asks the store anything, and one look that does asks it once (the review of CC-231)."""
+    asked = []
+    monkeypatch.setattr(selectscreen, "_stored", lambda reader, session_id, call_id: asked.append(call_id) or 1)
+    reader = held()
+    for lines in (composer(), composer(), two_pointers(), screen(frame(DRAFT, 1, width=40))):
+        look(reader, lines)
+    assert asked == []
+    asked_now(reader)
+    look(reader, composer())
+    asked_now(reader)
+    assert asked == ["k1"]
+
+
+def keep(ctx, call_id, number, state, dialog=DRAFT):
+    """The item of `dialog`'s question under the call `call_id` at the sequence `number`, stored in `state`."""
+    asked = asked_on(call_id, "codemode", AT, selectbox.read(drawn(dialog, dialog.opens)), number)
+    item = shape_select_dialog(PI, asked, positron_hosts=(), first_seen=CTX_NOW)
+    put_item(ctx.db, {**item, "state": state}, CTX_NOW, ctx.tag_key)
+    return asked.call_id
+
+
+def kept_nothing(ctx):
+    """A reader that keeps nothing of any call, as after a restart, with the context's store."""
+    return types.SimpleNamespace(_screens={}, _ctx=ctx)
+
+
 @pytest.mark.parametrize("kept, seq", [
     ((), 1),
     (((1, "open"),), 1),
@@ -286,19 +361,45 @@ def test_the_editor_of_his_own_answer_is_the_dialogs_own_and_no_sign_that_it_is_
     (((1, "uncertain"), (2, "open")), 2),                                       # asked again at once
     (((1, "uncertain"), (2, "uncertain")), 3),
     (((1, "resolved_elsewhere"),), 1),                                          # comes back where it is asked
+    # Two questions of one sequence, the store giving them in its own order: the Enter's on each of them in turn
+    (((1, "resolved_elsewhere"), (1, "answered", QUEST)), 2),
+    (((1, "answered"), (1, "resolved_elsewhere", QUEST)), 2),
 ])
 def test_a_reader_that_kept_nothing_begins_the_calls_sequence_where_the_store_left_it(tmp_path, kept, seq):
-    """A restart, or a round that did not list the session, takes the reader's memory: the store says where the
-    call's sequence stood (the review of CC-231)."""
+    """A restart, a round that did not list the session, or a record that could not be read takes the reader's
+    memory: the store says where the call's sequence stood, by every question of the call that it holds, whichever
+    it gives first (the review of CC-231)."""
     ctx = make_ctx(tmp_path)
-    box = selectbox.read(drawn())
-    for number, state in (*kept, (9, "answered")):
-        call = "k1" if number < 9 else "k2"                                     # and another call's, which is not
-        item = shape_select_dialog(PI, asked_on(call, "codemode", AT, box, number), positron_hosts=(),
-                                   first_seen=CTX_NOW)
-        put_item(ctx.db, {**item, "state": state}, CTX_NOW, ctx.tag_key)
-    reader = types.SimpleNamespace(_screens={}, _ctx=ctx)
-    assert seq_of(asked_now(reader).call_id) == seq
+    for number, state, *dialog in kept:
+        keep(ctx, "k1", number, state, *dialog)
+    keep(ctx, "k2", 9, "answered")                                              # another call's, which is not
+    assert seq_of(asked_now(kept_nothing(ctx)).call_id) == seq
+
+
+@pytest.mark.parametrize("state", ["sending", "uncertain", "marked_read"])
+def test_the_gateways_enter_is_kept_in_the_store_whatever_its_item_reads_later(tmp_path, state):
+    """The store's note of the gateway's Enter, written as it goes (`answered`), and not the item's state: an item
+    still `sending` while its executor reads what came of Enter, and one that John marked read after it was
+    `uncertain` (the review of CC-231)."""
+    ctx = make_ctx(tmp_path)
+    asked_id = keep(ctx, "k1", 1, state)
+    assert seq_of(asked_now(kept_nothing(ctx)).call_id) == (2 if state == "uncertain" else 1)   # by its state
+    answered(kept_nothing(ctx), SID, asked_id)
+    assert seq_of(asked_now(kept_nothing(ctx)).call_id) == 2
+
+
+def test_a_question_whose_id_the_item_cut_is_its_calls_still(tmp_path):
+    """An item keeps 200 characters of a question's id (`shape.piask.CALL_ID_MOST`): a long call's question is the
+    call's as far as the item keeps it, and a short call's is its own call's only, never a longer one's that it
+    begins (the review of CC-231)."""
+    ctx = make_ctx(tmp_path)
+    long = "call_" + "7c536e13" * 24
+    asked_id = keep(ctx, long, 1, "answered")
+    assert len(get_item(ctx.db, native_id(SID, asked_id))["native"]["tool_use_id"]) == CALL_ID_MOST < len(asked_id)
+    keep(ctx, "k1", 4, "answered")
+    assert seq_of(asked_now(kept_nothing(ctx), reading=waiting(script(long))).call_id) == 2
+    assert seq_of(asked_now(kept_nothing(ctx), reading=waiting(script("k10"))).call_id) == 1
+
 
 
 def test_a_dialog_between_two_askings_of_another_makes_three_questions():
@@ -466,6 +567,9 @@ def test_the_item_leaves_when_the_dialog_leaves_the_pane_or_the_call_has_its_res
         pane.save()
     elif ends == "gone":
         pane.dialog = None
+        assert read(ctx) == unknown(ONCE)                                     # one look with no frame: no change
+        run(ctx.engine.tick())
+        assert get_item(ctx.db, item["id"])["state"] == "open"
     else:
         pane.dialog, pane.pointer = QUEST, 2
         assert read(ctx) == unknown(ONCE)                                     # another dialog, first seen: no change
@@ -559,6 +663,30 @@ def test_a_question_whose_pane_narrows_under_the_keys_line_stays_open_and_comes_
     assert read(ctx).asked.call_id == item["native"]["tool_use_id"]
     run(ctx.engine.tick())
     assert [(one["id"], one["state"]) for one in stored(ctx)] == [(item["id"], "open")]
+
+
+def test_the_scripts_next_question_with_a_row_wrapped_withdraws_the_answered_drafts_item_at_once(tmp_path, caplog):
+    """The draft answered at the terminal, and the script's next question at once, a row of it wrapped, which
+    pi-goal-x's reader of its questionnaire reads whole, as the script's: the draft's item is withdrawn at the
+    first look, never left to take a tap that no dialog stands for, and Health has the dialog that no item can
+    show after DIALOG_UNREAD_AFTER_S (the review of CC-231)."""
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx, pane = made(tmp_path)
+    read(ctx, 3)
+    run(ctx.engine.tick())
+    [item] = stored(ctx)
+    pane.lines = quest_wrapped()
+    assert read(ctx).state == "none"                                           # the record's own
+    run(ctx.engine.tick())
+    left = get_item(ctx.db, item["id"])
+    assert (left["state"], left["stream"], left["reason"]["code"]) == ("resolved_elsewhere", None, "answered_in_pane")
+    ctx.clock.advance(DIALOG_UNREAD_AFTER_S)
+    assert read(ctx) == UNFIT
+    assert [(one["session_id"], one["cause"]) for one in ctx.pinative.unread_sessions(ctx.clock.now())] == [
+        (SID, "dialog_unread")]
+    run(ctx.engine.tick())
+    assert stored(ctx) == [] and unseen(caplog) == [SCRIPT]
+    assert "scratch" not in caplog.text and "Goal Draft" not in caplog.text
 
 
 def test_a_far_sessions_dialog_is_read_the_same(tmp_path):

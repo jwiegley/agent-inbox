@@ -35,7 +35,8 @@ with the auditor's key it is 59 columns, so a narrower pane never shows the fram
 row's label. Such a part still stands where a dialog stands: its keys' line, whole or cut, directly over a rule,
 and under that nothing but Pi's foot. A line that a session's work printed never stands so, since Pi's editor and
 its two rules stand under it. Every part that `read` names after its foot's check, `frame` to `auditor`, stands
-so.
+so. `question_at_foot` gives the question's line of what stands there, a part's too, by which a part of another
+dialog is told from one of the question that stood (`readers.selectscreen`).
 
 **Whose question it is** is never this reader's to say: what it reads is what the dialog shows, the words of its
 question, its context and its rows, and where the pointer and the auditor stand (`readers.selectscreen`).
@@ -159,12 +160,30 @@ def read(lines: list[str]) -> Box | str | None:
                auditor)
 
 
+def _keys_at_foot(lines: list[str]) -> int | None:
+    """Where in `lines`, each stripped on the right, the keys' line stands as a dialog's does (`at_foot`); None
+    where it stands so nowhere."""
+    return next((at for at, line in enumerate(lines[:-1])
+                 if line.startswith(HINT_HEAD) and _rule(lines[at + 1]) and _foot(lines[at + 2:])), None)
+
+
 def at_foot(lines: list[str]) -> bool:
     """Whether `lines`, a screen's, show the keys' line, whole or cut by a narrow pane, where a dialog's stands:
     directly over a rule, with nothing under that but Pi's foot (the module's "Where a part stands")."""
+    return _keys_at_foot([line.rstrip() for line in lines]) is not None
+
+
+def question_at_foot(lines: list[str]) -> str | None:
+    """The question's line of the dialog that stands at the foot of `lines`, a screen's (`at_foot`), whole or a part
+    of one: the line under the nearest rule over its keys' line, as wide as the rule under them, its words after
+    one space; None where no dialog stands there, or no such line shows."""
     lines = [line.rstrip() for line in lines]
-    return any(line.startswith(HINT_HEAD) and _rule(lines[at + 1]) and _foot(lines[at + 2:])
-               for at, line in enumerate(lines[:-1]))
+    keys = _keys_at_foot(lines)
+    top = None if keys is None else next((at for at in range(keys - 1, -1, -1) if _rule(lines[at])), None)
+    if top is None or len(lines[top]) != len(lines[keys + 1]) or top + 1 >= keys:
+        return None
+    line = lines[top + 1]
+    return line[1:] if line.startswith(" ") and line.strip() else None
 
 
 def read_box(lines: list[str]) -> Box | None:

@@ -186,6 +186,12 @@ def test_a_change_after_the_second_look_and_before_the_first_key_sends_nothing(t
         ("calling", None, None), ("not_sent", why, 0)]
 
 
+def snapshots(ctx, item_id):
+    """Every state that the store's events have shown the item in, as its snapshots hold it (C2.1)."""
+    return [json.loads(row["data"]) for row in ctx.db.execute(
+        "SELECT data FROM events WHERE type = 'item' AND target = ? ORDER BY seq", (item_id,))]
+
+
 def items(ctx):
     return [json.loads(row["data"]) for row in ctx.db.execute("SELECT data FROM items WHERE id LIKE 'page:%' "
                                                               "ORDER BY seq")]
@@ -220,12 +226,13 @@ def test_the_same_dialog_asked_again_after_the_gateways_answer_is_a_new_item_and
     assert state(ctx, again) == ("answered", None, "answered") and state(ctx, item)[0] == "uncertain"
 
 
-@pytest.mark.parametrize("reset", ["restart", "unlisted"])
+@pytest.mark.parametrize("reset", ["restart", "unlisted", "unreadable"])
 @pytest.mark.parametrize("made_again", [True, False])
 def test_the_sequence_outlives_the_readers_memory(tmp_path, reset, made_again):
-    """A restart of the gateway, or a round that did not list the session, takes what the reader kept, before the
-    dialog asked again had its item or after: the store says where the call's sequence stood, and the question
-    asked again is answered still, never made again under the answered one's id (the review of CC-231)."""
+    """A restart of the gateway, a round that did not list the session, or a round whose read of its record
+    failed, the commonest, takes what the reader kept, before the dialog asked again had its item or after: the
+    store says where the call's sequence stood, and the question asked again is answered still, never made again
+    under the answered one's id (the review of CC-231)."""
     if made_again:
         ctx, pane, item, _ = asked_again(tmp_path)
     else:
@@ -236,8 +243,15 @@ def test_the_sequence_outlives_the_readers_memory(tmp_path, reset, made_again):
         ctx.pinative = PiNative(ctx, roots=(tmp_path / "pi",), claude_roots=())
         ctx.engine = Engine(ctx, ctx.sources)
         ctx.holds.attach(ctx.engine)
-    else:
+    elif reset == "unlisted":
         ctx.pinative._forget({})
+    else:
+        record, away = tmp_path / "pi" / SID, tmp_path / "away"
+        record.rename(away)
+        run(ctx.pinative.refresh_local())
+        run(ctx.engine.tick())
+        assert ctx.pinative.readings()[SID][0].state == "unknown" and SID not in ctx.pinative._screens
+        away.rename(record)
     for _ in range(3):                                                     # the calls; a first look; the second
         run(ctx.pinative.refresh_local())
         run(ctx.engine.tick())
@@ -259,11 +273,14 @@ def test_one_look_with_no_frame_leaves_the_question_and_an_answer_held_to_it_as_
     pane.dialog = None
     run(ctx.pinative.refresh_local())                                       # one look with no frame
     run(ctx.engine.tick())
+    assert ctx.pinative.readings()[SID][0].state == "unknown"               # which closes nothing
     pane.dialog = DRAFT
     for _ in range(2):
         run(ctx.pinative.refresh_local())
         run(ctx.engine.tick())
     assert [(one["id"], one["state"]) for one in items(ctx)] == [(item["id"], "held" if held else "open")]
+    # Never closed between, so never withdrawn: `notify.policy.withdraw` takes only an item that has closed
+    assert all(one["state"] in ("open", "held", "sending") for one in snapshots(ctx, item["id"]))
     if held:
         async def release():
             ctx.clock.advance(4)
