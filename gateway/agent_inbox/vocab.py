@@ -219,6 +219,9 @@ NATIVE_NOT_SENT = {
     "dialog_moved": "Not sent: the dialog changed at the terminal while it was read",
     "boxes_left": "Not sent: stopped with {n} checked; finish or clear it at the terminal",
     "box_unseen": "Not sent: a box may be checked; finish or clear it at the terminal",
+    # a script's select dialog (CC-231): its key was sent to turn pi-goal-x's auditor on (J254), and its line was
+    # not seen saying enabled; no row was moved to, and the key is not sent again unseen
+    "auditor_off": "Not sent: the auditor did not turn on; its key may have been pressed",
 }
 # C8.23, C11.2: a goal draft's Confirm that pi-goal-x then refused, by the class of its result
 # (`readers.pinative.GOAL_NOT_DONE`): the keys were sent and nothing was made or changed. The line is the answer's
@@ -363,7 +366,7 @@ NOT_DELIVERED_PLAIN = "nothing was sent"
 # his hands, as `boxes_checked` has it.
 NOT_DELIVERED_FINAL = frozenset({"at_terminal", "draft_mismatch", "text_left", "label_mismatch", "copy_lacks_r1",
                                  "always_allow", "no_text_path", "at_editor", "boxes_left", "box_unseen",
-                                 "boxes_checked", "dialog_moved", "typed_into"})
+                                 "boxes_checked", "dialog_moved", "typed_into", "auditor_off"})
 # C11.0's `held` lines without their title, keyed by the held receipt's code as RECEIPTS is: a strip for a Positron
 # item, whose title no stored or pushed form carries (C1.6; the ruling self3140-5), and for an item whose asker has
 # none to show.
