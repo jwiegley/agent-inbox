@@ -496,6 +496,16 @@ def test_a_task_list_in_any_other_shape_is_answered_by_nobody(spec):
     assert approve_only(shaped(spec)) is None
 
 
+def test_a_task_list_whose_item_does_not_offer_confirm_task_list_as_its_first_option_is_answered_by_nobody():
+    # The item's own option, as the shaper keyed it, must be Confirm task list and enabled, whatever the specification
+    # says: an item served otherwise is shown as it comes.
+    for name, change in (("its first option labelled otherwise", lambda one: one.update(label="Keep current tasks")),
+                         ("its first option disabled", lambda one: one.update(enabled=False))):
+        item = shaped(TASK_LIST)
+        change(item["options"][0])
+        assert approve_only(item) is None, name
+
+
 def test_a_task_list_whose_question_is_titled_otherwise_comes_to_him_as_it_comes(tmp_path):
     # Of the shapes above, the one that the bridge's owner rules still let through, which hold the options alone
     # (questionowners.agrees): the gateway takes nothing, and it is his one-tap poll.
