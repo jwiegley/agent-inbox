@@ -505,6 +505,10 @@ NOT_THE_TASK_LIST = {
 
 @pytest.mark.parametrize("spec", NOT_THE_TASK_LIST.values(), ids=NOT_THE_TASK_LIST.keys())
 def test_a_task_list_in_any_other_shape_is_answered_by_nobody(spec):
+    # By the rule's reading of the specification itself, and by the item that the shaper makes of it: each holds alone,
+    # whatever the other says (the item's option is its title, as the shaper labels it).
+    assert ownsubmit._confirms(TASK_LIST) == ("1", "Confirm task list")
+    assert ownsubmit._confirms(spec) is None
     assert approve_only(shaped(spec)) is None
 
 
