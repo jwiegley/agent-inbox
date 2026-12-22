@@ -70,28 +70,31 @@ export interface PushDeps {
   clearBadge: (() => Promise<void>) | null;
 }
 
-// A push: its card is shown; then the cards that its payload names in
-// `stale` are taken away, each notification the registration shows under one
-// of those tags closed, which shows nothing (John's J261 of 2026-12-21: an
-// item that closed well is said by no push of its own, so the next push takes
-// its card away); and then the badge is set from its count where the browser
-// has one, a count above 0 set and 0 cleared. The fixed card takes nothing
-// away and leaves the badge as it stood. A card that could not be shown is
-// the push's failure, and nothing is then taken away and the badge is left
-// alone. What fails in taking away, and a badge that fails, is dropped: the
-// card is what the push owes.
+// A push: its card is shown; then the badge is set from its count where the
+// browser has one, a count above 0 set and 0 cleared; and then the cards that
+// its payload names in `stale` are taken away, each notification the
+// registration shows under one of those tags closed, which shows nothing
+// (John's J261 of 2026-12-21: an item that closed well is said by no push of
+// its own, so the next push takes its card away). The badge goes before the
+// taking away, so that a list of notifications that never comes leaves no
+// badge unset (CC-232's second round). The fixed card takes nothing away and
+// leaves the badge as it stood. A card that could not be shown is the push's
+// failure, and the badge is then left alone and nothing is taken away. A
+// badge that fails, and what fails in taking away, is dropped: the card is
+// what the push owes.
 export async function onPush(text: string | null, deps: PushDeps): Promise<void> {
   const payload = text === null ? null : checkPush(text);
   const card = cardFrom(payload);
   await deps.show(card.title, card.options);
-  if (payload !== null) await takeAway(payload.stale, card.options.tag, deps);
-  if (card.badge === null) return;
-  try {
-    if (card.badge > 0) await deps.setBadge?.(card.badge);
-    else await deps.clearBadge?.();
-  } catch {
-    // Dropped.
+  if (card.badge !== null) {
+    try {
+      if (card.badge > 0) await deps.setBadge?.(card.badge);
+      else await deps.clearBadge?.();
+    } catch {
+      // Dropped.
+    }
   }
+  if (payload !== null) await takeAway(payload.stale, card.options.tag, deps);
 }
 
 // The cards of `stale` taken away: of the notifications the registration

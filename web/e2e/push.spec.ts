@@ -8,8 +8,10 @@
 // three choices of Settings' one setting of notifications, of which web
 // push is one, never leave it on beside the page's own (J238); `Send a
 // test` reaches the push service, and a second one at once is refused;
-// turning it off ends it on both sides; and a subscription that the push
-// service ended is made again at the page's next open. In Chromium alone,
+// turning it off ends it on both sides; a subscription that the push
+// service ended is made again at the page's next open; and a page that sees
+// an item close well takes its card away, with nothing in its place (John's
+// J261 of 2026-12-21; CC-232's second round). In Chromium alone,
 // where a push can be handed to the page's real worker: a payload that hera
 // sent for a blocking poll shows its card, whose tap opens that item; the
 // poll answered is sent no line, and the next push takes its card away,
@@ -20,9 +22,10 @@
 // its item is shown with its context, with no key and no press (the fix
 // wave's Task 53).
 //
-// WebKit runs the first five alone: it has no door through which a push is
-// handed to its worker (section 11), so the worker's handler there is its
-// unit tests' (test/sw/push.test.ts) and John's device row.
+// WebKit runs the six cases before the worker's alone: it has no door
+// through which a push is handed to its worker (section 11), so the worker's
+// handler there is its unit tests' (test/sw/push.test.ts) and John's device
+// row.
 //
 // Every test pairs a device of its own, whose profile is stubbed before its
 // first page (`stubPush`) and closed with the test. So what a test leaves of
@@ -51,10 +54,10 @@
 // after chat-harness.spec.ts, so that the files that allow one stay each
 // project's last group.
 //
-// What the file types and leaves, in a project. Typed operations: none in a
-// WebKit project; four in a Chromium project, each `> Keep` in dev-prose's
-// pane, the answer to the poll that a card's test declared. Five devices
-// paired in a WebKit project and ten in a Chromium project, each revoked
+// What the file types and leaves, in a project. Typed operations: one in a
+// WebKit project; five in a Chromium project, each `> Keep` in dev-prose's
+// pane, the answer to the poll that a card's test declared. Six devices
+// paired in a WebKit project and eleven in a Chromium project, each revoked
 // with its profile. It leaves no subscription, the fake answering 201, no
 // declared question standing, and the worker's profile untouched.
 import { createHash } from "node:crypto";
@@ -69,6 +72,7 @@ import { TOO_MANY_LINE } from "./support/fleetPage";
 import { uniqueName } from "./support/gateway";
 import { ACT_WAIT_MS, HOLD_S, kept, live, member, option, RECORDED_WAIT_MS, setVisibility, watch, WRITE_ID, WRITE_WAIT_MS } from "./support/page";
 import type { Watched } from "./support/page";
+import { notificationsOf } from "./support/notifyHere";
 import { answerWith, cards, deliver, pushCalls, stubPush, tapCard, workerBadge } from "./support/push";
 import type { FakeSubscription, PushCall, ShownCard } from "./support/push";
 import { untilControlled } from "./support/worker";
@@ -660,6 +664,51 @@ test("aSubscriptionThePushServiceEndedIsMadeAgainAtTheNextOpen", async ({ fresh,
     expect(since).toEqual(since.map(() => putOf(second)));
 
     await turnOff(page, seen);
+    await takeSettingsReports(guard, browserName, 2);
+  } finally {
+    answerWith(201);
+  }
+});
+
+// John's J261 (2026-12-21; CC-232's second round): a page that runs takes away the card of an item that it sees close
+// well, as hera's next push would: the notification that stands under the item's tag is closed, whoever raised it, and
+// nothing is shown in its place (src/core/notifyHere.ts, `seen`). hera's card for a poll is made to stand in the
+// browser through the page's registration, its data a push's card's and not the page's mark, since the worker's own
+// list is no page's to read in the two engines that keep no notification (support/notifyHere.ts); the poll is answered
+// from the page, and the card goes. In every engine.
+test("aPageThatSeesItsItemCloseWellTakesItsCardAway", async ({ fresh, guard, browserName }, info) => {
+  test.setTimeout(CARD_TEST_MS);
+  const ask = askOf("away", info.project.name);
+  // The context's notifications first, then the stub of web push (`ownPage`), whose word of the permission is the later one.
+  const notes = await notificationsOf(fresh);
+  const { page, seen } = await ownPage(fresh);
+  try {
+    await settings(page, "off");
+    await turnOn(page);
+    const { id, payload, tag } = await declaredAndPushed(page, ask);
+    const card = cardOf(payload, false);
+    await page.evaluate(async (shown) => {
+      await (await navigator.serviceWorker.ready).showNotification(shown.title, { body: shown.body, tag: shown.tag, data: shown.data });
+    }, card);
+    const tags = async (): Promise<string[]> => (await notes.cards(page)).map((one) => one.tag);
+    await expect.poll(tags, { message: "the card that stands for the poll", timeout: WRITE_WAIT_MS }).toEqual([tag]);
+    const raised = notes.raises();
+
+    // The poll is answered from the page, which sees it close well: its card goes, and nothing is raised in its place,
+    // by the page or by hera.
+    const before = pushCalls().length;
+    await setVisibility(page, "visible");
+    await live(page);
+    await toTheStream(page);
+    await answered(page, id, typedIn(PROSE), RECEIPT_WAIT_MS);
+    await expect.poll(tags, { message: "the cards that stand once the poll closed", timeout: WRITE_WAIT_MS }).toEqual([]);
+    await page.waitForTimeout(NOTHING_MORE_MS);
+    expect([notes.raises(), await tags()]).toEqual([raised, []]);
+    expect(callsSince(before).filter((call) => call.payload?.["tag"] === tag)).toEqual([]);
+
+    await settings(page, "on");
+    await turnOff(page, seen);
+    // Settings was drawn twice, for the choice and for its end.
     await takeSettingsReports(guard, browserName, 2);
   } finally {
     answerWith(201);

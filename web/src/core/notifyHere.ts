@@ -174,9 +174,31 @@
 // one question, where the browser rejects it (push.ts, `holds`): the page
 // raises its card then, since a possible double beats silence.
 //
+// The cards of items that closed well (John's J261 of 2026-12-21: "I do
+// not ever want to receive notifications that an answer has been
+// submitted"; CC-232's second round). hera sends no push when an item that
+// a card stands for closes well, answered here or at the terminal, its
+// question gone, or any close in which no act of his failed (C7.9), since
+// Apple shows every push. Her next push names the card for the worker to
+// take away (`stale`; sw/push.ts); and a page that runs, shown, or hidden
+// and listening, takes it away itself as it sees the item close (`seen`,
+// told of each snapshot the session takes and of each a hidden page's
+// listener brings): the notification the registration shows under the
+// item's tag is closed, whoever raised it, a push's card or the page's own,
+// and nothing is shown in its place. Which closes went well is hera's own
+// judgment (`closedWell`): a close that failed keeps its card, hera's line
+// of how it failed. What closes is gathered as a catch-up's rows are and
+// taken away once hera is heard, and while she is heard once the change
+// that brought it is whole; a later snapshot of the item that is no such
+// close takes it out first, so that the card of an item that came back
+// stands. It asks nothing of hera, goes whatever the switch says, and what
+// fails in it is dropped and told to nobody: it is the page's best, beside
+// the push's.
+//
 // Nothing here is kept, logged or sent: a notification is handed to the
 // browser and to nothing else, and a fault of the browser's is handed to
-// `onFault` as the error alone.
+// `onFault` as the error alone, but for one in taking away the card of an
+// item that closed well, which is dropped.
 import { routePath } from "./app/routes";
 import * as L from "./lines";
 import { Cell } from "./observe";
@@ -215,6 +237,9 @@ export interface HerePort {
   // Closes each notification the page raised (its data's mark) that `gone` takes, by its tag and by what it says, its title and
   // its body as the browser holds them (null where the browser says neither); a push's card is never closed.
   closeWhere(gone: (tag: string, says: CardWords | null) => boolean): Promise<void>;
+  // Closes each notification the registration shows under one of `tags`, whoever raised it, a push's card or the page's own: the
+  // cards of items that closed well (J261; the head of this file). Nothing is shown in their place.
+  closeTagged(tags: ReadonlySet<string>): Promise<void>;
 }
 
 // What a notification that stands says: its title and its body.
@@ -224,6 +249,24 @@ export interface CardWords { title: string; body: string }
 // (`hereCard`). One whose words the browser does not give is taken as one that may hold some.
 function saysTheFixedLines(says: CardWords | null): boolean {
   return says !== null && says.title === L.notificationTitle && says.body === L.positronItem;
+}
+
+// hera's judgment of a close that went well, the page's copy of it (the gateway's notify/policy.py: `CLOSES`, `FAILED` and
+// `UNSENT`; C7.9; J261): the states of C1.4 that close an item out of the stream, with `refused`, whose reason is one that failed;
+// the reasons of C1.5 that say an act of his did not go through; and the receipts of C11.2 in which a close may leave his own
+// answer, not sent or perhaps not, at the close's own moment.
+const CLOSES: ReadonlySet<string> = new Set(["answered", "resolved_elsewhere", "answered_on_discord", "defaulted", "policy", "marked_read", "done_for_now", "cleared", "refused"]);
+const FAILED: ReadonlySet<string> = new Set(["refused", "not_done", "uncertain", "not_applied", "not_sent_restart", "not_delivered"]);
+const UNSENT: ReadonlySet<string> = new Set(["refused", "uncertain"]);
+
+// Whether `item` closed, and well: out of the stream in a state that closes it, for a reason that is no failure, and with no
+// answer of his that the close left unsent, its receipt `refused` or `uncertain` and stamped at the reason's own time. hera sends
+// no line of such a close and names its card stale (C7.9, C7.10); the page takes the card away (`HereNotifier.seen`).
+export function closedWell(item: Item): boolean {
+  if (item.stream !== null || !CLOSES.has(item.state)) return false;
+  if (item.reason !== null && FAILED.has(item.reason.code)) return false;
+  const receipt = item.answer?.receipt;
+  return receipt === undefined || !UNSENT.has(receipt.state) || receipt.at === null || receipt.at !== item.reason?.at;
 }
 
 // What Settings draws of the switch.
@@ -316,6 +359,10 @@ export class HereNotifier {
   // yet, while it raises, heard hera with its rows drawn. It holds the ids of the Positron rows under whose tag this page has
   // looked since its load, each once. Null from the moment the page has taken stock with hera heard (`#takeStock`).
   #earlier: Set<string> | null = new Set();
+  // The tags of the items seen to close well, by id, whose cards wait to be taken away (`seen`); and whether their taking away is
+  // on its way, a microtask on.
+  readonly #closedWell = new Map<string, string>();
+  #takingAway = false;
 
   constructor(deps: HereDeps) {
     this.#deps = deps;
@@ -404,6 +451,8 @@ export class HereNotifier {
       this.#gathered = new Set();
       return;
     }
+    // Heard anew: the cards of the items seen to close well meanwhile are taken away, whatever the switch says.
+    this.#takeAwaySoon();
     const gathered = this.#gathered;
     this.#gathered = null;
     const rows = this.#rows;
@@ -516,6 +565,34 @@ export class HereNotifier {
   #closeAllButRows(rows: ReadonlyMap<string, Row>): void {
     const tags = new Set([...rows.values()].map((row) => row.tag));
     this.#close((tag) => tag !== CAUGHT_UP_TAG && !tags.has(tag));
+  }
+
+  // A snapshot of an item that the page took: the session's own (`InboxSession`'s `#place`), or one a hidden page's listener
+  // brought (`peek`). An item that closed well (`closedWell`) has its card taken away, whoever raised it, as the head of this file
+  // has it: once hera is heard, and while she is heard once the change that brought it is whole. A later snapshot of the item that
+  // is no such close keeps its card, as the snapshot of an item that came back.
+  seen(item: Item): void {
+    if (closedWell(item)) this.#closedWell.set(item.id, item.tag);
+    else this.#closedWell.delete(item.id);
+    if (this.#live) this.#takeAwaySoon();
+  }
+
+  // Takes away, a microtask on, the cards of the items seen to close well, by the browser's one question: the change that brought
+  // them is whole by then. Where hera is heard no longer they wait for her. What fails is dropped, and told to nobody.
+  #takeAwaySoon(): void {
+    if (this.#takingAway || this.#closedWell.size === 0) return;
+    this.#takingAway = true;
+    void Promise.resolve().then(() => {
+      this.#takingAway = false;
+      if (this.#closed || !this.#live || this.#closedWell.size === 0) return;
+      const tags = new Set(this.#closedWell.values());
+      this.#closedWell.clear();
+      try {
+        this.#deps.port.closeTagged(tags).catch(() => undefined);
+      } catch {
+        // Dropped: the page's best, as the head of this file has it.
+      }
+    });
   }
 
   // He opened the item whose tag is `tag`: its notification is taken away.

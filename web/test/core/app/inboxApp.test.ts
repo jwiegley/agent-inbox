@@ -418,7 +418,7 @@ describe("the start (7.3, 7.4)", () => {
     await new SettingsStore(db).write({ ...DEFAULT_SETTINGS, quick_replies: [], notify_here: true });
     const raised: { title: string; body: string; tag: string; data: unknown }[] = [];
     const herePort: HerePort = { supported: true, known: Promise.resolve(), ios: false, permission: () => "granted", requestPermission: async () => "granted", looking: () => false, watch: () => () => undefined,
-      show: async (card) => void raised.push(card), closeWhere: async () => undefined };
+      show: async (card) => void raised.push(card), closeWhere: async () => undefined, closeTagged: async () => undefined };
     f.on("GET", "/v1/sync", ONE_ITEM());
     const app = makeApp({ herePort });
     await app.start(true);
@@ -458,7 +458,7 @@ describe("the start (7.3, 7.4)", () => {
     await new SettingsStore(db).write({ ...DEFAULT_SETTINGS, quick_replies: [], notify_here: true });
     const raised: string[] = [];
     const herePort: HerePort = { supported: true, known: Promise.resolve(), ios: false, permission: () => "granted", requestPermission: async () => "granted", looking: () => false, watch: () => () => undefined,
-      show: async (card) => void raised.push(card.tag), closeWhere: async () => undefined };
+      show: async (card) => void raised.push(card.tag), closeWhere: async () => undefined, closeTagged: async () => undefined };
     const KEY = "B" + "A".repeat(86), ENDPOINT = "http://127.0.0.1:7446/push/tok";
     let mine: { endpoint: string; p256dh: string; auth: string; serverKey: string } | null = { endpoint: ENDPOINT, p256dh: "p".repeat(87), auth: "a".repeat(22), serverKey: KEY };
     const asked: string[] = [];
@@ -507,6 +507,9 @@ describe("the start (7.3, 7.4)", () => {
         closeWhere: async (gone) => {
           // This browser says nothing of what a notification holds: the model is handed the tag alone.
           for (const tag of [...standing.keys()]) if (gone(tag, null)) standing.delete(tag);
+        },
+        closeTagged: async (tags) => {
+          for (const tag of tags) standing.delete(tag);
         } };
       return { port, standing, raised, permit: (state) => { permission = state; } };
     }

@@ -1578,10 +1578,13 @@ export class InboxSession {
   // raises its notification, and one that leaves loses it. Nothing is read,
   // sent or written for it, and one cell of the session changes: the count
   // of those rows (`hiddenListed`), which the title and the tab's icon carry.
-  // A page that is shown takes none: the engine's own events say its rows.
+  // The card of an item it brings closed well is taken away, as a shown
+  // page's is (`#place`; J261, CC-232). A page that is shown takes none: the
+  // engine's own events say its rows.
   peek(item: Item): void {
     if (this.#closed || this.#visible || this.notify === null) return;
     if (!this.#peeked.take(item, this.stored(item.id))) return;
+    this.notify.seen(item);
     const marks = this.flow.marks.get();
     this.notify.listed(this.#rowsToTell(), [...marks.sending, ...marks.queued]);
   }
@@ -1984,7 +1987,12 @@ export class InboxSession {
   // Where the snapshot takes out of the stream an item that was in it, the
   // cache holds the item no longer, and the condition the store of drafts
   // kept of its letter sheet, never sent, goes with it (`letters.left`).
+  //
+  // And the page's notifications are shown each snapshot it keeps: the card
+  // of an item that closed well is taken away, whoever raised it, a push's
+  // or the page's own (J261; CC-232; `HereNotifier.seen`).
   #place(item: Item, held: Item | null): void {
+    this.notify?.seen(item);
     if (item.positron && held?.positron !== true) void this.#drafts.set(item.id, null, { positron: true }).catch(() => undefined);
     if (item.stream === null) {
       if (this.#inStream.delete(item.id)) this.letters.left(item.id);

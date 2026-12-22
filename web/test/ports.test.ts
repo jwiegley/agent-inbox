@@ -1181,6 +1181,7 @@ describe("the page's own notifications as a port (J224)", () => {
       expect(without.supported).toBe(false);
       await expect(without.show(CARD)).rejects.toThrow("no service worker is registered");
       expect(await without.closeWhere(() => true)).toBeUndefined();
+      expect(await without.closeTagged(new Set(["aaaaaaaaaaaaaaaa"]))).toBeUndefined();
     }
   });
 
@@ -1258,6 +1259,22 @@ describe("the page's own notifications as a port (J224)", () => {
     // A registration that lists none closes none.
     const bare = { ...swRegistration(), showNotification: async (): Promise<void> => undefined };
     expect(await browserHere(Promise.resolve(bare), notifications(), doc("hidden", false))!.closeWhere(() => true)).toBeUndefined();
+  });
+
+  // J261 (CC-232's second round): the card of an item that closed well is closed under its tag whoever raised it, a push's card as
+  // well as the page's own, and nothing under another tag or none.
+  it("whatClosedWellIsClosedUnderItsTagsWhoeverRaisedIt", async () => {
+    const A = "aaaaaaaaaaaaaaaa", B = "bbbbbbbbbbbbbbbb", C = "cccccccccccccccc";
+    const { registration, listed } = registrationOf([{ tag: A, data: { path: "/item/" + A } }, { tag: A, data: { path: "/item/" + A, by: "page" } },
+      { tag: B, data: { path: "/item/" + B } }, { tag: C }, { data: { path: "/stream" } }, { tag: "inbox-unread", data: { path: "/stream" } }]);
+    const port = browserHere(Promise.resolve(registration), notifications(), doc("hidden", false))!;
+    await port.closeTagged(new Set([A, C]));
+    expect(listed.map((card) => card.closed)).toEqual([1, 1, 0, 1, 0, 0]);
+    await port.closeTagged(new Set());
+    expect(listed.map((card) => card.closed)).toEqual([1, 1, 0, 1, 0, 0]);
+    // A registration that lists none closes none.
+    const bare = { ...swRegistration(), showNotification: async (): Promise<void> => undefined };
+    expect(await browserHere(Promise.resolve(bare), notifications(), doc("hidden", false))!.closeTagged(new Set([A]))).toBeUndefined();
   });
 
   // The audit of 2026-12-16, finding 3: the model tells a notification of a session's words from one of the two fixed lines, so the

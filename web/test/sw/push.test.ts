@@ -127,7 +127,7 @@ describe("a push in the service worker (10.2)", () => {
   // a card stands for closes well, since Apple shows every push as a banner.
   // The card is taken away instead by the next push, which names it in its
   // `stale`: each notification the registration shows under one of those
-  // tags is closed, after the push's own card is shown and before the badge.
+  // tags is closed, after the push's own card is shown and its badge set.
   it("aPushTakesAwayTheCardsItsPayloadNamesAndNoOther", async () => {
     const did: unknown[][] = [];
     const notifications = (...tags: string[]): Shown[] => tags.map((tag) => ({ tag, close: () => void did.push(["close", tag]) }));
@@ -136,11 +136,29 @@ describe("a push in the service worker (10.2)", () => {
       setBadge: async (count) => void did.push(["set", count]) };
     // Its own tag is never taken away, though a payload named it; a tag that no card shows closes nothing.
     await onPush(text({ ...GOOD, stale: ["fedcba9876543210", "0123456789abcdef", "2222222222222222"] }), deps);
-    expect(did).toEqual([["show", "mail-dev"], ["close", "fedcba9876543210"], ["close", "fedcba9876543210"], ["set", 3]]);
+    expect(did).toEqual([["show", "mail-dev"], ["set", 3], ["close", "fedcba9876543210"], ["close", "fedcba9876543210"]]);
     // A summary and a test take theirs away as a card does.
     did.length = 0;
     await onPush(text({ ...GOOD, kind: "test", path: "/stream", stale: ["1111111111111111"] }), deps);
-    expect(did).toEqual([["show", "mail-dev"], ["close", "1111111111111111"], ["set", 3]]);
+    expect(did).toEqual([["show", "mail-dev"], ["set", 3], ["close", "1111111111111111"]]);
+  });
+
+  // CC-232's second round: a list of notifications that never comes, as a
+  // browser's getNotifications() may leave one, holds the push open, and the
+  // badge, set before the list is asked for, stands all the same: set for a
+  // count, and cleared for none.
+  it("aListOfNotificationsThatNeverComesLeavesTheBadgeSet", async () => {
+    for (const badge of [3, 0]) {
+      const did: unknown[][] = [];
+      let asked = 0;
+      const deps: PushDeps = { ...pushed().deps, show: async (title) => void did.push(["show", title]),
+        shown: () => { asked++; return new Promise<readonly Shown[]>(() => undefined); },
+        setBadge: async (count) => void did.push(["set", count]), clearBadge: async () => void did.push(["clear"]) };
+      let done = false;
+      void onPush(text({ ...GOOD, badge, stale: ["fedcba9876543210"] }), deps).then(() => { done = true; });
+      for (let turn = 0; turn < 20; turn++) await Promise.resolve();
+      expect([did, asked, done], String(badge)).toEqual([[["show", "mail-dev"], badge > 0 ? ["set", 3] : ["clear"]], 1, false]);
+    }
   });
 
   it("aPushThatNamesNothingOrCouldNotBeReadTakesNothingAway", async () => {
@@ -169,7 +187,7 @@ describe("a push in the service worker (10.2)", () => {
       async (): Promise<Shown[]> => [{ tag: "fedcba9876543210", close: () => { throw new Error("not closed"); } }]]) {
       const { deps, did } = pushed();
       await expect(onPush(text({ ...GOOD, stale: ["fedcba9876543210"] }), { ...deps, shown })).resolves.toBeUndefined();
-      expect(did.map((one) => one[0])).toEqual(["show", "set"]);                      // the card, and the badge after it
+      expect(did.map((one) => one[0])).toEqual(["show", "set"]);                      // the card, and its badge
     }
   });
 

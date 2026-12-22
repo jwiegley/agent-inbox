@@ -14,12 +14,12 @@ import { describe, expect, it } from "vitest";
 import { carried, listedCarried } from "../../src/core/app/nav";
 import { routeToldByWorker } from "../../src/core/app/routes";
 import * as L from "../../src/core/lines";
-import { BODY_MAX, BY_PAGE, CATCH_UP_MOST, CAUGHT_UP_TAG, HereNotifier, OWN_ACT_MS, caughtUpCard, hereCard } from "../../src/core/notifyHere";
+import { BODY_MAX, BY_PAGE, CATCH_UP_MOST, CAUGHT_UP_TAG, HereNotifier, OWN_ACT_MS, caughtUpCard, closedWell, hereCard } from "../../src/core/notifyHere";
 import type { HereCard, HerePort, HereView } from "../../src/core/notifyHere";
 import { PeekedItems } from "../../src/core/app/peeked";
 import { DEFAULT_SETTINGS } from "../../src/core/store/settings";
 import { withheldForm } from "../../src/core/wire/item";
-import type { Item } from "../../src/core/wire/item";
+import type { Answer, Item, Reason } from "../../src/core/wire/item";
 import { formatWireTime, parseWireTime } from "../../src/core/wire/time";
 import { FALLBACK_TITLE, onClick } from "../../src/sw/push";
 import { TestClock, settle } from "../support/clock";
@@ -38,14 +38,21 @@ const POSITRON_TAG = "6a1d9e3f0b7c2e45";
 const POSITRON_WORDS = ["pos-train", "Retry the shard on gpu-7?", "Retry", "gpu-7", "SHARD CONTEXT WORDS", "hera", "9b8a7c6d", "claude"];
 
 // The browser, as a test writes it. `calls` is every call the model made of
-// it but `permission()` and `looking()`, in order, a closing only where it
-// closed something; `asked` counts every closing asked for. `shown` is what
-// stands raised: a card raised under a tag takes the place of the one
-// before it under that tag, as a browser has it.
+// it but `permission()`, `looking()` and `closeTagged()`, in order, a
+// closing only where it closed something; `asked` counts every closing asked
+// for. `shown` is what stands raised: a card raised under a tag takes the
+// place of the one before it under that tag, as a browser has it. `pushed`
+// is the tags of the cards a push drew, which the page never raised; and
+// `tagged` each set of tags `closeTagged` was asked to close, sorted, which
+// closes what stands under them of both.
 class FakeHere implements HerePort {
   readonly calls: string[] = [];
   readonly shown = new Map<string, HereCard>();
+  readonly pushed = new Set<string>();
+  readonly tagged: string[][] = [];
   asked = 0;
+  // What `closeTagged` rejects or throws with, where a test says.
+  failTagged: "reject" | "throw" | null = null;
   // Every card raised, in order, whatever was closed since.
   readonly raised: HereCard[] = [];
   supported = true;
@@ -107,6 +114,17 @@ class FakeHere implements HerePort {
     const closed = [...this.shown.entries()].filter(([tag, card]) => gone(tag, this.wordless ? null : { title: card.title, body: card.body })).map(([tag]) => tag);
     for (const tag of closed) this.shown.delete(tag);
     if (closed.length > 0) this.calls.push("close " + closed.join(","));
+    return Promise.resolve();
+  }
+
+  closeTagged(tags: ReadonlySet<string>): Promise<void> {
+    this.tagged.push([...tags].sort());
+    if (this.failTagged === "throw") throw new Error("no list");
+    if (this.failTagged === "reject") return Promise.reject(new Error("no list"));
+    for (const tag of tags) {
+      this.shown.delete(tag);
+      this.pushed.delete(tag);
+    }
     return Promise.resolve();
   }
 
@@ -844,6 +862,114 @@ describe("what raises a notification, and what takes it away (J224)", () => {
   });
 });
 
+// J261 (John, 2026-12-21: "I do not ever want to receive notifications that an answer has been submitted"; CC-232's second round):
+// hera sends nothing when an item closes well, and a page that sees it close takes the item's card away, whoever raised it, a push's
+// card or the page's own; a close that failed keeps hera's line of how it failed. `pushed` is the cards a push drew in the browser.
+const CLOSED_AT = formatWireTime(T0 + 60_000), EARLIER = formatWireTime(T0);
+const why = (code: string, text: string = code): Reason => ({ code, text, at: CLOSED_AT });
+// His answer from the app, whose receipt is `state`, stamped `at`.
+const his = (state: string, code: string | null, text: string, at: string | null = CLOSED_AT): Answer => ({ answer_id: "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10",
+  by: "app", device_id: "7c1e2b9a40d3", via: null, path: "screen", choice: "1", choices: null, condition: null, text: null, given_at: EARLIER, hold_id: null,
+  due_at: null, receipt: { state, code, text, at }, decision: null });
+// `other(n)` out of the stream in `state`, for `reason`, holding `answer`, a later snapshot than the row's.
+const closedAs = (n: number, state: string, reason: Reason | null, answer: Answer | null = null): Item =>
+  other(n, { seq: 3000 + n, rev: 2, stream: null, state, reason, answer });
+const wentWell = (n: number): Item => closedAs(n, "answered", why("answered", "Answered 1 \u00b7 4 s"));
+const failed = (n: number): Item => closedAs(n, "refused", why("refused", "Changed or answered at the terminal; nothing sent"));
+
+describe("the card of an item that closed well is taken away (J261)", () => {
+  it("whichClosesWentWellIsHerasOwnJudgment", () => {
+    const well: [string, string][] = [["answered", "answered"], ["answered", "answered_text"], ["answered", "answered_chat"], ["resolved_elsewhere", "answered_in_pane"],
+      ["resolved_elsewhere", "resolved_in_session"], ["resolved_elsewhere", "question_gone"], ["resolved_elsewhere", "superseded"], ["resolved_elsewhere", "session_ended"],
+      ["resolved_elsewhere", "dropped"], ["answered_on_discord", "answered_on_discord"], ["defaulted", "default_applied"], ["policy", "policy"], ["marked_read", "marked_read"],
+      ["marked_read", "noise"], ["done_for_now", "done_for_now"], ["cleared", "cleared"]];
+    for (const [state, code] of well) expect(closedWell(closedAs(1, state, why(code))), code).toBe(true);
+    // A close that failed: his answer refused, a goal draft's Confirm refused, and any close that carries a reason of failure.
+    const failing: [string, string][] = [["refused", "refused"], ["resolved_elsewhere", "not_done"], ["resolved_elsewhere", "uncertain"], ["resolved_elsewhere", "not_applied"],
+      ["resolved_elsewhere", "not_sent_restart"], ["resolved_elsewhere", "not_delivered"]];
+    for (const [state, code] of failing) expect(closedWell(closedAs(1, state, why(code))), code).toBe(false);
+    // One that left his own answer unsent at its own moment, Not sent by the dialog's timer or uncertain by a row that went elsewhere, failed.
+    expect(closedWell(closedAs(1, "resolved_elsewhere", why("question_gone"), his("refused", "not_sent", "Not sent")))).toBe(false);
+    expect(closedWell(closedAs(1, "resolved_elsewhere", why("question_gone"), his("uncertain", null, "Uncertain: check the session")))).toBe(false);
+    // A receipt of an earlier moment is not the close's, and one that went, or holds no time, says no failure of it.
+    expect(closedWell(closedAs(1, "resolved_elsewhere", why("answered_in_pane"), his("refused", "not_sent", "Not sent", EARLIER)))).toBe(true);
+    expect(closedWell(closedAs(1, "answered", why("answered"), his("recorded", null, "Recorded")))).toBe(true);
+    expect(closedWell(closedAs(1, "resolved_elsewhere", why("question_gone"), his("refused", "not_sent", "Not sent", null)))).toBe(true);
+    // No close: an item in the stream, whatever its state and reason, and one out of it whose answer is on its way or held.
+    expect(closedWell(other(1, { state: "answered", reason: why("answered") }))).toBe(false);
+    expect(closedWell(other(1, { state: "uncertain", reason: why("uncertain") }))).toBe(false);
+    for (const state of ["sending", "held", "awaiting_confirmation", "undelivered"]) expect(closedWell(closedAs(1, state, null)), state).toBe(false);
+  });
+
+  it("aCloseThatWentWellTakesItsCardAwayWhoeverRaisedItOnceTheChangeThatBroughtItIsWhole", async () => {
+    const { model, port, faults } = drawn();
+    for (const n of [1, 2, 3]) port.pushed.add(other(n).tag);
+    port.shown.set(other(1).tag, hereCard(other(1)));
+    // One change: the first closes well, the second fails, and the third closes well and comes back in the same change.
+    model.seen(wentWell(1));
+    model.seen(failed(2));
+    model.seen(closedAs(3, "resolved_elsewhere", why("answered_in_pane", "Answered at the terminal")));
+    model.seen(other(3, { seq: 3100, rev: 3 }));
+    expect(port.tagged).toEqual([]);
+    await settle();
+    expect([port.tagged, [...port.pushed], port.tags, port.calls, faults]).toEqual([[[other(1).tag]], [other(2).tag, other(3).tag], [], [], []]);
+    // An item in the stream, and one that failed, ask nothing; two that close well in one change are asked for together.
+    model.seen(other(4));
+    model.seen(failed(5));
+    await settle();
+    expect(port.tagged).toHaveLength(1);
+    model.seen(wentWell(6));
+    model.seen(closedAs(7, "marked_read", why("marked_read", "Marked read")));
+    await settle();
+    expect(port.tagged.at(-1)).toEqual([other(6).tag, other(7).tag].sort());
+    // A model that was closed takes nothing away.
+    model.close();
+    model.seen(wentWell(8));
+    await settle();
+    expect(port.tagged).toHaveLength(2);
+  });
+
+  it("whatClosesWhileHeraIsNotHeardIsTakenAwayWhenSheIsHeardAndWhateverTheSwitchSays", async () => {
+    // The switch off, as in a browser whose cards are web push's (J238).
+    const { model, port } = alone(new FakeHere(), false);
+    model.listed([sample(POLL)], []);
+    port.pushed.add(other(1).tag).add(other(2).tag);
+    model.seen(wentWell(1));
+    await settle();
+    expect(port.tagged).toEqual([]);
+    model.heard(true);
+    await settle();
+    expect([port.tagged, [...port.pushed]]).toEqual([[[other(1).tag]], [other(2).tag]]);
+    // Heard no more: a close waits; and an item that came back before she is heard again keeps its card.
+    model.heard(false);
+    model.seen(wentWell(2));
+    model.seen(other(2, { seq: 3100, rev: 3 }));
+    model.seen(wentWell(9));
+    await settle();
+    expect(port.tagged).toHaveLength(1);
+    model.heard(true);
+    await settle();
+    expect([port.tagged, [...port.pushed]]).toEqual([[[other(1).tag], [other(9).tag]], [other(2).tag]]);
+  });
+
+  it("whatFailsInTakingAwayIsDroppedAndToldToNobody", async () => {
+    for (const fail of ["reject", "throw"] as const) {
+      const port = new FakeHere();
+      const { model, faults } = drawn([sample(POLL)], port);
+      port.failTagged = fail;
+      port.pushed.add(other(1).tag);
+      model.seen(wentWell(1));
+      await settle();
+      expect([port.tagged, [...port.pushed], faults], fail).toEqual([[[other(1).tag]], [other(1).tag], []]);
+      // The next close is asked for all the same.
+      port.failTagged = null;
+      model.seen(wentWell(1));
+      await settle();
+      expect([port.tagged.length, [...port.pushed], faults], fail).toEqual([2, [], []]);
+    }
+  });
+});
+
 // The audit of 2026-12-16, finding 5: a question of the locks that is rejected was dropped. The page still raises, as one that knows of
 // no other page, and the rejection is told as a fault, once for each question.
 // J238 (John, 2026-12-17: "It sounds like it should either be neither selected or one selected, but never both"): while the browser holds a
@@ -1303,6 +1429,26 @@ describe("the session raises them of its own list (J224)", () => {
     expect(port.tags).toEqual([]);
   });
 
+  // J261 (CC-232's second round): a shown page takes away the card of an item it sees close well, a push's card as well as its own,
+  // whatever its switch says: here it is off, as in a browser whose cards are web push's. A close that failed keeps its card.
+  it("aShownPageTakesAwayTheCardOfAnItemItSeesCloseWellAndKeepsOneThatFailed", async () => {
+    const port = new FakeHere();
+    const b = await bench({ here: port });
+    await live(b);
+    // The sync as the page opens: stream-basic's one sample that closed well, answered, has its card taken away with it.
+    const closedInBasic = STREAM.filter(closedWell).map((item) => item.tag);
+    expect(closedInBasic).toHaveLength(1);
+    await b.session.changed(page(STREAM));
+    await settle();
+    expect(port.tagged).toEqual([closedInBasic]);
+    for (const n of [1, 2]) port.pushed.add(other(n).tag);
+    await b.session.changed(frame(other(1), other(2)));
+    await settle();
+    await b.session.changed(frame(wentWell(1), failed(2)));
+    await settle();
+    expect([b.session.notify?.view.get(), port.tagged.slice(1), [...port.pushed], port.calls, b.faults]).toEqual(["off", [[other(1).tag]], [other(2).tag], [], []]);
+  });
+
   it("theSwitchIsOneBooleanOfThisBrowsersSettingsAndASecondTabReadsIt", async () => {
     const port = new FakeHere(), channel = new TestChannel();
     port.state = "default";
@@ -1410,6 +1556,26 @@ describe("a hidden page's peeked items raise and close its notifications (J224)"
     await settle();
     expect(port.raised.map((card) => card.tag)).toEqual([other(1).tag, other(2).tag, POLL_TAG]);
     expect(port.tags).toEqual([other(2).tag, POLL_TAG]);
+  });
+
+  // J261 (CC-232's second round): what a hidden page's listener brings closed well has its card taken away, once the listener hears hera.
+  it("aHiddenPageTakesAwayTheCardOfAnItemItsListenerBringsClosedWell", async () => {
+    const port = new FakeHere();
+    const b = await hidden(port);
+    const before = port.tagged.length;                      // what its shown page took away, of stream-basic's sync
+    port.pushed.add(POLL_TAG).add(other(2).tag);
+    // In the replay of the listener's first stream: it waits until hera is heard.
+    b.session.peek(sample(POLL, { seq: 5000, rev: 2, stream: null, state: "resolved_elsewhere", reason: why("answered_in_pane", "Answered at the terminal") }));
+    await settle();
+    expect(port.tagged.slice(before)).toEqual([]);
+    b.session.peekHeard(true);
+    await settle();
+    expect([port.tagged.slice(before), [...port.pushed]]).toEqual([[[POLL_TAG]], [other(2).tag]]);
+    // Heard, at once; a close that failed keeps its card.
+    b.session.peek(failed(2));
+    b.session.peek(wentWell(3));
+    await settle();
+    expect([port.tagged.slice(before), [...port.pushed], b.faults]).toEqual([[[POLL_TAG], [other(3).tag]], [other(2).tag], []]);
   });
 
   // Condition 2: a Positron item that arrives while hidden. Its row is known and its notification is the fixed one; nothing the page keeps
