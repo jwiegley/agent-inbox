@@ -254,13 +254,6 @@ class Reading:
     # over results with no calls before them, which reads `none` and may hide a call that pi-warden held. A
     # longer tail would say more (`_read`, STEP_MOST). No part of what a reading is compared by.
     short: bool = dataclasses.field(default=False, compare=False)
-    # A Pi record's alone, with the state `pending`: an earlier call of the pending call's own message has no result
-    # yet. Pi runs a message's calls one after another, so the pending call's tool has not begun: no box of it
-    # stands, and no opening of Pi's question bridge can be written for it before it does (`_judged`;
-    # `PiNative._held_once`, and `PiNative._screened` where the bridge's enrollment is read; CC-230). A reading that
-    # an opening makes its owner's question (`questionbridge.markers`) keeps the flag of the call it puts aside, and
-    # no hold reads it while an opening stands. No part of what a reading is compared by.
-    behind: bool = dataclasses.field(default=False, compare=False)
     # A Codex record's alone: the directory of its newest turn, as that turn's own line of the record names it
     # (`readers.codexnative.Turn.where`), None where the lines read hold none. No part of what a reading is
     # compared by.
@@ -284,8 +277,9 @@ _HOST_CAUSES = ("remote-failed", "remote-timeout", "no-destination")
 HELD = "held-"
 RECORD_ELSEWHERE = "record_elsewhere"
 # The causes of an `unknown` reading that are a screen's, the record itself having been read (C8.20, C8.23): a
-# session so read is none of Health's sessions whose record cannot be read.
-_SCREEN_CAUSES = ("screen-unread", "screen-unfit", "screen-unwitnessed", "screen-once")
+# session so read is none of Health's sessions whose record cannot be read. So too a call held for Pi's question
+# bridge, AWAITING_BROKER, whose record was read (CC-237).
+_SCREEN_CAUSES = ("screen-unread", "screen-unfit", "screen-unwitnessed", "screen-once", AWAITING_BROKER)
 # C10.1, C8.23: a Pi session whose record shows a goal draft pending and whose dialog no look has read for this
 # long is one of Health's unread sessions, under a cause of its own: it waits for John, and no item says so.
 DIALOG_UNREAD_AFTER_S = 60.0
@@ -469,8 +463,10 @@ def _judged(lines: list[bytes] | list[str], whole: bool, told: tuple, draft: tup
     longer than LINE_MOST whose first bytes do not say its type) hold something unknown, which may have been a
     question or its answer: after such a line the state is unknown again until the next assistant's or user's
     message. A long line of any other type is passed over (`_apart`; CC-157). The reading is `unknown` where the state is; else `pending`
-    with the first call of the newest assistant's message that is not answered, and whether an earlier call of that
-    message has no result yet (`Reading.behind`); else `none`.
+    with the first call of the newest assistant's message that is not answered, where no earlier call of that
+    message waits for its result; else `none`. Pi runs a message's calls one after another, so only the first
+    call that waits can have begun, and stand in a dialog or a box: a call behind it is no question yet, and the
+    reading is made as where none is pending, with that first call alone waiting (CC-237).
 
     And where no call is pending, `pending` with the call that pi-warden held and the agent then asked the user
     about, its turn ended and no message of the user's since (`readers.wardenheld`): no dialog is open for it, and
@@ -519,13 +515,13 @@ def _judged(lines: list[bytes] | list[str], whole: bool, told: tuple, draft: tup
         return Reading("unknown", None, cause, short=cause == "no-message")
     # A goal call stands only while its own draft is the newest and open still
     pending = {call_id: asked for call_id, asked in pending.items() if drafts.get(call_id, draft) == draft}
+    waiting = turn.waiting()
     if pending:
         first = next(iter(pending.values()))
-        # Behind an earlier call of its message with no result yet: its tool has not begun (`Reading.behind`)
-        unanswered = [call_id for call_id, _, _ in turn.waiting()]
-        return Reading("pending", first, behind=first.call_id in unanswered[1:])
-    waiting = turn.waiting()
-    if undrafted:  # with its calls: no question is read, and a dialog may stand all the same
+        if first.call_id not in [call_id for call_id, _, _ in waiting[1:]]:
+            return Reading("pending", first)
+        waiting = waiting[:1]  # it waits behind an earlier call of its message: its tool has not begun
+    if undrafted.difference(pending):  # with its calls: no question is read, and a dialog may stand all the same
         return Reading("unknown", None, DRAFT_UNREAD, waiting=waiting, waiting_at=turn.called_at())
     held = turn.held()
     if held is not None:
@@ -2388,19 +2384,17 @@ class PiNative:
         terminal while it waits there (CC-230).
 
         And an `ask_user` call with no opening, on a host that takes bridge questions, is held (`_held_once`):
-        `unknown`, `awaiting-broker`, at every read while it waits behind an earlier call of its own message, and
-        then at its first sight; and so is a goal draft at the first look that reads its dialog whole. Where the
-        record's tail holds the bridge's enrollment, as in a session's first turns, the bridge's branch reads such an
-        `ask_user` call, and holds it the same while it waits behind an earlier call: `questionbridge.route` counts
-        each read of a call with no opening, and fixes the call to the terminal at the second. Its first sight after
-        is the route's own reserved read."""
+        `unknown`, `awaiting-broker`, at its first sight; and so is a goal draft at the first look that reads its
+        dialog whole. Where the record's tail holds the bridge's enrollment, as in a session's first turns, the
+        bridge's branch reads such an `ask_user` call: `questionbridge.route` counts each read of a call with no
+        opening, and fixes the call to the terminal at the second. Its first sight is the route's own reserved
+        read. A call behind an earlier call of its own message reads `none` (`_judged`), and none of these reads
+        it."""
         from agent_inbox.readers import claudenative, menuscreen, wardenscreen  # which import this module
         if session.tool == "pi" and (reading.opening or reading.enrollment) and isinstance(reading.asked, Asked):
             from agent_inbox import questionbridge
             self._scripted.pop(session.id, None)
             self._warden_soon.pop(session.id, None)
-            if reading.behind and not reading.opening and session.host in getattr(self._ctx, "question_hosts", ()):
-                return unknown(AWAITING_BROKER)  # its tool has not begun: no read of its route is counted yet
             ok, destination = self._pane(session)
             return await questionbridge.observe(self._ctx, session, reading, ok, destination)
         if session.tool == "pi":  # a call with no result yet may be one that pi-warden holds in its dialog
@@ -2453,28 +2447,21 @@ class PiNative:
         begins, and a read between the two would show the call as no bridge's: its own item made, then closed as
         answered at the terminal once the opening is read, and the call's route fixed by that item to the
         terminal (`questionbridge.route`, legacy). So the reading kept now is `unknown`, which opens nothing and
-        closes nothing:
-
-        - while an earlier call of the call's own message has no result (`Reading.behind`), every read: Pi runs a
-          message's calls one after another, so the call's tool has not begun, and no opening can come yet;
-        - else at the call's first sight, which is noted: the next read shows the opening, and the bridge's item
-          comes; or it shows the call as it was, and the call's own item comes, a read later than it did (on
-          another host, at its host's next round: an early read that finds the record unchanged keeps what was
-          made of it, `_read_remote`).
+        closes nothing, at the call's first sight, which is noted: the next read shows the opening, and the
+        bridge's item comes; or it shows the call as it was, and the call's own item comes, a read later than it
+        did (on another host, at its host's next round: an early read that finds the record unchanged keeps what
+        was made of it, `_read_remote`). A call behind an earlier call of its own message is no pending call here
+        at all (`_judged`).
 
         What a look was kept against (`_scripted`) is let go with it, since a round that finds the file as it was
         screens that before the reading kept here (`refresh_local`), and would not read the call again while the
         file stands as it is.
 
         An `ask_user` call whose record's tail holds the bridge's enrollment is read by the bridge's branch of
-        `_screened`, and not here: that branch holds it the same while it waits behind another call, and the call's
-        route holds its first sight (`questionbridge.route`, reserved). A goal draft is held here either way: its
-        reading is the bridge's only once its opening stands."""
+        `_screened`, and not here: the call's route holds its first sight (`questionbridge.route`, reserved). A
+        goal draft is held here either way: its reading is the bridge's only once its opening stands."""
         if session.host not in getattr(self._ctx, "question_hosts", ()):
             return False
-        if reading.behind:
-            self._scripted.pop(session.id, None)
-            return True
         if self._unopened.get(session.id) == reading.asked.call_id:
             return False
         self._unopened[session.id] = reading.asked.call_id

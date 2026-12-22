@@ -629,18 +629,19 @@ class PushSender:
         read; nor is an item out of the stream that is no close, as one whose answer is on its way, stamped before it
         came back and went out again between two steps; a row whose item came back into the stream has had its stamp
         taken off; and `tag` is never named, so that a push never names the card that it shows itself. Of those
-        closes' items only what the two judgments read is read, their state, run, reason and answer's receipt,
-        whatever the 30 days of closed items hold."""
+        closes' items only what the two judgments read is read, their state, run, reason and answer's receipt and
+        `by`, whatever the 30 days of closed items hold."""
         rows = self.ctx.db.execute(
             "SELECT newest.tag, items.stream, items.state, json_extract(items.data, '$.reason') AS reason, "
-            "json_extract(items.data, '$.answer.receipt') AS receipt "
+            "json_extract(items.data, '$.answer.receipt') AS receipt, json_extract(items.data, '$.answer.by') AS by "
             "FROM (SELECT tag, item_id, closed_at FROM push_cards WHERE device_id = ? AND tag != ? "
             "AND closed_at IS NOT NULL AND result IN (?, ?) ORDER BY closed_at DESC, tag LIMIT ?) AS newest "
             "JOIN items ON items.id = newest.item_id ORDER BY newest.closed_at DESC, newest.tag",
             (device_id, tag, *_CARD_STANDS, STALE_MOST)).fetchall()
         closes = [(row["tag"], {"stream": row["stream"], "state": row["state"],
                                 "reason": None if row["reason"] is None else json.loads(row["reason"]),
-                                "answer": None if row["receipt"] is None else {"receipt": json.loads(row["receipt"])}})
+                                "answer": None if row["receipt"] is None else {"receipt": json.loads(row["receipt"]),
+                                                                               "by": row["by"]}})
                   for row in rows]
         return [stale for stale, close in closes if policy.closed(close) and not policy.failed(close)]
 

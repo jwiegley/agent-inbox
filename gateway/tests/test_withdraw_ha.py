@@ -139,6 +139,54 @@ def test_a_close_that_left_his_own_answer_unsent_sends_the_receipts_line_then_th
     assert len(posts) == 3                                                  # once
 
 
+def test_the_gateways_own_answer_left_unsent_by_a_close_at_the_terminal_says_nothing_of_his(tmp_path):
+    # CC-237: he answered at the terminal, and Auto-approve took the question before the reader saw it, found the
+    # call gone and closed it `Answered at the terminal`, with a refused receipt on the gateway's OWN answer
+    # (`by` `policy`). That is no answer of his left unsent: the clear alone, as for any close that went well.
+    ctx, posts = ha_ctx(tmp_path)
+    step = partial(ha_step, ctx)
+    item = notified(ctx); ctx.clock.t = CTX_NOW + 50
+    own = holding(item, new_receipt("refused", "changed", "Changed or answered at the terminal; nothing sent",
+                                    ctx.clock.now()))
+    own["answer"].update(by="policy", device_id=None, path=None)
+    ends(ctx, own, "resolved_elsewhere", "answered_in_pane", variant=0)
+    step(); step(30); step(3600)
+    assert [(p["op"], p["tag"]) for p in posts[1:]] == [("clear", item["tag"])]
+
+
+# CC-237: his answer dropped from its hold as its question ended (`dropped`, `resolved`), stamped when the drop was
+# told, at or after the moment at which the close's read began: a close that took his answer with it, failed, where
+# the question went, was superseded or its session ended; never where he, or another answer, settled it (J261), nor
+# where the drop came before the close.
+DROPPED = "Not sent: already answered at the terminal (1)"
+
+
+# Each close: its state, its reason's code and what `lifecycle.close` takes for its text
+CLOSED = {"question_gone": ("resolved_elsewhere", {}), "superseded": ("resolved_elsewhere", {}),
+          "session_ended": ("resolved_elsewhere", {}),
+          "answered_in_pane": ("resolved_elsewhere", {"variant": 1, "key": "1"}),
+          "answered_on_discord": ("answered_on_discord", {}), "answered_text": ("answered", {}),
+          "answered": ("answered", {"key": "1", "secs": 4}), "policy": ("policy", {})}
+
+
+@pytest.mark.parametrize("code, later, said, why", [
+    ("question_gone", 0, True, "resolved"), ("superseded", 2, True, "resolved"), ("session_ended", 0, True, "resolved"),
+    ("answered_in_pane", 0, False, "resolved"), ("answered_on_discord", 0, False, "resolved"),
+    ("answered_text", 0, False, "resolved"), ("answered", 0, False, "resolved"), ("policy", 0, False, "resolved"),
+    ("question_gone", -2, False, "resolved"),                              # dropped before the close: not its
+    ("question_gone", 0, False, "revoked")])                               # a drop for another cause
+def test_his_answer_dropped_as_its_question_ended_is_said_where_the_question_went(tmp_path, code, later, said, why):
+    ctx, posts = ha_ctx(tmp_path)
+    step = partial(ha_step, ctx)
+    item = notified(ctx); ctx.clock.t = CTX_NOW + 50                        # 14:21:00
+    state, args = CLOSED[code]
+    dropped = new_receipt("dropped", why, DROPPED, ctx.clock.now() + later)
+    ends(ctx, holding(item, dropped), state, code, **args)
+    step(); step(30); step(3600)
+    assert [(p["op"], p.get("body")) for p in posts[1:]] == (
+        [("notify", DROPPED), ("clear", None)] if said else [("clear", None)])
+
+
 def test_an_answer_from_the_card_itself_left_unsent_is_said_by_its_outcomes_line_alone(tmp_path):
     # CC-232's third round: the outcome of the card's own answer has its line (`say_outcomes`), so the withdrawal of
     # the close that left it unsent sends the clear alone (`withdrawal_says`), and the phone is told once; an answer

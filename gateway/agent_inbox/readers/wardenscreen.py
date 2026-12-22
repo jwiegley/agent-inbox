@@ -11,7 +11,10 @@ question only where the record shows it with no result AND the screen shows pi-w
 **When the pane is looked at.** Most calls with no result are commands that run, and a look at a remote's pane
 is one more ssh command. So the pane is looked at only once the same calls have stood with no result at two
 readings in a row: the first reading of them says what the record says, `none`, and the next looks. While the
-calls stand, each round looks again, by one command that sends no key (`executors.native.Terminal.look`).
+calls stand, each round looks again, by one command that sends no key (`executors.native.Terminal.look`). Where
+the store holds an item of one of those calls open, or with John's answer to it on its way (`_stands`), as after
+the gateway's restart, the first reading is `unknown`, `screen-unread`, which closes nothing: the look decides
+(CC-237).
 
 **The second reading comes soon, for a session of this host** (the coordinator's ruling of 2026-12-04: a held
 call blocks its session, and its row came a whole round after its dialog). The first reading of such calls
@@ -42,9 +45,10 @@ the calls, by the host's own one command (`readers.pinative.PiNative.refresh_ear
   (`readers.goaldialogs`): a select dialog in their questionnaire's frame, a script's among them, is what
   `readers.selectscreen` makes of it (CC-231).
 - a look that failed, a pane in a mode of tmux's own, no terminal that the gateway may look at: where the
-  reading kept till now was one of these calls' dialog, whose item may stand, `unknown`, `screen-unread`, which
-  closes nothing; else the record's own reading, `none`, as before there was any look: the record does not say
-  that a dialog is there at all. Neither is counted toward Health: a session that merely runs a command is none
+  reading kept till now was one of these calls' dialog, or the store holds an item of one of them open
+  (`_stands`), `unknown`, `screen-unread`, which closes nothing, however many such looks come in a row; else
+  the record's own reading, `none`, as before there was any look: the record does not say that a dialog is there
+  at all. Neither is counted toward Health: a session that merely runs a command is none
   that waits on him.
 
 The log has one line when a session's waiting calls are first not seen as a question for a cause,
@@ -85,6 +89,7 @@ async def screened(reader: "PiNative", session: Session, reading: "Reading") -> 
     """The reading to keep for `session`, a Pi session, in place of `reading`, its record's own, where that
     shows calls with no result (the module's docstring); None for any other reading, which the reader goes on
     with as before."""
+    from agent_inbox.readers.pinative import unknown  # which imports this module inside a function
     ids = _waiting(reading)
     reader._warden_soon.pop(session.id, None)  # this reading takes the place of whatever a timer would read
     if not ids:
@@ -96,9 +101,26 @@ async def screened(reader: "PiNative", session: Session, reading: "Reading") -> 
         _seen(reader, session, CONFIRM_CALL + ",".join(ids), None, _UNSEEN)
         if session.host == HERA:  # and this host's session is read again soon, not a round later
             reader._warden_soon[session.id] = asyncio.get_running_loop().create_task(_again(reader, session, ids))
-        return reading
+        return unknown("screen-unread") if _stands(reader, session, ids) else reading
     found, cause = await _look(reader, session, reading, _on_screen, _LOOK_FAILED)
     return _kept(reader, session, reading, ids, found, cause)
+
+
+def _stands(reader: "PiNative", session: Session, ids: tuple[str, ...], head: str = CONFIRM_CALL) -> bool:
+    """Whether the store holds open, or with its answer on its way, an item of `session` that is of one of the
+    waiting calls `ids` (CC-237): pi-warden's dialog's, under `head`, or Codex's under its own; one of pi-goal-x's
+    two; or a select dialog's. What a reader has not seen, after its start or for want of a look, closes none."""
+    from agent_inbox.store import open_items  # which imports the reader's module
+    db = getattr(getattr(reader, "_ctx", None), "db", None)
+    if db is None:
+        return False
+    for item in open_items(db):
+        call = item["native"].get("tool_use_id")
+        if item["asker"]["session_id"] == session.id and isinstance(call, str) and any(
+                call == head + call_id or goaldialogs.call_of(call) == call_id
+                or selectscreen._of_call(call, call_id) for call_id in ids):
+            return True
+    return False
 
 
 def _waiting(reading: "Reading") -> tuple[str, ...]:
@@ -171,7 +193,7 @@ def _kept(reader: "PiNative", session: Session, reading: "Reading", ids: tuple[s
             (isinstance(kept.asked, WardenAsked) and kept.asked.call_id in {CONFIRM_CALL + call_id for call_id in ids})
             or goaldialogs.call_of(getattr(kept.asked, "call_id", "")) in ids  # or one of pi-goal-x's two
             or selectscreen.call_of(getattr(kept.asked, "call_id", "")) in ids)  # or a select dialog's (CC-231)
-        return found if stood else reading
+        return found if stood or _stands(reader, session, ids) else reading
     return found if isinstance(found, Reading) else reading
 
 

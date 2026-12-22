@@ -914,6 +914,37 @@ describe("the card of an item that closed well is taken away (J261)", () => {
     for (const state of ["sending", "held", "awaiting_confirmation", "undelivered"]) expect(closedWell(closedAs(1, state, null)), state).toBe(false);
   });
 
+  it("anAnswerOfTheGatewaysOwnLeftUnsentIsNoAnswerOfHis", () => {
+    // CC-237: he answered at the terminal, and Auto-approve, taking the question before the reader saw it, found the call gone: the
+    // close, Answered at the terminal, refused the gateway's own answer (`by` `policy`), which is none of his. hera's judgment too.
+    const own = (state: string, code: string | null, text: string): Answer => ({ ...his(state, code, text), by: "policy", device_id: null, path: null });
+    expect(closedWell(closedAs(1, "resolved_elsewhere", why("answered_in_pane"), own("refused", "changed", "Changed or answered at the terminal; nothing sent")))).toBe(true);
+    expect(closedWell(closedAs(1, "resolved_elsewhere", why("question_gone"), own("uncertain", null, "Uncertain: check the session")))).toBe(true);
+    expect(closedWell(closedAs(1, "resolved_elsewhere", why("answered_in_pane"), his("refused", "changed", "Changed or answered at the terminal; nothing sent")))).toBe(false);
+    // And an answer from Home Assistant's card, `by` `ha`, is his.
+    const card = (state: string, code: string | null, text: string): Answer => ({ ...his(state, code, text), by: "ha", device_id: null, via: "iphone", path: "notification" });
+    expect(closedWell(closedAs(1, "resolved_elsewhere", why("question_gone"), card("refused", "not_sent", "Not sent")))).toBe(false);
+  });
+
+  it("hisAnswerDroppedAsItsQuestionWentIsAnAnswerLeftUnsent", () => {
+    // CC-237: his answer dropped from its hold as its question ended (`dropped`, `resolved`), stamped when the drop was told, at or
+    // after the moment at which the close's read began: a close that failed where the question went, was superseded or its session
+    // ended; never where he or another answer settled it (J261), nor where the drop came before the close. hera's judgment too.
+    const LATER = formatWireTime(T0 + 62_000);
+    const dropped = (at: string | null, code = "resolved") => his("dropped", code, "Not sent: already answered at the terminal (1)", at);
+    for (const code of ["question_gone", "superseded", "session_ended"]) {
+      expect(closedWell(closedAs(1, "resolved_elsewhere", why(code), dropped(CLOSED_AT))), code).toBe(false);
+      expect(closedWell(closedAs(1, "resolved_elsewhere", why(code), dropped(LATER))), code).toBe(false);
+    }
+    const settled: [string, string][] = [["resolved_elsewhere", "answered_in_pane"], ["answered_on_discord", "answered_on_discord"], ["answered", "answered_text"],
+      ["answered", "answered"], ["policy", "policy"]];
+    for (const [state, code] of settled)
+      expect(closedWell(closedAs(1, state, why(code), dropped(LATER))), code).toBe(true);
+    expect(closedWell(closedAs(1, "resolved_elsewhere", why("question_gone"), dropped(EARLIER)))).toBe(true);
+    expect(closedWell(closedAs(1, "resolved_elsewhere", why("question_gone"), dropped(null)))).toBe(true);
+    expect(closedWell(closedAs(1, "resolved_elsewhere", why("question_gone"), dropped(LATER, "revoked")))).toBe(true);
+  });
+
   // The words of the confirmed end are hera's own: her receipt's line of `review_finished` with REVIEW_FINISHED's `confirmed`.
   it("theWordsOfAReviewConfirmedAtTheTerminalAreHerasOwn", () => {
     const vocabulary = readText(repoRoot + "/gateway/agent_inbox/vocab.py");

@@ -142,9 +142,11 @@ def test_only_ask_user_calls_count_and_the_first_unanswered_one_of_the_turn_is_g
     bash = {"type": "toolCall", "id": "call_0", "name": "bash", "arguments": {"command": "ls"}}
     assert judged(assistant(bash)) == pinative.NONE
     two = assistant(bash, ask("call_1"), ask("call_2", question="Second?"))
-    assert judged(two).asked.call_id == "call_1"
-    assert judged(two, result("call_1")).asked.call_id == "call_2"
-    assert judged(two, result("call_1"), result("call_2")) == pinative.NONE
+    behind = judged(two)                      # Pi runs them in turn: the first has not begun while `ls` runs
+    assert behind == pinative.NONE and [call_id for call_id, _, _ in behind.waiting] == ["call_0"]
+    assert judged(two, result("call_0")).asked.call_id == "call_1"
+    assert judged(two, result("call_0"), result("call_1")).asked.call_id == "call_2"
+    assert judged(two, result("call_0"), result("call_1"), result("call_2")) == pinative.NONE
     nameless = {"type": "toolCall", "id": "", "name": "ask_user", "arguments": {}}
     assert judged(assistant(nameless, {"type": "toolCall", "name": "ask_user"}, "text", None)) == pinative.NONE
 

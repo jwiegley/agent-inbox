@@ -62,7 +62,7 @@ def test_a_goal_call_in_a_tail_that_holds_no_entry_of_any_draft_is_unknown_and_n
     # Another question of the same message stands before it
     both = judge(lines(assistant(ask_user(), propose())), whole=False)
     assert both.state == "pending" and both.asked.call_id == "call_1"
-    assert judge(lines(assistant(propose(), ask_user())), whole=False).state == "pending"
+    assert judge(lines(assistant(propose(), ask_user())), whole=False) == UNREAD   # behind the goal call: not begun
     # And a second goal call of the message is as unknown as the first, until each has its result
     two = [assistant(propose(), propose("call_b")), said(CALL, "anything")]
     assert judge(lines(*two), whole=False) == UNREAD

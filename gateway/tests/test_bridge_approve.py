@@ -21,6 +21,7 @@ from agent_inbox.executors import ownsubmit
 from agent_inbox.executors.ownsubmit import APPROVE_OP, approve_only
 from agent_inbox.limits import make_kill_switch
 from agent_inbox.pairing import revoke_device
+from agent_inbox.readers.catalog import HostState
 from agent_inbox.receipts import GATEWAY_DEVICE, new_receipt
 from agent_inbox.shape import piask
 from agent_inbox.store import get_item, put_item, txn
@@ -601,3 +602,60 @@ def test_auto_approve_turned_off_while_the_bridge_is_asked_leaves_a_goal_drafts_
     meanwhile(monkeypatch, at, lambda: switch(ctx, False))
     taken_and_carried(ctx, item)
     nothing_reserved_or_submitted(ctx, pane, item, caplog)
+
+
+# An answer whose proof the record had not yet when the executor stopped looking for it (CC-237).
+
+def held_back(ctx, pane):
+    """The bridge's broker as it is, over a record that shows nothing of what its submit brought until the function
+    returned is called: Pi took the answer, and its result came after the executor's last look."""
+    submit, kept = ctx.run, []
+
+    async def slow(argv, **more):
+        before = len(pane.entries)
+        got = await submit(argv, **more)
+        kept.extend(pane.entries[before:])
+        del pane.entries[before:]
+        return got
+    ctx.run = slow
+    return lambda: pane.entries.extend(kept)
+
+
+LATE = {"ask_user": APPROVAL, "propose_goal_draft": GOAL_DRAFT, "set_goal_tasks": TASK_LIST}
+
+
+@pytest.mark.parametrize("by", ["policy", "app"])
+@pytest.mark.parametrize("owner", LATE)
+def test_an_answer_left_uncertain_is_settled_by_the_proof_that_comes_late_whoever_gave_it(tmp_path, owner, by):
+    ctx, pane = bridged(tmp_path, owner, LATE[owner])
+    show = held_back(ctx, pane)
+    switch(ctx, by == "policy")
+    tick(ctx)
+    ctx.device = enrol(ctx)
+    if by == "app":
+        tap(ctx, get_item(ctx.db, item_id(pane)), "1")
+    item = get_item(ctx.db, item_id(pane))
+    assert (item["state"], item["stream"], item["answer"]["by"]) == ("uncertain", "blocking", by)
+    run(executor.reconcile(ctx))
+    assert get_item(ctx.db, item["id"])["state"] == "uncertain"                # no proof yet: it stands as it was said
+    show()
+    run(executor.reconcile(ctx))
+    item = get_item(ctx.db, item["id"])
+    assert (item["state"], item["stream"], item["answer"]["receipt"]["state"]) == ("answered", None, "recorded")
+    assert item["reason"]["text"].startswith("Auto-approved 1" if by == "policy" else "Answered 1")
+    assert len(pane.submitted) == 1                                            # read alone: nothing is sent again
+
+
+@pytest.mark.parametrize("age, settled", [(86400 - 60, True), (86400 + 60, False)], ids=["inside", "past"])
+def test_an_answer_left_uncertain_more_than_a_day_ago_is_looked_for_no_more(tmp_path, age, settled):
+    """Just inside the day the late proof settles it; past the day it is looked for no more. The hosts' listing is
+    the clock's own after the move, so that neither is left alone for a listing gone stale."""
+    ctx, pane = bridged(tmp_path, "ask_user", APPROVAL)
+    show = held_back(ctx, pane)
+    switch(ctx, True)
+    tick(ctx)
+    show()
+    ctx.clock.advance(age)
+    ctx.catalog.hosts = lambda: {host: HostState(True, 0.0, ctx.clock.now()) for host in ("hera", "clio")}
+    run(executor.reconcile(ctx))
+    assert get_item(ctx.db, item_id(pane))["state"] == ("answered" if settled else "uncertain")

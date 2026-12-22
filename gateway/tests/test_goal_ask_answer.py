@@ -13,6 +13,7 @@ from agent_inbox import settings
 from agent_inbox.engine import Engine
 from agent_inbox.executors import native, nativegoalask, ownsubmit
 from agent_inbox.executors.native import key_argv, look_argv, target_of
+from agent_inbox.lifecycle import close
 from agent_inbox.readers.goaldialogs import PAGE_CALL, QUEST_CALL, TASKS_CALL
 from agent_inbox.readers.pinative import PiNative
 from agent_inbox.shape import goalask
@@ -154,6 +155,40 @@ def test_a_dialog_seen_gone_with_no_result_yet_is_sent_and_one_that_stands_is_un
     pane.on_key = lambda key: key == "Enter"                                   # Enter is not taken
     answer(ctx, item, "2")
     assert pane.keys == ["Enter"] and receipt(ctx)["state"] == "uncertain"
+
+
+def test_a_question_that_a_tap_found_answered_at_the_terminal_does_not_come_back_of_an_older_reading(tmp_path):
+    # CC-237: the reader reads another host's sessions every 30 s. John answers there, and then taps the item: his tap
+    # finds the call answered and closes the item, and the engine's next ticks still hold the reading from before.
+    ctx, pane, item = made(tmp_path, quest("q1"), ONE_KEYS, "one-open", far=True)
+    pane.at = None
+    pane.entries.append(ran("q1", "goal_questionnaire", ONE_ANSWERS.format(answer="Both stores")))
+    pane.save()
+    ctx.clock.advance(12)
+    answer(ctx, item, "2")
+    assert pane.keys == [] and state(ctx, ONE_ID) == ("resolved_elsewhere", None, "answered_in_pane")
+    for _ in range(3):
+        run(ctx.engine.tick())
+        assert state(ctx, ONE_ID) == ("resolved_elsewhere", None, "answered_in_pane")
+    read(ctx, True)
+    run(ctx.engine.tick())
+    assert state(ctx, ONE_ID)[0] == "resolved_elsewhere"
+
+
+def test_a_question_superseded_does_not_come_back_of_an_older_reading_but_of_a_later_one(tmp_path):
+    # CC-237: the rule of the test above holds for the other close that an item comes back from, `superseded`: the
+    # reading held from before the close shows the call pending, and brings nothing back; a read after it does.
+    ctx, pane, item = made(tmp_path, quest("q1"), ONE_KEYS, "one-open", far=True)
+    ctx.clock.advance(12)
+    with txn(ctx.db):
+        put_item(ctx.db, close(get_item(ctx.db, ONE_ID), "resolved_elsewhere", "superseded", ctx.clock.now(),
+                               ctx.cfg.tz), ctx.clock.now(), ctx.tag_key)
+    for _ in range(3):
+        run(ctx.engine.tick())
+        assert state(ctx, ONE_ID) == ("resolved_elsewhere", None, "superseded")
+    read(ctx, True)
+    run(ctx.engine.tick())
+    assert state(ctx, ONE_ID) == ("open", "blocking", None)
 
 
 def test_a_call_answered_at_the_terminal_meanwhile_takes_no_key(tmp_path):
@@ -395,6 +430,69 @@ def test_a_review_whose_result_lacks_an_answer_is_uncertain():
     assert nativegoalask.review_outcome(answers, whole + "\n\n---\n\n**Q:** d\n**A:** more", True)[0] \
         == native._UNCERTAIN                                                   # a fourth answer that no review showed
     assert nativegoalask.review_outcome(answers[:2], whole, True)[0] == native._UNCERTAIN
+
+
+# An option as a goal's draft words one, longer than the pane is wide, and the review's line of it, which pi-goal-x
+# cuts to the pane's width and ends with an ellipsis (`questionnaire/render.ts`, `add`; CC-237): of the four reviews
+# that hera had submitted by 2026-12-21, each with such a line read `uncertain`, though the result gave every answer.
+LONG = "Keep both stores and make the archive store the only one that is indexed, so that nothing written before the " \
+       "move is lost and the index stays small"
+
+
+def cut(answer, number, width=120):
+    """The review's line of the question `number`, `answer` cut to a pane of `width` columns as the dialog cuts it."""
+    line = f" q{number}: {answer}"
+    return line if len(line) <= width else line[:width - 1] + "\u2026"
+
+
+@pytest.mark.parametrize("shown, said, outcome", [
+    (cut(LONG, 1)[5:], LONG, native._ANSWERED),                                # the answer whose beginning it shows
+    (cut(LONG, 1)[5:], "Remove them", native._UNCERTAIN),                      # another answer
+    (cut(LONG, 1)[5:], LONG[:60], native._UNCERTAIN),                          # one that ends before the cut does
+    (cut("(wrote) " + LONG, 1)[5:], LONG, native._ANSWERED),                   # his own words, cut after their mark
+    (LONG[:40], LONG, native._UNCERTAIN),                                      # an answer shown whole is held whole
+    ("Wait for the index\u2026", "Wait for the index\u2026", native._ANSWERED)])  # and one that ends so itself
+def test_an_answer_that_the_review_cut_to_the_panes_width_is_held_to_what_it_shows(shown, said, outcome):
+    result = f"**Q:** a\nOptions: {LONG} / Remove them\n**A:** {said}\n\n---\n\n**Q:** b\n**A:** Both"
+    assert nativegoalask.review_outcome((shown, "Both"), result, True) == (outcome, None)
+
+
+def test_a_context_that_holds_the_rule_between_two_questions_is_no_question_of_its_own():
+    # The result writes each question's context, and a blank line, `---` and a blank line between two questions
+    ruled = "**Q:** a\nFirst part.\n\n---\n\nSecond part.\nOptions: Keep / Remove\n**A:** Keep"
+    assert nativegoalask.quest_outcome("Keep", ruled, True) == (native._ANSWERED, None)
+    assert nativegoalask.quest_outcome("Remove", ruled, True)[0] == native._UNCERTAIN
+    both = ruled + "\n\n---\n\n**Q:** b\n**A:** Both"
+    assert nativegoalask.review_outcome(("Keep", "Both"), both, True) == (native._ANSWERED, None)
+    assert nativegoalask.quest_outcome("Both", both, True)[0] == native._UNCERTAIN         # two answers, not one
+    # And a context that holds a line as the result writes before an answer: each question's answer is its last
+    quoted = ("**Q:** a\nAs it was put:\n**A:** Remove\nOptions: Keep / Remove\n**A:** Keep"
+              "\n\n---\n\n**Q:** b\n**A:** Both")
+    assert nativegoalask.review_outcome(("Keep", "Both"), quoted, True) == (native._ANSWERED, None)
+    assert nativegoalask.review_outcome(("Remove", "Both"), quoted, True)[0] == native._UNCERTAIN
+
+
+def test_a_review_with_an_answer_wider_than_the_pane_is_submitted_and_recorded(tmp_path):
+    many = [*MANY[:2], {**MANY[2], "options": ["Keep them", LONG]}]
+    result = MANY_KEYS["many-submit"]["Enter"].replace("Remove them", LONG)
+
+    def drawn(name, size):
+        return [cut(LONG, 3) if line == " q3: Remove them" else line for line in screen(name, size)]
+    ctx, pane, _ = made(tmp_path, quest("q2", *many), dict(MANY_KEYS, **{"many-submit": {"Enter": result}}),
+                        "many-submit", tick=False, screens=drawn)
+    assert ctx.pinative.readings()[SID][0].asked.answers[2].endswith("\u2026")
+
+    async def go():
+        await ctx.engine.tick()
+        for _ in range(200):
+            if pane.keys:
+                break
+            await asyncio.sleep(0.01)
+        await asyncio.gather(*list(ctx.ha_tasks.values()), return_exceptions=True)
+    run(go())
+    stored = get_item(ctx.db, native_id(SID, QUEST_CALL + "q2#4"))
+    assert pane.keys == ["Enter"] and pane.at is None
+    assert (stored["state"], stored["answer"]["receipt"]["state"]) == ("answered", "recorded")
 
 
 # The task list.

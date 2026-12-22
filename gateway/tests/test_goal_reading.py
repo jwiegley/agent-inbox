@@ -178,7 +178,7 @@ def test_an_ask_user_call_of_the_same_message_keeps_its_place():
     same = judged(header(), drafted(), user(), assistant(ask_user(CALL), propose()))
     assert isinstance(same.asked, pinative.Asked)                     # two calls under one id: the first stands
     behind = judged(header(), drafted(cleared=STARTED), user(), assistant(propose(), ask_user("call_1")))
-    assert behind.asked.call_id == "call_1"                           # a draft that is none hides no question
+    assert behind == NONE and [one[0] for one in behind.waiting] == [CALL]   # its tool has not begun (CC-237)
 
 
 # What came of the call.
