@@ -46,7 +46,8 @@ the calls, by the host's own one command (`readers.pinative.PiNative.refresh_ear
   `readers.selectscreen` makes of it (CC-231).
 - a look that failed, a pane in a mode of tmux's own, no terminal that the gateway may look at: where the
   reading kept till now was one of these calls' dialog, or the store holds an item of one of them open
-  (`_stands`), `unknown`, `screen-unread`, which closes nothing, however many such looks come in a row; else
+  (`_stands`) and the session is not one that died (`_died`), `unknown`, `screen-unread`, which closes nothing,
+  however many such looks come in a row; else
   the record's own reading, `none`, as before there was any look: the record does not say that a dialog is there
   at all. Neither is counted toward Health: a session that merely runs a command is none
   that waits on him.
@@ -193,8 +194,15 @@ def _kept(reader: "PiNative", session: Session, reading: "Reading", ids: tuple[s
             (isinstance(kept.asked, WardenAsked) and kept.asked.call_id in {CONFIRM_CALL + call_id for call_id in ids})
             or goaldialogs.call_of(getattr(kept.asked, "call_id", "")) in ids  # or one of pi-goal-x's two
             or selectscreen.call_of(getattr(kept.asked, "call_id", "")) in ids)  # or a select dialog's (CC-231)
-        return found if stood or _stands(reader, session, ids) else reading
+        return found if stood or (_stands(reader, session, ids) and not _died(session, cause)) else reading
     return found if isinstance(found, Reading) else reading
+
+
+def _died(session: Session, cause: str | None) -> bool:
+    """Whether `session` died, as far as a look can tell: its pane gave no terminal, and agent-deck lists it `error`
+    (a pane gone with no exit code; every waiting dialog of a host after its reboot). Its dialog's item is then held
+    by nothing (`_stands`), and leaves as before CC-237."""
+    return cause == "no_terminal" and session.status == "error"
 
 
 def _seen(reader: "PiNative", session: Session, key: str, cause: str | None, event: str) -> None:

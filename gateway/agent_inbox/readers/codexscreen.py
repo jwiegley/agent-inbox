@@ -33,9 +33,9 @@ closes nothing: the look decides (`wardenscreen._stands`; CC-237).
   sessions, `dialog_unread`, once `pinative.DIALOG_UNREAD_AFTER_S` have passed since the first such look of
   those calls: it waits on John, and no item says so.
 - a look that failed, a pane in a mode of tmux's own, no terminal that the gateway may look at: where the
-  reading kept till now was one of these calls' dialog, or the store holds an item of one of them open,
-  `unknown`, `screen-unread`, which closes nothing, however many such looks come in a row; else the record's own
-  reading. Neither is counted toward Health.
+  reading kept till now was one of these calls' dialog, or the store holds an item of one of them open and the
+  session is not one that died (`wardenscreen._died`), `unknown`, `screen-unread`, which closes nothing,
+  however many such looks come in a row; else the record's own reading. Neither is counted toward Health.
 
 The log has one line when a session's waiting calls are first not seen as a question for a cause,
 `codexnative.dialog_unseen`, with the session's id and the cause and no word of a call.
@@ -49,7 +49,7 @@ from agent_inbox.readers.catalog import Session
 from agent_inbox.readers.codexnative import APPROVAL_CALL, EXEC_TOOL, TOOL, CodexApproval
 from agent_inbox.readers.scanstate import HERA
 from agent_inbox.readers.wardenscreen import (NO_DIALOG, _UNREAD, _look, _seen,  # a look's causes, what notes them
-                                              _stands)  # and whether an item of the calls stands
+                                              _died, _stands)  # whether an item of the calls stands
 
 if TYPE_CHECKING:  # the reader's own modules import this one inside a function
     from agent_inbox.executors.codexbox import Approval
@@ -150,7 +150,8 @@ def _kept(reader: "PiNative", session: Session, reading: "Reading", ids: tuple[s
         kept = reader._readings.get(session.id)
         stood = kept is not None and kept.state == "pending" and isinstance(kept.asked, CodexApproval) \
             and kept.asked.call_id in {APPROVAL_CALL + call_id for call_id in ids}
-        return found if stood or _stands(reader, session, ids, APPROVAL_CALL) else reading
+        return found if stood or (_stands(reader, session, ids, APPROVAL_CALL) and not _died(session, cause)) \
+            else reading
     return found if isinstance(found, Reading) else reading
 
 
