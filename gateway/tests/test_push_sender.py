@@ -18,6 +18,7 @@ from aiohttp.test_utils import TestServer
 from agent_inbox.api.reads import current_counts
 from agent_inbox.clock import ts
 from agent_inbox.devfleet import fakepush
+from agent_inbox.executors import native
 from agent_inbox.executors.router import send_router_answer
 from agent_inbox.health import Notices
 from agent_inbox.lifecycle import close, inbox_badge, reopen, stream_of
@@ -27,13 +28,15 @@ from agent_inbox.notify.compose import encode
 from agent_inbox.notify.pushcall import Answer
 from agent_inbox.pairing import revoke_device
 from agent_inbox.readers.catalog import HostState
+from agent_inbox.readers.routerstore import RouterRow
+from agent_inbox.readers.run import RunResult
 from agent_inbox.store import get_item, meta_get, notification, open_items, put_item, set_notified, txn
-from agent_inbox.vocab import NOTIFICATION, REPLACEMENTS
-from tests.helpers import (CTX_NOW, blocking_chat, contract_blocks, enrol_web, ha_due, ha_step, poll, push_ctx,
-                           pushes, router_row, run)
+from agent_inbox.vocab import NOTIFICATION, RECEIPTS, REPLACEMENTS
+from tests.helpers import (CTX_NOW, blocking_chat, contract_blocks, enrol_web, ha_answer_row, ha_due, ha_step, poll,
+                           push_ctx, pushes, router_row, run)
 from tests.test_policy import answer_refused, leave
-from tests.test_router_executor import (ANSWER, APP, ITEM, SENDING, answered, engine_over, expired, in_its_run, r1,
-                                        recording)
+from tests.test_router_executor import (ANSWER, APP, ITEM, SENDING, answered, answers_row, engine_over, expired,
+                                        in_its_run, r1, recording)
 
 D1 = json.loads(contract_blocks("1.7")[0])
 NOTHING = "0" * 22
@@ -1178,3 +1181,91 @@ def test_stale_never_names_an_item_out_of_the_stream_that_is_no_close(tmp_path):
     assert stored["stream"] is None and not policy.closed(stored)
     assert ctx.db.execute("SELECT closed_at FROM push_cards").fetchone()["closed_at"] == CTX_NOW + 1
     assert sender._stale(mac, "0" * 16) == []
+
+
+# CC-232's third round, after the scoped re-review of 93964d4c..6ae64cad. Two writes settle one answer when the
+# engine's rule 1 reads the row while R1 is still at work: rule 1 closes the item with its question and settles his
+# answer unsent in that close, and R1's own outcome lands a moment later (`executors.router._write`). The close's
+# receipt stands on the item, by which the close is said, once; the answer's row of `answers` takes R1's.
+@pytest.mark.parametrize("row, reply, line", [
+    ("expired", expired(), "Not sent"),                                              # R1's own `expired`, 50 ms on
+    ("resolved_elsewhere", RunResult(None, None, 0, "0" * 64, True), "Uncertain: check the session")],
+    ids=["its row expired", "its row went elsewhere"])
+def test_rule_1s_close_during_r1s_call_keeps_its_own_receipt_and_is_said_once(tmp_path, row, reply, line):
+    ctx, posts, (mac,) = push_ctx(tmp_path)
+    poll(ctx)
+    ha_due(ctx)
+    answered(ctx)
+    ctx.cfg.tmux_tmpdir.mkdir(parents=True, exist_ok=True)   # as `timer_denied` makes it
+    rows = [router_row(status=row, reply=APP)]
+    ctx.read_row = lambda qid: RouterRow(**rows[0])
+
+    async def runner(argv, *, stdin=None, timeout, env=None):
+        # R1 at work when the row changes: the engine's tick reads it and closes the item, and R1 returns 50 ms on
+        await engine_over(ctx, rows, ctx.clock.now()).tick()
+        ctx.clock.t += 0.05
+        return reply if isinstance(reply, RunResult) else RunResult(0, reply, 1, "0" * 64, False)
+    ctx.run = runner
+    run(send_router_answer(ctx, get_item(ctx.db, ITEM), ANSWER))
+    landed = ts(ctx.clock.now())                                                         # R1's outcome, 50 ms on
+    item = get_item(ctx.db, ITEM)
+    assert (item["stream"], item["reason"]["code"], item["answer"]["receipt"]["text"]) == (None, "question_gone", line)
+    ha_step(ctx, 1); ha_step(ctx, 30)
+    said = [(payload["kind"], payload["body"]) for _, payload in pushes(ctx)[1:]]
+    assert said == [("replacement", line)] and posts == []                               # once
+    assert item["answer"]["receipt"]["at"] == item["reason"]["at"] != landed == answers_row(ctx)["at"]
+    poll(ctx, item_id="qna:aaaaaaaaaaaa")
+    ha_due(ctx)
+    assert pushes(ctx)[-1][1]["stale"] == []                                             # and its line stands
+
+
+# The Confirm of a task list's whole review (C8.29; `executors.native`) ends three ways that close its item with his
+# answer refused in the same write: the walk found the review finished at the terminal under it, his own act, which
+# no notification says; the call was answered elsewhere before any key, no input sent; and the walk stopped at a page,
+# nothing confirmed. Each by the executor's own write, over the poll's item, of which it reads nothing else for these.
+NATIVE_ENDS = {
+    "confirmed at the terminal": (native._FINISHED, {"why": "confirmed", "step": (2, 3)}, None),
+    "no input sent": (native._GONE, {}, RECEIPTS[("refused", "changed")]),
+    "nothing confirmed": (native._STOPPED, {"step": (2, 3)}, RECEIPTS[("refused", "review_stopped")].format(n=2, m=3)),
+}
+
+
+@pytest.mark.parametrize("outcome, args, line", NATIVE_ENDS.values(), ids=NATIVE_ENDS.keys())
+def test_a_whole_reviews_confirm_is_said_where_it_failed_and_not_where_he_confirmed_it_at_the_terminal(
+        tmp_path, outcome, args, line):
+    ctx, posts, (mac,) = push_ctx(tmp_path)
+    poll(ctx)
+    ha_due(ctx)
+    answered(ctx)
+    native._write(ctx, ITEM, ANSWER, outcome, ctx.clock.now(), **args)
+    item = get_item(ctx.db, ITEM)
+    assert (item["stream"], item["answer"]["receipt"]["state"]) == (None, "refused")
+    assert item["answer"]["receipt"]["at"] == item["reason"]["at"]
+    ha_step(ctx, 1); ha_step(ctx, 600)
+    said = [(payload["kind"], payload["tag"], payload["body"]) for _, payload in pushes(ctx)[1:]]
+    if line is None:
+        assert said == [] and posts == []
+        assert item["answer"]["receipt"]["text"] == RECEIPTS[("refused", "review_finished")].format(
+            n=2, m=3, what="was confirmed")
+        poll(ctx, item_id="qna:aaaaaaaaaaaa")
+        ha_due(ctx)
+        assert pushes(ctx)[-1][1]["stale"] == [item["tag"]]                              # taken away, with no word
+    else:
+        assert said == [("replacement", item["tag"], line)] and posts == []
+
+
+def test_an_answer_from_home_assistants_card_left_unsent_is_said_there_once_and_to_a_browser_by_the_line(tmp_path):
+    # Home Assistant tells the outcome of its own card's answer by that outcome's line (`policy.say_outcomes`), so its
+    # withdrawal sends the clear alone (`policy.withdrawal_says`); a push device is told no such outcome, and is sent
+    # the close's line.
+    ctx, posts, (mac,) = push_ctx(tmp_path, ha=True)
+    item = poll(ctx)
+    ha_due(ctx)
+    assert [p["op"] for p in posts] == ["notify"] and len(pushes(ctx)) == 1
+    ha_answer_row(ctx, item, "refused", "Not sent")                     # his answer from the card, refused
+    with txn(ctx.db):                                                   # in the close that took its question
+        put_item(ctx.db, close(get_item(ctx.db, item["id"]), "resolved_elsewhere", "question_gone", ctx.clock.now(),
+                               ctx.cfg.tz), ctx.clock.now(), ctx.tag_key)
+    ha_step(ctx, 1); ha_step(ctx, 30)
+    assert [(p["op"], p.get("body")) for p in posts[1:]] == [("clear", None), ("notify", "Not sent")]
+    assert [(payload["kind"], payload["body"]) for _, payload in pushes(ctx)[1:]] == [("replacement", "Not sent")]

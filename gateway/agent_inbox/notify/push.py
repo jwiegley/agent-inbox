@@ -115,7 +115,8 @@ OWED_KEY = "push_summary_owed"
 _WHATS = ("item", "replacement", "summary", "test")  # C7.5: what a row of a device's queue is to send; never a clear
 _CARD_STANDS = ("sent", "replaced")  # a `push_cards` row's `result` while a card of the device's own stands under it
 # The `line` of the one replacement a push device is queued: the line of an item's close that failed (C11.5; J261),
-# which takes nothing, the item's reason being read at each attempt (`PushSender._line`).
+# which takes nothing, `policy.failed_line` reading it at each attempt (`PushSender._line`): the item's reason, or the
+# receipt of his answer that the close left unsent.
 _WITHDRAWN = {"code": "withdrawn", "args": {}}
 _NO_NONCE = "0" * 22  # what stands where Home Assistant's body has a nonce: a push has no button, and so none
 _DOWN = "push-down"  # C11.8: the check whose episode is every push device in its outage at once (C7.10)

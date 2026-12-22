@@ -10,13 +10,14 @@ from functools import partial
 import pytest
 
 from agent_inbox.clock import ts
+from agent_inbox.executors import native
 from agent_inbox.lifecycle import close, reopen, stream_of
 from agent_inbox.notify.nonces import consume
 from agent_inbox.notify.policy import CLOSES, FAILED, card_works, closed, closed_by_own, withdraw
 from agent_inbox.notify.webhook import NotAccepted
 from agent_inbox.receipts import HA_DEVICE, new_receipt
 from agent_inbox.store import get_item, meta_get, notification, put_item, txn
-from agent_inbox.vocab import GatewayError
+from agent_inbox.vocab import RECEIPTS, GatewayError
 from tests.helpers import (CTX_NOW, NIX, blocking_chat, contract_blocks, ha_answer, ha_answer_row, ha_burst, ha_ctx,
                            ha_due, ha_reply_row, ha_step, poll)
 
@@ -136,6 +137,42 @@ def test_a_close_that_left_his_own_answer_unsent_sends_the_receipts_line_then_th
     assert {r["state"] for r in ctx.db.execute("SELECT state FROM ha_nonces")} == {"void"}
     step(30); step(3600)
     assert len(posts) == 3                                                  # once
+
+
+def test_an_answer_from_the_card_itself_left_unsent_is_said_by_its_outcomes_line_alone(tmp_path):
+    # CC-232's third round: the outcome of the card's own answer has its line (`say_outcomes`), so the withdrawal of
+    # the close that left it unsent sends the clear alone (`withdrawal_says`), and the phone is told once; an answer
+    # of the app's is said by the withdrawal's line, as above.
+    ctx, posts = ha_ctx(tmp_path)
+    step = partial(ha_step, ctx)
+    item = notified(ctx); ctx.clock.t = CTX_NOW + 50
+    ha_answer_row(ctx, item, "refused", "Not sent")                         # from the card, refused
+    ends(ctx, get_item(ctx.db, item["id"]), "resolved_elsewhere", "question_gone")   # in the close that took it
+    step(); step(30)
+    assert [(p["op"], p.get("body")) for p in posts[1:]] == [("clear", None), ("notify", "Not sent")]
+
+
+# The Confirm of a task list's whole review (C8.29) closes its item with his answer refused in one write, by the
+# native executor's own (`executors.native._write`): where its walk found the review finished at the terminal, his
+# own act, the clear alone; where no input was sent, or nothing was confirmed, the receipt's line and the clear.
+@pytest.mark.parametrize("outcome, args, line", [
+    (native._FINISHED, {"why": "confirmed", "step": (2, 3)}, None),
+    (native._GONE, {}, RECEIPTS[("refused", "changed")]),
+    (native._STOPPED, {"step": (2, 3)}, RECEIPTS[("refused", "review_stopped")].format(n=2, m=3))],
+    ids=["confirmed at the terminal", "no input sent", "nothing confirmed"])
+def test_a_whole_reviews_confirm_is_said_where_it_failed_and_cleared_alone_where_he_confirmed_it(tmp_path, outcome,
+                                                                                                args, line):
+    ctx, posts = ha_ctx(tmp_path)
+    step = partial(ha_step, ctx)
+    item = notified(ctx); ctx.clock.t = CTX_NOW + 50
+    answer = holding(item, new_receipt("sending", None, "Sending 1", ctx.clock.now()))["answer"]
+    with txn(ctx.db):                                                       # his answer from the app, on its way
+        put_item(ctx.db, {**get_item(ctx.db, item["id"]), "answer": answer, "state": "sending", "stream": None},
+                 ctx.clock.now(), ctx.tag_key)
+    native._write(ctx, item["id"], answer, outcome, ctx.clock.now(), **args)
+    step(); step(30)
+    said = [(p["op"], p.get("body")) for p in posts[1:]]
+    assert said == ([("clear", None)] if line is None else [("notify", line), ("clear", None)])
 
 
 def test_an_older_refusal_of_his_answer_leaves_a_later_close_that_went_well_to_its_clear(tmp_path):
