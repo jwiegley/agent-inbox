@@ -49,33 +49,52 @@ def test_an_empty_editor_is_read_as_one_at_rest_and_at_work_whatever_stands_abou
 
 
 @EVERY
-@pytest.mark.parametrize("name", ["warden", "ask", "ask-overlay", "tasks", "idle"])
+@pytest.mark.parametrize("name", ["warden", "ask", "ask-overlay", "form", "tasks", "idle"])
 def test_no_editor_is_read_while_a_dialog_takes_the_keys_though_an_empty_one_may_be_drawn_under_it(version, name):
+    """Pi's own input form has a cursor of its own between its two rules, and its keys stand under that line."""
     shown = look(version, name)
     assert pi_composer(shown) is None
     if name in ("ask-overlay", "tasks"):  # over the transcript: the editor is there, and the cursor alone tells
         bottom = max(at for at, line in enumerate(shown) if line == "\u2500" * 100)
-        assert shown[bottom - 1] == "" and pi_composer([f"0 0 %0 1.{bottom - 2}", *shown[1:]]) == EMPTY
+        placed = lambda column: pi_composer([f"0 0 %0 {column}.{bottom - 2}", *shown[1:]])
+        assert shown[bottom - 1] == "" and placed(1) == EMPTY
+        assert placed(99) is None and placed(100) is None            # where the drawing of the editor's line leaves it
 
 
 @EVERY
-def test_a_draft_is_no_empty_editor_and_neither_are_empty_lines_alone_nor_pis_own_input_form(version):
+def test_a_draft_is_no_empty_editor_and_neither_are_empty_lines_alone(version):
     assert pi_composer(look(version, "draft")) == Composer(" a draft of his", False)
-    assert pi_composer(look(version, "form")).text.startswith("\n What shall the page be called?\n\n>\n")
     lines = pi_composer(look(version, "blank-lines"))
     assert lines == Composer("\n\n", False) and lines != EMPTY and not holds(lines, "x")
     assert not holds(Composer(lines.text, True), "x")                # nor the end of any text, with more above them
 
 
 @EVERY
-@pytest.mark.parametrize("name", ["line", "lines", "scrolled", "marked-lines", "marked-characters", "line-regular"])
+@pytest.mark.parametrize("name", ["line", "odd", "lines", "scrolled", "marked-lines", "marked-characters",
+                                  "line-regular"])
 def test_a_pasted_text_is_seen_whole_by_its_words_its_visible_end_or_pis_own_mark(version, name):
     shown, text = pi_composer(look(version, name)), PASTED[name]
     assert holds(shown, text) and shown.cut is (name == "scrolled") and not holds(EMPTY, text)
+    flags, *lines = look(version, name)
+    column, row = (int(one) for one in flags.split()[3].split("."))
+    for at in (f"{len(max(lines, key=len)) - 1}.{row}", f"{column - 5}.{row}", f"{column}.{row - 1}"):
+        assert pi_composer([f"0 0 %0 {at}", *lines]) is None, at     # the same words, and the cursor not at their end
     for other in (text + "\nand more", text[:-3], text[1:], "Another text."):
         # Of a text whose head the editor hides the end alone can be told, and of a marked one its count
         assert holds(shown, other) is (name == "scrolled" and other == text[1:]
                                        or name == "marked-lines" and other.count("\n") == 13), other
+
+
+@pytest.mark.parametrize("text, column", [
+    ("good \U0001f44d\U0001f3fd work", 13), ("I love it \u2764\ufe0f so much", 21), ("step 1\ufe0f\u20e3 first", 14),
+    ("the \U0001f1fa\U0001f1f8 flag", 12), ("caf\u00e9 cafe\u0301", 10), ("\u6f22\u5b57 \u30ac", 8),
+    ("\u0928\u092e\u0938\u094d\u0924\u0947 \u0926\u0941\u0928\u093f\u092f\u093e", 11),
+    ("\u0e2a\u0e27\u0e31\u0e2a\u0e14\u0e35", 5), ("\u05e9\u05b8\u05c1\u05dc\u05d5\u05b9\u05dd", 5)])
+def test_the_end_of_a_text_is_where_pi_puts_the_cursor_whatever_its_letters_and_emoji(text, column):
+    """The columns are where a real Pi put it, 1.10.0 and 1.11.0 alike, a margin of one before the text."""
+    screen = ["0 0 %0 {}.1", "\u2500" * 60, " " + text, "\u2500" * 60]
+    read = lambda at: pi_composer([screen[0].format(at), *screen[1:]])
+    assert read(column) == Composer(" " + text, False) and read(column + 8) is None and read(column - 4) is None
 
 
 @EVERY
@@ -100,7 +119,8 @@ def test_a_look_that_cannot_be_trusted_shows_no_editor(version):
     mode, dead, pane, at = flags.split()
     assert cursor_of([flags]) == at and pi_composer([flags, *lines]) == EMPTY
     for bad in (f"1 {dead} {pane} {at}", f"{mode} 1 {pane} {at}", f"{mode} {dead} {pane}", f"{mode} {dead} {pane} x",
-                f"{mode} {dead} {pane} 1.0", f"{mode} {dead} {pane} 1.{int(at[2:]) + 1}", ""):
+                f"{mode} {dead} {pane} .", f"{mode} {dead} {pane} 1.0", f"{mode} {dead} {pane} 1.{int(at[2:]) + 1}",
+                f"{mode} {dead} {pane} 1.9999", f"{mode} {dead} {pane} 9999.{at[2:]}", ""):
         assert pi_composer([bad, *lines]) is None, bad
     assert pi_composer(None) is None and pi_composer([]) is None and cursor_of(None) is None
 

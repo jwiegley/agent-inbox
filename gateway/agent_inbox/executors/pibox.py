@@ -622,15 +622,17 @@ def idle_prompt(screen: list[str]) -> bool:
 # two stand the transcript, queued lines, the lines of extensions, a menu and Pi's foot, in any number.
 #
 # Whether the editor takes the keys is told by the terminal's CURSOR, which Pi puts into the part of the screen that
-# does. A dialog drawn over the transcript, pi-ask-user's overlay or pi-goal-x's task list, leaves the empty editor on
-# the screen under it, and no frame tells the two apart: pi-goal-x frames its dashboard too, which stands over the
-# editor while a goal runs, and an agent's words hold frames as well. A dialog in the editor's place that has a line
-# to type in, Pi's own input form, has the cursor between two rules too, but its question stands there with it: it
-# reads as an editor that holds words, and never as an empty one.
+# does, hidden or not: into the editor at the end of its text, on the line over the lower edge. No frame tells it: a
+# dialog drawn over the transcript, pi-ask-user's overlay or pi-goal-x's task list, leaves the empty editor on the
+# screen under it, while pi-goal-x's dashboard has a frame too and stands over the editor while a goal runs. While a
+# dialog without a cursor of its own takes the keys, the cursor is left where the last line drawn ended, which may be
+# the editor's own: at the pane's last column, and not at the text's end.
 _EDGE = re.compile(r"\u2500\u2500.{16,}\u2500\u2500")
 _HIDDEN = re.compile(r" \u2191 \d+ more ")
 # What Pi shows in place of a long paste, more than ten lines or 1,000 characters of it (`Editor.handlePaste`)
 _MARK = re.compile(r"\s*\[paste #\d+ \+?(\d+) (lines|chars)\]")
+_TONES = re.compile("[\U0001f3fb-\U0001f3ff]")  # an emoji's skin tone, which is drawn in the emoji's own cells
+MARGIN_MOST = 3  # the columns that Pi leaves free at the editor's side, at the most (its `editorPaddingX`)
 
 
 @dataclass(frozen=True)
@@ -641,12 +643,17 @@ class Composer:
     cut: bool
 
 
-def composer(screen: list[str], row: int) -> Composer | None:
+def composer(screen: list[str], column: int, row: int) -> Composer | None:
     """Pi's own editor on `screen`, a pane's lines top to bottom without their trailing spaces, where it takes the
-    keys: the last two edges on the screen with `row`, the terminal's cursor's, from 0, between them (above). None
-    where the cursor stands anywhere else."""
+    keys: the last two edges on the screen, with the terminal's cursor, at `column` and `row`, each from 0, on the
+    line over the lower one at the end of what stands there (above). None where the cursor stands anywhere else. An
+    empty line does not show Pi's margin, nor a line the space that it ends in, so the cursor may be that far past the
+    characters that are seen; and one cell more for each that a selector makes an emoji, which `cells` counts as one."""
     edges = [index for index, line in enumerate(screen) if _EDGE.fullmatch(line)]
-    if len(edges) < 2 or not edges[-2] < row < edges[-1]:
+    if len(edges) < 2 or not edges[-2] < row == edges[-1] - 1:
+        return None
+    past = column - cells(_TONES.sub("", screen[row]))
+    if not 0 <= past <= MARGIN_MOST + screen[row].count("\ufe0f"):
         return None
     return Composer("\n".join(screen[edges[-2] + 1:edges[-1]]), _HIDDEN.search(screen[edges[-2]]) is not None)
 

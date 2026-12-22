@@ -171,7 +171,8 @@ AUDIT_OP = "native-answer"
 # and nothing that tmux, ssh or a shell could read as anything but a name. It never begins with a dash.
 TMUX = "tmux"  # found on the gateway's PATH, as agent-deck is
 # The first line of a look: tmux's own mode in the pane, whether the pane is dead, the pane's own id, and where the
-# terminal's cursor stands in it: its column, a dot and its row, each from 0 (CC-235).
+# terminal's cursor stands in it: its column, a dot and its row, each from 0 (CC-235). It is of the same moment as the
+# screen under it: tmux runs the two parts of the one command (`look_argv`) with nothing drawn between them.
 FLAGS = "#{pane_in_mode} #{pane_dead} #{pane_id} #{cursor_x}.#{cursor_y}"
 PANE_ID = re.compile(r"%[0-9]{1,9}")  # a pane's id as tmux gives one: what every command after the first look aims at
 CURSOR = re.compile(r"[0-9]{1,5}\.[0-9]{1,5}")  # the cursor's place, as a look gives it
@@ -822,10 +823,13 @@ def cursor_of(screen: list[str] | None) -> str | None:
 
 
 def pi_composer(screen: list[str] | None) -> pibox.Composer | None:
-    """Pi's own editor on `screen`, a look's lines, where it takes the keys (`pibox.composer`; CC-235); None where the
-    look shows none, a dialog's among them, and where it cannot be read."""
+    """Pi's own editor on `screen`, a look's lines, where it takes the keys (`pibox.composer`; CC-235). None, on which
+    nothing is typed, for every other look: a dialog's; one that failed, of a dead pane, or of a pane in a mode of
+    tmux's own; and one whose cursor's place is not had or lies nowhere in the editor. Whether the terminal shows the
+    cursor does not matter: Pi hides it, and tmux says where it stands all the same."""
     at = cursor_of(screen)
-    return None if at is None else box_on(screen, lambda lines: pibox.composer(lines, int(at.split(".")[1])))[0]
+    return None if at is None else box_on(
+        screen, lambda lines: pibox.composer(lines, *(int(one) for one in at.split("."))))[0]
 
 
 # The session's own record.

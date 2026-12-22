@@ -45,6 +45,8 @@ UNDER = ["  2 active agents \u00b7 Async runs 2/4 \u00b7 41.0k tokens", "Workflo
          "  \u25c6 tidy-the-notes  1/3 agents \u00b7 check", "  /workflows \u2014 open navigator"]
 LINE = "Please also check the second page; it's `odd`, says \"q\""
 LINES = "First the index.\nThen the notes:\n\n  two in, the last page"
+ODD = ("It\u2019s done \u2764\ufe0f \u2705 \u2014 \u26a0\ufe0f 1\ufe0f\u20e3 \U0001f44d\U0001f3fd "
+       "\U0001f1fa\U0001f1f8 \u201ccafe\u0301\u201d \u0633\u0644\u0627\u0645 \u6f22\u5b57 \U0001f680")
 LONG = "\n".join(f"Point {n}: the scratch index is read by every tick and written by the sweeper alone, so its store "
                  "decides how long a tick waits." for n in range(1, 8))  # seven lines, 14 on a screen of 100 columns
 MANY = "\n".join(f"line {n}" for n in range(1, 15))
@@ -73,6 +75,8 @@ PANES = [
         ("shot", "work", "a command at work, the editor empty"),
         ("type", "a draft of his"), ("shot", "draft", "a draft typed while it works"), ("key", "C-c"), ("wait", 1),
         ("paste", LINE), ("shot", "line", "one line pasted"), ("key", "C-c"), ("wait", 1),
+        ("paste", ODD), ("shot", "odd", "emoji of two code points and more, letters of other scripts, an accent apart"),
+        ("key", "C-c"), ("wait", 1),
         ("paste", LINES), ("shot", "lines", "four lines pasted, one of them empty"), ("key", "C-c"), ("wait", 1),
         ("paste", LONG), ("shot", "scrolled", "a text of more lines than the editor shows: its end"),
         ("key", "C-c"), ("wait", 1),
@@ -216,8 +220,9 @@ def main() -> None:
              "of Pi, each run's pane, columns by rows, and one look of the gateway's at it: the flags' line, which "
              "ends in the cursor's column and row, from 0, and then the pane's lines, their trailing spaces taken off.",
              f"The extensions: {built}. The settings: {json.dumps(SETTINGS)}, but where a run says otherwise."]
-    texts = {"line": LINE, "lines": LINES, "scrolled": LONG, "marked-lines": MANY, "marked-characters": WIDE,
-             "line-regular": LINE + " " + LINE, "rule-regular": "\u2500" * 60 + "\nand so on"}
+    texts = {"line": LINE, "odd": ODD, "lines": LINES, "scrolled": LONG, "marked-lines": MANY,
+             "marked-characters": WIDE, "line-regular": LINE + " " + LINE,
+             "rule-regular": "\u2500" * 60 + "\nand so on"}
     out.write_text(json.dumps({"about": about, "pasted": texts, "runs": runs}, indent=1, ensure_ascii=True) + "\n")
     print({version: len(mine) for version, mine in runs.items()})
 
