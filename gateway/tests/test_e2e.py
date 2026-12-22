@@ -199,7 +199,8 @@ def test_chat_turn_through_r2_submit(tmp_path):
 # The agent-deck whose `session send` exits were read for REFUSED_EXIT: first 1.16.38, read again for 1.16.39 on
 # 2026-11-17, when hera's installed agent-deck had moved to it, again for 1.16.40 on 2026-11-28, when it had moved to
 # that, again for 1.16.41 later that day, when it had moved once more, again for 1.16.42 on 2026-12-04, two days
-# after it had moved to that, and again for 1.16.44 on 2026-12-08, a day after it had moved to that, each time by
+# after it had moved to that, again for 1.16.44 on 2026-12-08, a day after it had moved to that, and again for
+# 1.16.46 on 2026-12-22, the day that it had moved to that, each time by
 # the sources of the installed builds compared in what the conductor route's send calls and reads, and by the test
 # below run on each (the second test's docstring says what was compared).
 #
@@ -211,7 +212,7 @@ def test_chat_turn_through_r2_submit(tmp_path):
 # a fault of the gateway's: so a build of the same series (major.minor) that was not read is an EXPECTED failure of
 # the second test below, by name and with what is owed, and fails nothing; and a build of another series fails the
 # first, since a series is where a command's contract may change.
-CONFIRMED_AGENT_DECK = "1.16.44"
+CONFIRMED_AGENT_DECK = "1.16.46"
 UNKNOWN_SESSION = "00000000-0000000000"  # a session id of C0.5's form that no profile holds: made at the epoch
 SYSTEM_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
 
@@ -308,8 +309,8 @@ def test_the_installed_agent_decks_send_exits_were_read_in_its_source(tmp_path, 
     against, and the behaviour that it leans on is held by the test above on that very build. To settle it: read the
     new build's source as below, add what was compared here, and move the constant.
 
-    In 1.16.44, for the route's argv, the source exits 2 at two places alone, a session it cannot find and a flag
-    it does not take, each before anything is typed (cmd/agent-deck/session_send_cmd.go:233-240,
+    In 1.16.46, for the route's argv, the source exits 2 at two places alone, a session it cannot find and a flag
+    it does not take, each before anything is typed (cmd/agent-deck/session_send_cmd.go:263-271,
     telemetry_features.go:187-196), but for a panic it does not recover; and `--no-wait` sends in the call, never
     queued for agent-deck's own worker (session_send_cmd.go:274), so that its exits 0 and 1 may follow typing,
     which the route reads by `submitted` and `delivery` (`conductor._outcome`).
@@ -448,7 +449,22 @@ def test_the_installed_agent_decks_send_exits_were_read_in_its_source(tmp_path, 
     the same JSON error, byte for byte, the same usage and the same exits, 2 and 2, and brought up no tmux server;
     `session send --help` is the same in all five, byte for byte; and both tests passed on the installed 1.16.44,
     the pin at 1.16.44. Not read: what else of agent-deck the gateway calls, its listing and `session output`,
-    which this test does not hold."""
+    which this test does not hold.
+
+    They were read again for 1.16.46 on 2026-12-22, the day that hera moved to it, between 57857c3a and the
+    fork's fd7e5aa68 (1.16.46), which the installed build's derivation names; in the build's source in the Nix
+    store the 1,956 files of cmd/agent-deck, internal/send and internal/tmux are the commit's own, by their
+    hashes. The two exits by 2 above stand. Three more are new in the send, each before the session is looked up
+    and each of a flag that the route does not pass: `--idempotency-key` (209-216) and `--message-sha256`
+    (218-221, 228-236). The exit of a send that failed is computed now (`sendFailureExitCode`), and is 1 for every
+    send but agent-deck's own wake lines (`machineWakeSend`). The deliveries, the two guards' errors, what types
+    (internal/tmux/tmux_sendkeys.go, but for a cache of the status let go after the keys), what reads a pane after
+    a send (session_send_verify.go), telemetry_features.go, and the forwarding to a remote (remote_exec.go) but
+    for a send with that key are the same. A guarded send to a Claude session is refused in two
+    cases more, each with nothing typed: a numbered selection at the pane's foot that a banner over it hid
+    (`menu_open`; `guardMenuOpen`), and border lines at the foot that are not Claude's composer (`composer_blocked`,
+    whose error the route reads as `working`; `send.ComposerFrameRejected`). A Pi session's send has no guard and is
+    as it was. The exits of other commands were not counted this time."""
     agent_deck = installed_agent_deck()
     isolate(monkeypatch, tmp_path)
     version = installed_version(agent_deck)
@@ -469,7 +485,7 @@ def test_a_build_of_the_series_that_was_not_read_is_owed_a_reading_and_another_s
     here = sys.modules[__name__]
     monkeypatch.setattr(here, "installed_agent_deck", lambda: "agent-deck")
     monkeypatch.setattr(here, "installed_version", lambda agent_deck: version)
-    assert CONFIRMED_AGENT_DECK == "1.16.44" and series(CONFIRMED_AGENT_DECK) == "1.16"
+    assert CONFIRMED_AGENT_DECK == "1.16.46" and series(CONFIRMED_AGENT_DECK) == "1.16"
     try:
         test_the_installed_agent_decks_send_exits_were_read_in_its_source(tmp_path, monkeypatch)
         got = "passed"

@@ -48,8 +48,8 @@ its batches, `--require-input-prompt`: without `--no-wait`, agent-deck 1.16.38 q
 its own and answers at once, before anything is typed (the coordinator's ruling on Task 40, in 40d). What agent-deck
 answers then decides the send (`_outcome`), as C8.6 reads it. What a send with `--no-wait` does and what agent-deck
 answers it were read first for agent-deck 1.16.38, and read again for 1.16.39 on 2026-11-17, for 1.16.40 and 1.16.41
-on 2026-11-28, for 1.16.42 on 2026-12-04 and for 1.16.44 on 2026-12-08, each time between the sources of the builds
-that hera had installed:
+on 2026-11-28, for 1.16.42 on 2026-12-04, for 1.16.44 on 2026-12-08 and for 1.16.46 on 2026-12-22, each time between
+the sources of the builds that hera had installed:
 `--no-wait` still sends in the call, never queued for that worker, and the exits, the deliveries and the JSON read
 here stand; from 1.16.42 it drops a body's escape sequences and controls but TAB and LF before it types, none of
 which `sanitize.outbound` leaves in a text of John's (the docstring of
@@ -70,7 +70,7 @@ program that could not be started, each `not_sent`. The delivery of such a refus
 Everything else is `uncertain`, since the text may have landed: a tagged line (logged `send.tagged`), `delivered`,
 `typed_not_submitted`, `pane_gone`, `line_too_long`, any other `menu_open`, a `delivery` it does not know, a
 `success: false` that names `queued`, an exit of 2 with no JSON, which agent-deck gives for a flag it refuses,
-printing its usage (1.16.38's exit, and each version's to 1.16.44 by that test), and which an unrecovered panic gives
+printing its usage (1.16.38's exit, and each version's to 1.16.46 by that test), and which an unrecovered panic gives
 too, a timeout, and a stdout out of that form. The
 runner keeps a failed exit's JSON, and nothing of it but `success`, `submitted`, `tagged`, `delivery`, `error` and
 `code` is read.
