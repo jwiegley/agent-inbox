@@ -105,6 +105,9 @@ GOAL_ENTRY_VERSION = 1  # the entry's own `version` as it was captured: another 
 # The cause of an `unknown` reading whose lines hold a pending call of that tool and no entry of any draft, a
 # tail's: the draft began further back than was read, so whether its dialog stands is not known (CC-144)
 DRAFT_UNREAD = "draft-unread"
+# The cause of an `unknown` reading that waits for an opening of Pi's question bridge: a route reserved for one
+# (`questionbridge.observe`), and the first sight of an `ask_user` call that has none yet (`PiNative._held_once`)
+AWAITING_BROKER = "awaiting-broker"
 _DRAFTS = re.compile(rb'"customType"\s*:\s*"pi-goal-draft"', re.ASCII)  # a line that names that entry as its own member
 _DRAFTS_TEXT = re.compile(_DRAFTS.pattern.decode("ascii"), re.ASCII)  # and a line of a remote's, which is text
 GOAL_MODES = ("goal", "tweak", "sisyphus")  # a draft's `mode` there: a new goal, a change to one, a sisyphus goal
@@ -1635,6 +1638,9 @@ class PiNative:
         self._warden_waiting: dict[str, tuple[str, ...]] = {}
         # By Pi session id: the call whose box a look last found, when, and where it stood (`_ask_screened`)
         self._ask_looked: dict[str, tuple[str, float, str | None]] = {}
+        # By Pi session id of a host that takes bridge questions: the `ask_user` call whose first sight with no
+        # opening was held for one read (`_held_once`; CC-230)
+        self._unopened: dict[str, str] = {}
         # By Pi session id of this host: the timer after which those calls are read again (`wardenscreen.SOON_S`)
         self._warden_soon: dict[str, asyncio.Task] = {}
         # By Pi session id: the state of its goal as its record last said it (`readers.goalstate`; C3.7)
@@ -1846,7 +1852,7 @@ class PiNative:
         for kept in (self._readings, self._at, self._local, self._far, self._scripted, self._screens,
                      self._menu_seen, self._menu_kept,
                      self._unread, self._goal_unseen, self._goal_unread, self._warden_waiting, self._warden_soon,
-                     self._ask_looked,
+                     self._ask_looked, self._unopened,
                      self._goals, self._goal_file, self._stepped, self._far_tail, self._far_spent,
                      self._claude_goals):
             for gone in kept.keys() - named:
@@ -2358,10 +2364,25 @@ class PiNative:
 
         And for a Pi session whose record shows a goal draft's call pending (C8.23): what `_goal_screened` gives;
         and for one whose record shows a call with no result yet, which pi-warden may hold in its dialog: what
-        `readers.wardenscreen.screened` gives."""
+        `readers.wardenscreen.screened` gives.
+
+        And for a Pi session whose record shows an opening of Pi's question bridge, or its enrollment: what
+        `questionbridge.observe` gives. That reading is the record's own word, and no look's: what a look kept of
+        the record as it stood before the opening (`_scripted`: a call at work, `wardenscreen`; the call before
+        its opening was written, `_ask_screened`; a goal draft, `_goal_screened`) is the record no more, and is
+        let go, and so is pi-warden's timer, which would keep such a reading once its look ends, as every other
+        reading of the session takes its place (`wardenscreen.screened`). A round that finds the file as it was
+        then screens the bridge's reading again, and never that older one, which shows no call pending, or the
+        call by its own id and not the bridge's, and so would close the question's item as answered at the
+        terminal while it waits there (CC-230).
+
+        And the first sight of an `ask_user` call with no opening, on a host that takes bridge questions, is held
+        for one read (`_held_once`): `unknown`, `awaiting-broker`."""
         from agent_inbox.readers import claudenative, menuscreen, wardenscreen  # which import this module
         if session.tool == "pi" and (reading.opening or reading.enrollment) and isinstance(reading.asked, Asked):
             from agent_inbox import questionbridge
+            self._scripted.pop(session.id, None)
+            self._warden_soon.pop(session.id, None)
             ok, destination = self._pane(session)
             return await questionbridge.observe(self._ctx, session, reading, ok, destination)
         if session.tool == "pi":  # a call with no result yet may be one that pi-warden holds in its dialog
@@ -2371,6 +2392,8 @@ class PiNative:
         if session.tool == "pi" and reading.state == "pending" and isinstance(reading.asked, GoalAsked):
             return await self._goal_screened(session, reading)
         if session.tool == "pi" and reading.state == "pending" and isinstance(reading.asked, Asked):
+            if self._held_once(session, reading):
+                return unknown(AWAITING_BROKER)
             return await self._ask_screened(session, reading)
         self._ask_looked.pop(session.id, None)
         dispatch = reading.dispatch if session.tool == "claude" else None
@@ -2401,6 +2424,28 @@ class PiNative:
         asked = claudenative.Asked(f"{dispatch.call_id}{claudenative.SCREEN_MARK}{dispatch.answered + 1}",
                                    dispatch.asked_at, (question,), screen=True)
         return Reading("pending", asked)
+
+    # The first sight of a call that Pi's question bridge may yet open (CC-230).
+
+    def _held_once(self, session: Session, reading: Reading) -> bool:
+        """Whether `reading`, which shows an `ask_user` call of `session` pending with no opening of Pi's question
+        bridge, is held for this one read (CC-230; the bridge's plan, "ambiguous enrollment on an opted-in host
+        fails closed"): the first sight of that call, on a host that takes bridge questions
+        (`Context.question_hosts`). The bridge writes its opening just after the call, and a read between the two
+        lines would show the call as no bridge's: its own item made, then closed as answered at the terminal once
+        the opening is read, and the call's route fixed by that item to the terminal (`questionbridge.route`,
+        legacy). So the call is noted, and the reading kept now is `unknown`, which opens nothing and closes
+        nothing. The next read shows the opening, and the bridge's item comes; or it shows the call as it was,
+        and the call's own item comes, a read later than it did. What a look was kept against (`_scripted`) is
+        let go with it, since a round that finds the file as it was screens that before the reading kept here
+        (`refresh_local`), and would not read the call again while the file stands as it is."""
+        if session.host not in getattr(self._ctx, "question_hosts", ()):
+            return False
+        if self._unopened.get(session.id) == reading.asked.call_id:
+            return False
+        self._unopened[session.id] = reading.asked.call_id
+        self._scripted.pop(session.id, None)
+        return True
 
     # A question's box at its editor of a typed answer (CC-168): the record says that the call is pending and
     # nothing of where its box stands.
