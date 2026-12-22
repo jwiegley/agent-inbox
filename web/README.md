@@ -178,11 +178,13 @@ of `src/sw/rules.ts`.
   over whole. The card is then the payload's title (`Agent inbox` where that
   is empty, a Positron item's), its body and its tag, silent for the level
   `passive` and held on screen for `time-sensitive`, with the path as its
-  data; then each notification the worker's registration shows under a tag
-  of `stale`, but for the card just shown, is closed, which shows nothing
-  (John's J261: hera sends no push for an item that closed well, so the next
-  push takes its card away; CC-232); and the app's badge is set from its
-  count where the browser has one, cleared for 0. Every push shows a card,
+  data; then the app's badge is set from its count where the browser has
+  one, cleared for 0; and then each notification the worker's registration
+  shows under a tag of `stale`, but for the card just shown, is closed,
+  which shows nothing (John's J261: hera sends no push for an item that
+  closed well, so the next push takes its card away; CC-232). The badge
+  goes first since CC-232's second round, so that a list of notifications
+  that never comes leaves no badge unset. Every push shows a card,
   since a browser ends a subscription that pushes silently: a push that
   carries nothing, or anything else, shows `Agent inbox` and `Open it in the
   app to read it whole.` under the tag `inbox-unread`, opens the stream,
@@ -3687,6 +3689,7 @@ made of it and the click's path are the client's code, unchanged.
 | `sendATestReachesThePushService` | `push-test`: within 30 s the fake holds one call answered 201 whose payload has exactly the ten keys, `stale` empty since the device was sent no card, `kind` `test`, `title` `Agent inbox`, `body` `Notifications are on for this browser.`, `level` `active`, `path` `/stream`, a tag of 16 hex digits, and which the client's own `checkPush` takes whole. A second press at once: hera answers 429 `rate_limited`, `notify-line` reads `Too many requests: wait <n> s.`, the block stays on, the fake holds no second test, and the browser's one line for the 429 is taken out of the guard | all four |
 | `turningItOffEndsItOnBothSides` | `Off` pressed (`notify-off`): `notifications` has `data-push="off"` and `data-choice="off"` with no state and no `Send a test`, the browser holds no subscription, and hera answered the one `DELETE /v1/push/subscription` 200 `{"subscription": null}`; Health's row reads `off \u00B7 0 browsers`; and after a reload `GET /v1/push` serves `subscription` null, the block reads off, and the page has put nothing and removed nothing more | all four |
 | `aSubscriptionThePushServiceEndedIsMadeAgainAtTheNextOpen` | with the fake told to answer 410, a test push: the fake answers hera's one call 410, Health's row reads `off \u00B7 0 browsers`, and the browser still holds its subscription. The fake told 201 again and the page loaded anew: its `GET /v1/push` is served the row `expired`, under the same hash; the browser's subscription is another, at another endpoint of the fake's; that load's `PUT` carries it, and hera's row of it is `ok`; Health reads `ok \u00B7 1 browser` and Settings `127.0.0.1 \u00B7 ok` | all four |
+| `aPageThatSeesItsItemCloseWellTakesItsCardAway` | John's J261, CC-232's second round, in every project: the context's notifications first (`notificationsOf` of `e2e/support/notifyHere.ts`, a list of the test's own in Chromium and WebKit, Firefox's own there), then the stub; with push on and the page put away, a blocking poll declared for `dev-prose`, and hera's card for it made to stand in the browser through the page's registration, its title, body, tag and path, with no mark of the page's. The page shown, live, and the poll answered, A, which hera types into the session's pane and records: the card under the poll's tag goes, nothing is raised in its place, by the page or by hera, whose fake holds no call under the tag, and the list stands empty 2 s on. Settings drawn twice. The page's side is `closedWell`, `HereNotifier.seen` and `#takeAwaySoon` of `src/core/notifyHere.ts`, `#place` and `peek` of `src/core/app/session.ts`, and `closeTagged` of `browserHere` (`src/ports.ts`) | all four, and `firefox-desktop` |
 | `aRecordedCardIsShownAndItsTapOpensTheItem` | with push on and the page put away, a blocking poll declared for `dev-prose`: the fake holds hera's `item` payload for it, the ten keys, `POLL ! \u00B7 dev-prose \u00B7 hera` over a body that holds the ask, `level` `active`, `path` `/item/<tag>`. Handed to the page's worker, it shows one card with that title, that body and that tag, not silent, and the badge is the payload's count. Its tap: the page, in the window it had, is at `/item/<tag>` and shows that poll with its options, and the card is gone. The poll is then answered, so that none is left standing | Chromium |
 | `aCardPressedForTheItemUnderItsPaneBringsTheItemToTheFront` | John's J64 (the parity pass's Task 49), by the same staging: the card's tap opens its item, and Pane covers the item with `dev-prose`'s pane. The same card handed to the worker again and tapped: the pane is gone, the item's screen shows that item at the same address, `history.state` is `{ v: 1 }` and the history is one entry longer. The browser's Back shows the pane over the item again, and the pane's own way back the item. The poll is then answered | Chromium |
 | `aCardClickedOnAPageThatStoodTenIdleMinutesShowsItsItemsContextWithNoKey` | the fix wave's Task 53 (the whole-branch review's C21) as J208 turned it, by the same staging, on a device whose clock is the test's: the page shown again, on the Fleet, and ten idle minutes by its clock, set back to the time it is, after which the Fleet names hera's sessions still and no line says `Hidden while this page is idle`. The card handed to the worker and clicked, and nothing pressed on the page: the page is at `/item/<tag>` and shows that poll, with its options and with its context, which holds the ask, of one read of the item whole. The poll is then answered | Chromium |
@@ -3770,11 +3773,13 @@ they read the plan otherwise:
   its sound failed the sixth at `silent`; and a worker that makes a card of
   a payload its check refused failed the seventh, the card reading `Sign in
   again` over `x` with the path `https://evil.example/login`.
-- **What the file types and leaves, in a project.** Typed operations: none
-  in a WebKit project; two in a Chromium project, each `> Keep` in
-  `dev-prose`'s pane, the answers of the two cards' tests, awaited by
-  `typedOnce`. Four devices paired in a WebKit project and seven in a
-  Chromium project, each revoked with its profile; the worker's own profile
+- **What the file types and leaves, in a project.** Typed operations: one
+  in a WebKit project; five in a Chromium project, each `> Keep` in
+  `dev-prose`'s pane, the answers of the polls that the cards' tests
+  declared, awaited by `typedOnce`. Six devices paired in a WebKit project
+  and eleven in a Chromium project, each revoked with its profile (so
+  counted since CC-232's second round, with the spec's own head; this said
+  two, four and seven, which the cases added since had left behind); the worker's own profile
   is not used. It leaves no subscription and hera's notifier off, the fake
   answering 201, its record longer by the calls it took, no declared
   question standing, and the served bundle as it was.
@@ -3792,7 +3797,13 @@ a device, and nothing above stands for them:
 - a card as the system draws it: its title and body, its sound or its
   silence, the line of a close that failed taking the first card's place
   under its tag, a card taken away by the next push with no banner of its
-  own (J261), and a time-sensitive card that stays;
+  own (J261), or by a page of the app that sees its item close well
+  (CC-232's second round), and a time-sensitive card that stays. The
+  taking away is unverified in WebKit: Safari has not merged
+  notifications by tag (WebKit bug 258922), and `getNotifications()` and
+  `close()` were long unreliable on iOS, while every case here reads a
+  list of the test's own, but Firefox's for the page's; so it is
+  unverified until `JW6.3` and `JW6.4` are run on his devices;
 - a real tap: the installed app's window brought to the front at the
   item, and a window opened where none is (`clients.openWindow`, which no
   test here reaches, a page of the app being open in each;
@@ -11859,7 +11870,8 @@ asked of hera or of a push service, and the gateway is unchanged
   `new Notification` would have needed a second handler, and its click
   dies with the page that raised it. The data says besides that the page
   raised it (`by: "page"`), which the handler does not read: by that mark
-  the page closes its own notifications and never a push's card.
+  the page closes its own notifications and never a push's card, but for
+  the card of an item it sees close well (below).
 - *Taken away.* When its item is a row no more, answered here or elsewhere
   or gone; when its item turns Positron while it is a row still (the
   notifier keeps each row's `positron` beside its tag: a card raised with
@@ -11869,6 +11881,28 @@ asked of hera or of a push service, and the gateway is unchanged
   hera is heard anew, for items that are rows no longer, since a page
   loaded anew holds no memory of what the page before it raised; and every
   one of them when the switch is turned off.
+- *The card of an item that closed well (J261; CC-232's second round).*
+  hera sends no push when an item that a card stands for closes well, and
+  a page that runs, shown, or hidden and listening, takes the card away as
+  it sees the close: each snapshot the session keeps (`#place`) and each a
+  hidden page's listener brings (`peek`) is shown to the model (`seen`),
+  and an item that closed well, by hera's own judgment copied
+  (`closedWell`: a state that closes it, out of the stream, for a reason
+  that is no failure, and no answer of his that the close left unsent,
+  `refused` or `uncertain` at the reason's own time), has the
+  notification under its tag closed, whoever raised it, a push's card or
+  the page's own (`closeTagged` of `browserHere`), with nothing shown in
+  its place. What closes is gathered until hera is heard, and taken away a
+  microtask after the change that brought it, so that a later snapshot of
+  the item that is no such close, one that came back, keeps its card. It
+  goes whatever the switch says, under web push too, and what fails in it
+  is dropped and told to nobody. A close that failed keeps its card:
+  hera's line of how it failed. Unverified in Safari (below, `JW6.3`).
+  Tests: `test/core/notifyHere.test.ts`, "the card of an item that closed
+  well is taken away (J261)", and a shown page's and a hidden page's case
+  over the session; `test/ports.test.ts`
+  (`whatClosedWellIsClosedUnderItsTagsWhoeverRaisedIt`); and in a browser
+  `aPageThatSeesItsItemCloseWellTakesItsCardAway` of `e2e/push.spec.ts`.
 - *Taken away at a load (C1.6; the audit of 2026-12-16, finding 3).* A
   page loaded anew does not know the words an earlier page raised a
   notification with either. Until this change its first rows were compared
@@ -13225,6 +13259,22 @@ What the fix wave did, beside the lines it added to the bullets above:
   pages are asked again by themselves, once, when the wait is over, while
   the screen is still shown. A refused search is not asked again: its words
   must be typed again.
+- **The app's badge waits for a push or a page** (CC-232's second round;
+  John's J261 against J250). Since J261 hera sends no push when an item
+  closes well, so the badge that the worker set from the last push stands
+  until the next push comes or a page of the app runs and sets its own: the
+  Mac's Dock badge reads high after such a close until then, and the
+  iPhone's Home Screen app after every one, since iOS runs no page in the
+  background. No code mends it under J261 on Safari, and nothing is
+  changed for it: John's word on J250 against J261 is pending (`JD.16`).
+- **Taking a card away is unverified in WebKit** (CC-232's second round).
+  The worker closes the cards that a push names in `stale`, and a page
+  that runs closes the card of an item it sees close well, each through the
+  registration's `getNotifications()` and `close()`. Safari has not merged
+  notifications by tag (WebKit bug 258922), and those two calls were long
+  unreliable on iOS; the browser cases read a list of the test's own in
+  Chromium and in Playwright's WebKit, and Firefox's own for the page's.
+  So it is unverified until `JW6.3` and `JW6.4` are run on his devices.
 
 ## Spikes
 
@@ -13316,7 +13366,7 @@ production, at first real use. "The line" is the freshness line.
 | J8.3 | Open the Home Screen app, paired by a pasted link (`JW5.1`, `JW5.2`), in airplane mode | The app opens with no network: the shell is drawn, the line reads Offline, and the stream shows the items of the last sync | | |
 | J8.4 | In the Home Screen app, open Settings | Under this device it reads `Storage: persistent`. Where it reads `Storage: the browser may clear it, and this browser would then be paired again`, that is what is written down | | |
 | J8.5 | With a Positron item on screen, in Safari and then in the Home Screen app, open the app switcher | The switcher's card shows the cover, and no word of the item. What the card shows is written down either way: whether the system takes its picture after the cover is drawn is the browser's (the design's section 8) | | |
-| J8.6 | Web push on the Mac: a card, its tap and its taking away, which are `JW6.1` to `JW6.3` | A card that the system draws; its tap brings the app's window to the front at the item; and once its question is answered no banner, the card gone at the next push (J261; until CC-232 a replacement stood under its tag) | | |
+| J8.6 | Web push on the Mac: a card, its tap and its taking away, which are `JW6.1` to `JW6.3` (the taking away unverified in WebKit until they are run; CC-232's second round) | A card that the system draws; its tap brings the app's window to the front at the item; and once its question is answered no banner, the card gone at the next push (J261; until CC-232 a replacement stood under its tag) | | |
 | J8.7 | The same in the phone's Home Screen app, only if spike S3 passed (`JS3`), which is `JW6.4` | As `J8.6`, the card on the lock screen and its tap opening the app at the item | | |
 | J8.8 | Leave a paired tab unused for a week, and open it again; noted when it is known | Whether the tab is still paired, or reads `This browser is not paired.`, is written down | | |
 | J8.9 | On the Mac, from a paired browser, install the app (Add to Dock, or the browser's Install) and open the installed window | Whether the window holds its browser's pairing and opens on the stream, or opens on `This browser is not paired.` and is then paired by a pasted link under a name of its own, is written down | | |
@@ -13503,8 +13553,8 @@ passed on the phone (`JS3`).
 |---|---|---|---|---|
 | JW6.1 | In the Mac's browser, open Settings and, under `Notifications`, choose `Always, by web push`; allow the browser's prompt; press `Send a test` | The block reads the push service's host and `ok`, and a card of the test arrives, drawn by the system | | |
 | JW6.2 | Put the Mac's page away; wait for a real session's question; tap its card | A card for that question, and its tap brings the app's window to the front at its item | | |
-| JW6.3 | At a real session's next question, leave its card standing, and answer the question elsewhere, on the phone or in the session's pane; then let another question come | No banner when the question is answered: hera sends nothing for an answer (J261, CC-232). The card stands until the next question's card comes, and is then gone, with no banner of its own (until CC-232: one card, the replacement taking the first card's place under its tag, a quiet line that says how the question ended) | | |
-| JW6.4 | If spike S3 passed: in the phone's Home Screen app, open Settings, turn web push on, and repeat `JW6.2` and `JW6.3` there with the phone locked | The switch is offered in the Home Screen app, where a Safari tab reads `Install the app to the Home Screen to turn web push on`; a card on the lock screen, whose tap opens the app at the item, no banner when it is answered, and the card gone at the next push | | |
+| JW6.3 | At a real session's next question, leave its card standing, and answer the question elsewhere, on the phone or in the session's pane; then let another question come. Once more with the app's page open on the Mac while the question is answered | No banner when the question is answered: hera sends nothing for an answer (J261, CC-232). The card stands until the next question's card comes, and is then gone, with no banner of its own (until CC-232: one card, the replacement taking the first card's place under its tag, a quiet line that says how the question ended); with the page open, the card goes as the page sees the answer (CC-232's second round). Whether Safari takes the card away at all is what this row settles: WebKit bug 258922, and `getNotifications()` and `close()` long unreliable on iOS, leave it unverified until then | | |
+| JW6.4 | If spike S3 passed: in the phone's Home Screen app, open Settings, turn web push on, and repeat `JW6.2` and `JW6.3` there with the phone locked | The switch is offered in the Home Screen app, where a Safari tab reads `Install the app to the Home Screen to turn web push on`; a card on the lock screen, whose tap opens the app at the item, no banner when it is answered, and the card gone at the next push, or when the app is opened and sees the answer; whether iOS takes it away at all is what this row settles (CC-232's second round) | | |
 
 What J55 changed. `JW6.2` read "have a session of the fixture fleet ask a
 question". `JW6.3` read "Have a session ask another question and leave its
@@ -13543,7 +13593,7 @@ Each uses real sessions and none is struck, but for the one clause of `JD.1`.
 | JD.13 | On the iPhone, in the Inbox's list: after an answer, tap the very edge of the undo strip where a row lies under it; and where a notice stands over a row, tap the notice's lower edge | No row opens and nothing is written. Where a row does open, that is written down | A finger's tap on the strip's own ground, and on the notice's, ends there (the parity pass's Task 18, after Playwright's WebKit gave a tap 1.5 px inside the notice's lower edge to the row beneath). Whether an iPhone does as that engine did was not known | | |
 | JD.14 | In the Mac's browser, on a page that has shown no Fleet yet: press Cmd-K, type a session's name and press Return at once | Whether the Return is dropped, the palette standing with its entry found and nothing said, is written down, and whether he meets it in ordinary use | The palette takes no entry for the settle time, 300 ms, after its entries arrived, and says nothing of a Return it did not take (the parity pass's Task 25) | | |
 | JD.15 | With Voice Control on, on the iPhone, in Safari and in the app on the Home Screen: on the stream, on an item whose question offers its options, in a chat, and, after an answer, while the strip's Undo stands, speak the words that a button shows, each button in turn | Each button answers to the label it shows, and Undo is reached inside the hold. A button that does not answer to the words it shows, or that answers only to another name, is written down, with the screen it stands on | Every control of every screen has a name, held headless (`everyControlHasANameOnEveryScreen`). Nothing is built for Voice Control itself, which no headless engine runs: whether a button whose name is longer than the words it shows answers to those words was not known | | |
-| JD.16 | With the app installed, in the Mac's Dock (`J8.9`) and on the phone's Home Screen (`JW5.1`, `JW5.2`), while the navigation's Inbox entry carries a count: look at the app's icon; answer a question that the count holds, and look again; and on the phone look once before web push is turned on there and once after (`JW6.4`) | Whether the icon carries a badge, what its number is beside the count of the Inbox entry and of the page's title, and whether it follows the title's count down and goes at 0, is written down for the Dock and for the Home Screen each; and whether the phone's icon carries one at all before web push is on | Since J250 (CC-224) the page sets the app's badge through the Badging API where the browser has one, while a pairing is in force, to the number the page's title and the tab's icon carry, the rows the Inbox lists with those gathered under an unreachable host's row, and clears it at 0 (`browserBadge` of `src/ports.ts`, `titleCarries` of `src/core/app/inboxApp.ts`, which `src/ui/App.tsx` tells; `theBadgeCountsAChatANoticeAndTheRowsGatheredUnderAnUnreachableHost`); the worker sets it from a push's count, which is hera's copy of that number (`lifecycle.inbox_badge`). Until CC-224 both were hera's own count (C2.6's `badge`: the open blocking and time-sensitive items, which she counts whether or not the Inbox lists them), set at each of her counts, so the installed app's badge could read another number than the Inbox entry and the page's title, which since J126 count the rows the Inbox lists, as does the tab's icon since J228 (`src/ui/tabIcon.ts`); and until J228's note of 2026-12-16 this row said the app's badge carried the title's count, which the code did not do until CC-224. No prompt is asked at pairing for it. No headless engine draws an app's icon: the title's count and the navigation's are held by `theTitleTheBadgeAndTheCountsAgree`, with the tab's icon since J228 and the numbers the page gives the Badging API since CC-224, and the worker's call by `test/sw/push.test.ts` | | |
+| JD.16 | With the app installed, in the Mac's Dock (`J8.9`) and on the phone's Home Screen (`JW5.1`, `JW5.2`), while the navigation's Inbox entry carries a count: look at the app's icon; answer a question that the count holds, and look again; and on the phone look once before web push is turned on there and once after (`JW6.4`) | Whether the icon carries a badge, what its number is beside the count of the Inbox entry and of the page's title, and whether it follows the title's count down and goes at 0, is written down for the Dock and for the Home Screen each; and whether the phone's icon carries one at all before web push is on | Since J250 (CC-224) the page sets the app's badge through the Badging API where the browser has one, while a pairing is in force, to the number the page's title and the tab's icon carry, the rows the Inbox lists with those gathered under an unreachable host's row, and clears it at 0 (`browserBadge` of `src/ports.ts`, `titleCarries` of `src/core/app/inboxApp.ts`, which `src/ui/App.tsx` tells; `theBadgeCountsAChatANoticeAndTheRowsGatheredUnderAnUnreachableHost`); the worker sets it from a push's count, which is hera's copy of that number (`lifecycle.inbox_badge`). Since J261 no push comes for a close that went well, so where no page runs the badge stands at the last push's count until the next push or a page: the Dock's reads high after an answer until then, and the Home Screen app's after every one, iOS running no page in the background; write down how long each stood high. A known limit with no fix under J261 on Safari; John's word on J250 against J261 is pending (CC-232's second round). Until CC-224 both were hera's own count (C2.6's `badge`: the open blocking and time-sensitive items, which she counts whether or not the Inbox lists them), set at each of her counts, so the installed app's badge could read another number than the Inbox entry and the page's title, which since J126 count the rows the Inbox lists, as does the tab's icon since J228 (`src/ui/tabIcon.ts`); and until J228's note of 2026-12-16 this row said the app's badge carried the title's count, which the code did not do until CC-224. No prompt is asked at pairing for it. No headless engine draws an app's icon: the title's count and the navigation's are held by `theTitleTheBadgeAndTheCountsAgree`, with the tab's icon since J228 and the numbers the page gives the Badging API since CC-224, and the worker's call by `test/sw/push.test.ts` | | |
 
 `JD.3` and `JD.10` are run in a real session's chat, and their taps are real
 (the whole-branch review's D2). A tap on a chip sends the chip's short
