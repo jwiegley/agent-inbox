@@ -258,6 +258,9 @@ function saysTheFixedLines(says: CardWords | null): boolean {
 const CLOSES: ReadonlySet<string> = new Set(["answered", "resolved_elsewhere", "answered_on_discord", "defaulted", "policy", "marked_read", "done_for_now", "cleared", "refused"]);
 const FAILED: ReadonlySet<string> = new Set(["refused", "not_done", "uncertain", "not_applied", "not_sent_restart", "not_delivered"]);
 const UNSENT: ReadonlySet<string> = new Set(["refused", "uncertain"]);
+// And the closes that took with them his answer dropped from its hold as its question ended, `dropped` and `resolved` (notify/
+// policy.py's DROPPED_WITH; CC-237): never one that he or another answer settled (J261).
+const DROPPED_WITH: ReadonlySet<string> = new Set(["question_gone", "superseded", "session_ended"]);
 
 // The words that end hera's receipt `review_finished` where her walk of a task list's whole review found the review confirmed at
 // the terminal (the gateway's vocab.py: `RECEIPTS` with REVIEW_FINISHED's `confirmed`; notify/policy.py's REVIEW_CONFIRMED_THERE;
@@ -273,13 +276,17 @@ function doneOtherwise(receipt: Receipt): boolean {
 // Whether `item` closed, and well: out of the stream in a state that closes it, for a reason that is no failure, and with no
 // answer of his that the close left unsent, its receipt `refused` or `uncertain` and stamped at the reason's own time, but for
 // one that says his act was done another way (`doneOtherwise`). The gateway's own answer, `by` `policy`, is no answer of his
-// (CC-237). hera sends no line of such a close and names its card stale (C7.9, C7.10); the page takes the card away
-// (`HereNotifier.seen`).
+// (CC-237). And his answer dropped as its question ended, stamped at or after the moment at which the close's read began, where
+// the close is one of DROPPED_WITH, was left unsent (CC-237). hera sends no line of a close that went well and names its card
+// stale (C7.9, C7.10); the page takes the card away (`HereNotifier.seen`).
 export function closedWell(item: Item): boolean {
   if (item.stream !== null || !CLOSES.has(item.state)) return false;
   if (item.reason !== null && FAILED.has(item.reason.code)) return false;
   const receipt = item.answer?.receipt;
   if (receipt === undefined || doneOtherwise(receipt) || item.answer?.by === "policy") return true;
+  if (receipt.state === "dropped")  // C0.3's timestamps, of one width, compare as their times do
+    return !(receipt.code === "resolved" && item.reason !== null && DROPPED_WITH.has(item.reason.code) && receipt.at !== null
+      && receipt.at >= item.reason.at);
   return !UNSENT.has(receipt.state) || receipt.at === null || receipt.at !== item.reason?.at;
 }
 

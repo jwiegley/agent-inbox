@@ -1005,6 +1005,29 @@ def test_a_close_at_the_terminal_that_left_the_gateways_own_answer_unsent_went_w
     assert ctx.notifier.push._stale(mac, "0" * 16) == [item["tag"]]
 
 
+@pytest.mark.parametrize("code, said", [("question_gone", True), ("answered_in_pane", False)])
+def test_his_answer_dropped_as_its_question_went_is_sent_its_line_and_never_named_stale(tmp_path, code, said):
+    # CC-237: his answer dropped from its hold as its question ended, stamped after the close's read began: where the
+    # question went, a close that failed, whose line is sent and stands; where he answered at the terminal, one that
+    # went well, named stale.
+    ctx, posts, (mac,) = push_ctx(tmp_path)
+    item = poll(ctx)
+    ha_due(ctx)
+    his = {"answer_id": "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", "by": "app", "device_id": "7c1e2b9a40d3", "via": None,
+           "path": "screen", "choice": "1", "condition": None, "text": None, "given_at": ts(CTX_NOW), "hold_id": None,
+           "due_at": None, "decision": None,
+           "receipt": new_receipt("dropped", "resolved", "Not sent: already answered at the terminal (1)",
+                                  ctx.clock.now() + 1)}
+    with txn(ctx.db):
+        out = close({**get_item(ctx.db, item["id"]), "answer": his}, "resolved_elsewhere", code, ctx.clock.now(),
+                    ctx.cfg.tz, **({"variant": 1, "key": "1"} if code == "answered_in_pane" else {}))
+        put_item(ctx.db, out, ctx.clock.now(), ctx.tag_key)
+    ha_step(ctx, 1); ha_step(ctx, 30)
+    kinds = [payload["kind"] for _, payload in pushes(ctx)]
+    assert kinds == (["item", "replacement"] if said else ["item"]) and posts == []
+    assert ctx.notifier.push._stale(mac, "0" * 16) == ([] if said else [item["tag"]])
+
+
 def test_stale_names_the_devices_own_cards_of_closes_that_went_well_newest_first_and_nothing_else(tmp_path):
     ctx, _, (mac, pad) = push_ctx(tmp_path, browsers=2)
     sender = ctx.notifier.push

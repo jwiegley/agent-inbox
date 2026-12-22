@@ -119,6 +119,10 @@ FAILED = frozenset({"refused", "not_done", "uncertain", "not_applied", "not_sent
 # and `uncertain`, as a row resolved elsewhere leaves one still on its way (CC-232 round 2). A close that leaves his
 # answer so failed, whatever its reason (`left_unsent`).
 UNSENT = frozenset({"refused", "uncertain"})
+# CC-237: the closes in which his answer dropped from its hold as its question ended (`dropped`, `resolved`) was
+# taken with it, the question gone, superseded or its session ended; never one that he or another answer settled
+# (`answered_in_pane`, `answered_on_discord`, `answered_text`; J261) (`left_unsent`).
+DROPPED_WITH = frozenset({"question_gone", "superseded", "session_ended"})
 # The words that end the receipt `review_finished` (vocab.RECEIPTS) where the Confirm of a task list's whole review
 # found, under its walk, the review confirmed at the terminal: REVIEW_FINISHED's `confirmed` in the line's `{what}`
 # (`executors.native._FINISHED`, `nativegoalask._finished`; C8.29). That end alone says his act was done another way, by
@@ -767,11 +771,17 @@ def left_unsent(item: dict) -> bool:
     recorded the answer. An answer refused before, from which the item came back to be answered at the terminal or
     elsewhere, was stamped at an earlier moment and is not this close's, so that it makes no later close a failure; nor
     does a refusal that says his act was done another way, by him (`done_otherwise`), nor an answer that the gateway
-    gave by itself (`writer_of`, GATEWAY_DEVICE), which is no answer of his (CC-237)."""
+    gave by itself (`writer_of`, GATEWAY_DEVICE), which is no answer of his (CC-237). And his answer dropped from its
+    hold as its question ended (`dropped`, `resolved`), stamped when the drop was told, at or after the moment at
+    which the close's read began, where the close is one of DROPPED_WITH (CC-237)."""
     receipt = (item["answer"] or {}).get("receipt") or {}
-    at = receipt.get("at")
-    return (receipt.get("state") in UNSENT and not done_otherwise(receipt) and at is not None
-            and at == (item["reason"] or {}).get("at") and writer_of(item["answer"] or {}) != GATEWAY_DEVICE)
+    at, reason = receipt.get("at"), item["reason"] or {}
+    if at is None or writer_of(item["answer"] or {}) == GATEWAY_DEVICE:
+        return False
+    if receipt.get("state") == "dropped":  # C0.3's timestamps, of one width, compare as their times do
+        return (receipt.get("code") == "resolved" and reason.get("code") in DROPPED_WITH
+                and isinstance(reason.get("at"), str) and at >= reason["at"])
+    return receipt.get("state") in UNSENT and not done_otherwise(receipt) and at == reason.get("at")
 
 
 def done_otherwise(receipt: dict) -> bool:
