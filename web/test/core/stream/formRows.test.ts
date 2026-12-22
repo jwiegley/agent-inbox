@@ -225,6 +225,13 @@ describe("the row of a form answered whole follows the form, a question at a tim
     expect([rowActions(behind, drafted(before), true, false).options.map((action) => action.type === "answer" && action.danger === true), presentRow(behind, drafted(before), T0, "UTC").bang,
       rowActions(behind, drafted(new FormAnswers()), true, false).options.map((action) => action.type === "answer" && action.danger === true)])
       .toEqual([[true, true, true], true, [false, false, false]]);
+    // Every question of it answered, and hera's refusal named the first, the form's step: the row reads that question as hera serves it,
+    // and its buttons send the protected write: they are drawn so, and so is the row's `!`. Unanswered, the step is routine, as served.
+    before.answer(behind, 4, { choice: "1" });
+    expect(before.open(behind, 1, true)).toBe(true);
+    expect([row(behind, drafted(before)).slice(0, 4), rowActions(behind, drafted(before), true, false).options.map((action) => action.type === "answer" && action.danger === true),
+      presentRow(behind, drafted(before), T0, "UTC").bang, presentRow(behind, drafted(new FormAnswers()), T0, "UTC").bang])
+      .toEqual([[["Question 1 of 4"], PAINT, [["1", "Moss green", 1, "whole"], ["2", "Barn red", 1, "whole"], ["3", "Slate grey", 1, "whole"]], 1], [true, true, true], true, false]);
   });
 
   it("itsKeysFollowTheQuestionItReadsAndOnTheLastSendARoutineForm", () => {

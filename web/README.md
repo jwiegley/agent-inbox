@@ -6503,7 +6503,9 @@ C8.30, CC-187), and takes all the answers in one write. The page's side
     it, by the path `screen`, under the hold and the strip's one Undo,
     with what hera's refusal does to his answers (`formWrite` of
     `src/core/app/session.ts`; `submitForm`, `RowWrites.send`), and opens
-    nothing. They are drawn at the level of risk of that write. Once every
+    nothing. They are drawn at the level of risk of that write, and so is
+    the row's `!`, at the form's step as at any other question
+    (`rowItem`). Once every
     question has an answer, as after the Undo, the row reads the last
     question, whose press sends the form again (J258); or, while the form
     stands at the question that hera's refusal of its write named, that

@@ -196,10 +196,14 @@ export function rowStep(item: Item, stepwise: ReadonlySet<string> | undefined, f
 
 // The item that the row of `item` reads (J251): the item itself, as hera serves it, where the row reads the form's step,
 // and for any item that is no form answered whole; else the item of the question that the row reads (`rowStep`). Its
-// words, its marks and its options are the row's.
+// words, its marks and its options are the row's. Where the row's buttons send the form (`last`), it is at the level
+// of risk of that write (`sendingItem`), the form's step among them, so that the row's `!` says what they say: as
+// after hera's refusal that named the step's question, of a form whose later question is riskier.
 export function rowItem(item: Item, stepwise: ReadonlySet<string> | undefined, forms: FormDraft | undefined): Item {
   const step = rowStep(item, stepwise, forms);
-  return step === null || step.number === item.form?.step ? item : step.asked;
+  if (step === null) return item;
+  if (step.number !== item.form?.step) return step.asked;
+  return step.last ? { ...item, risk: step.asked.risk } : item;
 }
 
 // What the rows of the Inbox's list read of his answers (J251, J255): the session's `FormAnswers` itself, read at each
