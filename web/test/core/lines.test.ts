@@ -152,8 +152,6 @@ const constants: [string, string][] = [
   ["severalMark", "choose several"],
   ["severalOnItsScreen", "More than one option may be chosen: open the question to choose."],
   ["severalChanged", "The options changed: choose again."],
-  ["submitTheseAnswers", "Submit these answers?"],
-  ["submitAnswers", "Submit answers"],
   ["answeredAtTheTerminal", "answered at the terminal"],
   ["formOnItsScreen", "A form of several questions: open it to answer."],
   ["formChanged", "The form changed: answer it again."],

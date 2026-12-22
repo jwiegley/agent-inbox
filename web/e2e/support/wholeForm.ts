@@ -6,9 +6,9 @@
 // own call of two questions, the first of which takes several of its three
 // options and the second one of two. hera reads the call from the session's
 // record and serves it as one item that says both questions; the page's
-// screen asks them itself, and one Submit sends both answers, which hera
-// then enters in the pane's own dialog, a question after the other, and
-// submits its review.
+// screen asks them itself, and his answer to the last sends both answers in
+// one write (J255: there is no page's review), which hera then enters in the
+// pane's own dialog, a question after the other, and submits its review.
 import type { BrowserContext, Locator, Page } from "@playwright/test";
 import { expect, pairIn } from "../fixtures";
 import { uniqueName } from "./gateway";
@@ -22,9 +22,6 @@ export const NOTES_ASK = "Which of the fixture notes shall the index keep, of th
 export const NOTES: readonly (readonly [key: string, label: string])[] = [["1", "Alpha notes"], ["2", "Beta ledger"], ["3", "Gamma index"]];
 export const BANNER_ASK = "And which banner shall the index page take, of the two that the fixture theme has?";
 export const BANNERS: readonly (readonly [key: string, label: string])[] = [["1", "Plain"], ["2", "Striped"]];
-// The page's own review of such a form: its question and its one button (src/core/lines.ts).
-export const REVIEW_ASK = "Submit these answers?";
-export const SUBMIT = "Submit answers";
 // How long the next question may take to stand on screen after a press (J221: "you tap through them with no wait"): nothing is asked of hera, so it is the time of a drawing.
 export const NEXT_QUESTION_MS = 300;
 // How long hera may take beyond a receipt's own wait to enter the answers in the pane's dialog and see the call answered.
@@ -57,8 +54,9 @@ export function boxes(page: Page): Promise<[string | null, boolean][]> {
   return page.locator('[data-testid="item"] [data-testid="check"]').evaluateAll((all) => all.map((one): [string | null, boolean] => [one.getAttribute("data-key"), one instanceof HTMLInputElement && one.checked]));
 }
 
-// The review's list as the screen draws it: for each question its line, what is said of its answer, and whether that answer is a button of his.
-export function reviewed(page: Page): Promise<[string | null, string | null, boolean][]> {
+// The list of what the form holds answered of its other questions, under the question on screen (J255; FormReview.tsx, the review's list
+// until then), as the screen draws it: for each question its line, what is said of its answer, and whether that answer is a button of his.
+export function answersListed(page: Page): Promise<[string | null, string | null, boolean][]> {
   return page.locator('[data-testid="form-review"] [data-testid="review-row"]').evaluateAll((all) => all.map((row): [string | null, string | null, boolean] => {
     const his = row.querySelector('[data-testid="review-answer"]'), kept = row.querySelector('[data-testid="review-kept"]');
     return [row.querySelector('[data-testid="review-ask"]')?.textContent ?? null, (his ?? kept)?.textContent ?? null, his !== null];
@@ -72,7 +70,7 @@ const QUESTION_MARK = "inboxE2eQuestion";
 // measured in the page by its own clock (`performance.now`): from the click as the document first hears it, before
 // any handler of the page's, to the change of the words of `[data-testid="panel-question"]`, as a MutationObserver
 // hears it, which is before the browser paints it. An `expect` that polls for seconds says nothing of "at once";
-// this does. The controls are an option's button, the boxes' Next, and an answer listed in the review. It is armed
+// this does. The controls are an option's button, the boxes' Next, and an answer listed under the question. It is armed
 // before the press, and the function given back reads the time once the question has changed: null while no such
 // control was pressed or the question's words stand as they stood.
 export async function timeTheQuestion(page: Page): Promise<() => Promise<number | null>> {

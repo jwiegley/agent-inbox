@@ -1009,14 +1009,13 @@ export const severalChanged = "The options changed: choose again.";
 // J221, CC-188 (the owner's choice of 2026-12-14: "The page gets all of a form's questions up front: you tap through them with
 // no wait, and one Submit sends them all in the background while you go on to the next item, with one Undo for the whole
 // form"). A form that hera takes whole is asked by its own screen, question after question, from what the item says, and
-// then reviewed there: the review's question and its one button, in the words hera's own review of a form has (the
-// gateway's vocab.py, `REVIEW_ASK` and `SUBMIT_ANSWERS`); the line over its list of the questions, and what it says of a
-// question that was answered at the terminal, in the words of her list (shape/piask.py); the line of whatever would send
-// such a form one option from elsewhere, a press or a key that the flow refuses, and of its options on a screen that
-// keeps no form; and the line that says his answers were let go because hera serves the form with other questions or at
-// another step.
-export const submitTheseAnswers = "Submit these answers?";
-export const submitAnswers = "Submit answers";
+// under each question it lists what was answered of the others: what it says of a question that was answered at the
+// terminal, in the words of hera's list (shape/piask.py); the line of whatever would send such a form one option from
+// elsewhere, a press or a key that the flow refuses, and of its options on a screen that keeps no form; and the line
+// that says his answers were let go because hera serves the form with other questions or at another step. Until J255
+// (John, 2026-12-21: "I don't even want a "Review" button on any of these multi-question forms") the screen then
+// reviewed the form, in the words of hera's own review of a form, `Submit these answers?` and `Submit answers`; his
+// answer to its last question now sends it.
 export const answeredAtTheTerminal = "answered at the terminal";
 export const formOnItsScreen = "A form of several questions: open it to answer.";
 export const formChanged = "The form changed: answer it again.";
@@ -1026,23 +1025,22 @@ export const questionChanged = "The question changed: answer it again.";
 export const submitCustomResponse = "Submit custom response";
 // Own (CC-226). The control after the options of a question of Pi's question bridge that allows a note beside a choice: it opens the bridge's editor.
 export const answerWithANote = "Answer with a note";
-export function allQuestions(n: number): string {
-  return "All " + String(n) + " questions";
-}
 
 // J221, CC-188. What the one write of a form's answers is named by wherever an answer is named by its key or its label
 // (the forms' design, A5): the strip's lines that say a write is waiting, is sent again or did not go, the bar's
 // `Sending answers`, which is hera's own line for it too, and the `about.key` of the notice that such a write was not
-// delivered. And what a question that came back says he had answered, in the place of `Your answer: {key}`.
+// delivered. And what a question that came back says he had answered, in the place of `Your answer: {key}`; and, since
+// J255, the line over the list of what a form holds answered of its other questions, under the question its screen asks.
 export const formAnswers = "answers";
 export const yourAnswers = "Your answers";
 
-// J221, CC-188. A question in the review's list, under its number, as hera's own list of a form's questions writes it.
+// J221, CC-188. A question in the list of what a form holds answered (until J255 the review's list), under its number, as
+// hera's own list of a form's questions writes it.
 export function reviewQuestion(number: number, ask: string): string {
   return String(number) + ". " + ask;
 }
 
-// J221, CC-188. An answer of his in the review's list, as a reader of the page hears its button: what a press does, and to which question.
+// J221, CC-188. An answer of his in that list, as a reader of the page hears its button: what a press does, and to which question.
 export function changeAnswer(number: number, said: string): string {
   return "Change the answer to question " + String(number) + ": " + said;
 }

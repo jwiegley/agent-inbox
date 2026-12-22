@@ -81,9 +81,6 @@ export const SCROLL_REGION = "[data-scroll-region]";
 export interface KeyContext {
   screen: "stream" | "item" | "chat" | "fleet" | "pane" | "history" | "health" | "settings";
   fieldFocused: boolean; sheetOpen: boolean; armed: boolean; listFocused?: boolean; scrollFocused?: boolean;
-  // On an item's screen: whether a bare Return submits with no answer armed, at the review of a form that the screen asks itself where every
-  // question it answers is routine (item/wholeForm.ts; J221; S6.7): the press is then `send`. Left out, it is not.
-  submits?: boolean;
 }
 
 // A key as the map reads it: a letter in lower case, so that Caps Lock
@@ -123,9 +120,9 @@ function keyOf(press: KeyPress): string {
 //
 // - `j` or the down arrow is the next item, `k` or the up arrow the previous one.
 // - Return opens the selected row on the stream; on an item it confirms the
-//   armed answer; with none armed it is `send` where the screen says that
-//   Return submits, the review of a form it asks itself (`submits`), and
-//   does nothing otherwise. `o` opens the selected row, on the stream alone.
+//   armed answer, and does nothing while none is armed. `o` opens the
+//   selected row, on the stream alone. (From J221 to J255 it was besides
+//   the Submit of the review of a form that the item's screen asks itself.)
 // - `1` to `9` choose the option of that number, a steward's letters in
 //   order; `y` and `n`.
 // - `r`, `c` and `p` are an item's Reply, Chat and Pane.
@@ -180,7 +177,7 @@ export function keyAction(press: KeyPress, context: KeyContext): KeyAction | nul
     case "k":
     case "ArrowUp": return { type: "previous" };
     case "Enter":
-      if (onItem) return context.armed ? { type: "confirm" } : context.submits === true ? { type: "send" } : null;
+      if (onItem) return context.armed ? { type: "confirm" } : null;
       return { type: "open" };
     case "o": return onItem ? null : { type: "open" };
     case "y": return { type: "yes" };

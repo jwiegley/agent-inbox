@@ -799,7 +799,7 @@ export class StableStream {
   //
   // But not the row of a form answered whole that an answer of his own on this page moved to a later step of its
   // form, on the row or on the form's screen beside the list (J251; `#hisAnswerMoved`): it is the same row, which
-  // reads its next question, or its review, where it stands. Any other change of what such a row reads is under the
+  // reads its next question where it stands. Any other change of what such a row reads is under the
   // rule above, as before J251: hera's change of the item, a draft that the page let go of with the form it was of,
   // the device's marks (the coordinator's ruling of 2026-12-21 on the review of CC-225, P1).
   #asksOtherwise(last: ItemSlot, item: Item, input: StableInput): boolean {
@@ -821,12 +821,12 @@ export class StableStream {
   // page and by nothing else (J251), `actions` being what it offers now of `from`, the item it is drawn from now, and
   // `own` what its item alone draws, where the caller has it. hera serves the item as she served it then, at the same
   // revision under the same digest; drawn by its item alone the row is as it was (`own`), so that the device's marks
-  // are as they were for it; and it reads a later question, or the review. Nothing but an answer of his moves the
-  // page's draft on: a draft that is let go, hera's refusal, a purge, and an answer of his that no longer fits a
-  // question that hera changed each take it back, and hera's own change is another revision.
+  // are as they were for it; and it reads a later question. Nothing but an answer of his moves the page's draft on: a
+  // draft that is let go, hera's refusal, a purge, and an answer of his that no longer fits a question that hera
+  // changed each take it back, and hera's own change is another revision.
   #hisAnswerMoved(last: ItemSlot, from: Item, actions: RowActions, input: StableInput, own?: string): boolean {
     const was = last.actions.step, now = actions.step;
-    if (was === undefined || now === undefined || was === "review" || (now !== "review" && now <= was)) return false;
+    if (was === undefined || now === undefined || now <= was) return false;
     return from.rev === last.item.rev && sameServedDigest(from, last.item) && (own ?? this.#own(from, input, last.grouped)) === last.own;
   }
 

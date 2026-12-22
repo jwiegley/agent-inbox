@@ -26,10 +26,11 @@
 // kept as the answer of the form's question, by the form as its row is
 // drawn, where the press is taken as an answer's would be, and the screen
 // then opens the form (choose). The row then reads the form's next question
-// (J251), and once he has answered each, its review's Submit answers: a press
-// on that is the form's one write, of every answer he gave, made on the form
-// as its row is drawn, as the review's Submit on the form's screen makes it
-// (submit).
+// (J251). There is no review and no Submit (J255): a press on an option of
+// the question whose answer leaves none without one keeps it, and is at once
+// the form's one write, of every answer he gave, made on the form as its row
+// is drawn, as that answer on the form's screen makes it (send); nothing is
+// opened.
 //
 // A chat's Done for now is made on the chat as its row is drawn too, and
 // sends no digest: the chat's own item is no version John answers, and the
@@ -65,12 +66,13 @@ export function rowVersion(item: Item): Shown<Item> {
 // the chat itself. An answer by a swipe is the session's own, which logs it
 // for the rule that turns the full swipe off. And where a form's choice is
 // kept (J239): the session's answers of its forms, by the form as its row is
-// drawn; nothing of it goes to the flow. And where a form's Submit goes (J251): the session's one write of the form's
-// answers, which reads them from what he answered at the press, by the path `screen`, as the review's Submit makes it.
+// drawn; nothing of it goes to the flow. And where a form's write goes once his answer on the row leaves no question
+// without one (J255): the session's one write of the form's answers, which reads them from what he answered at the
+// press, by `path`, as that answer on the form's screen makes it.
 export interface RowFlow {
   answer: (shown: Shown<Item>, key: string, path: AnswerPath) => Promise<unknown>;
   choose: (item: Item, question: number, key: string) => boolean;
-  submit: (shown: Shown<Item>) => Promise<unknown>;
+  submit: (shown: Shown<Item>, path: "screen" | "keyboard") => Promise<unknown>;
   swipeAnswer: (shown: Shown<Item>, key: string, full: boolean) => Promise<unknown>;
   write: (op: WriteOp, shown: Shown<Item> | null) => Promise<unknown>;
 }
@@ -150,15 +152,19 @@ export class RowWrites {
   // where `press` is taken. False for any other action, which starts no
   // such write and is the screen's own to do. An answer is never sent as a
   // tap's when it came from a swipe: that is the session's swipe answer
-  // (swipeAnswer). Nor is a form's option ever sent (J239): it is no answer,
-  // nothing is done with it here, and the screen hands its press to `choose`.
-  // A form's Submit (J251) is its one write (`submit`).
+  // (swipeAnswer). Nor is a form's option sent (J239): it is no answer,
+  // nothing is done with it here, and the screen hands its press to `choose`;
+  // but one of the question whose answer leaves none without one sends the
+  // form whole (J255; `send`), here, and opens nothing.
   act(id: string, action: RowAction, press: RowPress): boolean {
     switch (action.type) {
       case "answer":
-        if (action.question !== undefined) return false;
-        if (action.whole === true) this.submit(id, press);
-        else if (press.by !== "swipe") this.answer(id, action.key, press);
+        if (action.question !== undefined) {
+          if (action.whole !== true) return false;
+          this.send(id, action.question, action.key, press);
+          return true;
+        }
+        if (press.by !== "swipe") this.answer(id, action.key, press);
         return true;
       case "read":
         this.write(id, { type: "read" }, press);
@@ -199,12 +205,18 @@ export class RowWrites {
     return true;
   }
 
-  // A press on the Submit answers of the row of the item `id`, a form answered whole whose every question he has
-  // answered (J251): where `press` is taken, as an answer's is, the form's one write, of what he answered, on the
-  // version drawn, its row's controls waiting until it has its answer. No swipe offers it, and none makes it.
-  submit(id: string, press: RowPress): void {
+  // A press on the button of the option `key` of a form's row whose question, `question`, is the last of the form
+  // without an answer of his (J255), the form being the item `id`; or the option's key on the selected row. Where
+  // `press` is taken, as an answer's is, the option is kept as that question's answer, by the form as its row is drawn,
+  // and the form's one write is made at once, of every answer he gave, on the version drawn, by the keyboard's path for
+  // a key and the screen's for a button or the menu, its row's controls waiting until it has its answer: true, and
+  // nothing is opened. Where the form kept nothing of it, as one that hera serves otherwise by now, nothing is sent.
+  // False where the press is not taken, by a swipe among them, which never sends a form, and nothing is done.
+  send(id: string, question: number, key: string, press: RowPress): boolean {
     const shown = press.by === "swipe" ? null : this.#taken(id, press);
-    if (shown !== null) this.#during(id, () => this.#flow.submit(shown));
+    if (shown === null) return false;
+    if (this.#flow.choose(shown.item, question, key)) this.#during(id, () => this.#flow.submit(shown, press.by === "key" ? "keyboard" : "screen"));
+    return true;
   }
 
   // An answer by a swipe on the row (S5.6), on the version drawn: by a full
@@ -248,7 +260,9 @@ export class RowWrites {
   // and the row of a form that has just come to another of its steps (`stepped`; J251).
   // A form's choice (J239) is kept here, where the key is taken, and handed
   // back for the screen to open the form; where it is not taken, the key
-  // only selects the row.
+  // only selects the row. A choice that sends the form (J255; the effect's
+  // `sends`) is sent here, and handed back as an answer made, which opens
+  // nothing.
   key(action: KeyAction, selection: StreamSelection, p: Omit<StreamKeyParams, "item" | "unreachable" | "changed">): StreamKeyEffect {
     const now = this.#now();
     const effect = selection.effect(action, {
@@ -257,6 +271,8 @@ export class RowWrites {
       changed: (id) => this.still.changed(id, now) || this.still.grew(id, now) || this.still.holds(now) || this.still.stepped(id, now),
     });
     if (effect?.type === "answer") this.answer(effect.id, effect.key, { by: "key" });
+    else if (effect?.type === "choose" && effect.sends === true)
+      return this.send(effect.id, effect.question, effect.key, { by: "key" }) ? { type: "answer", id: effect.id, key: effect.key } : { type: "select", id: effect.id };
     else if (effect?.type === "choose") return this.choose(effect.id, effect.question, effect.key, { by: "key" }) ? effect : { type: "select", id: effect.id };
     else if (effect?.type === "read") this.write(effect.id, { type: "read" }, { by: "key" });
     else if (effect?.type === "done") this.done(effect.id, { by: "key" });

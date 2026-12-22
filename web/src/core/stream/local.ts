@@ -48,10 +48,10 @@ export interface LocalState {
   // `stepwise`; item/wholeForm.ts). Left out while there is none.
   stepwise?: ReadonlySet<string>;
   // What he has answered of the forms answered whole, the page's draft that a form's own screen keeps and draws
-  // (item/wholeForm.ts): the row of such a form reads the next question he has not answered, or the review (J251;
-  // `rowStep`). It is the session's own record, read live at each drawing and never copied: it changes with no new
-  // state here, and the stream's screen draws again at each change of it (`FormAnswers.draft`). Left out where no row
-  // reads it, and the row then reads the form's step.
+  // (item/wholeForm.ts): the row of such a form reads the next question he has not answered (J251; `rowStep`), and
+  // whether his answer to it sends the form (J255; `completes`). It is the session's own record, read live at each
+  // drawing and never copied: it changes with no new state here, and the stream's screen draws again at each change
+  // of it (`FormAnswers.draft`). Left out where no row reads it, and the row then reads the form's step.
   forms?: FormDraft;
   // The sessions whose chat a press of the fleet's summary is writing into
   // now (J198; `InboxSession.quickSay`), by the session's id: such a chat is

@@ -1,10 +1,11 @@
 // A form answered whole (C8.30; J221), as plain values: which items are such
-// forms, which answer fits which question, the item of one question and of
-// the review as the screen draws them, and what the session keeps of his
-// answers, in memory, by the item's id. The forms are the gateway's own, from
-// its vector file; every expected value is written out here.
+// forms, which answer fits which question, the item of one question as the
+// screen draws it, and of the question whose answer sends the form (J255),
+// and what the session keeps of his answers, in memory, by the item's id.
+// The forms are the gateway's own, from its vector file; every expected
+// value is written out here.
 import { describe, expect, it } from "vitest";
-import { DIRECT_BODY_MAX, directBytes, FormAnswers, answerSaid, answersWhole, fits, oneTap, reviewItem, riskOfAnswers, stepItem, tapsDirect, wholeQuestions } from "../../../src/core/item/wholeForm";
+import { DIRECT_BODY_MAX, directBytes, FormAnswers, answerSaid, answersWhole, fits, oneTap, riskOfAnswers, sendingItem, stepItem, tapsDirect, wholeQuestions } from "../../../src/core/item/wholeForm";
 import type { FormAnswer } from "../../../src/core/item/wholeForm";
 import { digestDocument } from "../../../src/core/digest";
 import { deviceCanAct } from "../../../src/core/item/canAct";
@@ -193,39 +194,46 @@ describe("the item of one question, and of the review", () => {
     expect([whole.ask, whole.form?.step, whole.form?.questions?.length]).toEqual(["Which paint for the garden shed?", 1, 3]);
   });
 
-  it("theReviewsItemAsksToSubmitAtTheRiskOfTheQuestionsItAnswers", () => {
-    const review = reviewItem(claude("whole"));
-    if (review === null) throw new Error("the review");
-    expect([review.ask, review.options, review.form, review.context, review.risk.level, review.escapes.reply?.enabled]).toEqual(["Submit these answers?",
-      [{ key: "1", label: "Submit answers", description: null, recommended: false, enabled: true, disabled_reason: null }],
-      { step: 4, steps: 4, review: true, questions: null }, null, "routine", false]);
+  // J255 (John, 2026-12-21: "I don't even want a "Review" button on any of these multi-question forms. Click Send should
+  // send"): no review's item is made; the question whose answer sends the form is drawn at the risk of that write.
+  it("theQuestionWhoseAnswerSendsTheFormIsDrawnAtTheRiskOfTheQuestionsItAnswers", () => {
     // The highest level among the questions from the form's step on: one answered in the dialog already is not among them.
-    expect([riskOfAnswers(claude()), riskOfAnswers(pi()), reviewItem(pi())?.risk.level]).toEqual(["routine", "protected", "protected"]);
+    expect([riskOfAnswers(claude()), riskOfAnswers(pi())]).toEqual(["routine", "protected"]);
     const risky = withQuestion(claude(), 2, (question) => ({ ...question, risk: "risky" }));
     expect([riskOfAnswers(risky), riskOfAnswers(withQuestion(risky, 3, (question) => ({ ...question, risk: "protected" })))]).toEqual(["risky", "protected"]);
     const behind = withQuestion(pi(), 1, (question) => ({ ...question, risk: "protected" }));
     expect(riskOfAnswers(withQuestion(behind, 2, (question) => ({ ...question, risk: "routine" })))).toBe("routine");
-    expect(reviewItem(item("c17-poll"))).toBeNull();
+    // The last question of a form whose second is risky is routine itself, and its answer sends a risky write: it is drawn so, its words and
+    // its options the question's own; the question the form stands at keeps the item's own rule.
+    const last = sendingItem(risky, 3), own = stepItem(risky, 3);
+    expect([own?.risk, last?.risk, last?.ask, last?.options, last?.form]).toEqual([{ level: "routine", rule: null, context_word: null },
+      { level: "risky", rule: null, context_word: null }, own?.ask, own?.options, own?.form]);
+    expect([sendingItem(pi(), 2)?.risk, sendingItem(claude(), 3)?.risk.level]).toEqual([{ level: "protected", rule: "vocab:drop", context_word: null }, "routine"]);
+    expect([sendingItem(claude(), 4), sendingItem(item("c17-poll"), 1)]).toEqual([null, null]);
   });
 });
 
 describe("his answers, kept for the session by the item's id (A7, A8)", () => {
-  it("theFormGoesOnFromTheFirstQuestionWithoutAnAnswerToItsReview", () => {
+  it("theFormGoesOnFromTheFirstQuestionWithoutAnAnswerAndItsLastAnswerLeavesNoneWithout", () => {
     const forms = new FormAnswers(), form = claude();
     expect(forms.stand(form)).toEqual({ question: 1, answers: new Map() });
-    expect(forms.whole(form)).toBeNull();
+    // No answer completes a form of three while two have none; nor one past its last question or before its step.
+    expect([forms.whole(form), forms.completes(form, 1), forms.completes(form, 3), forms.answered(form, 1)]).toEqual([null, false, false, []]);
     expect(forms.answer(form, 1, { choice: "2" })).toBe(true);
     expect(forms.stand(form)?.question).toBe(2);
+    expect(forms.answered(form, 2)).toEqual([{ number: 1, ask: "Which paint for the garden shed?", said: "Barn red", his: true }]);
     expect(forms.answer(form, 2, { choices: ["1", "3"] })).toBe(true);
-    expect([forms.stand(form)?.question, forms.whole(form)]).toEqual([3, null]);
+    // At the last question without an answer: his answer to it completes the form (J255), and no other question's does.
+    expect([forms.stand(form)?.question, forms.whole(form), forms.completes(form, 3), forms.completes(form, 2), forms.completes(form, 4), forms.completes(form, 0)])
+      .toEqual([3, null, true, false, false, false]);
+    expect(forms.answered(form, 3)).toEqual([{ number: 1, ask: "Which paint for the garden shed?", said: "Barn red", his: true },
+      { number: 2, ask: "Which tools go in the crate?", said: "Hammer, Tape measure", his: true }]);
     expect(forms.answer(form, 3, { text: "The top one, by the window" })).toBe(true);
-    // Every question has its answer: the review, and the answers in the questions' order, as the write carries them.
-    expect(forms.stand(form)?.question).toBeNull();
+    // Every question has its answer: there is no review, the screen stands at the last question, and the answers are in the questions'
+    // order, as the write carries them; any one answer again completes it.
+    expect([forms.stand(form)?.question, forms.next(form), forms.completes(form, 1), forms.completes(form, 3)]).toEqual([3, 3, true, true]);
     expect(forms.whole(form)).toEqual([{ choice: "2" }, { choices: ["1", "3"] }, { text: "The top one, by the window" }]);
-    expect(forms.review(form)).toEqual([
-      { number: 1, ask: "Which paint for the garden shed?", said: "Barn red", his: true },
-      { number: 2, ask: "Which tools go in the crate?", said: "Hammer, Tape measure", his: true },
-      { number: 3, ask: "Which shelf takes the jars?", said: "The top one, by the window", his: true }]);
+    expect(forms.answered(form, 3).map((row) => row.said)).toEqual(["Barn red", "Hammer, Tape measure"]);
     // The same answers stand for the form read whole: its contexts are not what they are of.
     expect(forms.whole(claude("whole"))?.length).toBe(3);
   });
@@ -235,26 +243,34 @@ describe("his answers, kept for the session by the item's id (A7, A8)", () => {
     expect([forms.answer(form, 2, { choice: "3" }), forms.answer(form, 2, { choices: ["1"] }), forms.answer(form, 1, { choice: "1" }), forms.answer(form, 3, { choice: "1" }),
       forms.answer(item("c17-poll"), 1, { choice: "1" })]).toEqual([false, false, false, false, false]);
     expect(forms.stand(form)).toEqual({ question: 2, answers: new Map() });
-    // A form at its second step asks from there: the first question is said as hera kept it, and the write holds one answer.
+    // A form at its second step asks from there, its one question its last: the first question is said as hera kept it, and the write holds
+    // one answer, which completes the form.
+    expect([forms.completes(form, 2), forms.answered(form, 2)]).toEqual([true, [{ number: 1, ask: "Which basket for the picnic?", said: "Wicker", his: false }]]);
     expect(forms.answer(form, 2, { choice: "1" })).toBe(true);
-    expect([forms.stand(form)?.question, forms.whole(form)]).toEqual([null, [{ choice: "1" }]]);
-    expect(forms.review(form)).toEqual([{ number: 1, ask: "Which basket for the picnic?", said: "Wicker", his: false },
+    expect([forms.stand(form)?.question, forms.whole(form)]).toEqual([2, [{ choice: "1" }]]);
+    // Every other question with what was answered: his own beside hera's, the one asked left out.
+    expect(forms.answered(form, 0)).toEqual([{ number: 1, ask: "Which basket for the picnic?", said: "Wicker", his: false },
       { number: 2, ask: "Shall I drop the old list of guests?", said: "Keep it", his: true }]);
     // One the dialog holds with nothing kept of it was answered at the terminal: no words.
-    expect(forms.review(withQuestion(form, 1, (question) => ({ ...question, answered: null })))[0]).toEqual({ number: 1, ask: "Which basket for the picnic?", said: null, his: false });
+    expect(forms.answered(withQuestion(form, 1, (question) => ({ ...question, answered: null })), 2)).toEqual([{ number: 1, ask: "Which basket for the picnic?", said: null, his: false }]);
   });
 
-  it("aPressOnAnAnswerGoesBackToItsQuestionAndAnsweringItReturnsToTheReview", () => {
+  it("aPressOnAnAnswerGoesBackToItsQuestionAndAnsweringItGoesOnToTheFirstWithoutOne", () => {
     const forms = new FormAnswers(), form = claude();
     forms.answer(form, 1, { choice: "2" });
     forms.answer(form, 2, { choices: ["2"] });
-    forms.answer(form, 3, { choice: "4" });
+    // Before the last question is answered (J255): he goes back to the first, whose answer then completes nothing.
     const before = forms.changes.get();
-    expect([forms.open(form, 1), forms.changes.get() - before, forms.stand(form)?.question]).toEqual([true, 1, 1]);
-    // The other answers stand meanwhile, and the one he gives takes the first's place.
-    expect(forms.stand(form)?.answers.size).toBe(3);
+    expect([forms.open(form, 1), forms.changes.get() - before, forms.stand(form)?.question, forms.completes(form, 1), forms.next(form)]).toEqual([true, 1, 1, false, 3]);
+    expect(forms.answered(form, 1).map((row) => row.number)).toEqual([2]);
+    // The other answers stand meanwhile, and the one he gives takes the first's place; the form goes on to the last question, which has none.
     expect(forms.answer(form, 1, { text: "Ochre" })).toBe(true);
-    expect([forms.stand(form)?.question, forms.whole(form)]).toEqual([null, [{ text: "Ochre" }, { choices: ["2"] }, { choice: "4" }]]);
+    expect([forms.stand(form)?.question, forms.whole(form), forms.completes(form, 3)]).toEqual([3, null, true]);
+    // Once each has one, as after the Undo of the form's write, any answer of his completes it again.
+    forms.answer(form, 3, { choice: "4" });
+    expect([forms.open(form, 2), forms.stand(form)?.question, forms.completes(form, 2)]).toEqual([true, 2, true]);
+    expect(forms.answer(form, 2, { choices: ["1"] })).toBe(true);
+    expect([forms.stand(form)?.question, forms.whole(form)]).toEqual([3, [{ text: "Ochre" }, { choices: ["1"] }, { choice: "4" }]]);
     // No such question to open: before the form's step, past its last, and on an item that is no form.
     expect([forms.open(form, 0), forms.open(form, 4), forms.open(pi(), 1), forms.open(item("c17-poll"), 1)]).toEqual([false, false, false, false]);
   });

@@ -172,10 +172,11 @@
 //
 // And the row of a form answered whole follows the form, a question at a
 // time (J251): at his answer, on the row or on the form's screen beside the
-// list, it reads the next question he has not answered, or the review with
-// its Submit, where it stands, the new buttons where the old ones were. So
-// the second click of a double click, or a tap that follows the first too
-// soon, would answer the question that came, or press Submit. The screen
+// list, it reads the next question he has not answered, where it stands, the
+// new buttons where the old ones were. So the second click of a double
+// click, or a tap that follows the first too soon, would answer the question
+// that came, and on the form's last question without an answer that would
+// send the form (J255). The screen
 // tells this record which step each such row reads (placesOf, `step`), and a
 // row whose step is another than at the drawing before takes no press for
 // REST_MS from that drawing, whatever made the move, his own press among
@@ -241,7 +242,7 @@ export type RowPress = { by: "button" | "menu" | "swipe"; clicks: number } | { b
 // each, and holds nothing by them. And, for the row of a form answered whole,
 // the step of the form that it reads (J251; rowActions.ts, `step`): where it
 // moves, the row takes no press for REST_MS (`stepped`).
-export interface PlacedRow { id: string; place: number; moves: number; writes: readonly string[]; blocks?: string; step?: number | "review" }
+export interface PlacedRow { id: string; place: number; moves: number; writes: readonly string[]; blocks?: string; step?: number }
 
 // The blocks a row of the stream is drawn of under its first line, as one
 // word (Row.tsx): whether it has its line, whether it has the line of its
@@ -330,7 +331,7 @@ export function placesIn(screen: StreamScreenModel): number {
 //
 // And, of the row of a form answered whole, the step it reads (`step`; J251).
 interface Still { place: number; since: number; his: boolean; byOther: boolean; moved: boolean; asked: boolean; moves: number; changedAt: number | null; writes: ReadonlySet<string>; grewAt: number | null; blocks: string | undefined;
-  step: number | "review" | undefined }
+  step: number | undefined }
 
 export class RowStillness {
   // Counts the presses on a row's own button that were refused though the

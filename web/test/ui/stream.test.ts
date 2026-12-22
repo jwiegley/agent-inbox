@@ -1965,8 +1965,8 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
   // (stream/rowWrites.ts, held by rowWrites.test.ts with a flow of its own);
   // what is read from the screen's text here is the wiring.
   it("theScreenAnswersOnTheVersionDrawnAndWritesThroughTheFlow", () => {
-    // The rows' writes go through the session's flow, a swipe's answer and a form's Submit (J251) through the session, and are timed by the page's clock.
-    expect(text).toMatch(/const writes = useMemo\(\(\) => new RowWrites\(\{\n\s+answer: \(shown, key, path\) => session\.flow\.answer\(shown, key, null, path\),\n\s+choose: \(item, question, key\) => session\.forms\.choose\(item, question, key\),\n\s+submit: \(shown\) => session\.submitForm\(shown\),\n\s+swipeAnswer: \(shown, key, full\) => session\.swipeAnswer\(shown, key, full\),\n\s+write: \(op, shown\) => session\.flow\.write\(op, shown\),\n\s+\}, now\), \[session, now\]\);/);
+    // The rows' writes go through the session's flow, a swipe's answer and a form's one write (J251, J255) through the session, and are timed by the page's clock.
+    expect(text).toMatch(/const writes = useMemo\(\(\) => new RowWrites\(\{\n\s+answer: \(shown, key, path\) => session\.flow\.answer\(shown, key, null, path\),\n\s+choose: \(item, question, key\) => session\.forms\.choose\(item, question, key\),\n\s+submit: \(shown, path\) => session\.submitForm\(shown, path\),\n\s+swipeAnswer: \(shown, key, full\) => session\.swipeAnswer\(shown, key, full\),\n\s+write: \(op, shown\) => session\.flow\.write\(op, shown\),\n\s+\}, now\), \[session, now\]\);/);
     // The list is drawn again at each change of what he has answered of a form, whose row reads the page's draft (J251).
     expect(text).toContain("void signalOf(session.forms.draft).value;");
     // They are told of each drawing in the drawing itself, with the one value core gives, whose rows carry the items they were drawn from.

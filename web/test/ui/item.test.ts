@@ -779,7 +779,8 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
     const text = readText("src/ui/item/ItemScreen.tsx");
     expect(text).toContain("const holds = waitDrawn(busy.value, view?.waits === true);");
     expect(text).not.toMatch(/busy\.value \|\|/);
-    // The fifth is the review's list of a form that the model asks itself, whose answers wait as the panel's controls do (FormReview.tsx; J221).
+    // The fifth is the list of what a form that the model asks itself holds answered, under its question, whose answers wait as the panel's controls do
+    // (FormReview.tsx; J221, J255).
     // The sixth gates the direct question editor and its Send with the same settle interval, and the seventh the box of his
     // custom response and its Send (CC-226).
     expect(text.match(/busy=\{holds\}/g)).toHaveLength(7);
@@ -2095,10 +2096,9 @@ describe("the undo strip (S6.5, S6.6; 4.11)", () => {
     expect(shell).toContain("state={handed.state} hidden={covered.value}");
     // The taker the listener finds is made of that record (takerOf, held by keys.test.ts and by the case above): the screen spells no sheetOpen. It is the detail's one taker
     // (detailTaker, held by keys.test.ts): while a chat's screen stands in this one's place, which puts itself where this screen handed it, the keys are that screen's.
-    // It says besides whether a bare Return submits, at the review of a form the model asks itself (reviewSubmits, held by keys.test.ts; J221).
-    expect(text).toContain("const taker = detailTaker(takerOf(over, { armed: () => taking.current.armed, submits: () => submitting.current, act: (action) => taking.current.onKey(action) }),\n"
-      + "      () => chatKeys.current);");
-    expect(text).toContain("submitting.current = reviewSubmits(stands(), view?.whole?.returns === true);");
+    // It says nothing of a bare Return: from J221 to J255 it said whether one submitted the review of a form the model asks itself, and there is no review now.
+    expect(text).toContain("const taker = detailTaker(takerOf(over, { armed: () => taking.current.armed, act: (action) => taking.current.onKey(action) }), () => chatKeys.current);");
+    expect(text).not.toMatch(/reviewSubmits|submitting\.current/);
     expect(text).toContain("const chatKeys = useRef<ChatTaker | null>(null);");
     expect(text.match(/chatKeys/g)).toHaveLength(3);
     // The chat goes on through this screen's pass, late where hera's answer and not his press takes it on.

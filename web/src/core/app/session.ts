@@ -1479,9 +1479,10 @@ export class InboxSession {
   }
 
   // The one write of a form answered whole (C8.30; J221): his answers from its step on, `answers`, bound to the version
-  // `shown`, by `path`, under the hold and the strip's one Undo (`AnswerFlow.answerForm`). It is the Submit of the
-  // form's review on its screen (item/screenModel.ts), and the Submit of its row in the Inbox's list (J251;
-  // `submitForm`): one write, made one way, whichever of the two he pressed.
+  // `shown`, by `path`, under the hold and the strip's one Undo (`AnswerFlow.answerForm`). It is made at his answer to
+  // the last question of the form without one (J255: there is no review and no Submit), on its screen
+  // (item/screenModel.ts) or on its row in the Inbox's list (J251; `submitForm`): one write, made one way, wherever he
+  // gave that answer.
   //
   // What hera's refusal of it does to his answers (the forms' design, A4), `result` being what the write came to:
   // they are let go where she says that the item changed, is gone, is answered already or takes no such answer, and
@@ -1500,18 +1501,19 @@ export class InboxSession {
     return result;
   }
 
-  // The Submit of the row of a form answered whole in the Inbox's list, once he has answered each of its questions
-  // (J251; stream/rowWrites.ts): what he answered of the form `shown`, read at the press, sent as its review's Submit
-  // sends it on the form's screen (`formWrite`), by the path `screen`. Null, with nothing sent, where a question from
-  // the form's step on has no answer of his that fits it.
-  async submitForm(shown: Shown<Item>): Promise<FlowResult | null> {
+  // The write of a form answered whole made from its row in the Inbox's list, at his answer there to its last question
+  // without one (J251, J255; stream/rowWrites.ts): what he answered of the form `shown`, read at the press, sent as
+  // that answer on the form's screen sends it (`formWrite`), by `path`: `screen` for a press, `keyboard` for a key.
+  // Null, with nothing sent, where a question from the form's step on has no answer of his that fits it.
+  async submitForm(shown: Shown<Item>, path: "screen" | "keyboard" = "screen"): Promise<FlowResult | null> {
     const answers = this.forms.whole(shown.item);
-    return answers === null ? null : this.formWrite(shown, answers, "screen");
+    return answers === null ? null : this.formWrite(shown, answers, path);
   }
 
   // The form `item` opens at its question `question` when its screen is next drawn (`FormAnswers.open`), a question
-  // that takes several with the boxes he had checked: his press on an answer of his in the form's review, or hera's
-  // refusal of the form's write that names the question. False where the form asks no such question.
+  // that takes several with the boxes he had checked: his press on an answer of his in the list of his answers under a
+  // question of the form, or hera's refusal of the form's write that names the question. False where the form asks no
+  // such question.
   openFormQuestion(item: Item, question: number): boolean {
     const answer = this.forms.stand(item)?.answers.get(question), asked = stepItem(item, question);
     if (answer !== undefined && "choices" in answer && asked !== null) this.checks.put(asked, answer.choices);

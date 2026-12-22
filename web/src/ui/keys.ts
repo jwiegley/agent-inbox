@@ -156,15 +156,7 @@ export function pressesControl(active: { tagName: string } | null, press: KeyPre
 // key map, whether a sheet or a menu of its own is open over it, whether an
 // answer is armed on it, and, on a chat, whether its list of messages has
 // the focus, which then scrolls by the down arrow.
-//
-// And whether a bare Return submits on it with no answer armed (`submits`):
-// an item's screen at the review of a form that it asks itself, where every
-// question is routine (core's item/wholeForm.ts; J221). The key map then
-// reads that Return as `send`, which is left to a button, a link or a
-// summary that has the focus, as every key but a confirmation is: so Return
-// on an answer listed in the review goes back to its question, and submits
-// nothing.
-export interface KeyFront { screen: KeyContext["screen"]; sheetOpen: boolean; armed: boolean; listFocused?: boolean; submits?: boolean }
+export interface KeyFront { screen: KeyContext["screen"]; sheetOpen: boolean; armed: boolean; listFocused?: boolean }
 
 // What the page's listener does with a press.
 //
@@ -212,7 +204,7 @@ export function keyStep(active: ActiveElement | null, press: KeyPress, front: Ke
   // `send`, which the item's screen takes for the Submit of its boxes. Every other key there is the screen's, as boxHasFocus says.
   const sendsBoxes = boxHasFocus(active) && press.key === "Enter" && press.meta !== press.ctrl && !press.alt && !press.shift;
   const action = read(press, { screen: front.screen, fieldFocused: fieldHasFocus(active) || sendsBoxes, sheetOpen: front.sheetOpen, armed: front.armed,
-    listFocused: front.listFocused === true, scrollFocused: scrollHasFocus(active), submits: front.submits === true });
+    listFocused: front.listFocused === true, scrollFocused: scrollHasFocus(active) });
   if (action?.type !== "confirm" && pressesControl(active, press)) return { type: "leave" };
   return action === null ? { type: "leave" } : { type: "hand", action };
 }
@@ -229,8 +221,6 @@ export function keyStep(active: ActiveElement | null, press: KeyPress, front: Ke
 export interface KeyTaker {
   sheetOpen: () => boolean; armed: () => boolean; act: (action: KeyAction) => boolean;
   chat?: () => boolean; listFocused?: () => boolean;
-  // Whether Return submits on the screen with no answer armed: an item's screen at the review of a form it asks itself (KeyFront's `submits`). A taker that says none has no such Return.
-  submits?: () => boolean;
 }
 
 // The taker a screen gives the listener. `over` is the screen's own record of
@@ -239,9 +229,8 @@ export interface KeyTaker {
 // on it, and its act. A screen spells no `sheetOpen` of its own, so that what
 // keeps a key from a screen under its sheet or its menu is one fact, core's,
 // with no second copy in a component to fall out of step with it.
-export function takerOf(over: { covers: () => boolean }, screen: { armed: () => boolean; act: (action: KeyAction) => boolean; submits?: () => boolean }): KeyTaker {
-  const submits = screen.submits;
-  return { sheetOpen: () => over.covers(), armed: () => screen.armed(), act: (action) => screen.act(action), ...(submits === undefined ? {} : { submits: () => submits() }) };
+export function takerOf(over: { covers: () => boolean }, screen: { armed: () => boolean; act: (action: KeyAction) => boolean }): KeyTaker {
+  return { sheetOpen: () => over.covers(), armed: () => screen.armed(), act: (action) => screen.act(action) };
 }
 
 // What a chat's screen gives the detail's taker while it stands: whether
@@ -261,7 +250,6 @@ export function detailTaker(item: KeyTaker, chat: () => ChatTaker | null): KeyTa
   return {
     sheetOpen: () => chat()?.covers() ?? item.sheetOpen(),
     armed: () => chat() === null && item.armed(),
-    submits: () => chat() === null && item.submits?.() === true,
     act: (action) => (chat() ?? item).act(action),
     chat: () => chat() !== null,
     listFocused: () => chat()?.listFocused() === true,
@@ -601,8 +589,7 @@ export function keyDown(active: ActiveElement | null, press: KeyPress, front: Ke
   const own = front !== null && front.taker.sheetOpen();
   const foreign = page !== undefined && page.modal && !own;
   const step = keyStep(active, press, front === null ? null
-    : { screen: front.screen, sheetOpen: own || foreign, armed: front.taker.armed(), listFocused: front.taker.listFocused?.() === true,
-        ...(front.taker.submits?.() === true ? { submits: true } : {}) },
+    : { screen: front.screen, sheetOpen: own || foreign, armed: front.taker.armed(), listFocused: front.taker.listFocused?.() === true },
   page === undefined ? keyAction : (one, context) => page.reader.read(one, context));
   if (step.type !== "hand" || foreign) return step.type === "stop";
   return actOn(step.action, front, inspector, page);
@@ -828,17 +815,6 @@ export interface ItemKeyState extends ItemScreenState { armed: boolean }
 export function itemKeyState(p: ItemScreenState & { armedKey: string | null }): ItemKeyState {
   const state: ItemScreenState = { model: p.model, covered: p.covered, chat: p.chat, busy: p.busy };
   return { ...state, armed: takesItsKeys(state) && p.armedKey !== null };
-}
-
-// Whether an item's screen says that a bare Return submits on it (KeyFront's
-// `submits`), of what its drawing knows: `returns`, the view's word that the
-// screen shows the review of a form it asks itself, all of whose questions
-// are routine (`ItemView.whole.returns`; J221, S6.7), and only while the
-// screen takes the keys of its row (takesItsKeys), as an armed answer is
-// said: under a pushed screen, on a chat and before its model Return
-// submits nothing.
-export function reviewSubmits(state: ItemScreenState, returns: boolean): boolean {
-  return takesItsKeys(state) && returns;
 }
 
 // Whether the controls of a screen that start a write wait, and for what
