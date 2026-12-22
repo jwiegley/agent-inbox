@@ -14,7 +14,9 @@ only once the same calls have stood with no output at two readings in a row: the
 what the record says, `none`, and starts a timer of that session's own, SOON_S, after which the record is read
 again and, where the same calls wait still, the pane is looked at, by one command that sends no key
 (`executors.native.Terminal.look`). A round that reads the session first takes the timer's place. While the
-calls stand, each round looks again.
+calls stand, each round looks again. Where the store holds an item of one of those calls open, or with John's
+answer to it on its way, as after the gateway's restart, the first reading is `unknown`, `screen-unread`, which
+closes nothing: the look decides (`wardenscreen._stands`; CC-237).
 
 **What a look gives** (`screened`):
 
@@ -31,8 +33,9 @@ calls stand, each round looks again.
   sessions, `dialog_unread`, once `pinative.DIALOG_UNREAD_AFTER_S` have passed since the first such look of
   those calls: it waits on John, and no item says so.
 - a look that failed, a pane in a mode of tmux's own, no terminal that the gateway may look at: where the
-  reading kept till now was one of these calls' dialog, whose item may stand, `unknown`, `screen-unread`, which
-  closes nothing; else the record's own reading. Neither is counted toward Health.
+  reading kept till now was one of these calls' dialog, or the store holds an item of one of them open,
+  `unknown`, `screen-unread`, which closes nothing, however many such looks come in a row; else the record's own
+  reading. Neither is counted toward Health.
 
 The log has one line when a session's waiting calls are first not seen as a question for a cause,
 `codexnative.dialog_unseen`, with the session's id and the cause and no word of a call.
@@ -45,7 +48,8 @@ from agent_inbox.logrule import log_event
 from agent_inbox.readers.catalog import Session
 from agent_inbox.readers.codexnative import APPROVAL_CALL, EXEC_TOOL, TOOL, CodexApproval
 from agent_inbox.readers.scanstate import HERA
-from agent_inbox.readers.wardenscreen import NO_DIALOG, _UNREAD, _look, _seen  # a look's causes, and what notes them
+from agent_inbox.readers.wardenscreen import (NO_DIALOG, _UNREAD, _look, _seen,  # a look's causes, what notes them
+                                              _stands)  # and whether an item of the calls stands
 
 if TYPE_CHECKING:  # the reader's own modules import this one inside a function
     from agent_inbox.executors.codexbox import Approval
@@ -89,6 +93,7 @@ def _waiting(reading: "Reading") -> tuple[str, ...]:
 async def screened(records: "CodexRecords", reader: "PiNative", session: Session, reading: "Reading") -> "Reading":
     """The reading to keep for `session`, a Codex session, in place of `reading`, its record's own (the
     module's docstring)."""
+    from agent_inbox.readers.pinative import unknown  # which imports this module inside a function
     ids = _waiting(reading)
     records._soon.pop(session.id, None)  # this reading takes the place of whatever a timer would read
     if not ids:
@@ -99,7 +104,7 @@ async def screened(records: "CodexRecords", reader: "PiNative", session: Session
         records._asking[session.id] = ids
         _seen(reader, session, APPROVAL_CALL + ",".join(ids), None, _UNSEEN)
         records._soon[session.id] = asyncio.get_running_loop().create_task(_again(records, reader, session, ids))
-        return reading
+        return unknown("screen-unread") if _stands(reader, session, ids, APPROVAL_CALL) else reading
     found, cause = await _look(reader, session, reading, _on_screen, _LOOK_FAILED)
     return _kept(reader, session, reading, ids, found, cause)
 
@@ -145,7 +150,7 @@ def _kept(reader: "PiNative", session: Session, reading: "Reading", ids: tuple[s
         kept = reader._readings.get(session.id)
         stood = kept is not None and kept.state == "pending" and isinstance(kept.asked, CodexApproval) \
             and kept.asked.call_id in {APPROVAL_CALL + call_id for call_id in ids}
-        return found if stood else reading
+        return found if stood or _stands(reader, session, ids, APPROVAL_CALL) else reading
     return found if isinstance(found, Reading) else reading
 
 
