@@ -21,7 +21,9 @@ export interface MoreOptionsSheetProps {
   // What a tap answers through: the model of the item's screen, or, over a
   // chat's pinned question and a detail's panel, the screen's own hand, which
   // answers through the list of those questions (core/chat/questions.ts).
-  model: { tapOption: (key: string) => unknown };
+  // It is handed the click's count as the browser gives it (the event's
+  // `detail`), which the item's screen reads on a form's question.
+  model: { tapOption: (key: string, clicks: number) => unknown };
   // Every option, in the producer's order.
   options: readonly OptionButton[];
   // Whether the item is risky or protected: each option is then drawn in the danger's outline.
@@ -40,9 +42,9 @@ function reasonId(key: string): string {
 }
 
 export function MoreOptionsSheet({ model, options, risky, busy, opener, onClose }: MoreOptionsSheetProps): VNode {
-  const answer = (key: string): void => {
+  const answer = (key: string, clicks: number): void => {
     onClose();
-    void model.tapOption(key);
+    void model.tapOption(key, clicks);
   };
   return (
     <Sheet kind="more-options" title={L.moreOptions} opener={opener} focus="sheet-close" onClose={onClose}>

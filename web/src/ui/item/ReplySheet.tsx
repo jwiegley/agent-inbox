@@ -48,8 +48,9 @@ export interface ReplySheetProps {
   question: string | null;
   // The control that opened the sheet.
   opener: HTMLElement | null;
-  // Send: the button's press, and Return in the field. Cmd-Return and Ctrl-Return are the page's key listener's, which asks the screen for the same.
-  onSend: () => void;
+  // Send: the button's press (`screen`), and Return in the field (`keyboard`). Cmd-Return and Ctrl-Return are the page's key listener's, which
+  // asks the screen for the same by the key. A key sends no risky form of the item's screen (item/screenModel.ts, `answerWords`).
+  onSend: (path: "screen" | "keyboard") => void;
   // John's answer to hera's question whether the text goes as a command.
   onCommand: (yes: boolean) => void;
   // Cancel, Escape, the scrim and the close button: the sheet closes, the text kept.
@@ -69,7 +70,7 @@ export function ReplySheet({ kind, sheet, question, opener, onSend, onCommand, o
     const step = returnStep(event, canSend);
     if (step === "leave") return;
     event.preventDefault();
-    if (step === "send") onSend();
+    if (step === "send") onSend("keyboard");
   };
   // The text as the field has it is the sheet's to take; what the sheet kept of it is what the field shows.
   const typed = (event: Event): void => {
@@ -82,7 +83,7 @@ export function ReplySheet({ kind, sheet, question, opener, onSend, onCommand, o
   return (
     <Sheet kind={kind} title={chat ? L.chatAfterNo : L.reply} opener={opener} focus="sheet-text" onClose={onCancel} actions={[
       <Button key="cancel" testid="sheet-cancel" onClick={onCancel}>{L.cancel}</Button>,
-      <Button key="send" variants={["primary"]} testid="sheet-send" disabled={state.text === ""} busy={state.sending} onClick={onSend}>{L.send}</Button>,
+      <Button key="send" variants={["primary"]} testid="sheet-send" disabled={state.text === ""} busy={state.sending} onClick={() => onSend("screen")}>{L.send}</Button>,
     ]}>
       <div class="item-sheet">
         {question !== null && <p class="quote" data-testid="sheet-question">{question}</p>}

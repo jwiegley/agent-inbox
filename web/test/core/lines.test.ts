@@ -365,6 +365,9 @@ const constants: [string, string][] = [
   ["earlierAnswerNotSent", "Your earlier answer was not sent."],
   // The lead's ruling of 2026-12-05: a press on a control that waits its settle time is told so, where the list's rest rule says its own.
   ["notTaken", "Not taken. Press again."],
+  // The coordinator's ruling of 2026-12-21 on CC-228's review (a key sends no risky or protected form, S6.7): what the field of his words says
+  // where Return or the send key would have sent such a form (item/screenModel.ts, `answerWords`). The words are this client's.
+  ["pressSend", "Press Send: no key sends a risky form."],
   // John's word of 2026-12-14 (J224): the notifications a loaded page raises by itself, their line where the browser refuses the
   // permission, and the title of the notification of a Positron item, which is a push card's (sw/push.ts). The words are this client's.
   ["notificationsBlocked", "Notifications are blocked for this site in the browser's settings"],

@@ -202,8 +202,15 @@ describe("the row of a form answered whole follows the form, a question at a tim
     // Each answered, as after the Undo of the form's write: the row reads the last question still, whose press sends the form again.
     expect(forms.choose(one, 4, "1")).toBe(true);
     expect(row(one, local)).toEqual([["Question 4 of 4"], GATE_ASK, SENDS, 4, null]);
-    // Nothing of the row changes an answer: he changes his answers on the form's screen, and the row reads what is left to answer.
+    // Nothing of the row changes an answer he goes back to: he changes his answers on the form's screen, and the row reads the last question.
     expect(forms.open(one, 2)).toBe(true);
+    expect(row(one, local)[3]).toBe(4);
+    // But where hera's refusal of the form's write named a question, the row reads that one while the form stands there, each of its
+    // buttons sending the form again with that answer in the place of the one she refused (the coordinator's ruling of 2026-12-21).
+    expect(forms.open(one, 2, true)).toBe(true);
+    expect(row(one, local).slice(0, 4)).toEqual([["Question 2 of 4"], SHELF, [["1", "Shelf 1", 2, "whole"], ["2", "Shelf 2", 2, "whole"], ["3", "Shelf 3", 2, "whole"],
+      ["4", "Shelf 4", 2, "whole"], "more"], 2]);
+    expect(forms.open(one, 1)).toBe(true);
     expect(row(one, local)[3]).toBe(4);
     // The row of a protected question whose answer sends the form is drawn in the danger's outline, as on the form's screen.
     const risky = four({ form: { ...(one.form as Form), questions: (one.form?.questions ?? []).map((question, at) => (at === 3 ? { ...question, risk: "protected" } : question)) } });

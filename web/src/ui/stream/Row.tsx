@@ -34,8 +34,8 @@
 // whole (J239) are drawn as any, and are no answers: core names each as what
 // it does, `Open the form with 1: Moss green chosen`, and the screen, handed
 // its press, has the choice kept and opens the form. Those of the question
-// whose answer leaves none without one are answers, named so, and a press
-// is the form's one write (J255).
+// whose answer sends the form (core's `FormAnswers.completes`) are answers,
+// named so, and a press is the form's one write (J255).
 // The actions and their names are core's (stream/rowActions.ts); what a row
 // is handed of them in a drawing is made here (rowControls); and what
 // each does is the screen's: the row hands it each press with the way it came,

@@ -230,8 +230,8 @@ describe("his answers, kept for the session by the item's id (A7, A8)", () => {
       { number: 2, ask: "Which tools go in the crate?", said: "Hammer, Tape measure", his: true }]);
     expect(forms.answer(form, 3, { text: "The top one, by the window" })).toBe(true);
     // Every question has its answer: there is no review, the screen stands at the last question, and the answers are in the questions'
-    // order, as the write carries them; any one answer again completes it.
-    expect([forms.stand(form)?.question, forms.next(form), forms.completes(form, 1), forms.completes(form, 3)]).toEqual([3, 3, true, true]);
+    // order, as the write carries them; the last question's answer sends it again, and no other's (J258).
+    expect([forms.stand(form)?.question, forms.next(form), forms.completes(form, 1), forms.completes(form, 2), forms.completes(form, 3)]).toEqual([3, 3, false, false, true]);
     expect(forms.whole(form)).toEqual([{ choice: "2" }, { choices: ["1", "3"] }, { text: "The top one, by the window" }]);
     expect(forms.answered(form, 3).map((row) => row.said)).toEqual(["Barn red", "Hammer, Tape measure"]);
     // The same answers stand for the form read whole: its contexts are not what they are of.
@@ -266,13 +266,37 @@ describe("his answers, kept for the session by the item's id (A7, A8)", () => {
     // The other answers stand meanwhile, and the one he gives takes the first's place; the form goes on to the last question, which has none.
     expect(forms.answer(form, 1, { text: "Ochre" })).toBe(true);
     expect([forms.stand(form)?.question, forms.whole(form), forms.completes(form, 3)]).toEqual([3, null, true]);
-    // Once each has one, as after the Undo of the form's write, any answer of his completes it again.
+    // Once each has one, as after the Undo of the form's write, his answer to a question he goes back to only keeps (J258): the form goes
+    // on to its last question, whose answer sends it, and the row reads that one meanwhile.
     forms.answer(form, 3, { choice: "4" });
-    expect([forms.open(form, 2), forms.stand(form)?.question, forms.completes(form, 2)]).toEqual([true, 2, true]);
+    expect([forms.open(form, 2), forms.stand(form)?.question, forms.completes(form, 2), forms.next(form)]).toEqual([true, 2, false, 3]);
     expect(forms.answer(form, 2, { choices: ["1"] })).toBe(true);
-    expect([forms.stand(form)?.question, forms.whole(form)]).toEqual([3, [{ text: "Ochre" }, { choices: ["1"] }, { choice: "4" }]]);
+    expect([forms.stand(form)?.question, forms.whole(form), forms.completes(form, 3)]).toEqual([3, [{ text: "Ochre" }, { choices: ["1"] }, { choice: "4" }], true]);
     // No such question to open: before the form's step, past its last, and on an item that is no form.
     expect([forms.open(form, 0), forms.open(form, 4), forms.open(pi(), 1), forms.open(item("c17-poll"), 1)]).toEqual([false, false, false, false]);
+  });
+
+  it("theQuestionThatHerasRefusalNamedSendsTheFormAgainAndItsRowReadsItWhileTheFormStandsThere", () => {
+    const forms = new FormAnswers(), form = claude();
+    forms.answer(form, 1, { choice: "2" });
+    forms.answer(form, 2, { choices: ["2"] });
+    forms.answer(form, 3, { choice: "4" });
+    // hera refused the write and named the first question: the form stands there, his answer to it sends the form again at once, and the
+    // row reads it; the last's would too, and the second's would not.
+    const before = forms.changes.get();
+    expect([forms.open(form, 1, true), forms.changes.get() - before, forms.stand(form)?.question, forms.next(form)]).toEqual([true, 1, 1, 1]);
+    expect([forms.completes(form, 1), forms.completes(form, 2), forms.completes(form, 3)]).toEqual([true, false, true]);
+    // He goes back to the second from there, by his own press: the named question sends nothing any more, and the row reads the last.
+    expect([forms.open(form, 2), forms.next(form), forms.completes(form, 1), forms.completes(form, 2), forms.completes(form, 3)]).toEqual([true, 3, false, false, true]);
+    // Named again and answered: the form goes on by itself, to the last, and the question named before is as any other.
+    forms.open(form, 1, true);
+    expect(forms.answer(form, 1, { choice: "3" })).toBe(true);
+    expect([forms.stand(form)?.question, forms.next(form), forms.completes(form, 1), forms.completes(form, 3)]).toEqual([3, 3, false, true]);
+    // While a question has no answer, the one named is as any other: only the answer that leaves none without one sends the form.
+    const half = new FormAnswers();
+    half.answer(form, 1, { choice: "2" });
+    half.open(form, 1, true);
+    expect([half.stand(form)?.question, half.next(form), half.completes(form, 1), half.completes(form, 2)]).toEqual([1, 2, false, false]);
   });
 
   it("hisAnswersAreLetGoWhereTheQuestionsOrTheStepAreOthersAndStandOtherwise", () => {

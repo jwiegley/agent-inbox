@@ -35,6 +35,10 @@ export interface OptionButton {
   enabled: boolean;
   // The gateway's line under a disabled option (C11).
   disabledReason: string | null;
+  // On a question of a form that the item's screen asks itself, which he answered with one of its options and has come back
+  // to (item/wholeForm.ts; J255): true on that option, drawn as pressed, and false on every other (`chosenOn`). Absent on any
+  // other bar.
+  chosen?: boolean;
 }
 
 // Reply, Chat or More: a way out of a form other than an option (S6.4, S6.9).
@@ -450,6 +454,15 @@ export function optionButtons(bar: AnswerBar, armedKey: string | null): OptionBu
     return at !== -1 && at < place;
   }).length;
   return [...bar.buttons.slice(0, before), armed, ...bar.buttons.slice(before)];
+}
+
+// The bar `bar` with the option `key` drawn as the one he chose (`OptionButton.chosen`), on the bar and in the sheet of every
+// option: his kept answer to a question of a form that the screen asks itself, where he has come back to it (J255). The bar as
+// it is where `key` is null, and for a bar that offers no options.
+export function chosenOn(bar: AnswerBar, key: string | null): AnswerBar {
+  if (key === null || bar.type !== "options") return bar;
+  const mark = (buttons: readonly OptionButton[]): OptionButton[] => buttons.map((button) => ({ ...button, chosen: button.key === key }));
+  return { ...bar, buttons: mark(bar.buttons), moreSheet: bar.moreSheet === null ? null : mark(bar.moreSheet) };
 }
 
 // Whether the panel offers its Context button, which opens the context in a

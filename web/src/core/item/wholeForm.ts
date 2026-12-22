@@ -18,7 +18,13 @@
 // made at once under the hold and the strip's one Undo, and the screen goes
 // on from it as from any answer (J104, J223). Until then each question lists
 // what he has answered of the others, each answer a way back to its
-// question; the Undo is the way back once the form is sent.
+// question; the Undo is the way back once the form is sent. Once each has
+// an answer, as after that Undo, it is the form's last question whose
+// answer sends it again, and an answer he changes on the way only keeps
+// (J258, John, 2026-12-21: "Answering the final question should
+// automatically submit the answers to all of the questions"); but where
+// hera refused the write and named a question, his answer to that question
+// sends it again (`completes`).
 //
 // What is here: which items are such forms (`wholeQuestions`); an answer to
 // one question and whether it fits it (`FormAnswer`, `fits`); the item of one
@@ -174,8 +180,9 @@ export function answersWhole(item: Item, stepwise: ReadonlySet<string> | undefin
 // `forms`, the very answers the form's own screen keeps and draws (`FormAnswers`, read and never copied), as the item of
 // that question (`stepItem`); and whether his answer to it sends the form, every other question from the form's step
 // on having one (`last`; J255, `FormAnswers.completes`). Once each has one, as after the Undo of the form's write, it
-// is the form's last question, whose answer sends the form again (`FormAnswers.next`). With no draft to read, the
-// question at the form's step, which sends the form where no other follows it. Null for any item that is no form
+// is the form's last question, whose answer sends the form again (J258); or, after hera's refusal of that write that
+// named a question, the question she named, whose answer sends it again (`FormAnswers.next`). With no draft to read,
+// the question at the form's step, which sends the form where no other follows it. Null for any item that is no form
 // answered whole (`answersWhole`, by `stepwise`).
 export function rowStep(item: Item, stepwise: ReadonlySet<string> | undefined, forms: FormDraft | undefined): { number: number; asked: Item; last: boolean } | null {
   const form = item.form;
@@ -301,6 +308,9 @@ interface Kept {
   answers: Map<number, FormAnswer>;
   // The question he went back to from his list of answers, or that hera's refusal named; null where the form goes on by itself.
   at: number | null;
+  // Whether `at` is the question that hera's refusal of the form's write named, his answer to which sends the form again (`completes`),
+  // and which the form's row reads (`next`); false where he went back to it himself.
+  refused: boolean;
   // Whether the form is a Positron item's, as the item last handed in said: its answers go at a purge of Positron text.
   positron: boolean;
 }
@@ -352,29 +362,34 @@ export class FormAnswers {
   }
 
   // The question the row of `item` in the Inbox's list reads (J251; `rowStep`): the first, from the form's step on,
-  // that has no answer of his that fits it, whatever question its screen shows, since the row never changes an answer;
-  // the form's last question once each has one, whose answer sends the form again (J255); null for an item that is no
-  // form answered whole.
+  // that has no answer of his that fits it, whatever question its screen shows; once each has one, the question that
+  // hera's refusal of the form's write named, while the form stands at it, else the form's last question: in either,
+  // the question whose answer sends the form again (`completes`; J255, J258). Null for an item that is no form
+  // answered whole.
   next(item: Item): number | null {
     const read = this.#read(item);
-    return read === null ? null : read.first ?? read.last;
+    return read === null ? null : read.first ?? read.named ?? read.last;
   }
 
-  // Whether his answer to the question `number` of `item` leaves no question of the form without one: every other
-  // question from the form's step on has an answer of his that fits it (J255). Such an answer, on the form's screen or
-  // on its row in the list, sends the form whole at once, the one write (`whole`). False where `item` is no form
-  // answered whole or asks no such question.
+  // Whether his answer to the question `number` of `item` sends the form, on the form's screen or on its row in the
+  // list: the form whole at once, the one write (`whole`). While a question from the form's step on has no answer of
+  // his that fits it, where every other has one (J255). Once each has one, as after the Undo of the form's write, where
+  // it is the form's last question (J258: an answer he changes before it only keeps), or the question that hera's
+  // refusal of the write named, while the form stands at it: his answer there sends the form again at once. False
+  // where `item` is no form answered whole or asks no such question.
   completes(item: Item, number: number): boolean {
     const read = this.#read(item), from = item.form?.step ?? 1;
     if (read === null || !Number.isInteger(number) || number < from || number > read.last) return false;
+    if (read.first === null) return number === read.last || number === read.named;
     for (let other = from; other <= read.last; other += 1) if (other !== number && !read.answers.has(other)) return false;
     return true;
   }
 
   // His answers to the questions of `item` from its step on that still fit them, by the question's number; the first
-  // of those questions that has none, null once each has one; the form's last question; and the question he went back
-  // to, or that a refusal named, while the form still asks it, else null. Null where `item` is no form answered whole.
-  #read(item: Item): { answers: Map<number, FormAnswer>; first: number | null; last: number; at: number | null } | null {
+  // of those questions that has none, null once each has one; the form's last question; the question he went back
+  // to, or that a refusal named, while the form still asks it, else null; and that question where a refusal named it,
+  // else null. Null where `item` is no form answered whole.
+  #read(item: Item): { answers: Map<number, FormAnswer>; first: number | null; last: number; at: number | null; named: number | null } | null {
     const questions = wholeQuestions(item), form = item.form;
     if (questions === null || form === null) return null;
     const kept = this.#of(item);
@@ -385,22 +400,24 @@ export class FormAnswers {
     }
     let first: number | null = null;
     for (let number = form.step; number <= questions.length && first === null; number += 1) if (!answers.has(number)) first = number;
-    const at = kept?.at ?? null;
-    return { answers, first, last: questions.length, at: at !== null && at >= form.step && at <= questions.length ? at : null };
+    const went = kept?.at ?? null, at = went !== null && went >= form.step && went <= questions.length ? went : null;
+    return { answers, first, last: questions.length, at, named: kept?.refused === true ? at : null };
   }
 
   // He answered the question `number` of `item` with `answer`: it is kept,
   // in place of any he gave that question before, and the form goes on by
-  // itself from here, to the first question without an answer. Where none
-  // is left without one, his screen or his row sends the form (`completes`;
-  // J255). False, with nothing kept, where `item` has no such question to
-  // answer or the answer does not fit it.
+  // itself from here, to the first question without an answer, the form's
+  // last once each has one. Where the answer was one that sends the form
+  // (`completes`, asked before it is kept: J255, J258), his screen or his
+  // row sends it. False, with nothing kept, where `item` has no such
+  // question to answer or the answer does not fit it.
   answer(item: Item, number: number, answer: FormAnswer): boolean {
     const question = wholeQuestions(item)?.[number - 1], of = formOf(item);
     if (question === undefined || of === null || number < (item.form?.step ?? 1) || !fits(question, answer)) return false;
-    const kept = this.#of(item) ?? { of, answers: new Map<number, FormAnswer>(), at: null, positron: item.positron };
+    const kept = this.#of(item) ?? { of, answers: new Map<number, FormAnswer>(), at: null, refused: false, positron: item.positron };
     kept.answers.set(number, "choices" in answer ? { choices: [...answer.choices] } : answer);
     kept.at = null;
+    kept.refused = false;
     this.#kept.set(item.id, kept);
     this.#changed.delete(item.id);
     this.draft.set(this.draft.get() + 1);
@@ -422,13 +439,16 @@ export class FormAnswers {
 
   // The screen of `item` shows the question `number` next, whatever he has
   // answered: one whose answer he pressed in the list of his answers, or one
-  // that hera's refusal of the whole write named. False where the form asks
-  // no such question.
-  open(item: Item, number: number): boolean {
+  // that hera's refusal of the whole write named (`refused`), his answer to
+  // which sends the form again where each other question has one, and which
+  // the form's row reads meanwhile (`completes`, `next`). False where the
+  // form asks no such question.
+  open(item: Item, number: number, refused = false): boolean {
     const questions = wholeQuestions(item), of = formOf(item);
     if (questions === null || of === null || !Number.isInteger(number) || number < (item.form?.step ?? 1) || number > questions.length) return false;
-    const kept = this.#of(item) ?? { of, answers: new Map<number, FormAnswer>(), at: null, positron: item.positron };
+    const kept = this.#of(item) ?? { of, answers: new Map<number, FormAnswer>(), at: null, refused: false, positron: item.positron };
     kept.at = number;
+    kept.refused = refused;
     this.#kept.set(item.id, kept);
     this.draft.set(this.draft.get() + 1);
     this.changes.set(this.changes.get() + 1);
