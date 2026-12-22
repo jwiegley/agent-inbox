@@ -929,7 +929,8 @@ def test_a_chat_that_fails_every_rule_at_once_survives_while_johns_write_is_on_i
 def test_the_first_tick_after_the_upgrade_closes_dozens_at_once_and_notifies_for_none_that_was_never_notified(
         tmp_path):
     # Risk 4: about 57 closes at once, against Home Assistant's 500 notifications a day. Only an item whose card may
-    # stand on the phone is withdrawn there, by its line and its clear; an item never notified sends nothing.
+    # stand on the phone is withdrawn there, by its clear, with no line for a session that ended (J261); an item never
+    # notified sends nothing.
     ctx, posts = ha_ctx(tmp_path)
     notified = ha_burst(ctx, 2, session=GONE)                       # two blocking cards of a session long gone
     for n in range(55):                                             # and 55 chats that only reported, never notified
@@ -954,16 +955,15 @@ def test_the_first_tick_after_the_upgrade_closes_dozens_at_once_and_notifies_for
     ha_step(ctx, AFTER)
     ha_step(ctx, 20)
     assert {post["tag"] for post in posts} == {item["tag"] for item in notified}
-    lines = [post["body"] for post in posts if post["op"] == "notify"]
-    assert len(lines) == 2 and all(line.startswith("Session ended \u00b7 ") for line in lines)
-    assert len(posts) == 4 and sorted(post["op"] for post in posts) == ["clear", "clear", "notify", "notify"]
+    assert [post["op"] for post in posts] == ["clear", "clear"]     # and no `Session ended` line
     assert ctx.db.execute("SELECT count(*) FROM notifications").fetchone()[0] == 2
 
 
 def test_a_stall_page_that_had_a_card_on_the_phone_is_closed_with_its_clear_and_no_line(tmp_path):
     # J92 (John, 2026-12-01): nothing of a stall may ask for his attention, and the close of one that stood before
     # the rule is no news either. Its card, where one stands, is cleared; the line that says how an item closed is
-    # not sent for it. An error's page beside it, closed the same way, has its line as before.
+    # not sent for it. An error's page beside it, closed the same way, had its line as before, until J261 (John,
+    # 2026-12-21): a close that went well, its session's end among them, is said by no line.
     ctx, posts = ha_ctx(tmp_path)
     pages = {}
     for kind, digit in (("stall", "1"), ("error", "2")):
@@ -984,7 +984,7 @@ def test_a_stall_page_that_had_a_card_on_the_phone_is_closed_with_its_clear_and_
     ha_step(ctx, 20)
     assert [(post["op"], post["tag"]) for post in posts if post["tag"] == pages["stall"]["tag"]] == [
         ("clear", pages["stall"]["tag"])]
-    assert sorted(post["op"] for post in posts if post["tag"] == pages["error"]["tag"]) == ["clear", "notify"]
+    assert [post["op"] for post in posts if post["tag"] == pages["error"]["tag"]] == ["clear"]
 
 
 # The coordinator's ruling 11: the reply to a message that John himself sent from the app always brings the chat

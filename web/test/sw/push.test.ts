@@ -1,12 +1,13 @@
 // A push in the service worker (the design, 10.2, "In the service worker";
-// D8; W5's Review Focus 4): the card of a push, the badge, and a click on the
-// card. Every push shows a card, and a payload that failed its check gives
-// the card nothing: such a push shows fixed words and opens the stream. A
-// click opens one of two paths of the worker's own origin and nothing else.
+// D8; W5's Review Focus 4): the card of a push, the cards it takes away, the
+// badge, and a click on the card. Every push shows a card, and a payload that
+// failed its check gives the card nothing: such a push shows fixed words and
+// opens the stream. A click opens one of two paths of the worker's own origin
+// and nothing else.
 import { describe, expect, it } from "vitest";
 import { isOpenPath } from "../../src/core/pushPayload";
 import { cardOf, FALLBACK_BODY, FALLBACK_TAG, FALLBACK_TITLE, onClick, onPush } from "../../src/sw/push";
-import type { Card, PushDeps, WindowLike } from "../../src/sw/push";
+import type { Card, PushDeps, Shown, WindowLike } from "../../src/sw/push";
 
 const O = "https://inbox.vulcan.lan";
 const GOOD = { v: 1, kind: "item", tag: "0123456789abcdef", title: "mail-dev", body: "Ship it?", level: "active", path: "/item/0123456789abcdef", badge: 3,
@@ -120,6 +121,74 @@ describe("a push in the service worker (10.2)", () => {
     await expect(onPush(text(GOOD), failed.deps)).rejects.toThrow("not shown");
     await expect(onPush("garbage", failed.deps)).rejects.toThrow("not shown");
     expect(failed.did).toEqual([]);
+  });
+
+  // J261 (John, 2026-12-21; CC-232): hera sends nothing when an item that
+  // a card stands for closes well, since Apple shows every push as a banner.
+  // The card is taken away instead by the next push, which names it in its
+  // `stale`: each notification the registration shows under one of those
+  // tags is closed, after the push's own card is shown and its badge set.
+  it("aPushTakesAwayTheCardsItsPayloadNamesAndNoOther", async () => {
+    const did: unknown[][] = [];
+    const notifications = (...tags: string[]): Shown[] => tags.map((tag) => ({ tag, close: () => void did.push(["close", tag]) }));
+    const shownNow = notifications("fedcba9876543210", "1111111111111111", "0123456789abcdef", "inbox-unread", "fedcba9876543210");
+    const deps: PushDeps = { ...pushed().deps, show: async (title) => void did.push(["show", title]), shown: async () => shownNow,
+      setBadge: async (count) => void did.push(["set", count]) };
+    // Its own tag is never taken away, though a payload named it; a tag that no card shows closes nothing.
+    await onPush(text({ ...GOOD, stale: ["fedcba9876543210", "0123456789abcdef", "2222222222222222"] }), deps);
+    expect(did).toEqual([["show", "mail-dev"], ["set", 3], ["close", "fedcba9876543210"], ["close", "fedcba9876543210"]]);
+    // A summary and a test take theirs away as a card does.
+    did.length = 0;
+    await onPush(text({ ...GOOD, kind: "test", path: "/stream", stale: ["1111111111111111"] }), deps);
+    expect(did).toEqual([["show", "mail-dev"], ["set", 3], ["close", "1111111111111111"]]);
+  });
+
+  // CC-232's second round: a list of notifications that never comes, as a
+  // browser's getNotifications() may leave one, holds the push open, and the
+  // badge, set before the list is asked for, stands all the same: set for a
+  // count, and cleared for none.
+  it("aListOfNotificationsThatNeverComesLeavesTheBadgeSet", async () => {
+    for (const badge of [3, 0]) {
+      const did: unknown[][] = [];
+      let asked = 0;
+      const deps: PushDeps = { ...pushed().deps, show: async (title) => void did.push(["show", title]),
+        shown: () => { asked++; return new Promise<readonly Shown[]>(() => undefined); },
+        setBadge: async (count) => void did.push(["set", count]), clearBadge: async () => void did.push(["clear"]) };
+      let done = false;
+      void onPush(text({ ...GOOD, badge, stale: ["fedcba9876543210"] }), deps).then(() => { done = true; });
+      for (let turn = 0; turn < 20; turn++) await Promise.resolve();
+      expect([did, asked, done], String(badge)).toEqual([[["show", "mail-dev"], badge > 0 ? ["set", 3] : ["clear"]], 1, false]);
+    }
+  });
+
+  it("aPushThatNamesNothingOrCouldNotBeReadTakesNothingAway", async () => {
+    const asked: string[] = [];
+    const closed: string[] = [];
+    const deps = (show: PushDeps["show"] = async () => undefined): PushDeps => ({ ...pushed().deps, show, shown: async () => {
+      asked.push("shown");
+      return [{ tag: "fedcba9876543210", close: () => void closed.push("fedcba9876543210") }];
+    } });
+    for (const payload of [text(GOOD), text({ ...GOOD, stale: [] }), text({ ...GOOD, stale: ["FEDCBA9876543210"] }), "garbage", null])
+      await onPush(payload, deps());
+    // A payload whose check failed, `path` among it, is the fixed card's, and nothing of it is read: not its stale.
+    await onPush(text({ ...GOOD, path: "https://evil.example/", stale: ["fedcba9876543210"] }), deps());
+    expect(asked).toEqual([]);
+    // A card that could not be shown is the push's failure: nothing is taken away.
+    await expect(onPush(text({ ...GOOD, stale: ["fedcba9876543210"] }), deps(() => Promise.reject(new Error("not shown"))))).rejects.toThrow("not shown");
+    expect([asked, closed]).toEqual([[], []]);
+    // And a browser that lists no notifications is asked for none.
+    const bare = pushed();
+    await onPush(text({ ...GOOD, stale: ["fedcba9876543210"] }), bare.deps);
+    expect(bare.did.map((one) => one[0])).toEqual(["show", "set"]);
+  });
+
+  it("whatFailsInTakingAwayIsDropped", async () => {
+    for (const shown of [() => Promise.reject(new Error("no list")), () => { throw new Error("no list"); },
+      async (): Promise<Shown[]> => [{ tag: "fedcba9876543210", close: () => { throw new Error("not closed"); } }]]) {
+      const { deps, did } = pushed();
+      await expect(onPush(text({ ...GOOD, stale: ["fedcba9876543210"] }), { ...deps, shown })).resolves.toBeUndefined();
+      expect(did.map((one) => one[0])).toEqual(["show", "set"]);                      // the card, and its badge
+    }
   });
 
   it("aClickOpensOnlyAPathOfTheTwoForms", async () => {

@@ -81,6 +81,13 @@ export class FakeBrowser {
         if (closed.length > 0) this.calls.push("here:close " + closed.join(","));
         return Promise.resolve();
       },
+      // The cards of items that closed well (J261): what stands under their tags goes, as a closing that closed something is called.
+      closeTagged: (tags) => {
+        const closed = [...this.shown.keys()].filter((tag) => tags.has(tag));
+        for (const tag of closed) this.shown.delete(tag);
+        if (closed.length > 0) this.calls.push("here:closeTagged " + closed.join(","));
+        return Promise.resolve();
+      },
     };
   }
 

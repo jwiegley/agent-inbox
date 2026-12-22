@@ -15,7 +15,7 @@ import pytest
 
 from agent_inbox.clock import ts
 from agent_inbox.health import NOTIFIER_OFF, Notices
-from agent_inbox.lifecycle import close, reopen
+from agent_inbox.lifecycle import close, reopen, stream_of
 from agent_inbox.notify import compose, policy
 from agent_inbox.notify.notifier import Notifier, settle_unconfigured
 from agent_inbox.notify.policy import (DEBOUNCE_S, HEALTH_ONLY_GAP_S, PLACES, PRESENCE_S, RETURN_S, SUMMARY_GAP_S,
@@ -25,7 +25,7 @@ from agent_inbox.pairing import revoke_device
 from agent_inbox.readers.catalog import HostState
 from agent_inbox.receipts import new_receipt
 from agent_inbox.store import get_item, meta_get, meta_set, notification, put_item, txn
-from agent_inbox.vocab import REPLACEMENTS, positron_line
+from agent_inbox.vocab import REPLACEMENTS
 from agent_inbox.vocab import line as vocab_line
 from tests.helpers import (ARES, NIX, blocking_chat, contract_blocks, enrol, enrol_web, ha_answer_row,
                            ha_burst, ha_ctx, ha_due, ha_reply_row, ha_step, poll, run, until, accept_into)
@@ -543,12 +543,12 @@ def test_an_item_that_comes_back_into_the_stream_gets_nothing_more(tmp_path):
         put_item(ctx.db, close(notified, "marked_read", "marked_read", ctx.clock.now(), ctx.cfg.tz), ctx.clock.now(),
                  ctx.tag_key)
     step(5)
-    assert [p["op"] for p in posts[1:]] == ["notify", "clear"]              # its close withdrew the card (C7.9)
+    assert [p["op"] for p in posts[1:]] == ["clear"]                        # its close took the card away (C7.9; J261)
     with txn(ctx.db):                                                       # Mark read's return has come
         put_item(ctx.db, {**get_item(ctx.db, item["id"]), "state": "open", "stream": "blocking", "reason": None},
                  ctx.clock.now(), ctx.tag_key)
     step(); step(60)
-    assert get_item(ctx.db, item["id"])["stream"] == "blocking" and len(posts) == 3   # and its return sends nothing
+    assert get_item(ctx.db, item["id"])["stream"] == "blocking" and len(posts) == 2   # and its return sends nothing
 
 
 def test_a_touch_ahead_of_the_clock_and_a_report_without_a_touch_are_no_presence(tmp_path):
@@ -819,10 +819,19 @@ def day_count(ctx, n):
 
 
 def leave(ctx, item_id):
-    """The item answered in its pane: out of the unread stream."""
+    """The item answered in its pane: out of the unread stream, a close that went well, which no notification says
+    (J261)."""
     with txn(ctx.db):
         put_item(ctx.db, close(get_item(ctx.db, item_id), "resolved_elsewhere", "answered_in_pane", ctx.clock.now(),
                                ctx.cfg.tz), ctx.clock.now(), ctx.tag_key)
+
+
+def answer_refused(ctx, item_id):
+    """His answer to the item refused, its question gone, as `executors.declared` closes such an item: out of the
+    unread stream as `refused`, a close that failed (`policy.failed`), whose line is said (C7.9, C11.5; J261)."""
+    with txn(ctx.db):
+        out = close(get_item(ctx.db, item_id), "refused", "refused", ctx.clock.now(), ctx.cfg.tz)
+        put_item(ctx.db, {**out, "stream": stream_of(out, question_open=False)}, ctx.clock.now(), ctx.tag_key)
 
 
 def summaries(posts):
@@ -1071,9 +1080,10 @@ def test_the_scanners_outage_holds_back_no_notice_and_no_stewards_question(tmp_p
     Notices(ctx).clear("scanner-silent", ctx.clock.now())
     step(159); poll(ctx, item_id="qna:aaaaaaaaaaa2"); step(); step(20)      # due 179 s after the scanner resumed
     assert summaries(posts)[1:] == [("2 blocking items from hera", "passive")]
-    assert cards(posts)[2:] == [(silent["tag"], "passive")]                 # the cleared notice's card, withdrawn (C7.9)
+    assert cards(posts)[2:] == []                                           # the cleared notice's card, taken away
+    assert [p["op"] for p in posts if p["tag"] == silent["tag"]] == ["notify", "clear"]   # with no line (C7.9; J261)
     own = poll(ctx, item_id="qna:aaaaaaaaaaa3"); step(); step(20)           # due 199 s after it
-    assert cards(posts)[3:] == [(own["tag"], "active")]
+    assert cards(posts)[2:] == [(own["tag"], "active")]
 
 
 def test_the_hosts_seen_down_are_kept_only_while_they_are_down_or_within_their_return(tmp_path):
@@ -1520,19 +1530,19 @@ def test_on_the_same_iphone_the_standing_cards_stand_and_are_withdrawn_and_refre
     n = len(posts)
     policy.turn_off(ctx.db)                                                 # the keys taken out, and later put back
     ctx.clock.t += WEEK
-    leave(ctx, closes["id"])
+    answer_refused(ctx, closes["id"])                                       # a close that failed, said by its line
     changed = reword(ctx, changes["id"], "Both, or neither?")
     restart(ctx, posts)
     ha_step(ctx)
     assert [(p["op"], p["tag"], p.get("level")) for p in posts[n:]] == [
         ("notify", changes["tag"], "passive"), ("notify", closes["tag"], "passive"), ("clear", closes["tag"], None)]
-    assert posts[n]["body"].startswith("Both, or neither?") and posts[n + 1]["body"].startswith("Answered at the terminal")
+    assert posts[n]["body"].startswith("Both, or neither?") and posts[n + 1]["body"].startswith("Changed or answered")
     assert [notification(ctx.db, item["tag"])["result"] for item in (closes, changes, stays)] == ["cleared", "sent", "sent"]
     assert notification(ctx.db, changes["tag"])["display_digest"] == changed["display_digest"]
     assert nonce_states(ctx, stays["tag"]) == {"unused": 3}                 # its card stands, its buttons work
     ha_step(ctx, 60)
-    leave(ctx, stays["id"]); ha_step(ctx)                                   # and its later close is withdrawn as any is
-    assert [(p["op"], p["tag"]) for p in posts[n + 3:]] == [("notify", stays["tag"]), ("clear", stays["tag"])]
+    leave(ctx, stays["id"]); ha_step(ctx)                                   # and its later close is withdrawn as any is,
+    assert [(p["op"], p["tag"]) for p in posts[n + 3:]] == [("clear", stays["tag"])]   # one that went well by no line
 
 
 # Round R of the fix wave, R1: what the time off's drop of the queue took from a card that stands is made again on
@@ -1565,7 +1575,7 @@ def test_on_the_same_iphone_a_withdrawal_that_the_time_off_dropped_is_made_again
         await accept(body)
 
     ctx.notifier.ha.post = refuse_the_clear if line_went else refuse
-    leave(ctx, closes["id"]); ha_step(ctx)                                  # answered in its pane: the line, the clear
+    answer_refused(ctx, closes["id"]); ha_step(ctx)                         # refused, its question gone: line, clear
     n, stamped = len(posts), ctx.clock.now()
     assert [row[:2] for row in queue(ctx)] == [("replacement", closes["tag"]), ("clear", closes["tag"])][line_went:]
     assert closed_at(ctx, closes) == stamped                                # the close is dealt with, as far as it knows
@@ -1573,7 +1583,7 @@ def test_on_the_same_iphone_a_withdrawal_that_the_time_off_dropped_is_made_again
     time_off(ctx, posts, keys_out, WEEK)
     ha_step(ctx)                                                            # the first step withdraws it again
     assert [(p["op"], p["tag"]) for p in posts[n:]] == [("notify", closes["tag"]), ("clear", closes["tag"])]
-    assert posts[n]["body"].startswith("Answered at the terminal") and posts[n]["buttons"] == []
+    assert posts[n]["body"].startswith("Changed or answered at the terminal") and posts[n]["buttons"] == []
     assert notification(ctx.db, closes["tag"])["result"] == "cleared" and closed_at(ctx, closes) == ctx.clock.now()
     assert nonce_states(ctx, stays["tag"]) == {"unused": 3}                 # the other card stands as it was
     ha_step(ctx, 30); ha_step(ctx, 3600)
@@ -1584,7 +1594,7 @@ def test_on_another_iphone_what_the_time_off_dropped_is_not_made_again(tmp_path)
     ctx, posts = ha_ctx(tmp_path)
     closes, lined = ha_burst(ctx, 2); ha_due(ctx)
     ctx.notifier.ha.post = refuse
-    leave(ctx, closes["id"]); ha_step(ctx)
+    answer_refused(ctx, closes["id"]); ha_step(ctx)
     with txn(ctx.db):
         assert ctx.notifier.line_then_card(lined["tag"], "not_sent", ctx.clock.now()) is True
     assert [row[0] for row in queue(ctx)] == ["replacement", "clear", "replacement", "item"]
@@ -1776,7 +1786,7 @@ def test_the_notifier_composes_every_link_from_the_configurations_origin(tmp_pat
     step = partial(ha_step, ctx)
     items = ha_burst(ctx, 6)                                # five cards and one join: a summary
     step(); step(20)
-    leave(ctx, items[0]["id"]); step()                      # a replacement, then its clear
+    answer_refused(ctx, items[0]["id"]); step()             # a close that failed: a replacement, then its clear
     notify = [p for p in posts if p["op"] == "notify"]
     assert len(notify) == 7 and summaries(posts) != []
     for body in notify:
@@ -1816,7 +1826,7 @@ def test_the_same_phone_paired_again_keeps_its_cards_and_is_given_working_ones(t
     assert [notification(ctx.db, item["tag"])["result"] for item in (waits, closes)] == ["sent", "sent"]
     assert nonce_states(ctx, waits["tag"]) == {"void": 3, "unused": 3}     # and its buttons work
     assert get_item(ctx.db, waits["id"])["notified"]["count"] == 2
-    leave(ctx, closes["id"]); ha_step(ctx, 5)               # and a card that closes is withdrawn from that phone
+    answer_refused(ctx, closes["id"]); ha_step(ctx, 5)      # and a card that closes is withdrawn from that phone
     assert [(post["op"], post["tag"], len(post.get("buttons", []))) for post in posts[4:]] == [
         ("notify", closes["tag"], 0), ("clear", closes["tag"], 0)]
     ha_step(ctx, 30); ha_step(ctx, 3600)
@@ -1869,17 +1879,20 @@ def test_a_replacements_line_is_measured_at_the_attempt_under_the_configurations
     spare = lambda origin: 3000 - len(compose.encode(bare(origin)))        # the bytes left for the line
     filling = lambda n: "\u00e9" * (n // 2) + "x" * (n % 2)            # n bytes of UTF-8, under 1,500 characters
     assert spare(short) == spare(origin) + len(origin) - len(short)
-    # a withdrawal: the reason stands under the shorter link, and under the origin the line is its Positron form
-    quoted = filling(spare(short) - len("Default applied: , 17:00Z"))
+    # the withdrawal of a close that failed, the only one said (J261): its line stands under the shorter link, and
+    # under the origin it is `Not sent`, since `not_done` has no Positron form (compose's own tests hold those forms)
+    frame = vocab_line(REPLACEMENTS["withdrawn"], tz, reason="Not done: ", time=ts(ctx.clock.now()))
+    quoted = filling(spare(short) - len(frame.encode()))
     with txn(ctx.db):
-        closed = put_item(ctx.db, close(get_item(ctx.db, closes["id"]), "defaulted", "default_applied", ctx.clock.now(),
-                                        tz, default=quoted, hhmm="17:00"), ctx.clock.now(), key)
-    reason = closed["reason"]["text"]
-    assert len(reason.encode()) == spare(short)
-    assert compose.replacement_text(closed, "withdrawn", tz, origin=short) == reason
+        closed = put_item(ctx.db, close(get_item(ctx.db, closes["id"]), "resolved_elsewhere", "not_done",
+                                        ctx.clock.now(), tz, reason=quoted), ctx.clock.now(), key)
+    assert policy.failed(closed)
+    withdrawn = compose.replacement_text(closed, "withdrawn", tz, origin=short)
+    assert withdrawn == closed["reason"]["text"] + frame.removeprefix("Not done: ")
+    assert len(withdrawn.encode()) == spare(short)
     ha_step(ctx)
     assert [(post["op"], post["tag"], post.get("body")) for post in posts[2:]] == [
-        ("notify", closes["tag"], positron_line("default_applied", tz, hhmm="17:00")), ("clear", closes["tag"], None)]
+        ("notify", closes["tag"], "Not sent"), ("clear", closes["tag"], None)]
     # a line of the vocabulary that takes a key, and a receipt's text, read where it stands: each is `Not sent`
     paned = {"code": "answered_in_pane", "args": {"key": filling(spare(short) - len(vocab_line(
         REPLACEMENTS["answered_in_pane"], tz, key="").encode()))}}
@@ -1897,7 +1910,8 @@ def test_a_replacements_line_is_measured_at_the_attempt_under_the_configurations
 
 
 # The review of 8c4abc88, finding 7: John's own reply takes his chat out as `moved_on` (C1.8's rule 10), and that is
-# no news to him: its card is cleared with no line. A session that went on by itself is still said.
+# no news to him: its card is cleared with no line. A session that went on by itself was still said, until J261 (John,
+# 2026-12-21): now no close is said that went well, the session's going on by itself and its end among them.
 
 def _johns_reply(ctx, chat, via="app"):
     from agent_inbox.executors.discussion import delivery
@@ -1942,7 +1956,7 @@ def test_a_chat_that_leaves_because_it_asks_nothing_has_its_card_cleared_with_no
     with txn(ctx.db):
         put_item(ctx.db, close(get_item(ctx.db, chat["id"]), "resolved_elsewhere", "nothing_asked", ctx.clock.now(),
                                ctx.cfg.tz), ctx.clock.now(), ctx.tag_key)
-    assert policy.left_unasked(get_item(ctx.db, chat["id"]))
+    assert not policy.failed(get_item(ctx.db, chat["id"]))
     ha_step(ctx, 5); ha_step(ctx, 30)
     assert [(post["op"], post["tag"]) for post in posts[1:]] == [("clear", chat["tag"])]
     assert not any("Nothing asked" in str(post.get("body")) for post in posts)
@@ -1951,7 +1965,7 @@ def test_a_chat_that_leaves_because_it_asks_nothing_has_its_card_cleared_with_no
     assert len(posts) == 2                                     # dealt with once
 
 
-def test_a_chat_whose_session_went_on_by_itself_still_says_so_on_its_card(tmp_path):
+def test_a_chat_whose_session_went_on_by_itself_is_cleared_with_no_line_too(tmp_path):
     ctx, posts = ha_ctx(tmp_path)
     chat = blocking_chat(ctx)
     _johns_reply(ctx, chat)                                    # a message of his from before the card: not this close's
@@ -1961,11 +1975,11 @@ def test_a_chat_whose_session_went_on_by_itself_still_says_so_on_its_card(tmp_pa
     ha_step(ctx, 30)
     _moved_on(ctx, chat)
     ha_step(ctx, 5); ha_step(ctx, 30)
-    assert [post["op"] for post in posts[1:]] == ["notify", "clear"]
-    assert posts[1]["body"].startswith("Session moved on \u00b7 ") and posts[1]["buttons"] == []
+    assert [post["op"] for post in posts[1:]] == ["clear"]                  # J261: no line, `Session moved on` or other
+    assert ctx.db.execute("SELECT closed_at FROM ha_arrivals").fetchone()["closed_at"] is not None
 
 
-def test_another_close_after_a_reply_of_his_is_said_as_before(tmp_path):
+def test_another_close_after_a_reply_of_his_is_cleared_with_no_line_as_any_that_went_well(tmp_path):
     ctx, posts = ha_ctx(tmp_path)
     chat = blocking_chat(ctx)
     ha_due(ctx)
@@ -1975,8 +1989,7 @@ def test_another_close_after_a_reply_of_his_is_said_as_before(tmp_path):
         put_item(ctx.db, close(get_item(ctx.db, chat["id"]), "resolved_elsewhere", "session_ended", ctx.clock.now(),
                                ctx.cfg.tz), ctx.clock.now(), ctx.tag_key)
     ha_step(ctx, 5); ha_step(ctx, 30)
-    assert [post["op"] for post in posts[1:]] == ["notify", "clear"]
-    assert posts[1]["body"].startswith("Session ended \u00b7 ")
+    assert [post["op"] for post in posts[1:]] == ["clear"]                  # J261: no `Session ended` line
 
 
 def test_a_chat_that_the_reply_to_his_message_brings_back_notifies_as_an_arrival_once(tmp_path):

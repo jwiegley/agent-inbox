@@ -687,6 +687,10 @@ interface HereDocument {
 //   from one of the two fixed lines (C1.6; core/notifyHere.ts,
 //   `#takeStock`). A push's card carries no such mark and is never closed
 //   here. Nothing where there is no registration, or none that lists them.
+// - closeTagged: of the notifications the registration shows, each under
+//   one of the tags is closed, whoever raised it, a push's card or the
+//   page's own: the cards of items that closed well (J261; CC-232). Nothing
+//   where there is no registration, or none that lists them.
 export function browserHere(registration: Promise<WorkerRegistration | null> | null,
   win: HereWindow | undefined = typeof window === "undefined" ? undefined : window,
   doc: HereDocument | undefined = typeof document === "undefined" ? undefined : document): HerePort | null {
@@ -728,6 +732,9 @@ export function browserHere(registration: Promise<WorkerRegistration | null> | n
         if (typeof data !== "object" || data === null || !("by" in data) || data.by !== BY_PAGE || typeof tag !== "string") continue;
         if (gone(tag, typeof title === "string" && typeof body === "string" ? { title, body } : null)) card.close();
       }
+    },
+    closeTagged: async (tags) => {
+      for (const card of await (await made)?.getNotifications?.() ?? []) if (typeof card.tag === "string" && tags.has(card.tag)) card.close();
     },
   };
 }

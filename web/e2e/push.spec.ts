@@ -8,20 +8,24 @@
 // three choices of Settings' one setting of notifications, of which web
 // push is one, never leave it on beside the page's own (J238); `Send a
 // test` reaches the push service, and a second one at once is refused;
-// turning it off ends it on both sides; and a subscription that the push
-// service ended is made again at the page's next open. In Chromium alone,
+// turning it off ends it on both sides; a subscription that the push
+// service ended is made again at the page's next open; and a page that sees
+// an item close well takes its card away, with nothing in its place (John's
+// J261 of 2026-12-21; CC-232's second round). In Chromium alone,
 // where a push can be handed to the page's real worker: a payload that hera
 // sent for a blocking poll shows its card, whose tap opens that item; the
-// line of the poll's close takes the card's place, silently; and a forged
+// poll answered is sent no line, and the next push takes its card away,
+// silently (John's J261 of 2026-12-21); and a forged
 // payload, and a text that is no payload, show the card of fixed words,
 // whose tap opens the stream and nothing else. And a card clicked on a page
 // that stood visible and untouched for ten minutes is John's return to it:
 // its item is shown with its context, with no key and no press (the fix
 // wave's Task 53).
 //
-// WebKit runs the first five alone: it has no door through which a push is
-// handed to its worker (section 11), so the worker's handler there is its
-// unit tests' (test/sw/push.test.ts) and John's device row.
+// WebKit runs the six cases before the worker's alone: it has no door
+// through which a push is handed to its worker (section 11), so the worker's
+// handler there is its unit tests' (test/sw/push.test.ts) and John's device
+// row.
 //
 // Every test pairs a device of its own, whose profile is stubbed before its
 // first page (`stubPush`) and closed with the test. So what a test leaves of
@@ -43,17 +47,17 @@
 // The cards a test reads are the worker's own list of what it asked the
 // browser to show (support/push.ts, `keepCards`), which goes with a worker
 // that the browser stops. So a payload is handed to the worker only when
-// the test reads its card at once, and the two payloads of the replacement's
-// test are handed over one after the other, once hera has sent both.
+// the test reads its card at once, and the two payloads of the taking
+// away's test are handed over one after the other, once hera has sent both.
 //
 // The file allows the worker (the pre-flight ruling F20), and its name sorts
 // after chat-harness.spec.ts, so that the files that allow one stay each
 // project's last group.
 //
-// What the file types and leaves, in a project. Typed operations: none in a
-// WebKit project; four in a Chromium project, each `> Keep` in dev-prose's
-// pane, the answer to the poll that a card's test declared. Five devices
-// paired in a WebKit project and ten in a Chromium project, each revoked
+// What the file types and leaves, in a project. Typed operations: one in a
+// WebKit project; five in a Chromium project, each `> Keep` in dev-prose's
+// pane, the answer to the poll that a card's test declared. Six devices
+// paired in a WebKit project and eleven in a Chromium project, each revoked
 // with its profile. It leaves no subscription, the fake answering 201, no
 // declared question standing, and the worker's profile untouched.
 import { createHash } from "node:crypto";
@@ -68,6 +72,7 @@ import { TOO_MANY_LINE } from "./support/fleetPage";
 import { uniqueName } from "./support/gateway";
 import { ACT_WAIT_MS, HOLD_S, kept, live, member, option, RECORDED_WAIT_MS, setVisibility, watch, WRITE_ID, WRITE_WAIT_MS } from "./support/page";
 import type { Watched } from "./support/page";
+import { notificationsOf } from "./support/notifyHere";
 import { answerWith, cards, deliver, pushCalls, stubPush, tapCard, workerBadge } from "./support/push";
 import type { FakeSubscription, PushCall, ShownCard } from "./support/push";
 import { untilControlled } from "./support/worker";
@@ -105,8 +110,8 @@ const HEALTH_NONE = "off \u00B7 0 browsers";
 // hera's line for a second test within a minute of one that it queued (C7.10, C11).
 const TOO_MANY = /^Too many requests: wait \d+ s\.$/;
 
-// The nine keys of a payload (C7.10), sorted.
-const NINE_KEYS: readonly string[] = ["at", "badge", "body", "kind", "level", "path", "tag", "title", "v"];
+// The ten keys of a payload (C7.10), sorted: the nine of a card, and `stale`, the tags of the cards a push takes away (J261).
+const TEN_KEYS: readonly string[] = ["at", "badge", "body", "kind", "level", "path", "stale", "tag", "title", "v"];
 // The payload of a test push, but for its tag, its badge and its time (C7.10; C11.11's two lines).
 const TEST_TITLE = "Agent inbox";
 const TEST_BODY = "Notifications are on for this browser.";
@@ -136,8 +141,6 @@ const HEARD_WAIT_MS = 30_000;
 // the item, its 20 s (C7.8's debounce), and the 60 s for which a device of the test before, touched a moment ago
 // and revoked since, still reads as John at the app.
 const PUSHED_WAIT_MS = 120_000;
-// How long hera has to send the line of a close once the answer is recorded: the notifier's next step.
-const CLOSED_WAIT_MS = 30_000;
 // How often the fake's record is read while a push is awaited: each reading runs the tool once.
 const RECORD_POLL_MS = 2_000;
 // How long hera has to record an answer after the hold of a device's own.
@@ -307,7 +310,7 @@ function callsSince(since: number): PushCall[] {
 }
 
 // The first call that the fake took since `since` whose payload `named` picks, awaited for `within`: the call
-// was answered 201 with nothing wrong, and its payload is one the client's own check takes whole, of the nine
+// was answered 201 with nothing wrong, and its payload is one the client's own check takes whole, of the ten
 // keys and no other. The payload is given back.
 async function pushed(since: number, what: string, named: (payload: Record<string, unknown>) => boolean, within: number): Promise<Record<string, unknown>> {
   const found = (): PushCall | undefined => callsSince(since).find((call) => call.payload !== null && named(call.payload));
@@ -315,7 +318,7 @@ async function pushed(since: number, what: string, named: (payload: Record<strin
   const call = found();
   if (call === undefined || call.payload === null) throw new Error("the fake's record lost " + what);
   expect([call.status, call.problem]).toEqual([201, null]);
-  expect(keysOf(call.payload)).toEqual(NINE_KEYS);
+  expect(keysOf(call.payload)).toEqual(TEN_KEYS);
   expect(checkPush(JSON.stringify(call.payload)), "the client's own check of what hera sent").toEqual(call.payload);
   return call.payload;
 }
@@ -548,12 +551,13 @@ test("sendATestReachesThePushService", async ({ fresh, guard, browserName }) => 
     answerWith(201);
     const before = pushCalls().length;
 
-    // hera queues the test, and the fake takes it: a payload of exactly the nine keys, whose tap opens the stream.
+    // hera queues the test, and the fake takes it: a payload of exactly the ten keys, whose tap opens the stream, and
+    // which names no card to take away, the device having been sent none.
     await page.getByTestId("push-test").click();
     const payload = await pushed(before, "hera's test push", (one) => one["kind"] === "test", TEST_PUSH_WAIT_MS);
     expect(payload).toEqual({
       v: 1, kind: "test", tag: expect.stringMatching(TAG), title: TEST_TITLE, body: TEST_BODY, level: "active", path: STREAM_PATH,
-      badge: expect.any(Number), at: expect.stringMatching(TIMESTAMP),
+      badge: expect.any(Number), at: expect.stringMatching(TIMESTAMP), stale: [],
     });
     await expect(page.getByTestId("notify-line")).toHaveCount(0);
 
@@ -660,6 +664,51 @@ test("aSubscriptionThePushServiceEndedIsMadeAgainAtTheNextOpen", async ({ fresh,
     expect(since).toEqual(since.map(() => putOf(second)));
 
     await turnOff(page, seen);
+    await takeSettingsReports(guard, browserName, 2);
+  } finally {
+    answerWith(201);
+  }
+});
+
+// John's J261 (2026-12-21; CC-232's second round): a page that runs takes away the card of an item that it sees close
+// well, as hera's next push would: the notification that stands under the item's tag is closed, whoever raised it, and
+// nothing is shown in its place (src/core/notifyHere.ts, `seen`). hera's card for a poll is made to stand in the
+// browser through the page's registration, its data a push's card's and not the page's mark, since the worker's own
+// list is no page's to read in the two engines that keep no notification (support/notifyHere.ts); the poll is answered
+// from the page, and the card goes. In every engine.
+test("aPageThatSeesItsItemCloseWellTakesItsCardAway", async ({ fresh, guard, browserName }, info) => {
+  test.setTimeout(CARD_TEST_MS);
+  const ask = askOf("away", info.project.name);
+  // The context's notifications first, then the stub of web push (`ownPage`), whose word of the permission is the later one.
+  const notes = await notificationsOf(fresh);
+  const { page, seen } = await ownPage(fresh);
+  try {
+    await settings(page, "off");
+    await turnOn(page);
+    const { id, payload, tag } = await declaredAndPushed(page, ask);
+    const card = cardOf(payload, false);
+    await page.evaluate(async (shown) => {
+      await (await navigator.serviceWorker.ready).showNotification(shown.title, { body: shown.body, tag: shown.tag, data: shown.data });
+    }, card);
+    const tags = async (): Promise<string[]> => (await notes.cards(page)).map((one) => one.tag);
+    await expect.poll(tags, { message: "the card that stands for the poll", timeout: WRITE_WAIT_MS }).toEqual([tag]);
+    const raised = notes.raises();
+
+    // The poll is answered from the page, which sees it close well: its card goes, and nothing is raised in its place,
+    // by the page or by hera.
+    const before = pushCalls().length;
+    await setVisibility(page, "visible");
+    await live(page);
+    await toTheStream(page);
+    await answered(page, id, typedIn(PROSE), RECEIPT_WAIT_MS);
+    await expect.poll(tags, { message: "the cards that stand once the poll closed", timeout: WRITE_WAIT_MS }).toEqual([]);
+    await page.waitForTimeout(NOTHING_MORE_MS);
+    expect([notes.raises(), await tags()]).toEqual([raised, []]);
+    expect(callsSince(before).filter((call) => call.payload?.["tag"] === tag)).toEqual([]);
+
+    await settings(page, "on");
+    await turnOff(page, seen);
+    // Settings was drawn twice, for the choice and for its end.
     await takeSettingsReports(guard, browserName, 2);
   } finally {
     answerWith(201);
@@ -835,7 +884,10 @@ test.describe("a push handed to the page's own worker", () => {
     }
   });
 
-  test("aReplacementTakesTheCardsPlaceSilently", async ({ fresh }, info) => {
+  // John's J261 (2026-12-21; CC-232): "I do not ever want to receive notifications that an answer has been
+  // submitted. Just don't." Apple shows every push as a banner, a quiet line too, so hera sends nothing for the close
+  // of an answered poll; its card is taken away by the next push, which names it in its `stale`.
+  test("anAnsweredPollIsSentNoLineAndTheNextPushTakesItsCardAwaySilently", async ({ fresh }, info) => {
     test.setTimeout(CARD_TEST_MS);
     const ask = askOf("line", info.project.name);
     const { page, seen } = await ownPage(fresh);
@@ -851,19 +903,21 @@ test.describe("a push handed to the page's own worker", () => {
       await toTheStream(page);
       await answered(page, id, typedIn(PROSE), RECEIPT_WAIT_MS);
 
-      // hera sends the device whose card stands the line of the close, under the card's own tag, quietly.
-      const line = await pushed(before, "the line of the close of " + id, (one) => one["kind"] === "replacement" && one["tag"] === tag, CLOSED_WAIT_MS);
-      expect(line).toMatchObject({ v: 1, kind: "replacement", tag, title: payload["title"], level: "passive", path: ITEM_PREFIX + tag });
-      expect(String(line["body"])).toMatch(/^Answered A\b/);
-      expect(line["body"]).not.toBe(payload["body"]);
+      // The next push, a test from Settings, names the poll's card to be taken away, the close having been dealt
+      // with before it was made; and nothing went under the card's tag, then or in the moment after.
+      await settings(page, "on");
+      await page.getByTestId("push-test").click();
+      const next = await pushed(before, "hera's test push", (one) => one["kind"] === "test", TEST_PUSH_WAIT_MS);
+      expect(next["stale"]).toContain(tag);
+      await page.waitForTimeout(NOTHING_MORE_MS);
+      expect(callsSince(before).filter((call) => call.payload?.["tag"] === tag)).toEqual([]);
 
-      // The card, and then the line: one card of that tag still, now the line's, shown silently.
+      // The card, and then the test: the test's card is shown, and the poll's is gone, with nothing in its place.
       await deliver(page, payload);
       await showsCards(page, [cardOf(payload, false)]);
-      await deliver(page, line);
-      await showsCards(page, [cardOf(line, true)]);
+      await deliver(page, next);
+      await showsCards(page, [cardOf(next, false)]);
 
-      await settings(page, "on");
       await turnOff(page, seen);
     } finally {
       answerWith(201);

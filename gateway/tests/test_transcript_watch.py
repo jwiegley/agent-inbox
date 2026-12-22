@@ -7,7 +7,6 @@ most; a read that proves nothing leaves the card as it is."""
 import dataclasses
 import json
 import logging
-import re
 import uuid
 
 import pytest
@@ -396,7 +395,7 @@ def test_registration_never_reopens_it_and_the_row_leaving_pending_changes_nothi
     assert (after["state"], after["reason"]) == (before["state"], before["reason"])
     assert question_calls(sources) == 1                                              # and it is watched no more
 
-def test_its_notification_is_replaced_by_answered_in_the_pane(tmp_path):
+def test_its_notification_is_taken_away_when_it_is_answered_in_the_pane_with_no_line(tmp_path):
     ctx, posts = ha_ctx(tmp_path)                             # the notifier on, its posts recorded; the clock at CTX_NOW
     sources = FakeSources(now=T0, router_rows=[RouterRow(**ROW)], sessions=dict(SESSIONS), question=TRANSCRIPT,
                           hosts={"hera": HostState(True, 0.0, T0)}, stewards={})
@@ -405,5 +404,5 @@ def test_its_notification_is_replaced_by_answered_in_the_pane(tmp_path):
     at(ctx, sources, T0 + 60, transcript=ANSWERED); run(engine.tick())
     ha_step(ctx)
     item = get_item(ctx.db, CARD)
-    assert [p["op"] for p in posts[-2:]] == ["notify", "clear"] and posts[-2]["tag"] == posts[-1]["tag"] == item["tag"]
-    assert re.fullmatch(r"Answered at the terminal · [0-2][0-9]:[0-5][0-9]", posts[-2]["body"])    # C11.5's `{reason} · {time}`
+    assert [(p["op"], p["tag"]) for p in posts] == [("notify", item["tag"]), ("clear", item["tag"])]
+    assert posts[0]["buttons"] != []                           # its card, and then the clear alone: no line (J261)

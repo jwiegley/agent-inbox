@@ -39,17 +39,16 @@ def test_a_browser_is_pushed_what_the_phone_is_sent_until_it_is_revoked(tmp_path
             found = await (await call(c, "GET", "/v1/items", query="tag=" + link.rpartition("/")[2])).json()
             assert found["item"]["id"] == item["id"]        # the link's tag is one the page can resolve
             assert notification(ctx.db, item["tag"])["result"] == "sent"
-            leave(ctx, item["id"])
+            leave(ctx, item["id"])                          # answered at the terminal: a close that went well
             await step(); await step(5)
-            assert [post["op"] for post in posts[1:]] == ["notify", "clear"]
-            assert pushes(ctx)[1][1]["kind"] == "replacement" and pushes(ctx)[1][1]["body"] == posts[1]["body"]
+            assert [post["op"] for post in posts[1:]] == ["clear"] and len(pushes(ctx)) == 1   # no line, by either
             assert (await call(c, "POST", "/v1/push/test", {})).status == 202
             await step()
-            assert pushes(ctx)[2][1]["kind"] == "test"
+            assert pushes(ctx)[1][1]["kind"] == "test" and pushes(ctx)[1][1]["stale"] == [item["tag"]]   # its card goes
             fakepush.answer_with(ctx.cfg, 410)              # the browser's subscription is gone
             other = poll(ctx, item_id="qna:aaaaaaaaaaaa")
             await step(); await step(20)
-            assert posts[-1]["tag"] == other["tag"] and len(pushes(ctx)) == 3
+            assert posts[-1]["tag"] == other["tag"] and len(pushes(ctx)) == 2
             assert (await (await call(c, "GET", "/v1/push")).json())["subscription"]["state"] == "expired"
             fakepush.answer_with(ctx.cfg, 201)
             state = (await (await call(c, "PUT", "/v1/push/subscription", second)).json())["subscription"]

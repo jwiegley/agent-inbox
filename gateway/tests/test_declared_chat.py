@@ -204,8 +204,8 @@ def test_a_second_declaration_whose_page_came_first_is_an_arrival_though_nothing
     assert len(notified()) == shown + 1                          # once
     sent, t = len(posts), ctx.clock.t
     put_item(ctx.db, close(get_item(ctx.db, CHAT), "done_for_now", "done_for_now", t + 1, ctx.cfg.tz), t + 1, ctx.tag_key)
-    ha_due(ctx)                                                  # the chat closes: its card is withdrawn, the line and then the clear
-    assert [(p["op"], p.get("tag")) for p in posts[sent:]] == [("notify", tag), ("clear", tag)] and arrivals(ctx) == [("settled", True)]
+    ha_due(ctx)                                                  # the chat closes: its card is withdrawn by the clear alone (J261)
+    assert [(p["op"], p.get("tag")) for p in posts[sent:]] == [("clear", tag)] and arrivals(ctx) == [("settled", True)]
 
 def test_arrive_again_sets_the_items_row_back_to_waiting_whatever_changed(tmp_path):
     ctx, posts = ha_ctx(tmp_path)
@@ -244,8 +244,8 @@ def test_an_item_that_left_the_stream_before_the_next_step_has_its_row_and_its_c
         arrive_again(ctx.db, CHAT, t)
         put_item(ctx.db, close(chat, "done_for_now", "done_for_now", t, ctx.cfg.tz), t, ctx.tag_key)
     assert arrivals(ctx) == [("waiting", False)]                 # the close finds its row
-    ha_due(ctx)                                                  # it does not arrive, and the card that stood is withdrawn
-    assert [(p["op"], p.get("tag")) for p in posts[sent:]] == [("notify", chat["tag"]), ("clear", chat["tag"])]
+    ha_due(ctx)                                                  # it does not arrive, and the card that stood is withdrawn,
+    assert [(p["op"], p.get("tag")) for p in posts[sent:]] == [("clear", chat["tag"])]     # by its clear alone (J261)
     assert arrivals(ctx) == [("settled", True)]
 
 def test_a_close_from_the_items_own_card_before_the_next_step_keeps_its_stamp(tmp_path):

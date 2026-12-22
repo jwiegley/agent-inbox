@@ -116,7 +116,7 @@ def test_a_question_whose_notice_was_sent_is_not_notified_again_when_it_comes_ba
     for dt in (5, 20, 60, 3600):
         ha_step(ctx, dt)
     assert told(posts, tag) == []                                    # the one notification was the notice's
-    assert [op for op, _, _ in told(posts, notice["tag"])] == ["notify", "notify", "clear"]   # and its card went
+    assert [op for op, _, _ in told(posts, notice["tag"])] == ["notify", "clear"]   # and its card went, no line (J261)
 
 
 def test_a_notice_that_goes_before_it_fell_due_leaves_the_one_notification_to_the_question(tmp_path, monkeypatch):
