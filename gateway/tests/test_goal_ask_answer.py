@@ -13,6 +13,7 @@ from agent_inbox import settings
 from agent_inbox.engine import Engine
 from agent_inbox.executors import native, nativegoalask, ownsubmit
 from agent_inbox.executors.native import key_argv, look_argv, target_of
+from agent_inbox.lifecycle import close
 from agent_inbox.readers.goaldialogs import PAGE_CALL, QUEST_CALL, TASKS_CALL
 from agent_inbox.readers.pinative import PiNative
 from agent_inbox.shape import goalask
@@ -172,6 +173,22 @@ def test_a_question_that_a_tap_found_answered_at_the_terminal_does_not_come_back
     read(ctx, True)
     run(ctx.engine.tick())
     assert state(ctx, ONE_ID)[0] == "resolved_elsewhere"
+
+
+def test_a_question_superseded_does_not_come_back_of_an_older_reading_but_of_a_later_one(tmp_path):
+    # CC-237: the rule of the test above holds for the other close that an item comes back from, `superseded`: the
+    # reading held from before the close shows the call pending, and brings nothing back; a read after it does.
+    ctx, pane, item = made(tmp_path, quest("q1"), ONE_KEYS, "one-open", far=True)
+    ctx.clock.advance(12)
+    with txn(ctx.db):
+        put_item(ctx.db, close(get_item(ctx.db, ONE_ID), "resolved_elsewhere", "superseded", ctx.clock.now(),
+                               ctx.cfg.tz), ctx.clock.now(), ctx.tag_key)
+    for _ in range(3):
+        run(ctx.engine.tick())
+        assert state(ctx, ONE_ID) == ("resolved_elsewhere", None, "superseded")
+    read(ctx, True)
+    run(ctx.engine.tick())
+    assert state(ctx, ONE_ID) == ("open", "blocking", None)
 
 
 def test_a_call_answered_at_the_terminal_meanwhile_takes_no_key(tmp_path):
@@ -448,6 +465,11 @@ def test_a_context_that_holds_the_rule_between_two_questions_is_no_question_of_i
     both = ruled + "\n\n---\n\n**Q:** b\n**A:** Both"
     assert nativegoalask.review_outcome(("Keep", "Both"), both, True) == (native._ANSWERED, None)
     assert nativegoalask.quest_outcome("Both", both, True)[0] == native._UNCERTAIN         # two answers, not one
+    # And a context that holds a line as the result writes before an answer: each question's answer is its last
+    quoted = ("**Q:** a\nAs it was put:\n**A:** Remove\nOptions: Keep / Remove\n**A:** Keep"
+              "\n\n---\n\n**Q:** b\n**A:** Both")
+    assert nativegoalask.review_outcome(("Keep", "Both"), quoted, True) == (native._ANSWERED, None)
+    assert nativegoalask.review_outcome(("Remove", "Both"), quoted, True)[0] == native._UNCERTAIN
 
 
 def test_a_review_with_an_answer_wider_than_the_pane_is_submitted_and_recorded(tmp_path):

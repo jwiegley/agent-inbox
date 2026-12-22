@@ -940,7 +940,8 @@ describe("the card of an item that closed well is taken away (J261)", () => {
       expect(closedWell(closedAs(1, "resolved_elsewhere", why(code), dropped(CLOSED_AT))), code).toBe(false);
       expect(closedWell(closedAs(1, "resolved_elsewhere", why(code), dropped(LATER))), code).toBe(false);
     }
-    const settled: [string, string][] = [["resolved_elsewhere", "answered_in_pane"], ["answered_on_discord", "answered_on_discord"], ["answered", "answered_text"]];
+    const settled: [string, string][] = [["resolved_elsewhere", "answered_in_pane"], ["answered_on_discord", "answered_on_discord"], ["answered", "answered_text"],
+      ["answered", "answered"], ["policy", "policy"]];
     for (const [state, code] of settled)
       expect(closedWell(closedAs(1, state, why(code), dropped(LATER))), code).toBe(true);
     expect(closedWell(closedAs(1, "resolved_elsewhere", why("question_gone"), dropped(EARLIER)))).toBe(true);

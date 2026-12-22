@@ -169,21 +169,27 @@ def test_the_gateways_own_approval_left_unsent_says_nothing_but_its_submit_of_hi
 DROPPED = "Not sent: already answered at the terminal (1)"
 
 
+# Each close: its state, its reason's code and what `lifecycle.close` takes for its text
+CLOSED = {"question_gone": ("resolved_elsewhere", {}), "superseded": ("resolved_elsewhere", {}),
+          "session_ended": ("resolved_elsewhere", {}),
+          "answered_in_pane": ("resolved_elsewhere", {"variant": 1, "key": "1"}),
+          "answered_on_discord": ("answered_on_discord", {}), "answered_text": ("answered", {}),
+          "answered": ("answered", {"key": "1", "secs": 4}), "policy": ("policy", {})}
+
+
 @pytest.mark.parametrize("code, later, said, why", [
     ("question_gone", 0, True, "resolved"), ("superseded", 2, True, "resolved"), ("session_ended", 0, True, "resolved"),
     ("answered_in_pane", 0, False, "resolved"), ("answered_on_discord", 0, False, "resolved"),
-    ("answered_text", 0, False, "resolved"),
+    ("answered_text", 0, False, "resolved"), ("answered", 0, False, "resolved"), ("policy", 0, False, "resolved"),
     ("question_gone", -2, False, "resolved"),                              # dropped before the close: not its
     ("question_gone", 0, False, "revoked")])                               # a drop for another cause
 def test_his_answer_dropped_as_its_question_ended_is_said_where_the_question_went(tmp_path, code, later, said, why):
     ctx, posts = ha_ctx(tmp_path)
     step = partial(ha_step, ctx)
     item = notified(ctx); ctx.clock.t = CTX_NOW + 50                        # 14:21:00
-    state = "answered_on_discord" if code == "answered_on_discord" else \
-        "answered" if code == "answered_text" else "resolved_elsewhere"
+    state, args = CLOSED[code]
     dropped = new_receipt("dropped", why, DROPPED, ctx.clock.now() + later)
-    ends(ctx, holding(item, dropped), state, code, variant=1 if code == "answered_in_pane" else 0,
-         **({"key": "1"} if code == "answered_in_pane" else {}))
+    ends(ctx, holding(item, dropped), state, code, **args)
     step(); step(30); step(3600)
     assert [(p["op"], p.get("body")) for p in posts[1:]] == (
         [("notify", DROPPED), ("clear", None)] if said else [("clear", None)])
