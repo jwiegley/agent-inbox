@@ -117,6 +117,11 @@ def test_the_real_message_is_a_poll_of_its_one_reply_and_stay_blocked(tmp_path):
     assert item["risk"] == {"level": "risky", "rule": RULE, "context_word": None}
     assert item["escapes"]["reply"] == {"enabled": True, "via": "native-text", "reason": None}
     assert only_reply(item) == "1" and ownsubmit.approve_only(item) == "1"
+    # The poll is the row of the message: the session's chat stays out while it stands, and the session, at its
+    # prompt, takes his messages meanwhile
+    assert ctx.engine._pending(SID)[0] == item["id"] and ctx.engine._warden_holds(SID)
+    from agent_inbox.executors import conductor
+    assert conductor.asking(ctx.pinative.readings(), SID) is False
 
 
 def test_his_example_of_j265_is_protected_by_its_own_words_and_auto_approve_needs_the_second_box(tmp_path):
