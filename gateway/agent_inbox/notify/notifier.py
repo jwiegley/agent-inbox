@@ -525,9 +525,10 @@ class Notifier:
         (`ha`, `args["answer_id"]`) in `answers`; `delivery`, the `delivery.line` of the message of that id in the
         item's chat; and `resolved`, the line of an answer that lost to `args["winner"]` (`Holds.resolved_line`).
         A `receipt` whose answer has since gone through, recorded, applied or delivered (`policy.ANSWER_WENT_THROUGH`),
-        and a `delivery` whose message has since been sent or replied to (`policy.REPLY_WENT_THROUGH`), say nothing,
-        and None drops the row: a line queued while the write stood otherwise would say that an answer went through
-        (J261; CC-232's fourth round). The card is not left for it: a close of the item queues its clear.
+        or reads as his act done another way (`policy.done_otherwise`: a whole review confirmed at the terminal), and a
+        `delivery` whose message has since been sent or replied to (`policy.REPLY_WENT_THROUGH`), say nothing, and None
+        drops the row: a line queued while the write stood otherwise would say that an answer went through (J261;
+        CC-232's fourth and fifth rounds). The card is not left for it: a close of the item queues its clear.
         Each goes through the composer's one rule for a replacement's line (`compose.line_or_not_sent`): one that is
         not to be had, is empty, holds a tab or a line break, passes 1,500 characters, or makes the webhook body
         pass its 3,000 bytes is `Not sent`, and nothing is guessed."""
@@ -539,12 +540,13 @@ class Notifier:
             return replacement_text(item, code, self.ctx.cfg.tz, origin=self.ctx.cfg.origin, **args)
         db = self.ctx.db
         if code == "receipt":
-            row = db.execute("SELECT json_extract(receipt, '$.state') AS state, "
-                             "json_extract(receipt, '$.text') AS text FROM answers WHERE device_id = ? "
-                             "AND answer_id = ?", (HA_DEVICE, args.get("answer_id"))).fetchone()
-            if row is not None and row["state"] in policy.ANSWER_WENT_THROUGH:
+            row = db.execute("SELECT receipt FROM answers WHERE device_id = ? AND answer_id = ?",
+                             (HA_DEVICE, args.get("answer_id"))).fetchone()
+            receipt = None if row is None else json.loads(row["receipt"])
+            if receipt is not None and (receipt.get("state") in policy.ANSWER_WENT_THROUGH
+                                        or policy.done_otherwise(receipt)):
                 return None
-            text = None if row is None else row["text"]
+            text = None if receipt is None else receipt.get("text")
         elif code == "delivery":
             row = db.execute("SELECT json_extract(data, '$.delivery.state') AS state, "
                              "json_extract(data, '$.delivery.line') AS text FROM messages WHERE chat_id = ? "

@@ -913,7 +913,9 @@ def say_outcomes(ctx: Context, now: float) -> None:
     outcome is known, and then dealt with once: the row takes `lined` in its payload, the code of the line queued for
     it or `none`. An answer's outcome is the state its receipt ended in: `unconfirmed` queues the line of that code;
     `uncertain`, `refused`, `not_applied` and `dropped` the code `receipt`, the receipt's own text, read at each
-    attempt; `recorded` and `applied` nothing. A reply's is the state of its message's delivery, the message of the
+    attempt; `recorded` and `applied` nothing; and nothing either for a refusal that says his act was done another
+    way, by him (`done_otherwise`: a whole review confirmed at the terminal), which no notification says (J261;
+    CC-232's fifth round). A reply's is the state of its message's delivery, the message of the
     chat that is the row's target whose `message_id` is the row's `answer_id`: `held_unsent`, `held_uncertain`,
     `held_no_reply`, `session_stopped` and `refused` queue the code `delivery`, the delivery's own line; `sent` and
     `replied` nothing. Any other state, and a message the store does not hold, is no outcome yet, and the row waits.
@@ -928,7 +930,11 @@ def say_outcomes(ctx: Context, now: float) -> None:
     known = []
     for row in rows:
         if row["op"] == "answer":
-            lines, state = _ANSWER_LINES, json.loads(row["receipt"])["state"]
+            receipt = json.loads(row["receipt"])
+            if done_otherwise(receipt):  # his own act, done another way: dealt with, and said by no line
+                known.append((row, None))
+                continue
+            lines, state = _ANSWER_LINES, receipt["state"]
         else:
             lines, state = _REPLY_LINES, _delivery_state(db, row["target"], row["answer_id"])
         if state in lines:
