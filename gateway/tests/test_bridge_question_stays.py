@@ -529,6 +529,18 @@ def test_a_question_behind_another_call_of_its_message_is_held_until_that_call_h
     assert stands(ctx, native_id(SID, broker(bound))) == OPEN and stands(ctx, OWN) is None
 
 
+def test_a_question_behind_a_long_command_is_no_unreadable_record_for_health(tmp_path):
+    """A question that waits 400 s behind a command of its own message is read at each round, and held there
+    (`awaiting-broker`): its record was read, so the session is none of Health's unread sessions (CC-237)."""
+    ctx, record = made(tmp_path)
+    record.begun("hera", True)
+    record.add(before_the_question(ENTRY, CHECK, "bash", {"command": "make check"}))
+    for _ in range(40):
+        reading = round_(ctx)
+        assert (reading.state, reading.cause) == ("unknown", AWAITING_BROKER)
+        assert ctx.pinative.unread_sessions(ctx.clock.now()) == []
+
+
 def test_pi_wardens_question_of_a_held_call_with_a_question_behind_it_is_the_bridges(tmp_path):
     """A message with a bash call that pi-warden holds and then a question, the record's tail holding the bridge's
     enrollment. Before pi-warden's opening the question is held, behind the held call as behind any other; the

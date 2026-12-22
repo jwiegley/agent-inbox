@@ -284,8 +284,9 @@ _HOST_CAUSES = ("remote-failed", "remote-timeout", "no-destination")
 HELD = "held-"
 RECORD_ELSEWHERE = "record_elsewhere"
 # The causes of an `unknown` reading that are a screen's, the record itself having been read (C8.20, C8.23): a
-# session so read is none of Health's sessions whose record cannot be read.
-_SCREEN_CAUSES = ("screen-unread", "screen-unfit", "screen-unwitnessed", "screen-once")
+# session so read is none of Health's sessions whose record cannot be read. So too a question held behind another
+# call of its own message, AWAITING_BROKER, whose record was read at each round (CC-237).
+_SCREEN_CAUSES = ("screen-unread", "screen-unfit", "screen-unwitnessed", "screen-once", AWAITING_BROKER)
 # C10.1, C8.23: a Pi session whose record shows a goal draft pending and whose dialog no look has read for this
 # long is one of Health's unread sessions, under a cause of its own: it waits for John, and no item says so.
 DIALOG_UNREAD_AFTER_S = 60.0
