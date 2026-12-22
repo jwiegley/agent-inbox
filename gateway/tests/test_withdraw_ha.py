@@ -15,9 +15,9 @@ from agent_inbox.lifecycle import close, reopen, stream_of
 from agent_inbox.notify.nonces import consume
 from agent_inbox.notify.policy import CLOSES, FAILED, card_works, closed, closed_by_own, withdraw
 from agent_inbox.notify.webhook import NotAccepted
-from agent_inbox.receipts import HA_DEVICE, new_receipt
+from agent_inbox.receipts import HA_DEVICE, as_write, new_receipt
 from agent_inbox.store import get_item, meta_get, notification, put_item, txn
-from agent_inbox.vocab import RECEIPTS, GatewayError
+from agent_inbox.vocab import RECEIPTS, REVIEW_FINISHED, GatewayError
 from tests.helpers import (CTX_NOW, NIX, blocking_chat, contract_blocks, ha_answer, ha_answer_row, ha_burst, ha_ctx,
                            ha_due, ha_reply_row, ha_step, poll)
 
@@ -178,8 +178,11 @@ def test_an_answer_from_the_card_whose_outcome_was_said_already_is_said_by_the_w
 
 
 # The Confirm of a task list's whole review (C8.29) closes its item with his answer refused in one write, by the
-# native executor's own (`executors.native._write`): where its walk found the review finished at the terminal, his
-# own act, the clear alone; where no input was sent, or nothing was confirmed, the receipt's line and the clear.
+# native executor's own (`executors.native._write`): where its walk found the review confirmed at the terminal, his
+# own act, the clear alone; where it was kept or ended there, where no input was sent, or where nothing was confirmed,
+# the receipt's line and the clear. An answer from the card itself has that line from its outcome instead, after the
+# clear (`say_outcomes`), and none where he confirmed the review (CC-232's fifth round).
+@pytest.mark.parametrize("by", ["app", "card"])
 @pytest.mark.parametrize("outcome, args, line", [
     (native._FINISHED, {"why": "confirmed", "step": (2, 3)}, None),
     (native._FINISHED, {"why": "kept", "step": (2, 3)},
@@ -191,18 +194,31 @@ def test_an_answer_from_the_card_whose_outcome_was_said_already_is_said_by_the_w
     ids=["confirmed at the terminal", "kept at the terminal", "ended at the terminal", "no input sent",
          "nothing confirmed"])
 def test_a_whole_reviews_confirm_is_said_where_it_failed_and_cleared_alone_where_he_confirmed_it(tmp_path, outcome,
-                                                                                                args, line):
+                                                                                                args, line, by):
     ctx, posts = ha_ctx(tmp_path)
     step = partial(ha_step, ctx)
     item = notified(ctx); ctx.clock.t = CTX_NOW + 50
-    answer = holding(item, new_receipt("sending", None, "Sending 1", ctx.clock.now()))["answer"]
-    with txn(ctx.db):                                                       # his answer from the app, on its way
-        put_item(ctx.db, {**get_item(ctx.db, item["id"]), "answer": answer, "state": "sending", "stream": None},
-                 ctx.clock.now(), ctx.tag_key)
+    if by == "app":
+        answer = holding(item, new_receipt("sending", None, "Sending 1", ctx.clock.now()))["answer"]
+        with txn(ctx.db):                                                   # his answer from the app, on its way
+            put_item(ctx.db, {**get_item(ctx.db, item["id"]), "answer": answer, "state": "sending", "stream": None},
+                     ctx.clock.now(), ctx.tag_key)
+    else:
+        answer_id = ha_answer_row(ctx, item, "sending", "Sending 1")       # his answer from the card, on its way
+        with txn(ctx.db):
+            put_item(ctx.db, {**get_item(ctx.db, item["id"]), "state": "sending", "stream": None}, ctx.clock.now(),
+                     ctx.tag_key)
+        answer = as_write(get_item(ctx.db, item["id"])["answer"])
+        assert (answer["answer_id"], answer["device_id"]) == (answer_id, HA_DEVICE)
     native._write(ctx, item["id"], answer, outcome, ctx.clock.now(), **args)
-    step(); step(30)
+    step(); step(30); step(60)
     said = [(p["op"], p.get("body")) for p in posts[1:]]
-    assert said == ([("clear", None)] if line is None else [("notify", line), ("clear", None)])
+    if line is None:
+        assert said == [("clear", None)]
+    else:
+        assert said == ([("notify", line), ("clear", None)] if by == "app" else [("clear", None), ("notify", line)])
+    if by == "card":                                                        # its outcome dealt with, once
+        assert lined(ctx, answer["answer_id"]) == ("none" if line is None else "receipt")
 
 
 def test_an_older_refusal_of_his_answer_leaves_a_later_close_that_went_well_to_its_clear(tmp_path):
@@ -402,6 +418,28 @@ def test_send_line_reads_a_winners_line_at_the_attempt(tmp_path):
     assert "Discord" not in "\n".join(ctx.db.iterdump()).split("CREATE TABLE ha_queue")[1].split("CREATE")[0]
     step()
     assert posts[-1]["body"] == "Not sent: already answered on Discord: 2" and posts[-1]["buttons"] == []
+
+
+@pytest.mark.parametrize("what, said", [("confirmed", False), ("kept", True), ("ended", True)])
+def test_a_receipts_line_is_judged_again_at_its_attempt_where_a_review_was_confirmed_at_the_terminal(tmp_path, what,
+                                                                                                   said):
+    # CC-232's fifth round: a line of the card's answer, queued, whose answer reads at its attempt as a whole review
+    # that he confirmed at the terminal says nothing, as `say_outcomes` would have queued none; kept or ended there, it
+    # is said.
+    ctx, posts = ha_ctx(tmp_path)
+    step = partial(ha_step, ctx)
+    item = notified(ctx)
+    line = RECEIPTS[("refused", "review_finished")].format(n=2, m=3, what=REVIEW_FINISHED[what])
+    answer_id = ha_answer_row(ctx, item, "uncertain", "Uncertain: check the session")
+    with txn(ctx.db):                                                       # its line queued, as `say_outcomes` does
+        ctx.notifier.send_line(item["tag"], "receipt", ctx.clock.now(), answer_id=answer_id)
+        ctx.db.execute("UPDATE answers SET payload = json_set(payload, '$.lined', 'receipt') WHERE device_id = ? "
+                       "AND answer_id = ?", (HA_DEVICE, answer_id))
+        ctx.db.execute("UPDATE answers SET state = ?, receipt = ? WHERE device_id = ? AND answer_id = ?",
+                       ("refused", json.dumps(new_receipt("refused", "review_finished", line, ctx.clock.now())),
+                        HA_DEVICE, answer_id))                              # and its receipt so before the attempt
+    step(); step(30)
+    assert [(p["op"], p.get("body")) for p in posts[1:]] == ([("notify", line)] if said else [])
 
 
 def test_a_reply_that_was_sent_keeps_its_chats_close_silent_however_many_steps_pass(tmp_path):
