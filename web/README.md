@@ -1862,7 +1862,7 @@ four, with the cases of the parity pass's Task 33 in them; and
 | `theFilterNamesWhatItHides` | stream | S5.5: the filter's bar says what it shows and how many rows it hides, and Clear brings them back | all four |
 | `aRowsButtonsAndMenuWithoutTouch` | stream | S5.6 without touch: a row's own buttons under a hover, its More, and the context menu; and while the row's buttons are shown its age, where they stand, is not drawn (`visibility: hidden`) and keeps its room, so that no icon of theirs is drawn over it | desktop |
 | `copyIdOnARowsMenuSaysCopiedOnTheNotice` | stream | John's J62 (the parity pass's Task 49): `Copy id` of `dev-menu`'s row's menu hands the test's own clipboard the row's id, the menu is gone, and the page's notice, recorded from before the press, said nothing, then `Copied` in the success tone, then nothing again; no item's screen opened and nothing was written to any item | desktop |
-| `aChatsRowEndsWithDoneForNowThenChatAndMoreAndItsPressIsTheMenusWrite` | stream | John's J253 (CC-227): under a pointer that hovers, `dev-prose`'s chat row ends with Done for now under its words, Chat and More, and no Open; a press on Done for now is one POST of `done`, held, the strip's Undo bringing the row back; the menu's Done for now then makes the same write, the two bodies equal but for their own `write_id` | desktop |
+| `aChatsRowEndsWithDoneForNowThenChatAndMoreAndItsPressIsTheMenusWrite` | stream | John's J253 (CC-227): under a pointer that hovers, `dev-prose`'s chat row ends with Done for now, the look's check under its name (in its words until the review of CC-227), Chat and More, and no Open; a press on Done for now is one POST of `done`, held, the strip's Undo bringing the row back; the menu's Done for now then makes the same write, the two bodies equal but for their own `write_id` | desktop |
 | `aSwipeAnswersARoutineRowAndOnlyThat` | stream | S5.6's guards: the label before the release, the hold, a risky row's Open alone, the screen's left edge | phone |
 | `theKeysOfTheStream` | stream | the design's section 8, the stream's keys: J, K, Return, a digit and Y on the selected row, and none while a field has the focus; the row whose answer is undone is back at the list's end (J117), and the keys walk the list as it then stands | desktop |
 | `aHeldDigitAnswersOnce` | stream | section 8: a key held down acts once | desktop |
@@ -1990,7 +1990,7 @@ by running them:
   of `e2e/support/page.ts` press at `ROW_START`, `{ x: 20, y: 20 }`, and a
   spec that presses a row's control itself does the same. (Since J253 no
   Open stands at a row's end: a notice's end is Mark read, Chat and More,
-  and a chat's Done for now, under its words, Chat and More.)
+  and a chat's Done for now, the check under its name, Chat and More.)
 - **A session's question is found by its kind.** After a Chat on `dev-menu`
   or a No, then chat on `dev-permission`, the stream holds that session's
   chat too, under the same title and below its question, so the last row of
@@ -2117,7 +2117,8 @@ open decision 3; W7 takes them should one engine not be enough).
 | `twoTabsSendAQueuedMessageOnce` | handover | 7.8: a message that waited while two tabs were open on its chat goes once when both find hera again together, under the id it was kept by | all four |
 | `aQuickReplyNamesWhatTheDomListedAtItsTap` | handover | the pre-flight ruling D22: one of John's own quick replies, given through the page's own settings record, is a tap that sends, and its message names what the document listed at that tap | all four |
 | `aQuickReplyThatReadsAsACommandGoesAtOnceAsOne` | handover | John's J253 (CC-227): his own reply `/status` is sent once, at the tap, with `as_command` true, and hera takes it; no confirmation is drawn at any moment (a `MutationObserver` in the page notes any), and the pane holds the reply once | all four |
-| `aConfirmationHeraAsksOfAQuickReplyIsGivenAtOnceAndNeverDrawn` | handover | J253: hera's `confirm_control` for his own reply `pause`, staged for its first send alone in her own form; the page sends the same message again at once, under its id and with its first tap's value, `confirm` naming the control, which hera takes; nothing is drawn, and the pane holds the reply once | all four |
+| `aStewardsControlInAQuickReplyIsAskedOfHimAndNothingGoesUntilHeConfirms` | handover | the coordinator's ruling on the review of CC-227 (SEC-1): hera's `confirm_control` for his own reply `pause`, staged for its first send alone in her own form, is drawn as her question, and nothing more is sent while it stands; his confirmation sends the same message again, under its id and with its first tap's value, `confirm` naming the control, which hera takes, and the pane holds the reply once | all four |
+| `aCommandHeraReadsInAQuickReplyIsConfirmedAtOnceAndNeverDrawn` | handover | J253: hera's `confirm_command` for his own reply `Status, please.`, which the page's rule reads as no command, staged for its first send alone; the page sends the same message again at once, under its id and with its first tap's value, `as_command` true, which hera takes; nothing is drawn at any moment, and the pane holds the reply once | all four |
 | `row1AReplyUnderTheOpeningIsTypedUnderIt` | zzz-handover-rows | the gateway's row 1, the app's row 1: a message sent at once after a discussion's opening names the opening, is typed under the director's lead with the opening as its context, is never held, and the session's reply joins | chromium-desktop |
 | `row2AStaleReplyIsHeldAndSendAgainGoesUnderTheNewerMessage` | zzz-handover-rows | the gateway's rows 2 and 3, the app's row 2: a message that waited in the outbox while the session said more names the message it was written under, in every send of it, the one hera takes made only once the chat on screen lists the later message (the parity pass's Task 35), and is held, `Held: nothing sent`, with Send again and nothing typed; the later message is in the chat once, its newest; Send again, tapped with it on screen, names it and is typed with it as its context | chromium-desktop |
 | `row3ALaterMessageBringsTheChatBackToTheStream` | zzz-handover-rows | the gateway's row 3, seen apart, and the app's row 3: a chat left by Done for now is back in the stream within 15 s of a later message, which the chat holds once, as its newest; where the list stands away from its top, as in a whole run, whose list is longer than its window and was scrolled to the chat's row at its opening, the row waits behind the pill as every arrival does (S5.7), and the case presses the pill | chromium-desktop |
@@ -9491,7 +9492,11 @@ efficiency." (His speech-to-text wrote "red" for "read".)
   Until J253 the leading edge's Open stood first where the row answered
   nothing, and a chat's Done for now was no button of its row (the
   pre-flight's D16), so a chat's row ended Open, Chat and More. Done for
-  now is drawn under its words, as on the trailing swipe's edge. Its
+  now is drawn as Mark read is, the look's check under its own name, at
+  the row's end, on the trailing swipe's edge and before its words in the
+  menu (`actionIcon` of `src/ui/stream/RowMenu.tsx`): in its words, as
+  CC-227 first drew it, it widened a chat row's end over its title by some
+  50 px (the coordinator's ruling on the review of CC-227). Its
   button is the very action of the menu's entry and of the trailing
   swipe, and its press the same write (`RowWrites.act` of
   `src/core/stream/rowWrites.ts`): it waits while a write of the row's
@@ -9501,41 +9506,55 @@ efficiency." (His speech-to-text wrote "red" for "read".)
   stillness counts nothing new.
 - **His own quick replies go at once.** A tap on one of his own replies
   (the look's section 8) sends it as a chip's word is sent, by the same
-  waits, and asks nothing (`sendOwnReply` of `src/core/chat/model.ts`).
-  The text goes as written, with `as_command` where it reads as a command
-  by hera's own rule, its first character that is no white space `!` or
-  `/` (`looksLikeCommand` of `src/core/item/replyText.ts`, the page's
-  copy of `sanitize.looks_like_command`). Where hera asks a confirmation
-  all the same, of a steward's control (`confirm_control`) or of a
-  command her rule reads where the page's does not (`confirm_command`),
-  the page gives it at once, as the confirmation's Send would: the same
-  message again, under its id and with its first tap's value, `confirm`
-  naming the control or `as_command` true (`withConfirmed`, `#refused`).
-  No confirmation is drawn, and no line stands meanwhile. A press
-  confirms each kind once: a second question of a kind already confirmed,
-  as hera's second control of a text that holds two, which takes two
-  messages (C8.6), is her line under the composer, and nothing is asked.
-  The hold and its Undo stay, being no question. A chip of the chat's
-  own, hera's words, and a text typed in the composer keep their
-  confirmations as before. While hera cannot be reached, a reply that
-  goes as a command waits in no outbox, which keeps no confirmation
-  (`#keep`), and comes back to the composer as `Not sent \u00B7 Send`, from
-  which Send asks as a typed message does; any other reply is queued as
-  before.
+  waits, and asks nothing of a command (`sendOwnReply` of
+  `src/core/chat/model.ts`). The text goes as written, with `as_command`
+  where it reads as a command by hera's own rule, its first character
+  that is no white space `!` or `/` (`looksLikeCommand` of
+  `src/core/item/replyText.ts`, the page's copy of
+  `sanitize.looks_like_command`). Where hera asks whether it goes as a
+  command all the same (`confirm_command`), her rule reading a command
+  where the page's reads none, the page answers at once, as the
+  confirmation's Send would: the same message again, under its id and
+  with its first tap's value, `as_command` true (`confirmedCommand`,
+  `#refused`). Nothing is drawn, and no line stands meanwhile; and so it
+  goes too where her answer comes once his chat's screen has gone, J, K or
+  Escape inside the round trip (`#submit`), the hold she places being the
+  flow's, with its Undo on the strip.
+- **A steward's control is his to confirm.** The coordinator's ruling on
+  the review of CC-227 (the design's SEC-1): his list serves every chat,
+  and in a steward's chat `Close it out`, `Pause here and report`, `Drop
+  it` or `Resume` is one of her controls (C8.6), whose confirmation names
+  an effect his press never saw. So `confirm_control` is asked of his own
+  reply as of any message, and nothing goes until he gives it; until that
+  ruling CC-227 gave it at once as well.
+- **What comes back to the composer.** A reply that goes as a command
+  waits in no outbox, which keeps no confirmation (`#keep`): sent while
+  hera cannot be reached, or with no answer, it comes back to the
+  composer as `Not sent \u00B7 Send`, kept under its id as his own
+  (`#keepText`), and Send of exactly that text again goes under that id as
+  it would have at his tap, asked nothing of a command (`#idFor`). Any
+  other reply is queued as before. The hold and its Undo stay, being no
+  question. A chip of the chat's own, hera's words, and a text typed in
+  the composer keep their confirmations as before.
 
 Held by `theRowsEndIsItsLeaveActionThenChatAndNeverOpen` and
 `aChatsDoneForNowIsAWriteOfItsRowAndTheFirstButtonAtItsEnd` of
 `test/core/stream/rowActions.test.ts`,
 `theLeaveButtonAtARowsEndMakesTheWriteOfItsMenusEntry` of
 `test/core/stream/rowWrites.test.ts`,
-`aRiskyRowOffersMarkReadAndAStewardsItsChat` of `test/ui/stream.test.ts`,
-the group `his own quick replies go at once (J253)` of
-`test/core/chat/modelSend.test.ts`, and
+`aRiskyRowOffersMarkReadAndAStewardsItsChat` and
+`aRiskyRowsEdgeLeavesOpenAloneAndAChatsItsDoneForNow` of
+`test/ui/stream.test.ts`, the group `his own quick replies go at once
+(J253)` of `test/core/chat/modelSend.test.ts` (among its cases
+`aQuickReplyThatReadsAsAStewardsControlDrawsHerConfirmationAndSendsNothingUntilHeConfirms`,
+`aCommandReplyThatComesBackToTheComposerGoesAsOneWhenSendSendsItAgain`
+and `aCommandsQuestionThatComesOnceHeLeftTheChatStillSendsHisReply`), and
 `johnsOwnRepliesAreAGroupOfChipsThatIsAlwaysThereAndHoldsNothingWithNoReply`
 of `test/ui/chat.test.ts`; and in a browser by
 `aChatsRowEndsWithDoneForNowThenChatAndMoreAndItsPressIsTheMenusWrite` of
-`e2e/stream.spec.ts`, and `aQuickReplyThatReadsAsACommandGoesAtOnceAsOne`
-and `aConfirmationHeraAsksOfAQuickReplyIsGivenAtOnceAndNeverDrawn` of
+`e2e/stream.spec.ts`, and `aQuickReplyThatReadsAsACommandGoesAtOnceAsOne`,
+`aStewardsControlInAQuickReplyIsAskedOfHimAndNothingGoesUntilHeConfirms`
+and `aCommandHeraReadsInAQuickReplyIsConfirmedAtOnceAndNeverDrawn` of
 `e2e/handover.spec.ts`.
 
 ## W3: what is built

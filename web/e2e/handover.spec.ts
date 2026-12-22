@@ -17,9 +17,12 @@
 // - two tabs send a message that waited once;
 // - one of John's own quick replies names what the document listed at its
 //   tap, as a chip does;
-// - and since J253 his own reply goes at once, asked nothing: one that reads
-//   as a command goes as one, and a confirmation that hera asks of one all
-//   the same is given by the page at once and never drawn.
+// - and since J253 his own reply goes at once, asked nothing of a command:
+//   one that reads as a command goes as one, and a command's confirmation
+//   that hera asks of one all the same is given by the page at once and
+//   never drawn; but a steward's control's confirmation is drawn, and nothing
+//   goes until he gives it (the coordinator's ruling on the review of CC-227;
+//   the design's SEC-1).
 //
 // What hera then does with the name, in a chat that a discussion binds, is
 // e2e/zzz-handover-rows.spec.ts. Here dev-prose is bound to none, whatever
@@ -44,11 +47,13 @@ const PROSE = "dev-prose";
 // What John writes while the page is cut off (the native app's runbook (tag native-final), "The handover's run", row 2), and his own quick reply.
 const QUEUED_TEXT = "And the cache size?";
 const REPLY = "Noted, go on.";
-// Two quick replies of his own (J253): one that reads as a command, its first character `/`, and one in a steward's
-// grammar of controls (C8.6), which hera confirms by its effect (C11.6): her question of it, staged, in her own form.
+// Quick replies of his own (J253): one that reads as a command, its first character `/`; one in a steward's grammar of
+// controls (C8.6), which hera confirms by its effect (C11.6); and one that the page's rule reads as no command. hera's
+// questions of the last two are staged, in her own form (dev-prose is no steward's session, and her rule is the page's).
 const COMMAND_REPLY = "/status";
 const CONTROL_REPLY = "pause";
 const CONTROL_EFFECT = "pause dev-prose: it stops nudging and offering";
+const ASKED_REPLY = "Status, please.";
 // The window's own note of whether a chat's confirmation (ConfirmDialog.tsx) was drawn at any moment.
 const CONFIRM_DRAWN = "__inboxConfirmDrawn";
 // The browser's line for hera's question as the test stages it (the guard writes it itself for a Firefox, fixtures.ts): a route's 422
@@ -406,17 +411,16 @@ async function confirmDrawn(page: Page): Promise<boolean> {
   return (await page.evaluate((name): unknown => Reflect.get(window, name), CONFIRM_DRAWN)) === true;
 }
 
-// hera's question of a steward's control, staged for the first send of a message alone (a POST of a chat's
-// `/messages`), in her own form (C0.6; C11.1's `confirm_control`, with C11.6's effect): that request reaches hera in no
+// hera's question `asked`, staged for the first send of a message alone (a POST of a chat's `/messages`), as a 422 in her
+// own form (C0.6; C11.1's `confirm_control` with C11.6's effect, or `confirm_command`): that request reaches hera in no
 // form, and every later one goes on to her as the page made it. The function that is given back ends the route.
-async function askControlOnce(page: Page): Promise<() => Promise<void>> {
+async function askOnce(page: Page, asked: { code: string; reason: string; args: Record<string, string> }): Promise<() => Promise<void>> {
   const sends = (url: URL): boolean => url.pathname.endsWith("/messages");
-  let asked = false;
+  let staged = false;
   const ask = async (route: Route): Promise<void> => {
-    if (route.request().method() !== "POST" || asked) return route.fallback();
-    asked = true;
-    return route.fulfill({ status: 422, contentType: "application/json", body: JSON.stringify({
-      error: { code: "confirm_control", reason: "Confirm: " + CONTROL_EFFECT + ".", args: { control: CONTROL_REPLY, effect: CONTROL_EFFECT }, retry_after_s: null } }) });
+    if (route.request().method() !== "POST" || staged) return route.fallback();
+    staged = true;
+    return route.fulfill({ status: 422, contentType: "application/json", body: JSON.stringify({ error: { ...asked, retry_after_s: null } }) });
   };
   await page.route(sends, ask);
   return () => page.unroute(sends, ask);
@@ -442,20 +446,55 @@ test("aQuickReplyThatReadsAsACommandGoesAtOnceAsOne", async ({ fresh }) => {
   await expect(page.getByTestId("confirm")).toHaveCount(0);
 });
 
-// J253: a confirmation that hera asks of his own reply all the same, of a steward's control (C3.4, C11.6), is given by
-// the page at once: the same message goes again under its id, with its first tap's value and `confirm` naming the
-// control, and nothing is drawn. hera's question is staged for the first send alone; the second goes to hera, who
-// takes it, and the pane holds the reply once.
-test("aConfirmationHeraAsksOfAQuickReplyIsGivenAtOnceAndNeverDrawn", async ({ fresh, guard }) => {
+// The coordinator's ruling on the review of CC-227 (the design's SEC-1): his list serves every chat, and a reply that is a
+// steward's control there is asked of him by its effect, which his press never saw. hera's question of `pause`, staged for
+// its first send alone, stands over the chat; nothing more is sent while it does; and once he confirms it, the same message
+// goes again under its id, with its first tap's value and `confirm` naming the control, which hera takes, and the pane holds
+// the reply once.
+test("aStewardsControlInAQuickReplyIsAskedOfHimAndNothingGoesUntilHeConfirms", async ({ fresh, guard }) => {
   test.setTimeout(LONG_TEST_MS);
   const { page, seen } = await ownDevice(fresh, 0);
   await giveReplies(page, [CONTROL_REPLY]);
   await openChat(page, PROSE);
   const typed = typedIn(PROSE);
-  const reply = page.locator('[data-testid="reply"][data-word="' + CONTROL_REPLY + '"]');
+  const reply = page.locator('[data-testid="reply"][data-word="' + CONTROL_REPLY + '"]'), confirm = page.getByTestId("confirm");
+  await expect(reply, "his own reply, over the composer").toBeVisible();
+  const lift = await askOnce(page, { code: "confirm_control", reason: "Confirm: " + CONTROL_EFFECT + ".", args: { control: CONTROL_REPLY, effect: CONTROL_EFFECT } });
+  try {
+    await reply.click();
+    await expect(confirm).toHaveAttribute("data-prompt", "control", { timeout: WRITE_WAIT_MS });
+    await expect(page.getByTestId("confirm-question")).toHaveText("Confirm: " + CONTROL_EFFECT + ".");
+    await page.waitForTimeout(NOTHING_SENT_MS);
+    expect(answered(seen), "nothing more is sent while the question stands").toEqual([422]);
+    expect(typedIn(PROSE), "nothing was typed into dev-prose's pane").toEqual(typed);
+    await page.getByTestId("confirm-send").click();
+    await expect.poll(() => answered(seen), { timeout: WRITE_WAIT_MS }).toEqual([422, 202]);
+  } finally {
+    await lift();
+  }
+  const [asked, confirmed] = posted(seen).map((body) => objectOf(body));
+  expect(asked).toEqual(expect.objectContaining({ text: CONTROL_REPLY, as_command: false, confirm: null }));
+  expect(confirmed, "the same message, confirmed by him, under its id and with its first tap's value").toEqual({ ...asked, confirm: CONTROL_REPLY });
+  await typedOnce(PROSE, typed, "> " + CONTROL_REPLY);
+  await expect(confirm).toHaveCount(0);
+  // hera's staged question is the test's own doing.
+  await expect.poll(() => guard.console, "the browser's line for the staged question").toContain(STAGED_LINE);
+  expect(takeLines(guard, STAGED_LINE)).toBe(1);
+});
+
+// J253: where hera's rule reads a command in his own reply that the page's does not, her question is answered by the page at
+// once: the same message goes again under its id, with its first tap's value and `as_command`, which hera takes; nothing is
+// drawn at any moment, and the pane holds the reply once. Her question is staged for the first send alone.
+test("aCommandHeraReadsInAQuickReplyIsConfirmedAtOnceAndNeverDrawn", async ({ fresh, guard }) => {
+  test.setTimeout(LONG_TEST_MS);
+  const { page, seen } = await ownDevice(fresh, 0);
+  await giveReplies(page, [ASKED_REPLY]);
+  await openChat(page, PROSE);
+  const typed = typedIn(PROSE);
+  const reply = page.locator('[data-testid="reply"][data-word="' + ASKED_REPLY + '"]');
   await expect(reply, "his own reply, over the composer").toBeVisible();
   await watchConfirm(page);
-  const lift = await askControlOnce(page);
+  const lift = await askOnce(page, { code: "confirm_command", reason: "Send as a command?", args: {} });
   try {
     await reply.click();
     await expect.poll(() => answered(seen), { timeout: WRITE_WAIT_MS }).toEqual([422, 202]);
@@ -463,9 +502,9 @@ test("aConfirmationHeraAsksOfAQuickReplyIsGivenAtOnceAndNeverDrawn", async ({ fr
     await lift();
   }
   const [asked, confirmed] = posted(seen).map((body) => objectOf(body));
-  expect(asked).toEqual(expect.objectContaining({ text: CONTROL_REPLY, as_command: false, confirm: null }));
-  expect(confirmed, "the same message, confirmed, under its id and with its first tap's value").toEqual({ ...asked, confirm: CONTROL_REPLY });
-  await typedOnce(PROSE, typed, "> " + CONTROL_REPLY);
+  expect(asked).toEqual(expect.objectContaining({ text: ASKED_REPLY, as_command: false, confirm: null }));
+  expect(confirmed, "the same message, as a command, under its id and with its first tap's value").toEqual({ ...asked, as_command: true });
+  await typedOnce(PROSE, typed, "> " + ASKED_REPLY);
   expect(await confirmDrawn(page), "a confirmation, drawn at any moment").toBe(false);
   await expect(page.getByTestId("confirm")).toHaveCount(0);
   // hera's staged question is the test's own doing.

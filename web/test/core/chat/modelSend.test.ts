@@ -4646,15 +4646,19 @@ describe("InboxAppContractTests.swift", () => {
 
 // J253 (John, 2026-12-21: "I created a predefined response button so that when I click it, it sends a predefined text,
 // but you ask me for confirmation before sending that text. I don't want confirmation. I want pressing the button to
-// immediately send that text."). One of his own quick replies (the look's section 8) is sent at once, as written, and
-// nothing is asked. A text that reads as a command by hera's rule, its first character that is no white space `!` or
-// `/`, goes with `as_command` at its first send; a confirmation that hera asks all the same, of a steward's control or of
-// a command her rule reads where the page's does not, is given at once, under the message's id and with its first tap's
-// value, as the confirmation's Send gives it; and no view of the model ever holds a question. Each kind is given once.
-// The hold and its Undo stay. A text typed in the composer, and a chip of the chat's own, keep their confirmations.
+// immediately send that text."). One of his own quick replies (the look's section 8) is sent at once, as written, and is
+// asked nothing of a command. A text that reads as a command by hera's rule, its first character that is no white space
+// `!` or `/`, goes with `as_command` at its first send; where her rule reads a command that the page's does not, her
+// question is answered at once, under the message's id and with its first tap's value, as the confirmation's Send
+// answers it, and no view of the model holds it, whether or not the model's screen still stands. A steward's control's
+// confirmation is asked of him as of any message (the coordinator's ruling on the review of CC-227; the design's SEC-1).
+// A reply that comes back to the composer goes as it would have at his tap when Send sends exactly its text again under
+// its id. The hold and its Undo stay. A text typed in the composer, and a chip of the chat's own, keep their
+// confirmations.
 describe("his own quick replies go at once (J253)", () => {
   const effect = "pause ingest-steward: it stops nudging and offering", CONTROL = "Confirm: " + effect + ".";
-  const CLOSE = "Confirm: close ingest-steward: it ends the topic.";
+  // What closing a steward's topic does, as hera's question names it (C11.6).
+  const TOPIC = "close the topic +nix-config";
 
   // A model of the plan's chat, listed, its first listing's wait over, and the questions its view holds from here on, in their order.
   async function settledChat(): Promise<{ model: ChatModel; asked: ChatPrompt[] }> {
@@ -4690,45 +4694,74 @@ describe("his own quick replies go at once (J253)", () => {
     expect(posts()).toHaveLength(texts.length);
   });
 
-  it("aQuickReplyThatHeraAnswersWithAStewardsConfirmationIsConfirmedAtOnceAndNothingIsDrawn", async () => {
+  // hera's rule reads a command where the page's reads none (her `outbound` and the page's `sanitized` may part on a
+  // character): her question is answered at once, as a command, under the same id and with the same tap's value, and
+  // nothing is drawn.
+  it("aCommandHerRuleReadsWhereThePagesReadsNoneIsConfirmedAtOnceAndNothingIsDrawn", async () => {
     const { model, asked } = await settledChat();
-    f.on("POST", POST, inTurn(refuses(422, "confirm_control", CONTROL, { control: "pause", effect }), { status: 202, json: ACCEPTED }));
-    await model.sendOwnReply("pause", tap(model));
+    f.on("POST", POST, inTurn(refuses(422, "confirm_command", "Send as a command?"), { status: 202, json: ACCEPTED }));
+    await model.sendOwnReply("Status, please.", tap(model));
     const [first, second] = sentBodies();
-    expect([first?.confirm, first?.as_command]).toEqual([null, false]);
-    // The same message under its id, with its first tap's value, as the confirmation's Send would send it, and nothing more.
-    expect(second).toEqual({ ...first, confirm: "pause" });
-    expect(posts()).toHaveLength(2);
-    expect([asked, view(model).prompt, view(model).line]).toEqual([[], null, null]);
+    expect([first?.as_command, first?.confirm]).toEqual([false, null]);
+    expect(second).toEqual({ ...first, as_command: true });
+    expect([posts().length, asked, view(model).prompt, view(model).line]).toEqual([2, [], null, null]);
     expect(flow.strip.get()).toMatchObject({ text: TO_ARCHIVE, undoable: true, holdId: H });
   });
 
-  it("aCommandAndAControlThatHeraAsksOfOneReplyAreEachConfirmedOnceAtOnce", async () => {
+  // The review's finding of 2026-12-21: his list serves every chat, and `Close it out` tapped in a steward's chat is her
+  // control `close`, whose question names the topic it closes. That is asked of him, as of any message: hera's question
+  // stands over the chat, nothing goes while it does, nor at a confirmation inside its wait, nor once it is cancelled; and
+  // once he confirms it, the message goes under its id with `confirm` naming the control.
+  it("aQuickReplyThatReadsAsAStewardsControlDrawsHerConfirmationAndSendsNothingUntilHeConfirms", async () => {
     const { model, asked } = await settledChat();
-    // hera reads a command where the page's rule reads none, and then a control: each is given at once, beside what was given before.
+    const question: ChatPrompt = { type: "control", name: "close", effect: TOPIC };
+    const asks = refuses(422, "confirm_control", "Confirm: " + TOPIC + ".", { control: "close", effect: TOPIC });
+    f.on("POST", POST, inTurn(asks, asks, { status: 202, json: ACCEPTED }));
+    await model.sendOwnReply("Close it out", tap(model));
+    expect([sentBodies().map((body) => [body.message_id, body.text, body.as_command, body.confirm]), view(model).prompt])
+      .toEqual([[[M, "Close it out", false, null]], question]);
+    expect(promptQuestion(question)).toBe("Confirm: " + TOPIC + ".");
+    // Nothing more goes while the question stands, nor by a confirmation inside its wait; nor once it is cancelled.
+    await model.confirmPrompt();
+    expect(posts()).toHaveLength(1);
+    model.cancelPrompt();
+    await settled();
+    expect([posts().length, view(model).prompt]).toEqual([1, null]);
+    // Tapped again, a new tap under a new id, as for any message whose question was cancelled, and asked again; confirmed once
+    // its wait is over, it goes under that tap's id, `confirm` naming the control.
+    await model.sendOwnReply("Close it out", tap(model));
+    expect([posts().length, view(model).prompt]).toEqual([2, question]);
+    await settled();
+    await model.confirmPrompt();
+    const ids = sentBodies().map((body) => body.message_id);
+    expect([ids, ids[1] === M]).toEqual([[M, ids[1], ids[1]], false]);
+    expect(sentBodies().map((body) => [body.as_command, body.confirm])).toEqual([[false, null], [false, null], [false, "close"]]);
+    expect([view(model).prompt, asked.length > 0 && asked.every((one) => one.type === "control")]).toEqual([null, true]);
+  });
+
+  // hera asks first whether it goes as a command, where her rule reads one and the page's does not, and then for a
+  // control: the command is given at once, the control is asked of him, and his confirmation sends it with both.
+  it("aCommandHerRuleReadsIsConfirmedAtOnceAndAControlAfterItIsAskedOfHim", async () => {
+    const { model, asked } = await settledChat();
     f.on("POST", POST, inTurn(refuses(422, "confirm_command", "Send as a command?"), refuses(422, "confirm_control", CONTROL, { control: "pause", effect }),
       { status: 202, json: ACCEPTED }));
     await model.sendOwnReply("pause", tap(model));
+    expect(sentBodies().map((body) => [body.message_id, body.as_command, body.confirm])).toEqual([[M, false, null], [M, true, null]]);
+    expect(view(model).prompt).toEqual({ type: "control", name: "pause", effect });
+    await settled();
+    await model.confirmPrompt();
     expect(sentBodies().map((body) => [body.message_id, body.as_command, body.confirm, body.shown_message_id])).toEqual([
       [M, false, null, "m-2004"], [M, true, null, "m-2004"], [M, true, "pause", "m-2004"]]);
-    expect([asked, view(model).prompt, view(model).line]).toEqual([[], null, null]);
+    expect([view(model).prompt, asked.length > 0 && asked.every((one) => one.type === "control")]).toEqual([null, true]);
   });
 
-  // A press confirms each kind once: hera's question of a kind it confirmed already, as her second control of a text that holds
-  // two, which takes two messages (C8.6), is her line under the composer, and is asked of no one; nothing goes round again.
-  it("aQuestionOfAKindHisPressConfirmedAlreadyIsHerasLineAndNothingIsAsked", async () => {
+  // A command's question of a reply that went as one, which hera's rule never asks: her line under the composer, asked of
+  // no one, and nothing goes round again.
+  it("aCommandsQuestionOfAReplyThatWentAsOneIsHerLineAndNothingIsAsked", async () => {
     const { model, asked } = await settledChat();
-    f.on("POST", POST, inTurn(refuses(422, "confirm_control", CONTROL, { control: "pause", effect }),
-      refuses(422, "confirm_control", CLOSE, { control: "close", effect: "close ingest-steward: it ends the topic" })));
-    await model.sendOwnReply("pause", tap(model));
-    expect(sentBodies().map((body) => body.confirm)).toEqual([null, "pause"]);
-    expect([asked, view(model).prompt, view(model).line]).toEqual([[], null, CLOSE]);
-    // And so for a command posted as one that hera asks of all the same.
-    const again = await open(item("chat-handover"), rawMessagesOf(CHAT));
-    await settled();
     f.on("POST", POST, refuses(422, "confirm_command", "Send as a command?"));
-    await again.sendOwnReply("/compact", tap(again));
-    expect([posts().length, sentBody(-1).as_command, view(again).prompt, view(again).line]).toEqual([3, true, null, "Send as a command?"]);
+    await model.sendOwnReply("/compact", tap(model));
+    expect([posts().length, sentBody(-1).as_command, view(model).prompt, view(model).line, asked]).toEqual([1, true, null, "Send as a command?", []]);
   });
 
   it("aTypedCommandInTheComposerStillAsksSendAsACommandAndSoDoesAChipOfTheChatsOwn", async () => {
@@ -4748,17 +4781,59 @@ describe("his own quick replies go at once (J253)", () => {
     expect(asked).toEqual([{ type: "command" }, { type: "command" }]);
   });
 
-  // While hera cannot be reached nothing is sent, as for any word. A reply that goes as a command waits in no outbox, which
-  // keeps no confirmation (`#keep`): it comes back to the composer as `Not sent \u00B7 Send`, as a confirmed message does. Any
-  // other waits in the outbox, as before.
-  it("whileHeraCannotBeReachedACommandComesBackToTheComposerAndAnyOtherReplyIsQueued", async () => {
+  // The review's finding on what comes back to the composer (2026-12-21). A reply that goes as a command, sent while hera
+  // cannot be reached, waits in no outbox, which keeps no confirmation (`#keep`): it comes back to the composer with the
+  // line NOT_SENT, kept under its id as his own; and so does one whose send got no answer. Send of exactly that text, once
+  // hera answers, goes under that id as a command, as it would have at his tap, and asks nothing.
+  it("aCommandReplyThatComesBackToTheComposerGoesAsOneWhenSendSendsItAgain", async () => {
     const { model, asked } = await settledChat();
     offline = true;
     await model.sendOwnReply("/compact", tap(model));
-    expect([posts(), await outbox.all(), view(model).draft, view(model).line, asked]).toEqual([[], [], "/compact", NOT_SENT, []]);
-    model.typed("");
+    expect([posts(), await outbox.all(), view(model).draft, view(model).line]).toEqual([[], [], "/compact", NOT_SENT]);
+    offline = false;
+    model.heardHera();
+    await settle();
     await settled();
+    f.on("POST", POST, { status: 202, json: ACCEPTED });
+    await model.send(tap(model));
+    expect(sentBodies().map((body) => [body.message_id, body.text, body.as_command, body.confirm])).toEqual([[M, "/compact", true, null]]);
+    expect([view(model).prompt, view(model).draft, asked]).toEqual([null, "", []]);
+    // A send that got no answer comes back the same way, and goes the same way.
+    const lost = await open(item("chat-handover"), rawMessagesOf(CHAT));
+    await settled();
+    f.on("POST", POST, { fail: true });
+    await lost.sendOwnReply("/status", tap(lost));
+    const first = sentBody(-1);
+    expect([first.as_command, view(lost).draft, view(lost).line]).toEqual([true, "/status", NOT_SENT]);
+    f.on("POST", POST, { status: 202, json: ACCEPTED });
+    await settled();
+    await lost.send(tap(lost));
+    expect([sentBody(-1).message_id, sentBody(-1).as_command, view(lost).prompt]).toEqual([first.message_id, true, null]);
+  });
+
+  // While hera cannot be reached, a reply that reads as no command waits in the outbox, as a chip's word does.
+  it("aReplyThatReadsAsNoCommandWaitsInTheOutboxWhileHeraCannotBeReached", async () => {
+    const { model } = await settledChat();
+    offline = true;
     await model.sendOwnReply("Noted, go on.", tap(model));
     expect([posts(), (await outbox.all()).map((entry) => entry.text), view(model).line]).toEqual([[], ["Noted, go on."], QUEUED]);
+  });
+
+  // The review's finding on an answer that comes once he has left the chat (J or K, Escape): hera's question of a command
+  // lands on a model whose screen has gone. His reply goes again at once all the same, as a command, under its id and with
+  // its first tap's value, and the hold hera places is the flow's, with its Undo on the strip: nothing of it is lost.
+  it("aCommandsQuestionThatComesOnceHeLeftTheChatStillSendsHisReply", async () => {
+    const { model, asked } = await settledChat();
+    const asks = gate("POST", POST, refuses(422, "confirm_command", "Send as a command?"));
+    const sending = model.sendOwnReply("Status, please.", tap(model));
+    await posted(1);
+    f.on("POST", POST, { status: 202, json: ACCEPTED });
+    model.close();
+    asks.open();
+    await sending;
+    await settle();
+    expect(sentBodies().map((body) => [body.message_id, body.as_command, body.shown_message_id])).toEqual([[M, false, "m-2004"], [M, true, "m-2004"]]);
+    expect(flow.strip.get()).toMatchObject({ text: TO_ARCHIVE, undoable: true, holdId: H });
+    expect(asked).toEqual([]);
   });
 });
