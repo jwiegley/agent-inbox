@@ -514,32 +514,44 @@ class Notifier:
         None for a line that is no longer to be said.
 
         A code of `vocab.REPLACEMENTS` is `compose.replacement_text`'s. `withdrawn`, the line of a close, is said only
-        while the item's close failed and the withdrawal says it (`policy.withdrawal_says`; J261), as
-        `policy.failed_line` says it: the item's reason and its time, or the receipt of his answer that the close left
-        unsent, but for an answer from the card itself, whose outcome's own line says it. One that came back into the
-        stream while its withdrawal waited in the queue has closed no longer, nor has one that came back and closed
-        again meanwhile failed where that close went well, and None drops the row; the clear queued behind it still
-        takes the card, whose buttons are void, off the phone.
+        while the item's close failed (`policy.failed`; J261), as `policy.failed_line` says it: the item's reason and
+        its time, or the receipt of his answer that the close left unsent. The withdrawal judged whether to queue it
+        (`policy.withdrawal_says`); the attempt judges the close again. One that came back into the stream while its
+        withdrawal waited in the queue has closed no longer, nor has one that came back and closed again meanwhile
+        failed where that close went well, and None drops the row; the clear queued behind it still takes the card,
+        whose buttons are void, off the phone.
 
         The three read at the attempt are taken as they stand (C11.5): `receipt`, the `receipt.text` of the answer
         (`ha`, `args["answer_id"]`) in `answers`; `delivery`, the `delivery.line` of the message of that id in the
         item's chat; and `resolved`, the line of an answer that lost to `args["winner"]` (`Holds.resolved_line`).
+        A `receipt` whose answer has since gone through, recorded, applied or delivered (`policy.ANSWER_WENT_THROUGH`),
+        and a `delivery` whose message has since been sent or replied to (`policy.REPLY_WENT_THROUGH`), say nothing,
+        and None drops the row: a line queued while the write stood otherwise would say that an answer went through
+        (J261; CC-232's fourth round). The card is not left for it: a close of the item queues its clear.
         Each goes through the composer's one rule for a replacement's line (`compose.line_or_not_sent`): one that is
         not to be had, is empty, holds a tab or a line break, passes 1,500 characters, or makes the webhook body
         pass its 3,000 bytes is `Not sent`, and nothing is guessed."""
         code, args = line["code"], line["args"]
         if code == "withdrawn":
-            says = policy.withdrawal_says(item)
-            return policy.failed_line(item, self.ctx.cfg.tz, origin=self.ctx.cfg.origin) if says else None
+            failed = policy.failed(item)
+            return policy.failed_line(item, self.ctx.cfg.tz, origin=self.ctx.cfg.origin) if failed else None
         if code in REPLACEMENTS:
             return replacement_text(item, code, self.ctx.cfg.tz, origin=self.ctx.cfg.origin, **args)
         db = self.ctx.db
         if code == "receipt":
-            text = _text_of(db.execute("SELECT json_extract(receipt, '$.text') FROM answers WHERE device_id = ? "
-                                       "AND answer_id = ?", (HA_DEVICE, args.get("answer_id"))).fetchone())
+            row = db.execute("SELECT json_extract(receipt, '$.state') AS state, "
+                             "json_extract(receipt, '$.text') AS text FROM answers WHERE device_id = ? "
+                             "AND answer_id = ?", (HA_DEVICE, args.get("answer_id"))).fetchone()
+            if row is not None and row["state"] in policy.ANSWER_WENT_THROUGH:
+                return None
+            text = None if row is None else row["text"]
         elif code == "delivery":
-            text = _text_of(db.execute("SELECT json_extract(data, '$.delivery.line') FROM messages WHERE chat_id = ? "
-                                       "AND message_id = ?", (item["id"], args.get("answer_id"))).fetchone())
+            row = db.execute("SELECT json_extract(data, '$.delivery.state') AS state, "
+                             "json_extract(data, '$.delivery.line') AS text FROM messages WHERE chat_id = ? "
+                             "AND message_id = ?", (item["id"], args.get("answer_id"))).fetchone()
+            if row is not None and row["state"] in policy.REPLY_WENT_THROUGH:
+                return None
+            text = None if row is None else row["text"]
         else:
             text = self.ctx.holds.resolved_line(args.get("winner"), item["id"])
         if item["positron"]:  # a Positron chat's line says no status of an error, whenever it was said (CC-212)
@@ -587,8 +599,3 @@ async def _no_webhook(body: bytes) -> None:
     """Home Assistant's post where the notifier was given no webhook and no post of its own: never accepted, as a
     connection that cannot be made (`NotAccepted("connect")`)."""
     raise NotAccepted("connect")
-
-
-def _text_of(row: sqlite3.Row | None) -> object:
-    """The one value of `row`, the row of a query for one text, or None where the query found no row."""
-    return None if row is None else row[0]

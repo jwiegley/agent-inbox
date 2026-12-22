@@ -51,10 +51,10 @@ of `answers` takes the receipt, as the item's `answer.receipt` does while the it
 which the holds and the engine's rule 1 share), and each only forward in C8.2's order (`_behind`): what rule 1 settled
 from the row while R1 was still at work, `recorded`, `unconfirmed` or `uncertain`, is never turned back to
 `awaiting_confirmation` by R1's later reply; and a close of rule 1's that settled the answer unsent keeps its own
-receipt on the item, by which the close is said (`_write`). The item's state moves only while the item is `sending`,
-as the answer's applier left it: an item that the engine settled meanwhile, on the row's own evidence, keeps the
-state it was given. Where C8.2 says that the item follows the row, another answer having claimed it, the executor
-leaves the state to the engine's rule 1, which reads the row every 5 s."""
+receipt on the item, by which the close is said, unless R1 recorded the answer (`_write`). The item's state moves only
+while the item is `sending`, as the answer's applier left it: an item that the engine settled meanwhile, on the row's
+own evidence, keeps the state it was given. Where C8.2 says that the item follows the row, another answer having
+claimed it, the executor leaves the state to the engine's rule 1, which reads the row every 5 s."""
 import asyncio
 import functools
 import re
@@ -676,8 +676,11 @@ def _write(ctx: Context, item_id: str, answer: dict, outcome: _Outcome, now: flo
     written where rule 1 closed the item meanwhile and settled this answer unsent in that close, Not sent by its row
     `expired` or uncertain by one resolved elsewhere (`policy.left_unsent`): that receipt is the close's own, stamped
     at its reason's time, by which the close is said (C7.9), and one stamped later would silence it, or take back its
-    line from the phone (CC-232's third round). The answer's row of `answers` takes this one all the same. The receipt
-    that the answer's row then holds is returned, this one, or the one that it stood behind."""
+    line from the phone (CC-232's third round). But R1's `recorded` is written there too: it goes forward over the
+    close's `uncertain` in C8.2's order, the item and its row of `answers` never hold an answer's receipt two ways, and
+    the close is then one that went well, which no line says (the fourth round). The answer's row of `answers` takes
+    this one in every case. The receipt that the answer's row then holds is returned, this one, or the one that it
+    stood behind."""
     receipt = (line_receipt(outcome.receipt, outcome.code, now, ctx.cfg.tz) if outcome.text is None
                else new_receipt(outcome.receipt, outcome.code, outcome.text, now))
     device_id, answer_id = answer["device_id"], answer["answer_id"]
@@ -697,7 +700,9 @@ def _write(ctx: Context, item_id: str, answer: dict, outcome: _Outcome, now: flo
             if outcome.state is not None and stored["state"] == "sending":
                 out = _moved(stored, outcome, answer, now, ctx.cfg.tz,
                              escapes.reach(db, ctx.catalog, stored["asker"]["session_id"]))
-            settled = out is stored and policy.closed(stored) and policy.left_unsent(stored)  # rule 1's close stands
+            # rule 1's close stands, unless R1 recorded the answer, which goes forward over that close's `uncertain`
+            settled = (out is stored and policy.closed(stored) and policy.left_unsent(stored)
+                       and receipt["state"] != "recorded")
             if not settled and not (holds_answer(out, device_id, answer_id)
                                     and _behind(out["answer"].get("receipt"), receipt)):
                 out = with_receipt(out, device_id, answer_id, receipt)

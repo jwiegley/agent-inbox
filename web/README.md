@@ -12053,7 +12053,8 @@ asked of hera or of a push service, and the gateway is unchanged
   (`closedWell`: a state that closes it, out of the stream, for a reason
   that is no failure, and no answer of his that the close left unsent,
   `refused` or `uncertain` at the reason's own time, but for a whole
-  review confirmed at the terminal, `review_finished`), has the
+  review confirmed at the terminal, `review_finished` whose line ends in
+  `REVIEW_CONFIRMED_THERE`; kept or ended there, it failed), has the
   notification under its tag closed, whoever raised it, a push's card or
   the page's own (`closeTagged` of `browserHere`), with nothing shown in
   its place. What closes is gathered until hera is heard, and taken away a

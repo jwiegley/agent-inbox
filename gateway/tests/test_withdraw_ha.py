@@ -152,14 +152,44 @@ def test_an_answer_from_the_card_itself_left_unsent_is_said_by_its_outcomes_line
     assert [(p["op"], p.get("body")) for p in posts[1:]] == [("clear", None), ("notify", "Not sent")]
 
 
+def test_an_answer_from_the_card_whose_outcome_was_said_already_is_said_by_the_withdrawal_when_its_close_fails(tmp_path):
+    # CC-232's fourth round: `say_outcomes` says an answer's outcome once, at its first end. The card's answer was put
+    # back uncertain in its run and its line said; then its row read `expired`, and rule 1 closed the item with its
+    # question, Not sent. Only the withdrawal can say that now: its line, then the clear.
+    ctx, posts = ha_ctx(tmp_path)
+    step = partial(ha_step, ctx)
+    item = notified(ctx); ctx.clock.t = CTX_NOW + 50
+    uncertain = "Uncertain: check the session"
+    answer_id = ha_answer_row(ctx, item, "uncertain", uncertain)            # from the card, uncertain
+    with txn(ctx.db):                                                       # and back in its run, so
+        put_item(ctx.db, close(get_item(ctx.db, item["id"]), "uncertain", "uncertain", ctx.clock.now(), ctx.cfg.tz),
+                 ctx.clock.now(), ctx.tag_key)
+    step()
+    assert [(p["op"], p.get("body")) for p in posts[1:]] == [("notify", uncertain)] and lined(ctx, answer_id)
+    ctx.clock.t += 60
+    not_sent = new_receipt("refused", "not_sent", "Not sent", ctx.clock.now())
+    with txn(ctx.db):                                                       # rule 1's close, as its row `expired` makes it
+        out = close(get_item(ctx.db, item["id"]), "resolved_elsewhere", "question_gone", ctx.clock.now(), ctx.cfg.tz)
+        put_item(ctx.db, {**out, "answer": {**out["answer"], "receipt": not_sent}}, ctx.clock.now(), ctx.tag_key)
+        ctx.db.execute("UPDATE answers SET state = ?, receipt = ? WHERE device_id = ? AND answer_id = ?",
+                       ("refused", json.dumps(not_sent), HA_DEVICE, answer_id))
+    step(); step(30)
+    assert [(p["op"], p.get("body")) for p in posts[2:]] == [("notify", "Not sent"), ("clear", None)]
+
+
 # The Confirm of a task list's whole review (C8.29) closes its item with his answer refused in one write, by the
 # native executor's own (`executors.native._write`): where its walk found the review finished at the terminal, his
 # own act, the clear alone; where no input was sent, or nothing was confirmed, the receipt's line and the clear.
 @pytest.mark.parametrize("outcome, args, line", [
     (native._FINISHED, {"why": "confirmed", "step": (2, 3)}, None),
+    (native._FINISHED, {"why": "kept", "step": (2, 3)},
+     RECEIPTS[("refused", "review_finished")].format(n=2, m=3, what="was kept")),
+    (native._FINISHED, {"why": "ended", "step": (2, 3)},
+     RECEIPTS[("refused", "review_finished")].format(n=2, m=3, what="ended")),
     (native._GONE, {}, RECEIPTS[("refused", "changed")]),
     (native._STOPPED, {"step": (2, 3)}, RECEIPTS[("refused", "review_stopped")].format(n=2, m=3))],
-    ids=["confirmed at the terminal", "no input sent", "nothing confirmed"])
+    ids=["confirmed at the terminal", "kept at the terminal", "ended at the terminal", "no input sent",
+         "nothing confirmed"])
 def test_a_whole_reviews_confirm_is_said_where_it_failed_and_cleared_alone_where_he_confirmed_it(tmp_path, outcome,
                                                                                                 args, line):
     ctx, posts = ha_ctx(tmp_path)

@@ -57,6 +57,7 @@ from agent_inbox.notify.sender import drop_queue
 from agent_inbox.readers import catalog
 from agent_inbox.receipts import HA_DEVICE, writer_of
 from agent_inbox.store import get_item, meta_get, meta_set, notification, set_notified, txn
+from agent_inbox.vocab import RECEIPTS, REVIEW_FINISHED
 
 if TYPE_CHECKING:  # the context names the notifier, and the notifier's sender is what a due item is queued with
     from agent_inbox.context import Context
@@ -118,11 +119,14 @@ FAILED = frozenset({"refused", "not_done", "uncertain", "not_applied", "not_sent
 # and `uncertain`, as a row resolved elsewhere leaves one still on its way (CC-232 round 2). A close that leaves his
 # answer so failed, whatever its reason (`left_unsent`).
 UNSENT = frozenset({"refused", "uncertain"})
-# C11.2's receipt codes of such a refusal that say his act was done another way, by him: the Confirm of a task list's
-# whole review whose walk found the review finished at the terminal under it (`executors.native._FINISHED`; C8.29),
-# its close `answered_in_pane`. No notification says it (J261; CC-232's third round). The walk's other two ends,
-# `changed`, no input sent, and `review_stopped`, nothing confirmed, are failures, and are said.
-DONE_OTHERWISE = frozenset({"review_finished"})
+# The words that end the receipt `review_finished` (vocab.RECEIPTS) where the Confirm of a task list's whole review
+# found, under its walk, the review confirmed at the terminal: REVIEW_FINISHED's `confirmed` in the line's `{what}`
+# (`executors.native._FINISHED`, `nativegoalask._finished`; C8.29). That end alone says his act was done another way, by
+# him, and no notification says it (J261; CC-232's third and fourth rounds). The same code says two more ends there,
+# `kept` and `ended`, in which his Confirm set no list, and `changed`, no input sent, and `review_stopped`, nothing
+# confirmed, are failures as well: each of them is said.
+REVIEW_CONFIRMED_THERE = RECEIPTS[("refused", "review_finished")].split(": ", 1)[1].format(
+    what=REVIEW_FINISHED["confirmed"])
 _CARD_MAY_STAND = ("sent", "replaced")  # C7.9: a `notifications` row's `result` while a card of it may be on the phone
 # C7.9: the receipts of an answer from a notification that closed its item itself: recorded, applied, and for a
 # steward's question delivered, `sent`, which answers its item (C8.17; John's ruling of 2026-12-02 on J99).
@@ -136,6 +140,12 @@ _ANSWER_LINES = {"unconfirmed": "unconfirmed", "uncertain": "receipt", "refused"
 _REPLY_LINES = {"held_unsent": "delivery", "held_uncertain": "delivery", "held_no_reply": "delivery",
                 "session_stopped": "delivery", "refused": "delivery", "sent": None, "replied": None}
 _OF_ONE_WRITE = ("receipt", "delivery")  # the lines whose text is one write's own, read by its id at each attempt
+# The ends of an answer and of a reply from a notification that went through: an answer recorded or applied, or
+# delivered to its steward, `sent` (C11.2; `_OWN_ENDS`); a reply's message sent, or replied to (C2.2; `_REPLY_LINES`'s
+# ends that send no line). A line of one write that waits for its attempt says nothing once that write has come to one
+# of them, whatever it was when the line was queued (`Notifier._line_text`; J261, CC-232's fourth round).
+ANSWER_WENT_THROUGH = frozenset(_OWN_ENDS)
+REPLY_WENT_THROUGH = frozenset(state for state, code in _REPLY_LINES.items() if code is None)
 
 
 def level_of(item: dict, unsent: tuple[str, ...] = (_HA_DOWN,)) -> str | None:
@@ -753,25 +763,38 @@ def left_unsent(item: dict) -> bool:
     """Whether the close of `item` left his own answer unsent, or perhaps unsent: the answer's receipt is one of UNSENT
     and was stamped at the close's own moment, its reason's `at`, as the executor and the withdrawal settle an answer
     in the write that closes its item (`executors.router._write`; `withdrawal`'s row `expired` and its rows resolved
-    elsewhere), and the router's executor keeps such a receipt where its own write comes after that close. An answer
-    refused before, from which the item came back to be answered at the terminal or elsewhere, was stamped at an
-    earlier moment and is not this close's, so that it makes no later close a failure; nor does a refusal that says
-    his act was done another way, by him (DONE_OTHERWISE)."""
+    elsewhere), and the router's executor keeps such a receipt where its own write comes after that close, unless R1
+    recorded the answer. An answer refused before, from which the item came back to be answered at the terminal or
+    elsewhere, was stamped at an earlier moment and is not this close's, so that it makes no later close a failure; nor
+    does a refusal that says his act was done another way, by him (`done_otherwise`)."""
     receipt = (item["answer"] or {}).get("receipt") or {}
     at = receipt.get("at")
-    return (receipt.get("state") in UNSENT and receipt.get("code") not in DONE_OTHERWISE and at is not None
+    return (receipt.get("state") in UNSENT and not done_otherwise(receipt) and at is not None
             and at == (item["reason"] or {}).get("at"))
 
 
-def withdrawal_says(item: dict) -> bool:
-    """Whether Home Assistant's withdrawal of `item`'s card says a line before its clear (`withdraw`, read again at
-    the line's attempt by `Notifier._line_text`): where the close failed (`failed`), but not where its one failure is
-    an answer from that card itself left unsent (`left_unsent`, the answer being the pseudo device's, `writer_of`),
-    whose outcome `say_outcomes` says by its own line, so that the phone is told once (CC-232's third round). A push
-    device, which is told no outcome of a card's answer, is sent the line all the same (`PushSender.withdraw`)."""
+def done_otherwise(receipt: dict) -> bool:
+    """Whether `receipt` refuses his answer because his act was done another way, by him: `review_finished` where the
+    walk found the review confirmed at the terminal, its line ending in REVIEW_CONFIRMED_THERE. Its other two ends,
+    kept and ended, are not, nor is any other refusal (CC-232's fourth round)."""
+    return receipt.get("code") == "review_finished" and str(receipt.get("text") or "").endswith(REVIEW_CONFIRMED_THERE)
+
+
+def withdrawal_says(db: sqlite3.Connection, item: dict) -> bool:
+    """Whether Home Assistant's withdrawal of `item`'s card says a line before its clear (`withdraw`): where the close
+    failed (`failed`), but not where its one failure is an answer from that card itself left unsent (`left_unsent`,
+    the answer being the pseudo device's, `writer_of`) whose outcome is still to be said, its row of `answers` holding
+    no `lined`: `say_outcomes` says that by its own line, so that the phone is told once (CC-232's third round). It
+    says each answer's outcome once, at its first end, so an answer whose outcome was said already, as an earlier
+    `Uncertain`, or that has no row to say it by, is said by the withdrawal's line (the fourth round). A push device,
+    which is told no outcome of a card's answer, is sent the line all the same (`PushSender.withdraw`)."""
     if not failed(item):
         return False
-    return (item["reason"] or {}).get("code") in FAILED or writer_of(item["answer"] or {}) != HA_DEVICE
+    if (item["reason"] or {}).get("code") in FAILED or writer_of(item["answer"] or {}) != HA_DEVICE:
+        return True
+    row = db.execute("SELECT json_extract(payload, '$.lined') FROM answers WHERE device_id = ? AND answer_id = ?",
+                     (HA_DEVICE, item["answer"].get("answer_id"))).fetchone()
+    return row is None or row[0] is not None
 
 
 def failed_line(item: dict, tz: str, *, origin: str) -> str:
@@ -852,8 +875,8 @@ def withdraw(ctx: Context, now: float) -> None:
     goal draft's Confirm not done, or by his answer that it left unsent) is said: the line that says how it failed is
     queued under its tag before the clear (`Notifier.send_line`, the code `withdrawn`, whose text `failed_line` reads
     at each attempt: the reason's, or the receipt of that answer). But where the one failure is an answer from this
-    card left unsent, its outcome's own line says it (`say_outcomes`), and the withdrawal sends the clear alone
-    (`withdrawal_says`). Every other close sends
+    card left unsent whose outcome is still to be said, its outcome's own line says it (`say_outcomes`), and the
+    withdrawal sends the clear alone (`withdrawal_says`). Every other close sends
     the clear and no line (John's J261 of 2026-12-21, CC-232: "I do not ever want to receive notifications that an
     answer has been submitted. Just don't."): an answer from any device or at the terminal, an item resolved
     elsewhere, a chat that his own reply or its session took on or that asks nothing (C1.8's rules 10 and 11), his
@@ -879,7 +902,7 @@ def withdraw(ctx: Context, now: float) -> None:
             db.execute("UPDATE ha_arrivals SET closed_at = ? WHERE item_id = ?", (now, item["id"]))
             if result in _CARD_MAY_STAND and not own:
                 sender.drop(tag=item["tag"], what="clear")
-                if withdrawal_says(item):
+                if withdrawal_says(db, item):
                     ctx.notifier.send_line(item["tag"], "withdrawn", now)
                 sender.enqueue(item["tag"], "clear", now)
 
