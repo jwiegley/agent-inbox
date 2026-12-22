@@ -14,10 +14,12 @@ not the bridge's. The withdrawal's rule 13 (`piasks.NativeAsks._native_evidence`
 answered at the terminal, and for good, since every later round found the file as it was. The bridge's branch now
 lets the older reading go, and pi-warden's timer with it, whose look may end after the bridge's reading is made.
 
-And the first sight of an `ask_user` call with no opening, on a host that takes bridge questions, is held for one
-read (`PiNative._held_once`): a read in the moment between the call's line and its opening's showed the call as no
-bridge's, its own item came and was then closed as answered at the terminal, and the call's route was fixed by it to
-the terminal. Now the next read brings the bridge's item alone, or, where no opening ever comes, the call's own.
+And on a host that takes bridge questions a call with no opening is held (`PiNative._held_once`): an `ask_user` call
+at every read while an earlier call of its own message has no result (its tool has not begun), and then at its first
+sight, and a goal draft at the first look that reads its dialog whole. A read in the moment between the call's tool
+beginning and its opening showed the call as no bridge's, its own item came and was then closed as answered at the
+terminal, and the call's route was fixed by it to the terminal. Now the read after the hold brings the bridge's item
+alone, or, where no opening ever comes, the call's own: the next read on hera, the host's next round elsewhere.
 
 The record here is a file of Pi's own entries, chained as Pi chains them, long enough that its tail does not reach
 the bridge's enrollment, as a working session's does not; `pi-question-client` answers `describe` as an owner's
@@ -25,6 +27,7 @@ broker does. Update-tiers' record, as the coordinator gave it redacted, has the 
 its bar, a question of two options that allows typed words, and the opening as the record's last entry. Every word
 here is made up."""
 import asyncio
+import dataclasses
 import json
 
 import pytest
@@ -54,9 +57,9 @@ def question(words, titles, **flags):
     return {"question": words, "options": [{"title": title} for title in titles], **FLAGS, **flags}
 
 
-def binding(owner, entry, call, spec, opening):
+def binding(owner, entry, call, spec, opening, host="hera"):
     """An opening of the bridge's as the owner writes it (`questionbridge.binding`)."""
-    return dict(v=1, host="hera", deck=SID, session=PI_SESSION, epoch=EPOCH, entry=entry, call=call, owner=owner,
+    return dict(v=1, host=host, deck=SID, session=PI_SESSION, epoch=EPOCH, entry=entry, call=call, owner=owner,
                 opening=opening, revision=1, digest=bridge.digest(spec))
 
 
@@ -72,6 +75,16 @@ SPEC = {"owner": "ask_user", "questions": [{**QUESTION, **FLAGS, "allowFreeform"
 BOUND = binding("ask_user", ENTRY, CALL, SPEC, "0" * 31 + "1")
 ITEM = native_id(SID, broker(BOUND))  # the bridge's own item of the call
 OWN = native_id(SID, CALL)  # the item that the call has where it is read as no bridge's
+
+# The session's next question, asked once the first is answered.
+NEXT_ENTRY, NEXT = "d4fb5754", "call_9af4|fc_0415"
+NEXT_QUESTION = {"question": "Which tier goes second?", "options": [{"title": "The lower"}, {"title": "The upper"}]}
+NEXT_SPEC = {"owner": "ask_user", "questions": [{**NEXT_QUESTION, **FLAGS, "allowFreeform": True}]}
+NEXT_BOUND = binding("ask_user", NEXT_ENTRY, NEXT, NEXT_SPEC, "0" * 31 + "5")
+
+# The same session on another host, which takes bridge questions too, and its question's opening there.
+CLIO = dataclasses.replace(PI, host="clio", remote="clio")
+CLIO_BOUND = binding("ask_user", ENTRY, CALL, SPEC, "0" * 31 + "6", host="clio")
 
 # pi-warden's question of a bash call that a rule of its holds (CC-222).
 HELD = "call_lock|fc_0303"
@@ -138,9 +151,28 @@ class Record:
         self.specs[bridge.digest(bound)] = spec
         self.add({"type": "custom", "customType": bridge.OPEN, "data": bound})
 
+    def far(self, words):
+        """The far side's answer of the reader's one command for this session (`pinative.REMOTE_SCRIPT`):
+        `unchanged` where the size that the reader last read is the file's, else the file's head and its tail,
+        the whole lines of its last TAIL_BYTES, as the far side sends them."""
+        assert words and words[0].split(":")[0] == SID, words
+        data = self.path.read_bytes()
+        part = {"file": [self.path.name, ""], "size": len(data)}
+        if words[0] == f"{SID}:{len(data)}":
+            part["state"] = "unchanged"
+        else:
+            start = max(0, len(data) - TAIL_BYTES)
+            tail = [line.decode() for line in pinative.tail_lines(data[start:], whole=start == 0)]
+            part.update(state="read", head=[data.split(b"\n", 1)[0].decode(), ""], tail=[*tail, ""])
+        return RunResult(0, {SID: part}, len(json.dumps({SID: part})), "", False)
+
     async def run(self, argv, *, stdin=None, timeout=None, env=None, max_stdout=None):
+        if stdin == pinative.REMOTE_SCRIPT:
+            return self.far(argv[10:])
+        if argv[-1] != "pi-question-client":
+            return RunResult(255, None, 0, "", False)  # a look at a far pane: none is had here
         request = json.loads(stdin)
-        assert argv == ["pi-question-client"] and request["op"] == "describe", argv
+        assert request["op"] == "describe", request
         bound = request["binding"]
         if self.said == "fail":
             return RunResult(1, None, 0, "", False)
@@ -160,16 +192,17 @@ def result(call, tool, text):
                                            "content": [{"type": "text", "text": text}], "isError": False}}
 
 
-def made(tmp_path):
-    """A context whose reader is the gateway's own over the record, on hera, which takes bridge questions and
-    pi-warden's, and whose engine registers and withdraws what that reader reads."""
+def made(tmp_path, session=PI):
+    """A context whose reader is the gateway's own over the record of `session`, of hera unless it is given, the
+    hosts hera and clio taking bridge questions and pi-warden's, and whose engine registers and withdraws what
+    that reader reads. A session of another host is read by the reader's one command there (`Record.far`)."""
     ctx = make_ctx(tmp_path / "state")
     record = Record(tmp_path / "pi")
-    ctx.catalog = Catalog(PI)
-    ctx.question_hosts = ctx.warden_question_hosts = frozenset({"hera"})
+    ctx.catalog = Catalog(session)
+    ctx.question_hosts = ctx.warden_question_hosts = frozenset({"hera", "clio"})
     ctx.run = record.run
-    ctx.pinative = PiNative(ctx, roots=(tmp_path / "pi",), claude_roots=(), remote=False)
-    ctx.sources = FakeSources(now=CTX_NOW, sessions={SID: PI}, hosts=ctx.catalog.hosts(), stewards={})
+    ctx.pinative = PiNative(ctx, roots=(tmp_path / "pi",), claude_roots=(), remote=session.host != "hera")
+    ctx.sources = FakeSources(now=CTX_NOW, sessions={SID: session}, hosts=ctx.catalog.hosts(), stewards={})
     ctx.engine = Engine(ctx, ctx.sources)
     ctx.holds.attach(ctx.engine)
     return ctx, record
@@ -179,6 +212,14 @@ def round_(ctx):
     """One round of the reader, LOCAL_PERIOD_S after the last, and the engine's tick after it: the reading kept."""
     ctx.clock.advance(10)
     run(ctx.pinative.refresh_local())
+    run(ctx.engine.tick())
+    return ctx.pinative.readings()[SID][0]
+
+
+def far_round(ctx):
+    """The same of a session of another host: its host's round, REMOTE_PERIOD_S after the last."""
+    ctx.clock.advance(pinative.REMOTE_PERIOD_S)
+    run(ctx.pinative.refresh_remotes())
     run(ctx.engine.tick())
     return ctx.pinative.readings()[SID][0]
 
@@ -279,24 +320,35 @@ async def no_dialog_yet(reader, session, asked):
     return NONE, pinative._NO_DIALOG
 
 
-def test_a_goal_draft_read_before_its_opening_stays_open_while_its_record_stands(tmp_path, monkeypatch):
+async def dialog_drawn(reader, session, asked):
+    """A look at the pane that reads pi-goal-x's dialog of the draft whole (`PiNative._goal_on_screen`)."""
+    return Reading("pending", dataclasses.replace(asked, auditor=True)), None
+
+
+@pytest.mark.parametrize("look", [no_dialog_yet, dialog_drawn], ids=["no dialog yet", "its dialog drawn"])
+def test_a_goal_draft_read_before_its_opening_stays_open_while_its_record_stands(tmp_path, monkeypatch, look):
     """pi-goal-x's goal draft: a round read its call before the bridge's opening, and found no dialog of it in the
-    pane yet; the next found the opening. The bridge's item stands: the older reading, screened again, found no
-    dialog, and so no call pending."""
-    monkeypatch.setattr(PiNative, "_goal_on_screen", no_dialog_yet)
+    pane yet, or its dialog drawn already, which is held for that read as a question's call is; the next found the
+    opening. The bridge's item stands, and the draft's own item is never made: the older reading, screened again,
+    found no dialog and so no call pending, and a dialog read whole made no item, its route the bridge's."""
+    monkeypatch.setattr(PiNative, "_goal_on_screen", look)
     ctx, record = made(tmp_path)
     record.begun()
     record.add({"type": "custom", "customType": pinative.GOAL_ENTRY, "data": {
         "version": pinative.GOAL_ENTRY_VERSION, "mode": "goal", "startedAt": AT}},
         assistant("goal1", DRAFTED, pinative.GOAL_TOOL, DRAFT))
     first = round_(ctx)
-    assert first.state == "none" and ctx.pinative._scripted[SID].asked.call_id == DRAFTED
+    if look is no_dialog_yet:
+        assert first.state == "none" and ctx.pinative._scripted[SID].asked.call_id == DRAFTED
+    else:
+        assert (first.state, first.cause) == ("unknown", AWAITING_BROKER)
     record.opened(GOAL_BOUND, GOAL_SPEC)
     rounds = [round_(ctx) for _ in range(4)]
     assert all(reading.asked.call_id == broker(GOAL_BOUND) and reading.asked.direct is not None
                for reading in rounds)
     item = native_id(SID, broker(GOAL_BOUND))
     assert stands(ctx, item) == OPEN and get_item(ctx.db, item)["direct"]["spec"] == GOAL_SPEC
+    assert stands(ctx, native_id(SID, DRAFTED)) is None
 
 
 def test_pi_wardens_timer_keeps_nothing_once_the_bridges_reading_is_made(tmp_path, monkeypatch):
@@ -415,3 +467,86 @@ def test_a_host_that_takes_no_bridge_question_shows_a_call_at_its_first_sight(tm
     record.begun()
     record.asked()
     assert round_(ctx).asked.call_id == CALL and stands(ctx, OWN) == OPEN
+
+
+def test_a_question_behind_another_call_of_its_message_is_held_until_that_call_has_its_result(tmp_path):
+    """A message with a command and then the question: Pi runs its calls one after another, so while the command
+    runs the question's tool has not begun, and neither its box nor its opening stands. Held every read of it,
+    the call noted at none; once the command has its result, the question's first sight is held one read as
+    ever, and then the bridge's item alone comes, never the call's own."""
+    ctx, record = made(tmp_path)
+    record.begun()
+    record.add({"type": "message", "id": ENTRY, "message": {
+        "role": "assistant", "stopReason": "toolUse", "model": "m", "provider": "p", "content": [
+            {"type": "toolCall", "id": COMMAND, "name": "bash", "arguments": {"command": "make tiers"}},
+            {"type": "toolCall", "id": CALL, "name": "ask_user", "arguments": QUESTION}]}})
+    running = [round_(ctx) for _ in range(3)]
+    assert all((reading.state, reading.cause) == ("unknown", AWAITING_BROKER) for reading in running)
+    assert stands(ctx, OWN) is None and SID not in ctx.pinative._unopened
+    record.done()  # the command's result: the question's tool begins, its opening not yet written
+    begun = round_(ctx)
+    assert (begun.state, begun.cause) == ("unknown", AWAITING_BROKER) and stands(ctx, OWN) is None
+    record.opened()
+    rounds = [round_(ctx) for _ in range(3)]
+    assert all(reading.asked.call_id == broker(BOUND) and reading.asked.direct is not None for reading in rounds)
+    assert stands(ctx) == OPEN and stands(ctx, OWN) is None
+
+
+def test_two_questions_in_a_row_are_each_the_bridges(tmp_path):
+    """The first question answered at the terminal and the next asked at once: the next's first sight is held one
+    read, and the first's item stands that read longer (it leaves at the read after, answered at the terminal);
+    then the next is the bridge's alone, and neither call has an item of its own."""
+    ctx, record = made(tmp_path)
+    record.begun()
+    record.asked()
+    record.opened()
+    assert round_(ctx).asked.call_id == broker(BOUND) and stands(ctx) == OPEN
+    record.add({"type": "custom", "customType": bridge.CLOSE, "data": {"binding": BOUND, "state": "answered"}},
+               result(CALL, "ask_user", "User answered: The lower tier"),
+               assistant(NEXT_ENTRY, NEXT, "ask_user", NEXT_QUESTION))
+    held = round_(ctx)
+    assert (held.state, held.cause) == ("unknown", AWAITING_BROKER) and stands(ctx) == OPEN
+    record.opened(NEXT_BOUND, NEXT_SPEC)
+    rounds = [round_(ctx) for _ in range(3)]
+    assert all(reading.asked.call_id == broker(NEXT_BOUND) and reading.asked.direct is not None
+               for reading in rounds)
+    assert stands(ctx) == ("resolved_elsewhere", "answered_in_pane", False)
+    assert stands(ctx, native_id(SID, broker(NEXT_BOUND))) == OPEN
+    assert stands(ctx, OWN) is None and stands(ctx, native_id(SID, NEXT)) is None
+
+
+def test_a_session_that_the_reader_forgets_is_held_again_when_it_is_read_again(tmp_path):
+    """What the reader keeps of a session goes when the catalog lists it no more (`PiNative._forget`), the call
+    noted at its first sight among it: listed again, its call with no opening is a first sight again, and held."""
+    ctx, record = made(tmp_path)
+    record.begun()
+    record.asked()
+    first = round_(ctx)
+    session = ctx.catalog.listed.pop(SID)  # the catalog lists it no more: the reader forgets it
+    run(ctx.pinative.refresh_local())
+    ctx.catalog.listed[SID] = session  # and lists it again
+    again = round_(ctx)
+    assert [(one.state, one.cause) for one in (first, again)] == [("unknown", AWAITING_BROKER)] * 2
+    assert stands(ctx, OWN) is None
+
+
+@pytest.mark.parametrize("opened", [True, False], ids=["its opening comes", "no opening comes"])
+def test_a_call_on_another_host_is_held_until_its_hosts_next_round(tmp_path, opened):
+    """A session of another host is read by its host's one command, a round every REMOTE_PERIOD_S: the call's first
+    sight with no opening is held until that host's next round, which brings the bridge's item alone where the
+    opening has come, or else the call's own."""
+    ctx, record = made(tmp_path, CLIO)
+    record.begun()
+    record.asked()
+    first = far_round(ctx)
+    assert (first.state, first.cause) == ("unknown", AWAITING_BROKER) and stands(ctx, OWN) is None
+    if opened:
+        record.opened(CLIO_BOUND)
+    rounds = [far_round(ctx) for _ in range(3)]
+    if opened:
+        assert all(reading.asked.call_id == broker(CLIO_BOUND) and reading.asked.direct is not None
+                   for reading in rounds)
+        assert stands(ctx, native_id(SID, broker(CLIO_BOUND))) == OPEN and stands(ctx, OWN) is None
+    else:
+        assert all(reading.state == "pending" and reading.asked.call_id == CALL for reading in rounds)
+        assert stands(ctx, OWN) == OPEN
