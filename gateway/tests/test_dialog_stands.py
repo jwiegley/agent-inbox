@@ -276,3 +276,20 @@ def test_a_pane_that_cannot_be_read_or_a_session_listed_alive_holds_the_dialog_s
         stand.round()
         assert stand.state() == ("open", "blocking", None)
 
+
+# One read of the record that proves nothing, with no restart and no scrolled pane: its reading `unknown` holds no
+# waiting call, so the next good read is the calls' first sight again, which the item standing makes `unknown`.
+
+@pytest.mark.parametrize("kind, far", [(kind, far) for kind, far in WHERE if kind != "codex"])
+def test_one_read_that_proves_nothing_closes_no_dialogs_item(tmp_path, kind, far):
+    stand = Stand(tmp_path, kind, far)
+    stand.pane.entries.append("a line that is no entry")         # a tail that proves nothing
+    stand.pane.save()
+    reading = stand.round()
+    assert reading.state == "unknown" and stand.state() == ("open", "blocking", None)
+    stand.pane.entries.pop()
+    stand.pane.save()
+    for _ in range(3):
+        stand.round()
+        assert stand.state() == ("open", "blocking", None)
+    assert stand.round().state == "pending"
