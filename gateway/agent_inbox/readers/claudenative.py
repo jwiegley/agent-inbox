@@ -66,6 +66,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from agent_inbox import suggested
 from agent_inbox.clock import zoned_seconds
 from agent_inbox.readers.pinative import NONE, Reading, _entry_of, _text, opened, tail_lines, unknown
 
@@ -281,7 +282,9 @@ def judge(lines: list[bytes] | list[str], *, whole: bool) -> Reading:
 
     `unknown` where a line could not be read so; else `pending` with the first question of the newest turn that no
     result names; else `none` where the file was left, or the tail shows the whole of the newest turn; else
-    `unknown`.
+    `unknown`. But a `none` whose newest turn ended by itself, `end_turn`, with no line of the user's after it, no
+    script that asks and no limit, whose text (its text blocks, in order) tells the user the words to send, is
+    `pending` with those replies (`suggested.Suggested`, named by the turn's `message.id`; CC-234, John's J265).
 
     And the usage limit (C8.24): an assistant's line that is the program's notice of the limit (`_limit_of`) ends
     its turn by itself, as a message that ended by itself does, whether or not it carries a `message.id`, and is
@@ -305,6 +308,9 @@ def judge(lines: list[bytes] | list[str], *, whole: bool) -> Reading:
     left = False
     script: list | None = None  # the newest script that asks: [call id, time, code, dispatched, answers since]
     limit: Limit | None = None  # the limit's notice that nothing of the conversation has followed
+    said: list[str] = []  # the text blocks of the newest turn
+    said_at: float | None = None  # the time of its first line
+    ended = False  # whether it ended by itself, `end_turn`, and no line of the user's followed it
     for line in lines:
         if len(line) <= LINE_MOST and _SPOKEN[bytes if isinstance(line, bytes) else str].search(line) is None:
             continue  # the program's own: it ends nothing, a limit's notice among what it does not end
@@ -324,9 +330,10 @@ def judge(lines: list[bytes] | list[str], *, whole: bool) -> Reading:
         content = message.get("content") if isinstance(message, dict) else None
         if limit is not None:  # the notice began a turn of its own, and ended it: nothing is open
             turn, asked, shown, left, doubt, script = None, {}, True, False, False, None
-            seen = True
+            seen, said, ended = True, [], False
             continue
         if kind == "user":
+            ended = False  # the user's, a prompt or a result: the newest turn is no longer the conversation's end
             if isinstance(content, list):
                 named = [block["tool_use_id"] for block in content if isinstance(block, dict)
                          and block.get("type") == "tool_result" and isinstance(block.get("tool_use_id"), str)]
@@ -345,12 +352,16 @@ def judge(lines: list[bytes] | list[str], *, whole: bool) -> Reading:
             if since_bad:
                 doubt = False  # the line that could not be read stands before a line of an earlier turn
             turn, asked, shown, left = turn_id, {}, whole or seen, False
+            at = entry.get("timestamp")
+            said, said_at, ended = [], zoned_seconds(at) if isinstance(at, str) else None, False
         seen = True
         since_bad += 1
         asked.update(_asked(entry, content))
         script = _script_of(entry, content) or script
+        said += [block["text"] for block in content if isinstance(block, dict) and block.get("type") == "text"
+                 and isinstance(block.get("text"), str)]
         if message.get("stop_reason") == "end_turn":
-            shown, doubt, script = True, False, None
+            shown, doubt, script, ended = True, False, None, True
     dispatch = Dispatch(script[0], script[1], script[2], script[4]) if script is not None and script[3] \
         and not left else None
     if doubt:
@@ -360,7 +371,9 @@ def judge(lines: list[bytes] | list[str], *, whole: bool) -> Reading:
         return Reading("pending", live[0])
     reading = NONE if left or shown else unknown("no-turn-start")
     if dispatch is None and limit is None:
-        return reading
+        replies = suggested.suggestion(turn, said_at, "\n\n".join(said), "claude") \
+            if ended and not left and not asked else None
+        return reading if replies is None else Reading("pending", replies)
     return Reading(reading.state, None, reading.cause, dispatch, limit)
 
 

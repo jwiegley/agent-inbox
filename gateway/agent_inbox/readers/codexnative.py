@@ -27,6 +27,9 @@ began after it leave nothing of the earlier one open, whatever the record goes o
 - **Pending**: a `request_user_input` call of the newest turn with no output. The tool stops its session in a
   dialog until the user answers or interrupts, and writes its output then; where the session's mode does not
   have the tool, the output follows the call at once. Its questions are the call's own (`CodexAsked`).
+- **Pending** too, where no call of the newest turn is open and that turn completed, `task_complete`, with a last
+  message of the agent's (`last_agent_message`) that tells the user the words to send (`suggested`; CC-234, John's
+  J265): those replies (`suggested.Suggested`), named by the turn's own `turn_id`.
 - **None**: no such call. The calls of the newest turn that have no output are carried all the same
   (`Reading.waiting`): a command that runs is one, and so is a call that Codex asks an approval for, which the
   record does not tell apart. Nothing of John's is typed into a session that shows any
@@ -68,6 +71,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from agent_inbox import suggested
 from agent_inbox.clock import zoned_seconds
 from agent_inbox.logrule import log_event
 from agent_inbox.readers import piheld
@@ -189,6 +193,8 @@ class Turn:
     unread: bool = False
     where: str | None = None
     calls: dict[str, tuple[object, object, float | None]] = field(default_factory=dict)
+    # the newest turn's end, where it completed: its `turn_id`, its last message of the agent's and its line's time
+    ended: tuple[object, object, float | None] | None = None
 
     def tell(self, line: bytes) -> None:
         """Take one line of the record. A line that holds none of SPOKEN's words is passed over unparsed."""
@@ -211,6 +217,9 @@ class Turn:
         inner = payload.get("type") if isinstance(payload, dict) else None
         if kind == "event_msg" and inner in _BOUNDS:
             self.began, self.unread, self.calls, self.where = True, False, {}, None
+            at = entry.get("timestamp")
+            self.ended = (payload.get("turn_id"), payload.get("last_agent_message"),
+                          zoned_seconds(at) if isinstance(at, str) else None) if inner == "task_complete" else None
         elif kind == "response_item" and isinstance(payload, dict) and isinstance(payload.get("call_id"), str) \
                 and payload["call_id"]:
             if inner in _CALLS and payload["call_id"] in self.calls:
@@ -232,7 +241,9 @@ class Turn:
             if name == ASK_TOOL:
                 return Reading("pending", CodexAsked(ASK_CALL + call_id, at, *_questions(arguments)))
         if not self.calls:
-            return NONE
+            replies = None if self.ended is None else suggested.suggestion(
+                self.ended[0], self.ended[2], self.ended[1], TOOL)
+            return NONE if replies is None else Reading("pending", replies)
         times = [at for _, _, at in self.calls.values() if at is not None]
         return Reading("none", waiting=tuple((call_id, name, _input(arguments))
                                              for call_id, (name, arguments, _) in self.calls.items()),
