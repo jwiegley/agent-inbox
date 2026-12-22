@@ -513,11 +513,12 @@ class Notifier:
         """The text of `line`, a replacement row's `{"code", "args"}` (`send_line`), for `item` as it now stands, or
         None for a line that is no longer to be said.
 
-        A code of `vocab.REPLACEMENTS` is `compose.replacement_text`'s. `withdrawn`, the item's reason and its time,
-        is said only while the item is closed for a reason that failed (`policy.failed`; J261): one that came back
-        into the stream while its withdrawal waited in the queue has that reason no longer, nor does one that came
-        back and closed again meanwhile for a reason that is no failure, and None drops the row; the clear queued
-        behind it still takes the card, whose buttons are void, off the phone.
+        A code of `vocab.REPLACEMENTS` is `compose.replacement_text`'s. `withdrawn`, the line of a close, is said only
+        while the item's close failed (`policy.failed`; J261), as `policy.failed_line` says it: the item's reason and
+        its time, or the receipt of his answer that the close left unsent. One that came back into the stream while
+        its withdrawal waited in the queue has closed no longer, nor has one that came back and closed again meanwhile
+        failed where that close went well, and None drops the row; the clear queued behind it still takes the card,
+        whose buttons are void, off the phone.
 
         The three read at the attempt are taken as they stand (C11.5): `receipt`, the `receipt.text` of the answer
         (`ha`, `args["answer_id"]`) in `answers`; `delivery`, the `delivery.line` of the message of that id in the
@@ -526,9 +527,10 @@ class Notifier:
         not to be had, is empty, holds a tab or a line break, passes 1,500 characters, or makes the webhook body
         pass its 3,000 bytes is `Not sent`, and nothing is guessed."""
         code, args = line["code"], line["args"]
+        if code == "withdrawn":
+            failed = policy.failed(item)
+            return policy.failed_line(item, self.ctx.cfg.tz, origin=self.ctx.cfg.origin) if failed else None
         if code in REPLACEMENTS:
-            if code == "withdrawn" and not policy.failed(item):
-                return None
             return replacement_text(item, code, self.ctx.cfg.tz, origin=self.ctx.cfg.origin, **args)
         db = self.ctx.db
         if code == "receipt":

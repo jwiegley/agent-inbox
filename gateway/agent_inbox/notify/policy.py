@@ -5,8 +5,8 @@ its own, or a part in the one summary, by the day's mode. Its third: the outages
 scanner's, during which and for 180 s after which the items they concern join the summary; the steward's re-page;
 and the fresh notification of an item that changed under its own. Its fourth (§9.3, §9.7; C7.9, C11.5): the
 withdrawal of a card whose item closed, by a clear, after the line that says how only where the close says that an act
-of John's did not go through (J261); and the one line that says how an answer or a reply from a card ended, where it
-did not end well.
+of John's did not go through, by its reason or by his answer that it left unsent (J261; CC-232); and the one line that
+says how an answer or a reply from a card ended, where it did not end well.
 
 What the policy remembers of an item is its row of `ha_arrivals`, beside the queue and outside the item as it is
 served, so that a restart loses none of it: `seen_at`, the moment the store was first seen to hold the item in the
@@ -52,7 +52,7 @@ from agent_inbox.health import Notices
 from agent_inbox.lifecycle import SAID_SQL, said
 from agent_inbox.model import group_of, summary_tag, tag_of
 from agent_inbox.notify import nonces
-from agent_inbox.notify.compose import carries_nonce, compose_summary
+from agent_inbox.notify.compose import carries_nonce, compose_summary, line_or_not_sent, replacement_text
 from agent_inbox.notify.sender import drop_queue
 from agent_inbox.readers import catalog
 from agent_inbox.receipts import HA_DEVICE
@@ -113,6 +113,11 @@ CLOSES = frozenset({"answered", "resolved_elsewhere", "answered_on_discord", "de
 # close (C1.4), named so that a close which ever carries one is said too. A close for one of these is the one that
 # sends its line (`failed`); he needs to know of each, and of no outcome that went well.
 FAILED = frozenset({"refused", "not_done", "uncertain", "not_applied", "not_sent_restart", "not_delivered"})
+# C11.2's receipts that a close may leave his own answer in and that say it was not sent, or may not have been:
+# `refused`, as the executor's `expired` row leaves it (`executors.router._EXPIRED`) and the withdrawal's row `expired`,
+# and `uncertain`, as a row resolved elsewhere leaves one still on its way (CC-232 round 2). A close that leaves his
+# answer so failed, whatever its reason (`left_unsent`).
+UNSENT = frozenset({"refused", "uncertain"})
 _CARD_MAY_STAND = ("sent", "replaced")  # C7.9: a `notifications` row's `result` while a card of it may be on the phone
 # C7.9: the receipts of an answer from a notification that closed its item itself: recorded, applied, and for a
 # steward's question delivered, `sent`, which answers its item (C8.17; John's ruling of 2026-12-02 on J99).
@@ -727,13 +732,38 @@ def closed(item: dict) -> bool:
 
 
 def failed(item: dict) -> bool:
-    """Whether `item` has closed (`closed`) for a reason that says an act of John's did not go through (FAILED): the
-    one close that a carrier is sent the line of (C7.9, C11.5; John's J261 of 2026-12-21, CC-232). Every other close,
-    an answer from any device or at the terminal, an item resolved elsewhere, his own Mark read or Done for now, a
-    default applied or a notice cleared, is said by no notification: its card is taken away with no word, Home
-    Assistant's by the clear (`withdraw`) and a push device's by the device itself at its next push
-    (`PushSender.withdraw`, `PushSender.payload`'s `stale`)."""
-    return closed(item) and (item["reason"] or {}).get("code") in FAILED
+    """Whether `item` has closed (`closed`) and the close says that an act of John's did not go through: its reason is
+    one of FAILED, or it left his own answer unsent (`left_unsent`), as a question gone that took his answer with it,
+    Not sent. It is the one close that a carrier is sent the line of (`failed_line`; C7.9, C11.5; John's J261 of
+    2026-12-21, CC-232). Every other close, an answer from any device or at the terminal, an item resolved elsewhere,
+    his own Mark read or Done for now, a default applied or a notice cleared, is said by no notification: its card is
+    taken away with no word, Home Assistant's by the clear (`withdraw`) and a push device's by the device itself at
+    its next push (`PushSender.withdraw`, `PushSender.payload`'s `stale`). An item that is no longer closed, back in
+    its run as `uncertain` or `not_applied` or `open` again with `not_sent_restart`, failed no close, whatever its
+    reason says, and a line of its earlier close waiting in a queue is said no more."""
+    return closed(item) and ((item["reason"] or {}).get("code") in FAILED or left_unsent(item))
+
+
+def left_unsent(item: dict) -> bool:
+    """Whether the close of `item` left his own answer unsent, or perhaps unsent: the answer's receipt is one of UNSENT
+    and was stamped at the close's own moment, its reason's `at`, as the executor and the withdrawal settle an answer
+    in the write that closes its item (`executors.router._write`; `withdrawal`'s row `expired` and its rows resolved
+    elsewhere). An answer refused before, from which the item came back to be answered at the terminal or elsewhere,
+    was stamped at an earlier moment and is not this close's, so that it makes no later close a failure."""
+    receipt = (item["answer"] or {}).get("receipt") or {}
+    at = receipt.get("at")
+    return receipt.get("state") in UNSENT and at is not None and at == (item["reason"] or {}).get("at")
+
+
+def failed_line(item: dict, tz: str, *, origin: str) -> str:
+    """The line that says how `item`'s close failed (`failed`; C11.5), a replacement's under its tag: where the reason
+    is one of FAILED, its own, `{reason} · {time}` (`compose.replacement_text`, `withdrawn`); else, the close having
+    left his answer unsent (`left_unsent`), that answer's receipt's text as it stands, `Not sent` or `Uncertain: check
+    the session`, as C11.5 says an answer's outcome (`compose.line_or_not_sent`). The reason of such a close, as
+    `Question gone`, says nothing of his answer. `origin` is where the replacement's link points."""
+    if (item["reason"] or {}).get("code") in FAILED:
+        return replacement_text(item, "withdrawn", tz, origin=origin)
+    return line_or_not_sent(item, ((item["answer"] or {}).get("receipt") or {}).get("text"), origin)
 
 
 def closed_by_own(db: sqlite3.Connection, item: dict) -> bool:

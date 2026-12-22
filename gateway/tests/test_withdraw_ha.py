@@ -12,7 +12,7 @@ import pytest
 from agent_inbox.clock import ts
 from agent_inbox.lifecycle import close, reopen, stream_of
 from agent_inbox.notify.nonces import consume
-from agent_inbox.notify.policy import CLOSES, card_works, closed, closed_by_own, withdraw
+from agent_inbox.notify.policy import CLOSES, FAILED, card_works, closed, closed_by_own, withdraw
 from agent_inbox.notify.webhook import NotAccepted
 from agent_inbox.receipts import HA_DEVICE, new_receipt
 from agent_inbox.store import get_item, meta_get, notification, put_item, txn
@@ -60,11 +60,18 @@ def lined(ctx, answer_id):
 @pytest.mark.parametrize("state, code, variant, args", [
     ("answered", "answered", 0, {"key": "1", "secs": 4}),                  # from the app
     ("answered", "answered", 3, {"secs": 9}),                               # a form's answers submitted
+    ("answered", "answered_text", 0, {}),                                   # in words
+    ("answered", "answered_chat", 0, {}),                                   # continued in the chat
+    ("answered", "answered_chat", 1, {"key": "1"}),                         # answered, then chat
     ("resolved_elsewhere", "answered_in_pane", 1, {"key": "2"}),
     ("answered_on_discord", "answered_on_discord", 0, {}),
     ("resolved_elsewhere", "resolved_in_session", 0, {}),
     ("resolved_elsewhere", "session_ended", 0, {}),
+    ("resolved_elsewhere", "superseded", 0, {}),
+    ("resolved_elsewhere", "question_gone", 0, {}),
+    ("resolved_elsewhere", "dropped", 0, {"default": "Keep"}),               # by its steward
     ("marked_read", "marked_read", 0, {}),
+    ("marked_read", "noise", 0, {}),                                        # reported as not a question
     ("policy", "policy", 0, {}),
     ("defaulted", "default_applied", 0, {"default": "Keep", "hhmm": "22:21"})])
 def test_a_close_that_went_well_sends_the_clear_alone_and_voids_the_nonces(tmp_path, state, code, variant, args):
@@ -102,6 +109,75 @@ def test_a_close_that_failed_sends_its_line_then_the_clear_and_voids_the_nonces(
     assert (row["result"], row["cleared_at"], row["count"]) == ("cleared", ctx.clock.now(), 2)
     step(30)
     assert len(posts) == 3                                                  # once
+
+
+def holding(item, receipt):
+    """`item` holding an answer of his from the app, whose receipt is `receipt`."""
+    return {**item, "answer": {
+        "answer_id": "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", "by": "app", "device_id": "7c1e2b9a40d3", "via": None,
+        "path": "screen", "choice": "1", "condition": None, "text": None, "given_at": ts(CTX_NOW), "hold_id": None,
+        "due_at": None, "receipt": receipt, "decision": None}}
+
+
+# CC-232's second round: a close whose reason went well, which left his own answer unsent at that moment, refused by the
+# dialog's timer or uncertain by a row that went elsewhere, failed (`policy.left_unsent`); its line is the receipt's.
+@pytest.mark.parametrize("state, code, text", [
+    ("refused", "not_sent", "Not sent"),                                    # the dialog's timer, or its row expired
+    ("uncertain", None, "Uncertain: check the session")],                   # its row went elsewhere on its way
+    ids=["not sent", "uncertain"])
+def test_a_close_that_left_his_own_answer_unsent_sends_the_receipts_line_then_the_clear(tmp_path, state, code, text):
+    ctx, posts = ha_ctx(tmp_path)
+    step = partial(ha_step, ctx)
+    item = notified(ctx); ctx.clock.t = CTX_NOW + 50                        # 14:21:00
+    ends(ctx, holding(item, new_receipt(state, code, text, ctx.clock.now())), "resolved_elsewhere", "question_gone")
+    step()
+    assert [(p["op"], p.get("body"), p.get("level")) for p in posts[1:]] == [
+        ("notify", text, "passive"), ("clear", None, None)]
+    assert {r["state"] for r in ctx.db.execute("SELECT state FROM ha_nonces")} == {"void"}
+    step(30); step(3600)
+    assert len(posts) == 3                                                  # once
+
+
+def test_an_older_refusal_of_his_answer_leaves_a_later_close_that_went_well_to_its_clear(tmp_path):
+    # His answer refused while the question stayed in its run, its receipt of that moment kept on the item; answered
+    # at the terminal 30 s on, the close went well, and the receipt is not this close's: the clear alone.
+    ctx, posts = ha_ctx(tmp_path)
+    step = partial(ha_step, ctx)
+    item = notified(ctx)
+    refused = new_receipt("refused", "not_sent", "Not sent", ctx.clock.now())
+    with txn(ctx.db):                                                       # refused, and still in its run
+        put_item(ctx.db, {**holding(item, refused), "state": "refused"}, ctx.clock.now(), ctx.tag_key)
+    assert get_item(ctx.db, item["id"])["stream"] == "blocking"
+    step(); ctx.clock.t += 30
+    ends(ctx, get_item(ctx.db, item["id"]), "resolved_elsewhere", "answered_in_pane", variant=1, key="2")
+    step(); step(3600)
+    assert [(p["op"], p.get("body")) for p in posts[1:]] == [("clear", None)]
+
+
+@pytest.mark.parametrize("state, code, args", [
+    ("uncertain", "uncertain", {}), ("not_applied", "not_applied", {"default": "hold", "hhmm": "17:00", "key": "B"}),
+    ("open", "not_sent_restart", {})], ids=["uncertain", "not applied", "not sent at a restart"])
+def test_a_line_whose_item_is_back_in_its_run_for_a_reason_that_failed_says_nothing(tmp_path, state, code, args):
+    """The line of a close that failed waits unposted; its item comes back into its run holding a reason that says a
+    failure, which is no close (C1.4). At the attempt (`Notifier._line_text`) the item has closed no longer, and the
+    line says nothing; the clear still takes the dead card off the phone."""
+    ctx, posts = ha_ctx(tmp_path)
+    step = partial(ha_step, ctx)
+    item = notified(ctx)
+
+    async def refuse(body):
+        raise NotAccepted("connect")
+
+    accept, ctx.notifier.ha.post = ctx.notifier.ha.post, refuse
+    fails(ctx, item); step()
+    assert [row["what"] for row in ctx.notifier.sender.queued()] == ["replacement", "clear"]
+    with txn(ctx.db):
+        back = close(get_item(ctx.db, item["id"]), state, code, ctx.clock.now(), ctx.cfg.tz, **args)
+        put_item(ctx.db, back, ctx.clock.now(), ctx.tag_key)
+    assert back["stream"] == "blocking" and back["reason"]["code"] in FAILED
+    ctx.notifier.ha.post = accept
+    step(60)
+    assert [(p["op"], p.get("body")) for p in posts[1:]] == [("clear", None)]
 
 
 @pytest.mark.parametrize("state", ["held", "sending", "awaiting_confirmation", "uncertain", "not_applied"])

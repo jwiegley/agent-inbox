@@ -935,16 +935,18 @@ def test_an_answer_whose_item_closed_before_its_task_began_is_sent_nothing_and_s
     moved(ctx, item, "sending")
     rewritten(ctx, item, **close(get_item(ctx.db, item["id"]), "answered_on_discord", "answered_on_discord", now,
                                  ctx.cfg.tz))                               # Discord's answer, seen by the engine first
+    ctx.clock.t += 1                                                        # and the task begins a moment later
     write = {"answer_id": answer_id, "device_id": "ha", "path": "iphone", "choice": "1", "condition": None,
              "given_at": ts(now), "outbox": False, "hold_id": None, "signature": None}
     run(ha._dispatch(ctx, item["id"], write))
-    not_sent = {"state": "refused", "code": "not_sent", "text": "Not sent", "at": ts(now)}
+    not_sent = {"state": "refused", "code": "not_sent", "text": "Not sent", "at": ts(now + 1)}
     left = get_item(ctx.db, item["id"])
     assert launched == [] and (left["state"], left["answer"]["receipt"]) == ("answered_on_discord", not_sent)
     assert (answers_row(ctx, answer_id)["state"], answers_row(ctx, answer_id)["receipt"]) == ("refused", not_sent)
     ha_step(ctx)
-    assert [(p["op"], p.get("body")) for p in posts[1:]] == [
-        ("clear", None), ("notify", "Not sent")]                            # the close said by no line (J261)
+    # The close said by no line (J261): the refusal is the task's, stamped after the close, and not the close's own
+    # (`policy.left_unsent`); the answer's outcome is said by its own line, as it always was.
+    assert [(p["op"], p.get("body")) for p in posts[1:]] == [("clear", None), ("notify", "Not sent")]
     # a receipt that the item's close gave the answer meanwhile is left as it stands
     again, _ = card(ctx, item_id="qna:0000000000a2")
     answer_id = ha_answer_row(ctx, again, "refused", "Not sent: item changed")

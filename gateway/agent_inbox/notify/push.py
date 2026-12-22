@@ -44,8 +44,10 @@ J261 of 2026-12-21; CC-232): every push is a notification that the browser shows
 passive line too, as a new banner; he wants none for an outcome that went well. No device is ever sent a clear either,
 which would be a push that shows nothing. The device takes such a close's card away itself: each push names in its
 `stale` the tags of that device's own cards that stand for items which closed with no line to say so, the newest closes
-first (`PushSender.payload`), and the service worker closes those of them that it still shows (web/src/sw/push.ts). A
-device that only joined its summary, or that subscribed after the card went, is sent nothing and is named nothing.
+first (`PushSender.payload`), and the service worker closes those of them that it still shows (web/src/sw/push.ts);
+a page of the app that runs closes the card of each item that it sees close so, by the same judgment
+(web/src/core/notifyHere.ts; CC-232's second round). A device that only joined its summary, or that subscribed after
+the card went, is sent nothing and is named nothing.
 
 What a push service answers decides what becomes of a row (10.2, "Answers"; C7.10). 201 alone is an acceptance. A
 404 or a 410 says that the subscription is gone: it reads `expired`, and its queue and its cards go with it
@@ -76,7 +78,7 @@ from agent_inbox.lifecycle import SAID_SQL, inbox_badge
 from agent_inbox.logrule import ServiceWord, Sha256, log_event
 from agent_inbox.model import summary_tag
 from agent_inbox.notify import policy, pushcall, webpush
-from agent_inbox.notify.compose import compose_item, compose_replacement, compose_summary, encode, replacement_text
+from agent_inbox.notify.compose import compose_item, compose_replacement, compose_summary, encode
 from agent_inbox.notify.pushcall import Answer, Endpoint
 from agent_inbox.notify.sender import DAY_KEY, DOWN_AFTER_S, RETRY_S, RETRY_THEN_S, _utc_day
 from agent_inbox.notify.webpush import Vapid
@@ -621,18 +623,23 @@ class PushSender:
     def _stale(self, device_id: str, tag: str) -> list[str]:
         """The tags that the device's payload under `tag` names in its `stale` (J261; C7.10), the newest close first:
         of the device's STALE_MOST newest closes whose cards stand, its rows of `push_cards` stamped with a
-        `closed_at` (`withdraw`) that read `sent` or `replaced`, those whose items are closed (`policy.closed`) for a
-        reason that is no failure (`policy.failed`). A close that failed is not named, since its line stands on the
-        device for John to read; a row whose item came back into the stream has had its stamp taken off; and `tag`
-        is never named, so that a push never names the card that it shows itself. Only those closes' items are read,
+        `closed_at` (`withdraw`) that read `sent` or `replaced`, those whose items are closed (`policy.closed`) and did
+        not fail (`policy.failed`). A close that failed is not named, since its line stands on the device for John to
+        read; nor is an item out of the stream that is no close, as one whose answer is on its way, stamped before it
+        came back and went out again between two steps; a row whose item came back into the stream has had its stamp
+        taken off; and `tag` is never named, so that a push never names the card that it shows itself. Of those
+        closes' items only what the two judgments read is read, their state, run, reason and answer's receipt,
         whatever the 30 days of closed items hold."""
         rows = self.ctx.db.execute(
-            "SELECT newest.tag, items.stream, items.state, json_extract(items.data, '$.reason.code') AS code "
+            "SELECT newest.tag, items.stream, items.state, json_extract(items.data, '$.reason') AS reason, "
+            "json_extract(items.data, '$.answer.receipt') AS receipt "
             "FROM (SELECT tag, item_id, closed_at FROM push_cards WHERE device_id = ? AND tag != ? "
             "AND closed_at IS NOT NULL AND result IN (?, ?) ORDER BY closed_at DESC, tag LIMIT ?) AS newest "
             "JOIN items ON items.id = newest.item_id ORDER BY newest.closed_at DESC, newest.tag",
             (device_id, tag, *_CARD_STANDS, STALE_MOST)).fetchall()
-        closes = [(row["tag"], {"stream": row["stream"], "state": row["state"], "reason": {"code": row["code"]}})
+        closes = [(row["tag"], {"stream": row["stream"], "state": row["state"],
+                                "reason": None if row["reason"] is None else json.loads(row["reason"]),
+                                "answer": None if row["receipt"] is None else {"receipt": json.loads(row["receipt"])}})
                   for row in rows]
         return [stale for stale, close in closes if policy.closed(close) and not policy.failed(close)]
 
@@ -672,18 +679,19 @@ class PushSender:
     def _line(self, row: sqlite3.Row) -> tuple[str, str, str | None, str] | None:
         """What the `replacement` row `row` says: the composer's replacement for the item of its tag
         (`compose.compose_replacement`), read from the store as it now stands, in the stream or out of it, with
-        the line of the way it closed (`compose.replacement_text`, `withdrawn`): the item's title, empty for a
-        Positron item, whose line is the reason's Positron form; `passive`; and the item's page as its path. That
+        the line of the way its close failed (`policy.failed_line`: its reason's, or the receipt of his answer that
+        the close left unsent): the item's title, empty for a Positron item, whose line is the reason's Positron form;
+        `passive`; and the item's page as its path. That
         is the one line a push device is ever sent, whatever the row's `line` names. None where the store no
         longer holds the item; where no body was ever accepted under the device's row of the tag, so that there is
-        nothing for the line to take the place of; and where the item is not closed for a reason that failed
+        nothing for the line to take the place of; and where the item's close did not fail, or it is closed no more
         (`policy.failed`): one that came back into the stream while its withdrawal waited, and one that, back and
-        closed again meanwhile, closed for a reason that is no failure, which no notification says (J261)."""
+        closed again meanwhile, closed in a way that is no failure, which no notification says (J261)."""
         ctx, tag = self.ctx, row["tag"]
         item, stands = item_by_tag(ctx.db, tag), self._stands(row["device_id"], tag)
         if item is None or stands is None or not stands["count"] or not policy.failed(item):
             return None
-        text = replacement_text(item, "withdrawn", ctx.cfg.tz, origin=ctx.cfg.origin)
+        text = policy.failed_line(item, ctx.cfg.tz, origin=ctx.cfg.origin)
         made = compose_replacement(item, text, key=ctx.tag_key, origin=ctx.cfg.origin)
         return made["title"], made["body"], made["level"], "/item/" + tag
 

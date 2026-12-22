@@ -18,6 +18,7 @@ from aiohttp.test_utils import TestServer
 from agent_inbox.api.reads import current_counts
 from agent_inbox.clock import ts
 from agent_inbox.devfleet import fakepush
+from agent_inbox.executors.router import send_router_answer
 from agent_inbox.health import Notices
 from agent_inbox.lifecycle import close, inbox_badge, reopen, stream_of
 from agent_inbox.model import blank_item, summary_tag, tag_of
@@ -29,8 +30,10 @@ from agent_inbox.readers.catalog import HostState
 from agent_inbox.store import get_item, meta_get, notification, open_items, put_item, set_notified, txn
 from agent_inbox.vocab import NOTIFICATION, REPLACEMENTS
 from tests.helpers import (CTX_NOW, blocking_chat, contract_blocks, enrol_web, ha_due, ha_step, poll, push_ctx,
-                           pushes, run)
+                           pushes, router_row, run)
 from tests.test_policy import answer_refused, leave
+from tests.test_router_executor import (ANSWER, APP, ITEM, SENDING, answered, engine_over, expired, in_its_run, r1,
+                                        recording)
 
 D1 = json.loads(contract_blocks("1.7")[0])
 NOTHING = "0" * 22
@@ -892,13 +895,18 @@ def test_a_sender_given_no_post_sends_by_the_one_call_and_the_served_fake_opens_
 WENT_WELL = {
     "answered from the app": ("answered", "answered", 0, {"key": "1", "secs": 4}),
     "a form's answers submitted": ("answered", "answered", 3, {"secs": 9}),
+    "answered in words": ("answered", "answered_text", 0, {}),
+    "continued in the chat": ("answered", "answered_chat", 0, {}),
+    "answered, then chat": ("answered", "answered_chat", 1, {"key": "1"}),
     "answered at the terminal": ("resolved_elsewhere", "answered_in_pane", 1, {"key": "2"}),
     "resolved in the session": ("resolved_elsewhere", "resolved_in_session", 0, {}),
     "superseded": ("resolved_elsewhere", "superseded", 0, {}),
     "its question gone": ("resolved_elsewhere", "question_gone", 0, {}),
+    "dropped by its steward": ("resolved_elsewhere", "dropped", 0, {"default": "Keep"}),
     "answered on Discord": ("answered_on_discord", "answered_on_discord", 0, {}),
     "approved by policy": ("policy", "policy", 0, {}),
     "marked read": ("marked_read", "marked_read", 0, {}),
+    "reported as not a question": ("marked_read", "noise", 0, {}),
     "a default applied": ("defaulted", "default_applied", 0, {"default": "Keep", "hhmm": "22:21"}),
 }
 
@@ -1046,3 +1054,127 @@ def test_a_line_whose_item_closed_again_and_well_before_its_attempt_is_dropped_u
     assert pump_at(ctx, 60) == 0 and sender.queued() == []
     assert [payload["kind"] for _, payload in pushes(ctx)] == ["item"]
     assert sender._stale(mac, "0" * 16) == [item["tag"]]
+
+
+# CC-232's second round, after the review of 3066d561..93964d4c: a close whose reason went well may yet have left his
+# own answer unsent, refused or uncertain at that moment, by the dialog's timer or by a row that went elsewhere. Such a
+# close failed (`policy.left_unsent`), and its line is the receipt's text. Each way below ends in one.
+def timer_denied(ctx):
+    """His answer on its way, which R1 says the dialog's timer denied before its Enter (`executors.router._EXPIRED`):
+    Not sent, and the item closed with its question. A development context's launcher runs nothing while the fixture
+    fleet's tmux directory is missing (`launch.call_launcher`); it is made here, and the recording runner stands in for
+    the launcher, so that nothing is run at all."""
+    answered(ctx)
+    ctx.cfg.tmux_tmpdir.mkdir(parents=True, exist_ok=True)
+    ctx.run = recording([expired()], [])
+    run(send_router_answer(ctx, get_item(ctx.db, ITEM), ANSWER))
+
+
+def row_expired(ctx):
+    """His answer uncertain and back in its run, whose row the engine then reads `expired` (`Withdrawal`'s rule 1): Not
+    sent, and the item closed with its question."""
+    in_its_run(ctx, "uncertain", {**SENDING, "state": "uncertain", "text": "Uncertain: check the session"})
+    run(engine_over(ctx, [router_row(status="expired", reply=APP)], ctx.clock.now()).tick())
+
+
+def row_elsewhere(ctx):
+    """His answer on its way, whose row its reply claimed and which then went `resolved_elsewhere` (`Withdrawal`'s rule
+    1): uncertain, and the item closed with its question."""
+    answered(ctx)
+    run(engine_over(ctx, [router_row(status="resolved_elsewhere", reply=APP)], ctx.clock.now()).tick())
+
+
+@pytest.mark.parametrize("unsent, line", [(timer_denied, "Not sent"), (row_expired, "Not sent"),
+                                          (row_elsewhere, "Uncertain: check the session")],
+                         ids=["the dialog's timer", "its row expired", "its row went elsewhere"])
+def test_a_close_that_left_his_own_answer_unsent_is_sent_the_receipts_line(tmp_path, unsent, line):
+    ctx, posts, (mac,) = push_ctx(tmp_path)
+    poll(ctx)
+    ha_due(ctx)
+    unsent(ctx)
+    item = get_item(ctx.db, ITEM)
+    assert (item["state"], item["stream"], item["reason"]["code"]) == ("resolved_elsewhere", None, "question_gone")
+    assert item["answer"]["receipt"]["text"] == line and item["answer"]["receipt"]["at"] == item["reason"]["at"]
+    ha_step(ctx, 1)
+    device, said = pushes(ctx)[-1]
+    assert (device, said["kind"], said["tag"], said["level"], said["body"]) == (
+        mac, "replacement", item["tag"], "passive", line)
+    assert cards(ctx) == {(mac, item["tag"]): ("replaced", 2)} and posts == []
+    ha_step(ctx, 30); ha_step(ctx, 600)
+    assert len(pushes(ctx)) == 2                            # once
+    poll(ctx, item_id="qna:aaaaaaaaaaaa")
+    ha_due(ctx)
+    assert pushes(ctx)[-1][1]["stale"] == []                # the line stands
+
+
+def test_an_older_refusal_of_his_answer_leaves_a_later_close_that_went_well_silent(tmp_path):
+    # His answer refused because its question changed: the changed question stays in its run, and the item keeps the
+    # receipt of that moment. Answered at the terminal later, the item closes well; the receipt is not this close's
+    # (`policy.left_unsent` reads its `at` against the reason's), so nothing is sent, and the card is named stale.
+    ctx, posts, (mac,) = push_ctx(tmp_path)
+    poll(ctx)
+    ha_due(ctx)
+    answered(ctx)
+    ctx.cfg.tmux_tmpdir.mkdir(parents=True, exist_ok=True)   # as `timer_denied` makes it
+    ctx.run = recording([r1("refused", "changed")], [])
+    run(send_router_answer(ctx, get_item(ctx.db, ITEM), ANSWER))
+    refused = get_item(ctx.db, ITEM)
+    assert (refused["state"], refused["stream"], refused["answer"]["receipt"]["state"]) == (
+        "refused", "blocking", "refused")
+    ha_step(ctx, 30)
+    before = len(pushes(ctx))
+    leave(ctx, ITEM)                                        # answered at the terminal, a step later
+    item = get_item(ctx.db, ITEM)
+    assert item["answer"]["receipt"] == refused["answer"]["receipt"]
+    ha_step(ctx, 1); ha_step(ctx, 600)
+    assert len(pushes(ctx)) == before and ctx.notifier.push.queued() == [] and posts == []
+    assert ctx.notifier.push._stale(mac, "0" * 16) == [item["tag"]]
+
+
+# The reasons of C1.5 that say a failure but are no close (C1.4): an item that holds one is back in its run.
+BACK_IN_ITS_RUN = {
+    "uncertain": ("uncertain", "uncertain", {}),
+    "not applied": ("not_applied", "not_applied", {"default": "hold", "hhmm": "17:00", "key": "B"}),
+    "not sent at a restart": ("open", "not_sent_restart", {}),
+}
+
+
+@pytest.mark.parametrize("state, code, args", BACK_IN_ITS_RUN.values(), ids=BACK_IN_ITS_RUN.keys())
+def test_a_line_whose_item_is_back_in_its_run_for_a_reason_that_failed_is_dropped_unposted(tmp_path, any_status,
+                                                                                           state, code, args):
+    """A close that failed queued its line, which waits unaccepted; its item comes back into its run holding a reason
+    that says a failure. At the attempt the item has closed no longer (`policy.failed` is a close's judgment first),
+    and the line says nothing."""
+    ctx, _, (mac,) = push_ctx(tmp_path)
+    sender, item = ctx.notifier.push, poll(ctx)
+    send(ctx, mac, item["tag"], level="active")
+    run(sender.pump(CTX_NOW))
+    fakepush.answer_with(ctx.cfg, 503)
+    answer_refused(ctx, item["id"]); sender.withdraw(CTX_NOW); run(sender.pump(CTX_NOW))  # the line, not accepted
+    with txn(ctx.db):
+        back = close(get_item(ctx.db, item["id"]), state, code, CTX_NOW + 1, ctx.cfg.tz, **args)
+        put_item(ctx.db, back, CTX_NOW + 1, ctx.tag_key)
+    assert back["stream"] == "blocking" and back["reason"]["code"] in policy.FAILED
+    sender.withdraw(CTX_NOW + 1)
+    assert [row["what"] for row in sender.queued()] == ["replacement"]
+    fakepush.answer_with(ctx.cfg, 201)
+    assert pump_at(ctx, 60) == 0 and sender.queued() == []
+    assert [payload["kind"] for _, payload in pushes(ctx)] == ["item"]
+
+
+def test_stale_never_names_an_item_out_of_the_stream_that_is_no_close(tmp_path):
+    # Its card's row stamped at a close that went well; the item back, and out again with his answer on its way
+    # before the next step took the stamp off: `sending` is no close, and the card stands for it.
+    ctx, _, (mac,) = push_ctx(tmp_path)
+    sender, item = ctx.notifier.push, poll(ctx)
+    send(ctx, mac, item["tag"], level="active")
+    run(sender.pump(CTX_NOW))
+    leave(ctx, item["id"]); sender.withdraw(CTX_NOW + 1)
+    assert sender._stale(mac, "0" * 16) == [item["tag"]]
+    with txn(ctx.db):
+        back = reopen(get_item(ctx.db, item["id"]))
+        put_item(ctx.db, {**back, "state": "sending", "stream": None}, CTX_NOW + 2, ctx.tag_key)
+    stored = get_item(ctx.db, item["id"])
+    assert stored["stream"] is None and not policy.closed(stored)
+    assert ctx.db.execute("SELECT closed_at FROM push_cards").fetchone()["closed_at"] == CTX_NOW + 1
+    assert sender._stale(mac, "0" * 16) == []
