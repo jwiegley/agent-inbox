@@ -6298,7 +6298,11 @@ while you go on to the next item, with one Undo for the whole form." And on
 2026-12-21 (J255, CC-228): "I don't even want a "Review" button on any of
 these multi-question forms. Click Send should send, never ask me whether I
 want to submit the questions I just selected." So the page's review went:
-his answer to the form's last question without one is the one write.
+his answer to the form's last question without one is the one write. And
+the same day (J258): "Answering the final question should automatically
+submit the answers to all of the questions." So once every question has
+an answer, as after the Undo, it is his answer to the form's last question
+that sends it again (the coordinator's ruling on CC-228's review).
 
 hera says every question of such a form on its item (`form.questions`;
 C8.30, CC-187), and takes all the answers in one write. The page's side
@@ -6332,22 +6336,36 @@ C8.30, CC-187), and takes all the answers in one write. The page's side
   review's list): a question the dialog already held an answer for as
   hera kept it, and one answered at the terminal says so; a press on an
   answer of his goes back to its question, the boxes or the words as he
-  had them, and answering there goes on to the first question without
-  an answer.
+  had them, or the option he chose drawn pressed (`aria-pressed`;
+  `OptionButton.chosen`, `chosenOn` of `src/core/item/answerBar.ts`), and
+  answering there goes on to the first question without an answer, the
+  form's last once each has one.
 - **Each question that comes waits its settle time** (`SETTLE_MS`,
   300 ms), as any item that comes to the screen: the second tap of a
   double tap answers one question and never the next, checks no box of
   it, and presses no answer listed under it; so a double tap on the
-  question before the last never sends the form (J255).
+  question before the last never sends the form (J255). Nor does a
+  mouse's slower double click, whose second click may come past the
+  settle time, 350 ms after the first: a later click of a double click
+  (the click's count, the event's `detail`, above 1) answers no question
+  of the form on its screen, by a tap, in the sheet of every option or
+  at the boxes' Submit, as the list's rows refuse one; the page's line
+  says `Not taken. Press again.`, and his next press on that question is
+  taken whatever its count (`#oneClick`).
 - **No review** (J255, CC-228). Until 2026-12-21 the last question was
   followed by the page's own review, `Review`, `Submit these answers?`,
   every question with what he chose and the one filled button `Submit
-  answers`. Now the question whose answer leaves no question without
-  one (`FormAnswers.completes`) sends the form at that answer: a tap on
-  its option, its boxes' button, which reads `Submit 2` there and
-  `Next 2` before it, or his typed words' Send. It is drawn at the level
-  of risk of the write (`sendingItem`), so that a routine question
-  whose answer sends a protected form is drawn in the danger's outline.
+  answers`. Now his answer to the last question without one sends the
+  form (`FormAnswers.completes`): a tap on its option, its boxes'
+  button, which reads `Submit 2` there and `Next 2` before it, or his
+  press on his typed words' Send. Once every question has an answer, as
+  after the Undo, only his answer to the form's last question sends it
+  (J258): an answer he changes on the way only keeps, and the form goes
+  on to the last. But where hera's refusal named a question, his answer
+  to that question sends the form again at once. The question whose
+  answer sends the form is drawn at the level of risk of the write
+  (`sendingItem`), so that a routine question whose answer sends a
+  protected form is drawn in the danger's outline.
 - **The last answer is one write** (`AnswerFlow.answerForm`): every
   answer from the form's step on, bound to the display digest of the
   version on screen and to the form's own digest of every question and
@@ -6357,16 +6375,19 @@ C8.30, CC-187), and takes all the answers in one write. The page's side
   strip reads `Submitting answers \u00B7 <title> \u00B7 Undo` through the hold,
   and the item's line `Sending answers`, then hera's word of each
   question she has entered. One Undo takes the whole write back, and
-  brings the form back at its last question with his answers, where an
-  answer, the last again or one he changes from the list, sends it
-  again.
+  brings the form back at its last question with his answers, where his
+  answer sends it again; one he changes from the list only keeps, and
+  the form goes on to the last again (J258).
 - **hera's refusal** brings the item back as a row, as any refused answer
   (J100), and the strip says that the answers were not sent and why. His
   answers stand, except where she says that the item changed, is gone,
   is answered already or takes no such answer (`item_changed`,
   `not_found`, `already_answered`, `not_answerable`). Where her refusal
   names a question (`error.args.question`), the form opens at that
-  question. A refusal as `malformed` that names none is a gateway that
+  question, and his answer there sends the form again at once, the
+  others as they stood; the form's row reads that question meanwhile
+  (`FormAnswers.next`), its buttons sending, until the form moves on
+  from it. A refusal as `malformed` that names none is a gateway that
   does not take the write, as after a rollback: the item is answered a
   step at a time for the rest of the session (the flow's
   `marks.stepwise`).
@@ -6409,7 +6430,11 @@ C8.30, CC-187), and takes all the answers in one write. The page's side
   send key sends it, by the path `keyboard`, where every question it
   answers is routine; on a form with a risky or protected question a key
   there does nothing, and the form is sent by his press on the screen
-  alone. Return submits nothing: from J221 to J255 a bare Return at the
+  alone. So it is with his words there: Return in their field or in the
+  Reply's sheet, and the sheet's send key, send a routine form by the
+  path `keyboard`, and on any other keep nothing, the field saying
+  `Press Send: no key sends a risky form.` (`answerWords`). A bare
+  Return submits nothing: from J221 to J255 a bare Return at the
   review submitted a routine form (the key map's `submits`,
   `reviewSubmits`), and that went with the review.
 - **Its row** has no button, no key and no swipe that answers one step
@@ -6467,11 +6492,12 @@ C8.30, CC-187), and takes all the answers in one write. The page's side
     otherwise, a row of what was stands inert where it stood and the new
     row is put at the list's end, so that the next step hera serves, an
     answer at the terminal among them, starts from her step there. The row
-    never changes an answer: he changes his answers on the form's screen.
+    changes no answer he gave but the one that hera's refusal named
+    (below): he changes his answers on the form's screen.
   - **Its last question sends the form** (J255, CC-228). From J251 to
     J255 the row read the page's review once each question had an answer,
     and offered its `Submit answers`. Now the buttons of the question
-    whose answer leaves none without one (`rowStep`'s `last`) carry
+    whose answer sends the form (`rowStep`'s `last`) carry
     `whole` beside `question`: a press keeps the option and is the form's
     one write at once, made as the same answer on the form's screen makes
     it, by the path `screen`, under the hold and the strip's one Undo,
@@ -6479,7 +6505,10 @@ C8.30, CC-187), and takes all the answers in one write. The page's side
     `src/core/app/session.ts`; `submitForm`, `RowWrites.send`), and opens
     nothing. They are drawn at the level of risk of that write. Once every
     question has an answer, as after the Undo, the row reads the last
-    question, whose press sends the form again. No swipe sends it.
+    question, whose press sends the form again (J258); or, while the form
+    stands at the question that hera's refusal of its write named, that
+    question, whose press sends it again with that answer in the place of
+    the one she refused. No swipe sends it.
   - **No answer by a double click** (J251). The next question's buttons
     come where the last one's stood, and on the last question they send
     the form (J255). A row whose form came to another step, whatever made
@@ -6564,6 +6593,13 @@ the question before the last, which sends nothing), and in a browser by
 every case of `e2e/form-whole.spec.ts` that sends the form, and by its
 double tap on the Next of the question before the last, followed by a tap
 on the last question's option 150 ms after Next, which takes no press.
+What the coordinator ruled on CC-228's review (2026-12-21), J258's last
+question once each has an answer and the question a refusal named, a
+risky form's keys and Return, the later click of a double click and his
+choice drawn pressed, is held by the cases named for them in
+`wholeForm.test.ts`, `formScreen.test.ts`, `formRows.test.ts`,
+`test/ui/form.test.ts`, `test/ui/item.test.ts` and
+`test/ui/returnSends.test.ts`.
 `e2e/form.spec.ts` keeps the form of the router's cards, which says no
 questions and is answered a step at a time.
 
