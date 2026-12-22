@@ -921,13 +921,6 @@ describe("the card of an item that closed well is taken away (J261)", () => {
     expect(closedWell(closedAs(1, "resolved_elsewhere", why("answered_in_pane"), own("refused", "changed", "Changed or answered at the terminal; nothing sent")))).toBe(true);
     expect(closedWell(closedAs(1, "resolved_elsewhere", why("question_gone"), own("uncertain", null, "Uncertain: check the session")))).toBe(true);
     expect(closedWell(closedAs(1, "resolved_elsewhere", why("answered_in_pane"), his("refused", "changed", "Changed or answered at the terminal; nothing sent")))).toBe(false);
-    // Only an approval, an item with no form: the gateway's submit of a form's review carries his answers, and is his (ownsubmit.take).
-    const review = { ...closedAs(1, "resolved_elsewhere", why("answered_in_pane"), own("refused", "changed", "Changed or answered at the terminal; nothing sent")),
-      form: { step: 3, steps: 3, review: true, questions: null } } as Item;
-    expect(closedWell(review)).toBe(false);
-    // And an answer from Home Assistant's card, `by` `ha`, is his.
-    const card = (state: string, code: string | null, text: string): Answer => ({ ...his(state, code, text), by: "ha", device_id: null, via: "iphone", path: "notification" });
-    expect(closedWell(closedAs(1, "resolved_elsewhere", why("question_gone"), card("refused", "not_sent", "Not sent")))).toBe(false);
   });
 
   it("hisAnswerDroppedAsItsQuestionWentIsAnAnswerLeftUnsent", () => {

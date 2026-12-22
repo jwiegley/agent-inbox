@@ -770,15 +770,13 @@ def left_unsent(item: dict) -> bool:
     elsewhere), and the router's executor keeps such a receipt where its own write comes after that close, unless R1
     recorded the answer. An answer refused before, from which the item came back to be answered at the terminal or
     elsewhere, was stamped at an earlier moment and is not this close's, so that it makes no later close a failure; nor
-    does a refusal that says his act was done another way, by him (`done_otherwise`), nor an approval that the
-    gateway gave by itself (`writer_of`, GATEWAY_DEVICE, of an item with no form), which is no answer of his; its
-    submit of a form's review carries his answers, and is his (`executors.ownsubmit.take`; CC-237). And his answer
-    dropped from its
+    does a refusal that says his act was done another way, by him (`done_otherwise`), nor an answer that the gateway
+    gave by itself (`writer_of`, GATEWAY_DEVICE), which is no answer of his (CC-237). And his answer dropped from its
     hold as its question ended (`dropped`, `resolved`), stamped when the drop was told, at or after the moment at
     which the close's read began, where the close is one of DROPPED_WITH (CC-237)."""
     receipt = (item["answer"] or {}).get("receipt") or {}
     at, reason = receipt.get("at"), item["reason"] or {}
-    if at is None or (writer_of(item["answer"] or {}) == GATEWAY_DEVICE and item.get("form") is None):
+    if at is None or writer_of(item["answer"] or {}) == GATEWAY_DEVICE:
         return False
     if receipt.get("state") == "dropped":  # C0.3's timestamps, of one width, compare as their times do
         return (receipt.get("code") == "resolved" and reason.get("code") in DROPPED_WITH
