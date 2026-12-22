@@ -156,6 +156,24 @@ def test_a_dialog_seen_gone_with_no_result_yet_is_sent_and_one_that_stands_is_un
     assert pane.keys == ["Enter"] and receipt(ctx)["state"] == "uncertain"
 
 
+def test_a_question_that_a_tap_found_answered_at_the_terminal_does_not_come_back_of_an_older_reading(tmp_path):
+    # CC-237: the reader reads another host's sessions every 30 s. John answers there, and then taps the item: his tap
+    # finds the call answered and closes the item, and the engine's next ticks still hold the reading from before.
+    ctx, pane, item = made(tmp_path, quest("q1"), ONE_KEYS, "one-open", far=True)
+    pane.at = None
+    pane.entries.append(ran("q1", "goal_questionnaire", ONE_ANSWERS.format(answer="Both stores")))
+    pane.save()
+    ctx.clock.advance(12)
+    answer(ctx, item, "2")
+    assert pane.keys == [] and state(ctx, ONE_ID) == ("resolved_elsewhere", None, "answered_in_pane")
+    for _ in range(3):
+        run(ctx.engine.tick())
+        assert state(ctx, ONE_ID) == ("resolved_elsewhere", None, "answered_in_pane")
+    read(ctx, True)
+    run(ctx.engine.tick())
+    assert state(ctx, ONE_ID)[0] == "resolved_elsewhere"
+
+
 def test_a_call_answered_at_the_terminal_meanwhile_takes_no_key(tmp_path):
     ctx, pane, item = made(tmp_path, quest("q1"), ONE_KEYS, "one-open")
     pane.at = None
@@ -420,6 +438,16 @@ def cut(answer, number, width=120):
 def test_an_answer_that_the_review_cut_to_the_panes_width_is_held_to_what_it_shows(shown, said, outcome):
     result = f"**Q:** a\nOptions: {LONG} / Remove them\n**A:** {said}\n\n---\n\n**Q:** b\n**A:** Both"
     assert nativegoalask.review_outcome((shown, "Both"), result, True) == (outcome, None)
+
+
+def test_a_context_that_holds_the_rule_between_two_questions_is_no_question_of_its_own():
+    # The result writes each question's context, and a blank line, `---` and a blank line between two questions
+    ruled = "**Q:** a\nFirst part.\n\n---\n\nSecond part.\nOptions: Keep / Remove\n**A:** Keep"
+    assert nativegoalask.quest_outcome("Keep", ruled, True) == (native._ANSWERED, None)
+    assert nativegoalask.quest_outcome("Remove", ruled, True)[0] == native._UNCERTAIN
+    both = ruled + "\n\n---\n\n**Q:** b\n**A:** Both"
+    assert nativegoalask.review_outcome(("Keep", "Both"), both, True) == (native._ANSWERED, None)
+    assert nativegoalask.quest_outcome("Both", both, True)[0] == native._UNCERTAIN         # two answers, not one
 
 
 def test_a_review_with_an_answer_wider_than_the_pane_is_submitted_and_recorded(tmp_path):

@@ -163,9 +163,10 @@ _NO_RECORD = ("no-directory", "no-file", "not-a-session-id", "no-destination", "
 ENDED = "pi_calls_ended"  # meta's key: the ids of the items of the calls whose session was seen halted, oldest first
 ENDED_MOST = 500  # and no more of them than this: the oldest are dropped
 
-# The closes that the call's item comes back from at registration, when a read shows its call pending: the card
-# that took its place has gone, and a read that said `none` wrongly, as where the directory's newest file was for a
-# moment another Pi process's while the box stood open, is followed by one that shows the same call pending again.
+# The closes that the call's item comes back from at registration, when a read later than the close shows its call
+# pending: the card that took its place has gone, and a read that said `none` wrongly, as where the directory's
+# newest file was for a moment another Pi process's while the box stood open, is followed by one that shows the same
+# call pending again.
 _BACK_FROM = ("superseded", "answered_in_pane")
 # The states of a call's item while John's answer to it is on its way (C8.15), kept for another try among them, and
 # once its tries have ended (C8.21): it is still the row of the session's box.
@@ -610,6 +611,8 @@ class NativeAsks:
                         continue
                     if stored["state"] != "resolved_elsewhere" or stored["reason"]["code"] not in _BACK_FROM:
                         continue
+                    if self._native[session_id][1] < parse_ts(stored["reason"]["at"]):
+                        continue  # read before that close: it may show the box that has since been answered (CC-237)
                     back = reopen(_merged(stored, item))
                     self._store({**back, "escapes": copy.deepcopy(item["escapes"])}, stored, snap.now)
                 else:

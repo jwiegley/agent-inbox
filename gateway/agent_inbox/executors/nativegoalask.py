@@ -130,7 +130,6 @@ ARROWS_MOST = 9  # the arrows of one answer at the most: an item's options are n
 SET, KEPT = "Task list set and confirmed.", "Task list kept unchanged."  # the tool's own word of each choice
 ANSWER = "**A:** "  # what the questionnaire's result writes before each answer
 BETWEEN = "\n\n---\n\n"  # and between two questions
-CUT = "\u2026"  # the end of a line of the review that is wider than the pane (its `questionnaire/render.ts`, `add`)
 # How long one answer's walk through a review's pages may go on before it stops between two of them (the module's
 # "One Confirm"): well under `native.SENDING_BOUND_S`, after which a settle would take the answer from it
 WALK_MOST_S = 120.0
@@ -243,27 +242,21 @@ def quest_outcome(label: str, result: str | None, closed: bool) -> tuple[str, st
     code: by the call's `result`, None for none yet, which must end with that option as the question's whole
     answer, and whether the dialog was seen gone, `closed`."""
     if result is not None:
-        return (_ANSWERED if BETWEEN not in result and result.endswith("\n" + ANSWER + label) else _UNCERTAIN), None
+        alone = result.count("\n" + ANSWER) == 1  # one question's: its context may hold a rule as BETWEEN's
+        return (_ANSWERED if alone and result.endswith("\n" + ANSWER + label) else _UNCERTAIN), None
     return (_ANSWERED, DONE) if closed else (_UNCERTAIN, None)
-
-
-def _gives(part: str, answer: str) -> bool:
-    """Whether `part`, a question's of the questionnaire's result, gives the `answer` that the review showed for it:
-    that answer whole, or, where the review cut its line to the pane's width (CUT), one that begins with what is
-    left of it. The result has every answer whole (CC-237)."""
-    if part.endswith("\n" + ANSWER + answer):
-        return True
-    return answer.endswith(CUT) and "\n" + ANSWER + answer.removesuffix(CUT) in part
 
 
 def review_outcome(answers: tuple[str, ...], result: str | None, closed: bool) -> tuple[str, str | None]:
     """What Enter on the review that showed `answers` came to: by the call's `result`, which must give each
-    question, in their order, the answer that the review showed for it (`_gives`), his own words without the
-    review's mark of them."""
+    question, in their order, the answer that the review showed for it, his own words without the review's mark of
+    them. The review cuts a line that is wider than the pane and ends it with an ellipsis, and the result has every
+    answer whole: such an answer is held to its beginning (`tasksbox._own`; CC-237)."""
     if result is not None:
-        parts = result.split(BETWEEN)
-        wanted = [answer.removeprefix(questbox.WROTE) for answer in answers]
-        said = len(parts) == len(wanted) and all(map(_gives, parts, wanted))
+        parts = [part for part in result.split(BETWEEN) if "\n" + ANSWER in part]  # a context may hold such a rule
+        shown = [questbox.squeezed(answer.removeprefix(questbox.WROTE)) for answer in answers]
+        given = [questbox.squeezed(part.rpartition("\n" + ANSWER)[2]) for part in parts]
+        said = len(given) == len(shown) and all(map(tasksbox._own, shown, given))
         return (_ANSWERED if said else _UNCERTAIN), None
     return (_ANSWERED, DONE) if closed else (_UNCERTAIN, None)
 
