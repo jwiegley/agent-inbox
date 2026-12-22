@@ -2481,6 +2481,57 @@ describe("a quick reply refused once he has left its chat (CC-236)", () => {
     }
   });
 
+  // He may open the chat again before the session lets the model go: his words stand in its composer once, a personal chat's and a Positron one's.
+  it("hisWordsStandOnceWhereHeComesBackToTheChatAtOnce", async () => {
+    for (const positron of [false, true]) {
+      const b = await following(), chat = item("chat-handover", { positron, seq: 1013 });
+      b.f.on("GET", wholeOf(ARCHIVE), { status: 200, json: { item: chat } });
+      b.f.on("GET", chatOf(ARCHIVE), chatPage(rawMessagesOf(ARCHIVE)));
+      await b.session.changed(page([positron ? withheldForm(chat) : chat]));
+      const model = await settled(b, b.session.stored(ARCHIVE)!);
+      await refusedOnceHeLeft(b, model, CONTROL);
+      const again = await opened(b, b.session.stored(ARCHIVE)!);
+      expect([again === model, view(again).draft, view(again).line], String(positron)).toEqual([true, REPLY, NOT_SENT]);
+    }
+  });
+
+  // What the page asks of no one goes as it did: a reply that hera reads as a command goes again at once as one, and nothing is said of it.
+  it("aReplySheAsksToHaveAsACommandGoesAsOneThoughHeHasLeft", async () => {
+    const b = await following();
+    b.f.on("GET", chatOf(TALK), fixturePage());
+    const model = await settled(b, sample(TALK));
+    const asks = gate(b.f, "POST", chatOf(TALK), refuses(422, "confirm_command", "Send as a command?"));
+    const sending = model.sendOwnReply(REPLY, tapOn(model));
+    await until(() => sentTo(b.f, "POST", chatOf(TALK)).length === 1);
+    b.session.closeChat(TALK);
+    b.f.on("POST", chatOf(TALK), accepted(H, "message", TALK));
+    asks.open();
+    await sending;
+    await settle();
+    expect(bodiesTo(b.f, chatOf(TALK)).map((body) => [body.text, body.as_command])).toEqual([[REPLY, false], [REPLY, true]]);
+    expect(b.session.flow.strip.get()).toMatchObject({ text: "Message to ingest-worker-3 \u00B7 Undo", undoable: true, holdId: H });
+  });
+
+  // A text he typed in the composer stands there still, and in the chat's stored draft: the strip says nothing of it, as before, and what hera asks
+  // of it is asked where he comes back to the chat before the model goes.
+  it("aTextOfTheComposersIsTheChatsDraftStillAndIsNotSaid", async () => {
+    const b = await following();
+    b.f.on("GET", chatOf(TALK), fixturePage());
+    const model = await settled(b, sample(TALK));
+    model.typed("Skip lane seven.");
+    const held = gate(b.f, "POST", chatOf(TALK), CONTROL);
+    const sending = model.send(tapOn(model));
+    await until(() => sentTo(b.f, "POST", chatOf(TALK)).length === 1);
+    b.session.closeChat(TALK);
+    held.open();
+    await sending;
+    await settle();
+    expect([b.session.flow.strip.get(), view(model).prompt]).toEqual([null, { type: "control", name: "close", effect: "close the topic +nix-config" }]);
+    await b.session.changed(change());
+    expect(b.session.chatModel(TALK)).toBeNull();
+    expect(view(await opened(b, sample(TALK))).draft).toBe("Skip lane seven.");
+  });
+
   // A personal chat's call that got no answer waits in the outbox, as on the screen, and the strip says nothing of it: it goes again by itself.
   it("aCallThatGotNoAnswerWaitsInTheOutboxAsOnTheScreen", async () => {
     const b = await following();

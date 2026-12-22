@@ -35,12 +35,13 @@ export function DirectContext({ direct, ask }: { direct: Direct; ask: string | n
 // Cancel and Send, and nothing else, no option to tick and no Review. Send
 // sends his words alone, at once, under the hold and its Undo (the screen
 // model's `sendCustom`); Cancel brings the answer bar back and sends
-// nothing (`cancelOpened`; the second round of CC-226). `text` is the
-// screen's own, and `valid` whether the question takes it. Return in the
-// field sends, as in the Reply's sheet (returnSends.ts; John's J115), and
-// Shift-Return makes a line break; on a risky question no key sends
-// (S6.7), and Return does nothing (CC-236). A function of its props that
-// calls no hook.
+// nothing (`cancelOpened`; the second round of CC-226). `text` is his words
+// as he typed them, which the screen's model keeps and gives (`entered`;
+// CC-236), and `valid` whether the question takes them. Return in the field
+// sends, as in the Reply's sheet (returnSends.ts; John's J115), and
+// Shift-Return makes a line break; on a risky question no key sends (S6.7),
+// and Return does nothing (CC-236). A function of its props that calls no
+// hook.
 export function DirectText({ text, limit, valid, busy, risk, onInput, onSend, onCancel }: {
   text: string; limit: number; valid: boolean; busy: Busy; risk: string;
   onInput: (text: string) => void; onSend: () => void; onCancel: () => void;
@@ -77,8 +78,9 @@ export function DirectText({ text, limit, valid, busy, risk, onInput, onSend, on
 // even want a "Review" button on any of these multi-question forms. Click
 // Send should send, never ask me whether I want to submit the questions I
 // just selected."). A version that hera serves under another digest is the
-// bar's `changed`, under which the editor is not drawn: the answers chosen
-// on the version before go with it. Where the editor stands in the answer
+// bar's `changed`, under which the editor is not drawn; and what he had
+// entered is his again on the new one under the same opening at the same
+// level of risk alone (`entered`). Where the editor stands in the answer
 // bar's place for a choice and its note (`Answer with a note`), `onCancel`
 // is given, and its Cancel brings the bar back and sends nothing.
 export function DirectQuestions({ direct, shown, answers: entered, busy, risk, submit, holdMs, onAnswers, onCancel }: {

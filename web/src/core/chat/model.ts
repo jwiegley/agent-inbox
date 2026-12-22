@@ -1580,7 +1580,8 @@ export class ChatModel {
   // Where he has left the chat meanwhile, so that no screen draws the model,
   // nothing is asked, and no line set, that he would never see: a word the
   // composer never held, his own quick reply or a chip's, stays with him as
-  // `stays` says. A text of the composer's stands in the chat's draft still.
+  // `stays` says. A text of the composer's is taken as ever: a personal
+  // chat's stands in its stored draft still.
   #refused(message: Outgoing, refusal: Refusal, status: number): Outgoing | null {
     this.#deps.standing?.note(refusal, status, this.#chat.chat?.route ?? null);
     if (!bindsNothing(refusal, status)) this.#keepText(message);

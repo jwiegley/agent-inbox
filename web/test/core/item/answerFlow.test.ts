@@ -3978,6 +3978,18 @@ describe("a question of Pi's question bridge, answered from its row", () => {
     expect(asked()).toEqual(["GET " + wholeOf(BRIDGE_ID)]);
   });
 
+  // The copy read whole stands for the row's in all that follows the tap: a routine one whose call got no answer waits in the outbox, bound to the
+  // digest of that copy. The row's own has none, and the outbox would not take it.
+  it("aTapWhoseCallGotNoAnswerWaitsInTheOutboxUnderTheCopyReadWhole", async () => {
+    const whole = bridgeItem(WARDEN), row: Item = { ...whole, context: null };
+    whole.display_digest = row.display_digest = (await digestOfItem(whole))!;
+    delete row.direct;
+    w.f.on("GET", wholeOf(BRIDGE_ID), json(whole));
+    w.f.on("POST", BRIDGE_ANSWER, { fail: true });
+    expect(await w.flow.answer(new ItemCopies().show(row), "1", null, "screen")).toEqual({ type: "queued" });
+    expect((await w.outbox.all()).map((entry) => [entry.target, entry.key, entry.digest])).toEqual([[BRIDGE_ID, "1", whole.display_digest]]);
+  });
+
   // CC-236. A tap on the row while the page is on its way to hera (app/arrival.ts) waits for the arrival as any other question's tap does,
   // and the item is read whole inside that wait: the row is marked from the press, his Undo ends the wait and the read with it, and the tap is
   // taken in the turn the wait ends. Until then the read refused at once with the Offline line, and the tap was lost.
@@ -4064,6 +4076,16 @@ describe("a question of Pi's question bridge, answered from its row", () => {
         await settle();
         expect([asked(), w.flow.strip.get(), sending(w), returned()], String(heard)).toEqual([[], null, [], []]);
       }
+      // And so where his Undo comes as the page arrives, hera heard already and the wait not over yet.
+      await onItsWay();
+      const { whole, row } = await served();
+      w.f.on("GET", wholeOf(BRIDGE_ID), json(whole));
+      const answering = tap(row);
+      arrive(true);
+      expect(await w.flow.undo()).toEqual({ type: "undone" });
+      expect(await answering).toEqual({ type: "refused", line: "Sending 1" });
+      await settle();
+      expect([asked(), w.flow.strip.get(), sending(w), returned()]).toEqual([[], null, [], []]);
     });
 
     // And so while the question is read: what the read brings, hera's refusal of it among it, is of a tap that is over.

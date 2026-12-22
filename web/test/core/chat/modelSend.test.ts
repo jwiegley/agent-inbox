@@ -4855,4 +4855,21 @@ describe("his own quick replies go at once (J253)", () => {
     expect(flow.strip.get()).toMatchObject({ text: TO_ARCHIVE, undoable: true, holdId: H });
     expect(asked).toEqual([]);
   });
+
+  // CC-236. The refusal of a reply whose chat he has left (session.test.ts, "a quick reply refused once he has left its chat") comes of a chat that
+  // turned Positron with the call out, before anyone told the model so: it is no composer for the words, as at an Undo, and the flow keeps them, in
+  // memory, for the chat's next one. No store holds them.
+  it("aReplyRefusedOnceItsChatTurnedPositronUnseenIsTheFlowsToKeep", async () => {
+    const { model } = await settledChat();
+    const refusal = gate("POST", POST, refuses(409, "chat_closed", "Chat closed: open it again."));
+    const sending = model.sendOwnReply("Noted, go on.", tap(model));
+    await posted(1);
+    model.undrawn();
+    snapshots.set(CHAT, withheldForm(item("chat-handover", { positron: true, rev: 2 })));
+    refusal.open();
+    expect(await sending).toBe(false);
+    await settle();
+    expect([view(model).draft, flow.takeTextsBack(CHAT), await recordsOf("drafts")]).toEqual(["", [{ text: "Noted, go on.", id: M }], []]);
+    expect(flow.strip.get()?.text).toMatch(/^Not sent \u00B7 message \u00B7 .+ \u00B7 Chat closed: open it again\.$/);
+  });
 });

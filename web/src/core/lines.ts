@@ -861,6 +861,9 @@ export function answerRefused(said: string, title: string, line: string): string
   return said + " \u00B7 " + title + " \u00B7 " + line;
 }
 
+// Own (CC-236). What a chat's message is named by where the strip says that it did not go, in the place of an answer's option (`answerNotSent`).
+export const chatMessage = "message";
+
 // Own. Why, for an answer whose call got no reply and which hera, heard a minute on, never took: where its question stands in the list again,
 // and where it has left meanwhile.
 export const neverReachedHera = "it did not reach hera";
@@ -1043,9 +1046,6 @@ export const answerWithANote = "Answer with a note";
 // delivered. And what a question that came back says he had answered, in the place of `Your answer: {key}`; and, since
 // J255, the line over the list of what a form holds answered of its other questions, under the question its screen asks.
 export const formAnswers = "answers";
-
-// Own (CC-236). What a chat's message is named by where the strip says that it did not go, in the place of an answer's option (`answerNotSent`).
-export const chatMessage = "message";
 export const yourAnswers = "Your answers";
 
 // J221, CC-188. A question in the list of what a form holds answered (until J255 the review's list), under its number, as
