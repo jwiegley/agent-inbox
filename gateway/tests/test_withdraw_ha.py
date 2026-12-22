@@ -139,6 +139,21 @@ def test_a_close_that_left_his_own_answer_unsent_sends_the_receipts_line_then_th
     assert len(posts) == 3                                                  # once
 
 
+def test_the_gateways_own_answer_left_unsent_by_a_close_at_the_terminal_says_nothing_of_his(tmp_path):
+    # CC-237: he answered at the terminal, and Auto-approve took the question before the reader saw it, found the
+    # call gone and closed it `Answered at the terminal`, with a refused receipt on the gateway's OWN answer
+    # (`by` `policy`). That is no answer of his left unsent: the clear alone, as for any close that went well.
+    ctx, posts = ha_ctx(tmp_path)
+    step = partial(ha_step, ctx)
+    item = notified(ctx); ctx.clock.t = CTX_NOW + 50
+    own = holding(item, new_receipt("refused", "changed", "Changed or answered at the terminal; nothing sent",
+                                    ctx.clock.now()))
+    own["answer"].update(by="policy", device_id=None, path=None)
+    ends(ctx, own, "resolved_elsewhere", "answered_in_pane", variant=0)
+    step(); step(30); step(3600)
+    assert [(p["op"], p["tag"]) for p in posts[1:]] == [("clear", item["tag"])]
+
+
 def test_an_answer_from_the_card_itself_left_unsent_is_said_by_its_outcomes_line_alone(tmp_path):
     # CC-232's third round: the outcome of the card's own answer has its line (`say_outcomes`), so the withdrawal of
     # the close that left it unsent sends the clear alone (`withdrawal_says`), and the phone is told once; an answer

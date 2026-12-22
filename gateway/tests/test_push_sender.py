@@ -28,6 +28,7 @@ from agent_inbox.notify.compose import encode
 from agent_inbox.notify.pushcall import Answer
 from agent_inbox.pairing import revoke_device
 from agent_inbox.readers.catalog import HostState
+from agent_inbox.receipts import new_receipt
 from agent_inbox.readers.routerstore import RouterRow
 from agent_inbox.readers.run import RunResult
 from agent_inbox.store import get_item, meta_get, notification, open_items, put_item, set_notified, txn
@@ -982,6 +983,26 @@ def test_a_close_that_failed_is_still_sent_its_line_which_no_push_names_stale(tm
     other = poll(ctx, item_id="qna:aaaaaaaaaaaa")
     ha_due(ctx)
     assert pushes(ctx)[-1][1]["tag"] == other["tag"] and pushes(ctx)[-1][1]["stale"] == []   # the line stands
+
+
+def test_a_close_at_the_terminal_that_left_the_gateways_own_answer_unsent_went_well_and_is_named_stale(tmp_path):
+    # CC-237: Auto-approve's own answer (`by` `policy`), refused as its question went in the close that the terminal's
+    # answer made, is no answer of his left unsent: no line, and the next push names the card stale.
+    ctx, posts, (mac,) = push_ctx(tmp_path)
+    item = poll(ctx)
+    ha_due(ctx)
+    own = {"answer_id": "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", "by": "policy", "device_id": None, "via": None,
+           "path": None, "choice": "1", "condition": None, "text": None, "given_at": ts(CTX_NOW), "hold_id": None,
+           "due_at": None, "decision": None,
+           "receipt": new_receipt("refused", "changed", "Changed or answered at the terminal; nothing sent",
+                                  ctx.clock.now())}
+    with txn(ctx.db):
+        out = close({**get_item(ctx.db, item["id"]), "answer": own}, "resolved_elsewhere", "answered_in_pane",
+                    ctx.clock.now(), ctx.cfg.tz, variant=0)
+        put_item(ctx.db, out, ctx.clock.now(), ctx.tag_key)
+    ha_step(ctx, 1); ha_step(ctx, 30)
+    assert len(pushes(ctx)) == 1 and posts == []
+    assert ctx.notifier.push._stale(mac, "0" * 16) == [item["tag"]]
 
 
 def test_stale_names_the_devices_own_cards_of_closes_that_went_well_newest_first_and_nothing_else(tmp_path):

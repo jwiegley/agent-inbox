@@ -914,6 +914,15 @@ describe("the card of an item that closed well is taken away (J261)", () => {
     for (const state of ["sending", "held", "awaiting_confirmation", "undelivered"]) expect(closedWell(closedAs(1, state, null)), state).toBe(false);
   });
 
+  it("anAnswerOfTheGatewaysOwnLeftUnsentIsNoAnswerOfHis", () => {
+    // CC-237: he answered at the terminal, and Auto-approve, taking the question before the reader saw it, found the call gone: the
+    // close, Answered at the terminal, refused the gateway's own answer (`by` `policy`), which is none of his. hera's judgment too.
+    const own = (state: string, code: string | null, text: string): Answer => ({ ...his(state, code, text), by: "policy", device_id: null, path: null });
+    expect(closedWell(closedAs(1, "resolved_elsewhere", why("answered_in_pane"), own("refused", "changed", "Changed or answered at the terminal; nothing sent")))).toBe(true);
+    expect(closedWell(closedAs(1, "resolved_elsewhere", why("question_gone"), own("uncertain", null, "Uncertain: check the session")))).toBe(true);
+    expect(closedWell(closedAs(1, "resolved_elsewhere", why("answered_in_pane"), his("refused", "changed", "Changed or answered at the terminal; nothing sent")))).toBe(false);
+  });
+
   // The words of the confirmed end are hera's own: her receipt's line of `review_finished` with REVIEW_FINISHED's `confirmed`.
   it("theWordsOfAReviewConfirmedAtTheTerminalAreHerasOwn", () => {
     const vocabulary = readText(repoRoot + "/gateway/agent_inbox/vocab.py");

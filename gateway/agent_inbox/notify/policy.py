@@ -55,7 +55,7 @@ from agent_inbox.notify import nonces
 from agent_inbox.notify.compose import carries_nonce, compose_summary, line_or_not_sent, replacement_text
 from agent_inbox.notify.sender import drop_queue
 from agent_inbox.readers import catalog
-from agent_inbox.receipts import HA_DEVICE, writer_of
+from agent_inbox.receipts import GATEWAY_DEVICE, HA_DEVICE, writer_of
 from agent_inbox.store import get_item, meta_get, meta_set, notification, set_notified, txn
 from agent_inbox.vocab import RECEIPTS, REVIEW_FINISHED
 
@@ -766,11 +766,12 @@ def left_unsent(item: dict) -> bool:
     elsewhere), and the router's executor keeps such a receipt where its own write comes after that close, unless R1
     recorded the answer. An answer refused before, from which the item came back to be answered at the terminal or
     elsewhere, was stamped at an earlier moment and is not this close's, so that it makes no later close a failure; nor
-    does a refusal that says his act was done another way, by him (`done_otherwise`)."""
+    does a refusal that says his act was done another way, by him (`done_otherwise`), nor an answer that the gateway
+    gave by itself (`writer_of`, GATEWAY_DEVICE), which is no answer of his (CC-237)."""
     receipt = (item["answer"] or {}).get("receipt") or {}
     at = receipt.get("at")
     return (receipt.get("state") in UNSENT and not done_otherwise(receipt) and at is not None
-            and at == (item["reason"] or {}).get("at"))
+            and at == (item["reason"] or {}).get("at") and writer_of(item["answer"] or {}) != GATEWAY_DEVICE)
 
 
 def done_otherwise(receipt: dict) -> bool:
