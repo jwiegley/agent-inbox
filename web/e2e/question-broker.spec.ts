@@ -493,3 +493,70 @@ test("Pi broker: Return sends the box of his words, and after his Undo the box s
     fixture("stop");
   }
 });
+
+// CC-236: a tap on a Pi poll's row while the page is only on its way to hera, its first sync held back as a phone's
+// network holds it, waits for the arrival and is sent, as any other question's tap is (app/arrival.ts). The row's copy
+// lacks the bridge's block, so the item is read whole first; until CC-236 that read refused at once with `Offline:
+// answer it when hera is reachable.`, and the tap was lost.
+test("Pi broker: a tap on a Pi poll's row while the page arrives waits and is sent", async ({ fresh, guard }, info) => {
+  test.skip(!readEnv().fleet || !process.env.AGENT_INBOX_ASK_LIVE_EXT, "requires fixture fleet and managed Pi package");
+  test.setTimeout(150_000);
+  const phone = info.project.name.endsWith("-phone");
+  const { page, seen } = await atTheStream(fresh, "broker");
+  try {
+    const before = await listedIds(page);
+    fixture("single");
+    const row = await newRowOf(page, "Pick a sample", before);
+    const id = String(await row.getAttribute("data-item"));
+    await expect.poll(() => rowButtons(row), { timeout: ROW_WAIT_MS }).toEqual([["Alpha", "btn", "answer:1"], ["Beta", "btn", "answer:2"]]);
+    // A new document whose first sync is held back 2.5 s: the row is drawn from the cache, and the page is not live yet.
+    let holding = true;
+    await page.route("**/v1/sync*", async (route) => {
+      if (holding) await new Promise<void>((resolve) => setTimeout(resolve, 2_500));
+      await route.continue();
+    });
+    await page.reload({ waitUntil: "domcontentloaded" });
+    const again = page.locator('[data-testid="row"][data-item="' + id + '"]');
+    const beta = again.getByTestId("row-options").locator('[data-action="answer:2"]');
+    await expect(beta).toBeVisible({ timeout: ROW_WAIT_MS });
+    await expect(page.getByTestId("freshness"), "the page is on its way still").not.toHaveAttribute("data-state", "live");
+    await page.waitForTimeout(400);
+    await press(beta, phone);
+    holding = false;
+    await expect(page.getByTestId("strip-line"), "no Offline line").not.toHaveText(/^Offline/);
+    await expect.poll(() => answersTaken(seen), { timeout: WRITE_WAIT_MS }).toEqual([202]);
+    await expect.poll(() => fixture("result"), { timeout: RESULT_WAIT_MS, intervals: [2000] }).toContain("User answered: Beta");
+    oneOptionSent(seen, "2");
+    expect(guard.violations).toEqual([]);
+  } finally {
+    fixture("stop");
+  }
+});
+
+// CC-236: over the session's chat, the pinned panel of a Pi question offers its options and no Submit custom response,
+// Answer with a note or Skip this question, none of which a pinned panel answers: they are its own screen's, as a
+// steward's More is. Until CC-236 they were drawn there, and did nothing.
+test("Pi broker: a Pi question pinned over its session's chat draws no control that does nothing there", async ({ fresh, guard }) => {
+  test.skip(!readEnv().fleet || !process.env.AGENT_INBOX_ASK_LIVE_EXT, "requires fixture fleet and managed Pi package");
+  test.setTimeout(150_000);
+  const { page } = await atTheStream(fresh, "broker");
+  try {
+    const before = await listedIds(page);
+    fixture("freeform");
+    const row = await newRowOf(page, "Pick a sample", before);
+    const id = String(await row.getAttribute("data-item"));
+    await row.getByTestId("row-open").click({ position: ROW_START });
+    const item = page.getByTestId("item");
+    await expect(item).toHaveAttribute("data-item", id, { timeout: ROW_WAIT_MS });
+    await expect(page.getByTestId("custom-response"), "its own screen offers it").toBeVisible({ timeout: ROW_WAIT_MS });
+    await page.getByTestId("item-menu").click();
+    await page.getByTestId("menu-chat").click();
+    const pinned = page.locator('[data-testid="pinned"][data-item="' + id + '"]');
+    await expect(pinned).toBeVisible({ timeout: WRITE_WAIT_MS });
+    await expect(pinned.getByTestId("option")).toHaveCount(2);
+    for (const dead of ["custom-response", "answer-with-note", "skip-answer"]) await expect(pinned.getByTestId(dead), dead).toHaveCount(0);
+    expect(guard.violations).toEqual([]);
+  } finally {
+    fixture("stop");
+  }
+});

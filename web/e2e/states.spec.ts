@@ -894,6 +894,52 @@ test("anUnreachableHostsItemSaysHerasLineForItsAnswersWhichComeStillAndWaitWhenT
   expect(itemWrites(seen), "nothing was written to an item that hera does not hold").toEqual([]);
 });
 
+// CC-236: he answers one question and then the next within seconds; the first then settles as refused while the
+// second's Undo has the strip. Until CC-236 the first one's line was skipped and never shown. It waits behind that Undo
+// and is said once the strip is free, naming the answer and its session, standing, with the control that opens its
+// item. hera holds neither item: both answers' calls are answered here, the second with a hold of 3 s, the first, held
+// back until the second's Undo stands, with hera's replay of an answer she refused.
+test("anAnswerRefusedWhileANewerAnswersUndoStandsIsSaidOnceTheStripIsFree", async ({ fresh, guard }) => {
+  const page = await paired(fresh, "behind-undo");
+  const second = sample("c17-poll", { id: SECOND.id, tag: SECOND.tag, native: { ...objectOf(sample("c17-poll")["native"]), router_id: SECOND.router } });
+  await join(page, [await digested(sample("c17-poll")), await digested(second)]);
+  const why = "Refused: the fixture's session moved on";
+  let release: () => void = () => undefined;
+  const firstHeld = new Promise<void>((resolve) => { release = resolve; });
+  await page.route((url) => url.pathname.endsWith("/answer"), async (route) => {
+    const target = decodeURIComponent(new URL(route.request().url()).pathname).split("/")[3] ?? "";
+    const body = objectOf(JSON.parse(route.request().postData() ?? "{}"));
+    const at = new Date().toISOString();
+    const reply = target === POLL
+      ? { hold_id: "6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a51", due_at: null, op: "answer", target, answer_id: body["answer_id"], message_id: null, replayed: true,
+        receipt: { state: "refused", code: "fixture", text: why, at } }
+      : { hold_id: "6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a52", due_at: new Date(Date.now() + 3_000).toISOString(), op: "answer", target, answer_id: body["answer_id"],
+        message_id: null, replayed: false, receipt: null };
+    if (target === POLL) await firstHeld;
+    await route.fulfill({ status: 202, contentType: "application/json", body: JSON.stringify(reply) });
+  });
+  await openStream(page);
+  await expect(rowOf(page, POLL)).toBeVisible({ timeout: ROW_WAIT_MS });
+  await expect(rowOf(page, SECOND.id)).toBeVisible({ timeout: ROW_WAIT_MS });
+  await page.waitForTimeout(HAND_MS);
+  await rowButton(rowOf(page, POLL), "answer:1").click();
+  await expect(rowOf(page, POLL)).toHaveCount(0);
+  await page.waitForTimeout(HAND_MS);
+  await rowButton(rowOf(page, SECOND.id), "answer:2").click();
+  const line = page.getByTestId("strip-line"), undo = page.getByTestId("strip-undo");
+  await expect(undo).toBeVisible();
+  await expect(line).toHaveText(/^Answered /);
+  const newer = await line.textContent();
+  release();
+  // The second answer's Undo keeps the strip while it stands; the first one's line comes after it, and stays.
+  await page.waitForTimeout(500);
+  await expect(line).toHaveText(String(newer));
+  await expect(line).toHaveText(new RegExp("^Not sent \u00B7 .+ \u00B7 " + why.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "$"), { timeout: ROW_WAIT_MS });
+  await expect(page.getByTestId("strip-open")).toBeVisible();
+  await expect(rowOf(page, POLL), "its row is back, Not sent").toBeVisible({ timeout: ROW_WAIT_MS });
+  expect(guard.violations).toEqual([]);
+});
+
 // An answer that settled uncertain or not applied, on an item that is in the stream still (the audit of 2026-12-04).
 // Its screen's bar was the one line, hera's reason, with no control: nothing told him what he could do about it.
 // Under the line it now has the two things he can do, for an item a session asks: that session's Terminal view,
