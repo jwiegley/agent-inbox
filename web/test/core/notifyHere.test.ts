@@ -921,6 +921,9 @@ describe("the card of an item that closed well is taken away (J261)", () => {
     expect(closedWell(closedAs(1, "resolved_elsewhere", why("answered_in_pane"), own("refused", "changed", "Changed or answered at the terminal; nothing sent")))).toBe(true);
     expect(closedWell(closedAs(1, "resolved_elsewhere", why("question_gone"), own("uncertain", null, "Uncertain: check the session")))).toBe(true);
     expect(closedWell(closedAs(1, "resolved_elsewhere", why("answered_in_pane"), his("refused", "changed", "Changed or answered at the terminal; nothing sent")))).toBe(false);
+    // And an answer from Home Assistant's card, `by` `ha`, is his.
+    const card = (state: string, code: string | null, text: string): Answer => ({ ...his(state, code, text), by: "ha", device_id: null, via: "iphone", path: "notification" });
+    expect(closedWell(closedAs(1, "resolved_elsewhere", why("question_gone"), card("refused", "not_sent", "Not sent")))).toBe(false);
   });
 
   it("hisAnswerDroppedAsItsQuestionWentIsAnAnswerLeftUnsent", () => {
