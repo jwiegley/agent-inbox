@@ -485,12 +485,15 @@ def test_a_question_that_the_bridge_never_opens_comes_one_read_later(tmp_path, t
                                                        "the call behind another, the enrollment in the tail"])
 def test_a_host_that_takes_no_bridge_question_shows_a_call_at_its_first_sight(tmp_path, behind):
     """No hold where the host takes no bridge questions: the call's own item comes at the first read, as ever; and
-    so where it waits behind another call of its message and the record's tail holds the bridge's enrollment."""
+    so where it waits behind another call of its message and the record's tail holds the bridge's enrollment, at the
+    first read after that call has its result: before it, the call's tool has not begun (CC-237)."""
     ctx, record = made(tmp_path)
     ctx.question_hosts = frozenset()
     record.begun(tail=behind)
     if behind:
         record.add(before_the_question(ENTRY, CHECK, "bash", {"command": "make check"}))
+        assert round_(ctx) == NONE and stands(ctx, OWN) is None
+        record.add(result(CHECK, "bash", "checked"))
     else:
         record.asked()
     first = round_(ctx)
@@ -518,7 +521,7 @@ def test_a_question_behind_another_call_of_its_message_is_held_until_that_call_h
     record.done()
     record.add(before_the_question(ENTRY, CHECK, "bash", {"command": "make check"}))
     running = [read(ctx) for _ in range(3)]
-    assert all((reading.state, reading.cause) == ("unknown", AWAITING_BROKER) for reading in running)
+    assert all(reading == NONE and [one[0] for one in reading.waiting] == [CHECK] for reading in running), running
     assert stands(ctx, OWN) is None and SID not in ctx.pinative._unopened
     record.add(result(CHECK, "bash", "checked"))  # the question's tool begins, its opening not yet written
     begun = read(ctx)
@@ -530,28 +533,30 @@ def test_a_question_behind_another_call_of_its_message_is_held_until_that_call_h
 
 
 def test_a_question_behind_a_long_command_is_no_unreadable_record_for_health(tmp_path):
-    """A question that waits 400 s behind a command of its own message is read at each round, and held there
-    (`awaiting-broker`): its record was read, so the session is none of Health's unread sessions (CC-237)."""
+    """A question that waits 400 s behind a command of its own message is read at each round, the command alone
+    waiting: its record was read, so the session is none of Health's unread sessions; and a call held for the bridge
+    (`awaiting-broker`) is held after a read of its record, and is none of them either however long (CC-237)."""
     ctx, record = made(tmp_path)
     record.begun("hera", True)
     record.add(before_the_question(ENTRY, CHECK, "bash", {"command": "make check"}))
     for _ in range(40):
-        reading = round_(ctx)
-        assert (reading.state, reading.cause) == ("unknown", AWAITING_BROKER)
-        assert ctx.pinative.unread_sessions(ctx.clock.now()) == []
+        assert round_(ctx) == NONE and ctx.pinative.unread_sessions(ctx.clock.now()) == []
+    ctx.pinative._readings[SID] = pinative.unknown(AWAITING_BROKER)
+    ctx.pinative._note_unread([PI])
+    assert ctx.pinative.unread_sessions(ctx.clock.now() + 400) == []
 
 
 def test_pi_wardens_question_of_a_held_call_with_a_question_behind_it_is_the_bridges(tmp_path):
     """A message with a bash call that pi-warden holds and then a question, the record's tail holding the bridge's
-    enrollment. Before pi-warden's opening the question is held, behind the held call as behind any other; the
-    opening then makes the reading pi-warden's question (`questionbridge.markers`), the question still behind it
-    (`Reading.behind`), and the bridge's item of pi-warden's question comes at once: the hold is of a call with no
-    opening, never of an opening's question. The question behind has no item while the held call waits."""
+    enrollment. Before pi-warden's opening the question is no question, behind the held call as behind any other
+    (CC-237); the opening then makes the reading pi-warden's question (`questionbridge.markers`), and the bridge's
+    item of pi-warden's question comes at once: the hold is of a call with no opening, never of an opening's
+    question. The question behind has no item while the held call waits."""
     ctx, record = made(tmp_path)
     record.begun(tail=True)
     record.add(before_the_question("lock1", HELD, "bash", LOCK))
     held = round_(ctx)
-    assert (held.state, held.cause) == ("unknown", AWAITING_BROKER)
+    assert held == NONE and [one[0] for one in held.waiting] == [HELD]
     record.opened(WARDEN_BOUND, WARDEN_SPEC)
     rounds = [round_(ctx) for _ in range(3)]
     assert [(reading.state, getattr(reading.asked, "call_id", None)) for reading in rounds] == [

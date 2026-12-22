@@ -25,7 +25,8 @@ from tests.selectpanes import SelectPane
 from tests.test_native_answer import Catalog, answer, receipt
 from tests.test_piasks import PI, SID
 from tests.test_redelivery import turn
-from tests.wardenboxes import WardenPane
+from tests.test_pinative import ask
+from tests.wardenboxes import WardenPane, call, calling
 
 CLIO = dataclasses.replace(PI, host="clio", remote="clio")
 CODEX = dataclasses.replace(PI, tool="codex", title="codex-work")
@@ -44,9 +45,10 @@ pytestmark = pytest.mark.usefixtures("no_waits")
 class Stand:
     """A session of `kind` whose dialog the real reader has made an item of, its pane and its record scripted: on
     this host, or on another where `far`, the pane made with `pane`. `ha` gives the context a notifier
-    (`tests.helpers.ha_ctx`)."""
+    (`tests.helpers.ha_ctx`); `then`, a call that the dialog's own call's message makes after it; and `bridge`,
+    hera and clio taking bridge questions."""
 
-    def __init__(self, tmp_path, kind, far=False, ha=False, **pane):
+    def __init__(self, tmp_path, kind, far=False, ha=False, then=None, bridge=False, **pane):
         self.kind, self.far = kind, far
         if ha:
             self.ctx, self.posts = ha_ctx(tmp_path / "state", "prod")
@@ -58,10 +60,16 @@ class Stand:
             self.pane = ApprovalPane(tmp_path / "codex", ("call_a", TOUCH), **pane)
         else:
             self.root, self.session = root, CLIO if far else PI
-            self.pane = {"warden": lambda: WardenPane(root, far=far, **pane),
+            self.pane = {"warden": lambda: WardenPane(root, call(), *([then] if then else []), far=far, held=["c1"],
+                                                      **pane),
                          "quest": lambda: GoalPane(root, quest("q1"), ONE_KEYS, "one-open", far=far),
                          "tasks": lambda: GoalPane(root, tasks("s1"), TASKS_KEYS, "tasks-open", far=far, draft=False),
                          "select": lambda: SelectPane(root, far=far)}[kind]()
+        if then is not None and kind == "select":
+            self.pane.entries[-1] = calling(self.pane.blocks[0], then)
+            self.pane.save()
+        if bridge:
+            ctx.question_hosts = ctx.warden_question_hosts = frozenset({"hera", "clio"})
         ctx.catalog = Catalog(self.session)
         ctx.run_text, ctx.run = self.pane.local, self.pane.remote
         ctx.sources = FakeSources(now=CTX_NOW, sessions={SID: self.session}, hosts=ctx.catalog.hosts(), stewards={})
@@ -217,3 +225,17 @@ def test_his_answer_kept_for_another_try_is_delivered_once_the_pane_can_be_read(
     stand = Stand(tmp_path, kind)
     stand.unreadable(how)
     kept_and_tried(stand, restart)
+
+
+# A dialog that stands now is not hidden by a later call of the same message: a script's dialog, or pi-warden's, with
+# an `ask_user` call after its own in one message, whose tool has not begun.
+
+@pytest.mark.parametrize("bridge", [False, True])
+@pytest.mark.parametrize("kind, far", [("warden", False), ("warden", True), ("select", False), ("select", True)])
+def test_a_dialog_before_a_question_of_its_own_message_is_asked_and_no_health_matter(tmp_path, kind, far, bridge):
+    stand = Stand(tmp_path, kind, far, then=ask("q9"), bridge=bridge)
+    for _ in range(40):                                      # 400 s and more: the dialog waits on him all the while
+        reading = stand.round()
+        assert reading.state == "pending" and stand.state() == ("open", "blocking", None)
+        assert stand.ctx.pinative.unread_sessions(stand.ctx.clock.t) == []
+    assert items_of(stand.ctx) == [stand.item_id]           # and the question behind it has no item yet
