@@ -21,6 +21,7 @@ from agent_inbox.executors import ownsubmit
 from agent_inbox.executors.ownsubmit import APPROVE_OP, approve_only
 from agent_inbox.limits import make_kill_switch
 from agent_inbox.pairing import revoke_device
+from agent_inbox.readers.catalog import HostState
 from agent_inbox.receipts import GATEWAY_DEVICE, new_receipt
 from agent_inbox.shape import piask
 from agent_inbox.store import get_item, put_item, txn
@@ -645,12 +646,16 @@ def test_an_answer_left_uncertain_is_settled_by_the_proof_that_comes_late_whoeve
     assert len(pane.submitted) == 1                                            # read alone: nothing is sent again
 
 
-def test_an_answer_left_uncertain_more_than_a_day_ago_is_looked_for_no_more(tmp_path):
+@pytest.mark.parametrize("age, settled", [(86400 - 60, True), (86400 + 60, False)], ids=["inside", "past"])
+def test_an_answer_left_uncertain_more_than_a_day_ago_is_looked_for_no_more(tmp_path, age, settled):
+    """Just inside the day the late proof settles it; past the day it is looked for no more. The hosts' listing is
+    the clock's own after the move, so that neither is left alone for a listing gone stale."""
     ctx, pane = bridged(tmp_path, "ask_user", APPROVAL)
     show = held_back(ctx, pane)
     switch(ctx, True)
     tick(ctx)
     show()
-    ctx.clock.advance(86400 + 60)
+    ctx.clock.advance(age)
+    ctx.catalog.hosts = lambda: {host: HostState(True, 0.0, ctx.clock.now()) for host in ("hera", "clio")}
     run(executor.reconcile(ctx))
-    assert get_item(ctx.db, item_id(pane))["state"] == "uncertain"
+    assert get_item(ctx.db, item_id(pane))["state"] == ("answered" if settled else "uncertain")
