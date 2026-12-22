@@ -88,7 +88,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from agent_inbox import copycaps, route, stewardlines
-from agent_inbox.executors import ownsubmit
+from agent_inbox.executors import ownsubmit, turnwait
 from agent_inbox.clock import parse_ts
 from agent_inbox.context import Context
 from agent_inbox.currency import Currency, _letters, his_newest
@@ -425,6 +425,10 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
         await self._settle_steward_answers(snap.now)
         self._settle_declared_answers(snap.now)
         self._settle_native_answers(snap.now)
+        try:
+            turnwait.due(self.ctx, self._native, snap.now)  # the messages that wait for a turn's end (CC-234)
+        except Exception as error:  # its failure stops nothing of the tick
+            log_event("engine.turnwait_failed", error=type(error).__name__.lower())
         await self._settle_messages()
         await self._withdraw(snap)
         self._reroute(snap.now)

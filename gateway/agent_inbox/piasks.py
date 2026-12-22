@@ -129,10 +129,12 @@ from agent_inbox.shape.limitmenu import shape_limit_menu
 from agent_inbox.shape.fleet import halted
 from agent_inbox.shape.piask import NATIVE_TEXT, native_id, shape_pi_ask
 from agent_inbox.shape.selectdialog import shape_select_dialog
+from agent_inbox.shape.suggestedask import shape_suggested
 from agent_inbox.shape.wardendialog import shape_warden_dialog
 from agent_inbox.shape.wardenhold import shape_warden_hold
 from agent_inbox.sources import Snapshot
 from agent_inbox.store import get_item, meta_get, meta_set, open_items, txn
+from agent_inbox.suggested import Suggested
 from agent_inbox.vocab import EDITOR_HOLDS, EDITOR_OPEN
 
 # Settled before it is shown (the module's docstring; John's decision of 2026-12-01, J91). How long a new card or
@@ -192,7 +194,8 @@ def _shaped(session: Session, asked: object, *, positron_hosts: tuple[str, ...],
     a call that Codex asks an approval for, whose dialog the reader saw whole, by that module's other (C8.28); the
     tab that pi-goal-x's questionnaire shows and its task list's confirmation, each by its own (`shape.goalask`;
     C8.29); a select dialog that a script's call opened, which the reader saw the same twice, by its own
-    (`shape.selectdialog`; CC-231); a call of several questions at the step that `progress` says (C8.18)."""
+    (`shape.selectdialog`; CC-231); the replies that a session's newest message tells John to send, by its own
+    (`shape.suggestedask`; CC-234); a call of several questions at the step that `progress` says (C8.18)."""
     shape = shape_claude_ask if isinstance(asked, claudenative.Asked) else \
         shape_codex_ask if isinstance(asked, CodexAsked) else \
         shape_codex_approval if isinstance(asked, CodexApproval) else \
@@ -200,6 +203,7 @@ def _shaped(session: Session, asked: object, *, positron_hosts: tuple[str, ...],
         shape_warden_hold if isinstance(asked, WardenHeld) else \
         shape_warden_dialog if isinstance(asked, WardenAsked) else \
         shape_select_dialog if isinstance(asked, SelectAsked) else \
+        shape_suggested if isinstance(asked, Suggested) else \
         shape_goal_draft if isinstance(asked, GoalAsked) else \
         shape_quest if isinstance(asked, QuestAsked) else \
         shape_tasks if isinstance(asked, TasksAsked) else \
@@ -460,10 +464,19 @@ class NativeAsks:
         that reading; None for any other reading, for none, and for a call that is over though its file still
         shows it (`_over`)."""
         reading, at = self._native.get(session_id, (None, 0.0))
-        if reading is None or reading.state != "pending":
+        if reading is None or reading.state != "pending" or self._answered_suggestion(session_id, reading):
             return None
         item_id = native_id(session_id, reading.asked.call_id)
         return None if self._over(item_id) else (item_id, at)
+
+    def _answered_suggestion(self, session_id: object, reading: Reading) -> bool:
+        """Whether `reading` shows the replies that the session's newest message suggests (`suggested.Suggested`;
+        CC-234) and the store holds their item closed: John answered it, `Stay blocked` among his answers, and
+        the record shows the same message still, which asks nothing more. The session's chat is a chat again."""
+        if not isinstance(reading.asked, Suggested):
+            return False
+        stored = get_item(self.ctx.db, native_id(session_id, reading.asked.call_id))
+        return stored is not None and stored["stream"] is None and stored["state"] not in _ON_ITS_WAY
 
     def _review_forms(self, session_id: str, item: dict) -> list[dict]:
         """Every item that the store holds of the task list's review that `item`, a call's own item as it is
@@ -500,11 +513,15 @@ class NativeAsks:
 
     def _warden_holds(self, session_id: object) -> bool:
         """Whether this tick's reading of the session shows a call that pi-warden held waiting on the user
-        (`readers.wardenheld`): a question with no box, which the agent asked in its own words, so that the
+        (`readers.wardenheld`), or the replies that its newest message suggests, while their item stands
+        (`suggested`; CC-234): a question with no box, which the agent asked in its own words, so that the
         session's chat holds the same question whatever brought its newest message there
         (`currency.Currency._under_question`)."""
         reading, _ = self._native.get(session_id, (None, 0.0))
-        return reading is not None and reading.state == "pending" and isinstance(reading.asked, WardenHeld)
+        if reading is None or reading.state != "pending":
+            return False
+        return isinstance(reading.asked, WardenHeld) or (isinstance(reading.asked, Suggested)
+                                                          and not self._answered_suggestion(session_id, reading))
 
     def _over(self, item_id: str) -> bool:
         """Whether the call of the item `item_id` is over because its session was seen halted (the module's "A

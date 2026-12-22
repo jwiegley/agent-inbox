@@ -231,6 +231,22 @@ GOAL_NOT_DONE = {
     "goal_changed": "Not done: the goal changed while it was drafted; look at the session",
     "dialog_failed": "Not done: the dialog failed and no goal was made; look at the session",
 }
+# C1.5 (CC-234; John's J264): what an answered item of a message's suggested replies says after its own line, after
+# `; `, once the `/goal-resume` that waited for the reply's turn to end has gone or stopped (`executors.turnwait`).
+# A failure is no such line: the item's reason is then `not_done`, `Not done: ` and AFTER_REPLY_FAILED's line.
+AFTER_REPLY = {
+    "alone": "no goal was paused: the reply alone",
+    "resumed": "then /goal-resume",
+    "question": "/goal-resume not sent: a question came first",
+    "went_on": "/goal-resume not sent: the session went on",
+    "not_paused": "/goal-resume not sent: the goal was not paused any more",
+    "stopped": "/goal-resume not sent: the session stopped or changed",
+}
+AFTER_REPLY_FAILED = {
+    "unsent": "/goal-resume was not sent: {line}",
+    "uncertain": "/goal-resume was typed and the session shows no resume; look at the session",
+    "expired": "/goal-resume was not sent: the turn did not end within six hours",
+}
 # C8.29, C11.2: the three values of `review_finished`'s `{what}`: how a task list's review that the gateway's walk
 # found answered at the terminal ended, by its call's own result; `ended` where the record has none, or another's.
 REVIEW_FINISHED = {"confirmed": "was confirmed", "kept": "was kept", "ended": "ended"}
@@ -289,6 +305,8 @@ RECEIPTS: dict[tuple[str, str | None], str] = {
     # its session's record yet, a command that still runs or another dialog of the same message standing (C8.25)
     ("sent", "dialog_closed"): "Sent: the dialog closed",
     ("applied", None): "✓ Applied",
+    # `Stay blocked`, the answer to a message's suggested replies that sends nothing (CC-234; John's J264)
+    ("applied", "stayed"): "✓ Nothing sent",
     # and the steward's own word for it, its DECISIONS.md line, added whenever it comes; with a comma and no middle
     # dot (the coordinator's ruling of 2026-12-02, from John's review of the page: no chains of dots)
     ("applied", "recorded"): "Sent to {steward}, recorded as {decision}",
@@ -445,6 +463,16 @@ DELIVERY: dict[tuple[str, str | None], str] = {
     ("waiting", "queue-prior"): "Waiting for your previous message",
     ("waiting", "queue-source"): "Saved; the session is working · {age}",
     ("waiting", "queue-editor"): "Saved; a menu or a draft is open",
+    # a message that the gateway keeps until its session's turn ends, and then sends (`executors.turnwait`; CC-234)
+    ("waiting", "turn-end"): "Waits for the session’s turn to end",
+    # and that the gateway's own look then did not send, one line for each reason (`turnwait.STOPS`)
+    ("refused", "question"): "Not sent: a question came first",
+    ("refused", "went_on"): "Not sent: the session went on",
+    ("refused", "not_paused"): "Not sent: the goal is not paused any more",
+    ("refused", "stopped"): "Not sent: the session stopped or changed",
+    ("refused", "expired"): "Not sent: the turn did not end within six hours",
+    # and one that a command was, whose own record showed it taken, as the record shows no prompt of a command
+    ("sent", "taken"): "Sent; the session took it",
     ("not_picked_up", None): "Not yet picked up: check the bridge",
     ("sending", None): "Sending",
     ("sent", "discussion"): "Sent {time_s}",

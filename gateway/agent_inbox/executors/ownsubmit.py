@@ -154,7 +154,7 @@ from agent_inbox.logrule import log_event
 from agent_inbox.model import SELECT_MANY, broker_owned, display_digest, display_doc
 from agent_inbox.readers import claudenative, codexnative, goaldialogs
 from agent_inbox.receipts import GATEWAY_DEVICE, OWN_BY, as_write, holds_answer, new_receipt
-from agent_inbox.shape import selectdialog
+from agent_inbox.shape import selectdialog, suggestedask
 from agent_inbox.store import get_item, meta_get, meta_set, txn
 from agent_inbox.vocab import RECEIPTS, SUBMIT_ANSWERS, GatewayError, line
 
@@ -301,6 +301,8 @@ def approve_only(item: dict, *, protected: bool = False) -> str | None:
         return None
     if selectdialog.is_select(item):  # a script's select dialog, read from its screen (CC-231): J254's Confirm alone
         return selectdialog.confirms(item)
+    if suggestedask.is_suggested(item):  # a message's suggested replies (CC-234): its one reply alone, never his words
+        return suggestedask.only_reply(item)
     options = item["options"] or []
     if confirm is not None:  # the item's options are the shown question's, as the shaper keys them (J254, J263)
         key, title = confirm

@@ -48,6 +48,7 @@ REPLY_CALL = "suggested-reply:"  # the head of the id that the item of a message
 REPLIES_MOST = 3  # the replies of one message at the most: one with more is the session's chat (J265)
 REPLY_MOST = 500  # the characters of one reply at the most, as a typed Reply's (`sanitize.exact_line`)
 COMMANDS = ("/", "!")  # what begins a line that a session's composer runs as a command
+SEND_OP = "suggested"  # the op of the direct route's send of a reply, or of his own words (`executors.suggestedsend`)
 
 _VERB = r"(?:say|reply|respond|send|type|tell[ \t]+me)"
 # The instruction: at a clause's start, `please` or not, then a verb, up to four plain words and a colon; or `reply
