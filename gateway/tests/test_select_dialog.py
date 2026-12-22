@@ -24,7 +24,7 @@ from agent_inbox.vocab import NO_TERMINAL
 from tests.fakes import FakeSources
 from tests.goalpanes import screen as quest_screen
 from tests.helpers import CTX_NOW, make_ctx, run
-from tests.selectpanes import DRAFT, QUEST, SelectPane, frame, screen, script
+from tests.selectpanes import DRAFT, DRAFTS, QUEST, SelectPane, frame, screen, script
 from tests.test_native_answer import Catalog
 from tests.test_piasks import PI, SID
 from tests.wardenboxes import call, composer, ran
@@ -125,18 +125,64 @@ def test_two_calls_that_wait_are_no_dialog_of_either():
     assert waiting_call(waiting(script())) == ("k1", "codemode") and waiting_call(waiting()) is None
 
 
-def test_a_part_of_the_frame_leaves_pi_goal_xs_word_as_it_was_and_is_no_alarm():
-    """A part of a frame may be a command's or a script's printed text, as a line beginning like the keys': no
-    question, and no alarm (the review of CC-231)."""
+def row_at(lines, number):
+    return [at for at, line in enumerate(lines) if line.startswith(f"  {number}. ")][0]
+
+
+def two_pointers():
     lines = drawn()
-    lines[[at for at, line in enumerate(lines) if line.startswith("  2. ")][0]] = "> 2. Continue chatting \u2014 keep refining"
+    lines[row_at(lines, 2)] = "> 2. Continue chatting \u2014 keep refining"
+    return lines
+
+
+def wrapped_row():
+    """The second row's label wrapped by pi-goal-x, which wraps a row as it wraps prose (`render.ts`, `addWrapped`)."""
+    lines = drawn()
+    at = row_at(lines, 2)
+    return [*lines[:at], "  2. Continue chatting \u2014 keep", "refining", *lines[at + 1:]]
+
+
+PARTS = {
+    "two pointers": (two_pointers, "pointer"),
+    "a pane of 40 columns": (lambda: screen(frame(DRAFT, 1, width=40)), "hint"),  # the keys' line cut
+    "the real capture of 50": (lambda: list(DRAFTS["draft-50x40-p1"]), "hint"),
+    "a wrapped row": (wrapped_row, "rows"),
+    "one row": (lambda: drawn(dataclasses.replace(DRAFT, options=DRAFT.options[:1])), "rows"),
+    "ten rows": (lambda: drawn(dataclasses.replace(QUEST, options=tuple((f"Store {n}", None) for n in range(10)),
+                                                   recommended=None, own=False)), "rows"),
+}
+
+
+@pytest.mark.parametrize("part", PARTS)
+def test_a_part_of_the_frame_at_the_panes_foot_is_unread_and_no_question(part):
+    """A part of a frame where a dialog stands (`selectbox.at_foot`) is a dialog that waits on John and that no
+    item can show: `unknown`, `screen-unfit`, by the reader's word for it, where pi-goal-x's readers found no
+    dialog; under a script's dialog of theirs their word stands (the review of CC-231)."""
+    lines, cause = PARTS[part][0](), PARTS[part][1]
     reader = held()
     look(reader, drawn())
-    assert selectbox.read(lines) == "pointer" and look(reader, lines) == (None, goaldialogs.NO_DIALOG)
+    assert selectbox.read(lines) == cause and selectbox.at_foot(lines)
+    assert look(reader, lines) == (UNFIT, cause)
     assert look(reader, lines, found=UNFIT, why=SCRIPT) == (UNFIT, SCRIPT)
-    printed = [*composer()[:2], " \u2191\u2193 navigate \u2022 the help text of a command", *composer()[2:]]
-    assert selectbox.read(printed) == "hint" and look(reader, printed) == (None, goaldialogs.NO_DIALOG)
     assert look(reader, drawn()) == (unknown(ONCE), None)                       # and the dialog is seen anew
+
+
+PRINTED = " \u2191\u2193 navigate \u2022 Enter select \u2022 Esc cancel (a command's help)"
+
+
+@pytest.mark.parametrize("printed", [
+    [*composer()[:2], " \u2191\u2193 navigate \u2022 the help text of a command", *composer()[2:]],
+    [*composer()[:5], PRINTED, *composer()[5:]],                                # right over the editor's rule
+    [*composer()[:5], *frame(DRAFT, 1), *composer()[5:]],                       # a whole frame, printed
+])
+def test_a_line_like_the_keys_that_the_sessions_work_printed_is_no_question_and_no_alarm(printed):
+    """A command or a script may print a line like the keys', or a frame: Pi's editor and its two rules stand under
+    it, and the look is what pi-goal-x's readers made of it (the review of CC-231)."""
+    reader = held()
+    look(reader, drawn())
+    assert selectbox.read(printed) in ("hint", "foot") and not selectbox.at_foot(printed)
+    assert look(reader, printed) == (None, goaldialogs.NO_DIALOG)
+    assert look(reader, drawn()) == (unknown(ONCE), None)
 
 
 # The question's id.
@@ -158,15 +204,17 @@ OBJECTIVE = "Tidy the scratch fixture store, and write one index file for every 
 @pytest.mark.parametrize("width, lines", [
     (120, ["\u2502   " + OBJECTIVE]),
     (70, ["\u2502   Tidy the scratch fixture store, and write one index file for", "\u2502   every page that the notes hold."]),
-    (40, ["\u2502   Tidy the scratch fixture store,", "\u2502   and write one index file for every", "\u2502   page that the notes hold."]),
+    (60, ["\u2502   Tidy the scratch fixture store, and write one index", "\u2502   file for every page that the notes hold."]),
 ])
 def test_a_line_of_the_boxs_side_wrapped_by_a_narrower_pane_keeps_the_questions_id(width, lines):
     """pi-goal-x puts the box's side before each wrapped part of a line that has one (`questionnaire/render.ts`,
-    `addWrappedPipe`): a pane's width must not change the question's id (the review of CC-231)."""
+    `addWrappedPipe`): a pane's width must not change the question's id (the review of CC-231). Under 59 columns
+    no width does: the keys' line is cut there, and no frame is whole."""
     whole = dataclasses.replace(DRAFT, context=(*DRAFT.context[:20], "\u2502   " + OBJECTIVE, *DRAFT.context[20:]))
     wrapped = dataclasses.replace(DRAFT, context=(*DRAFT.context[:20], *lines, *DRAFT.context[20:]))
     assert select_call("k1", selectbox.read(screen(frame(wrapped, 1, width=width)))) == \
         select_call("k1", selectbox.read(drawn(whole)))
+    assert selectbox.read(screen(frame(wrapped, 1, width=58))) == "hint"
 
 
 def test_the_sequence_is_in_the_id_and_read_back_from_it():
@@ -393,27 +441,66 @@ def test_a_dialog_seen_once_and_gone_makes_no_item(tmp_path):
     assert stored(ctx) == []
 
 
-@pytest.mark.parametrize("shown", ["two pointers", "printed keys"])
-def test_a_part_of_the_frame_during_a_long_call_is_no_question_and_never_healths(tmp_path, caplog, shown):
-    """A command or a script that prints a line like the keys', or a frame not whole: the record's own `none`,
-    as before CC-231, and no unread session after DIALOG_UNREAD_AFTER_S (the review of CC-231)."""
+def unseen(caplog):
+    logged = [json.loads(record.getMessage()) for record in caplog.records if record.name == "agent_inbox"]
+    return [line["cause"] for line in logged if line["event"] == "pinative.warden_unseen" and line["cause"] != "no-dialog"]
+
+
+@pytest.mark.parametrize("shown", ["printed keys", "printed frame"])
+def test_a_line_like_the_keys_printed_during_a_long_call_is_no_question_and_never_healths(tmp_path, caplog, shown):
+    """A command or a script that prints a line like the keys', or a whole frame, over Pi's editor: the record's
+    own `none`, as before CC-231, and no unread session after DIALOG_UNREAD_AFTER_S (the review of CC-231)."""
     caplog.set_level(logging.INFO, logger="agent_inbox")
     ctx, pane = made(tmp_path)
-    lines = drawn()
-    if shown == "two pointers":
-        lines[[at for at, line in enumerate(lines) if line.startswith("  3. ")][0]] = "> 3. Cancel \u2014 discard this draft"
-    else:
-        lines = [*composer()[:3], " \u2191\u2193 navigate \u2022 Enter select \u2022 Esc cancel (a command's help)",
-                 *composer()[3:]]
-    pane.lines = lines
+    printed = [PRINTED] if shown == "printed keys" else frame(DRAFT, 1)
+    pane.lines = [*composer()[:3], *printed, *composer()[3:]]
     assert read(ctx, 2).state == "none"
     ctx.clock.advance(DIALOG_UNREAD_AFTER_S)
     assert read(ctx).state == "none" and ctx.pinative.unread_sessions(ctx.clock.now()) == []
     run(ctx.engine.tick())
-    assert stored(ctx) == []
-    logged = [json.loads(record.getMessage()) for record in caplog.records if record.name == "agent_inbox"]
-    assert [line for line in logged if line["event"] == "pinative.warden_unseen" and line["cause"] != "no-dialog"] == []
+    assert stored(ctx) == [] and unseen(caplog) == []
     assert "Goal Draft" not in caplog.text and "scratch" not in caplog.text and "command" not in caplog.text
+
+
+@pytest.mark.parametrize("part", ["two pointers", "the real capture of 50"])
+def test_a_part_of_the_frame_at_the_panes_foot_is_health_s_unread_session_and_makes_no_item(tmp_path, caplog,
+                                                                                            part):
+    """A dialog that waits on John and that no item can show, as pi-goal-x's keys' line cut by a pane of 50
+    columns (`fixtures/goal_draft.json`, `draft-50x40-p1`): `unknown`, `screen-unfit`, logged once by its cause
+    and no word of it, and one of Health's unread sessions, `dialog_unread`, after DIALOG_UNREAD_AFTER_S (J99;
+    the review of CC-231)."""
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx, pane = made(tmp_path)
+    pane.lines, cause = PARTS[part][0](), PARTS[part][1]
+    assert read(ctx).state == "none"                                           # the calls, first read: no look
+    assert read(ctx) == UNFIT
+    assert ctx.pinative.unread_sessions(ctx.clock.now()) == []
+    ctx.clock.advance(DIALOG_UNREAD_AFTER_S)
+    assert read(ctx) == UNFIT
+    assert [(one["session_id"], one["cause"]) for one in ctx.pinative.unread_sessions(ctx.clock.now())] == [
+        (SID, "dialog_unread")]
+    run(ctx.engine.tick())
+    assert stored(ctx) == [] and unseen(caplog) == [cause]
+    assert "Goal Draft" not in caplog.text and "scratch" not in caplog.text
+
+
+def test_a_question_whose_pane_narrows_under_the_keys_line_stays_open_and_comes_back_the_same(tmp_path):
+    """The pane narrowed to 50 columns, where pi-goal-x cuts its keys' line (`draft-50x40-p1`): a part of the
+    frame, which closes nothing, and the same question once the pane is wide again (the review of CC-231)."""
+    ctx, pane = made(tmp_path)
+    read(ctx, 3)
+    run(ctx.engine.tick())
+    [item] = stored(ctx)
+    pane.lines = list(DRAFTS["draft-50x40-p1"])
+    for _ in range(3):
+        assert read(ctx) == UNFIT
+        run(ctx.engine.tick())
+        assert get_item(ctx.db, item["id"])["state"] == "open"
+    pane.lines = None
+    assert read(ctx) == unknown(ONCE)
+    assert read(ctx).asked.call_id == item["native"]["tool_use_id"]
+    run(ctx.engine.tick())
+    assert [(one["id"], one["state"]) for one in stored(ctx)] == [(item["id"], "open")]
 
 
 def test_a_far_sessions_dialog_is_read_the_same(tmp_path):

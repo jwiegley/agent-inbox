@@ -55,6 +55,13 @@ def test_the_drawing_is_the_captured_questionnaire_of_one_question(name, pointer
     assert frame(QUEST, pointer) == drawn_part(captured(name))
 
 
+@pytest.mark.parametrize("name, pointer", [("draft-50x40-p1", 1), ("draft-50x40-p2", 2)])
+def test_the_drawing_in_a_pane_of_50_columns_is_the_capture_its_keys_line_cut(name, pointer):
+    """pi-goal-x cuts the lines of its own to the pane's width (`render.ts`, `add`): the keys' line here."""
+    lines = captured(name)
+    assert frame(dataclasses.replace(DRAFT, context=tuple(lines[6:29])), pointer, width=50) == drawn_part(lines)
+
+
 # What is read.
 
 def test_every_whole_proposal_reads_as_goalbox_reads_it_and_no_other():
@@ -147,7 +154,18 @@ def test_a_frame_whose_foot_is_not_pis_is_named_foot(cut):
         lines += ["one", "two", "three"]
     else:
         lines += [RULE * 120]
-    assert selectbox.read(lines) == "foot"
+    assert selectbox.read(lines) == "foot" and not selectbox.at_foot(lines)
+
+
+def test_the_keys_line_whole_or_cut_stands_at_the_foot_over_a_rule_with_pis_foot_alone_under_it():
+    """Where a dialog stands (`selectbox.at_foot`): the frame whole, and pi-goal-x's keys' line cut by a pane of
+    50 columns; and every part that `read` names after its foot's check."""
+    assert selectbox.at_foot(drafted()) and selectbox.at_foot(captured("draft-50x40-p1"))
+    lines = drafted(pointer=2)
+    lines[[at for at, line in enumerate(lines) if line.startswith("  3. ")][0]] = "> 3. Cancel \u2014 discard this draft"
+    assert selectbox.read(lines) == "pointer" and selectbox.at_foot(lines)
+    assert not selectbox.at_foot([]) and not selectbox.at_foot([selectbox.HINT])
+    assert not selectbox.at_foot([*drafted()[:-3], ""])                        # its rule gone, and its foot
 
 
 def test_a_top_rule_of_another_width_or_none_is_named_frame():

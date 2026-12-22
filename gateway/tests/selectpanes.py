@@ -26,6 +26,7 @@ AUDITOR = {True: " \u25cf Auditor enabled  (press 'a' to toggle)", False: " \u25
 HINT, AUDITOR_HINT = " \u2191\u2193 navigate \u2022 Enter select \u2022 Esc cancel", " \u2022 a toggle auditor"
 OWN = "Write your own answer..."
 STAR, DASH = " \u2605", " \u2014 "
+CUT = "\u2026"  # the last column of a line that pi-goal-x cut to the pane's width
 SCRIPTED = "Script completed\nOutput:\n"  # what the `codemode` call's result says once its script has ended
 
 
@@ -68,14 +69,22 @@ QUEST = Dialog("Which fixture store should the notes go to?",
 CODE = 'const r = await tools.propose_goal_draft({objective: "Tidy the scratch fixture store."});\nreturn r;'
 
 
+def cut(line: str, width: int) -> str:
+    """`line` as pi-goal-x's questionnaire draws a line of its own in a pane of `width` columns (`render.ts`,
+    `add`, by pi-tui's `truncateToWidth`): where it is wider, its first columns and CUT in the last."""
+    return line if len(line) <= width else line[:width - 1] + CUT
+
+
 def frame(dialog: Dialog, pointer: int, *, width: int = 120) -> list[str]:
     """The dialog's lines from its top rule to its closing rule, the pointer on the row `pointer`, in a pane of
-    `width` columns that each of its lines fits."""
+    `width` columns: the auditor's line and the keys' cut to it as pi-goal-x cuts them (`cut`), the question's and
+    the rows', which pi-goal-x wraps, fitting it, and the context's as `dialog` has them."""
     labels = [title if description is None else f"{title}{DASH}{description}" for title, description in dialog.options]
     rows = [("> " if number == pointer else "  ") + f"{number}. {label}" + (STAR if number == dialog.recommended else "")
             for number, label in enumerate([*labels, *([OWN] if dialog.own else [])], 1)]
-    toggle = [AUDITOR[dialog.auditor], ""] if dialog.auditor is not None else []
-    keys = HINT + (AUDITOR_HINT if dialog.auditor is not None else "")
+    assert all(len(line) <= width for line in (f" {dialog.question}", *rows)), "lines that pi-goal-x wraps"
+    toggle = [cut(AUDITOR[dialog.auditor], width), ""] if dialog.auditor is not None else []
+    keys = cut(HINT + (AUDITOR_HINT if dialog.auditor is not None else ""), width)
     return [RULE * width, f" {dialog.question}", *dialog.context, *toggle, "", *rows, "", keys, RULE * width]
 
 

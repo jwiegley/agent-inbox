@@ -22,9 +22,13 @@ frames, and stay what `readers.goaldialogs` makes of them.
 **When it is asked** (`after`): for a Pi session whose record shows calls with no result, at each look that
 `readers.wardenscreen` makes of its pane where pi-warden's dialog is not there, and only where pi-goal-x's two
 readers found no dialog of their own on the screen (`goaldialogs.NO_DIALOG`) or one that a script opened (SCRIPT).
-Every other word of theirs stands, and so does theirs wherever the frame is not whole: a part of a frame is no
-question and no alarm here (a script's output, or a command's, can print a line like the keys'), as a part of one
-of pi-goal-x's dialogs under a script is none (CC-161).
+Every other word of theirs stands, and so does theirs wherever the frame is not whole, with one exception. A part
+of a frame is no question. Where it stands at the pane's foot, as a dialog stands (`selectbox.at_foot`), it is
+`unknown`, `screen-unfit`, by `selectbox.read`'s word for it, which closes nothing and makes the session one of
+Health's unread sessions after `pinative.DIALOG_UNREAD_AFTER_S`: a pane too narrow for the keys' line, a row's
+label wrapped, a single row or more than `selectbox.ROWS_MOST`, each a dialog that waits on John and that no
+item can show (J99). Anywhere else it stays theirs, no alarm, since a script's output, or a command's, can print
+a line like the keys', and Pi's editor then stands under it.
 
 **Whose call.** The record says which calls wait, and the screen which dialog stands; the dialog is a call's only
 where exactly one call waits. Where several wait the screen cannot say which of them asks, and the look is
@@ -187,8 +191,9 @@ def after(reader: "PiNative", session: Session, reading: "Reading", lines: list[
           why: str | None) -> tuple["Reading | None", str | None]:
     """What a look whose screen's `lines` pi-goal-x's readers made `found` of, for `why` (`goaldialogs.on_screen`),
     gives of the waiting calls of `reading`, the session's record's own (the module's "When it is asked"): their
-    word, wherever it is anything but no dialog of theirs or a script's, and wherever the frame is not whole; else
-    this module's: the reading to keep and why it is no question, None where it is one or a first sight of one."""
+    word, wherever it is anything but no dialog of theirs or a script's, and wherever the frame is not whole but
+    for a part of one at the pane's foot under no dialog of theirs; else this module's: the reading to keep and why
+    it is no question, None where it is one or a first sight of one."""
     from agent_inbox.readers.pinative import Reading, unknown  # which imports this module inside a function
     drawn = selectbox.read(lines)
     call = waiting_call(reading)
@@ -198,6 +203,8 @@ def after(reader: "PiNative", session: Session, reading: "Reading", lines: list[
             if drawn is None and kept.shown is not None:  # the question gone while its call waits
                 kept.advance()
             kept.last = None
+        if why == goaldialogs.NO_DIALOG and isinstance(drawn, str) and selectbox.at_foot(lines):
+            return unknown("screen-unfit"), drawn  # a dialog that waits on John and is not whole
         return found, why
     if call is None:
         return unknown("screen-unfit"), "match"

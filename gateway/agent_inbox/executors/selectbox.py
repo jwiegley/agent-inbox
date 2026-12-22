@@ -30,6 +30,13 @@ it is not whole: `hint`, `foot`, `frame`, `tabs`, `rows`, `pointer`, `auditor`. 
 none, None: a call of several questions, the editor of his own answer and pi-goal-x's task list each draw other
 keys, and are none of this reader's.
 
+**Where a part stands** (`at_foot`). pi-goal-x cuts the keys' line to the pane's width (`render.ts`, `add`), and
+with the auditor's key it is 59 columns, so a narrower pane never shows the frame whole; nor does one that wraps a
+row's label. Such a part still stands where a dialog stands: its keys' line, whole or cut, directly over a rule,
+and under that nothing but Pi's foot. A line that a session's work printed never stands so, since Pi's editor and
+its two rules stand under it. Every part that `read` names after its foot's check, `frame` to `auditor`, stands
+so.
+
 **Whose question it is** is never this reader's to say: what it reads is what the dialog shows, the words of its
 question, its context and its rows, and where the pointer and the auditor stand (`readers.selectscreen`).
 """
@@ -87,6 +94,13 @@ def _rule(line: str) -> bool:
     return len(line) >= RULE_LEAST and set(line) == {RULE}
 
 
+def _foot(lines: list[str]) -> bool:
+    """Whether `lines`, those under a closing rule, are Pi's foot: FOOT_MOST that are not blank at the most, and
+    no rule among them, as Pi's editor has."""
+    foot = [line for line in lines if line]
+    return len(foot) <= FOOT_MOST and not any(map(_rule, foot))
+
+
 def _titled(label: str) -> tuple[str, str | None]:
     """A row's label as its title and its description: before and after its first DASH, all of it a title where
     it has none."""
@@ -106,8 +120,7 @@ def read(lines: list[str]) -> Box | str | None:
     hint = hints[0]
     toggles = lines[hint] != HINT
     close = hint + 1
-    foot = [line for line in lines[close + 1:] if line]
-    if close >= len(lines) or not _rule(lines[close]) or len(foot) > FOOT_MOST or any(map(_rule, foot)):
+    if close >= len(lines) or not _rule(lines[close]) or not _foot(lines[close + 1:]):
         return "foot"
     top = next((at for at in range(hint - 1, -1, -1) if _rule(lines[at])), None)
     if top is None or len(lines[top]) != len(lines[close]):
@@ -144,6 +157,14 @@ def read(lines: list[str]) -> Box | str | None:
     context = lines[top + 2:above] if toggles else lines[top + 2:above + 1]
     return Box(lines[top + 1][1:], tuple(context), options, starred[0] if starred else None, own, pointed[0],
                auditor)
+
+
+def at_foot(lines: list[str]) -> bool:
+    """Whether `lines`, a screen's, show the keys' line, whole or cut by a narrow pane, where a dialog's stands:
+    directly over a rule, with nothing under that but Pi's foot (the module's "Where a part stands")."""
+    lines = [line.rstrip() for line in lines]
+    return any(line.startswith(HINT_HEAD) and _rule(lines[at + 1]) and _foot(lines[at + 2:])
+               for at, line in enumerate(lines[:-1]))
 
 
 def read_box(lines: list[str]) -> Box | None:
