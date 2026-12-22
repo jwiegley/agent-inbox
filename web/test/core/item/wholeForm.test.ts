@@ -379,3 +379,61 @@ describe("his answers, kept for the session by the item's id (A7, A8)", () => {
     expect(forms.stand(claude())?.answers.get(2)).toEqual({ choices: ["1", "3"] });
   });
 });
+
+// What he has entered of a question of Pi's question bridge and not sent (CC-236; John's J256: the box of his own words, and the bridge's
+// editor for several questions, which had each lost it at an Undo, a step to another item and a host lost for a moment). It is kept with his
+// answers to the forms, in memory, by the item's id, in the shape it is sent in, and goes by the same hooks.
+describe("what he entered of a question of Pi's question bridge", () => {
+  const TWO = direct("ask_user", [bridgeQuestion("Pick a sample", ["Alpha", "Beta"]), bridgeQuestion("Say why", [], { allowFreeform: true })]);
+  const asked = (): Item => bridgeItem(TWO);
+  const other = (over: Partial<Item> = {}): Item => bridgeItem(direct("ask_user", [bridgeQuestion("Pick a sample", ["Alpha", "Beta"], { allowFreeform: true })]), "routine",
+    { id: "page:1f1e2d3c4b5a69788796a5b4c3d2e1f0", ...over });
+
+  it("isKeptByTheItemsIdForTheSameOpeningAtTheSameLevelOfRisk", () => {
+    const forms = new FormAnswers();
+    expect([forms.entered(asked()), forms.any()]).toEqual([null, false]);
+    const before = forms.entries.get();
+    forms.enter(asked(), [{ choices: ["2"] }, { text: "As I said " }]);
+    forms.enter(other(), [{ text: "Gamma" }]);
+    // As he typed it, and told to the screen that draws it.
+    expect([forms.entered(asked()), forms.entered(other()), forms.any(), forms.entries.get() - before]).toEqual([[{ choices: ["2"] }, { text: "As I said " }], [{ text: "Gamma" }], true, 2]);
+    // The copy a row holds lacks the bridge's block and says nothing of the question: it is given nothing, and takes nothing.
+    const row = asked();
+    delete row.direct;
+    expect([forms.entered(row), forms.entered(asked())?.length]).toEqual([null, 2]);
+    // Another opening is another question; and one whose risk hera raised under the same opening has his choice asked again. What was entered is let go.
+    for (const now of [{ ...asked(), direct: { ...TWO, opening: "b".repeat(64) } }, bridgeItem(TWO, "protected")]) {
+      forms.enter(asked(), [{ choices: ["2"] }, {}]);
+      expect([forms.entered(now), forms.entered(asked())]).toEqual([null, null]);
+    }
+    expect(forms.entered(other())).toEqual([{ text: "Gamma" }]);
+  });
+
+  it("isLetGoAtNothingEnteredAPurgeOfPositronsAnItemThatLeftAndThePairingsEnd", () => {
+    const forms = new FormAnswers();
+    // Cleared or cancelled; and answers that say nothing are none, which a reload would not lose.
+    forms.enter(asked(), [{ choices: ["2"] }, {}]);
+    forms.enter(asked(), null);
+    for (const nothing of [{}, { text: "" }]) {
+      forms.enter(other(), [{ text: "Gamma" }]);
+      forms.enter(other(), [nothing]);
+      expect([forms.entered(asked()), forms.entered(other()), forms.any()]).toEqual([null, null, false]);
+    }
+    // A purge takes a Positron item's, by the item as it was, as it was last read, or as the session holds it now, and leaves a personal one's.
+    const enter = (positron: boolean): void => {
+      forms.enter(asked(), [{ choices: ["2"] }, {}]);
+      forms.enter(other({ positron }), [{ text: "Gamma" }]);
+    };
+    for (const [name, positron, turned, now] of [["entered as one", true, false, false], ["read as one since", false, true, false], ["held as one now", false, false, true]] as const) {
+      enter(positron);
+      if (turned) forms.entered(other({ positron: true }));
+      forms.forgetPositron((id) => now && id === other().id);
+      expect([forms.entered(other()), forms.entered(asked())], name).toEqual([null, [{ choices: ["2"] }, {}]]);
+    }
+    enter(false);
+    forms.left(other().id);
+    expect([forms.entered(other()), forms.entered(asked())]).toEqual([null, [{ choices: ["2"] }, {}]]);
+    forms.forgetAll();
+    expect([forms.entered(asked()), forms.any()]).toEqual([null, false]);
+  });
+});

@@ -474,15 +474,10 @@ export class InboxSession {
   readonly fieldAsked = new FieldAsked();
   // The boxes he has checked on each question that takes several of its options, for the question's screen (item/checks.ts).
   readonly checks = new Checks();
-  // His answers to the questions of each form that is answered whole, for the form's screen (item/wholeForm.ts; J221): in memory alone. A
-  // Positron form's go at a purge of Positron text (`purge`), an item's once it has left the stream for good (`#place`), and all of them when
-  // the pairing ends (`close`).
+  // His answers to the questions of each form that is answered whole, for the form's screen (item/wholeForm.ts; J221), and what he has entered of
+  // a question of Pi's question bridge and not sent (CC-236): in memory alone. A Positron form's go at a purge of Positron text (`purge`), an
+  // item's once it has left the stream for good (`#place`), and all of them when the pairing ends (`close`).
   readonly forms = new FormAnswers();
-  // His words in the box of `Submit custom response` of each question of Pi's question bridge, by item id (CC-236, John's J256), in memory
-  // alone: the box starts from them, so that an Undo of the words sent, a step to another item, or a host out of reach for a moment does not
-  // empty it. Its Cancel drops them (ui/item/ItemScreen.tsx). A Positron item's go at a purge of Positron text, as do an item's once it has
-  // left the stream for good (`#place`), and all of them when the pairing ends (`close`).
-  readonly customWords = new Map<string, string>();
   // Counts the purges: a screen that holds Positron text drops it when this moves.
   readonly purges = new Cell<number>(0);
   // What John chose and typed in a steward's letter sheet, by item id, while
@@ -1757,8 +1752,6 @@ export class InboxSession {
     this.#guarded(() => this.forms.forgetPositron((id) => this.stored(id)?.positron === true));
     // The boxes he checked on a Positron question that takes several are kept by its words and its options' labels (item/checks.ts).
     this.#guarded(() => this.checks.forgetPositron((id) => this.stored(id)));
-    // His words in a custom response's box: those of an item that is Positron's, or that the page no longer knows, go.
-    for (const id of [...this.customWords.keys()]) if (this.stored(id)?.positron !== false) this.customWords.delete(id);
     if (this.rowCopies.get().size > 0) this.rowCopies.set(new Map());
     for (const open of [...this.#chats.values()]) this.#guarded(() => open.model.forgetPositronText());
     // The screens let their whole copies go at a purge (item/copies.ts), and so does the session.
@@ -1796,7 +1789,6 @@ export class InboxSession {
     this.#tellShows();
     // The pairing has ended: every form's answers go, a personal form's too, which a purge leaves.
     this.forms.forgetAll();
-    this.customWords.clear();
     this.purge();
     const panes = [...this.#panes.values()];
     this.#panes.clear();
@@ -2010,10 +2002,7 @@ export class InboxSession {
       // What he had answered of its form goes once the item is out of the stream for good, answered or gone. Not while his own write of those
       // answers is held, on its way or not delivered, when hera has the item out of the stream too (C1.4): its Undo gives the form back with
       // them, and so does a question that comes back because they were not delivered (`OWN_WRITE_OUT`).
-      if (!OWN_WRITE_OUT.has(item.state)) {
-        this.forms.left(item.id);
-        this.customWords.delete(item.id);
-      }
+      if (!OWN_WRITE_OUT.has(item.state)) this.forms.left(item.id);
       this.#leave(item);
     } else {
       this.#departed.delete(item.id);
@@ -2048,7 +2037,6 @@ export class InboxSession {
       this.letters.left(item.id);
       // And what he answered of a form that he had not submitted: it was in the stream, with no write of his out, and is in it no more.
       this.forms.left(item.id);
-      this.customWords.delete(item.id);
     }
     this.#inStream = new Map();
     for (const snapshot of snapshots) this.#place(kept(snapshot), before.get(snapshot.id) ?? this.stored(snapshot.id));

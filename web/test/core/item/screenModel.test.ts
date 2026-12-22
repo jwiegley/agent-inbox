@@ -37,7 +37,7 @@ import { SettingsStore } from "../../../src/core/store/settings";
 import { decodeHealth } from "../../../src/core/wire/health";
 import { decodeItem, withheldForm } from "../../../src/core/wire/item";
 import type { Form, Item, ItemOption } from "../../../src/core/wire/item";
-import type { DirectQuestion } from "../../../src/core/wire/direct";
+import type { DirectAnswer, DirectQuestion } from "../../../src/core/wire/direct";
 import { parseJson } from "../../../src/core/wire/json";
 import { decodeCounts } from "../../../src/core/wire/sync";
 import { formatWireTime, parseWireTime } from "../../../src/core/wire/time";
@@ -3757,22 +3757,100 @@ describe("the item screen's model: a question of the bridge of one choice that a
     m.close(); await settle();
   });
 
-  // CC-236 (John's J256): his words in the box are kept in memory by item id, for the box to start from (ui/item/ItemScreen.tsx), so that
-  // an Undo of them sent does not empty it. A purge of Positron text takes those of an item that is Positron's, or that the page no longer
-  // knows; an item's go once it has left the stream for good, and not while his write of it is held; all go when the pairing ends.
-  it("hisWordsAreKeptByItemIdThroughTheHoldAndGoAtAPurgeOfAPositronItemsOrOnceTheItemHasLeft", async () => {
-    await synced([listable(asked), item("permission-r8", { context: null }), item("c17-positron")]);
-    for (const id of [BRIDGE_ID, POSITRON, "qna:000000000009"]) session.customWords.set(id, "Gamma " + id);
-    session.purge();
-    expect([...session.customWords.keys()]).toEqual([BRIDGE_ID]);
-    // Held: his write of it is out, and its Undo gives the item back, with the words.
-    await session.changed(changeWith({ ...session.stored(BRIDGE_ID)!, stream: null, state: "held" }));
-    expect(session.customWords.get(BRIDGE_ID)).toBe("Gamma " + BRIDGE_ID);
-    await session.changed(changeWith({ ...session.stored(BRIDGE_ID)!, stream: null, state: "answered" }));
-    expect(session.customWords.size).toBe(0);
-    session.customWords.set(BRIDGE_ID, "Gamma");
-    session.close();
-    expect(session.customWords.size).toBe(0);
+  // CC-236. What he enters of the bridge's question, his words in the box or his answers in the bridge's editor, was its drawing's alone, and went
+  // with it: at the Undo of its send, at a step to another item and at a host that hera lost for a moment. It is the session's to keep now
+  // (`FormAnswers.entered`), and both are drawn from there (`entered`, `enter`).
+  describe("what he has entered there", () => {
+    const QUESTIONS = direct("ask_user", [bridgeQuestion("Pick a sample", ["Alpha", "Beta"]), bridgeQuestion("Say why", [], { allowFreeform: true })]);
+    // hera's health with the host of the item reachable or not, as a change of the stream brings it.
+    const hosts = (reachable: boolean): SyncChange => change({ health: decodeHealth(parseJson(JSON.stringify({ hosts: [
+      { host: asked.asker.host, reachable, since: "2026-11-07T22:10:00.000Z", open_items: 3, blocking_items: 2 }] }))) });
+
+    // `words` entered on the item that `m` shows, whose `send` sends them: they stand through each of the three.
+    async function standThrough(m: ItemScreenModel, words: DirectAnswer[], send: () => Promise<unknown>): Promise<void> {
+      m.enter(words);
+      // J, and K.
+      m.skip();
+      expect([m.view.get().id, m.entered()]).toEqual([PERMISSION, null]);
+      m.previous();
+      await clock.advance(SETTLE_MS);
+      expect([m.view.get().id, m.entered()]).toEqual([BRIDGE_ID, words]);
+      // The host, lost and found again.
+      await session.changed(hosts(false)); m.refresh();
+      expect(m.view.get().screen!.bar.type).toBe("unreachable");
+      await session.changed(hosts(true)); m.refresh();
+      await clock.advance(REST_MS);
+      expect([m.view.get().screen!.bar.type, m.entered()]).toEqual(["options", words]);
+      // Sent, the screen gone on; and undone within the hold, the item his to answer again.
+      f.on("POST", BRIDGE_ANSWER, { status: 202, json: { ...ACCEPTED, target: BRIDGE_ID } });
+      f.on("DELETE", "/v1/holds/" + H, { status: 200, json: { hold_id: H, state: "cancelled", op: "answer", target: BRIDGE_ID } });
+      const stood = session.stored(BRIDGE_ID)!;
+      expect([await send(), m.view.get().id]).toEqual([{ type: "held", holdId: H }, PERMISSION]);
+      await session.changed(changeWith({ ...stood, rev: stood.rev + 1, seq: stood.seq + 1, stream: null, state: "held" }));
+      expect(await m.undo()).toEqual({ type: "undone" });
+      await session.changed(changeWith({ ...stood, rev: stood.rev + 2, seq: stood.seq + 2 })); m.refresh();
+      expect([m.view.get().id, m.entered()]).toEqual([BRIDGE_ID, words]);
+      // Once the item has left the stream for good they are of nothing he can send.
+      await session.changed(changeWith({ ...stood, rev: stood.rev + 3, seq: stood.seq + 3, stream: null, state: "answered" }));
+      expect(session.forms.any()).toBe(false);
+      m.close(); await settle();
+    }
+
+    it("hisWordsInTheBoxStandThroughAnUndoAStepAwayAndALostHost", async () => {
+      const m = await opened(BRIDGE_ID);
+      expect([m.openCustom(), m.entered()]).toEqual([true, null]);
+      await standThrough(m, [{ text: "Gamma, please " }], async () => (m.view.get().opened === null && m.openCustom(), m.sendCustom("Gamma, please ")));
+    });
+
+    it("hisAnswersInTheEditorOfSeveralQuestionsStandThroughThemToo", async () => {
+      await syncedWith({}, bridgeItem(QUESTIONS));
+      const m = await opened(BRIDGE_ID), words: DirectAnswer[] = [{ choices: ["2"] }, { text: "As I said in the plan" }];
+      await standThrough(m, words, () => m.submitDirect(m.view.get().shown!, words));
+    });
+
+    // Cancel drops what he entered with the box, as before; Escape only lets the box go (CC-236's first item), and it comes again as he left it.
+    it("cancelDropsItAndEscapeKeepsIt", async () => {
+      await syncedWith({ allowFreeform: true, allowComment: true });
+      const m = await opened(BRIDGE_ID);
+      const cases: ["openCustom" | "openEditor", DirectAnswer[]][] = [["openCustom", [{ text: "Gamma" }]], ["openEditor", [{ choices: ["1"], comment: "Only this once" }]]];
+      for (const [open, words] of cases) {
+        expect(m[open]()).toBe(true);
+        m.enter(words);
+        expect([m.shutOpened(), m.view.get().opened, m.view.get().waits, m.entered()], open).toEqual([true, null, true, words]);
+        expect([m.shutOpened(), m.cancelOpened()], "neither stands").toEqual([false, false]);
+        await clock.advance(SETTLE_MS);
+        expect([m[open](), m.entered(), m.cancelOpened(), m.view.get().opened, m.entered(), session.forms.any()], open).toEqual([true, words, true, null, null, false]);
+        await clock.advance(SETTLE_MS);
+      }
+      expect(posts()).toHaveLength(0);
+      m.close(); await settle();
+    });
+
+    // A purge of Positron text, while the box of a Positron question stands open: the box is there again once the question is read again, and empty.
+    it("aPurgeEmptiesAnOpenBoxOfAPositronQuestionToo", async () => {
+      await syncedWith({}, bridgeItem(direct("ask_user", [bridgeQuestion("Pick a sample", ["Alpha", "Beta"], { allowFreeform: true })]), "routine", { positron: true }));
+      session.setVisible(true);
+      const m = await opened(BRIDGE_ID);
+      await settle(); m.refresh();
+      await clock.advance(SETTLE_MS);
+      expect(m.openCustom()).toBe(true);
+      m.enter([{ text: "Gamma" }]);
+      expect([m.view.get().opened, m.entered(), session.forms.any()]).toEqual(["custom", [{ text: "Gamma" }], true]);
+      session.purge();
+      expect([m.entered(), session.forms.any()]).toEqual([null, false]);
+      m.refresh(); await settle(); m.refresh();
+      expect([m.view.get().id, m.view.get().opened, m.entered()]).toEqual([BRIDGE_ID, "custom", null]);
+      m.close(); await settle();
+    });
+
+    it("aResyncThatListsTheItemNoLongerTakesIt", async () => {
+      const m = await opened(BRIDGE_ID);
+      m.enter([{ text: "Gamma" }]);
+      const rest = [session.stored(PERMISSION)!];
+      await session.changed(change({ resynced: true, items: rest.map((one) => one.id), snapshots: rest }));
+      expect([session.forms.entered(asked), session.forms.any()]).toEqual([null, false]);
+      m.close(); await settle();
+    });
   });
 
   it("submitCustomResponsePutsTheBoxInTheBarsPlaceOnlyAtItsPressAndItsSendSendsHisWordsAlone", async () => {
@@ -3787,10 +3865,11 @@ describe("the item screen's model: a question of the bridge of one choice that a
     expect([m.openCustom(), await m.tapOption("1"), await m.key({ type: "choose", index: 0 }), await m.key({ type: "yes" }), await m.key({ type: "confirm" }),
       await m.skipQuestion(), posts().length, m.view.get().opened]).toEqual([false, null, null, null, null, null, 0, "custom"]);
     // No words, or words the question does not take, send nothing.
-    expect([await m.sendCustom(""), await m.sendCustom(" Gamma"), await m.sendCustom("x".repeat(4001)), posts().length]).toEqual([null, null, null, 0]);
+    expect([await m.sendCustom(""), await m.sendCustom(" \n "), await m.sendCustom("x".repeat(4001)), posts().length]).toEqual([null, null, null, 0]);
     // Send: his words alone, no choice, as the editor's whole answer of the version on screen, under the hold; the screen goes on as from any answer.
+    // They go trimmed: an iPhone's keyboard puts a space after a word by itself, and the question takes none that ends in one (CC-236).
     f.on("POST", BRIDGE_ANSWER, { status: 202, json: { ...ACCEPTED, target: BRIDGE_ID } });
-    expect(await m.sendCustom("Gamma, please\nand quickly")).toEqual({ type: "held", holdId: H });
+    expect(await m.sendCustom("Gamma, please\nand quickly ")).toEqual({ type: "held", holdId: H });
     const body = sentBody();
     expect(body).toMatchObject({ choice: null, path: "screen", outbox: false, form: { v: 1, opening: OPENING } });
     expect((body["form"] as { answers: unknown }).answers).toEqual([{ text: "Gamma, please\nand quickly" }]);

@@ -34,14 +34,15 @@ import { openDb } from "../../src/core/store/db";
 import { SettingsStore } from "../../src/core/store/settings";
 import { NO_MARKS } from "../../src/core/stream/local";
 import type { Item } from "../../src/core/wire/item";
-import type { DirectQuestion } from "../../src/core/wire/direct";
+import type { DirectAnswer, DirectQuestion } from "../../src/core/wire/direct";
+import { ItemCopies } from "../../src/core/item/copies";
 import { Frame } from "../../src/ui/Frame";
 import { typedState } from "../../src/core/item/replyText";
 import * as L from "../../src/core/lines";
 import { AnswerBar } from "../../src/ui/item/AnswerBar";
 import type { BarActions, Boxes, TypedField } from "../../src/ui/item/AnswerBar";
 import { Context } from "../../src/ui/item/Context";
-import { DirectContext, DirectText } from "../../src/ui/item/DirectQuestions";
+import { DirectContext, DirectQuestions, DirectText } from "../../src/ui/item/DirectQuestions";
 import { DropConfirm } from "../../src/ui/item/DropConfirm";
 import { ItemBar, itemMenu, menuFocus } from "../../src/ui/item/ItemBar";
 import { MoreOptionsSheet } from "../../src/ui/item/MoreOptionsSheet";
@@ -2084,7 +2085,7 @@ describe("the undo strip (S6.5, S6.6; 4.11)", () => {
     expect(text).toContain("taking.current = { onKey, armed: stands().armed };");
     expect(text).not.toMatch(/takesItsKeys|armedKey !==/);
     // Escape lets the box of his words or the note's editor go, then the model's armed answer, before it goes back (CC-236).
-    expect(text).toContain("disarm: () => current?.cancelOpened() === true || current?.disarm() === true,");
+    expect(text).toContain("disarm: () => current?.shutOpened() === true || current?.disarm() === true,");
     // What stands over the item, its sheet and its menu, is core's record (item/over.ts, held by screenModel.test.ts): the screen makes one over the session's purges, asks it in
     // each drawing what stands over the view drawn, under a screen pushed over the item or the cover of a hidden page too, and draws that. It keeps no sheet and no menu of its
     // own, judges none, and hears no purge for them.
@@ -2301,8 +2302,7 @@ describe("a question of Pi's question bridge", () => {
     // The screen's wiring: the box stands only where the model says it was opened, and its Send is the model's, of the field's words.
     const text = readText("src/ui/item/ItemScreen.tsx");
     expect(text).toContain('const custom = screen !== null && bridged !== undefined && opened === "custom" ? bridged : undefined;');
-    expect(text).toContain("{screen !== null && custom !== undefined && view?.shown && <DirectText text={customText.value} limit={custom.textLimit}");
-    expect(text).toContain("onSend={() => void current?.sendCustom(customText.value)}\n          onCancel={() => { session.customWords.delete(screen.item.id); void current?.cancelOpened(); }} />}");
+    expect(text).toContain("{screen !== null && custom !== undefined && view?.shown && <DirectText text={words} limit={custom.textLimit}");
     // The note's editor has its Cancel where it stands in the bar's place, and no other editor has one.
     expect(text).toContain('onCancel={opened === "note" ? () => void current?.cancelOpened() : undefined} />}');
     expect(readText("src/ui/item/DirectQuestions.tsx")).toContain('{onCancel !== undefined && <Button key="cancel" busy={busy} variants={["quiet"]} testid="cancel-direct" onClick={onCancel}>{cancel}</Button>}');
@@ -2344,16 +2344,46 @@ describe("a question of Pi's question bridge", () => {
     }
   });
 
-  // CC-236: the screen's wiring of the box. Escape lets it go before it goes back; the send key sends it on a routine question; his words are
-  // kept in memory by item id (the session's `customWords`) and the box starts from them, and its Cancel drops them.
-  it("theScreenKeepsHisWordsAndEscapeAndTheSendKeyAreTheBoxs", () => {
+  // CC-236: the screen's wiring of the box and of the editor. Escape lets either go before it goes back; the send key sends the box on a routine
+  // question; and what he enters in either is the model's to keep and to give (`entered`, `enter`; screenModel.test.ts holds through what),
+  // drawn anew at each change of it: the screen has no copy of its own. His words are trimmed once, for whether they may be sent and as they are.
+  it("theScreenDrawsWhatTheSessionKeepsOfHisWordsAndEscapeAndTheSendKeyAreTheBoxs", () => {
     const text = readText("src/ui/item/ItemScreen.tsx");
-    expect(text).toContain("disarm: () => current?.cancelOpened() === true || current?.disarm() === true,");
-    expect(text).toContain('      if (opened === "custom") {\n        if (screen?.item.risk.level !== "routine" || holds !== false) return false;\n        void current?.sendCustom(customText.value);');
-    expect(text).toContain('customText.value = shownId === null ? "" : session.customWords.get(shownId) ?? "";');
-    expect(text).toContain("onInput={(text) => { customText.value = text; session.customWords.set(screen.item.id, text); }}");
-    expect(text).toContain("onCancel={() => { session.customWords.delete(screen.item.id); void current?.cancelOpened(); }} />}");
-    expect(text).toContain("if (before.opened !== null && before.id === shownId && focusGoesBack(focusAtShut(document.activeElement, document.body)))");
+    expect(text).toContain("disarm: () => current?.shutOpened() === true || current?.disarm() === true,");
+    expect(text).toContain('      if (opened === "custom") {\n        if (screen?.item.risk.level !== "routine" || holds !== false) return false;\n        void current?.sendCustom(words);');
+    expect(text).toContain("  void signalOf(session.forms.entries).value;\n  const entered = current?.entered() ?? null, words = entered?.[0]?.text ?? \"\";");
+    expect(text).toContain("valid={fitsDirect(custom, inHisWords(words))}");
+    expect(text).toContain("onInput={(typed) => current?.enter([{ text: typed }])} onSend={() => void current?.sendCustom(words)} onCancel={() => void current?.cancelOpened()} />}");
+    expect(text).toContain("answers={entered} onAnswers={(answers) => current?.enter(answers)}");
+    expect(text).not.toMatch(/customText|customWords/);
+    expect(readText("src/ui/item/DirectQuestions.tsx")).not.toMatch(/useState|useSignal/);
+  });
+
+  // CC-236. The bridge's editor draws the answers it is given and keeps none itself: each change of his is handed on whole, one answer for each
+  // question, and his Clear hands on none. So it stands as he left it when the screen draws it again.
+  it("theEditorDrawsTheAnswersItIsGivenAndHandsOnEachChange", () => {
+    const TWO = direct("ask_user", [bridgeQuestion("Pick a sample", ["Alpha", "Beta"], { allowComment: true }), bridgeQuestion("Say why", [], { allowFreeform: true })]);
+    const handed: (DirectAnswer[] | null)[] = [], sent: DirectAnswer[][] = [];
+    const shown = new ItemCopies().show(bridgeItem(TWO));
+    const drawn = (answers: readonly DirectAnswer[] | null): Node[] => expand(DirectQuestions({ direct: TWO, shown, answers, holdMs: 3000, busy: false, risk: "routine",
+      onAnswers: (now) => void handed.push(now), submit: (_, now) => void sent.push(now) }));
+    const options = (of: Node[]): [string, unknown][] => all(of, (el) => el.tag === "button" && ["Alpha", "Beta"].includes(textOf(el))).map((el) => [textOf(el), el.props["aria-pressed"]]);
+    const fields = (of: Node[]): unknown[] => all(of, (el) => el.tag === "textarea").map((el) => el.props.value);
+    const typed = (el: El, value: string): void => (el.props.onInput as (event: unknown) => void)({ currentTarget: { value } });
+    const blank = drawn(null);
+    expect([options(blank), fields(blank), byTestId(blank, "send-direct").props.disabled]).toEqual([[["Alpha", "false"], ["Beta", "false"]], [""], true]);
+    press(all(blank, (el) => el.tag === "button" && textOf(el) === "Beta")[0]!);
+    typed(all(blank, (el) => el.tag === "textarea")[0]!, "As I said");
+    expect(handed).toEqual([[{ choices: ["2"] }, {}], [{}, { text: "As I said" }]]);
+    // Given what he had entered, it draws that, may be sent, and a change of one answer hands on the other as it stands.
+    const kept: DirectAnswer[] = [{ choices: ["2"] }, { text: "As I said" }], again = drawn(kept);
+    expect([options(again), fields(again), byTestId(again, "send-direct").props.disabled]).toEqual([[["Alpha", "false"], ["Beta", "true"]], ["", "As I said"], undefined]);
+    typed(all(again, (el) => el.tag === "textarea")[0]!, "Only once");
+    expect(handed.at(-1)).toEqual([{ choices: ["2"], comment: "Only once" }, { text: "As I said" }]);
+    press(byTestId(again, "send-direct"));
+    expect(sent).toEqual([kept]);
+    press(all(again, (el) => el.tag === "button" && textOf(el) === L.direct.clear)[0]!);
+    expect(handed.at(-1)).toBeNull();
   });
 
   it("drawsTheReviewAndTheWordsThatTheAskIsNotAndNothingWhereThereIsNone", () => {

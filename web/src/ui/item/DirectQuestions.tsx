@@ -1,5 +1,4 @@
 import type { VNode } from "preact";
-import { useState } from "preact/hooks";
 import type { Shown } from "../../core/item/copies";
 import type { Item } from "../../core/wire/item";
 import type { Direct, DirectAnswer } from "../../core/wire/direct";
@@ -66,6 +65,12 @@ export function DirectText({ text, limit, valid, busy, risk, onInput, onSend, on
   </section>;
 }
 
+// The bridge's editor, of the questions of `direct`: `answers` is what he has
+// entered of them, null for nothing yet, which the screen's model keeps and
+// gives (`entered`), and each change of his is handed to `onAnswers` whole,
+// his Clear as null. It holds nothing itself, so that it stands as he left it
+// when the screen draws it again, after an Undo, a step to another item or a
+// host lost for a moment (CC-236). A function of its props that calls no hook.
 // Never journal drafts. Send binds the answers to the version shown at
 // the press (`shown`), and sends them at once, under the hold and its Undo:
 // there is no review step (CC-226; John's J255 of 2026-12-21: "I don't
@@ -76,17 +81,15 @@ export function DirectText({ text, limit, valid, busy, risk, onInput, onSend, on
 // on the version before go with it. Where the editor stands in the answer
 // bar's place for a choice and its note (`Answer with a note`), `onCancel`
 // is given, and its Cancel brings the bar back and sends nothing.
-export function DirectQuestions({ direct, shown, busy, risk, submit, holdMs, onCancel }: {
-  direct: Direct; shown: Shown<Item>; holdMs: number; busy: Busy; risk: string;
-  submit: (shown: Shown<Item>, answers: DirectAnswer[]) => void; onCancel?: () => void;
+export function DirectQuestions({ direct, shown, answers: entered, busy, risk, submit, holdMs, onAnswers, onCancel }: {
+  direct: Direct; shown: Shown<Item>; answers: readonly DirectAnswer[] | null; holdMs: number; busy: Busy; risk: string;
+  submit: (shown: Shown<Item>, answers: DirectAnswer[]) => void; onAnswers: (answers: DirectAnswer[] | null) => void; onCancel?: () => void;
 }): VNode {
   const { questions, heading } = direct.spec;
-  const [answers, setAnswers] = useState<DirectAnswer[]>(() => questions.map(() => ({})));
+  const answers = questions.map((_, i): DirectAnswer => entered?.[i] ?? {});
   const bytes = directBytes({ v: 1, opening: direct.opening, answers }, holdMs);
   const valid = fitsDirect(direct, answers) && bytes <= DIRECT_BODY_MAX;
-  const change = (i: number, answer: DirectAnswer): void => {
-    setAnswers(old => old.map((a, n) => n === i ? answer : a));
-  };
+  const change = (i: number, answer: DirectAnswer): void => onAnswers(answers.map((a, n) => n === i ? answer : a));
   return <section class="item-context direct-questions" data-testid="direct-questions">
     {heading && <h3>{heading}</h3>}
     {direct.spec.review && <p class="direct-description" dir="ltr">{direct.spec.review}</p>}
@@ -139,7 +142,7 @@ export function DirectQuestions({ direct, shown, busy, risk, submit, holdMs, onC
     {risk !== "routine" && <p role="alert"><strong>{L.risk(risk)}</strong></p>}
     <div class="direct-actions">
       {onCancel !== undefined && <Button key="cancel" busy={busy} variants={["quiet"]} testid="cancel-direct" onClick={onCancel}>{cancel}</Button>}
-      <Button busy={busy} variants={["quiet"]} onClick={() => setAnswers(questions.map(() => ({})))}>{L.clear}</Button>
+      <Button busy={busy} variants={["quiet"]} onClick={() => onAnswers(null)}>{L.clear}</Button>
       <Button key="send" busy={busy} variants={[risk === "routine" ? "primary" : "danger"]} disabled={!valid}
         testid="send-direct" onClick={() => submit(shown, answers)}>{L.send}</Button>
     </div>
