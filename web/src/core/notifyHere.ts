@@ -251,22 +251,26 @@ function saysTheFixedLines(says: CardWords | null): boolean {
   return says !== null && says.title === L.notificationTitle && says.body === L.positronItem;
 }
 
-// hera's judgment of a close that went well, the page's copy of it (the gateway's notify/policy.py: `CLOSES`, `FAILED` and
-// `UNSENT`; C7.9; J261): the states of C1.4 that close an item out of the stream, with `refused`, whose reason is one that failed;
-// the reasons of C1.5 that say an act of his did not go through; and the receipts of C11.2 in which a close may leave his own
-// answer, not sent or perhaps not, at the close's own moment.
+// hera's judgment of a close that went well, the page's copy of it (the gateway's notify/policy.py: `CLOSES`, `FAILED`, `UNSENT`
+// and `DONE_OTHERWISE`; C7.9; J261): the states of C1.4 that close an item out of the stream, with `refused`, whose reason is one
+// that failed; the reasons of C1.5 that say an act of his did not go through; the receipts of C11.2 in which a close may leave his
+// own answer, not sent or perhaps not, at the close's own moment; and the codes of such a receipt that say his act was done
+// another way, by him: a whole review that its walk found confirmed at the terminal (C8.29).
 const CLOSES: ReadonlySet<string> = new Set(["answered", "resolved_elsewhere", "answered_on_discord", "defaulted", "policy", "marked_read", "done_for_now", "cleared", "refused"]);
 const FAILED: ReadonlySet<string> = new Set(["refused", "not_done", "uncertain", "not_applied", "not_sent_restart", "not_delivered"]);
 const UNSENT: ReadonlySet<string> = new Set(["refused", "uncertain"]);
+const DONE_OTHERWISE: ReadonlySet<string> = new Set(["review_finished"]);
 
 // Whether `item` closed, and well: out of the stream in a state that closes it, for a reason that is no failure, and with no
-// answer of his that the close left unsent, its receipt `refused` or `uncertain` and stamped at the reason's own time. hera sends
-// no line of such a close and names its card stale (C7.9, C7.10); the page takes the card away (`HereNotifier.seen`).
+// answer of his that the close left unsent, its receipt `refused` or `uncertain` and stamped at the reason's own time, but for
+// one that says his act was done another way. hera sends no line of such a close and names its card stale (C7.9, C7.10); the
+// page takes the card away (`HereNotifier.seen`).
 export function closedWell(item: Item): boolean {
   if (item.stream !== null || !CLOSES.has(item.state)) return false;
   if (item.reason !== null && FAILED.has(item.reason.code)) return false;
   const receipt = item.answer?.receipt;
-  return receipt === undefined || !UNSENT.has(receipt.state) || receipt.at === null || receipt.at !== item.reason?.at;
+  if (receipt === undefined || (receipt.code !== null && DONE_OTHERWISE.has(receipt.code))) return true;
+  return !UNSENT.has(receipt.state) || receipt.at === null || receipt.at !== item.reason?.at;
 }
 
 // What Settings draws of the switch.
@@ -466,10 +470,16 @@ export class HereNotifier {
   // The round that runs raises nothing: it went by a resync, whose rows are
   // the open items anew; or it is the replay of the first stream a hidden
   // page's listener asks, whose rows the page knew as it was hidden or will
-  // meet as known when it is shown. Told while hera is heard, it is of no
-  // round and changes nothing.
+  // meet as known when it is shown. And the closes it gathered before are let
+  // go: a resync may come after a catch-up that stopped short of hera's head,
+  // and what an item did after the close that page brought, a close that
+  // failed among it, is hers alone, so that the card standing now may be her
+  // line of that failure (CC-232's third round). Told while hera is heard, it
+  // is of no round and changes nothing.
   quietRound(): void {
-    if (!this.#live) this.#gathered = null;
+    if (this.#live) return;
+    this.#gathered = null;
+    this.#closedWell.clear();
   }
 
   // A round begins that gathers, whatever the one before it did: the sync of

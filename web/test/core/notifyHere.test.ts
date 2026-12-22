@@ -895,6 +895,14 @@ describe("the card of an item that closed well is taken away (J261)", () => {
     expect(closedWell(closedAs(1, "resolved_elsewhere", why("answered_in_pane"), his("refused", "not_sent", "Not sent", EARLIER)))).toBe(true);
     expect(closedWell(closedAs(1, "answered", why("answered"), his("recorded", null, "Recorded")))).toBe(true);
     expect(closedWell(closedAs(1, "resolved_elsewhere", why("question_gone"), his("refused", "not_sent", "Not sent", null)))).toBe(true);
+    // A task list's whole review (C8.29; CC-232's third round): its walk found the review confirmed at the terminal, his own act, a close
+    // that went well; no input sent, or nothing confirmed, failed.
+    expect(closedWell(closedAs(1, "resolved_elsewhere", why("answered_in_pane"),
+      his("refused", "review_finished", "Stopped at page 2 of 3: the review was confirmed at the terminal")))).toBe(true);
+    expect(closedWell(closedAs(1, "resolved_elsewhere", why("answered_in_pane"),
+      his("refused", "changed", "That question changed or was answered locally. No input sent.")))).toBe(false);
+    expect(closedWell(closedAs(1, "resolved_elsewhere", why("superseded"),
+      his("refused", "review_stopped", "Stopped at page 2 of 3: nothing was confirmed. Go on a page at a time, or finish at the terminal")))).toBe(false);
     // No close: an item in the stream, whatever its state and reason, and one out of it whose answer is on its way or held.
     expect(closedWell(other(1, { state: "answered", reason: why("answered") }))).toBe(false);
     expect(closedWell(other(1, { state: "uncertain", reason: why("uncertain") }))).toBe(false);
@@ -950,6 +958,39 @@ describe("the card of an item that closed well is taken away (J261)", () => {
     model.heard(true);
     await settle();
     expect([port.tagged, [...port.pushed]]).toEqual([[[other(1).tag], [other(9).tag]], [other(2).tag]]);
+  });
+
+  // CC-232's third round: the question of whether hera is heard is asked again as the taking away begins, a microtask on. Heard no
+  // longer by then, the closes wait for her.
+  it("aCloseSeenJustBeforeHeraIsHeardNoMoreWaitsForHerToBeHeardAgain", async () => {
+    const { model, port } = drawn();
+    port.pushed.add(other(1).tag);
+    model.seen(wentWell(1));
+    model.heard(false);
+    await settle();
+    expect([port.tagged, [...port.pushed]]).toEqual([[], [other(1).tag]]);
+    model.heard(true);
+    await settle();
+    expect([port.tagged, [...port.pushed]]).toEqual([[[other(1).tag]], []]);
+  });
+
+  // CC-232's third round: a resync lets go of the closes its round gathered before it. A catch-up that stopped short of hera's head
+  // brought X's close, which went well; what X did after it, a close that failed among it, is hers alone, and the card that stands now
+  // may be her line of it. What closes after the resync is gathered as before; told while hera is heard, it changes nothing.
+  it("aResyncLetsGoOfTheClosesItsRoundGatheredBeforeIt", async () => {
+    const { model, port } = drawn();
+    for (const n of [1, 2, 3]) port.pushed.add(other(n).tag);
+    model.heard(false);
+    model.seen(wentWell(1));
+    model.quietRound();
+    model.seen(wentWell(2));
+    model.heard(true);
+    await settle();
+    expect([port.tagged, [...port.pushed]]).toEqual([[[other(2).tag]], [other(1).tag, other(3).tag]]);
+    model.seen(wentWell(3));
+    model.quietRound();
+    await settle();
+    expect([port.tagged, [...port.pushed]]).toEqual([[[other(2).tag], [other(3).tag]], [other(1).tag]]);
   });
 
   it("whatFailsInTakingAwayIsDroppedAndToldToNobody", async () => {
@@ -1447,6 +1488,31 @@ describe("the session raises them of its own list (J224)", () => {
     await b.session.changed(frame(wentWell(1), failed(2)));
     await settle();
     expect([b.session.notify?.view.get(), port.tagged.slice(1), [...port.pushed], port.calls, b.faults]).toEqual(["off", [[other(1).tag]], [other(2).tag], [], []]);
+  });
+
+  // CC-232's third round, over the session: a catch-up's page brings an item's close that went well and the round goes by a resync
+  // before hera is heard; the item's card, by then her line of a close that failed after it, stands.
+  it("aCloseThatACatchUpBroughtBeforeAResyncTakesNoCardAway", async () => {
+    const port = new FakeHere();
+    const b = await bench({ here: port });
+    await live(b);
+    await b.session.changed(page(STREAM));
+    await b.session.changed(frame(other(1)));
+    await settle();
+    const before = port.tagged.length;
+    port.pushed.add(other(1).tag);
+    b.session.connectionChanged("backoff", CONNECTION);
+    b.session.connectionChanged("syncing", CONNECTION);
+    await b.session.changed(page([wentWell(1)]));
+    await settle();
+    b.session.connectionChanged("resyncing", CONNECTION);
+    await b.session.changed(page([...STREAM], { resynced: true }));
+    await settle();
+    b.session.connectionChanged("connecting", CONNECTION);
+    b.session.connectionChanged("live", CONNECTION);
+    await settle();
+    // What the resync's own snapshots close is taken away, stream-basic's answered sample; the catch-up's close is not.
+    expect([port.tagged.slice(before), [...port.pushed], b.faults]).toEqual([[STREAM.filter(closedWell).map((item) => item.tag)], [other(1).tag], []]);
   });
 
   it("theSwitchIsOneBooleanOfThisBrowsersSettingsAndASecondTabReadsIt", async () => {
