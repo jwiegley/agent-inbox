@@ -139,19 +139,27 @@ def test_a_close_that_left_his_own_answer_unsent_sends_the_receipts_line_then_th
     assert len(posts) == 3                                                  # once
 
 
-def test_the_gateways_own_answer_left_unsent_by_a_close_at_the_terminal_says_nothing_of_his(tmp_path):
+REVIEW = {"step": 3, "steps": 3, "review": True, "questions": None}  # a form at its review
+
+
+@pytest.mark.parametrize("form", [None, REVIEW], ids=["an approval", "a form's review"])
+def test_the_gateways_own_approval_left_unsent_says_nothing_but_its_submit_of_his_answers_does(tmp_path, form):
     # CC-237: he answered at the terminal, and Auto-approve took the question before the reader saw it, found the
     # call gone and closed it `Answered at the terminal`, with a refused receipt on the gateway's OWN answer
-    # (`by` `policy`). That is no answer of his left unsent: the clear alone, as for any close that went well.
+    # (`by` `policy`). An approval, an item with no form, is no answer of his left unsent: the clear alone. But the
+    # gateway also submits, under the same writer, the review of a form whose answers were his (`ownsubmit.take`):
+    # a submit refused so left HIS answers unsent, and that is said (CC-232).
     ctx, posts = ha_ctx(tmp_path)
     step = partial(ha_step, ctx)
     item = notified(ctx); ctx.clock.t = CTX_NOW + 50
-    own = holding(item, new_receipt("refused", "changed", "Changed or answered at the terminal; nothing sent",
-                                    ctx.clock.now()))
+    own = holding({**item, "form": form}, new_receipt("refused", "changed",
+                                                      "Changed or answered at the terminal; nothing sent",
+                                                      ctx.clock.now()))
     own["answer"].update(by="policy", device_id=None, path=None)
     ends(ctx, own, "resolved_elsewhere", "answered_in_pane", variant=0)
     step(); step(30); step(3600)
-    assert [(p["op"], p["tag"]) for p in posts[1:]] == [("clear", item["tag"])]
+    said = [] if form is None else [("notify", item["tag"])]
+    assert [(p["op"], p["tag"]) for p in posts[1:]] == [*said, ("clear", item["tag"])]
 
 
 # CC-237: his answer dropped from its hold as its question ended (`dropped`, `resolved`), stamped when the drop was

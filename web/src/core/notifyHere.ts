@@ -275,15 +275,15 @@ function doneOtherwise(receipt: Receipt): boolean {
 
 // Whether `item` closed, and well: out of the stream in a state that closes it, for a reason that is no failure, and with no
 // answer of his that the close left unsent, its receipt `refused` or `uncertain` and stamped at the reason's own time, but for
-// one that says his act was done another way (`doneOtherwise`). The gateway's own answer, `by` `policy`, is no answer of his
-// (CC-237). And his answer dropped as its question ended, stamped at or after the moment at which the close's read began, where
+// one that says his act was done another way (`doneOtherwise`). The gateway's own approval, `by` `policy` of an item with no
+// form, is no answer of his; its submit of a form's review carries his answers (CC-237). And his answer dropped as its question ended, stamped at or after the moment at which the close's read began, where
 // the close is one of DROPPED_WITH, was left unsent (CC-237). hera sends no line of a close that went well and names its card
 // stale (C7.9, C7.10); the page takes the card away (`HereNotifier.seen`).
 export function closedWell(item: Item): boolean {
   if (item.stream !== null || !CLOSES.has(item.state)) return false;
   if (item.reason !== null && FAILED.has(item.reason.code)) return false;
   const receipt = item.answer?.receipt;
-  if (receipt === undefined || doneOtherwise(receipt) || item.answer?.by === "policy") return true;
+  if (receipt === undefined || doneOtherwise(receipt) || (item.answer?.by === "policy" && item.form === null)) return true;
   if (receipt.state === "dropped")  // C0.3's timestamps, of one width, compare as their times do
     return !(receipt.code === "resolved" && item.reason !== null && DROPPED_WITH.has(item.reason.code) && receipt.at !== null
       && receipt.at >= item.reason.at);

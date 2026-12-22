@@ -985,9 +985,14 @@ def test_a_close_that_failed_is_still_sent_its_line_which_no_push_names_stale(tm
     assert pushes(ctx)[-1][1]["tag"] == other["tag"] and pushes(ctx)[-1][1]["stale"] == []   # the line stands
 
 
-def test_a_close_at_the_terminal_that_left_the_gateways_own_answer_unsent_went_well_and_is_named_stale(tmp_path):
+@pytest.mark.parametrize("form", [None, {"step": 3, "steps": 3, "review": True, "questions": None}],
+                         ids=["an approval", "a form's review"])
+def test_a_close_at_the_terminal_that_left_the_gateways_own_approval_unsent_went_well_and_is_named_stale(tmp_path,
+                                                                                                      form):
     # CC-237: Auto-approve's own answer (`by` `policy`), refused as its question went in the close that the terminal's
-    # answer made, is no answer of his left unsent: no line, and the next push names the card stale.
+    # answer made, is no answer of his left unsent where it was an approval, an item with no form: no line, and the
+    # next push names the card stale. The gateway's submit of a form's review carries HIS answers: its line is sent
+    # and stands.
     ctx, posts, (mac,) = push_ctx(tmp_path)
     item = poll(ctx)
     ha_due(ctx)
@@ -997,12 +1002,13 @@ def test_a_close_at_the_terminal_that_left_the_gateways_own_answer_unsent_went_w
            "receipt": new_receipt("refused", "changed", "Changed or answered at the terminal; nothing sent",
                                   ctx.clock.now())}
     with txn(ctx.db):
-        out = close({**get_item(ctx.db, item["id"]), "answer": own}, "resolved_elsewhere", "answered_in_pane",
-                    ctx.clock.now(), ctx.cfg.tz, variant=0)
+        out = close({**get_item(ctx.db, item["id"]), "answer": own, "form": form}, "resolved_elsewhere",
+                    "answered_in_pane", ctx.clock.now(), ctx.cfg.tz, variant=0)
         put_item(ctx.db, out, ctx.clock.now(), ctx.tag_key)
     ha_step(ctx, 1); ha_step(ctx, 30)
-    assert len(pushes(ctx)) == 1 and posts == []
-    assert ctx.notifier.push._stale(mac, "0" * 16) == [item["tag"]]
+    assert [payload["kind"] for _, payload in pushes(ctx)] == ["item"] + ([] if form is None else ["replacement"])
+    assert ctx.notifier.push._stale(mac, "0" * 16) == ([item["tag"]] if form is None else [])
+    assert posts == []
 
 
 @pytest.mark.parametrize("code, said", [("question_gone", True), ("answered_in_pane", False)])
