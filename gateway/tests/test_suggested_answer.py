@@ -5,19 +5,23 @@ then `/goal-resume`, kept as a message of the session's chat that waits for the 
 given to the file as Pi does: a reply as the user's message, and `/goal-resume` as nothing of the user's, the goal's
 continuation event alone."""
 import asyncio
+import dataclasses
 import json
 
 import pytest
 
 from agent_inbox.executors import ownsubmit, turnwait
 from agent_inbox.executors.discussion import app_event, stored_message, turn_key
+from agent_inbox.piasks import FRESH_S
+from agent_inbox.readers.pinative import Reading
 from agent_inbox.receipts import GATEWAY_DEVICE
 from agent_inbox.shape.piask import native_id
 from agent_inbox.shape.suggestedask import RULE, STAY, THEN_RESUME, is_suggested, only_reply
 from agent_inbox.store import get_item
-from agent_inbox.suggested import REPLY_CALL, SEND_OP
+from agent_inbox.suggested import REPLY_CALL, SEND_OP, Suggested
+from tests import test_piasks as asks
 from tests import test_warden_answer as held
-from tests.helpers import run
+from tests.helpers import run, session_item
 from tests.test_goal_state import GOAL, live
 from tests.test_native_answer import answer, receipt
 from tests.test_piasks import SID
@@ -147,7 +151,7 @@ def test_a_message_with_a_quote_and_no_instruction_makes_no_poll(tmp_path):
 
 # Stay blocked.
 
-def test_stay_blocked_sends_nothing_and_the_session_is_a_chat_again(tmp_path):
+def test_stay_blocked_sends_nothing_and_nothing_comes_back(tmp_path):
     ctx, deck, item = made(tmp_path, VENDOR)
     status, _ = answer(ctx, item, "2")
     assert status == 202 and deck.sent == [] and receipt(ctx)["state"] == "applied"
@@ -155,8 +159,8 @@ def test_stay_blocked_sends_nothing_and_the_session_is_a_chat_again(tmp_path):
     stored = get_item(ctx.db, item["id"])
     assert (stored["state"], stored["stream"]) == ("answered", None)
     assert stored["reason"]["text"].startswith("Answered 2 ")
-    # the record still shows the message: no question of the session's stands, and nothing is kept for it
-    assert ctx.engine._pending(SID) is None and not ctx.engine._warden_holds(SID)
+    # the record still shows the message: no question of the session's stands, and its chat stays out
+    assert ctx.engine._pending(SID) is None and ctx.engine._acted_on(SID)
     tick(ctx)
     assert get_item(ctx.db, item["id"])["state"] == "answered" and waiting(ctx) == []
 
@@ -287,6 +291,105 @@ def test_auto_approve_sends_the_one_reply_at_its_level(tmp_path):
     from agent_inbox import settings
     ctx, deck, item = made(tmp_path, VENDOR)
     assert ownsubmit.approving(ctx.db, item) is settings.auto_approve_on(ctx.db)
+
+
+# Which messages make a poll: the readers say which messages suggest replies, the engine which of those asks.
+
+ASKS = Suggested(REPLY_CALL + "m1", asks.T0 - 30, VENDOR_HASH, (VENDOR_REPLY,), "pi")
+POLL = native_id(SID, ASKS.call_id)
+DECLARED = "ask:2b3b5c56de34"
+
+
+def suggests(asked=ASKS, **changed):
+    return Reading("pending", dataclasses.replace(asked, **changed))
+
+
+def acted(ctx, act):
+    """His act on the poll, as the store then holds it: Stay blocked's answer, Mark read, or Not a question."""
+    from agent_inbox.api.writes import _mark_read
+    from agent_inbox.lifecycle import close
+    from agent_inbox.store import put_item
+    item, now = get_item(ctx.db, POLL), ctx.clock.now()
+    if act == "stay":
+        put_item(ctx.db, close(item, "answered", "answered", now, ctx.cfg.tz, key="2", secs=1), now, ctx.tag_key)
+    else:
+        _mark_read(ctx, item, "d1", now, noise=act == "noise")
+
+
+def test_the_poll_of_a_message_is_its_sessions_one_row(tmp_path):
+    ctx, engine = asks.engine_of(tmp_path)
+    asks.talk(ctx, engine, asks.T0)
+    assert asks.state_of(ctx, asks.CHAT) == ("open", "rest", None)
+    asks.talk(ctx, engine, asks.T0 + 5, suggests())
+    assert asks.state_of(ctx, POLL) == ("open", "blocking", None)
+    assert asks.state_of(ctx, asks.CHAT) == ("resolved_elsewhere", None, "superseded")
+
+
+def test_a_message_older_than_a_day_when_first_seen_makes_no_poll_and_its_chat_stays(tmp_path):
+    ctx, engine = asks.engine_of(tmp_path)
+    asks.talk(ctx, engine, asks.T0)
+    for dt in (5, 10, asks.QUIET + 20):
+        asks.talk(ctx, engine, asks.T0 + dt, suggests(asked_at=asks.T0 - FRESH_S - 1))
+    assert asks.state_of(ctx, POLL) is None and asks.state_of(ctx, asks.CHAT) == ("open", "rest", None)
+    at = asks.T0 + asks.QUIET + 25  # a newer message, a day old to the second
+    asks.talk(ctx, engine, at, suggests(call_id=REPLY_CALL + "m2", asked_at=at - FRESH_S))
+    assert asks.state_of(ctx, native_id(SID, REPLY_CALL + "m2")) == ("open", "blocking", None)
+
+
+def test_a_poll_made_is_kept_however_old_its_message_grows(tmp_path):
+    ctx, engine = asks.engine_of(tmp_path)
+    asks.tick(ctx, engine, asks.T0, suggests())
+    asks.tick(ctx, engine, asks.T0 + FRESH_S + 60, suggests())
+    assert asks.state_of(ctx, POLL) == ("open", "blocking", None)
+
+
+@pytest.mark.parametrize("declared", [{"stream": "blocking"}, {"state": "sending"}])
+def test_no_poll_stands_beside_a_question_that_the_agent_declared(tmp_path, declared):
+    ctx, engine = asks.engine_of(tmp_path)
+    session_item(ctx, DECLARED, "poll", "declared", SID, asks.SINCE, **declared)
+    asks.tick(ctx, engine, asks.T0, suggests())
+    assert asks.state_of(ctx, POLL) is None and not engine._warden_holds(SID) and engine._pending(SID) is None
+
+
+def test_a_poll_gives_way_to_a_question_that_the_agent_declares_after_it_and_never_comes_back(tmp_path):
+    from agent_inbox.lifecycle import close
+    from agent_inbox.store import put_item
+    ctx, engine = asks.engine_of(tmp_path)
+    asks.tick(ctx, engine, asks.T0, suggests())
+    session_item(ctx, DECLARED, "poll", "declared", SID, asks.SINCE, stream="blocking")
+    asks.tick(ctx, engine, asks.T0 + 5, suggests())
+    assert asks.state_of(ctx, POLL) == ("resolved_elsewhere", None, "superseded")
+    declared = get_item(ctx.db, DECLARED)
+    put_item(ctx.db, close(declared, "answered", "answered", asks.T0 + 6, ctx.cfg.tz, key="1", secs=1), asks.T0 + 6,
+             ctx.tag_key)  # answered: until the record shows his answer, the message is still the newest
+    asks.tick(ctx, engine, asks.T0 + 10, suggests())
+    assert asks.state_of(ctx, POLL) == ("resolved_elsewhere", None, "superseded")
+
+
+def test_a_session_that_stops_and_starts_again_keeps_the_poll_of_its_message(tmp_path):
+    ctx, engine = asks.engine_of(tmp_path)
+    asks.tick(ctx, engine, asks.T0, suggests())
+    asks.tick(ctx, engine, asks.T0 + 5, None, sessions=asks.STOPPED)
+    for dt in (10, 15, asks.AFTER + 10):
+        asks.tick(ctx, engine, asks.T0 + dt, suggests(), sessions=asks.RESUMED)
+    assert asks.state_of(ctx, POLL) == ("open", "blocking", None)
+
+
+@pytest.mark.parametrize("act", ["stay", "read", "noise"])
+def test_after_any_act_of_his_on_the_poll_nothing_comes_back_for_its_message(tmp_path, act):
+    ctx, engine = asks.engine_of(tmp_path)
+    asks.talk(ctx, engine, asks.T0)
+    asks.talk(ctx, engine, asks.T0 + 5, suggests())
+    acted(ctx, act)
+    since = asks.head(ctx)
+    # past the return of a question marked read (30 minutes) and of a chat (4 hours)
+    for dt in (10, asks.QUIET + 20, 1800 + 60, 4 * 3600 + 60, 4 * 3600 + 120):
+        asks.talk(ctx, engine, asks.T0 + dt, suggests())
+    assert get_item(ctx.db, POLL)["stream"] is None and asks.chat_events(ctx, since) == []
+    assert engine._pending(SID) is None and engine._acted_on(SID)
+    newer = suggests(call_id=REPLY_CALL + "m2", asked_at=asks.T0 + 4 * 3600)  # a newer message makes its own
+    asks.talk(ctx, engine, asks.T0 + 4 * 3600 + 180, newer)
+    assert asks.state_of(ctx, native_id(SID, REPLY_CALL + "m2")) == ("open", "blocking", None)
 
 
 # A Claude session (J265: every kind the gateway reads as a chat): the reply alone, and no /goal-resume.

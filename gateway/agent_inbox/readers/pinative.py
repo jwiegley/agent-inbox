@@ -475,13 +475,15 @@ def _judged(lines: list[bytes] | list[str], whole: bool, told: tuple, draft: tup
     with the first call of the newest assistant's message that is not answered, and whether an earlier call of that
     message has no result yet (`Reading.behind`); else `none`.
 
-    And where no call is pending, `pending` with the call that pi-warden held and the agent then asked the user
-    about, its turn ended and no message of the user's since (`readers.wardenheld`): no dialog is open for it, and
-    the answer is the user's next message. Else, where the newest message of all is the assistant's, a turn's end
-    (`stopReason` `stop`) whose text tells the user the words to send (`suggested`; CC-234, John's J264 and J265),
-    `pending` with those replies (`suggested.Suggested`, named by the message's entry's id). A reading of `none`
-    carries the calls of the newest assistant's message that have no result yet (`Reading.waiting`), for the
-    reader that looks at the pane for pi-warden's dialog."""
+    And where no call is pending: where the newest message of all is the assistant's, a turn's end (`stopReason`
+    `stop`) whose text tells the user the words to send (`suggested`; CC-234, John's J264 and J265), `pending`
+    with those replies (`suggested.Suggested`, named by the message's entry's id), unless pi-goal-x's continuation
+    event, its goal `active`, came after it: the goal goes on by itself, and nobody is asked. Else `pending` with
+    the call that pi-warden held and the agent then asked the user about, its turn ended and no message of the
+    user's since (`readers.wardenheld`): no dialog is open for it, and the answer is the user's next message. So
+    where the message after a hold suggests its replies, J264's own case, the poll takes the hold's place. A
+    reading of `none` carries the calls of the newest assistant's message that have no result yet
+    (`Reading.waiting`), for the reader that looks at the pane for pi-warden's dialog."""
     pending: dict[str, Asked | GoalAsked] = {}
     turn = wardenheld.Turn()  # what the entries say of a call that pi-warden held
     known, cause = whole, "no-message"
@@ -501,6 +503,9 @@ def _judged(lines: list[bytes] | list[str], whole: bool, told: tuple, draft: tup
             draft, drafted = _draft(entry.get("data")), True
             if draft is None:
                 undrafted.clear()  # the draft is over, whichever it was; an open one may be the call's own, again
+        if entry.get("type") == "custom_message" and entry.get("customType") == goalstate.EVENT \
+                and (entry.get("details") or {}).get("status") == "active":
+            newest = None  # the goal goes on by itself: whatever its newest message asked, nobody is asked now
         if entry.get("type") != "message":
             continue
         message = entry.get("message")
@@ -535,14 +540,14 @@ def _judged(lines: list[bytes] | list[str], whole: bool, told: tuple, draft: tup
     waiting = turn.waiting()
     if undrafted:  # with its calls: no question is read, and a dialog may stand all the same
         return Reading("unknown", None, DRAFT_UNREAD, waiting=waiting, waiting_at=turn.called_at())
+    replies = None if newest is None else _suggested(*newest)
+    if replies is not None:  # the turn ended in a message that tells the user what to send (CC-234)
+        return Reading("pending", replies)
     held = turn.held()
     if held is not None:
         return Reading("pending", held)
     if waiting:
         return Reading("none", waiting=waiting, waiting_at=turn.called_at())
-    replies = None if newest is None else _suggested(*newest)
-    if replies is not None:  # the turn ended in a message that tells the user what to send (CC-234)
-        return Reading("pending", replies)
     # A turn's end over results whose calls these lines do not hold: one of them may be a held call's
     return Reading("none", short=True) if not whole and turn.orphaned() else NONE
 

@@ -551,11 +551,15 @@ class Currency:
         And every chat of a session whose reading shows a call that pi-warden held waiting on the user
         (`piasks.NativeAsks._warden_holds`): there the agent's question is its own prose, the newest message of
         the chat whatever brought it there, the reply to a message that John sent from the Inbox among it, and
-        the hold's item is that question's one row."""
+        the hold's item is that question's one row. So too a message that suggests replies (CC-234): its poll is
+        its one row, and once he has acted on the poll the chat stays out as long as that message is the
+        session's newest, whether or not it would enter (`piasks.NativeAsks._acted_on`)."""
         session_id = chat["chat"]["session_id"]
         if session_id is None or not (chat["source"] == "discussion" or folded_question(chat)
                                       or self._warden_holds(session_id)):  # the engine's other mixin's
             return False
+        if self._acted_on(session_id):  # his act on the poll of the session's newest message ended its ask (CC-234)
+            return True
         if session_id in self._questions_now:
             return True
         if not entering:

@@ -333,7 +333,9 @@ def judge(lines: list[bytes] | list[str], *, whole: bool) -> Reading:
             seen, said, ended = True, [], False
             continue
         if kind == "user":
-            ended = False  # the user's, a prompt or a result: the newest turn is no longer the conversation's end
+            # the user's, a prompt or a result: the newest turn is no longer the conversation's end; but not a line
+            # that the program wrote under the user's name, a local command's or a note of its own (CC-234)
+            ended = ended and _programs(entry, content)
             if isinstance(content, list):
                 named = [block["tool_use_id"] for block in content if isinstance(block, dict)
                          and block.get("type") == "tool_result" and isinstance(block.get("tool_use_id"), str)]
@@ -375,6 +377,17 @@ def judge(lines: list[bytes] | list[str], *, whole: bool) -> Reading:
             if ended and not left and not asked else None
         return reading if replies is None else Reading("pending", replies)
     return Reading(reading.state, None, reading.cause, dispatch, limit)
+
+
+def _programs(entry: dict, content: object) -> bool:
+    """Whether a `user` line is the program's own under the user's name, no prompt of his: `isMeta`, or the text of a
+    local command (`<command-name>`, `<local-command-...>`)."""
+    if entry.get("isMeta") is True:
+        return True
+    text = content if isinstance(content, str) else next(
+        (block.get("text") for block in content if isinstance(block, dict) and block.get("type") == "text"), None) \
+        if isinstance(content, list) else None
+    return isinstance(text, str) and text.lstrip().startswith(("<command-name>", "<local-command-"))
 
 
 def _script_of(entry: dict, content: list) -> list | None:
