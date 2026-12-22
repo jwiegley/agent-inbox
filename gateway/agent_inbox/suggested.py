@@ -7,37 +7,43 @@ to either send the exact approval text it's asking for or to stay blocked." And 
 widened it: "In fact, anytime you see text like this in a response, or in this general category of "say this for me
 to resume" sort of thing, present this to me as a poll question that I can answer which will then resume the goal."
 
-**What is read** is the text of one message: the session's newest, a turn's end with nothing after it, which each
+**What is read** is the text of one message, the session's newest, a turn's end with nothing after it, which each
 tool's reader finds in its own record (`readers.pinative`, `readers.claudenative`, `readers.codexnative`) and hands
-here with the message's own id (`Suggested`). A suggested reply is an INSTRUCTION immediately followed by a QUOTE:
+here with the message's own id (`Suggested`); and of it only its last TAIL characters, and no line longer than LINE:
+every real ask stood in the last 1,900 characters of its message. A suggested reply is an ASK followed by a QUOTE:
 
-- **The instruction** stands at the start of a clause: of its line, past a list item's marker, or after a sentence's
-  end, a colon, a semicolon or a comma and white space. It is `say`, `reply`, `respond`, `send`, `type` or `tell me`,
-  with `please` before it or not, then up to four plain words and a colon (`Please reply:`, `To continue, please
-  reply:`, `Please reply directly in chat:`, `To make progress now, say:`, `tell me here:`); or `reply with` or
-  `respond with`, whose quote follows on its line. Any case. None is read inside a block of code or a blockquote.
-- **The quote**, on the instruction's own line right after it: a string in straight or curly double quotes, a code
-  span of two words or more, or a span in bold (`**...**`); it ends its line, or its sentence, the text after it
-  beginning with white space after the quote's own `.`, `!` or `?`, or with one of `.`, `!`, `;` and `:`. Or, where
-  the instruction ends its line, the next line that is not blank: a blockquote, its lines with their `>` and the one
-  space after it taken off; a fenced block of code, its info string none or `text`, of two words or more; or a line
-  that is one such quote and nothing else.
+1. **The ask** is a verb, `say`, `reply`, `respond`, `answer`, `send`, `type`, `write`, `tell me`, or `confirm` with
+   `with` or `by`, or `by saying`, `with replying` and the like (_ASK), that opens its clause or that a word leads to
+   (`please`, `then`, `just`, `you can`, `suggested`; _OPENS), with a colon or without one. What stands between it
+   and the quote is linking words (`with`, `here`, `exactly`, `something like`, `one of these`, `this message`; _LINK)
+   or a few plain words and a colon (_JOINS). Bold on the ask is taken off (`**Reply:** "x"` reads `Reply: "x"`;
+   `_unbolded`). A bare `type:`, `send:`, `write:` or `answer:` that a list's item opens, with words after it, is a
+   field's label and no ask (`- Type: **positive integer**`); one whose sentence begins in another place (`In the
+   titan session, say ...`, `On titan, type: ...`; _AWAY) asks for words that go there, and none is taken.
+2. **The quote**: words in double quotes, straight or curly; in single quotes; in bold; in code (_QUOTE). A quote in
+   bold, in quotes and in code loses each pair that encloses it whole (`**"I approve `x`."**` is `I approve `x`.`).
+   In code it is a sentence of two words or more, or one word of _ONE, or `/goal-resume`; a bold one that ends in a
+   colon is a label. What follows the quote on its line does not matter, unless it is a part of a longer answer
+   (`"x" and which account`; _PART), which makes it none. Every quote that `or` joins to the first is a reply too
+   (`Reply "merge" to merge it, or "hold" to keep it`; _OR), and so is each of a list of them (`"a", "b" or "c"`).
+3. **Below the ask**, where it ends its line with a colon (a few words and bold allowed after it): a blockquote, one
+   paragraph whose soft breaks are spaces and whose last line may be lazy, two paragraphs being none; a fenced block
+   of no info string or of text, one line of two words or more; a line that is one quote alone; or a list whose items
+   each begin with a quote, the first of each item taken (`then reply with one of these:` over `- **"Approve all"**:
+   both`). Quotes below joined by a line `or` are replies too.
+4. **An offer is no ask**: a message all of whose asks stand in sentences that only offer something (`If you want it
+   undone, say ...`, `To roll it back, reply ...`; _OFFER) suggests nothing. `To continue, reply ...`, `To approve,
+   ...` and the like are asks.
+5. **`/goal-resume`**: before or after another reply it is dropped, since the gateway resumes the goal itself; alone it
+   is the reply; `/goal-resume <words>` is its words. Any other reply that begins with `/` or `!`, a command of the
+   composer's, makes the message none, and so does one that a composer takes as its own (`exit`; _LEAVE).
+6. **What is offered**: the replies in their order, each once, REPLIES_MOST at the most: a message that suggests more
+   is none, and so is one with a reply longer than REPLY_MOST or that the cleaning of a session's text would change
+   (`_cleaned`), since what is typed must be what the poll shows. Such a message stays the session's chat.
 
-**The reply** is the quote's own text, verbatim: the quote marks off, the markdown inside kept, as it is to be
-typed. A message suggests at most REPLIES_MOST replies, the same text once. A message is none where any reply that
-it suggests is empty, longer than REPLY_MOST, of more than one line, begins with `/` or `!` (a command of the
-composer's), or holds what the cleaning of a session's text would change (`_cleaned`), since what is typed must be
-what the poll shows; nor where it suggests more than REPLIES_MOST. Such a message stays the session's chat.
-
-**Read off hera's records of 2026-12-22** (CC-234's surveys, words read only of the sessions that agent-deck lists
-outside Positron, every other by its structure alone): of the agent's own requests to be told something word for
-word, the forms were a blockquote after `Please reply:` or `To continue, please reply:` (two, of which one was
-answered with the quote to the letter and one with its backticks dropped), the words in bold on the instruction's
-line (`Please reply directly in chat: **...**`, `Please reply: **...**`, `NEED: Please reply in chat: **...**`,
-three), `Reply with "..."` (two), and `tell me here: "..."` (one); and John's own example of J265, `To make progress
-now, say: "..."`. Other turns' ends that look alike are none: `Paste this into ...:` and `Please tell that session:`
-ask him to put words somewhere else; `answer with \\`in_reply_to\\`` names a field, which a code span of one word is;
-and a quote that some other words follow, as `Reply with "..." (or tell me ...)`, is a part of a longer answer.
+Nothing is read inside a block of code or a blockquote: an ask there is a quotation of one. The rule was read off the
+real records of John's sessions on hera and held to written cases (`tests/test_suggested.py`); none of their words is
+the repository's.
 """
 import re
 from dataclasses import dataclass
@@ -47,29 +53,55 @@ from agent_inbox.sanitize import sanitize, strip_ansi
 REPLY_CALL = "suggested-reply:"  # the head of the id that the item of a message's replies goes by
 REPLIES_MOST = 3  # the replies of one message at the most: one with more is the session's chat (J265)
 REPLY_MOST = 500  # the characters of one reply at the most, as a typed Reply's (`sanitize.exact_line`)
+TAIL = 4000  # the characters of a message that are read, from its end
+LINE = 1200  # the characters of one line at the most: a longer one is read as an empty one
+RESUME = "/goal-resume"  # pi-goal-x's command that resumes a goal
 COMMANDS = ("/", "!")  # what begins a line that a session's composer runs as a command
 SEND_OP = "suggested"  # the op of the direct route's send of a reply, or of his own words (`executors.suggestedsend`)
 
-_VERB = r"(?:say|reply|respond|send|type|tell[ \t]+me)"
-# The instruction: at a clause's start, `please` or not, then a verb, up to four plain words and a colon; or `reply
-# with` and `respond with`, whose quote follows on the line
-_INSTRUCTION = re.compile(
-    r"(?:^[ \t]*(?:[-*+][ \t]+|\d{1,2}[.)][ \t]+)?|(?<=[.!?:;,])[ \t]+)(?:please[ \t]+)?"
-    rf"(?:(?P<said>{_VERB}(?:[ \t]+[A-Za-z\u2019']+){{0,4}}[ \t]*:)|(?P<with>(?:reply|respond)[ \t]+with)(?=[ \t]))",
-    re.IGNORECASE)
-# The quotes that may follow it on its line, each its text as the group `q`: double quotes, straight or curly; a code
-# span; and a span in bold
-_QUOTES = (
-    ("quoted", re.compile(r'"(?P<q>[^"\n]+)"')),
-    ("quoted", re.compile("\u201c(?P<q>[^\u201c\u201d\n]+)\u201d")),
-    ("code", re.compile(r"`(?P<q>[^`\n]+)`")),
-    ("bold", re.compile(r"\*\*(?P<q>[^*\n]+)\*\*")),
-)
+_WORDS = r"(?:say|reply|respond|answer|send|type|write|tell[ \t]+me|confirm(?=[ \t]+(?:with|by)\b))"
+_ING = r"(?:saying|replying|responding|answering|sending|typing|writing|telling[ \t]+me)"
+_ASK = re.compile(rf"\b(?:{_WORDS}|(?:by|with)[ \t]+{_ING})\b", re.IGNORECASE)
+# What stands before the verb: nothing, a mark, or a word that leads to it
+_OPENS = re.compile(
+    r"(?:^|[^\w\s\"'`\u201c\u201d\u2018\u2019-]|(?<!\w)-|-(?=[ \t])|\b(?:please|then|and|or|either|just|simply|"
+    r"suggested|you|you[ \t]+(?:can|could|may|to)(?:[ \t]+(?:also|just|simply|either))?))[ \t]*$", re.IGNORECASE)
+_LINK = (r"(?:[ \t]+(?:with|by|back|here|directly|exactly|just|only|in|the|this|that|chat|something|like|me|simply|"
+         r"either|one|any|of|these|those|following|words?|message|text|phrase|sentence|line|reply|verbatim|session|a|"
+         r"as|follows|below|replying|saying))*")
+_JOINS = re.compile(rf"{_LINK}[ \t]*:?[ \t]*|(?:[ \t]+[A-Za-z\u2019']+){{0,6}}[ \t]*:[ \t]*", re.IGNORECASE)
+_QUOTE = re.compile(
+    r'\*\*[ \t]*(?:"(?P<a>[^"\n]+)"|\u201c(?P<b>[^\u201c\u201d\n]+)\u201d)[ \t]*[.,;:!]?\*\*'
+    r'|"(?P<c>[^"\n]+)"|\u201c(?P<d>[^\u201c\u201d\n]+)\u201d'
+    r"|(?<!\w)['\u2018](?P<e>[^'\u2018\u2019\n]+)['\u2019](?!\w)"
+    r"|\*\*(?P<bold>[^*\n]+)\*\*|`(?P<code>[^`\n]+)`")
+_OR = re.compile(r"[^\"\u201c`*\n.!?]{0,80}?(?:,[ \t]*|[ \t]+|^)or[ \t]+(?:(?:just|simply|please)[ \t]+)?"
+                 rf"(?:{_WORDS}[ \t]+)?(?:with[ \t]+)?", re.IGNORECASE)
+_PART = re.compile(r"[ \t]*(?:,[ \t]*)?and[ \t]+(?:which|what|whether|how|where|who|the|your|a|tell|give|say|include|"
+                   r"name)\b", re.IGNORECASE)
+_AWAY = re.compile(r"(?:in|on|at|from|inside)\b(?![^,]*\b(?:chat|here|reply|response)\b)[^,]*,", re.IGNORECASE)
+_OFFER = re.compile(
+    r"(?:if|should)[ \t]+you(?:['\u2019]d|[ \t]+(?:ever|would|do[ \t]+not|don['\u2019]t|never))?[ \t]+(?:ever[ \t]+)?"
+    r"(?:want|wish|like|prefer|rather|need|decide|change)"
+    r"|to[ \t]+(?!(?:continue|proceed|approve|authori[sz]e|allow|resume|go[ \t]+(?:on|ahead)|unblock|restart|retry|"
+    r"make|confirm|move|let|release|finish|start|begin|grant|permit|accept|clear|unlock|get|publish|push|merge|deploy|"
+    r"run|apply|answer|reply|do[ \t]+(?:so|that|this))\b)\w+[^,]*,", re.IGNORECASE)
+_LABEL = re.compile(r"[ \t]*(?:[-*+][ \t]+|\d{1,2}[.)][ \t]+)?$")  # all that stands before a field's label
+_BARE = ("type", "send", "write", "answer")  # the verbs that a field's label may be
+_LEAVE = frozenset(("exit", "quit", "clear", "logout"))  # what a composer may take as its own command
+_ONE = frozenset(("yes", "no", "go", "approve", "approved", "continue", "proceed", "ok", "okay", "done", "ready", "merge",
+                  "confirm", "confirmed", "skip", "stop", "retry", "resume", "publish", "push", "hold", "wait",
+                  "applied", "none"))  # the one words that a reply in code may be
+_ITEM = re.compile(r"^[ \t]*(?:[-*+]|\d{1,2}[.)])[ \t]+")
 _FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})[ \t]*([^`\s]*)[ \t]*$")
-_QUOTED = re.compile(r"^ {0,3}>")
-_MARK = re.compile(r"^ {0,3}> ?")
-_ENDS = re.compile(r"[.!;:](?:[ \t]|$)")  # what may follow a quote that ends its sentence
-_INFO = ("", "text")  # the info strings of a fence whose text is a reply
+_INFO = ("", "text", "txt", "plaintext", "markdown", "md")  # the info strings of a fence whose text is a reply
+_QUOTED, _MARK = re.compile(r"^ {0,3}>"), re.compile(r"^ {0,3}> ?")
+_BOLD = re.compile(r"\*\*([^*\n]+)\*\*")
+_BLOCK = re.compile(r"^ {0,3}(?:[-*+][ \t]|\d{1,2}[.)][ \t]|#|```|~~~|>|\||---|\*\*)")  # a block that a paragraph is not
+_SENTENCE = re.compile(r"(?<=[.!?:])[ \t]+")
+_BELOW = re.compile(r"(?:[ \t]+[^\s.!?]+){0,8}[ \t]*:(?:\*\*)?[ \t]*")  # what may follow an ask that ends its line
+_OR_LINE = re.compile(r"(?:\*\*)?or(?:[ \t]+[\w ]{0,40})?[:,]?(?:\*\*)?", re.IGNORECASE)
+_THEN = re.compile(r"[ \t]*,?[ \t]*(?:and[ \t]+)?then[ \t]+")
 
 
 @dataclass(frozen=True)
@@ -95,94 +127,187 @@ def suggestion(message_id: object, asked_at: float | None, said: object, tool: s
 
 def replies(said: str) -> tuple[str, ...] | None:
     """The replies that the text `said` tells John to send (the module's docstring), in its order; None where it
-    tells none, more than REPLIES_MOST, or one that may not be typed as it stands."""
-    lines = said.split("\n")
-    found: list[str] = []
-    fence = None
-    for number, line in enumerate(lines):
-        opened = _FENCE.match(line)
-        if fence is not None:  # inside a block of code, which only its own fence closes
-            if opened and opened[1][0] == fence[0] and len(opened[1]) >= len(fence) and not opened[2]:
-                fence = None
-            continue
-        if opened:
-            fence = opened[1]
-            continue
-        if _QUOTED.match(line):
-            continue
-        for instruction in _INSTRUCTION.finditer(line):
-            rest = line[instruction.end():]
-            text = _inline(rest) if rest.strip() else _below(lines, number + 1)
-            if text is None:
-                continue
-            if not _typable(text):
-                return None
-            if text not in found:
-                found.append(text)
-    return tuple(found) if 0 < len(found) <= REPLIES_MOST else None
-
-
-def _inline(rest: str) -> str | None:
-    """The quote that opens `rest`, the words of a line after its instruction, where it ends its line or its sentence
-    there; None for none."""
-    rest = rest.lstrip(" \t")
-    for kind, quote in _QUOTES:
-        found = quote.match(rest)
-        if found is None:
-            continue
-        text, after = found["q"], rest[found.end():]
-        if kind == "code" and len(text.split()) < 2:
-            return None  # a name, not a sentence
-        if not after.strip() or _ENDS.match(after) or (text.rstrip()[-1:] in ".!?" and after[:1] in " \t"):
-            return text
+    tells none, asks only by offers, or suggests one that may not be typed as it stands, or more than REPLIES_MOST."""
+    found = _asked(said)
+    if all(found.values()):  # nothing asked, or offers alone
         return None
-    return None
-
-
-def _below(lines: list[str], start: int) -> str | None:
-    """The quote that stands on the lines from `start` on, past blank ones, where an instruction ended its line: a
-    blockquote, a fenced block of text, or a line that is one quote alone; None for none."""
-    while start < len(lines) and not lines[start].strip():
-        start += 1
-    if start == len(lines):
+    out: list[str] = []
+    for text in found:
+        text = text[len(RESUME) + 1:].strip() if text.startswith(RESUME + " ") else text
+        if text not in out:
+            out.append(text)
+    if len(out) > 1:
+        out = [text for text in out if text != RESUME]  # the gateway resumes the goal itself
+    if not 0 < len(out) <= REPLIES_MOST or not all(map(_typable, out)):
         return None
-    first = lines[start]
-    if _QUOTED.match(first):
-        quoted = []
-        for line in lines[start:]:
-            if not _QUOTED.match(line):
-                break
-            quoted.append(_MARK.sub("", line, count=1))
-        return "\n".join(quoted).strip()
-    opened = _FENCE.match(first)
-    if opened:
-        if opened[2].lower() not in _INFO:
-            return None
-        inside = []
-        for line in lines[start + 1:]:
-            closing = _FENCE.match(line)
-            if closing and closing[1][0] == opened[1][0] and len(closing[1]) >= len(opened[1]) and not closing[2]:
-                text = "\n".join(inside).strip()
-                return text if len(text.split()) >= 2 else None
-            inside.append(line)
-        return None  # a block never closed
-    whole = _inline(first)
-    return whole if whole is not None and _alone(first) else None
-
-
-def _alone(line: str) -> bool:
-    """Whether `line` is one quote and nothing more, but the `.` or `!` that may end it."""
-    line = line.strip()
-    return any(quote.fullmatch(line.rstrip(".!")) for _, quote in _QUOTES)
+    return tuple(out)
 
 
 def _typable(text: str) -> bool:
-    """Whether `text`, a reply, may be typed as it stands (the module's docstring)."""
-    return (bool(text) and len(text) <= REPLY_MOST and "\n" not in text and not text.startswith(COMMANDS)
-            and _cleaned(text) == text)
+    """Whether `text`, a reply, may be typed as it stands (the module's 5 and 6)."""
+    return (bool(text) and len(text) <= REPLY_MOST and "\n" not in text and _cleaned(text) == text
+            and (text == RESUME or not text.startswith(COMMANDS)) and text.lower().strip(".!") not in _LEAVE)
 
 
 def _cleaned(text: str) -> str:
     """`text` as a session's text is served (`shape.piask.served`): a reply that this changes is not typed, since the
     poll would show other words than the session's."""
     return sanitize(strip_ansi(text)).strip()
+
+
+def _asked(said: str) -> dict[str, bool]:
+    """Each reply that `said` asks for, in order, with whether every sentence that asks for it only offers it."""
+    lines = [line if len(line) <= LINE else "" for line in said[-TAIL:].split("\n")]
+    found: dict[str, bool] = {}
+    fence = None
+    for number, raw in enumerate(lines):
+        shut = _FENCE.match(raw)
+        if fence is not None:  # inside a block of code, which only its own fence closes
+            if shut and shut[1][0] == fence[0] and len(shut[1]) >= len(fence) and not shut[2]:
+                fence = None
+            continue
+        if shut:
+            fence = shut[1]
+            continue
+        if _QUOTED.match(raw):
+            continue
+        line, at, asked, offer = _unbolded(raw), 0, None, False
+        for ask in _ASK.finditer(line):
+            head = line[:ask.start()]
+            if ask.start() < at or not (ask[0][:2].lower() in ("by", "wi") or _OPENS.search(head)):
+                continue
+            if ask[0].lower() in _BARE and line[ask.end():ask.end() + 1] == ":" and _LABEL.fullmatch(head) \
+                    and line[ask.end() + 1:].strip():
+                continue  # a field's label
+            sentence = _SENTENCE.split(_ITEM.sub("", head, count=1))[-1]
+            if _AWAY.match(sentence):
+                continue  # words to be said somewhere else
+            offer = bool(_OFFER.match(sentence)) and RESUME not in line[ask.end():]
+            got, end = _run(line[ask.end():], ask[0])
+            asked = ask.end() + end
+            at = max(at, asked if end else 0)
+            for text in got:
+                found[text] = found.get(text, True) and offer
+        if asked is not None and _BELOW.fullmatch(line[asked:]):
+            for text in _below(lines, number + 1):
+                found[text] = found.get(text, True) and offer
+    return found
+
+
+def _unbolded(line: str) -> str:
+    """`line` with the bold marks off its asks: `**Reply:** "x"` reads as `Reply: "x"`; a quote in bold, which stands
+    where a quote does after an ask, keeps its own."""
+    out, at = "", 0
+    for span in _BOLD.finditer(line):
+        out += line[at:span.start()]
+        at = span.end()
+        asks = list(_ASK.finditer(out))
+        quoted = asks and _JOINS.fullmatch(out[asks[-1].end():])  # it stands where a quote does
+        out += span[1] if _ASK.search(span[1]) and not quoted else span[0]
+    return out + line[at:]
+
+
+def _text(found: re.Match[str], *, code: bool = True, bold: bool = True) -> str | None:
+    """The words of the quote `found`; None where it is a name, a label or a command, and no reply."""
+    kind, text = next((kind, value.strip()) for kind, value in found.groupdict().items() if value is not None)
+    if kind == "bold" and (not bold or text.endswith(":")):
+        return None
+    inner = re.fullmatch(r"`([^`]+)`", text) if kind != "code" else None
+    if inner:
+        kind, text = "code", inner[1].strip()
+    if kind == "code" and text != RESUME and not (len(text.split()) > 1 and code) \
+            and text.lower().strip(".!") not in _ONE:
+        return None
+    return text if re.match(r"[\w(#@$`~]", text) or text == RESUME or text.startswith(RESUME + " ") else None
+
+
+def _run(rest: str, verb: str) -> tuple[list[str], int]:
+    """The replies that open `rest`, the words after an ask of `verb`: its quote and those that `or` joins to it; and
+    where they end in `rest`, 0 for none."""
+    out, at, quote = [], 0, _QUOTE.search(rest)
+    if quote is None or quote.start() == 0 or not _JOINS.fullmatch(rest[:quote.start()]):
+        return [], 0
+    sends = verb.lower().startswith(("send", "type", "write"))
+    if sends and re.match(r"[ \t]+me\b", rest) and ":" not in rest[:quote.start()]:
+        return [], 0  # `send me **the log**`: something to give, and no words to send
+    while quote is not None:
+        text = _text(quote, code=not sends, bold=not verb.lower().startswith("send") or ":" in rest[:quote.start()])
+        if text is None:
+            break
+        out.append(text)
+        at = quote.end()
+        following = _QUOTE.search(rest, at)
+        listed = following is not None and rest[at:following.start()].strip() == "," \
+            and re.search(r"\bor[ \t]+[\"\u201c`*']", rest[following.end():])
+        if following is not None and not listed and not _OR.fullmatch(rest[at:following.start()]):
+            then = _THEN.match(rest[at:]) if text == RESUME else None
+            following = _QUOTE.match(rest, at + then.end()) if then else None
+        quote = following
+    if len(out) == 1 and out[0] != RESUME and _PART.match(rest[at:]):
+        return [], at  # a part of a longer answer
+    return out, at
+
+
+def _blockquote(lines: list[str], number: int) -> tuple[str | None, int]:
+    """The one paragraph of the blockquote at the line `number`, its soft breaks as spaces and its last line lazy;
+    None for more than one paragraph; and the line after it."""
+    said = []
+    while number < len(lines) and lines[number].strip() \
+            and (_QUOTED.match(lines[number]) or not _BLOCK.match(lines[number])):
+        line = lines[number]
+        said.append(_MARK.sub("", line, count=1).strip() if _QUOTED.match(line) else line.strip())
+        number += 1
+    while said and not said[-1]:
+        said.pop()
+    if not said or "" in said or any(_BLOCK.match(line) for line in said):
+        return None, number
+    return " ".join(said), number
+
+
+def _below(lines: list[str], number: int) -> list[str]:
+    """The replies that stand from the line `number` on, under an ask that ended its line with a colon (the module's
+    3): blockquotes, fenced blocks and lines of one quote, each joined to the one before by a line `or`; or one list."""
+    out: list[str] = []
+    while True:
+        while number < len(lines) and not lines[number].strip():
+            number += 1
+        if number == len(lines):
+            return out
+        line = lines[number]
+        fence = _FENCE.match(line)
+        if _QUOTED.match(line):
+            text, number = _blockquote(lines, number)
+            if text is None:
+                return []
+            out.append(text)
+        elif fence:
+            shut = next((one for one in range(number + 1, len(lines)) if lines[one].strip() == fence[1]), None)
+            inside = [] if shut is None or fence[2].lower() not in _INFO \
+                else [one.strip() for one in lines[number + 1:shut] if one.strip()]
+            if len(inside) != 1 or len(inside[0].split()) < 2:
+                return out
+            out.append(inside[0])
+            number = shut + 1
+        elif _ITEM.match(line) and not out:
+            while number < len(lines) and _ITEM.match(lines[number]):
+                rest = " " + lines[number][_ITEM.match(lines[number]).end():]
+                quote = _QUOTE.match(rest, 1)
+                if quote is not None and quote["bold"] is None:
+                    out += _run(rest, "reply")[0]
+                number += 1
+                while number < len(lines) and (not lines[number].strip() or lines[number][:1] in " \t") \
+                        and not _ITEM.match(lines[number]):
+                    number += 1
+            return out
+        else:
+            quote = _QUOTE.match(line.strip())
+            text = None if quote is None or line.strip()[quote.end():].strip(" .!") else _text(quote)
+            if text is None:
+                return out
+            out.append(text)
+            number += 1
+        while number < len(lines) and not lines[number].strip():
+            number += 1
+        if number == len(lines) or not _OR_LINE.fullmatch(lines[number].strip()):
+            return out
+        number += 1

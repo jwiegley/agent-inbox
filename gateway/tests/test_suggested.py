@@ -1,24 +1,21 @@
 """CC-234 (John's J264 and J265): the recognizer of a reply that an agent tells John to send word for word, and the
-three readers that hand it a session's newest message (`agent_inbox.suggested`)."""
+three readers that hand it a session's newest message (`agent_inbox.suggested`). Every text here is a written one,
+shaped as his agents' messages were on hera's records, and none is copied from a record."""
 import pytest
 
 from agent_inbox import suggested
 from agent_inbox.clock import zoned_seconds
 from agent_inbox.readers import claudenative, codexnative
-from agent_inbox.suggested import REPLY_CALL, REPLY_MOST, Suggested, replies
+from agent_inbox.suggested import LINE, REPLY_CALL, REPLY_MOST, RESUME, TAIL, Suggested, replies
 from tests import codexrecords
 from tests import test_claudenative as claude
 from tests import test_pinative as pi
 
-# The real messages of hera's records of 2026-12-22, as CC-234's survey read them (sessions outside Positron)
+# J264's request, as such a message reads, and J265's example
 VENDOR_HASH = ("Pi Warden blocked a **reversible vendor-hash edit** in the separate Nix worktree and requires your direct "
-               "approval before I retry it. The hash came from the package build\u2019s expected-versus-actual output."
-               "\n\nPlease reply:\n\n> Approve updating the vendor hash in "
-               "`/Users/johnw/src/nix/.worktrees/agent-deck-pin-11646/sources/ai.json`.\n\nThen I can continue without "
-               "running local Go tests. GitHub fork `main` is already at `fd7e5aa68`; the Nix pin and host activations "
-               "remain unfinished.")
-VENDOR_REPLY = "Approve updating the vendor hash in `/Users/johnw/src/nix/.worktrees/agent-deck-pin-11646/sources/ai.json`."
-# John's own example of J265
+               "approval before I retry it.\n\nPlease reply:\n\n> Approve updating the vendor hash in `/w/sources/ai.json`."
+               "\n\nThen I can continue without running local Go tests.")
+VENDOR_REPLY = "Approve updating the vendor hash in `/w/sources/ai.json`."
 J265 = ("I'm blocked on publishing, not on building. Agent Deck's required push hook runs Go tests. You asked me not to "
         "run them, and I won't bypass the hook.\n\nTo make progress now, say: \"Build and verify fc90a72b locally on "
         "Titan. Don't publish or activate it.\"\nI'll check CLI and interactive deletion in isolation, with no Go tests "
@@ -26,86 +23,141 @@ J265 = ("I'm blocked on publishing, not on building. Agent Deck's required push 
         "URL for an equivalent signed fix that's already published.")
 J265_REPLY = "Build and verify fc90a72b locally on Titan. Don't publish or activate it."
 
+# The written cases: each ending, and the replies that it suggests, None for none (the module's 1 to 6)
+CASES = [
+    ('Please reply:\n\n> Approve updating the vendor hash in `/a/b.json`.\n\nThen I can continue.',
+     ('Approve updating the vendor hash in `/a/b.json`.',)),
+    ('To make progress now, say: "Build and verify fc90a72b locally on Titan. Don\'t publish or '
+     'activate it." I\'ll check it.\n\nIf you want the full rollout instead, send me the commit URL for '
+     'an equivalent signed fix.',
+     ("Build and verify fc90a72b locally on Titan. Don't publish or activate it.",)),
+    ('Reply with "approve push" to continue.', ('approve push',)),
+    ('Reply with "approve push" and I\'ll retry.', ('approve push',)),
+    ('Say "go ahead" if you want me to run it.', ('go ahead',)),
+    ('Just say **go**.', ('go',)),
+    ('Reply **yes** to proceed or **no** to stop.', ('yes', 'no')),
+    ('Reply `yes` or `no`.', ('yes', 'no')),
+    ('Reply "merge" to merge it now, or "hold" to keep it open.', ('merge', 'hold')),
+    ('**Reply:** "Approve the edit."', ('Approve the edit.',)),
+    ('**Please reply:**\n\n> Approve the edit.', ('Approve the edit.',)),
+    ('**To continue, reply:**\n> Approve the edit.', ('Approve the edit.',)),
+    ('**Reply with** "Approve the edit" to **continue**.', ('Approve the edit',)),
+    ('**Action needed:** reply with "Approve the edit".', ('Approve the edit',)),
+    ('NEED: Reply **\u201cApprove the remaining test replacement\u201d** to install the tests.',
+     ('Approve the remaining test replacement',)),
+    ('To continue, please say: **\u201cI approve the edit to `../g/docs/HANDOFF.md`.\u201d** Then I can '
+     'record the results.',
+     ('I approve the edit to `../g/docs/HANDOFF.md`.',)),
+    ('You can authorize that by saying:\n\n> Proceed with preparing the release. Do not activate it yet.',
+     ('Proceed with preparing the release. Do not activate it yet.',)),
+    ('**How you can help:** Give the repair priority by saying:\n\n> Give it the next window.\n\n'
+     'Otherwise I wait.',
+     ('Give it the next window.',)),
+    ('**What I need from you now:** send `/goal-resume`, then reply with one of these:\n- **"Approve '
+     'all"** (my recommendation): both.\n- **"Switch only"**: the first.\n- **"Not now"**: nothing.',
+     ('Approve all', 'Switch only', 'Not now')),
+    ('When you\'re ready, send `/goal-resume` with one of these:\n- **"done: A"** or **"done: B"**, '
+     'after you look.\n- a question',
+     ('done: A', 'done: B')),
+    ('Send `/goal-resume`, then **"Approve Drive switch"**. That approves me to:\n- put it there',
+     ('Approve Drive switch',)),
+    ('To continue, send `/goal-resume` and tell me what you found.', ('/goal-resume',)),
+    ("The goal is paused until 12:55. Send `/goal-resume` then and I'll do three things:\n1. **Count**: "
+     'one',
+     ('/goal-resume',)),
+    ('To restart it at the right place, send:\n\n```text\n/goal-resume Continue at #379, the letter. '
+     '#378 is closed.\n```',
+     ('Continue at #379, the letter. #378 is closed.',)),
+    ('type something like **"approve the switch."** and I go on', ('approve the switch.',)),
+    ('Reply with one of:\n\n> Use the cached build.\n\nor\n\n> Rebuild from source.',
+     ('Use the cached build.', 'Rebuild from source.')),
+    ('Reply with "Use the cache." or "Rebuild."', ('Use the cache.', 'Rebuild.')),
+    ('Please reply: "Use the cached build." To rebuild instead, just say "rebuild".',
+     ('Use the cached build.', 'rebuild')),
+    ('Please reply:\n\n> Approve the edit in\n> the separate worktree.',
+     ('Approve the edit in the separate worktree.',)),
+    ('Please reply:\n\n> Approve the edit in the separate worktree\nand nothing else.',
+     ('Approve the edit in the separate worktree and nothing else.',)),
+    ('Please reply:\n\n> Approve.\n>\n> And publish.', None),
+    ('I need you to reply with: "Approve the push."', ('Approve the push.',)),
+    ('\u2192 Reply "go" and I publish.', ('go',)),
+    ('\U0001f449 Reply with **approve** to continue.', ('approve',)),
+    ('Confirm with "yes, publish" and I will.', ('yes, publish',)),
+    ("Reply 'yes' to proceed.", ('yes',)),
+    ('You can confirm by replying "publish it".', ('publish it',)),
+    ('Once you reply "approved", I will push.', ('approved',)),
+    ('Suggested reply: "Approve the push to main."', ('Approve the push to main.',)),
+    ('Please reply in this chat with exactly this line:\n```\nApprove the push to main.\n```',
+     ('Approve the push to main.',)),
+    ('In the shell, type: `agent-deck list --json`', None),
+    ('On titan, type: `make switch`', None),
+    ('In the titan session, say: "Pull main and rebuild."', None),
+    ('Paste this into the new session:\n```text\nDo the thing now\n```', None),
+    ('answer with `in_reply_to` set', None),
+    ('Send: `GET /healthz HTTP/1.1`', None),
+    ('In Emacs, type: `M-x magit-status RET`', None),
+    ('They now say "terminal", with the suite clean.', None),
+    ('It used to say "Answer at the terminal." It no longer does.', None),
+    ('I asked it to send "start" and "done".', None),
+    ('docs/HANDOFF.md should say: "Clio read it."', None),
+    ('Send me **only the staging directory path**, never the token.', None),
+    ('Tell me which you want next:\n- **Router:** supply the access\n- **Vulcan:** tell it', None),
+    ('All done. If you want it undone, say: "Revert the hash edit."', None),
+    ('If you would rather not wait, say "push now".', None),
+    ('Type this in the Pi session:\n\n```\n/smart-router local on\n```', None),
+    ('Please reply:\n\n> /goal-clear', None),
+    ('Then tell me "done" and which account.', None),
+    ('The output should reply with "PASS".', None),
+    ('> Please reply: "yes"', None),
+    ('```\nPlease reply: "yes"\n```', None),
+    ('The commit message says: "Fix the thing."', None),
+    ('Reply with one of: "a b", "c d", "e f" or "g h".', None),
+    ('- Type: **positive integer** - Default: 3', None),
+    ('- Send: "GET /health"', None),
+    ('All 412 tests pass. To undo it, say: "Undo the rename."', None),
+    ('To roll it back, reply: "Roll it back."', None),
+    ('To stop this loop, reply with "stop".', None),
+    ('The import will finish by itself. To cancel it, reply: "Cancel the import."', None),
+    ('Please reply: "Approve the hash." If you don\'t want it, reply: "Do not update the hash."',
+     ('Approve the hash.', 'Do not update the hash.')),
+    ('To close the session, type: "exit"', None),
+    ('To proceed, reply "exit".', None),
+    ('To approve, send this message: "Approve the push."', ('Approve the push.',)),
+    ('In the mail to Bob, say: "I can\'t come on Friday."', None),
+    ('To approve in this chat, reply "yes".', ('yes',)),
+]
 
-# The recognizer.
 
-def test_the_real_blockquote_after_please_reply_is_the_reply_with_its_markdown_kept():
+@pytest.mark.parametrize("said, expected", CASES)
+def test_each_written_ending_suggests_what_it_should(said, expected):
+    assert replies(said) == expected
+
+
+def test_j264s_request_and_j265s_example_are_one_reply_each():
     assert replies(VENDOR_HASH) == (VENDOR_REPLY,)
-
-
-def test_johns_example_of_j265_is_one_reply_and_its_request_for_a_url_is_none():
     assert replies(J265) == (J265_REPLY,)
 
 
-@pytest.mark.parametrize("text, reply", [
-    ("x\n\nTo continue, please reply:\n\n> Approve the exact leased push to jwiegley/agent-deck main.\n\nI'll then wait.",
-     "Approve the exact leased push to jwiegley/agent-deck main."),
-    ("Please reply directly in chat: **Approve the exact leased push to jwiegley/agent-deck main.**",
-     "Approve the exact leased push to jwiegley/agent-deck main."),
-    ("NEED: Please reply in chat: **Approve the two #537 replacements.** Goal blocked; eight tests compiled.",
-     "Approve the two #537 replacements."),
-    ("To switch as well, tell me here: \"switch Hera when your pin is published\". If the lane arrives, I'll ask.",
-     "switch Hera when your pin is published"),
-    ("To go on, say: \u201cRun the migration on staging only.\u201d", "Run the migration on staging only."),
-    ("Please reply: `yes, run the backfill`.", "yes, run the backfill"),
-    ("Please reply:\n\n```\nApprove the deploy to staging\n```\n", "Approve the deploy to staging"),
-    ("Please reply:\n\n```text\nApprove the deploy to staging\n```\n", "Approve the deploy to staging"),
-    ("Please reply:\n\n\"Approve the deploy to staging.\"\n", "Approve the deploy to staging."),
-    ("**4. Tell me it's done**\nReply with \"applied\". I'll run the check from athena.", "applied"),
-    ("- please respond with \"go on with the second half\"", "go on with the second half"),
-    ("Type: \"Resume the import\"", "Resume the import"),
-    ("send: \"Resume the import\"", "Resume the import"),
+@pytest.mark.parametrize("said", [
+    "To continue, send: \"/goal-clear\"",
+    "Please reply:\n\n> !git push --force",
+    "Please reply: \"Approve the \x07push\"",  # what the cleaning of a session's text would change
+    "Please reply:\n\n> " + "a" * (REPLY_MOST + 1),
 ])
-def test_each_form_of_instruction_and_quote_gives_its_reply_verbatim(text, reply):
-    assert replies(text) == (reply,)
+def test_a_reply_that_may_not_be_typed_as_it_stands_makes_the_message_none(said):
+    assert replies(said) is None
 
 
-@pytest.mark.parametrize("text", [
-    "Please tell that session:\n\n> Prepare an hourly backup.",  # words for another session
-    "Please paste this into Aside:\n\n> Read-only: check the loaded rules.",  # and for another tool
-    "every session is asked to answer with `in_reply_to`; the check is built",  # a field's name
-    "Please reply: `yes`.",  # a code span of one word: a name, not a sentence
-    "Reply with \"RBCCA confirmed\" (or tell me what Gmail shows), and \"BIA unread set\" once done.",  # part of more
-    "The guard said \"Approve it\" earlier.\n\n> Approve updating the hash.",  # quotes, and no instruction
-    "```\nPlease reply: \"Approve it now\"\n```",  # inside a block of code
-    "> Please reply: \"Approve it now\"",  # inside a blockquote
-    "Please reply:\n\n```sh\ngit push origin main\n```\n",  # a fence of a shell's code
-    "Then reply: \"Approve it now\"",  # no clause's start
-    "Please reply:\n\nApprove it now.",  # no quote
-    "Please reply:",  # nothing after it
-])
-def test_what_is_no_suggested_reply_is_none(text):
-    assert replies(text) is None
+def test_goal_resume_alone_is_the_reply_and_beside_another_it_goes():
+    assert replies("To continue, send `/goal-resume`.") == (RESUME,)
+    assert replies("Send `/goal-resume`, then **\"Approve the switch\"**.") == ("Approve the switch",)
+    assert replies("Please reply:\n\n```text\n/goal-resume Go on with the letter.\n```") == ("Go on with the letter.",)
 
 
-@pytest.mark.parametrize("text", [
-    "To continue, send: \"/goal-resume\"",
-    "Please reply:\n\n> /goal-resume",
-    "Please reply: `!git push --force`",
-    "To approve, reply: \"Approve the push.\"\nOr run it: reply: \"!git push\"",
-])
-def test_a_reply_that_begins_with_a_command_refuses_the_whole_message(text):
-    assert replies(text) is None
-
-
-def test_an_empty_a_long_and_a_two_line_reply_refuse_the_whole_message():
-    assert replies("Please reply:\n\n>\n") is None
-    assert replies("Please reply:\n\n> " + "a" * REPLY_MOST) == ("a" * REPLY_MOST,)
-    assert replies("Please reply:\n\n> " + "a" * (REPLY_MOST + 1)) is None
-    assert replies("Please reply:\n\n> Approve the push\n> and the tag.") is None
-
-
-def test_a_reply_that_the_cleaning_of_session_text_would_change_is_never_offered():
-    assert replies("Please reply: \"Approve the \x07push\"") is None
-    assert replies("Please reply: \"Approve the push\"") == ("Approve the push",)
-
-
-def test_up_to_three_replies_are_offered_in_order_and_the_same_text_once():
-    two = "To approve, reply: \"Approve the push.\"\nTo decline, reply: \"Do not push.\"\nOr say: \"Approve the push.\""
-    assert replies(two) == ("Approve the push.", "Do not push.")
-    three = "say: \"a b\"\nsay: \"c d\"\nsay: \"e f\""
-    assert replies(three) == ("a b", "c d", "e f")
-    assert replies(three + "\nsay: \"g h\"") is None  # more than three: the message stays a chat
+def test_only_the_tail_of_a_long_message_and_no_long_line_is_read():
+    assert replies("Please reply: \"Approve it.\"\n" + "x\n" * TAIL) is None
+    assert replies("x" * (LINE + 1) + "\nPlease reply: \"Approve it.\"") == ("Approve it.",)
+    assert replies("Please reply: \"Approve it.\" " + "x" * LINE) is None
 
 
 def test_a_suggestion_needs_a_message_id_and_names_its_item_by_it():
@@ -196,3 +248,12 @@ def test_a_codex_session_whose_turn_suggests_replies_is_at_its_prompt_and_takes_
     assert reading.state == "pending" and not codexnative.mid_call(reading)
     asked = codexnative.judge([codexrecords.meta(), codexrecords.started(), codexrecords.ask()], whole=True)
     assert asked.state == "pending" and codexnative.mid_call(asked)  # a question of its own is still a call
+
+
+def test_the_text_parts_of_one_pi_message_are_paragraphs_of_their_own():
+    two = pi.entry({"role": "assistant", "content": [{"type": "text", "text": "Please reply:\n\n> Approve the edit."},
+                                                     {"type": "text", "text": "Then I can continue."}],
+                    "stopReason": "stop", "model": "m", "provider": "p"})
+    reading = pi.judged(pi.header(), pi.user("Go on."), two)
+    assert reading.asked.replies == ("Approve the edit.",)
+    assert reading.asked.said == "Please reply:\n\n> Approve the edit.\n\nThen I can continue."

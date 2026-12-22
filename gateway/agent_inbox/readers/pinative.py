@@ -556,8 +556,12 @@ def _suggested(entry: dict, message: dict) -> suggested.Suggested | None:
     if message.get("role") != "assistant" or message.get("stopReason") != "stop":
         return None
     at = entry.get("timestamp")
-    return suggested.suggestion(entry.get("id"), zoned_seconds(at) if isinstance(at, str) else None,
-                                wardenheld._text(message.get("content")), "pi")
+    content = message.get("content")
+    # Its text parts are paragraphs of their own: joined by nothing, `...ai.json.Then I can ...` would be typed
+    said = content if isinstance(content, str) else "\n\n".join(
+        block["text"] for block in content if isinstance(block, dict) and block.get("type") == "text"
+        and isinstance(block.get("text"), str)) if isinstance(content, list) else ""
+    return suggested.suggestion(entry.get("id"), zoned_seconds(at) if isinstance(at, str) else None, said, "pi")
 
 
 def _draft(data: object) -> tuple | None:
