@@ -514,11 +514,12 @@ class Notifier:
         None for a line that is no longer to be said.
 
         A code of `vocab.REPLACEMENTS` is `compose.replacement_text`'s. `withdrawn`, the line of a close, is said only
-        while the item's close failed (`policy.failed`; J261), as `policy.failed_line` says it: the item's reason and
-        its time, or the receipt of his answer that the close left unsent. One that came back into the stream while
-        its withdrawal waited in the queue has closed no longer, nor has one that came back and closed again meanwhile
-        failed where that close went well, and None drops the row; the clear queued behind it still takes the card,
-        whose buttons are void, off the phone.
+        while the item's close failed and the withdrawal says it (`policy.withdrawal_says`; J261), as
+        `policy.failed_line` says it: the item's reason and its time, or the receipt of his answer that the close left
+        unsent, but for an answer from the card itself, whose outcome's own line says it. One that came back into the
+        stream while its withdrawal waited in the queue has closed no longer, nor has one that came back and closed
+        again meanwhile failed where that close went well, and None drops the row; the clear queued behind it still
+        takes the card, whose buttons are void, off the phone.
 
         The three read at the attempt are taken as they stand (C11.5): `receipt`, the `receipt.text` of the answer
         (`ha`, `args["answer_id"]`) in `answers`; `delivery`, the `delivery.line` of the message of that id in the
@@ -528,8 +529,8 @@ class Notifier:
         pass its 3,000 bytes is `Not sent`, and nothing is guessed."""
         code, args = line["code"], line["args"]
         if code == "withdrawn":
-            failed = policy.failed(item)
-            return policy.failed_line(item, self.ctx.cfg.tz, origin=self.ctx.cfg.origin) if failed else None
+            says = policy.withdrawal_says(item)
+            return policy.failed_line(item, self.ctx.cfg.tz, origin=self.ctx.cfg.origin) if says else None
         if code in REPLACEMENTS:
             return replacement_text(item, code, self.ctx.cfg.tz, origin=self.ctx.cfg.origin, **args)
         db = self.ctx.db

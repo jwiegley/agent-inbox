@@ -953,6 +953,34 @@ def test_rule_1_counts_a_call_in_flights_90_s_from_its_own_start_never_from_the_
     assert router_module._CALLS == {}  # none in flight once the call has returned
 
 
+# CC-232's third round: the executor keeps on the item the receipt of a close of rule 1's that settled the answer unsent
+# (`_write`), so that the close is said; and only of a close. An item that rule 1 put back in its run, uncertain once
+# R1's 90 s had passed, is no close, and R1's later record reaches its receipt as before.
+
+def test_an_answer_that_rule_1_left_uncertain_in_its_run_takes_r1s_later_record(tmp_path):
+    ctx = make_ctx(tmp_path); answered(ctx)
+    claimed = [router_row(status="submitting", reply=APP)]
+    async def go():
+        release = asyncio.Event()
+        async def runner(argv, *, stdin=None, timeout, env=None):
+            await release.wait()  # R1 at work on the row it claimed
+            return RunResult(0, r1("recorded"), 1, "0" * 64, False)
+        ctx.run = runner
+        call = asyncio.create_task(send_router_answer(ctx, get_item(ctx.db, ITEM), ANSWER))
+        await asyncio.sleep(0.01)
+        ctx.clock.advance(90)
+        await engine_over(ctx, claimed, ctx.clock.now()).tick()
+        held = get_item(ctx.db, ITEM)
+        assert (held["state"], held["answer"]["receipt"]["state"]) == ("uncertain", "uncertain")
+        assert held["answer"]["receipt"]["at"] == held["reason"]["at"]  # stamped in the write that put it back
+        release.set()
+        await call
+    run(go())
+    item = get_item(ctx.db, ITEM)
+    assert (item["stream"] is not None, item["answer"]["receipt"]["state"], answers_row(ctx)["state"]) == (
+        True, "recorded", "recorded")
+
+
 # F1's runtime diagnostics (the residual round's ruling on the final fix wave's re-review of slice D): a copy approved
 # before R1 landed answers the app's payload `{"handled": false}`, which R1 itself never does, having found no row by
 # the Discord reference that the payload lacks, so that nothing was pressed. The executor logs it as
