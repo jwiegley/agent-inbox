@@ -894,49 +894,103 @@ test("anUnreachableHostsItemSaysHerasLineForItsAnswersWhichComeStillAndWaitWhenT
   expect(itemWrites(seen), "nothing was written to an item that hera does not hold").toEqual([]);
 });
 
-// CC-236: he answers one question and then the next within seconds; the first then settles as refused while the
-// second's Undo has the strip. Until CC-236 the first one's line was skipped and never shown. It waits behind that Undo
-// and is said once the strip is free, naming the answer and its session, standing, with the control that opens its
-// item. hera holds neither item: both answers' calls are answered here, the second with a hold of 3 s, the first, held
-// back until the second's Undo stands, with hera's replay of an answer she refused.
-test("anAnswerRefusedWhileANewerAnswersUndoStandsIsSaidOnceTheStripIsFree", async ({ fresh, guard }) => {
-  const page = await paired(fresh, "behind-undo");
-  const second = sample("c17-poll", { id: SECOND.id, tag: SECOND.tag, native: { ...objectOf(sample("c17-poll")["native"]), router_id: SECOND.router } });
-  await join(page, [await digested(sample("c17-poll")), await digested(second)]);
-  const why = "Refused: the fixture's session moved on";
-  let release: () => void = () => undefined;
-  const firstHeld = new Promise<void>((resolve) => { release = resolve; });
+// hera's part in an answer to a joined item, which no store of hers holds: a 202 for each, under a hold that is due in 20 s, so
+// that its Undo stands while a test looks; and her word for that Undo. The answers the page posted, each with its `target`.
+const HOLD = "6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5";
+const LONG_HOLD_MS = 20_000;
+async function takesAnswers(page: Page): Promise<Record<string, unknown>[]> {
+  const given: Record<string, unknown>[] = [];
   await page.route((url) => url.pathname.endsWith("/answer"), async (route) => {
     const target = decodeURIComponent(new URL(route.request().url()).pathname).split("/")[3] ?? "";
     const body = objectOf(JSON.parse(route.request().postData() ?? "{}"));
-    const at = new Date().toISOString();
-    const reply = target === POLL
-      ? { hold_id: "6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a51", due_at: null, op: "answer", target, answer_id: body["answer_id"], message_id: null, replayed: true,
-        receipt: { state: "refused", code: "fixture", text: why, at } }
-      : { hold_id: "6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a52", due_at: new Date(Date.now() + 3_000).toISOString(), op: "answer", target, answer_id: body["answer_id"],
-        message_id: null, replayed: false, receipt: null };
-    if (target === POLL) await firstHeld;
-    await route.fulfill({ status: 202, contentType: "application/json", body: JSON.stringify(reply) });
+    given.push({ ...body, target });
+    await route.fulfill({ status: 202, contentType: "application/json", body: JSON.stringify({ hold_id: HOLD + String(given.length), due_at: new Date(Date.now() + LONG_HOLD_MS).toISOString(),
+      op: "answer", target, answer_id: body["answer_id"], message_id: null, replayed: false, receipt: null }) });
   });
+  await page.route((url) => url.pathname.startsWith("/v1/holds/"), (route) => route.fulfill({ status: 200, contentType: "application/json",
+    body: JSON.stringify({ hold_id: new URL(route.request().url()).pathname.split("/").at(-1), state: "cancelled", op: "answer", target: given.at(-1)?.["target"] }) }));
+  return given;
+}
+
+// CC-236. He answers one question and then the next within seconds; hera refuses the first, whose question was answered at
+// its terminal meanwhile, and closes it, while the second's Undo has the strip. The question has no row to say her line on,
+// and until CC-236 it was said nowhere. It waits behind that Undo and is said once the strip is free, after the answer's
+// words and its session's title, with no control, its item being closed. Her word comes by the sync that follows the end of
+// the page's stream, which the test ends as a closed connection does.
+test("aRefusalThatClosedItsQuestionIsSaidOnceANewerAnswersUndoHasLetTheStripGo", async ({ fresh, guard }) => {
+  const changed = "That question changed or was answered locally. No input sent.";
+  await streamsCanBeEnded(fresh);
+  const page = await paired(fresh, "behind-undo");
+  const first = sample("c17-poll"), second = sample("c17-poll", { id: SECOND.id, tag: SECOND.tag, native: { ...objectOf(first["native"]), router_id: SECOND.router } });
+  const endFirst = await join(page, [await digested(first), await digested(second)]);
+  const given = await takesAnswers(page);
   await openStream(page);
-  await expect(rowOf(page, POLL)).toBeVisible({ timeout: ROW_WAIT_MS });
   await expect(rowOf(page, SECOND.id)).toBeVisible({ timeout: ROW_WAIT_MS });
   await page.waitForTimeout(HAND_MS);
   await rowButton(rowOf(page, POLL), "answer:1").click();
   await expect(rowOf(page, POLL)).toHaveCount(0);
   await page.waitForTimeout(HAND_MS);
   await rowButton(rowOf(page, SECOND.id), "answer:2").click();
-  const line = page.getByTestId("strip-line"), undo = page.getByTestId("strip-undo");
+  await expect.poll(() => given.map((body) => [body["target"], body["choice"]])).toEqual([[POLL, "1"], [SECOND.id, "2"]]);
+  const undo = page.getByTestId("strip-undo");
   await expect(undo).toBeVisible();
-  await expect(line).toHaveText(/^Answered /);
-  const newer = await line.textContent();
-  release();
-  // The second answer's Undo keeps the strip while it stands; the first one's line comes after it, and stays.
-  await page.waitForTimeout(500);
-  await expect(line).toHaveText(String(newer));
-  await expect(line).toHaveText(new RegExp("^Not sent \u00B7 .+ \u00B7 " + why.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "$"), { timeout: ROW_WAIT_MS });
-  await expect(page.getByTestId("strip-open")).toBeVisible();
-  await expect(rowOf(page, POLL), "its row is back, Not sent").toBeVisible({ timeout: ROW_WAIT_MS });
+  const newer = String(await page.getByTestId("strip-line").textContent());
+  expect(newer).toMatch(/^Answered /);
+  // hera's word: the first question closed, its answer refused.
+  const at = new Date().toISOString();
+  await endFirst();
+  await join(page, [await digested({ ...first, rev: Number(first["rev"]) + 1, stream: null, state: "refused", reason: { code: "refused", text: "Refused", at },
+    answer: { answer_id: given[0]?.["answer_id"], by: "app", device_id: "000000000000", via: null, path: "screen", choice: "1", choices: null, condition: null, text: null,
+      given_at: given[0]?.["given_at"], hold_id: null, due_at: null, receipt: { state: "refused", code: "changed", text: changed, at }, decision: null } })]);
+  const synced = page.waitForResponse((response) => new URL(response.url()).pathname === "/v1/sync");
+  await endTheStream(page);
+  await synced;
+  await expect(page.getByTestId("freshness")).toHaveAttribute("data-state", "live", { timeout: LIVE_WAIT_MS });
+  await expect(undo, "the second answer's Undo keeps the strip").toBeVisible();
+  await expect(page.getByTestId("strip-line")).toHaveText(newer);
+  await undo.click();
+  await expect(page.getByTestId("strip-line")).toHaveText("File (2) only \u00B7 ares-pipeline \u00B7 " + changed);
+  await expect(page.getByTestId("strip-open"), "its item is closed: nothing to open").toHaveCount(0);
+  await expect(rowOf(page, SECOND.id), "the answer he undid is his to give again").toBeVisible();
+  await expect(rowOf(page, POLL)).toHaveCount(0);
+  expect(guard.violations).toEqual([]);
+});
+
+// CC-236. The bridge's editor, of a question that asks several things, keeps what he entered: through a step to another
+// item and back, and through the Undo of its Send, which brings the question back. Until CC-236 it began blank each time.
+// Clear is his own way to empty it.
+test("theBridgesEditorKeepsWhatHeEnteredThroughAStepAwayAndTheUndoOfItsSend", async ({ fresh, guard }) => {
+  const page = await paired(fresh, "editor-keeps");
+  const none = { allowMultiple: false, allowFreeform: false, allowComment: false, allowSkip: false };
+  const several = sample("c17-poll", { options: [], direct: { v: 1, opening: "a".repeat(64), textLimit: 4000, commentLimit: 500,
+    spec: { owner: "ask_user", questions: [{ question: "Pick a sample", options: [{ title: "Alpha" }, { title: "Beta" }], ...none }, { question: "Say why", options: [], ...none, allowFreeform: true }] } } });
+  await join(page, [await digested(several)]);
+  const given = await takesAnswers(page);
+  await openStream(page);
+  await open(page, rowOf(page, POLL), "options");
+  const here = page.locator('[data-testid="item"][data-item="' + POLL + '"]'), editor = here.getByTestId("direct-questions"), beta = editor.getByRole("button", { name: "Beta" });
+  const field = editor.locator("textarea"), send = editor.getByTestId("send-direct"), words = "As I said in the plan";
+  const stands = async (when: string): Promise<void> => {
+    await expect(beta, when).toHaveAttribute("aria-pressed", "true");
+    await expect(field, when).toHaveValue(words);
+    await expect(send, when).toBeEnabled();
+  };
+  await beta.click();
+  await field.fill(words);
+  await stands("as he entered it");
+  await page.getByTestId("item-prev").click();
+  await expect(here).toHaveCount(0);
+  await page.getByTestId("item-next").click();
+  await stands("after a step to the item before it and back");
+  await send.click();
+  await expect(here, "the screen went on at the press").toHaveCount(0);
+  await expect.poll(() => given.map((body) => objectOf(body["form"])["answers"])).toEqual([[{ choices: ["2"] }, { text: words }]]);
+  await page.getByTestId("strip-undo").click();
+  await stands("after the Undo of its Send");
+  await editor.getByRole("button", { name: "Clear answers" }).click();
+  await expect(beta).toHaveAttribute("aria-pressed", "false");
+  await expect(field).toHaveValue("");
+  await expect(send).toBeDisabled();
   expect(guard.violations).toEqual([]);
 });
 
