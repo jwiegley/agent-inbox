@@ -1219,12 +1219,45 @@ def test_rule_1s_close_during_r1s_call_keeps_its_own_receipt_and_is_said_once(tm
     assert pushes(ctx)[-1][1]["stale"] == []                                             # and its line stands
 
 
+def test_r1s_record_after_rule_1s_uncertain_close_reaches_the_item_and_the_close_is_said_by_nothing(tmp_path):
+    # CC-232's fourth round: the row went elsewhere under his answer's own reply while R1 was at work, and rule 1 closed
+    # the item, the answer uncertain; then R1 recorded it. `recorded` goes forward over that `uncertain`, on the item as
+    # on the answer's row: the answer went through, no line says the close, and the next push names its card.
+    ctx, posts, (mac,) = push_ctx(tmp_path)
+    poll(ctx)
+    ha_due(ctx)
+    answered(ctx)
+    ctx.cfg.tmux_tmpdir.mkdir(parents=True, exist_ok=True)   # as `timer_denied` makes it
+    rows = [router_row(status="resolved_elsewhere", reply=APP)]
+
+    async def runner(argv, *, stdin=None, timeout, env=None):
+        await engine_over(ctx, rows, ctx.clock.now()).tick()
+        assert get_item(ctx.db, ITEM)["answer"]["receipt"]["state"] == "uncertain"   # rule 1's close
+        ctx.clock.t += 0.05
+        return RunResult(0, r1("recorded"), 1, "0" * 64, False)
+    ctx.run = runner
+    run(send_router_answer(ctx, get_item(ctx.db, ITEM), ANSWER))
+    item = get_item(ctx.db, ITEM)
+    ha_step(ctx, 1); ha_step(ctx, 30)
+    assert len(pushes(ctx)) == 1 and posts == []                                         # no line
+    assert (item["reason"]["code"], item["answer"]["receipt"]["state"], answers_row(ctx)["state"]) == (
+        "question_gone", "recorded", "recorded")
+    poll(ctx, item_id="qna:aaaaaaaaaaaa")
+    ha_due(ctx)
+    assert pushes(ctx)[-1][1]["stale"] == [item["tag"]]                                  # and its card taken away
+
+
 # The Confirm of a task list's whole review (C8.29; `executors.native`) ends three ways that close its item with his
 # answer refused in the same write: the walk found the review finished at the terminal under it, his own act, which
 # no notification says; the call was answered elsewhere before any key, no input sent; and the walk stopped at a page,
 # nothing confirmed. Each by the executor's own write, over the poll's item, of which it reads nothing else for these.
 NATIVE_ENDS = {
     "confirmed at the terminal": (native._FINISHED, {"why": "confirmed", "step": (2, 3)}, None),
+    # the same code where the review was kept, or ended, at the terminal: his Confirm set no list (the fourth round)
+    "kept at the terminal": (native._FINISHED, {"why": "kept", "step": (2, 3)},
+                             RECEIPTS[("refused", "review_finished")].format(n=2, m=3, what="was kept")),
+    "ended at the terminal": (native._FINISHED, {"why": "ended", "step": (2, 3)},
+                              RECEIPTS[("refused", "review_finished")].format(n=2, m=3, what="ended")),
     "no input sent": (native._GONE, {}, RECEIPTS[("refused", "changed")]),
     "nothing confirmed": (native._STOPPED, {"step": (2, 3)}, RECEIPTS[("refused", "review_stopped")].format(n=2, m=3)),
 }

@@ -22,15 +22,17 @@ from agent_inbox.copycaps import Capabilities
 from agent_inbox.engine import Engine
 from agent_inbox.executors import conductor, discussion, router, steward
 from agent_inbox.executors.conductor import follow_catalog, match_replies, send, send_message
-from agent_inbox.executors.discussion import (CUT_OFF_BOUND_S, app_event, event_of, ha_event, settle_left,
-                                              stored_message, submit_turn, turn_key, write_event)
+from agent_inbox.executors.discussion import (CUT_OFF_BOUND_S, app_event, delivery, event_of, ha_event,
+                                              settle_left, stored_message, submit_turn, turn_key, write_event)
 from agent_inbox.executors.router import send_router_answer, settle_cut_off
 from agent_inbox.executors.steward import answer_in_call, send_steward_answer, sent_answer
 from agent_inbox.lifecycle import close, said, stream_of
 from agent_inbox.model import blank_message, option
 from agent_inbox.notify import nonces
+from agent_inbox.notify.webhook import NotAccepted
 from agent_inbox.readers.catalog import HostState
 from agent_inbox.readers.routerstore import RouterRow
+from agent_inbox.readers.run import RunResult
 from agent_inbox.readers.stewards import StewardReader
 from agent_inbox.receipts import HA_DEVICE, as_write
 from agent_inbox.store import events_after, get_item, get_messages, head_seq, put_item, put_message, txn
@@ -109,6 +111,63 @@ def test_an_ha_answer_that_the_engine_settles_takes_its_receipt_on_its_row_and_s
     ha_step(ctx)
     assert [(p["op"], p["tag"], p["body"], p["level"], p["buttons"]) for p in posts[1:]] == [
         ("notify", item["tag"], "Uncertain: check the session", "passive", [])]
+
+
+def test_a_card_answer_recorded_after_its_close_was_queued_uncertain_is_never_said_recorded(tmp_path):
+    # CC-232's fourth round. While R1 is at work on the card's answer, the row goes elsewhere under the answer's own
+    # reply, and rule 1 closes the item, the answer uncertain; the next step queues the clear and the outcome's line,
+    # and Home Assistant refuses them; then R1 records the answer. The answer went through: the clear takes the card
+    # off the phone, and the outcome's line, read at its attempt, says nothing (`Notifier._line_text`), never its
+    # `Recorded`.
+    ctx, posts = carded(tmp_path)
+    item, _ = card(ctx)
+    answer_id = ha_answer_row(ctx, item, "sending", "Sending 1")
+    item = moved(ctx, item, "sending")
+    elsewhere = router_row(status="resolved_elsewhere", reply=f"app:ha:iphone:{answer_id}")
+
+    async def refuse(body):
+        raise NotAccepted("connect")
+
+    accept, ctx.notifier.ha.post = ctx.notifier.ha.post, refuse
+
+    async def runner(argv, *, stdin=None, timeout, env=None):
+        await Engine(ctx, router_only(ctx, elsewhere)).tick()              # rule 1 closes the item, uncertain
+        ctx.clock.t += 1
+        await ctx.notifier.step()                                          # the clear and the line, refused
+        assert [row["what"] for row in ctx.notifier.sender.queued()] == ["clear", "replacement"]
+        ctx.clock.t += 0.05
+        return RunResult(0, r1("recorded"), 1, "0" * 64, False)
+    ctx.run = runner
+    write = {"answer_id": answer_id, "device_id": "ha", "path": "iphone", "choice": "1", "signature": None}
+    assert run(send_router_answer(ctx, item, write))["state"] == "recorded"
+    assert get_item(ctx.db, item["id"])["answer"]["receipt"]["state"] == "recorded"
+    ctx.notifier.ha.post = accept
+    ha_step(ctx, 60); ha_step(ctx, 60)
+    assert [(p["op"], p.get("body")) for p in posts[1:]] == [("clear", None)]
+    assert ctx.notifier.sender.queued() == []
+
+
+def test_a_replys_line_whose_message_was_sent_before_its_attempt_says_nothing(tmp_path):
+    # CC-232's fourth round: the line of a reply from the card, queued while its message was held, waits; the message
+    # is sent meanwhile, and the line, read at its attempt, says nothing.
+    ctx, posts = carded(tmp_path)
+    chat = blocking_chat(ctx); ha_due(ctx)
+
+    async def refuse(body):
+        raise NotAccepted("connect")
+
+    accept, ctx.notifier.ha.post = ctx.notifier.ha.post, refuse
+    message_id = ha_reply_row(ctx, chat, "held_unsent", "Held: nothing sent")
+    ha_step(ctx)
+    assert [row["what"] for row in ctx.notifier.sender.queued()] == ["replacement"]
+    stored = json.loads(ctx.db.execute("SELECT data FROM messages WHERE chat_id = ? AND message_id = ?",
+                                       (chat["id"], message_id)).fetchone()["data"])
+    with txn(ctx.db):                                                      # the route sends it after all
+        put_message(ctx.db, {**stored, "delivery": delivery("sent", "Sent; no reply matched yet")}, ctx.clock.now(),
+                    turn_key(f"app:ha:iphone:{message_id}"), chat["positron"])
+    ctx.notifier.ha.post = accept
+    ha_step(ctx, 60)
+    assert posts[1:] == [] and ctx.notifier.sender.queued() == []
 
 
 def test_an_ha_answer_cut_off_by_a_stop_is_settled_from_the_row_at_the_start(tmp_path):
