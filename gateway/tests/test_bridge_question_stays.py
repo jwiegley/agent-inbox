@@ -20,12 +20,16 @@ sight, and a goal draft at the first look that reads its dialog whole. A read in
 beginning and its opening showed the call as no bridge's, its own item came and was then closed as answered at the
 terminal, and the call's route was fixed by it to the terminal. Now the read after the hold brings the bridge's item
 alone, or, where no opening ever comes, the call's own: the next read on hera, the host's next round elsewhere.
+Where the record's tail holds the bridge's enrollment, the bridge's branch of `PiNative._screened` reads an
+`ask_user` call with no opening, and its route counts each such read, the second fixing the call to the terminal
+(`questionbridge.route`): that branch holds a call behind another the same before any read of it is counted, and
+the route's own reserved read holds its first sight.
 
 The record here is a file of Pi's own entries, chained as Pi chains them, long enough that its tail does not reach
-the bridge's enrollment, as a working session's does not; `pi-question-client` answers `describe` as an owner's
-broker does. Update-tiers' record, as the coordinator gave it redacted, has the same shape: an OpenAI call id with
-its bar, a question of two options that allows typed words, and the opening as the record's last entry. Every word
-here is made up."""
+the bridge's enrollment, as a working session's does not, or, where a test says so, short, as in a session's first
+turns, whose tail holds it; `pi-question-client` answers `describe` as an owner's broker does. Update-tiers'
+record, as the coordinator gave it redacted, has the same shape: an OpenAI call id with its bar, a question of two
+options that allows typed words, and the opening as the record's last entry. Every word here is made up."""
 import asyncio
 import dataclasses
 import json
@@ -51,6 +55,7 @@ PI_SESSION = "0d9c8b7a-6f5e-4d3c-8b2a-1f0e9d8c7b6a"  # Pi's own id of the sessio
 EPOCH = "e" * 32
 FLAGS = {"allowMultiple": False, "allowFreeform": False, "allowComment": False, "allowSkip": False}
 COMMAND = "call_make|fc_0207"  # a command of the turn, at work before the question
+CHECK = "call_check|fc_0306"  # a command of the question's own message, before it
 
 
 def question(words, titles, **flags):
@@ -127,14 +132,16 @@ class Record:
             self.entries.append({"id": f"e{len(self.entries):07x}", "timestamp": AT, **entry, "parentId": parent})
         self.path.write_bytes(b"".join(json.dumps(one).encode() + b"\n" for one in self.entries))
 
-    def begun(self):
-        """The bridge's enrollment, then a turn whose long result puts it out of reach of the record's tail."""
+    def begun(self, host="hera", tail=False):
+        """The bridge's enrollment, of the session on `host`, then a turn whose long result puts it out of reach of
+        the record's tail; or, with `tail`, a short one, as in a session's first turns, which leaves it in reach
+        (pi-ask-user writes it at each start, reload, resume, new session, fork and move in the tree)."""
         self.add({"type": "custom", "customType": bridge.START, "data": {
-            "v": 1, "deck": SID, "session": PI_SESSION, "host": "hera", "epoch": EPOCH,
+            "v": 1, "deck": SID, "session": PI_SESSION, "host": host, "epoch": EPOCH,
             "owners": ["ask_user", "propose_goal_draft", "warden"]}},
             {"type": "message", "message": {"role": "user", "content": "Look at the tiers."}},
             assistant("look1", "call_look|fc_0101", "read", {"path": "tiers.nix"}),
-            result("call_look|fc_0101", "read", "x" * (TAIL_BYTES + 4096)),
+            result("call_look|fc_0101", "read", "two tiers" if tail else "x" * (TAIL_BYTES + 4096)),
             {"type": "message", "message": {"role": "user", "content": "Update them."}})
 
     def at_work(self):
@@ -190,6 +197,14 @@ def assistant(entry, call, tool, arguments):
 def result(call, tool, text):
     return {"type": "message", "message": {"role": "toolResult", "toolCallId": call, "toolName": tool,
                                            "content": [{"type": "text", "text": text}], "isError": False}}
+
+
+def before_the_question(entry, call, tool, arguments):
+    """One assistant's message of a call and then the question's, which Pi runs one after the other."""
+    return {"type": "message", "id": entry, "message": {
+        "role": "assistant", "stopReason": "toolUse", "model": "m", "provider": "p", "content": [
+            {"type": "toolCall", "id": call, "name": tool, "arguments": arguments},
+            {"type": "toolCall", "id": CALL, "name": "ask_user", "arguments": QUESTION}]}}
 
 
 def made(tmp_path, session=PI):
@@ -442,13 +457,18 @@ def test_a_call_read_before_its_opening_is_held_one_read_and_then_is_the_bridges
     assert stands(ctx, OWN) is None
 
 
-def test_a_question_that_the_bridge_never_opens_comes_one_read_later(tmp_path):
+@pytest.mark.parametrize("tail", [False, True], ids=["the enrollment out of the tail's reach",
+                                                     "the enrollment in the tail"])
+def test_a_question_that_the_bridge_never_opens_comes_one_read_later(tmp_path, tail):
     """A question on a host that takes bridge questions, whose opening never comes, as of a Pi without the bridge:
     held for one read, and then the call's own item, one read later than before. A round before it caught a
     command at work, and the hold lets go of the reading kept for that look as well: a round that finds the file as
-    it was would screen that one first, and never read the call again."""
+    it was would screen that one first, and never read the call again. Where the record's tail holds the bridge's
+    enrollment, the bridge's branch reads the call, which waits behind no other: its route holds that read
+    (`questionbridge.route`, reserved) and fixes the call to the terminal at the next (the bridge's plan: ambiguous
+    enrollment on an opted-in host fails closed), and its own item comes then, to be answered at the terminal."""
     ctx, record = made(tmp_path)
-    record.begun()
+    record.begun(tail=tail)
     record.at_work()
     round_(ctx)
     record.done()
@@ -456,40 +476,76 @@ def test_a_question_that_the_bridge_never_opens_comes_one_read_later(tmp_path):
     first = round_(ctx)
     assert (first.state, first.cause) == ("unknown", AWAITING_BROKER) and stands(ctx, OWN) is None
     rounds = [round_(ctx) for _ in range(3)]
-    assert all(reading.state == "pending" and reading.asked.call_id == CALL for reading in rounds)
+    assert all(reading.state == "pending" and reading.asked.call_id == CALL and reading.asked.terminal_only == tail
+               for reading in rounds)
     assert stands(ctx, OWN) == OPEN and get_item(ctx.db, OWN)["native"]["tool_use_id"] == CALL
 
 
-def test_a_host_that_takes_no_bridge_question_shows_a_call_at_its_first_sight(tmp_path):
-    """No hold where the host takes no bridge questions: the call's own item comes at the first read, as ever."""
+@pytest.mark.parametrize("behind", [False, True], ids=["the call alone",
+                                                       "the call behind another, the enrollment in the tail"])
+def test_a_host_that_takes_no_bridge_question_shows_a_call_at_its_first_sight(tmp_path, behind):
+    """No hold where the host takes no bridge questions: the call's own item comes at the first read, as ever; and
+    so where it waits behind another call of its message and the record's tail holds the bridge's enrollment."""
     ctx, record = made(tmp_path)
     ctx.question_hosts = frozenset()
-    record.begun()
-    record.asked()
-    assert round_(ctx).asked.call_id == CALL and stands(ctx, OWN) == OPEN
+    record.begun(tail=behind)
+    if behind:
+        record.add(before_the_question(ENTRY, CHECK, "bash", {"command": "make check"}))
+    else:
+        record.asked()
+    first = round_(ctx)
+    assert (first.state, getattr(first.asked, "call_id", None)) == ("pending", CALL) and stands(ctx, OWN) == OPEN
 
 
-def test_a_question_behind_another_call_of_its_message_is_held_until_that_call_has_its_result(tmp_path):
+@pytest.mark.parametrize("session,tail", [(PI, False), (PI, True), (CLIO, True)], ids=[
+    "the enrollment out of the tail's reach", "the enrollment in the tail", "another host, the enrollment in the tail"])
+def test_a_question_behind_another_call_of_its_message_is_held_until_that_call_has_its_result(tmp_path, session,
+                                                                                               tail):
     """A message with a command and then the question: Pi runs its calls one after another, so while the command
     runs the question's tool has not begun, and neither its box nor its opening stands. Held every read of it,
-    the call noted at none; once the command has its result, the question's first sight is held one read as
-    ever, and then the bridge's item alone comes, never the call's own."""
-    ctx, record = made(tmp_path)
-    record.begun()
-    record.add({"type": "message", "id": ENTRY, "message": {
-        "role": "assistant", "stopReason": "toolUse", "model": "m", "provider": "p", "content": [
-            {"type": "toolCall", "id": COMMAND, "name": "bash", "arguments": {"command": "make tiers"}},
-            {"type": "toolCall", "id": CALL, "name": "ask_user", "arguments": QUESTION}]}})
-    running = [round_(ctx) for _ in range(3)]
+    the call noted at none, and the reading kept for the look at an earlier command let go; once the command has
+    its result, the question's first sight is held one read as ever, and then the bridge's item alone comes, never
+    the call's own. So too where the record's tail holds the bridge's enrollment, as in a session's first turns,
+    and the bridge's branch reads the call (`questionbridge.observe`): no read of it while the command runs counts
+    toward its route, which the second read with no opening would fix to the terminal (`questionbridge.route`),
+    and the route's own reserved read is its first sight's hold; and on another host, at each of its host's
+    rounds."""
+    ctx, record = made(tmp_path, session)
+    read, bound = (round_, BOUND) if session.host == "hera" else (far_round, CLIO_BOUND)
+    record.begun(session.host, tail)
+    record.at_work()  # an earlier message's command: a look is kept against its reading
+    read(ctx)
+    record.done()
+    record.add(before_the_question(ENTRY, CHECK, "bash", {"command": "make check"}))
+    running = [read(ctx) for _ in range(3)]
     assert all((reading.state, reading.cause) == ("unknown", AWAITING_BROKER) for reading in running)
     assert stands(ctx, OWN) is None and SID not in ctx.pinative._unopened
-    record.done()  # the command's result: the question's tool begins, its opening not yet written
-    begun = round_(ctx)
+    record.add(result(CHECK, "bash", "checked"))  # the question's tool begins, its opening not yet written
+    begun = read(ctx)
     assert (begun.state, begun.cause) == ("unknown", AWAITING_BROKER) and stands(ctx, OWN) is None
-    record.opened()
+    record.opened(bound)
+    rounds = [read(ctx) for _ in range(3)]
+    assert all(reading.asked.call_id == broker(bound) and reading.asked.direct is not None for reading in rounds)
+    assert stands(ctx, native_id(SID, broker(bound))) == OPEN and stands(ctx, OWN) is None
+
+
+def test_pi_wardens_question_of_a_held_call_with_a_question_behind_it_is_the_bridges(tmp_path):
+    """A message with a bash call that pi-warden holds and then a question, the record's tail holding the bridge's
+    enrollment. Before pi-warden's opening the question is held, behind the held call as behind any other; the
+    opening then makes the reading pi-warden's question (`questionbridge.markers`), the question still behind it
+    (`Reading.behind`), and the bridge's item of pi-warden's question comes at once: the hold is of a call with no
+    opening, never of an opening's question. The question behind has no item while the held call waits."""
+    ctx, record = made(tmp_path)
+    record.begun(tail=True)
+    record.add(before_the_question("lock1", HELD, "bash", LOCK))
+    held = round_(ctx)
+    assert (held.state, held.cause) == ("unknown", AWAITING_BROKER)
+    record.opened(WARDEN_BOUND, WARDEN_SPEC)
     rounds = [round_(ctx) for _ in range(3)]
-    assert all(reading.asked.call_id == broker(BOUND) and reading.asked.direct is not None for reading in rounds)
-    assert stands(ctx) == OPEN and stands(ctx, OWN) is None
+    assert [(reading.state, getattr(reading.asked, "call_id", None)) for reading in rounds] == [
+        ("pending", broker(WARDEN_BOUND))] * 3
+    assert all(reading.asked.direct is not None for reading in rounds)
+    assert stands(ctx, native_id(SID, broker(WARDEN_BOUND))) == OPEN and stands(ctx, OWN) is None
 
 
 def test_two_questions_in_a_row_are_each_the_bridges(tmp_path):

@@ -257,7 +257,9 @@ class Reading:
     # A Pi record's alone, with the state `pending`: an earlier call of the pending call's own message has no result
     # yet. Pi runs a message's calls one after another, so the pending call's tool has not begun: no box of it
     # stands, and no opening of Pi's question bridge can be written for it before it does (`_judged`;
-    # `PiNative._held_once`; CC-230). No part of what a reading is compared by.
+    # `PiNative._held_once`, and `PiNative._screened` where the bridge's enrollment is read; CC-230). A reading that
+    # an opening makes its owner's question (`questionbridge.markers`) keeps the flag of the call it puts aside, and
+    # no hold reads it while an opening stands. No part of what a reading is compared by.
     behind: bool = dataclasses.field(default=False, compare=False)
     # A Codex record's alone: the directory of its newest turn, as that turn's own line of the record names it
     # (`readers.codexnative.Turn.where`), None where the lines read hold none. No part of what a reading is
@@ -2387,12 +2389,18 @@ class PiNative:
 
         And an `ask_user` call with no opening, on a host that takes bridge questions, is held (`_held_once`):
         `unknown`, `awaiting-broker`, at every read while it waits behind an earlier call of its own message, and
-        then at its first sight; and so is a goal draft at the first look that reads its dialog whole."""
+        then at its first sight; and so is a goal draft at the first look that reads its dialog whole. Where the
+        record's tail holds the bridge's enrollment, as in a session's first turns, the bridge's branch reads such an
+        `ask_user` call, and holds it the same while it waits behind an earlier call: `questionbridge.route` counts
+        each read of a call with no opening, and fixes the call to the terminal at the second. Its first sight after
+        is the route's own reserved read."""
         from agent_inbox.readers import claudenative, menuscreen, wardenscreen  # which import this module
         if session.tool == "pi" and (reading.opening or reading.enrollment) and isinstance(reading.asked, Asked):
             from agent_inbox import questionbridge
             self._scripted.pop(session.id, None)
             self._warden_soon.pop(session.id, None)
+            if reading.behind and not reading.opening and session.host in getattr(self._ctx, "question_hosts", ()):
+                return unknown(AWAITING_BROKER)  # its tool has not begun: no read of its route is counted yet
             ok, destination = self._pane(session)
             return await questionbridge.observe(self._ctx, session, reading, ok, destination)
         if session.tool == "pi":  # a call with no result yet may be one that pi-warden holds in its dialog
@@ -2456,7 +2464,12 @@ class PiNative:
 
         What a look was kept against (`_scripted`) is let go with it, since a round that finds the file as it was
         screens that before the reading kept here (`refresh_local`), and would not read the call again while the
-        file stands as it is."""
+        file stands as it is.
+
+        An `ask_user` call whose record's tail holds the bridge's enrollment is read by the bridge's branch of
+        `_screened`, and not here: that branch holds it the same while it waits behind another call, and the call's
+        route holds its first sight (`questionbridge.route`, reserved). A goal draft is held here either way: its
+        reading is the bridge's only once its opening stands."""
         if session.host not in getattr(self._ctx, "question_hosts", ()):
             return False
         if reading.behind:
