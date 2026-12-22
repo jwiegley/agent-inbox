@@ -4099,6 +4099,7 @@ A tap on the line opens the health view, which shows the whole snapshot.
 | `sent` | `menu_closed` (a row of a Claude session's rate-limit options menu, taken: the menu was seen gone, and the session's record gains nothing of it; C8.24) | `Sent: the menu closed` |
 | `sent` | `dialog_closed` (Yes or No taken in pi-warden's approval dialog: the dialog was seen gone, and the call's result is not in the session's record yet; C8.25) | `Sent: the dialog closed` |
 | `applied` | | `✓ Applied` |
+| `applied` | `stayed` (`Stay blocked`, the answer to a message's suggested replies that sends nothing; CC-234) | `✓ Nothing sent` |
 | `applied` | `recorded` (the steward's own line of DECISIONS.md for the answer, added to a delivered answer's receipt whenever it comes, with its number; a Positron item's names no steward, C1.6) | `Sent to {steward}, recorded as {decision}` |
 | `awaiting_confirmation` | | `Sent; the display has not caught up` |
 | `unconfirmed` | | `⚠ Unconfirmed: check the terminal` |
@@ -4140,10 +4141,12 @@ C1.5.
 | `waiting`, `queue-prior` | `Waiting for your previous message` |
 | `waiting`, `queue-source` | `Saved; the session is working · {age}` |
 | `waiting`, `queue-editor` | `Saved; a menu or a draft is open` |
+| `waiting`, `turn-end` (a message that the gateway keeps in John's name until its session's turn ends, CC-234) | `Waits for the session’s turn to end` |
 | `not_picked_up` | `Not yet picked up: check the bridge` |
 | `sending` | `Sending` |
 | `sent`, discussion | `Sent {time_s}`; on a remote host before its supervised test: `Sent {time_s} · outcome may be unconfirmed` |
 | `sent`, conductor route | `Sent; no reply matched yet`; on a remote host before its supervised test: `Sent; no reply matched yet · outcome may be unconfirmed` |
+| `sent`, conductor route, `taken` (a command that the gateway sent after a turn's end, whose session's own record showed it taken, CC-234) | `Sent; the session took it` |
 | `sent`, conductor route, `queued` (a working Claude session took it into its composer's queue, C8.6) | `Queued; the session is working`; on a remote host before its supervised test: `Queued; the session is working · outcome may be unconfirmed` |
 | `replied` | (no line) |
 | `held_unsent` | `Held: nothing sent`, for every turn or send held before anything was typed, whatever held it: a session that restarted, changed conversation or is no longer the chat's own, a send of the direct route's into a session that a discussion binds while a turn of its discussions is unsettled (C8.6), and, on the recomposed director's line, a reply from the inbox that its binding refuses: one handed over with what the chat showed, as written under a message that the session has since moved past or that is no question of its discussion's, and one handed over with nothing, as too early or as put to a message the inbox does not show (C8.4). The line names no cause, since the gateway reads none of the hold's reason; on the direct route, for a send that agent-deck refused before typing (C8.6): `Not sent: the session is working`, or `Not sent: a menu or a draft is open in the session` |
@@ -4151,6 +4154,7 @@ C1.5.
 | `held_no_reply` | `Held: no reply yet; check the session`; on the direct route, for a send whose session's turn ended in an error (C8.17, CC-212): `Sent; the session's turn ended in an error`, or, with the HTTP status that the session's record gives for the error, never a Positron session's: `Sent; the session's turn ended in an error (HTTP {status})` |
 | `session_stopped` | `Session stopped {time}; your message was not sent`, or `Session stopped {time}; sent; no reply` |
 | `refused` | the refusal's line; for a message whose hold was dropped, the drop's line of C11.2, as `Not sent: gateway restarted` after a restart |
+| `refused`, the gateway's own look at a message that waited for its turn's end (CC-234) | `Not sent: a question came first`, `Not sent: the session went on`, `Not sent: the goal is not paused any more`, `Not sent: the session stopped or changed`, or `Not sent: the turn did not end within six hours` |
 
 A reply that follows other input is marked `after other input`.
 

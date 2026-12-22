@@ -103,7 +103,7 @@ def test_a_call_waits_only_while_it_has_no_result_and_is_held_only_until_the_use
 def test_the_script_runs_where_the_package_cannot_be_imported(tmp_path):
     out = subprocess.run([sys.executable, "-E", "-S", "-B", str(wardenfleet.PANES)], cwd=tmp_path, capture_output=True,
                          text=True, timeout=30)
-    assert out.returncode == 2 and out.stderr.startswith("usage: wardenpanes.py dialog|hold <state> <title>")
+    assert out.returncode == 2 and out.stderr.startswith("usage: wardenpanes.py dialog|hold|suggest <state> <title>")
 
 
 # The session, on the fleet's own tmux server.
@@ -234,9 +234,10 @@ def test_the_command_opens_it_in_each_form_and_ends_it(fleet_up, capsys):
     cfg = fleet_up
     argv = ["--env", "dev", "--state-dir", str(cfg.state_dir), "dev-fleet", "warden"]
     capsys.readouterr()
-    for flags in (["--steer", "--two"], ["--end", "--two"], ["--end", "--steer"]):
+    for flags in (["--steer", "--two"], ["--end", "--two"], ["--end", "--steer"], ["--suggest", "--steer"],
+                  ["--suggest", "--two"], ["--end", "--suggest"]):
         assert main([*argv, *flags]) == 1
-        assert "dev-fleet warden takes --end alone, and --steer without --two" in capsys.readouterr().err
+        assert "dev-fleet warden takes --end alone, --steer without --two, and --suggest alone" in capsys.readouterr().err
     assert row_of(cfg) is None
     assert main(argv) == 0 and capsys.readouterr().out == "dev-warden: a held call waits for approval\n"
     assert len(reading(cfg).waiting) == 1
@@ -247,6 +248,10 @@ def test_the_command_opens_it_in_each_form_and_ends_it(fleet_up, capsys):
     capsys.readouterr()
     assert main([*argv, "--end"]) == 0 and capsys.readouterr().out == "dev-warden: ended\n" and row_of(cfg) is None
     assert main([*argv, "--steer"]) == 0 and isinstance(reading(cfg).asked, WardenHeld)
+    assert main([*argv, "--end"]) == 0
+    capsys.readouterr()
+    assert main([*argv, "--suggest"]) == 0 and capsys.readouterr().out == "dev-warden: a request for a reply waits\n"
+    assert reading(cfg).asked.replies == (wardenpanes.SUGGESTED,)
     assert main([*argv, "--end"]) == 0 and main([*argv, "--end"]) == 0   # with none there, nothing to do
 
 
