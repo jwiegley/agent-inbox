@@ -14,7 +14,7 @@ import { describe, expect, it } from "vitest";
 import { carried, listedCarried } from "../../src/core/app/nav";
 import { routeToldByWorker } from "../../src/core/app/routes";
 import * as L from "../../src/core/lines";
-import { BODY_MAX, BY_PAGE, CATCH_UP_MOST, CAUGHT_UP_TAG, HereNotifier, OWN_ACT_MS, caughtUpCard, closedWell, hereCard } from "../../src/core/notifyHere";
+import { BODY_MAX, BY_PAGE, CATCH_UP_MOST, CAUGHT_UP_TAG, HereNotifier, OWN_ACT_MS, REVIEW_CONFIRMED_THERE, caughtUpCard, closedWell, hereCard } from "../../src/core/notifyHere";
 import type { HereCard, HerePort, HereView } from "../../src/core/notifyHere";
 import { PeekedItems } from "../../src/core/app/peeked";
 import { DEFAULT_SETTINGS } from "../../src/core/store/settings";
@@ -23,6 +23,7 @@ import type { Answer, Item, Reason } from "../../src/core/wire/item";
 import { formatWireTime, parseWireTime } from "../../src/core/wire/time";
 import { FALLBACK_TITLE, onClick } from "../../src/sw/push";
 import { TestClock, settle } from "../support/clock";
+import { readText, repoRoot } from "../support/node";
 import { formItem, formVector, questionWords } from "../support/formVectors";
 import { T0 } from "../support/keys";
 import { TestChannel, TestLocks, closableTab } from "../support/locks";
@@ -895,10 +896,14 @@ describe("the card of an item that closed well is taken away (J261)", () => {
     expect(closedWell(closedAs(1, "resolved_elsewhere", why("answered_in_pane"), his("refused", "not_sent", "Not sent", EARLIER)))).toBe(true);
     expect(closedWell(closedAs(1, "answered", why("answered"), his("recorded", null, "Recorded")))).toBe(true);
     expect(closedWell(closedAs(1, "resolved_elsewhere", why("question_gone"), his("refused", "not_sent", "Not sent", null)))).toBe(true);
-    // A task list's whole review (C8.29; CC-232's third round): its walk found the review confirmed at the terminal, his own act, a close
-    // that went well; no input sent, or nothing confirmed, failed.
+    // A task list's whole review (C8.29; CC-232's third and fourth rounds): its walk found the review confirmed at the terminal, his own
+    // act, a close that went well; kept or ended there, under the same code, his Confirm set no list, and no input sent, or nothing
+    // confirmed, failed too.
     expect(closedWell(closedAs(1, "resolved_elsewhere", why("answered_in_pane"),
       his("refused", "review_finished", "Stopped at page 2 of 3: the review was confirmed at the terminal")))).toBe(true);
+    for (const what of ["was kept", "ended"])
+      expect(closedWell(closedAs(1, "resolved_elsewhere", why("answered_in_pane"),
+        his("refused", "review_finished", "Stopped at page 2 of 3: the review " + what + " at the terminal"))), what).toBe(false);
     expect(closedWell(closedAs(1, "resolved_elsewhere", why("answered_in_pane"),
       his("refused", "changed", "That question changed or was answered locally. No input sent.")))).toBe(false);
     expect(closedWell(closedAs(1, "resolved_elsewhere", why("superseded"),
@@ -907,6 +912,14 @@ describe("the card of an item that closed well is taken away (J261)", () => {
     expect(closedWell(other(1, { state: "answered", reason: why("answered") }))).toBe(false);
     expect(closedWell(other(1, { state: "uncertain", reason: why("uncertain") }))).toBe(false);
     for (const state of ["sending", "held", "awaiting_confirmation", "undelivered"]) expect(closedWell(closedAs(1, state, null)), state).toBe(false);
+  });
+
+  // The words of the confirmed end are hera's own: her receipt's line of `review_finished` with REVIEW_FINISHED's `confirmed`.
+  it("theWordsOfAReviewConfirmedAtTheTerminalAreHerasOwn", () => {
+    const vocabulary = readText(repoRoot + "/gateway/agent_inbox/vocab.py");
+    expect(vocabulary).toContain('    ("refused", "review_finished"): "Stopped at page {n} of {m}: the review {what} at the terminal",\n');
+    expect(vocabulary).toContain('\nREVIEW_FINISHED = {"confirmed": "was confirmed", "kept": "was kept", "ended": "ended"}\n');
+    expect(REVIEW_CONFIRMED_THERE).toBe("the review " + "was confirmed" + " at the terminal");
   });
 
   it("aCloseThatWentWellTakesItsCardAwayWhoeverRaisedItOnceTheChangeThatBroughtItIsWhole", async () => {

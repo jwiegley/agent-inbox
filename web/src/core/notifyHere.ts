@@ -206,7 +206,7 @@ import { LOCK_LOOKING } from "./ports";
 import type { LockPort } from "./ports";
 import type { Permission } from "./push";
 import { rowWords } from "./stream/row";
-import type { Item } from "./wire/item";
+import type { Item, Receipt } from "./wire/item";
 
 // The mark of a notification the page raised, in its data.
 export const BY_PAGE = "page";
@@ -252,24 +252,33 @@ function saysTheFixedLines(says: CardWords | null): boolean {
 }
 
 // hera's judgment of a close that went well, the page's copy of it (the gateway's notify/policy.py: `CLOSES`, `FAILED`, `UNSENT`
-// and `DONE_OTHERWISE`; C7.9; J261): the states of C1.4 that close an item out of the stream, with `refused`, whose reason is one
-// that failed; the reasons of C1.5 that say an act of his did not go through; the receipts of C11.2 in which a close may leave his
-// own answer, not sent or perhaps not, at the close's own moment; and the codes of such a receipt that say his act was done
-// another way, by him: a whole review that its walk found confirmed at the terminal (C8.29).
+// and `done_otherwise`; C7.9; J261): the states of C1.4 that close an item out of the stream, with `refused`, whose reason is one
+// that failed; the reasons of C1.5 that say an act of his did not go through; and the receipts of C11.2 in which a close may leave
+// his own answer, not sent or perhaps not, at the close's own moment.
 const CLOSES: ReadonlySet<string> = new Set(["answered", "resolved_elsewhere", "answered_on_discord", "defaulted", "policy", "marked_read", "done_for_now", "cleared", "refused"]);
 const FAILED: ReadonlySet<string> = new Set(["refused", "not_done", "uncertain", "not_applied", "not_sent_restart", "not_delivered"]);
 const UNSENT: ReadonlySet<string> = new Set(["refused", "uncertain"]);
-const DONE_OTHERWISE: ReadonlySet<string> = new Set(["review_finished"]);
+
+// The words that end hera's receipt `review_finished` where her walk of a task list's whole review found the review confirmed at
+// the terminal (the gateway's vocab.py: `RECEIPTS` with REVIEW_FINISHED's `confirmed`; notify/policy.py's REVIEW_CONFIRMED_THERE;
+// C8.29). That end alone says his act was done another way, by him; the same code says two more there, kept and ended, in which
+// his Confirm set no list, and those are failures (CC-232's fourth round).
+export const REVIEW_CONFIRMED_THERE = "the review was confirmed at the terminal";
+
+// Whether `receipt` refuses his answer because his act was done another way, by him: a whole review confirmed at the terminal.
+function doneOtherwise(receipt: Receipt): boolean {
+  return receipt.code === "review_finished" && (receipt.text ?? "").endsWith(REVIEW_CONFIRMED_THERE);
+}
 
 // Whether `item` closed, and well: out of the stream in a state that closes it, for a reason that is no failure, and with no
 // answer of his that the close left unsent, its receipt `refused` or `uncertain` and stamped at the reason's own time, but for
-// one that says his act was done another way. hera sends no line of such a close and names its card stale (C7.9, C7.10); the
-// page takes the card away (`HereNotifier.seen`).
+// one that says his act was done another way (`doneOtherwise`). hera sends no line of such a close and names its card stale
+// (C7.9, C7.10); the page takes the card away (`HereNotifier.seen`).
 export function closedWell(item: Item): boolean {
   if (item.stream !== null || !CLOSES.has(item.state)) return false;
   if (item.reason !== null && FAILED.has(item.reason.code)) return false;
   const receipt = item.answer?.receipt;
-  if (receipt === undefined || (receipt.code !== null && DONE_OTHERWISE.has(receipt.code))) return true;
+  if (receipt === undefined || doneOtherwise(receipt)) return true;
   return !UNSENT.has(receipt.state) || receipt.at === null || receipt.at !== item.reason?.at;
 }
 
