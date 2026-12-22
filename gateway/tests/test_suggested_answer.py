@@ -287,3 +287,68 @@ def test_auto_approve_sends_the_one_reply_at_its_level(tmp_path):
     from agent_inbox import settings
     ctx, deck, item = made(tmp_path, VENDOR)
     assert ownsubmit.approving(ctx.db, item) is settings.auto_approve_on(ctx.db)
+
+
+# A Claude session (J265: every kind the gateway reads as a chat): the reply alone, and no /goal-resume.
+
+class ClaudeSession:
+    """A Claude session at its prompt after a turn that suggests a reply: its transcript, a real file of the test's,
+    and agent-deck's send to it, which writes the text that it was given as the user's prompt, as Claude Code does."""
+
+    def __init__(self, root, entries):
+        from tests import test_claudenative as claude
+        self.claude, self.root, self.entries, self.sent, self.calls = claude, root, list(entries), [], []
+        self.path = self.save()
+
+    def save(self):
+        return self.claude.write(self.root, self.entries)
+
+    async def local(self, argv, *, timeout, env=None, quiet=False):
+        from agent_inbox.readers.run import TextResult
+        self.calls.append((list(argv), None))
+        return TextResult(0, "", False)
+
+    async def run(self, argv, *, stdin=None, timeout, env=None, max_stdout=None):
+        from agent_inbox.readers.run import RunResult
+        self.calls.append((list(argv), stdin))
+        words = [word for word in argv[1:] if not word.startswith("-")]
+        assert words[-3:-1] == ["session", "send"], argv
+        self.sent.append(stdin)
+        self.entries.append(self.claude.prompt(stdin))
+        self.save()
+        return RunResult(0, {"success": True, "session_id": SID, "message": "(echoed)", "tagged": False,
+                             "delivery": "verified", "submitted": True, "confirmation": "seen", "transport": "tmux"},
+                         1, "", False)
+
+
+def test_a_claude_sessions_reply_goes_alone_and_no_goal_resume_follows(tmp_path):
+    from agent_inbox.engine import Engine
+    from agent_inbox.readers.pinative import PiNative
+    from tests import test_claudenative as claude
+    from tests.fakes import FakeSources
+    from tests.helpers import CTX_NOW, enrol, make_ctx
+    from tests.limitmenus import session_of
+    from tests.test_native_answer import Catalog
+    ctx = make_ctx(tmp_path / "state")
+    ctx.switches.pause_path("conductor", "router_drift", CTX_NOW)  # as with no approved copy: the own way
+    deck = ClaudeSession(tmp_path / "claude", [claude.prompt("Go on."),
+                                               claude.asst(claude.text(J265), mid="msg_9", stop="end_turn")])
+    session = session_of(deck)
+    ctx.catalog = Catalog(session)
+    ctx.run_text, ctx.run = deck.local, deck.run
+    ctx.pinative = PiNative(ctx, roots=(), claude_roots=(tmp_path / "claude",))
+    ctx.sources = FakeSources(now=CTX_NOW, sessions={session.id: session}, hosts=ctx.catalog.hosts(), stewards={})
+    ctx.engine = Engine(ctx, ctx.sources)
+    ctx.holds.attach(ctx.engine)
+    run(ctx.pinative.refresh_local())
+    run(ctx.engine.tick())
+    ctx.device = enrol(ctx)
+    item = get_item(ctx.db, native_id(session.id, REPLY_CALL + "msg_9"))
+    assert is_suggested(item) and [one["label"] for one in item["options"]] == ["Send: " + J265_REPLY, STAY]
+    assert item["options"][0]["description"] is None  # no /goal-resume for a Claude session
+    status, _ = answer(ctx, item, "1", again=False)
+    assert status == 202 and deck.sent == [J265_REPLY] and receipt(ctx)["state"] == "recorded", receipt(ctx)
+    tick(ctx)
+    assert deck.sent == [J265_REPLY] and waiting(ctx) == []
+    reason = get_item(ctx.db, item["id"])["reason"]["text"]
+    assert reason.startswith("Answered 1 ") and ";" not in reason

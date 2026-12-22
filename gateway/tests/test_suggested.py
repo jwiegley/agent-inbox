@@ -189,3 +189,10 @@ def test_a_codex_turn_begun_after_it_or_a_turn_with_no_message_reads_none():
 
 def test_the_readers_types_are_as_their_modules_name_them():
     assert claudenative.Reading is pi.Reading and codexnative.Reading is pi.Reading
+
+
+def test_a_codex_session_whose_turn_suggests_replies_is_at_its_prompt_and_takes_a_message():
+    reading = codexnative.judge([codexrecords.meta(), codexrecords.started("turn-7"), completed(J265)], whole=True)
+    assert reading.state == "pending" and not codexnative.mid_call(reading)
+    asked = codexnative.judge([codexrecords.meta(), codexrecords.started(), codexrecords.ask()], whole=True)
+    assert asked.state == "pending" and codexnative.mid_call(asked)  # a question of its own is still a call

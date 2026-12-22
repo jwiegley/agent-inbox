@@ -277,8 +277,10 @@ def mid_call(reading: Reading) -> bool:
     show what its newest turn holds (TURN_UNREAD, LINE_UNREAD), behind which a call may wait. A dialog of
     Codex's takes a typed character for its answer, so nothing of John's is typed into such a session
     (`executors.conductor`). A session with no record yet, and one whose record cannot be found or taken, show
-    no call: a session that has said nothing takes its first message."""
-    return bool(reading.waiting) or reading.state == "pending" \
+    no call: a session that has said nothing takes its first message. A turn that completed with a message that
+    suggests replies is pending with no call (`suggested`; CC-234): the session is at its prompt, and takes one."""
+    pending = reading.state == "pending" and not isinstance(reading.asked, suggested.Suggested)
+    return bool(reading.waiting) or pending \
         or (reading.state == "unknown" and reading.cause in (TURN_UNREAD, LINE_UNREAD))
 
 
