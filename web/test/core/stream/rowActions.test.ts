@@ -22,7 +22,7 @@ import type { Escape, Item, ItemOption } from "../../../src/core/wire/item";
 import { parseJson } from "../../../src/core/wire/json";
 import { webSample } from "../../support/node";
 import { item } from "../../support/pages";
-import { bridgeItem, bridgeQuestion, direct, WARDEN } from "../../support/bridge";
+import { bridgeItem, bridgeQuestion, direct, GOAL_DRAFT, WARDEN } from "../../support/bridge";
 
 // The routine poll with three enabled options, the first recommended, which most cases change one thing of.
 function poll(overrides: Partial<Item> = {}): Item {
@@ -309,7 +309,8 @@ describe("RowContractTests.swift", () => {
   // Allow once and Deny: "It should only need a click of "Allow once", on a button within the inbox list or the
   // right-side entry."): hera gives it its options, and its row draws them as any question's, a protected one's in the
   // danger's outline, each a deliberate tap that answers by the screen's path (rowWrites.ts); a swipe and a key still
-  // answer only what is routine. A bridge question of any other shape has no options, and its row opens it.
+  // answer only what is routine. Since CC-226 (J252) that is a question of one choice whatever else it allows. A bridge
+  // question of any other shape has no options, and its row opens it.
   it("aBridgeQuestionThatOneTapAnswersHasItsOptionsAsTheRowsButtons", () => {
     const danger = (key: string, label: string): RowAction => ({ type: "answer", key, title: label, label, recommended: false, danger: true });
     // The copy a row holds, as every event and list read serves it: without the bridge's block, which the digest covers, so that
@@ -335,8 +336,18 @@ describe("RowContractTests.swift", () => {
     // Under the guards of the device its buttons go as any question's: its answer on its way, and its host out of reach.
     for (const guarded of [rowActions(warden, sending(warden.id), true, false), rowActions(warden, queued(warden.id), true, false), rowActions(warden, NO_MARKS, true, true)])
       expect(guarded.options).toEqual([]);
+    // Since CC-226 (John's J252) a question of one choice that takes typed words too has its options from hera, and its row its buttons, its
+    // swipe and its keys as any routine question's: its words are its screen's, behind one control of its own.
+    const worded = rowCopy(bridgeItem(direct("ask_user", [bridgeQuestion("Pick a sample", ["Alpha", "Beta"], { allowFreeform: true })])));
+    expect([readsBridgeFirst(worded), rowButtons(actions(worded)).options, actions(worded).leading.map((action) => action.type),
+      rowKeyAnswer(worded, NO_MARKS, false, { type: "choose", index: 1 })]).toEqual([true, [answer("1", "Alpha", "Alpha"), answer("2", "Beta", "Beta")], ["answer", "answer"], "2"]);
+    // pi-goal-x's goal draft, risky, whose Completion auditor hera answers herself (J254): the options of Review goal draft are its buttons,
+    // each in the danger's outline, and only a deliberate tap answers it.
+    const draft = rowCopy(bridgeItem(GOAL_DRAFT, "risky"));
+    expect([readsBridgeFirst(draft), rowButtons(actions(draft)).options, actions(draft).leading, rowKeyAnswer(draft, NO_MARKS, false, { type: "choose", index: 0 })])
+      .toEqual([true, [danger("1", "Confirm"), danger("2", "Continue chatting"), danger("3", "Discard draft")], [OPEN], null]);
     // A bridge question of any other shape: no options from hera, no button, and the row opens it.
-    const editor = rowCopy(bridgeItem(direct("ask_user", [bridgeQuestion("Pick a sample", ["Alpha", "Beta"], { allowFreeform: true })])));
+    const editor = rowCopy(bridgeItem(direct("ask_user", [bridgeQuestion("Pick a sample", ["Alpha", "Beta"], { allowMultiple: true, allowFreeform: true })])));
     expect([editor.options, readsBridgeFirst(editor), rowButtons(actions(editor)).options, actions(editor).leading]).toEqual([[], false, [], [OPEN]]);
     // And every other guard of a device that may act stands for such a copy: a mark that sends it to the pane, a value this build does not
     // know, a withheld copy, and the copy of an item that is no bridge question's.

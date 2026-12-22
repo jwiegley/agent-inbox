@@ -10,8 +10,9 @@ import type { FormAnswer } from "../../../src/core/item/wholeForm";
 import { digestDocument } from "../../../src/core/digest";
 import { deviceCanAct } from "../../../src/core/item/canAct";
 import type { Form, FormQuestion, Item } from "../../../src/core/wire/item";
+import type { DirectQuestion } from "../../../src/core/wire/direct";
 import { formItem } from "../../support/formVectors";
-import { bridgeItem, bridgeQuestion, direct, WARDEN } from "../../support/bridge";
+import { bridgeItem, bridgeQuestion, direct, GOAL_DRAFT, WARDEN } from "../../support/bridge";
 import { item } from "../../support/pages";
 
 it("the direct limit includes the entire signed envelope, not just the selections", () => {
@@ -27,34 +28,49 @@ it("the direct limit includes the entire signed envelope, not just the selection
 
 // One tap on a question of Pi's question bridge (CC-222; John's J245 of 2026-12-20: "It should only need a click of
 // "Allow once", on a button within the inbox list or the right-side entry."): one question of one choice, with at least
-// one option and nothing else taken, which hera gives its options; every other shape is answered whole by the editor.
+// one option, which hera gives its options; since CC-226 whatever else it allows, typed words, a note or a skip (his J252
+// of 2026-12-21: "I want *any* poll question to always operate in the same, optimal fashion where the buttons are in the
+// inbox"). Every other shape is answered whole by the editor.
 describe("oneTap", () => {
-  it("isOneQuestionOfOneChoiceWithAnOptionAndNothingElseTaken", () => {
+  it("isOneQuestionOfOneChoiceWithAnOptionWhateverElseItAllows", () => {
     expect(oneTap(WARDEN.spec)).toBe(true);
     expect(oneTap(direct("ask_user", [bridgeQuestion("Go on?", ["Go"])]).spec)).toBe(true);
+    // J252: typed words, a note and a skip, each and all three, leave a question of one choice one tap's. Until CC-226 each made it the editor's.
+    const more: [string, Partial<DirectQuestion>][] = [["typed words", { allowFreeform: true }], ["a note", { allowComment: true }],
+      ["a skip", { allowSkip: true }], ["all three", { allowFreeform: true, allowComment: true, allowSkip: true }]];
+    for (const [name, flags] of more) expect(oneTap(direct("ask_user", [bridgeQuestion("Pick", ["A", "B"], flags)]).spec), name).toBe(true);
     const others: [string, ReturnType<typeof direct>][] = [
       ["two questions", direct("ask_user", [bridgeQuestion("Pick", ["A", "B"]), bridgeQuestion("Pick again", ["C", "D"])])],
+      ["two questions that take typed words", direct("ask_user", [bridgeQuestion("Pick", ["A", "B"], { allowFreeform: true }),
+        bridgeQuestion("Pick again", ["C", "D"], { allowFreeform: true })])],
       ["several choices", direct("ask_user", [bridgeQuestion("Pick", ["A", "B"], { allowMultiple: true })])],
-      ["typed words", direct("ask_user", [bridgeQuestion("Pick", ["A", "B"], { allowFreeform: true })])],
+      ["several choices and typed words", direct("ask_user", [bridgeQuestion("Pick", ["A", "B"], { allowMultiple: true, allowFreeform: true })])],
       ["typed words alone", direct("ask_user", [bridgeQuestion("Say", [], { allowFreeform: true })])],
-      ["a note", direct("ask_user", [bridgeQuestion("Pick", ["A", "B"], { allowComment: true })])],
-      ["a skip", direct("ask_user", [bridgeQuestion("Pick", ["A", "B"], { allowSkip: true })])],
       ["no option", direct("ask_user", [bridgeQuestion("Pick", [])])],
     ];
     for (const [name, of] of others) expect(oneTap(of.spec), name).toBe(false);
+    // pi-goal-x's goal draft, of two questions, whose Completion auditor hera answers (J254; held in bridgeAsks' cases): one tap
+    // answers the question beside it. Its questionnaire of the same two questions is no such draft.
+    expect([oneTap(GOAL_DRAFT.spec), oneTap({ ...GOAL_DRAFT.spec, owner: "goal_questionnaire" })]).toEqual([true, false]);
   });
 
   it("aBridgeItemIsTappedWhereHeraGaveItTheOptionsOfThatShapeAndNoWhereElse", () => {
     expect(tapsDirect(bridgeItem(WARDEN, "protected"))).toBe(true);
     expect(tapsDirect(bridgeItem(direct("ask_user", [bridgeQuestion("Pick", ["A", "B"])])))).toBe(true);
+    // And since CC-226 (J252) one that takes typed words too: hera gives it its options, and one tap answers it.
+    const worded = bridgeItem(direct("ask_user", [bridgeQuestion("Pick", ["A", "B"], { allowFreeform: true })]));
+    expect([(worded.options ?? []).map((one) => one.label), tapsDirect(worded)]).toEqual([["A", "B"], true]);
     // Every other shape: hera gives it no options, and its screen draws the editor.
-    const editor = bridgeItem(direct("ask_user", [bridgeQuestion("Pick", ["A", "B"], { allowFreeform: true })]));
+    const editor = bridgeItem(direct("ask_user", [bridgeQuestion("Pick", ["A", "B"], { allowMultiple: true, allowFreeform: true })]));
     expect([editor.options, tapsDirect(editor)]).toEqual([[], false]);
     // A gateway from before CC-222 gives no bridge question its options: every one is the editor's, the one-tap shape's too.
     expect(tapsDirect(bridgeItem(WARDEN, "protected", { options: [] }))).toBe(false);
     // Options that hera gave a shape that one tap does not answer are not taken for one: the editor answers it.
     const several = direct("ask_user", [bridgeQuestion("Pick", ["A", "B"], { allowMultiple: true })]);
     expect(tapsDirect({ ...bridgeItem(several), options: bridgeItem(WARDEN).options })).toBe(false);
+    // A goal draft whose auditor is hera's: tapped, by the options of the question beside it (J254).
+    const draft = bridgeItem(GOAL_DRAFT, "risky");
+    expect([(draft.options ?? []).map((one) => one.label), tapsDirect(draft)]).toEqual([["Confirm", "Continue chatting", "Discard draft"], true]);
     // An item of no bridge has no such screen, whatever its options.
     expect(tapsDirect(item("c17-poll"))).toBe(false);
   });

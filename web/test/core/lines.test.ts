@@ -157,6 +157,9 @@ const constants: [string, string][] = [
   ["formChanged", "The form changed: answer it again."],
   // CC-222 (John's J245): a row's tap on a question of Pi's question bridge whose item, read whole, is not the version the row drew.
   ["questionChanged", "The question changed: answer it again."],
+  // CC-226: the controls after the options of a one-tap question of the bridge that allows typed words (John's own words) or a note.
+  ["submitCustomResponse", "Submit custom response"],
+  ["answerWithANote", "Answer with a note"],
   ["formAnswers", "answers"],
   ["yourAnswers", "Your answers"],
   ["typedWaits", "The session waits for your typed answer."],

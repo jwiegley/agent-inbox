@@ -79,9 +79,18 @@ so that the History lists what went through.
   his own, and Confirm replaces the plan of a goal that then goes on by itself;
 - a question of Pi's question bridge (`direct`) as any other (John's J246 of 2026-12-20: "Why would the gateway
   refuse direct-bridge questions? It should not."): one that one tap answers carries its options as the item's
-  own (CC-222), and the rest of this rule reads them. But never one that pi-goal-x's tools ask through the bridge,
+  own (CC-222), one of one choice whatever else it allows since CC-226 (J252), so that a pi-ask-user question of
+  two that also takes his typed words is taken by its labels as any other, and the rest of this rule reads them.
+  But never one that pi-goal-x's tools ask through the bridge,
   its draft, its questionnaire or its task list's confirmation (C8.29, by the specification's owner: BRIDGE_TAKEN
-  names the two owners whose questions are taken, pi-ask-user's and pi-warden's), whatever their labels;
+  names the two owners whose questions are taken, pi-ask-user's and pi-warden's), whatever their labels; except,
+  since CC-226, its two confirmations (John's J254 of 2026-12-21: "Auto-accept should always accept "Confirm" and
+  "Enabled" for these types of questions"), which C8.29 kept his until then: a goal draft (`propose_goal_draft`)
+  whose Completion auditor the gateway answers Enabled itself (`questionbridge.own_answers`) and whose question
+  offers an option titled exactly `Confirm`, and a task list's confirmation (`set_goal_tasks`) whose one question
+  offers one so titled. Each is taken by that option, Confirm, its auditor Enabled with it (CONFIRMS, `_confirms`),
+  by those exact titles and by no label's first word, at its level as any question is, and else shown as it comes.
+  The questionnaire, which asks of the goal's content, is never taken;
 - no form: a call of one question. A step of a call of several is his, and its review is a submit, above;
 - with exactly two options, both enabled, keyed `1` and `2` as the shaper keys them; and not one whose box
   stands at its editor of a typed answer (`options_via`; CC-196), where an option is no selection: a tap there
@@ -122,7 +131,7 @@ import json
 import re
 import sqlite3
 
-from agent_inbox import settings
+from agent_inbox import questionbridge, settings
 from agent_inbox.audit import append_audit, audit_body
 from agent_inbox.canonical import canonical_json, sha256_hex
 from agent_inbox.clock import ts
@@ -172,6 +181,11 @@ _APPROVE_KEYS = ("1", "2")  # the two options, as the shapers key them
 # pi-warden's. pi-goal-x's three, `propose_goal_draft`, `goal_questionnaire` and `set_goal_tasks`, are John's through
 # the bridge as their dialogs are at the terminal (C8.29; CC-222), and an owner this build does not know is no one's.
 BRIDGE_TAKEN = ("ask_user", "warden")
+# But pi-goal-x's two confirmations through the bridge, by their option titled exactly CONFIRM (CC-226; John's J254):
+# its goal draft's, whose Completion auditor the gateway answers Enabled itself, and its task list's. Never its
+# questionnaire.
+CONFIRMS = ("propose_goal_draft", "set_goal_tasks")
+CONFIRM = "Confirm"
 
 
 def _begins(words: tuple[str, ...]) -> re.Pattern[str]:
@@ -207,6 +221,24 @@ def submit_only(item: dict) -> str | None:
     return only["key"]
 
 
+def _confirms(spec: dict) -> str | None:
+    """The key of the option titled exactly CONFIRM in the question that pi-goal-x's confirmation `spec` shows, where
+    Auto-approve takes it (J254; the module's "Which question"): a goal draft whose Completion auditor the gateway
+    answers Enabled itself (`questionbridge.own_answers`), or a task list's confirmation, one tap answering either
+    (`questionbridge.one_tap`), with one option so titled. None for any other specification, and for one out of its
+    form: such a question is shown as it comes."""
+    try:
+        if spec["owner"] not in CONFIRMS or not questionbridge.one_tap(spec):
+            return None
+        if spec["owner"] == questionbridge.GOAL_DRAFT and not questionbridge.own_answers(spec):
+            return None  # Enabled for its auditor is the gateway's only by those exact titles
+        options = questionbridge.shown(spec)[0]["options"]
+        keys = [str(number) for number, one in enumerate(options, 1) if one["title"] == CONFIRM]
+    except (KeyError, TypeError, IndexError, AttributeError):
+        return None
+    return keys[0] if len(keys) == 1 else None
+
+
 def approve_only(item: dict, *, protected: bool = False) -> str | None:
     """The key of the option of `item` that approves, where `item` is a question that Auto-approve answers (the
     module's "Which question"); None for any other item. It says nothing of the settings, which `take` asks
@@ -224,10 +256,16 @@ def approve_only(item: dict, *, protected: bool = False) -> str | None:
         return None
     if call_id.startswith((goaldialogs.QUEST_CALL, *goaldialogs.TASKS_CALLS)):  # pi-goal-x's dialogs: John's (C8.29)
         return None
-    direct = item.get("direct")
-    if direct is not None and not (isinstance(direct, dict) and isinstance(direct.get("spec"), dict)
-                                   and direct["spec"].get("owner") in BRIDGE_TAKEN):
-        return None  # and pi-goal-x's questions through the bridge, which are his as its dialogs are (C8.29; CC-222)
+    direct, confirm = item.get("direct"), None
+    if direct is not None:
+        if not (isinstance(direct, dict) and isinstance(direct.get("spec"), dict)):
+            return None
+        if direct["spec"].get("owner") in CONFIRMS:  # pi-goal-x's confirmations, by their Confirm (J254)
+            confirm = _confirms(direct["spec"])
+            if confirm is None:
+                return None
+        elif direct["spec"].get("owner") not in BRIDGE_TAKEN:
+            return None  # and pi-goal-x's questionnaire through the bridge, which is his as its dialog is (C8.29)
     if item["kind"] not in _KINDS or item["state"] != "open" or item["form"] is not None:
         return None
     if said(item) or item["risk"]["level"] not in ((*_LEVELS, PROTECTED) if protected else _LEVELS):
@@ -236,6 +274,11 @@ def approve_only(item: dict, *, protected: bool = False) -> str | None:
     if marks["needs_pane"] is not None or marks["returned"] or marks["still_open"] or item["answer"] is not None:
         return None
     options = item["options"] or []
+    if confirm is not None:  # the item's options are the shown question's, as the shaper keys them (J254)
+        chosen = [one for one in options if one["key"] == confirm]
+        if len(chosen) != 1 or chosen[0]["enabled"] is not True or chosen[0]["label"] != CONFIRM:
+            return None
+        return confirm
     if len(options) != 2 or tuple(one["key"] for one in options) != _APPROVE_KEYS:
         return None
     if not all(one["enabled"] is True and isinstance(one["label"], str) for one in options):

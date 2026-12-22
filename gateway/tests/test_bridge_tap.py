@@ -8,9 +8,11 @@ The session's record is a list of Pi's own entries, chained as Pi chains them, a
 as pi-ask-user's broker answers it (question.ts, `Pending.request`): `describe` with the specification, `submit`
 accepted, and the owner's result then written to the record as the owner writes it, ask_user's tool result and
 pi-warden's decision (`agent-inbox.decision.v1`). Nothing here types a key. Every word here is made up."""
+import copy
 import dataclasses
 import json
 import uuid
+from pathlib import Path
 
 import pytest
 
@@ -41,6 +43,10 @@ ENTRY, CALL = "assistant1", "call_1"
 COMMAND = "printf x >> question_fixture"
 WARDEN_ASK = "warden: allow this bash call?"
 WARDEN_CONTEXT = "Why: fixture rule\n\nRemote decision expires after 5 minutes. Approval is not proof of execution."
+# pi-goal-x's goal-draft confirmation through the bridge, in the shape that it is asked live (CC-226; John's J254): Q1
+# "Review goal draft", with Confirm, Continue chatting and Discard draft; Q2 "Completion auditor", with Enabled and
+# Disabled; no typed words, note or skip; its review the draft's metadata. Every word of the draft is made up.
+GOAL_DRAFT = json.loads((Path(__file__).parent / "fixtures" / "bridge_goal_draft.json").read_text())
 # agent-deck's row of the session, as the executor lists it afresh before it reads the record (`direct.live_record`)
 LISTED = {"id": SID, "title": PI.title, "group": PI.group, "tool": "pi", "status": "waiting",
           "tmux_session": PI.tmux_session, "path": "/work", "last_activity_at": "2026-11-30T02:00:00Z",
@@ -79,9 +85,17 @@ class Pane:
         self.owner, self.spec = owner, spec or spec_of(owner)
         if owner == "warden":
             call = {"type": "toolCall", "id": CALL, "name": "bash", "arguments": {"command": COMMAND}}
+        elif owner in ("propose_goal_draft", "set_goal_tasks"):
+            # pi-goal-x's own call, whose parameters its review carries, as the owner's rules compare them
+            # (`questionowners.agrees`)
+            params = json.loads(self.spec["review"])["params"]
+            call = {"type": "toolCall", "id": CALL, "name": owner, "arguments": params}
         else:
             one = self.spec["questions"][0]
-            arguments = {"question": one["question"], "options": one["options"], "allowFreeform": one["allowFreeform"]}
+            # The call's arguments as pi-ask-user's are, which the reader compares with the specification
+            # (`questionbridge.agrees`): its question, its options, and whether it takes typed words and several.
+            arguments = {"question": one["question"], "options": one["options"], "allowFreeform": one["allowFreeform"],
+                         "allowMultiple": one["allowMultiple"]}
             call = {"type": "toolCall", "id": CALL, "name": owner, "arguments": arguments}
         self.bound = dict(v=1, host="hera", deck=SID, session=PI_SESSION, epoch=EPOCH, entry=ENTRY, call=CALL,
                           owner=owner, opening=OPENING, revision=1, digest=bridge.digest(self.spec))
@@ -138,11 +152,38 @@ class Pane:
                       "data": {"receipt": receipt, "outcome": outcome}})
             self.add({"type": "message", "message": {"role": "toolResult", "toolCallId": CALL, "toolName": "bash",
                                                      "isError": False, "content": [{"type": "text", "text": "x"}]}})
+        elif self.owner == "propose_goal_draft":
+            self.add({"type": "message", "message": {"role": "toolResult", "toolCallId": CALL, "toolName": self.owner,
+                                                     "isError": False, **self.goal_draft(answers, receipt)}})
         else:
             self.add({"type": "message", "message": {"role": "toolResult", "toolCallId": CALL, "toolName": self.owner,
                                                      "isError": False, **bridge.ask_result(self.spec, answers,
                                                                                            receipt)}})
         return reply({"state": "accepted", "attempt": message["attempt"]})
+
+    def goal_draft(self, answers, receipt):
+        """pi-goal-x's result of its goal draft's confirmation, as it writes it and as the owner's evidence is read
+        (`questionowners.matches`): the outcome that Q1's answer makes, with the receipt, and for Confirm the goal it
+        made, with whether its auditor is on, by Q2's answer."""
+        data = json.loads(self.spec["review"])
+        outcome = ("created", "continue", "cancel")[int(answers[0]["choices"][0]) - 1]
+        content = [{"type": "text", "text": f"Goal draft: {outcome}."}]
+        proof = {"receipt": receipt, "outcome": outcome, "previous": data["previous"], "current": None,
+                 "content": bridge.digest(content)}
+        details = {"inbox": proof}
+        if outcome == "created":
+            proposed = data["expected"]
+            goal = {"id": "goal-fixture", "revision": 1, "objective": proposed["objective"]}
+            proof.update(current=goal, auditor=answers[1]["choices"] == ["1"], gate=proposed["gate"],
+                         tasks=proposed["tasks"], objective=bridge.digest(proposed["objective"]),
+                         contract=bridge.digest(proposed["contract"]))
+            details["goal"] = goal
+        return {"details": details, "content": content}
+
+    def outcome(self):
+        """The owner's outcome in the record's result, for a goal owner's question; None before there is one."""
+        found = [one["message"] for one in self.entries if one.get("message", {}).get("role") == "toolResult"]
+        return found[0]["details"]["inbox"]["outcome"] if found else None
 
     async def terminal(self, argv, *, timeout=None, env=None, quiet=False):
         """tmux, which a bridge question never needs: a look is answered as of no pane, and a key fails the test."""
@@ -299,12 +340,13 @@ def test_a_single_option_is_one_tap_too():
     assert [one["label"] for one in shaped(spec_of("ask_user", question("Go on?", ["Go"])))["options"]] == ["Go"]
 
 
+# The shapes that one tap does not answer. Until CC-226 a question of one choice that also took typed words or a note
+# was among them; John's J252 of 2026-12-21 made it one tap's (below).
 OTHER_SHAPES = {
     "two questions": spec_of("ask_user", question(), question("Pick another", ("Gamma", "Delta"))),
     "several choices": spec_of("ask_user", question(allowMultiple=True)),
-    "typed words": spec_of("ask_user", question(allowFreeform=True)),
+    "several choices and typed words": spec_of("ask_user", question(allowMultiple=True, allowFreeform=True)),
     "typed words alone": spec_of("ask_user", question(options=(), allowFreeform=True)),
-    "a note": spec_of("ask_user", question(allowComment=True)),
     "a skip": spec_of("ask_user", question(allowSkip=True), question("Pick another", ("Gamma", "Delta"))),
     "a goal draft's two questions": spec_of("propose_goal_draft", question("Confirm the draft?", (
         "Confirm", "Continue chatting", "Discard draft")), question("Auditor?", ("Enabled", "Disabled")),
@@ -320,10 +362,13 @@ def test_a_question_of_any_other_shape_carries_no_options_and_keeps_the_editor(s
 
 
 def test_the_shapes_held_are_the_brief_list_and_none_is_missed():
-    assert set(OTHER_SHAPES) >= {"two questions", "several choices", "typed words", "a note", "a skip"}
-    for flag in bridge.FLAGS:
-        assert not bridge.one_tap(spec_of("ask_user", question(**{flag: True})))
-    assert bridge.tapped({"opening": "b" * 64}, "2") == {"v": 1, "opening": "b" * 64, "answers": [{"choices": ["2"]}]}
+    # CC-226's brief: of the four flags, only several choices keep a question of one from one tap now (J252).
+    assert set(OTHER_SHAPES) >= {"two questions", "several choices", "a skip"}
+    assert [flag for flag in bridge.FLAGS if not bridge.one_tap(spec_of("ask_user", question(**{flag: True})))] == [
+        "allowMultiple"]
+    # `tapped` reads the specification since J254, for the answers that the gateway gives itself: here none.
+    assert bridge.tapped({"opening": "b" * 64, "spec": spec_of()}, "2") == {
+        "v": 1, "opening": "b" * 64, "answers": [{"choices": ["2"]}]}
 
 
 # A tap, from the row and from the screen, delivered through the bridge.
@@ -467,7 +512,8 @@ def test_the_choice_is_checked_as_any_options_is(tmp_path):
 
 
 def test_a_bridge_question_of_another_shape_still_refuses_an_option_as_a_page_from_before(tmp_path):
-    spec = spec_of("ask_user", question(allowFreeform=True))
+    # Several choices and typed words: since CC-226 typed words alone no longer make a question of one the editor's.
+    spec = spec_of("ask_user", question(allowMultiple=True, allowFreeform=True))
     ctx, pane, item = made(tmp_path, spec=spec)
     assert item["options"] == []
     assert tap(ctx, item, "1")[1]["error"]["code"] == "page_outdated" and pane.calls == []
@@ -492,3 +538,182 @@ def test_a_tap_and_the_editors_answer_of_one_choice_deliver_the_same_answers(tmp
     whole(whole_ctx, item, [{"choices": ["2"]}])
     assert tapped.submitted == edited.submitted == [[{"choices": ["2"]}]]
     assert tapped.result() == edited.result() == "User answered: Beta"
+
+
+# A question of one choice that allows more besides (CC-226; John's J252 of 2026-12-21: "I want *any* poll question to
+# always operate in the same, optimal fashion where the buttons are in the inbox and clicking an answer instantly begins
+# sending it in the background and moves me then to the next item."). pi-ask-user's question of one choice allows typed
+# words unless its call says otherwise (allowFreeform), and a note where its host allows one (allowComment); a skip is
+# a batch's alone. One tap answers it, with the choice alone; what more it allows goes by the editor's whole answer.
+
+TAKES_MORE = {
+    "typed words": dict(allowFreeform=True),
+    "a note": dict(allowComment=True),
+    "typed words and a note": dict(allowFreeform=True, allowComment=True),
+}
+
+
+def test_one_tap_answers_a_question_of_one_choice_whatever_else_it_allows():
+    for flag in ("allowFreeform", "allowComment", "allowSkip"):
+        assert bridge.one_tap(spec_of("ask_user", question(**{flag: True}))), flag
+    assert bridge.one_tap(spec_of("ask_user", question(allowFreeform=True, allowComment=True, allowSkip=True)))
+    for name, spec in {
+        "several choices": spec_of("ask_user", question(allowMultiple=True)),
+        "several choices and all the rest": spec_of("ask_user", question(
+            allowMultiple=True, allowFreeform=True, allowComment=True, allowSkip=True)),
+        "two questions that take typed words": spec_of(
+            "ask_user", question(allowFreeform=True), question("Pick another", ("Gamma", "Delta"), allowFreeform=True)),
+        "typed words and no option": spec_of("ask_user", question(options=(), allowFreeform=True)),
+    }.items():
+        assert not bridge.one_tap(spec), name
+    # A skip needs a batch: the bridge refuses a specification of one question that allows one before any item is made.
+    alone = spec_of("ask_user", question(allowSkip=True))
+    with pytest.raises(ValueError, match="invalid question"):
+        bridge.check_spec(Pane("ask_user", alone).bound, alone)
+
+
+@pytest.mark.parametrize("flag", ["allowFreeform", "allowComment", "allowSkip"])
+def test_the_bridge_takes_the_choice_alone_from_such_a_question(flag):
+    spec = spec_of("ask_user", question(**{flag: True}))
+    answers = bridge.tapped({"opening": "b" * 64, "spec": spec}, "2")["answers"]
+    assert answers == [{"choices": ["2"]}]
+    assert bridge.resolve(spec, answers) == [
+        {"status": "answered", "response": {"kind": "selection", "selections": ["Beta"]}}]
+
+
+@pytest.mark.parametrize("more", TAKES_MORE.values(), ids=TAKES_MORE.keys())
+def test_such_a_question_carries_its_options_as_any_that_one_tap_answers(more):
+    spec = spec_of("ask_user", {"question": "Pick a sample", "context": "Or say which.", "options": [
+        {"title": "Alpha", "description": "The first."}, {"title": "Beta"}], **flags(**more)})
+    item = shaped(spec)
+    assert item["options"] == [
+        {"key": "1", "label": "Alpha", "description": "The first.", "recommended": False, "enabled": True,
+         "disabled_reason": None},
+        {"key": "2", "label": "Beta", "description": None, "recommended": False, "enabled": True,
+         "disabled_reason": None}]
+    assert (item["ask"], item["context"], item["select"], item["marks"]["needs_pane"]) == (
+        "Pick a sample", "Or say which.", None, None)
+    assert "options_via" not in item and item["direct"]["spec"] == spec and item["risk"]["level"] == "routine"
+
+
+@pytest.mark.parametrize("path", ["screen", "keyboard"])
+@pytest.mark.parametrize("more", TAKES_MORE.values(), ids=TAKES_MORE.keys())
+def test_a_tap_on_such_a_question_is_answered_through_the_bridge_with_the_choice_alone(tmp_path, more, path):
+    # The row's option button and the screen's answer bar both send `screen`, and the screen's key `keyboard`.
+    ctx, pane, item = made(tmp_path, spec=spec_of("ask_user", question(**more)))
+    assert [one["label"] for one in item["options"]] == ["Alpha", "Beta"]
+    status, said = tap(ctx, item, "2", path=path)
+    assert (status, said["receipt"]["state"], said["settled"]["state"]) == (202, "held", "recorded")
+    assert pane.submitted == [[{"choices": ["2"]}]] and pane.calls == ["describe", "submit"] and pane.keys == []
+    assert pane.result() == "User answered: Beta"
+    stored = get_item(ctx.db, item["id"])
+    assert (stored["state"], stored["stream"], stored["answer"]["choice"], stored["answer"]["by"]) == (
+        "answered", None, "2", "app")
+
+
+def test_his_own_words_and_a_note_still_go_by_the_editors_whole_answer(tmp_path):
+    ctx, pane, item = made(tmp_path / "words", spec=spec_of("ask_user", question(allowFreeform=True)))
+    assert item["options"]
+    status, said = whole(ctx, item, [{"text": "Gamma, please"}])
+    assert (status, said["settled"]["state"]) == (202, "recorded") and pane.submitted == [[{"text": "Gamma, please"}]]
+    assert pane.result() == "User answered: Gamma, please"
+    ctx, pane, item = made(tmp_path / "note", spec=spec_of("ask_user", question(allowComment=True)))
+    status, said = whole(ctx, item, [{"choices": ["1"], "comment": "Only this once"}])
+    assert (status, said["settled"]["state"]) == (202, "recorded")
+    assert pane.submitted == [[{"choices": ["1"], "comment": "Only this once"}]]
+    assert pane.result() == "User answered: Alpha \u2014 Only this once"
+
+
+def test_a_tap_on_such_a_question_meets_the_bridges_checks_as_any_tap_does(tmp_path):
+    spec = spec_of("ask_user", question(allowFreeform=True))
+    for path in ("screen", "keyboard"):  # a hold of 0 from a press (CC-222's second round)
+        ctx, pane, item = made(tmp_path / path, spec=spec)
+        assert tap(ctx, item, "1", hold_ms=0, path=path)[1]["settled"]["state"] == "recorded"
+    for name, over in (("swipe", dict(path="swipe")), ("outbox", dict(outbox=True))):
+        ctx, pane, item = made(tmp_path / name, spec=spec)
+        assert tap(ctx, item, "1", hold_ms=0, **over)[1]["error"]["code"] == "needs_pane" and pane.calls == []
+    ctx, pane, item = made(tmp_path / "host", spec=spec, hosts=())
+    assert tap(ctx, item, "1")[1]["error"]["code"] == "needs_pane" and pane.calls == []
+
+
+# pi-goal-x's goal-draft confirmation (CC-226; John's J254 of 2026-12-21: "For pi-goal-x confirmation questions like
+# this, I don't want to see the second "Completion auditor" question, since that should always be enabled."). The
+# gateway answers its Completion auditor Enabled itself and never shows it, by those exact titles: the item is the
+# question left, which one tap answers, and a tap sends both answers through the bridge.
+
+def test_a_goal_drafts_completion_auditor_is_the_gateways_to_answer_and_never_shown():
+    assert bridge.own_answers(GOAL_DRAFT) == {1: "1"}
+    assert bridge.shown(GOAL_DRAFT) == [GOAL_DRAFT["questions"][0]] and bridge.one_tap(GOAL_DRAFT)
+    item = shaped(GOAL_DRAFT)
+    assert [(one["key"], one["label"], one["enabled"]) for one in item["options"]] == [
+        ("1", "Confirm", True), ("2", "Continue chatting", True), ("3", "Discard draft", True)]
+    assert (item["ask"], item["context"], item["risk"]["level"]) == ("Review goal draft", None, "risky")
+    assert item["direct"]["spec"] == GOAL_DRAFT  # the whole specification, its auditor in it, as the bridge signed it
+    assert "Completion auditor" not in json.dumps([item["ask"], item["context"], item["options"]])
+
+
+GOAL_TAPS = {"Confirm": ("1", "created"), "Continue chatting": ("2", "continue"), "Discard draft": ("3", "cancel")}
+
+
+@pytest.mark.parametrize("key, outcome", GOAL_TAPS.values(), ids=GOAL_TAPS.keys())
+def test_a_tap_on_a_goal_drafts_question_sends_its_auditors_enabled_with_it(tmp_path, key, outcome):
+    ctx, pane, item = made(tmp_path, "propose_goal_draft", GOAL_DRAFT)
+    assert (item["state"], [one["label"] for one in item["options"]]) == (
+        "open", ["Confirm", "Continue chatting", "Discard draft"])
+    status, said = tap(ctx, item, key)
+    assert (status, said["settled"]["state"]) == (202, "recorded")
+    assert pane.submitted == [[{"choices": [key]}, {"choices": ["1"]}]] and pane.calls == ["describe", "submit"]
+    assert pane.outcome() == outcome and pane.keys == []
+    if outcome == "created":  # the goal made with its auditor on, as pi-goal-x says it
+        assert pane.entries[-1]["message"]["details"]["inbox"]["auditor"] is True
+    assert get_item(ctx.db, item["id"])["state"] == "answered"
+
+
+def test_the_editors_whole_answer_of_both_questions_answers_a_goal_draft_only_with_its_auditor_enabled(tmp_path):
+    # The page served before CC-226 draws a goal draft's editor, both questions. Its whole answer is taken where the
+    # auditor is Enabled, and refused as no option of the question's (`invalid_choice`, a refusal that page shows
+    # already) where it is anything else, nothing sent (J254: "that should always be enabled"; round 2 of CC-226).
+    ctx, pane, item = made(tmp_path, "propose_goal_draft", GOAL_DRAFT)
+    for refused in ([{"choices": ["1"]}, {"choices": ["2"]}], [{"choices": ["1"]}, {"choices": ["1", "2"]}]):
+        status, said = whole(ctx, item, refused)
+        assert (status, said["error"]["code"]) == (422, "invalid_choice") and pane.calls == [] and pane.submitted == []
+    # A whole answer that is no list of one a question is malformed, as before, whatever it says of the auditor.
+    assert whole(ctx, item, [{"choices": ["1"]}])[1]["error"]["code"] == "malformed" and pane.calls == []
+    status, said = whole(ctx, item, [{"choices": ["1"]}, {"choices": ["1"]}])
+    assert (status, said["settled"]["state"]) == (202, "recorded")
+    assert pane.submitted == [[{"choices": ["1"]}, {"choices": ["1"]}]] and pane.outcome() == "created"
+    assert pane.entries[-1]["message"]["details"]["inbox"]["auditor"] is True
+
+
+def test_only_a_goal_draft_whose_auditor_is_the_gateways_refuses_another_answer_of_it():
+    # Every other specification takes what it took: a draft of other titles answers its auditor as its editor does.
+    assert bridge.disowned(GOAL_DRAFT, [{"choices": ["3"]}, {"choices": ["2"]}])
+    assert bridge.disowned(GOAL_DRAFT, [{"choices": ["3"]}, {"choices": ["1"], "comment": "x"}])
+    assert not bridge.disowned(GOAL_DRAFT, [{"choices": ["3"]}, {"choices": ["1"]}])
+    assert not bridge.disowned(GOAL_DRAFT, [{"choices": ["3"]}]) and not bridge.disowned(GOAL_DRAFT, "answers")
+    for spec in ANOTHER_GOAL_DRAFT.values():
+        assert not bridge.disowned(spec, [{"choices": ["2"]} for _ in spec["questions"]])
+
+
+def varied(change):
+    """The live goal draft with `change` made to a copy of it."""
+    spec = copy.deepcopy(GOAL_DRAFT)
+    change(spec)
+    return spec
+
+
+ANOTHER_GOAL_DRAFT = {
+    "its second question titled otherwise": varied(lambda s: s["questions"][1].update(question="Completion Auditor")),
+    "no option titled Enabled": varied(lambda s: s["questions"][1]["options"][0].update(title="Enable")),
+    "an auditor that takes typed words": varied(lambda s: s["questions"][1].update(allowFreeform=True)),
+    "the auditor first": varied(lambda s: s["questions"].reverse()),
+    "a third question": varied(lambda s: s["questions"].append({**s["questions"][1], "question": "Another"})),
+    "the questionnaire's": varied(lambda s: s.update(owner="goal_questionnaire")),
+}
+
+
+@pytest.mark.parametrize("spec", ANOTHER_GOAL_DRAFT.values(), ids=ANOTHER_GOAL_DRAFT.keys())
+def test_a_goal_draft_of_other_titles_or_another_shape_is_shown_as_it_comes(spec):
+    assert bridge.own_answers(spec) == {} and not bridge.one_tap(spec)
+    item = shaped(spec)
+    assert item["options"] == [] and item["direct"]["spec"] == spec  # the editor answers it, every question, as before

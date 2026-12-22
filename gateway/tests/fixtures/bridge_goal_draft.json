@@ -1,0 +1,39 @@
+{
+  "owner": "propose_goal_draft",
+  "review": "{\n  \"mode\": \"new\",\n  \"previous\": null,\n  \"params\": {\n    \"objective\": \"## Objective\\nTidy the fixture store.\\n\\n## Done when\\n- The store holds one index file.\\n- The fixture tests pass.\",\n    \"tasks\": [\n      {\n        \"id\": \"t1\",\n        \"title\": \"Write the fixture index\"\n      },\n      {\n        \"id\": \"t2\",\n        \"title\": \"Run the fixture tests\"\n      }\n    ],\n    \"auto_continue\": false\n  },\n  \"expected\": {\n    \"objective\": \"## Objective\\nTidy the fixture store.\\n\\n## Done when\\n- The store holds one index file.\\n- The fixture tests pass.\",\n    \"contract\": \"\",\n    \"tasks\": \"06587138552fdcde8a7db52e06f3caf5b37def877a134e6581c857419d502937\",\n    \"gate\": false\n  }\n}",
+  "questions": [
+    {
+      "question": "Review goal draft",
+      "options": [
+        {
+          "title": "Confirm"
+        },
+        {
+          "title": "Continue chatting"
+        },
+        {
+          "title": "Discard draft"
+        }
+      ],
+      "allowMultiple": false,
+      "allowFreeform": false,
+      "allowComment": false,
+      "allowSkip": false
+    },
+    {
+      "question": "Completion auditor",
+      "options": [
+        {
+          "title": "Enabled"
+        },
+        {
+          "title": "Disabled"
+        }
+      ],
+      "allowMultiple": false,
+      "allowFreeform": false,
+      "allowComment": false,
+      "allowSkip": false
+    }
+  ]
+}

@@ -1,6 +1,7 @@
 """A real Pi in the disposable web fixture fleet, with a scripted provider.
 
-Its question is pi-ask-user's (`single`, `mixed`, `private`; the build that AGENT_INBOX_ASK_LIVE_EXT names), or, for
+Its question is pi-ask-user's (`single`, `freeform`, `mixed`, `private`; the build that AGENT_INBOX_ASK_LIVE_EXT
+names; `freeform` is `single` that also takes typed words, as pi-ask-user's questions do by default, CC-226), or, for
 `warden`, pi-warden's of a bash call that a rule of its own holds for confirmation (CC-222): the running system's
 build, or the one that AGENT_INBOX_WARDEN_LIVE_EXT names (`tests.livebuilds`), opened through the bridge as
 PI_QUESTION_WARDEN asks. `result` says what came of the question: the call's result, or pi-warden's decision with
@@ -27,6 +28,37 @@ from tests.livebuilds import live_build, pi_agent_dir
 WARDEN_RULE = dict(id='fixture', pattern='question_fixture', severity='confirm', action='dialog')
 WARDEN_CONFIG = dict(enabled=True, typesafe=False, mode='confirm', action=dict(commandRules=[WARDEN_RULE]))
 WARDEN_CALL = {'command': 'printf x >> question_fixture'}
+# How long a stop waits for hera to settle an answer that the fixture's Pi took, and how often it looks (`settled`).
+SETTLE_WAIT_S, SETTLE_EVERY_S = 30.0, 0.5
+
+
+def settled(cfg, directory: Path, identity: str) -> None:
+    """Before the fixture's Pi goes: where its record holds the result of an answer that the bridge delivered,
+    hera's item of that question is waited for, SETTLE_WAIT_S at the most, until it is neither `sending` nor
+    `uncertain`. The bridge reads the record for the result for a while after its submit (`executors.direct`,
+    CONFIRM_S), and where that ends first, at each reader round after it (`direct.reconcile`). A stop that came as
+    the result was written took the record from both and left the item `uncertain`, a row under the same words in
+    the next case's list (CC-226's first browser run, webkit-phone)."""
+    from agent_inbox.questionbridge import digest
+    from agent_inbox.shape.piask import native_id
+    bindings = []
+    for record in directory.glob('*.jsonl') if directory.exists() else ():
+        for line in record.read_bytes().split(b'\n')[:-1]:
+            entry = json.loads(line)
+            message = entry.get('message', {})
+            if entry.get('customType') == DECISION:  # pi-warden's decision, by its receipt
+                bindings.append(entry['data']['receipt']['binding'])
+            elif message.get('role') == 'toolResult' and 'binding' in (message.get('details') or {}).get('inbox', {}):
+                bindings.append(message['details']['inbox']['binding'])  # pi-ask-user's result, its receipt beside it
+    ids = [native_id(identity, 'broker:' + digest(binding)) for binding in bindings]
+    until = time.monotonic() + SETTLE_WAIT_S
+    while ids and time.monotonic() < until:
+        with sqlite3.connect(cfg.store_path.as_uri() + '?mode=ro', uri=True) as db:
+            states = [row[0] for row in db.execute(
+                f"SELECT state FROM items WHERE id IN ({','.join('?' * len(ids))})", ids)]
+        if not any(state in ('sending', 'uncertain') for state in states):
+            return
+        time.sleep(SETTLE_EVERY_S)
 
 
 def main(state: Path, action: str):
@@ -42,6 +74,7 @@ def main(state: Path, action: str):
     doc = fleet._fleet_doc(cfg)
     directory = fleet._goal_directory(cfg)
     if action == 'stop':
+        settled(cfg, directory, identity)
         fleet.end_goal_draft(cfg)
         return
     if action in ('result', 'privacy'):
@@ -97,7 +130,8 @@ def main(state: Path, action: str):
         row['group'] = 'Positron'
     deck.write_text('#!/bin/sh\necho '+shlex.quote(json.dumps(row))+'\n')
     deck.chmod(0o700)
-    params = {'question': 'Pick a sample', 'options': [{'title': 'Alpha'}, {'title': 'Beta'}], 'allowFreeform': False}
+    params = {'question': 'Pick a sample', 'options': [{'title': 'Alpha'}, {'title': 'Beta'}],
+              'allowFreeform': action == 'freeform'}
     if action == 'private':
         params['question'] = 'Pick a sample private-probe-prompt'
     if action in ('mixed', 'private'):

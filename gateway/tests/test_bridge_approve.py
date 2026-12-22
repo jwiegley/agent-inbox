@@ -7,6 +7,7 @@ second box is off (J247). The recheck before the bridge's attempt asks the write
 own pseudo device, and the roster and the switches of every other writer (`Holds.write_refusal`; the coordinator's
 ruling of 2026-12-20). The session's record and its broker are scripted as `tests.test_bridge_tap` scripts them;
 every word here is made up."""
+import copy
 import json
 import logging
 import uuid
@@ -23,12 +24,15 @@ from agent_inbox.pairing import revoke_device
 from agent_inbox.receipts import GATEWAY_DEVICE, new_receipt
 from agent_inbox.store import get_item, put_item, txn
 from tests.helpers import enrol, events, make_ctx, run, until
-from tests.test_bridge_tap import PI, bridged, item_id, made, question, spec_of, tap
+from tests.test_bridge_tap import GOAL_DRAFT, PI, bridged, item_id, made, question, shaped, spec_of, tap
 
 pytestmark = pytest.mark.usefixtures("no_waits")
 
 APPROVAL = spec_of("ask_user", question("Shall I go on with the plan as written?", ("Approve", "Reject")))
 REVERSED = spec_of("ask_user", question("Shall I go on with the plan as written?", ("No, hold on", "Yes, proceed")))
+# pi-ask-user's question of Yes and No that also takes his typed words, as its questions do unless the call says not
+# (CC-226; John's J252): one tap answers it, so it carries its options, and the predicate reads them (J246)
+FREEFORM = spec_of("ask_user", question("Shall I go on with the plan as written?", ("Yes", "No"), allowFreeform=True))
 # pi-goal-x's questionnaire through the bridge, one question of one choice whose labels the predicate would take
 QUESTIONNAIRE = spec_of("goal_questionnaire", question("Shall the goal keep its fixture tasks?", ("Yes", "No")))
 
@@ -163,7 +167,39 @@ def test_pi_wardens_question_is_protected_and_stays_his_while_auto_approve_alone
     assert approve_only({**item, "risk": {**item["risk"], "level": "risky"}}) == "1"
 
 
-def test_pi_goal_xs_questions_through_the_bridge_are_never_taken(tmp_path):
+def test_a_routine_yes_or_no_question_that_takes_typed_words_too_is_taken_while_auto_approve_is_on(tmp_path):
+    # CC-226's brief: more ask_user questions carry two options now, and Auto-approve takes those whose labels
+    # approve and decline, as intended. The approval is the choice alone, with no words of anyone's.
+    ctx, pane, item = approving(tmp_path, spec=FREEFORM)
+    assert pane.calls == ["describe", "submit"] and pane.submitted == [[{"choices": ["1"]}]] and pane.keys == []
+    assert pane.result() == "User answered: Yes"
+    assert (item["state"], item["stream"], item["risk"]["level"], item["answer"]["by"], item["answer"]["device_id"],
+            item["answer"]["choice"]) == ("answered", None, "routine", "policy", None, "1")
+    (accepted,) = records(ctx, APPROVE_OP)
+    assert (accepted["device_id"], accepted["target"], accepted["verdict"]) == (GATEWAY_DEVICE, item["id"], "accepted")
+
+
+def test_while_it_is_off_such_a_question_comes_to_him_with_its_two_buttons(tmp_path):
+    ctx, pane, item = approving(tmp_path, spec=FREEFORM, on=False)
+    assert (item["state"], item["stream"], item["answer"], pane.calls) == ("open", "blocking", None, [])
+    assert [(one["key"], one["label"], one["enabled"]) for one in item["options"]] == [
+        ("1", "Yes", True), ("2", "No", True)]
+    assert records(ctx, APPROVE_OP) == []
+
+
+def test_a_goal_question_of_one_choice_that_takes_typed_words_is_one_taps_and_never_auto_approves(tmp_path):
+    # pi-goal-x's questionnaire takes his words unless its call says not (`allow_custom`): such a question of one
+    # choice carries its options since CC-226, and stays his all the same (BRIDGE_TAKEN; C8.29).
+    spec = spec_of("goal_questionnaire", question("Shall the goal keep its fixture tasks?", ("Yes", "No"),
+                                                  allowFreeform=True))
+    ctx, pane, item = approving(tmp_path, "goal_questionnaire", spec)
+    assert [one["label"] for one in item["options"]] == ["Yes", "No"] and item["risk"]["level"] == "routine"
+    assert (item["state"], item["answer"], pane.calls, records(ctx, APPROVE_OP)) == ("open", None, [], [])
+
+
+def test_pi_goal_xs_questions_through_the_bridge_are_never_taken_by_their_labels(tmp_path):
+    # Never by the labels' rule (C8.29): since CC-226 (J254) its two confirmations are taken by their Confirm alone,
+    # below, and a question of Yes and No is no such one, whatever its owner.
     ctx, pane, item = approving(tmp_path, "goal_questionnaire", QUESTIONNAIRE)
     assert [one["label"] for one in item["options"]] == ["Yes", "No"] and item["risk"]["level"] == "routine"
     assert (item["state"], item["answer"], pane.calls, records(ctx, APPROVE_OP)) == ("open", None, [], [])
@@ -348,3 +384,87 @@ def test_a_devices_tap_is_sent_whatever_the_settings_become_meanwhile(tmp_path, 
     meanwhile(monkeypatch, "describe", lambda: switch(ctx, False))
     status, said = tap(ctx, item, "1")
     assert (status, said["settled"]["state"]) == (202, "recorded") and pane.submitted == [[{"choices": ["1"]}]]
+
+
+# pi-goal-x's confirmations through the bridge (CC-226; John's J254 of 2026-12-21: "I don't even want to see these
+# questions at all. Auto-accept should always accept "Confirm" and "Enabled" for these types of questions."). This
+# reverses C8.29 for them alone: the goal draft is answered Confirm, its Completion auditor Enabled, by those exact
+# titles, at its level, risky, by the first box; a task list's confirmation only where its question offers an option
+# titled exactly Confirm; the questionnaire never. Any other titles fail closed, and the question is shown.
+
+def test_auto_approve_answers_a_goal_draft_confirm_and_its_auditor_enabled_through_the_bridge(tmp_path):
+    ctx, pane, item = approving(tmp_path, "propose_goal_draft", GOAL_DRAFT)
+    assert pane.calls == ["describe", "submit"] and pane.submitted == [[{"choices": ["1"]}, {"choices": ["1"]}]]
+    assert pane.outcome() == "created" and pane.keys == []
+    assert pane.entries[-1]["message"]["details"]["inbox"]["auditor"] is True
+    assert (item["state"], item["stream"], item["risk"]["level"], item["answer"]["by"], item["answer"]["choice"]) == (
+        "answered", None, "risky", "policy", "1")
+    (accepted,) = records(ctx, APPROVE_OP)
+    assert (accepted["device_id"], accepted["target"], accepted["verdict"]) == (GATEWAY_DEVICE, item["id"], "accepted")
+    assert not settings.auto_approve_protected_on(ctx.db)  # risky: Auto-approve's first box alone took it
+
+
+def test_while_auto_approve_is_off_a_goal_draft_comes_to_him_with_its_three_buttons(tmp_path):
+    ctx, pane, item = approving(tmp_path, "propose_goal_draft", GOAL_DRAFT, on=False)
+    assert (item["state"], item["answer"], pane.calls, records(ctx, APPROVE_OP)) == ("open", None, [], [])
+    assert [one["label"] for one in item["options"]] == ["Confirm", "Continue chatting", "Discard draft"]
+    assert tap(ctx, item, "2")[1]["settled"]["state"] == "recorded"  # and his own tap answers it, as his
+    assert pane.submitted == [[{"choices": ["2"]}, {"choices": ["1"]}]] and pane.outcome() == "continue"
+
+
+def changed(change):
+    """The live goal draft with `change` made to a copy of it."""
+    spec = copy.deepcopy(GOAL_DRAFT)
+    change(spec)
+    return spec
+
+
+UNTAKEN_GOAL_DRAFTS = {
+    "no option titled exactly Confirm": changed(
+        lambda s: s["questions"][0]["options"][0].update(title="Confirm draft")),
+    "its auditor titled otherwise": changed(lambda s: s["questions"][1].update(question="Auditor")),
+    "no option titled exactly Enabled": changed(lambda s: s["questions"][1]["options"][0].update(title="On")),
+    "one question, and no auditor": changed(lambda s: s["questions"].pop()),
+}
+
+
+@pytest.mark.parametrize("spec", UNTAKEN_GOAL_DRAFTS.values(), ids=UNTAKEN_GOAL_DRAFTS.keys())
+def test_a_goal_draft_without_confirm_or_enabled_by_their_exact_titles_is_never_taken_and_is_shown(tmp_path, spec):
+    ctx, pane, item = approving(tmp_path, "propose_goal_draft", spec)
+    assert (item["state"], item["stream"], item["answer"], pane.calls, records(ctx, APPROVE_OP)) == (
+        "open", "blocking", None, [], [])
+    assert approve_only(item) is None
+
+
+def test_a_task_lists_confirmation_is_taken_only_by_an_option_titled_exactly_confirm():
+    def tasks(*titles):
+        return shaped(spec_of("set_goal_tasks", question("Replace the goal's task list?", titles), review="{}"))
+    assert approve_only(tasks("Confirm", "Keep current tasks")) == "1"
+    assert approve_only(tasks("Keep current tasks", "Confirm")) == "2"
+    # Its live titles, to which the bridge's owner rules hold it (questionowners.ACTIONS): shown as it comes.
+    assert approve_only(tasks("Confirm task list", "Keep current tasks")) is None
+    assert approve_only(tasks("Confirmed", "Keep current tasks")) is None
+
+
+def test_a_goal_questionnaire_is_never_taken_whatever_its_titles(tmp_path):
+    for name, spec in (
+            ("confirm-and-enabled", spec_of("goal_questionnaire", question("Review goal draft", (
+                "Confirm", "Continue chatting", "Discard draft")), question(
+                    "Completion auditor", ("Enabled", "Disabled")))),
+            ("one-question-of-confirm", spec_of("goal_questionnaire", question("Shall the goal go on?", (
+                "Confirm", "Stop"))))):
+        ctx, pane, item = approving(tmp_path / name, "goal_questionnaire", spec)
+        assert (item["state"], item["answer"], pane.calls, records(ctx, APPROVE_OP)) == ("open", None, [], []), name
+        assert approve_only(item) is None, name
+
+
+@pytest.mark.parametrize("at", ["record", "describe"])
+def test_auto_approve_turned_off_while_the_bridge_is_asked_leaves_a_goal_drafts_approval_not_sent(
+        tmp_path, monkeypatch, caplog, at):
+    # CC-222's second round stands for it: the bridge's executor asks the settings once more before the attempt.
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx, pane, item = approving(tmp_path, "propose_goal_draft", GOAL_DRAFT, on=False)
+    switch(ctx, True)
+    meanwhile(monkeypatch, at, lambda: switch(ctx, False))
+    taken_and_carried(ctx, item)
+    nothing_reserved_or_submitted(ctx, pane, item, caplog)

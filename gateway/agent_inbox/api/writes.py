@@ -47,6 +47,8 @@ question (CC-222; John's J245), the item carries its options, and a tap on one, 
 answer of one option that any item takes, after the bridge's own checks (`_check_bridge`): Warden's interlock, and
 the bridge's hosts and hold. The applier hands either to the native executor with the display digest, and the
 bridge's executor delivers it (`executors.direct.send`), a tap as the editor's whole answer of that one choice.
+Since CC-226 (John's J252) one tap answers every question of one choice, whatever it allows besides; what more it
+allows, typed words or a note, comes as the editor's whole answer still.
 
 `DELETE /v1/holds/{hold_id}` (C3.3) undoes a hold for the device that placed it, while it is held. Its record keeps the
 request's signature and names its verdict: `Holds.cancel` writes the accepted one in the cancel's transaction, and a
@@ -776,6 +778,8 @@ def _check_form(ctx: Context, item: dict | None, given: dict, row: RouterRow | N
         if not direct or whole.get("opening") != direct["opening"] or given["display_digest"] != item["display_digest"]:
             raise GatewayError("item_changed")
         _check_bridge(ctx, item, given)
+        if questionbridge.disowned(direct["spec"], whole["answers"]):
+            raise GatewayError("invalid_choice")  # a goal draft's auditor is Enabled, by the gateway (J254; CC-226)
         try:
             questionbridge.resolve(direct["spec"], whole["answers"])
         except ValueError:

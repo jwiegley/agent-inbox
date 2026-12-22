@@ -37,6 +37,7 @@ import { SettingsStore } from "../../../src/core/store/settings";
 import { decodeHealth } from "../../../src/core/wire/health";
 import { decodeItem, withheldForm } from "../../../src/core/wire/item";
 import type { Form, Item, ItemOption } from "../../../src/core/wire/item";
+import type { DirectQuestion } from "../../../src/core/wire/direct";
 import { parseJson } from "../../../src/core/wire/json";
 import { decodeCounts } from "../../../src/core/wire/sync";
 import { formatWireTime, parseWireTime } from "../../../src/core/wire/time";
@@ -46,6 +47,7 @@ import { TestChannel, TestLocks } from "../../support/locks";
 import { fixture, readText, webSample } from "../../support/node";
 import { refusal } from "../../support/pages";
 import { CONNECTION, DEVICE, NO_CACHE, change, gate, listable, wholeOf } from "../../support/session";
+import { BRIDGE_ID, bridgeItem, bridgeQuestion, direct, GOAL_DRAFT } from "../../support/bridge";
 import { ORIGIN, ScriptedFetch } from "../../support/scriptedFetch";
 import type { Answer as Scripted } from "../../support/scriptedFetch";
 
@@ -3693,6 +3695,192 @@ describe("the item screen's model: a question that takes several of its options"
     const [first, , third] = labels();
     expect(session.flow.strip.get()?.text).toBe(L.chosenStep(L.optionSaid("1, 3", String(first) + ", " + String(third)), 1, 2, "ares-pipeline"));
     expect([await m.submitChecked(), m.toggleOption("2"), posts().length]).toEqual([null, false, 1]);
+    m.close(); await settle();
+  });
+});
+
+// A question of Pi's question bridge that asks one question of one choice and allows typed words too, as pi-ask-user's
+// questions do unless the call says not (CC-226; John's J252 of 2026-12-21: "I want *any* poll question to always operate
+// in the same, optimal fashion where the buttons are in the inbox and clicking an answer instantly begins sending it in
+// the background and moves me then to the next item"). One tap answers it, from its bar and from its row, with its
+// choice alone, and the screen goes on from it as from any answer, by the one rule of J104 and J223 (`#made`,
+// `#takenElsewhere`). His own words are an answer of their own (his word of the same day: "It asks for an option
+// selection OR an explanatory text"): `Submit custom response` puts the box of them in the bar's place, whose Send sends
+// them alone. A note beside a choice is the editor's, behind `Answer with a note`; a skip is `Skip this question`.
+describe("the item screen's model: a question of the bridge of one choice that allows typed words too (CC-226)", () => {
+  const BRIDGE_ANSWER = "/v1/items/" + BRIDGE_ID + "/answer";
+  const OPENING = "a".repeat(64);
+  let asked: Item;
+
+  // A session whose sync brought the bridge's question that allows `flags` (or the item `whole`), as a sync serves it to the
+  // list, without the bridge's block and its context, and the fleet's permission dialog after it; hera serves the question
+  // whole with the block, under the digest the page makes of it.
+  async function syncedWith(flags: Partial<DirectQuestion>, whole?: Item): Promise<void> {
+    asked = listable(whole ?? bridgeItem(direct("ask_user", [bridgeQuestion("Pick a sample", ["Alpha", "Beta"], flags)])));
+    asked.display_digest = (await digestOfItem(asked))!;
+    const row: Item = { ...asked, context: null };
+    delete row.direct;
+    await synced([row, item("permission-r8", { context: null })]);
+    f.on("GET", wholeOf(BRIDGE_ID), { status: 200, json: { item: JSON.parse(JSON.stringify(asked)) as Record<string, unknown> } });
+  }
+  beforeEach(async () => {
+    await syncedWith({ allowFreeform: true });
+  });
+
+  it("aTapOnItsBarAnswersWithTheChoiceAloneAndTheScreenGoesOnToTheNextItemAtThePress", async () => {
+    const m = await opened(BRIDGE_ID);
+    const v = m.view.get(), bar = v.screen!.bar;
+    expect([v.id, v.position, bar.type, bar.type === "options" && [bar.custom, bar.note, bar.skips], v.opened, v.shown!.item.direct?.opening])
+      .toEqual([BRIDGE_ID, "1 of 3", "options", [true, undefined, undefined], null, OPENING]);
+    f.on("POST", BRIDGE_ANSWER, { status: 202, json: { ...ACCEPTED, target: BRIDGE_ID } });
+    expect(await m.tapOption("2")).toEqual({ type: "held", holdId: H });
+    // The answer of one option, bound to the question read whole, with no form of the editor's: hera sends that choice alone through the bridge.
+    const body = sentBody();
+    expect(body).toMatchObject({ choice: "2", condition: null, path: "screen", outbox: false, display_digest: asked.display_digest });
+    expect(Object.keys(body)).not.toContain("form");
+    // At the press, under the hold and its Undo: the next item shows, whole, and nothing of the bridge's question stands.
+    const next = m.view.get();
+    expect([next.id, next.opened, next.kept, next.closedOut, session.flow.strip.get()?.undoable]).toEqual([PERMISSION, null, null, false, true]);
+    expect(posts()).toHaveLength(1);
+    m.close(); await settle();
+  });
+
+  it("aTapOnItsRowTakesThePaneOnFromItAsAnAnswerFromAnyRowDoes", async () => {
+    const m = await opened(BRIDGE_ID);
+    f.on("POST", BRIDGE_ANSWER, { status: 202, json: { ...ACCEPTED, target: BRIDGE_ID } });
+    const before = readsOf(BRIDGE_ID);
+    // The row's copy lacks the bridge's block: the flow reads the question whole and answers that copy, at one tap.
+    expect(await session.flow.answer(fromItsRow(BRIDGE_ID), "1", null, "screen")).toEqual({ type: "held", holdId: H });
+    expect([readsOf(BRIDGE_ID) - before, sentBody()]).toEqual([1, expect.objectContaining({ choice: "1", path: "screen", display_digest: asked.display_digest })]);
+    m.refresh();
+    expect([m.view.get().id, m.view.get().closedOut]).toEqual([PERMISSION, false]);
+    m.close(); await settle();
+  });
+
+  it("submitCustomResponsePutsTheBoxInTheBarsPlaceOnlyAtItsPressAndItsSendSendsHisWordsAlone", async () => {
+    const m = await opened(BRIDGE_ID);
+    expect(m.view.get().opened).toBeNull();                                           // no box until he presses for it
+    expect(m.openEditor()).toBe(false);                                               // no note: the editor is not offered
+    expect(m.openCustom()).toBe(true);
+    const v = m.view.get();
+    // Nothing is sent, and the box waits for nothing: nothing in it answers at a press.
+    expect([v.id, v.opened, v.screen!.bar.type, v.waits, posts().length]).toEqual([BRIDGE_ID, "custom", "options", false, 0]);
+    // A second press opens nothing more, and the bar's options, which are not drawn, answer nothing by a tap or a key.
+    expect([m.openCustom(), await m.tapOption("1"), await m.key({ type: "choose", index: 0 }), await m.key({ type: "yes" }), await m.key({ type: "confirm" }),
+      await m.skipQuestion(), posts().length, m.view.get().opened]).toEqual([false, null, null, null, null, null, 0, "custom"]);
+    // No words, or words the question does not take, send nothing.
+    expect([await m.sendCustom(""), await m.sendCustom(" Gamma"), await m.sendCustom("x".repeat(4001)), posts().length]).toEqual([null, null, null, 0]);
+    // Send: his words alone, no choice, as the editor's whole answer of the version on screen, under the hold; the screen goes on as from any answer.
+    f.on("POST", BRIDGE_ANSWER, { status: 202, json: { ...ACCEPTED, target: BRIDGE_ID } });
+    expect(await m.sendCustom("Gamma, please\nand quickly")).toEqual({ type: "held", holdId: H });
+    const body = sentBody();
+    expect(body).toMatchObject({ choice: null, path: "screen", outbox: false, form: { v: 1, opening: OPENING } });
+    expect((body["form"] as { answers: unknown }).answers).toEqual([{ text: "Gamma, please\nand quickly" }]);
+    expect([m.view.get().id, m.view.get().opened, session.flow.strip.get()?.undoable]).toEqual([PERMISSION, null, true]);
+    m.close(); await settle();
+  });
+
+  // Cancel (the second round of CC-226): the box goes, the bar comes back with its options and its control, and nothing is sent; the
+  // box comes again at a press, empty. Nothing to cancel where no box or editor stands. The bar comes under the finger that pressed
+  // Cancel, so it waits for the settle time first, as the sheet of every option does (its third round): the second tap of a double tap
+  // on Cancel, which lands on an option, answers nothing. Once the wait is over the options answer at a tap as before.
+  it("cancelPutsTheAnswerBarBackInTheBoxsPlaceWaitingAndSendsNothing", async () => {
+    const m = await opened(BRIDGE_ID);
+    expect(m.cancelOpened()).toBe(false);
+    expect(m.openCustom()).toBe(true);
+    f.on("POST", BRIDGE_ANSWER, { status: 202, json: { ...ACCEPTED, target: BRIDGE_ID } });
+    expect(m.cancelOpened()).toBe(true);
+    const v = m.view.get(), bar = v.screen!.bar;
+    expect([v.id, v.opened, bar.type, bar.type === "options" && [bar.buttons.map((one) => one.key), bar.custom], v.waits, posts().length])
+      .toEqual([BRIDGE_ID, null, "options", [["1", "2"], true], true, 0]);
+    // The second tap of a double tap on Cancel, and a key meanwhile, answer nothing while the bar waits.
+    expect([await m.tapOption("2"), await m.key({ type: "choose", index: 1 }), m.openCustom(), posts().length]).toEqual([null, null, false, 0]);
+    expect([m.cancelOpened(), await m.sendCustom("Gamma"), posts().length]).toEqual([false, null, 0]);
+    await clock.advance(SETTLE_MS);
+    expect(m.view.get().waits).toBe(false);
+    expect([m.openCustom(), m.cancelOpened(), m.view.get().opened, m.view.get().waits]).toEqual([true, true, null, true]);
+    await clock.advance(SETTLE_MS);
+    expect(await m.tapOption("2")).toEqual({ type: "held", holdId: H });
+    expect([sentBody()["choice"], posts().length, m.view.get().id]).toEqual(["2", 1, PERMISSION]);
+    m.close(); await settle();
+  });
+
+  it("cancelPutsTheAnswerBarBackInTheNoteEditorsPlace", async () => {
+    await syncedWith({ allowComment: true });
+    const m = await opened(BRIDGE_ID);
+    expect([m.openEditor(), m.view.get().opened, m.cancelOpened(), m.view.get().opened, m.view.get().screen!.bar.type, m.view.get().waits, posts().length])
+      .toEqual([true, "note", true, null, "options", true, 0]);
+    expect([await m.tapOption("1"), posts().length]).toEqual([null, 0]);
+    m.close(); await settle();
+  });
+
+  it("theBoxStandsOnlyWhileTheScreenShowsItsItemAndOnlyWhereTheBarOffersIt", async () => {
+    const m = await opened(BRIDGE_ID);
+    m.setCovered(true);
+    expect([m.openCustom(), m.view.get().opened]).toEqual([false, null]);
+    m.setCovered(false);
+    expect(m.openCustom()).toBe(true);
+    // J: the screen goes to the row under, whose bar offers no box, and the control there opens nothing.
+    m.skip();
+    await clock.advance(SETTLE_MS);
+    expect([m.view.get().id, m.view.get().opened, m.openCustom(), await m.sendCustom("Gamma")]).toEqual([PERMISSION, null, false, null]);
+    // Back to the bridge's question: its answer bar first, as at every coming of the screen to it.
+    m.previous();
+    await clock.advance(SETTLE_MS);
+    expect([m.view.get().id, m.view.get().opened, m.view.get().screen!.bar.type]).toEqual([BRIDGE_ID, null, "options"]);
+    expect(m.openCustom()).toBe(true);
+    expect(posts()).toHaveLength(0);
+    m.close(); await settle();
+  });
+
+  it("answerWithANotePutsTheEditorInTheBarsPlaceForAChoiceAndItsNote", async () => {
+    await syncedWith({ allowComment: true });
+    const m = await opened(BRIDGE_ID);
+    const bar = m.view.get().screen!.bar;
+    expect(bar.type === "options" && [bar.custom, bar.note, bar.skips]).toEqual([undefined, true, undefined]);
+    expect([m.openCustom(), m.openEditor(), m.view.get().opened]).toEqual([false, true, "note"]);
+    expect([await m.tapOption("1"), await m.sendCustom("Gamma"), posts().length]).toEqual([null, null, 0]);
+    // The editor's Send, with no Review (J255): the choice and its note, sent at once; the screen goes on.
+    f.on("POST", BRIDGE_ANSWER, { status: 202, json: { ...ACCEPTED, target: BRIDGE_ID } });
+    expect(await m.submitDirect(m.view.get().shown!, [{ choices: ["1"], comment: "Only this once" }])).toEqual({ type: "held", holdId: H });
+    expect((sentBody()["form"] as { answers: unknown }).answers).toEqual([{ choices: ["1"], comment: "Only this once" }]);
+    expect(m.view.get().id).toBe(PERMISSION);
+    m.close(); await settle();
+  });
+
+  it("skipThisQuestionAnswersItSkippedAtOnce", async () => {
+    await syncedWith({ allowSkip: true });
+    const m = await opened(BRIDGE_ID);
+    const bar = m.view.get().screen!.bar;
+    expect(bar.type === "options" && [bar.custom, bar.note, bar.skips]).toEqual([undefined, undefined, true]);
+    f.on("POST", BRIDGE_ANSWER, { status: 202, json: { ...ACCEPTED, target: BRIDGE_ID } });
+    expect(await m.skipQuestion()).toEqual({ type: "held", holdId: H });
+    expect(sentBody()).toMatchObject({ choice: null, path: "screen", form: { v: 1, opening: OPENING, answers: [{ skip: true }] } });
+    expect(m.view.get().id).toBe(PERMISSION);
+    m.close(); await settle();
+  });
+
+  it("aQuestionThatAllowsNothingMoreOffersNoneOfTheThree", async () => {
+    await syncedWith({});
+    const m = await opened(BRIDGE_ID);
+    const bar = m.view.get().screen!.bar;
+    expect(bar.type === "options" && [bar.custom, bar.note, bar.skips]).toEqual([undefined, undefined, undefined]);
+    expect([m.openCustom(), m.openEditor(), await m.skipQuestion(), await m.sendCustom("Gamma"), posts().length]).toEqual([false, false, null, null, 0]);
+    m.close(); await settle();
+  });
+
+  // pi-goal-x's goal draft, risky (John's J254): its screen asks Review goal draft alone and offers none of the three; a tap on its bar is
+  // that choice alone, as any question's of one choice, and hera adds the Completion auditor's Enabled herself (questionbridge.tapped).
+  it("aGoalDraftsTapIsItsReviewsChoiceAloneAndTheScreenGoesOn", async () => {
+    await syncedWith({}, bridgeItem(GOAL_DRAFT, "risky"));
+    const m = await opened(BRIDGE_ID);
+    const bar = m.view.get().screen!.bar;
+    expect(bar.type === "options" && [bar.buttons.map((one) => one.label), bar.custom, bar.note, bar.skips])
+      .toEqual([["Confirm", "Continue chatting", "Discard draft"], undefined, undefined, undefined]);
+    f.on("POST", BRIDGE_ANSWER, { status: 202, json: { ...ACCEPTED, target: BRIDGE_ID } });
+    expect(await m.tapOption("1")).toEqual({ type: "held", holdId: H });
+    const body = sentBody();
+    expect([body["choice"], body["path"], Object.keys(body).includes("form"), m.view.get().id]).toEqual(["1", "screen", false, PERMISSION]);
     m.close(); await settle();
   });
 });
