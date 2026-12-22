@@ -3,13 +3,14 @@ import asyncio
 import json
 
 from agent_inbox import questionbridge as bridge, redelivery
+from agent_inbox.clock import ts
 from agent_inbox.executors import native, ownsubmit
 from agent_inbox.launch import development_env
 from agent_inbox.logrule import log_event
 from agent_inbox.model import display_digest
 from agent_inbox.readers import catalog
 from agent_inbox.readers.catalog import REMOTE_PERIOD_S, STALE_AFTER_S
-from agent_inbox.receipts import GATEWAY_DEVICE
+from agent_inbox.receipts import GATEWAY_DEVICE, as_write
 from agent_inbox.shape.piask import native_id
 from agent_inbox.store import get_item, meta_get, txn
 
@@ -69,21 +70,22 @@ async def live_record(ctx, session, host):
 
 
 async def reconcile(ctx):
-    """Read-only at the Pi end, including after a crash between submit and ACK."""
+    """Settle each answer of the last day that the bridge took and that was left `uncertain`, once the session's record
+    has its proof. Read-only at the Pi end, including after a crash between submit and ACK. The answers are found by
+    their items, since the gateway's own, Auto-approve's, has no row of `answers` (`receipts.as_write`; CC-237)."""
     if ctx.catalog is None:
         return
     rows = ctx.db.execute(
-        """SELECT i.data FROM items AS i JOIN answers AS a ON a.target=i.id
-           AND a.device_id=json_extract(i.data,'$.answer.device_id')
-           AND a.answer_id=json_extract(i.data,'$.answer.answer_id')
-           WHERE i.state='uncertain' AND a.created_at>=? AND json_type(i.data,'$.direct')='object'
-           ORDER BY a.created_at DESC LIMIT 32""",
-        (ctx.clock.now() - 86400,)).fetchall()
+        """SELECT data FROM items WHERE state='uncertain' AND json_type(data,'$.direct')='object'
+           AND json_extract(data,'$.answer.given_at')>=?
+           ORDER BY json_extract(data,'$.answer.given_at') DESC LIMIT 32""",
+        (ts(ctx.clock.now() - 86400),)).fetchall()
     for row in rows:
         item = json.loads(row['data'])
         answer = item.get('answer')
         if not isinstance(answer, dict) or not answer.get('answer_id'):
             continue
+        answer = as_write(answer)
         try:
             writer, answer_id = answer['device_id'], answer['answer_id']
             summary = meta_get(ctx.db, 'pi_attempt:' + bridge.digest([writer, answer_id]))
