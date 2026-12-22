@@ -38,8 +38,8 @@ where exactly one call waits. Where several wait the screen cannot say which of 
 its question, its context and its rows, wherever its pointer and its auditor stood. The first is `unknown`,
 `screen-once` (ONCE), which opens nothing and closes nothing; the second is `pending`, the question `SelectAsked`.
 What is kept of it (`Seen`) is kept where a Code Mode session's dialog is (`PiNative._screens`, C8.20), whose own
-rounds drop it as they drop that one: at a reading with no call waiting, and for a session that the catalog lists no
-more.
+rounds drop it as they drop that one: at a reading with no call waiting, and for a session that a round does not
+list.
 
 **The question's id** (`select_call`) is the waiting call's own, after SELECT_CALL, a digest of the dialog's words
 with their white space, the rules' fill and the box's side (U+2502, which pi-goal-x puts before each wrapped part of
@@ -51,10 +51,19 @@ wraps its words into, so it shows other words at another size, and is another it
 
 **The sequence** (`Seen.seq`, from 1) tells apart the same dialog asked again under the same call, as a Code Mode
 session's count of its script's answers does (C8.20). It goes up once the question last made under it is seen gone
-while the call still waits: at a look that shows no frame at all, at one that shows another dialog whole, and at the
-gateway's own Enter in it (`answered`, `executors.nativeselect`). So the dialog asked again is another item, never
-the answered one; one asked again at once, with no look between to see it gone, is told apart by the gateway's own
-Enter alone.
+while the call still waits: at the second look in a row that shows no frame at all (GONE_LOOKS), as the executor
+sees its dialog gone (`executors.nativeselect._closed`: one look can fall between two drawings of the screen); at
+a look that shows another dialog whole; and at the gateway's own Enter in it (`answered`, `executors.
+nativeselect`). So the dialog asked again is another item, never the answered one; one asked again at once, with no
+look between to see it gone, is told apart by the gateway's own Enter alone. A part of a frame ends such a run of
+looks, and the editor of his own answer, which the question's last row opens at the terminal, neither counts in it
+nor ends it: it is the dialog's own, whose list comes back with Escape. One look with no frame takes the question
+out of the readings for a moment, and the same dialog seen again brings its item back (`piasks`, `_BACK_FROM`).
+
+The sequence outlives the reader's memory, which a restart of the gateway, and a session that a round does not
+list, take: where nothing is kept of a call, the store says where it stood (`_stored`), the highest sequence of
+the call's questions that it holds, and the one after it where the gateway's Enter went in that question's dialog
+(ENTERED).
 
 **What withdraws it** is what withdraws every call's item (`piasks`, rule 13): a look that finds the pane with no
 dialog, the call's result in the record, and another dialog, whose question has another id. A look that could not
@@ -66,7 +75,7 @@ import re
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from agent_inbox.executors import selectbox
+from agent_inbox.executors import questbox, selectbox
 from agent_inbox.readers import goaldialogs
 from agent_inbox.readers.catalog import Session
 
@@ -78,6 +87,10 @@ _SELECT_ID = re.compile(re.escape(SELECT_CALL) + r"[0-9a-f]{12}:([1-9][0-9]{0,8}
 SCRIPT = "script"  # `goaldialogs.on_screen`'s cause of a dialog of pi-goal-x's whole under a script's call
 ONCE = "screen-once"  # the reading of the first look that shows a dialog so (the module's "Twice before it opens")
 SIDE = "\u2502"  # the box's side, which pi-goal-x's questionnaire puts before each wrapped part of a line that has it
+GONE_LOOKS = 2  # the looks in a row with no frame that see a question gone (the module's "The sequence")
+# The states in which the gateway's Enter leaves a question's item: `answered`, its dialog seen to close or the
+# call's result read; `uncertain`, neither (`executors.nativeselect`, step 7; `executors.native._moved`)
+ENTERED = ("answered", "uncertain")
 
 
 @dataclass(frozen=True)
@@ -105,16 +118,18 @@ class SelectAsked:
 class Seen:
     """What the reader keeps of the select dialogs over one waiting call of a session's (the module's docstring):
     `call`, the call's id; `seq`, its sequence; `shown`, the digest of the question last made under that sequence,
-    None while none is; and `last`, the question that the last look showed, for the two looks, None after a look
-    that showed none."""
+    None while none is; `last`, the question that the last look showed, for the two looks, None after a look
+    that showed none; and `gone`, the looks in a row that showed no frame at all while a question stands under
+    the sequence, since the last that showed a frame or a part of one."""
     call: str
     seq: int = 1
     shown: str | None = None
     last: SelectAsked | None = None
+    gone: int = 0
 
     def advance(self) -> None:
         """The question made under this sequence is gone: the next one is another."""
-        self.seq, self.shown, self.last = self.seq + 1, None, None
+        self.seq, self.shown, self.last, self.gone = self.seq + 1, None, None, 0
 
 
 def _flat(text: str) -> str:
@@ -160,15 +175,40 @@ def waiting_call(reading: "Reading") -> tuple[str, str] | None:
     return calls[0] if len(calls) == 1 and len(reading.waiting) == 1 else None
 
 
+def _stored(reader: "PiNative", session_id: str, call_id: str) -> int:
+    """The sequence at which what is kept of the call `call_id` of the session `session_id` begins, where nothing
+    is (the module's "The sequence"): the highest of the call's questions that the store holds, and the one after it
+    where its item is ENTERED; 1 where the store holds none, and for a reader with no store."""
+    db = getattr(getattr(reader, "_ctx", None), "db", None)
+    if db is None:
+        return 1
+    seq, entered = 0, False
+    for row in db.execute("SELECT data FROM items WHERE session_id = ? AND id >= 'page:' AND id < 'page;'",
+                          (session_id,)):
+        item = json.loads(row["data"])
+        asked_id = (item.get("native") or {}).get("tool_use_id")
+        if call_of(asked_id) == call_id and seq_of(asked_id) > seq:
+            seq, entered = seq_of(asked_id), item.get("state") in ENTERED
+    return seq + entered if seq else 1
+
+
 def _seen(reader: "PiNative", session_id: str, call: tuple[str, str] | None) -> Seen | None:
     """What is kept of the select dialogs over `call`, the one call that waits, its own begun where what is kept is
-    of another; None where not one call waits, and then what is kept stands."""
+    of another or is none, at the store's sequence of it (`_stored`); None where not one call waits, and then what
+    is kept stands."""
     if call is None:
         return None
     kept = reader._screens.get(session_id)
     if not isinstance(kept, Seen) or kept.call != call[0]:
-        kept = reader._screens[session_id] = Seen(call[0])
+        kept = reader._screens[session_id] = Seen(call[0], _stored(reader, session_id, call[0]))
     return kept
+
+
+def _editing(lines: list[str]) -> bool:
+    """Whether a screen's `lines` show pi-goal-x's editor of a typed answer (`executors.questbox`), which the last
+    row of a question that takes one opens: the dialog's own, and no sign that it is gone."""
+    box = questbox.read(lines)
+    return isinstance(box, questbox.Box) and box.kind == questbox.EDITOR
 
 
 def answered(reader: "PiNative | None", session_id: str, asked_id: str) -> None:
@@ -200,15 +240,20 @@ def after(reader: "PiNative", session: Session, reading: "Reading", lines: list[
     kept = _seen(reader, session.id, call)
     if why not in (goaldialogs.NO_DIALOG, SCRIPT) or not isinstance(drawn, selectbox.Box):
         if kept is not None:
-            if drawn is None and kept.shown is not None:  # the question gone while its call waits
-                kept.advance()
             kept.last = None
+            if drawn is not None or kept.shown is None:  # a part of a frame proves nothing, as no question does
+                kept.gone = 0
+            elif not (why == SCRIPT and _editing(lines)):  # the editor of his own answer is the dialog's own
+                kept.gone += 1
+                if kept.gone == GONE_LOOKS:  # the question gone while its call waits
+                    kept.advance()
         if why == goaldialogs.NO_DIALOG and isinstance(drawn, str) and selectbox.at_foot(lines):
             return unknown("screen-unfit"), drawn  # a dialog that waits on John and is not whole
         return found, why
     if call is None:
         return unknown("screen-unfit"), "match"
     digest = digest_of(drawn)
+    kept.gone = 0
     if kept.shown is not None and kept.shown != digest:  # another dialog after a question: the next is another
         kept.advance()
     asked = asked_on(call[0], call[1], reading.waiting_at, drawn, kept.seq)

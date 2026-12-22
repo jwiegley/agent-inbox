@@ -16,7 +16,7 @@ from agent_inbox.readers.pinative import PiNative
 from agent_inbox.shape.selectdialog import is_select
 from agent_inbox.store import get_item
 from tests.fakes import FakeSources
-from tests.helpers import CTX_NOW, argvs, enrol, kept_as, make_ctx, run
+from tests.helpers import CTX_NOW, argvs, enrol, kept_as, make_ctx, run, settled
 from tests.selectpanes import DRAFT, QUEST, SelectPane
 from tests.test_native_answer import PANE, Catalog, answer, receipt, records
 from tests.test_piasks import PI, SID, WORK
@@ -186,10 +186,14 @@ def test_a_change_after_the_second_look_and_before_the_first_key_sends_nothing(t
         ("calling", None, None), ("not_sent", why, 0)]
 
 
-def test_the_same_dialog_asked_again_after_the_gateways_answer_is_a_new_item(tmp_path):
-    """The script asks the same dialog again at once: no look can tell it from the one answered, so that answer is
-    `uncertain`; but the gateway's own Enter ends the question's sequence, and the dialog asked again is another
-    question with an item of its own, never the answered one (the review of CC-231)."""
+def items(ctx):
+    return [json.loads(row["data"]) for row in ctx.db.execute("SELECT data FROM items WHERE id LIKE 'page:%' "
+                                                              "ORDER BY seq")]
+
+
+def asked_again(tmp_path):
+    """The script asks the same dialog again at once after the gateway's answer, and the reader makes its item:
+    `(ctx, pane, item, again)`, the first answer `uncertain`."""
     ctx, pane, item = made(tmp_path, then=DRAFT)
     answer(ctx, item, "2")
     assert pane.keys == ["Down", "Enter"] and pane.chosen == [(2, True)] and pane.dialog == DRAFT
@@ -197,10 +201,76 @@ def test_the_same_dialog_asked_again_after_the_gateways_answer_is_a_new_item(tmp
     for _ in range(2):                                                     # a first sight of it, and the second
         run(ctx.pinative.refresh_local())
     run(ctx.engine.tick())
-    again = [one for one in (json.loads(row["data"]) for row in ctx.db.execute(
-        "SELECT data FROM items WHERE id LIKE 'page:%'")) if one["id"] != item["id"]]
+    again = [one for one in items(ctx) if one["id"] != item["id"]]
     assert [(one["state"], one["stream"], one["ask"]) for one in again] == [("open", "blocking", "Confirm Goal Draft")]
-    assert again[0]["native"]["tool_use_id"].split(":")[2] == "2"          # its sequence
+    return ctx, pane, item, again[0]
+
+
+def test_the_same_dialog_asked_again_after_the_gateways_answer_is_a_new_item_and_answered_as_one(tmp_path):
+    """The script asks the same dialog again at once: no look can tell it from the one answered, so that answer is
+    `uncertain`; but the gateway's own Enter ends the question's sequence, and the dialog asked again is another
+    question with an item of its own, never the answered one, which John's tap answers in that dialog by its own
+    sequence (the review of CC-231)."""
+    ctx, pane, item, again = asked_again(tmp_path)
+    assert again["native"]["tool_use_id"].split(":")[2] == "2"             # its sequence
+    pane.calls.clear()
+    answer(ctx, again, "3")
+    assert pane.keys == ["Down", "Enter", "Down", "Down", "Enter"] and pane.chosen == [(2, True), (3, True)]
+    assert receipt(ctx) | {"at": None} == SENT
+    assert state(ctx, again) == ("answered", None, "answered") and state(ctx, item)[0] == "uncertain"
+
+
+@pytest.mark.parametrize("reset", ["restart", "unlisted"])
+@pytest.mark.parametrize("made_again", [True, False])
+def test_the_sequence_outlives_the_readers_memory(tmp_path, reset, made_again):
+    """A restart of the gateway, or a round that did not list the session, takes what the reader kept, before the
+    dialog asked again had its item or after: the store says where the call's sequence stood, and the question
+    asked again is answered still, never made again under the answered one's id (the review of CC-231)."""
+    if made_again:
+        ctx, pane, item, _ = asked_again(tmp_path)
+    else:
+        ctx, pane, item = made(tmp_path, then=DRAFT)
+        answer(ctx, item, "2")
+        assert receipt(ctx)["state"] == "uncertain"
+    if reset == "restart":
+        ctx.pinative = PiNative(ctx, roots=(tmp_path / "pi",), claude_roots=())
+        ctx.engine = Engine(ctx, ctx.sources)
+        ctx.holds.attach(ctx.engine)
+    else:
+        ctx.pinative._forget({})
+    for _ in range(3):                                                     # the calls; a first look; the second
+        run(ctx.pinative.refresh_local())
+        run(ctx.engine.tick())
+    [one, again] = items(ctx)
+    assert (one["id"], one["state"], again["state"]) == (item["id"], "uncertain", "open")
+    assert again["native"]["tool_use_id"].split(":")[2] == "2"
+    answer(ctx, again, "1")
+    assert pane.chosen == [(2, True), (1, True)] and receipt(ctx) | {"at": None} == SENT
+
+
+@pytest.mark.parametrize("held", [False, True])
+def test_one_look_with_no_frame_leaves_the_question_and_an_answer_held_to_it_as_they_were(tmp_path, held):
+    """One look can fall between two drawings of the screen: the same dialog standing after it is the same
+    question, whose item comes back where that look closed it. With John's answer held meanwhile, no second item
+    opens beside it (J90), and the answer goes to the dialog (the review of CC-231)."""
+    ctx, pane, item = made(tmp_path)
+    if held:
+        assert answer(ctx, item, "2", hold_ms=3000, settle=False)[0] == 202
+    pane.dialog = None
+    run(ctx.pinative.refresh_local())                                       # one look with no frame
+    run(ctx.engine.tick())
+    pane.dialog = DRAFT
+    for _ in range(2):
+        run(ctx.pinative.refresh_local())
+        run(ctx.engine.tick())
+    assert [(one["id"], one["state"]) for one in items(ctx)] == [(item["id"], "held" if held else "open")]
+    if held:
+        async def release():
+            ctx.clock.advance(4)
+            await ctx.holds.tick(ctx.clock.now())
+            return await settled(ctx, ctx.device, ctx.answer_id)
+        assert run(release()) | {"at": None} == SENT
+        assert pane.keys == ["Down", "Enter"] and pane.chosen == [(2, True)]
 
 
 # The auditor (J254).
