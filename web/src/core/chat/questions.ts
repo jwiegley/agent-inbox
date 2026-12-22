@@ -85,6 +85,7 @@ import { ItemCopies } from "../item/copies";
 import type { Shown } from "../item/copies";
 import { chatAction, replyAction } from "../item/escapeAction";
 import { collapsedPanel, shownScreen } from "../item/itemScreen";
+import { readsBridgeFirst } from "../item/wholeForm";
 import type { CollapsedPanel, ShownScreen } from "../item/itemScreen";
 import { Cell } from "../observe";
 import type { Item } from "../wire/item";
@@ -148,7 +149,9 @@ export interface QuestionsDeps {
 //   (chatAction): a Chat that opens the session's chat would open the chat
 //   John is in, and one that is disabled is not drawn either;
 // - a steward's More is not offered there: it is the item's own screen's,
-//   as Drop and Not a question are (John's J60). Reply stays, a steward's
+//   as Drop and Not a question are (John's J60), and a Pi question's
+//   Submit custom response, Answer with a note and Skip this question
+//   (CC-236), which nothing on a pinned panel answers. Reply stays, a steward's
 //   letter sheet's too, and past four options the bar shows the four that
 //   screen's bar shows and keeps the sheet of them all (`moreSheet`);
 // - in large type the options stand stacked, not at the full width that
@@ -160,8 +163,10 @@ export function pinnedBar(question: { screen: Pick<ShownScreen, "item" | "bar"> 
   if (bar.type === "stewardNotReady") return { ...bar, more: null };
   if (bar.type !== "options") return bar;
   const chat = chatAction(question.screen.item);
+  // A Pi question's Submit custom response, Answer with a note and Skip this question are its own screen's, as More is (CC-236).
+  const { custom: _custom, note: _note, skips: _skips, ...answering } = bar;
   return {
-    ...bar, more: null,
+    ...answering, more: null,
     chat: chat === "heldChat" || chat === "noThenChatSheet" ? bar.chat : null,
     style: bar.style === "fullWidth" ? "stacked" : bar.style,
   };
@@ -620,13 +625,15 @@ export class OpenQuestions {
   // answered of the snapshot, as a row of the stream is. A Positron
   // question, whose text only a whole read brings, a marked snapshot, above
   // which only a whole read may bring a version that can be read, and a
-  // stale copy are read as on any list; but a Positron question is first
+  // stale copy are read as on any list, as is a question of Pi's question
+  // bridge whose snapshot lacks the bridge's block (`readsBridgeFirst`;
+  // CC-236), which only its whole copy answers; but a Positron question is first
   // given the copy the session holds of it in memory, where that serves
   // (`#takeHeldText`), and is then not asked for.
   #read(stored: Item, holding: boolean): void {
     const id = stored.id;
     this.#heedMarks(id);
-    if (this.#deps.snapshotServes === true && !stored.positron && !stored.superseded && !this.#copies.isStale(id)) return;
+    if (this.#deps.snapshotServes === true && !stored.positron && !stored.superseded && !this.#copies.isStale(id) && !readsBridgeFirst(stored)) return;
     if (this.#deps.snapshotServes === true && holding) this.#takeHeldText(stored);
     if (this.#reading.has(id) || !this.#copies.needsWhole(id, stored) || (stored.positron && !holding)) return;
     const asking = String(stored.rev) + (stored.superseded ? "s" : "") + "|" + String(this.#session.marksOf(id)) + "|" + String(this.#forgotten) + "|" + String(this.#heardAnew);

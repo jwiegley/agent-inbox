@@ -48,6 +48,8 @@ import { GENERATOR_B64URL, T0, scalarOneKey } from "../../support/keys";
 import { TestChannel, TestLocks } from "../../support/locks";
 import { fixture } from "../../support/node";
 import { item, itemEvent, refusal } from "../../support/pages";
+import { BRIDGE_ID, WARDEN, bridgeItem, bridgeQuestion, direct } from "../../support/bridge";
+import { NO_MARKS } from "../../../src/core/stream/local";
 import { ORIGIN, ScriptedFetch, withoutWriteId } from "../../support/scriptedFetch";
 import type { Answer as Scripted } from "../../support/scriptedFetch";
 import { CONNECTION, DEVICE, NO_CACHE, change, wholeOf } from "../../support/session";
@@ -1165,6 +1167,18 @@ describe("the questions pinned over a chat's composer: what a pinned panel offer
     expect([dialog.chat?.title, dialog.chat?.enabled, dialog.armed]).toEqual(["Chat (No, then chat)", true, true]);
   });
 
+  // CC-236: a Pi question's Submit custom response, Answer with a note and Skip this question are its own screen's, and nothing on a
+  // pinned panel answers them: they are left off the bar, as a steward's More is. Its options stay.
+  it("aPinnedPiQuestionDrawsNoCustomResponseNoteOrSkip", () => {
+    const of = bridgeItem(direct("ask_user", [bridgeQuestion("Pick a sample", ["Alpha", "Beta"], { allowFreeform: true, allowComment: true, allowSkip: true })]));
+    const screen = shownScreen({ item: of, version: of, nowMs: clock.now(), timeZone: "UTC", size: "standard", local: NO_MARKS, offline: false });
+    if (screen.bar.type !== "options") throw new Error("no options bar");
+    expect([screen.bar.custom, screen.bar.note, screen.bar.skips]).toEqual([true, true, true]);
+    const bar = pinnedBar({ screen });
+    if (bar.type !== "options") throw new Error("no options bar");
+    expect([bar.custom, bar.note, bar.skips, bar.buttons.map((button) => button.key)]).toEqual([undefined, undefined, undefined, ["1", "2"]]);
+  });
+
   // W3 offered on a pinned panel neither a steward's letter sheet nor the sheet of every option (the pre-flight's D21); John's J60 (the
   // parity pass's Task 24) gives it both, the answering controls. A steward's More, and a Chat that would open this chat, stay off it.
   it("aStewardsPinnedBarHasNoMoreAndNoChatThatWouldOpenThisChat", async () => {
@@ -1536,6 +1550,23 @@ describe("the questions a caller lists by a source of its own", () => {
     expect((await serves.tapOption(POLL, "1"))!.type).toBe("held");
     expect(sentBody(-1)).toMatchObject({ choice: "1", path: "screen", display_digest: POLL_DIGEST });
     expect(readsOf(POLL)).toBe(0);
+    serves.close();
+  });
+
+  // CC-236: a Pi poll's snapshot lacks the bridge's block, which its digest covers, so that it cannot be drawn and answered as it stands:
+  // a list whose snapshots serve reads it whole, and its detail offers its options. Until then it said "Answer at the terminal.".
+  it("aListWhoseSnapshotsServeReadsAPiPollWholeAndOffersItsOptions", async () => {
+    const wholeBridge = bridgeItem(WARDEN, "protected");
+    wholeBridge.display_digest = (await digestOfItem(wholeBridge))!;
+    const row: Item = { ...wholeBridge, context: null };
+    delete row.direct;
+    await synced([chatItem(), row]);
+    f.on("GET", wholeOf(BRIDGE_ID), { status: 200, json: { item: JSON.parse(JSON.stringify(wholeBridge)) as Record<string, unknown> } });
+    const serves = new OpenQuestions(session, { now: clock.now, timeZone: "UTC", size: () => "standard", live: () => live, still: new BottomStill(clock.now),
+      setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout, snapshotServes: true });
+    serves.refreshFrom(() => held([BRIDGE_ID]));
+    await settle();
+    expect([readsOf(BRIDGE_ID), serves.view.get().map((q) => [q.id, q.screen.bar.type])]).toEqual([1, [[BRIDGE_ID, "options"]]]);
     serves.close();
   });
 
