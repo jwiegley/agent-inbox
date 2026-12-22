@@ -31,7 +31,9 @@ import { REST_MS } from "../../../src/core/stream/stillness";
 import { decodeHealth } from "../../../src/core/wire/health";
 import { parseJson } from "../../../src/core/wire/json";
 import { STORES } from "../../../src/core/store/db";
+import { decodeItem } from "../../../src/core/wire/item";
 import type { Form, Item } from "../../../src/core/wire/item";
+import type { JsonObject } from "../../../src/core/wire/json";
 import { formatWireTime, parseWireTime } from "../../../src/core/wire/time";
 import { TestClock, settle } from "../../support/clock";
 import { formItem, formVector, fourQuestionDocument, fourQuestionForm, GATE_ASK, questionWords } from "../../support/formVectors";
@@ -108,6 +110,26 @@ function optionsBar(m: ItemScreenModel): Extract<AnswerBar, { type: "options" }>
   const bar = m.view.get().screen?.bar;
   if (bar === undefined || bar.type !== "options") throw new Error("no options bar");
   return bar;
+}
+
+// The keys of the options drawn as his, on the bar and in the sheet of every option: his kept choice for the question on screen.
+function chosen(m: ItemScreenModel): string[] {
+  const bar = optionsBar(m);
+  return [...new Set([...bar.buttons, ...(bar.moreSheet ?? [])].filter((button) => button.chosen === true).map((button) => button.key))];
+}
+
+// The claude form of the vector file as an event serves it (`event`) or as hera serves it whole (`whole`), its second question, the tools,
+// risky: the shelf, the last, is routine itself, and the one write that answers them is risky (riskOfAnswers).
+function riskyTools(served: "event" | "whole"): JsonObject {
+  const document = structuredClone(formVector("claude")[served]);
+  const form = document["form"] as { questions: JsonObject[] };
+  form.questions[1] = { ...form.questions[1], risk: "risky" };
+  return document;
+}
+
+// The answers of each write of the form hera was sent, in order.
+function answersSent(s: Stage): unknown[] {
+  return bodiesTo(s.b.f, s.path).map((body) => (body["form"] as { answers: unknown }).answers);
 }
 
 // He answers the claude form's first two questions on its screen, the second paint and the first and third tools, and the
@@ -417,6 +439,46 @@ describe("the last answer sends the form, one write (points 5 and 10; J255)", ()
     m.close(); await settle();
   });
 
+  // J258 (John, 2026-12-21: "Answering the final question should automatically submit the answers to all of the questions"), as the
+  // coordinator ruled on CC-228's review that day: once each question has an answer, as after the Undo, an answer he changes on the way
+  // only keeps, and the form goes on to its last question, whose answer sends them all, once. His kept choice is drawn as his.
+  it("afterTheUndoAnAnswerHeChangesOnlyKeepsAndHisAnswerToTheLastSendsThemAllOnce", async () => {
+    const s = await staged(), m = await opened(s);
+    await answeredTwo(s, m);
+    s.b.f.on("POST", s.path, held(s));
+    await m.tapOption("4");
+    const answerId = String(bodiesTo(s.b.f, s.path)[0]?.["answer_id"]);
+    await s.b.session.changed(change({ items: [s.form.id], snapshots: [withAnswer(s, 2, "held", null, answerId, { state: "held", code: "form", text: SUBMITTING })] }));
+    s.b.f.on("DELETE", holdOf(H), { status: 200, json: { hold_id: H, state: "cancelled", op: "answer", target: s.form.id } });
+    expect(await m.undo()).toEqual({ type: "undone" });
+    await s.b.session.changed(change({ items: [s.form.id], snapshots: [withAnswer(s, 3, "open", "blocking", answerId, { state: "cancelled", code: null, text: "Undone" })] }));
+    m.refresh();
+    await settle();
+    // Back at the last question, his answer to it drawn as his.
+    expect([shows(m)[1], m.view.get().whole?.sends, chosen(m)]).toEqual(["Question 3 of 3", true, ["4"]]);
+    // He goes back to the paint: his answer to it is drawn as his, and its answer sends nothing; a new one is kept, and the form goes on to
+    // the last question, past the tools, which have theirs.
+    await s.b.clock.advance(SETTLE_MS);
+    expect(m.changeAnswer(1)).toBe(true);
+    expect([shows(m)[1], m.view.get().whole?.sends, chosen(m)]).toEqual(["Question 1 of 3", false, ["2"]]);
+    await s.b.clock.advance(SETTLE_MS);
+    expect(await m.tapOption("3")).toBeNull();
+    expect([shows(m)[1], m.view.get().whole?.answers.map((row) => row.said), sentTo(s.b.f, "POST", s.path).length]).toEqual(["Question 3 of 3", ["Slate grey", "Hammer, Tape measure"], 1]);
+    // And to the tools: their Submit is their Next there, and keeps a third box.
+    await s.b.clock.advance(SETTLE_MS);
+    expect(m.changeAnswer(2)).toBe(true);
+    expect([shows(m)[1], m.view.get().whole?.sends, labels(m)]).toEqual(["Question 2 of 3", false, ["Hammer", "Spirit level", "Tape measure"]]);
+    await s.b.clock.advance(SETTLE_MS);
+    m.toggleOption("2");
+    expect(await m.submitChecked()).toBeNull();
+    expect([shows(m)[1], sentTo(s.b.f, "POST", s.path).length]).toEqual(["Question 3 of 3", 1]);
+    // His answer to the last sends the form, once, with both of the answers he changed.
+    await s.b.clock.advance(SETTLE_MS);
+    expect(await m.tapOption("4")).toEqual({ type: "held", holdId: H });
+    expect(answersSent(s)).toEqual([[{ choice: "2" }, { choices: ["1", "3"] }, { choice: "4" }], [{ choice: "3" }, { choices: ["1", "2", "3"] }, { choice: "4" }]]);
+    m.close(); await settle();
+  });
+
   it("aRefusalThatNamesAQuestionOpensTheFormThereWithHisAnswersKept", async () => {
     const s = await staged(), m = await opened(s);
     await answeredTwo(s, m);
@@ -435,6 +497,24 @@ describe("the last answer sends the form, one write (points 5 and 10; J255)", ()
     expect(await again.submitChecked()).toEqual({ type: "held", holdId: H });
     expect(bodiesTo(s.b.f, s.path).map((body) => (body["form"] as { answers: unknown }).answers)).toEqual([[{ choice: "2" }, { choices: ["1", "3"] }, { choice: "4" }],
       [{ choice: "2" }, { choices: ["1"] }, { choice: "4" }]]);
+    again.close(); await settle();
+  });
+
+  // The coordinator's ruling of 2026-12-21: the one exception to J258, where hera refused the write and named a question.
+  it("aRefusalThatNamesAQuestionOfOneOptionIsAnsweredThereByOneTapThatSendsTheFormAgain", async () => {
+    const s = await staged(), m = await opened(s);
+    await answeredTwo(s, m);
+    s.b.f.on("POST", s.path, { status: 422, json: { error: { code: "invalid_choice", reason: "Not an option of this question.", args: { question: 1 }, retry_after_s: null } } });
+    expect(await m.tapOption("4")).toEqual({ type: "refused", line: "Not an option of this question.", code: "invalid_choice", question: 1 });
+    m.close();
+    // Opened again, it asks the paint, the answer she refused drawn as his, and every other question has one: the paint's answer sends.
+    const again = await opened(s);
+    expect([shows(again)[1], again.view.get().whole?.sends, chosen(again), again.view.get().whole?.answers.map((row) => row.said)])
+      .toEqual(["Question 1 of 3", true, ["2"], ["Hammer, Tape measure", "Shelf 4"]]);
+    // One tap there is the one write again, the paint changed and the others as they stood.
+    s.b.f.on("POST", s.path, held(s));
+    expect(await again.tapOption("3")).toEqual({ type: "held", holdId: H });
+    expect(answersSent(s)).toEqual([[{ choice: "2" }, { choices: ["1", "3"] }, { choice: "4" }], [{ choice: "3" }, { choices: ["1", "3"] }, { choice: "4" }]]);
     again.close(); await settle();
   });
 
@@ -514,6 +594,90 @@ describe("keys and risk (point 7; S6.7)", () => {
     const sent = bodiesTo(s.b.f, s.path)[0] ?? {}, expected = formVector("pi").write;
     expect({ ...sent, answer_id: expected?.["answer_id"], given_at: expected?.["given_at"] }).toEqual(expected);
     m.close(); await settle();
+  });
+});
+
+describe("a risky form's keys (the coordinator's ruling of 2026-12-21 on CC-228's review; S6.7)", () => {
+  it("isSentByHisPressAloneWhicheverQuestionsAnswerSendsIt", async () => {
+    const s = await staged("claude", { given: decodeItem(riskyTools("event")), whole: riskyTools("whole") }), m = await opened(s);
+    await answeredTwo(s, m);
+    // The shelf is routine itself, but its answer sends a risky write: it is drawn so, armed, and no key answers it, arms it or sends it.
+    expect([optionsBar(m).armed, m.view.get().screen?.item.risk.level, m.view.get().whole?.sends]).toEqual([true, "risky", true]);
+    for (const action of [{ type: "choose", index: 3 }, { type: "confirm" }] as const) expect(await m.key(action), action.type).toBeNull();
+    expect([shows(m)[1], m.view.get().armedKey, s.b.session.forms.stand(s.form)?.answers.size, sentTo(s.b.f, "POST", s.path).length]).toEqual(["Question 3 of 3", null, 2, 0]);
+    m.close(); await settle();
+    // On another page the paint and the shelf were answered first: the tools' boxes are the question whose answer sends the form. Their
+    // send key sends nothing; his press on their Submit does.
+    const t = await staged("claude", { given: decodeItem(riskyTools("event")), whole: riskyTools("whole") });
+    t.b.session.forms.answer(t.form, 1, { choice: "2" });
+    t.b.session.forms.answer(t.form, 3, { choice: "4" });
+    const n = await opened(t);
+    expect([shows(n)[1], n.view.get().whole?.sends, n.view.get().screen?.item.risk.level]).toEqual(["Question 2 of 3", true, "risky"]);
+    n.toggleOption("1");
+    expect([await n.submitChecked("keyboard"), shows(n)[1], t.b.session.forms.stand(t.form)?.answers.size, sentTo(t.b.f, "POST", t.path).length]).toEqual([null, "Question 2 of 3", 2, 0]);
+    t.b.f.on("POST", t.path, held(t));
+    expect(await n.submitChecked()).toEqual({ type: "held", holdId: H });
+    expect(answersSent(t)).toEqual([[{ choice: "2" }, { choices: ["1"] }, { choice: "4" }]]);
+    n.close(); await settle();
+  });
+
+  it("returnInTheFieldOfHisWordsSendsNoRiskyFormAndARoutineOneByTheKeyboardsPath", async () => {
+    const s = await staged("claude", { given: decodeItem(riskyTools("event")), whole: riskyTools("whole") }), m = await opened(s);
+    // On a question whose answer only keeps, Return keeps his words, whatever the form's risk.
+    expect(m.answerWords(WORDS, "keyboard")).toBeNull();
+    expect([shows(m)[1], s.b.session.forms.stand(s.form)?.answers.get(1)]).toEqual(["Question 2 of 3", { text: WORDS }]);
+    await s.b.clock.advance(SETTLE_MS);
+    m.toggleOption("1");
+    await m.submitChecked();
+    await s.b.clock.advance(SETTLE_MS);
+    // The shelf's answer sends the risky write: Return there keeps nothing and sends nothing, and the field says that Send is to be pressed.
+    expect([shows(m)[1], m.view.get().whole?.sends, m.answerWords(WORDS, "keyboard"), s.b.session.forms.stand(s.form)?.answers.size, sentTo(s.b.f, "POST", s.path).length])
+      .toEqual(["Question 3 of 3", true, L.pressSend, 2, 0]);
+    // His press on Send sends it, by the screen's path.
+    s.b.f.on("POST", s.path, held(s));
+    expect(m.answerWords(WORDS)).toBeNull();
+    await settle();
+    expect([bodiesTo(s.b.f, s.path).map((body) => body["path"]), answersSent(s)]).toEqual([["screen"], [[{ text: WORDS }, { choices: ["1"] }, { text: WORDS }]]]);
+    m.close(); await settle();
+    // On a routine form Return sends it, by the keyboard's path.
+    const r = await staged(), n = await opened(r);
+    await answeredTwo(r, n);
+    r.b.f.on("POST", r.path, held(r));
+    expect(n.answerWords(WORDS, "keyboard")).toBeNull();
+    await settle();
+    expect(bodiesTo(r.b.f, r.path).map((body) => body["path"])).toEqual(["keyboard"]);
+    n.close(); await settle();
+  });
+});
+
+// The coordinator's ruling of 2026-12-21 on CC-228's review: with the review gone, a mouse's slower double click, its second click past
+// the settle time of the question that its first brought (350 ms), would answer that question, and on the last send the form.
+describe("a double click on a form's question", () => {
+  it("itsLaterClickAnswersNothingThePageSaysSoAndHisNextPressIsTaken", async () => {
+    const s = await staged(), m = await opened(s);
+    expect(await m.tapOption("2", 1)).toBeNull();
+    await s.b.clock.advance(SETTLE_MS);
+    m.toggleOption("1");
+    // The tools' Submit, by the first click of a double click: the shelf comes, whose answer sends the form.
+    expect(await m.submitChecked("screen", 1)).toBeNull();
+    expect([shows(m)[1], m.view.get().whole?.sends]).toEqual(["Question 3 of 3", true]);
+    // The second click, 350 ms on, past the settle time, at the same place: nothing is kept or sent, and the page's line says it was not taken.
+    await s.b.clock.advance(SETTLE_MS + 50);
+    s.b.f.on("POST", s.path, held(s));
+    expect(await m.tapOption("4", 2)).toBeNull();
+    expect([shows(m)[1], s.b.session.forms.stand(s.form)?.answers.size, sentTo(s.b.f, "POST", s.path).length, s.b.session.line.get()]).toEqual(["Question 3 of 3", 2, 0, L.notTaken]);
+    // His next press there is his answer to that line, whatever its count: it sends the form.
+    expect(await m.tapOption("4", 3)).toEqual({ type: "held", holdId: H });
+    m.close(); await settle();
+    // The boxes' Submit likewise: a later click submits nothing, and the next press, a pointer's, goes on. A key's press counts 0.
+    const t = await staged(), n = await opened(t);
+    expect([await n.tapOption("2", 0), shows(n)[1]]).toEqual([null, "Question 2 of 3"]);
+    await t.b.clock.advance(SETTLE_MS);
+    n.toggleOption("1");
+    expect([await n.submitChecked("screen", 2), shows(n)[1], t.b.session.forms.stand(t.form)?.answers.size, t.b.session.line.get()]).toEqual([null, "Question 2 of 3", 1, L.notTaken]);
+    expect([await n.submitChecked("screen", 1), shows(n)[1]]).toEqual([null, "Question 3 of 3"]);
+    expect(sentTo(t.b.f, "POST", t.path)).toEqual([]);
+    n.close(); await settle();
   });
 });
 
@@ -645,10 +809,15 @@ describe("offline (point 9)", () => {
     expect(await m.tapOption("4")).toEqual({ type: "refused", line: "Offline: answer it when hera is reachable." });
     expect([shows(m)[1], sentTo(s.b.f, "POST", s.path), await recordsOf(s.b.db, "outbox"), [...s.b.session.local.get().queued], s.b.session.forms.stand(s.form)?.answers.size])
       .toEqual(["Question 3 of 3", [], [], [], 3]);
-    // Every question has its answer now: his answer to any of them would send the form, and its screen says so too.
+    // Every question has its answer now: only the last's sends the form (J258). The paint, gone back to, says nothing of the outbox; its
+    // answer only keeps, and the form goes on to the last, which says it again.
     await s.b.clock.advance(SETTLE_MS);
     expect(m.changeAnswer(1)).toBe(true);
-    expect([shows(m)[1], m.view.get().whole?.sends, m.view.get().screen?.offlineLine]).toEqual(["Question 1 of 3", true, "Offline: answer it when hera is reachable."]);
+    expect([shows(m)[1], m.view.get().whole?.sends, m.view.get().screen?.offlineLine]).toEqual(["Question 1 of 3", false, null]);
+    await s.b.clock.advance(SETTLE_MS);
+    expect(await m.tapOption("3")).toBeNull();
+    expect([shows(m)[1], m.view.get().whole?.sends, m.view.get().screen?.offlineLine, sentTo(s.b.f, "POST", s.path)])
+      .toEqual(["Question 3 of 3", true, "Offline: answer it when hera is reachable.", []]);
     m.close(); await settle();
   });
 });
@@ -947,16 +1116,22 @@ describe("the form's row in the list follows the form, a question at a time (J25
   });
 
   it("aRefusalOfTheRowsWriteDoesToHisAnswersWhatARefusalOfTheScreensDoes", async () => {
-    // hera names the third question: his answers stand, and the form's screen opens there; she says that the item changed: they are let go.
+    // hera names the first question: his answers stand, the form's screen opens there, and its row reads it, each of its buttons sending the
+    // form again (the coordinator's ruling of 2026-12-21); she says that the item changed: they are let go.
     const s = await staged(), m = await opened(s);
     await answeredTwo(s, m);
     m.close();
     s.b.session.forms.choose(s.form, 3, "4");
-    s.b.f.on("POST", s.path, { status: 422, json: { error: { code: "invalid_choice", reason: "Not an option of this question.", args: { question: 3 }, retry_after_s: null } } });
-    expect(await s.b.session.submitForm(rowVersion(s.form))).toEqual({ type: "refused", line: "Not an option of this question.", code: "invalid_choice", question: 3 });
-    expect([s.b.session.forms.stand(s.form)?.question, s.b.session.forms.stand(s.form)?.answers.size, s.b.session.forms.next(s.form)]).toEqual([3, 3, 3]);
+    s.b.f.on("POST", s.path, { status: 422, json: { error: { code: "invalid_choice", reason: "Not an option of this question.", args: { question: 1 }, retry_after_s: null } } });
+    expect(await s.b.session.submitForm(rowVersion(s.form))).toEqual({ type: "refused", line: "Not an option of this question.", code: "invalid_choice", question: 1 });
+    expect([s.b.session.forms.stand(s.form)?.question, s.b.session.forms.stand(s.form)?.answers.size, s.b.session.forms.next(s.form)]).toEqual([1, 3, 1]);
+    expect(rowActions(s.form, s.b.session.local.get(), true, false).options.map((action) => (action.type === "answer" ? [action.key, action.question, action.whole] : action.type)))
+      .toEqual([["1", 1, true], ["2", 1, true], ["3", 1, true]]);
+    // The row's press on another paint is the form's write again, with the other answers as they stood.
     s.b.f.on("POST", s.path, { status: 409, json: { error: { code: "item_changed", reason: "This question changed.", args: {}, retry_after_s: null } } });
+    expect(s.b.session.forms.choose(s.form, 1, "1")).toBe(true);
     expect(await s.b.session.submitForm(rowVersion(s.form))).toMatchObject({ type: "refused", code: "item_changed" });
+    expect(answersSent(s)[1]).toEqual([{ choice: "1" }, { choices: ["1", "3"] }, { choice: "4" }]);
     expect([s.b.session.forms.stand(s.form), s.b.session.forms.next(s.form)]).toEqual([{ question: 1, answers: new Map() }, 1]);
     // With no answer to a question, nothing is sent.
     const before = sentTo(s.b.f, "POST", s.path).length;

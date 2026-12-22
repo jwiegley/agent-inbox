@@ -67,8 +67,8 @@ import { returnStep } from "./returnSends";
 
 // What the bar's controls do. Each is the screen's; one that is not given leaves its control with nothing to do.
 export interface BarActions {
-  // A tap on the option of this key.
-  answer: (key: string) => void;
+  // A tap on the option of this key, `clicks` the click's count as the browser gives it (the event's `detail`).
+  answer: (key: string, clicks: number) => void;
   // The confirming control beside an armed option.
   confirm: () => void;
   // Reply and Chat, each given its press: either may open a sheet.
@@ -113,7 +113,8 @@ export interface TypedField {
   room?: boolean;
   // The field's text is now this; what the screen kept of it is given back, and is what the field then shows.
   onType: (text: string) => string;
-  onSend: () => void;
+  // Send, by his press on it (`screen`) or by Return in the field (`keyboard`).
+  onSend: (path: "screen" | "keyboard") => void;
   onCommand: (yes: boolean) => void;
 }
 
@@ -130,7 +131,8 @@ export interface Boxes {
   room?: boolean;
   // The box of the option of this key was pressed: whether it is checked now.
   onToggle: (key: string) => boolean;
-  onSubmit: () => void;
+  // Submit, `clicks` the click's count as the browser gives it (the event's `detail`).
+  onSubmit: (clicks: number) => void;
 }
 
 export interface AnswerBarProps {
@@ -175,15 +177,19 @@ function reasonId(itemId: string, key: string): string {
 // stands, and `reason` is the id of the line that says why it is disabled,
 // where it has one. The one option of a form's review, which submits what
 // its steps chose (`submit`), has the fill too: it is the step's one act.
+// On a question of a form that the screen asks itself, which he answered
+// with one of its options and has come back to, that option is pressed and
+// every other is not (`chosen`; J255): what he chose shows where he would
+// choose again. Its press hands on the click's count (the event's `detail`).
 export function Option(props: { option: OptionButton; testid: string | undefined; reason: string | undefined; risky: boolean; armed: boolean; disabled: boolean; busy: Busy;
-  submit?: boolean; onAnswer: (key: string) => void }): VNode {
+  submit?: boolean; onAnswer: (key: string, clicks: number) => void }): VNode {
   const { option } = props;
   const variants: readonly ButtonVariant[] = props.risky ? ["danger"] : option.recommended || props.submit === true ? ["primary"] : [];
   const stopped = props.disabled || !option.enabled;
   return (
     <Button variants={variants} testid={props.testid} data={{ key: option.key, recommended: option.recommended ? "true" : "false" }} armed={props.armed}
-      name={L.answerAction(option.key, option.label, option.recommended)} disabled={stopped} busy={props.busy} describedBy={props.reason}
-      onClick={() => props.onAnswer(option.key)}>
+      name={L.answerAction(option.key, option.label, option.recommended)} disabled={stopped} busy={props.busy} describedBy={props.reason} pressed={option.chosen}
+      onClick={(event) => props.onAnswer(option.key, event.detail)}>
       <span class="item-option-key">{option.key}</span>
       <span class="item-option-text">
         <span class="item-option-label">{option.label}</span>
@@ -200,7 +206,7 @@ export function Option(props: { option: OptionButton; testid: string | undefined
 // Where the options share one reason that the bar says once under their box (`shared`, the id of that line), each
 // option is described by it and none has a line of its own.
 function Options(props: { buttons: readonly OptionButton[]; layout: PanelStyle; itemId: string; risky: boolean; armedKey: string | null; disabled: boolean; busy: Busy;
-  submit?: boolean; room?: boolean; shared?: string | null; onAnswer: (key: string) => void }): VNode {
+  submit?: boolean; room?: boolean; shared?: string | null; onAnswer: (key: string, clicks: number) => void }): VNode {
   const room = props.room === true, once = props.shared !== undefined;
   return (
     <OptionsBox layout={props.layout} room={room}>
@@ -343,7 +349,8 @@ function AnswersRoom(props: { answers: OptionsBar; itemId: string; contextOffere
 // with no text, and with a text that cannot be sent, whose reason then stands in that room. Return in the field
 // sends, as in the Reply's sheet (returnSends.ts); the field takes no typing while a Send is out; and it says
 // `autocomplete="off"`, as the sheet's does, since it may hold a Positron item's words. hera's question whether
-// the text goes as a command stands under it, with its Yes and its No, as in the sheet.
+// the text goes as a command stands under it, with its Yes and its No, as in the sheet. Send says how it was
+// given: by the key or by his press (a key sends no risky form; item/screenModel.ts, `answerWords`).
 function Typed({ field, busy }: { field: TypedField; busy: Busy }): VNode {
   const room = field.room === true, { state } = field;
   const refused = state.line !== null && field.command === null;
@@ -351,7 +358,7 @@ function Typed({ field, busy }: { field: TypedField; busy: Busy }): VNode {
     const step = returnStep(event, state.canSend && busy === false);
     if (step === "leave") return;
     event.preventDefault();
-    if (step === "send") field.onSend();
+    if (step === "send") field.onSend("keyboard");
   };
   const typed = (event: Event): void => {
     const box = event.currentTarget;
@@ -370,7 +377,8 @@ function Typed({ field, busy }: { field: TypedField; busy: Busy }): VNode {
           {state.count !== null && <p class="field-label" data-tone={refused ? "danger" : undefined} data-testid={room ? undefined : "bar-count"}>{state.count}</p>}
           {refused && <p class="field-status" data-tone="danger" data-testid={room ? undefined : "bar-text-line"}>{state.line}</p>}
         </div>
-        <Button variants={["primary"]} testid={room ? undefined : "bar-send"} disabled={!state.canSend && !field.sending} busy={field.sending ? true : busy} onClick={room ? undefined : field.onSend}>{L.send}</Button>
+        <Button variants={["primary"]} testid={room ? undefined : "bar-send"} disabled={!state.canSend && !field.sending} busy={field.sending ? true : busy}
+          onClick={room ? undefined : () => field.onSend("screen")}>{L.send}</Button>
       </div>
       <div role="status">
         {field.command !== null && (
@@ -451,7 +459,7 @@ function Several({ bar, itemId, boxes, busy }: { bar: OptionsBar; itemId: string
     </fieldset>,
     <div key="foot" class="item-several-foot">
       <Button variants={["primary"]} testid={room ? undefined : "bar-submit"} name={L.submitSeveralName(count, boxes.step)} disabled={count === 0 || room} busy={room ? false : busy}
-        data={{ count: String(count) }} onClick={room ? undefined : boxes.onSubmit}>{L.submitSeveral(count, boxes.step)}</Button>
+        data={{ count: String(count) }} onClick={room ? undefined : (event) => boxes.onSubmit(event.detail)}>{L.submitSeveral(count, boxes.step)}</Button>
       <p class="option-reason item-several-note" role="status" data-testid={room ? undefined : "bar-cleared"}>{boxes.cleared ? L.severalChanged : null}</p>
     </div>,
   ];

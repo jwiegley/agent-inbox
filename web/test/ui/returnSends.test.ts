@@ -47,12 +47,13 @@ describe("Return in a sheet's one-line field", () => {
   it("theTwoSheetsFieldsAskTheRuleWithWhetherTheirSendCanBePressed", () => {
     const reply = readText("src/ui/item/ReplySheet.tsx"), letters = readText("src/ui/item/ConditionSheet.tsx");
     expect(reply).toContain('const canSend = state.text !== "" && !state.sending;');
-    expect(reply).toContain('testid="sheet-send" disabled={state.text === ""} busy={state.sending} onClick={onSend}>');
+    expect(reply).toContain('testid="sheet-send" disabled={state.text === ""} busy={state.sending} onClick={() => onSend("screen")}>');
     expect(letters).toContain("const canSend = state.letter !== null && !state.sending && (waits ?? false) === false;");
     expect(letters).toContain('testid="sheet-send" disabled={state.letter === null} busy={state.sending || (waits ?? false)}');
-    for (const [name, text] of [["ReplySheet.tsx", reply], ["ConditionSheet.tsx", letters]] as const) {
+    // The Reply's sheet says that its Send came by the key (a key sends no risky form of the item's screen; item/screenModel.ts, `answerWords`).
+    for (const [name, text, sent] of [["ReplySheet.tsx", reply, "onSend(\"keyboard\")"], ["ConditionSheet.tsx", letters, "onSend()"]] as const) {
       expect(text, name).toContain("  const keyed = (event: KeyboardEvent): void => {\n    const step = returnStep(event, canSend);\n    if (step === \"leave\") return;\n"
-        + "    event.preventDefault();\n    if (step === \"send\") onSend();\n  };");
+        + "    event.preventDefault();\n    if (step === \"send\") " + sent + ";\n  };");
       const fields = text.match(/<textarea [^]*?\/>/g) ?? [];
       expect(fields.map((field) => [/ enterkeyhint="send" /.test(field), / onKeyDown=\{keyed\} /.test(field), / onInput=\{typed\} /.test(field)]), name).toEqual([[true, true, true]]);
       expect(text.match(/onKeyDown=/g), name).toHaveLength(1);

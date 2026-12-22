@@ -1039,7 +1039,7 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
     const fieldOf = (text: string, more: Partial<TypedField> & { refused?: string | null } = {}): TypedField => ({ text, sending: more.sending ?? false,
       state: typedState(text, more.refused ?? null, more.sending ?? false), command: null,
       onType: (typed) => typed,
-      onSend: () => void done.push("send"), onCommand: (yes) => void done.push("command:" + String(yes)), ...more });
+      onSend: (path) => void done.push("send:" + path), onCommand: (yes) => void done.push("command:" + String(yes)), ...more });
     const drawnWith = (field: TypedField | undefined, busy: boolean | "settling" = false): Node[] => expand(AnswerBar({ bar: screen.bar, itemId: words.id, offlineLine: screen.offlineLine,
       armedKey: null, contextOffered: false, contextFront: false, busy, actions, field }));
     const barIds = (drawn: Node[]): string[] => ids(drawn).filter((id) => id.startsWith("bar") || id.startsWith("escape") || id === "option");
@@ -1061,7 +1061,7 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
     expect([byTestId(typed, "bar-send").props.disabled, String(byTestId(typed, "bar-send").props.class), byTestId(typed, "bar-text").props.value, textOf(note(typed))])
       .toEqual([undefined, "btn btn--primary", "Use the staging lock.", ""]);
     press(byTestId(typed, "bar-send"));
-    expect(done.splice(0)).toEqual(["send"]);
+    expect(done.splice(0)).toEqual(["send:screen"]);
     // Near the limit the count comes; past it Send is disabled and the reason is drawn with the count, both in the danger's tone.
     const near = drawnWith(fieldOf("x".repeat(460)));
     expect([barIds(near), textOf(byTestId(near, "bar-count")), byTestId(near, "bar-count").props["data-tone"], byTestId(near, "bar-send").props.disabled])
@@ -1079,14 +1079,15 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
       .toEqual([true, "true", "true", "true"]);
     const settling = byTestId(drawnWith(fieldOf("Use the staging lock."), "settling"), "bar-send");
     expect([settling.props["data-settling"], settling.props["aria-busy"], settling.props.disabled]).toEqual(["true", "true", true]);
-    // Return in the field sends where Send takes a press, and is kept from the field; with Shift it is the browser's.
+    // Return in the field sends where Send takes a press, by the key (a key sends no risky form: core/item/screenModel.ts, `answerWords`), and
+    // is kept from the field; with Shift it is the browser's.
     const keyed = (drawn: Node[], press: Record<string, unknown>): boolean => {
       let kept = false;
       (byTestId(drawn, "bar-text").props.onKeyDown as (event: unknown) => void)({ key: "Enter", shiftKey: false, metaKey: false, ctrlKey: false, altKey: false, repeat: false,
         isComposing: false, preventDefault: () => void (kept = true), ...press });
       return kept;
     };
-    expect([keyed(typed, {}), done.splice(0)]).toEqual([true, ["send"]]);
+    expect([keyed(typed, {}), done.splice(0)]).toEqual([true, ["send:keyboard"]]);
     expect([keyed(typed, { shiftKey: true }), keyed(typed, { key: "a" }), keyed(typed, { isComposing: true }), done.splice(0)]).toEqual([false, false, false, []]);
     expect([keyed(empty, {}), keyed(past, {}), keyed(drawnWith(fieldOf("Use the staging lock."), "settling"), {}), done.splice(0)]).toEqual([true, true, true, []]);
     // hera's question whether the text goes as a command stands under the field with its Yes and its No, and no line of refusal beside it.
@@ -1291,7 +1292,7 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
     expect(Math.max(L.offlineSends.length, L.riskyOutbox.length)).toBeGreaterThan(L.tapIsTyped.length);
     // A tap answers as at the list: the same act, with the option's key.
     const second = withId(editor, "option")[1]!;
-    (second.props.onClick as () => void)();
+    (second.props.onClick as (event: unknown) => void)({ detail: 1 });
     expect(made.done).toEqual(["answer:" + poll.options![1]!.key]);
     // At its list the bar is the same but for the line.
     expect(names(draw(atList))).toEqual(["bar", "bar-offline-room", "bar-options", "option", "option", "option", "escape-reply"]);
@@ -1601,7 +1602,7 @@ describe("the frame's place for the item (3.2)", () => {
     expect(text).toContain("const asked = detailAskedBy(item, session.fleet);\n    return asked === null ? null : screenOf(asked);");
     expect(text).toContain("const opens = leads(screen.item);\n    if (opens !== null) props.over({ ...stateFor(opens) });");
     expect(text).not.toContain('view: "session"');
-    expect(text).toContain("answer: (key) => void current?.tapOption(key),");
+    expect(text).toContain("answer: (key, clicks) => void current?.tapOption(key, clicks),");
     // Chat about this is the model's, which shows a refusal's line: the screen holds no Chat of its own.
     expect(text).toContain("const held = await current.chatAboutThis();");
     expect(text).not.toMatch(/\.heldChat\(/);
@@ -2106,10 +2107,10 @@ describe("the undo strip (S6.5, S6.6; 4.11)", () => {
     expect(text).not.toContain("sheetOpen");
     // Escape shuts what the record holds. A sheet's send key is the open and drawn sheet's Send, the one its Send button calls; no sheet hears a key of its own, or the field's press would send twice.
     expect(text).toContain("shut: () => over.shut(),");
-    expect(text).toMatch(/send: \(\) => \{\n\s+const standing = over\.standing;\n\s+if \(standing !== null\) return send\(standing\);\n/);
+    expect(text).toMatch(/send: \(\) => \{\n\s+const standing = over\.standing;\n\s+if \(standing !== null\) return send\(standing, "keyboard"\);\n/);
     // With no sheet, the send key made on a box of a choice of several is the Submit of its boxes, where Submit takes a press (CC-179).
     expect(text).toContain('if (!livesBoxes || boxes === undefined || boxes.checked.length === 0 || holds !== false || stood.menu) return false;\n      void current?.submitChecked("keyboard");');
-    expect(text.match(/onSend=\{\(\) => void send\(open\)\}/g)).toHaveLength(2);
+    expect(text.match(/onSend=\{\(\) => void send\(open\)\}|onSend=\{\(path\) => void send\(open, path\)\}/g)).toHaveLength(2);
     expect(text.match(/void afterText\(which, textOut\(which\), which\.text\.send\(\)\);|void sendLetter\(which\);/g)).toHaveLength(2);
     // The model is told of a text sheet's Send before the sheet makes it, where the sheet will send, and of a Send that came to nothing held (John's word of
     // 2026-12-02; screenModel.test.ts holds what each does).

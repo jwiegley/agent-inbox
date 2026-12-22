@@ -735,6 +735,11 @@ export const riskyPath = "Risky: answer it on the item screen.";
 // C11.1 (`risky_outbox`).
 export const riskyOutbox = "Offline: answer it when hera is reachable.";
 
+// Own (the coordinator's ruling of 2026-12-21 on CC-228's review: a key sends no risky or protected form, S6.7). What the field
+// of a typed answer says under itself where Return or the send key sent his words as the answer that sends a form of which a
+// question is risky or protected: nothing was kept or sent, and its Send is to be pressed (item/screenModel.ts, `answerWords`).
+export const pressSend = "Press Send: no key sends a risky form.";
+
 // C11.1 (`empty_text`).
 export const nothingToSend = "Nothing to send.";
 

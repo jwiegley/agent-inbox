@@ -117,10 +117,12 @@
 // (`#submitForm`), made at that press, a tap, the boxes' Submit or his typed
 // words' Send; and the screen goes on from it as from any answer (`#made`).
 // Its Undo brings the form back at its last question, his answers standing,
-// where an answer sends it again. hera's refusal brings the item back as any
+// where an answer sends it again; an answer he changes before it only keeps
+// (J258). hera's refusal brings the item back as any
 // refused answer's (J100); his answers stand unless she says the item
 // changed, is gone, is answered or takes no such answer, and where she names
-// a question the form opens there (the session's `formWrite`). The question
+// a question the form opens there, where his answer sends it again (the
+// session's `formWrite`; `FormAnswers.completes`). The question
 // that comes waits its settle time as any item that comes (`waits`): the
 // second tap of a double tap answers one question, and never the next, so
 // that it never sends the form. A key chooses an answer whatever the
@@ -207,7 +209,7 @@ import { armedKey, optionFor } from "../app/keyMap";
 import type { Armed, KeyAction } from "../app/keyMap";
 import type { InboxSession } from "../app/session";
 import { sameServedDigest } from "../digest";
-import { formChanged, notTaken, openAgain, riskyOutbox, tryingAgain } from "../lines";
+import { formChanged, notTaken, openAgain, pressSend, riskyOutbox, tryingAgain } from "../lines";
 import type { AnswerPath } from "../net/endpoints";
 import { REST_MS } from "../stream/stillness";
 import { notDelivered } from "./notDelivered";
@@ -216,6 +218,7 @@ import { SETTLE_MS } from "../settle";
 import type { TimingOutcome } from "../store/timing";
 import { position } from "../stream/pass";
 import type { Item } from "../wire/item";
+import { chosenOn } from "./answerBar";
 import type { AnswerBar, OptionButton, TypeSize } from "./answerBar";
 import type { FlowResult, HeldChat, Redelivery, UndoOutcome } from "./answerFlow";
 import { ItemCopies } from "./copies";
@@ -497,6 +500,9 @@ export class ItemScreenModel {
   // What could be answered at the last drawing, and when that last changed, by the page's clock.
   #face: Face | null = null;
   #changedAt = 0;
+  // The question of a form that the screen asks itself, by the item's id and its number, on which a later click of a double click
+  // was refused (`#oneClick`): his next press on it is taken whatever its count. Let go at the next change of what can be answered.
+  #again: string | null = null;
   // The timer that makes the view anew once the wait has had its time; null while none runs.
   #settling: { id: unknown } | null = null;
   // The question that the notice on screen, one of an answer that was not delivered, is about (C8.21; J90), read whole
@@ -674,7 +680,10 @@ export class ItemScreenModel {
     if (item === null) this.#form = null;
     if (id !== this.#answered) this.#answered = null;
     // What can be answered changed with this drawing: its controls wait from now.
-    if (faceChanged(this.#face, face)) this.#changedAt = this.#deps.now();
+    if (faceChanged(this.#face, face)) {
+      this.#changedAt = this.#deps.now();
+      this.#again = null;
+    }
     // The answers of an item whose host is back, drawn in the place hera's line stood in (answerBar's `unreachable`): they come by themselves, by no
     // press of his, where a pointer may rest, and wait the rest time, as the list holds a row another hand brought.
     // The bar's own kind is asked, and not the face's word for it, which says more of an options bar than that: the question a form stands at.
@@ -794,7 +803,10 @@ export class ItemScreenModel {
     const sends = forms.completes(item, stand.question), drawn = sends ? sendingItem(item, stand.question) : stepItem(item, stand.question);
     if (drawn === null) return null;
     const screen = shownScreen({ item: drawn, version: null, ...laid });
-    return { screen: { ...screen, offlineLine: sends && laid.offline ? riskyOutbox : null },
+    // Where he has come back to a question he answered with one of its options, that option is drawn as his (`chosenOn`): the list
+    // under the question holds his answers to the others alone. His boxes stand checked (`checks`), and his words open in the field.
+    const kept = stand.answers.get(stand.question), chosen = kept !== undefined && "choice" in kept ? kept.choice : null;
+    return { screen: { ...screen, bar: chosenOn(screen.bar, chosen), offlineLine: sends && laid.offline ? riskyOutbox : null },
       whole: { question: stand.question, answers: forms.answered(item, stand.question), sends } };
   }
 
@@ -809,35 +821,62 @@ export class ItemScreenModel {
     return { shown: view.shown, question: view.whole.question, sends: view.whole.sends };
   }
 
-  // He answered the question `question` of the form `shown` with `answer`,
-  // by `path`: it is kept. Where no question of the form is then left
-  // without an answer, the form is sent whole at once, his answer the last
-  // (J255; `#submitForm`), and what that write came to is given back; else
-  // the screen shows the form's next question at once, and nothing is sent.
-  // Null, with nothing kept, where the answer does not fit the question.
-  #keep(shown: Shown<Item>, question: number, answer: FormAnswer, path: "screen" | "keyboard"): Promise<FlowResult | null> | null {
-    const forms = this.#session.forms;
-    if (!forms.answer(shown.item, question, answer)) return null;
-    if (forms.whole(shown.item) !== null) return this.#submitForm(shown, path);
+  // He answered the question `form.question` of the form `form.shown` with
+  // `answer`, by `path`: it is kept. Where his answer to that question sends
+  // the form (`FormAnswers.completes`: the last without an answer; once
+  // each has one, the form's last question, or the one hera's refusal
+  // named; J255, J258), as the screen drew it (`sends`) and as the session
+  // holds it at the press, before the answer is kept, the form is sent
+  // whole at once, his answer among them (`#submitForm`), and what that
+  // write came to is given back; else the screen shows the form's next
+  // question at once, the first without an answer, the last once each has
+  // one, and nothing is sent. Null, with nothing kept, where the answer does
+  // not fit the question.
+  #keep(form: { shown: Shown<Item>; question: number; sends: boolean }, answer: FormAnswer, path: "screen" | "keyboard"): Promise<FlowResult | null> | null {
+    const forms = this.#session.forms, sends = form.sends && forms.completes(form.shown.item, form.question);
+    if (!forms.answer(form.shown.item, form.question, answer)) return null;
+    if (sends) return this.#submitForm(form.shown, path);
     this.refresh();
     return Promise.resolve(null);
   }
 
+  // Whether a press of `clicks` on a control of a question of a form that the screen asks itself is taken: never a later click of a
+  // double click (the click's count, the event's `detail`, above 1). A mouse's second click may come past the settle time of the
+  // question that its first brought (the reviewer's measure: 350 ms), at the same place, and answer it unread; where it was the
+  // question whose answer sends the form, it would send it (J255). So the list's rows refuse one (stream/stillness.ts, `takes`), and so
+  // does this screen: the page's notice line says that the press was not taken, and his next press on the question is taken whatever
+  // its count, being his answer to that line (`#again`). A key's press on the focused button counts 0, and a pointer's 1.
+  #oneClick(form: { shown: Shown<Item>; question: number }, clicks: number): boolean {
+    const here = form.shown.item.id + " " + String(form.question);
+    if (!(clicks > 1) || this.#again === here) {
+      this.#again = null;
+      return true;
+    }
+    this.#again = here;
+    this.#session.line.set(notTaken);
+    return false;
+  }
+
   // His typed words as the answer of the question that the screen asks of a
   // form it asks itself, by the Send of that question's field or of its
-  // Reply's sheet. Null where they were kept, the next question showing, or
-  // the form sent where they answered the last question without an answer
-  // (J255); else the line that says why not, which the field shows under
-  // itself: the text's own (`typedRefusal`), or that the press was not
-  // taken, while the screen's controls wait or a screen covers it, and where
-  // the screen asks no such question.
-  answerWords(text: string): string | null {
+  // Reply's sheet, `path` saying whether by his press on Send (`screen`) or
+  // by a key (`keyboard`: Return, or the sheet's send key). Null where they
+  // were kept, the next question showing, or the form sent where they were
+  // its answer that sends it (J255, J258); else the line that says why not,
+  // which the field shows under itself: the text's own (`typedRefusal`);
+  // where a key sent them as the answer that sends a form of which a
+  // question is risky or protected, that Send is to be pressed (S6.7: a
+  // key sends no such form, as a digit does not); or that the press was
+  // not taken, while the screen's controls wait or a screen covers it, and
+  // where the screen asks no such question.
+  answerWords(text: string, path: "screen" | "keyboard" = "screen"): string | null {
     const form = this.#formNow();
     if (form === null || this.#holds()) return notTaken;
     const unfit = typedRefusal(text);
     if (unfit !== null) return unfit;
+    if (path === "keyboard" && form.sends && riskOfAnswers(form.shown.item) !== "routine") return pressSend;
     // The form's write, where his words sent it, goes on by itself: the screen has gone on from it at the press.
-    return this.#keep(form.shown, form.question, { text }, "screen") === null ? notTaken : null;
+    return this.#keep(form, { text }, path) === null ? notTaken : null;
   }
 
   // The words he answered the question on screen with, where he has come back to it from the list of his answers, or after
@@ -851,7 +890,8 @@ export class ItemScreenModel {
   // A press on an answer of his in the list of what he has answered, under
   // the question on screen (J255): the screen goes back to its question,
   // `question`, which he then answers again, and the form goes on from
-  // there to the first question without an answer. Where the question takes
+  // there to the first question without an answer, the form's last once
+  // each has one, where his answer sends it (J258). Where the question takes
   // several, its boxes stand as he had checked them. False, and nothing
   // moves, where the list holds no answer of his to that question, while
   // the screen's controls wait, and while a screen covers it.
@@ -872,7 +912,7 @@ export class ItemScreenModel {
     return this.#made(shown.item.id, () => this.#session.flow.answerForm(shown, { direct }, "screen"), "answered", null, "screen");
   }
 
-  // The one write of a form that the screen asks itself, made at his answer to its last question without one (J255;
+  // The one write of a form that the screen asks itself, made at his answer that sends it (J255, J258;
   // `#keep`): every answer goes in one write, by `path`, bound to the version on screen (the session's `formWrite`,
   // which the last answer on the form's row in the list makes too; J251), and the screen goes on at the press as from
   // any answer (`#made`). The time log closes the item as answered, with no option's key. Null, with nothing sent,
@@ -1020,8 +1060,10 @@ export class ItemScreenModel {
   // screen offers no such option, enabled, while the screen's controls
   // wait, while a screen pushed over the item covers it, and while the
   // box of his words or the bridge's editor stands in the bar's place
-  // (`openCustom`, `openEditor`).
-  tapOption(key: string): Promise<FlowResult | null> {
+  // (`openCustom`, `openEditor`). `clicks` is the click's count as the
+  // browser gives it (the event's `detail`): a later click of a double click
+  // answers no question of a form that the screen asks itself (`#oneClick`).
+  tapOption(key: string, clicks: number = 1): Promise<FlowResult | null> {
     const bar = this.view.get().screen?.bar;
     if (this.#holds() || this.view.get().opened !== null || bar === undefined || bar.type !== "options" || bar.several === true
       || !(bar.moreSheet ?? bar.buttons).some((button) => button.key === key && button.enabled))
@@ -1030,7 +1072,8 @@ export class ItemScreenModel {
     // question without one sends the form whole (J255).
     const form = this.#formNow();
     if (form === null) return this.#answer(key, "screen");
-    return this.#keep(form.shown, form.question, { choice: key }, "screen") ?? Promise.resolve(null);
+    if (!this.#oneClick(form, clicks)) return Promise.resolve(null);
+    return this.#keep(form, { choice: key }, "screen") ?? Promise.resolve(null);
   }
 
   // A press on the box of the option `key` of a question that takes several (item/several.ts; CC-179, J202): the box is
@@ -1051,7 +1094,9 @@ export class ItemScreenModel {
   // Submit, on a question that takes several: the options checked are sent as one answer, by `path`, against the version on
   // screen, under the hold; the screen then goes on as from any answer. Null, with nothing sent, where the bar on screen
   // takes no boxes, with no box checked, while the screen's controls wait, and while a screen pushed over the item covers it.
-  submitChecked(path: AnswerPath = "screen"): Promise<FlowResult | null> {
+  // `clicks` is the press's count, as `tapOption` takes it: a later click of a double click submits no question of a form that
+  // the screen asks itself (`#oneClick`).
+  submitChecked(path: AnswerPath = "screen", clicks: number = 1): Promise<FlowResult | null> {
     const screen = this.view.get().screen;
     if (this.#holds() || screen === null || screen.bar.type !== "options" || screen.bar.several !== true) return Promise.resolve(null);
     const form = this.#formNow();
@@ -1062,7 +1107,8 @@ export class ItemScreenModel {
     const keys = this.#session.checks.checked(screen.item);
     if (keys.length === 0) return Promise.resolve(null);
     if (form === null) return this.#answer(severalKey(keys), path, keys);
-    return this.#keep(form.shown, form.question, { choices: keys }, path === "keyboard" ? "keyboard" : "screen") ?? Promise.resolve(null);
+    if (!this.#oneClick(form, clicks)) return Promise.resolve(null);
+    return this.#keep(form, { choices: keys }, path === "keyboard" ? "keyboard" : "screen") ?? Promise.resolve(null);
   }
 
   // What a press on More options opens (S6.4): the sheet of every option,
@@ -1179,7 +1225,7 @@ export class ItemScreenModel {
     const form = this.#formNow();
     if (form !== null) {
       if (form.sends && riskOfAnswers(form.shown.item) !== "routine") return Promise.resolve(null);
-      return this.#keep(form.shown, form.question, { choice: option.key }, "keyboard") ?? Promise.resolve(null);
+      return this.#keep(form, { choice: option.key }, "keyboard") ?? Promise.resolve(null);
     }
     if (screen.bar.type === "options" && screen.bar.armed) {
       this.#armed = { itemId: screen.item.id, key: option.key };

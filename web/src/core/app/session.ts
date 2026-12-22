@@ -1479,8 +1479,8 @@ export class InboxSession {
   }
 
   // The one write of a form answered whole (C8.30; J221): his answers from its step on, `answers`, bound to the version
-  // `shown`, by `path`, under the hold and the strip's one Undo (`AnswerFlow.answerForm`). It is made at his answer to
-  // the last question of the form without one (J255: there is no review and no Submit), on its screen
+  // `shown`, by `path`, under the hold and the strip's one Undo (`AnswerFlow.answerForm`). It is made at his answer that
+  // sends the form (J255: there is no review and no Submit; J258; `FormAnswers.completes`), on its screen
   // (item/screenModel.ts) or on its row in the Inbox's list (J251; `submitForm`): one write, made one way, wherever he
   // gave that answer.
   //
@@ -1488,21 +1488,22 @@ export class InboxSession {
   // they are let go where she says that the item changed, is gone, is answered already or takes no such answer, and
   // where she does not take the write at all, the form being answered a step at a time from then on; they stand at
   // any other refusal, hers or the device's own, and where hers names a question the form opens at that question when
-  // its screen is next drawn (`openFormQuestion`). Not a Positron form's once a purge has come since his press: `shown`
-  // is the form with its text, as he pressed on it, the purge took what he had answered of it, and to open it at a
-  // question would keep its questions' words in memory again.
+  // its screen is next drawn, his answer to which sends the form again (`openFormQuestion`; J258), and its row reads
+  // it meanwhile. Not a Positron form's once a purge has come since his press: `shown` is the form with its text, as
+  // he pressed on it, the purge took what he had answered of it, and to open it at a question would keep its
+  // questions' words in memory again.
   async formWrite(shown: Shown<Item>, answers: readonly FormAnswer[], path: "screen" | "keyboard"): Promise<FlowResult> {
     const item = shown.item, purges = this.purges.get();
     const result = await this.flow.answerForm(shown, answers, path);
     if (result.type !== "refused") return result;
     const code = result.code;
     if (code !== undefined && (ANSWERS_GONE.has(code) || (code === "malformed" && result.question === undefined))) this.forms.forget(item.id);
-    else if (result.question !== undefined && !(item.positron && this.purges.get() !== purges)) this.openFormQuestion(item, result.question);
+    else if (result.question !== undefined && !(item.positron && this.purges.get() !== purges)) this.openFormQuestion(item, result.question, true);
     return result;
   }
 
-  // The write of a form answered whole made from its row in the Inbox's list, at his answer there to its last question
-  // without one (J251, J255; stream/rowWrites.ts): what he answered of the form `shown`, read at the press, sent as
+  // The write of a form answered whole made from its row in the Inbox's list, at his answer there that sends it (J251,
+  // J255, J258; stream/rowWrites.ts): what he answered of the form `shown`, read at the press, sent as
   // that answer on the form's screen sends it (`formWrite`), by `path`: `screen` for a press, `keyboard` for a key.
   // Null, with nothing sent, where a question from the form's step on has no answer of his that fits it.
   async submitForm(shown: Shown<Item>, path: "screen" | "keyboard" = "screen"): Promise<FlowResult | null> {
@@ -1512,12 +1513,12 @@ export class InboxSession {
 
   // The form `item` opens at its question `question` when its screen is next drawn (`FormAnswers.open`), a question
   // that takes several with the boxes he had checked: his press on an answer of his in the list of his answers under a
-  // question of the form, or hera's refusal of the form's write that names the question. False where the form asks no
-  // such question.
-  openFormQuestion(item: Item, question: number): boolean {
+  // question of the form, or hera's refusal of the form's write that names the question (`refused`). False where the
+  // form asks no such question.
+  openFormQuestion(item: Item, question: number, refused = false): boolean {
     const answer = this.forms.stand(item)?.answers.get(question), asked = stepItem(item, question);
     if (answer !== undefined && "choices" in answer && asked !== null) this.checks.put(asked, answer.choices);
-    return this.forms.open(item, question);
+    return this.forms.open(item, question, refused);
   }
 
   // Keeps `next` as John's settings, as `settingsChanged` reads them beside

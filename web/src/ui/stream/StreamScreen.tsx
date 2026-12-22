@@ -767,9 +767,9 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
   // rows take its press, they keep the option as the answer of the form's
   // question, in the session's memory alone, and the form is opened as Open
   // opens it; its screen then asks the next question, and so does the row
-  // (J251). An option of the question whose answer leaves none without one
-  // sends the form whole (J255): that is the form's one write, which the
-  // rows make (`writes.act`), and nothing is opened.
+  // (J251). An option of the question whose answer sends the form sends it
+  // whole (J255, J258): that is the form's one write, which the rows make
+  // (`writes.act`), and nothing is opened.
   const act = (itemId: string, action: RowAction, press: RowPress): void => {
     shut();
     if (writes.act(itemId, action, press)) return;

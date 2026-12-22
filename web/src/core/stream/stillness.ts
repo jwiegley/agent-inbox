@@ -175,8 +175,8 @@
 // list, it reads the next question he has not answered, where it stands, the
 // new buttons where the old ones were. So the second click of a double
 // click, or a tap that follows the first too soon, would answer the question
-// that came, and on the form's last question without an answer that would
-// send the form (J255). The screen
+// that came, and on the question whose answer sends the form that would
+// send it (J255). The screen
 // tells this record which step each such row reads (placesOf, `step`), and a
 // row whose step is another than at the drawing before takes no press for
 // REST_MS from that drawing, whatever made the move, his own press among

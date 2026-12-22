@@ -274,7 +274,9 @@ export interface FormParts {
   answer_id: string;
   given_at: string;
   hold_ms: number;
-  // The Submit's: `screen` for a press, `keyboard` for Return. No swipe submits a form.
+  // How his answer that sends the form was given (J255): `screen` for a press, on the form's screen or on its row in the list;
+  // `keyboard` for a key there, a digit, the boxes' send key or Return in the field of his words, and a key sends a routine
+  // form alone (S6.7). No swipe sends a form.
   path: "screen" | "keyboard";
   // The question the answers begin at, from 1: the form's step.
   from: number;

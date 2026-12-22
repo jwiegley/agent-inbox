@@ -430,10 +430,22 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   // Where the screen stands in a form that its model asks itself (`view.whole`; J221): the question's number, null on any other item. And
   // whether it asks a question of such a form now, whose field and sheet are the form's own (core's `formWords`): what he types there is that
   // question's answer, kept by the model in the session's memory and kept as no draft (the forms' design, A7), sent only in the form's one
-  // write, which his answer to its last question without one makes (J255). The Reply's own value, below, is then none.
+  // write, which his answer that sends the form makes (J255, J258). The Reply's own value, below, is then none.
   const place = formPlace(view), asksItself = view?.whole != null;
   const wordsBar = fieldBar && !asksItself;
   const fieldSends = useSignal(0);
+  // How the Send of such a question's words was given, by his press on it or by a key, for the model to read as it takes them (its
+  // `answerWords`): a key sends no risky or protected form. It is set at each Send, just before the words go, and read while they go.
+  const wordsPath = useRef<"screen" | "keyboard">("screen");
+  const formAnswer = (model: ItemScreenModel) => (text: string): string | null => model.answerWords(text, wordsPath.current);
+  const sendWords = (sheet: TextSheet, path: "screen" | "keyboard"): Promise<void> => {
+    wordsPath.current = path;
+    try {
+      return sheet.send();
+    } finally {
+      wordsPath.current = "screen";
+    }
+  };
   const versionOf = useRef<() => Shown<Item> | null>(() => null);
   versionOf.current = () => current?.view.get().shown ?? null;
   const purged = signalOf(session.purges).value;
@@ -447,7 +459,7 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   // The value of the field of a question that the model asks itself: a new one for each question, opened on the words he had answered it with.
   const formsWords = useMemo(() => {
     if (!fieldBar || !asksItself || shownId === null || current === null) return null;
-    return formWords(() => versionOf.current(), current.keptWords(), (text) => current.answerWords(text));
+    return formWords(() => versionOf.current(), current.keptWords(), formAnswer(current));
   }, [current, shownId, fieldBar, asksItself, place, fieldSends.value, view?.positron === true ? purged : 0]);
   const typed = asksItself ? formsWords : itemsWords;
   useEffect(() => () => typed?.end(), [typed]);
@@ -663,15 +675,15 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   // The Send of the sheet of a typed answer to a question of a form that the model asks itself (`local`): the words go to the model, which
   // keeps them as that question's answer and shows the next, and the sheet closes where they were kept. Nothing was sent: the model is told
   // of no Send, and does not go on from the item.
-  const sendLocal = async (open: OpenText): Promise<void> => {
-    await open.text.send();
+  const sendLocal = async (open: OpenText, path: "screen" | "keyboard"): Promise<void> => {
+    await sendWords(open.text, path);
     if (open.text.state.get().closed !== null && over.isOpen(open)) over.close();
   };
-  const send = (which: OpenSheet): boolean => {
+  const send = (which: OpenSheet, path: "screen" | "keyboard" = "screen"): boolean => {
     switch (which.kind) {
       case "reply":
       case "no-then-chat":
-        if (which.kind === "reply" && which.local === true) void sendLocal(which);
+        if (which.kind === "reply" && which.local === true) void sendLocal(which, path);
         else void afterText(which, textOut(which), which.text.send());
         return true;
       case "condition":
@@ -703,14 +715,14 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   // (itemKeyState): the write under way, and whether an answer is armed.
   const holds = waitDrawn(busy.value, view?.waits === true);
   // The field's Send, as the sheet's: the model is told before the value sends, and of what the Send came to; a
-  // value whose Send has ended gives way to a new one.
-  const sendField = (): boolean => {
+  // value whose Send has ended gives way to a new one. `path` says how it was given: by his press on Send, or by a key.
+  const sendField = (path: "screen" | "keyboard"): boolean => {
     const item = view?.screen?.item ?? null;
     if (typed === null || item === null || shownId === null) return false;
     // The field of a question that the model asks itself: its Send keeps his words as that question's answer, and nothing is sent but the
-    // form's one write where they answer its last question without one (J255), which the model makes.
+    // form's one write where they are its answer that sends it (J255, J258), which the model makes, by his press alone on a risky form.
     if (asksItself) {
-      void typed.send().then(() => {
+      void sendWords(typed, path).then(() => {
         if (typed.state.get().closed !== null) fieldSends.value += 1;
       });
       return true;
@@ -731,7 +743,7 @@ export function ItemScreen(props: ItemScreenProps): VNode {
       typed.type(text);
       return typed.state.get().text;
     },
-    onSend: () => void sendField(),
+    onSend: (path) => void sendField(path),
     onCommand: (yes) => {
       const item = view?.screen?.item ?? null;
       if (item === null || shownId === null) return;
@@ -763,7 +775,7 @@ export function ItemScreen(props: ItemScreenProps): VNode {
         current?.toggleOption(key);
         return session.checks.checked(item).includes(key);
       },
-      onSubmit: () => void current?.submitChecked() };
+      onSubmit: (clicks) => void current?.submitChecked("screen", clicks) };
   };
   const boxes = boxesOf();
   const press = (which: "reply" | "chat" | "pane"): boolean => {
@@ -786,7 +798,7 @@ export function ItemScreen(props: ItemScreenProps): VNode {
     const box = fieldOf();
     switch (typedFieldKey(action, { focused: box !== null && document.activeElement === box, over: over.standing !== null || stood.menu,
       canSend: field !== undefined && field.state.canSend && holds === false })) {
-      case "send": return sendField();
+      case "send": return sendField("keyboard");
       case "leave":
         box?.blur();
         return true;
@@ -810,7 +822,7 @@ export function ItemScreen(props: ItemScreenProps): VNode {
     back,
     send: () => {
       const standing = over.standing;
-      if (standing !== null) return send(standing);
+      if (standing !== null) return send(standing, "keyboard");
       // With no sheet over the item, the send key made on a box of a question that takes several (keyStep of keys.ts) submits its checked
       // boxes, where Submit takes a press.
       if (!livesBoxes || boxes === undefined || boxes.checked.length === 0 || holds !== false || stood.menu) return false;
@@ -955,7 +967,7 @@ export function ItemScreen(props: ItemScreenProps): VNode {
     if (shown === null || current === null) return;
     // On a question of a form that the model asks itself, the Reply's sheet takes his words as that question's answer (core's `formWords`).
     if (asksItself) {
-      over.open(view, { kind: "reply", text: formWords(versionNow, current.keptWords(), (text) => current.answerWords(text)), local: true }, pressed(event));
+      over.open(view, { kind: "reply", text: formWords(versionNow, current.keptWords(), formAnswer(current)), local: true }, pressed(event));
       return;
     }
     switch (replyAction(shown.item)) {
@@ -993,7 +1005,7 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   };
 
   const actions: BarActions = {
-    answer: (key) => void current?.tapOption(key),
+    answer: (key, clicks) => void current?.tapOption(key, clicks),
     confirm: () => void current?.key({ type: "confirm" }),
     reply,
     chat,
@@ -1042,7 +1054,7 @@ export function ItemScreen(props: ItemScreenProps): VNode {
     switch (open.kind) {
       case "reply":
       case "no-then-chat":
-        return <ReplySheet kind={open.kind} sheet={open.text} question={question} opener={open.opener} onSend={() => void send(open)}
+        return <ReplySheet kind={open.kind} sheet={open.text} question={question} opener={open.opener} onSend={(path) => void send(open, path)}
           onCommand={(yes) => void afterText(open, yes && textOut(open), open.text.answerCommand(yes))} onCancel={closeSheet} />;
       case "condition":
         return <ConditionSheet sheet={open.condition} question={question} options={view?.shown?.item.options ?? []} opener={open.opener}

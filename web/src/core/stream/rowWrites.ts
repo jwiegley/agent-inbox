@@ -27,10 +27,10 @@
 // drawn, where the press is taken as an answer's would be, and the screen
 // then opens the form (choose). The row then reads the form's next question
 // (J251). There is no review and no Submit (J255): a press on an option of
-// the question whose answer leaves none without one keeps it, and is at once
-// the form's one write, of every answer he gave, made on the form as its row
-// is drawn, as that answer on the form's screen makes it (send); nothing is
-// opened.
+// the question whose answer sends the form (item/wholeForm.ts, `completes`)
+// keeps it, and is at once the form's one write, of every answer he gave,
+// made on the form as its row is drawn, as that answer on the form's screen
+// makes it (send); nothing is opened.
 //
 // A chat's Done for now is made on the chat as its row is drawn too, and
 // sends no digest: the chat's own item is no version John answers, and the
@@ -66,8 +66,8 @@ export function rowVersion(item: Item): Shown<Item> {
 // the chat itself. An answer by a swipe is the session's own, which logs it
 // for the rule that turns the full swipe off. And where a form's choice is
 // kept (J239): the session's answers of its forms, by the form as its row is
-// drawn; nothing of it goes to the flow. And where a form's write goes once his answer on the row leaves no question
-// without one (J255): the session's one write of the form's answers, which reads them from what he answered at the
+// drawn; nothing of it goes to the flow. And where a form's write goes at his answer on the row that sends it (J255,
+// J258): the session's one write of the form's answers, which reads them from what he answered at the
 // press, by `path`, as that answer on the form's screen makes it.
 export interface RowFlow {
   answer: (shown: Shown<Item>, key: string, path: AnswerPath) => Promise<unknown>;
@@ -154,8 +154,8 @@ export class RowWrites {
   // tap's when it came from a swipe: that is the session's swipe answer
   // (swipeAnswer). Nor is a form's option sent (J239): it is no answer,
   // nothing is done with it here, and the screen hands its press to `choose`;
-  // but one of the question whose answer leaves none without one sends the
-  // form whole (J255; `send`), here, and opens nothing.
+  // but one of the question whose answer sends the form sends it whole
+  // (J255; `send`), here, and opens nothing.
   act(id: string, action: RowAction, press: RowPress): boolean {
     switch (action.type) {
       case "answer":
@@ -205,9 +205,9 @@ export class RowWrites {
     return true;
   }
 
-  // A press on the button of the option `key` of a form's row whose question, `question`, is the last of the form
-  // without an answer of his (J255), the form being the item `id`; or the option's key on the selected row. Where
-  // `press` is taken, as an answer's is, the option is kept as that question's answer, by the form as its row is drawn,
+  // A press on the button of the option `key` of a form's row whose question, `question`, is the one whose answer sends
+  // the form (J255, J258; `FormAnswers.completes`), the form being the item `id`; or the option's key on the selected
+  // row. Where `press` is taken, as an answer's is, the option is kept as that question's answer, by the form as its row is drawn,
   // and the form's one write is made at once, of every answer he gave, on the version drawn, by the keyboard's path for
   // a key and the screen's for a button or the menu, its row's controls waiting until it has its answer: true, and
   // nothing is opened. Where the form kept nothing of it, as one that hera serves otherwise by now, nothing is sent.

@@ -202,8 +202,15 @@ describe("the row of a form answered whole follows the form, a question at a tim
     // Each answered, as after the Undo of the form's write: the row reads the last question still, whose press sends the form again.
     expect(forms.choose(one, 4, "1")).toBe(true);
     expect(row(one, local)).toEqual([["Question 4 of 4"], GATE_ASK, SENDS, 4, null]);
-    // Nothing of the row changes an answer: he changes his answers on the form's screen, and the row reads what is left to answer.
+    // Nothing of the row changes an answer he goes back to: he changes his answers on the form's screen, and the row reads the last question.
     expect(forms.open(one, 2)).toBe(true);
+    expect(row(one, local)[3]).toBe(4);
+    // But where hera's refusal of the form's write named a question, the row reads that one while the form stands there, each of its
+    // buttons sending the form again with that answer in the place of the one she refused (the coordinator's ruling of 2026-12-21).
+    expect(forms.open(one, 2, true)).toBe(true);
+    expect(row(one, local).slice(0, 4)).toEqual([["Question 2 of 4"], SHELF, [["1", "Shelf 1", 2, "whole"], ["2", "Shelf 2", 2, "whole"], ["3", "Shelf 3", 2, "whole"],
+      ["4", "Shelf 4", 2, "whole"], "more"], 2]);
+    expect(forms.open(one, 1)).toBe(true);
     expect(row(one, local)[3]).toBe(4);
     // The row of a protected question whose answer sends the form is drawn in the danger's outline, as on the form's screen.
     const risky = four({ form: { ...(one.form as Form), questions: (one.form?.questions ?? []).map((question, at) => (at === 3 ? { ...question, risk: "protected" } : question)) } });
@@ -218,6 +225,13 @@ describe("the row of a form answered whole follows the form, a question at a tim
     expect([rowActions(behind, drafted(before), true, false).options.map((action) => action.type === "answer" && action.danger === true), presentRow(behind, drafted(before), T0, "UTC").bang,
       rowActions(behind, drafted(new FormAnswers()), true, false).options.map((action) => action.type === "answer" && action.danger === true)])
       .toEqual([[true, true, true], true, [false, false, false]]);
+    // Every question of it answered, and hera's refusal named the first, the form's step: the row reads that question as hera serves it,
+    // and its buttons send the protected write: they are drawn so, and so is the row's `!`. Unanswered, the step is routine, as served.
+    before.answer(behind, 4, { choice: "1" });
+    expect(before.open(behind, 1, true)).toBe(true);
+    expect([row(behind, drafted(before)).slice(0, 4), rowActions(behind, drafted(before), true, false).options.map((action) => action.type === "answer" && action.danger === true),
+      presentRow(behind, drafted(before), T0, "UTC").bang, presentRow(behind, drafted(new FormAnswers()), T0, "UTC").bang])
+      .toEqual([[["Question 1 of 4"], PAINT, [["1", "Moss green", 1, "whole"], ["2", "Barn red", 1, "whole"], ["3", "Slate grey", 1, "whole"]], 1], [true, true, true], true, false]);
   });
 
   it("itsKeysFollowTheQuestionItReadsAndOnTheLastSendARoutineForm", () => {

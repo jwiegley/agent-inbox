@@ -8,7 +8,7 @@
 import { describe, expect, it } from "vitest";
 import { keyAction } from "../../src/core/app/keyMap";
 import type { KeyAction } from "../../src/core/app/keyMap";
-import { answerBar } from "../../src/core/item/answerBar";
+import { answerBar, chosenOn } from "../../src/core/item/answerBar";
 import { Checks } from "../../src/core/item/checks";
 import { stepItem } from "../../src/core/item/wholeForm";
 import * as L from "../../src/core/lines";
@@ -16,6 +16,7 @@ import { NO_MARKS } from "../../src/core/stream/local";
 import { AnswerBar } from "../../src/ui/item/AnswerBar";
 import type { BarActions } from "../../src/ui/item/AnswerBar";
 import { FormReview } from "../../src/ui/item/FormReview";
+import { MoreOptionsSheet } from "../../src/ui/item/MoreOptionsSheet";
 import { detailTaker, frontOf, itemScreenKey, keyDown, keyStep, pressOf, takerOf } from "../../src/ui/keys";
 import type { ItemHands, KeyFront } from "../../src/ui/keys";
 import { formItem } from "../support/formVectors";
@@ -66,6 +67,49 @@ describe("the list of what he has answered (FormReview.tsx; J255)", () => {
   });
 });
 
+// The coordinator's ruling of 2026-12-21 on CC-228's review: where he comes back to a question he answered with one of its options, that
+// option is drawn as his, pressed; and every press on an option, in the sheet of every option and on the boxes' Submit hands on the click's
+// count, by which the model refuses the later click of a double click on a form's question (core/item/screenModel.ts, `#oneClick`).
+describe("a question he comes back to, and the click's count", () => {
+  const form = formItem("claude", "event"), paint = stepItem(form, 1), shelf = stepItem(form, 3);
+  if (paint === null || shelf === null) throw new Error("the questions");
+
+  it("hisChoiceIsPressedAndEveryOtherOptionIsNot", () => {
+    const drawn = (key: string | null): ReturnType<typeof expand> => expand(AnswerBar({ bar: chosenOn(answerBar(paint, null, "standard", NO_MARKS), key), itemId: form.id,
+      offlineLine: null, armedKey: null, contextOffered: false, contextFront: false, busy: false, actions: NO_HANDS }));
+    expect(withId(drawn("2"), "option").map((option) => [option.props["data-key"], option.props["aria-pressed"]])).toEqual([["1", "false"], ["2", "true"], ["3", "false"]]);
+    // With none kept, no option says it is pressed or not.
+    expect(withId(drawn(null), "option").map((option) => option.props["aria-pressed"])).toEqual([undefined, undefined, undefined]);
+    // In the sheet of every option too, of a question that has more than four.
+    const bar = chosenOn(answerBar(shelf, null, "standard", NO_MARKS), "6");
+    const sheet = bar.type === "options" && bar.moreSheet !== null ? bar.moreSheet : [];
+    // The sheet is its `Sheet`, a component that opens a dialog and is not expanded here: its options are drawn from its children.
+    const listed = expand(MoreOptionsSheet({ model: { tapOption: () => undefined }, options: sheet, risky: false, busy: false, opener: null, onClose: () => undefined }).props.children);
+    expect(withId(listed, "sheet-option").filter((option) => option.props["aria-pressed"] === "true").map((option) => option.props["data-key"])).toEqual(["6"]);
+    expect(withId(listed, "sheet-option").every((option) => option.props["aria-pressed"] !== undefined)).toBe(true);
+  });
+
+  it("aPressHandsOnTheClicksCountOnTheBarInTheSheetAndAtTheBoxesSubmit", () => {
+    const told: string[] = [];
+    const drawn = expand(AnswerBar({ bar: answerBar(paint, null, "standard", NO_MARKS), itemId: form.id, offlineLine: null, armedKey: null, contextOffered: false,
+      contextFront: false, busy: false, actions: { ...NO_HANDS, answer: (key, clicks) => void told.push(key + ":" + String(clicks)) } }));
+    const [moss, barn] = withId(drawn, "option");
+    (moss?.props.onClick as (event: unknown) => void)({ detail: 1 });
+    (barn?.props.onClick as (event: unknown) => void)({ detail: 2 });
+    const bar = answerBar(shelf, null, "standard", NO_MARKS), sheet = bar.type === "options" && bar.moreSheet !== null ? bar.moreSheet : [];
+    const listed = expand(MoreOptionsSheet({ model: { tapOption: (key, clicks) => void told.push("sheet " + key + ":" + String(clicks)) }, options: sheet, risky: false,
+      busy: false, opener: null, onClose: () => undefined }).props.children);
+    (withId(listed, "sheet-option")[5]?.props.onClick as (event: unknown) => void)({ detail: 3 });
+    const tools = stepItem(form, 2);
+    if (tools === null) throw new Error("the tools");
+    const boxes = expand(AnswerBar({ bar: answerBar(tools, null, "standard", NO_MARKS), itemId: form.id, offlineLine: null, armedKey: null, contextOffered: false,
+      contextFront: false, busy: false, actions: NO_HANDS, boxes: { question: tools.ask, checked: ["1"], cleared: false, step: true, onToggle: () => true,
+        onSubmit: (clicks) => void told.push("submit:" + String(clicks)) } }));
+    (byTestId(boxes, "bar-submit").props.onClick as (event: unknown) => void)({ detail: 2 });
+    expect(told).toEqual(["1:1", "2:2", "sheet 6:3", "submit:2"]);
+  });
+});
+
 describe("the bar of a form answered whole, on a screen that keeps no form", () => {
   it("saysWhereTheFormIsAnsweredOverItsOptionsAsWordsAndOffersNoReply", () => {
     const form = formItem("claude", "event"), bar = answerBar(form, null, "standard", NO_MARKS);
@@ -76,7 +120,7 @@ describe("the bar of a form answered whole, on a screen that keeps no form", () 
     expect([byTestId(drawn, "bar").props["data-whole"], textOf(byTestId(drawn, "bar-reason"))]).toEqual(["true", "A form of several questions: open it to answer."]);
     const options = withId(drawn, "option");
     expect(options.map((option) => [option.props["data-key"], option.props.disabled])).toEqual([["1", true], ["2", true], ["3", true]]);
-    for (const option of options) (option.props.onClick as () => void)();
+    for (const option of options) (option.props.onClick as (event: unknown) => void)({ detail: 1 });
     expect([answered, withId(drawn, "escape-reply"), withId(drawn, "escape-chat")]).toEqual([[], [], []]);
     // The item of one question, which the form's own screen draws, has the bar of a step: live options, and its Reply.
     const step = stepItem(form, 1);
@@ -118,9 +162,10 @@ describe("Return on a form that the screen asks itself (point 7; S6.7; J255)", (
     const hands: ItemHands = { input: () => undefined, answer: () => undefined, skip: () => undefined, previous: () => undefined, press: () => false, markRead: () => undefined,
       page: () => undefined, undo: () => undefined, shut: () => false, disarm: () => false, back: () => undefined, send: () => { sent.push("send"); return true; } };
     expect([itemScreenKey({ type: "send" }, { model: true, covered: false, chat: false, busy: false }, hands), sent]).toEqual([true, ["send"]]);
-    // Its hand for `send`: the open sheet's Send first, then the boxes' Submit; no review's Submit, and the taker says nothing of Return.
+    // Its hand for `send`: the open sheet's Send first, by the key, then the boxes' Submit; no review's Submit, and the taker says nothing of
+    // Return.
     const screen = readText("src/ui/item/ItemScreen.tsx");
-    expect(screen).toContain("      if (standing !== null) return send(standing);\n");
+    expect(screen).toContain("      if (standing !== null) return send(standing, \"keyboard\");\n");
     expect(screen).toContain("const taker = detailTaker(takerOf(over, { armed: () => taking.current.armed, act: (action) => taking.current.onKey(action) }), () => chatKeys.current);");
     expect(screen).not.toMatch(/whole\?\.returns|reviewSubmits|submitting\.current/);
   });
@@ -153,11 +198,20 @@ describe("the form's lines, and the boxes of a question he returns to", () => {
     const screen = readText("src/ui/item/ItemScreen.tsx");
     // The field of a question the model asks itself is the form's own value, a new one for each question, and never the Reply's, which keeps a draft.
     expect(screen).toContain("const wordsBar = fieldBar && !asksItself;");
-    expect(screen).toContain("    return formWords(() => versionOf.current(), current.keptWords(), (text) => current.answerWords(text));\n  }, [current, shownId, fieldBar, asksItself, place, fieldSends.value, view?.positron === true ? purged : 0]);");
+    expect(screen).toContain("    return formWords(() => versionOf.current(), current.keptWords(), formAnswer(current));\n  }, [current, shownId, fieldBar, asksItself, place, fieldSends.value, view?.positron === true ? purged : 0]);");
     expect(screen).toContain("const typed = asksItself ? formsWords : itemsWords;");
     // Its Reply opens the same, marked as the form's own, whose Send tells the model of no Send and goes on from no item.
-    expect(screen).toContain("over.open(view, { kind: \"reply\", text: formWords(versionNow, current.keptWords(), (text) => current.answerWords(text)), local: true }, pressed(event));");
-    expect(screen).toContain("        if (which.kind === \"reply\" && which.local === true) void sendLocal(which);\n        else void afterText(which, textOut(which), which.text.send());");
-    expect(screen).toContain("const sendLocal = async (open: OpenText): Promise<void> => {\n    await open.text.send();\n    if (open.text.state.get().closed !== null && over.isOpen(open)) over.close();\n  };");
+    expect(screen).toContain("over.open(view, { kind: \"reply\", text: formWords(versionNow, current.keptWords(), formAnswer(current)), local: true }, pressed(event));");
+    expect(screen).toContain("        if (which.kind === \"reply\" && which.local === true) void sendLocal(which, path);\n        else void afterText(which, textOut(which), which.text.send());");
+    expect(screen).toContain("const sendLocal = async (open: OpenText, path: \"screen\" | \"keyboard\"): Promise<void> => {\n    await sendWords(open.text, path);\n    if (open.text.state.get().closed !== null && over.isOpen(open)) over.close();\n  };");
+    // The model is told how the words' Send was given, by his press or by a key, which it reads as it takes them (a key sends no risky form):
+    // the field's Send button and Return in it, the screen's send key in the field, and the sheet's Send, its Return and the page's send key.
+    expect(screen).toContain("  const formAnswer = (model: ItemScreenModel) => (text: string): string | null => model.answerWords(text, wordsPath.current);\n"
+      + "  const sendWords = (sheet: TextSheet, path: \"screen\" | \"keyboard\"): Promise<void> => {\n    wordsPath.current = path;\n    try {\n      return sheet.send();\n"
+      + "    } finally {\n      wordsPath.current = \"screen\";\n    }\n  };\n");
+    expect(screen).toContain("    onSend: (path) => void sendField(path),\n");
+    expect(screen).toContain("      case \"send\": return sendField(\"keyboard\");\n");
+    expect(screen).toContain("onSend={(path) => void send(open, path)}");
+    expect(screen.match(/sendField\(/g)).toHaveLength(2);
   });
 });
