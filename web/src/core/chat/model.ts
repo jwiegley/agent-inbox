@@ -187,6 +187,7 @@
 import { bindsNothing, stripTitle, unsentLine } from "../item/answerFlow";
 import type { AnswerFlow, CallResult } from "../item/answerFlow";
 import { paneSession } from "../item/canAct";
+import { looksLikeCommand } from "../item/replyText";
 import { withoutLoneSurrogates } from "../item/sheets";
 import * as L from "../lines";
 import { chatMessages, postMessage, resendMessage } from "../net/endpoints";
@@ -332,7 +333,11 @@ const NOT_WHITE_SPACE = /\P{White_Space}/u;
 // - asCommand, confirm: what John has confirmed for it (C3.4, C8.6).
 interface Outgoing { id: string; again: boolean; text: string; tap: ShownAtTap; atMs: number; fromComposer: boolean; asCommand: boolean; confirm: string | null;
   // Whether the message parks its chat as hera takes it (C3.4, CC-180; J210): said at the tap, and kept through a confirmation of the same message.
-  park: boolean }
+  park: boolean;
+  // Whether his press confirmed whatever hera would ask of the message, which then goes at once (J253): one of his own quick replies
+  // (`sendOwnReply`). It goes `asCommand` where it reads as a command, and a confirmation that hera asks all the same is given at once and never
+  // asked (`#refused`).
+  atOnce: boolean }
 
 // Whether `text` has more than `most` code points; the count stops once it is past `most`.
 function longerThan(text: string, most: number): boolean {
@@ -437,6 +442,14 @@ function controlOf(args: JsonValue | null): { name: string; effect: string } | n
   if (typeof args !== "object" || args === null || Array.isArray(args)) return null;
   const name = args["control"], effect = args["effect"];
   return typeof name === "string" && typeof effect === "string" ? { name, effect } : null;
+}
+
+// `message` with what `asked` asks confirmed, as the confirmation's Send confirms it (`confirmPrompt`): `as_command` for
+// a command, and `confirm` the control's name for a steward's control, beside whatever was confirmed for it before. Null
+// where it has that kind confirmed already: a press confirms each kind once (J253; `#refused`).
+function withConfirmed(message: Outgoing, asked: ChatPrompt): Outgoing | null {
+  if (asked.type === "command") return message.asCommand ? null : { ...message, asCommand: true };
+  return message.confirm !== null ? null : { ...message, confirm: asked.name };
 }
 
 // hera's refusals of a message, and of a Send again, for a chat that takes no text now (C11.1): `chat_under_question`,
@@ -1105,8 +1118,29 @@ export class ChatModel {
   // (`sendThenNext`), and it says whether the screen is to go on from the
   // chat, by that send's own rule; without it, never.
   async sendQuickReply(text: string, tap: ShownAtTap | null, park: boolean = false): Promise<boolean> {
+    return this.#sendWord(text, tap, park, false);
+  }
+
+  // One of John's own quick replies (the look's section 8; C11.12's `Quick
+  // replies`), sent as a chip's word is, by `sendQuickReply`'s rules and
+  // waits, and at once (J253; John, 2026-12-21: "I want pressing the button
+  // to immediately send that text"): his press is his confirmation of
+  // whatever hera would ask of it. The text goes as written, `as_command`
+  // where it reads as a command by hera's own rule (`looksLikeCommand`: its
+  // first character that is no white space is `!` or `/`), and a
+  // confirmation that hera asks all the same, of a steward's control or of
+  // a command her rule reads where the page's does not, is given at once as
+  // the confirmation's Send would give it (`confirmPrompt`), and is never
+  // drawn (`#refused`). The hold and its Undo stay, being no question. A
+  // text typed in the composer keeps its confirmation (`send`).
+  async sendOwnReply(text: string, tap: ShownAtTap | null, park: boolean = false): Promise<boolean> {
+    return this.#sendWord(text, tap, park, true);
+  }
+
+  // A chip's word, or with `atOnce` one of his own quick replies: `sendQuickReply` says when it goes, and `sendOwnReply` what `atOnce` changes.
+  async #sendWord(text: string, tap: ShownAtTap | null, park: boolean, atOnce: boolean): Promise<boolean> {
     if (this.still.waits() || showsAHold(this.#listed ? this.#entries : NO_ENTRIES) || this.#queuedStill()) return false;
-    const taken = await this.#post(text, false, tap, park);
+    const taken = await this.#post(text, false, tap, park, atOnce);
     return park && this.#goesOn(taken);
   }
 
@@ -1209,8 +1243,9 @@ export class ChatModel {
 
   // `text` as a new message, unless the device refuses it first: `send`
   // says in which order. It says whether the message was taken, by hera's
-  // 202 or by the outbox (`submit`).
-  async #post(text: string, fromComposer: boolean, tap: ShownAtTap | null, park: boolean): Promise<boolean> {
+  // 202 or by the outbox (`submit`). With `atOnce`, one of his own quick
+  // replies, it goes as `sendOwnReply` says.
+  async #post(text: string, fromComposer: boolean, tap: ShownAtTap | null, park: boolean, atOnce: boolean = false): Promise<boolean> {
     if (this.#closed || this.#posting || this.#ofAnotherChat(tap)) return false;
     this.#prompt = null;
     this.#pending = null;
@@ -1227,7 +1262,8 @@ export class ChatModel {
     } else if (longerThan(text, LONGEST_TEXT)) {
       this.#setSendLine(L.textTooLong);
     } else {
-      return this.#submit({ ...this.#idFor(text), text, tap, atMs: this.#deps.now(), fromComposer, asCommand: false, confirm: null, park });
+      return this.#submit({ ...this.#idFor(text), text, tap, atMs: this.#deps.now(), fromComposer, asCommand: atOnce && looksLikeCommand(text), confirm: null, park,
+        atOnce });
     }
     this.#set();
     return false;
@@ -1294,7 +1330,10 @@ export class ChatModel {
   //   whether the text goes as a command, and `confirm_control` that names
   //   its control and its effect asks for that control, the message waiting
   //   for the answer under its id, with its tap; any other shows its
-  //   `error.reason`. The composer keeps its text.
+  //   `error.reason`. The composer keeps its text. One of his own quick
+  //   replies is asked nothing (J253): his press confirmed it, and it goes
+  //   again at once under its id, confirmed, as the confirmation's Send
+  //   would send it (`#refused`).
   // - hera's own refusal raised before it looks the id up, its switches'
   //   503, the signature's 401 and the rate's 429: its line shows, and it
   //   is no word on the message itself, under whose id an earlier send may
@@ -1345,9 +1384,11 @@ export class ChatModel {
         case "accepted":
           this.#accepted(message, reply.value);
           return true;
-        case "refused":
-          this.#refused(message, reply.refusal, reply.status);
+        case "refused": {
+          const again = this.#refused(message, reply.refusal, reply.status);
+          if (again !== null) return await this.#submit(again);
           break;
+        }
         case "lost":
           // The POST was made, and hera may hold the message.
           return await this.#keep(message, holdMs, true);
@@ -1488,21 +1529,33 @@ export class ChatModel {
   // not hera's word on the message itself (`bindsNothing`), a fresh id's
   // too: an id hera has not bound, sent again with the same text, is a new
   // message to it.
-  #refused(message: Outgoing, refusal: Refusal, status: number): void {
+  //
+  // It gives back the message to send again at once, else null: one of his
+  // own quick replies (`atOnce`), with what hera asks confirmed, his press
+  // being the confirmation (J253; `withConfirmed`). Nothing is asked or
+  // drawn for it, and no line stands meanwhile. A question that his press
+  // has answered already shows hera's line, and nothing is asked: as her
+  // second control of a text that holds two, which no one message confirms
+  // (C3.4, C8.6), so that no answer of hers sends the reply round again.
+  #refused(message: Outgoing, refusal: Refusal, status: number): Outgoing | null {
     this.#deps.standing?.note(refusal, status, this.#chat.chat?.route ?? null);
     if (!bindsNothing(refusal, status)) this.#kept.set(message.id, message.text);
     const error = refusal.error;
     if (!isHerasOwn(refusal)) {
       this.#setSendLine(error.reason);
-      return;
+      return null;
     }
     const control = error.code === "confirm_control" ? controlOf(error.args) : null;
-    if (error.code === "confirm_command") this.#ask({ type: "command" }, message);
-    else if (control !== null) this.#ask({ type: "control", name: control.name, effect: control.effect }, message);
+    const asked: ChatPrompt | null = error.code === "confirm_command" ? { type: "command" }
+      : control === null ? null : { type: "control", name: control.name, effect: control.effect };
+    const again = asked !== null && message.atOnce ? withConfirmed(message, asked) : null;
+    if (again !== null) return again;
+    if (asked !== null && !message.atOnce) this.#ask(asked, message);
     else this.#setSendLine(error.reason);
     // hera refused the send because the chat takes no text now, which the page had not heard: her line stands until
     // the chat's own mark comes, and gives way to it then (`#drawn`).
     this.#paneRefused = TAKES_NO_TEXT.has(error.code);
+    return null;
   }
 
   // Asks `question` about `message`, which waits for the answer. The

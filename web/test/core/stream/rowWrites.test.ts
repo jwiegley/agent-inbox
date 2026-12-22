@@ -390,7 +390,7 @@ describe("a chat's Done for now from its row (X6)", () => {
   const chat = item("prose-chat"), DONE: RowAction = { type: "doneForNow" };
 
   it("doneForNowLeavesTheChatAsItsRowIsDrawnAndIsHandedNoVersion", async () => {
-    for (const press of [MENU, { by: "swipe", clicks: 1 }, { by: "swipe", clicks: 0 }] as const) {
+    for (const press of [CLICK, MENU, { by: "swipe", clicks: 1 }, { by: "swipe", clicks: 0 }] as const) {
       const screen = settled([first, chat]);
       expect(screen.rows.act(CHAT, DONE, press), press.by).toBe(true);
       expect(screen.calls.map((call) => [call.op, call.id, call.versioned]), press.by).toEqual([["done", CHAT, false]]);
@@ -432,6 +432,37 @@ describe("a chat's Done for now from its row (X6)", () => {
     screen.hover(CHAT);
     screen.rows.act(CHAT, DONE, MENU);
     expect(screen.calls.map((call) => call.op)).toEqual(["done"]);
+  });
+
+  // J253: the first button at a row's end is the item's leave action, Done for now on a chat and Mark read on a
+  // question or a notice, in the place Open had. Its press makes the very write of the menu's entry: the same op, on
+  // the same item, a chat handed no version and a question the version drawn, and it is held to the same rule, the
+  // press taken where the list's stillness takes a press on the row's buttons, refused on a row that has just come to
+  // its place as Mark read's is, and one write at a time.
+  it("theLeaveButtonAtARowsEndMakesTheWriteOfItsMenusEntry", async () => {
+    const READ: RowAction = { type: "read" };
+    for (const [id, leave] of [[CHAT, DONE], [POLL, READ]] as const) {
+      const made: unknown[] = [];
+      for (const press of [CLICK, MENU]) {
+        const screen = settled([first, chat]);
+        expect(screen.rows.act(id, leave, press), leave.type + " by " + press.by).toBe(true);
+        made.push(screen.calls.map((call) => [call.op, call.id, call.versioned, call.item]));
+        expect(screen.rows.busy.get().has(id)).toBe(true);
+        screen.rows.act(id, leave, press);
+        expect(screen.calls, leave.type + " by " + press.by + ", pressed twice").toHaveLength(1);
+        await screen.end();
+      }
+      expect(made[0], leave.type).toEqual(made[1]);
+      expect(made[0], leave.type).toEqual([[leave.type === "read" ? "read" : "done", id, leave.type === "read", leave.type === "read" ? first : chat]]);
+      // A row that has just come to its place, at the list's end while it was shown (J91), takes neither press.
+      const arriving = leave.type === "read" ? second : chat;
+      const came = new Screen([first]);
+      came.pass(5_000);
+      came.take([first, arriving]);
+      expect(came.rows.waits(arriving.id), leave.type).toBe(true);
+      for (const press of [CLICK, MENU]) expect(came.rows.act(arriving.id, leave, press), leave.type + " by " + press.by + " on a row just come").toBe(true);
+      expect(came.calls, leave.type).toEqual([]);
+    }
   });
 
   it("anItemThatIsNoChatByItsIdTakesNoDoneForNow", () => {

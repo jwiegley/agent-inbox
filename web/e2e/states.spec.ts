@@ -776,13 +776,14 @@ test("anUnreachableHostsItemsGatherAndTakeNoAnswer", async ({ fresh }) => {
   await expect(rowOf(page, CLIO_NOTICE)).toHaveCount(0);
 
   // Opened, the blocking run's group shows its row, whose answering edge offers Open alone: no answer, though the
-  // question is a routine poll of two options. Mark read is the other edge's, and answers nothing.
+  // question is a routine poll of two options. Mark read is the other edge's, and answers nothing; and since J253 it is
+  // the one button at the row's end, where Open stood before it, the row's own control opening it.
   await groups.first().click();
   await expect(groups.first()).toHaveAttribute("aria-expanded", "true");
   await expect(menu).toBeVisible();
   await expect(menu.getByTestId("row-title")).toHaveText("clio-research");
   await expect(answersOf(menu)).toHaveCount(0);
-  expect((await actionsOf(menu)).filter((action) => action !== "read")).toEqual(["open"]);
+  expect(await actionsOf(menu)).toEqual(["read"]);
 });
 
 // The item's own screen, of an item on a host hera cannot reach (the audit of 2026-12-04). Its row offers Open alone,

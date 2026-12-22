@@ -44,7 +44,8 @@ import type { LocalState } from "./local";
 //   one write, as the review's Submit on the form's screen does.
 // - more: more options than the row shows: opens the item.
 // - open: opens the item. It is all the leading edge offers for a risky or
-//   protected item, or one that a swipe cannot answer.
+//   protected item, or one that a swipe cannot answer. It is no button at
+//   the row's end (J253; rowButtons), where the row's own control opens it.
 // - read: marks a notice or a question read.
 // - doneForNow: a chat's Read: closes it until the agent writes again.
 // - chat, openPane, notAQuestion, copyId.
@@ -86,7 +87,8 @@ export interface RowActions {
   leading: RowAction[];
   leadingFullSwipe: boolean;
   // The swipe from the trailing edge: Read (Done for now on a chat), then
-  // Chat where it opens a chat without a hold (`openChat`, `ownChat`).
+  // Chat where it opens a chat without a hold (`openChat`, `ownChat`). The
+  // buttons at the row's end are these too (rowButtons; J253).
   trailing: RowAction[];
   trailingFullSwipe: boolean;
   // The menu: both swipes' actions, then Open pane, Not a question and Copy
@@ -250,9 +252,9 @@ export function rowActions(item: Item, local: LocalState, fullSwipeEnabled: bool
     if (enabled.length > ROW_OPTIONS_MOST) shown.push({ type: "more" });
   }
   // A question that only his words answer (J189, CC-166; John, 2026-12-08, of its row before hera typed for him: "it's
-  // visible in the Inbox but I can't actually answer"): Reply is the row's first action, before Open, at its end, on
-  // its leading edge and in its menu, wherever the device may act on the item, whatever its risk, as a row's option
-  // buttons are. It opens the item with the field ready and writes nothing, so no swipe is a full one for it.
+  // visible in the Inbox but I can't actually answer"): Reply is the row's first action, at its end (`rowButtons`), and
+  // on its leading edge and in its menu, before Open, wherever the device may act on the item, whatever its risk, as a
+  // row's option buttons are. It opens the item with the field ready and writes nothing, so no swipe is a full one for it.
   if (typesAnswer(item, local, hostUnreachable)) leading = [{ type: "reply" }, { type: "open" }];
   if (may && hasAnswerableQuestion(item, local)) {
     const options = (item.options ?? []).filter((option) => option.enabled);
@@ -316,10 +318,12 @@ function listedOptions(item: Item, shown: readonly RowAction[]): ListedOptions |
 //   under a mouse: `actions.options`, each under its option's words, and
 //   More options after them where the item has more.
 // - actions: the buttons at the row's end, over the end of its first line,
-//   shown under a pointer that hovers and to the keyboard: the leading
-//   edge's Open, where the row answers nothing, then the trailing edge's
-//   Mark read and Chat. The button of the row's menu follows them, on every
-//   row.
+//   shown under a pointer that hovers and to the keyboard: the trailing
+//   edge whole, which is the item's own leave action, Mark read on a
+//   question or a notice and Done for now on a chat, and then Chat where
+//   the row offers it; and before them Reply, on the row of a question that
+//   only his words answer (`typesAnswer`). The button of the row's menu
+//   follows them, on every row.
 //
 // No answer stands at the row's end any more, on any row: an answer is
 // offered there exactly where an option button is (rowActions), and it
@@ -328,13 +332,22 @@ function listedOptions(item: Item, shown: readonly RowAction[]): ListedOptions |
 // opens it, so their number is bounded and is the same whatever the number
 // of options (the coordinator's ruling Q27, which this keeps: its More
 // options in the menu's place is the option buttons' last now, in its
-// words). A chat's Done for now is no button here: the row's menu has it,
-// the trailing swipe and E, and the chat's own screen under its composer.
+// words).
+//
+// Nor does Open stand there, on any row (John's J253 of 2026-12-21: "I
+// don't need open, because clicking on the item already opens it"): a
+// press on the row's own control opens the item, and Open stays in the
+// row's menu, on its leading swipe and at its keys. Until J253 the leading
+// edge's Open stood first where the row answers nothing, and a chat's Done
+// for now was no button here; its button is now the action of its menu and
+// of its trailing swipe, the same write (rowWrites.ts), which waits as Mark
+// read's does while a write of the row's runs, and whose press the list's
+// stillness judges as it judges Mark read's.
 export interface RowButtons { options: RowAction[]; actions: RowAction[] }
 
 export function rowButtons(actions: RowActions): RowButtons {
-  const atEnd = [...actions.leading, ...actions.trailing].filter((action) => action.type !== "answer" && action.type !== "more" && action.type !== "doneForNow");
-  return { options: actions.options, actions: atEnd };
+  const reply = actions.leading.filter((action) => action.type === "reply");
+  return { options: actions.options, actions: [...reply, ...actions.trailing] };
 }
 
 // The writes a row offers, by its buttons, its menu, a swipe or a key, each

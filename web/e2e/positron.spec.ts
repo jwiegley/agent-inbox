@@ -405,9 +405,10 @@ test("offlineAPositronItemTakesNoAnswerAndNoSwipe", async ({ page, profile, guar
   await onScreen(row);
   await expect(row.getByTestId("row-title")).toHaveText(POSITRON_ITEM);
   await expect(row.getByTestId("row-line")).toHaveCount(0);
-  // Its answering edge offers Open alone; Mark read and Chat are the other edge's, and answer nothing.
+  // Its answering edge offers Open alone, which since J253 is no button at the row's end, where its own control opens it; Mark read and
+  // Chat are the other edge's, and answer nothing.
   await expect(answersOf(row)).toHaveCount(0);
-  expect((await actionsOf(row)).filter((action) => !OTHER_EDGE.includes(action ?? ""))).toEqual(["open"]);
+  expect((await actionsOf(row)).filter((action) => !OTHER_EDGE.includes(action ?? ""))).toEqual([]);
 
   if (info.project.name.endsWith("-phone")) {
     // A full swipe names nothing and leaves the one button, Open, which opens the item.

@@ -116,7 +116,8 @@ test("aBoxAtItsTypedAnswerKeepsItsOptionsUnderOneLineAndATapIsTypedAsItsLabel", 
 
 // The box with words in its editor. The row is the question, its three
 // options listed under hera's reason, which says that it is answered at the
-// terminal, and Open and Mark read: no Reply, no option's button, nothing
+// terminal, and Mark read at its end, with no Open since J253 (its own
+// control opens it): no Reply, no option's button, nothing
 // disabled. Its screen has every option where an answer's button stands,
 // none to press, with the reason; no field, no Reply and no Chat; and the
 // terminal's view, which he can press. Nothing is written.
@@ -129,7 +130,7 @@ test("aBoxWhoseEditorHoldsWordsIsARowHeCanOnlyOpenThatSaysWhereItIsAnswered", as
   expect(await listedOf(row), "what the row lists").toEqual({ labels: OPTIONS, reasons: [HOLDS] });
   await expect(row.locator('[data-testid="row-options"], [data-testid="row-action"][data-action^="answer:"]')).toHaveCount(0);
   await waitedOut(page, LIST_SETTLE_MS);
-  expect(await controlsOf(row), "the row's controls").toEqual([["row-open", null, false], ["row-action", "open", false], ["row-action", "read", false], ["row-more", null, false]]);
+  expect(await controlsOf(row), "the row's controls").toEqual([["row-open", null, false], ["row-action", "read", false], ["row-more", null, false]]);
 
   await row.getByTestId("row-open").click({ position: ROW_START });
   const item = page.locator('[data-testid="item"][data-item="' + id + '"]');
@@ -199,8 +200,9 @@ test("aBoxThatGoesToItsEmptyEditorUnderHisPointerMovesNothingAndAPressThereIsTyp
 // the mouse reads as it read and stands where it stood: the row is drawn as
 // it was, a row of what was that takes no press, with `Changed: see the
 // end`; no row that stood moves; and the question's new form is the list's
-// last row, with its options listed under hera's reason and Open as its
-// act. A press of the mouse where it rests answers nothing. On a phone no
+// last row, with its options listed under hera's reason and its own control
+// as its act, Mark read at its end (and Open before it until J253). A press
+// of the mouse where it rests answers nothing. On a phone no
 // pointer rests, and the row of what was leaves by itself, moving no row
 // above it.
 test("aBoxWhoseEditorTakesWordsUnderHisPointerMovesNothingAndItsNewFormComesAtTheListsEnd", async ({ fresh }, info) => {
@@ -225,7 +227,7 @@ test("aBoxWhoseEditorTakesWordsUnderHisPointerMovesNothingAndItsNewFormComesAtTh
   expect(rows.moved.filter((one) => !one.includes(id)), "what moved of the other rows that stood").toEqual([]);
   expect(await listedOf(anew), "what the new form lists").toEqual({ labels: OPTIONS, reasons: [HOLDS] });
   await waitedOut(page, LIST_SETTLE_MS);
-  expect((await controlsOf(anew)).map(([, action, off]) => [action, off]), "the new form's controls").toEqual([[null, false], ["open", false], ["read", false], [null, false]]);
+  expect((await controlsOf(anew)).map(([, action, off]) => [action, off]), "the new form's controls").toEqual([[null, false], ["read", false], [null, false]]);
   if (!phone) {
     // Under the mouse: the same control with the same words at the same place in every frame. Once, it is the row of what was's own, the
     // option's button as it stood, which takes no press; nothing else of what stands there changes.

@@ -1,6 +1,7 @@
 // What stands over a chat's screen (the system design's S7.4, S6.4 and
 // S6.9; the design, section 8): the confirmation hera asks for before a
-// message goes, `Send as a command?` or a steward's control by what it does;
+// message goes, `Send as a command?` or a steward's control by what it does,
+// never for one of John's own quick replies, which his press confirmed (J253);
 // the one sheet of a question pinned over the composer, a Reply's or a No,
 // then chat's text, a steward's letter and condition, or every option of a
 // question with more than four (John's J60); and the menu of the chat's bar.

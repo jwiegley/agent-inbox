@@ -710,7 +710,8 @@ describe("a row's own buttons, its menu and its checkbox (S5.6)", () => {
   // a button or a swipe, and a swipe is offered what the row is handed. So
   // each row is drawn through rowControls, and its buttons and its swipe's
   // offer are read: a row of an open unreachable host's group offers Open
-  // alone and no full swipe at either edge; a row whose answer is sending or
+  // alone on its leading edge, Mark read alone at its end (Open too until
+  // J253), and no full swipe at either edge; a row whose answer is sending or
   // queued offers no answer again; and with the full swipe off the
   // recommended option keeps its place and no swipe commits it.
   it("aRowsActionsFollowItsUnreachableGroupItsAnswerOnItsWayAndTheFullSwipeRule", () => {
@@ -734,14 +735,14 @@ describe("a row's own buttons, its menu and its checkbox (S5.6)", () => {
     const open = rowsOf(ITEMS, NO_MARKS, ["unreachable-questions-clio", "unreachable-notices-clio"]);
     // Outside a group, a routine poll's row answers, the recommended option by a full swipe, and a notice is marked read by one.
     expect(read(open, POLL)).toEqual([false, ["answer:1", "answer:2", "answer:3", "read"], ["answer:1", "answer:2", "answer:3"], true, false]);
-    expect(read(open, NOTICE)).toEqual([false, ["open", "read"], ["open"], false, true]);
+    expect(read(open, NOTICE)).toEqual([false, ["read"], ["open"], false, true]);
     // In its unreachable host's open group the same kind of row offers Open only: no answer, and no full swipe at either edge.
-    expect(read(open, CLIO_MENU)).toEqual([true, ["open", "read"], ["open"], false, false]);
-    expect(read(open, CLIO_NOTICE)).toEqual([true, ["open", "read"], ["open"], false, false]);
+    expect(read(open, CLIO_MENU)).toEqual([true, ["read"], ["open"], false, false]);
+    expect(read(open, CLIO_NOTICE)).toEqual([true, ["read"], ["open"], false, false]);
     // A row whose answer waits in the outbox, as core presents it: no answer is offered again. (The list draws no row of it, nor of one whose answer
     // is on its way, since J100: stable.test.ts.)
     const queued = { ...NO_MARKS, queued: new Set([POLL]) };
-    expect(read([presented(poll, queued)], POLL)).toEqual([false, ["open", "read"], ["open"], false, false]);
+    expect(read([presented(poll, queued)], POLL)).toEqual([false, ["read"], ["open"], false, false]);
     expect(rowsOf(ITEMS, queued).some((row) => row.type === "item" && row.itemId === POLL)).toBe(false);
     // The full swipe: on, the recommended option stands first and a full swipe commits it; off, the producer's order stands and no leading swipe is full.
     const second = item("c17-poll", { options: poll.options!.map((option, place) => ({ ...option, recommended: place === 1 })) });
@@ -750,7 +751,7 @@ describe("a row's own buttons, its menu and its checkbox (S5.6)", () => {
     expect(read(on, POLL)).toEqual([false, ["answer:1", "answer:2", "answer:3", "read"], ["answer:2", "answer:1", "answer:3"], true, false]);
     expect(read(off, POLL)).toEqual([false, ["answer:1", "answer:2", "answer:3", "read"], ["answer:1", "answer:2", "answer:3"], false, false]);
     // The trailing full swipe, which answers nothing, is not the rule's.
-    expect(read(off, NOTICE)).toEqual([false, ["open", "read"], ["open"], false, true]);
+    expect(read(off, NOTICE)).toEqual([false, ["read"], ["open"], false, true]);
   });
 
   // J82: a yes/no's row shows Yes and No; Tab walks the row's control, its
@@ -841,18 +842,19 @@ describe("a row's own buttons, its menu and its checkbox (S5.6)", () => {
   });
 
   // John's word of 2026-12-03, 11:04 (98af9b4b): a risky or protected item's row has its option buttons, in the danger's outline, where it
-  // listed its options in plain words and offered Open alone: "A row never shows what he cannot act on" (J123). Open stands after them.
-  it("aRiskyRowOffersOpenAndAStewardsItsChat", () => {
+  // listed its options in plain words and offered Open alone: "A row never shows what he cannot act on" (J123). Mark read stands after them, and
+  // Open stood before it until J253 (John, 2026-12-21: "I don't need open, because clicking on the item already opens it").
+  it("aRiskyRowOffersMarkReadAndAStewardsItsChat", () => {
     const risky = item("d3-permission");
     const [li] = expand(Row({ ...PLAIN, row: itemRow([risky], PERMISSION), controls: controlsOf(risky) })) as [El];
     expect(buttons(li).map((button) => [button.props["data-action"], button.props.class, textOf(button), button.props["aria-label"]])).toEqual([
       ["answer:1", "btn btn--danger", "Yes", "Answer 1: Yes"], ["answer:2", "btn btn--danger", "No", "Answer 2: No"],
-      ["open", "btn btn--quiet", "Open", undefined], ["read", "btn btn--icon btn--quiet", "", "Mark read"]]);
+      ["read", "btn btn--icon btn--quiet", "", "Mark read"]]);
     const steward = item("c17-steward");
     const [asked] = expand(Row({ ...PLAIN, row: itemRow([steward], steward.id), controls: controlsOf(steward) })) as [El];
     expect(steward.id).toBe(STEWARD);
-    expect(buttons(asked).map((button) => [button.props["data-action"], button.props["aria-label"]])).toEqual([["open", undefined], ["read", "Mark read"], ["chat", "Chat"]]);
-    expect((buttons(asked)[2]!.children[0] as El).props["data-icon"]).toBe("chat");
+    expect(buttons(asked).map((button) => [button.props["data-action"], button.props["aria-label"]])).toEqual([["read", "Mark read"], ["chat", "Chat"]]);
+    expect((buttons(asked)[1]!.children[0] as El).props["data-icon"]).toBe("chat");
     // More options than a row shows (J82; the ruling Q27 before it). A row shows four of its options as buttons, under their words, and a row of more than
     // four ends them with More options, under its words, which opens the item. The buttons at the row's end are the same on a row of any number of options,
     // Mark read and the menu's More: no answer stands there, and the row draws its menu's button always.
@@ -888,29 +890,40 @@ describe("a row's own buttons, its menu and its checkbox (S5.6)", () => {
     const [queuedRow] = expand(Row({ ...PLAIN, row: presented(inOutbox, { ...NO_MARKS, queued: new Set([POLL]) }),
       controls: { ...controlsOf(inOutbox), actions: rowActions(inOutbox, { ...NO_MARKS, queued: new Set([POLL]) }, true, false) } })) as [El];
     expect([all([queuedRow], (el) => el.props.class === "row-options"), buttons(queuedRow).map((button) => button.props["data-action"]), all([queuedRow], (el) => el.props["data-testid"] === "row-mark").map(textOf)])
-      .toEqual([[], ["open", "read"], ["queued"]]);
-    // A chat's Done for now is no button of its row (the pre-flight's D16): its menu has it, under its words, a write that waits with the row's.
+      .toEqual([[], ["read"], ["queued"]]);
+    // A chat's Done for now is the first button at its row's end since J253, where Open stood, under its words, as on the trailing swipe's edge; then
+    // Chat and the menu's More. Until J253 it was no button of the row's (the pre-flight's D16). Its menu has it too, under its words, and a press on
+    // either hands the screen the one action, by the way it came; both are writes that wait with the row's.
     // A session's chat: a steward's own line is no row of the Inbox since J125 (John's word of 2026-12-03).
     const chat = item("c17-steward", { id: "chat:48d63b54-1793914207", kind: "chat", options: null, asker: item("chat-discussion").asker });
     const actions = rowActions(chat, NO_MARKS, true, false);
     expect(actions.trailing.map((action) => action.type)).toContain("doneForNow");
     const acted: [string, RowAction, RowPress][] = [];
     const [talk] = expand(Row({ ...PLAIN, row: itemRow([chat], chat.id), controls: { ...controlsOf(chat, { onAct: (id, action, press) => acted.push([id, action, press]) }), menuOpen: true } })) as [El];
-    expect(buttons(talk).map((button) => button.props["data-action"])).toEqual(actions.leading.concat(actions.trailing).filter((action) => action.type !== "doneForNow").map(actionCode));
+    expect(buttons(talk).map((button) => button.props["data-action"])).toEqual(actions.trailing.map(actionCode));
+    expect(cluster(talk)).toEqual([["row-action", "done", "btn btn--quiet", "Done for now", undefined, undefined], ["row-action", "chat", "btn btn--icon btn--quiet", "", "Chat", "chat"],
+      atEnd[1]]);
     const done = all([talk], (el) => String(el.props["data-action"] ?? "").startsWith("done"));
-    expect(done.map((el) => [el.props["data-testid"], el.props.class, textOf(el), el.props.disabled, el.props["data-focus"]])).toEqual([["menu-item", "btn btn--row", "Done for now", undefined, undefined]]);
+    expect(done.map((el) => [el.props["data-testid"], el.props.class, textOf(el), el.props.disabled, el.props["data-focus"]])).toEqual([
+      ["row-action", "btn btn--quiet", "Done for now", undefined, undefined], ["menu-item", "btn btn--row", "Done for now", undefined, undefined]]);
     expect(all([talk], (el) => el.props["data-testid"] === "menu-item").map((entry) => entry.props["data-action"])).toEqual(actions.menu.map(actionCode));
     (done[0]!.props.onClick as (event: unknown) => void)({ detail: 1 });
-    expect(acted).toEqual([[chat.id, { type: "doneForNow" }, { by: "menu", clicks: 1 }]]);
+    (done[1]!.props.onClick as (event: unknown) => void)({ detail: 1 });
+    expect(acted).toEqual([[chat.id, { type: "doneForNow" }, { by: "button", clicks: 1 }], [chat.id, { type: "doneForNow" }, { by: "menu", clicks: 1 }]]);
     const [waiting] = expand(Row({ ...PLAIN, row: itemRow([chat], chat.id), controls: { ...controlsOf(chat, { busy: true }), menuOpen: true } })) as [El];
-    expect(all([waiting], (el) => el.props["data-action"] === "done").map((el) => [el.props.disabled, el.props["aria-busy"]])).toEqual([[true, "true"]]);
+    expect(all([waiting], (el) => el.props["data-action"] === "done").map((el) => [el.props["data-testid"], el.props.disabled, el.props["aria-busy"]]))
+      .toEqual([["row-action", true, "true"], ["menu-item", true, "true"]]);
+    // A notice's end is its Mark read and More, and no Open.
+    const notice = item("notice-stall");
+    const [read] = expand(Row({ ...PLAIN, kind: "notice", row: itemRow([notice], NOTICE), controls: controlsOf(notice) })) as [El];
+    expect(cluster(read)).toEqual(atEnd);
   });
 
   it("aWriteUnderWayStopsTheRowsWritesAndNothingElse", () => {
     const steward = item("c17-steward");
     const [li] = expand(Row({ ...PLAIN, row: itemRow([steward], STEWARD), controls: controlsOf(steward, { busy: true, menuOpen: true }) })) as [El];
     const state = (el: El): unknown[] => [el.props["data-action"], el.props.disabled, el.props["aria-busy"]];
-    expect(buttons(li).map(state)).toEqual([["open", undefined, undefined], ["read", true, "true"], ["chat", true, "true"]]);
+    expect(buttons(li).map(state)).toEqual([["read", true, "true"], ["chat", true, "true"]]);
     expect(state(byTestId([li], "row-more"))).toEqual([undefined, undefined, undefined]);
     expect(all([li], (el) => el.props["data-testid"] === "menu-item").map(state)).toEqual([
       ["open", undefined, undefined], ["read", true, "true"], ["chat", true, "true"], ["pane", undefined, undefined], ["noise", true, "true"], ["copy", undefined, undefined]]);

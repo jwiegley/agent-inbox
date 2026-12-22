@@ -69,7 +69,8 @@ import type { ShownAtTap } from "../../../src/core/chat/drawn";
 import { entryId, showsAHold } from "../../../src/core/chat/entries";
 import type { ChatEntry } from "../../../src/core/chat/entries";
 import { ChatModel, LONGEST_TEXT } from "../../../src/core/chat/model";
-import type { ChatDeps, ChatView } from "../../../src/core/chat/model";
+import type { ChatDeps, ChatPrompt, ChatView } from "../../../src/core/chat/model";
+import { promptQuestion } from "../../../src/core/chat/over";
 import { StandingRefusals } from "../../../src/core/chat/standing";
 import { chipsWait, ownReplies } from "../../../src/core/chat/replies";
 import { AnswerFlow } from "../../../src/core/item/answerFlow";
@@ -4640,5 +4641,124 @@ describe("InboxAppContractTests.swift", () => {
     await settle();
     expect([await recordsOf("outbox"), await recordsOf("drafts")]).toEqual([[], []]);
     expect(view(chat).line).toBe(REVOKED);
+  });
+});
+
+// J253 (John, 2026-12-21: "I created a predefined response button so that when I click it, it sends a predefined text,
+// but you ask me for confirmation before sending that text. I don't want confirmation. I want pressing the button to
+// immediately send that text."). One of his own quick replies (the look's section 8) is sent at once, as written, and
+// nothing is asked. A text that reads as a command by hera's rule, its first character that is no white space `!` or
+// `/`, goes with `as_command` at its first send; a confirmation that hera asks all the same, of a steward's control or of
+// a command her rule reads where the page's does not, is given at once, under the message's id and with its first tap's
+// value, as the confirmation's Send gives it; and no view of the model ever holds a question. Each kind is given once.
+// The hold and its Undo stay. A text typed in the composer, and a chip of the chat's own, keep their confirmations.
+describe("his own quick replies go at once (J253)", () => {
+  const effect = "pause ingest-steward: it stops nudging and offering", CONTROL = "Confirm: " + effect + ".";
+  const CLOSE = "Confirm: close ingest-steward: it ends the topic.";
+
+  // A model of the plan's chat, listed, its first listing's wait over, and the questions its view holds from here on, in their order.
+  async function settledChat(): Promise<{ model: ChatModel; asked: ChatPrompt[] }> {
+    const model = await open(item("chat-handover"), rawMessagesOf(CHAT));
+    await settled();
+    const asked: ChatPrompt[] = [];
+    model.view.subscribe((now) => {
+      if (now.prompt !== null) asked.push(now.prompt);
+    });
+    return { model, asked };
+  }
+
+  it("aQuickReplyThatReadsAsACommandIsPostedAsOneAtOnceAndAsksNothing", async () => {
+    const { model, asked } = await settledChat();
+    f.on("POST", POST, { status: 202, json: ACCEPTED });
+    expect(await model.sendOwnReply("/compact", tap(model))).toBe(false);
+    expect(sentBodies().map((body) => [body.message_id, body.text, body.as_command, body.confirm, body.shown_message_id])).toEqual([[M, "/compact", true, null, "m-2004"]]);
+    expect([asked, view(model).prompt, view(model).line]).toEqual([[], null, null]);
+    // The hold and its Undo stay: they are no question.
+    expect(flow.strip.get()).toMatchObject({ text: TO_ARCHIVE, undoable: true, holdId: H });
+  });
+
+  it("aQuickReplyGoesAsACommandExactlyWhereHerasRuleReadsItsTextAsOne", async () => {
+    f.on("POST", POST, { status: 202, json: ACCEPTED });
+    const texts: [string, boolean][] = [["/compact", true], ["  !ls -la", true], ["\t/status", true], ["Noted, go on.", false], ["Run /compact", false], ["?/", false]];
+    for (const [text, command] of texts) {
+      const model = await open(item("chat-handover"), rawMessagesOf(CHAT));
+      await settled();
+      await model.sendOwnReply(text, tap(model));
+      // The text goes as written, its white space too.
+      expect([sentBody(-1).text, sentBody(-1).as_command, sentBody(-1).confirm, view(model).prompt], JSON.stringify(text)).toEqual([text, command, null, null]);
+    }
+    expect(posts()).toHaveLength(texts.length);
+  });
+
+  it("aQuickReplyThatHeraAnswersWithAStewardsConfirmationIsConfirmedAtOnceAndNothingIsDrawn", async () => {
+    const { model, asked } = await settledChat();
+    f.on("POST", POST, inTurn(refuses(422, "confirm_control", CONTROL, { control: "pause", effect }), { status: 202, json: ACCEPTED }));
+    await model.sendOwnReply("pause", tap(model));
+    const [first, second] = sentBodies();
+    expect([first?.confirm, first?.as_command]).toEqual([null, false]);
+    // The same message under its id, with its first tap's value, as the confirmation's Send would send it, and nothing more.
+    expect(second).toEqual({ ...first, confirm: "pause" });
+    expect(posts()).toHaveLength(2);
+    expect([asked, view(model).prompt, view(model).line]).toEqual([[], null, null]);
+    expect(flow.strip.get()).toMatchObject({ text: TO_ARCHIVE, undoable: true, holdId: H });
+  });
+
+  it("aCommandAndAControlThatHeraAsksOfOneReplyAreEachConfirmedOnceAtOnce", async () => {
+    const { model, asked } = await settledChat();
+    // hera reads a command where the page's rule reads none, and then a control: each is given at once, beside what was given before.
+    f.on("POST", POST, inTurn(refuses(422, "confirm_command", "Send as a command?"), refuses(422, "confirm_control", CONTROL, { control: "pause", effect }),
+      { status: 202, json: ACCEPTED }));
+    await model.sendOwnReply("pause", tap(model));
+    expect(sentBodies().map((body) => [body.message_id, body.as_command, body.confirm, body.shown_message_id])).toEqual([
+      [M, false, null, "m-2004"], [M, true, null, "m-2004"], [M, true, "pause", "m-2004"]]);
+    expect([asked, view(model).prompt, view(model).line]).toEqual([[], null, null]);
+  });
+
+  // A press confirms each kind once: hera's question of a kind it confirmed already, as her second control of a text that holds
+  // two, which takes two messages (C8.6), is her line under the composer, and is asked of no one; nothing goes round again.
+  it("aQuestionOfAKindHisPressConfirmedAlreadyIsHerasLineAndNothingIsAsked", async () => {
+    const { model, asked } = await settledChat();
+    f.on("POST", POST, inTurn(refuses(422, "confirm_control", CONTROL, { control: "pause", effect }),
+      refuses(422, "confirm_control", CLOSE, { control: "close", effect: "close ingest-steward: it ends the topic" })));
+    await model.sendOwnReply("pause", tap(model));
+    expect(sentBodies().map((body) => body.confirm)).toEqual([null, "pause"]);
+    expect([asked, view(model).prompt, view(model).line]).toEqual([[], null, CLOSE]);
+    // And so for a command posted as one that hera asks of all the same.
+    const again = await open(item("chat-handover"), rawMessagesOf(CHAT));
+    await settled();
+    f.on("POST", POST, refuses(422, "confirm_command", "Send as a command?"));
+    await again.sendOwnReply("/compact", tap(again));
+    expect([posts().length, sentBody(-1).as_command, view(again).prompt, view(again).line]).toEqual([3, true, null, "Send as a command?"]);
+  });
+
+  it("aTypedCommandInTheComposerStillAsksSendAsACommandAndSoDoesAChipOfTheChatsOwn", async () => {
+    const { model, asked } = await settledChat();
+    f.on("POST", POST, refuses(422, "confirm_command", "Send as a command?"));
+    model.typed("/compact");
+    await model.send(tap(model));
+    expect([sentBody(-1).as_command, view(model).prompt]).toEqual([false, { type: "command" }]);
+    expect(promptQuestion({ type: "command" })).toBe("Send as a command?");
+    expect(posts()).toHaveLength(1);
+    model.cancelPrompt();
+    model.typed("");
+    await settled();
+    // A chip of the chat's own, hera's word, keeps the question as before: only his own replies changed.
+    await model.sendQuickReply("/compact", tap(model));
+    expect([posts().length, sentBody(-1).as_command, view(model).prompt]).toEqual([2, false, { type: "command" }]);
+    expect(asked).toEqual([{ type: "command" }, { type: "command" }]);
+  });
+
+  // While hera cannot be reached nothing is sent, as for any word. A reply that goes as a command waits in no outbox, which
+  // keeps no confirmation (`#keep`): it comes back to the composer as `Not sent \u00B7 Send`, as a confirmed message does. Any
+  // other waits in the outbox, as before.
+  it("whileHeraCannotBeReachedACommandComesBackToTheComposerAndAnyOtherReplyIsQueued", async () => {
+    const { model, asked } = await settledChat();
+    offline = true;
+    await model.sendOwnReply("/compact", tap(model));
+    expect([posts(), await outbox.all(), view(model).draft, view(model).line, asked]).toEqual([[], [], "/compact", NOT_SENT, []]);
+    model.typed("");
+    await settled();
+    await model.sendOwnReply("Noted, go on.", tap(model));
+    expect([posts(), (await outbox.all()).map((entry) => entry.text), view(model).line]).toEqual([[], ["Noted, go on."], QUEUED]);
   });
 });

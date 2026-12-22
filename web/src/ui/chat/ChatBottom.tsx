@@ -92,8 +92,8 @@ export interface ChatBottomProps {
   composerRef?: Ref<HTMLTextAreaElement>;
   // The rows the draft takes in that field as it wraps, as the screen measured them.
   composerWrapped?: number;
-  // The listener of a tap on a chip or a quick reply of that word.
-  tapWord: (word: string) => () => void;
+  // The listener of a tap on a chip or a quick reply of that word, `own` for one of John's own quick replies (J253).
+  tapWord: (word: string, own?: boolean) => () => void;
   // Send's press: the tap's own listener.
   onSend: () => void;
   // John's edit of the composer: hands the model the field's text, and gives back what the model kept of it.
@@ -140,7 +140,7 @@ export function ChatBottom(props: ChatBottomProps): VNode {
     <div class="chat-bottom" data-testid="chat-bottom" data-part="bottom">
       <div class="chat-pins" data-testid="chat-pins">{props.pinned}</div>
       <Chips words={props.chips ?? chipsDrawn(view)} busy={chipsSettle(view, props.sending) ? "settling" : chipsWait(view, props.sending)} tap={inert(CHIPS) ? NO_WORD : props.tapWord} />
-      <Replies words={props.replies.words} disabled={props.replies.disabled} settling={props.replies.settling} tap={inert(REPLIES) ? NO_WORD : props.tapWord} />
+      <Replies words={props.replies.words} disabled={props.replies.disabled} settling={props.replies.settling} tap={inert(REPLIES) ? NO_WORD : (word) => props.tapWord(word, true)} />
       {bottom.type === "needsPane" ? (
         <section class="panel">
           <Line line={view.line} />
