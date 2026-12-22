@@ -17,7 +17,7 @@ function poll(overrides: Partial<Item> = {}): Item {
     ask: "Send the reply that the agent asks for?",
     options: [
       { key: "1", label: "Send: Approve the deploy to staging.", description: null, recommended: false, enabled: true, disabled_reason: null },
-      { key: "2", label: "Stay blocked", description: "Sends nothing.", recommended: false, enabled: true, disabled_reason: null },
+      { key: "2", label: "Stay blocked", description: null, recommended: false, enabled: true, disabled_reason: null },
     ],
     escapes: { ...base.escapes, reply: WORDS, chat: { enabled: false, via: null, reason: "A typed answer: answer at the terminal" } },
     native: { ...base.native, tool_use_id: SUGGESTED + "m1" },
