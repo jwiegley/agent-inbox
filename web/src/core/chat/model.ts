@@ -1142,8 +1142,11 @@ export class ChatModel {
   // confirmation is asked of him as before (the coordinator's ruling on the
   // review of CC-227; the design's SEC-1): his list serves every chat, and
   // `Close it out` in a steward's chat is her control `close`, whose effect
-  // his press never saw. The hold and its Undo stay, being no question. A
-  // reply that comes back to the composer, offline or with no answer, is
+  // his press never saw. The hold and its Undo stay, being no question. One
+  // that goes as a command, given while hera cannot be reached or with no
+  // answer, waits in the outbox marked so, and goes by itself as one
+  // (CC-236), as a reply that is no command does. A reply that comes back to
+  // the composer, a Positron chat's or one the outbox does not take, is
   // kept with its id as his own (`#keepText`), and goes as it would have at
   // his tap when Send sends exactly that text again under that id. A text
   // typed in the composer keeps its confirmation (`send`).
@@ -1385,7 +1388,9 @@ export class ChatModel {
   // A model closed while the call was out shows nothing more; a hold hera
   // placed is handed to the flow all the same, so that its Undo is offered;
   // and his own quick reply that hera asks to send as a command goes again
-  // at once, as it would have on the screen (`confirmedCommand`).
+  // at once, as it would have on the screen (`confirmedCommand`). A word the
+  // composer never held that got no answer waits in the outbox, and one that
+  // was refused or never sent goes back as the chat's draft (CC-236).
   //
   // It says whether the message was taken on this model's screen: hera's
   // 202, or the outbox's keeping of it.
@@ -1411,7 +1416,20 @@ export class ChatModel {
         // His own quick reply that hera asks to send as a command goes again at once though its screen has gone (J253), as it
         // would have on the screen: else it would be lost. A hold hera places is the flow's, as above.
         const again = reply.type === "refused" ? confirmedCommand(message, reply.refusal) : null;
-        return again !== null && (await this.#submit(again));
+        if (again !== null) return await this.#submit(again);
+        // A word that the composer never held, his own quick reply or a chip's, was lost without a word here until CC-236. One
+        // that got no answer may be with hera: it waits in the outbox under its id, as on the screen (`#keep`). One that was
+        // refused, a steward's control's question among them, or never sent, or that the outbox does not take, goes back as
+        // the chat's draft with `Not sent`. The composer's own text is the composer's still.
+        if (message.fromComposer) return false;
+        if (reply.type === "lost" && !this.#isPositrons() && (message.atOnce || !message.asCommand) && message.confirm === null
+          && (await this.#enqueue(this.#chat, message, holdMs, true))) {
+          await flow.refreshQueued().catch(() => undefined);
+          return false;
+        }
+        if (reply.type === "refused" || reply.type === "lost" || reply.type === "unsent")
+          await flow.putTextBack(message.text, chatId, L.notSentSend, !this.#isPositrons()).catch(() => undefined);
+        return false;
       }
       switch (reply.type) {
         case "accepted":
@@ -1612,7 +1630,8 @@ export class ChatModel {
   // 7.5): `Queued: sends when hera answers` shows until hera's list shows
   // the message or the outbox no longer holds it. A Positron chat's (C1.6),
   // one John confirmed something for, since the outbox keeps no
-  // confirmation, and one the outbox does not take stay in the composer
+  // confirmation but his own quick reply's as a command (`as_command`; his
+  // press its confirmation, J253, CC-236), and one the outbox does not take stay in the composer
   // with `Not sent \u00B7 Send`, kept with their id, so that the same text
   // goes again under it: a chip's word, which the composer never held, is
   // put before what the composer holds, on a line of its own, so that the
@@ -1639,7 +1658,8 @@ export class ChatModel {
     if (this.#takeSnapshot()) void this.#fetch();
     const chat = this.#chat;
     const personal = !this.#isPositrons();
-    const confirmed = message.asCommand || message.confirm !== null;
+    // A confirmation of his waits in no outbox, but for his own quick reply's as a command, his press being it (J253; CC-236).
+    const confirmed = (message.asCommand && !message.atOnce) || message.confirm !== null;
     if (personal && !confirmed && (await this.#enqueue(chat, message, holdMs, tried))) {
       if (this.#closed) return false;
       this.#left(message);
@@ -1677,7 +1697,7 @@ export class ChatModel {
   async #enqueue(chat: Item, message: Outgoing, holdMs: number, tried: boolean): Promise<boolean> {
     try {
       await this.#deps.outbox.enqueueMessage(chat, { messageId: message.id, text: message.text, givenAt: formatWireTime(message.atMs), holdMs,
-        tap: message.tap, tried });
+        tap: message.tap, tried, asCommand: message.asCommand && message.atOnce });
       return true;
     } catch {
       return false;

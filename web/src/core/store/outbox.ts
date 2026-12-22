@@ -141,6 +141,9 @@ export interface OutboxEntry {
   hold_ms: number;
   // What a message's chat showed at the tap; null for an answer.
   shown_message_id: string | null;
+  // A message that goes as a command: one of John's own quick replies whose text reads as one, his press its
+  // confirmation (J253; CC-236). Left out for any other entry, so that what a store held before reads as it was.
+  as_command?: true;
 }
 
 // Why the outbox refuses an answer or a message.
@@ -208,7 +211,8 @@ function entryOf(stored: unknown): OutboxEntry | null {
   if (path !== null && !isPath(path)) return null;
   if (run !== null && run !== "blocking" && run !== "rest") return null;
   if (typeof holdMs !== "number" || !Number.isSafeInteger(holdMs)) return null;
-  return { id, kind, target, key, condition, path, digest, text: words, title, run, given_at: givenAt, hold_ms: holdMs, shown_message_id: shownMessageId };
+  return { id, kind, target, key, condition, path, digest, text: words, title, run, given_at: givenAt, hold_ms: holdMs, shown_message_id: shownMessageId,
+    ...(kind === "message" && kept.as_command === true ? { as_command: true as const } : {}) };
 }
 
 // Whether a record of the store was given under the device `deviceId`: it
@@ -380,12 +384,13 @@ export class Outbox {
   // one write that enters it, as `markTried` would leave it, so that no
   // moment exists in which the store holds it unmarked (the head of this
   // file); one that was sent by no one carries no such key.
-  async enqueueMessage(chat: Item, message: { messageId: string; text: string; givenAt: string; holdMs: number; tap: ShownAtTap; tried: boolean }): Promise<void> {
+  async enqueueMessage(chat: Item, message: { messageId: string; text: string; givenAt: string; holdMs: number; tap: ShownAtTap; tried: boolean;
+    asCommand?: boolean }): Promise<void> {
     if (chat.positron) throw new OutboxRefused("positron");
     const entry: OutboxEntry = {
       id: message.messageId, kind: "message", target: chat.id, key: null, condition: null, path: null, digest: null, text: message.text,
       title: chat.asker.title ?? chat.id, run: chat.stream === null ? null : runOf(chat), given_at: message.givenAt, hold_ms: message.holdMs,
-      shown_message_id: message.tap.shown_message_id,
+      shown_message_id: message.tap.shown_message_id, ...(message.asCommand === true ? { as_command: true as const } : {}),
     };
 
     const tx = this.#writeOver([STORE, CACHE]);

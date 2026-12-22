@@ -4742,7 +4742,7 @@ export class AnswerFlow {
     // Built before the entry is marked: an entry that has no call was never sent, and no send of it is said tried.
     let endpoint: Endpoint<HoldAccepted>;
     try {
-      endpoint = postMessage(target, { message_id: id, text, as_command: false, confirm: null, hold_ms: entry.hold_ms,
+      endpoint = postMessage(target, { message_id: id, text, as_command: entry.as_command === true, confirm: null, hold_ms: entry.hold_ms,
         shown_message_id: entry.shown_message_id, park: false }, id);
     } catch {
       return went(refused(L.notSentSend), true, entryScope(id));

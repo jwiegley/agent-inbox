@@ -9527,13 +9527,17 @@ efficiency." (His speech-to-text wrote "red" for "read".)
   an effect his press never saw. So `confirm_control` is asked of his own
   reply as of any message, and nothing goes until he gives it; until that
   ruling CC-227 gave it at once as well.
-- **What comes back to the composer.** A reply that goes as a command
-  waits in no outbox, which keeps no confirmation (`#keep`): sent while
-  hera cannot be reached, or with no answer, it comes back to the
-  composer as `Not sent \u00B7 Send`, kept under its id as his own
-  (`#keepText`), and Send of exactly that text again goes under that id as
-  it would have at his tap, asked nothing of a command (`#idFor`). Any
-  other reply is queued as before. The hold and its Undo stay, being no
+- **What comes back to the composer.** Since CC-236 a reply that goes as
+  a command waits in the outbox as any other does, its entry marked
+  `as_command`, his press its confirmation: sent while hera cannot be
+  reached, or with no answer, it goes by itself as a command once she
+  answers (`#keep`; until CC-236 it waited in no outbox, which keeps no
+  other confirmation). One the outbox does not take, a Positron chat's
+  among them, comes back to the composer as `Not sent \u00B7 Send`, kept
+  under its id as his own (`#keepText`), and Send of exactly that text
+  again goes under that id as it would have at his tap, asked nothing of a
+  command (`#idFor`). A reply refused or never sent once he has left the
+  chat goes back as its draft (CC-236). The hold and its Undo stay, being no
   question. A chip of the chat's own, hera's words, and a text typed in
   the composer keep their confirmations as before.
 

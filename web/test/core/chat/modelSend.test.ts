@@ -4781,15 +4781,45 @@ describe("his own quick replies go at once (J253)", () => {
     expect(asked).toEqual([{ type: "command" }, { type: "command" }]);
   });
 
-  // The review's finding on what comes back to the composer (2026-12-21). A reply that goes as a command, sent while hera
-  // cannot be reached, waits in no outbox, which keeps no confirmation (`#keep`): it comes back to the composer with the
-  // line NOT_SENT, kept under its id as his own; and so does one whose send got no answer. Send of exactly that text, once
-  // hera answers, goes under that id as a command, as it would have at his tap, and asks nothing.
-  it("aCommandReplyThatComesBackToTheComposerGoesAsOneWhenSendSendsItAgain", async () => {
+  // CC-236 (J253): a reply that goes as a command, tapped while hera cannot be reached, waits in the outbox as one that is
+  // no command does, its entry marked `as_command`, and goes by itself, as a command and asking nothing, once she answers.
+  // Until CC-236 it waited in no outbox and came back to the composer, `Not sent`.
+  it("aCommandReplyTappedWhileHeraCannotBeReachedWaitsInTheOutboxAndGoesByItselfAsOne", async () => {
     const { model, asked } = await settledChat();
     offline = true;
     await model.sendOwnReply("/compact", tap(model));
-    expect([posts(), await outbox.all(), view(model).draft, view(model).line]).toEqual([[], [], "/compact", NOT_SENT]);
+    expect([posts(), (await outbox.all()).map((entry) => [entry.text, entry.as_command]), view(model).draft, view(model).line])
+      .toEqual([[], [["/compact", true]], "", QUEUED]);
+    offline = false;
+    f.on("POST", POST, { status: 202, json: ACCEPTED });
+    await flow.flush();
+    expect(sentBodies().map((body) => [body.message_id, body.text, body.as_command, body.confirm])).toEqual([[M, "/compact", true, null]]);
+    expect([await outbox.all(), view(model).prompt, asked]).toEqual([[], null, []]);
+  });
+
+  // And one whose send got no answer waits there too, marked tried, and goes again by itself under its id, as a command.
+  it("aCommandReplyWhoseSendGotNoAnswerWaitsInTheOutboxAndGoesAgainUnderItsIdAsOne", async () => {
+    const lost = await open(item("chat-handover"), rawMessagesOf(CHAT));
+    await settled();
+    f.on("POST", POST, { fail: true });
+    await lost.sendOwnReply("/status", tap(lost));
+    const first = sentBody(-1);
+    expect([first.as_command, (await outbox.all()).map((entry) => [entry.id, entry.as_command]), view(lost).draft, view(lost).line])
+      .toEqual([true, [[first.message_id, true]], "", QUEUED]);
+    f.on("POST", POST, { status: 202, json: ACCEPTED });
+    await flow.flush();
+    expect([sentBody(-1).message_id, sentBody(-1).as_command, view(lost).prompt, await outbox.all()]).toEqual([first.message_id, true, null, []]);
+  });
+
+  // The review's finding on what comes back to the composer (2026-12-21). A reply that goes as a command, which the outbox
+  // does not take, comes back to the composer with the line NOT_SENT, kept under its id as his own. Send of exactly that
+  // text, once hera answers, goes under that id as a command, as it would have at his tap, and asks nothing.
+  it("aCommandReplyThatComesBackToTheComposerGoesAsOneWhenSendSendsItAgain", async () => {
+    const { model, asked } = await settledChat();
+    offline = true;
+    outbox.enqueueMessage = () => Promise.reject(new Error("the store is full"));
+    await model.sendOwnReply("/compact", tap(model));
+    expect([posts(), view(model).draft, view(model).line]).toEqual([[], "/compact", NOT_SENT]);
     offline = false;
     model.heardHera();
     await settle();
@@ -4798,17 +4828,6 @@ describe("his own quick replies go at once (J253)", () => {
     await model.send(tap(model));
     expect(sentBodies().map((body) => [body.message_id, body.text, body.as_command, body.confirm])).toEqual([[M, "/compact", true, null]]);
     expect([view(model).prompt, view(model).draft, asked]).toEqual([null, "", []]);
-    // A send that got no answer comes back the same way, and goes the same way.
-    const lost = await open(item("chat-handover"), rawMessagesOf(CHAT));
-    await settled();
-    f.on("POST", POST, { fail: true });
-    await lost.sendOwnReply("/status", tap(lost));
-    const first = sentBody(-1);
-    expect([first.as_command, view(lost).draft, view(lost).line]).toEqual([true, "/status", NOT_SENT]);
-    f.on("POST", POST, { status: 202, json: ACCEPTED });
-    await settled();
-    await lost.send(tap(lost));
-    expect([sentBody(-1).message_id, sentBody(-1).as_command, view(lost).prompt]).toEqual([first.message_id, true, null]);
   });
 
   // While hera cannot be reached, a reply that reads as no command waits in the outbox, as a chip's word does.
@@ -4817,6 +4836,36 @@ describe("his own quick replies go at once (J253)", () => {
     offline = true;
     await model.sendOwnReply("Noted, go on.", tap(model));
     expect([posts(), (await outbox.all()).map((entry) => entry.text), view(model).line]).toEqual([[], ["Noted, go on."], QUEUED]);
+  });
+
+  // CC-236: a reply refused, or never sent, once he has left the chat is lost without a word no more: its words go back as the
+  // chat's draft, where its next composer finds them (`putTextBack`); a steward's control's question is such a refusal too. One
+  // whose send got no answer may be with hera: it waits in the outbox under its id, marked tried, and goes again by itself.
+  it("aReplyRefusedOrUnsentOnceHeLeftTheChatGoesBackAsItsDraft", async () => {
+    const refusals: [string, Scripted][] = [["Run the migration.", refuses(409, "chat_closed", "Chat closed: open it again.")],
+      ["Close it out", refuses(422, "confirm_control", CONTROL, { control: "close", effect })]];
+    for (const [text, refusal] of refusals) {
+      const { model } = await settledChat();
+      const asks = gate("POST", POST, refusal);
+      const sending = model.sendOwnReply(text, tap(model));
+      await posted(posts().length + 1);
+      model.close();
+      asks.open();
+      expect(await sending, text).toBe(false);
+      await settle();
+      expect(await drafts.get(CHAT), text).toContain(text);
+      await drafts.set(CHAT, null, { positron: false });
+    }
+    // No answer: it waits in the outbox, under its id.
+    const { model } = await settledChat();
+    const lost = gate("POST", POST, { fail: true });
+    const sending = model.sendOwnReply("Noted, go on.", tap(model));
+    await posted(posts().length + 1);
+    model.close();
+    lost.open();
+    await sending;
+    await settle();
+    expect([(await outbox.all()).map((entry) => [entry.id, entry.text]), await drafts.get(CHAT)]).toEqual([[[String(sentBody(-1).message_id), "Noted, go on."]], null]);
   });
 
   // The review's finding on an answer that comes once he has left the chat (J or K, Escape): hera's question of a command
