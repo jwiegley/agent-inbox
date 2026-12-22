@@ -2230,6 +2230,57 @@ describe("the answer flow: this client's own", () => {
     expect([w.flow.strip.get(), sending(w), deletes(w.f)]).toEqual([null, [], []]);
   });
 
+  // CC-236: he answers one item, then the next within seconds; the first then settles as not sent, refused or uncertain while the
+  // second's Undo has the strip. The line that says the first did not go waits behind that Undo and is said once the strip is free,
+  // naming the answer and its session (`showNotSent`); its row says `Not sent` where it is known not to have gone. A success stays
+  // unsaid behind the Undo (J261).
+  it("anAnswerThatDidNotGoIsSaidOnceANewerUndoHasLetTheStripGo", async () => {
+    const cases: [string, string, boolean][] = [["refused", "Refused: the session moved on", true], ["uncertain", UNCERTAIN, false], ["dropped", "Not sent: gateway restarted", true]];
+    for (const [state, why, back] of cases) {
+      const w = await world();
+      w.f.on("POST", ANSWER, accepted(H));
+      w.f.on("POST", answerOf(YESNO), accepted(H2, { target: YESNO }));
+      await w.flow.answer(show(sample(POLL)), "1", null, "screen");
+      const first = firstAnswerId(w.f);
+      await w.flow.answer(show(sample(YESNO)), "1", null, "screen");
+      const newer = w.flow.strip.get();
+      w.flow.itemsChanged([withAnswer(sample(POLL, { stream: null }), { state, code: null, text: why, at: null }, first)], null);
+      expect([w.flow.strip.get(), sending(w)], state).toEqual([newer, [YESNO]]);
+      // The newer answer's hold applies and its receipt comes: its outcome's 2 s, and then the line of the first.
+      w.flow.holdsChanged([hold(w, H2, YESNO, "applied")], null);
+      w.flow.itemsChanged([settled(YESNO, String(bodyOf(w.f, posts(w.f)[1] ?? -1).answer_id), "recorded", RECORDED)], null);
+      expect(w.flow.strip.get()?.text, state).toBe(RECORDED);
+      await w.clock.advance(2_000); w.flow.tick(w.clock.now());
+      expect(w.flow.strip.get(), state).toEqual(standing(w, notSentLine(sample(POLL), "1", why), POLL));
+      expect([...w.flow.marks.get().returned], state).toEqual(back ? [POLL] : []);
+    }
+    // A hold that hera drops, of an answer that settles by its receipt, is said so too.
+    const d = await world();
+    d.f.on("POST", ANSWER, accepted(H));
+    d.f.on("POST", answerOf(YESNO), accepted(H2, { target: YESNO }));
+    await d.flow.answer(show(sample(POLL)), "1", null, "screen");
+    await d.flow.answer(show(sample(YESNO)), "1", null, "screen");
+    const newer = d.flow.strip.get();
+    d.flow.holdsChanged([hold(d, H, POLL, "dropped", because(d, "Not sent: gateway restarted"))], null);
+    expect(d.flow.strip.get()).toEqual(newer);
+    d.flow.holdsChanged([hold(d, H2, YESNO, "applied")], null);
+    d.flow.itemsChanged([settled(YESNO, String(bodyOf(d.f, posts(d.f)[1] ?? -1).answer_id), "recorded", RECORDED)], null);
+    await d.clock.advance(2_000); d.flow.tick(d.clock.now());
+    expect([d.flow.strip.get(), [...d.flow.marks.get().returned]]).toEqual([standing(d, notSentLine(sample(POLL), "1", "Not sent: gateway restarted"), POLL), [POLL]]);
+    // A success behind the newer Undo is said by nothing once the strip is free.
+    const s = await world();
+    s.f.on("POST", ANSWER, accepted(H));
+    s.f.on("POST", answerOf(YESNO), accepted(H2, { target: YESNO }));
+    await s.flow.answer(show(sample(POLL)), "1", null, "screen");
+    const ok = firstAnswerId(s.f);
+    await s.flow.answer(show(sample(YESNO)), "1", null, "screen");
+    s.flow.itemsChanged([settled(POLL, ok, "recorded", RECORDED)], null);
+    s.flow.holdsChanged([hold(s, H2, YESNO, "applied")], null);
+    s.flow.itemsChanged([settled(YESNO, String(bodyOf(s.f, posts(s.f)[1] ?? -1).answer_id), "recorded", RECORDED)], null);
+    await s.clock.advance(2_000); s.flow.tick(s.clock.now());
+    expect(s.flow.strip.get()).toBeNull();
+  });
+
   // A dropped hold's reason, as a receipt's line, never replaces a newer write's live Undo strip.
   it("aDroppedHoldsReasonWaitsBehindANewerUndo", async () => {
     const w = await world();

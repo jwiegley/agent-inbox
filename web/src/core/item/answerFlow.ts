@@ -378,6 +378,8 @@ export interface FlowDeps { client: Pick<GatewayClient, "call">; outbox: Outbox;
 // write is over, its mark and its Undo with it, and the receipt's line passes
 // once; what becomes of the answer afterwards is the item's own to say, on
 // its row and its screen, by the receipt hera serves then.
+// The final receipts of an answer that did not go, or that the device cannot tell went (CC-236).
+const NOT_GONE_RECEIPTS: ReadonlySet<string> = new Set(["refused", "dropped", "uncertain"]);
 const FINAL_RECEIPTS: ReadonlySet<string> = new Set(["recorded", "awaiting_confirmation", "unconfirmed", "uncertain", "refused", "sent", "applied",
   "not_applied", "dropped", "cancelled", "retrying", "undelivered"]);
 
@@ -3318,7 +3320,10 @@ export class AnswerFlow {
       this.#end(write);
       this.#dropped(write, why ?? L.notSentSend);
       this.#putBackDraft(write, why);
-      if (why !== null && !this.#undoStripIsLive(null)) this.#showOutcome(why, "neutral", hold.target);
+      // An answer that settles by its receipt, dropped behind a newer write's live Undo, is said once the strip is free (CC-236).
+      if (this.#undoStripIsLive(null)) {
+        if (write.byReceipt && write.named !== null) this.#notSentBehindUndo(write, why ?? L.notSentSend, true);
+      } else if (why !== null) this.#showOutcome(why, "neutral", hold.target);
     }
   }
 
@@ -3384,7 +3389,13 @@ export class AnswerFlow {
   // A receipt that says hera's walk of a task list's review stopped is not
   // an outcome of 2 s: it is said as the line of an answer that did not
   // go, standing (`showStopped`).
+  //
+  // And one that did not go, refused, dropped or uncertain, while a newer
+  // write's Undo has the strip, whose line would be skipped and never shown:
+  // the line that says so waits behind that Undo and is said once the strip
+  // is free (`showNotSent`; CC-236). A success stays unsaid there (J261).
   #settle(itemId: string, answerId: string, receipt: Receipt): void {
+    const settling = [...this.#onTheirWay, ...this.#writes].find((write) => write.answerId === answerId && write.named !== null) ?? null;
     for (const write of new Set([...this.#onTheirWay, ...this.#writes])) if (write.answerId === answerId) this.#settleSheet(write, receipt);
     this.#onTheirWay = this.#onTheirWay.filter((write) => write.answerId !== answerId);
     for (const write of this.#writes.filter((one) => one.answerId === answerId)) this.#forget(write);
@@ -3394,8 +3405,19 @@ export class AnswerFlow {
       this.#showStopped(itemId, stopped);
       return;
     }
-    if (receipt.text === null || this.#undoStripIsLive(null)) return;
+    if (this.#undoStripIsLive(null)) {
+      if (settling !== null && NOT_GONE_RECEIPTS.has(receipt.state)) this.#notSentBehindUndo(settling, receipt.text ?? L.uncertain, receipt.state !== "uncertain");
+      return;
+    }
+    if (receipt.text === null) return;
     this.#showOutcome(receipt.text, toneOf(receipt), itemId);
+  }
+
+  // The line that says `write`, an answer, did not go, as `why` says, queued behind a newer write's live Undo (CC-236): his
+  // Undo is never taken from the strip, and the line is said once the strip is free. `back`, as `showNotSent` takes it.
+  #notSentBehindUndo(write: TrackedWrite, why: string, back: boolean): void {
+    if (write.undoRequested) return;
+    this.#showNotSent(write, (said, title) => L.answerNotSent(said, title, why), back);
   }
 
   // hera's word `text` of how far the sending of the answer `answerId` to
