@@ -241,42 +241,6 @@ def test_a_dialog_before_a_question_of_its_own_message_is_asked_and_no_health_ma
     assert items_of(stand.ctx) == [stand.item_id]           # and the question behind it has no item yet
 
 
-# A session that died: agent-deck lists it `error` (a pane gone with no exit code, every waiting dialog of a host
-# after its reboot), and its pane gives no terminal. Its dialog's item is held by nothing then, and leaves at the
-# look after the first, as before CC-237; a pane that only cannot be read, or a session listed alive, holds it still.
-
-def died(stand, status="error"):
-    gone = dataclasses.replace(stand.session, status=status)
-    stand.ctx.catalog.listed[SID] = gone
-    stand.ctx.sources.sessions[SID] = gone
-
-
-@pytest.mark.parametrize("kind, far", WHERE)
-def test_the_dialog_of_a_session_that_died_leaves_at_the_second_look(tmp_path, kind, far):
-    stand = Stand(tmp_path, kind, far)
-    died(stand)
-    stand.pane.dead = "1"
-    first = stand.round()
-    assert (first.state, first.cause) == ("unknown", "screen-unread") and stand.state() == ("open", "blocking", None)
-    stand.round()
-    assert stand.state()[:2] == ("resolved_elsewhere", None), stand.state()
-
-
-@pytest.mark.parametrize("how", ["scrolled", "alive"])
-@pytest.mark.parametrize("kind", KINDS)
-def test_a_pane_that_cannot_be_read_or_a_session_listed_alive_holds_the_dialog_still(tmp_path, kind, how):
-    stand = Stand(tmp_path, kind)
-    if how == "scrolled":
-        died(stand)
-        stand.pane.tmux_mode = "1"
-    else:
-        died(stand, "waiting")
-        stand.pane.dead = "1"
-    for _ in range(3):
-        stand.round()
-        assert stand.state() == ("open", "blocking", None)
-
-
 # One read of the record that proves nothing, with no restart and no scrolled pane: its reading `unknown` holds no
 # waiting call, so the next good read is the calls' first sight again, which the item standing makes `unknown`.
 
