@@ -149,6 +149,7 @@ def test_controlled_send_loses_after_inspection(managed_pane, monkeypatch):
     assert sent == [] and inspect().returncode != 0 and not pane.results('ask_user')
     pane.tmux('send-keys', '-t', f'={NAME}:', 'Escape')
     pane.wait(lambda: pane.results('ask_user'), 'terminal cancellation')
+    pane.wait(lambda: inspect().returncode == 0, 'the lock given up', within=5)  # the owner disposes after the result
     after = inspect()
     assert after.returncode == 0 and after.stdout == b'ready\n'
     asyncio.run(dispatch())
@@ -301,10 +302,8 @@ def test_signed_hold_to_pi_and_back(tmp_path, managed_pane, case, monkeypatch):
                 outbox=False, path='screen', display_digest=item['display_digest'], choice=None, condition=None,
                 form=dict(v=1, opening=item['direct']['opening'], answers=[{'choices': ['2']}]))
     if case == 'stale-client':
-        legacy = {**body, 'choice': '1'}
-        del legacy['form']
-        for bad in (legacy, {**body, 'form': {**body['form'], 'opening': '0'*64}},
-                    {**body, 'display_digest': '1'*64}):
+        # A choice alone is no stale form: since CC-222 it is the one tap on such a question's row
+        for bad in ({**body, 'form': {**body['form'], 'opening': '0'*64}}, {**body, 'display_digest': '1'*64}):
             assert post(ctx, item['id'], {**bad, 'answer_id': str(uuid.uuid4())})[0] in (400, 409, 422)
         assert 'submit' not in calls and not gateway.seen and not pane.results('ask_user')
         return
@@ -510,7 +509,8 @@ def test_one_tap_to_pi_and_back(managed_pane, tmp_path, name, key, outcome):
 @pytest.mark.parametrize(('managed_pane', 'name', 'picks', 'outcome'), [
     ('goal', 'goal_questionnaire', [{'choices': ['1']}, {'text': 'Line one\nLine two'}], 'answered'),
     ('goal', 'propose_goal_draft', [{'choices': ['2']}, {'choices': ['1']}], 'continue'),
-    ('goal', 'propose_goal_draft', [{'choices': ['3']}, {'choices': ['2']}], 'cancel'),
+    # The auditor's question is the gateway's own answer, Enabled (J254): no other choice of it is one of the item's
+    ('goal', 'propose_goal_draft', [{'choices': ['3']}, {'choices': ['1']}], 'cancel'),
     ('goal', 'propose_goal_draft', [{'choices': ['1']}, {'choices': ['1']}], 'created'),
     ('goal', 'set_goal_tasks', [{'choices': ['2']}], 'kept'),
     ('goal', 'set_goal_tasks', [{'choices': ['1']}], 'replaced'),
