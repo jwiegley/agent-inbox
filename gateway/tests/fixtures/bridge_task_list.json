@@ -1,0 +1,22 @@
+{
+  "owner": "set_goal_tasks",
+  "review": "{\n  \"previous\": {\n    \"id\": \"goal-fixture\",\n    \"revision\": 3,\n    \"createdAt\": \"2026-12-21T09:00:00.000Z\"\n  },\n  \"params\": {\n    \"tasks\": [\n      {\n        \"id\": \"t1\",\n        \"title\": \"Write the fixture index\"\n      },\n      {\n        \"id\": \"t2\",\n        \"title\": \"Run the fixture tests\"\n      }\n    ]\n  },\n  \"gate\": false\n}",
+  "questions": [
+    {
+      "question": "Review task list",
+      "context": "Current completion gate: disabled\n- \"t1\": \"Write the fixture index\" [in_progress]\n\nProposed completion gate: disabled\n- \"t1\": \"Write the fixture index\"\n- \"t2\": \"Run the fixture tests\"",
+      "allowFreeform": false,
+      "allowMultiple": false,
+      "allowComment": false,
+      "allowSkip": false,
+      "options": [
+        {
+          "title": "Confirm task list"
+        },
+        {
+          "title": "Keep current tasks"
+        }
+      ]
+    }
+  ]
+}

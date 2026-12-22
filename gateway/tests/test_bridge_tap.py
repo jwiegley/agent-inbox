@@ -47,6 +47,9 @@ WARDEN_CONTEXT = "Why: fixture rule\n\nRemote decision expires after 5 minutes. 
 # "Review goal draft", with Confirm, Continue chatting and Discard draft; Q2 "Completion auditor", with Enabled and
 # Disabled; no typed words, note or skip; its review the draft's metadata. Every word of the draft is made up.
 GOAL_DRAFT = json.loads((Path(__file__).parent / "fixtures" / "bridge_goal_draft.json").read_text())
+# pi-goal-x's task list's confirmation in the one shape that its build 0.37.1 asks it (extensions/question-owners.js):
+# "Review task list", of "Confirm task list" and "Keep current tasks" (CC-233; John's J263). Every word is made up.
+TASK_LIST = json.loads((Path(__file__).parent / "fixtures" / "bridge_task_list.json").read_text())
 # agent-deck's row of the session, as the executor lists it afresh before it reads the record (`direct.live_record`)
 LISTED = {"id": SID, "title": PI.title, "group": PI.group, "tool": "pi", "status": "waiting",
           "tmux_session": PI.tmux_session, "path": "/work", "last_activity_at": "2026-11-30T02:00:00Z",
@@ -155,6 +158,9 @@ class Pane:
         elif self.owner == "propose_goal_draft":
             self.add({"type": "message", "message": {"role": "toolResult", "toolCallId": CALL, "toolName": self.owner,
                                                      "isError": False, **self.goal_draft(answers, receipt)}})
+        elif self.owner == "set_goal_tasks":
+            self.add({"type": "message", "message": {"role": "toolResult", "toolCallId": CALL, "toolName": self.owner,
+                                                     "isError": False, **self.task_list(answers, receipt)}})
         else:
             self.add({"type": "message", "message": {"role": "toolResult", "toolCallId": CALL, "toolName": self.owner,
                                                      "isError": False, **bridge.ask_result(self.spec, answers,
@@ -177,6 +183,23 @@ class Pane:
             proof.update(current=goal, auditor=answers[1]["choices"] == ["1"], gate=proposed["gate"],
                          tasks=proposed["tasks"], objective=bridge.digest(proposed["objective"]),
                          contract=bridge.digest(proposed["contract"]))
+            details["goal"] = goal
+        return {"details": details, "content": content}
+
+    def task_list(self, answers, receipt):
+        """pi-goal-x's result of its task list's confirmation, as it writes it and as the owner's evidence is read
+        (`questionowners.matches`): for Confirm task list `replaced`, the goal one revision on with the proposed
+        tasks and gate; for Keep current tasks `kept`, the goal as it was."""
+        data = json.loads(self.spec["review"])
+        outcome = ("replaced", "kept")[int(answers[0]["choices"][0]) - 1]
+        content = [{"type": "text", "text": f"Task list: {outcome}."}]
+        proof = {"receipt": receipt, "outcome": outcome, "previous": data["previous"], "current": None,
+                 "content": bridge.digest(content)}
+        details = {"inbox": proof}
+        if outcome == "replaced":
+            goal = {**data["previous"], "revision": data["previous"]["revision"] + 1}
+            proof.update(current=goal, gate=data["gate"],
+                         tasks=bridge.digest(questionowners.task_shape(data["params"]["tasks"])))
             details["goal"] = goal
         return {"details": details, "content": content}
 
