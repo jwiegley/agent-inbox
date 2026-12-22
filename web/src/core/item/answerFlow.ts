@@ -1216,8 +1216,26 @@ export class AnswerFlow {
   async answer(shown: Shown<Item>, key: string, condition: string | null, path: AnswerPath, answerId?: string, several?: readonly string[]): Promise<FlowResult> {
     // A question of Pi's question bridge that one tap answers, as a row's copy holds it, without the bridge's block that the digest covers: the
     // item is read whole first, and that copy answered, the version the row drew (`#readBridge`; CC-222, John's J245).
+    // A tap made while the page is on its way to hera waits for the arrival, its row marked from the press, and the read follows it
+    // (`#arrived`; CC-236): until then the read refused at once with the Offline line, and the tap was lost.
     if (readsBridgeFirst(shown.item)) {
-      const whole = await this.#readBridge(shown);
+      const item = shown.item;
+      const first = this.#closed ? undefined : this.#onTheirWay.find((write) => write.marks.includes(item.id)) ?? this.#arrivingAt(item.id);
+      if (first !== undefined) return refused(first.line);
+      const until = this.#closed ? null : this.#arriving();
+      let whole: { type: "read"; shown: Shown<Item> } | { type: "done"; result: FlowResult };
+      if (until === null) whole = await this.#readBridge(shown);
+      else {
+        const read = until.then(() => this.#readBridge(shown));
+        const undone = await this.#arrived(read.then(() => undefined), [item.id], L.sending(key), () => null,
+          { named: namedOf(item, key, several ?? null), undone: (): FlowResult => refused(L.sending(key)) });
+        if (undone !== null) return undone;
+        whole = await read;
+        if (whole.type === "done" && whole.result.type === "refused") {
+          const line = whole.result.line;
+          this.#changing(() => this.#notSentAfterItsWait(item, key, line, several ?? null));
+        }
+      }
       if (whole.type === "done") return whole.result;
       shown = whole.shown;
     }

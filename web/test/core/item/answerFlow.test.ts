@@ -3942,6 +3942,43 @@ describe("a question of Pi's question bridge, answered from its row", () => {
     expect(asked()).toEqual(["GET " + wholeOf(BRIDGE_ID)]);
   });
 
+  // CC-236: a tap on the row while the page is on its way to hera waits for the arrival, its row marked from the press, and is then read and
+  // sent, as any other question's tap is. Until then the read refused at once with the Offline line, and the tap was lost.
+  it("aTapWhileThePageIsOnItsWayWaitsForTheArrivalAndIsThenReadAndSent", async () => {
+    let end: () => void = () => {};
+    const arrival = new Promise<void>((resolve) => { end = resolve; });
+    w = await world({ arriving: () => arrival });
+    w.knobs.offline = true;
+    const { whole, row } = await served();
+    w.f.on("GET", wholeOf(BRIDGE_ID), json(whole));
+    w.f.on("POST", BRIDGE_ANSWER, { status: 202, json: { ...ACCEPTED, target: BRIDGE_ID } });
+    const answering = w.flow.answer(new ItemCopies().show(row), "1", null, "screen");
+    expect(sending(w)).toEqual([BRIDGE_ID]);
+    await settle();
+    expect([asked(), w.flow.strip.get()?.text]).toEqual([[], "Waiting for hera \u00B7 Allow once \u00B7 ares-pipeline \u00B7 Undo"]);
+    // A second tap meanwhile is refused with the first one's line, and nothing more waits.
+    expect(await w.flow.answer(new ItemCopies().show(row), "2", null, "screen")).toEqual({ type: "refused", line: "Sending 1" });
+    w.knobs.offline = false;
+    end();
+    expect(await answering).toEqual({ type: "held", holdId: H });
+    expect(asked()).toEqual(["GET " + wholeOf(BRIDGE_ID), "POST " + BRIDGE_ANSWER]);
+    expect(w.flow.strip.get()).toMatchObject({ text: "Answered Allow once \u00B7 ares-pipeline \u00B7 Undo", undoable: true, target: BRIDGE_ID });
+  });
+
+  // Where the arrival finds hera out of reach, the tap is refused as before, and said as an answer that did not go, its row `Not sent`.
+  it("aTapWhoseArrivalFindsHeraOutOfReachIsRefusedAndSaidNotSent", async () => {
+    let end: () => void = () => {};
+    const arrival = new Promise<void>((resolve) => { end = resolve; });
+    w = await world({ arriving: () => arrival });
+    w.knobs.offline = true;
+    const { row } = await served();
+    const answering = w.flow.answer(new ItemCopies().show(row), "1", null, "screen");
+    await settle();
+    end();
+    expect(await answering).toEqual({ type: "refused", line: L.riskyOutbox });
+    expect([asked(), sending(w), [...w.flow.marks.get().returned], w.flow.strip.get()?.opens]).toEqual([[], [], [BRIDGE_ID], BRIDGE_ID]);
+  });
+
   it("aCopyThatHoldsTheBlockAlreadyIsAnsweredWithNoRead", async () => {
     const { whole } = await served();
     w.f.on("POST", BRIDGE_ANSWER, { status: 202, json: { ...ACCEPTED, target: BRIDGE_ID } });
