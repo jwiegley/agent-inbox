@@ -276,7 +276,7 @@ def test_the_remote_step_gives_tmux_the_socket_in_every_command_and_none_for_the
 
     def step(*words):
         return run(run_json([shell, "-s", "--", *words], stdin=REMOTE_STEP, timeout=30, env=env)).data
-    flags = "#{pane_in_mode} #{pane_dead} #{pane_id}"
+    flags = "#{pane_in_mode} #{pane_dead} #{pane_id} #{cursor_x}.#{cursor_y}"
     for socket, lead in ((None, "-u"), (GUI, f"-L {GUI} -u")):
         first = () if socket is None else ("-L", socket)
         assert step(*first, "look", NAME, "-")["state"] == "seen"

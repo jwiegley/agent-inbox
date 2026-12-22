@@ -52,7 +52,7 @@ and held to real captures (`tests/fixtures/pi_tall_box.json` among them):
   alone and cut there, with nothing to mark it (`fits`).
 
 A multi-select list has no `Filter: ` line, and is not read. The editor of a typed answer has none either, and
-is read by itself (`read_editor`; C8.19).
+is read by itself (`read_editor`; C8.19). Pi's own editor, which is no box, is read here too (`composer`; CC-235).
 
 Every comparison of words is made with all white space taken out of both sides, since the box wraps what it shows
 at the width it has (`squeezed`).
@@ -613,6 +613,60 @@ def idle_prompt(screen: list[str]) -> bool:
         return False
     below = [line for line in lines[found[0] + 2:] if line]
     return len(below) <= IDLE_BELOW_MOST and not any(line[0] in (TOP[0], LEFT[0], BOTTOM) for line in below)
+
+
+# Pi's own editor (CC-235), into which a message is pasted while the session works. Pi draws the text between two
+# EDGES, lines of a rule as wide as the pane (`CustomEditor.renderTopBorder` and pi-tui's `Editor.render`; real captures
+# of Pi 1.10.0 and 1.11.0, `tests/fixtures/pi_editor.json`). The upper one carries Pi's spinner and its word while Pi
+# works, and `<n> more` after an arrow where the text has lines above those that the editor shows. Above and below the
+# two stand the transcript, queued lines, the lines of extensions, a menu and Pi's foot, in any number.
+#
+# Whether the editor takes the keys is told by the terminal's CURSOR, which Pi puts into the part of the screen that
+# does. A dialog drawn over the transcript, pi-ask-user's overlay or pi-goal-x's task list, leaves the empty editor on
+# the screen under it, and no frame tells the two apart: pi-goal-x frames its dashboard too, which stands over the
+# editor while a goal runs, and an agent's words hold frames as well. A dialog in the editor's place that has a line
+# to type in, Pi's own input form, has the cursor between two rules too, but its question stands there with it: it
+# reads as an editor that holds words, and never as an empty one.
+_EDGE = re.compile(r"\u2500\u2500.{16,}\u2500\u2500")
+_HIDDEN = re.compile(r" \u2191 \d+ more ")
+# What Pi shows in place of a long paste, more than ten lines or 1,000 characters of it (`Editor.handlePaste`)
+_MARK = re.compile(r"\s*\[paste #\d+ \+?(\d+) (lines|chars)\]")
+
+
+@dataclass(frozen=True)
+class Composer:
+    """Pi's own editor on a screen: `text`, the lines that it shows, as one text, empty for an editor that holds
+    nothing; and `cut`, whether the text has lines above them that it does not show."""
+    text: str
+    cut: bool
+
+
+def composer(screen: list[str], row: int) -> Composer | None:
+    """Pi's own editor on `screen`, a pane's lines top to bottom without their trailing spaces, where it takes the
+    keys: the last two edges on the screen with `row`, the terminal's cursor's, from 0, between them (above). None
+    where the cursor stands anywhere else."""
+    edges = [index for index, line in enumerate(screen) if _EDGE.fullmatch(line)]
+    if len(edges) < 2 or not edges[-2] < row < edges[-1]:
+        return None
+    return Composer("\n".join(screen[edges[-2] + 1:edges[-1]]), _HIDDEN.search(screen[edges[-2]]) is not None)
+
+
+def pasted(text: str) -> str:
+    """`text` as it is pasted into Pi's editor: without the white space at its ends, which Pi takes off as it is
+    entered; and with a space after a last backslash, since Enter right after one breaks the line and sends nothing."""
+    text = text.strip()
+    return text + " " if text.endswith("\\") else text
+
+
+def holds(editor: Composer, text: str) -> bool:
+    """Whether `editor` shows `text`, pasted into it while it was empty, and nothing else, white space apart: all of
+    it; its end, where the editor hides the lines above; or Pi's mark of a long paste with the text's own count, of
+    its lines or of its characters, which Pi counts as JavaScript does and with four spaces for a tab."""
+    shown, wanted, mark = squeezed(editor.text), squeezed(text), _MARK.fullmatch(editor.text)
+    if mark is not None and shown != wanted:
+        units = text.replace("\t", "    ").encode("utf-16-le", "surrogatepass")
+        return int(mark[1]) == (text.count("\n") + 1 if mark[2] == "lines" else len(units) // 2)
+    return shown == wanted or (editor.cut and shown != "" and wanted.endswith(shown))
 
 
 UNSEEN = "unseen"  # `fits`: the call's box, with a comment's row that its window does not show

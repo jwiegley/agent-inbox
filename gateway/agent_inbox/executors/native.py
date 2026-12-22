@@ -170,9 +170,11 @@ AUDIT_OP = "native-answer"
 # A tmux session's name as the gateway will name one to tmux: what agent-deck makes (`agentdeck_<title>_<id>`),
 # and nothing that tmux, ssh or a shell could read as anything but a name. It never begins with a dash.
 TMUX = "tmux"  # found on the gateway's PATH, as agent-deck is
-# The first line of a look: tmux's own mode in the pane, whether the pane is dead, and the pane's own id.
-FLAGS = "#{pane_in_mode} #{pane_dead} #{pane_id}"
+# The first line of a look: tmux's own mode in the pane, whether the pane is dead, the pane's own id, and where the
+# terminal's cursor stands in it: its column, a dot and its row, each from 0 (CC-235).
+FLAGS = "#{pane_in_mode} #{pane_dead} #{pane_id} #{cursor_x}.#{cursor_y}"
 PANE_ID = re.compile(r"%[0-9]{1,9}")  # a pane's id as tmux gives one: what every command after the first look aims at
+CURSOR = re.compile(r"[0-9]{1,5}\.[0-9]{1,5}")  # the cursor's place, as a look gives it
 _SESSION_TARGET = re.compile(r"=[A-Za-z0-9_][A-Za-z0-9_.+@-]{0,127}:")  # `target_of` of a name of TMUX_NAME's form
 TMUX_TIMEOUT_S = 10.0  # one tmux command of this host
 SETTLE_S = 0.3  # what the box is given to draw itself again after a key
@@ -186,17 +188,21 @@ DIGITS = "123456789"  # the options that a digit reaches (the module's step 3)
 ARROWS = ("Down", "Up")  # the keys that move the pointer of Claude Code's dialog, by tmux's names of them
 ARROWS_MOST = 12  # the arrows of one answer at the most: its nine options, the two rows after them, and the proof
 TYPED_MOST = NATIVE_TEXT_MOST  # the characters of a typed answer at the most, and of the Backspaces that erase one
+PASTED_MOST = 16001  # the bytes of a pasted message at the most: 4,000 characters of four each, and a space (CC-235)
+_TYPING = frozenset(("send-keys", "paste-buffer", "if-shell"))  # the commands of tmux's that may put keys into a pane
 
 # The script of one step on another host, given to `sh -s` on its standard input: `[-L <socket>] <step> <tmux
 # session> <pane> [<digit>]`, the two words before the step there only for a session whose tmux server is not the
 # default one (CC-182): the socket's name, held to its form (`ids.TMUX_SOCKET`) as the session's name is to its own,
 # and given to every tmux command of the step after `-L`, by the script's one function that runs tmux (`tm`). The
 # step is one of `look`, `digit`, `enter`, `erase`, `down`, `up` and `wipe`, which takes a count of
-# Backspaces from 1 to 500 where a digit would stand; `<pane>` the pane's id that a first look gave,
+# Backspaces from 1 to 500 where a digit would stand; so may `enter` take the cursor's place (`enter_argv`); `<pane>`
+# the pane's id that a first look gave,
 # or `-` for that first look, which alone is aimed at the session by its name. It holds the name, the pane and the
 # digit to their forms whatever it is given, sends at most one key, and prints one JSON object: `{"state":
 # "refused"}` for arguments out of their form; `{"state": "no-tmux"}`; `{"state": "failed"}` for a tmux command that
-# failed; `{"state": "sent"}` after Enter; and else `{"state": "seen", "screen": [...]}`, the pane's lines after its
+# failed; `{"state": "sent"}` after Enter, `{"state": "moved"}` for one that was not sent, the cursor being elsewhere;
+# and else `{"state": "seen", "screen": [...]}`, the pane's lines after its
 # key, each a JSON string, the first of them FLAGS and the list ended by an empty string. It writes nothing.
 # One step more looks at no pane and sends no key: `names <tmux session> -` prints `{"state": "names", "names":
 # [...]}`, the names of the tmux server's sessions, the list ended by an empty string, and `failed` where the server
@@ -220,7 +226,9 @@ if [ "${#pane}" -gt 10 ]; then say refused; fi
 case "$step" in
   look) if [ "$#" -ne 3 ]; then say refused; fi ;;
   names) if [ "$#" -ne 3 ] || [ "$pane" != - ]; then say refused; fi ;;
-  erase|enter|down|up) if [ "$#" -ne 3 ] || [ "$pane" = - ]; then say refused; fi ;;
+  erase|down|up) if [ "$#" -ne 3 ] || [ "$pane" = - ]; then say refused; fi ;;
+  enter) case "${4-0.0}" in ''|*[!0-9.]*) say refused ;; esac
+    if [ "$#" -lt 3 ] || [ "$#" -gt 4 ] || [ "$pane" = - ] || [ "${#key}" -gt 11 ]; then say refused; fi ;;
   wipe) case "$key" in ''|0*|*[!0-9]*) say refused ;; esac
     if [ "$#" -ne 4 ] || [ "$pane" = - ] || [ "${#key}" -gt 3 ] || [ "$key" -gt 500 ]; then say refused; fi ;;
   digit) case "$key" in [1-9]) ;; *) say refused ;; esac
@@ -262,23 +270,32 @@ case "$step" in
     tm send-keys -t "$target" Up >/dev/null 2>&1 || say failed
     sleep 0.3 ;;
   enter)
-    tm send-keys -t "$target" Enter >/dev/null 2>&1 || say failed
+    if [ -z "$key" ]; then
+      tm send-keys -t "$target" Enter >/dev/null 2>&1 || say failed
+    else
+      moved=$(tm if-shell -F -t "$target" "#{==:#{cursor_x}.#{cursor_y},$key}" "send-keys -t $target Enter" \
+        'display-message -p moved' 2>/dev/null) || say failed
+      if [ -n "$moved" ]; then say moved; fi
+    fi
     say sent ;;
 esac
-shown=$(tm display-message -p -t "$target" '#{pane_in_mode} #{pane_dead} #{pane_id}' \; \
+shown=$(tm display-message -p -t "$target" '#{pane_in_mode} #{pane_dead} #{pane_id} #{cursor_x}.#{cursor_y}' \; \
   capture-pane -p -t "$target" 2>/dev/null) || say failed
 printf '{"state":"seen","screen":['
 printf '%s\n' "$shown" | quote
 printf '""]}\n'
 """
 
-# The script of the one step that types John's own words on another host (C8.19), given to `sh -s` on its standard
-# input with the words in it: `[-L <socket>] type <tmux session> <pane>`, the socket as REMOTE_STEP takes it. The
+# The script of the two steps that put John's own words into a pane on another host, given to `sh -s` on its standard
+# input with the words in it: `[-L <socket>] type <tmux session> <pane>` types one line of them (C8.19), and `paste`
+# in its place pastes a whole message (`paste_argv`; CC-235); the socket as REMOTE_STEP takes it. The
 # words are no argument of ssh's and no word of the
 # script's: they stand in a here-document whose delimiter is quoted, which no shell expands, are read from it by
-# `read -r` as they are, and are given to tmux as one quoted argument after `--`. A last `;` is kept from tmux,
+# `cat` as they are, but for the ends of lines after them, and are given to tmux as one quoted argument after `--`.
+# (The here-document is `main`'s standard input and stands in no `$(...)`, where the bash 3.2 of macOS would trip over
+# an odd quote in it.) A last `;` is kept from tmux,
 # which would end its command there (`type_argv`). It prints what REMOTE_STEP prints, the pane's lines after the
-# keys among it. The text's one line is put between REMOTE_TYPE and REMOTE_TYPE_END (`remote_type_stdin`).
+# keys among it. The text is put between REMOTE_TYPE and REMOTE_TYPE_END (`remote_type_stdin`).
 REMOTE_TYPE_MARK = "AGENT_INBOX_TYPED_TEXT"
 REMOTE_TYPE = r"""LC_ALL=C; export LC_ALL
 quote() { tr -d '\000-\011\013-\037' | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/.*/"&",/'; }
@@ -292,13 +309,15 @@ if [ "$1" = -L ]; then
   if [ "${#sock}" -gt 64 ]; then say refused; fi
 fi
 step=$1; name=$2; pane=$3
-if [ "$#" -ne 3 ] || [ "$step" != type ]; then say refused; fi
+case "$step" in type) most=2000 ;; paste) most=16001 ;; *) say refused ;; esac
+if [ "$#" -ne 3 ]; then say refused; fi
 case "$name" in ''|-*|.*|*[!A-Za-z0-9_.+@-]*) say refused ;; esac
 if [ "${#name}" -gt 128 ]; then say refused; fi
 case "$pane" in %*) ;; *) say refused ;; esac
 case "${pane#%}" in ''|*[!0-9]*) say refused ;; esac
 if [ "${#pane}" -gt 10 ]; then say refused; fi
-if [ -z "$text" ] || [ "${#text}" -gt 2000 ]; then say refused; fi
+text=$(cat)
+if [ -z "$text" ] || [ "${#text}" -gt "$most" ]; then say refused; fi
 t=$(command -v tmux 2>/dev/null) || t=''
 if [ -z "$t" ]; then
   for c in /run/current-system/sw/bin/tmux "$HOME/.nix-profile/bin/tmux" /opt/homebrew/bin/tmux \
@@ -309,17 +328,21 @@ fi
 if [ -z "$t" ]; then say no-tmux; fi
 tm() { if [ "$sock" = - ]; then "$t" -u "$@"; else "$t" -L "$sock" -u "$@"; fi; }
 case "$text" in *\;) text="${text%;}\\;" ;; esac
-tm send-keys -l -t "$pane" -- "$text" >/dev/null 2>&1 || say failed
+if [ "$step" = type ]; then
+  tm send-keys -l -t "$pane" -- "$text" >/dev/null 2>&1 || say failed
+else
+  tm set-buffer -b agent-inbox -- "$text" \; paste-buffer -p -d -b agent-inbox -t "$pane" >/dev/null 2>&1 || say failed
+fi
 sleep 0.3
-shown=$(tm display-message -p -t "$pane" '#{pane_in_mode} #{pane_dead} #{pane_id}' \; \
+shown=$(tm display-message -p -t "$pane" '#{pane_in_mode} #{pane_dead} #{pane_id} #{cursor_x}.#{cursor_y}' \; \
   capture-pane -p -t "$pane" 2>/dev/null) || say failed
 printf '{"state":"seen","screen":['
 printf '%s\n' "$shown" | quote
 printf '""]}\n'
 }
-IFS= read -r text <<'AGENT_INBOX_TYPED_TEXT'
+main "$@" <<'AGENT_INBOX_TYPED_TEXT'
 """
-REMOTE_TYPE_END = "\n" + REMOTE_TYPE_MARK + "\nmain \"$@\"\n"
+REMOTE_TYPE_END = "\n" + REMOTE_TYPE_MARK + "\n"
 
 # The answers that an executor of this process is sending, by device and answer id, each with when it began on the
 # monotonic clock: the settle of a cut-off answer passes them over for SENDING_BOUND_S. None outlives the process.
@@ -460,9 +483,43 @@ def type_argv(target: str, text: str, socket: str | None = None) -> list[str]:
     so a text that ends in `;` is given with a backslash before that `;`, and tmux types the text as it was."""
     if PANE_ID.fullmatch(target) is None:
         raise ValueError("no pane that the native executor types into")
-    text = _typeable(text)
-    return tmux_argv(socket, "send-keys", "-l", "-t", target, "--",
-                     text[:-1] + "\\;" if text.endswith(";") else text)
+    return tmux_argv(socket, "send-keys", "-l", "-t", target, "--", _ending(_typeable(text)))
+
+
+def _ending(text: str) -> str:
+    """`text` as the argument that a tmux command ends with, its last `;` kept from tmux (`type_argv`)."""
+    return text[:-1] + "\\;" if text.endswith(";") else text
+
+
+def _pasteable(text: str) -> str:
+    """`text`, where it is a message that this module pastes (CC-235): something, no more than PASTED_MOST bytes, no
+    control character but a line's end and a tab, so that nothing in it can end the paste, and no line of its own
+    that would end the remote's here-document. Else a ValueError."""
+    if not text or len(text.encode("utf-8")) > PASTED_MOST or REMOTE_TYPE_MARK in text.split("\n") \
+            or any(unicodedata.category(char) == "Cc" and char not in "\n\t" for char in text):
+        raise ValueError("no text that the native executor pastes")
+    return text
+
+
+def paste_argv(target: str, text: str, socket: str | None = None) -> list[str]:
+    """The one command that pastes `text`, a message of John's, into the pane `target` (CC-235): it fills a buffer of
+    tmux's with it, pastes that between the marks of a paste (`-p`), so that no line's end in it is an Enter, and
+    deletes the buffer. tmux runs the two parts together, so two pastes at once do not mix."""
+    if PANE_ID.fullmatch(target) is None:
+        raise ValueError("no pane that the native executor pastes into")
+    return tmux_argv(socket, "set-buffer", "-b", "agent-inbox", "--", _ending(_pasteable(text)), ";",
+                     "paste-buffer", "-p", "-d", "-b", "agent-inbox", "-t", target)
+
+
+def enter_argv(target: str, at: str, socket: str | None = None) -> list[str]:
+    """The one command that sends Enter to the pane `target` only while the terminal's cursor stands at `at` (CURSOR),
+    where the look that allowed the Enter saw it, and that else sends nothing and prints `moved` (CC-235). tmux itself
+    compares and sends, so that a dialog drawn since that look, which has moved the cursor, takes no Enter. No word
+    of a text is ever in what tmux expands."""
+    if PANE_ID.fullmatch(target) is None or CURSOR.fullmatch(at) is None:
+        raise ValueError("no Enter that the native executor sends")
+    return tmux_argv(socket, "if-shell", "-F", "-t", target, "#{==:#{cursor_x}.#{cursor_y}," + at + "}",
+                     f"send-keys -t {target} Enter", "display-message -p moved")
 
 
 def wipe_argv(target: str, count: int, socket: str | None = None) -> list[str]:
@@ -473,10 +530,10 @@ def wipe_argv(target: str, count: int, socket: str | None = None) -> list[str]:
     return tmux_argv(socket, "send-keys", "-t", target, *(["BSpace"] * count))
 
 
-def remote_type_stdin(text: str) -> str:
-    """What the remote's type step is given on its standard input: REMOTE_TYPE, the text's one line, and
-    REMOTE_TYPE_END."""
-    return REMOTE_TYPE + _typeable(text) + REMOTE_TYPE_END
+def remote_type_stdin(text: str, step: str = "type") -> str:
+    """What the remote's step `type`, or `paste`, is given on its standard input: REMOTE_TYPE, the text's one line, or
+    the message, and REMOTE_TYPE_END."""
+    return REMOTE_TYPE + (_typeable if step == "type" else _pasteable)(text) + REMOTE_TYPE_END
 
 
 def remote_step_argv(destination: str, step: str, name: str, pane: str, key: str | None = None, *,
@@ -525,7 +582,7 @@ class Terminal:
         pane after it. None for a look that failed, and for one that names none or another. Either is kept as the
         last look (`last`), for the line of a stop (`looked`)."""
         flags = screen[0].split() if screen else []
-        if len(flags) != 3 or PANE_ID.fullmatch(flags[2]) is None or self._pane not in (None, flags[2]):
+        if len(flags) < 3 or PANE_ID.fullmatch(flags[2]) is None or self._pane not in (None, flags[2]):
             self.last = None
             return None
         self._pane, self.last = flags[2], screen
@@ -571,16 +628,23 @@ class Terminal:
     async def type(self, text: str) -> list[str] | None:
         """Type `text`, John's own words, into the pane, and look once the box has had SETTLE_S to draw itself;
         None where either failed, which leaves it unknown whether the text stands there."""
+        return await self._put("type", type_argv, text)
+
+    async def paste(self, text: str) -> list[str] | None:
+        """Paste `text`, a message of John's, into the pane whole (`paste_argv`; CC-235), and look, as `type`."""
+        return await self._put("paste", paste_argv, text)
+
+    async def _put(self, step: str, made: Callable, text: str) -> list[str] | None:
         if self._pane is None:
             return None
         self.typed += len(text)
         if self._destination is not None:
-            argv = remote_step_argv(self._destination, "type", self._name, self._pane, socket=self._socket)
+            argv = remote_step_argv(self._destination, step, self._name, self._pane, socket=self._socket)
             result = await questionlock.dispatch(
-                self._ctx.run(argv, stdin=remote_type_stdin(text), timeout=REMOTE_TIMEOUT_S, max_stdout=SCREEN_MOST),
-                self._finished)
+                self._ctx.run(argv, stdin=remote_type_stdin(text, step), timeout=REMOTE_TIMEOUT_S,
+                              max_stdout=SCREEN_MOST), self._finished)
             return self._seen(self._screen_of(result.data if result.code == 0 and not result.timed_out else None))
-        if await self._local(type_argv(self._pane, text, self._socket)) is None:
+        if await self._local(made(self._pane, text, self._socket)) is None:
             return None
         await asyncio.sleep(SETTLE_S)
         return await self.look()
@@ -607,15 +671,17 @@ class Terminal:
         else:
             await self._local(key_argv(self._pane, "BSpace", self._socket))
 
-    async def enter(self) -> bool:
-        """Send Enter; whether the command that sent it succeeded."""
+    async def enter(self, at: str | None = None) -> bool:
+        """Send Enter; whether the command that sent it succeeded. With `at`, the cursor's place in the look that
+        allowed the Enter (`cursor_of`), it is sent only while the cursor stands there (`enter_argv`; CC-235)."""
         if self._pane is None:
             return False
         if self._destination is not None:
-            result = await self._remote("enter")
+            result = await self._remote("enter", at)
             self._expect()
             return isinstance(result, dict) and result.get("state") == "sent"
-        return await self._local(key_argv(self._pane, "Enter", self._socket)) is not None
+        return await self._local(key_argv(self._pane, "Enter", self._socket) if at is None
+                                 else enter_argv(self._pane, at, self._socket)) == ""
 
     def _expect(self) -> None:
         """Tell the sessions' reader that an Enter was sent into this pane, another host's, whether or not its
@@ -635,13 +701,13 @@ class Terminal:
         command = self._ctx.run_text(argv, timeout=TMUX_TIMEOUT_S, env=development_env(cfg),
                                      **({"quiet": True} if self._quiet else {}))
         result = (await questionlock.dispatch(command, lambda r: r.code == 0 and not r.timed_out)
-                  if "send-keys" in argv else await command)
+                  if _TYPING.intersection(argv) else await command)
         return result.text if result.code == 0 and not result.timed_out and result.text is not None else None
 
     @staticmethod
     def _finished(result):
         return (result.code == 0 and not result.timed_out and isinstance(result.data, dict)
-                and result.data.get("state") in ("sent", "seen"))
+                and result.data.get("state") in ("sent", "seen", "moved"))
 
     async def _remote(self, step: str, key: str | None = None) -> object:
         argv = remote_step_argv(self._destination, step, self._name, self._pane or "-", key, socket=self._socket)
@@ -669,7 +735,7 @@ def unseen(screen: list[str] | None) -> str | None:
     if not screen:
         return "no_terminal"
     flags = screen[0].split()
-    if len(flags) != 3 or flags[1] != "0" or flags[0] not in ("0", "1"):
+    if len(flags) < 3 or flags[1] != "0" or flags[0] not in ("0", "1"):
         return "no_terminal"
     return "scrolled" if flags[0] != "0" else None
 
@@ -746,6 +812,20 @@ def pi_editor(screen: list[str] | None, asked: Asked) -> str | None:
     editor, _ = box_on(screen, pibox.read_editor)
     opening = pibox.squeezed(asked.question or "")[:pibox.OPENING_MOST]
     return editor.text if editor is not None and opening and editor.prompt.startswith(opening) else None
+
+
+def cursor_of(screen: list[str] | None) -> str | None:
+    """Where the terminal's cursor stood at a look, as `Terminal.enter` takes it (CURSOR); None for a look that failed
+    or that does not say."""
+    flags = screen[0].split() if screen else []
+    return flags[3] if len(flags) > 3 and CURSOR.fullmatch(flags[3]) else None
+
+
+def pi_composer(screen: list[str] | None) -> pibox.Composer | None:
+    """Pi's own editor on `screen`, a look's lines, where it takes the keys (`pibox.composer`; CC-235); None where the
+    look shows none, a dialog's among them, and where it cannot be read."""
+    at = cursor_of(screen)
+    return None if at is None else box_on(screen, lambda lines: pibox.composer(lines, int(at.split(".")[1])))[0]
 
 
 # The session's own record.

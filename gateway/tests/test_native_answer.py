@@ -272,7 +272,7 @@ def test_a_tap_chooses_the_option_in_the_box_and_the_sessions_record_confirms_it
 def test_every_tmux_call_is_a_fixed_argv_with_the_sessions_exact_name_and_no_word_of_the_question():
     target = "=agentdeck_x_1:"
     assert target_of("agentdeck_x_1") == target
-    flags = "#{pane_in_mode} #{pane_dead} #{pane_id}"
+    flags = "#{pane_in_mode} #{pane_dead} #{pane_id} #{cursor_x}.#{cursor_y}"
     assert look_argv(target) == ["tmux", "-u", "display-message", "-p", "-t", target, flags, ";", "capture-pane",
                                  "-p", "-t", target]
     assert look_argv("%12")[5] == look_argv("%12")[-1] == "%12"
@@ -986,7 +986,7 @@ def test_the_remote_step_holds_the_name_and_the_key_to_their_forms_whatever_it_i
     assert step("down", "agentdeck_x_1", "%12") == seen and step("up", "agentdeck_x_1", "%12") == seen
 
     def look(target):
-        flags = "#{pane_in_mode} #{pane_dead} #{pane_id}"
+        flags = "#{pane_in_mode} #{pane_dead} #{pane_id} #{cursor_x}.#{cursor_y}"
         return f"-u display-message -p -t {target} {flags} ; capture-pane -p -t {target}"
     assert (tmp_path / "calls").read_text().splitlines() == [
         look("=agentdeck_x_1:"), look("%12"), "-u send-keys -l -t %12 -- 3", look("%12"),
