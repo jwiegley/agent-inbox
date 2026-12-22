@@ -397,6 +397,54 @@ def test_a_review_whose_result_lacks_an_answer_is_uncertain():
     assert nativegoalask.review_outcome(answers[:2], whole, True)[0] == native._UNCERTAIN
 
 
+# An option as a goal's draft words one, longer than the pane is wide, and the review's line of it, which pi-goal-x
+# cuts to the pane's width and ends with an ellipsis (`questionnaire/render.ts`, `add`; CC-237): of the four reviews
+# that hera had submitted by 2026-12-21, each with such a line read `uncertain`, though the result gave every answer.
+LONG = "Keep both stores and make the archive store the only one that is indexed, so that nothing written before the " \
+       "move is lost and the index stays small"
+
+
+def cut(answer, number, width=120):
+    """The review's line of the question `number`, `answer` cut to a pane of `width` columns as the dialog cuts it."""
+    line = f" q{number}: {answer}"
+    return line if len(line) <= width else line[:width - 1] + "\u2026"
+
+
+@pytest.mark.parametrize("shown, said, outcome", [
+    (cut(LONG, 1)[5:], LONG, native._ANSWERED),                                # the answer whose beginning it shows
+    (cut(LONG, 1)[5:], "Remove them", native._UNCERTAIN),                      # another answer
+    (cut(LONG, 1)[5:], LONG[:60], native._UNCERTAIN),                          # one that ends before the cut does
+    (cut("(wrote) " + LONG, 1)[5:], LONG, native._ANSWERED),                   # his own words, cut after their mark
+    (LONG[:40], LONG, native._UNCERTAIN),                                      # an answer shown whole is held whole
+    ("Wait for the index\u2026", "Wait for the index\u2026", native._ANSWERED)])  # and one that ends so itself
+def test_an_answer_that_the_review_cut_to_the_panes_width_is_held_to_what_it_shows(shown, said, outcome):
+    result = f"**Q:** a\nOptions: {LONG} / Remove them\n**A:** {said}\n\n---\n\n**Q:** b\n**A:** Both"
+    assert nativegoalask.review_outcome((shown, "Both"), result, True) == (outcome, None)
+
+
+def test_a_review_with_an_answer_wider_than_the_pane_is_submitted_and_recorded(tmp_path):
+    many = [*MANY[:2], {**MANY[2], "options": ["Keep them", LONG]}]
+    result = MANY_KEYS["many-submit"]["Enter"].replace("Remove them", LONG)
+
+    def drawn(name, size):
+        return [cut(LONG, 3) if line == " q3: Remove them" else line for line in screen(name, size)]
+    ctx, pane, _ = made(tmp_path, quest("q2", *many), dict(MANY_KEYS, **{"many-submit": {"Enter": result}}),
+                        "many-submit", tick=False, screens=drawn)
+    assert ctx.pinative.readings()[SID][0].asked.answers[2].endswith("\u2026")
+
+    async def go():
+        await ctx.engine.tick()
+        for _ in range(200):
+            if pane.keys:
+                break
+            await asyncio.sleep(0.01)
+        await asyncio.gather(*list(ctx.ha_tasks.values()), return_exceptions=True)
+    run(go())
+    stored = get_item(ctx.db, native_id(SID, QUEST_CALL + "q2#4"))
+    assert pane.keys == ["Enter"] and pane.at is None
+    assert (stored["state"], stored["answer"]["receipt"]["state"]) == ("answered", "recorded")
+
+
 # The task list.
 
 @pytest.mark.parametrize("at, choice, keys, said", [
