@@ -22,6 +22,7 @@ from agent_inbox.executors.ownsubmit import APPROVE_OP, approve_only
 from agent_inbox.limits import make_kill_switch
 from agent_inbox.pairing import revoke_device
 from agent_inbox.receipts import GATEWAY_DEVICE, new_receipt
+from agent_inbox.shape import piask
 from agent_inbox.store import get_item, put_item, txn
 from tests.helpers import enrol, events, make_ctx, run, until
 from tests.test_bridge_tap import GOAL_DRAFT, PI, TASK_LIST, bridged, item_id, made, question, shaped, spec_of, tap
@@ -487,12 +488,27 @@ NOT_THE_TASK_LIST = {
     "one option": task_list(lambda s: s["questions"][0]["options"].pop()),
     "typed words allowed": task_list(lambda s: s["questions"][0].update(allowFreeform=True)),
     "a note allowed": task_list(lambda s: s["questions"][0].update(allowComment=True)),
+    "a skip allowed": task_list(lambda s: s["questions"][0].update(allowSkip=True)),
+    "several choices allowed": task_list(lambda s: s["questions"][0].update(allowMultiple=True)),
     "a second question": task_list(lambda s: s["questions"].append(copy.deepcopy(s["questions"][0]))),
+    # The shape whole (CC-233's second round): no heading over it, no description under an option, and every title to
+    # the letter and its case.
+    "a heading": task_list(lambda s: s.update(heading="Review the plan")),
+    "Confirm task list described": task_list(
+        lambda s: s["questions"][0]["options"][0].update(description="Also drops finished tasks")),
+    "Keep current tasks described": task_list(
+        lambda s: s["questions"][0]["options"][1].update(description="Leave the list as it is")),
+    "its question in lower case": task_list(lambda s: s["questions"][0].update(question="review task list")),
+    "an option in another case": task_list(lambda s: s["questions"][0]["options"][0].update(title="Confirm Task List")),
 }
 
 
 @pytest.mark.parametrize("spec", NOT_THE_TASK_LIST.values(), ids=NOT_THE_TASK_LIST.keys())
 def test_a_task_list_in_any_other_shape_is_answered_by_nobody(spec):
+    # By the rule's reading of the specification itself, and by the item that the shaper makes of it: each holds alone,
+    # whatever the other says (the item's option is its title, as the shaper labels it).
+    assert ownsubmit._confirms(TASK_LIST) == ("1", "Confirm task list")
+    assert ownsubmit._confirms(spec) is None
     assert approve_only(shaped(spec)) is None
 
 
@@ -500,10 +516,58 @@ def test_a_task_list_whose_item_does_not_offer_confirm_task_list_as_its_first_op
     # The item's own option, as the shaper keyed it, must be Confirm task list and enabled, whatever the specification
     # says: an item served otherwise is shown as it comes.
     for name, change in (("its first option labelled otherwise", lambda one: one.update(label="Keep current tasks")),
+                         ("its first option labelled in another case", lambda one: one.update(label="Confirm Task List")),
                          ("its first option disabled", lambda one: one.update(enabled=False))):
         item = shaped(TASK_LIST)
         change(item["options"][0])
         assert approve_only(item) is None, name
+
+
+# Every gate of the rule that stands before a confirmation's own titles holds for it as for any question (CC-233's
+# second round): pi-goal-x's goal draft and task list are taken where nothing of these stands, and by nobody where one
+# does; a protected one by the second box alone.
+CONFIRMATIONS = {"task list": TASK_LIST, "goal draft": GOAL_DRAFT}
+GATES = {
+    "an answer on it": lambda item: item.update(answer={"by": "device"}),
+    "returned": lambda item: item["marks"].update(returned=True),
+    "still open": lambda item: item["marks"].update(still_open=True),
+    "needs the pane": lambda item: item["marks"].update(needs_pane="Needs the pane for now"),
+    "sending": lambda item: item.update(state="sending"),
+    "a form's step": lambda item: item.update(form={"step": 1, "steps": 2, "review": False, "questions": None}),
+    "of no question's kind": lambda item: item.update(kind="notice"),
+    "a steward's": lambda item: item["asker"].update(steward="fixture-steward"),
+    "protected": lambda item: item["risk"].update(level="protected", rule="vocab:git push"),
+}
+
+
+@pytest.mark.parametrize("gate", GATES.keys())
+@pytest.mark.parametrize("which", CONFIRMATIONS.keys())
+def test_a_confirmation_is_taken_only_where_every_gate_before_its_titles_holds(which, gate):
+    assert approve_only(shaped(CONFIRMATIONS[which])) == "1"
+    item = shaped(CONFIRMATIONS[which])
+    GATES[gate](item)
+    assert approve_only(item) is None
+    assert approve_only(item, protected=True) == ("1" if gate == "protected" else None)
+
+
+@pytest.mark.parametrize("which", CONFIRMATIONS.keys())
+def test_a_protected_confirmation_stays_his_with_the_first_box_alone_and_is_taken_with_both(tmp_path, monkeypatch, which):
+    # Neither is protected in its one shape today, since no word of the vocabulary stands in its titles: its level here
+    # is the test's own, as the shaper's assessment would make it.
+    monkeypatch.setattr(piask, "assess", lambda **_: {"level": "protected", "rule": "vocab:git push", "context_word": None})
+    owner, spec = CONFIRMATIONS[which]["owner"], CONFIRMATIONS[which]
+    ctx, pane, item = approving(tmp_path / "first", owner, spec)
+    assert (item["state"], item["risk"]["level"], item["answer"], pane.calls, records(ctx, APPROVE_OP)) == (
+        "open", "protected", None, [], [])
+    ctx, pane = bridged(tmp_path / "both", owner, spec)
+    switch(ctx, True)
+    settings.set_auto_approve_protected(ctx.db, True, "7c1e2b9a40d3", ctx.clock.now())
+    tick(ctx)
+    item = get_item(ctx.db, item_id(pane))
+    assert pane.calls == ["describe", "submit"] and pane.submitted == [[{"choices": ["1"]} for _ in spec["questions"]]]
+    assert (item["state"], item["risk"]["level"], item["answer"]["by"], item["answer"]["choice"]) == (
+        "answered", "protected", "policy", "1")
+    assert pane.outcome() == ("replaced" if which == "task list" else "created")
 
 
 def test_a_task_list_whose_question_is_titled_otherwise_comes_to_him_as_it_comes(tmp_path):
