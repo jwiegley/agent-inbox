@@ -14,7 +14,7 @@ import uuid
 
 import pytest
 
-from agent_inbox import questionbridge, settings
+from agent_inbox import questionbridge, questionowners, settings
 from agent_inbox.clock import ts
 from agent_inbox.executors import direct as executor
 from agent_inbox.executors import ownsubmit
@@ -24,7 +24,7 @@ from agent_inbox.pairing import revoke_device
 from agent_inbox.receipts import GATEWAY_DEVICE, new_receipt
 from agent_inbox.store import get_item, put_item, txn
 from tests.helpers import enrol, events, make_ctx, run, until
-from tests.test_bridge_tap import GOAL_DRAFT, PI, bridged, item_id, made, question, shaped, spec_of, tap
+from tests.test_bridge_tap import GOAL_DRAFT, PI, TASK_LIST, bridged, item_id, made, question, shaped, spec_of, tap
 
 pytestmark = pytest.mark.usefixtures("no_waits")
 
@@ -389,8 +389,9 @@ def test_a_devices_tap_is_sent_whatever_the_settings_become_meanwhile(tmp_path, 
 # pi-goal-x's confirmations through the bridge (CC-226; John's J254 of 2026-12-21: "I don't even want to see these
 # questions at all. Auto-accept should always accept "Confirm" and "Enabled" for these types of questions."). This
 # reverses C8.29 for them alone: the goal draft is answered Confirm, its Completion auditor Enabled, by those exact
-# titles, at its level, risky, by the first box; a task list's confirmation only where its question offers an option
-# titled exactly Confirm; the questionnaire never. Any other titles fail closed, and the question is shown.
+# titles, at its level, risky, by the first box; the questionnaire never. Any other titles fail closed, and the question
+# is shown. (A task list's confirmation was taken by an option titled exactly Confirm, which pi-goal-x never offers,
+# until CC-233 took it in its own shape: below.)
 
 def test_auto_approve_answers_a_goal_draft_confirm_and_its_auditor_enabled_through_the_bridge(tmp_path):
     ctx, pane, item = approving(tmp_path, "propose_goal_draft", GOAL_DRAFT)
@@ -436,14 +437,82 @@ def test_a_goal_draft_without_confirm_or_enabled_by_their_exact_titles_is_never_
     assert approve_only(item) is None
 
 
-def test_a_task_lists_confirmation_is_taken_only_by_an_option_titled_exactly_confirm():
-    def tasks(*titles):
-        return shaped(spec_of("set_goal_tasks", question("Replace the goal's task list?", titles), review="{}"))
-    assert approve_only(tasks("Confirm", "Keep current tasks")) == "1"
-    assert approve_only(tasks("Keep current tasks", "Confirm")) == "2"
-    # Its live titles, to which the bridge's owner rules hold it (questionowners.ACTIONS): shown as it comes.
-    assert approve_only(tasks("Confirm task list", "Keep current tasks")) is None
-    assert approve_only(tasks("Confirmed", "Keep current tasks")) is None
+# pi-goal-x's task list's confirmation through the bridge (CC-233; John's J263 of 2026-12-21, his answer "Yes, confirm
+# them too" to: "With Auto-approve on, the gateway answers "Confirm task list" itself and you never see the question,
+# like goal drafts"). Taken in the one shape that pi-goal-x 0.37.1 asks it (extensions/question-owners.js: one
+# question, "Review task list", of "Confirm task list" and "Keep current tasks", nothing beyond one choice; the
+# bridge's owner rules hold its options to those, questionowners.ACTIONS), by Confirm task list, at its level, risky,
+# by the first box; in any other shape by nobody, and it is shown as it comes.
+
+def test_auto_approve_confirms_a_task_list_through_the_bridge_in_its_one_shape(tmp_path):
+    ctx, pane, item = approving(tmp_path, "set_goal_tasks", TASK_LIST)
+    assert pane.calls == ["describe", "submit"] and pane.submitted == [[{"choices": ["1"]}]] and pane.keys == []
+    assert pane.outcome() == "replaced"
+    assert (item["state"], item["stream"], item["risk"]["level"], item["risk"]["rule"], item["answer"]["by"],
+            item["answer"]["device_id"], item["answer"]["choice"]) == (
+        "answered", None, "risky", "goal-task-list", "policy", None, "1")
+    (accepted,) = records(ctx, APPROVE_OP)
+    assert (accepted["device_id"], accepted["target"], accepted["verdict"]) == (GATEWAY_DEVICE, item["id"], "accepted")
+    assert not settings.auto_approve_protected_on(ctx.db)  # risky: Auto-approve's first box alone took it
+    assert approve_only(shaped(TASK_LIST)) == "1"
+    # The rule's titles are the owner rules' to the letter; were either changed, this case asks why.
+    assert [ownsubmit.TASKS_ASK, list(ownsubmit.TASKS)] == [TASK_LIST["questions"][0]["question"],
+                                                            questionowners.ACTIONS["set_goal_tasks"][0]]
+
+
+def test_while_auto_approve_is_off_a_task_list_is_his_one_tap_poll(tmp_path):
+    ctx, pane, item = approving(tmp_path, "set_goal_tasks", TASK_LIST, on=False)
+    assert (item["state"], item["stream"], item["answer"], pane.calls, records(ctx, APPROVE_OP)) == (
+        "open", "blocking", None, [], [])
+    assert [(one["key"], one["label"], one["enabled"]) for one in item["options"]] == [
+        ("1", "Confirm task list", True), ("2", "Keep current tasks", True)]
+    assert tap(ctx, item, "2")[1]["settled"]["state"] == "recorded"  # his own tap answers it, as his
+    assert pane.submitted == [[{"choices": ["2"]}]] and pane.outcome() == "kept"
+
+
+def task_list(change):
+    """The live task list's confirmation with `change` made to a copy of it."""
+    spec = copy.deepcopy(TASK_LIST)
+    change(spec)
+    return spec
+
+
+NOT_THE_TASK_LIST = {
+    "its question titled otherwise": task_list(lambda s: s["questions"][0].update(question="Replace the task list?")),
+    "Confirm task list titled otherwise": task_list(lambda s: s["questions"][0]["options"][0].update(title="Confirm tasks")),
+    "Confirm task list titled Confirm": task_list(lambda s: s["questions"][0]["options"][0].update(title="Confirm")),
+    "Keep current tasks titled otherwise": task_list(lambda s: s["questions"][0]["options"][1].update(title="Keep tasks")),
+    "its options the other way round": task_list(lambda s: s["questions"][0]["options"].reverse()),
+    "an extra option": task_list(lambda s: s["questions"][0]["options"].append({"title": "Edit the tasks"})),
+    "one option": task_list(lambda s: s["questions"][0]["options"].pop()),
+    "typed words allowed": task_list(lambda s: s["questions"][0].update(allowFreeform=True)),
+    "a note allowed": task_list(lambda s: s["questions"][0].update(allowComment=True)),
+    "a second question": task_list(lambda s: s["questions"].append(copy.deepcopy(s["questions"][0]))),
+}
+
+
+@pytest.mark.parametrize("spec", NOT_THE_TASK_LIST.values(), ids=NOT_THE_TASK_LIST.keys())
+def test_a_task_list_in_any_other_shape_is_answered_by_nobody(spec):
+    assert approve_only(shaped(spec)) is None
+
+
+def test_a_task_list_whose_item_does_not_offer_confirm_task_list_as_its_first_option_is_answered_by_nobody():
+    # The item's own option, as the shaper keyed it, must be Confirm task list and enabled, whatever the specification
+    # says: an item served otherwise is shown as it comes.
+    for name, change in (("its first option labelled otherwise", lambda one: one.update(label="Keep current tasks")),
+                         ("its first option disabled", lambda one: one.update(enabled=False))):
+        item = shaped(TASK_LIST)
+        change(item["options"][0])
+        assert approve_only(item) is None, name
+
+
+def test_a_task_list_whose_question_is_titled_otherwise_comes_to_him_as_it_comes(tmp_path):
+    # Of the shapes above, the one that the bridge's owner rules still let through, which hold the options alone
+    # (questionowners.agrees): the gateway takes nothing, and it is his one-tap poll.
+    ctx, pane, item = approving(tmp_path, "set_goal_tasks", NOT_THE_TASK_LIST["its question titled otherwise"])
+    assert (item["state"], item["stream"], item["answer"], pane.calls, records(ctx, APPROVE_OP)) == (
+        "open", "blocking", None, [], [])
+    assert [one["label"] for one in item["options"]] == ["Confirm task list", "Keep current tasks"]
 
 
 def test_a_goal_questionnaire_is_never_taken_whatever_its_titles(tmp_path):
