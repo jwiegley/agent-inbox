@@ -1107,11 +1107,14 @@ export class ItemScreenModel {
   }
 
   // Cancel, under the box of his words or the note's editor (CC-226, its second round): the answer bar comes back in
-  // their place, its options and every control after them, and nothing is sent; the box's words go with it. False,
-  // and nothing changes, where neither stands.
+  // their place, its options and every control after them, and nothing is sent; the box's words go with it. The bar
+  // comes under the finger that pressed, as the sheet of every option does (`moreOptions`), so the wait begins anew:
+  // the second tap of a double tap on Cancel answers nothing (its third round). False, and nothing changes, where
+  // neither stands.
   cancelOpened(): boolean {
     if (this.#closed || this.view.get().opened === null) return false;
     this.#opened = null;
+    this.#changedAt = this.#deps.now();
     this.refresh();
     return true;
   }

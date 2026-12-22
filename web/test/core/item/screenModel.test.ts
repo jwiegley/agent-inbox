@@ -3780,29 +3780,37 @@ describe("the item screen's model: a question of the bridge of one choice that a
     m.close(); await settle();
   });
 
-  // Cancel (the second round of CC-226): the box goes, the bar comes back with its options and its control, nothing is sent, and the
-  // options answer at a tap as before; the box comes again at a press, empty. Nothing to cancel where no box or editor stands.
-  it("cancelPutsTheAnswerBarBackInTheBoxsPlaceAndSendsNothing", async () => {
+  // Cancel (the second round of CC-226): the box goes, the bar comes back with its options and its control, and nothing is sent; the
+  // box comes again at a press, empty. Nothing to cancel where no box or editor stands. The bar comes under the finger that pressed
+  // Cancel, so it waits for the settle time first, as the sheet of every option does (its third round): the second tap of a double tap
+  // on Cancel, which lands on an option, answers nothing. Once the wait is over the options answer at a tap as before.
+  it("cancelPutsTheAnswerBarBackInTheBoxsPlaceWaitingAndSendsNothing", async () => {
     const m = await opened(BRIDGE_ID);
     expect(m.cancelOpened()).toBe(false);
     expect(m.openCustom()).toBe(true);
+    f.on("POST", BRIDGE_ANSWER, { status: 202, json: { ...ACCEPTED, target: BRIDGE_ID } });
     expect(m.cancelOpened()).toBe(true);
     const v = m.view.get(), bar = v.screen!.bar;
     expect([v.id, v.opened, bar.type, bar.type === "options" && [bar.buttons.map((one) => one.key), bar.custom], v.waits, posts().length])
-      .toEqual([BRIDGE_ID, null, "options", [["1", "2"], true], false, 0]);
+      .toEqual([BRIDGE_ID, null, "options", [["1", "2"], true], true, 0]);
+    // The second tap of a double tap on Cancel, and a key meanwhile, answer nothing while the bar waits.
+    expect([await m.tapOption("2"), await m.key({ type: "choose", index: 1 }), m.openCustom(), posts().length]).toEqual([null, null, false, 0]);
     expect([m.cancelOpened(), await m.sendCustom("Gamma"), posts().length]).toEqual([false, null, 0]);
-    expect([m.openCustom(), m.cancelOpened(), m.view.get().opened]).toEqual([true, true, null]);
-    f.on("POST", BRIDGE_ANSWER, { status: 202, json: { ...ACCEPTED, target: BRIDGE_ID } });
+    await clock.advance(SETTLE_MS);
+    expect(m.view.get().waits).toBe(false);
+    expect([m.openCustom(), m.cancelOpened(), m.view.get().opened, m.view.get().waits]).toEqual([true, true, null, true]);
+    await clock.advance(SETTLE_MS);
     expect(await m.tapOption("2")).toEqual({ type: "held", holdId: H });
-    expect([sentBody()["choice"], m.view.get().id]).toEqual(["2", PERMISSION]);
+    expect([sentBody()["choice"], posts().length, m.view.get().id]).toEqual(["2", 1, PERMISSION]);
     m.close(); await settle();
   });
 
   it("cancelPutsTheAnswerBarBackInTheNoteEditorsPlace", async () => {
     await syncedWith({ allowComment: true });
     const m = await opened(BRIDGE_ID);
-    expect([m.openEditor(), m.view.get().opened, m.cancelOpened(), m.view.get().opened, m.view.get().screen!.bar.type, posts().length])
-      .toEqual([true, "note", true, null, "options", 0]);
+    expect([m.openEditor(), m.view.get().opened, m.cancelOpened(), m.view.get().opened, m.view.get().screen!.bar.type, m.view.get().waits, posts().length])
+      .toEqual([true, "note", true, null, "options", true, 0]);
+    expect([await m.tapOption("1"), posts().length]).toEqual([null, 0]);
     m.close(); await settle();
   });
 
