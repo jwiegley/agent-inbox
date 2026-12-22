@@ -585,7 +585,8 @@ async def _own_way(ctx: Context, send_id: str, attempt: _Send, text: str, flight
     In this order, each a refusal with nothing typed: the session's own question is open, by the reading that the
     gateway keeps of a Pi or a Claude session (`menu`: text typed then would go into the question's box; but not
     for a call that pi-warden held, `readers.wardenheld`, which opens no box and waits for a message); a Pi
-    session is working (`working`); a writer of the discussion route stands before the send (`_other_writer`); a
+    session is working (`working`), as its listing says, unless the send is of SUGGESTED_OP, whose own look under
+    the lock read the turn over (CC-234); a writer of the discussion route stands before the send (`_other_writer`); a
     Pi session is in the middle of a call by its own record, read afresh here under the session's lock
     (`working`; `_mid_call`), whatever agent-deck lists it as and whatever the reader last kept of it; the
     session keeps no record that the gateway reads and its last response cannot be read (`session_changed`),
@@ -616,7 +617,10 @@ async def _own_way(ctx: Context, send_id: str, attempt: _Send, text: str, flight
     # The one rule by which the session's chat says so beforehand (`asking`, `under_question`; CC-170)
     if asking(None if ctx.pinative is None else ctx.pinative.readings(), current.id) is True:
         return _settle(ctx, send_id, attempt, "refused", "menu", ctx.clock.now())
-    if current.tool == "pi" and current.status == "running":
+    if current.tool == "pi" and current.status == "running" and attempt.op != SUGGESTED_OP:
+        # but not an answer to a message's suggested replies, nor the goal's resume after one (CC-234): their own
+        # look has just read under this lock that the turn is over, which a listing may say later, and `_mid_call`
+        # still guards below
         return _settle(ctx, send_id, attempt, "refused", "working", ctx.clock.now())
     writer = await _other_writer(ctx, attempt.session_id)
     if writer is not None:
@@ -1036,8 +1040,8 @@ def _mid_call(read: "tuple[Reading, list] | None") -> bool:
     (`readers.pinative.DRAFT_UNREAD`: its dialog may stand, and an Enter after typed text would take the row
     it points at); or one of the session's own questions is pending by the record, which is a call with no
     result too. A call that pi-warden held and the agent then asked about is none: it has its result, and the
-    session is at its prompt; and so is a message that tells the user what to send (AT_PROMPT). A record that could not be read at all, and one whose newest lines could not be
-    judged, show no call."""
+    session is at its prompt; and so is a message that tells the user what to send (AT_PROMPT). A record that could
+    not be read at all, and one whose newest lines could not be judged, show no call."""
     if read is None:
         return False
     reading = read[0]
@@ -1646,17 +1650,14 @@ def _divider_at(ctx: Context, attempt: _Send) -> str | None:
 
 # John's message by the conductor route (C3.4, C2.2, C11.4): the executor of the chat's `conductor` route.
 
-async def send_message(ctx: Context, chat: dict, message: dict, *, own_write: bool = False,
-                       before: Callable[[Session], Awaitable[str | None]] | None = None) -> dict | None:
+async def send_message(ctx: Context, chat: dict, message: dict, *, own_write: bool = False) -> dict | None:
     """Send John's `message`, `sending` as its applier left it, to the session of `chat`, any session that the catalog
     lists, on the host and for the conductor, if any, that the chat names (`send`), and return the message's delivery
     as the send left it (`delivery_of`), None for a message no longer stored. The send writes it, with its outcome, on
     the message while that is still `sending` and on its row of `answers`, unless that row is a held Chat's
     (`_johns_outcome`). `own_write` marks the send as following the gateway's own write into the session, a No, then
-    chat's whose text R8 did not type, so that its reply is never `after_other_input` (C3.3). `before` is the
-    caller's own look at the session under its lock, as `send` takes it: a message that waited for its session's
-    turn to end looks again there (`executors.turnwait`; CC-234)."""
-    return await _send_johns(ctx, chat, message, "message", own_write=own_write, before=before)
+    chat's whose text R8 did not type, so that its reply is never `after_other_input` (C3.3)."""
+    return await _send_johns(ctx, chat, message, "message", own_write=own_write)
 
 
 async def send_again(ctx: Context, chat: dict, message: dict) -> dict | None:
@@ -1672,8 +1673,7 @@ async def send_again(ctx: Context, chat: dict, message: dict) -> dict | None:
     return await _send_johns(ctx, chat, message, "resend")
 
 
-async def _send_johns(ctx: Context, chat: dict, message: dict, op: str, *, own_write: bool = False,
-                      before: Callable[[Session], Awaitable[str | None]] | None = None) -> dict | None:
+async def _send_johns(ctx: Context, chat: dict, message: dict, op: str, *, own_write: bool = False) -> dict | None:
     """John's `message` sent once for his write `op`, `message` or `resend`, into the session of `chat` on the host and
     for the conductor, if any, that the chat names, under the hold that its row of `answers` names, and its delivery as
     the send left it, None for a message no longer stored. The send is the message's writer's, the pseudo device's for a
@@ -1685,7 +1685,7 @@ async def _send_johns(ctx: Context, chat: dict, message: dict, op: str, *, own_w
     conductor = (asker["conductor"] or None) if asker["host"] == HERA else None
     await _send(ctx, chat["chat"]["session_id"], message["text"], chat_id=chat["id"], op=op, item_id=None,
                 message_id=message["message_id"], device_id=writer_of(message), hold_id=_hold_of(ctx.db, message),
-                conductor=conductor, host=asker["host"], own_write=own_write, before=before)
+                conductor=conductor, host=asker["host"], own_write=own_write)
     stored = stored_message(ctx.db, turn_key(event_of(ctx.db, message)))
     return None if stored is None else stored["delivery"]
 

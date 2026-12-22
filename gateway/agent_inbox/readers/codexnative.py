@@ -113,6 +113,10 @@ _OWN = re.compile(rb'"type"\s*:\s*"(?:compacted|world_state|session_meta|turn_co
                   rb'retained_context)"')
 _OWN_HEAD = 256
 _CONTEXT = re.compile(rb'"type"\s*:\s*"turn_context"')  # the line that names a turn's directory
+# A message of the user's as Codex writes one typed at its composer: besides its `response_item`, an `event_msg`
+# `item_completed` whose item is a `UserMessage` (the captures of 0.172.0; 0.179.0 alike), which holds his words
+# and no context of the program's (`executors.suggestedsend`; CC-234)
+SAID = re.compile(rb'"type"\s*:\s*"UserMessage"')
 _ID = re.compile(_UUID)  # a Codex thread's id: nothing else is made part of a name that is looked for
 ROLLOUT = re.compile(r"rollout-\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-(" + _UUID + r")\.jsonl")
 
@@ -364,8 +368,8 @@ def _from(file, place: int, size: int) -> tuple[list[bytes], int]:
 def read_record(path: Path, listed: os.stat_result) -> tuple[Reading, list[bytes]]:
     """The reading of the record at `path`, which `listed` is the status of, read now from where its newest
     turn began (`_start`), and the lines that it was judged by which may be a call's or its output's, in which
-    the output of a call is looked for (`result_of`); no lines where nothing was read. For the executor that
-    answers the session's dialog, which reads afresh and keeps nothing."""
+    the output of a call is looked for (`result_of`), or a message of the user's (SAID); no lines where nothing
+    was read. For the executors that answer the session, which read afresh and keep nothing."""
     found = opened(path, listed)
     if isinstance(found, Reading):
         return found, []
@@ -379,7 +383,7 @@ def read_record(path: Path, listed: os.stat_result) -> tuple[Reading, list[bytes
             lines, _ = _from(file, start, size)
     except OSError:
         return unknown("file-unreadable"), []
-    return judge(lines, whole=start == 0), [line for line in lines if SPOKEN.search(line) is not None]
+    return judge(lines, whole=start == 0), [line for line in lines if SPOKEN.search(line) or SAID.search(line)]
 
 
 def _headed(path: Path, listed: os.stat_result) -> str | None:

@@ -36,7 +36,8 @@ every real ask stood in the last 1,900 characters of its message. A suggested re
    ...` and the like are asks.
 5. **`/goal-resume`**: before or after another reply it is dropped, since the gateway resumes the goal itself; alone it
    is the reply; `/goal-resume <words>` is its words. Any other reply that begins with `/` or `!`, a command of the
-   composer's, makes the message none, and so does one that a composer takes as its own (`exit`; _LEAVE).
+   composer's, makes the message none, and so does one that a composer takes as its own (`exit`; _LEAVE), and one
+   that ends in a backslash, after which Pi's Enter breaks the line and sends nothing (measured on a real Pi).
 6. **What is offered**: the replies in their order, each once, REPLIES_MOST at the most: a message that suggests more
    is none, and so is one with a reply longer than REPLY_MOST or that the cleaning of a session's text would change
    (`_cleaned`), since what is typed must be what the poll shows. Such a message stays the session's chat.
@@ -56,6 +57,7 @@ REPLY_MOST = 500  # the characters of one reply at the most, as a typed Reply's 
 TAIL = 4000  # the characters of a message that are read, from its end
 LINE = 1200  # the characters of one line at the most: a longer one is read as an empty one
 RESUME = "/goal-resume"  # pi-goal-x's command that resumes a goal
+RESUMABLE = ("paused", "blocked")  # the states of a goal that it resumes (`readers.goalstate`)
 COMMANDS = ("/", "!")  # what begins a line that a session's composer runs as a command
 SEND_OP = "suggested"  # the op of the direct route's send of a reply, or of his own words (`executors.suggestedsend`)
 
@@ -146,7 +148,8 @@ def replies(said: str) -> tuple[str, ...] | None:
 def _typable(text: str) -> bool:
     """Whether `text`, a reply, may be typed as it stands (the module's 5 and 6)."""
     return (bool(text) and len(text) <= REPLY_MOST and "\n" not in text and _cleaned(text) == text
-            and (text == RESUME or not text.startswith(COMMANDS)) and text.lower().strip(".!") not in _LEAVE)
+            and (text == RESUME or not text.startswith(COMMANDS)) and not text.endswith("\\")
+            and text.lower().strip(".!") not in _LEAVE)
 
 
 def _cleaned(text: str) -> str:

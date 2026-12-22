@@ -162,11 +162,6 @@ def test_receipts_are_c11_2():
 
 QUEUED_CELL = ("`sent`, conductor route, `queued` (a working Claude session took it into its composer's queue, "
                "C8.6)")
-# CC-234's rows: a message that the gateway keeps until its session's turn ends, sent then or stopped by its own look
-TURN_END_CELL = "`waiting`, `turn-end` (a message that the gateway keeps in John's name until its session's turn ends, CC-234)"
-TAKEN_CELL = ("`sent`, conductor route, `taken` (a command that the gateway sent after a turn's end, whose session's own "
-              "record showed it taken, CC-234)")
-STOPPED_CELL = "`refused`, the gateway's own look at a message that waited for its turn's end (CC-234)"
 
 # Which line of which C11.4 row each key of DELIVERY takes: the row's first cell, and the index of the line in
 # its second.
@@ -175,14 +170,12 @@ DELIVERY_LINES = {
     ("waiting", "queue-prior"): ("`waiting`, `queue-prior`", 0),
     ("waiting", "queue-source"): ("`waiting`, `queue-source`", 0),
     ("waiting", "queue-editor"): ("`waiting`, `queue-editor`", 0),
-    ("waiting", "turn-end"): (TURN_END_CELL, 0),                    # a message that waits for its turn's end (CC-234)
     ("not_picked_up", None): ("`not_picked_up`", 0),
     ("sending", None): ("`sending`", 0),
     ("sent", "discussion"): ("`sent`, discussion", 0),
     ("sent", "remote-unproven"): ("`sent`, discussion", 1),
     ("sent", "conductor"): ("`sent`, conductor route", 0),
     ("sent", "conductor-remote-unproven"): ("`sent`, conductor route", 1),
-    ("sent", "taken"): (TAKEN_CELL, 0),
     ("sent", "queued"): (QUEUED_CELL, 0),
     ("sent", "queued-remote-unproven"): (QUEUED_CELL, 1),
     ("held_unsent", None): ("`held_unsent`", 0),
@@ -194,11 +187,6 @@ DELIVERY_LINES = {
     ("held_no_reply", "turn-error-status"): ("`held_no_reply`", 2),
     ("session_stopped", "not-sent"): ("`session_stopped`", 0),
     ("session_stopped", "sent"): ("`session_stopped`", 1),
-    ("refused", "question"): (STOPPED_CELL, 0),
-    ("refused", "went_on"): (STOPPED_CELL, 1),
-    ("refused", "not_paused"): (STOPPED_CELL, 2),
-    ("refused", "stopped"): (STOPPED_CELL, 3),
-    ("refused", "expired"): (STOPPED_CELL, 4),
 }
 
 def test_delivery_lines_are_c11_4():

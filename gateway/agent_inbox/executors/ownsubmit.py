@@ -123,6 +123,16 @@ these types of questions", as CC-226 takes the bridge's), whose executor turns t
 (`executors.nativeselect`). No other dialog read so is taken, whatever its labels, and one whose titles are not
 exact is shown as it comes (`shape.selectdialog.confirms`).
 
+And the poll of a message's suggested replies (CC-234; John's J264 of 2026-12-22: "if I have auto-approve turned
+on, it will get auto-approved as well"; J265), by all of the above but the option lists: its one reply's option
+(`shape.suggestedask.only_reply`), where the message offers exactly one reply, `Stay blocked` after it, and that
+reply approves (it begins, past a `Yes,` or an `I`, with approve, authorize, authorise, allow, permit, proceed, go
+ahead or yes; never `done`, `applied`, `continue`, `ready` or `/goal-resume`, which say that he did something or
+are his to time), at the item's own level, which the replies and the agent's message grade, a protected one under
+the second box alone. And two more of its own, which `take` asks (`_suggested_now`): the message is at most
+FRESH_S old when the gateway takes it, and the reply is not the text that Auto-approve last sent into that session,
+which would be a loop. Two replies or three are his choice, and his own words are never automatic.
+
 The labels are read here and nowhere kept: no record, no log line and no error of this module names a word of
 one, a Positron item's or any other's. The option lists are short on purpose. A question of two that this rule
 does not know is asked of John as it always was, and that is the safe side to err on: the rule approves nothing
@@ -145,7 +155,7 @@ import sqlite3
 from agent_inbox import questionbridge, settings
 from agent_inbox.audit import append_audit, audit_body
 from agent_inbox.canonical import canonical_json, sha256_hex
-from agent_inbox.clock import ts
+from agent_inbox.clock import parse_ts, ts
 from agent_inbox.context import Context
 from agent_inbox.executors import native
 from agent_inbox.ids import new_uuid
@@ -156,6 +166,7 @@ from agent_inbox.readers import claudenative, codexnative, goaldialogs
 from agent_inbox.receipts import GATEWAY_DEVICE, OWN_BY, as_write, holds_answer, new_receipt
 from agent_inbox.shape import selectdialog, suggestedask
 from agent_inbox.store import get_item, meta_get, meta_set, txn
+from agent_inbox.suggested import RESUME, SEND_OP as SUGGESTED_OP
 from agent_inbox.vocab import RECEIPTS, SUBMIT_ANSWERS, GatewayError, line
 
 AUDIT_OP = "own-submit"  # the audit's record of a review that the gateway took to submit by itself
@@ -203,6 +214,7 @@ CONFIRM = "Confirm"
 TASKS_SPEC = frozenset({"owner", "review", "questions"})
 TASKS_ASK = "Review task list"
 TASKS = ("Confirm task list", "Keep current tasks")
+FRESH_S = 3600.0  # the age of a message at the most when Auto-approve takes its suggested reply (CC-234)
 
 
 def _begins(words: tuple[str, ...]) -> re.Pattern[str]:
@@ -350,6 +362,19 @@ def _reading(item: dict) -> str:
     return sha256_hex(canonical_json({"display": display_doc(item), "context": item["context"]}))
 
 
+def _suggested_now(db: sqlite3.Connection, item: dict, now: float) -> bool:
+    """Whether Auto-approve takes `item` now, where it is a message's suggested replies that `approve_only` names (the
+    module's "Which question"): the message no older than FRESH_S, and its reply not the one that Auto-approve last
+    sent into that session, by one look at the session's newest send of SUGGESTED_OP that typed, the goal's resume
+    apart (`executors.goalresume`)."""
+    if now - parse_ts(item["since"]) > FRESH_S:
+        return False
+    last = db.execute("SELECT prompt FROM conductor_sends WHERE session_id = ? AND op = ? AND device_id = ? AND "
+                      "prompt != ? AND state != 'refused' ORDER BY created_at DESC, rowid DESC LIMIT 1",
+                      (item["asker"]["session_id"], SUGGESTED_OP, GATEWAY_DEVICE, RESUME)).fetchone()
+    return last is None or last["prompt"] != suggestedask.reply_of(item, suggestedask.only_reply(item))
+
+
 def _writable(ctx: Context, item: dict, now: float) -> bool:
     """Whether the answer call would take an answer to `item` now, by its switches (12.7's check 3): the kill
     switch, the breaker, the session's pause and its host's reach."""
@@ -377,6 +402,8 @@ def take(ctx: Context, item: dict, now: float) -> dict | None:
     if key is None:
         key, op = approve_only(item, protected=True), APPROVE_OP
         if key is None or not approving(ctx.db, item):
+            return None
+        if suggestedask.is_suggested(item) and not _suggested_now(ctx.db, item, now):
             return None
     try:
         asyncio.get_running_loop()

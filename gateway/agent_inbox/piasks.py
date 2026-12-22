@@ -134,7 +134,7 @@ from agent_inbox.shape.wardendialog import shape_warden_dialog
 from agent_inbox.shape.wardenhold import shape_warden_hold
 from agent_inbox.sources import Snapshot
 from agent_inbox.store import IN_FLIGHT_STATES, get_item, meta_get, meta_set, open_items, txn
-from agent_inbox.suggested import REPLY_CALL, Suggested
+from agent_inbox.suggested import RESUME, RESUMABLE, Suggested
 from agent_inbox.vocab import EDITOR_HOLDS, EDITOR_OPEN
 
 # Settled before it is shown (the module's docstring; John's decision of 2026-12-01, J91). How long a new card or
@@ -474,20 +474,27 @@ class NativeAsks:
     def _suggestion(self, session_id: object, reading: Reading) -> str | None:
         """What a reading that shows the replies of the session's newest message (`suggested.Suggested`; CC-234)
         makes. INERT, no poll at all: where a question that the agent declared (`ask:`) stands, in the stream or
-        with his answer on its way, or closed after the message was written, having taken its place; and where the
-        store holds no item of it and the message was older than FRESH_S when it was first seen, its chat staying as
-        it is. ACTED where its item was closed by his act, answered (Stay blocked among his answers) or marked read
-        (Not a question among those): the message's ask is over, no poll comes back for it, Mark read's return
-        neither (`_native_held`), and no chat row (`_acted_on`). STANDS otherwise. None for any other reading. A
-        newer message makes its own."""
+        with his answer on its way, or closed after the message was written, having taken its place; where the
+        message's one reply is `/goal-resume` and the session's goal, as the reader keeps it, is neither paused nor
+        blocked; where its session was seen halted since (`_over`), as any call's; and where the store holds no item
+        of it and the message was older than FRESH_S when it was first seen, its chat staying as it is. ACTED where
+        its item was closed by his act, answered (Stay blocked among his answers) or marked read (Not a question
+        among those): the message's ask is over, no poll comes back for it, Mark read's return neither
+        (`_native_held`), and no chat row (`_acted_on`). STANDS otherwise. None for any other reading. A newer
+        message makes its own."""
         if not isinstance(reading.asked, Suggested):
             return None
+        item_id, reader = native_id(session_id, reading.asked.call_id), self.ctx.pinative
+        resume_only = reading.asked.replies == (RESUME,)
+        goal = reader.goals().get(session_id) if resume_only and hasattr(reader, "goals") else None
+        if self._over(item_id) or (resume_only and getattr(goal, "state", None) not in RESUMABLE):
+            return INERT
         db, now, asked = self.ctx.db, self.ctx.clock.now(), reading.asked.asked_at
         if db.execute("SELECT 1 FROM items WHERE session_id = ? AND id >= 'ask:' AND id < 'ask;' AND (stream IS NOT "
                       "NULL OR state IN (SELECT value FROM json_each(?)) OR closed_at >= ?) LIMIT 1",
                       (session_id, json.dumps(IN_FLIGHT_STATES), now if asked is None else asked)).fetchone():
             return INERT
-        stored = get_item(db, native_id(session_id, reading.asked.call_id))
+        stored = get_item(db, item_id)
         if stored is None:
             return INERT if asked is not None and now - asked > FRESH_S else STANDS
         return ACTED if stored["stream"] is None and stored["state"] in ("answered", "marked_read") else STANDS
@@ -565,9 +572,8 @@ class NativeAsks:
         found = [self._last_call[session_id] for session_id in stopped if session_id in self._last_call]
         rows = self.ctx.db.execute(
             "SELECT id FROM items WHERE session_id IN (SELECT value FROM json_each(?)) AND id >= 'page:' AND "
-            "id < 'page;' AND json_extract(data, '$.native.tool_use_id') IS NOT NULL AND "
-            "json_extract(data, '$.native.tool_use_id') NOT LIKE ? ORDER BY seq",
-            (json.dumps(stopped), REPLY_CALL + "%")).fetchall()  # a message outlives its process (CC-234)
+            "id < 'page;' AND json_extract(data, '$.native.tool_use_id') IS NOT NULL ORDER BY seq",
+            (json.dumps(stopped),)).fetchall()
         new = [item_id for item_id in dict.fromkeys([*found, *(row["id"] for row in rows)]) if not self._over(item_id)]
         if not new:
             return
@@ -593,7 +599,7 @@ class NativeAsks:
         or marked read, stays as it is."""
         self._note_halted(snap)
         for session_id, (reading, _) in self._native.items():
-            if reading.state == "pending" and not isinstance(reading.asked, Suggested):
+            if reading.state == "pending":
                 self._last_call[session_id] = native_id(session_id, reading.asked.call_id)
         items = open_items(self.ctx.db)
         cards = _cards(items)

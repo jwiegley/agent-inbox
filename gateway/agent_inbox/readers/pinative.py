@@ -266,6 +266,14 @@ class Reading:
     # (`readers.codexnative.Turn.where`), None where the lines read hold none. No part of what a reading is
     # compared by.
     where: str | None = dataclasses.field(default=None, compare=False)
+    # A Pi record's alone (`_Last`), for the step that resumes a goal after a reply (`executors.goalresume`): the
+    # text of the newest message of the user's among the lines read, None where they hold none; the time of the
+    # newest message of all where it is the assistant's that ended its turn by itself (`stop`), else None; and the
+    # id of the newest continuation event of pi-goal-x's (`readers.goalstate.EVENT`), the one proof that a
+    # `/goal-resume` was taken. No part of what a reading is compared by.
+    said: str | None = dataclasses.field(default=None, compare=False)
+    ended: float | None = dataclasses.field(default=None, compare=False)
+    event: str | None = dataclasses.field(default=None, compare=False)
 
 
 NONE = Reading("none")
@@ -411,7 +419,8 @@ def judge(lines: list[bytes] | list[str], *, whole: bool, earlier: Sequence[byte
         if entry is not None and entry.get("type") == "custom" and entry.get("customType") == GOAL_ENTRY \
                 and line not in within:
             draft, drafted = _draft(entry.get("data")), True
-    reading = _judged(lines, whole, (goal, own), draft, drafted)
+    last = _Last()
+    reading = _judged(lines, whole, (goal, own, last), draft, drafted)
     if (reading.state == "pending" or reading.waiting) and any(
             "agent-inbox." in line if isinstance(line, str) else b"agent-inbox." in line for line in lines):
         from agent_inbox import questionbridge
@@ -421,7 +430,31 @@ def judge(lines: list[bytes] | list[str], *, whole: bool, earlier: Sequence[byte
     if _reviews(reading):
         reading = dataclasses.replace(reading, tasks=own.tasks())
     told = goal.told()
+    reading = dataclasses.replace(reading, said=last.said, ended=last.ended, event=last.event)
     return reading if told is None else dataclasses.replace(reading, goal=told.goal, told=told)
+
+
+class _Last:
+    """What a record's lines say last of its conversation and its goal's going on (`Reading.said`, `Reading.ended`,
+    `Reading.event`), told each line's object as the goal's trackers are (`_tell`): a line that could not be read
+    leaves nothing of the conversation known."""
+
+    def __init__(self) -> None:
+        self.said: str | None = None
+        self.ended: float | None = None
+        self.event: str | None = None
+
+    def note(self, entry: dict | None) -> None:
+        message = entry.get("message") if entry is not None and entry.get("type") == "message" else None
+        if entry is None:
+            self.said, self.ended = None, None
+        elif isinstance(message, dict) and message.get("role") in ("user", "assistant", "toolResult"):
+            stop = message.get("role") == "assistant" and message.get("stopReason") == "stop"
+            self.ended = (zoned_seconds(entry.get("timestamp")) or 0.0) if stop else None  # no time: long ago
+            self.said = wardenheld._text(message.get("content")) if message.get("role") == "user" else self.said
+        elif entry.get("type") == "custom_message" and entry.get("customType") == goalstate.EVENT \
+                and isinstance(entry.get("id"), str):
+            self.event = entry["id"]
 
 
 def _reviews(reading: Reading) -> bool:
@@ -475,21 +508,24 @@ def _judged(lines: list[bytes] | list[str], whole: bool, told: tuple, draft: tup
     with the first call of the newest assistant's message that is not answered, and whether an earlier call of that
     message has no result yet (`Reading.behind`); else `none`.
 
-    And where no call is pending: where the newest message of all is the assistant's, a turn's end (`stopReason`
-    `stop`) whose text tells the user the words to send (`suggested`; CC-234, John's J264 and J265), `pending`
-    with those replies (`suggested.Suggested`, named by the message's entry's id), unless pi-goal-x's continuation
-    event, its goal `active`, came after it: the goal goes on by itself, and nobody is asked. Else `pending` with
-    the call that pi-warden held and the agent then asked the user about, its turn ended and no message of the
-    user's since (`readers.wardenheld`): no dialog is open for it, and the answer is the user's next message. So
-    where the message after a hold suggests its replies, J264's own case, the poll takes the hold's place. A
-    reading of `none` carries the calls of the newest assistant's message that have no result yet
-    (`Reading.waiting`), for the reader that looks at the pane for pi-warden's dialog."""
+    And where no call is pending, `pending` with the call that pi-warden held and the agent then asked the user
+    about, its turn ended and no message of the user's since (`readers.wardenheld`): no dialog is open for it, and
+    the answer is the user's next message, which the hold's Approve takes from the agent's own words where they
+    suggest one (`shape.wardenhold.approve_text`). A reading of `none` carries the calls of the newest assistant's
+    message that have no result yet (`Reading.waiting`), for the reader that looks at the pane for pi-warden's
+    dialog. Else, where the newest message of all is the assistant's, a turn's end (`stopReason` `stop`) whose text
+    tells the user the words to send (`suggested`; CC-234, John's J264 and J265), `pending` with those replies
+    (`suggested.Suggested`, named by the message's entry's id); so too where the newest message is the result of
+    the one call of the assistant's message before it, pi-goal-x's `update_goal`, which left the goal blocked or
+    paused and so ended the turn (`_goal_stopped`). Not where pi-goal-x's continuation event, its goal `active`,
+    came after it: the goal goes on by itself, and nobody is asked."""
     pending: dict[str, Asked | GoalAsked] = {}
     turn = wardenheld.Turn()  # what the entries say of a call that pi-warden held
     known, cause = whole, "no-message"
     drafts: dict[str, tuple] = {}  # by the id of a pending goal call: the draft that was open when it was made
     undrafted: set[str] = set()  # the ids of the pending goal calls that were made with no entry of a draft read
     newest: tuple[dict, dict] | None = None  # the newest `message` entry read, and its message
+    before: tuple[dict, dict] | None = None  # and the one before it
     for line in lines:
         entry = _message(line)
         _tell(told, line, entry)
@@ -505,7 +541,7 @@ def _judged(lines: list[bytes] | list[str], whole: bool, told: tuple, draft: tup
                 undrafted.clear()  # the draft is over, whichever it was; an open one may be the call's own, again
         if entry.get("type") == "custom_message" and entry.get("customType") == goalstate.EVENT \
                 and (entry.get("details") or {}).get("status") == "active":
-            newest = None  # the goal goes on by itself: whatever its newest message asked, nobody is asked now
+            before = newest = None  # the goal goes on by itself: whatever its newest message asked, nobody is asked
         if entry.get("type") != "message":
             continue
         message = entry.get("message")
@@ -514,7 +550,7 @@ def _judged(lines: list[bytes] | list[str], whole: bool, told: tuple, draft: tup
             turn.reset()
             continue
         turn.note(entry, message)
-        newest = (entry, message)
+        before, newest = newest, (entry, message)
         role = message.get("role")
         if role in _ENDS:
             known = True
@@ -540,14 +576,14 @@ def _judged(lines: list[bytes] | list[str], whole: bool, told: tuple, draft: tup
     waiting = turn.waiting()
     if undrafted:  # with its calls: no question is read, and a dialog may stand all the same
         return Reading("unknown", None, DRAFT_UNREAD, waiting=waiting, waiting_at=turn.called_at())
-    replies = None if newest is None else _suggested(*newest)
-    if replies is not None:  # the turn ended in a message that tells the user what to send (CC-234)
-        return Reading("pending", replies)
     held = turn.held()
     if held is not None:
         return Reading("pending", held)
     if waiting:
         return Reading("none", waiting=waiting, waiting_at=turn.called_at())
+    replies = None if newest is None else _suggested(*newest) or _goal_stopped(before, newest[1])
+    if replies is not None:  # the turn ended in a message that tells the user what to send (CC-234)
+        return Reading("pending", replies)
     # A turn's end over results whose calls these lines do not hold: one of them may be a held call's
     return Reading("none", short=True) if not whole and turn.orphaned() else NONE
 
@@ -555,10 +591,11 @@ def _judged(lines: list[bytes] | list[str], whole: bool, told: tuple, draft: tup
 _ANY_DRAFT = ("goal", "", None)  # a draft that stands for one not read, to ask which calls would open a dialog
 
 
-def _suggested(entry: dict, message: dict) -> suggested.Suggested | None:
+def _suggested(entry: dict, message: dict, ended: bool = False) -> suggested.Suggested | None:
     """The replies that `message`, the message of the record's entry `entry`, tells the user to send, where it is the
-    assistant's and ended its turn by itself (`stopReason` `stop`); None for any other (`suggested.suggestion`)."""
-    if message.get("role") != "assistant" or message.get("stopReason") != "stop":
+    assistant's and ended its turn by itself (`stopReason` `stop`), or `ended` says that its turn is over all the
+    same (`_goal_stopped`); None for any other (`suggested.suggestion`)."""
+    if message.get("role") != "assistant" or (message.get("stopReason") != "stop" and not ended):
         return None
     at = entry.get("timestamp")
     content = message.get("content")
@@ -567,6 +604,21 @@ def _suggested(entry: dict, message: dict) -> suggested.Suggested | None:
         block["text"] for block in content if isinstance(block, dict) and block.get("type") == "text"
         and isinstance(block.get("text"), str)) if isinstance(content, list) else ""
     return suggested.suggestion(entry.get("id"), zoned_seconds(at) if isinstance(at, str) else None, said, "pi")
+
+
+def _goal_stopped(before: tuple[dict, dict] | None, result: dict) -> suggested.Suggested | None:
+    """`_suggested` of the message `before`, where `result`, the record's newest, is the result of its one call,
+    pi-goal-x's `update_goal`, that left the goal blocked or paused: that result ends the turn (`terminate`), and the
+    message's text is the agent's last word."""
+    details = result.get("details")
+    goal = details.get("goal") if isinstance(details, dict) else None
+    if before is None or result.get("toolName") != "update_goal" or not isinstance(goal, dict) \
+            or goal.get("status") not in ("blocked", "paused") or result.get("role") != "toolResult":
+        return None
+    content = before[1].get("content")
+    calls = [block.get("id") for block in content if isinstance(block, dict) and block.get("type") == "toolCall"] \
+        if isinstance(content, list) else []
+    return _suggested(*before, ended=True) if calls == [result.get("toolCallId")] else None
 
 
 def _draft(data: object) -> tuple | None:

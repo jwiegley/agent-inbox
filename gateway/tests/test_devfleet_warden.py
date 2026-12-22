@@ -8,6 +8,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -395,14 +396,16 @@ def suggested_kinds(cfg):
 def test_the_development_gateway_sends_the_reply_and_then_goal_resume_after_its_turn(fleet_up, tmp_path,
                                                                                     monkeypatch):
     import asyncio
-    from agent_inbox.executors import turnwait
+    from agent_inbox.executors import goalresume
     from agent_inbox.shape.suggestedask import is_suggested
     from agent_inbox.suggested import Suggested
-    monkeypatch.setattr(turnwait, "RESUME_EVERY_S", 0.2)
+    monkeypatch.setattr(goalresume, "EVERY_S", 0.2)
+    monkeypatch.setattr(goalresume, "SETTLE_S", 1.0)  # the fixture's turn ends by the wall clock: a second will do
     cfg = fleet_up
     wardenfleet.hold(cfg, suggest=True)
     assert row_of(cfg)["status"] == "waiting"
     ctx, session = gateway_over(cfg, tmp_path, monkeypatch)
+    ctx.clock.t = ctx.sources.now = time.time()  # the fixture's record is written by the wall clock
     ctx.switches.pause_path("conductor", "router_drift", ctx.clock.now())   # as with no approved copy: the own way
     tick(ctx)
     asked = ctx.pinative.readings()[session.id][0].asked
@@ -418,16 +421,16 @@ def test_the_development_gateway_sends_the_reply_and_then_goal_resume_after_its_
     async def rounds():
         for _ in range(60):  # the reply's turn runs TURN_S; each round reads the record and tries what waits
             await ctx.pinative.refresh_local()
-            ctx.sources.now = ctx.clock.now()
+            ctx.clock.t = ctx.sources.now = time.time()
             await ctx.engine.tick()
-            await asyncio.gather(*list(turnwait._TASKS.values()))
+            await asyncio.gather(*list(goalresume._TASKS.values()))
             if ("resumed", "active") in suggested_kinds(cfg):
                 return
             await asyncio.sleep(0.25)
     run(rounds())
     assert suggested_kinds(cfg) == [("user", wardenpanes.SUGGESTED), ("assistant", wardenpanes.TURN_DONE),
                                     ("resumed", "active")]
-    assert get_item(ctx.db, item["id"])["reason"]["text"].endswith("; then /goal-resume")
+    assert get_item(ctx.db, item["id"])["reason"]["text"].startswith("Answered 1")  # success says nothing more
 
 
 def test_stay_blocked_on_the_fleets_request_sends_nothing(fleet_up, tmp_path, monkeypatch):

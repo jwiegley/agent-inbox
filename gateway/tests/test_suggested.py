@@ -1,10 +1,13 @@
 """CC-234 (John's J264 and J265): the recognizer of a reply that an agent tells John to send word for word, and the
 three readers that hand it a session's newest message (`agent_inbox.suggested`). Every text here is a written one,
 shaped as his agents' messages were on hera's records, and none is copied from a record."""
+import json
+
 import pytest
 
 from agent_inbox import suggested
 from agent_inbox.clock import zoned_seconds
+from agent_inbox.executors import suggestedsend
 from agent_inbox.readers import claudenative, codexnative
 from agent_inbox.suggested import LINE, REPLY_CALL, REPLY_MOST, RESUME, TAIL, Suggested, replies
 from tests import codexrecords
@@ -143,6 +146,7 @@ def test_j264s_request_and_j265s_example_are_one_reply_each():
     "Please reply:\n\n> !git push --force",
     "Please reply: \"Approve the \x07push\"",  # what the cleaning of a session's text would change
     "Please reply:\n\n> " + "a" * (REPLY_MOST + 1),
+    "Please reply:\n\n> Approve the path C:\\",  # Enter after a backslash breaks the line in Pi, and sends nothing
 ])
 def test_a_reply_that_may_not_be_typed_as_it_stands_makes_the_message_none(said):
     assert replies(said) is None
@@ -211,15 +215,50 @@ def test_a_pi_goal_that_goes_on_by_itself_after_the_message_asks_nobody():
     assert pi.judged(pi.header(), asking, goal_event("paused")).state == "pending"
 
 
-def test_the_message_after_a_hold_that_suggests_its_reply_is_read_in_the_holds_place():
+def goal_call(text, status="blocked", *more):
+    """The assistant's message that says `text` and calls pi-goal-x's `update_goal` (and the calls `more`), and that
+    call's result, the goal left `status`."""
+    asking = pi.entry({"role": "assistant", "content": [{"type": "text", "text": text}, {
+        "type": "toolCall", "id": "g1", "name": "update_goal", "arguments": {"status": status}}, *more],
+        "stopReason": "toolUse", "model": "m", "provider": "p"})
+    result = pi.entry({"role": "toolResult", "toolCallId": "g1", "toolName": "update_goal", "isError": False,
+                       "content": [{"type": "text", "text": "Goal updated."}],
+                       "details": {"version": 3, "goal": {"id": "goal1", "status": status}}})
+    return asking, result
+
+
+@pytest.mark.parametrize("status", ["blocked", "paused"])
+def test_a_request_beside_the_goals_own_call_that_ended_the_turn_is_read(status):
+    asking, result = goal_call(VENDOR_HASH, status)
+    reading = pi.judged(pi.header(), pi.user("Go on."), asking, result)
+    assert reading.asked == Suggested(REPLY_CALL + asking["id"], zoned_seconds(pi.AT), VENDOR_HASH, (VENDOR_REPLY,),
+                                      "pi")
+    lines = pi.lines(pi.header(), asking, result, pi.user(VENDOR_REPLY))
+    assert suggestedsend.followed(lines, "pi", asking["id"]) == VENDOR_REPLY  # its call's result is none of his
+
+
+def test_a_goal_call_that_left_the_goal_active_or_had_another_beside_it_ends_no_turn():
+    assert pi.judged(pi.header(), *goal_call(VENDOR_HASH, "active")).state == "none"
+    other = {"type": "toolCall", "id": "c2", "name": "bash", "arguments": {"command": "ls"}}
+    asking, result = goal_call(VENDOR_HASH, "blocked", other)
+    assert pi.judged(pi.header(), asking, result).state == "none"
+    assert pi.judged(pi.header(), asking, hold_ran("c2"), result).state == "none"
+    assert pi.judged(pi.header(), *goal_call(VENDOR_HASH), pi.user("Hm.")).state == "none"
+    assert pi.judged(pi.header(), *goal_call(VENDOR_HASH), goal_event()).state == "none"
+
+
+def hold_ran(call_id):
+    from tests import test_warden_reading as hold
+    return hold.ran(call_id)
+
+
+def test_a_hold_whose_agent_suggests_its_reply_is_read_as_the_hold_still():
     from tests import test_warden_reading as hold
     entries = [pi.header(), pi.user("Clean the scratch."), hold.calls(hold.call()), hold.held()]
-    assert pi.judged(*entries, hold.says()).asked.call_id.startswith("pi-warden-hold:")
     asking = hold.says("pi-warden held the clean. Please reply:\n\n> I approve running `git clean -fd`.")
     reading = pi.judged(*entries, asking)
-    assert reading.asked == Suggested(REPLY_CALL + asking["id"], zoned_seconds(asking["timestamp"]),
-                                      asking["message"]["content"][0]["text"], ("I approve running `git clean -fd`.",),
-                                      "pi")
+    assert reading.asked.call_id.startswith("pi-warden-hold:") and reading.asked.said == asking["message"]["content"][
+        0]["text"]  # whose Approve sends the agent's own reply (`shape.wardenhold.approve_text`)
 
 
 # The Claude reader: the newest turn's text blocks, where it ended by itself.
@@ -276,6 +315,26 @@ def test_a_codex_turn_begun_after_it_or_a_turn_with_no_message_reads_none():
 
 def test_the_readers_types_are_as_their_modules_name_them():
     assert claudenative.Reading is pi.Reading and codexnative.Reading is pi.Reading
+
+
+def typed_codex(text):
+    """The two lines that Codex writes of a message typed at its composer, as the capture of Codex 0.172.0 has them
+    (`fixtures/codex_question.json`, `question/open`): the user's `response_item`, and the `event_msg`
+    `item_completed` of its `UserMessage`, their text `text`. Codex 0.179.0 writes the same (CC-234's probe)."""
+    said, event = (json.loads(line) for line in codexrecords.captured("question/open")[7:9])
+    assert said["payload"]["role"] == "user" and event["payload"]["item"]["type"] == "UserMessage"
+    said["payload"]["content"][0]["text"] = event["payload"]["item"]["content"][0]["text"] = text
+    return [json.dumps(said).encode(), json.dumps(event).encode()]
+
+
+def test_a_codex_reply_is_read_after_the_turn_that_asked_for_it(tmp_path):
+    lines = [codexrecords.meta(), codexrecords.started("turn-7"), completed(J265), codexrecords.started("turn-8"),
+             *typed_codex(J265_REPLY)]
+    assert suggestedsend.followed(lines, "codex", "turn-7") == J265_REPLY
+    assert suggestedsend.followed(lines[:3], "codex", "turn-7") is None
+    path = codexrecords.write(tmp_path, *lines)
+    _, kept = codexnative.read_record(path, path.stat())
+    assert suggestedsend.followed(kept, "codex", "turn-7") == J265_REPLY  # the lines that the executor reads
 
 
 def test_a_codex_session_whose_turn_suggests_replies_is_at_its_prompt_and_takes_a_message():
