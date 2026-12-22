@@ -9,6 +9,11 @@ It is opened in one of two forms, as pi-warden's own two modes:
 - **the dialog** (`hold`): pi-warden's confirm mode. The record's newest message is the assistant's with the
   held call, or with `two` two held calls, and no result; the pane is pi-warden's approval dialog, which the
   gateway answers there by an arrow and Enter (`executors.nativewarden`).
+- **the request** (`hold` with `suggest`; CC-234, John's J264): after pi-warden blocked a call and the goal
+  was paused, the agent's own message that asks for a reply word for word, quoted under `Please reply:`; the
+  pane at its prompt (`wardenpanes.suggest`), whose session runs a turn for what is typed and takes
+  `/goal-resume` as pi-goal-x does. The gateway makes a poll of it and answers it by one message, then
+  `/goal-resume` once that message's turn has ended (`executors.suggestedsend`, `executors.turnwait`).
 - **the hold** (`hold` with `steer`): pi-warden's steer mode. The record holds the call, pi-warden's result that
   held it, and the agent's own question, and the pane is at its prompt with no dialog; the gateway answers it by
   one message into the session (`executors.wardensteer`), which agent-deck's stand-in types into the pane.
@@ -30,6 +35,7 @@ PANES = Path(wardenpanes.__file__).resolve()
 WARDEN = Fixture("dev-warden", "de0e0009-1794100000", "dialog", "", "dev-fleet", None, wardenpanes.REQUEST,
                  wardenpanes.DONE, None)
 DRAWN = {False: "enter select", True: "Shall I?"}  # what the pane shows once its program has drawn, by `steer`
+SUGGEST_DRAWN = "Please reply:"  # and by `suggest`
 
 
 def directory(cfg: Config) -> Path:
@@ -70,7 +76,8 @@ def capture(cfg: Config) -> str:
     return done.stdout
 
 
-def hold(cfg: Config, *, steer: bool = False, two: bool = False, socket: bool = False) -> None:
+def hold(cfg: Config, *, steer: bool = False, two: bool = False, socket: bool = False,
+         suggest: bool = False) -> None:
     """A fresh held call of dev-warden's (the module's docstring): in its dialog, or with `steer` held with no
     dialog and asked about by the agent; with `two`, two held calls of one message, each in its own dialog. The
     session is made where the fleet lists none: its record begun with Pi's header, its row, a Pi session's, at
@@ -86,6 +93,8 @@ def hold(cfg: Config, *, steer: bool = False, two: bool = False, socket: bool = 
     fleet._development(cfg)
     if steer and two:
         raise FleetError("dev-warden holds one call at a time without a dialog: --steer takes no --two")
+    if suggest and (steer or two):
+        raise FleetError("dev-warden's request for a reply takes neither --steer nor --two")
     if fleet._running(cfg) != {fixture.title for fixture in fleet.FLEET}:
         raise FleetError("the fixture fleet is not up: run dev-fleet up first")
     fixture, file = WARDEN, record(cfg)
@@ -112,6 +121,11 @@ def hold(cfg: Config, *, steer: bool = False, two: bool = False, socket: bool = 
               "arguments": {"command": command}} for command in wardenpanes.COMMANDS[:2 if two else 1]]
     entries = [panes.pi_message(now, role="user", content=[{"type": "text", "text": fixture.request}]),
                panes.pi_message(now, role="assistant", content=calls, stopReason="toolUse")]
+    if suggest:  # the call held long ago: the goal paused, and then the agent's request for a reply
+        entries = [panes.pi_message(now, role="user", content=[{"type": "text", "text": fixture.request}]),
+                   wardenpanes.paused_goal(now),
+                   panes.pi_message(now, role="assistant", content=[{"type": "text", "text": wardenpanes.SUGGESTS}],
+                                    stopReason="stop")]
     if steer:
         said = wardenpanes.HELD.format(tool="bash", why=wardenpanes.WHY)
         entries += [panes.pi_message(now, role="toolResult", toolCallId=calls[0]["id"], toolName="bash",
@@ -119,7 +133,7 @@ def hold(cfg: Config, *, steer: bool = False, two: bool = False, socket: bool = 
                     panes.pi_message(now, role="assistant", content=[{"type": "text", "text": wardenpanes.ASKS}],
                                      stopReason="stop")]
     talkback.append(file, entries)
-    status = "waiting" if steer else "running"
+    status = "waiting" if steer or suggest else "running"
     if not listed:
         at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now))
         doc["sessions"].append({"id": fixture.id, "title": fixture.title, "path": str(cfg.state_dir / "fleet"),
@@ -130,7 +144,8 @@ def hold(cfg: Config, *, steer: bool = False, two: bool = False, socket: bool = 
         doc["outputs"][fixture.id] = {"content": fixture.response, "timestamp": at}
         fleet._write_doc(cfg, doc)
     talkback.write_live(cfg.state_dir, fixture.id, status=status)
-    program = [sys.executable, "-u", str(PANES), "hold" if steer else "dialog", str(cfg.state_dir), fixture.title]
+    form = "suggest" if suggest else "hold" if steer else "dialog"
+    program = [sys.executable, "-u", str(PANES), form, str(cfg.state_dir), fixture.title]
     on = server(cfg)
     if runs(cfg):
         began = fleet._tmux(cfg, *on, "respawn-pane", "-k", "-t", fleet._target(fixture), *program)
@@ -139,7 +154,7 @@ def hold(cfg: Config, *, steer: bool = False, two: bool = False, socket: bool = 
     if began.returncode:
         raise FleetError(f"tmux could not start {fixture.title}: {began.stderr.strip() or f'exit {began.returncode}'}")
     deadline = time.monotonic() + fleet.DRAWN_WITHIN_S
-    while DRAWN[steer] not in fleet._pane_text(cfg, fixture, on):
+    while (SUGGEST_DRAWN if suggest else DRAWN[steer]) not in fleet._pane_text(cfg, fixture, on):
         if time.monotonic() >= deadline:
             raise FleetError(f"the pane of {fixture.title} did not draw within {fleet.DRAWN_WITHIN_S:g} s")
         time.sleep(fleet.DRAWN_POLL_S)
