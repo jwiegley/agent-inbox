@@ -356,6 +356,7 @@ Icons are data. `src/ui/icons.ts` holds one table, name to a list of shapes (`pa
 | `inspector` | detail bar | A window with a filled column at its right |
 | `window` | chat bar | A square with an arrow leaving its upper right corner |
 | `key` | key help, this device | A round bow with a notched blade |
+| `flag` | rows, an item's head, a chat's foot, a session's bar (J272, CC-249) | A pennant with a notched end on its staff |
 
 ## 10. Tests
 

@@ -773,6 +773,17 @@ describe("the plan's own cases", () => {
     expect(posts()).toHaveLength(1);
   });
 
+  // Flag on a chat (John's J272), for its session: held as Done for now is, and like it nothing while the bottom's controls wait.
+  it("flagIsAHeldWriteOnTheChatAndNothingInsideTheWait", async () => {
+    f.on("POST", "/v1/items/" + CHAT + "/flag", accepted(H, CHAT, { op: "flag" }));
+    const chat = await open(item("chat-handover"), rawMessagesOf(CHAT));
+    await chat.flag();
+    expect(posts()).toHaveLength(0);
+    await settled();
+    await chat.flag();
+    expect([posts().map((post) => post.path), flow.strip.get()?.text]).toEqual([["/v1/items/" + CHAT + "/flag"], "Flagged \u00B7 " + item("chat-handover").asker.title + " \u00B7 Undo"]);
+  });
+
   // The pre-flight's D31 (g): John's message in its hold is a whole message, placed last, which hera's copy replaces. (That the seen mark
   // ignored it went with the mark, J226.)
   it("johnsMessageInItsHoldIsAWholeMessagePlacedLast", async () => {

@@ -218,6 +218,7 @@ describe("where he sees it (J272)", () => {
 
   it("theToggleGoesThroughTheDetailsOneRecordOfItsWrites", () => {
     const text = readText("src/ui/side/SessionDetail.tsx");
+    expect(text).toContain("const onFlag = !hasFlagToggle(fleet.session(id), signalOf(session.local).value) ? null : (event: MouseEvent, on: boolean): void => {");
     expect(text).toContain("if (open.panels.mayOpen(event.detail)) open.run(() => session.setFlag(id, on));");
   });
 });

@@ -36,7 +36,7 @@
 import type { ComponentChildren, RefObject, VNode } from "preact";
 import { useEffect, useMemo, useRef } from "preact/hooks";
 import * as L from "../../core/lines";
-import { aboveOpenItems, detailDoing, detailHeading, detailRow, footLine, keyTargetOf, LastResponseDrawn, lastResponseView, shownLine } from "../../core/side/detailScreens";
+import { aboveOpenItems, detailDoing, detailHeading, detailRow, footLine, hasFlagToggle, keyTargetOf, LastResponseDrawn, lastResponseView, shownLine } from "../../core/side/detailScreens";
 import type { DetailDoing, LastResponseView } from "../../core/side/detailScreens";
 import { keyChat, keyPane } from "../../core/side/fleetScreen";
 import type { DetailPanel } from "../../core/side/panels";
@@ -200,9 +200,8 @@ export function SessionDetail(props: SessionDetailProps): VNode {
     if (open.panels.mayOpen(event.detail)) open.run(() => openFleetChat(session, chatOf, shownNow, props.push));
   };
 
-  // The flag's toggle (J272), a write of the detail's as a chat's opening is, where hera has the flag and the session is no conductor's.
-  const listed = fleet.session(id), hasFlag = signalOf(session.local).value.flags === true;
-  const onFlag = !hasFlag || listed === null || listed.role !== null || listed.conductor !== null ? null : (event: MouseEvent, on: boolean): void => {
+  // The flag's toggle (J272), a write of the detail's as a chat's opening is.
+  const onFlag = !hasFlagToggle(fleet.session(id), signalOf(session.local).value) ? null : (event: MouseEvent, on: boolean): void => {
     if (open.panels.mayOpen(event.detail)) open.run(() => session.setFlag(id, on));
   };
 

@@ -23,7 +23,7 @@
 // Every character outside ASCII is written as its escape: the middle dot is
 // "\u00B7".
 import { describe, expect, it } from "vitest";
-import { LastResponseDrawn, aboveOpenItems, aboveStewardsControls, detailAskedBy, detailDoing, detailHeading, detailRow, keyTargetOf, lastResponseView, openItemsOf,
+import { LastResponseDrawn, aboveOpenItems, aboveStewardsControls, detailAskedBy, detailDoing, detailHeading, detailRow, hasFlagToggle, keyTargetOf, lastResponseView, openItemsOf,
   paneSessionName, paneSessionOf, paneTitleIsPositron, positronTitled, shownConductor, shownLine, shownSession, stewardShown, titleIsPositron, topicShown }
   from "../../../src/core/side/detailScreens";
 import type { DetailDoing } from "../../../src/core/side/detailScreens";
@@ -40,6 +40,7 @@ import { formatWireTime, parseWireTime } from "../../../src/core/wire/time";
 import type { TestClock } from "../../support/clock";
 import { OFFLINE_LINE, fleetFixture, scriptFleet, tick } from "../../support/fleetFixture";
 import { IDS, detailBody, fleetBody, stewardBody } from "../../support/fleetSamples";
+import { NO_MARKS } from "../../../src/core/stream/local";
 import { T0 } from "../../support/keys";
 import { fixture } from "../../support/node";
 import { refusal } from "../../support/pages";
@@ -926,5 +927,21 @@ describe("the plan's own cases", () => {
     expect([ares, pane, steward, topic].map((side) => positronTitled(true, side, model))).toEqual([true, true, true, true]);
     model.forget();
     expect([ares, pane, steward].map((side) => positronTitled(false, side, model))).toEqual([true, true, true]);
+  });
+});
+
+// The flag's toggle in the bar of a session's own screen (John's J272).
+describe("the toggle of the flag on a session's own screen", () => {
+  it("standsWhereHeraTakesAFlagOnASessionThatIsListedAndNoConductorsNorAStewards", () => {
+    const snapshot = decodeFleetSnapshot(fleetBody("fleet-full")), local = { ...NO_MARKS, flags: true } as const;
+    const ordinary = snapshot.sessions.find((one) => one.id === IDS.andoria)!, conductors = snapshot.sessions.filter((one) => one.role !== null || one.conductor !== null);
+    expect([ordinary.role, ordinary.conductor, conductors.length > 0]).toEqual([null, null, true]);
+    expect(hasFlagToggle(ordinary, local)).toBe(true);
+    // Flagged or not, and whatever it does: the toggle is what takes the flag off.
+    expect(hasFlagToggle({ ...ordinary, flagged_at: "2026-11-07T22:02:00.000Z", status: "stopped" }, local)).toBe(true);
+    // An earlier gateway, a session the fleet does not list, and those whose flag hera refuses.
+    expect([hasFlagToggle(ordinary, NO_MARKS), hasFlagToggle(null, local)]).toEqual([false, false]);
+    for (const one of conductors) expect(hasFlagToggle(one, local), one.title ?? one.id).toBe(false);
+    expect([hasFlagToggle({ ...ordinary, role: "steward" }, local), hasFlagToggle({ ...ordinary, conductor: "director" }, local)]).toEqual([false, false]);
   });
 });
