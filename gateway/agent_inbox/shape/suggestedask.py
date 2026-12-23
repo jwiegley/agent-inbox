@@ -19,8 +19,8 @@ nothing comes back for that message (`piasks.NativeAsks._suggestion`). What is i
   replies, the ask, the options or the agent's message (J264: "graded over the approval text and the agent's
   message"): the message says what a reply lets go on, so its words count here as the answer's own.
 - **Auto-approve** (J264: "if I have auto-approve turned on, it will get auto-approved as well") takes it at that
-  level, and only its one reply where that is an approval (`only_reply`); the age of the message and the reply that
-  it sent last are its own to judge (`executors.ownsubmit`).
+  level, and only its one reply where that approves or says to go on (`only_reply`); the age of the message and
+  the reply that it sent last are its own to judge (`executors.ownsubmit`).
 
 Every word of it is the session's, cleaned as pane text is, and the item is Positron's as its session is (C1.6). The
 replies are offered only where the cleaning changes none of them (`suggested`), so that what is typed is what he read.
@@ -37,9 +37,11 @@ ONE = "Send the reply that the agent asks for?"
 SEVERAL = "Send one of the replies that the agent suggests?"
 SEND = "Send: "  # the head of each reply's label, before the reply itself
 STAY = "Stay blocked"
-# What a reply that Auto-approve sends begins with, past a `Yes,` or an `I` (`only_reply`): it approves. `done`,
-# `applied`, `continue`, `ready` and `/goal-resume` say that he did something, or are his to time, and are none.
-_APPROVAL = re.compile(r"(?:approve|authori[sz]e|allow|permit|proceed|go\s+ahead|yes)\b", re.IGNORECASE)
+# What a reply that Auto-approve sends begins with, past a `Yes,` or an `I` (`only_reply`): it approves, or it only
+# tells the agent to go on (John's J267), `go` alone as the whole reply. `done`, `applied`, `switch` and the like say
+# that he did or chose something, and are none.
+_LETS_GO_ON = re.compile(r"(?:approve|authori[sz]e|allow|permit|proceed|go\s+ahead|yes|continue|resume|retry|restart|"
+                         r"go\s+on|keep\s+going|/goal-resume)\b|go[.!]?\Z", re.IGNORECASE)
 _PAST = re.compile(r"(?:yes,|i\b)\s*", re.IGNORECASE)
 
 
@@ -60,10 +62,10 @@ def reply_of(item: dict, choice: object) -> str | None:
 
 def only_reply(item: dict) -> str | None:
     """The key of the one reply that `item` offers, where it offers exactly one, enabled, and Stay blocked after it,
-    and that reply approves: it begins, past a `Yes,` or an `I`, with a word of _APPROVAL. The option that
+    and that reply approves or only tells the agent to go on (_LETS_GO_ON, past a `Yes,` or an `I`). The option that
     Auto-approve takes (`executors.ownsubmit.approve_only`; J265: "Auto-approve sends a suggested reply ONLY when the
-    message offers exactly ONE"). None for an item of two replies or three, which is his choice, for a reply that
-    approves nothing, and for one out of that form."""
+    message offers exactly ONE"). None for an item of two replies or three, which is his choice, for any other
+    reply, and for an item out of that form."""
     options = item["options"] or []
     if len(options) != 2 or [one["key"] for one in options] != ["1", "2"]:
         return None
@@ -72,7 +74,7 @@ def only_reply(item: dict) -> str | None:
             and len(reply["label"]) > len(SEND) and stay["label"] == STAY):
         return None
     text = reply["label"][len(SEND):].strip()
-    return reply["key"] if _APPROVAL.match(_PAST.sub("", text, count=1) if _PAST.match(text) else text) else None
+    return reply["key"] if _LETS_GO_ON.match(_PAST.sub("", text, count=1) if _PAST.match(text) else text) else None
 
 
 def stays(item: dict, choice: object) -> bool:
