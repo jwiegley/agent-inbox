@@ -1,11 +1,12 @@
 """A real Pi in the disposable web fixture fleet, with a scripted provider.
 
-Its question is pi-ask-user's (`single`, `freeform`, `mixed`, `private`; the build that AGENT_INBOX_ASK_LIVE_EXT
-names; `freeform` is `single` that also takes typed words, as pi-ask-user's questions do by default, CC-226), or, for
-`warden`, pi-warden's of a bash call that a rule of its own holds for confirmation (CC-222): the running system's
-build, or the one that AGENT_INBOX_WARDEN_LIVE_EXT names (`tests.livebuilds`), opened through the bridge as
-PI_QUESTION_WARDEN asks. `result` says what came of the question: the call's result, or pi-warden's decision with
-whether its call ran."""
+Its question is pi-ask-user's (`single`, `freeform`, `mixed`, `private`, `series`; the build that
+AGENT_INBOX_ASK_LIVE_EXT names; `freeform` is `single` that also takes typed words, as pi-ask-user's questions do by
+default, CC-226; `series` is a call of three questions of one choice each under a heading, which take typed words and a
+skip, as its calls of several do by default, CC-246), or, for `warden`, pi-warden's of a bash call that a rule of its own
+holds for confirmation (CC-222): the running system's build, or the one that AGENT_INBOX_WARDEN_LIVE_EXT names
+(`tests.livebuilds`), opened through the bridge as PI_QUESTION_WARDEN asks. `result` says what came of the question:
+the call's result, or pi-warden's decision with whether its call ran."""
 import dataclasses
 import hashlib
 import json
@@ -136,6 +137,11 @@ def main(state: Path, action: str):
         params['question'] = 'Pick a sample private-probe-prompt'
     if action in ('mixed', 'private'):
         params = {'questions': [{**params, 'allowMultiple': True}, {'question': 'Sample notes'}], 'allowComment': True}
+    if action == 'series':
+        params = {'question': 'Three things to settle', 'questions': [
+            {'question': words, 'options': [{'title': title} for title in titles]} for words, titles in (
+                ('Which colour?', ('Red', 'Blue')), ('Which size?', ('Small', 'Large', 'Any')),
+                ('Which day?', ('Monday', 'Friday')))]}
     call = {'name': 'bash', 'args': WARDEN_CALL} if warden else {'name': 'ask_user', 'args': params}
     (temp/'script').write_text(json.dumps({'queue': [{'call': call}]}))
     if warden:  # pi-warden's own config, in the agent directory that it reads (which pi_agent_dir then takes as it is)
