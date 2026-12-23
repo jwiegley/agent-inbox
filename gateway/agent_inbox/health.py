@@ -52,7 +52,7 @@ from agent_inbox.clock import parse_ts, ts
 from agent_inbox.gitrepo import GitFailed, resolve_commit
 from agent_inbox.holds import restate_held
 from agent_inbox.ids import COMMIT, ITEM_ID
-from agent_inbox.lifecycle import SAID_SQL, close, stream_of
+from agent_inbox.lifecycle import UNLISTED_SQL, close, stream_of
 from agent_inbox.limits import PAUSE_CAUSE
 from agent_inbox.logrule import log_event
 from agent_inbox.model import CLOSED_STATES
@@ -433,7 +433,7 @@ def _open_by_host(db: sqlite3.Connection) -> dict[str, tuple[int, int]]:
     """For each host with any, the rows of the unread stream and those of its blocking run (C2.6's run counts),
     which count nothing that a conductor or a steward asks or says (`lifecycle.said`)."""
     rows = db.execute("SELECT host, COUNT(*) AS rows, SUM(stream = 'blocking') AS blocking FROM items "
-                      f"WHERE stream IS NOT NULL AND NOT {SAID_SQL} GROUP BY host")
+                      f"WHERE stream IS NOT NULL AND NOT {UNLISTED_SQL} GROUP BY host")
     return {row["host"]: (row["rows"], row["blocking"]) for row in rows}
 
 

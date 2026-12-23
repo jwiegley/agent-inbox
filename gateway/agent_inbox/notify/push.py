@@ -74,7 +74,7 @@ from typing import TYPE_CHECKING
 from agent_inbox.audit import append_audit, audit_body
 from agent_inbox.clock import ts
 from agent_inbox.health import Notices
-from agent_inbox.lifecycle import SAID_SQL, inbox_badge
+from agent_inbox.lifecycle import FLAGGED_SQL, UNLISTED_SQL, inbox_badge
 from agent_inbox.logrule import ServiceWord, Sha256, log_event
 from agent_inbox.model import summary_tag
 from agent_inbox.notify import policy, pushcall, webpush
@@ -524,7 +524,7 @@ class PushSender:
         return self.ctx.db.execute(
             "SELECT items.host, items.positron, push_cards.first_at AS joined_at FROM push_cards "
             "JOIN items ON items.id = push_cards.item_id WHERE push_cards.device_id = ? "
-            f"AND push_cards.result = 'summarized' AND items.stream IS NOT NULL AND NOT {SAID_SQL}",
+            f"AND push_cards.result = 'summarized' AND items.stream IS NOT NULL AND NOT {UNLISTED_SQL}",
             (device_id,)).fetchall()
 
     def _summary_age(self, device_id: str, now: float) -> float | None:
@@ -561,13 +561,14 @@ class PushSender:
         taken in the order of their last change. The summary's own row names no item and is never stamped. Nothing
         is written while no row is back and no close waits."""
         db = self.ctx.db
-        back = "closed_at IS NOT NULL AND item_id IN (SELECT id FROM items WHERE stream IS NOT NULL)"
+        back = ("closed_at IS NOT NULL AND item_id IN (SELECT id FROM items WHERE stream IS NOT NULL "
+                f"AND NOT {FLAGGED_SQL})")  # a flagged session's item reads as gone (`policy.closed`; CC-248)
         if db.execute(f"SELECT 1 FROM push_cards WHERE {back}").fetchone() is not None:
             with txn(db):
                 db.execute(f"UPDATE push_cards SET closed_at = NULL WHERE {back}")
         rows = db.execute("SELECT push_cards.device_id, push_cards.tag, push_cards.result, items.data "
                           "FROM push_cards JOIN items ON items.id = push_cards.item_id "
-                          "WHERE items.stream IS NULL AND push_cards.closed_at IS NULL "
+                          f"WHERE (items.stream IS NULL OR {FLAGGED_SQL}) AND push_cards.closed_at IS NULL "
                           "ORDER BY items.seq, push_cards.device_id").fetchall()
         ended: dict[str, list[sqlite3.Row]] = {}
         said = set()
@@ -630,15 +631,17 @@ class PushSender:
         came back and went out again between two steps; a row whose item came back into the stream has had its stamp
         taken off; and `tag` is never named, so that a push never names the card that it shows itself. Of those
         closes' items only what the two judgments read is read, their state, run, reason and answer's receipt and
-        `by`, whatever the 30 days of closed items hold."""
+        `by`, and the store's flag of the session (CC-248), whatever the 30 days of closed items hold."""
         rows = self.ctx.db.execute(
             "SELECT newest.tag, items.stream, items.state, json_extract(items.data, '$.reason') AS reason, "
-            "json_extract(items.data, '$.answer.receipt') AS receipt, json_extract(items.data, '$.answer.by') AS by "
+            "json_extract(items.data, '$.answer.receipt') AS receipt, json_extract(items.data, '$.answer.by') AS by, "
+            "json_extract(items.data, '$.asker.flagged') AS flagged "
             "FROM (SELECT tag, item_id, closed_at FROM push_cards WHERE device_id = ? AND tag != ? "
             "AND closed_at IS NOT NULL AND result IN (?, ?) ORDER BY closed_at DESC, tag LIMIT ?) AS newest "
             "JOIN items ON items.id = newest.item_id ORDER BY newest.closed_at DESC, newest.tag",
             (device_id, tag, *_CARD_STANDS, STALE_MOST)).fetchall()
         closes = [(row["tag"], {"stream": row["stream"], "state": row["state"],
+                                "asker": {"flagged": bool(row["flagged"])},
                                 "reason": None if row["reason"] is None else json.loads(row["reason"]),
                                 "answer": None if row["receipt"] is None else {"receipt": json.loads(row["receipt"]),
                                                                                "by": row["by"]}})
