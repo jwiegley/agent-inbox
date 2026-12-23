@@ -826,9 +826,9 @@ export function ItemScreen(props: ItemScreenProps): VNode {
     send: () => {
       const standing = over.standing;
       if (standing !== null) return send(standing, "keyboard");
-      // The send key sends the box of his words, as Return in it does (CC-236, John's J115), on a routine question alone (S6.7).
+      // The send key sends the box of his words, as Return in it does (CC-236, John's J115), whatever the question's risk.
       if (opened === "custom") {
-        if (screen?.item.risk.level !== "routine" || holds !== false) return false;
+        if (holds !== false) return false;
         void current?.sendCustom(trimmed);
         return true;
       }

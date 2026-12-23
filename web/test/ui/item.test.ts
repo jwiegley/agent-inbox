@@ -2309,8 +2309,9 @@ describe("a question of Pi's question bridge", () => {
     expect(text).toContain("    custom: () => void current?.openCustom(),\n    note: () => void current?.openEditor(),\n    skipAnswer: () => void current?.skipQuestion(),\n");
   });
 
-  // CC-236 (John's J253 and J256, and J115 of the Reply's sheet): Return in the box sends it, Shift-Return makes a line break, and on a
-  // risky question, or where Send takes no press, Return does nothing. The phone's key says Send where it sends, on a routine question alone.
+  // CC-236 (John's J253 and J256, and J115 of the Reply's sheet): Return in the box sends it, Shift-Return makes a line break, and where Send takes
+  // no press Return does nothing. It sends on a risky and a protected question too, as Return in the Reply's sheet does (his choice of 2026-12-22,
+  // "Return sends everywhere": hera calls any question that speaks of a push or a merge protected), and the phone's key says Send.
   it("returnInTheBoxOfHisWordsSendsItAsInTheReplysSheet", () => {
     const keyOf = (over: Partial<{ key: string; shiftKey: boolean; metaKey: boolean; repeat: boolean }> = {}) => {
       let prevented = false;
@@ -2319,6 +2320,11 @@ describe("a question of Pi's question bridge", () => {
     };
     const field = (valid: boolean, risk: string, busy: boolean | "settling", sent: string[]): El => all(expand(DirectText({ text: "Gamma", limit: 4000, valid, busy, risk,
       onInput: () => undefined, onSend: () => void sent.push("sent"), onCancel: () => undefined })), (el) => el.tag === "textarea")[0]!;
+    for (const risk of ["risky", "protected"]) {
+      const went: string[] = [], one = keyOf(), box = field(true, risk, false, went);
+      (box.props.onKeyDown as (event: unknown) => void)(one.event);
+      expect([went, one.prevented(), box.props.enterkeyhint], risk).toEqual([["sent"], true, "send"]);
+    }
     const sent: string[] = [];
     const routine = field(true, "routine", false, sent);
     expect(routine.props.enterkeyhint).toBe("send");
@@ -2335,23 +2341,22 @@ describe("a question of Pi's question bridge", () => {
     const held = keyOf({ repeat: true });
     onKey(held.event);
     expect([sent.length, held.prevented()]).toEqual([1, true]);
-    // No key sends a risky answer, nor words the question does not take, nor while the controls wait: Return does nothing.
-    for (const [valid, risk, busy] of [[true, "risky", false], [true, "protected", false], [false, "routine", false], [true, "routine", "settling"], [true, "routine", true]] as const) {
+    // Words the question does not take go by no key, nor any while the controls wait: Return does nothing.
+    for (const [valid, risk, busy] of [[false, "routine", false], [false, "protected", false], [true, "routine", "settling"], [true, "routine", true]] as const) {
       const none: string[] = [];
       const one = keyOf();
-      const now = field(valid, risk, busy, none);
-      (now.props.onKeyDown as (event: unknown) => void)(one.event);
-      expect([none, one.prevented(), now.props.enterkeyhint], String(valid) + risk + String(busy)).toEqual([[], true, risk === "routine" ? "send" : undefined]);
+      (field(valid, risk, busy, none).props.onKeyDown as (event: unknown) => void)(one.event);
+      expect([none, one.prevented()], String(valid) + risk + String(busy)).toEqual([[], true]);
     }
   });
 
-  // CC-236: the screen's wiring of the box and of the editor. Escape lets either go before it goes back; the send key sends the box on a routine
-  // question; and what he enters in either is the model's to keep and to give (`entered`, `enter`; screenModel.test.ts holds through what),
+  // CC-236: the screen's wiring of the box and of the editor. Escape lets either go before it goes back; the send key sends the box, whatever the
+  // question's risk; and what he enters in either is the model's to keep and to give (`entered`, `enter`; screenModel.test.ts holds through what),
   // drawn anew at each change of it: the screen has no copy of its own. His words are trimmed once, for whether they may be sent and as they are.
   it("theScreenDrawsWhatTheSessionKeepsOfHisWordsAndEscapeAndTheSendKeyAreTheBoxs", () => {
     const text = readText("src/ui/item/ItemScreen.tsx");
     expect(text).toContain("disarm: () => current?.shutOpened() === true || current?.disarm() === true,");
-    expect(text).toContain('      if (opened === "custom") {\n        if (screen?.item.risk.level !== "routine" || holds !== false) return false;\n        void current?.sendCustom(trimmed);');
+    expect(text).toContain('      if (opened === "custom") {\n        if (holds !== false) return false;\n        void current?.sendCustom(trimmed);');
     expect(text).toContain("  void signalOf(session.forms.entries).value;\n  const entered = current?.entered() ?? null, words = entered?.[0]?.text ?? \"\", trimmed = words.trim();");
     expect(text).toContain("<DirectText text={words} limit={custom.textLimit}\n          valid={fitsDirect(custom, [{ text: trimmed }])}");
     expect(text).toContain("onInput={(typed) => current?.enter([{ text: typed }])} onSend={() => void current?.sendCustom(trimmed)} onCancel={() => void current?.cancelOpened()} />}");
@@ -2385,6 +2390,17 @@ describe("a question of Pi's question bridge", () => {
     expect(sent).toEqual([kept]);
     press(all(again, (el) => el.tag === "button" && textOf(el) === L.direct.clear)[0]!);
     expect(handed.at(-1)).toBeNull();
+    // An iPhone's keyboard puts a space after a word by itself, and a question takes none that ends in one: what may be sent and what is sent are his
+    // words trimmed, and a note or an addition that is white space alone is none. The fields draw them as he typed them.
+    const spaced = drawn([{ choices: ["2"], comment: "Only once " }, { text: "As I said\n" }]);
+    expect([fields(spaced), byTestId(spaced, "send-direct").props.disabled]).toEqual([["Only once ", "As I said\n"], undefined]);
+    press(byTestId(spaced, "send-direct"));
+    const noted = drawn([{ choices: ["2"], comment: "  " }, { text: "As I said" }]);
+    expect([fields(noted), byTestId(noted, "send-direct").props.disabled]).toEqual([["  ", "As I said"], undefined]);
+    press(byTestId(noted, "send-direct"));
+    expect(sent.slice(1)).toEqual([[{ choices: ["2"], comment: "Only once" }, { text: "As I said" }], [{ choices: ["2"] }, { text: "As I said" }]]);
+    // White space alone answers nothing where words are asked for.
+    expect(byTestId(drawn([{ choices: ["2"] }, { text: "  " }]), "send-direct").props.disabled).toBe(true);
   });
 
   it("drawsTheReviewAndTheWordsThatTheAskIsNotAndNothingWhereThereIsNone", () => {

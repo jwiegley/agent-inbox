@@ -120,6 +120,13 @@ export function fitsDirect(direct: Direct, answers: DirectAnswer[]): boolean {
   });
 }
 
+// `answers` as they are judged and sent (CC-236): his words trimmed, since a question takes none that begins or ends in white space (`fitsDirect`) and
+// an iPhone's keyboard puts a space after a word by itself, under which Send took no press; and words that are white space alone left out, so that a
+// note or an addition that says nothing is none. What he typed is drawn and kept as he typed it.
+export function trimmedAnswers(answers: readonly DirectAnswer[]): DirectAnswer[] {
+  return answers.map(({ text, comment, ...rest }) => ({ ...rest, ...(text?.trim() ? { text: text.trim() } : {}), ...(comment?.trim() ? { comment: comment.trim() } : {}) }));
+}
+
 // Whether one tap answers a question of Pi's question bridge whose specification is `spec` (CC-222; John's J245 of
 // 2026-12-20: "It should only need a click of "Allow once", on a button within the inbox list or the right-side
 // entry."): it asks one question, which has at least one option and takes one of them, whatever else it allows,
