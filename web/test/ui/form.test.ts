@@ -283,8 +283,8 @@ describe("a question of a series of Pi's question bridge", () => {
     (byTestId(counted, "send-direct").props.onClick as (event: unknown) => void)({ detail: 2 });
     (all(counted, (el) => el.tag === "textarea")[0]!.props.onKeyDown as (event: unknown) => void)({ key: "Enter", shiftKey: false, metaKey: false, ctrlKey: false, altKey: false, repeat: false, isComposing: false, preventDefault: () => undefined });
     expect(told).toEqual(["send 2", "send 0"]);
-    // Beside boxes that he checked, the field is called an addition to them: they go together.
-    expect([box({}), box({ beside: true })].map((of) => textOf(all(of, (el) => el.tag === "label")[0]!).replace(/\d.*$/, ""))).toEqual([L.direct.answer, L.direct.additional]);
+    // Beside boxes that he checked, which the box covers, the field names them: they go with his words.
+    expect([box({}), box({ beside: "Hammer, Tape" })].map((of) => textOf(all(of, (el) => el.tag === "label")[0]!).replace(/\d.*$/, ""))).toEqual(["Your answer", "Additional answer, with Hammer, Tape"]);
     expect(buttons(box({}))).toEqual([["send-direct", L.direct.send]]);
     expect(byTestId(box({ onSkip: () => undefined, busy: true }), "skip-answer").props.disabled).toBe(true);
     // It comes with its question, whose controls wait their settle time: the field takes his words, and R and a tap, meanwhile, since typing sends
