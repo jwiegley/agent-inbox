@@ -6529,6 +6529,17 @@ C8.30, CC-187), and takes all the answers in one write. The page's side
   of his answers, the last answer that sends, the Undo. Until then it had
   no button on its row and, on its screen, the bridge's editor with every
   question at once. What is the bridge's own:
+  - **It is asked at once** off the row's copy as it is opened, as any
+    form is, and takes a press on an option meanwhile, though that copy
+    lacks the bridge's block (rule 3 of `answerBar`; `readsBridgeFirst`):
+    until the item was read whole a bridged question said `Answer at the
+    terminal`. What the question allows beside its options comes with the
+    block, after them.
+  - **What it asks is what the bridge's block says**, to the letter
+    (`saysTheBlock` of `src/core/item/wholeForm.ts`): he answers what the
+    form's questions say, and the write is bound to the block. An item of
+    which the two differ is no such form, and its screen is the bridge's
+    editor, which draws the block itself.
   - **Beside the options** stand the controls that a bridged question of
     one has (CC-226): `Submit custom response`, `Skip this question` and
     `Answer with a note`, by the flags of that one question. The item of

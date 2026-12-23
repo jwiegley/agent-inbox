@@ -4290,12 +4290,15 @@ describe("a question of Pi's question bridge, answered from its row", () => {
       later.display_digest = (await digestOfItem(later))!;
       // Another version; the same digest over a copy that does not make it; and a copy that says no question, as a gateway from before serves it.
       const old = { ...bridgeItem(SERIES), display_digest: (await digestOfItem(bridgeItem(SERIES)))! };
+      // A form of other questions under the digest that the row drew, which covers the bridge's block alone: what the row asked is not what it says.
+      const questions = whole.form!.questions!, other = { ...whole, form: { ...whole.form!, questions: [questions[1]!, questions[0]!, questions[2]!] } };
+      expect(await digestOfItem(other)).toBe(whole.display_digest);
       for (const [name, read, drawn] of [["another version", later, row], ["a digest of its own", { ...whole, display_digest: odd }, { ...row, display_digest: odd }],
-        ["no form", old, { ...row, display_digest: old.display_digest }]] as const) {
+        ["no form", old, { ...row, display_digest: old.display_digest }], ["another form", other, row], ["a row of another form", whole, listed(other)]] as const) {
         w.f.on("GET", wholeOf(BRIDGE_ID), json(read));
         expect(await submit(drawn), name).toEqual({ type: "refused", line: L.questionChanged });
       }
-      expect([asked(), named]).toEqual([Array(3).fill("GET " + wholeOf(BRIDGE_ID)), Array(3).fill(BRIDGE_ID)]);
+      expect([asked(), named]).toEqual([Array(5).fill("GET " + wholeOf(BRIDGE_ID)), Array(5).fill(BRIDGE_ID)]);
       w = await world();
       w.knobs.offline = true;
       expect([await submit(row), asked(), await w.outbox.all()]).toEqual([{ type: "refused", line: L.riskyOutbox }, [], []]);

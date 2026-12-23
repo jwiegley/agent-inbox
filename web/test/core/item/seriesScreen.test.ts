@@ -28,7 +28,7 @@ import { settle } from "../../support/clock";
 import { BRIDGE_ID, bridgeItem, bridgeQuestion, direct, listed, SERIES, seriesItem } from "../../support/bridge";
 import { refusal } from "../../support/pages";
 import type { Answer as Scripted } from "../../support/scriptedFetch";
-import { answerOf, bench, bodiesTo, change, COUNTS, H, HEALTH, holdOf, live, POLL, sample, sentTo, wholeOf } from "../../support/session";
+import { answerOf, bench, bodiesTo, change, COUNTS, gate, H, HEALTH, holdOf, live, POLL, sample, sentTo, wholeOf } from "../../support/session";
 import type { Bench } from "../../support/session";
 
 const ANSWER = answerOf(BRIDGE_ID), SUBMITTING = "Submitting answers \u00B7 ares-pipeline \u00B7 Undo";
@@ -118,6 +118,40 @@ describe("a series of Pi's question bridge on its screen", () => {
     expect([shows(m)[1], said(m), optionsBar(m).buttons.map((button) => button.chosen)]).toEqual(["Question 3 of 3", ["Blue", "Any"], [true, false]]);
     expect(await m.tapOption("2")).toEqual({ type: "held", holdId: H });
     expect(writes(s).at(-1)).toEqual({ v: 1, opening: SERIES.opening, answers: [{ choices: ["2"] }, { choices: ["3"] }, { choices: ["2"] }] });
+    m.close(); await settle();
+  });
+
+  // Opened from its row, the screen has the row's copy, which says every question and its options and lacks the bridge's block, until the item is
+  // read whole: a round trip, in which a bridged question said `Answer at the terminal`. A series asks its question at once, as any form does,
+  // and takes a press on an option; what the question allows beside its options comes with the block, after them, and begins no wait anew.
+  it("itsQuestionStandsAtOnceBeforeItIsReadWholeAndTakesAPress", async () => {
+    const s = await staged(), reading = gate(s.b.f, "GET", wholeOf(BRIDGE_ID), { status: 200, json: { item: JSON.parse(JSON.stringify(s.whole)) as Record<string, unknown> } });
+    const m = new ItemScreenModel(s.b.session, BRIDGE_ID, s.deps);
+    m.refresh();
+    expect([shows(m), labels(m), beside(m)]).toEqual([[BRIDGE_ID, "Question 1 of 3", "Which colour?", null], ["Red", "Blue"], [undefined, undefined, undefined, undefined]]);
+    await rest(s);
+    expect(await m.tapOption("2")).toBeNull();
+    expect([shows(m), labels(m), said(m)]).toEqual([[BRIDGE_ID, "Question 2 of 3", "Which size?", null], ["Small", "Large", "Any"], ["Blue"]]);
+    await rest(s);
+    reading.open();
+    await settle();
+    expect([shows(m), labels(m), beside(m), said(m), m.view.get().waits]).toEqual([[BRIDGE_ID, "Question 2 of 3", "Which size?", null], ["Small", "Large", "Any"], [true, true, undefined, undefined], ["Blue"], false]);
+    m.close(); await settle();
+  });
+
+  // And so a question of several, whose boxes stand, and one that only his words answer, whose box comes with the block that says how much it takes.
+  it("beforeItIsReadWholeAQuestionOfSeveralHasItsBoxesAndOneOfHisWordsNothingToPress", async () => {
+    const s = await staged(MIXED), reading = gate(s.b.f, "GET", wholeOf(BRIDGE_ID), { status: 200, json: { item: JSON.parse(JSON.stringify(s.whole)) as Record<string, unknown> } });
+    const m = new ItemScreenModel(s.b.session, BRIDGE_ID, s.deps);
+    m.refresh();
+    await rest(s);
+    expect([shows(m)[1], optionsBar(m).several, m.toggleOption("2")]).toEqual(["Question 1 of 3", true, true]);
+    expect(await m.submitChecked()).toBeNull();
+    expect([shows(m), labels(m), beside(m), said(m)]).toEqual([[BRIDGE_ID, "Question 2 of 3", "Anything else?", null], [], [undefined, undefined, undefined, undefined], ["Level"]]);
+    await rest(s);
+    reading.open();
+    await settle();
+    expect([shows(m), beside(m)]).toEqual([[BRIDGE_ID, "Question 2 of 3", "Anything else?", "custom"], [true, true, undefined, undefined]]);
     m.close(); await settle();
   });
 

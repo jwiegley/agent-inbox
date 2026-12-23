@@ -18,7 +18,7 @@ import { isTypedAnswer, takesWords, tapsAreTyped } from "./replyText";
 import { answerKey, takesSeveral } from "./several";
 import { beyondTaps } from "./bridgeAsks";
 import { customReply } from "./suggested";
-import { answersWhole, tapsDirect } from "./wholeForm";
+import { answersWhole, isBridged, readsBridgeFirst, tapsDirect } from "./wholeForm";
 import type { FormAnswer } from "./wholeForm";
 
 // One option as a button: on the answer bar, in its "More options" sheet, and
@@ -294,7 +294,10 @@ function settledLine(item: Item): string {
 //    `needs_pane` mark needs it with the mark's line; a withheld item is
 //    `loading`, with hera's line where she refused the last read of it,
 //    `refusedRead`; and an item with no document to digest needs the pane
-//    with `Answer in the pane.` again.
+//    with `Answer in the pane.` again. But a series of Pi's question bridge,
+//    as a row's copy holds it until the item is read whole, is asked at once
+//    off that copy, as any form is (`readsBridgeFirst`; CC-246): a press on
+//    an option keeps it, and the one that sends reads the item whole first.
 // 4. `uncertain` or `not_applied`: `settled`, on the gateway's reason, else
 //    on its receipt's line, and `toSession` where a session asks the item.
 //    Being re-read: `settled`, on `Changed in the pane: re-reading`.
@@ -338,7 +341,7 @@ export function answerBar(item: Item, shownVersion: Item | null, size: TypeSize,
     return { type: "settled", line: local.sendingLines.get(item.id) ?? L.sending(sendingKey(item)) };
   if (item.stream === null) return { type: "resolved", line: settledLine(item) };
   if (shownVersion !== null && !sameServedDigest(shownVersion, item)) return { type: "changed" };
-  if (!deviceCanAct(item)) {
+  if (!deviceCanAct(item) && !(item.form !== null && readsBridgeFirst(item))) {
     if (hasUnknownValues(item)) return { type: "needsPane", reason: L.answerInThePane };
     if (item.marks.needs_pane !== null) return { type: "needsPane", reason: item.marks.needs_pane };
     if (item.withheld) return refusedRead === null ? { type: "loading" } : { type: "loading", refused: refusedRead };
@@ -375,7 +378,7 @@ export function answerBar(item: Item, shownVersion: Item | null, size: TypeSize,
   // asks its questions in this bar's place (`whole`). Not once hera has refused the form whole, after which its steps answer it. Of a series of
   // Pi's question bridge every question has an answer to offer (`wholeQuestions`), his own words in their box among them (CC-246).
   const typed = reply !== null && reply.enabled && isTypedAnswer(item);
-  const whole = answersWhole(item, local.stepwise) && (buttons.some((button) => button.enabled) || typed || item.direct !== undefined);
+  const whole = answersWhole(item, local.stepwise) && (buttons.some((button) => button.enabled) || typed || isBridged(item));
   // A poll of a message's suggested replies offers his own words as `Submit custom response`, in the place of its Reply (CC-234; J265).
   const custom = customReply(item);
   const answers: OptionsBar = { type: "options", buttons, moreSheet: options.length > 4 && !several ? options.map(barButton) : null, reply: custom ? null : reply, chat: chatShown,

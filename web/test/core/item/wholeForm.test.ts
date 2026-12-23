@@ -455,9 +455,14 @@ describe("a series of Pi's question bridge", () => {
       expect([isBridged(of), answersWhole(of, undefined), wholeQuestions(of)?.map((question) => question.ask)]).toEqual([true, true, ["Which colour?", "Which size?", "Which day?"]]);
     // What one tap answers, an item of no bridge, and the item that a gateway from before CC-245 serves of a series are no such form.
     expect([bridgeItem(WARDEN), bridgeItem(SERIES), item("c17-poll")].map((of) => [isBridged(of), answersWhole(of, undefined)])).toEqual([[true, false], [true, false], [false, false]]);
-    // Nor one whose questions are not those of the bridge's own block, which the one write answers in order.
-    const four = direct("ask_user", [...SERIES.spec.questions, bridgeQuestion("Which way?", ["Up"])]);
-    expect(answersWhole({ ...whole(), direct: four }, undefined)).toBe(false);
+    // Nor one whose questions are not those of the bridge's own block, to the letter: he answers what the form asks, and the one write is bound to
+    // the block and answers its questions in order, by the places of their options.
+    const [colour, size, day] = SERIES.spec.questions as [DirectQuestion, DirectQuestion, DirectQuestion];
+    const others: [string, DirectQuestion[]][] = [["a fourth question", [colour, size, day, bridgeQuestion("Which way?", ["Up"])]], ["another order", [size, colour, day]],
+      ["other words", [{ ...colour, question: "Which hue?" }, size, day]], ["options the other way about", [{ ...colour, options: [...colour.options].reverse() }, size, day]],
+      ["an option more", [colour, { ...size, options: [...size.options, { title: "None" }] }, day]], ["several of them", [colour, size, { ...day, allowMultiple: true }]],
+      ["no words of his", [{ ...colour, allowFreeform: false }, size, day]]];
+    for (const [name, questions] of others) expect(answersWhole({ ...whole(), direct: { ...SERIES, spec: { ...SERIES.spec, questions } } }, undefined), name).toBe(false);
   });
 
   it("aRowsCopyIsReadWholeFirstWhateverItsFirstQuestionOffers", () => {

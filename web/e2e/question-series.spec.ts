@@ -95,7 +95,7 @@ test("Pi series: it is answered wholly from its row, whose buttons change at eac
   try {
     const { row, id } = await asked(page);
     await rowReads(row, 1);
-    const places = await listedIds(page);
+    let places = await listedIds(page);
     for (const [number, key] of [[1, "2"], [2, "3"]] as const) {
       await waitedOut(page, LIST_SETTLE_MS);
       await press(button(row, key), phone);
@@ -103,6 +103,8 @@ test("Pi series: it is answered wholly from its row, whose buttons change at eac
       await screenAsks(page, number === 1 ? 2 : 3);
       await listOf(page);
       await rowReads(row, number === 1 ? 2 : 3);
+      // In one pane the way back opens the list anew, where a question that came last takes its own place (J91): it moves no more after that.
+      if (phone && number === 1) places = await listedIds(page);
       expect(await listedIds(page), "no row moved").toEqual(places);
     }
     expect(answersSent(seen), "nothing is sent before the last").toHaveLength(0);
@@ -165,6 +167,53 @@ test("Pi series: its screen asks one question at a time, lists his answers and s
     await writtenOnce(seen, [{ choices: ["2"] }, { choices: ["2"] }, { choices: ["1"] }], ["3 of 3", "Which colour? \u2192 Blue", "Which size? \u2192 Large", "Which day? \u2192 Monday"], 2);
     expect(guard.violations).toEqual([]);
   } finally {
+    fixture("stop");
+  }
+});
+
+// Opened from its row the series asks its first question at once, before hera's answer to the item's read has come, as any form does: the bar says
+// nothing else meanwhile, and what the question allows beside its options comes after them, which stay where they stood.
+test("Pi series: its first question stands at once while the item is read, and nothing moves as the read comes", async ({ fresh, guard }, info) => {
+  skipped();
+  const phone = info.project.name.endsWith("-phone");
+  const { page, seen } = await atTheStream(fresh, "series");
+  let release: () => void = () => undefined;
+  try {
+    const { row, id } = await asked(page);
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    await page.route("**/v1/items/page*", async (route) => {
+      if (route.request().method() === "GET") await held;
+      await route.continue();
+    });
+    await page.evaluate(() => {
+      const bars: string[] = [];
+      Reflect.set(window, "__bars", bars);
+      new MutationObserver(() => {
+        const bar = document.querySelector('[data-testid="item"]')?.getAttribute("data-bar");
+        if (bar != null && bars.at(-1) !== bar) bars.push(bar);
+      }).observe(document.body, { subtree: true, childList: true, attributes: true });
+    });
+    await row.getByTestId("row-open").click({ position: ROW_START });
+    await expect(page.getByTestId("item")).toHaveAttribute("data-item", id);
+    await expect(page.getByTestId("panel-question")).toHaveText(ASKED[0][0]);
+    await expect(page.getByTestId("option")).toHaveText(ASKED[0][1].map((title) => new RegExp(title)));
+    await expect(page.getByTestId("skip-answer"), "the read has not come").toHaveCount(0);
+    const stood = await option(page, "2").boundingBox();
+    release();
+    await screenAsks(page, 1);
+    expect(await option(page, "2").boundingBox(), "the option stands where it stood").toEqual(stood);
+    expect(await page.evaluate(() => Reflect.get(window, "__bars")), "the bar was its options from the first").toEqual(["options"]);
+    await waitedOut(page, LIST_SETTLE_MS);
+    for (const [key, next] of [["1", 2], ["1", 3]] as const) {
+      await press(option(page, key), phone);
+      await screenAsks(page, next);
+      await waitedOut(page, LIST_SETTLE_MS);
+    }
+    await press(option(page, "1"), phone);
+    await writtenOnce(seen, [{ choices: ["1"] }, { choices: ["1"] }, { choices: ["1"] }], ["3 of 3"]);
+    expect(guard.violations).toEqual([]);
+  } finally {
+    release();
     fixture("stop");
   }
 });

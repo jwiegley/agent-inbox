@@ -102,7 +102,7 @@ export type FormAnswer = { choice: string } | { choices: readonly string[]; text
 // disabled and no words taken: he would come to it and could not go on, and
 // nothing he had answered before it could be sent, where a step at a time
 // sends each answer as it is given.
-import type { Direct, DirectAnswer, DirectForm } from "../wire/direct";
+import type { Direct, DirectAnswer, DirectForm, DirectQuestion } from "../wire/direct";
 import { askedQuestion } from "./bridgeAsks";
 
 export type Submission = readonly FormAnswer[] | { direct: DirectForm };
@@ -197,8 +197,20 @@ export function isBridged(item: Item): boolean {
 // that may act, and a press that sends reads the item whole first and answers that copy (`AnswerFlow.answer`; CC-222;
 // `AnswerFlow.answerForm`). What the copy read whole then is, a question of one tap or the series he answered, it bears out.
 export function readsBridgeFirst(item: Item): boolean {
-  return item.direct === undefined && isBridged(item) && ((item.options ?? []).length > 0 || wholeQuestions(item) !== null)
+  return item.direct === undefined && isBridged(item) && ((item.options ?? []).length > 0 || item.form !== null)
     && !item.withheld && item.marks.needs_pane === null && !hasUnknownValues(item);
+}
+
+// Whether `questions`, a series' as its form says them, are those of the bridge's own block, `asked`, to the letter (CC-246): their words, their
+// options in order, and what each takes. He answers what the form asks, and the one write is bound to the block, through the display digest, and
+// answers the block's questions in order by the places of their options: where the two differed he would sign an answer to words he never read.
+// hera makes the form of the block, whose words she takes only as she serves them, so that they differ nowhere.
+function saysTheBlock(questions: readonly FormQuestion[], asked: readonly DirectQuestion[]): boolean {
+  return questions.length === asked.length && questions.every((question, at) => {
+    const own = asked[at];
+    return own !== undefined && question.ask === own.question && takesMany(question) === own.allowMultiple && question.typed === own.allowFreeform
+      && question.options.length === own.options.length && question.options.every((option, n) => option.key === String(n + 1) && option.label === own.options[n]?.title);
+  });
 }
 
 export function wholeQuestions(item: Item): readonly FormQuestion[] | null {
@@ -206,8 +218,7 @@ export function wholeQuestions(item: Item): readonly FormQuestion[] | null {
   if (form === null || form.review || item.withheld || form.questions === null) return null;
   const questions = form.questions;
   if (questions.length === 0 || questions.length !== form.steps - 1 || !Number.isInteger(form.step) || form.step < 1 || form.step > questions.length) return null;
-  // A series of Pi's question bridge is answered by the bridge's own block, one answer for each of its questions in order (CC-246).
-  if (item.direct !== undefined && item.direct.spec.questions.length !== questions.length) return null;
+  if (item.direct !== undefined && !saysTheBlock(questions, item.direct.spec.questions)) return null;
   const read = questions.every((question, at) => (question.select === null || isKnown(KNOWN.select, question.select)) && isKnown(KNOWN.riskLevel, question.risk)
     && question.done === (at + 1 < form.step));
   const answerable = questions.every((question, at) => at + 1 < form.step || question.typed || question.options.some((option) => option.enabled));

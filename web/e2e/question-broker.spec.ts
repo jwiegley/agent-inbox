@@ -110,6 +110,15 @@ for (const mode of ["mixed", "private"]) {
       await expect(step).toHaveText("Question 2 of 2");
       await expect(box.getByRole("button")).toHaveText(["Skip this question", "Send to Pi"]);
       expect(await answersListed(page)).toEqual([["1. " + (mode === "private" ? "Pick a sample private-probe-prompt" : "Pick a sample"), "Alpha", true]]);
+      // It takes no focus by itself; R gives it, as at any question that only his words answer, and Escape takes it away and stays on the item.
+      const field = box.getByLabel(/Your answer/), id = String(await item.getAttribute("data-item"));
+      await expect(field).not.toBeFocused();
+      await page.keyboard.press("r");
+      await expect(field).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(field).not.toBeFocused();
+      await expect(item).toHaveAttribute("data-item", id);
+      await expect(field, "the key that gave the focus typed nothing").toHaveValue("");
       // Back to the first by his answer, for a note: the box he checked is checked, and the note's editor opens on that choice.
       await waitedOut(page, LIST_SETTLE_MS);
       await press(page.getByTestId("review-answer"), phone);
@@ -125,7 +134,7 @@ for (const mode of ["mixed", "private"]) {
       await editor.getByTestId("send-direct").click();
       await expect(step).toHaveText("Question 2 of 2");
       await expect(page.getByTestId("review-answer")).toHaveText("Alpha, Beta \u00B7 " + note);
-      await box.getByLabel(/Your answer/).fill(text);
+      await field.fill(text);
       expect(answersSent(seen), "choosing and typing send nothing").toHaveLength(0);
       if (mode === "private") expect(await dump(page)).not.toContain("private-probe-");
       await box.getByTestId("send-direct").click();
