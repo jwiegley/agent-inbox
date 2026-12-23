@@ -623,10 +623,10 @@ async def _own_way(ctx: Context, send_id: str, attempt: _Send, text: str, flight
     meanwhile (RESUMES), and the gateway's, after a reply, ends `uncertain` here for its caller. Any other `/goal`
     command is known by the editor alone, and none is answered (`_over`).
 
-    Else a Pi session's pane is looked at before the send (`_idle_shown`): its idle dialog standing already refuses
-    the send, `menu`. Where that look showed none and the send is left `uncertain`, the dialog that then stands
-    is this send's, and takes one Enter (`_idle_enter`), unless gateway.toml's `pi_idle_send` is `hold`; the
-    record is then read as above."""
+    Else a Pi session's pane is looked at before the send (`_idle_on`): its idle dialog standing already refuses
+    the send, `menu`; and John's words go into the work all the same where Pi's editor says that it is at work. Where
+    that look showed none and the send is left `uncertain`, the dialog that then stands is this send's, and takes one
+    Enter (`_idle_enter`), unless gateway.toml's `pi_idle_send` is `hold`; the record is then read as above."""
     # The one rule by which the session's chat says so beforehand (`asking`, `under_question`; CC-170)
     if asking(None if ctx.pinative is None else ctx.pinative.readings(), current.id) is True:
         return _settle(ctx, send_id, attempt, "refused", "menu", ctx.clock.now())
@@ -638,14 +638,43 @@ async def _own_way(ctx: Context, send_id: str, attempt: _Send, text: str, flight
     # line that it ended with before the send, and read on from where it ended (`_FROM`). Else agent-deck's
     # reading of the last response, as before.
     read = await _record_read(ctx, current)
+    from agent_inbox.executors import goalresume  # which builds on this module
+
+    def followed(tries: int) -> bool:
+        """Whether the send is a `/goal-resume` of John's that `executors.goalresume` follows from here on: typed, as
+        the first of its `tries`; or, none made, to go once the turn at work is over."""
+        return (attempt.message_id is not None and read is not None and text.strip() == RESUME and goalresume.typed(
+            ctx, current, read[0], ctx.clock.now(), tries=tries,
+            message=(attempt.chat_id, attempt.device_id, attempt.message_id)))
+
+    def refused(code: str) -> dict:
+        if _works(current, read) and followed(0):
+            return _settle(ctx, send_id, attempt, "uncertain", RESUMES, ctx.clock.now())
+        return _settle(ctx, send_id, attempt, "refused", code, ctx.clock.now())
     into, kept_out = _goes_in(attempt.op, text, current, read)
-    terminal = _pi_terminal(ctx, current)
+    terminal, command = _pi_terminal(ctx, current), text.strip().startswith(COMMANDS)
     if kept_out or (into and terminal is None) or await _codex_mid_call(ctx, attempt, current):
         # At work, and what is typed blind may meet a dialog: where pi-warden holds a call in its own, the Enter
         # after typed text would take the row that the dialog points at. Nor is anything typed into a Codex session
         # in the middle of a call, whose dialog takes a typed character (C8.27).
         log_event("conductor.mid_call", send=send_id, op=attempt.op)
-        return _settle(ctx, send_id, attempt, "refused", "working", ctx.clock.now())
+        return refused("working")
+    idle = None
+    if terminal is not None and not into:
+        # A Pi session's pane, looked at before a key: its idle dialog standing already takes letters as its own
+        # keys, so nothing is typed into it; and a look that shows none makes one that shows after the send this
+        # send's own. And where its editor says that Pi works, which a listing may not say yet, nor the record while
+        # the model makes its first answer, John's words go into the work as well, and a command of his that would
+        # stop it is refused; and where no editor is seen and the record does not say that the turn is over, nothing
+        # of his goes blind into what may be at work.
+        from agent_inbox.executors.native import pi_composer
+        screen = await terminal.look()
+        idle, editor = _idle_on(screen), pi_composer(screen)
+        if idle:
+            return _settle(ctx, send_id, attempt, "refused", "menu", ctx.clock.now())
+        into = attempt.op in _OWN_WAY_OPS and (not _turn_over(read) if editor is None else editor.working)
+        if into and (command or read is None):
+            return refused("working")
     recorded = None if read is None else read[1]
     if recorded is None:
         said = await read_output(ctx.cfg, ctx.run, current, None)
@@ -661,24 +690,17 @@ async def _own_way(ctx: Context, send_id: str, attempt: _Send, text: str, flight
         ended = await forward.read(ctx, current, None)
         if ended is not None:
             stood[_FROM] = forward.place(ended)
-    idle = None
-    if terminal is not None and not into:
-        # A Pi session's pane, looked at before a key: its idle dialog standing already takes letters as its own
-        # keys, so nothing is typed into it; and a look that shows none makes one that shows after the send this
-        # send's own.
-        idle = await _idle_shown(terminal)
-        if idle:
-            return _settle(ctx, send_id, attempt, "refused", "menu", ctx.clock.now())
+        elif into and not command:  # his words could be lost to sight in a long turn, whose tail alone would be read
+            return refused("working")
     baseline = {_OWN_WAY: True, "identity": {"thread": current.claude_session_id},
                 "state": stood, **_OWN_WRITE_MARK[own_write]}
-    refused = _baselined(ctx, send_id, attempt, baseline, wanted, own_way=True)
-    if refused is not None:
-        return _settle(ctx, send_id, attempt, "refused", refused, ctx.clock.now())
-    from agent_inbox.executors import goalresume  # which builds on this module
+    unwanted = _baselined(ctx, send_id, attempt, baseline, wanted, own_way=True)
+    if unwanted is not None:
+        return _settle(ctx, send_id, attempt, "refused", unwanted, ctx.clock.now())
     from agent_inbox.executors.questionlock import permit
     async with permit(ctx, current) as ready:
         if not ready:
-            return _settle(ctx, send_id, attempt, "refused", "menu", ctx.clock.now())
+            return refused("menu")
         entered = False
         if into:
             state, code = await _into_editor(ctx, terminal, text, flight,
@@ -691,16 +713,14 @@ async def _own_way(ctx: Context, send_id: str, attempt: _Send, text: str, flight
             state, code = _outcome(result, send_id)
             if state == "uncertain" and typed is not None and idle is False and ctx.cfg.pi_idle_send == "send":
                 entered = await _idle_enter(terminal, send_id)
+    if state == "refused" and into:
+        return refused(code)
     if state != "refused" and attempt.message_id is not None:
-        if read is not None and text.strip() == RESUME and goalresume.typed(
-                ctx, current, read[0], ctx.clock.now(),
-                message=(attempt.chat_id, attempt.device_id, attempt.message_id)):
-            # A command writes no prompt: whether it was taken is the entry's to find out, and to try again
+        if followed(1):  # a command writes no prompt: whether it was taken is the entry's to find out, and to try again
             return _settle(ctx, send_id, attempt, "uncertain", RESUMES, ctx.clock.now(), idle_enter=entered)
         goalresume.drop(ctx.db, current.id)  # he says something else there: `/goal-pause`, say
     # a steward's line, his answer or one of its calls: delivered by its session's own record alone, where one is read
     answer = attempt.op == "answer" or attempt.op in STEWARD_OPS
-    command = text.strip().startswith(COMMANDS)
     if into:
         if state == "sent" and attempt.op == SUGGESTED_OP:
             state = "uncertain"
@@ -747,13 +767,21 @@ def _goes_in(op: str, text: str, session: Session, read: "tuple[Reading, list] |
         into = op in _OWN_WAY_OPS and (calling or running)
     if into and read is not None:
         return True, calling and read[0].state != "none"
-    return False, calling or (running and not _turn_over(read))
+    return False, _works(session, read)
+
+
+def _works(session: Session, read: "tuple[Reading, list] | None") -> bool:
+    """Whether a Pi session is at work: its record, read as `read`, shows a call with no result, or the listing says
+    `running` and the record does not say that the turn is over."""
+    return _mid_call(read) or (session.status == "running" and not _turn_over(read))
 
 
 def _turn_over(read: "tuple[Reading, list] | None") -> bool:
     """Whether a Pi session's record, read as `read`, says that its turn is over: its newest message is the answer
-    that ended it, or its reading is one of a session at its prompt (AT_PROMPT), a goal's own stop among them."""
-    return read is not None and (read[0].ended is not None or isinstance(read[0].asked, AT_PROMPT))
+    that ended it, or the goal's own stop that says what the user is to send (AT_PROMPT), and the goal has not gone
+    on since."""
+    return read is not None and (read[0].ended is not None or (read[0].stopped is not None
+                                                               and isinstance(read[0].asked, AT_PROMPT)))
 
 
 async def _into_editor(ctx: Context, terminal: "Terminal", text: str, flight: _Flight, *, rests: bool
@@ -832,12 +860,12 @@ def _pi_terminal(ctx: Context, session: Session) -> "Terminal | None":
     return Terminal(ctx, session, destination)
 
 
-async def _idle_shown(terminal: "Terminal") -> bool | None:
-    """Whether the pane shows Pi's idle dialog now (`pibox.idle_prompt`), by one look; None where the look failed,
-    the pane is dead or in a mode of tmux's own, so that nothing is known."""
+def _idle_on(screen: list[str] | None) -> bool | None:
+    """Whether the pane, looked at as `screen`, shows Pi's idle dialog (`pibox.idle_prompt`); None where the look
+    failed, the pane is dead or in a mode of tmux's own, so that nothing is known."""
     from agent_inbox.executors import pibox
     from agent_inbox.executors.native import box_on
-    shown, why = box_on(await terminal.look(), pibox.idle_prompt)
+    shown, why = box_on(screen, pibox.idle_prompt)
     return shown if why is None else None
 
 
@@ -849,7 +877,7 @@ async def _idle_enter(terminal: "Terminal", send_id: str) -> bool:
     for look in range(OWN_IDLE_LOOKS):
         if look:
             await asyncio.sleep(OWN_IDLE_EVERY_S)
-        if await _idle_shown(terminal):
+        if _idle_on(await terminal.look()):
             sent = await terminal.enter()
             log_event("conductor.idle_enter", send=send_id, sent=sent)
             return sent
@@ -1285,6 +1313,13 @@ def watched(baseline: str | None) -> dict | None:
     return watch if isinstance(watch, dict) else None
 
 
+def words_wait(db: sqlite3.Connection, session_id: str) -> bool:
+    """Whether a text that the gateway typed into the session is not in its record yet: words of John's that Pi has
+    queued, and that go before anything the gateway would say there by itself (`executors.ownsubmit`; CC-235)."""
+    return any(_unseen(row) for row in db.execute(
+        "SELECT baseline FROM conductor_sends WHERE session_id = ? AND state = 'sent'", (session_id,)))
+
+
 async def watch_typed(ctx: Context, now: float) -> int:
     """Each send that was typed and not yet seen in its session's record (`_watch`), read for once more: the record
     shows one more prompt of the text than before the send, as a prompt of its own or as a line that a turn in
@@ -1327,7 +1362,7 @@ async def watch_typed(ctx: Context, now: float) -> int:
                 shown = None if session is None else await _prompts(ctx, session, row["prompt"])
             taken = shown is not None and shown > watch["typed"]
             if watch["until"] is None and not taken:
-                if session is not None and await _not_taken(ctx, session, watch):
+                if shown is not None and await _not_taken(ctx, session, watch):  # (nothing read, nothing known)
                     kept = {key: value for key, value in json.loads(row["baseline"]).items() if key != WATCH}
                     _unmatched(ctx, row, now, baseline={**kept, _LATE: True}, event="conductor.own_unseen",
                                state="held_uncertain", line=_UNCERTAIN_LINE)
@@ -1367,11 +1402,20 @@ async def _not_taken(ctx: Context, session: Session, watch: dict) -> bool:
     their `watch` (`_stepped`; CC-235). Pi takes what was queued as the step at work ends, before the assistant's
     next message, so words that STEPS_MOST messages of the assistant's in a row passed over were not. Nor were any
     that a session at rest has not taken: one that a listing shows so OWN_CONFIRM_S after the record last gained a
-    message, or later, with no call that waits, in which a dialog may hold it up; and one that has stopped."""
+    message, or later, with no call that waits, in which a dialog may hold it up, and whose editor does not say that
+    Pi works; and one that has stopped."""
     if watch["steps"] >= STEPS_MOST:
         return True
-    return _rests(ctx, session, watch["at"] + OWN_CONFIRM_S) and (
-        session.status in _GONE or not _mid_call(await _record_read(ctx, session)))
+    if not _rests(ctx, session, watch["at"] + OWN_CONFIRM_S):
+        return False
+    if session.status in _GONE:
+        return True
+    read, terminal = await _record_read(ctx, session), _pi_terminal(ctx, session)
+    if read is None or _mid_call(read):
+        return False
+    from agent_inbox.executors.native import pi_composer
+    editor = None if terminal is None else pi_composer(await terminal.look())
+    return editor is None or not editor.working
 
 
 def _rests(ctx: Context, session: Session, since: float) -> bool:

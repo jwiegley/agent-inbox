@@ -10,6 +10,7 @@ import uuid
 import pytest
 
 from agent_inbox.api.app import build_app
+from agent_inbox.context import SendPolls
 from agent_inbox.executors import conductor, native
 from agent_inbox.executors.conductor import match_replies, prompts_of, send, turn_of
 from agent_inbox.readers import pinative
@@ -24,7 +25,7 @@ from tests.test_own_way import UNVERIFIED, pi_ctx, sends, typing
 from tests.test_piasks import SID
 from tests.test_pinative import ask, assistant, entry, user
 from tests.test_suggested import goal_call
-from tests.test_warden_reading import call, calls, ran, says
+from tests.test_warden_reading import call, calls, held, ran, says
 
 WORDS = "Please also check the second page."
 ASKED = user("Clean the tree.")
@@ -49,7 +50,8 @@ class Work:
 
     def __init__(self, tmp_path, *entries, status="running", working=True, far=False):
         self.ctx, self.session, self.record = pi_ctx(tmp_path, status=status)
-        self.entries, self.pane, self.listed_at = list(entries), PiEditor(working=working), float(NOW)
+        self.entries, self.pane, self.listed_at, self.away = list(entries), PiEditor(working=working), float(NOW), False
+        self.unread = ()  # the readings of another host's record that fail: its `tail`, its `end`, or `on` from a place
         self.record(*self.entries)
         typing(self.ctx, self.record, UNVERIFIED)
         self.deck, self.ctx.run_text = self.ctx.run, self.pane.local
@@ -62,11 +64,15 @@ class Work:
     async def far(self, argv, *, stdin=None, **more):
         """The commands of another host: its record's by the reader's script, whose answer is made here, and the
         pane's."""
+        if self.away:
+            return conductor.RunResult(255, None, 0, "", False)
         if stdin != pinative.REMOTE_SCRIPT:
             return await self.pane.remote(argv, stdin=stdin, **more)
         path = next((self.ctx.pinative.roots[0] / SID).iterdir())
         raw, words = path.read_bytes(), argv[argv.index("--") + 1:]
         at = words[0].partition(":+")[2] if ":+" in words[0] else None
+        if ("tail" if at is None else "on" if at else "end") in self.unread:
+            return conductor.RunResult(255, None, 0, "", False)
         self.reads = getattr(self, "reads", 0) + 1
         part = {"file": [path.name, ""], "size": len(raw)}
         if at is None:
@@ -80,6 +86,12 @@ class Work:
     def gain(self, *entries):
         self.entries += entries
         self.record(*self.entries)
+
+    def restarted(self):
+        """The gateway started again over the same store: a new reader, and nothing of what the process kept."""
+        self.ctx.pinative, self.ctx.polls = pinative.PiNative(self.ctx, roots=self.ctx.pinative.roots), SendPolls()
+        for kept in (conductor._OWN_POLLED, conductor._LATE_POLLED, conductor._POLL_FAILED):
+            kept.clear()
 
     def send(self, text=WORDS, op="message"):
         item = "stq:Q-1" if op == "answer" else None
@@ -147,9 +159,10 @@ def test_his_words_go_into_the_work_at_once_and_read_queued_until_they_are_answe
     assert work.pane.entered == [WORDS] and work.pane.did == ["look", "paste", "look", "enter", "look"]
     assert work.deck_calls() == [] and work.chat()[2] == "agent"     # agent-deck, which would type blind, never
     work.gain(ran("c1") if entries[-1]["message"]["role"] == "assistant" else calls(call("c1")))
-    assert work.tick() == 0 and work.said() == ("sent", QUEUED)
+    assert work.tick() == 0 and work.said() == ("sent", QUEUED) and conductor.words_wait(work.ctx.db, SID)
     work.gain(user(WORDS), calls(call("c2")), ran("c2"))
     assert work.tick() == 0 and json.loads(work.row()["baseline"])["watch"]["seen"] is not None
+    assert not conductor.words_wait(work.ctx.db, SID)                # taken, though not answered yet
     work.gain(says("Both pages are in order."))
     assert work.tick() == 1 and work.said() == ("replied", None) and work.agent() == ["Both pages are in order."]
 
@@ -178,10 +191,55 @@ def test_a_listing_that_lags_behind_a_record_whose_turn_has_ended_refuses_nothin
     assert [stdin for _, stdin in work.deck_calls()] == [WORDS] and work.pane.entered == []
 
 
+def test_a_command_that_would_stop_the_work_is_refused_by_pis_editor_too_where_the_listing_lags(tmp_path):
+    work = Work(tmp_path, ASKED, status="waiting")
+    for text in ("/compact", "/new", "!git status"):
+        assert work.send(text) == ("refused", "working")
+    assert work.deck_calls() == [] and work.pane.entered == []
+    work.pane.working = False
+    assert work.send("/compact")[0] != "refused" and len(work.deck_calls()) == 1
+
+
+@pytest.mark.parametrize("op", ["warden", "answer", "more", "suggested"])
+@pytest.mark.parametrize("turn", [
+    [says("The page is done.")], goal_call("Please reply: \"Go on.\""), [calls(call("c1")), held(), says()]])  # a hold
+def test_a_goal_that_went_on_after_the_turns_end_is_at_work_though_it_has_said_nothing_yet(tmp_path, op, turn):
+    """Seconds pass between the goal's event and the model's first message, and the listing's `running` is true."""
+    work = Work(tmp_path, ASKED, *turn, RESUMED)
+    assert work.send(op=op) == ("refused", "working") and work.deck_calls() == []
+
+
 def test_his_words_go_as_before_to_a_session_at_rest(tmp_path):
     work = Work(tmp_path, ASKED, says("Done."), status="waiting", working=False)
     work.send()
     assert [stdin for _, stdin in work.deck_calls()] == [WORDS] and work.pane.entered == []
+
+
+@pytest.mark.parametrize("far", [False, True])
+def test_a_second_message_goes_into_the_work_that_the_first_began_though_the_listing_lags(tmp_path, far):
+    """No call is at work yet, and the listing is as old as before the first: Pi's own editor says that it works."""
+    work = Work(tmp_path, ASKED, status="waiting", far=far)
+    assert work.john(park=True)[1].startswith(QUEUED) and work.pane.entered == [WORDS]
+    assert work.deck_calls() == [] and work.pane.did.count("paste") == 1
+    work.gain(says("The tree is clean."), user(WORDS), says("Both pages are in order."))
+    for _ in range(4):
+        work.tick(10)
+    assert work.said() == ("replied", None) and work.agent() == ["Both pages are in order."]
+    work = Work(tmp_path / "scrolled", ASKED, status="waiting", far=far)  # where the pane says nothing, none goes blind
+    work.pane.mode = "1 0"
+    assert work.send() == ("refused", "working") and work.deck_calls() == []
+    work = Work(tmp_path / "rests", ASKED, status="waiting", working=False)  # one cut off there, at rest: as before
+    work.john()
+    assert len(work.deck_calls()) == 1 and work.pane.entered == []
+    work = Work(tmp_path / "other", ASKED, status="waiting", far=False)  # and every other write as before
+    work.send(op="warden")
+    assert len(work.deck_calls()) == 1 and work.pane.entered == []
+
+
+def test_words_do_not_go_into_the_work_that_pis_editor_shows_where_the_record_cannot_be_read(tmp_path):
+    work = Work(tmp_path, ASKED, status="waiting")
+    work.ctx.pinative.roots = (tmp_path / "none",)
+    assert work.send() == ("refused", "working") and work.pane.entered == [] and work.deck_calls() == []
 
 
 def test_words_that_the_record_shows_at_once_are_sent_and_not_queued(tmp_path):
@@ -332,9 +390,12 @@ def test_a_session_at_rest_that_did_not_take_them_is_told_by_a_later_listing_and
     for _ in range(5):
         work.tick(1800, status="running")                            # a command that runs for hours
         assert work.said() == ("sent", QUEUED)
+    work.pane.dialog = DIALOG
     work.tick(1800, status="waiting")                                # a dialog stands over the call
     assert work.said() == ("sent", QUEUED)
+    work.pane.dialog = None
     work.gain(ran("c1"), says("Done."))
+    work.pane.working = False
     work.tick(5, status="waiting")                                   # they may still come: the record has just moved
     assert work.said() == ("sent", QUEUED)
     work.tick(5, status="running")
@@ -342,6 +403,16 @@ def test_a_session_at_rest_that_did_not_take_them_is_told_by_a_later_listing_and
     assert work.said() == ("sent", QUEUED)
     work.tick(5, status="waiting")
     assert work.said() == ("held_uncertain", HELD) and work.chat() == ("open", True, "john")
+
+
+def test_a_listing_that_calls_a_session_at_rest_while_pis_editor_says_that_it_works_judges_nothing(tmp_path):
+    work = queued(tmp_path, ASKED, status="waiting")                 # the model makes a long answer, with no call
+    for _ in range(6):
+        work.tick(10)
+    assert work.said() == ("sent", QUEUED)
+    work.pane.working = False
+    work.tick(10)
+    assert work.said() == ("held_uncertain", HELD)
 
 
 def test_a_session_that_stopped_in_the_middle_of_a_call_did_not_take_them(tmp_path):
@@ -446,6 +517,72 @@ def test_another_hosts_session_takes_them_by_its_scripts_and_its_record_is_read_
     work = Work(tmp_path / "dialog", ASKED, calls(call("c1")), far=True)
     work.pane.dialog = DIALOG
     assert work.send() == ("refused", "menu") and work.pane.entered == []
+
+
+def test_a_host_that_does_not_answer_says_nothing_of_words_that_it_may_have_taken(tmp_path):
+    """The session listed at rest, then its host away: a record that could not be read does not show them missing."""
+    work = Work(tmp_path, ASKED, calls(call("c1")), far=True)
+    assert work.john(park=True)[0] == "sent"
+    work.tick(5)                                                     # its record read, and the next time in 30 s
+    work.gain(ran("c1"), user(WORDS), says("Both pages are in order."))
+    work.tick(10, status="waiting")                                  # listed at rest meanwhile
+    work.away = True
+    for _ in range(12):
+        work.tick(30, listed=False)
+    assert work.said()[0] == "sent" and work.chat()[1] is False
+    work.away = False
+    work.tick(30)
+    work.tick(30)
+    assert work.said() == ("replied", None) and work.agent() == ["Both pages are in order."]
+    work = Work(tmp_path / "tail", ASKED, calls(call("c1")), far=True)  # and whether a call waits is not known either
+    work.john()
+    work.gain(ran("c1"), calls(call("c2")))
+    work.tick(5)
+    work.unread, work.pane.working = ("tail",), False
+    for _ in range(4):
+        work.tick(30, status="waiting")
+    assert work.said()[0] == "sent"
+
+
+def test_a_session_listed_as_stopped_is_judged_only_once_its_record_is_read(tmp_path):
+    work = Work(tmp_path, ASKED, calls(call("c1")), far=True)
+    work.john()
+    work.tick(5)
+    work.gain(ran("c1"), user(WORDS), says("Both pages are in order."))
+    work.tick(10, status="stopped")
+    work.away = True
+    work.tick(30, listed=False)
+    assert work.said()[0] == "sent"
+    work.away = False
+    work.tick(30)
+    work.tick(30)
+    assert work.said() == ("replied", None) and work.agent() == ["Both pages are in order."]
+
+
+def test_words_go_into_the_work_only_where_the_record_can_be_read_on_from_its_end(tmp_path):
+    work = Work(tmp_path, ASKED, calls(call("c1")), far=True)
+    work.unread = ("end",)
+    assert work.send() == ("refused", "working") and work.pane.did == []
+    assert work.send("/goal-status") == ("sent", None)               # which leaves nothing there to be read
+
+
+def test_a_restart_before_the_first_listing_and_the_first_round_loses_no_waiting_words(tmp_path):
+    for far in (False, True):
+        work = Work(tmp_path / str(far), ASKED, calls(call("c1")), far=far)
+        work.john(park=True)
+        work.gain(ran("c1"), calls(call("c2")))
+        work.restarted()
+        listed, work.ctx.catalog.listed = work.ctx.catalog.listed, {}
+        hosts, work.ctx.catalog.hosts = work.ctx.catalog.hosts, lambda: {}
+        work.tick(5)                                                 # no listing yet, and the reader has read nothing
+        assert work.said()[0] == "sent"
+        work.ctx.catalog.listed, work.ctx.catalog.hosts = listed, hosts
+        work.tick(5)
+        assert work.said()[0] == "sent" and work.chat()[1] is False
+        work.gain(ran("c2"), user(WORDS), says("Both pages are in order."))
+        for _ in range(8):
+            work.tick(10)
+        assert work.said() == ("replied", None) and work.agent() == ["Both pages are in order."]
 
 
 # His words in a Pi session's record.

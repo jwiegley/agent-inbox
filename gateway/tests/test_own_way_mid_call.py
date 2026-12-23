@@ -197,6 +197,9 @@ def dialog_standing(tmp_path, rounds, *, far=False, paused=True):
     sent = []
 
     async def deck(argv, *, stdin=None, timeout, env=None, max_stdout=None):
+        if argv[0] == pinative.SSH and f"{SID}:+" in argv:           # where its record ends now
+            return RunResult(0, {SID: {"file": ["f.jsonl", ""], "state": "from", "size": 9, "next": 9, "lines": [""]}},
+                             1, "", False)
         if argv[0] == pinative.SSH:
             return await pane.remote(argv, stdin=stdin, timeout=timeout, env=env, max_stdout=max_stdout)
         sent.append(stdin)                                           # agent-deck's send: text, then Enter

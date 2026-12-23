@@ -61,7 +61,9 @@ typing, `said`, the id of the user's newest message then, `goal`, the time at wh
 on where both of the others lie before the reader's tail, drops it. A message that only suggests or asks for a reply
 holds it back no more than it held his own; and the turn may be over by the goal's own call or broken off as well as
 by `stop` or in an error or at its length. His message reads `sent` meanwhile and after; over, it says why, as one
-that did not go (`conductor.not_resumed`).
+that did not go (`conductor.not_resumed`). It goes into a turn at work too (CC-235); `goal` is then None, since the
+paused goal's own tools move that time in the turn; and where nothing could be typed there, a dialog standing, the
+entry has no try yet, and its first comes once the turn is over.
 
 **Limits**, known and left: `/goal-resume` goes even where the agent ends the reply's turn with a question in its own
 prose, since J264 asks for it at once after the reply; and with two open goals and none focused it opens pi-goal-x's
@@ -138,16 +140,18 @@ def shown(ctx: Context, item_id: str, session: Session, now: float) -> None:
 
 
 def typed(ctx: Context, session: Session, reading: pinative.Reading, now: float, *,
-          message: tuple[str, str, str] | None = None) -> bool:
+          message: tuple[str, str, str] | None = None, tries: int = 1) -> bool:
     """The entry of a `/goal-resume` that John himself has just had typed into `session`, its first try (the module's
     "His own"), and whether there is one: `reading` is the record read before the typing, whose goal must be paused
-    or blocked. `message` is his message as `conductor.not_resumed` names it, None for a press that names none."""
+    or blocked. `message` is his message as `conductor.not_resumed` names it, None for a press that names none. With
+    no `tries` nothing could be typed yet: it goes once the turn at work is over."""
     goal = goal_of(ctx, session, reading)
     if session.tool != "pi" or getattr(goal, "state", None) not in RESUMABLE:
         return False
-    _put(ctx.db, session.id, {"item": None, "session": session.id, "host": session.host, "at": now, "tries": 1,
-                              "typed_at": now, "since": reading.event, "said": reading.said_id, "goal": goal.since,
-                              "message": message})
+    at_rest = reading.ended is not None or reading.stopped is not None
+    _put(ctx.db, session.id, {"item": None, "session": session.id, "host": session.host, "at": now, "tries": tries,
+                              "typed_at": now if tries else None, "since": reading.event, "said": reading.said_id,
+                              "goal": (goal.since or now) if at_rest else None, "message": message})
     return True
 
 
@@ -212,7 +216,7 @@ def judged(entry: dict, session: Session, read: tuple[pinative.Reading | None, f
         return WAITS  # not read yet, or its host away, or read before the typing: nothing is known
     if getattr(goal, "state", None) not in RESUMABLE:
         return GOES
-    if "since" in entry and (goal.since or 0.0) > (entry["goal"] or entry["at"]):
+    if "since" in entry and entry["goal"] is not None and (goal.since or 0.0) > entry["goal"]:
         return GOES  # it went on, before the reader's tail, and was stopped anew
     if "since" in entry:  # his own
         if reading.event not in (None, entry["since"]) or reading.said_id not in (None, entry["said"]):

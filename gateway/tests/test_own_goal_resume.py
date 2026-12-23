@@ -18,6 +18,7 @@ from agent_inbox.store import get_item
 from agent_inbox.suggested import RESUME
 from tests import test_suggested_answer as poll
 from tests import test_warden_answer as held
+from tests import test_warden_reading as hold
 from tests.helpers import client_for, run, settled, signed
 from tests.pipanes import PiEditor
 from tests.test_goal_state import result
@@ -130,6 +131,54 @@ def test_one_into_a_turn_at_work_is_followed_to_that_turns_end(tmp_path, lost):
     deck.ends(said_pi("The page is done."))
     tick(ctx, 5)
     assert deck.sent == [RESUME] * (2 if lost else 1) and kept(ctx) == [] and line(ctx) == SENT
+
+
+@pytest.mark.parametrize("stands", ["a dialog", "scrolled", "a question"])
+@pytest.mark.parametrize("entry", [False, True])                     # and beside the entry of a reply before it
+def test_one_that_nothing_could_type_at_work_waits_for_the_turns_end(tmp_path, stands, entry):
+    """He presses Resume, here or for all, while the session works on his answer: nothing of it comes back to him."""
+    call = poll.assistant(poll.ask_user()) if stands == "a question" else hold.calls(hold.call("b1"))
+    done = poll.ask_ended() if stands == "a question" else hold.ran("b1")
+    if entry:
+        ctx, deck, item = made(tmp_path, poll.VENDOR, turn=[], taken=False)
+        poll.answer(ctx, item, "1")
+        deck.taken, before = True, deck.sent[:]
+    else:
+        ctx, deck, _ = made(tmp_path, [header(), resumed(0), paused(), user("Go on.")])
+        before = []
+    deck.entries.append(call)                                        # (not read by the reader's own rounds yet)
+    deck.save()
+    if stands != "a question":
+        deck.editor.dialog, deck.editor.mode = (["", " a dialog", ""], "0 0") if stands == "a dialog" else (None, "1 0")
+    says(ctx, park=True)
+    assert deck.sent == before and line(ctx) == SENT and [one["tries"] for one in kept(ctx)] == [0]
+    assert get_item(ctx.db, f"chat:{SID}")["stream"] is None
+    deck.editor.dialog, deck.editor.mode = None, "0 0"
+    tick(ctx, 60)
+    assert deck.sent == before                                       # the turn runs, and is let run
+    deck.ends(done, said_pi("The page is done."))
+    tick(ctx, 5)
+    assert deck.sent == [*before, RESUME] and kept(ctx) == [] and line(ctx) == SENT
+
+
+def test_a_long_turn_in_which_the_paused_goals_own_tool_ran_loses_none_of_his(tmp_path):
+    """`set_goal_tasks` moves the time at which the goal's state began, once the tail holds nothing older of it."""
+    ctx, deck, _ = made(tmp_path, [header(), result(updatedAt=ts(poll.LATER - 3600)), user("Go on.")], taken=False)
+    says(ctx)                                                        # into the turn, and lost
+    deck.taken = True
+    deck.ends(*poll.big(8)[:-1], result(tool="set_goal_tasks", status="paused", updatedAt=ts(ctx.clock.t + 20)),
+              said_pi("Updated."))
+    tick(ctx, 40)
+    reading = ctx.pinative.readings()[SID][0]
+    assert (reading.event, reading.said) == (None, None) and deck.sent == [RESUME] * 2 and kept(ctx) == []
+
+
+def test_one_that_a_draft_keeps_out_at_rest_is_his_still(tmp_path):
+    ctx, deck, _ = made(tmp_path, BLOCKED)
+    deck.editor.draft = "Half a thought"
+    says(ctx, park=True)
+    assert deck.sent == [] and kept(ctx) == [] and get_item(ctx.db, f"chat:{SID}")["stream"] is not None
+    assert line(ctx) == ("held_unsent", "Not sent: a menu or a draft is open in the session")
 
 
 def test_one_that_the_end_of_a_turn_lost_is_typed_all_the_same_and_goes_again_once_pi_rests(tmp_path):

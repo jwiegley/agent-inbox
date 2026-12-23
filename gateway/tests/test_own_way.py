@@ -16,6 +16,7 @@ from agent_inbox.readers.catalog import HostState
 from agent_inbox.readers.pinative import NONE, Reading
 from agent_inbox.readers.run import RunResult, TextResult
 from tests.helpers import REQUIRED_KEYS, client_for, make_ctx, run
+from tests.pipanes import PiEditor
 from tests.test_claudenative import CLAUDE_ID, asst, prompt, text as said_block
 from tests.test_claudenative import write as write_transcript
 from tests.test_conductor_route import (NOW, OUTPUT, SENT, SID, STEWARD_CHAT, chat_message, launched, messages,
@@ -314,8 +315,10 @@ def test_the_same_words_sent_before_confirm_nothing(tmp_path):
     kept = lambda *more: record(again, *more)
     kept()
     typing(ctx, kept, UNVERIFIED)                                    # one prompt of these words before, and one after
+    ctx.run_text = PiEditor().local                                  # cut off there, and at rest by its editor
     assert run(send(ctx, session, "Go on, then.", chat_id=f"chat:{PI_SID}", op="message"))["state"] == "uncertain"
     typing(ctx, kept, UNVERIFIED, again)                             # and one more: this send's
+    ctx.run_text = PiEditor().local
     assert run(send(ctx, session, "Go on, then.", chat_id=f"chat:{PI_SID}", op="message"))["state"] == "sent"
 
 
