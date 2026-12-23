@@ -7,6 +7,12 @@
 // comes into stands in the sheet from the start. What the sheet holds and
 // what its Send does is core's (item/sheets.ts).
 //
+// One text is not held to one line: his own words on a poll of suggested
+// replies (`Submit custom response`; CC-234, CC-239), which go into the
+// session as a chat's message. They have the composer's rule and its line
+// breaks (`replyRefusalOn` of core/item/replyText.ts), and all else here is
+// as for any Reply.
+//
 // The field is a text area, since 2,000 characters do not fit a line, and it
 // keeps a pasted line break as it came: the break reaches the rule that
 // refuses it with every character kept, and is never stripped. Its text is
@@ -16,11 +22,11 @@
 // by rule, and a phone has no Cmd-Return; returnSends.ts): the field hears
 // that one key itself, and tells a phone's keyboard that its Return is
 // Send. Shift-Return is a line break, which Send then refuses with its
-// line, as it refuses a pasted one. Cmd-Return and Ctrl-Return send too,
-// from anywhere in the sheet, by the page's one key listener (ui/keys.ts),
-// and Escape and Cancel close the sheet with the text kept. While a Send is
-// out the field takes no typing, so that the text on screen is the one on
-// its way.
+// line, as it refuses a pasted one, where the text is one line by rule.
+// Cmd-Return and Ctrl-Return send too, from anywhere in the sheet, by the
+// page's one key listener (ui/keys.ts), and Escape and Cancel close the
+// sheet with the text kept. While a Send is out the field takes no typing,
+// so that the text on screen is the one on its way.
 //
 // The field can hold a Positron item's typed words, which are never
 // written to a store (J40): it says `autocomplete="off"`, so that the

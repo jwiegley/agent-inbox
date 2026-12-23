@@ -1011,6 +1011,10 @@ export const oneLineHint = "One line, at most 2,000 characters";
 // C11.7's hint, with C8.19's 500: under the field of the Reply sheet of a typed answer into a session's own question.
 export const oneLineHintTyped = "One line, at most 500 characters";
 
+// Own (CC-234, CC-239), with CC-24's 4,000: under the field of the sheet of his own words on a poll of suggested replies, which go into the session as a
+// chat's message, on as many lines as he likes.
+export const messageHint = "At most 4,000 characters";
+
 // J189, CC-166. A session's own question that has no option and that only John's words answer, which hera types into its
 // terminal for him (a Reply via `native-text`). The mark of its row, in the row's own style; the line over the field of
 // its screen; the field's name, for a reader of the page; and the count that stands under the field once the text is

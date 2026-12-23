@@ -187,7 +187,7 @@
 import { bindsNothing, stripTitle, unsentLine } from "../item/answerFlow";
 import type { AnswerFlow, CallResult } from "../item/answerFlow";
 import { paneSession } from "../item/canAct";
-import { looksLikeCommand } from "../item/replyText";
+import { looksLikeCommand, messageRefusal } from "../item/replyText";
 import { withoutLoneSurrogates } from "../item/sheets";
 import * as L from "../lines";
 import { chatMessages, postMessage, resendMessage } from "../net/endpoints";
@@ -315,14 +315,8 @@ export interface ChatView {
 // A chat as drawn, but for the two waits, which the clocks say.
 type Drawn = Omit<ChatView, "waits" | "sendWaits">;
 
-// The most a message's text holds, in code points, as hera counts them (CC-24).
-export const LONGEST_TEXT = 4000;
-
 // The entries of a chat that is not listed.
 const NO_ENTRIES: ChatEntry[] = [];
-
-// A character that is not white space, as Unicode's property White_Space has it: a text without one is nothing to send.
-const NOT_WHITE_SPACE = /\P{White_Space}/u;
 
 // A message of John's, from the tap that sends it.
 // - id: its `message_id`, the device's own.
@@ -339,17 +333,6 @@ interface Outgoing { id: string; again: boolean; text: string; tap: ShownAtTap; 
   // command's confirmation that hera asks all the same is given at once and never asked (`confirmedCommand`). A steward's control's is asked of
   // him as before (SEC-1): it names an effect his press never saw.
   atOnce: boolean }
-
-// Whether `text` has more than `most` code points; the count stops once it is past `most`.
-function longerThan(text: string, most: number): boolean {
-  if (text.length <= most) return false;
-  let count = 0;
-  for (const _ of text) {
-    count += 1;
-    if (count > most) return true;
-  }
-  return false;
-}
 
 // A composer's text once `text` comes back to it while it holds `kept`: `text`, then what it held, on a line of its own.
 function putBefore(text: string, kept: string): string {
@@ -1058,9 +1041,10 @@ export class ChatModel {
   // 5. No tap, the chat not listed: `Offline: opens when hera answers`, as
   //    the connection's line. Nothing is sent and nothing is kept, whatever
   //    the connection (the design, 7.7 point 6).
-  // 6. Nothing but white space: `Nothing to send.` More than LONGEST_TEXT
+  // 6. Nothing but white space: `Nothing to send.` More than MESSAGE_LIMIT
   //    code points of the text as it stands, never fewer than hera counts
   //    once it has sanitized it: `Too long: at most 4000 characters.`
+  //    (`messageRefusal` of item/replyText.ts.)
   // 7. The message goes under the id kept with exactly this text, where one
   //    is (`kept`), which is then kept no longer, else under a new one; with
   //    this tap's value either way, since a text sent again from the
@@ -1276,13 +1260,13 @@ export class ChatModel {
       // A switch of hera's stands against the send, and the composer says so already: nothing goes.
     } else if (tap === null) {
       this.#setConnectionLine(L.offlineOpens);
-    } else if (!NOT_WHITE_SPACE.test(text)) {
-      this.#setSendLine(L.nothingToSend);
-    } else if (longerThan(text, LONGEST_TEXT)) {
-      this.#setSendLine(L.textTooLong);
     } else {
-      const { id, again, pressed } = this.#idFor(text), own = atOnce || pressed;
-      return this.#submit({ id, again, text, tap, atMs: this.#deps.now(), fromComposer, asCommand: own && looksLikeCommand(text), confirm: null, park, atOnce: own });
+      const unfit = messageRefusal(text);
+      if (unfit === null) {
+        const { id, again, pressed } = this.#idFor(text), own = atOnce || pressed;
+        return this.#submit({ id, again, text, tap, atMs: this.#deps.now(), fromComposer, asCommand: own && looksLikeCommand(text), confirm: null, park, atOnce: own });
+      }
+      this.#setSendLine(unfit);
     }
     this.#set();
     return false;

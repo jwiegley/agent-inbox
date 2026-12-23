@@ -2581,21 +2581,26 @@ one option for each reply, `Send: <its text>`, and `Stay blocked`, with no
 line under either; a reply goes as one message, and for a Pi session whose
 goal is paused `/goal-resume` follows once that message's turn has ended,
 ten seconds after its last answer at the soonest. The page changes
-in one place: the poll offers his own words as `Submit custom response`, in
+in two places: the poll offers his own words as `Submit custom response`, in
 the place of its Reply, which opens the sheet of his words
-(`src/core/item/suggested.ts`; the bar's `custom`). The session is the
+(`src/core/item/suggested.ts`; the bar's `custom`); and since CC-239 that
+sheet takes them as the chat's composer takes a message, which is how the
+gateway sends them, up to 4,000 characters on as many lines as he likes
+(`messageRefusal` of `src/core/item/replyText.ts`). The session is the
 gateway's fixture `dev-warden` in its third form (`wardenSuggests` of
 `e2e/support/fleet.ts`; `dev-fleet warden --suggest`), whose pane runs a turn
 of three seconds for what is typed and takes `/goal-resume` as pi-goal-x does;
 the record's own order is read by `suggestedKinds` of `e2e/support/warden.ts`.
-Run alone in each of the suite's four projects and in the Firefox of
-`e2e/flicker/flicker.config.ts`.
+The first three cases were run alone in each of the suite's four projects and
+in the Firefox of `e2e/flicker/flicker.config.ts`; the fourth in
+`chromium-desktop` and `webkit-phone`.
 
 | Test | Holds |
 |---|---|
 | `aRequestForAReplyIsAPollWhoseRowSendsTheReplyAtOneTapAndGoalResumeFollowsItsTurn` | the request is the session's one row, a risky poll under its `!`, whose line is its question and whose buttons are `Send: <the reply>` and `Stay blocked`; one press on the first is `Answered Send: ...` and then `\u2713 Recorded`, one answer written; the session's record then holds the reply as the user's message, the turn's end, and the goal resumed, in that order and nothing early, and ten seconds later still each once |
 | `stayBlockedOnTheRowSendsNothingAtAll` | `Stay blocked` on the row is `Answered Stay blocked` and then `\u2713 Nothing sent`; the poll's row goes, the record gains nothing in ten seconds, and no row of the session comes back |
 | `hisOwnWordsSitBehindSubmitCustomResponseWhoseCancelSendsNothingAndWhoseSendGoesThenGoalResume` | the screen asks `Send the reply that the agent asks for?` with the two answers and no line under them, no Reply, and `Submit custom response`; it opens the sheet of his words, whose Cancel closes it with nothing sent, and whose Send sends his words, after whose turn `/goal-resume` follows |
+| `hisOwnWordsMayHaveTwoLinesWhichGoWholeInOneReply` | the sheet's hint is `At most 4,000 characters`; Shift-Return makes a line break in the field, which stays, and Return sends (on a phone the two lines are put into the field and Send sends); the sheet closes and hera is sent both lines in one `/reply`. What the session's record then holds is not looked at: the fixture's pane takes a line feed as Enter, where Pi's editor takes it as a new line (`ctrl+j newline` in the gateway's captures) |
 
 **pi-warden's approval dialog, in the browser** (`e2e/warden-dialog.spec.ts`;
 the same word of John's). In its confirm mode, the Positron hosts',
@@ -8790,10 +8795,11 @@ offers are this client's.
   body, held, undoable and signed, and nothing new on the wire but the
   `via`. Its text is one line of 1 to 500 characters (`typedRefusal` of
   `src/core/item/replyText.ts`), and the sheet says that limit under its
-  field. A line break in the sheet's text, pasted or made by Shift-Return
-  (Return alone sends: John's J115 of 2026-12-02, `returnStep` of
-  `src/ui/item/returnSends.ts`), is refused at Send with `One
-  line only: no line break or tab.` and the text kept, as a Reply's is,
+  field; his own words on a poll of suggested replies alone are a chat's
+  message (CC-239). A line break in the sheet's text, pasted or made by
+  Shift-Return (Return alone sends: John's J115 of 2026-12-02,
+  `returnStep` of `src/ui/item/returnSends.ts`), is refused at Send with
+  `One line only: no line break or tab.` and the text kept, as a Reply's is,
   and never made a space: hera types the text as John wrote it or not at
   all. hera's own refusals (`secret_text`, `unseen_text`,
   `placeholder_text` and the rest) keep the sheet open on the text with

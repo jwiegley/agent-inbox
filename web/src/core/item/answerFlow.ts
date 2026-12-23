@@ -1540,7 +1540,8 @@ export class AnswerFlow {
   // condition travels on the answer call, never goes by this one; an item
   // the device cannot act on or digest (`Answer in the pane.`); a text
   // `replyRefusalOn` refuses, a typed answer into a session's own question
-  // by its own limit of 500 (C8.19), any other by a Reply's 2,000; an item whose answer waits in the outbox, or that
+  // by its own limit of 500 (C8.19), his own words on a poll of suggested
+  // replies as a chat's message (CC-239), any other by a Reply's 2,000; an item whose answer waits in the outbox, or that
   // has a write on its way, with that write's line; and, while hera cannot
   // be reached, `Not sent \u00B7 Send`. Every refusal but the first keeps the
   // text in `sheetDrafts` with its line, and none shows on the strip: the

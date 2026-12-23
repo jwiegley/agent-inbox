@@ -18,15 +18,17 @@
 //   so is the Return Safari sends after a composition's end, which says it
 //   is no part of one and carries the key code 229 (the guide's check).
 // - Shift-Return is the browser's: it is the way to a line break, which
-//   Send then refuses with its line, as it refuses a pasted one. Return
-//   with Cmd or Ctrl is the page's key listener's, the send key from
-//   anywhere in the sheet (ui/keys.ts), and is left to it; with Alt it is
-//   the browser's.
+//   Send then refuses with its line, as it refuses a pasted one, where the
+//   words are one line by rule. Return with Cmd or Ctrl is the page's key
+//   listener's, the send key from anywhere in the sheet (ui/keys.ts), and is
+//   left to it; with Alt it is the browser's.
 //
 // The box of `Submit custom response`, on a question of Pi's question bridge
 // (DirectQuestions.tsx), has the same Return since CC-236, whatever the
 // question's risk; its question takes line breaks, and Shift-Return's stays
-// in his words.
+// in his words. So it stays, since CC-239, in his own words on a poll of
+// suggested replies, which the Reply's sheet takes: they are a chat's message
+// (`replyRefusalOn` of core/item/replyText.ts).
 //
 // Plain code: the sheets and that box hand it their field's `keydown` and
 // whether their Send button can be pressed now.

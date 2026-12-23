@@ -57,14 +57,15 @@
 // null, where the version handed it is not the one on screen: the sheet then
 // stays as it is.
 import { sameServedDigest } from "../digest";
-import { oneLineHint, oneLineHintTyped } from "../lines";
+import { messageHint, oneLineHint, oneLineHintTyped } from "../lines";
 import { Cell } from "../observe";
 import type { DraftStore } from "../store/drafts";
 import type { Item } from "../wire/item";
 import type { AnswerFlow, FlowResult } from "./answerFlow";
 import type { Shown } from "./copies";
-import { conditionRefusal, isTypedAnswer, replyRefusal, typedRefusal } from "./replyText";
+import { conditionRefusal, isTypedAnswer, replyRefusal, replyRefusalOn, typedRefusal } from "./replyText";
 import type { SheetDraft, SheetForm } from "./sheetDraft";
+import { isSuggestedPoll } from "./suggested";
 
 // Half of a surrogate pair by itself. Under the u flag a pair is one character, which the class does not match.
 const LONE_SURROGATE = /[\uD800-\uDFFF]/gu;
@@ -164,20 +165,25 @@ export class TextSheet {
     this.#stopWaitingForADraft();
   }
 
-  // Whether the sheet is a typed answer's into a session's own question: a Reply via `native-text` (C8.19), by the version on screen now.
-  #typed(): boolean {
-    const item = this.#version()?.item ?? null;
-    return this.#alwaysTyped || (this.#form === "reply" && item !== null && isTypedAnswer(item));
+  // The item whose Reply the text is, by the version on screen now, which says the text's rule; null for a No, then chat's text and with no version.
+  #replied(): Item | null {
+    return this.#form === "reply" ? this.#version()?.item ?? null : null;
   }
 
-  // The line under the field, which says the text's limit: a typed answer's 500, else a Reply's 2,000 (C11.7).
+  // The line under the field, which says the text's limit (C11.7): a typed answer's 500 on one line, a Reply's 2,000 on one line, and a chat's
+  // message's 4,000 on as many lines as he likes for his own words on a poll of suggested replies.
   get hint(): string {
-    return this.#typed() ? oneLineHintTyped : oneLineHint;
+    const item = this.#replied();
+    if (this.#alwaysTyped) return oneLineHintTyped;
+    if (item === null) return oneLineHint;
+    return isSuggestedPoll(item) ? messageHint : isTypedAnswer(item) ? oneLineHintTyped : oneLineHint;
   }
 
   // Why the device would refuse `text` at Send, as the flow judges it, or null.
   #refusal(text: string): string | null {
-    return this.#typed() ? typedRefusal(text) : replyRefusal(text);
+    const item = this.#replied();
+    if (this.#alwaysTyped) return typedRefusal(text);
+    return item === null ? replyRefusal(text) : replyRefusalOn(item, text);
   }
 
   // The version on screen now, while it is of the item the sheet opened on; else null.

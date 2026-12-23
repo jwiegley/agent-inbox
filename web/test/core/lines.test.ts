@@ -148,6 +148,7 @@ const constants: [string, string][] = [
   ["noThenChatPrompt", "What should the agent do instead?"],
   ["oneLineHint", "One line, at most 2,000 characters"],
   ["oneLineHintTyped", "One line, at most 500 characters"],
+  ["messageHint", "At most 4,000 characters"],
   ["typedMark", "type an answer"],
   ["severalMark", "choose several"],
   ["severalOnItsScreen", "More than one option may be chosen: open the question to choose."],
