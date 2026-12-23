@@ -178,7 +178,7 @@ def keep(ctx: Context, item_id: str | None, session: Session, after: str, goal: 
     if session.tool == "pi" and getattr(goal, "state", None) in RESUMABLE:
         _put(ctx.db, session.id, {"item": item_id, "session": session.id, "host": session.host, "after": after,
                                   "at": now, "tries": 0, "typed_at": None, "seen": now if known else None,
-                                  "event": event, "goal": goal.since, "message": message})
+                                  "event": event, "goal": goal.since, "message": message, "kept": ctx.clock.now()})
 
 
 def shown(ctx: Context, item_id: str, session: Session, now: float) -> None:
@@ -198,7 +198,7 @@ def typed(ctx: Context, session: Session, reading: pinative.Reading, now: float,
         return False
     _put(ctx.db, session.id, {"item": None, "session": session.id, "host": session.host, "at": now, "tries": 1,
                               "typed_at": now, "since": reading.event, "said": reading.said_id, "goal": goal.since,
-                              "message": message})
+                              "message": message, "kept": now})
     return True
 
 
@@ -349,13 +349,12 @@ def due(ctx: Context, native: dict, sessions: dict, now: float) -> list[asyncio.
             why = judged(entry, session, (reading, at), goal, now)
         polled = why is None and (_polled(ctx.db, session_id) or _asks_again(ctx.db, entry))
         why = WAITS if polled else why
-        known = reading is not None and reading.state != "unknown"
-        if why == WAITS and (not known or reading.state == "pending" or polled) and now - entry["at"] >= LAST_S:
-            _changed(ctx.db, entry, at=now)  # his question stands, or nothing is known of the session: the entry waits
+        known, old = reading is not None and reading.state != "unknown", now - entry.get("kept", entry["at"]) >= LAST_S
+        if why == WAITS and (not known or reading.state == "pending" or polled) and old:
+            _changed(ctx.db, entry, kept=now)  # his question stands, or nothing is known of the session: the entry waits
         elif why == GOES:
             _changed(ctx.db, entry)
-        elif now - entry["at"] >= LAST_S or (entry["tries"] >= TRIES and now - entry["typed_at"] >= AGAIN_S
-                                             and known and at > entry["typed_at"]):
+        elif old or (entry["tries"] >= TRIES and now - entry["typed_at"] >= AGAIN_S and known and at > entry["typed_at"]):
             _changed(ctx.db, entry)
             why = "tries" if entry["tries"] >= TRIES else "expired"
             if entry.get("message") is not None:

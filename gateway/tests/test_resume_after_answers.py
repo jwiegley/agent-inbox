@@ -373,6 +373,24 @@ def test_a_question_answered_at_the_terminal_is_followed_by_nothing(tmp_path):
     assert get_item(ctx.db, item["id"])["reason"]["code"] == "answered_in_pane" and deck.sent == [] and kept(ctx) == []
 
 
+def test_a_turn_that_he_broke_off_is_so_after_a_night_with_the_host_away_too(tmp_path):
+    """The six hours begin again while nothing is known of the session, and the time of his answer stays: once it moved
+    past his Escape, the question was said `Not done` another six hours after."""
+    ctx, deck, item = asked(tmp_path)
+    answer(ctx, item, "1")
+    said, hosts = get_item(ctx.db, item["id"])["reason"], ctx.catalog.hosts()
+    ctx.catalog.hosts = lambda: {name: dataclasses.replace(one, reachable=False) for name, one in hosts.items()}
+    deck.goes_on(at(ctx, said_pi("Half", stop="aborted"), 5))
+    tick(ctx, 60)
+    tick(ctx, goalresume.LAST_S)
+    assert len(kept(ctx)) == 1
+    ctx.catalog.hosts = lambda: hosts
+    tick(ctx, 60)
+    assert kept(ctx) == []
+    tick(ctx, goalresume.LAST_S)
+    assert deck.sent == [] and get_item(ctx.db, item["id"])["reason"] == said
+
+
 def test_a_restart_in_that_turn_loses_no_resume(tmp_path):
     ctx, deck, item = asked(tmp_path)
     answer(ctx, item, "1")
@@ -587,6 +605,20 @@ def test_an_answer_that_the_record_shows_only_later_is_followed_by_the_goal_as_i
     assert get_item(ctx.db, item["id"])["state"] == "answered"
     turn(ctx, 1)
     assert pane.sent == [RESUME][:follows]
+
+
+def test_a_proof_that_comes_after_a_night_is_followed_and_not_said_to_be_over(tmp_path):
+    ctx, pane, item = bridged(tmp_path)
+    show = approve.held_back(ctx, pane)
+    tap.tap(ctx, item, "1")
+    show()
+    ctx.run = pane.run  # what comes from now on is held back no more
+    ctx.clock.t += goalresume.LAST_S + 3600
+    pane.add(at(ctx, said_pi("Noted."), -20))
+    run(direct.reconcile(ctx))
+    said = get_item(ctx.db, item["id"])["reason"]
+    turn(ctx, 1)
+    assert pane.sent == [RESUME] and kept(ctx) == [] and get_item(ctx.db, item["id"])["reason"] == said
 
 
 def test_a_late_proof_of_an_answer_that_met_a_goal_at_work_is_followed_by_nothing(tmp_path):

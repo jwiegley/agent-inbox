@@ -500,7 +500,7 @@ def test_a_second_poll_that_he_lets_be_or_that_stands_makes_no_false_failure(tmp
     assert len(kept(ctx)) == (1 if act is None else 0)
     tick(ctx, goalresume.LAST_S)
     assert deck.sent == [VENDOR_REPLY] and get_item(ctx.db, item["id"])["reason"] == said
-    assert [one["at"] for one in kept(ctx)] == ([ctx.clock.t] if act is None else [])  # it waits for him
+    assert [one["kept"] for one in kept(ctx)] == ([ctx.clock.t] if act is None else [])  # it waits for him
 
 
 def test_what_he_types_between_the_tick_and_the_send_is_not_typed_over(tmp_path, monkeypatch):
