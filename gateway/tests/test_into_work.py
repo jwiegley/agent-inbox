@@ -761,7 +761,14 @@ def test_an_error_that_pi_tries_again_holds_nothing_and_the_words_come_with_the_
     assert work.said() == ("sent", QUEUED)
     half = entry({**FAILED["message"], "content": [{"type": "text", "text": "Both pages a"}]})
     work.gain(user(WORDS), half, says("Back again."))                # what the failed request had said is no answer
-    assert work.tick() == 1 and work.agent() == ["Back again."]
+    assert work.tick() == 1 and work.tick() == 0 and work.agent() == ["Back again."]
+    work = at_rest(tmp_path / "job", JOB)                            # nor is it the added word's
+    work.gain(calls(call("c1")))
+    assert work.john() == ("sent", QUEUED)
+    work.gain(ran("c1"), user(WORDS), half, says("Back again."))
+    for _ in range(3):
+        work.tick()
+    assert work.agent() == ["Back again."] and work.said(JOB) == ("replied", None)
 
 
 @pytest.mark.parametrize("at_work", [False, True])
@@ -884,16 +891,53 @@ def test_words_that_pi_gave_back_are_ahead_of_none_at_rest(tmp_path):
     assert work.his() == [("replied", None)] * 2
 
 
+def another(work, **values):
+    """A send more, as the newest is but for `values`, put into the store."""
+    values = {**dict(work.row()), "send_id": str(uuid.uuid4()), "message_id": None, **values}
+    work.ctx.db.execute(f"INSERT INTO conductor_sends ({', '.join(values)}) VALUES ({', '.join('?' * len(values))})",
+                        tuple(values.values()))
+
+
 def test_a_message_that_is_on_its_way_still_is_a_later_one(tmp_path, monkeypatch):
     monkeypatch.setattr(conductor, "settle_cut_off", lambda ctx, now: None)  # as one whose send still runs is let be
     work = queued(tmp_path)
-    values = {**dict(work.row()), "send_id": str(uuid.uuid4()), "state": "sending", "prompt": "And the third.",
-              "message_id": None}
-    work.ctx.db.execute(f"INSERT INTO conductor_sends ({', '.join(values)}) VALUES ({', '.join('?' * len(values))})",
-                        tuple(values.values()))
+    another(work, state="sending", prompt="And the third.")
     work.gain(ran("c1"), user(WORDS), user("And the third."), says("All three are in order."))
     work.tick()
     assert work.said() == ("replied", None) and work.agent() == []
+
+
+def test_the_report_comes_once_though_the_added_words_send_still_ran_as_they_were_read(tmp_path, monkeypatch):
+    monkeypatch.setattr(conductor, "settle_cut_off", lambda ctx, now: None)
+    work = at_rest(tmp_path, JOB)
+    work.gain(calls(call("c1")))
+    assert work.john() == ("sent", QUEUED)
+    row = dict(work.row())
+    kept = "UPDATE conductor_sends SET state = ?, baseline = ? WHERE send_id = ?"
+    state = json.loads(row["baseline"])
+    del state["state"]["into"]                                       # which it is given once the send has ended
+    work.ctx.db.execute(kept, ("sending", json.dumps(state), row["send_id"]))
+    work.gain(ran("c1"), user(WORDS), goes_on(FIRST, "c2"))
+    work.tick()
+    work.ctx.db.execute(kept, (row["state"], row["baseline"], row["send_id"]))
+    work.gain(ran("c2"), says(REPORT))
+    for _ in range(3):
+        work.tick()
+    assert work.agent() == [FIRST, REPORT]
+
+
+def test_two_messages_of_which_the_record_shows_neither_yet_share_the_turn_that_they_begin(tmp_path):
+    """A slow `input` hook has the first still, and the record ends with the turn before: Pi takes both at once then."""
+    work = Work(tmp_path, ASKED, says("Done."), status="waiting", working=False)
+    typing(work.ctx, lambda *typed: None, {**UNVERIFIED, "submitted": True, "delivery": "submitted"})
+    work.ctx.run_text = work.pane.local
+    assert work.john(JOB) == ("sent", TAKEN)
+    work.pane.working = True
+    assert work.john() == ("sent", QUEUED)
+    work.gain(user(JOB), user(WORDS), goes_on(FIRST, "c1"), ran("c1"), says(REPORT))
+    for _ in range(3):
+        work.tick()
+    assert work.agent() == [REPORT] and work.said(JOB) == work.said() == ("replied", None)
 
 
 def test_a_line_typed_at_the_terminal_right_after_his_words_leaves_them_their_answer(tmp_path):
@@ -1006,6 +1050,11 @@ def test_the_turns_last_words_answer_the_job_and_the_first_ones_after_it_a_word_
     assert {row["state"] for row in work.ctx.db.execute("SELECT state FROM conductor_sends")} == {"replied"}
 
 
+def test_what_was_said_between_two_added_words_is_the_jobs_where_the_turn_ends_with_the_seconds_answer(tmp_path):
+    work = at_rest(tmp_path, JOB)
+    assert plays(work, "", WORDS, FIRST, "Now the links.", THIRD, (REPORT,)) == [FIRST, "Now the links.", REPORT]
+
+
 @pytest.mark.parametrize("op", [SUGGESTED_OP, WARDEN_OP, "resend"])
 def test_so_does_the_turn_of_an_answer_that_was_a_message(tmp_path, op):
     assert plays(at_rest(tmp_path, JOB, op=op), START, WORDS, FIRST, (REPORT,)) == [FIRST, REPORT]
@@ -1024,6 +1073,9 @@ def test_a_job_with_its_report_to_come_is_no_message_that_waits(tmp_path):
     work.tick()
     assert work.chat() == ("open", True, "john") and work.said(JOB) == ("sent", TAKEN)
     assert work.john(THIRD, park=True) == ("sent", QUEUED) and work.chat()[2] == "agent"
+    work = at_rest(tmp_path / "alone", JOB)
+    another(work, state="replied")                                   # none that went into its turn: it waits as before
+    assert conductor._turn_of(work.ctx.db, CHAT) == "agent"
 
 
 @pytest.mark.parametrize("begins", [RESUMED, user("And the title?"), {
@@ -1111,6 +1163,30 @@ def test_the_question_beside_the_goals_own_stop_is_the_jobs_answer_once_the_sess
     assert work.agent() == [TITLE, *[FIRST, REPORT] * queued] and work.said(JOB) == ("replied", None)
 
 
+@pytest.mark.parametrize("begins", [RESUMED, user("[mail] 1 waits.")])
+@pytest.mark.parametrize("job", [False, True])
+def test_what_follows_the_goals_own_stop_is_no_word_of_that_turn(tmp_path, begins, job):
+    """His Resume, or a line of another's, before the listing says that the session rests."""
+    work = at_rest(tmp_path, JOB) if job else Work(tmp_path, ASKED)
+    work.gain(calls(call("c1")))
+    assert work.john() == ("sent", QUEUED)
+    work.gain(ran("c1"), user(WORDS), *STOPS, begins, goes_on("On with it.", "c3"), ran("c3"), says(REPORT))
+    for _ in range(4):
+        work.tick()
+    assert work.agent() == [TITLE] and work.said() == ("replied", None)
+    assert not job or work.said(JOB) == ("replied", None)
+
+
+def test_words_that_began_the_turn_which_an_added_ones_answer_ends_so_are_held_by_nothing(tmp_path):
+    work = Work(tmp_path, ASKED, says("Done."))
+    assert work.john() == ("sent", QUEUED)                           # while the last hooks run: they begin the next turn
+    work.gain(user(WORDS), calls(call("c1")))
+    assert work.john(THIRD) == ("sent", QUEUED)
+    work.gain(ran("c1"), user(THIRD), *STOPS)
+    work.rests()
+    assert work.agent() == [TITLE] and work.said() == work.said(THIRD) == ("replied", None)
+
+
 def test_a_stop_of_the_goal_that_was_refused_ends_no_turn(tmp_path):
     work = at_rest(tmp_path, JOB)
     work.gain(*STOPS)
@@ -1157,7 +1233,10 @@ def test_the_turns_last_words_follow_the_first_and_his_chat_comes_back_for_each(
     work.gain(ran("c2"), goes_on("One more look.", "c3"))
     work.tick(31)
     assert work.agent() == [FIRST] and work.chat()[1] is False
-    work.gain(ran("c3"), says(REPORT))
+    work.unread = ("on",)                                            # by the record's tail, where its place gives none
+    work.tick(31)
+    assert work.agent() == [FIRST]
+    work.gain(ran("c3"), FAILED, says(REPORT))                       # a request that Pi made again
     work.tick(31)
     assert work.agent() == [FIRST, REPORT] and work.chat() == ("open", True, "john")
     assert work.said() == ("replied", None)
@@ -1171,7 +1250,8 @@ def test_the_turns_last_words_follow_the_first_and_his_chat_comes_back_for_each(
 
 @pytest.mark.parametrize("ends", [[says(FIRST)], [goes_on(FIRST, "c2"), ran("c2"), says("")],
                                   [goes_on(FIRST, "c2"), ran("c2"), FAILED],
-                                  [goes_on(FIRST, "c2"), ran("c2", text="Command aborted"), ABORTED]])
+                                  [goes_on(FIRST, "c2"), ran("c2", text="Command aborted"), ABORTED],
+                                  [goes_on(FIRST, "c2"), ran("c2"), calls(call("g1", "update_goal")), COMPLETED]])
 def test_a_turn_that_says_no_more_ends_in_silence(tmp_path, ends):
     work = queued(tmp_path)
     work.gain(ran("c1"), user(WORDS), *ends)
@@ -1236,7 +1316,7 @@ def test_the_last_words_beside_the_call_that_completes_the_goal_come_once_the_se
     assert work.agent() == [FIRST, REPORT]
 
 
-@pytest.mark.parametrize("end", ["gone", "six hours", "restart"])
+@pytest.mark.parametrize("end", ["gone", "six hours", "a day", "restart"])
 def test_nothing_waits_for_a_message_that_has_its_first_answer(tmp_path, end):
     work = queued(tmp_path)
     work.gain(ran("c1"), user(WORDS), goes_on(FIRST, "c2"))
@@ -1245,8 +1325,8 @@ def test_nothing_waits_for_a_message_that_has_its_first_answer(tmp_path, end):
     assert not conductor.words_wait(db, SID) and not send_in_flight(db, SID) and work.chat()[2] == "john"
     work.gain(ran("c2"), goes_on("One more look.", "c3"))
     work.tick()
-    if end == "six hours":
-        work.tick(6 * 3600 + 60)
+    if end in ("six hours", "a day"):                                # the gateway itself away, say
+        work.tick(6 * 3600 + 60 if end == "six hours" else 86460)
     elif end == "restart":
         work.restarted()
     else:

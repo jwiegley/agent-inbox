@@ -1574,8 +1574,7 @@ async def _own_poll(ctx: Context, row: sqlite3.Row) -> dict:
         if later is not None and reply.said is None and not reply.error and (
                 reply.done or ((reply.since or reply.given) and (reply.over or rests))):
             return {"outcome": "followed"}
-        if into and not reply.given and reply.said is None and not reply.error and (
-                reply.passed >= PASSED_MOST or rests):
+        if into and reply.said is None and not reply.error and (reply.passed >= PASSED_MOST or rests):
             return {"outcome": "untaken"}
         if reply.heard > 1 and _still_sent(ctx.db, reply.since):  # what was said to that one goes first
             return {"outcome": "pending", "state": {**state, "seen": None}}

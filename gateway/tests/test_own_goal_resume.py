@@ -431,10 +431,13 @@ def test_another_command_of_his_ends_one_that_he_pressed_while_a_turn_ran_too(tm
     assert deck.sent == ["/goal-pause"] and kept(ctx) == []
 
 
-def test_his_words_to_a_session_at_rest_end_a_replys_before_the_record_shows_them(tmp_path):
-    """As before: a slow `input` hook has them still, and the goal's own turn would come before theirs."""
-    ctx, deck, item = made(tmp_path, poll.VENDOR)
-    poll.answer(ctx, item, "1")
+@pytest.mark.parametrize("own", [False, True])
+def test_his_words_to_a_session_at_rest_end_what_was_typed_before_the_record_shows_them(tmp_path, own):
+    """A reply's, and his own of which a try has gone. As before: a slow `input` hook has his words still, and the goal's
+    own turn would come before theirs."""
+    ctx, deck, item = made(tmp_path, BLOCKED if own else poll.VENDOR)
+    deck.on_send = (lambda text: None) if own else deck.on_send
+    says(ctx) if own else poll.answer(ctx, item, "1")
     deck.on_send = lambda text: None
     assert len(kept(ctx)) == 1
     says(ctx, "And the letter.")

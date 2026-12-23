@@ -943,7 +943,7 @@ def test_auto_approves_goal_resume_waits_for_the_turns_last_hooks_a_minute_at_th
     tick(ctx)
     took = hooks == 25
     assert deck.sent == [RESUME] * took and get_item(ctx.db, item["id"])["state"] == ("answered" if took else "open")
-    assert pane.did.count("look") > 25 or took
+    assert took or 60 <= ctx.clock.t - began < 90
 
 
 def test_a_claude_session_whose_own_goal_is_paused_takes_no_resume(tmp_path):
