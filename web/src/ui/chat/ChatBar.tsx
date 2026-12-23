@@ -6,13 +6,16 @@
 // its own, with its own model of the chat (7.8).
 //
 // More opens the chat's menu (the parity pass's Task 24), which holds Copy
-// id, the chat's own id. The native chat's menu holds one entry, Open in New
-// Window, which stands on this bar as the anchor; the menu repeats nothing
-// of the bar. It never offers Not a question: hera takes no such mark for a
-// chat (C3.3), and a chat leaves the stream with Done for now. Whether the
-// menu is open is core's record's to say (chat/over.ts), and the entry takes
-// the focus as the menu opens, by its mark here: it starts no write, so a
-// key that reaches the menu before John has looked at it writes nothing.
+// id, the chat's own id, and before it Flag, where the chat's session can be
+// flagged from it (J272): the bottom has a Flag beside Done for now alone,
+// and none under a composer that holds his words. The native chat's menu
+// holds one entry, Open in New Window, which stands on this bar as the
+// anchor; the menu repeats nothing of the bar. It never offers Not a
+// question: hera takes no such mark for a chat (C3.3), and a chat leaves the
+// stream with Done for now. Whether the menu is open is core's record's to
+// say (chat/over.ts), and Copy id takes the focus as the menu opens, by its
+// mark here: it starts no write, so a key that reaches the menu before John
+// has looked at it writes nothing.
 //
 // The title is made by core and is never a Positron chat's own (C1.6): it
 // goes where the page's title goes. The anchor's address is this page's own,
@@ -25,6 +28,7 @@ import { routePath } from "../../core/app/routes";
 import * as L from "../../core/lines";
 import { Icon } from "../Icon";
 import { Button } from "../look/Button";
+import type { Busy } from "../look/Button";
 
 export interface ChatBarProps {
   // The screen's title: a line of core's, or a title made by core.
@@ -45,9 +49,12 @@ export interface ChatBarProps {
   onMenu: (event: MouseEvent) => void;
   // The menu's Copy id.
   onCopyId: () => void;
+  // The menu's Flag (J272); null or left out where the chat offers none. And whether it waits, as the bottom's controls that start a write do.
+  onFlag?: (() => void) | null;
+  flagBusy?: Busy;
 }
 
-export function ChatBar({ title, tag, onBack, onPane, inspector, status, menuOpen, onMenu, onCopyId }: ChatBarProps): VNode {
+export function ChatBar({ title, tag, onBack, onPane, inspector, status, menuOpen, onMenu, onCopyId, onFlag = null, flagBusy }: ChatBarProps): VNode {
   // An accessible name is a line of core's, handed to its attribute as a variable.
   const newWindow = L.openInNewWindow;
   return (
@@ -65,6 +72,7 @@ export function ChatBar({ title, tag, onBack, onPane, inspector, status, menuOpe
       </div>
       {menuOpen && (
         <div class="menu" role="menu" aria-label={L.more}>
+          {onFlag !== null && <Button variants={["row"]} menu="item" testid="chat-menu-flag" busy={flagBusy} onClick={onFlag}>{L.flagAction}</Button>}
           <Button variants={["row"]} menu="item" testid="chat-menu-copy" data={{ focus: "true" }} onClick={onCopyId}>{L.copyIdAction}</Button>
         </div>
       )}

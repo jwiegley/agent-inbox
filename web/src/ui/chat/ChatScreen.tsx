@@ -118,7 +118,8 @@
 //   focus back to its button where the shutting left the focus nowhere, as
 //   an item's menu does; its Copy id copies the chat's id, and says what
 //   became of the copy on the page's passing notice, as core has it (copyId
-//   of core/app/copyId.ts; J62);
+//   of core/app/copyId.ts; J62), and its Flag leaves the chat as the
+//   bottom's does, whatever the bottom shows (J272);
 // - where the chat goes on to (chat/goOn.ts): back, where it was pushed over
 //   an item's screen, and else on through the pass the item's screen walks.
 //   Leaving the chat writes through the model and goes on at once; a send
@@ -177,6 +178,7 @@ import { copyText, pointerCanRest } from "../../ports";
 import { signalOf } from "../cells";
 import { chatKey } from "../keys";
 import type { ChatTaker } from "../keys";
+import type { Busy } from "../look/Button";
 import { lastHand } from "../look/hand";
 import { menuKeys } from "../look/menuKeys";
 import { flag } from "../side/SessionRow";
@@ -271,6 +273,8 @@ export interface ChatRegionProps {
   menuOpen: boolean;
   onMenu: (event: MouseEvent) => void;
   onCopyId: () => void;
+  onFlag?: (() => void) | null;
+  flagBusy?: Busy;
   // The focus went to something in the screen, and a pointer came down on something in it: each with the part of the chat it landed on.
   onFocused: (part: ChatPart) => void;
   onPressed: (part: ChatPart) => void;
@@ -294,7 +298,7 @@ export function ChatRegion(props: ChatRegionProps): VNode {
       data-writing={flag(props.writing)} ref={props.rootRef} onFocusIn={(event) => props.onFocused(partOf(event.target))}
       onPointerDown={(event) => props.onPressed(partOf(event.target))} onPointerUp={() => props.onReleased()} onPointerCancel={() => props.onReleased()}>
       <ChatBar title={props.title} tag={props.tag} onBack={props.onBack} onPane={props.onPane} inspector={props.inspector} status={props.status} menuOpen={props.menuOpen}
-        onMenu={props.onMenu} onCopyId={props.onCopyId} />
+        onMenu={props.onMenu} onCopyId={props.onCopyId} onFlag={props.onFlag} flagBusy={props.flagBusy} />
       {props.pinned}
       {props.children}
     </div>
@@ -643,9 +647,11 @@ export function ChatScreen(props: ChatScreenProps): VNode {
   const notAQuestion = (): void => {
     if (model !== null) leaveAndGoOn(model, "notAQuestion", goOn);
   };
-  // Flag beside it (J272), where the chat offers it: the chat and everything else of its session leave the list at the press.
+  // Flag beside it and in the bar's menu (J272), where the chat offers it: the chat and everything else of its session leave the list at the press. The
+  // words in the composer stay there, as at any leaving.
   const flags = offersFlag(chat, signalOf(session.local).value);
   const flagIt = (): void => {
+    over.shutMenu();
     if (model !== null) leaveAndGoOn(model, "flag", goOn);
   };
   // Send again under a message, with what the list had drawn at the tap.
@@ -839,6 +845,7 @@ export function ChatScreen(props: ChatScreenProps): VNode {
   return (
     <ChatRegion id={id} listed={listed} positron={view?.positron ?? chat.positron} bottom={view?.bottom.type} writing={johnWrites} title={title} tag={chat.tag}
       onBack={props.onBack} onPane={props.onPane} inspector={props.inspector} status={props.status} pinned={props.pinned} menuOpen={menuShown} onMenu={toggleMenu} onCopyId={copyChatId}
+      onFlag={flags ? flagIt : null} flagBusy={view?.waits === true && "settling"}
       rootRef={root} onFocused={(part) => writing.focused(part)} onPressed={(part) => writing.pressed(part)} onReleased={() => writing.released()}>
       <MessageList drawn={drawn} list={list} scroll={scroll} entries={entries} listed={listed}
         liveLine={view?.liveLine ?? null}

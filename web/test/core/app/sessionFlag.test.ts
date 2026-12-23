@@ -25,10 +25,11 @@ import { T0 } from "../../support/keys";
 import { FakeBrowser } from "../../support/notifyFakes";
 import { item } from "../../support/pages";
 import { A_WRITE_ID } from "../../support/scriptedFetch";
-import { accepted, bench, bodiesTo, cancelled, change, CONNECTION, COUNTS, deletes, frame, gate, H, H2, HEALTH, hold, holdOf, live, MENU, page, POLL, refuses, sample, sending, STREAM } from "../../support/session";
+import { accepted, bench, bodiesTo, cancelled, change, CONNECTION, COUNTS, deletes, frame, gate, H, H2, HEALTH, hold, holdOf, live, MENU, NOTICE, page, POLL, refuses, sample, sending, STREAM } from "../../support/session";
 import type { Bench } from "../../support/session";
 
 const ARES = "0a1b2c3d-1794000000", CHAT = "chat:" + ARES, LATE = "qna:00000000a7e5";
+const H3 = "0d1e2f3a-4b5c-4d6e-8f70-8192a3b4c5d6";
 const FLAG = "/v1/items/" + POLL + "/flag", LINE = "Flagged \u00B7 ares-pipeline \u00B7 Undo";
 
 // The session's question and its chat, and a question of it that comes later; `seq` is hera's place of the item's event.
@@ -385,6 +386,9 @@ describe("the page's own notifications of a flagged session (J272)", () => {
     const { b, raised } = await notifying();
     b.f.on("POST", FLAG, accepted(H, "flag", POLL));
     await flag(b);
+    // And he marked another session's question read: that write's item is out of the count until her word of the item itself.
+    b.f.on("POST", "/v1/items/" + MENU + "/read", accepted(H2, "read", MENU));
+    await b.session.flow.write({ type: "read" }, new ItemCopies().show(sample(MENU)));
     const listed = b.session.stream.view.get().listed!;
     b.session.setVisible(false);
     b.session.connectionChanged("hidden", CONNECTION);
@@ -400,7 +404,7 @@ describe("the page's own notifications of a flagged session (J272)", () => {
     expect(await peeked(2_000, late(1_201)), "inside the hold").toEqual([listed, [], []]);
     expect(await peeked(3_100, stamped(chat(), 1_202)), "the first stamp").toEqual([listed, [], []]);
     expect(await peeked(3_200, stamped(late(0), 1_203), stamped(poll(), 1_204))).toEqual([listed, [], []]);
-    expect(await peeked(60_000, { ...sample(MENU), seq: 1_250 }), "another session's").toEqual([listed, [], []]);
+    expect(await peeked(60_000, { ...sample(NOTICE), seq: 1_250 }), "another session's").toEqual([listed, [], []]);
     // The flag goes. He knew of two of the three, and of the third nobody has told him.
     expect(await peeked(120_000, back(poll(), 1_301), back(chat(), 1_302), back(late(0), 1_303))).toEqual([listed + 3, ["here:show " + late(0).tag], []]);
     b.session.setVisible(true);
@@ -495,12 +499,13 @@ describe("the toggle on the session's own screen (J272)", () => {
     }
   });
 
-  // He flags a session from its chat; the chat is `asks`, and hera holds the flag.
-  async function flaggedFromItsChat(): Promise<{ b: Bench; fleet: { flagged: string | null; reads: () => number }; asks: Item; row: () => unknown[] }> {
+  // He flags a session from its chat; the chat is `asks`, and hera holds the flag. `before` is what he did just before.
+  async function flaggedFromItsChat(before: (b: Bench) => Promise<void> = async () => undefined): Promise<{ b: Bench; fleet: { flagged: string | null; reads: () => number }; asks: Item; row: () => unknown[] }> {
     const b = await following(), fleet = fleetOf(b), asks = { ...chat(1_200), id: "chat:" + IDS.andoria, asker: { ...chat().asker, session_id: IDS.andoria } };
     await b.session.fleet.show({ type: "session", id: IDS.andoria });
     await b.session.changed(frame(asks));
     b.f.on("POST", "/v1/items/" + asks.id + "/flag", accepted(H, "flag", asks.id));
+    await before(b);
     await flag(b, asks);
     return { b, fleet, asks, row: () => {
       const drawn = detailRow(b.session.fleet, IDS.andoria, b.clock.now(), "UTC")!;
@@ -517,8 +522,11 @@ describe("the toggle on the session's own screen (J272)", () => {
 
   // hera has no flag to take off until the hold ends, and would set it then.
   it("unflagInsideTheHoldTakesThatFlagBackAndNoOtherWrite", async () => {
-    const { b, asks, row } = await flaggedFromItsChat();
-    // He has marked another session's item read since: the strip offers that one's Undo.
+    const { b, asks, row } = await flaggedFromItsChat(async (one) => {
+      one.f.on("POST", FLAG, accepted(H3, "flag", POLL));
+      await flag(one);
+    });
+    // Another session's flag waits in its hold before this one, and he has marked an item of a third read since: the strip offers that one's Undo.
     b.f.on("POST", "/v1/items/" + MENU + "/read", accepted(H2, "read", MENU));
     await b.session.flow.write({ type: "read" }, new ItemCopies().show(sample(MENU)));
     const strip = b.session.flow.strip.get();
@@ -526,7 +534,7 @@ describe("the toggle on the session's own screen (J272)", () => {
     b.f.on("POST", TOGGLE, { status: 200, json: { session_id: IDS.andoria, flagged_at: null } });
     await b.session.setFlag(IDS.andoria, false);
     expect([deletes(b.f), bodiesTo(b.f, TOGGLE)]).toEqual([[holdOf(H)], [{ flagged: false, write_id: A_WRITE_ID }]]);
-    expect([row(), sending(b), b.session.stream.rows.map((one) => one.id).includes(asks.id)]).toEqual([[false, null], [MENU], true]);
+    expect([row(), sending(b), b.session.stream.rows.map((one) => one.id).includes(asks.id)]).toEqual([[false, null], [POLL, CHAT, MENU], true]);
     expect([strip?.target, b.session.flow.strip.get()]).toEqual([MENU, strip]);
   });
 

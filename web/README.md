@@ -2106,7 +2106,7 @@ open decision 3; W7 takes them should one engine not be enough).
 | `aHeldPressOnAChipSendsItOnceWhileJohnWrites` | chat | the same for hera's chips, in `dev-prose`'s chat: a yes/no question of the session's brings the chips, and a poll declared after it is pinned over the composer; held so on `Yes`, the press is one message, which names the question and is typed once | desktop |
 | `aHeldPressOnSendAgainResendsWhileJohnWrites` | chat | the same for a write control of the list: held so on Send again under a message that was not sent at the menu, the press is one Send again, which hera holds at the menu still, with nothing typed | desktop |
 | `aHeldPressOnAMessagesUndoUndoesItWhileJohnWrites` | chat | the same for a message's Undo: a message sent by Cmd-Return or Ctrl-Return, the focus staying in the composer, is undone inside its 5 s hold by a press held so on its Undo: one cancelled hold, the text the composer's again, and the pane as it stood | desktop |
-| `theChatsBarsMoreOpensItsMenuAndCopyIdCopiesTheChatsId` | chat | the parity pass's Task 24, in `dev-prose`'s chat: More on the chat's bar (`chat-more`) opens the chat's menu, whose one entry is `Copy id`, in view and with the focus, and which holds no `Not a question`; a press elsewhere shuts it, and with a keyboard Escape shuts it, leaves the chat on screen and hands More the focus again; `Copy id` shuts it and hands the clipboard the chat's own id, once; nothing of it writes to hera | all four |
+| `theChatsBarsMoreOpensItsMenuAndCopyIdCopiesTheChatsId` | chat | the parity pass's Task 24, in `dev-prose`'s chat: More on the chat's bar (`chat-more`) opens the chat's menu, whose entries are `Flag` (J272) and `Copy id`, which is in view and has the focus, and which holds no `Not a question`; a press elsewhere shuts it, and with a keyboard Escape shuts it, leaves the chat on screen and hands More the focus again; `Copy id` shuts it and hands the clipboard the chat's own id, once; nothing of it writes to hera | all four |
 | `noMenuOfAChatOffersNotAQuestion` | chat | C3.3, case 46 of the reviews' list, by the parity pass's Task 31, on a device of the test's own: the menu of `dev-prose`'s chat's row in the stream, opened by the row's More, and the menu of the chat's bar's More each hold `Copy id` and no `Not a question`, the row's no action `noise`; the chat's screen draws no menu of an item's screen (`item-menu`); and nothing of it writes to hera | desktop |
 | `copyIdOnAChatsMenuSaysCopiedOnTheNotice` | chat | John's J62 (the parity pass's Task 49), in `dev-prose`'s chat, opened from its row: `Copy id` of the chat's menu hands the test's own clipboard the chat's id, the menu shuts, and the page's notice, recorded from before the press, said nothing, then `Copied` in the success tone, then nothing again; nothing of it writes to hera | all four |
 | `aPinnedMenuOfSevenAnswersItsSixthFromMoreOptions` | chat | John's J60 (the parity pass's Task 24), in `dev-menu`'s chat with its menu of seven open (`menuOf("seven")`), the question's id taken once its row of the stream reads the seven's `Which lane should the evaluation run first?` (`sevenAsked`; until hera's next tick, 5 s at the most, the row is still that of the menu of two just answered in its pane, whose id the case took once in `chromium-phone` in the whole run of 2026-11-27; `aDoubleTapOnMoreOptionsAnswersNothing` waits the same way): the pinned panel shows four options and More options, which takes its press once the panel's controls wait no more; the sheet lists all seven, and the sixth, which only the sheet lists, tapped there closes the sheet and is one answer, 202, with the key hera served for it, by the path `screen`; `dev-menu` is brought back to its own menu (`settleMenu`) | all four |
@@ -9825,11 +9825,14 @@ of my interactions with it back at home."
   that hovers and in the phone's swipe, before the menu's More, and in the
   menu; on an item's screen, at the end of the head's first line, after
   everything that line says, and in More's menu; on a chat's screen beside
-  Done for now, in the one row; by the key `S` on all three (no `F`: that is
-  the second press of `G F`, which would flag by accident once the `G` had
-  lapsed); and from the palette. One rule says where (`offersFlag` of
-  `src/core/stream/local.ts`): on an item in the stream that a session asks,
-  no conductor's and no steward's, and not flagged already.
+  Done for now, in the one row, and in the menu of its bar's More, whatever
+  stands under the composer: he begins to answer, and sees that he has to do
+  it at the computer, and the words stay in the composer; by the key `S` on
+  all three (no `F`: that is the second press of `G F`, which would flag by
+  accident once the `G` had lapsed); and from the palette. One rule says
+  where (`offersFlag` of `src/core/stream/local.ts`): on an item in the
+  stream that a session asks, no conductor's and no steward's, and not
+  flagged already.
 - **What a press does.** It is a held write as Mark read is, with the strip's
   `Flagged \u00B7 {title} \u00B7 Undo` and no confirmation (J253). Every row of
   the session leaves the list in the one drawing of the press, and the screen
