@@ -195,6 +195,15 @@ export function wardenHeld(): void {
   if (done.status !== 0) throw new Error("dev-fleet warden --steer failed; it printed:\n" + said(done));
 }
 
+// The same session's third form (CC-234; John's J264; `dev-fleet warden --suggest`): after a held call, its goal
+// paused, the agent's own message that asks for a reply word for word under `Please reply:`. Its pane runs a turn of
+// three seconds for what is typed, and takes `/goal-resume` as pi-goal-x does: the goal's continuation event, and no
+// message of the user's. It is ended as the dialog is, by `endWardenDialog`.
+export function wardenSuggests(): void {
+  const done = fleet(["warden", "--suggest"]);
+  if (done.status !== 0) throw new Error("dev-fleet warden --suggest failed; it printed:\n" + said(done));
+}
+
 // dev-warden taken away whole, whatever stands in its pane, with its record; nothing where there is none.
 export function endWardenDialog(): void {
   const done = fleet(["warden", "--end"]);

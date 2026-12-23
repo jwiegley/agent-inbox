@@ -1141,6 +1141,8 @@ def dev_fleet_pi_ask(args: argparse.Namespace, cfg: Config) -> int:
                              "with --steer held with no dialog, or with --end take the session away",
          (("--steer",), {"action": "store_true", "help": "held with no dialog: the agent asks, and a message answers"}),
          (("--two",), {"action": "store_true", "help": "two held calls of one message, each in its own dialog"}),
+         (("--suggest",), {"action": "store_true", "help": "the agent's request for a reply word for word after a "
+                                                           "held call, its goal paused (CC-234)"}),
          (("--socket",), {"action": "store_true", "help": "on the fleet's second tmux server, listed with its "
                                                           "tmux_socket_name, as agent-deck's window starts one"}),
          (("--end",), {"action": "store_true", "help": "take dev-warden away whole: its pane, its row and its record"}))
@@ -1154,14 +1156,16 @@ def dev_fleet_warden(args: argparse.Namespace, cfg: Config) -> int:
     `--steer` with `--two`, are refused, `dev-fleet warden takes --end alone, and --steer without --two`, before
     anything is written; that and every refusal of the fleet's is said on stderr with a return of 1."""
     def act() -> int:
-        if (args.end and (args.steer or args.two or args.socket)) or (args.steer and args.two):
-            raise fleet.FleetError("dev-fleet warden takes --end alone, and --steer without --two")
+        if (args.end and (args.steer or args.two or args.socket or args.suggest)) or (args.steer and args.two) \
+                or (args.suggest and (args.steer or args.two)):
+            raise fleet.FleetError("dev-fleet warden takes --end alone, --steer without --two, and --suggest alone")
         if args.end:
             wardenfleet.end(cfg)
             print(f"{wardenfleet.WARDEN.title}: ended")
             return 0
-        wardenfleet.hold(cfg, steer=args.steer, two=args.two, socket=args.socket)
-        print(f"{wardenfleet.WARDEN.title}: a held call waits for approval")
+        wardenfleet.hold(cfg, steer=args.steer, two=args.two, socket=args.socket, suggest=args.suggest)
+        print(f"{wardenfleet.WARDEN.title}: " + ("a request for a reply waits" if args.suggest
+                                                  else "a held call waits for approval"))
         return 0
     return _dev_fleet(act)
 

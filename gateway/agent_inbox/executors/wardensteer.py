@@ -29,10 +29,13 @@ never sent again by this executor; an answer that was not sent is John's still, 
 answer of his that could not be delivered (C8.21).
 
 **The record confirms it.** After a send that typed, the session's record is read until it shows the message
-that followed the hold (`readers.wardenheld.reply_to`): the user's, with the text that was sent, is `recorded`,
-the item `answered`; any other message there, or none within `native.CONFIRM_S`, is `uncertain`, never a
-success. What pi-warden then makes of the reply is the session's to say, in its chat: an approval releases one
-held call when the agent retries it.
+that followed the hold (`readers.wardenheld.reply_to`): the user's, beginning with the text that was sent
+(`executors.goalresume.delivered`), is `recorded`, the item `answered`; any other message there, or none within
+`native.CONFIRM_S`, is `uncertain`, never a success. What pi-warden then makes of the reply is the session's to
+say, in its chat: an approval releases one held call when the agent retries it. After an Approve or his own words
+that the record showed, a goal of the session's that the record said was paused or blocked is resumed once that
+turn has ended (`executors.goalresume.keep`; CC-234); not after a Decline. The reply to the answer is the agent's
+turn as any other is, a row only where it asks (`currency.johns_write`).
 
 | What happened | Receipt | Item |
 |---|---|---|
@@ -47,7 +50,7 @@ send's row, its record and its reply are the direct route's.
 import asyncio
 
 from agent_inbox.context import Context
-from agent_inbox.executors import native
+from agent_inbox.executors import goalresume, native
 from agent_inbox.executors.conductor import send
 from agent_inbox.executors.native import _ANSWERED, _GONE, _NOT_SENT, _UNCERTAIN, read_now
 from agent_inbox.logrule import log_event
@@ -55,7 +58,7 @@ from agent_inbox.readers import pinative
 from agent_inbox.readers.catalog import Session
 from agent_inbox.readers.wardenheld import SEND_OP, WardenHeld, reply_to
 from agent_inbox.shape.piask import native_id
-from agent_inbox.shape.wardenhold import sent_by, shape_warden_hold, text_of
+from agent_inbox.shape.wardenhold import APPROVE, sent_by, shape_warden_hold, text_of
 from agent_inbox.vocab import NATIVE_NOT_SENT
 
 COMMANDS = ("!", "/")  # what begins a line that Pi's composer takes for a command, and that is never typed
@@ -116,7 +119,7 @@ async def _delivered(ctx: Context, session: Session, destination: str | None, ca
         _, lines = await read_now(ctx, session, destination)
         said = reply_to((pinative._entry(line) for line in lines), call_id)
         if said is not None:
-            return said.strip() == text.strip()
+            return goalresume.delivered(said, text)
     return False
 
 
@@ -148,7 +151,7 @@ async def send_choice(ctx: Context, item: dict, answer: dict, session: Session, 
             return _SETTLED
         if not native._calling(ctx, item_id, answer):
             return "unbegun"
-        called.append(reading.asked.call_id)
+        called.append((reading.asked.call_id, goalresume.goal_of(ctx, current, reading)))
         return None
 
     sent = await send(ctx, session, text, chat_id=f"chat:{session.id}", op=SEND_OP, item_id=item_id,
@@ -159,9 +162,15 @@ async def send_choice(ctx: Context, item: dict, answer: dict, session: Session, 
             log_event("native.settled_elsewhere", target=item_id, answer=answer["answer_id"])
             return native._kept(ctx.db, answer["device_id"], answer["answer_id"])
         return _stopped(ctx, item_id, answer, sent["code"], called=bool(called))
-    outcome = _ANSWERED if await _delivered(ctx, session, destination, called[0], text) else _UNCERTAIN
+    call_id, goal = called[0]
+    outcome = _ANSWERED if await _delivered(ctx, session, destination, call_id, text) else _UNCERTAIN
     if outcome != _ANSWERED:
         log_event("native.stopped", target=item_id, answer=answer["answer_id"], outcome=outcome, cause=None, arrows=0)
+    elif answer.get("text") is not None or int(answer["choice"]) == APPROVE:
+        try:  # an approval that the record showed: the goal resumed once its turn has ended (CC-234)
+            goalresume.keep(ctx, item_id, session, text, goal, ctx.clock.now())
+        except Exception as error:  # its failure costs the answer nothing
+            log_event("warden.keep_failed", target=item_id, error=type(error).__name__.lower())
     return native._write(ctx, item_id, answer, outcome, ctx.clock.now(), digits=0)
 
 

@@ -82,6 +82,7 @@ from agent_inbox.lifecycle import close, reopen
 from agent_inbox.logrule import log_event
 from agent_inbox.notify.policy import arrive_again, level_of
 from agent_inbox.readers.scanstate import location_clean
+from agent_inbox.readers.wardenheld import SEND_OP as WARDEN_OP
 from agent_inbox.receipts import writer_of
 from agent_inbox.shape.cards import pending_calls
 from agent_inbox.shape.chats import shown_digest
@@ -89,6 +90,7 @@ from agent_inbox.shape.fleet import halted
 from agent_inbox.shape.pages import local_only
 from agent_inbox.sources import Snapshot
 from agent_inbox.store import IN_FLIGHT_STATES, get_item, meta_get, meta_set, newest_message, open_items, txn
+from agent_inbox.suggested import SEND_OP as SUGGESTED_OP
 
 if TYPE_CHECKING:  # the context's own module needs nothing of this one
     from agent_inbox.context import Context
@@ -206,7 +208,8 @@ def answers_john(db: sqlite3.Connection, chat: dict, key: str | None = None, *, 
     - `reply:send:<send id>` (`executors.discussion.SEND_REPLY_KEY`) of a send of the direct route's that typed a
       write of John's (`johns_write`): his message, a Send again, More, Digest, an answer or a drop typed to a
       steward, a declared poll's label, and the text of a No, then chat. The reply to a continuation that typed
-      nothing of his, a Chat on a menu's, answers no message of his, nor does a send that the store lacks;
+      nothing of his, a Chat on a menu's, answers no message of his, nor does the reply to his answer to an ask of
+      the agent's own words, a suggested reply's or a held call's (CC-234), nor a send that the store lacks;
     - `shown:<discussion>:<digest>`, a message that the director showed after a hold (C8.3), where it is the
       recovery post of a turn of his from the app that ended held: the late answer to his own message, which the
       worker could match to no turn. The director names such a row by `shape.chats.shown_digest` of the turn's
@@ -353,8 +356,12 @@ def stands_undelivered(db: sqlite3.Connection, chat: dict) -> bool:
 
 def johns_write(op: str, message_id: str | None) -> bool:
     """Whether a send of the direct route's, by its `op` and the message it names, typed a write of John's own into
-    its session: every send but a continuation that names no message of his, which types nothing (C8.8)."""
-    return op != "chat" or message_id is not None
+    its session: every send but a continuation that names no message of his, which types nothing (C8.8); and but an
+    answer to a question that the agent asked in its own words, a reply that it suggested or his own in its place
+    (`suggested.SEND_OP`), and an answer to a call that pi-warden held (`readers.wardenheld.SEND_OP`), which carry
+    the agent's ask on and no message of his: the reply to it is judged as the agent's any turn is (CC-234), so a
+    report that asks nothing makes no row."""
+    return op not in (SUGGESTED_OP, WARDEN_OP) and (op != "chat" or message_id is not None)
 
 
 # The clause of rule 11 that decided for an item (`asks_by`), a code of this fixed list, in the rule's own order:
@@ -551,11 +558,15 @@ class Currency:
         And every chat of a session whose reading shows a call that pi-warden held waiting on the user
         (`piasks.NativeAsks._warden_holds`): there the agent's question is its own prose, the newest message of
         the chat whatever brought it there, the reply to a message that John sent from the Inbox among it, and
-        the hold's item is that question's one row."""
+        the hold's item is that question's one row. So too a message that suggests replies (CC-234): its poll is
+        its one row, and once he has acted on the poll the chat stays out as long as that message is the
+        session's newest, whether or not it would enter (`piasks.NativeAsks._acted_on`)."""
         session_id = chat["chat"]["session_id"]
         if session_id is None or not (chat["source"] == "discussion" or folded_question(chat)
                                       or self._warden_holds(session_id)):  # the engine's other mixin's
             return False
+        if self._acted_on(session_id):  # his act on the poll of the session's newest message ended its ask (CC-234)
+            return True
         if session_id in self._questions_now:
             return True
         if not entering:

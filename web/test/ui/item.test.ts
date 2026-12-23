@@ -2306,7 +2306,8 @@ describe("a question of Pi's question bridge", () => {
     // The note's editor has its Cancel where it stands in the bar's place, and no other editor has one.
     expect(text).toContain('onCancel={opened === "note" ? () => void current?.cancelOpened() : undefined} />}');
     expect(readText("src/ui/item/DirectQuestions.tsx")).toContain('{onCancel !== undefined && <Button key="cancel" busy={busy} variants={["quiet"]} testid="cancel-direct" onClick={onCancel}>{cancel}</Button>}');
-    expect(text).toContain("    custom: () => void current?.openCustom(),\n    note: () => void current?.openEditor(),\n    skipAnswer: () => void current?.skipQuestion(),\n");
+    expect(text).toContain("      if (shown !== null && customReply(shown.item)) reply(event);\n      else void current?.openCustom();\n    },\n"
+      + "    note: () => void current?.openEditor(),\n    skipAnswer: () => void current?.skipQuestion(),\n");
   });
 
   // CC-236 (John's J253 and J256, and J115 of the Reply's sheet): Return in the box sends it, Shift-Return makes a line break, and on a

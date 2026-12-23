@@ -116,6 +116,7 @@ import type { HistoryState, Route } from "../../core/app/routes";
 import { linkLine } from "../../core/app/session";
 import type { InboxSession, OpenResult } from "../../core/app/session";
 import { offersContext, overTheHead, takesBoxes, takesField } from "../../core/item/answerBar";
+import { customReply } from "../../core/item/suggested";
 import type { TypeSize } from "../../core/item/answerBar";
 import { paneSession } from "../../core/item/canAct";
 import type { Shown } from "../../core/item/copies";
@@ -1023,7 +1024,12 @@ export function ItemScreen(props: ItemScreenProps): VNode {
     },
     // Of a question of Pi's question bridge that one tap answers (CC-226): `Submit custom response` and `Answer with a note` put the box of
     // his words or the editor in the bar's place, where the model says it stands (`view.opened`), and `Skip this question` answers it.
-    custom: () => void current?.openCustom(),
+    // On a poll of suggested replies (CC-234; J265) the sheet of his words, the item's Reply, as Reply would open it.
+    custom: (event) => {
+      const shown = versionNow();
+      if (shown !== null && customReply(shown.item)) reply(event);
+      else void current?.openCustom();
+    },
     note: () => void current?.openEditor(),
     skipAnswer: () => void current?.skipQuestion(),
     context: () => {

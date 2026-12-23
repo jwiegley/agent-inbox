@@ -231,6 +231,12 @@ GOAL_NOT_DONE = {
     "goal_changed": "Not done: the goal changed while it was drafted; look at the session",
     "dialog_failed": "Not done: the dialog failed and no goal was made; look at the session",
 }
+# C1.5 (CC-234; John's J264): why the goal that a reply was to resume was not resumed (`executors.goalresume`): the
+# answered item's reason becomes `not_done`, `Not done: ` and this line, with its one notification
+RESUME_NOT_DONE = {
+    "tries": "/goal-resume went three times and the goal did not go on; look at the session",
+    "expired": "the goal was not resumed within six hours; look at the session",
+}
 # C8.29, C11.2: the three values of `review_finished`'s `{what}`: how a task list's review that the gateway's walk
 # found answered at the terminal ended, by its call's own result; `ended` where the record has none, or another's.
 REVIEW_FINISHED = {"confirmed": "was confirmed", "kept": "was kept", "ended": "ended"}
@@ -289,6 +295,8 @@ RECEIPTS: dict[tuple[str, str | None], str] = {
     # its session's record yet, a command that still runs or another dialog of the same message standing (C8.25)
     ("sent", "dialog_closed"): "Sent: the dialog closed",
     ("applied", None): "✓ Applied",
+    # `Stay blocked`, the answer to a message's suggested replies that sends nothing (CC-234; John's J264)
+    ("applied", "stayed"): "✓ Nothing sent",
     # and the steward's own word for it, its DECISIONS.md line, added whenever it comes; with a comma and no middle
     # dot (the coordinator's ruling of 2026-12-02, from John's review of the page: no chains of dots)
     ("applied", "recorded"): "Sent to {steward}, recorded as {decision}",
