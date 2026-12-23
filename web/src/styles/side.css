@@ -178,6 +178,15 @@
   margin-block: calc(-1 * var(--s-1));
 }
 
+/* The flag of a session he has flagged (J272), after everything else on its
+   name's line: small, as wide as it is and the line no taller for it. */
+.fleet-name > .fleet-flag {
+  flex: none;
+  font-size: var(--fs-meta);
+  line-height: 1;
+  margin-block: calc(-1 * var(--s-1));
+}
+
 /* A word and the reason after it, which wraps under it where it must: a
    conductor's in the Fleet's table, and a row's in a detail's head. And a
    session's goal in its detail and in the inspector: `Goal: `, the state's

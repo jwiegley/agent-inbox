@@ -95,7 +95,7 @@ class Screen {
       submit: (shown: Shown<Item>, path: AnswerPath) => took({ op: "submit", id: shown.item.id, item: shown.item, path }),
       // A chat's Done for now is handed no version: it carries the chat itself.
       write: (op: WriteOp, shown: Shown<Item> | null) => {
-        const of = op.type === "done" ? op.chat : shown?.item;
+        const of = op.type === "done" ? op.chat : op.type === "flag" ? op.item : shown?.item;
         if (of === undefined) throw new Error("a write of " + op.type + " was handed no version");
         return took({ op: op.type, id: of.id, item: of, versioned: shown !== null });
       },
@@ -463,6 +463,37 @@ describe("a chat's Done for now from its row (X6)", () => {
       for (const press of [CLICK, MENU]) expect(came.rows.act(arriving.id, leave, press), leave.type + " by " + press.by + " on a row just come").toBe(true);
       expect(came.calls, leave.type).toEqual([]);
     }
+  });
+
+  // John's J272: Flag at the row's end, in its menu, by the phone's swipe and by S: one write, the flow's op `flag`, which carries the item as its row is
+  // drawn and is handed no version, and is held to the rule of the other two.
+  it("flagIsMadeOnTheItemAsItsRowIsDrawnByEachPressThatTheListTakes", async () => {
+    const FLAG: RowAction = { type: "flag" };
+    for (const [id, one] of [[CHAT, chat], [POLL, first]] as const) {
+      for (const press of [CLICK, MENU, { by: "swipe", clicks: 1 }] as const) {
+        const screen = settled([first, chat]);
+        expect(screen.rows.act(id, FLAG, press), id + press.by).toBe(true);
+        expect(screen.calls.map((call) => [call.op, call.id, call.versioned, call.item]), id + press.by).toEqual([["flag", id, false, one]]);
+        expect(screen.rows.busy.get().has(id), id + press.by).toBe(true);
+        screen.rows.act(id, FLAG, press);
+        expect(screen.calls, id + press.by).toHaveLength(1);
+        await screen.end();
+      }
+      // S on the selected row, the focus in it; elsewhere the key only selects.
+      const screen = settled([first, chat]);
+      screen.local = { ...screen.local, flags: true };
+      screen.selection.selected.set(id);
+      const away = screen.rows.key({ type: "flag" }, screen.selection, { model: screen.list, openGroups: screen.open, local: screen.local, focused: () => null, inView: () => true });
+      expect([away, screen.calls], id).toEqual([{ type: "select", id }, []]);
+      expect(screen.key({ type: "flag" }), id).toEqual({ type: "flag", id });
+      expect(screen.calls.map((call) => [call.op, call.id, call.versioned]), id).toEqual([["flag", id, false]]);
+    }
+    // A row that has just come to its place takes none.
+    const came = new Screen([first]);
+    came.pass(5_000);
+    came.take([first, second]);
+    for (const press of [CLICK, MENU]) came.rows.act(SECOND, FLAG, press);
+    expect(came.calls).toEqual([]);
   });
 
   it("anItemThatIsNoChatByItsIdTakesNoDoneForNow", () => {

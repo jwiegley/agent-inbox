@@ -25,8 +25,11 @@ export function laidOf(root: Element): Laid | null {
   const chips = bottom.querySelector(":scope > .chips"), replies = bottom.querySelector(":scope > .replies");
   if (chips !== null) parts.set(CHIPS, boxOf(chips));
   if (replies !== null && replies.childElementCount > 0) parts.set(REPLIES, boxOf(replies));
-  const leave = bottom.querySelector('[data-testid="done-for-now"], [data-testid="chat-next"]');
-  if (leave !== null) parts.set(LEAVE, boxOf(leave));
+  // The leaving is Done for now with Flag beside it (J272), one box over the two, or Next.
+  const leaves = [...bottom.querySelectorAll('[data-testid="done-for-now"], [data-testid="chat-next"], [data-testid="chat-flag"]')].map(boxOf);
+  const first = leaves[0];
+  if (first !== undefined) parts.set(LEAVE, leaves.reduce((whole, one) => ({ left: Math.min(whole.left, one.left), right: Math.max(whole.right, one.right), top: Math.min(whole.top, one.top),
+    bottom: Math.max(whole.bottom, one.bottom) }), first));
   return { left: whole.left, right: whole.right, top: whole.top, foot: panel === null ? whole.bottom : boxOf(panel).top, parts };
 }
 

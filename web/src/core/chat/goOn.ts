@@ -61,19 +61,21 @@ export function answerTaken(result: FlowResult | null): boolean {
 }
 
 // What a leaving reads of a chat's model: the clock of the chat's bottom,
-// and its two held writes, Done for now or Mark read, and Not a question.
+// and its three held writes, Done for now or Mark read, Not a question, and
+// Flag, which leaves the chat with everything of its session (J272).
 export interface Leaving {
   still: { waits: () => boolean };
   leave: () => Promise<unknown>;
   notAQuestion: () => Promise<unknown>;
+  flag: () => Promise<unknown>;
 }
 
 // Leaves the chat by the write `how` names, and goes on at once (`goOn`);
 // it says whether it did. While the bottom's controls wait nothing is
 // written and nothing goes on, whatever a screen drew.
-export function leaveAndGoOn(chat: Leaving, how: "leave" | "notAQuestion", goOn: () => void): boolean {
+export function leaveAndGoOn(chat: Leaving, how: "leave" | "notAQuestion" | "flag", goOn: () => void): boolean {
   if (chat.still.waits()) return false;
-  void (how === "leave" ? chat.leave() : chat.notAQuestion());
+  void chat[how]();
   goOn();
   return true;
 }

@@ -484,7 +484,7 @@ describe("the gallery's states", () => {
     const keyMap = drawn("key-map-sheet");
     const [keySheet] = keyMap as [El];
     expect([keyMap.length, keySheet.tag, keySheet.props["data-sheet"], textOf(classed(keyMap, "sheet-title"))]).toEqual([1, "dialog", "keys", "Keys"]);
-    const help = keyHelpScreen();
+    const help = keyHelpScreen(true);
     expect(help.length).toBeGreaterThan(1);
     expect(tested(keyMap, "key-group").map((group) => [group.props["data-group"], tested([group], "key-row").length])).toEqual(help.map((group) => [group.group, group.rows.length]));
     expect(tested(keyMap, "key-row").map((row) => all([row], (el) => el.tag === "kbd").map((key) => textOf(key)))).toEqual(help.flatMap((group) => group.rows.map((row) => row.caps)));

@@ -20,7 +20,7 @@ const NAMES = [
   "mark", "nav-inbox", "nav-history", "nav-fleet", "nav-health", "nav-settings",
   "kind-poll", "kind-yesno", "kind-chat", "kind-notice", "kind-survey",
   "reply", "chat", "pane", "undo", "copy", "filter", "search", "more", "back", "up", "down", "disclose", "send", "close", "add", "check",
-  "clock", "offline", "update", "alarm", "sort", "inspector", "window", "key", "sidebar",
+  "clock", "offline", "update", "alarm", "sort", "inspector", "window", "key", "sidebar", "flag",
 ] as const;
 
 export type IconName = (typeof NAMES)[number];
@@ -142,4 +142,6 @@ export const ICONS: { readonly [name in IconName]: readonly Shape[] } = {
   ],
   // A window with a filled column at its left: the navigation, shown and hidden (J102).
   "sidebar": [{ t: "rect", x: 3.5, y: 4.5, w: 17, h: 15, rx: 2 }, { t: "rect", x: 3.5, y: 4.5, w: 6, h: 15, rx: 2, fill: true }],
+  // A pennant with a notched end on its staff (J272).
+  "flag": [{ t: "line", x1: 6.5, y1: 3.5, x2: 6.5, y2: 20.5 }, { t: "path", d: "M6.5 4.5H18.5L15.5 9L18.5 13.5H6.5" }],
 };

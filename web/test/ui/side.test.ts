@@ -1361,7 +1361,7 @@ describe("the details are wired to core and hold no rule (Q24)", () => {
     expect(session).toContain("foot={<DetailFoot pane={props.pane} chat={props.chat} line={props.footLine} waits={waitDrawn(props.busy, props.waits)} />}");
     expect(steward).toContain("<DetailFoot chat={props.chat} line={props.footLine} waits={waitDrawn(props.busy, props.waits)} />;");
     // Each screen hands its foot core's line, and a Chat only for a target that has a session (keyChat): a steward with none has no Chat and no foot.
-    expect(session).toContain("pane={pane} chat={chat} footLine={footLine(fleet, what)}");
+    expect(session).toContain("pane={pane} chat={chat} onFlag={onFlag} footLine={footLine(fleet, what)}");
     expect(steward).toContain("chat={chat} footLine={footLine(fleet, what)}");
     expect(steward).toContain("const foot = props.chat === null && props.footLine === null ? undefined\n");
     expect(session).toContain("panels={open.shown} waits={open.waits} busy={open.busy}");

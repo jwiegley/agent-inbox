@@ -60,6 +60,8 @@ export interface LocalState {
   // The sessions a flag of his is on its way to (J272; the flow's `flagging`): nothing such a session asks or says is a row, what comes of it
   // meanwhile among it. Left out while there is none.
   flagging?: ReadonlySet<string>;
+  // hera takes a flag on a session (health's `session_flags`): Flag is offered (`offersFlag`). Left out where she does not, an earlier gateway.
+  flags?: true;
 }
 
 // A device with no marks of its own. A state made from it by a spread shares
@@ -81,6 +83,17 @@ export const NO_MARKS: LocalState = Object.freeze({
 // (C0.2); and for an item in no run, which the stream does not list.
 export function runOf(item: Item): Run {
   return item.stream === "blocking" ? "blocking" : "rest";
+}
+
+// Whether the session of `item` can be flagged from it as John's to deal with
+// at the computer (J272): hera has the flag, the item is in the stream, a
+// session asks it which is no conductor's and no steward's, whose flag hera
+// refuses (C8.31's `not_flaggable`), and the session is not flagged yet. The
+// one rule for whether Flag is offered, on a row, on an item's screen, on a
+// chat's and by S.
+export function offersFlag(item: Item, local: LocalState): boolean {
+  const asker = item.asker;
+  return local.flags === true && item.stream !== null && asker.session_id !== null && asker.conductor === null && asker.steward === null && asker.flagged !== true;
 }
 
 // The section the item shows in, by its `kind` as hera counts it for the

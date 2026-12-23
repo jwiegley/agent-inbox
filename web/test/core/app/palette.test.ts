@@ -125,12 +125,12 @@ describe("the palette, on what no Swift test holds", () => {
     expect(PALETTE_ACTIONS.map((action) => (action.type === "choose" ? "choose " + action.index : action.type))).toEqual([
       "showInbox", "showRead", "showFleet", "next", "previous", "open", "escape", "search", "inspector", "keyMap",
       "choose 0", "choose 1", "choose 2", "choose 3", "choose 4", "choose 5", "choose 6", "choose 7", "choose 8",
-      "yes", "no", "confirm", "reply", "chat", "pane", "markReadOrDone", "pageDown", "pageUp", "undo", "send", "sendAndNext",
+      "yes", "no", "confirm", "reply", "chat", "pane", "markReadOrDone", "flag", "pageDown", "pageUp", "undo", "send", "sendAndNext",
     ]);
     expect(PALETTE_ACTIONS.map(actionTitle)).toEqual([
       "Inbox", "Read", "Fleet", "Next item", "Previous item", "Open", "Back", "Search", "Inspector", "Key map",
       "Option 1", "Option 2", "Option 3", "Option 4", "Option 5", "Option 6", "Option 7", "Option 8", "Option 9",
-      "Yes", "No", "Confirm", "Reply", "Chat", "Terminal view", "Mark read or Done for now", "Page down", "Page up", "Undo", "Send", "Send and next",
+      "Yes", "No", "Confirm", "Reply", "Chat", "Terminal view", "Mark read or Done for now", "Flag", "Page down", "Page up", "Undo", "Send", "Send and next",
     ]);
     expect(actionTitle({ type: "palette" })).toBe("Command palette");
   });
@@ -141,7 +141,7 @@ describe("the palette, on what no Swift test holds", () => {
       [{ type: "previous" }, L.previousItem], [{ type: "open" }, L.openAction], [{ type: "escape" }, L.back], [{ type: "search" }, L.search],
       [{ type: "inspector" }, L.inspector], [{ type: "keyMap" }, L.keyMap], [{ type: "choose", index: 0 }, L.option(1)], [{ type: "choose", index: 8 }, L.option(9)],
       [{ type: "yes" }, L.yes], [{ type: "no" }, L.no], [{ type: "confirm" }, L.confirm], [{ type: "reply" }, L.reply], [{ type: "chat" }, L.chatAction],
-      [{ type: "pane" }, L.pane], [{ type: "markReadOrDone" }, L.markReadOrDone], [{ type: "pageDown" }, L.pageDown], [{ type: "pageUp" }, L.pageUp],
+      [{ type: "pane" }, L.pane], [{ type: "markReadOrDone" }, L.markReadOrDone], [{ type: "flag" }, L.flagAction], [{ type: "pageDown" }, L.pageDown], [{ type: "pageUp" }, L.pageUp],
       [{ type: "undo" }, L.undo], [{ type: "send" }, L.send], [{ type: "sendAndNext" }, L.sendAndNext], [{ type: "palette" }, L.commandPalette],
     ];
     for (const [action, title] of titled) expect(actionTitle(action), action.type).toBe(title);
@@ -167,7 +167,7 @@ describe("the palette, on what no Swift test holds", () => {
     const entries = paletteEntries({ ...empty, offered: () => true });
     expect(entries.map((entry) => entry.target)).toEqual(PALETTE_ACTIONS.map((action) => ({ type: "action", action })));
     expect(entries.map((entry) => entry.id)).toEqual(PALETTE_ACTIONS.map((action) => "action-" + actionTitle(action)));
-    expect(new Set(entries.map((entry) => entry.id)).size).toBe(31);
+    expect(new Set(entries.map((entry) => entry.id)).size).toBe(32);
     expect(entries.every((entry) => entry.section === "actions" && entry.detail === null)).toBe(true);
   });
 
@@ -212,9 +212,9 @@ describe("the palette, on what no Swift test holds", () => {
   it("eachScreenOffersWhatItsKeysDoAndNothingElse", () => {
     const anywhere = ["showInbox", "showRead", "showFleet", "escape", "search", "keyMap"];
     const offered: Record<(typeof SCREENS)[number], string[]> = {
-      stream: ["next", "previous", "open", "inspector", "choose", "yes", "no", "reply", "markReadOrDone", "undo"],
-      item: ["next", "previous", "inspector", "choose", "yes", "no", "confirm", "reply", "chat", "pane", "markReadOrDone", "pageDown", "pageUp", "undo"],
-      chat: ["next", "inspector", "chat", "pane", "markReadOrDone", "undo", "send", "sendAndNext"],
+      stream: ["next", "previous", "open", "inspector", "choose", "yes", "no", "reply", "markReadOrDone", "flag", "undo"],
+      item: ["next", "previous", "inspector", "choose", "yes", "no", "confirm", "reply", "chat", "pane", "markReadOrDone", "flag", "pageDown", "pageUp", "undo"],
+      chat: ["next", "inspector", "chat", "pane", "markReadOrDone", "flag", "undo", "send", "sendAndNext"],
       fleet: ["next", "previous", "open", "inspector", "chat", "pane", "undo"],
       pane: ["next", "previous", "open", "inspector", "chat", "pane", "undo"],
       history: ["next", "previous", "open", "undo"],

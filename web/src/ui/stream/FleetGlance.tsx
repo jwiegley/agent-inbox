@@ -45,6 +45,7 @@
 import type { VNode } from "preact";
 import { useEffect, useRef } from "preact/hooks";
 import type { InboxSession } from "../../core/app/session";
+import { flaggedWord, flagMark } from "../../core/lines";
 import type { FleetShown } from "../../core/side/shown";
 import { glanceHead, glanceOfFleet, glanceSpoken, linkSpoken, whyText, GLANCE_LABEL, GLANCE_STILL_MS, GLANCE_WORD } from "../../core/stream/glance";
 import type { Glance, GlanceAct, GlanceLine } from "../../core/stream/glance";
@@ -138,6 +139,9 @@ export function GlanceDrawn({ seen, offered, wordOf, onPress, onResumeAll }: Gla
                 {/* The status is there from the line's first drawing with its links, empty, so that a reader's software hears what comes into it. */}
                 {(line.acts.length > 0 || word !== null) && <span class="glance-said" data-testid="fleet-glance-said" role="status" title={word ?? undefined}>{word}</span>}
               </span>
+              {/* The flag he has set on the session (J272), at the line's very end, in the list's own margin: it takes no room of the line, so its
+                  coming and its going move nothing of it. */}
+              {line.flagged && <span class="glance-flag" data-testid="fleet-glance-flag" role="img" aria-label={flaggedWord}>{flagMark}</span>}
             </li>
           );
         })}

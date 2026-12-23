@@ -96,10 +96,10 @@ export interface FleetRow {
   goalMark: GoalMark | null;
   // The goal's state for the session's detail and the inspector, whatever it is, and since when; null for a session with no goal.
   goalLine: GoalLine | null;
-  // He has flagged the session as his to deal with at the computer (J272): the mark after its title, whatever its state. And since when, a wire time,
-  // for the session's own screen, once the snapshot says so.
+  // He has flagged the session as his to deal with at the computer (J272): the mark after its title, whatever its state. And the line of the session's
+  // own screen, since when and what the flag does; null while it is not flagged, and until the snapshot says since when.
   flagged: boolean;
-  flaggedAt: string | null;
+  flaggedLine: string | null;
   // The session's word; null for a status this build does not know, which shows its reason alone (C3.7).
   word: string | null;
   // The dot of the tag that holds the word; null with no word.
@@ -199,10 +199,10 @@ export function sessionRow(p: { session: FleetSession; host: FleetHost | null; r
   const lastTime = timeOf(last.asOf, timeZone);
   const ownAsOf = lastTime === null ? null : L.asOf(lastTime);
   const lastAsOf = ownAsOf === listing.asOf ? null : ownAsOf;
-  const mark = goalMark(session), flagged = p.flagged === true || session.flagged_at !== null;
+  const mark = goalMark(session), flaggedAt = momentOf(session.flagged_at), flagged = p.flagged === true || flaggedAt !== null;
   return {
     id: session.id, status: session.status, goal: session.goal, goalMark: mark, goalLine: goalLine(session.goal, clock.nowMs, timeZone),
-    flagged, flaggedAt: session.flagged_at, word,
+    flagged, flaggedLine: flaggedAt === null ? null : L.flaggedSays(L.dated(flaggedAt, clock.nowMs, timeZone, false)), word,
     dot: statusDot(session.status), title, host: session.host,
     reason: session.reason.text, roleMark, last: last.text, lastGrey: last.grey, lastAsOf, age: idle === null ? null : ageShortSeconds(idle),
     lastActivityAt: session.last_activity_at, asOf: listing.asOf, grey: listing.grey, positron: session.positron,

@@ -69,8 +69,8 @@ describe("a flagged session on its row of the Fleet", () => {
   it("bearsTheMarkWhateverItsStateAndEverythingElseOfTheRowStandsAsItStood", () => {
     for (const edit of [{}, { status: "idle", goal: { state: "paused", since: null, wait: null } }, { status: "working", goal: { state: "blocked", since: null, wait: null } }] as Partial<FleetSession>[]) {
       const plain = rowOf(0, { edit }), marked = rowOf(0, { edit: { ...edit, flagged_at: AT } });
-      expect([plain.flagged, plain.flaggedAt, marked.flagged, marked.flaggedAt]).toEqual([false, null, true, AT]);
-      expect({ ...marked, flagged: false, flaggedAt: null, accessibilityLabel: "" }).toEqual({ ...plain, accessibilityLabel: "" });
+      expect([plain.flagged, plain.flaggedLine, marked.flagged, marked.flaggedLine]).toEqual([false, null, true, "Flagged 14:02. Kept out of the Inbox until you go on with it at the computer."]);
+      expect({ ...marked, flagged: false, flaggedLine: null, accessibilityLabel: "" }).toEqual({ ...plain, accessibilityLabel: "" });
       expect([plain.accessibilityLabel.includes("Flagged"), marked.accessibilityLabel.replace("Flagged, ", "")]).toEqual([false, plain.accessibilityLabel]);
     }
   });
@@ -79,7 +79,9 @@ describe("a flagged session on its row of the Fleet", () => {
   it("bearsItBeforeTheSnapshotSaysSo", () => {
     const session = fleet.sessions[0]!;
     const early = sessionRow({ session, host: null, read: null, readAt: null, clock: now, timeZone: LA, flagged: true });
-    expect([early.flagged, early.flaggedAt, early.accessibilityLabel.includes("Flagged, ")]).toEqual([true, null, true]);
+    expect([early.flagged, early.flaggedLine, early.accessibilityLabel.includes("Flagged, ")]).toEqual([true, null, true]);
+    // Of another day, its day stands before the time, as a goal's does.
+    expect(rowOf(0, { edit: { flagged_at: "2026-11-05T22:02:00.000Z" } }).flaggedLine).toBe("Flagged 5 Nov 14:02. Kept out of the Inbox until you go on with it at the computer.");
   });
 });
 
@@ -151,7 +153,7 @@ describe("FleetPresentationTests.swift", () => {
   it("aRowShowsItsWordReasonAgeAndLastLine", () => {
     const s = fleetFull();
     expect(sessionRow({ session: s.sessions[0]!, host: s.hosts[0]!, read: read(IDS.ares), readAt: AT, clock: now, timeZone: LA })).toEqual({
-      id: IDS.ares, status: "needs_you", goal: null, goalMark: null, goalLine: null, flagged: false, flaggedAt: null, word: "Needs you", dot: "waiting", title: "ares-pipeline", host: "hera", reason: "1 waiting on you", roleMark: null, last: SAID,
+      id: IDS.ares, status: "needs_you", goal: null, goalMark: null, goalLine: null, flagged: false, flaggedLine: null, word: "Needs you", dot: "waiting", title: "ares-pipeline", host: "hera", reason: "1 waiting on you", roleMark: null, last: SAID,
       lastGrey: false, lastAsOf: null, age: "11m", lastActivityAt: "2026-11-07T22:08:10.000Z", asOf: null, grey: false, positron: false,
       accessibilityLabel: "Needs you, ares-pipeline, on hera, 1 waiting on you, 11 minutes ago. " + SAID });
     const working = sessionRow({ session: s.sessions[4]!, host: s.hosts[1]!, read: read(IDS.andoria), readAt: AT, clock: now, timeZone: LA });

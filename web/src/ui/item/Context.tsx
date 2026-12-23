@@ -4,7 +4,8 @@
 // - The header: the first line, the kind, the asker, the host, the age and
 //   the short id, as core composes it (headerLine.ts), drawn in its parts so
 //   that the asker's title is a control where a session asks, which opens
-//   that session, and the age is a time; under it the status line, the
+//   that session, and the age is a time; at the line's end Flag, where the
+//   session can be flagged from the item (J272); under it the status line, the
 //   word the context adds to the item's risk, and what hera says is not
 //   shown of a Codex patch, each when the item has one.
 // - The context, everything else the asker wrote: Markdown where its format
@@ -20,9 +21,10 @@ import type { AnswerBar } from "../../core/item/answerBar";
 import { isWholeReview } from "../../core/item/goalReview";
 import type { ShownScreen } from "../../core/item/itemScreen";
 import { headerParts } from "../../core/item/screenModel";
-import { earlierAnswerNotSent, options, terminalCapture, wardenForm } from "../../core/lines";
+import { earlierAnswerNotSent, flagAction, options, terminalCapture, wardenForm } from "../../core/lines";
 import { Markdown } from "../markdown/Markdown";
 import { Button } from "../look/Button";
+import type { Busy } from "../look/Button";
 import { Time } from "../look/Time";
 
 export interface ContextProps {
@@ -34,6 +36,9 @@ export interface ContextProps {
   origin: string;
   // Opens the session that asks the item; null where no session asks it, and the title is then no control.
   onSession: (() => void) | null;
+  // Flags the session that asks the item (J272); null or left out where the item offers none. And whether that control waits, as the screen's others that start a write do.
+  onFlag?: (() => void) | null;
+  flagBusy?: Busy;
   // Whether a terminal's capture is open, which the screen keeps for the item
   // shown, and its label's press. It is shut until John opens it, by a
   // button of the look's, as an unreachable host's group is.
@@ -56,7 +61,7 @@ export interface ContextProps {
 // The context's format under which it is drawn as Markdown (C1.1); any other is pane text.
 const MARKDOWN = "markdown";
 
-export function Context({ screen, timeZone, origin, onSession, captureOpen, onCapture, keptBar = null, part, earlier = null, notDelivered = null }: ContextProps): VNode {
+export function Context({ screen, timeZone, origin, onSession, onFlag = null, flagBusy = false, captureOpen, onCapture, keptBar = null, part, earlier = null, notDelivered = null }: ContextProps): VNode {
   const content = screen.content, header = content.header;
   const parts = headerParts(header.first);
   const context = content.context;
@@ -89,7 +94,12 @@ export function Context({ screen, timeZone, origin, onSession, captureOpen, onCa
                 : <Button variants={["quiet"]} testid="item-asker" onClick={onSession}>{parts.title}</Button>}
               <span>{parts.middle}</span>
               <Time at={screen.item.since} text={parts.age} timeZone={timeZone} />
-              <span>{parts.tail}</span>
+              {onFlag === null ? <span>{parts.tail}</span> : (
+                <span class="item-head-end">
+                  {parts.tail}
+                  <Button variants={["icon", "quiet"]} icon="flag" name={flagAction} testid="item-flag" busy={flagBusy} onClick={onFlag} />
+                </span>
+              )}
             </p>
           )}
           {header.status !== "" && <p data-testid="item-status">{header.status}</p>}

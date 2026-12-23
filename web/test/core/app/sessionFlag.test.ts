@@ -186,6 +186,18 @@ describe("Flag on an item of a session (J272)", () => {
     expect([own(b), sending(b)]).toEqual([[], []]);
   });
 
+  // Flag is offered by hera's own word that she has it, which comes with every sync's health. An earlier gateway sends none, one gone back to among
+  // them: it can clear no flag, and an item that still bears a stamp is a row again, hidden for good otherwise.
+  it("whetherHeraHasTheFlagIsHerHealthsWordAndAStampSaysNothingUnderAGatewayWithout", async () => {
+    const b = await following();
+    await b.session.changed(frame(stamped(poll(), 1_201)));
+    expect([b.session.local.get().flags, own(b), numbers(b)]).toEqual([true, [CHAT], [others(b).length + 1, COUNTS.unread + 1]]);
+    await b.session.changed(change({ health: HEALTH }));
+    expect([b.session.local.get().flags, own(b)]).toEqual([undefined, [POLL, CHAT]]);
+    await b.session.changed(change({ health: { ...HEALTH, session_flags: true } }));
+    expect([b.session.local.get().flags, own(b)]).toEqual([true, [CHAT]]);
+  });
+
   it("aPositronItemsTitleIsWithheldInItsLineAtAPurge", async () => {
     const b = await following(), secret = { ...sample(MENU), positron: true };
     b.f.on("POST", "/v1/items/" + MENU + "/flag", accepted(H, "flag", MENU));
@@ -261,6 +273,53 @@ describe("the page's own notifications of a flagged session (J272)", () => {
     await b.session.changed(frame(stamped(late(0), 1_201)));
     await settle();
     expect(browser.calls.filter((call) => call.startsWith("here:close"))).toEqual(["here:closeTagged " + card.tag]);
+  });
+});
+
+describe("the toggle on the session's own screen (J272)", () => {
+  const TOGGLE = "/v1/sessions/" + IDS.andoria + "/flag", AT = "2026-11-07T22:20:05.000Z";
+  // The fleet as hera serves it once her answer to the toggle stands: `flagged` moves with it.
+  function fleetOf(b: Bench): { flagged: string | null; reads: () => number } {
+    const now = { flagged: null as string | null, reads: () => b.f.requests.filter((request) => request.path === "/v1/fleet").length };
+    scriptFleet(b.f);
+    b.f.on("GET", "/v1/fleet", () => ({ status: 200, json: fleetBody("fleet-full", (raw) => {
+      for (const one of raw["sessions"] as { [key: string]: unknown }[]) one["flagged_at"] = one["id"] === IDS.andoria ? now.flagged : null;
+    }) }));
+    return now;
+  }
+
+  it("setsItAndTakesItOffWithNoHoldAndTheFleetIsReadAgainAtOnce", async () => {
+    const b = await following(), fleet = fleetOf(b);
+    await b.session.fleet.show({ type: "session", id: IDS.andoria });
+    const row = (): unknown[] => {
+      const listed = b.session.fleet.session(IDS.andoria)!, drawn = b.session.fleet.fleetRow(listed, b.clock.now(), "UTC")!;
+      return [drawn.flagged, drawn.flaggedLine];
+    };
+    expect(row()).toEqual([false, null]);
+    for (const [on, line] of [[true, "Flagged 22:20. Kept out of the Inbox until you go on with it at the computer."], [false, null]] as const) {
+      const at = on ? AT : null, before = fleet.reads();
+      b.f.on("POST", TOGGLE, () => {
+        fleet.flagged = at;
+        return { status: 200, json: { session_id: IDS.andoria, flagged_at: at } };
+      });
+      await b.session.setFlag(IDS.andoria, on);
+      expect(bodiesTo(b.f, TOGGLE).at(-1), String(on)).toEqual({ flagged: on, write_id: A_WRITE_ID });
+      expect([fleet.reads() - before, row(), b.session.flow.strip.get(), b.session.line.get()], String(on)).toEqual([1, [on, line], null, null]);
+    }
+  });
+
+  it("whatHeraRefusesAndACallWithNoAnswerIsSaidAndTheRowStandsAsSheHasIt", async () => {
+    const b = await following(), fleet = fleetOf(b);
+    await b.session.fleet.show({ type: "session", id: IDS.andoria });
+    const before = fleet.reads();
+    b.f.on("POST", TOGGLE, refuses(404, "session_not_listed", "Session not listed."));
+    await b.session.setFlag(IDS.andoria, true);
+    expect(b.session.line.get()).toBe("Session not listed.");
+    b.f.on("POST", TOGGLE, { fail: true });
+    await b.session.setFlag(IDS.andoria, true);
+    expect([b.session.line.get(), fleet.reads()]).toEqual([b.session.offlineLine(), before]);
+    expect(b.session.fleet.fleetRow(b.session.fleet.session(IDS.andoria)!, b.clock.now(), "UTC")!.flagged).toBe(false);
+    expect(b.faults).toEqual([]);
   });
 });
 

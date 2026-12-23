@@ -205,7 +205,7 @@ import { PeekedItems } from "./peeked";
 import type { HerePort } from "../notifyHere";
 import { GatewayError } from "../net/client";
 import type { GatewayClient } from "../net/client";
-import { postMessage, presence, readItem, readItemByTag, readItems } from "../net/endpoints";
+import { flagSession, postMessage, presence, readItem, readItemByTag, readItems } from "../net/endpoints";
 import type { Endpoint } from "../net/endpoints";
 import { PresenceVoice } from "../net/presence";
 import type { Connection, SyncChange, SyncState } from "../net/sync";
@@ -583,8 +583,8 @@ export class InboxSession {
   // as the list has them.
   readonly #pressing = new Map<string, number>();
   #quiet: ReadonlySet<string> = new Set();
-  // What `local` was last made from, so that it is made again only when one of the three has changed.
-  #localOf: { marks: FlowMarks; opened: ReadonlySet<string>; quiet: ReadonlySet<string> } | null = null;
+  // What `local` was last made from, so that it is made again only when one of the four has changed.
+  #localOf: { marks: FlowMarks; opened: ReadonlySet<string>; quiet: ReadonlySet<string>; flags: boolean } | null = null;
   // Whether the stream may be updated: not before a first sync has ended on an empty cache (7.4).
   #mayShow = false;
   // What the stream was last updated with: it is never given the same again.
@@ -1266,6 +1266,24 @@ export class InboxSession {
   // (chat/sessionChat.ts).
   startChat(sessionId: string): Promise<SessionChatOpened> {
     return openSessionChat(this.flow, sessionId, () => this.offlineLine());
+  }
+
+  // Flags the session `sessionId` as John's to deal with at the computer, or
+  // takes its flag off, as `on` says: the toggle of the session's own screen
+  // (J272; C8.31). It is not held, since the toggle itself takes it back.
+  // Once hera has taken it the fleet is read again, so that the screen says
+  // what she has; her refusal, and a call that got no answer, is said on the
+  // page's passing line, and the toggle stands as she last said.
+  async setFlag(sessionId: string, on: boolean): Promise<void> {
+    const reply = await this.flow.call(() => flagSession(sessionId, on));
+    switch (reply.type) {
+      case "accepted":
+      case "unreadable": return this.fleet.refresh();
+      case "refused": return this.line.set(reply.refusal.error.reason);
+      case "lost": return this.line.set(this.offlineLine());
+      case "unsent": return this.line.set(unsentLine(reply, this.offlineLine()));
+      case "dropped": return;
+    }
   }
 
   // Sends the session `sessionId` the line `text` at one press, through its
@@ -2209,12 +2227,12 @@ export class InboxSession {
   // may not be shown yet or was last given the same.
   #refresh(): void {
     if (this.#closed) return;
-    const marks = this.flow.marks.get();
-    if (this.#localOf === null || this.#localOf.marks !== marks || this.#localOf.opened !== this.#opened || this.#localOf.quiet !== this.#quiet) {
-      this.#localOf = { marks, opened: this.#opened, quiet: this.#quiet };
+    const marks = this.flow.marks.get(), flags = this.#hasFlags;
+    if (this.#localOf === null || this.#localOf.marks !== marks || this.#localOf.opened !== this.#opened || this.#localOf.quiet !== this.#quiet || this.#localOf.flags !== flags) {
+      this.#localOf = { marks, opened: this.#opened, quiet: this.#quiet, flags };
       this.local.set({ sending: marks.sending, queued: marks.queued, notSent: marks.notSent, opened: this.#opened,
         sendingLines: marks.sendingLines, reviewLines: marks.reviewLines, returned: marks.returned, quiet: this.#quiet, forms: this.forms,
-        ...(marks.stepwise === undefined ? {} : { stepwise: marks.stepwise }), ...(marks.flagging === undefined ? {} : { flagging: marks.flagging }) });
+        ...(marks.stepwise === undefined ? {} : { stepwise: marks.stepwise }), ...(marks.flagging === undefined ? {} : { flagging: marks.flagging }), ...(flags ? { flags } : {}) });
     }
     // The numbers at his press: an item a write of this device's has just
     // taken is out of them from now, and one given back is in them again.
@@ -2241,15 +2259,25 @@ export class InboxSession {
   // 10 s after her flag stands.
   #flagged(): ReadonlySet<string> {
     const flagged = new Set(this.flow.marks.get().flagging ?? []);
-    for (const item of this.#inStream.values()) if (item.asker.flagged === true && item.asker.session_id !== null) flagged.add(item.asker.session_id);
+    for (const item of this.#inStream.values()) if (this.#isStamped(item) && item.asker.session_id !== null) flagged.add(item.asker.session_id);
     return flagged;
+  }
+
+  // Whether hera takes a flag on a session, by her health (C8.31; J272); and whether `item` bears her stamp of one under such a hera. A gateway gone
+  // back to one without the flag clears none, and a stamp left on an item says nothing there.
+  get #hasFlags(): boolean {
+    return this.#health?.session_flags === true;
+  }
+
+  #isStamped(item: Item): boolean {
+    return this.#hasFlags && item.asker.flagged === true;
   }
 
   // The items of the stream that hera's numbers count, by id (C2.6): all but those of a session he has flagged (C8.31), which leave the numbers as
   // an item does that leaves the stream, and come into them again when the flag goes (stream/dealt.ts).
   #counted(): ReadonlyMap<string, Item> {
-    const flagged = [...this.#inStream.values()].some((item) => item.asker.flagged === true);
-    return flagged ? new Map([...this.#inStream].filter(([, item]) => item.asker.flagged !== true)) : this.#inStream;
+    const stamped = [...this.#inStream.values()].some((item) => this.#isStamped(item));
+    return stamped ? new Map([...this.#inStream].filter(([, item]) => !this.#isStamped(item))) : this.#inStream;
   }
 
   // The reviews this session submitted by itself, by id: the version hera served each as, and when.

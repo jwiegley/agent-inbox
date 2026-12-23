@@ -61,12 +61,13 @@ export interface KeyHelpGroupView { group: KeyHelpGroupName; title: string; rows
 
 // The key help as the sheet of `?` draws it: the map's own help (keyHelp),
 // group for group and row for row, with nothing added and nothing left out,
-// so that there is no second list to drift (the addendum, section 7). Each
-// call gives a screen of its own.
-export function keyHelpScreen(): KeyHelpGroupView[] {
+// so that there is no second list to drift (the addendum, section 7); but
+// for Flag's key where hera has no flag, an earlier gateway (`flags`; J272).
+// Each call gives a screen of its own.
+export function keyHelpScreen(flags: boolean): KeyHelpGroupView[] {
   return keyHelp().map(({ group, rows }) => ({
     group, title: groupTitle(group),
-    rows: rows.map((row) => {
+    rows: rows.filter((row) => flags || row.action.type !== "flag").map((row) => {
       const caps = row.presses.map((press) => L.keyCap(press.key, press)), action = actionTitle(row.action);
       return { id: caps.join(" ") + " " + action, caps, action };
     }),
@@ -89,8 +90,8 @@ export interface PaletteShown {
 
 // What the palette lists (paletteEntries of palette.ts) for what is shown:
 // the actions the key map has a key for on the screen in front (offeredOn),
-// Back among them only where it goes somewhere, and none with no screen in
-// front; Resume all goals, on every screen, while there is one; the
+// Back among them only where it goes somewhere and Flag only where hera has
+// the flag (`LocalState.flags`; J272), and none with no screen in front; Resume all goals, on every screen, while there is one; the
 // snapshot's conductors and its sessions, and neither while no snapshot is
 // held; and the stream's rows, each under the title its row draws
 // (presentRow), so `Positron item` for a withheld one.
@@ -98,7 +99,7 @@ export function paletteFound(p: PaletteShown): PaletteEntry[] {
   const screen = p.screen;
   return paletteEntries({
     query: p.query,
-    offered: (action) => screen !== null && offeredOn(action, screen, p.backGoes), resumable: p.resumable,
+    offered: (action) => screen !== null && (action.type !== "flag" || p.local.flags === true) && offeredOn(action, screen, p.backGoes), resumable: p.resumable,
     conductors: (p.snapshot?.conductors ?? []).map((conductor) => ({ name: conductor.name, sessionId: conductor.session_id })),
     sessions: (p.snapshot?.sessions ?? []).map((session) => ({ id: session.id, title: session.title, host: session.host })),
     items: p.rows.map((item) => ({ id: item.id, title: presentRow(item, p.local, p.nowMs, p.timeZone).title })),

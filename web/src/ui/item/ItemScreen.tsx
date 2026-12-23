@@ -133,6 +133,7 @@ import * as L from "../../core/lines";
 import { detailAskedBy } from "../../core/side/detailScreens";
 import { screenOf, sideScreenOf, stateFor } from "../../core/side/screens";
 import type { SideScreen } from "../../core/side/screens";
+import { offersFlag } from "../../core/stream/local";
 import { focusAtShut, focusGoesBack, openerComesIntoView } from "../../core/stream/over";
 import type { Item } from "../../core/wire/item";
 import type { JsonValue } from "../../core/wire/json";
@@ -820,6 +821,12 @@ export function ItemScreen(props: ItemScreenProps): VNode {
     previous: () => current?.previous(),
     press,
     markRead: () => void current?.markRead(false),
+    flag: () => {
+      const shown = view?.screen?.item;
+      if (shown === undefined || !offersFlag(shown, session.local.get())) return false;
+      void current?.flag();
+      return true;
+    },
     page: (pages) => {
       const box = scroller.current;
       box?.scrollBy({ top: pages * box.clientHeight });
@@ -901,6 +908,8 @@ export function ItemScreen(props: ItemScreenProps): VNode {
     const asked = detailAskedBy(item, session.fleet);
     return asked === null ? null : screenOf(asked);
   };
+  // Flag, where the item offers it (J272): the head's control and More's entry are S's one act, the model's, which goes on as Mark read does.
+  const flagIt = screen === null || !offersFlag(screen.item, signalOf(session.local).value) ? null : (): void => void current?.flag();
   const asker = screen === null || leads(screen.item) === null ? null : (): void => {
     const opens = leads(screen.item);
     if (opens !== null) props.over({ ...stateFor(opens) });
@@ -1012,6 +1021,7 @@ export function ItemScreen(props: ItemScreenProps): VNode {
     over.shutMenu();
     switch (which) {
       case "read": return void current?.markRead(false);
+      case "flag": return void current?.flag();
       case "noise": return void current?.markRead(true);
       case "copy": return void (shownId === null ? undefined : copyId(shownId, copyText, session.line));
       case "chat": return void (screen === null ? undefined : during(() => chatWithSession(screen.item)));
@@ -1125,7 +1135,7 @@ export function ItemScreen(props: ItemScreenProps): VNode {
       data-context-behind={flag(offered && !front)} data-context-front={flag(front)} data-flow={flag(paged)} data-waits={flag(view?.away === true)} ref={root} onPointerDown={touched}>
       <ItemBar position={view?.position ?? null} onBack={back} onPane={pane} onPrevious={view?.hasPrevious === true ? () => current?.previous() : null} onNext={shownId === null ? null : () => current?.skip()}
         ended={ended}
-        menu={screen === null ? [] : itemMenu(screen.item)} menuOpen={menuShown} onMenu={toggleMenu} busy={holds} onAct={act} inspector={props.inspector} status={props.status} />
+        menu={screen === null ? [] : itemMenu(screen.item, flagIt !== null)} menuOpen={menuShown} onMenu={toggleMenu} busy={holds} onAct={act} inspector={props.inspector} status={props.status} />
       {/* What the item's bar says now, while the bar he saw is kept in its place, seen and inert (`kept.seen`): laid over
           the screen's head, a part of no height, where no option of the panel stands. */}
       {screen !== null && kept !== null && kept.seen && (
@@ -1136,12 +1146,12 @@ export function ItemScreen(props: ItemScreenProps): VNode {
       )}
       {props.pinned}
       {/* John's words of 2026-12-03 (J121, J124): the title, its metadata, the answers, and then what the question says. */}
-      {screen !== null && !paged && <Context part="top" screen={screen} earlier={view?.earlier ?? null} notDelivered={view?.notDelivered ?? null} keptBar={kept?.bar ?? null} timeZone={timeZone} origin={location.origin} onSession={asker} captureOpen={false} onCapture={() => undefined} />}
+      {screen !== null && !paged && <Context part="top" screen={screen} earlier={view?.earlier ?? null} notDelivered={view?.notDelivered ?? null} keptBar={kept?.bar ?? null} timeZone={timeZone} origin={location.origin} onSession={asker} onFlag={flagIt} flagBusy={holds} captureOpen={false} onCapture={() => undefined} />}
       {screen !== null && !paged && panel}
       {/* A scroller of its own for each item, and for each question of a form that the model asks itself, so that each opens at its own top. */}
       <div key={(shownId ?? "none") + (place === null ? "" : " " + place)} class={screen === null ? "scroll scroll--last item-scroll" : "scroll item-scroll"} ref={scroller} onScroll={scrolled}>
         {/* One page: the title and its metadata, then the panel, in what scrolls. */}
-        {screen !== null && paged && <Context part="top" screen={screen} earlier={view?.earlier ?? null} notDelivered={view?.notDelivered ?? null} keptBar={kept?.bar ?? null} timeZone={timeZone} origin={location.origin} onSession={asker} captureOpen={false} onCapture={() => undefined} />}
+        {screen !== null && paged && <Context part="top" screen={screen} earlier={view?.earlier ?? null} notDelivered={view?.notDelivered ?? null} keptBar={kept?.bar ?? null} timeZone={timeZone} origin={location.origin} onSession={asker} onFlag={flagIt} flagBusy={holds} captureOpen={false} onCapture={() => undefined} />}
         {screen !== null && paged && panel}
         {/* The step of a form, over the box or the editor that stands in its panel's place, as the panel says it. */}
         {screen !== null && panel === null && screen.content.step !== null && <p class="panel-step" data-testid="panel-step">{screen.content.step}</p>}

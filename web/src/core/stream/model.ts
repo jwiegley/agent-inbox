@@ -183,8 +183,9 @@ function arrange(items: readonly Item[], counts: Counts | null, health: Health |
   // notifications or messages come through for that one, they won't show up. I won't get notifications about them, and
   // they won't show up in the inbox." hera stamps each item of such a session (C8.31), and until her word of a flag he
   // has just set the page keeps out by itself what the session asks meanwhile (`local.flagging`); the items it had in
-  // the stream at his press are on their way with the write (`local.sending`), as any item is that he deals with.
-  const flagged = (item: Item): boolean => item.asker.flagged === true
+  // the stream at his press are on their way with the write (`local.sending`), as any item is that he deals with. A
+  // stamp says nothing under a gateway that has no flag, one gone back to: it can clear none (health's `session_flags`).
+  const flagged = (item: Item): boolean => (item.asker.flagged === true && health?.session_flags === true)
     || (item.asker.session_id !== null && !local.sending.has(item.id) && local.flagging?.has(item.asker.session_id) === true);
   const rowOfTheInbox = (item: Item): boolean => !said(item) && !unverified(item) && !quiet(item) && !flagged(item)
     && (sectionOf(item) === "notices" || item.marks.needs_pane === null || item.marks.needs_pane === TYPED_ANSWER || underQuestion(item));

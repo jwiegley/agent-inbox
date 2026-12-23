@@ -565,7 +565,8 @@ function sumOf(text: string): string {
 //
 // It reads the detail's line, the row's word, reason and `as of`, its
 // goal's line, the word and since when or until when it waits, which
-// comes, changes and goes with the session's goal (side/goal.ts), the doing
+// comes, changes and goes with the session's goal (side/goal.ts), the line
+// that says the session is flagged (J272), the doing
 // line and its `as of`, a steward's STATUS line in its still form and its
 // purpose, and the lines of the lists given. It reads no age and no grey: a
 // drawing that only counts the ages on moves nothing, and a colour takes no
@@ -578,8 +579,9 @@ function sumOf(text: string): string {
 export function aboveOpenItems(p: AboveOpenItems): string {
   const { line, row, doing, statusLine, purpose } = p;
   // A session's goal line, where its row has one: a conductor's row has none, and a session with no goal none either.
-  const goal = row !== null && "goalLine" in row ? row.goalLine ?? null : null;
-  return sumOf(JSON.stringify([line, row === null ? null : [row.word, row.reason, row.asOf, ...(goal === null ? [] : [[goal.word, goal.sinceText, ...(goal.wait === null ? [] : [goal.wait.text])]])], doing === null ? null : [doing.text, doing.asOf], statusLine, purpose,
+  const goal = row !== null && "goalLine" in row ? row.goalLine ?? null : null, flagged = row !== null && "flaggedLine" in row ? row.flaggedLine ?? null : null;
+  return sumOf(JSON.stringify([line, row === null ? null : [row.word, row.reason, row.asOf, ...(goal === null ? [] : [[goal.word, goal.sinceText, ...(goal.wait === null ? [] : [goal.wait.text])]]),
+    ...(flagged === null ? [] : [flagged])], doing === null ? null : [doing.text, doing.asOf], statusLine, purpose,
     p.lists ?? null]));
 }
 
