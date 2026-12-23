@@ -1756,6 +1756,9 @@ class PiNative:
         # By Pi session id of a host that takes bridge questions: the `ask_user` call whose first sight with no
         # opening was held for one read (`_held_once`; CC-230)
         self._unopened: dict[str, str] = {}
+        # By Pi session id: what the owner of its bridged question last described, and whether the last try gave
+        # nothing (`questionbridge.observe`; CC-242)
+        self._described: dict[str, tuple[str, dict, bool]] = {}
         # By Pi session id of this host: the timer after which those calls are read again (`wardenscreen.SOON_S`)
         self._warden_soon: dict[str, asyncio.Task] = {}
         # By Pi session id: the state of its goal as its record last said it (`readers.goalstate`; C3.7)
@@ -1967,7 +1970,7 @@ class PiNative:
         for kept in (self._readings, self._at, self._local, self._far, self._scripted, self._screens,
                      self._menu_seen, self._menu_kept,
                      self._unread, self._goal_unseen, self._goal_unread, self._warden_waiting, self._warden_soon,
-                     self._ask_looked, self._unopened,
+                     self._ask_looked, self._unopened, self._described,
                      self._goals, self._goal_file, self._stepped, self._far_tail, self._far_spent,
                      self._claude_goals):
             for gone in kept.keys() - named:
@@ -2504,7 +2507,7 @@ class PiNative:
             self._scripted.pop(session.id, None)
             self._warden_soon.pop(session.id, None)
             ok, destination = self._pane(session)
-            return await questionbridge.observe(self._ctx, session, reading, ok, destination)
+            return await questionbridge.observe(self._ctx, session, reading, ok, destination, self._described)
         if session.tool == "pi":  # a call with no result yet may be one that pi-warden holds in its dialog
             held = await wardenscreen.screened(self, session, reading)
             if held is not None:

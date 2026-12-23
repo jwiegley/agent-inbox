@@ -404,7 +404,15 @@ def agrees(asked, spec: dict, source_call=None) -> bool:
     return True
 
 
-async def observe(ctx, session, reading, ok: bool, destination: str | None):
+async def observe(ctx, session, reading, ok: bool, destination: str | None, described: dict | None = None):
+    """The reading of a session whose record shows an opening of the bridge's, or its enrollment: the question with
+    what its owner describes (`direct`), or, `terminal_only`, the call that only its terminal answers.
+
+    `described` keeps, by the session's id, the last description that an owner gave of an opening, and whether its
+    last try gave none. The owner asks agent-deck about its session first, for 2.5 s at the most, and says `changed`
+    where that took longer; and a client may fail for a round. One such round leaves the question as it was
+    described, so that its row does not go from his list for one round and come back (CC-242): the second in a row
+    is taken at its word. `local`, a key at the terminal, is no such answer and holds at once (CC-241)."""
     from agent_inbox.readers.pinative import unknown
     from agent_inbox.shape.piask import native_id
     from agent_inbox.store import get_item, txn
@@ -435,8 +443,14 @@ async def observe(ctx, session, reading, ok: bool, destination: str | None):
         return unknown('awaiting-broker')
     if way != 'direct' or not bound:
         return terminal
+    described = {} if described is None else described
+    was, direct, missed = described.pop(session.id, (None, None, True))
     try:
         reply = await exchange(ctx.run, destination, bound, 'describe')
+        if (not reply or reply.get('state') == 'changed') and was == key and not missed:
+            described[session.id] = (key, direct, True)
+            return dataclasses.replace(reading, asked=dataclasses.replace(asked, direct=direct, call_id=key,
+                                                                         terminal_only=False))
         if not reply or reply.get('state') != 'open' or reply.get('binding') != bound:
             return terminal
         spec = reply.get('spec')
@@ -446,6 +460,7 @@ async def observe(ctx, session, reading, ok: bool, destination: str | None):
     except (TypeError, ValueError, OSError, RecursionError):
         return terminal
     direct = {'v': 1, 'opening': digest(bound), 'spec': spec, 'textLimit': 4000, 'commentLimit': 500}
+    described[session.id] = (key, direct, False)
     return dataclasses.replace(reading, asked=dataclasses.replace(asked, direct=direct, call_id=key,
                                                                  terminal_only=False))
 

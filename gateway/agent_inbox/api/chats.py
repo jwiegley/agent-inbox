@@ -218,6 +218,9 @@ def routes(ctx: Context) -> list[web.RouteDef]:
             body = json_body(request)
         named["message_id"] = named_write(body.get("message_id"))
         with _refusal_recorded(ctx, request, "message", **named) as noted:
+            # A chat that this device is just putting away is put away now: the message is into a chat done for now,
+            # and not refused by his own Done (CC-242)
+            await ctx.holds.at_once("done", chat_id, device_id, ctx.clock.now())
             accepted = _message(ctx, request, device_id, chat_id, body, noted)
         return json_response(accepted, 202)
 
@@ -448,7 +451,8 @@ def _check_chat(ctx: Context, chat: dict | None, given: dict, now: float, route:
     `route` carries, the chat's own route with none given, and the direct route for a reply that goes by it in a
     chat that a discussion binds (`route_of`), which then meets the direct route's checks, the host's and a
     steward's grammar, and none of the discussion route's: `not_found`; a chat
-    held or being sent, `already_answered` with the winner, as an answer to it would be; a held Chat on an item of the
+    held or being sent, `already_answered` with the winner, as an answer to it would be (his own Done for now from the
+    same device has taken effect before this; `message`, CC-242); a held Chat on an item of the
     chat's session under way (`dialog.held_chat_of`), `already_answered` with that Chat as the winner, so that no text
     of John's reaches the open menu or dialog (C3.3); no text path, `needs_pane`: a
     chat whose route is `pane`, or `discussion` with no discussion bound or while the approved copy lacks R2 (C8.9),
