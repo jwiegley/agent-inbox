@@ -23,8 +23,13 @@
 //   anywhere in the sheet (ui/keys.ts), and is left to it; with Alt it is
 //   the browser's.
 //
-// Plain code: the two sheets hand it their field's `keydown` and whether
-// their Send button can be pressed now.
+// The box of `Submit custom response`, on a question of Pi's question bridge
+// (DirectQuestions.tsx), has the same Return since CC-236, whatever the
+// question's risk; its question takes line breaks, and Shift-Return's stays
+// in his words.
+//
+// Plain code: the sheets and that box hand it their field's `keydown` and
+// whether their Send button can be pressed now.
 
 // What the field does with a key: `leave` it to the browser and to the page's listener; `keep` it from the field and do nothing; or `send`, kept from the field too.
 export type ReturnStep = "leave" | "keep" | "send";

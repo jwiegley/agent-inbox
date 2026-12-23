@@ -966,6 +966,23 @@ function namedForm(item: Item): Named {
   return namedAs(L.formAnswers, item);
 }
 
+// The reasons an item closes for (C1.5) under which an answer of his that hera dropped from its hold is one that did not go: its question is gone,
+// was superseded, or its session ended. Where he answered the question at the terminal, or another answer settled it, nothing is to be said of the
+// dropped one (J261; the gateway's DROPPED_WITH, CC-237).
+const DROPPED_WITH: ReadonlySet<string> = new Set(["question_gone", "superseded", "session_ended"]);
+
+// What the strip says of an answer that went nowhere, by what names it, where its item closed with it and so has no row to say it: `item` as the
+// sync that brought the answer's `receipt` shows it (CC-236). hera's refusal is said in her own line; an answer dropped from its hold as its
+// question ended is said as one that did not go is, with the reason the item gives. Null for any other: the item is in the list and its row says
+// it, or what came of the answer needs no word.
+function ofItsClose(item: Item, receipt: Receipt): ((said: string, title: string) => string) | null {
+  const line = receipt.text, reason = item.reason;
+  if (item.stream !== null) return null;
+  if (receipt.state === "refused" && line !== null) return (said, title) => L.answerRefused(said, title, line);
+  if (receipt.state !== "dropped" || reason === null || !DROPPED_WITH.has(reason.code)) return null;
+  return (said, title) => L.answerNotSent(said, title, reason.text);
+}
+
 // The number of the question that hera's refusal of a form's write names, from 1 (`error.args.question`; C8.30); null where it names none.
 function questionNamed(refusal: Refusal): number | null {
   const args = refusal.error.args;
@@ -1007,6 +1024,10 @@ export class AnswerFlow {
   #writes: TrackedWrite[] = [];
   // The writes whose items are `sending`, oldest first, each by itself.
   #onTheirWay: TrackedWrite[] = [];
+  // The answers whose hold hera dropped while a newer write's Undo had the strip (`ended`; CC-236): over, with nothing said of them yet. Whether that
+  // is to be said the item says, which comes after the hold's end with the answer's receipt (`itemsChanged`, `ofItsClose`): it is watched until then
+  // (`itemsToWatch`).
+  #droppedBehind: TrackedWrite[] = [];
   // The strip as it stands, and the write whose own line it shows, null while it shows an outcome or a refusal.
   #shown: Strip | null = null;
   #stripOwner: TrackedWrite | null = null;
@@ -1172,13 +1193,15 @@ export class AnswerFlow {
   // a sync showing that the item is a Positron item now reaches its entry;
   // and each chat with a message in a hold the flow tracks, so that a sync
   // showing that the chat is a Positron chat now reaches the hold, whose
-  // line the next purge then words as the chat withheld (`track`).
+  // line the next purge then words as the chat withheld (`track`); and each
+  // item whose answer hera dropped with nothing said of it yet, which the
+  // item decides (`#droppedBehind`).
   // Whoever feeds `itemsChanged` feeds their snapshots beside those of the
   // items in `sending`.
   get itemsToWatch(): ReadonlySet<string> {
     return new Set([...this.#drafts.keys(), ...this.#unsentChats.keys(), ...this.#taken.keys(), ...this.#awaitingSteward.values(),
       ...this.#waiting.answers.map((entry) => entry.target), ...this.#writes.flatMap((write) => (write.outboxId === null ? [] : write.marks)),
-      ...this.#writes.flatMap((write) => (write.message === null ? [] : [write.target]))]);
+      ...this.#writes.flatMap((write) => (write.message === null ? [] : [write.target])), ...this.#droppedBehind.flatMap((write) => write.marks)]);
   }
 
   // Answers the version `shown` with the option `key`, and `condition` for a
@@ -1800,7 +1823,7 @@ export class AnswerFlow {
   // so, whatever hera's 202 reads after it.
   withholdPositronTitles(): void {
     this.#changing(() => {
-      for (const write of new Set([...this.#writes, ...this.#onTheirWay])) {
+      for (const write of new Set([...this.#writes, ...this.#onTheirWay, ...this.#droppedBehind])) {
         if (write.withheldLine !== null) write.line = write.withheldLine;
         if (write.named !== null && write.named.withheld !== null) write.named = { ...write.named.withheld, withheld: null };
       }
@@ -2322,6 +2345,10 @@ export class AnswerFlow {
         if (!FINAL_RECEIPTS.has(answer.receipt.state)) continue;
         if (this.#onTheirWay.some((write) => write.answerId === answerId && write.marks.includes(item.id)))
           this.#settle(item.id, answerId, saidByLabel(item, answer.receipt), item);
+        const behind = this.#droppedBehind.find((write) => write.answerId === answerId);
+        if (behind === undefined) continue;
+        this.#droppedBehind = this.#droppedBehind.filter((write) => write !== behind);
+        this.#showItsClose(behind, item, answer.receipt);
       }
       for (const item of items) {
         this.#learnDraft(item);
@@ -2536,6 +2563,7 @@ export class AnswerFlow {
       this.#toSay.clear();
       this.#writes = [];
       this.#onTheirWay = [];
+      this.#droppedBehind = [];
       this.#earlyEnds.clear();
       this.#awaitingSteward.clear();
       this.#entering.clear();
@@ -3353,6 +3381,8 @@ export class AnswerFlow {
       this.#dropped(write, why ?? L.notSentSend);
       this.#putBackDraft(write, why);
       if (why !== null && !this.#undoStripIsLive(null)) this.#showOutcome(why, "neutral", hold.target);
+      // Behind a newer write's Undo nothing is said here: whether an answer's drop is to be said the item says, by whether it closed and why.
+      else if (write.byReceipt) this.#droppedBehind.push(write);
     }
   }
 
@@ -3421,10 +3451,10 @@ export class AnswerFlow {
   //
   // Any other line gives way to a newer write's live Undo, and is said no
   // more: the item says what became of its answer, on its row where it is
-  // in the list. But hera's refusal that took its item out of the stream,
-  // `item` as the sync that brought the receipt shows it, has no row to say
-  // it: that line waits behind the Undo, after the answer's words and its
-  // title, and stands as a stopped walk's does (CC-236).
+  // in the list. But of an answer that went nowhere and whose item closed
+  // with it, `item` as the sync that brought the receipt shows it, no row is
+  // left to say so: that waits behind the Undo, and stands as a stopped
+  // walk's line does (`showItsClose`; CC-236).
   #settle(itemId: string, answerId: string, receipt: Receipt, item: Item | null = null): void {
     const settling = this.#onTheirWay.find((write) => write.answerId === answerId);
     for (const write of new Set([...this.#onTheirWay, ...this.#writes])) if (write.answerId === answerId) this.#settleSheet(write, receipt);
@@ -3433,16 +3463,25 @@ export class AnswerFlow {
     if (receipt.state === "sent" && !isSentForGood(receipt)) this.#awaitingSteward.set(answerId, itemId);
     const stopped = walkEnded(receipt);
     if (stopped !== null) {
-      this.#showStopped(itemId, stopped);
+      this.#showStopped(itemId, () => stopped);
       return;
     }
     if (receipt.text === null) return;
-    if (!this.#undoStripIsLive(null)) {
-      this.#showOutcome(receipt.text, toneOf(receipt), itemId);
-    } else if (receipt.state === "refused" && item !== null && item.stream === null && settling !== undefined && settling.key !== null) {
-      // An answer sent from the outbox keeps no name of its own: it is named as the item names it now.
-      this.#showStopped(itemId, receipt.text, settling.named ?? namedOf(item, settling.key));
-    }
+    if (!this.#undoStripIsLive(null)) this.#showOutcome(receipt.text, toneOf(receipt), itemId);
+    else if (item !== null && settling !== undefined) this.#showItsClose(settling, item, receipt);
+  }
+
+  // The answer `write`, a Reply and a held Chat among them, is over, and its
+  // item closed with it, as `item` shows: where it went nowhere, that is said
+  // once the strip is free (`ofItsClose`, `showStopped`), after what named it
+  // at its tap. One sent from the outbox keeps no name of its own, and is
+  // named as the item names its option now; a Reply and a held Chat name no
+  // option, and are said by their own words.
+  #showItsClose(write: TrackedWrite, item: Item, receipt: Receipt): void {
+    const compose = ofItsClose(item, receipt);
+    if (compose === null) return;
+    const named = write.named ?? (write.key !== null ? namedOf(item, write.key) : namedAs(write.op === "chat" ? L.chatAction : L.reply, item));
+    this.#showStopped(item.id, compose, named);
   }
 
   // hera's word `text` of how far the sending of the answer `answerId` to
@@ -4273,13 +4312,13 @@ export class AnswerFlow {
   // it has no control (strip.ts). Nothing is marked: the item is no row
   // that is his to answer again.
   //
-  // And so any refusal of hers that closed its item, where a newer write's
-  // Undo has the strip (`settle`; CC-236): the line then comes well after
-  // its answer, and is said after what `named` it.
-  #showStopped(target: string, line: string, named: Named | null = null): void {
+  // And so what is said of any answer that went nowhere and whose item
+  // closed with it, where a newer write's Undo has the strip
+  // (`showItsClose`; CC-236): it comes well after its answer, and `compose`
+  // says it after what `named` the answer.
+  #showStopped(target: string, compose: NotSent["compose"], named: Named = { said: "", title: "", withheld: null }): void {
     this.#letGoNotSent(target);
-    this.#owed.push({ target, named: named ?? { said: "", title: "", withheld: null }, shut: true,
-      compose: (said, title) => (named === null ? line : L.answerRefused(said, title, line)) });
+    this.#owed.push({ target, named, shut: true, compose });
     this.#showOwed();
   }
 

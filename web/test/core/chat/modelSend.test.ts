@@ -4811,6 +4811,46 @@ describe("his own quick replies go at once (J253)", () => {
     expect([sentBody(-1).message_id, sentBody(-1).as_command, view(lost).prompt, await outbox.all()]).toEqual([first.message_id, true, null, []]);
   });
 
+  // One that waited there for ten minutes goes by itself no more: it comes back to the composer, under its id and as his own still, so that
+  // Send of exactly that text goes as a command and asks nothing (the skeptic's finding on CC-236).
+  it("aCommandReplyThatWaitedTenMinutesInTheOutboxComesBackAsHisOwnAndAsksNothing", async () => {
+    const { model, asked } = await settledChat();
+    offline = true;
+    await model.sendOwnReply("/compact", tap(model));
+    expect(view(model).line).toBe(QUEUED);
+    await clock.advance(600_000);
+    await flow.moveExpiredMessages(clock.now());
+    expect([await outbox.all(), view(model).draft, view(model).line]).toEqual([[], "/compact", NOT_SENT]);
+    offline = false;
+    model.heardHera();
+    await settle();
+    await settled();
+    f.on("POST", POST, { status: 202, json: ACCEPTED });
+    await model.send(tap(model));
+    expect([view(model).prompt, asked]).toEqual([null, []]);
+    expect(sentBodies().map((body) => [body.message_id, body.text, body.as_command, body.confirm])).toEqual([[M, "/compact", true, null]]);
+    expect(view(model).draft).toBe("");
+  });
+
+  // A text he typed in the composer that waited there as long keeps its confirmation: where hera reads a command in it, he is asked.
+  it("aTypedTextThatWaitedTenMinutesInTheOutboxIsAskedOfAsEver", async () => {
+    const { model } = await settledChat();
+    offline = true;
+    model.typed("Status, please.");
+    await model.send(tap(model));
+    expect(view(model).line).toBe(QUEUED);
+    await clock.advance(600_000);
+    await flow.moveExpiredMessages(clock.now());
+    expect([view(model).draft, view(model).line]).toEqual(["Status, please.", NOT_SENT]);
+    offline = false;
+    model.heardHera();
+    await settle();
+    await settled();
+    f.on("POST", POST, refuses(422, "confirm_command", "Send as a command?"));
+    await model.send(tap(model));
+    expect([posts().length, view(model).prompt]).toEqual([1, { type: "command" }]);
+  });
+
   // The review's finding on what comes back to the composer (2026-12-21). A reply that goes as a command, which the outbox
   // does not take, comes back to the composer with the line NOT_SENT, kept under its id as his own. Send of exactly that
   // text, once hera answers, goes under that id as a command, as it would have at his tap, and asks nothing.

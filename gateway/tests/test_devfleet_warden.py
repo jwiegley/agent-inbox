@@ -431,7 +431,7 @@ def test_his_words_go_into_the_fleets_session_at_work_and_wait_there_for_the_tur
     assert send("Clean it, please.")["state"] == "sent"             # at rest: by agent-deck's stand-in, and its turn
     ctx.catalog.listed[session.id] = dataclasses.replace(session, status="running")
     words = "Then tidy its index,\nand say \"done\"."
-    assert (send(words)["code"], send(wardenpanes.RESUME)["code"]) == ("queued", "queued")
+    assert (send(words)["code"], send(wardenpanes.RESUME)["code"]) == ("queued", None)
     assert suggested_kinds(cfg) == [("user", "Clean it, please.")]
     states = lambda: [row["state"] for row in ctx.db.execute("SELECT state FROM conductor_sends ORDER BY rowid")]
     rounds(ctx, lambda: states() == ["replied"] * 3)

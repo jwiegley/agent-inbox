@@ -549,7 +549,8 @@ export class ChatModel {
   readonly #kept = new Map<string, string>();
   // The ids among them of his own quick replies, which go again as they
   // would have at his tap (`#keepText`, `#idFor`; J253), each until its
-  // pair is let go.
+  // pair is let go; and those of his replies that the outbox took, which
+  // come back out of it after its 600 s (`#keep`; CC-236).
   readonly #keptAtOnce = new Set<string>();
   // John's messages that hera holds and its list does not show yet, by id, each in its hold's state.
   readonly #echoes = new Map<string, ChatMessage>();
@@ -1577,18 +1578,17 @@ export class ChatModel {
   // any message (the design's SEC-1; the coordinator's ruling on the review
   // of CC-227): it names an effect that his press never saw.
   //
-  // Where he has left the chat meanwhile, so that no screen draws the model,
-  // nothing is asked, and no line set, that he would never see: a word the
-  // composer never held, his own quick reply or a chip's, stays with him as
-  // `stays` says. A text of the composer's is taken as ever: a personal
-  // chat's stands in its stored draft still.
+  // Where he has left the chat meanwhile and the words would be lost with the
+  // model (`goesUnseen`), nothing is asked, and no line set, that he would
+  // never see: they stay with him as `stays` says. A text of a personal
+  // chat's composer is taken as ever: it stands in the stored draft still.
   #refused(message: Outgoing, refusal: Refusal, status: number): Outgoing | null {
     this.#deps.standing?.note(refusal, status, this.#chat.chat?.route ?? null);
     if (!bindsNothing(refusal, status)) this.#keepText(message);
     const error = refusal.error;
     const again = confirmedCommand(message, refusal);
     if (again !== null) return again;
-    if (this.#undrawn && !message.fromComposer) {
+    if (this.#goesUnseen(message)) {
       this.#stays(message, L.notSentSend, error.reason);
       return null;
     }
@@ -1661,6 +1661,8 @@ export class ChatModel {
       if (this.#closed) return false;
       this.#left(message);
       this.#queued.set(message.id, message.text);
+      // One that comes back out of the outbox is his own reply still, and goes as it would have at his tap (`#idFor`).
+      if (message.atOnce) this.#keptAtOnce.add(message.id);
       // It waits anew, and is awaited no longer, whatever was noted of an earlier departure under its id. Where the
       // flow's newest reading shows the id in the outbox, an older reading that still tells of its earlier wait, the
       // message is followed from here: the next reading may be no news, and tell the model nothing. A reading that
@@ -1685,23 +1687,36 @@ export class ChatModel {
   // back only into a composer John emptied meanwhile.
   //
   // John may have left the chat with the call out, and no screen draws the
-  // model (`undrawn`; CC-236). Neither the composer nor `line` is before him
-  // then, and the model goes at the next change: the strip says of a word the
-  // composer never held that the message did not go, and `why`. A personal
-  // chat's words are its stored draft from here. A Positron chat's model is
-  // no composer meanwhile, and no store takes its words: the flow keeps them
-  // for the composer the chat opens next, as it does an undone message's.
+  // model (`goesUnseen`; CC-236). Neither the composer nor `line` is before
+  // him then, and the model goes at the next change: the strip says that the
+  // message did not go, and `why`. A personal chat's words are its stored
+  // draft from here. A Positron chat's model is no composer meanwhile, and no
+  // store takes its words, a typed text's neither: the flow keeps them for
+  // the composer the chat opens next, as it does an undone message's, and the
+  // model none of them, so that a screen that takes it again before it goes
+  // is handed them once (`load`).
   #stays(message: Outgoing, line: string, why: string = line): void {
-    if (this.#undrawn && !message.fromComposer) {
+    if (this.#goesUnseen(message)) {
       this.#placeAsComposer();
       const kept = this.#leaveComposer !== null;
       this.#deps.flow.messageNotSent(this.#chat, why, kept ? null : { text: message.text, id: message.id });
-      if (!kept) return;
+      if (!kept) {
+        this.#kept.delete(message.id);
+        if (message.fromComposer) this.#setDraft(afterSending(message.text, this.#draft));
+        return;
+      }
     }
     this.#keepText(message);
     if (!message.fromComposer) this.#comesBack(message.text);
     else if (this.#draft === "") this.#setDraft(message.text);
     this.#setSendLine(line);
+  }
+
+  // Whether what comes of `message` would be told to no one, and its words lost (CC-236): John has left the chat, no screen draws the model
+  // (`undrawn`), which goes at the next change, and no stored draft holds the words: a word the composer never held, his own quick reply or a
+  // chip's, and any text of a Positron chat, whose composer no store keeps.
+  #goesUnseen(message: Outgoing): boolean {
+    return this.#undrawn && (!message.fromComposer || this.#isPositrons());
   }
 
   // Puts `message` into the outbox as a message to `chat`, marked as tried where `tried`, and says whether the outbox took it.

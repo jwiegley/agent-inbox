@@ -3799,7 +3799,7 @@ describe("the item screen's model: a question of the bridge of one choice that a
     it("hisWordsInTheBoxStandThroughAnUndoAStepAwayAndALostHost", async () => {
       const m = await opened(BRIDGE_ID);
       expect([m.openCustom(), m.entered()]).toEqual([true, null]);
-      await standThrough(m, [{ text: "Gamma, please " }], async () => (m.view.get().opened === null && m.openCustom(), m.sendCustom("Gamma, please ")));
+      await standThrough(m, [{ text: "Gamma, please " }], async () => (m.view.get().opened === null && m.openCustom(), m.sendCustom("Gamma, please")));
     });
 
     it("hisAnswersInTheEditorOfSeveralQuestionsStandThroughThemToo", async () => {
@@ -3865,11 +3865,10 @@ describe("the item screen's model: a question of the bridge of one choice that a
     expect([m.openCustom(), await m.tapOption("1"), await m.key({ type: "choose", index: 0 }), await m.key({ type: "yes" }), await m.key({ type: "confirm" }),
       await m.skipQuestion(), posts().length, m.view.get().opened]).toEqual([false, null, null, null, null, null, 0, "custom"]);
     // No words, or words the question does not take, send nothing.
-    expect([await m.sendCustom(""), await m.sendCustom(" \n "), await m.sendCustom("x".repeat(4001)), posts().length]).toEqual([null, null, null, 0]);
+    expect([await m.sendCustom(""), await m.sendCustom(" Gamma"), await m.sendCustom("x".repeat(4001)), posts().length]).toEqual([null, null, null, 0]);
     // Send: his words alone, no choice, as the editor's whole answer of the version on screen, under the hold; the screen goes on as from any answer.
-    // They go trimmed: an iPhone's keyboard puts a space after a word by itself, and the question takes none that ends in one (CC-236).
     f.on("POST", BRIDGE_ANSWER, { status: 202, json: { ...ACCEPTED, target: BRIDGE_ID } });
-    expect(await m.sendCustom("Gamma, please\nand quickly ")).toEqual({ type: "held", holdId: H });
+    expect(await m.sendCustom("Gamma, please\nand quickly")).toEqual({ type: "held", holdId: H });
     const body = sentBody();
     expect(body).toMatchObject({ choice: null, path: "screen", outbox: false, form: { v: 1, opening: OPENING } });
     expect((body["form"] as { answers: unknown }).answers).toEqual([{ text: "Gamma, please\nand quickly" }]);

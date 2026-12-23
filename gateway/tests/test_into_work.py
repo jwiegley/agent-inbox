@@ -383,58 +383,28 @@ def test_two_messages_that_pi_takes_together_have_one_answer(tmp_path):
     assert work.tick() == 1 and work.agent() == ["All three are in order."] and work.chat()[1]
 
 
-# A command of pi-goal-x's.
+# A command of pi-goal-x's. (`/goal-resume` where the record shows the goal paused or blocked: `test_own_goal_resume`.)
 
-@pytest.mark.parametrize("status, entries, working", [
-    ("waiting", (ASKED, says("Blocked.")), False), ("running", (ASKED, calls(call("c1"))), True)])
-def test_goal_resume_is_known_by_the_goals_own_event_and_no_reply_is_waited_for(tmp_path, status, entries, working):
-    work = Work(tmp_path, RESUMED, *entries, status=status, working=working)  # the goal's earlier events tell nothing
-    assert work.john(RESUME, park=True) == ("sent", QUEUED) and work.pane.entered == [RESUME]
-    if working:
-        work.gain(ran("c1"), calls(call("c2")), ran("c2"), calls(call("c3")), ran("c3"), says("The turn is over."))
-        work.tick(status="waiting")
-        assert work.said(RESUME) == ("sent", QUEUED)                 # it comes as the turn ends, however many steps
-    work.gain({**RESUMED, "id": "ev02"}, calls(call("c9")))
-    work.tick()
-    assert work.said(RESUME) == ("replied", None) and work.row()["state"] == "replied"
-    assert work.chat()[1:] == (False, "john") and work.deck_calls() == []  # and nothing comes back for it
-    assert work.tick(4000) == 0 and work.said(RESUME) == ("replied", None)
-
-
-def test_a_goal_resume_whose_event_is_there_at_once_reads_no_line_at_all(tmp_path):
-    work = Work(tmp_path, ASKED, says("Blocked."), status="waiting", working=False)
-    work.pane.on_enter = lambda text: work.gain(RESUMED)
-    assert work.john(RESUME) == ("replied", None) and work.row()["state"] == "replied"
-
-
-def test_a_goal_resume_that_was_lost_is_held_and_the_chat_comes_back(tmp_path):
-    work = Work(tmp_path, ASKED, says("Blocked."), status="waiting", working=False)
-    assert work.john(RESUME, park=True) == ("sent", QUEUED)
-    work.tick()
-    work.tick()
-    assert work.said(RESUME) == ("sent", QUEUED)
-    work.tick()
-    assert work.said(RESUME) == ("held_uncertain", HELD) and work.chat() == ("open", True, "john")
-    assert "late" not in json.loads(work.row()["baseline"])          # no prompt will ever show it
-
-
-def test_goal_resume_is_not_typed_while_the_end_of_a_turn_is_still_worked_on(tmp_path):
-    work = Work(tmp_path, ASKED, says("Blocked."), status="waiting")  # pi-warden's judge runs: it would be lost
-    assert work.send(RESUME) == ("refused", "working") and work.pane.did == ["look"]
-    assert work.send("/goal-status") == ("sent", None)               # which loses nothing there
-
-
-def test_any_other_goal_command_is_known_by_the_editor_alone(tmp_path):
+@pytest.mark.parametrize("text", ["/goal-status", RESUME])
+def test_a_goal_command_is_known_by_the_editor_alone_and_no_reply_is_waited_for(tmp_path, text):
     work = Work(tmp_path, ASKED, calls(call("c1")))
-    assert work.john("/goal-status") == ("replied", None)
-    work = Work(tmp_path / "asks", ASKED, calls(call("c1")))         # one that opens a dialog of its own
+    assert work.john(text, park=True) == ("replied", None) and work.pane.entered == [text]
+    assert work.tick(4000) == 0 and work.said(text) == ("replied", None)
+    assert work.chat()[1:] == (False, "john") and work.deck_calls() == []  # and nothing comes back for it
+
+
+def test_a_goal_command_that_opens_a_dialog_of_its_own_is_held(tmp_path):
+    work = Work(tmp_path, ASKED, calls(call("c1")))
     work.pane.on_enter = lambda text: setattr(work.pane, "dialog", DIALOG)
     assert work.john("/goal-clear") == ("held_uncertain", HELD)
 
 
-def test_the_gateways_own_goal_resume_is_its_callers_to_judge(tmp_path):
+def test_the_gateways_own_goal_resume_is_its_callers_to_judge_and_waits_for_the_editor_to_rest(tmp_path):
     work = Work(tmp_path, ASKED, calls(call("c1")))
-    assert work.send(RESUME, SUGGESTED_OP) == ("uncertain", None) and "watch" not in json.loads(work.row()["baseline"])
+    assert work.send(RESUME, SUGGESTED_OP) == ("uncertain", None) and work.pane.entered == [RESUME]
+    work = Work(tmp_path / "ends", ASKED, says("Blocked."), status="waiting")  # pi-warden's judge runs: it would be lost
+    assert work.send(RESUME, SUGGESTED_OP) == ("refused", "working") and work.pane.did == ["look"]
+    assert work.send(RESUME) == ("sent", None)                       # John's own goes, and is followed where it matters
 
 
 # A session of another host.
@@ -467,4 +437,3 @@ def test_a_pi_sessions_prompt_is_his_text_by_its_beginning(tmp_path):
     for said in ("Then fix it.", "Fix", ""):
         assert not conductor.same_words(said, "Fix it.", "pi"), said
     assert not conductor.same_words("Fix it. And more.", "Fix it.", "claude")  # of which nothing of the kind is known
-    assert prompts_of([json.dumps(one) for one in (RESUMED, user(RESUME), RESUMED)], "pi", RESUME) == 2

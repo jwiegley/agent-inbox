@@ -120,11 +120,11 @@ export function fitsDirect(direct: Direct, answers: DirectAnswer[]): boolean {
   });
 }
 
-// His own words from the box of `Submit custom response`, `text` as he typed it, as the answer that is sent: trimmed, since the question takes none
-// that begins or ends in white space (`fitsDirect`) and an iPhone's keyboard puts a space after a word by itself, under which the box took no
-// Send and Return did nothing (CC-236).
-export function inHisWords(text: string): DirectAnswer[] {
-  return [{ text: text.trim() }];
+// `answers` as they are judged and sent (CC-236): his words trimmed, since a question takes none that begins or ends in white space (`fitsDirect`) and
+// an iPhone's keyboard puts a space after a word by itself, under which Send took no press; and words that are white space alone left out, so that a
+// note or an addition that says nothing is none. What he typed is drawn and kept as he typed it.
+export function trimmedAnswers(answers: readonly DirectAnswer[]): DirectAnswer[] {
+  return answers.map(({ text, comment, ...rest }) => ({ ...rest, ...(text?.trim() ? { text: text.trim() } : {}), ...(comment?.trim() ? { comment: comment.trim() } : {}) }));
 }
 
 // Whether one tap answers a question of Pi's question bridge whose specification is `spec` (CC-222; John's J245 of

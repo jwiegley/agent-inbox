@@ -198,6 +198,7 @@ async def send_choice(ctx: Context, item: dict, answer: dict, session: Session, 
         return native._kept(ctx.db, answer["device_id"], answer["answer_id"])
     if answer.get("text") is None and stays(item, answer.get("choice")):  # Stay blocked: nothing is sent
         log_event("suggested.stayed", target=item_id, answer=answer["answer_id"])
+        goalresume.drop(ctx.db, session.id)
         return native._write(ctx, item_id, answer, _ANSWERED, ctx.clock.now(), done=STAYED)
     text = _message(item, answer)
     if text is None:  # no option of the item's, or words that the composer would run: never typed
@@ -232,11 +233,12 @@ async def send_choice(ctx: Context, item: dict, answer: dict, session: Session, 
     if text == RESUME:  # the command alone, known by the goal's own event
         known = await goalresume.resumed(ctx, session, destination, since)
     else:
+        # the goal resumed, into this reply's turn or once it has ended, where it was paused or blocked; kept before
+        # the look, so that a gateway stopped meanwhile finds it again
+        goalresume.keep(ctx, item_id, session, text, goal, since, ctx.clock.now())
         known = await _delivered(ctx, session, destination, asked, text)
-        try:  # the goal resumed, into this reply's turn or once it has ended, where it was paused or blocked
-            goalresume.keep(ctx, item_id, session, text, goal, ctx.clock.now())
-        except Exception as error:  # its failure costs the answer nothing
-            log_event("suggested.keep_failed", target=item_id, error=type(error).__name__.lower())
+        if known:
+            goalresume.shown(ctx, item_id, session, ctx.clock.now())
     if not known:
         log_event("native.stopped", target=item_id, answer=answer["answer_id"], outcome=_UNCERTAIN, cause=None,
                   arrows=0)

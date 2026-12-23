@@ -33,10 +33,12 @@
 // whose panels
 // draw nothing a snapshot lacks (`snapshotServes`: a detail's, which draws no
 // context) asks for a personal question whole only where the snapshot
-// cannot be drawn and answered as it stands: one marked as superseded, and
-// one whose copy hera's refusal marked stale. hera gives a device 30 reads
+// cannot be drawn and answered as it stands: one marked as superseded, one
+// whose copy hera's refusal marked stale, and one of Pi's question bridge
+// (`readsBridgeFirst`; CC-236). hera gives a device 30 reads
 // of an item a minute for everything, and a snapshot is the item whole but
-// for its context, which no answer's digest covers (core/digest.ts). Such a
+// for its context, which no answer's digest covers (core/digest.ts), and
+// for the bridge's block of such a question, which it does. Such a
 // list's Positron question, whose text no snapshot holds, is given the copy
 // the session holds of it in memory, where it holds one that serves, and is
 // read whole only where it does not (`#takeHeldText`).
@@ -660,14 +662,16 @@ export class OpenQuestions {
   // caller's to say, and only a copy that serves as a whole read's would:
   // where the question still needs one, none is on its way and hera's
   // refusal has not marked its copy stale, and the copy held is not behind
-  // the snapshot, nor at the `rev` of one marked as superseded. Nothing is
+  // the snapshot, nor at the `rev` of one marked as superseded, nor a row's
+  // copy of a question of Pi's question bridge, which lacks the bridge's
+  // block (`readsBridgeFirst`; CC-236) and is read whole. Nothing is
   // stored, and the copy goes with the others at a purge
   // (`forgetPositronText`), as the session's own does.
   #takeHeldText(stored: Item): void {
     const id = stored.id;
     if (!stored.positron || this.#reading.has(id) || this.#copies.isStale(id) || !this.#copies.needsWhole(id, stored)) return;
     const held = this.#session.heldText(id);
-    if (held === null || held.rev < stored.rev || (stored.superseded && held.rev === stored.rev)) return;
+    if (held === null || held.rev < stored.rev || (stored.superseded && held.rev === stored.rev) || readsBridgeFirst(held)) return;
     // Taken while hera is heard: `#read` is asked for nothing else.
     this.#copies.took(held, id, true);
   }

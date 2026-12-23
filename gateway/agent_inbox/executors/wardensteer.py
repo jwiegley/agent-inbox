@@ -151,7 +151,7 @@ async def send_choice(ctx: Context, item: dict, answer: dict, session: Session, 
             return _SETTLED
         if not native._calling(ctx, item_id, answer):
             return "unbegun"
-        called.append((reading.asked.call_id, goalresume.goal_of(ctx, current, reading)))
+        called.append((reading.asked.call_id, goalresume.goal_of(ctx, current, reading), reading.event))
         return None
 
     sent = await send(ctx, session, text, chat_id=f"chat:{session.id}", op=SEND_OP, item_id=item_id,
@@ -162,13 +162,13 @@ async def send_choice(ctx: Context, item: dict, answer: dict, session: Session, 
             log_event("native.settled_elsewhere", target=item_id, answer=answer["answer_id"])
             return native._kept(ctx.db, answer["device_id"], answer["answer_id"])
         return _stopped(ctx, item_id, answer, sent["code"], called=bool(called))
-    call_id, goal = called[0]
+    call_id, goal, event = called[0]
     outcome = _ANSWERED if await _delivered(ctx, session, destination, call_id, text) else _UNCERTAIN
     if outcome != _ANSWERED:
         log_event("native.stopped", target=item_id, answer=answer["answer_id"], outcome=outcome, cause=None, arrows=0)
     elif answer.get("text") is not None or int(answer["choice"]) == APPROVE:
         try:  # an approval that the record showed: the goal resumed, into its turn or once that has ended (CC-234)
-            goalresume.keep(ctx, item_id, session, text, goal, ctx.clock.now())
+            goalresume.keep(ctx, item_id, session, text, goal, event, ctx.clock.now(), known=True)
         except Exception as error:  # its failure costs the answer nothing
             log_event("warden.keep_failed", target=item_id, error=type(error).__name__.lower())
     return native._write(ctx, item_id, answer, outcome, ctx.clock.now(), digits=0)

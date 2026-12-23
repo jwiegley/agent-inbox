@@ -217,8 +217,10 @@ CONFIRM = "Confirm"
 TASKS_SPEC = frozenset({"owner", "review", "questions"})
 TASKS_ASK = "Review task list"
 TASKS = ("Confirm task list", "Keep current tasks")
-# The states of an answer or a message of his that put nothing into its session, or have not yet (`_suggested_now`)
-_NOT_HIS = ("held", "cancelled", "dropped", "refused", "retrying", "undelivered", "held_unsent")
+# The states of an answer or a message of his (`_suggested_now`): those of one that came to nothing, and those of one
+# that is still on its way
+_NOTHING = ("cancelled", "dropped", "refused", "undelivered", "held_unsent", "session_stopped")
+_ON_ITS_WAY = ("in_hold", "held", "sending", "retrying")
 FRESH_S = 3600.0  # the age of a message at the most when Auto-approve takes its suggested reply (CC-234)
 
 
@@ -369,14 +371,21 @@ def _reading(item: dict) -> str:
 
 def _suggested_now(db: sqlite3.Connection, item: dict, now: float) -> bool:
     """Whether Auto-approve takes `item` now, where it is a message's suggested replies that `approve_only` names (the
-    module's "Which question"): the message no older than FRESH_S, and its reply not the one that Auto-approve last
+    module's "Which question"): the message no older than FRESH_S; nothing of his written into the session since it, an
+    answer or words of any device's, unless it came to nothing, and nothing of his on its way there: he goes first,
+    whether or not the record shows his words yet; and its reply not the one that Auto-approve last
     sent into that session, by the session's newest send of SUGGESTED_OP that typed: a `/goal-resume` among them only
     where it was its item's own reply, not where it followed another (`executors.goalresume`). An act of his in the
-    session since, an answer or words of any device's that were not refused, lets the same text go again; Stay
-    blocked, which refuses it, does not."""
-    if now - parse_ts(item["since"]) > FRESH_S:
+    session between the two, an answer or words that had their effect, lets the same text go again; Stay blocked,
+    which refuses it, does not."""
+    since, session_id = parse_ts(item["since"]), item["asker"]["session_id"]
+    his = ("SELECT 1 FROM answers AS a JOIN items AS i ON i.id = a.target WHERE i.session_id = ? AND a.device_id != ? "
+           "AND a.op IN ('answer', 'reply', 'message', 'resend', 'chat') "
+           "AND a.state NOT IN (SELECT value FROM json_each(?)) AND ")
+    if now - since > FRESH_S or db.execute(
+            his + "(a.created_at > ? OR a.state IN (SELECT value FROM json_each(?))) LIMIT 1",
+            (session_id, GATEWAY_DEVICE, json.dumps(_NOTHING), since, json.dumps(_ON_ITS_WAY))).fetchone():
         return False
-    session_id = item["asker"]["session_id"]
     last = db.execute(
         "SELECT s.prompt, s.created_at FROM conductor_sends AS s LEFT JOIN items AS i ON i.id = s.item_id "
         "WHERE s.session_id = ? AND s.op = ? AND s.device_id = ? AND s.state != 'refused' AND (s.prompt != ? OR "
@@ -385,11 +394,8 @@ def _suggested_now(db: sqlite3.Connection, item: dict, now: float) -> bool:
         (session_id, SUGGESTED_OP, GATEWAY_DEVICE, RESUME, suggestedask.SEND + RESUME, OWN_BY)).fetchone()
     if last is None or last["prompt"] != suggestedask.reply_of(item, suggestedask.only_reply(item)):
         return True
-    return db.execute(
-        "SELECT 1 FROM answers AS a JOIN items AS i ON i.id = a.target WHERE i.session_id = ? AND a.created_at > ? "
-        "AND a.device_id != ? AND a.op IN ('answer', 'reply', 'message', 'resend', 'chat') AND a.state NOT IN "
-        "(SELECT value FROM json_each(?)) AND json_extract(a.receipt, '$.code') IS NOT 'stayed' LIMIT 1",
-        (session_id, last["created_at"], GATEWAY_DEVICE, json.dumps(_NOT_HIS))).fetchone() is not None
+    return db.execute(his + "a.created_at > ? AND json_extract(a.receipt, '$.code') IS NOT 'stayed' LIMIT 1",
+                      (session_id, GATEWAY_DEVICE, json.dumps(_NOTHING), last["created_at"])).fetchone() is not None
 
 
 async def _settled(ctx: Context, item_id: str) -> None:
