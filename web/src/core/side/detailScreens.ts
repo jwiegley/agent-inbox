@@ -531,7 +531,7 @@ export function keyTargetOf(fleet: FleetModel, what: FleetShown): FleetKeyTarget
 //   such control.
 export interface AboveOpenItems {
   line: string | null;
-  row: (Pick<FleetRow, "word" | "reason" | "asOf"> & Partial<Pick<FleetRow, "goalLine">>) | Pick<ConductorRow, "word" | "reason" | "asOf"> | null;
+  row: (Pick<FleetRow, "word" | "reason" | "asOf"> & Partial<Pick<FleetRow, "goalLine" | "flaggedLine">>) | Pick<ConductorRow, "word" | "reason" | "asOf"> | null;
   doing: DetailDoing | null;
   statusLine: string | null;
   purpose: string | null;
