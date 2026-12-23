@@ -12,6 +12,7 @@ import pytest
 
 from agent_inbox.api.app import build_app
 from agent_inbox.context import SendPolls
+from agent_inbox.currency import answers_john
 from agent_inbox.executors import conductor, native
 from agent_inbox.executors.conductor import match_replies, prompts_of, send, turn_of
 from agent_inbox.lifecycle import close
@@ -21,6 +22,7 @@ from agent_inbox.readers.wardenheld import SEND_OP as WARDEN_OP
 from agent_inbox.receipts import HA_DEVICE
 from agent_inbox.store import get_item, get_messages, put_item, txn
 from agent_inbox.suggested import RESUME, SEND_OP as SUGGESTED_OP
+from agent_inbox.withdrawal import send_in_flight
 from tests.helpers import client_for, enrol, run, settled, signed
 from tests.pipanes import PiEditor
 from tests.test_conductor_route import NOW
@@ -170,6 +172,14 @@ class Work:
         return self.ctx.db.execute("SELECT * FROM conductor_sends ORDER BY rowid DESC LIMIT 1").fetchone()
 
 
+def put_away(work, state="done_for_now", code="done_for_now"):
+    with txn(work.ctx.db):
+        away = close(get_item(work.ctx.db, CHAT), state, code, work.ctx.clock.now(), work.ctx.cfg.tz)
+        away["chat"]["parked"] = state == "done_for_now"
+        put_item(work.ctx.db, away, work.ctx.clock.now(), work.ctx.tag_key)
+    assert work.chat()[1] is False
+
+
 def at_rest(tmp_path, text=WORDS, *entries, op="message", **more):
     """A session that was at rest, to which agent-deck gave his message `text`, and that works on it."""
     work = Work(tmp_path, *(entries or (ASKED, says("Done."))), status="waiting", working=False, **more)
@@ -213,8 +223,6 @@ def test_his_words_go_into_the_work_at_once_and_the_first_words_after_them_answe
     assert work.tick() == 0 and work.said() == ("sent", TAKEN) and not conductor.words_wait(work.ctx.db, SID)
     work.gain(goes_on("Two of the five pages are done.", "c3"))
     assert work.tick() == 1 and work.said() == ("replied", None)     # and the turn goes on, for an hour maybe
-    work.gain(ran("c3"), says("The notes are on one page now."))
-    work.rests()
     assert work.agent() == ["Two of the five pages are done."]
 
 
@@ -530,15 +538,15 @@ def test_words_that_wait_behind_others_are_not_passed_over(tmp_path):
 def test_what_a_long_turn_wrote_between_two_readings_is_read_whole(tmp_path, far):
     """400 KB, of which the reader's own tail holds the last 256 KiB: his words taken before it, or passed over."""
     long = [one for n in range(10) for one in (calls(call(f"b{n}")), ran(f"b{n}", text="x" * 40_000))]
-    for name, taken, state in (("taken", [user(WORDS), says("Both pages are in order.")], "replied"),
-                               ("not", [], "held_uncertain")):
+    taken_up = [user(WORDS), goes_on("Both pages are in order.", "c2"), ran("c2")]
+    for name, taken, state in (("taken", taken_up, "replied"), ("not", [], "held_uncertain")):
         work = Work(tmp_path / name, ASKED, calls(call("c1")), far=far)
         work.john()
         work.tick(10, status="running")
         work.gain(ran("c1"), *taken, *long, says("Done."))
         for _ in range(8):
             work.tick(10, status="running")
-        assert work.said()[0] == state and work.agent() == ["Both pages are in order."] * len(taken[1:])
+        assert work.said()[0] == state and work.agent() == ["Both pages are in order.", "Done."][:len(taken)]
 
 
 def test_a_session_at_rest_that_did_not_take_them_is_told_by_a_later_listing_and_by_no_time(tmp_path):
@@ -702,11 +710,7 @@ def test_no_message_is_queued_for_ever(tmp_path):
 
 def test_a_chat_that_he_put_away_himself_meanwhile_comes_back_with_the_words_and_stays(tmp_path):
     work = queued(tmp_path)
-    with txn(work.ctx.db):                                           # Done for now
-        away = close(get_item(work.ctx.db, CHAT), "done_for_now", "done_for_now", work.ctx.clock.now(), work.ctx.cfg.tz)
-        away["chat"]["parked"] = True
-        put_item(work.ctx.db, away, work.ctx.clock.now(), work.ctx.tag_key)
-    assert work.chat()[1] is False
+    put_away(work)                                                   # Done for now
     work.gain(ran("c1"), says("Done."))
     work.rests()
     assert work.said() == ("held_uncertain", HELD) and work.chat() == ("open", True, "john")
@@ -1018,6 +1022,138 @@ def test_an_error_that_pi_tries_again_with_the_added_word_ends_the_job_no_sooner
     for _ in range(2):
         work.tick()
     assert work.agent() == [FIRST, REPORT] and work.said(JOB) == work.said() == ("replied", None)
+
+
+# And a turn that no message of his began: it has a second answer, its last words.
+
+@pytest.mark.parametrize("far", [False, True])
+def test_the_turns_last_words_follow_the_first_and_his_chat_comes_back_for_each(tmp_path, far):
+    work = queued(tmp_path, park=True, far=far)
+    work.gain(ran("c1"), user(WORDS), goes_on(FIRST, "c2"))
+    work.tick(31)
+    assert work.agent() == [FIRST] and work.said() == ("replied", None) and work.chat() == ("open", True, "john")
+    put_away(work)
+    work.gain(ran("c2"), goes_on("One more look.", "c3"))
+    work.tick(31)
+    assert work.agent() == [FIRST] and work.chat()[1] is False
+    work.gain(ran("c3"), says(REPORT))
+    work.tick(31)
+    assert work.agent() == [FIRST, REPORT] and work.chat() == ("open", True, "john")
+    assert work.said() == ("replied", None)
+    assert answers_john(work.ctx.db, get_item(work.ctx.db, CHAT))    # so that no reading of it takes it from him
+    reads = work.reads
+    work.gain(user("And now?"), says("Nothing more."))
+    for _ in range(3):
+        work.tick(400)
+    assert work.agent() == [FIRST, REPORT] and work.reads == reads
+
+
+@pytest.mark.parametrize("ends", [[says(FIRST)], [goes_on(FIRST, "c2"), ran("c2"), says("")],
+                                  [goes_on(FIRST, "c2"), ran("c2"), FAILED],
+                                  [goes_on(FIRST, "c2"), ran("c2", text="Command aborted"), ABORTED]])
+def test_a_turn_that_says_no_more_ends_in_silence(tmp_path, ends):
+    work = queued(tmp_path)
+    work.gain(ran("c1"), user(WORDS), *ends)
+    work.tick()
+    put_away(work)
+    work.rests()
+    assert "late" not in json.loads(work.row()["baseline"])          # it is read no more
+    work.gain(user("[mail] 1 waits."), says("Nothing new."))         # another turn
+    work.rests()
+    assert work.agent() == [FIRST] and work.chat()[1] is False and work.said() == ("replied", None)
+
+
+def test_first_and_last_words_that_are_read_at_once_come_in_their_order(tmp_path):
+    work = queued(tmp_path)
+    work.gain(ran("c1"), user(WORDS), goes_on(FIRST, "c2"), ran("c2"), says(REPORT))
+    for _ in range(3):
+        work.tick()
+    assert work.agent() == [FIRST, REPORT]
+
+
+@pytest.mark.parametrize("apart", [True, False])
+@pytest.mark.parametrize("steps, said", [
+    (("One more look.", THIRD, "I take it too.", (REPORT,)), [FIRST, "I take it too.", REPORT]),
+    ((THIRD, "", (REPORT,)), [FIRST, REPORT])])
+def test_of_several_messages_in_such_a_turn_the_newest_has_its_end(tmp_path, steps, said, apart):
+    assert plays(Work(tmp_path, ASKED), WORDS, "", FIRST, *steps, apart=apart) == said
+
+
+def test_a_line_that_is_none_of_his_does_not_end_it_while_it_goes_on(tmp_path):
+    """agent-mail's doorbell, say, or what he types at the terminal."""
+    work = queued(tmp_path)
+    work.gain(ran("c1"), user(WORDS), goes_on(FIRST, "c2"))
+    work.tick()
+    work.gain(ran("c2"), goes_on("One more look.", "c3"), ran("c3"), user("[mail] 1 waits."), goes_on("Noted.", "c4"))
+    work.tick()
+    assert work.agent() == [FIRST]
+    work.gain(ran("c4"), says(REPORT), user("[mail] 2 wait."), says("Nothing new."))
+    work.tick()
+    work.tick()
+    assert work.agent() == [FIRST, REPORT]
+
+
+@pytest.mark.parametrize("more", [False, True])
+def test_a_goals_next_round_is_no_word_of_that_turn(tmp_path, more):
+    work = queued(tmp_path)
+    work.gain(ran("c1"), user(WORDS), *([goes_on(FIRST, "c2"), ran("c2"), says(REPORT)] if more else [says(FIRST)]),
+              RESUMED, goes_on("The next step.", "c3"), ran("c3"), says("The next step is done."))
+    for _ in range(3):
+        work.tick()
+    assert work.agent() == [FIRST, REPORT][:1 + more]
+
+
+def test_the_last_words_beside_the_call_that_completes_the_goal_come_once_the_session_rests(tmp_path):
+    work = queued(tmp_path)
+    work.gain(ran("c1"), user(WORDS), goes_on(FIRST, "c2"))
+    work.tick()
+    work.gain(ran("c2"), calls({"type": "text", "text": REPORT}, call("g1", "update_goal", status="complete")),
+              COMPLETED)
+    work.tick()
+    assert work.agent() == [FIRST]
+    work.rests()
+    assert work.agent() == [FIRST, REPORT]
+
+
+@pytest.mark.parametrize("end", ["gone", "six hours", "restart"])
+def test_nothing_waits_for_a_message_that_has_its_first_answer(tmp_path, end):
+    work = queued(tmp_path)
+    work.gain(ran("c1"), user(WORDS), goes_on(FIRST, "c2"))
+    work.tick()
+    db = work.ctx.db
+    assert not conductor.words_wait(db, SID) and not send_in_flight(db, SID) and work.chat()[2] == "john"
+    work.gain(ran("c2"), goes_on("One more look.", "c3"))
+    work.tick()
+    if end == "six hours":
+        work.tick(6 * 3600 + 60)
+    elif end == "restart":
+        work.restarted()
+    else:
+        listed = work.ctx.catalog.listed.copy()
+        work.ctx.catalog.listed.clear()
+        for _ in range(3):
+            work.tick(130)
+        work.ctx.catalog.listed.update(listed)
+    assert ("One more look." in work.row()["baseline"]) == (end == "restart")  # nor are the session's words kept
+    work.gain(ran("c3"), says(REPORT))
+    for _ in range(3):
+        work.tick(31)
+    assert work.agent() == [FIRST, REPORT][:1 + (end == "restart")] and work.said() == ("replied", None)
+
+
+def test_the_end_of_a_job_that_was_held_after_its_hour_comes_by_the_word_that_he_adds(tmp_path):
+    work = at_rest(tmp_path, JOB)
+    work.gain(goes_on(START, "c1"))
+    work.tick()
+    work.tick(3700)
+    assert work.said(JOB) == ("held_no_reply", "Held: no reply yet; check the session")
+    assert work.john() == ("sent", QUEUED)
+    work.gain(ran("c1"), user(WORDS), goes_on(FIRST, "c2"))
+    work.tick(400)
+    work.gain(ran("c2"), says(REPORT))
+    for _ in range(3):
+        work.tick(400)
+    assert work.agent() == [FIRST, REPORT]
 
 
 # A session of another host.

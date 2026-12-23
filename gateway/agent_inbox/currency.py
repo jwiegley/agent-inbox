@@ -240,7 +240,7 @@ def answers_john(db: sqlite3.Connection, chat: dict, key: str | None = None, *, 
         key, text = paged
     if key.startswith(_SEND_REPLY):
         row = db.execute("SELECT op, message_id FROM conductor_sends WHERE send_id = ?",
-                         (key.removeprefix(_SEND_REPLY),)).fetchone()
+                         (key.removeprefix(_SEND_REPLY).partition(":")[0],)).fetchone()  # (`...:end`; CC-235)
         return row is not None and johns_write(row["op"], row["message_id"])
     if key.startswith(_SHOWN):
         return _shown_for_his_hold(db, chat, key, words, discussions, text)
