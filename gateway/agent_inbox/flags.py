@@ -140,7 +140,8 @@ def due(ctx: Context, native: dict, sessions: dict, now: float,
                or _answered_there(ctx.db, session_id, at, chats=session.tool not in ("pi", "claude"))
                or _resumed(ctx, session_id, entry, at))
         if why is not None:
-            clear(ctx, session_id, why, now)
+            goal = _goal(ctx, session_id) if why == "goal" else None
+            clear(ctx, session_id, why, now, said_at=None if goal is None else goal.since)
             continue
         if session_id not in _TASKS and _further(ctx, session_id, entry.get("place")):
             task = _TASKS[session_id] = ctx.drain.carry(_typed(ctx, session, entry))
@@ -149,15 +150,43 @@ def due(ctx: Context, native: dict, sessions: dict, now: float,
     return tasks
 
 
-def clear(ctx: Context, session_id: str, why: str, now: float) -> None:
-    """The flag gone by itself, for `why`, and its record."""
+def clear(ctx: Context, session_id: str, why: str, now: float, *, said_at: float | None = None) -> None:
+    """The flag gone by itself, for `why`, and its record; with `said_at`, the time of his line or of his goal's going
+    on, what that answered closes with it (`_answered_by_him`)."""
     with txn(ctx.db):
+        _answered_by_him(ctx, session_id, said_at, now)
         if unflag(ctx, session_id, now):
             append_audit(ctx.db, audit_body(CLEARED_OP, now, session_id=session_id, reason=why), now)
     log_event("flags.cleared", session=session_id, why=why)
     if ctx.fleet is not None:
         ctx.fleet.refresh(now)
     ctx.bus.notify()
+
+
+def _answered_by_him(ctx: Context, session_id: str, said_at: float | None, now: float) -> None:
+    """What his line at the terminal, or his goal going on, answered and only the scanner's next clean pass would
+    close (C1.8's rule 3), closed now as `answered_in_pane`, in the caller's transaction: else what he flagged comes
+    back as a row, though he has dealt with it, until that pass. That is the session's chat and a question in prose of
+    the scanner's (a card or a page of one, by its `native.location`; no dialog, no notice), whose newest word of the
+    agent's (a chat's `last_agent_at`, else its `since`) is older than `said_at`. A chat that stands for a message of
+    his that did not go stays (`currency.stands_undelivered`). What the agent asked after is a row as usual."""
+    from agent_inbox.clock import parse_ts
+    from agent_inbox.currency import stands_undelivered
+    from agent_inbox.lifecycle import close
+    from agent_inbox.store import open_items
+    if said_at is None:
+        return
+    for item in open_items(ctx.db):
+        if item["asker"]["session_id"] != session_id or item["state"] != "open" or item["stream"] is None:
+            continue
+        chat = item["id"].startswith("chat:")
+        if not chat and (item["kind"] == "notice" or stood_as_a_dialog(item)
+                         or (item.get("native") or {}).get("location") is None):
+            continue
+        said = item["chat"].get("last_agent_at") if chat else item["since"]
+        if said is None or parse_ts(said) >= said_at or (chat and stands_undelivered(ctx.db, item)):
+            continue
+        put_item(ctx.db, close(item, "resolved_elsewhere", "answered_in_pane", now, ctx.cfg.tz), now, ctx.tag_key)
 
 
 def _from_the_app(db, session_id: str, at: float) -> str | None:
@@ -282,10 +311,11 @@ async def _typed(ctx: Context, session, entry: dict) -> None:
             "ORDER BY created_at", (session_id, entry["at"] - SENT_WITHIN_S))]
         pi = session.tool == "pi"
         loops, ours = (_loops(session_id, chunk.lines), _ours(ctx.db, session_id)) if pi else ((), ())
-        if any(his_prompt(session.tool, line, entry["at"], sent, loops, timed=timed, ours=ours)
-               for line in chunk.lines):
+        his = [line for line in chunk.lines
+               if his_prompt(session.tool, line, entry["at"], sent, loops, timed=timed, ours=ours)]
+        if his:
             if flagged_at(ctx.db, session_id) == entry["at"]:  # not a flag set again while the record was read
-                clear(ctx, session_id, "typed", ctx.clock.now())
+                clear(ctx, session_id, "typed", ctx.clock.now(), said_at=_said_at(session.tool, his[-1]))
             return
         with txn(ctx.db):
             flags = session_flags(ctx.db)
@@ -323,6 +353,17 @@ def his_prompt(tool: str | None, line: object, at: float, sent: list[tuple[float
     if any(text.strip().startswith(one) for one in loops):
         return False
     return _his_words(text, sent, when)
+
+
+def _said_at(tool: str | None, line: object) -> float | None:
+    """When a line that is his act (`his_prompt`) was written, by its own time; None where it has none."""
+    entry = json.loads(line)
+    message = entry.get("message") if isinstance(entry.get("message"), dict) else {}
+    if tool == "pi" and message.get("role") == "toolResult":
+        stamp = message.get("timestamp")
+        return stamp / 1000 if isinstance(stamp, (int, float)) and not isinstance(stamp, bool) else _when(entry)
+    found = _pi(entry) if tool == "pi" else _claude(entry)
+    return None if found is None else found[1]
 
 
 def _loops(session_id: str, lines: list) -> tuple[str, ...]:

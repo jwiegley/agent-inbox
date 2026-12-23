@@ -11,7 +11,7 @@ from agent_inbox.api.reads import current_counts
 from agent_inbox.lifecycle import FLAGGED_SQL, UNLISTED_SQL, counts, flagged, inbox_badge, inbox_row, unlisted
 from agent_inbox.notify.policy import card_item, closed, failed, level_of, summarized
 from agent_inbox.store import get_item, notification, open_items, put_item, session_flags, txn
-from tests.helpers import ARES, CTX_NOW, ha_burst, ha_ctx, ha_due, ha_step, poll, push_ctx, pushes, run
+from tests.helpers import ARES, CTX_NOW, blocking_chat, ha_burst, ha_ctx, ha_due, ha_step, poll, push_ctx, pushes, run
 
 OTHER = "9c8d7e6f-1794000001"  # a session of no flag
 
@@ -221,15 +221,17 @@ def pressed(ctx, item, hold_ms=3000, at=None):
                 {"given_at": ts(ctx.clock.now() if at is None else at), "hold_ms": hold_ms})
 
 
-def test_the_held_flag_holds_its_item_and_flags_the_session_from_the_press_as_it_falls_due(tmp_path):
+def test_the_held_flag_marks_no_item_and_flags_the_session_from_the_press_as_it_falls_due(tmp_path):
+    # ske3: a flag changes nothing of the item it was pressed on, so its hold writes none: no device sees it `held`
     from agent_inbox.clock import ts
     ctx, _ = ha_ctx(tmp_path)
     item, other = poll(ctx), theirs(ctx)
     given = ctx.clock.now() - 2
+    last = ctx.db.execute("SELECT MAX(seq) FROM events").fetchone()[0]
     status, body = pressed(ctx, item, at=given)
     assert status == 202 and (body["op"], body["target"]) == ("flag", item["id"]) and body["hold_id"]
-    held = get_item(ctx.db, item["id"])
-    assert (held["state"], held["stream"]) == ("held", None) and session_flags(ctx.db) == {}
+    assert get_item(ctx.db, item["id"]) == item and session_flags(ctx.db) == {}
+    assert ctx.db.execute("SELECT COUNT(*) FROM events WHERE type = 'item' AND seq > ?", (last,)).fetchone()[0] == 0
     due(ctx)
     back = get_item(ctx.db, item["id"])
     assert (back["state"], back["stream"], back["reason"], back["asker"]["flagged"]) == (
@@ -241,14 +243,23 @@ def test_the_held_flag_holds_its_item_and_flags_the_session_from_the_press_as_it
     assert all(row["flagged_at"] is None for session, row in fleet.items() if session != ARES)
 
 
-def test_its_undo_gives_the_item_back_and_flags_nothing(tmp_path):
+def test_its_undo_flags_nothing_and_the_item_is_as_it_was_throughout(tmp_path):
     ctx, _ = ha_ctx(tmp_path)
     item = poll(ctx, state="uncertain")
     status, body = pressed(ctx, item)
     assert call(ctx, "DELETE", f"/v1/holds/{body['hold_id']}")[0] == 200
     due(ctx)
-    back = get_item(ctx.db, item["id"])
-    assert (back["state"], back["stream"]) == ("uncertain", "blocking") and session_flags(ctx.db) == {}
+    assert get_item(ctx.db, item["id"]) == item and session_flags(ctx.db) == {}
+
+
+def test_an_answer_on_its_way_is_no_reason_to_refuse_a_flag(tmp_path):
+    ctx, _ = ha_ctx(tmp_path)
+    item = poll(ctx)
+    with txn(ctx.db):
+        sending = put_item(ctx.db, {**item, "state": "sending", "stream": None}, ctx.clock.now(), ctx.tag_key)
+    assert pressed(ctx, sending)[0] == 202
+    due(ctx)
+    assert ARES in session_flags(ctx.db) and get_item(ctx.db, item["id"])["state"] == "sending"
 
 
 def test_a_flag_from_an_item_that_left_flags_its_session_and_leaves_the_item_as_it_is(tmp_path):
@@ -273,7 +284,7 @@ def test_a_flag_is_refused_where_there_is_no_session_of_his_to_flag(tmp_path):
     bad = call(ctx, "POST", f"/v1/items/{mine['id']}/flag", {"given_at": "now", "hold_ms": 0})
     assert bad[1]["error"]["code"] == "malformed" and len(session_flags(ctx.db)) == 0
     assert pressed(ctx, mine)[0] == 202
-    assert pressed(ctx, mine)[1]["error"]["code"] == "already_answered"   # held by the first
+    assert pressed(ctx, mine)[0] == 202                                  # a second press: its own hold, no item held
 
 
 def test_the_sessions_own_toggle_sets_and_takes_off_its_flag_with_no_hold(tmp_path):
@@ -878,7 +889,8 @@ def test_what_waits_for_its_notification_waits_with_the_flag_and_has_its_20_s_an
 
 
 def test_his_own_flag_does_not_refuse_his_next_message_to_the_chat(tmp_path):
-    # sil5: the flag's hold begun at once beside Done's, and the message then clears the flag as any act of his
+    # sil5: the flag's hold holds no item (ske3), so his message goes; the flag stands as it falls due, and the
+    # message then clears it as any act of his
     from agent_inbox.clock import ts
     from tests.test_chat_park import CHAT, PATH, calls, hold_states, in_the_stream, opened
     from tests.test_session_chats import NOW, WORKER, msg
@@ -889,6 +901,8 @@ def test_his_own_flag_does_not_refuse_his_next_message_to_the_chat(tmp_path):
                                                                  "given_at": ts(NOW - 1), "hold_ms": 5000}),
                              (PATH, msg("Go on.", hold_ms=0)), tick=NOW + 1)
     assert (flagged_[0], sent[0]) == (202, 202), sent
+    assert hold_states(ctx) == [("flag", "held"), ("message", "applied")]
+    calls(ctx, d, tick=NOW + 6)
     assert hold_states(ctx) == [("flag", "applied"), ("message", "applied")]
     assert session_flags(ctx.db)[WORKER]["at"] == NOW - 1
     ctx.fleet = None
@@ -1016,3 +1030,87 @@ def test_a_record_read_forward_passes_over_the_result_of_a_question_that_the_app
     reader.round()
     judged(ctx)
     assert sid in session_flags(ctx.db), cleared_by(ctx)
+
+
+# After the review of both halves (point 11, ske1): what his typed line or his resumed goal answers, and only the
+# scanner's next pass would close, closes with the flag.
+
+def asked_before(ctx, item_id, at, **fields):
+    from agent_inbox.clock import ts
+    mine = poll(ctx)["asker"]
+    return poll(ctx, item_id=item_id, asker=mine, since=ts(at), **fields)
+
+
+def test_what_his_resumed_goal_answers_closes_with_the_flag_and_what_was_asked_after_stays(tmp_path):
+    from agent_inbox.clock import ts
+    from agent_inbox.readers.goalstate import Goal
+    ctx, _ = ha_ctx(tmp_path)
+    ctx.fleet = None
+    ctx.pinative = Goals("paused", CTX_NOW - 600)
+    chat = blocking_chat(ctx)
+    with txn(ctx.db):
+        chat = put_item(ctx.db, {**chat, "chat": {**chat["chat"], "last_agent_at": ts(CTX_NOW - 30)}},
+                        ctx.clock.now(), ctx.tag_key)
+    prose = asked_before(ctx, "qna:00000000000b", CTX_NOW - 20, kind="yesno", source="prose-yesno")
+    page = asked_before(ctx, "page:00000000000c", CTX_NOW - 20, kind="chat", source="page")
+    dialog = asked_before(ctx, "page:00000000000d", CTX_NOW - 20, kind="yesno", source="permission")
+    other = theirs(ctx, item_id="qna:00000000000f", kind="yesno", source="prose-yesno")   # another session's
+    flag(ctx)
+    ctx.clock.t += 60
+    resumed = ctx.clock.now() - 30
+    later = asked_before(ctx, "qna:00000000000e", resumed + 5, kind="yesno", source="prose-yesno")
+    ctx.pinative.goal = Goal("active", resumed)
+    judged(ctx)
+    assert ARES not in session_flags(ctx.db) and cleared_by(ctx) == ["goal"]
+    assert get_item(ctx.db, other["id"])["state"] == "open"
+    state = {one["id"]: (get_item(ctx.db, one["id"])["state"], (get_item(ctx.db, one["id"])["reason"] or {}).get(
+        "code")) for one in (chat, prose, page, dialog, later)}
+    assert state == {chat["id"]: ("resolved_elsewhere", "answered_in_pane"),
+                     prose["id"]: ("resolved_elsewhere", "answered_in_pane"),
+                     page["id"]: ("resolved_elsewhere", "answered_in_pane"),
+                     dialog["id"]: ("open", None),                         # a dialog closes by its own rule
+                     later["id"]: ("open", None)}                          # asked after: a row as usual
+
+
+def test_what_his_typed_line_answers_closes_with_the_flag_and_what_was_asked_after_stays(tmp_path):
+    from agent_inbox.clock import ts
+    from tests.test_pinative import entry
+    from tests.test_warden_dialog import Reader
+    reader = Reader(tmp_path, held=[])
+    ctx = reader.ctx
+    ctx.fleet = None
+    reader.round()
+    sid = reader.session.id
+    mine = poll(ctx)["asker"]
+    page = poll(ctx, item_id="qna:00000000000c", asker={**mine, "session_id": sid}, kind="yesno", source="prose-yesno",
+                since=ts(ctx.clock.now() - 5))
+    flags.flag(ctx, sid, at=ctx.clock.now(), by="7c1e2b9a40d3", host="hera", now=ctx.clock.now())
+    ctx.clock.t += 10
+    reader.pane.entries.append(entry({"role": "user", "content": "Yes, go."}, at=ts(ctx.clock.now())))
+    reader.pane.save()
+    newer = poll(ctx, item_id="qna:00000000000e", asker={**mine, "session_id": sid}, kind="yesno", source="prose-yesno",
+                 since=ts(ctx.clock.now() + 2))
+    reader.round()
+    judged(ctx)
+    assert sid not in session_flags(ctx.db) and cleared_by(ctx) == ["typed"]
+    assert (get_item(ctx.db, page["id"])["reason"] or {}).get("code") == "answered_in_pane"
+    assert get_item(ctx.db, newer["id"])["state"] == "open", get_item(ctx.db, newer["id"])["reason"]
+
+
+def test_a_chat_that_stands_for_a_message_of_his_that_did_not_go_stays_as_the_flag_goes(tmp_path, monkeypatch):
+    from agent_inbox import currency
+    from agent_inbox.clock import ts
+    from agent_inbox.readers.goalstate import Goal
+    ctx, _ = ha_ctx(tmp_path)
+    ctx.fleet = None
+    ctx.pinative = Goals("paused", CTX_NOW - 600)
+    chat = blocking_chat(ctx)
+    with txn(ctx.db):
+        chat = put_item(ctx.db, {**chat, "chat": {**chat["chat"], "last_agent_at": ts(CTX_NOW - 30)}},
+                        ctx.clock.now(), ctx.tag_key)
+    monkeypatch.setattr(currency, "stands_undelivered", lambda db, item: item["id"] == chat["id"])  # (CC-180)
+    flag(ctx)
+    ctx.clock.t += 60
+    ctx.pinative.goal = Goal("active", ctx.clock.now() - 30)
+    judged(ctx)
+    assert ARES not in session_flags(ctx.db) and get_item(ctx.db, chat["id"])["state"] == "open"
