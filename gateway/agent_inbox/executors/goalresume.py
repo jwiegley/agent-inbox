@@ -24,14 +24,14 @@ later says nothing here: a paused goal's own tools, `set_goal_tasks` among them,
 was seen, another newest message of the user's is his taking over, and a turn that he broke off is his too: the entry
 goes, in mid-turn as well. The goal's own `update_goal` ends nothing here: pi-goal-x refuses it for a goal that is not
 active, and the turn goes on. A question that stands, a turn not ended (the newest message the assistant's, ended
-`stop`; one that ended in `error` or `length` is none, as Pi tries again by itself), one that ended under SETTLE_S
-ago, and `after` not yet seen: not now. A turn that wrote more than the reader's tail shows no message of the user's:
-once seen, that says nothing. A message is `after` where it begins with it, both stripped, since an extension may add
-to a typed line. Else `/goal-resume` is sent by the direct route, op SEND_OP, as a command, the same look again under
-the session's lock, and known by a new continuation event of the goal's in the record within CONFIRM_S (`resumed`).
-Not known, it goes again AGAIN_S after the last, TRIES times in all: on a goal that runs the command only prints a
-notice. A try that the look under the lock or the route refused typed nothing and is not counted; the next waits
-AGAIN_S all the same.
+`stop`, or a task list that he confirmed, with which pi-goal-x ends the turn; one that ended in `error` or `length` is
+none, as Pi tries again by itself), one that ended under SETTLE_S ago, and `after` not yet seen: not now. A turn that
+wrote more than the reader's tail shows no message of the user's: once seen, that says nothing. A message is `after`
+where it begins with it, both stripped, since an extension may add to a typed line. Else `/goal-resume` is sent by the
+direct route, op SEND_OP, as a command, the same look again under the session's lock, and known by a new continuation
+event of the goal's in the record within CONFIRM_S (`resumed`). Not known, it goes again AGAIN_S after the last, TRIES
+times in all: on a goal that runs the command only prints a notice. A try that the look under the lock or the route
+refused typed nothing and is not counted; the next waits AGAIN_S all the same.
 
 Measured on a real Pi (1.10.0, pi-goal-x 0.37.1 and 0.39.4, pi-warden): a `/goal-resume` typed from just before the
 turn's last answer is recorded until a slow `agent_end` hook has run is taken, said and lost, 36 runs of 36, hence
@@ -41,8 +41,9 @@ going in each of those runs, where an unneeded one did no harm.
 **Over**: TRIES sends and a reading of the session made since the last, or LAST_S since the entry was kept. The item's
 reason is then `not_done`, its line `vocab.RESUME_NOT_DONE`'s, with its one notification on each carrier: Home
 Assistant's line, and for web push, whose card the item's close stamped, that stamp taken off so that its close is
-dealt with again (`not_done`). In silence, though, for a session whose host is away or whose record is unread; and
-while a question of the session's stands, LAST_S begins again: it waits for him. Success says nothing anywhere (J261).
+dealt with again (`not_done`). LAST_S begins again, though, while a question of the session's stands, which waits for
+him, and while nothing is known of the session, its host away or its record unread. Success says nothing anywhere
+(J261).
 
 **His own** (`typed`): a message of John's that is `/goal-resume` and nothing else, sent through the Inbox into a Pi
 session whose goal the record says is paused or blocked, makes the session's entry too, its typing the first try
@@ -241,16 +242,14 @@ def due(ctx: Context, native: dict, sessions: dict, now: float) -> list[asyncio.
         else:
             why = judged(entry, session, (reading, at), goal, now)
         known = reading is not None and reading.state != "unknown"
-        if why == WAITS and known and reading.state == "pending" and now - entry["at"] >= LAST_S:
-            _changed(ctx.db, entry, at=now)  # his question stands: the entry waits for him
+        if why == WAITS and (not known or reading.state == "pending") and now - entry["at"] >= LAST_S:
+            _changed(ctx.db, entry, at=now)  # his question stands, or nothing is known of the session: the entry waits
         elif why == GOES:
             _changed(ctx.db, entry)
         elif now - entry["at"] >= LAST_S or (entry["tries"] >= TRIES and now - entry["typed_at"] >= AGAIN_S
                                              and known and at > entry["typed_at"]):
             _changed(ctx.db, entry)
             why = "tries" if entry["tries"] >= TRIES else "expired"
-            if session is None or not known or _away(ctx, entry["host"]):
-                continue  # its host is away, or its record unread: nothing is known, and nothing said
             if entry["item"] is not None:
                 not_done(ctx, entry["item"], why, now)
             elif entry["message"] is not None:

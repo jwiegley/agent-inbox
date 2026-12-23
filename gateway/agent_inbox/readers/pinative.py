@@ -436,6 +436,9 @@ def judge(lines: list[bytes] | list[str], *, whole: bool, earlier: Sequence[byte
     return reading if told is None else dataclasses.replace(reading, goal=told.goal, told=told)
 
 
+TASKS_SET = "Task list set and confirmed"  # what pi-goal-x's `set_goal_tasks` answers once its list was confirmed
+
+
 class _Last:
     """What a record's lines say last of its conversation and its goal's going on (`Reading.said`, `Reading.ended`,
     `Reading.event`), told each line's object as the goal's trackers are (`_tell`): a line that could not be read
@@ -463,6 +466,10 @@ class _Last:
                 message.get("toolName") == "update_goal" and isinstance(goal, dict)
                 and goal.get("status") in suggested.RESUMABLE)
             self.stopped = at if over else None
+            if message.get("toolName") == goaltasks.TASKS_TOOL and isinstance(goal, dict) \
+                    and goal.get("status") in suggested.RESUMABLE \
+                    and (wardenheld._text(message.get("content")) or "").startswith(TASKS_SET):
+                self.ended = at  # confirmed on a goal that is not at work, it ends the turn with no word after it
             if message.get("role") == "user":
                 self.said, self.said_id = wardenheld._text(message.get("content")), entry.get("id")
         elif entry.get("type") == "custom_message" and entry.get("customType") == goalstate.EVENT \
