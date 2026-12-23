@@ -18,7 +18,8 @@ import { isTypedAnswer, takesWords, tapsAreTyped } from "./replyText";
 import { answerKey, takesSeveral } from "./several";
 import { beyondTaps } from "./bridgeAsks";
 import { customReply } from "./suggested";
-import { answersWhole, tapsDirect } from "./wholeForm";
+import { answersWhole, isBridged, readsBridgeFirst, tapsDirect } from "./wholeForm";
+import type { FormAnswer } from "./wholeForm";
 
 // One option as a button: on the answer bar, in its "More options" sheet, and
 // in the scrolling Options block (S6.2 to S6.4).
@@ -83,14 +84,17 @@ export function typeSizeFor(rootFontPx: number): TypeSize {
 //   J221): the item's own screen asks the form's questions itself, one after
 //   another, in this bar's place, and no button of this bar answers: a
 //   screen that keeps no form draws its options as words, under the line
-//   that says where the form is answered.
+//   that says where the form is answered. `one` is set beside it for a form
+//   of one question (CC-246), whose line does not say that it is of several.
 //   `typedTaps` is set, and only then present, where a tap on an option is
 //   sent as his typed answer, that option's label (item/replyText.ts,
 //   `tapsAreTyped`; J237, CC-196): the buttons answer as ever, and the bar
 //   says so in one line over them, in the room of the offline line.
 //   `custom`, `note` and `skips` are set, each only where it is true, for a
 //   question of Pi's question bridge that one tap answers (item/wholeForm.ts,
-//   `tapsDirect`) and that allows more than a tap gives, by the question that
+//   `tapsDirect`), or a question of a series of them that the item's screen
+//   asks itself (`stepItem`; CC-246), and that allows more than a tap or a
+//   box gives, by the question that
 //   its screen asks (item/bridgeAsks.ts, `beyondTaps`; CC-226, John's J252
 //   and his word of 2026-12-21 that a choice and typed words are each an
 //   answer of their own): its buttons answer as ever, each with its choice
@@ -99,6 +103,9 @@ export function typeSizeFor(rootFontPx: number): TypeSize {
 //   allowSkip) and `Answer with a note` (`note`, allowComment), the first
 //   and the last of which put the box of his words or the bridge's editor in
 //   the bar's place (the screen model's `openCustom` and `openEditor`).
+//   `given` is set, and only then present, on a question of a series that he
+//   answered by one of those three and has come back to: which, and that
+//   control is drawn as pressed, as an option he chose is (`chosenOn`).
 // - stewardNotReady: a steward question whose steward has not read S2 and S3:
 //   its options disabled under `reason`, laid out in `style` as the options'
 //   bar would lay them out, with More, which answers nothing (S6.4, C1.2).
@@ -135,8 +142,8 @@ export function typeSizeFor(rootFontPx: number): TypeSize {
 //   on its way and he would wait for nothing (the audit of 2026-12-04, 18).
 export type AnswerBar =
   | { type: "options"; buttons: OptionButton[]; moreSheet: OptionButton[] | null; reply: EscapeButton | null; chat: EscapeButton | null;
-      more: EscapeButton | null; style: PanelStyle; armed: boolean; submit?: true; words?: true; several?: true; whole?: true; typedTaps?: true;
-      custom?: true; note?: true; skips?: true }
+      more: EscapeButton | null; style: PanelStyle; armed: boolean; submit?: true; words?: true; several?: true; whole?: true; one?: true; typedTaps?: true;
+      custom?: true; note?: true; skips?: true; given?: "custom" | "note" | "skip" }
   | { type: "stewardNotReady"; reason: string; buttons: OptionButton[]; more: EscapeButton | null; style: PanelStyle }
   | { type: "needsPane"; reason: string } | { type: "notice"; chat: EscapeButton | null; undelivered?: Undelivered }
   | { type: "settled"; line: string; toSession?: true }
@@ -287,7 +294,10 @@ function settledLine(item: Item): string {
 //    `needs_pane` mark needs it with the mark's line; a withheld item is
 //    `loading`, with hera's line where she refused the last read of it,
 //    `refusedRead`; and an item with no document to digest needs the pane
-//    with `Answer in the pane.` again.
+//    with `Answer in the pane.` again. But a series of Pi's question bridge,
+//    as a row's copy holds it until the item is read whole, is asked at once
+//    off that copy, as any form is (`readsBridgeFirst`; CC-246): a press on
+//    an option keeps it, and the one that sends reads the item whole first.
 // 4. `uncertain` or `not_applied`: `settled`, on the gateway's reason, else
 //    on its receipt's line, and `toSession` where a session asks the item.
 //    Being re-read: `settled`, on `Changed in the pane: re-reading`.
@@ -331,7 +341,7 @@ export function answerBar(item: Item, shownVersion: Item | null, size: TypeSize,
     return { type: "settled", line: local.sendingLines.get(item.id) ?? L.sending(sendingKey(item)) };
   if (item.stream === null) return { type: "resolved", line: settledLine(item) };
   if (shownVersion !== null && !sameServedDigest(shownVersion, item)) return { type: "changed" };
-  if (!deviceCanAct(item)) {
+  if (!deviceCanAct(item) && !(item.form !== null && readsBridgeFirst(item))) {
     if (hasUnknownValues(item)) return { type: "needsPane", reason: L.answerInThePane };
     if (item.marks.needs_pane !== null) return { type: "needsPane", reason: item.marks.needs_pane };
     if (item.withheld) return refusedRead === null ? { type: "loading" } : { type: "loading", refused: refusedRead };
@@ -365,14 +375,15 @@ export function answerBar(item: Item, shownVersion: Item | null, size: TypeSize,
   // Reply as before, which opens the sheet there.
   const words = takesWords(item) && reply !== null && reply.enabled;
   // A form that hera takes whole, where this bar offers an answer of its step, an option to choose or his words to type: its own screen
-  // asks its questions in this bar's place (`whole`). Not once hera has refused the form whole, after which its steps answer it.
+  // asks its questions in this bar's place (`whole`). Not once hera has refused the form whole, after which its steps answer it. Of a series of
+  // Pi's question bridge every question has an answer to offer (`wholeQuestions`), his own words in their box among them (CC-246).
   const typed = reply !== null && reply.enabled && isTypedAnswer(item);
-  const whole = answersWhole(item, local.stepwise) && (buttons.some((button) => button.enabled) || typed);
+  const whole = answersWhole(item, local.stepwise) && (buttons.some((button) => button.enabled) || typed || isBridged(item));
   // A poll of a message's suggested replies offers his own words as `Submit custom response`, in the place of its Reply (CC-234; J265).
   const custom = customReply(item);
   const answers: OptionsBar = { type: "options", buttons, moreSheet: options.length > 4 && !several ? options.map(barButton) : null, reply: custom ? null : reply, chat: chatShown,
     more, style: styleOf(buttons, size), armed: isRiskyOrProtected(item), ...(submits ? { submit: true as const } : {}), ...(words ? { words: true as const } : {}),
-    ...(several ? { several: true as const } : {}), ...(whole ? { whole: true as const } : {}),
+    ...(several ? { several: true as const } : {}), ...(whole ? { whole: true as const, ...(item.form?.steps === 2 ? { one: true as const } : {}) } : {}),
     // The box of the session's question stands at its empty editor: a tap is sent as the option's label, typed (J237, CC-196).
     ...(tapsAreTyped(item) && !several && !whole && !words ? { typedTaps: true as const } : {}),
     // A question of Pi's question bridge that one tap answers and that allows more than a tap gives: those, each behind a control (CC-226);
@@ -381,10 +392,11 @@ export function answerBar(item: Item, shownVersion: Item | null, size: TypeSize,
   return hostDown ? { type: "unreachable", line: L.unreachableAnswerWhenBack(item.asker.host), answers } : answers;
 }
 
-// What the bar of `item` offers beside its taps, where it is a question of Pi's question bridge that one tap answers (`tapsDirect`): the
-// controls that the question its screen asks allows (`beyondTaps`), each flag present only where it is set; nothing for any other item.
+// What the bar of `item` offers beside its taps, where it is a question of Pi's question bridge that one tap answers (`tapsDirect`), or one of a
+// series of them, whatever it takes (`stepItem`; CC-246): the controls that the question its screen asks allows (`beyondTaps`), each flag
+// present only where it is set; nothing for any other item.
 function beyondBar(item: Item): Pick<OptionsBar, "custom" | "note" | "skips"> {
-  const beyond = tapsDirect(item) && item.direct !== undefined ? beyondTaps(item.direct.spec) : null;
+  const beyond = item.direct !== undefined && (tapsDirect(item) || item.form !== null) ? beyondTaps(item.direct.spec) : null;
   if (beyond === null) return {};
   return { ...(beyond.custom ? { custom: true as const } : {}), ...(beyond.note ? { note: true as const } : {}), ...(beyond.skip ? { skips: true as const } : {}) };
 }
@@ -460,13 +472,16 @@ export function optionButtons(bar: AnswerBar, armedKey: string | null): OptionBu
   return [...bar.buttons.slice(0, before), armed, ...bar.buttons.slice(before)];
 }
 
-// The bar `bar` with the option `key` drawn as the one he chose (`OptionButton.chosen`), on the bar and in the sheet of every
-// option: his kept answer to a question of a form that the screen asks itself, where he has come back to it (J255). The bar as
-// it is where `key` is null, and for a bar that offers no options.
-export function chosenOn(bar: AnswerBar, key: string | null): AnswerBar {
-  if (key === null || bar.type !== "options") return bar;
-  const mark = (buttons: readonly OptionButton[]): OptionButton[] => buttons.map((button) => ({ ...button, chosen: button.key === key }));
-  return { ...bar, buttons: mark(bar.buttons), moreSheet: bar.moreSheet === null ? null : mark(bar.moreSheet) };
+// The bar `bar` of a question of a form that the screen asks itself, where he has come back to it, with his kept answer to it,
+// `kept`, drawn as his (J255): the option he chose (`OptionButton.chosen`), on the bar and in the sheet of every option; and, of
+// a series of Pi's question bridge, the control he answered it by beside its options (`given`; CC-246). A question of several
+// shows his choice by its boxes. The bar as it is where he has not answered it, and for a bar that offers no options.
+export function chosenOn(bar: AnswerBar, kept: FormAnswer | undefined): AnswerBar {
+  if (kept === undefined || bar.type !== "options") return bar;
+  const given = "skip" in kept ? "skip" : "choices" in kept && kept.comment !== undefined ? "note" : "text" in kept && bar.custom === true ? "custom" : undefined;
+  const chosen = "choice" in kept ? kept.choice : "choices" in kept && bar.several !== true ? kept.choices[0] : undefined;
+  const mark = (buttons: readonly OptionButton[]): OptionButton[] => (chosen === undefined ? [...buttons] : buttons.map((button) => ({ ...button, chosen: button.key === chosen })));
+  return { ...bar, buttons: mark(bar.buttons), moreSheet: bar.moreSheet === null ? null : mark(bar.moreSheet), ...(given === undefined ? {} : { given }) };
 }
 
 // Whether the panel offers its Context button, which opens the context in a

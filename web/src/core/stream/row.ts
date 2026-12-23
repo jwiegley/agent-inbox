@@ -5,8 +5,8 @@
 // in memory when there is one, else the stored snapshot, whose text set is
 // withheld (C1.6): the row then reads `POLL`, `Positron item`, the host and
 // the age, and no line.
-import { askSpoken, askTag, changedInThePane, checkMark, deadlineMark, formStep, gatewayTitle, hm, kindSpoken, kindTag, needsPaneMark, notAppliedMark, notSent, positronItem, queuedMark,
-  rereadMark, riskSpoken, rowSpoken, severalMark, stillOpenMark, timeSensitiveMark, typedMark, waitingOnAgent } from "../lines";
+import { askSpoken, askTag, changedInThePane, checkMark, deadlineMark, gatewayTitle, hm, kindSpoken, kindTag, needsPaneMark, notAppliedMark, notSent, positronItem, queuedMark,
+  rereadMark, riskSpoken, rowSpoken, severalMark, stepSaid, stillOpenMark, timeSensitiveMark, typedMark, waitingOnAgent } from "../lines";
 import { underQuestion } from "../chat/underQuestion";
 import { notDelivered } from "../item/notDelivered";
 import { asksForWords, takesWords } from "../item/replyText";
@@ -30,7 +30,7 @@ import type { LocalState } from "./local";
 // - stillOpen: a steward's 4-hour re-page.
 // - step: the item is a form, a call of several questions answered one at a
 //   time (C1.2's Form, C8.18), and this is the step it asks, in the words
-//   the item's own screen says it in (`formStep`).
+//   the item's own screen says it in (`stepSaid`).
 // - reread: the question was read again at this {time}.
 // - queued: an answer waiting in the outbox (S9.5), the device's own mark.
 // - needsPane: the item cannot be answered here: its `marks.needs_pane` is
@@ -172,7 +172,8 @@ function clockTime(wireTime: string, timeZone: string): string | null {
 // Reply, and so says no `type an answer` of the step it stands at.
 function marksOf(item: Item, queued: boolean, timeZone: string, whole: boolean): RowMark[] {
   const marks: RowMark[] = [];
-  if (item.form !== null) marks.push({ kind: "step", text: formStep(item.form.step, item.form.steps, item.form.review) });
+  const step = stepSaid(item.form);
+  if (step !== null) marks.push({ kind: "step", text: step });
   const when = item.default?.by_text ?? (item.deadline === null ? null : clockTime(item.deadline, timeZone));
   if (when !== null) marks.push({ kind: "deadline", when });
   if (item.time_sensitive.value) marks.push({ kind: "timeSensitive" });

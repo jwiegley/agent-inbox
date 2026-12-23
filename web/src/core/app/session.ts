@@ -188,7 +188,7 @@ import { ItemCopies } from "../item/copies";
 import type { Shown } from "../item/copies";
 import { carriedFrom } from "../item/carried";
 import { Checks } from "../item/checks";
-import { FormAnswers, stepItem } from "../item/wholeForm";
+import { FormAnswers, isBridged, stepItem } from "../item/wholeForm";
 import type { FormAnswer } from "../item/wholeForm";
 import { FieldAsked } from "../item/fieldAsked";
 import { deviceCanAct } from "../item/canAct";
@@ -1549,7 +1549,8 @@ export class InboxSession {
   //
   // What hera's refusal of it does to his answers (the forms' design, A4), `result` being what the write came to:
   // they are let go where she says that the item changed, is gone, is answered already or takes no such answer, and
-  // where she does not take the write at all, the form being answered a step at a time from then on; they stand at
+  // where she does not take the write at all, the form being answered a step at a time from then on, which a series of
+  // Pi's question bridge never is (CC-246); they stand at
   // any other refusal, hers or the device's own, and where hers names a question the form opens at that question when
   // its screen is next drawn, his answer to which sends the form again (`openFormQuestion`; J258), and its row reads
   // it meanwhile. Not a Positron form's once a purge has come since his press: `shown` is the form with its text, as
@@ -1560,7 +1561,7 @@ export class InboxSession {
     const result = await this.flow.answerForm(shown, answers, path);
     if (result.type !== "refused") return result;
     const code = result.code;
-    if (code !== undefined && (ANSWERS_GONE.has(code) || (code === "malformed" && result.question === undefined))) this.forms.forget(item.id);
+    if (code !== undefined && (ANSWERS_GONE.has(code) || (code === "malformed" && result.question === undefined && !isBridged(item)))) this.forms.forget(item.id);
     else if (result.question !== undefined && !(item.positron && this.purges.get() !== purges)) this.openFormQuestion(item, result.question, true);
     return result;
   }

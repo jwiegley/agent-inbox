@@ -473,6 +473,12 @@ export function formStep(step: number, steps: number, review: boolean): string {
   return review ? "Review" : "Question " + step + " of " + (steps - 1);
 }
 
+// That step as the row and the screen of an item say it, `form` being the item's: null for an item that is no form, and for a form of one
+// question, which is none of several (CC-246: hera serves a question of Pi's question bridge that one tap does not answer as such a form).
+export function stepSaid(form: { step: number; steps: number; review: boolean } | null): string | null {
+  return form === null || (form.steps === 2 && !form.review) ? null : formStep(form.step, form.steps, form.review);
+}
+
 // The owner's ruling of 2026-11-30 on the client's own words: nothing the
 // page says names a `pane` as the place where John must answer, or as the
 // read-only view of a session's terminal. The place is `the terminal`, and
@@ -1054,7 +1060,11 @@ export const severalChanged = "The options changed: choose again.";
 // reviewed the form, in the words of hera's own review of a form, `Submit these answers?` and `Submit answers`; his
 // answer to its last question now sends it.
 export const answeredAtTheTerminal = "answered at the terminal";
+// Own (CC-246). What that list says of a question of a series of Pi's question bridge that he skipped.
+export const skippedAnswer = "Skipped";
 export const formOnItsScreen = "A form of several questions: open it to answer.";
+// Own (CC-246). The same, of a form of one question, as hera serves a question of Pi's question bridge that one tap does not answer.
+export const questionOnItsScreen = "Open the question to answer it.";
 export const formChanged = "The form changed: answer it again.";
 // Own (CC-222). A tap on a row's option of a question of Pi's question bridge, whose item read whole is not the one the row drew (AnswerFlow).
 export const questionChanged = "The question changed: answer it again.";

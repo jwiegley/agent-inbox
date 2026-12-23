@@ -3,7 +3,7 @@ import type { Shown } from "../../core/item/copies";
 import type { Item } from "../../core/wire/item";
 import type { Direct, DirectAnswer } from "../../core/wire/direct";
 import { DIRECT_BODY_MAX, directBytes, fitsDirect, trimmedAnswers } from "../../core/item/wholeForm";
-import { cancel, direct as L, reviewQuestion } from "../../core/lines";
+import { cancel, direct as L, next, reviewQuestion } from "../../core/lines";
 import { Button } from "../look/Button";
 import { returnStep } from "./returnSends";
 import type { Busy } from "../look/Button";
@@ -13,12 +13,14 @@ import type { Busy } from "../look/Button";
 // `tapsDirect`), whose screen is any question's, its answer bar of the
 // question's own options and its context: the heading and the question's
 // words, each where the item's ask is not it, and the review, which says
-// what is decided (pi-warden's is the call itself, as JSON). Null where
+// what is decided (pi-warden's is the call itself, as JSON). On a question
+// of a series that the screen asks itself (`step`; CC-246) the heading
+// stands in the question's own context, and is not said again. Null where
 // there is none of them. A function of its props that calls no hook.
-export function DirectContext({ direct, ask }: { direct: Direct; ask: string | null }): VNode | null {
+export function DirectContext({ direct, ask, step = false }: { direct: Direct; ask: string | null; step?: boolean }): VNode | null {
   const { heading, review, questions } = direct.spec;
   const words = questions[0]?.question;
-  const head = heading !== undefined && heading !== ask, said = words !== undefined && words !== ask;
+  const head = heading !== undefined && heading !== ask && !step, said = words !== undefined && words !== ask;
   if (!head && review === undefined && !said) return null;
   return <section class="item-context direct-questions" data-testid="direct-context">
     {head && <h3>{heading}</h3>}
@@ -42,28 +44,42 @@ export function DirectContext({ direct, ask }: { direct: Direct; ask: string | n
 // Shift-Return makes a line break. It sends whatever the question's risk, as
 // that sheet's does, whose words he has just written (John's choice of
 // 2026-12-22, "Return sends everywhere"; CC-236): S6.7's rule that no key
-// sends a risky answer is of the keys that choose an option. A function of
-// its props that calls no hook.
-export function DirectText({ text, limit, valid, busy, risk, onInput, onSend, onCancel }: {
-  text: string; limit: number; valid: boolean; busy: Busy; risk: string;
-  onInput: (text: string) => void; onSend: () => void; onCancel: () => void;
+// sends a risky answer is of the keys that choose an option.
+//
+// On a question of a series that the screen asks itself (CC-246) his words
+// are that question's answer: where they only keep it, the next question
+// showing (`step`), the button says Next, as under the boxes of any form's
+// question. And a question that only his words answer has the box at once,
+// with no bar to go back to: no Cancel, and in its place, where the question
+// allows a skip, `Skip this question` (`onSkip`, given its click's count),
+// pressed where he skipped it and has come back to it (`skipped`). The field
+// takes his words while the screen's controls only wait their settle time,
+// as when such a question has just come: typing sends nothing. Where he has
+// checked boxes of a question of several, his words go with them, and the
+// field is called so (`beside`). `onSend` is given its click's count, a
+// key's 0. A function of its props that calls no hook.
+export function DirectText({ text, limit, valid, busy, risk, step = false, skipped = false, beside = false, onInput, onSend, onCancel, onSkip }: {
+  text: string; limit: number; valid: boolean; busy: Busy; risk: string; step?: boolean; skipped?: boolean; beside?: boolean;
+  onInput: (text: string) => void; onSend: (clicks: number) => void; onCancel?: () => void; onSkip?: (clicks: number) => void;
 }): VNode {
   const keyed = (event: KeyboardEvent): void => {
     const step = returnStep(event, valid && busy === false);
     if (step === "leave") return;
     event.preventDefault();
-    if (step === "send") onSend();
+    if (step === "send") onSend(0);
   };
-  return <section class="item-context direct-questions" data-testid="direct-text">
-    <label class="direct-field">{L.answer}
-      <textarea value={text} rows={4} autoComplete="off" spellcheck={false} disabled={busy !== false} enterkeyhint="send" onKeyDown={keyed}
+  return <section class="item-context direct-questions" data-testid="direct-text" data-alone={onCancel === undefined ? "true" : undefined}>
+    <label class="direct-field">{beside ? L.additional : L.answer}
+      <textarea value={text} rows={4} autoComplete="off" spellcheck={false} disabled={busy === true} enterkeyhint="send" onKeyDown={keyed}
         onInput={event => onInput(event.currentTarget.value.replace(/\r\n?/g, "\n"))} />
       <small>{L.count(text, limit)}</small>
     </label>
     <div class="direct-actions">
-      <Button key="cancel" busy={busy} variants={["quiet"]} testid="cancel-direct" onClick={onCancel}>{cancel}</Button>
+      {onCancel !== undefined && <Button key="cancel" busy={busy} variants={["quiet"]} testid="cancel-direct" onClick={onCancel}>{cancel}</Button>}
+      {onSkip !== undefined && <Button key="skip" busy={busy} variants={["quiet"]} testid="skip-answer" pressed={skipped ? true : undefined}
+        onClick={(event) => onSkip(event.detail)}>{L.skip}</Button>}
       <Button key="send" busy={busy} variants={[risk === "routine" ? "primary" : "danger"]} disabled={!valid}
-        testid="send-direct" onClick={onSend}>{L.send}</Button>
+        testid="send-direct" onClick={(event) => onSend(event.detail)}>{step ? next : L.send}</Button>
     </div>
   </section>;
 }
@@ -86,10 +102,17 @@ export function DirectText({ text, limit, valid, busy, risk, onInput, onSend, on
 // entered is his again on the new one under the same opening at the same
 // level of risk alone (`entered`). Where the editor stands in the answer
 // bar's place for a choice and its note (`Answer with a note`), `onCancel`
-// is given, and its Cancel brings the bar back and sends nothing.
-export function DirectQuestions({ direct, shown, answers: entered, busy, risk, submit, holdMs, onAnswers, onCancel }: {
-  direct: Direct; shown: Shown<Item>; answers: readonly DirectAnswer[] | null; holdMs: number; busy: Busy; risk: string;
-  submit: (shown: Shown<Item>, answers: DirectAnswer[]) => void; onAnswers: (answers: DirectAnswer[] | null) => void; onCancel?: () => void;
+// is given, and its Cancel brings the bar back and sends nothing; on a
+// question of a series that the screen asks itself (CC-246) it is that
+// question's alone, its skip is the bar's, and its button says Next where it
+// only keeps his answer (`step`).
+//
+// The editor of several questions at once is what a series had until CC-245
+// (John's J270), and is drawn only for the item of a gateway before it,
+// which says no `form` for one.
+export function DirectQuestions({ direct, shown, answers: entered, busy, risk, step = false, submit, holdMs, onAnswers, onCancel }: {
+  direct: Direct; shown: Shown<Item>; answers: readonly DirectAnswer[] | null; holdMs: number; busy: Busy; risk: string; step?: boolean;
+  submit: (shown: Shown<Item>, answers: DirectAnswer[], clicks: number) => void; onAnswers: (answers: DirectAnswer[] | null) => void; onCancel?: () => void;
 }): VNode {
   const { questions, heading } = direct.spec;
   const answers = questions.map((_, i): DirectAnswer => entered?.[i] ?? {}), sent = trimmedAnswers(answers);
@@ -140,7 +163,7 @@ export function DirectQuestions({ direct, shown, answers: entered, busy, risk, s
         })}
         {q.allowFreeform && !answer.skip && field("text")}
         {q.allowComment && keys.length > 0 && field("comment")}
-        {q.allowSkip && <Button variants={["quiet"]} busy={busy} pressed={!!answer.skip}
+        {q.allowSkip && questions.length > 1 && <Button variants={["quiet"]} busy={busy} pressed={!!answer.skip}
           onClick={() => change(i, answer.skip ? {} : { skip: true })}>{answer.skip ? L.instead : L.skip}</Button>}
       </fieldset>;
     })}
@@ -150,7 +173,7 @@ export function DirectQuestions({ direct, shown, answers: entered, busy, risk, s
       {onCancel !== undefined && <Button key="cancel" busy={busy} variants={["quiet"]} testid="cancel-direct" onClick={onCancel}>{cancel}</Button>}
       <Button busy={busy} variants={["quiet"]} onClick={() => onAnswers(null)}>{L.clear}</Button>
       <Button key="send" busy={busy} variants={[risk === "routine" ? "primary" : "danger"]} disabled={!valid}
-        testid="send-direct" onClick={() => submit(shown, sent)}>{L.send}</Button>
+        testid="send-direct" onClick={(event) => submit(shown, sent, event.detail)}>{step ? next : L.send}</Button>
     </div>
   </section>;
 }

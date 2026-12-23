@@ -154,10 +154,12 @@ const constants: [string, string][] = [
   ["severalOnItsScreen", "More than one option may be chosen: open the question to choose."],
   ["severalChanged", "The options changed: choose again."],
   ["answeredAtTheTerminal", "answered at the terminal"],
+  ["skippedAnswer", "Skipped"],
   ["formOnItsScreen", "A form of several questions: open it to answer."],
   ["formChanged", "The form changed: answer it again."],
   // CC-222 (John's J245): a row's tap on a question of Pi's question bridge whose item, read whole, is not the version the row drew.
   ["questionChanged", "The question changed: answer it again."],
+  ["questionOnItsScreen", "Open the question to answer it."],
   // CC-226: the controls after the options of a one-tap question of the bridge that allows typed words (John's own words) or a note.
   ["submitCustomResponse", "Submit custom response"],
   ["answerWithANote", "Answer with a note"],
