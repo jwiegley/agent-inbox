@@ -15,7 +15,8 @@ its answer and its whole life. Auto-approve takes nothing there and the gateway 
 (`executors.ownsubmit.approving`, `take`); no `/goal-resume` of the gateway's is sent there (`executors.goalresume`).
 
 **Setting and clearing** (`flag`, `unflag`) put the session's items in the stream again, so that their stamp is
-written and every page hears it at once.
+written and every page hears it at once; what waits for its notification waits with the flag
+(`notify.policy.fall_due`) and has its 20 s anew as it goes.
 
 **It clears by itself** (`due`, each tick of the engine) when HE moved the session on after `at`, as soon as one of
 these is seen, and never by the agent, a goal going on by itself, a doorbell, a task's notice, a schedule, another
@@ -24,16 +25,19 @@ with one press, while one that stays too long hides a question in silence:
 
 - A. an answer, a message, a Send again or a chat of his from the app into the session (`_from_the_app`): any
   device's but the gateway's own, given after `at`, past its hold, and not one that came to nothing nor Stay blocked;
-- B. a message that he typed at its terminal (`_typed`): the session's record read forward from `place`
-  (`readers.forward`), so that no line is lost behind a long turn, each line whose prompt is his (`his_prompt`);
+- B. an act of his at its terminal (`_typed`): the session's record read forward from `place` (`readers.forward`),
+  so that no line is lost behind a long turn, or from its beginning by the lines' own times where no place was kept,
+  each line that is his (`his_prompt`);
 - C. a dialog answered there (`_answered_there`): an item of the session that stood as a dialog on its screen
   (`stood_as_a_dialog`) closed since `at` as it left the screen, `answered_in_pane` or `question_gone`; a question in
-  prose, a chat, a steward's, a message's suggested replies and a hold of pi-warden's are none (B judges those);
-- D. a goal resumed there (`_resumed`): paused or blocked at the press, going on since, and no `/goal-resume` of the
-  gateway's sent there since `at`.
+  prose, a chat, a steward's, a message's suggested replies and a hold of pi-warden's are none (B judges those), but
+  in a session whose record B cannot read (Codex) a chat is;
+- D. a goal resumed there (`_resumed`): going on now in a state begun after `at`, and not going at the press or seen
+  still since (`_stopped_since`), and no `/goal-resume` of the gateway's sent there since `at`.
 
-An entry of a session that its host's listing, got, lists no more goes. A record that cannot be read forward (Codex,
-or a session whose record the reader has not found) leaves A, C, D and his own hand.
+An entry of a session that the listings lack goes as rule 9 judges it gone (`currency.Currency._session_gone`). A
+record that cannot be read forward (Codex, or a session whose record the reader has not found) leaves A, C, D and his
+own hand.
 """
 import asyncio
 import json
@@ -54,7 +58,7 @@ _NOTHING = ("cancelled", "dropped", "refused", "undelivered", "held_unsent", "se
 _ON_ITS_WAY = ("in_hold", "held", "sending", "retrying")
 _GOING = ("active",)  # D: a goal going on
 _STOPPED = ("paused", "blocked", "budget_limited")  # D: a goal seen stopped, at the press or since
-SENT_WITHIN_S = 600.0  # B: a line that the gateway typed there this long before is its own, not his
+SENT_WITHIN_S = 600.0  # B: a line written up to this long after the gateway typed its text there is its own
 # B: the heads of what a program types into a session (agent-deck's own, agent-mail's ring, a teammate's)
 _HEADS = ("[agent-deck from:", "[agent-deck msg]", "[INBOX", "[HEARTBEAT]", "[ORDER ",
           "agent-mail: peer mail is waiting", "<teammate-message", "<task-notification>", "<command-name>",
