@@ -617,9 +617,10 @@ async def _own_way(ctx: Context, send_id: str, attempt: _Send, text: str, flight
 
     A Pi session's pane is looked at before the send (`_idle_on`): its idle dialog standing already refuses
     the send, `menu`, and so does any text in Pi's editor, behind which agent-deck would type; and an editor that says
-    that Pi works, `working`, whatever the listing says still (CC-235). Where that look showed none of them and the send
-    is left `uncertain`, the dialog that then stands is this send's, and takes one Enter (`_idle_enter`), unless
-    gateway.toml's `pi_idle_send` is `hold`; the record is then read as above.
+    that Pi works refuses it, `working`, whatever the listing says still, but for the words of a suggested reply
+    (CC-235). Where that look showed none of them and the send is left `uncertain`, the dialog that then stands is this
+    send's, and takes one Enter (`_idle_enter`), unless gateway.toml's `pi_idle_send` is `hold`; the record is then read
+    as above.
 
     **Into a Pi session's work** (CC-235). John's own words, a message or its Send again that is no command, go into
     a session at work, by its listing, its record or Pi's own editor, by the gateway's hand (`_into_editor`): Pi queues
@@ -632,8 +633,8 @@ async def _own_way(ctx: Context, send_id: str, attempt: _Send, text: str, flight
     # The one rule by which the session's chat says so beforehand (`asking`, `under_question`; CC-170)
     if asking(None if ctx.pinative is None else ctx.pinative.readings(), current.id) is True:
         return _settle(ctx, send_id, attempt, "refused", "menu", ctx.clock.now())
-    pi = current.tool == "pi"
-    words = pi and attempt.op in _OWN_WAY_OPS and not text.strip().startswith(COMMANDS)
+    pi, command = current.tool == "pi", text.strip().startswith(COMMANDS)
+    words = pi and attempt.op in _OWN_WAY_OPS and not command
     resume = pi and attempt.message_id is not None and text.strip() == RESUME
     works = pi and current.status == "running" and attempt.op != SUGGESTED_OP
     if works and not (words or resume):
@@ -686,10 +687,13 @@ async def _own_way(ctx: Context, send_id: str, attempt: _Send, text: str, flight
     if terminal is not None and not into:
         # A Pi session's pane, looked at before a key: its idle dialog standing already takes letters as its own
         # keys, so nothing is typed into it, nor behind a text that stands in its editor, nor into work that only the
-        # editor shows; and a look that shows no dialog makes one that shows after the send this send's own.
+        # editor shows; and a look that shows no dialog makes one that shows after the send this send's own. (The words
+        # of a suggested reply find the turn over by the record, though its last hooks run still, in which Pi takes
+        # words and loses a command.)
         screen = await terminal.look()
         idle, editor = _idle_on(screen), native.pi_composer(screen)
-        works, draft = editor is not None and editor.working, editor is not None and editor.text != ""
+        works = editor is not None and editor.working and (command or attempt.op != SUGGESTED_OP)
+        draft = editor is not None and editor.text != ""
         if works and resumes(True):
             return _settle(ctx, send_id, attempt, "uncertain", RESUMES, ctx.clock.now())
         into = words and (works or draft)
@@ -2745,13 +2749,13 @@ def _poll_due(ctx: Context, row: sqlite3.Row) -> bool:
     failed its last poll less than POLL_RETRY_S before (`_POLL_FAILED`); a row held for want of a reply, LATE_POLL_S
     after its last poll (`_LATE_POLLED`); and a row of the gateway's own way to a remote's session, whose poll is
     a command over ssh, OWN_REMOTE_POLL_S after its last (`_OWN_POLLED`). None of them while it waits for its
-    host's first listing after a start (`_awaits_listing`; CC-194), nor one whose words are queued in a session while
+    host's first listing after a start (`_awaits_listing`; CC-194), nor one whose words went into a session's work while
     its host is away, for whose ssh every round would wait (CC-235)."""
     if _awaits_listing(ctx, row):
         return False
     session = None if ctx.catalog is None else ctx.catalog.session(row["session_id"])
     host = None if session is None else ctx.catalog.hosts().get(session.host)
-    if host is not None and not host.reachable and _waits(_state_of(row)):
+    if host is not None and not host.reachable and _INTO in _state_of(row):
         return False
     if row["state"] == "held":
         polled = _LATE_POLLED.get(row["send_id"])
