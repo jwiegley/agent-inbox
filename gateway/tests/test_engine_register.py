@@ -28,6 +28,7 @@ from agent_inbox.readers.run import RunResult
 from agent_inbox.readers.transcripts import Transcripts
 from agent_inbox.sources import LiveSources, stewards_dir
 from agent_inbox.store import events_after, get_messages, meta_set, open_items, txn
+from agent_inbox.suggested import RESUME, SEND_OP
 from agent_inbox.vocab import ANSWER_IN_PANE
 from tests.helpers import CTX_NOW, fake_runner, make_discussion_db, make_router_db
 
@@ -2014,6 +2015,22 @@ def test_a_prose_question_paged_while_johns_answer_awaits_its_reply_waits_for_it
     fleet.tick([REPLY_PAGE])
     assert [m["text"] for m in agent_messages(fleet.ctx, f"chat:{PROSE_SESSION}")] == [REPLY_TEXT, PROSE_TEXT]
     assert open_ids(fleet.ctx) == [f"chat:{PROSE_SESSION}"]
+
+
+@pytest.mark.parametrize("state, there", [("sending", False), ("sent", True)])
+def test_a_prose_question_waits_for_no_reply_to_the_gateways_own_goal_resume(tmp_path, state, there):
+    """No reply is ever matched to that command, whose send reads `sent` for an hour (CC-247's review): the question
+    that the goal ended its next turn with stayed out of the Inbox as long, and the goal blocked."""
+    fleet = ProseFleet(tmp_path)
+    with txn(fleet.ctx.db):
+        fleet.ctx.db.execute(
+            "INSERT INTO conductor_sends (send_id, session_id, chat_id, op, prompt, baseline, sent_at, state, "
+            "created_at) VALUES ('s-1', ?, ?, ?, ?, '{}', ?, ?, ?)",
+            (PROSE_SESSION, f"chat:{PROSE_SESSION}", SEND_OP, RESUME, fleet.now, state, fleet.now))
+    fleet.tick([PROSE_PAGE])
+    assert (open_ids(fleet.ctx) == [f"chat:{PROSE_SESSION}"]) is there
+    if there:
+        assert get_item(fleet.ctx.db, f"chat:{PROSE_SESSION}")["ask"] == PROSE_ASK
 
 
 # The report's waits at idle prose questions (design §4.5, §16.1, §16.2), from the fold to the report: a prose question
