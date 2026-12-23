@@ -5463,7 +5463,9 @@ as it named them in the hold (`answerNotSent`, `answerNoReply` of
 
 - `Not sent \u00B7 {label} \u00B7 {title} \u00B7 {hera's reason as it stands}` where hera
   refused it, at her door (a rate, a signature) or in her handler (the item
-  changed, was answered elsewhere), and where the device never sent it;
+  changed, was answered elsewhere), and where the device never sent it; a
+  reason that says no more than `Not sent` is left out, since the line has
+  said so (CC-236);
 - `No reply from hera \u00B7 {label} \u00B7 {title} \u00B7 it may not have been sent`
   where its call got no reply and the device cannot tell;
 - `Not sent \u00B7 {label} \u00B7 {title} \u00B7 it did not reach hera: the question is
@@ -9580,10 +9582,11 @@ efficiency." (His speech-to-text wrote "red" for "read".)
   reached, or with no answer, it goes by itself as a command once she
   answers (`#keep`; until CC-236 it waited in no outbox, which keeps no
   other confirmation). One the outbox does not take, a Positron chat's
-  among them, comes back to the composer as `Not sent \u00B7 Send`, kept
-  under its id as his own (`#keepText`), and Send of exactly that text
-  again goes under that id as it would have at his tap, asked nothing of a
-  command (`#idFor`). The hold and its Undo stay, being no question. A
+  among them, and one that waited there its ten minutes come back to the
+  composer as `Not sent \u00B7 Send`, kept under their ids as his own
+  (`#keepText`, `#keptAtOnce`), and Send of exactly that text again goes
+  under that id as it would have at his tap, asked nothing of a command
+  (`#idFor`). The hold and its Undo stay, being no question. A
   chip of the chat's own, hera's words, and a text typed in the composer
   keep their confirmations as before.
 - **A reply refused once he has left the chat** (CC-236). Where he left
@@ -9608,6 +9611,7 @@ Held by `theRowsEndIsItsLeaveActionThenChatAndNeverOpen` and
 (J253)` of `test/core/chat/modelSend.test.ts` (among its cases
 `aQuickReplyThatReadsAsAStewardsControlDrawsHerConfirmationAndSendsNothingUntilHeConfirms`,
 `aCommandReplyTappedWhileHeraCannotBeReachedWaitsInTheOutboxAndGoesByItselfAsOne`,
+`aCommandReplyThatWaitedTenMinutesInTheOutboxComesBackAsHisOwnAndAsksNothing`,
 `aCommandReplyThatComesBackToTheComposerGoesAsOneWhenSendSendsItAgain`
 and `aCommandsQuestionThatComesOnceHeLeftTheChatStillSendsHisReply`), the
 group `a quick reply refused once he has left its chat (CC-236)` of
@@ -10504,9 +10508,15 @@ above wherever the two differ:
   draws: a pass over details spends none of the device's thirty reads a
   minute on them. A Positron panel, a snapshot marked superseded and a
   copy hera's refusal marked stale are still read whole, through the
-  session's one reader; and the read for a chat's path from the Fleet is
-  the read the chat's screen is then served by, with hera's own line
-  where that read was refused for its rate.
+  session's one reader; so is, since CC-236, a question of Pi's question
+  bridge, whose snapshot and whose row's Positron text lack the bridge's
+  block, which its answer's digest covers (`readsBridgeFirst`; until then
+  its panel said `Answer at the terminal.`; held by
+  `aListWhoseSnapshotsServeReadsAPiPollWholeAndOffersItsOptions` and
+  `aPositronPiPollIsReadWholeThoughTheSessionHoldsItsRowsText` of
+  `test/core/chat/questions.test.ts`); and the read for a chat's path from
+  the Fleet is the read the chat's screen is then served by, with hera's
+  own line where that read was refused for its rate.
 - **Four small mends of what is read, kept, copied and logged** (X6). A
   pane's screen model asks for nothing while the page may show no text;
   a pane's or a detail's reply for another session than the one asked is

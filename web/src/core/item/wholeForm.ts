@@ -120,13 +120,6 @@ export function fitsDirect(direct: Direct, answers: DirectAnswer[]): boolean {
   });
 }
 
-// His own words from the box of `Submit custom response`, `text` as he typed it, as the answer that is sent: trimmed, since the question takes none
-// that begins or ends in white space (`fitsDirect`) and an iPhone's keyboard puts a space after a word by itself, under which the box took no
-// Send and Return did nothing (CC-236).
-export function inHisWords(text: string): DirectAnswer[] {
-  return [{ text: text.trim() }];
-}
-
 // Whether one tap answers a question of Pi's question bridge whose specification is `spec` (CC-222; John's J245 of
 // 2026-12-20: "It should only need a click of "Allow once", on a button within the inbox list or the right-side
 // entry."): it asks one question, which has at least one option and takes one of them, whatever else it allows,
