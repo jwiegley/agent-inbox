@@ -28,10 +28,8 @@ from agent_inbox.shape.piask import native_id
 from agent_inbox.shape.wardendialog import is_dialog
 from agent_inbox.shape.wardenhold import is_hold
 from agent_inbox.store import get_item
-from tests import test_native_answer
 from tests.fakes import FakeSources
 from tests.helpers import enrol, make_ctx, run, until_sync
-from tests.pipanes import await_resumes
 from tests.test_devfleet import decoy_tmux, fleet_up, shown  # noqa: F401  (the fixtures)
 from tests.test_native_answer import Catalog, answer, receipt
 
@@ -440,10 +438,13 @@ def test_his_words_go_into_the_fleets_session_at_work_and_wait_there_for_the_tur
         ("assistant", wardenpanes.TURN_DONE), ("resumed", "active")]
 
 
-def test_the_development_gateway_sends_the_reply_and_goal_resume_into_its_turn(fleet_up, tmp_path, monkeypatch):
+def test_the_development_gateway_sends_the_reply_and_then_goal_resume_after_its_turn(fleet_up, tmp_path,
+                                                                                    monkeypatch):
+    from agent_inbox.executors import goalresume
     from agent_inbox.shape.suggestedask import is_suggested
     from agent_inbox.suggested import Suggested
-    await_resumes(monkeypatch, test_native_answer)
+    monkeypatch.setattr(goalresume, "EVERY_S", 0.2)
+    monkeypatch.setattr(goalresume, "SETTLE_S", 1.0)  # the fixture's turn ends by the wall clock: a second will do
     cfg = fleet_up
     ctx, session = suggesting(cfg, tmp_path, monkeypatch)
     assert row_of(cfg)["status"] == "waiting"
@@ -458,8 +459,6 @@ def test_the_development_gateway_sends_the_reply_and_goal_resume_into_its_turn(f
     rounds(ctx, lambda: ("resumed", "active") in suggested_kinds(cfg))
     assert suggested_kinds(cfg) == [("user", wardenpanes.SUGGESTED), ("assistant", wardenpanes.TURN_DONE),
                                     ("resumed", "active")]
-    ended, resumed = entries(cfg)[-2:]                               # as the turn ended, and not ten seconds later
-    assert ended["timestamp"] == resumed["timestamp"]
     assert get_item(ctx.db, item["id"])["reason"]["text"].startswith("Answered 1")  # success says nothing more
 
 

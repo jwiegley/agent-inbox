@@ -703,8 +703,7 @@ async def _own_way(ctx: Context, send_id: str, attempt: _Send, text: str, flight
             return refused("menu")
         entered = False
         if into:
-            state, code = await _into_editor(ctx, terminal, text, flight,
-                                             rests=attempt.op == SUGGESTED_OP and _turn_over(read))
+            state, code = await _into_editor(ctx, terminal, text, flight, rests=attempt.op == SUGGESTED_OP)
             log_event("conductor.into_editor", send=send_id, op=attempt.op, state=state, code=code)
         else:
             flight.called_at = ctx.clock.monotonic()
@@ -750,8 +749,8 @@ def _goes_in(op: str, text: str, session: Session, read: "tuple[Reading, list] |
     own editor by the gateway's hand (`_into_editor`), and whether it is refused as the session works.
 
     Into the editor go John's own words, his message and its Send again, while the session is at work: Pi queues a
-    line. So does a command of pi-goal-x's at any time, his own or the gateway's own resume of a goal, since no
-    prompt of the record ever shows one. They are refused while the record, which must have been read, shows a
+    line. So does a command of pi-goal-x's at any time, his own or, once Pi rests, the gateway's own resume of a goal,
+    since no prompt of the record ever shows one. They are refused while the record, which must have been read, shows a
     question of the session's own, or a call whose own words could not be read (`_mid_call`).
 
     Every other write is refused at work: any other command, since `/compact` and `/new` stop it, a steward's line, a
@@ -793,9 +792,9 @@ async def _into_editor(ctx: Context, terminal: "Terminal", text: str, flight: _F
     1. Before anything is typed the editor must take the keys and hold nothing, or the very text on one line, as an
        earlier try may have left it: that is entered as it stands. A dialog, a menu or a draft of John's refuses the
        write, `menu`; a pane that cannot be looked at, `working`. So does Pi at work by its editor for a write that
-       `rests` till then, the gateway's own `/goal-resume` once the record says that the turn is over: typed while
-       a hook at the turn's end still runs, pi-warden's judge, it is taken and lost (measured;
-       `executors.goalresume`).
+       `rests` till then, the gateway's own `/goal-resume`: in a turn it would set the goal going over a question
+       with which the agent ends that turn, and while a hook at the turn's end still runs, pi-warden's judge, it is
+       taken and lost (both measured; `executors.goalresume`).
     2. The text is pasted whole and looked for, LOOKS_MOST times: the editor must hold exactly it. One not seen
        so is `uncertain`, never typed again.
     3. Enter goes in one command with the last question, whether the cursor stands where that look saw it

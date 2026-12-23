@@ -23,7 +23,8 @@ from tests.helpers import client_for, run, settled, signed
 from tests.pipanes import PiEditor
 from tests.test_goal_state import result
 from tests.test_piasks import PI, SID
-from tests.test_pinative import header, user
+from tests.test_pinative import ask, assistant, header, user
+from tests.test_pinative import result as ask_ended
 from tests.test_suggested import said_pi
 from tests.test_suggested_answer import RESUME_ONLY, STOPPED_AT, kept, made, no_waits, paused, resumed, tick  # noqa: F401
 
@@ -137,15 +138,14 @@ def test_one_into_a_turn_at_work_is_followed_to_that_turns_end(tmp_path, lost):
 @pytest.mark.parametrize("entry", [False, True])                     # and beside the entry of a reply before it
 def test_one_that_nothing_could_type_at_work_waits_for_the_turns_end(tmp_path, stands, entry):
     """He presses Resume, here or for all, while the session works on his answer: nothing of it comes back to him."""
-    call = poll.assistant(poll.ask_user()) if stands == "a question" else hold.calls(hold.call("b1"))
-    done = poll.ask_ended() if stands == "a question" else hold.ran("b1")
+    call = assistant(ask()) if stands == "a question" else hold.calls(hold.call("b1"))
+    done = ask_ended() if stands == "a question" else hold.ran("b1")
     if entry:
-        ctx, deck, item = made(tmp_path, poll.VENDOR, turn=[], taken=False)
+        ctx, deck, item = made(tmp_path, poll.VENDOR, turn=[])
         poll.answer(ctx, item, "1")
-        deck.taken, before = True, deck.sent[:]
     else:
         ctx, deck, _ = made(tmp_path, [header(), resumed(0), paused(), user("Go on.")])
-        before = []
+    before = deck.sent[:]
     deck.entries.append(call)                                        # (not read by the reader's own rounds yet)
     deck.save()
     if stands != "a question":
@@ -154,7 +154,7 @@ def test_one_that_nothing_could_type_at_work_waits_for_the_turns_end(tmp_path, s
     assert deck.sent == before and line(ctx) == SENT and [one["tries"] for one in kept(ctx)] == [0]
     assert get_item(ctx.db, f"chat:{SID}")["stream"] is None
     deck.editor.dialog, deck.editor.mode = None, "0 0"
-    tick(ctx, 60)
+    tick(ctx, 5)
     assert deck.sent == before                                       # the turn runs, and is let run
     deck.ends(done, said_pi("The page is done."))
     tick(ctx, 5)

@@ -168,7 +168,7 @@ def test_his_words_go_into_the_work_at_once_and_read_queued_until_they_are_answe
 
 
 @pytest.mark.parametrize("op, text", [("message", WORDS), ("resend", WORDS), ("message", RESUME),
-                                      ("message", "/goal-status"), (SUGGESTED_OP, RESUME)])
+                                      ("message", "/goal-status")])
 def test_what_goes_into_the_work(tmp_path, op, text):
     work = Work(tmp_path, ASKED, calls(call("c1")))
     assert work.send(text, op)[0] != "refused" and work.pane.entered == [text] and work.deck_calls() == []
@@ -375,6 +375,19 @@ def test_words_that_wait_behind_others_are_not_passed_over(tmp_path):
     assert work.tick() == 1 and work.said() == ("replied", None)
 
 
+@pytest.mark.parametrize("far", [False, True])
+def test_what_a_long_turn_wrote_between_two_readings_is_read_whole(tmp_path, far):
+    """400 KB, of which the reader's own tail holds the last 256 KiB: his words taken before it, or passed over."""
+    long = [one for n in range(10) for one in (calls(call(f"b{n}")), ran(f"b{n}", text="x" * 40_000))]
+    for name, taken, state in (("taken", [user(WORDS)], "replied"), ("not", [], "held_uncertain")):
+        work = Work(tmp_path / name, ASKED, calls(call("c1")), far=far)
+        work.john()
+        work.gain(ran("c1"), *taken, *long, says("Both pages are in order."))
+        for _ in range(8):
+            work.tick(10, status="running")
+        assert work.said()[0] == state and work.agent() == ["Both pages are in order."] * len(taken)
+
+
 def test_words_that_an_abort_gave_back_to_the_editor_are_held_at_once_and_answered_once_he_enters_them(tmp_path):
     work = queued(tmp_path)                                          # `/goal-pause`, or Escape at the terminal
     work.gain(ran("c1", text="Command aborted"), ABORTED)
@@ -493,11 +506,14 @@ def test_a_goal_command_that_opens_a_dialog_of_its_own_is_held(tmp_path):
 
 
 def test_the_gateways_own_goal_resume_is_its_callers_to_judge_and_waits_for_the_editor_to_rest(tmp_path):
-    work = Work(tmp_path, ASKED, calls(call("c1")))
-    assert work.send(RESUME, SUGGESTED_OP) == ("uncertain", None) and work.pane.entered == [RESUME]
-    work = Work(tmp_path / "ends", ASKED, says("Blocked."), status="waiting")  # its judge runs: it would be lost
-    assert work.send(RESUME, SUGGESTED_OP) == ("refused", "working") and work.pane.did == ["look"]
-    assert work.send(RESUME) == ("sent", None)                       # John's own goes, and is followed where it matters
+    for n, (entries, status) in enumerate([
+            ((ASKED, calls(call("c1"))), "running"), ((ASKED,), "waiting"),  # a turn, which may end with a question
+            ((ASKED, says("Blocked.")), "waiting")]):                # and one that is over, its judge at work: lost
+        work = Work(tmp_path / str(n), *entries, status=status)
+        assert work.send(RESUME, SUGGESTED_OP) == ("refused", "working") and work.pane.did == ["look"], entries
+        assert work.send(RESUME) == ("sent", None)                   # John's own goes, and is followed where it matters
+    work.pane.working = False
+    assert work.send(RESUME, SUGGESTED_OP) == ("uncertain", None) and work.pane.entered == [RESUME] * 2
 
 
 # A session of another host.

@@ -3,28 +3,13 @@ editor (CC-235; `executors.conductor._into_editor`): the editor between its two 
 end of its text, as `fixtures/pi_editor.json` has it of a real Pi, or a dialog that has the cursor in its place. It
 takes a look, the one paste and the Enter that goes only while the cursor stands where a look saw it, here and by the
 scripts of another host, and any other command fails the test."""
-import asyncio
-
-from agent_inbox.executors import goalresume
 from agent_inbox.executors.native import REMOTE_STEP, enter_argv, look_argv, paste_argv, remote_type_stdin
 from agent_inbox.executors.pibox import cells
 from agent_inbox.readers.run import RunResult, TextResult
-from tests.helpers import settled
 
 RULE = "\u2500" * 100
 AT_WORK = "\u2500\u2500 \u280b Working " + "\u2500" * 86
 FOOT = ["~/made-up (main)", "2.4%/200k (auto)" + " " * 78 + "faux-1"]
-
-
-def await_resumes(monkeypatch, *modules) -> None:
-    """Whatever a test of `modules` waits for with `helpers.settled`, an answer's outcome, it waits too for the
-    `/goal-resume` that goes at once after it (`goalresume.keep`), which the loop's end would cancel."""
-    async def ended(*args, **kwargs):
-        outcome = await settled(*args, **kwargs)
-        await asyncio.gather(*list(goalresume._TASKS.values()))
-        return outcome
-    for module in modules:
-        monkeypatch.setattr(module, "settled", ended)
 
 
 class PiEditor:
