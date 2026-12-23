@@ -39,6 +39,7 @@ import { openDb } from "../../../src/core/store/db";
 import { SettingsStore } from "../../../src/core/store/settings";
 import { decodeEvent } from "../../../src/core/wire/events";
 import type { Hold } from "../../../src/core/wire/events";
+import { withheldForm } from "../../../src/core/wire/item";
 import type { Asker, Item, ItemOption } from "../../../src/core/wire/item";
 import { parseJson } from "../../../src/core/wire/json";
 import { decodeCounts } from "../../../src/core/wire/sync";
@@ -1568,6 +1569,31 @@ describe("the questions a caller lists by a source of its own", () => {
     await settle();
     expect([readsOf(BRIDGE_ID), serves.view.get().map((q) => [q.id, q.screen.bar.type])]).toEqual([1, [[BRIDGE_ID, "options"]]]);
     serves.close();
+  });
+
+  // And a Positron one: the text that the session holds of it is its row's, read for the stream's rows (`GET /v1/items?ids=`), which lacks the
+  // block too and is no whole copy of it. Once it is read whole the session holds that copy, and a detail opened again asks for nothing.
+  it("aPositronPiPollIsReadWholeThoughTheSessionHoldsItsRowsText", async () => {
+    const wholeBridge = bridgeItem(WARDEN, "protected", { positron: true });
+    wholeBridge.display_digest = (await digestOfItem(wholeBridge))!;
+    const row: Item = { ...wholeBridge, context: null };
+    delete row.direct;
+    const json = (of: Item): Record<string, unknown> => JSON.parse(JSON.stringify(of)) as Record<string, unknown>;
+    await synced([chatItem(), withheldForm(row)]);
+    f.on("GET", "/v1/items", { status: 200, json: { items: [json(row)] } });
+    f.on("GET", wholeOf(BRIDGE_ID), { status: 200, json: { item: json(wholeBridge) } });
+    session.setVisible(true);
+    await settle();
+    const text = session.heldText(BRIDGE_ID);
+    expect([text?.withheld, text?.options?.length, text?.direct, readsOf(BRIDGE_ID)]).toEqual([false, 2, undefined, 0]);
+    for (const opened of ["first", "again"]) {
+      const serves = new OpenQuestions(session, { now: clock.now, timeZone: "UTC", size: () => "standard", live: () => live, still: new BottomStill(clock.now),
+        setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout, snapshotServes: true });
+      serves.refreshFrom(() => held([BRIDGE_ID]));
+      await settle();
+      expect([readsOf(BRIDGE_ID), serves.view.get().map((q) => [q.id, q.screen.bar.type])], opened).toEqual([1, [[BRIDGE_ID, "options"]]]);
+      serves.close();
+    }
   });
 
   it("aCallersSourceNeverCollapsesAPanelAndTheChatsRuleStandsAfterIt", async () => {
