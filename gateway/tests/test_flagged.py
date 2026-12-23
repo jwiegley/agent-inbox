@@ -548,3 +548,44 @@ def test_a_flag_outlives_a_restart_and_a_message_typed_meanwhile_still_clears_it
     reader.round()
     judged(ctx)
     assert reader.session.id not in session_flags(ctx.db) and cleared_by(ctx) == ["typed"]
+
+
+def test_a_question_that_auto_approve_takes_waits_under_the_flag_and_is_taken_at_the_round_after_it_clears(tmp_path):
+    # He types at the terminal, the flag clears, and nothing else of the session changes: the item's snapshot is then
+    # the same as the one stored, and the engine's next round takes it all the same, both boxes on.
+    import dataclasses
+    from agent_inbox import settings
+    from agent_inbox.engine import Engine
+    from agent_inbox.readers import claudenative
+    from tests.fakes import FakeSources
+    from tests.helpers import make_ctx
+    from tests.test_auto_approve import PLAN, tick
+    from tests.test_claude_answer import ID, NAME, Dialog, Reader
+    from tests.test_claudenative import BASE, CLAUDE_ID, SID, lines
+    from tests.test_native_answer import Catalog
+    ctx = make_ctx(tmp_path / "state")
+    pane = Dialog(tmp_path / "claude", question=PLAN)
+    session = dataclasses.replace(BASE, id=SID, tool="claude", title="claude-work", group="Personal",
+                                  status="waiting", tmux_session=NAME, claude_session_id=CLAUDE_ID,
+                                  transcript_path=str(pane.path))
+    ctx.catalog, ctx.pinative = Catalog(session), Reader(tmp_path / "claude")
+    ctx.run_text, ctx.run = pane.local, pane.remote
+    ctx.sources = FakeSources(now=CTX_NOW, sessions={SID: session}, hosts=ctx.catalog.hosts(), stewards={})
+    ctx.engine = Engine(ctx, ctx.sources)
+    ctx.holds.attach(ctx.engine)
+    ctx.pinative.now = {SID: (claudenative.judge(lines(*pane.entries), whole=True), CTX_NOW)}
+    settings.set_auto_approve(ctx.db, True, "7c1e2b9a40d3", ctx.clock.now())
+    settings.set_auto_approve_protected(ctx.db, True, "7c1e2b9a40d3", ctx.clock.now())
+    flags.flag(ctx, SID, at=ctx.clock.now(), by="7c1e2b9a40d3", host="hera", now=ctx.clock.now())
+    for _ in range(3):
+        tick(ctx)
+        item = get_item(ctx.db, ID)
+        assert (item["state"], item["stream"], item["asker"]["flagged"]) == ("open", "blocking", True)
+        assert pane.keys == []                                           # under the flag Auto-approve takes nothing
+    ctx.fleet = None                                                     # no Fleet over this scripted catalog
+    flags.clear(ctx, SID, "typed", ctx.clock.now())
+    stored = get_item(ctx.db, ID)
+    assert (stored["state"], "flagged" in stored["asker"]) == ("open", False)
+    tick(ctx)
+    item = get_item(ctx.db, ID)
+    assert (item["state"], item["answer"]["by"]) == ("answered", "policy") and pane.keys == ["Down", "Up", "Enter"]
