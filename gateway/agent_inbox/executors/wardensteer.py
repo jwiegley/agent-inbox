@@ -14,8 +14,7 @@ sent:
 2. **The session's own record is read afresh** (`executors.native.read_now`), never from what the background
    reader keeps. The hold must stand there still, the same one by its id: a record that shows it no more, the
    user having answered at the terminal or the session having gone on, ends the answer as `changed`, the item
-   `Answered at the terminal`; a record that cannot be read sends nothing, and one whose goal went on after the
-   question, `working`, sends nothing yet.
+   `Answered at the terminal`; a record that cannot be read sends nothing.
 3. **The hold is the question that the item shows**, as its shaper shapes it now, its ask, its command, its
    context and its options word for word: he approved what he read.
 4. **The message is one that may be typed**: what the option that he chose says it sends, which must be the
@@ -25,8 +24,7 @@ sent:
 5. **The audit's `calling` record** is written, as before any key of a native answer.
 
 Then the direct route sends the message once, by its own rules, and its own guards refuse it with nothing typed
-while a question of its own is open, or another writer stands before it. (That the session works, by its listing or by
-Pi's editor, refuses it not: the record has just said that the turn is over, whose last hooks may run still; CC-235.) The message is
+while the session works, a question of its own is open, or another writer stands before it. The message is
 never sent again by this executor; an answer that was not sent is John's still, kept and tried again as any
 answer of his that could not be delivered (C8.21).
 
@@ -100,8 +98,6 @@ def _stands(ctx: Context, item: dict, session: Session, reading: pinative.Readin
     if reading.state != "pending" or not isinstance(asked, WardenHeld) \
             or native_id(session.id, asked.call_id) != item["id"]:
         return _GONE_CODE
-    if reading.ended is None:  # the session's goal went on after the question (CC-235)
-        return "working"
     if not _shown(ctx, item, session, asked):
         return "changed"
     if answer.get("text") is None and text != text_of(asked, int(answer["choice"])):

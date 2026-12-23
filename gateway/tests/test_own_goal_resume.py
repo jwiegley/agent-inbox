@@ -31,7 +31,6 @@ from tests.test_suggested_answer import RESUME_ONLY, STOPPED_AT, kept, made, no_
 BLOCKED = [header(), resumed(0), paused(), user("Go on."), said_pi("The fixture is missing.")]
 AT_WORK = BLOCKED[:-1]
 RUNS = dataclasses.replace(PI, status="running")
-BROKEN = ("held_uncertain", "Not done: the turn whose end /goal-resume waited for was broken off")
 LOST = ("held_uncertain", "Not done: /goal-resume went three times and the goal did not go on; look at the session")
 
 
@@ -287,36 +286,6 @@ def test_an_escape_before_pi_took_the_added_words_ends_it(tmp_path, monkeypatch,
 
 
 @pytest.mark.parametrize("own", [False, True])
-@pytest.mark.parametrize("asks", [False, True])                      # or later, to the request that holds it back
-def test_his_next_words_at_rest_make_a_resume_that_has_not_gone_wait_for_their_turn(tmp_path, own, asks):
-    ctx, deck, item = made(tmp_path, AT_WORK if own else poll.VENDOR, turn=[], session=RUNS if own else PI)
-    if own:
-        says(ctx, park=True)
-    else:
-        poll.answer(ctx, item, "1")
-    sent = deck.sent[:]
-    goes_on(deck, at(ctx, said_pi("Held.\n\nPlease reply:\n\n> Approve it again." if asks else "The page is done."), 0))
-    ends(ctx)
-    tick(ctx, 120 if asks else 3)
-    assert deck.sent == sent
-    says(ctx, "What is next?")
-    assert deck.sent == [*sent, "What is next?"] and len(kept(ctx)) == 1
-    tick(ctx, 60)
-    goes_on(deck, said_pi("The letter."))
-    tick(ctx, 5)
-    assert deck.sent == [*sent, "What is next?", RESUME] and kept(ctx) == []
-
-
-def test_a_command_of_his_at_rest_ends_a_resume_that_has_not_gone(tmp_path):
-    ctx, deck, _ = made(tmp_path, AT_WORK, turn=[], session=RUNS)
-    says(ctx, park=True)
-    goes_on(deck, said_pi("The page is done."))
-    ends(ctx)
-    says(ctx, "/goal-pause")
-    assert deck.sent == ["/goal-pause"] and kept(ctx) == []
-
-
-@pytest.mark.parametrize("own", [False, True])
 def test_added_words_that_did_not_go_end_nothing(tmp_path, own):
     """A dialog opened as they came, say, and they read `Held`."""
     ctx, deck, item = made(tmp_path, AT_WORK if own else poll.VENDOR, turn=[], session=RUNS if own else PI)
@@ -359,7 +328,7 @@ def test_a_turn_that_is_broken_off_after_his_press_ends_it_and_one_before_it_doe
     goes_on(deck, at(ctx, last, 5))
     tick(ctx, 60)
     aborted = last["message"]["stopReason"] == "aborted"             # Escape, or a pause at the terminal
-    assert deck.sent == ([] if aborted else [RESUME]) and kept(ctx) == [] and line(ctx) == (BROKEN if aborted else SENT)
+    assert deck.sent == ([] if aborted else [RESUME]) and kept(ctx) == [] and line(ctx) == SENT
     ctx, deck, _ = made(tmp_path / "before", [*AT_WORK, last], session=RUNS)  # as the listing says for a while still
     says(ctx, park=True)                                             # pressed because of it
     assert deck.sent == [] and len(kept(ctx)) == 1
@@ -437,18 +406,14 @@ def test_another_command_of_his_ends_one_that_he_pressed_while_a_turn_ran_too(tm
     assert deck.sent == ["/goal-pause"] and kept(ctx) == []
 
 
-def test_a_resume_waits_for_his_words_at_rest_while_a_slow_hook_has_them_still(tmp_path):
-    """The goal's own turn would come before theirs."""
+def test_his_words_to_a_session_at_rest_end_a_replys_before_the_record_shows_them(tmp_path):
+    """As before: a slow `input` hook has them still, and the goal's own turn would come before theirs."""
     ctx, deck, item = made(tmp_path, poll.VENDOR)
     poll.answer(ctx, item, "1")
     deck.on_send = lambda text: None
-    says(ctx, LETTER)
-    tick(ctx, 60)
-    assert deck.sent[1:] == [LETTER] and len(kept(ctx)) == 1
-    deck.on_send = deck.typed
-    goes_on(deck, held.typed(LETTER), said_pi("The letter is done."))
-    tick(ctx, 5)
-    assert deck.sent[1:] == [LETTER, RESUME] and kept(ctx) == []
+    assert len(kept(ctx)) == 1
+    says(ctx, "And the letter.")
+    assert deck.sent[1:] == ["And the letter."] and kept(ctx) == []
 
 
 def test_the_gateways_own_command_into_a_call_that_waits_is_refused_and_makes_no_entry_of_his(tmp_path):

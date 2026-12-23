@@ -24,8 +24,6 @@ from agent_inbox.store import get_item
 from agent_inbox.vocab import NATIVE_NOT_SENT
 from tests.fakes import FakeSources
 from tests.helpers import CTX_NOW, client_for, enrol, kept_as, make_ctx, run, settled, signed
-from tests.pipanes import PiEditor
-from tests.test_goal_state import GOAL
 from tests.test_native_answer import PANE, Catalog, answer, answered, receipt, records
 from tests.test_own_way import AT_REST, IDLE_SCREEN, UNVERIFIED
 from tests.test_piasks import PI, SID, WORK
@@ -364,25 +362,12 @@ def test_an_answer_that_something_else_settled_while_it_waited_types_nothing(tmp
 
 # The direct route's own guards, and what the record then says.
 
-def test_an_answer_goes_while_the_last_hooks_of_the_turn_run(tmp_path):
-    """pi-warden's judge, say, all of whose time the editor says that Pi works, and maybe the listing: Pi takes words
-    then, and the record, read under the lock, says that the turn is over."""
-    for seen_by, status in (("listing", "running"), ("editor", "waiting")):
-        ctx, deck, item = made(tmp_path / seen_by, session=dataclasses.replace(PI, status=status))
-        if seen_by == "editor":
-            ctx.run_text = PiEditor(PANE, working=True).local
-        answer(ctx, item, "1")
-        assert deck.sent == [APPROVE] and receipt(ctx)["state"] == "recorded"
-
-
-@pytest.mark.parametrize("status", ["running", "waiting"])
-def test_a_session_whose_goal_went_on_after_the_hold_takes_no_message_and_the_answer_is_kept(tmp_path, status):
-    ctx, deck, item = made(tmp_path, session=dataclasses.replace(PI, status=status))
-    deck.entries.append({"type": "custom_message", "customType": "pi-goal-event", "id": "ev000001", "content": "Go on.",
-                         "timestamp": deck.entries[-1]["timestamp"], "details": {"goalId": GOAL, "status": "active"}})
-    deck.save()
+def test_a_session_at_work_takes_no_message_and_the_answer_is_kept(tmp_path):
+    ctx, deck, item = made(tmp_path, session=dataclasses.replace(PI, status="running"))
     answer(ctx, item, "1")
     stopped(ctx, deck, "working")
+    assert [(one["status"], one.get("reason"), one.get("digits")) for one in records(ctx)] == [
+        ("calling", None, None), ("not_sent", "working", 0)]
     assert NATIVE_NOT_SENT["working"] == "Not sent: the session is working"
 
 
