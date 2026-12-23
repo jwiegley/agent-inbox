@@ -356,10 +356,8 @@ OWN_CONFIRM_READS_MOST = 12
 OWN_REMOTE_POLL_S = 30.0
 OWN_IDLE_LOOKS = 3  # the looks in which a Pi session's idle dialog is looked for after a send, and how far apart
 OWN_IDLE_EVERY_S = 0.5
-# Words of John's entered into a Pi session's work (CC-235) were not taken once so many messages of the assistant's in a
-# row passed them over, or the record gained nothing for so long (`_own_poll`)
-PASSED_MOST = 2
-QUEUED_MOST_S = 6 * 3600.0
+PASSED_MOST = 2  # the assistant's messages in a row that pass over words entered into its work, till they are held
+QUEUED_MOST_S = 6 * 3600.0  # ... and how long the record may gain nothing while they wait (CC-235)
 _TAG = re.compile(r"\s+#[a-z]+\Z", re.IGNORECASE)  # what pi-smart-router takes off the end of a line
 _RECORDED = ("pi", "claude")  # the tools whose sessions keep a record that the gateway reads (`executors.native`)
 # C11.1's line for a write paused on the conductor path, as C11.4's lines print theirs, without a closing period.
@@ -623,16 +621,11 @@ async def _own_way(ctx: Context, send_id: str, attempt: _Send, text: str, flight
     (`_idle_enter`), unless gateway.toml's `pi_idle_send` is `hold`; the record is then read as above.
 
     **Into a Pi session's work** (CC-235). John's own words, a message or its Send again that is no command, go into
-    a Pi session that works by the gateway's own hand (`_into_editor`), in the place of agent-deck, which looks at no
-    editor and waits for no dialog. It works where the listing says `running`, where its record shows a call with no
-    result, and where Pi's own editor says so. Pi queues the words and takes them at the end of the step at work:
-    the message is `Queued; the session is working` until the record shows them, or shows that they were not taken
-    (`_own_poll`). They are refused, `working`, where the record shows a question or a call that it could not read, or
-    cannot be read on from its end, since they might then be lost to sight. At rest they go so only where the editor
-    holds text already: these very words are entered as they stand, and any other refuses them.
-
-    His own `/goal-resume` into the work, its goal paused or blocked, types nothing: it is kept, his message `sent`,
-    and goes once that turn is over (`executors.goalresume`)."""
+    a session at work, by its listing, its record or Pi's own editor, by the gateway's hand (`_into_editor`): Pi queues
+    them, and the record tells of them from there on (`_own_poll`). Not where the record shows a question, or cannot
+    be read on from its end, since they might be lost to sight. At rest they go so only where the editor holds these
+    very words already. His own `/goal-resume` at work types nothing: it is kept, his message `sent`, and goes once
+    the turn is over (`executors.goalresume`)."""
     from agent_inbox.executors import goalresume, native  # of which the first builds on this module
     # The one rule by which the session's chat says so beforehand (`asking`, `under_question`; CC-170)
     if asking(None if ctx.pinative is None else ctx.pinative.readings(), current.id) is True:
@@ -766,21 +759,16 @@ def _pi_terminal(ctx: Context, session: Session) -> "Terminal | None":
 
 async def _into_editor(ctx: Context, terminal: "Terminal", text: str, flight: _Flight) -> tuple[str, str | None]:
     """`text`, words of John's, put into Pi's own editor and entered, once (CC-235), and what came of it, as
-    `_outcome` says it. Each look is one command, the pane and its cursor together, and the editor is read only where
-    the cursor stands in it, at the end of its text: a dialog that takes the keys has it (`native.pi_composer`).
+    `_outcome` says it: `queued` where the editor said that Pi works; at rest it begins a turn, and is `uncertain`
+    until the record shows it, as a text of agent-deck's is.
 
-    1. The editor must take the keys and hold nothing, or the very text, as an earlier try or an abort may have left it
-       there: that is entered as it stands. A look may fall into a frame that Pi is still drawing, so that three are
-       made. A dialog, a menu or any other text refuses the write, `menu`; a pane that cannot be looked at, `working`.
-    2. The text is pasted whole and looked for: the editor must hold exactly it. While it is empty still Pi has not
-       read the paste, held up at the disk, and it is looked at for six seconds; else LOOKS_MOST times. A text not seen
-       so is `uncertain`, and never typed again.
-    3. Enter goes in one command with the last question, whether the cursor stands where that look saw it
-       (`Terminal.enter`), so that a dialog drawn meanwhile takes none. One whose answer was lost has gone all the same
-       where the next look finds the editor empty.
-
-    Entered while Pi works, as its editor says, the text is `queued`, and the record tells the rest (`_own_poll`). At
-    rest it begins a turn, and is looked for as a text of agent-deck's that is `uncertain`."""
+    1. The editor must take the keys (`native.pi_composer`) and hold nothing, or the very text, which is entered as it
+       stands. A dialog, a menu or any other text refuses the write, `menu`, but only by the third look, since one may
+       fall into a frame that Pi is still drawing; a pane that cannot be looked at, `working`.
+    2. The text is pasted whole, and must be seen whole. While the editor is empty still, Pi, held up at the disk, has
+       not read the paste, and is waited for up to six seconds. A text not seen so is never typed again.
+    3. Enter goes only while the cursor stands where that look saw it (`Terminal.enter`), so that a dialog drawn since
+       takes none. One whose answer was lost has gone all the same where the next look finds the editor empty."""
     from agent_inbox.executors import native, pibox  # the executor of a session's own question
     line = pibox.pasted(text)
     for look in range(3):
@@ -817,9 +805,8 @@ async def _into_editor(ctx: Context, terminal: "Terminal", text: str, flight: _F
 
 
 async def _behind_the_same(ctx: Context, session: Session, text: str, stood: dict) -> dict:
-    """`stood`, the state of a send of `text` into a Pi session, where Pi holds the same words of John's queued from
-    before: their prompts come first, and this one's is the next after them. How many those are is read here, since
-    one may have been taken since its last poll."""
+    """`stood`, the state of a send of `text` into a Pi session, told of the same words of John's that Pi holds queued
+    from before: their prompts come first. How many is read here, since one may have been taken since its last poll."""
     for one in ctx.db.execute("SELECT prompt, baseline FROM conductor_sends WHERE session_id = ? AND state = 'sent' "
                               "ORDER BY rowid", (session.id,)).fetchall():
         before = _state_of(one)
@@ -860,9 +847,7 @@ _AFTER = "after"  # the key of an own way's baseline state that holds the record
 # And of the place where the record ended at the send, `{"file", "at"}`, which each poll moves on to where it has
 # read (CC-158; `readers.forward`); and of what the polls have made of the reply so far (`Reply.kept`).
 _FROM, _REPLY = "from", "reply"
-# And of a text entered into a Pi session's work: when the record last gained a line while it waited there, which is
-# when it was taken once the record shows it (CC-235; `_own_poll`)
-_INTO = "into"
+_INTO = "into"  # and of words entered into work, when the record last gained a line up to and with them (CC-235)
 # The most of the session's words that a baseline carries between two polls, in bytes of UTF-8, the newest kept:
 # the reply's own stored form, a chat's message, has no bound, so this is the coordinator's (2026-12-06). They are
 # carried only while the row is `sent`, and leave the baseline when it settles, whatever its end (`_wordless`):
@@ -1011,13 +996,11 @@ class Reply:
     at all, a Positron session's (C1.6): none is read from the record and none that was kept is taken up, so
     none is ever carried.
 
-    **In a Pi session** (CC-235). `first`: the text went into work, and its reply is the first message of the
-    assistant's with words after it, though the turn goes on. For any other the turn's last words are, and a goal's
-    continuation event ends the turn too, once something was said: what a goal then does by itself answers nobody.
-    `behind` is how many prompts of the same words come before this one's, those of earlier messages, and `passed` how
-    many messages of the assistant's in a row came while it waited to be found. `later`, given to `feed`, are the texts
-    of the gateway's later sends to the session: another prompt before the turn has said a word ends it only where
-    it is one of these, whose answer is then his; before any other, his own line at the terminal, it is read on."""
+    **In a Pi session** (CC-235) a goal's continuation event ends the turn too, once something was said. With `first`
+    the text went into work, and its reply is the first message with words after it, though the turn goes on. `behind`
+    counts the prompts of the same words that are earlier messages', and `passed` the assistant's messages in a row
+    before the prompt is found. `later`, given to `feed`, are the texts of the gateway's later sends to the session:
+    another prompt before a word was said ends the turn only where it is one of these, whose answer is then his."""
 
     def __init__(self, plain: bool = False, first: bool = False) -> None:
         self.asked, self.said, self.over, self.last, self.done = False, None, False, None, False
@@ -1140,12 +1123,11 @@ def _queued(entry: dict) -> str | None:
 
 def same_words(said: str, text: str, tool: str | None) -> bool:
     """Whether the prompt `said` of a session's own record is John's `text`: the same words, the white space at
-    their ends apart. In a Pi session its first lines are those of the text, since pi-dynamic-workflows adds lines to
-    one that names a workflow; with four spaces for a tab, as Pi writes one that was pasted, and with or without a
-    last `#high` or another tag of pi-smart-router's, which takes it off (CC-235)."""
+    their ends apart. In a Pi session its first lines are those of the text (CC-235): pi-dynamic-workflows adds lines
+    to one that names a workflow, Pi writes four spaces for a tab, and pi-smart-router takes off a last `#high`."""
     said, text = said.strip(), text.strip()
     return said == text or (tool == "pi" and any(f"{said}\n".startswith(one.replace("\t", "    ") + "\n")
-                                                 for one in (text, _TAG.sub("", text)) if one))
+                                                 for one in (text, _TAG.sub("", text))))
 
 
 def prompts_of(lines: list, tool: str | None, text: str) -> int:
@@ -1374,14 +1356,12 @@ def _state_of(row: sqlite3.Row) -> dict:
 
 
 def _waits(state: dict) -> bool:
-    """Whether words of John's that were entered into a Pi session's work are not in its record yet, by the `state` of
-    their send (`_own_way`; CC-235)."""
+    """Whether words that were entered into a Pi session's work are not in its record yet, by their send's `state`."""
     return _INTO in state and not (state.get(_REPLY) or {}).get("asked")
 
 
 def words_wait(db: sqlite3.Connection, session_id: str) -> bool:
-    """Whether words of John's stand in the session's own queue: they go before anything that the gateway would say
-    there by itself (`executors.ownsubmit`; CC-235)."""
+    """Whether words of John's stand in the session's own queue, before anything that Auto-approve would say there."""
     return any(_waits(_state_of(row)) for row in db.execute(
         "SELECT baseline FROM conductor_sends WHERE session_id = ? AND state = 'sent'", (session_id,)))
 
@@ -1394,10 +1374,9 @@ def _listed_at_rest(ctx: Context, session: Session, since: float) -> bool:
 
 
 async def _rests(ctx: Context, session: Session, since: float) -> bool:
-    """Whether a Pi session takes nothing more of what it has queued (CC-235): it rests by a listing got after `since`,
-    by its editor, which does not say that Pi works, and by its record, read now, which shows no call with no result,
-    over which a dialog may stand; or it has ended, by that listing and with no pane to be seen, in such a call. A
-    record that is not read says nothing."""
+    """Whether a Pi session takes nothing more of what it has queued (CC-235): at rest by a listing got after `since`,
+    by its editor, and by its record, read now, which shows no call with no result, over which a dialog may stand; or
+    ended in such a call, by that listing and with no pane to be seen. A record that is not read says nothing."""
     if not _listed_at_rest(ctx, session, since):
         return False
     from agent_inbox.executors.native import pi_composer, unseen  # the executor of a session's own question
@@ -1441,13 +1420,11 @@ async def _own_poll(ctx: Context, row: sqlite3.Row) -> dict:
     poll is pending. Another error after the first is seen anew. A session of a tool whose record the gateway
     does not read gives no such outcome: `session output` says nothing of an error.
 
-    **Words that went into a Pi session's work** (`_INTO`; CC-235) are looked for in its record first, and answered by
-    the first thing said after them (`Reply`). They were not taken, `untaken`, where PASSED_MOST messages of the
-    assistant's in a row passed them over; where the record gains nothing and the session rests, by a listing got
-    OWN_CONFIRM_S after its last line or later (`_rests`); and where the record holds them and then the turn ended
-    with nothing said, the session at rest: a stop, a restart or a `/compact` writes the queue into the record and
-    breaks that turn off. Any message of a Pi session that a later one of the gateway's followed before a word was said
-    is `followed`: its answer is that one's."""
+    **Words that went into a Pi session's work** (`_INTO`; CC-235) were not taken, `untaken`, where PASSED_MOST messages
+    of the assistant's in a row passed them over; where the record gains nothing and the session rests, by a listing
+    got OWN_CONFIRM_S after its last line or later (`_rests`); and where the turn that took them ended with nothing
+    said, as a stop, a restart or a `/compact` ends it. A message of a Pi session that a later one of the gateway's
+    followed before a word was said is `followed`: its answer is that one's."""
     baseline = json.loads(row["baseline"])
     state = baseline["state"]
     session = None if ctx.catalog is None else ctx.catalog.session(row["session_id"])
@@ -1470,6 +1447,8 @@ async def _own_poll(ctx: Context, row: sqlite3.Row) -> dict:
         if got is not None:
             reply = Reply.of(state.get(_REPLY), plain, into)
             await asyncio.to_thread(reply.feed, got.lines, session.tool, row["prompt"], later)
+            if "seen" not in state:  # the first poll: what the assistant wrote before the Enter passed nothing over
+                reply.passed = 0
             state = {**state, _FROM: forward.place(got), _REPLY: reply.kept(),
                      **({_INTO: ctx.clock.now()} if waits and got.lines else {})}
             found = reply.found()
@@ -2762,8 +2741,8 @@ def _poll_due(ctx: Context, row: sqlite3.Row) -> bool:
     failed its last poll less than POLL_RETRY_S before (`_POLL_FAILED`); a row held for want of a reply, LATE_POLL_S
     after its last poll (`_LATE_POLLED`); and a row of the gateway's own way to a remote's session, whose poll is
     a command over ssh, OWN_REMOTE_POLL_S after its last (`_OWN_POLLED`). None of them while it waits for its
-    host's first listing after a start (`_awaits_listing`; CC-194), nor one whose words wait in a session's queue while
-    that session's host is away, since the round would wait for its ssh for as long as that is so (CC-235)."""
+    host's first listing after a start (`_awaits_listing`; CC-194), nor one whose words are queued in a session while
+    its host is away, for whose ssh every round would wait (CC-235)."""
     if _awaits_listing(ctx, row):
         return False
     session = None if ctx.catalog is None else ctx.catalog.session(row["session_id"])
@@ -2826,10 +2805,9 @@ async def _match(ctx: Context, row: sqlite3.Row, result: dict, now: float) -> in
     copy held, or that answered out of form, ends it at once. A poll of the gateway's own way that found the turn
     ended in an error (`_own_poll`'s `errored`; CC-212) ends the row `held` too, at once (`_turn_erred`).
 
-    Words that went into a Pi session's work (CC-235) have their hour from when they were taken, John's message then
-    `Sent; no reply matched yet`. Not taken, by the poll or since the record gained nothing for QUEUED_MOST_S, the
-    row ends `held` for good, his message `Held: input may have landed; check the session`; and one whose answer is a
-    later message's (`followed`) is `replied`, with no line."""
+    Words that went into a Pi session's work (CC-235) have their hour from when they were taken. Not taken, by the
+    poll or since the record gained nothing for QUEUED_MOST_S, they are held for good, as input that may have landed;
+    and a message whose answer is a later one's (`followed`) is `replied`, with no line."""
     if row["state"] == "held":
         return await _late(ctx, row, result, now)
     baseline = json.loads(row["baseline"])
@@ -3174,10 +3152,8 @@ def _unmatched(ctx: Context, row: sqlite3.Row, now: float, *, baseline: dict | N
     the words that its polls carried either, unless it is one polled again whose turn has an error for its newest
     message, not yet taken for its end: those words stay, and they alone (`_carried`).
     A row whose turn ended in an error ends so too, with `line`, the line that says it, in that line's place, and
-    what the log says of it besides in `logged` (`_match`; CC-212). So does one with another delivery `state` for
-    John's message (CC-235): `held_uncertain`, for words that a Pi session did not take, which brings the chat back,
-    one that he put away meanwhile among them; and `replied`, which is the row's state then too, for a message whose
-    answer is a later one's."""
+    what the log says of it besides in `logged` (`_match`; CC-212). So does one with another delivery `state` (CC-235):
+    `held_uncertain`, which brings back a chat that he had put away too, and `replied`, the row's own state then."""
     log_event(event, send=row["send_id"], **logged)
     with txn(ctx.db):
         if not _still_sent(ctx.db, row["send_id"]):

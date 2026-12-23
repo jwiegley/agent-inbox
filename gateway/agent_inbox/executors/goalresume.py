@@ -220,8 +220,8 @@ def judged(entry: dict, session: Session, read: tuple[pinative.Reading | None, f
     # (a turn that ends by asking for the very command that is to go holds nothing back; CC-244)
     asks = reading.state != "none" and getattr(reading.asked, "replies", None) != (RESUME,)
     if "since" in entry:  # his own
-        if reading.event not in (None, entry["since"]) or (reading.aborted and reading.stopped > entry["at"]):
-            return GOES  # proved, or he broke the turn off since
+        if reading.event not in (None, entry["since"]) or (reading.aborted or 0.0) > entry["at"]:
+            return GOES  # proved, or he broke the turn off since, or the agent stopped the goal anew
         if _in_turn(entry):
             if asks:
                 return WAITS
@@ -236,7 +236,8 @@ def judged(entry: dict, session: Session, read: tuple[pinative.Reading | None, f
             return WAITS  # read before the reply was
         if reading.event not in (None, entry["event"]):
             return GOES  # it went on since, and was stopped anew
-        if seen is not None and (reading.aborted or (reading.said is not None and not after)):
+        broken = reading.aborted is not None and reading.aborted == reading.stopped  # by the newest message
+        if seen is not None and (broken or (reading.said is not None and not after)):
             return GOES  # he broke the turn off, or wrote something else
         after = after or (reading.said is None and seen is not None)
         if asks or (reading.said is None and not after):

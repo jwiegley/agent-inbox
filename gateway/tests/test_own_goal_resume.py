@@ -16,7 +16,7 @@ from agent_inbox.executors.discussion import app_event, stored_message, turn_key
 from agent_inbox.receipts import HA_DEVICE
 from agent_inbox.shape.piask import native_id
 from agent_inbox.store import get_item, open_items
-from agent_inbox.suggested import REPLY_CALL, RESUME
+from agent_inbox.suggested import REPLY_CALL, RESUME, SEND_OP
 from tests import test_suggested_answer as poll
 from tests import test_warden_answer as held
 from tests import test_warden_reading as hold
@@ -223,7 +223,7 @@ def test_a_turn_that_is_broken_off_after_his_press_ends_it_and_one_before_it_doe
     ctx, deck, _ = made(tmp_path, AT_WORK, session=RUNS)
     says(ctx, park=True)
     ends(ctx)
-    goes_on(deck, at(ctx, last, 5))
+    goes_on(deck, at(ctx, last, 5), at(ctx, held.typed("Leave that."), 6), at(ctx, said_pi("Left."), 7))
     tick(ctx, 60)
     assert deck.sent == [] and kept(ctx) == [] and line(ctx) == SENT
     ctx, deck, _ = made(tmp_path / "before", [*AT_WORK, last], taken=False)
@@ -285,6 +285,33 @@ def test_another_command_of_his_through_the_inbox_ends_it(tmp_path):
     says(ctx, "/goal-pause")
     tick(ctx, 31)
     assert deck.sent == [RESUME, "/goal-pause"] and kept(ctx) == []
+
+
+def test_another_command_of_his_ends_one_that_he_pressed_while_a_turn_ran_too(tmp_path):
+    ctx, deck, _ = made(tmp_path, AT_WORK, session=RUNS)
+    deck.on_send = lambda text: None
+    says(ctx, park=True)
+    ends(ctx)
+    goes_on(deck, at(ctx, said_pi("Done."), 0))
+    says(ctx, "/goal-pause")                                         # within the ten seconds after the turn's end
+    tick(ctx, 60)
+    assert deck.sent == ["/goal-pause"] and kept(ctx) == []
+
+
+def test_his_words_through_the_inbox_end_a_replys_before_the_record_shows_them(tmp_path):
+    """A slow `input` hook has them still, and the goal's own turn would come before theirs."""
+    ctx, deck, item = made(tmp_path, poll.VENDOR)
+    poll.answer(ctx, item, "1")
+    deck.on_send = lambda text: None
+    assert len(kept(ctx)) == 1
+    says(ctx, "And the letter.")
+    assert deck.sent[1:] == ["And the letter."] and kept(ctx) == []
+
+
+def test_the_gateways_own_command_into_a_call_that_waits_is_refused_and_makes_no_entry_of_his(tmp_path):
+    ctx, deck, _ = made(tmp_path, [*AT_WORK, hold.calls(hold.call("b1"))])
+    got = run(conductor.send(ctx, PI, RESUME, chat_id=f"chat:{SID}", op=SEND_OP))
+    assert (got["state"], got["code"]) == ("refused", "working") and deck.sent == [] and kept(ctx) == []
 
 
 def test_three_tries_are_judged_only_by_a_reading_made_since_the_last(tmp_path):

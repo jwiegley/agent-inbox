@@ -272,9 +272,8 @@ class Reading:
     # blocked, the user having broken it off, or an error or its length, None for any other.
     said_id: str | None = dataclasses.field(default=None, compare=False)
     stopped: float | None = dataclasses.field(default=None, compare=False)
-    # And whether the newest message is of a turn that the user broke off, or is the agent's own stop of a goal that was
-    # at work (STOPS): either way the goal's work ended there anew.
-    aborted: bool = dataclasses.field(default=False, compare=False)
+    # And when a turn was last broken off by the user, or a goal at work last stopped by the agent itself (STOPS).
+    aborted: float | None = dataclasses.field(default=None, compare=False)
 
 
 NONE = Reading("none")
@@ -452,19 +451,19 @@ class _Last:
         self.event: str | None = None
         self.said_id: str | None = None
         self.stopped: float | None = None
-        self.aborted = False
+        self.aborted: float | None = None
 
     def note(self, entry: dict | None) -> None:
         message = entry.get("message") if entry is not None and entry.get("type") == "message" else None
         if entry is None:
             self.said = self.said_id = self.ended = self.stopped = None
-            self.aborted = False
         elif isinstance(message, dict) and message.get("role") in ("user", "assistant", "toolResult"):
             end = message.get("stopReason") if message.get("role") == "assistant" else None
             at = zoned_seconds(entry.get("timestamp")) or 0.0  # no time: long ago
             said, tool = wardenheld._text(message.get("content")) or "", message.get("toolName")
             self.ended = at if end == "stop" else None
-            self.aborted = end == "aborted" or (tool == "update_goal" and said.startswith(STOPS))
+            if end == "aborted" or (tool == "update_goal" and said.startswith(STOPS)):
+                self.aborted = at
             goal = (message["details"].get("goal") if isinstance(message.get("details"), dict) else None) or {}
             over = end in ("aborted", "error", "length") or (
                 tool == "update_goal" and isinstance(goal, dict) and goal.get("status") in suggested.RESUMABLE)

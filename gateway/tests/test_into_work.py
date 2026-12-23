@@ -312,7 +312,8 @@ def test_a_dialog_that_opens_before_the_text_takes_no_enter_and_the_text_is_neve
     work.pane.before = lambda name: name == "paste" and setattr(work.pane, "dialog", DIALOG)
     assert work.john() == ("held_uncertain", HELD)
     assert work.pane.entered == [] and work.pane.did[:2] == ["look", "paste"]
-    assert set(work.pane.did[2:]) == {"look"} and work.chat() == ("open", True, "john") and sends(work.ctx) == []
+    assert work.pane.did[2:] == ["look"] * (native.LOOKS_MOST + 3)   # the last three for pi-idle-check's dialog
+    assert work.chat() == ("open", True, "john") and sends(work.ctx) == []
 
 
 @pytest.mark.parametrize("change", [dict(dialog=DIALOG), dict(mode="1 0")])
@@ -374,6 +375,7 @@ def test_an_enter_whose_answer_was_lost_went_where_the_editor_is_empty_after_it(
 def test_words_that_the_agents_next_messages_pass_over_are_held_and_the_chat_he_had_put_away_comes_back(tmp_path):
     work = queued(tmp_path, park=True)
     assert work.chat()[1] is False
+    work.tick()
     work.gain(ran("c1"), calls(call("c2")))
     work.tick()
     assert work.said() == ("sent", QUEUED)                           # one that was already on its way
@@ -381,13 +383,29 @@ def test_words_that_the_agents_next_messages_pass_over_are_held_and_the_chat_he_
     work.tick()
     assert work.said() == ("held_uncertain", HELD) and work.chat() == ("open", True, "john")
     assert work.pane.entered == [WORDS]                              # and nothing is typed again
+    (back,) = work.ctx.db.execute("SELECT json_extract(payload, '$.park_back') FROM answers WHERE op = 'message'")
+    assert back[0] == 1                                              # so that no rule of the tick takes it away again
+
+
+def test_quick_steps_that_ended_before_the_enter_passed_nothing_over(tmp_path):
+    """The record is read on from before the paste, seconds before the Enter on another host."""
+    work = Work(tmp_path, ASKED, calls(call("c1")))
+    quick = [ran("c1"), calls(call("c2")), ran("c2"), calls(call("c3")), ran("c3"), calls(call("c4"))]
+    work.pane.before = lambda name: name == "enter" and work.gain(*quick)
+    assert work.john() == ("sent", QUEUED)
+    for n in (4, 5):
+        work.tick()
+        assert work.said() == ("sent", QUEUED), n
+        work.gain(ran(f"c{n}"), calls(call(f"c{n + 1}")))
+    work.tick()
+    assert work.said() == ("held_uncertain", HELD)
 
 
 def test_held_words_are_held_for_good(tmp_path):
     """No later prompt is theirs, not even these very words: he has been told, and what he enters himself he sees."""
     work = queued(tmp_path)
-    work.gain(ran("c1"), calls(call("c2")), ran("c2"), says("Done."))
-    work.tick()
+    work.gain(ran("c1"), says("Done."))
+    work.rests()
     assert work.said() == ("held_uncertain", HELD)
     work.gain(user(WORDS), says("Both pages are in order."))
     for _ in range(5):
@@ -413,6 +431,7 @@ def test_what_a_long_turn_wrote_between_two_readings_is_read_whole(tmp_path, far
                                ("not", [], "held_uncertain")):
         work = Work(tmp_path / name, ASKED, calls(call("c1")), far=far)
         work.john()
+        work.tick(10, status="running")
         work.gain(ran("c1"), *taken, *long, says("Done."))
         for _ in range(8):
             work.tick(10, status="running")
@@ -469,6 +488,24 @@ def test_words_that_a_stop_a_restart_or_a_compaction_writes_into_the_record_were
     assert work.said() == ("held_uncertain", HELD) and work.chat() == ("open", True, "john") and work.agent() == []
 
 
+@pytest.mark.parametrize("last", [[ABORTED], [says("")]])
+def test_a_message_at_rest_whose_turn_says_nothing_waits_out_its_hour_as_before(tmp_path, last):
+    work = Work(tmp_path, ASKED, says("Done."), status="waiting", working=False)
+    typing(work.ctx, work.record, UNVERIFIED, *work.entries, user(WORDS))
+    work.ctx.run_text = work.pane.local
+    assert work.john(park=True) == ("sent", TAKEN)
+    work.entries.append(user(WORDS))
+    work.gain(*last)
+    work.rests()
+    assert work.said() == ("sent", TAKEN)
+    work.tick(3600)
+    assert work.said() == ("held_no_reply", "Held: no reply yet; check the session") and work.chat()[1] is False
+    work.gain(user("And how is the title?"), says("It is fine."))    # his own line there, and not the answer
+    work.tick(400)
+    work.tick(400)
+    assert work.agent() == []
+
+
 def test_a_session_that_goes_on_after_a_restart_answers_them(tmp_path):
     work = queued(tmp_path)
     work.gain(ran("c1", text="Command aborted"), user(WORDS), ABORTED)
@@ -486,8 +523,9 @@ def test_a_session_that_ended_in_the_middle_of_a_call_did_not_take_them(tmp_path
         work.tick(15, status="error")
         assert work.said() == ("sent", QUEUED)
     work.pane.fail.add("look")
-    work.tick(15, status="running")
-    assert work.said() == ("sent", QUEUED)
+    for status in ("running", "waiting"):                            # a pane that cannot be seen says nothing alone
+        work.tick(15, status=status)
+        assert work.said() == ("sent", QUEUED)
     work.tick(15, status="stopped")
     assert work.said() == ("held_uncertain", HELD)
     work = queued(tmp_path / "gone", park=True)
@@ -529,7 +567,8 @@ def test_an_error_that_pi_tries_again_holds_nothing_and_the_words_come_with_the_
     work.gain(ran("c1"), FAILED)
     work.tick()
     assert work.said() == ("sent", QUEUED)
-    work.gain(user(WORDS), FAILED, says("Back again."))
+    half = entry({**FAILED["message"], "content": [{"type": "text", "text": "Both pages a"}]})
+    work.gain(user(WORDS), half, says("Back again."))                # what the failed request had said is no answer
     assert work.tick() == 1 and work.agent() == ["Back again."]
 
 
@@ -538,6 +577,7 @@ def test_words_taken_after_more_than_an_hour_have_their_own_hour_for_the_reply(t
     work.tick(4000)
     work.gain(ran("c1"), user(WORDS), calls(call("c2")))
     work.tick()
+    work.gain(ran("c2"), calls(call("c2")))
     work.tick(3500)
     assert work.said() == ("sent", TAKEN)
     work.tick(200)
@@ -564,6 +604,7 @@ def test_two_messages_that_pi_takes_together_have_one_answer_and_their_chat_come
                                             work.ctx.cfg.tz), work.ctx.clock.now(), work.ctx.tag_key)
     assert work.said() == work.said("And the third.") == ("replied", None)
     assert work.agent() == ["All three are in order."] and work.chat() == ("open", True, "john")
+    assert [row["state"] for row in work.ctx.db.execute("SELECT state FROM conductor_sends")] == ["replied"] * 2
 
 
 @pytest.mark.parametrize("texts", [("Go on.", "Go on."), ("Go on.\nAnd check page two.", "Go on.")])
@@ -587,14 +628,42 @@ def test_the_same_words_sent_twice_are_each_their_own_prompts(tmp_path, texts, a
     assert work.agent() == (["Going on."] if apart or read else []) + ["All of it is done."]
 
 
+def test_the_first_ones_prompt_that_comes_while_the_second_of_the_same_words_is_sent_is_the_first_ones(tmp_path):
+    work = queued(tmp_path, ASKED, status="waiting", text="Go on.")
+    looks = work.pane.did.count("look")                              # the record's end is read, and then the pane
+    work.pane.before = lambda name: work.pane.did.count("look") == looks + 1 and len(work.entries) == 1 and work.gain(
+        user("Go on."), calls(call("c1")))
+    assert work.john("Go on.") == ("sent", QUEUED)
+    work.gain(ran("c1"), says("One is done."), user("Go on."), says("Both are done."))
+    for _ in range(3):
+        work.tick()
+    assert work.his("Go on.") == [("replied", None)] * 2 and work.agent() == ["One is done.", "Both are done."]
+
+
+def test_a_message_that_is_on_its_way_still_is_a_later_one(tmp_path, monkeypatch):
+    monkeypatch.setattr(conductor, "settle_cut_off", lambda ctx, now: None)  # as one whose send still runs is let be
+    work = queued(tmp_path)
+    values = {**dict(work.row()), "send_id": str(uuid.uuid4()), "state": "sending", "prompt": "And the third.",
+              "message_id": None}
+    work.ctx.db.execute(f"INSERT INTO conductor_sends ({', '.join(values)}) VALUES ({', '.join('?' * len(values))})",
+                        tuple(values.values()))
+    work.gain(ran("c1"), user(WORDS), user("And the third."), says("All three are in order."))
+    work.tick()
+    assert work.said() == ("replied", None) and work.agent() == []
+
+
 def test_a_line_typed_at_the_terminal_right_after_his_words_leaves_them_their_answer(tmp_path):
-    for n, more in enumerate(([], [user("And quickly.")])):
-        work = queued(tmp_path / str(n), park=True)
+    for n, more in enumerate(([], [user("Go on.")])):                # the words of an earlier message of his among them
+        work = Work(tmp_path / str(n), ASKED, says("Done."), user("Go on."), calls(call("c1")))
+        assert work.john("Go on.", park=True) == ("sent", QUEUED)
+        work.gain(ran("c1"), user("Go on."), goes_on("Going on.", "c1"))
+        assert work.tick() == 1 and work.john(park=True) == ("sent", QUEUED)
         work.gain(ran("c1"), user(WORDS), user("Look at the title too."), *more)
         work.tick()
         assert work.said() == ("sent", TAKEN)
         work.gain(says("Both pages are in order. Shall I commit?"))
-        assert work.tick() == 1 and work.agent() == ["Both pages are in order. Shall I commit?"] and work.chat()[1]
+        assert work.tick() == 1 and work.chat()[1]
+        assert work.agent()[1:] == ["Both pages are in order. Shall I commit?"]
 
 
 def test_a_second_message_that_comes_between_an_error_and_pis_next_try_tells_the_first_of_no_error(tmp_path):
@@ -621,6 +690,13 @@ def test_the_answer_of_a_message_at_rest_is_its_turns_end_and_not_what_its_goal_
     work.gain(goes_on("Let me look.", "c1"), ran("c1"))
     assert work.tick() == 0
     work.gain(says("Both pages are in order."), RESUMED, calls(call("c3")), ran("c3"), says("The next step is done."))
+    assert work.tick() == 1 and work.agent() == ["Both pages are in order."]
+    work = Work(tmp_path / "wordless", ASKED, says("Done."), status="waiting", working=False)
+    typing(work.ctx, work.record, UNVERIFIED, *work.entries, user(WORDS))
+    work.ctx.run_text = work.pane.local
+    work.john()
+    work.entries.append(user(WORDS))
+    work.gain(says(""), RESUMED, says("Both pages are in order."))   # a turn that said nothing is no answer yet
     assert work.tick() == 1 and work.agent() == ["Both pages are in order."]
 
 
@@ -671,6 +747,14 @@ def test_a_host_that_is_away_costs_no_command_and_says_nothing_of_his_words(tmp_
     work.away = False
     work.tick(30)
     assert work.said() == ("replied", None) and work.agent() == ["Both pages are in order."]
+    work = queued(tmp_path / "taken", far=True)                      # once taken it is any message, with its hour
+    work.gain(ran("c1"), user(WORDS), calls(call("c2")))
+    work.tick(31)
+    assert work.said() == ("sent", TAKEN)
+    work.away = True
+    for _ in range(65):
+        work.tick(61)
+    assert work.said() == ("held_no_reply", "Held: no reply yet; check the session")
 
 
 @pytest.mark.parametrize("unread", [("tail",), ("on",), ("tail", "on")])
@@ -681,6 +765,9 @@ def test_a_record_that_could_not_be_read_says_nothing_either(tmp_path, unread):
     work.gain(ran("c1"), calls(call("c2")))
     work.tick(5)
     work.unread, work.pane.working = unread, False
+    for _ in range(3):
+        work.tick(70, status="waiting")
+        assert work.said()[1].startswith(QUEUED)
     work.gain(ran("c2"), user(WORDS), says("Both pages are in order."))
     if unread == ("on",):                                            # but the tail alone shows them too
         work.tick(70, status="waiting")
@@ -718,7 +805,7 @@ def test_a_restart_before_the_first_listing_and_the_first_round_loses_no_waiting
 def test_a_pi_sessions_prompt_is_his_text_by_its_whole_lines(tmp_path):
     for said, text in (("Fix it.\n\n---\nUse a workflow.", " Fix it. "), ("a    b\n  c", "a\tb\n  c"),
                        ("Fix it.", "Fix it. #high"), ("Fix it. #high", "Fix it. #high"), ("Fix #3", "Fix #3"),
-                       ("#high", "#high")):
+                       ("#high", "#high"), ("Fix it. #high\n\n---\nUse a workflow.", "Fix it. #high")):
         assert conductor.same_words(said, text, "pi") and prompts_of([json.dumps(user(said))], "pi", text) == 1, said
         reply = turn_of([json.dumps(one) for one in (user(said), says("Done."))], "pi", text, None).found()
         assert reply == ("Done.", True), said
