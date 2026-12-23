@@ -294,3 +294,243 @@ def test_the_sessions_own_toggle_sets_and_takes_off_its_flag_with_no_hold(tmp_pa
     assert call(ctx, "POST", f"/v1/sessions/{ARES}/flag", {"flagged": "yes"})[1]["error"]["code"] == "malformed"
     ops = [row["op"] for row in ctx.db.execute("SELECT op FROM audit WHERE op = 'session-flag'")]
     assert len(ops) >= 3
+
+
+# Clearing by itself: when HE moved the session on after the press, and by nothing else.
+
+def judged(ctx, sessions=None):
+    """One clearing step, its reads of records awaited: whether the session ARES's or the Pi reader's flag stands."""
+    import asyncio
+
+    async def go():
+        listed = getattr(ctx.sources, "sessions", None) or ctx.catalog.sessions()
+        tasks = flags.due(ctx, {}, listed if sessions is None else sessions, ctx.clock.now())
+        await asyncio.gather(*tasks)
+    run(go())
+
+
+def cleared_by(ctx):
+    return [json.loads(row["body"])["reason"] for row in ctx.db.execute(
+        "SELECT body FROM audit WHERE op = 'session-flag-cleared' ORDER BY seq")]
+
+
+def answered(ctx, item, op="answer", state="recorded", given=None, device="7c1e2b9a40d3", code=None):
+    """A row of `answers` for `item`, as a write of the app's leaves it."""
+    from agent_inbox.clock import ts
+    from agent_inbox.receipts import new_receipt
+    import uuid
+    with txn(ctx.db):
+        ctx.db.execute("INSERT INTO answers (device_id, answer_id, op, target, binding_sha256, hold_id, state, receipt, "
+                       "payload, signature, created_at) VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, NULL, ?)",
+                       (device, str(uuid.uuid4()), op, item["id"], "0" * 64, state,
+                        json.dumps(new_receipt(state, code, "x", ctx.clock.now())),
+                        json.dumps({"given_at": ts(ctx.clock.now() if given is None else given)}), ctx.clock.now()))
+
+
+def test_an_answer_or_a_message_of_his_from_the_app_clears_it_and_nothing_else_of_the_apps(tmp_path):
+    ctx, _ = ha_ctx(tmp_path)
+    item = poll(ctx)
+    for op, state, given, device, code in [
+            ("answer", "recorded", CTX_NOW - 5, "7c1e2b9a40d3", None),    # given before the press, still in its hold
+            ("answer", "refused", None, "7c1e2b9a40d3", None),            # came to nothing
+            ("answer", "held", None, "7c1e2b9a40d3", None),               # still on its way
+            ("answer", "recorded", None, "gateway", None),                # Auto-approve's
+            ("answer", "recorded", None, "7c1e2b9a40d3", "stayed"),       # Stay blocked, which types nothing
+            ("read", "recorded", None, "7c1e2b9a40d3", None)]:            # a Mark read moves nothing on
+        flag(ctx)
+        ctx.clock.t += 1
+        answered(ctx, item, op, state, given, device, code)
+        judged(ctx)
+        assert ARES in session_flags(ctx.db), (op, state, device, code)
+        flags.unflag(ctx, ARES, ctx.clock.now())
+    for op in ("answer", "message", "reply", "resend", "chat"):
+        flag(ctx)
+        ctx.clock.t += 1
+        answered(ctx, item, op)
+        judged(ctx)
+        assert ARES not in session_flags(ctx.db), op
+    assert cleared_by(ctx) == ["app"] * 5
+    assert "flagged" not in get_item(ctx.db, item["id"])["asker"]          # a row again, as it was
+
+
+def closed_there(ctx, item, code="answered_in_pane", **more):
+    from agent_inbox.lifecycle import close
+    with txn(ctx.db):
+        put_item(ctx.db, close({**get_item(ctx.db, item["id"]), **more}, "resolved_elsewhere", code, ctx.clock.now(),
+                               ctx.cfg.tz, variant=0), ctx.clock.now(), ctx.tag_key)
+
+
+def test_a_dialog_answered_at_the_terminal_clears_it_but_not_a_suggested_reply_a_hold_or_another_close(tmp_path):
+    ctx, _ = ha_ctx(tmp_path)
+    flag(ctx)
+    ctx.clock.t += 1
+    from agent_inbox.readers.wardenheld import HOLD_CALL
+    from agent_inbox.shape.wardenhold import WARDEN_RULE
+    from agent_inbox.suggested import REPLY_CALL
+    native = poll(ctx)["native"]
+    suggested = poll(ctx, item_id="page:00000000000a", native={**native, "tool_use_id": REPLY_CALL + "x"})
+    held = poll(ctx, item_id="page:00000000000b", native={**native, "tool_use_id": HOLD_CALL + "y"},
+                risk={"level": "risky", "rule": WARDEN_RULE, "context_word": None})
+    closed_there(ctx, suggested)
+    closed_there(ctx, held)
+    closed_there(ctx, poll(ctx, item_id="qna:00000000000e"), code="superseded")
+    judged(ctx)
+    assert ARES in session_flags(ctx.db)
+    closed_there(ctx, poll(ctx, item_id="qna:00000000000f"))
+    judged(ctx)
+    assert ARES not in session_flags(ctx.db) and cleared_by(ctx) == ["dialog"]
+
+
+def test_a_dialog_that_closed_before_the_press_clears_nothing(tmp_path):
+    ctx, _ = ha_ctx(tmp_path)
+    closed_there(ctx, poll(ctx))
+    ctx.clock.t += 1
+    flag(ctx)
+    judged(ctx)
+    assert ARES in session_flags(ctx.db)
+
+
+def test_a_session_that_its_listing_lists_no_more_loses_its_flag_and_one_of_a_host_away_keeps_it(tmp_path):
+    ctx, _ = ha_ctx(tmp_path)
+    flag(ctx)
+    judged(ctx, sessions={})                                              # hera listed, the session not in it
+    assert ARES not in session_flags(ctx.db) and cleared_by(ctx) == ["unlisted"]
+    flags.flag(ctx, ARES, at=ctx.clock.now(), by="7c1e2b9a40d3", host="clio", now=ctx.clock.now())
+    from agent_inbox.readers.catalog import HostState
+    ctx.catalog.hosts = lambda: {"hera": HostState(True, 0.0, CTX_NOW), "clio": HostState(False, 0.0, None)}
+    judged(ctx, sessions={})
+    assert ARES in session_flags(ctx.db)
+
+
+def test_his_whose_prompt_a_line_is_by_each_tools_own_word():
+    at, his = CTX_NOW, flags.his_prompt
+    later = "2026-11-07T22:21:00.000Z"
+
+    def pi(role="user", text="Go on with the tiers.", stamp=None, kind="message"):
+        message = {"role": role, "content": [{"type": "text", "text": text}]}
+        if stamp is not None:
+            message["timestamp"] = stamp
+        return json.dumps({"type": kind, "timestamp": later, "message": message})
+    assert his("pi", pi(), at, [])
+    assert not his("pi", pi(role="assistant"), at, []) and not his("pi", pi(kind="custom_message"), at, [])
+    assert not his("pi", pi(stamp=int((at - 30) * 1000)), at, [])          # typed before the press
+    assert his("pi", pi(text="[GOAL CONFIRMATION focus=x] go"), at, [])     # his /goal's own prompt
+    for program in ("[agent-deck from:5e6f] look at this", "agent-mail: peer mail is waiting (1)",
+                    "<pasted_content id=\"a\">[agent-deck from:x] hi", "Next step. \u2014 Automated recurring loop turn"):
+        assert not his("pi", pi(text=program), at, []), program
+    sent = ["Go on with the tiers."]
+    assert not his("pi", pi(), at, sent) and sent == [] and his("pi", pi(), at, sent)   # the gateway's, once
+
+    def claude(origin="human", source="typed", **more):
+        entry = {"type": "user", "timestamp": later, "message": {"role": "user", "content": "Fix the build."}, **more}
+        if origin is not None:
+            entry["origin"] = {"kind": origin}
+        if source is not None:
+            entry["promptSource"] = source
+        return json.dumps(entry)
+    assert his("claude", claude(), at, [])
+    assert not his("claude", claude(origin="task-notification", source="system"), at, [])
+    assert not his("claude", claude(origin="task-notification", source=None), at, [])   # each field by itself
+    assert not his("claude", claude(origin=None, source="system"), at, [])
+    assert not his("claude", claude(isMeta=True), at, []) and not his("claude", claude(isSidechain=True), at, [])
+    assert not his("claude", claude(isCompactSummary=True), at, [])
+    assert his("claude", claude(origin=None, source=None), at, [])          # an older version: by its words
+    tool = json.dumps({"type": "user", "timestamp": later, "message": {"role": "user", "content": [
+        {"type": "tool_result", "tool_use_id": "t", "content": "ok"}, {"type": "text", "text": "And then?"}]}})
+    assert not his("claude", tool, at, [])
+    queued = {"type": "attachment", "timestamp": later, "attachment": {
+        "type": "queued_command", "prompt": "And the docs.", "humanTurn": True, "commandMode": "prompt"}}
+    assert his("claude", json.dumps(queued), at, [])
+    assert not his("claude", json.dumps({**queued, "attachment": {**queued["attachment"], "humanTurn": False}}), at, [])
+    assert not his("claude", json.dumps({**queued, "attachment": {**queued["attachment"], "commandMode": "bash"}}),
+                   at, [])
+    assert not his("codex", claude(), at, []) and not his("pi", "not json", at, [])
+
+
+def test_a_message_that_he_typed_at_a_pi_sessions_terminal_clears_it_however_long_the_turn_after(tmp_path):
+    from tests.test_pinative import assistant, entry
+    from tests.test_warden_dialog import Reader
+    reader = Reader(tmp_path, held=[])                                    # a command that runs: no dialog
+    ctx = reader.ctx
+    reader.round()
+    flags.flag(ctx, reader.session.id, at=ctx.clock.now(), by="7c1e2b9a40d3", host="hera", now=ctx.clock.now())
+    kept = session_flags(ctx.db)[reader.session.id]
+    assert kept["place"] == ctx.pinative.record_place(reader.session.id) and kept["place"]["at"] > 0
+    reader.pane.entries.append(entry({"role": "custom_message", "content": "agent-mail: peer mail is waiting"}))
+    reader.pane.entries.append(assistant())                               # the agent goes on by itself
+    reader.pane.save()
+    reader.round()
+    judged(ctx)
+    assert reader.session.id in session_flags(ctx.db)
+    assert session_flags(ctx.db)[reader.session.id]["place"]["at"] > kept["place"]["at"]   # read once, kept further
+    reader.pane.entries.append(entry({"role": "user", "content": "Stop, and wait for me."}))
+    reader.pane.entries.extend(assistant() for _ in range(400))           # and more than a tail after it
+    reader.pane.save()
+    reader.round()
+    judged(ctx)
+    assert reader.session.id not in session_flags(ctx.db) and cleared_by(ctx) == ["typed"]
+
+
+class Goals:
+    """What the reader keeps of the sessions' goals, and no record."""
+
+    def __init__(self, state, since):
+        from agent_inbox.readers.goalstate import Goal
+        self.goal = Goal(state, since)
+
+    def goals(self):
+        return {ARES: self.goal}
+
+
+def sent_resume(ctx):
+    from agent_inbox.suggested import RESUME
+    with txn(ctx.db):
+        ctx.db.execute("INSERT INTO conductor_sends (send_id, session_id, chat_id, op, prompt, state, device_id, "
+                       "created_at) VALUES ('s1', ?, ?, 'suggested', ?, 'sent', 'gateway', ?)",
+                       (ARES, "chat:" + ARES, RESUME, ctx.clock.now()))
+
+
+def test_a_goal_that_he_resumed_there_clears_it_and_one_that_went_on_by_the_gateway_or_by_itself_does_not(tmp_path):
+    from agent_inbox.readers.goalstate import Goal
+    ctx, _ = ha_ctx(tmp_path)
+    ctx.pinative = Goals("paused", CTX_NOW - 600)
+    flag(ctx)
+    assert session_flags(ctx.db)[ARES]["goal"] == "paused"
+    ctx.clock.t += 30
+    ctx.pinative.goal = Goal("active", CTX_NOW - 700)                      # a state begun before the press
+    judged(ctx)
+    assert ARES in session_flags(ctx.db)
+    ctx.pinative.goal = Goal("active", ctx.clock.now())
+    sent_resume(ctx)                                                      # the gateway's own /goal-resume
+    judged(ctx)
+    assert ARES in session_flags(ctx.db)
+    with txn(ctx.db):
+        ctx.db.execute("DELETE FROM conductor_sends")
+    judged(ctx)
+    assert ARES not in session_flags(ctx.db) and cleared_by(ctx) == ["goal"]
+    ctx.pinative = Goals("active", CTX_NOW - 600)                         # going on at the press already
+    flag(ctx)
+    ctx.clock.t += 30
+    ctx.pinative.goal = Goal("active", ctx.clock.now())
+    judged(ctx)
+    assert ARES in session_flags(ctx.db)
+
+
+def test_a_flag_outlives_a_restart_and_a_message_typed_meanwhile_still_clears_it(tmp_path):
+    from agent_inbox.engine import Engine
+    from agent_inbox.readers.pinative import PiNative
+    from tests.test_pinative import entry
+    from tests.test_warden_dialog import Reader
+    reader = Reader(tmp_path, held=[])
+    ctx = reader.ctx
+    reader.round()
+    flags.flag(ctx, reader.session.id, at=ctx.clock.now(), by="7c1e2b9a40d3", host="hera", now=ctx.clock.now())
+    reader.pane.entries.append(entry({"role": "user", "content": "Done here; go on."}))   # typed while it was down
+    reader.pane.save()
+    ctx.pinative = PiNative(ctx, roots=(tmp_path / "pi",), claude_roots=())               # the gateway started again
+    ctx.engine = Engine(ctx, ctx.sources)
+    judged(ctx)
+    assert reader.session.id in session_flags(ctx.db)                     # nothing read yet: nothing said
+    reader.round()
+    judged(ctx)
+    assert reader.session.id not in session_flags(ctx.db) and cleared_by(ctx) == ["typed"]
