@@ -224,7 +224,8 @@ from agent_inbox.config import Config
 from agent_inbox.context import Context
 from agent_inbox.currency import GONE_AFTER_S, asks, johns_write
 from agent_inbox.executors.discussion import (NOT_SENT_LINE, SEND_REPLY_KEY, back_undelivered, delivery, event_of,
-                                              record_delivery, still_parked, stored_message, turn_key, write_event)
+                                              record_delivery, repark, still_parked, stored_message, turn_key,
+                                              write_event)
 from agent_inbox.executors.questionlock import deck_completed, dispatch
 from agent_inbox.executors.router import writable_copy
 from agent_inbox.ids import STEWARD, new_uuid
@@ -1650,6 +1651,12 @@ def _turn_of(db: sqlite3.Connection, chat_id: str) -> str:
     return "agent" if waiting else "john"
 
 
+def _awaits_reply(db: sqlite3.Connection, send_id: str) -> bool:
+    """Whether the send waits for its reply: no command does (`withdrawal.AWAITS_REPLY`; CC-252)."""
+    return db.execute(f"SELECT 1 FROM conductor_sends WHERE send_id = ? AND {AWAITS_REPLY}",
+                      (send_id,)).fetchone() is not None
+
+
 def _asked_in(baseline: dict) -> bool:
     """Whether the record had shown the send's prompt by the poll that kept `baseline` (`Reply.kept`)."""
     state = baseline.get("state")
@@ -2650,12 +2657,20 @@ async def _match(ctx: Context, row: sqlite3.Row, result: dict, now: float) -> in
     three, an hour after the send, ends the row `held` (`_unmatched`), the last logged as `conductor.no_chat`, once, so
     that the hour bounds every row not yet settled (the coordinator's ruling on Task 35c, in 40d); and a poll that the
     copy held, or that answered out of form, ends it at once. A poll of the gateway's own way that found the turn
-    ended in an error (`_own_poll`'s `errored`; CC-212) ends the row `held` too, at once (`_turn_erred`)."""
+    ended in an error (`_own_poll`'s `errored`; CC-212) ends the row `held` too, at once (`_turn_erred`).
+
+    A command's hour ends in silence (CC-255): where the session's record, read since the send, shows no prompt of it,
+    no reply was to come, and its message is `replied`, with no line."""
     if row["state"] == "held":
         return await _late(ctx, row, result, now)
     baseline = json.loads(row["baseline"])
     outcome, failed = result.get("outcome"), _poll_failed(ctx, row["send_id"], result)
     expired = row["sent_at"] is not None and now - row["sent_at"] > NO_REPLY_S
+    if expired and (outcome == "pending" or failed) and not _awaits_reply(ctx.db, row["send_id"]):
+        state = result["state"] if isinstance(result.get("state"), dict) else baseline["state"]
+        if (state.get(_REPLY) or {}).get("asked") is False:
+            _unmatched(ctx, row, now, event="conductor.command_over", state="replied", line=None)
+            return 0
     if outcome == "completed" and isinstance(result.get("content"), str):
         made = None
         if get_item(ctx.db, row["chat_id"]) is None and row["op"] in _BEGINS:
@@ -2974,7 +2989,8 @@ def _johns_ask(row: sqlite3.Row) -> bool:
 
 
 def _unmatched(ctx: Context, row: sqlite3.Row, now: float, *, baseline: dict | None = None,
-               event: str = "conductor.unmatched", line: str = _NO_REPLY_LINE, **logged: object) -> None:
+               event: str = "conductor.unmatched", line: str | None = _NO_REPLY_LINE, state: str = "held_no_reply",
+               **logged: object) -> None:
     """A row whose reply cannot be matched from its baseline any more, its poll held by the copy or answered out of
     form, or its reply not come within the hour: the row ends `held`, with `baseline` as its baseline when given, the
     one its last poll left, John's message reads `Held: no reply yet; check the session`, and the chat's turn follows.
@@ -2984,25 +3000,33 @@ def _unmatched(ctx: Context, row: sqlite3.Row, now: float, *, baseline: dict | N
     the words that its polls carried either, unless it is one polled again whose turn has an error for its newest
     message, not yet taken for its end: those words stay, and they alone (`_carried`).
     A row whose turn ended in an error ends so too, with `line`, the line that says it, in that line's place, and
-    what the log says of it besides in `logged` (`_match`; CC-212)."""
+    what the log says of it besides in `logged` (`_match`; CC-212). So does one with another delivery `state`,
+    `replied`, the row's own state then. Where that is a command's, which nobody waited for, the chat's turn is no
+    send's to set and there is no line to be seen: the chat stays as it is, but that it is parked on the command no
+    longer (CC-255)."""
     log_event(event, send=row["send_id"], **logged)
     with txn(ctx.db):
         if not _still_sent(ctx.db, row["send_id"]):
             return
+        silent = state == "replied" and not _awaits_reply(ctx.db, row["send_id"])
         if baseline is None:  # the one that the row has: without the words that its polls carried, as any is
             try:
                 baseline = json.loads(row["baseline"] or "null")
             except ValueError:
                 baseline = None
         kept = _carried(ctx, row, baseline) if isinstance(baseline, dict) else None
-        ctx.db.execute("UPDATE conductor_sends SET state = 'held', baseline = COALESCE(?, baseline) WHERE send_id = ?",
-                       (None if kept is None else json.dumps(kept, ensure_ascii=False), row["send_id"]))
+        ctx.db.execute("UPDATE conductor_sends SET state = ?, baseline = COALESCE(?, baseline) WHERE send_id = ?",
+                       (state if state == "replied" else "held",
+                        None if kept is None else json.dumps(kept, ensure_ascii=False), row["send_id"]))
         chat = get_item(ctx.db, row["chat_id"])
-        _johns_delivery(ctx, row, "held_no_reply", line, now, True if chat is None else chat["positron"])
-        _turn_follows(ctx, row["chat_id"], now)
-        chat = get_item(ctx.db, row["chat_id"])
-        if chat is not None and _left_as(chat, "moved_on") and _turn_of(ctx.db, row["chat_id"]) == "john":
-            put_item(ctx.db, reopen(chat), now, ctx.tag_key)  # so that the hold's line is seen on the page (C1.8)
+        _johns_delivery(ctx, row, state, line, now, True if chat is None else chat["positron"])
+        if silent:
+            repark(ctx, row["chat_id"], now)
+        else:
+            _turn_follows(ctx, row["chat_id"], now)
+            chat = get_item(ctx.db, row["chat_id"])
+            if chat is not None and _left_as(chat, "moved_on") and _turn_of(ctx.db, row["chat_id"]) == "john":
+                put_item(ctx.db, reopen(chat), now, ctx.tag_key)  # so that the hold's line is seen on the page (C1.8)
     _POLL_FAILED.pop(row["send_id"], None)
 
 
