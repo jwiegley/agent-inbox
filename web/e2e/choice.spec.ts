@@ -49,7 +49,7 @@ const DIALOG_MOVED = /^Not delivered: the dialog changed at the terminal while i
 const BOXES_LEFT = /^Not delivered: stopped with 1 checked; finish or clear it at the terminal/;
 const BOX_UNSEEN = /^Not delivered: a box may be checked; finish or clear it at the terminal/;
 // Her words for one option answered alone to a question that takes several (`page_outdated`, 422).
-const PAGE_OUTDATED = "Reload the page to answer this question.";
+const PAGE_OUTDATED = "This question takes several options. Reload the page to answer it.";
 // What a browser's own line for hera's 422 begins with; the status's name after it is the engine's.
 const REFUSED_422 = "Failed to load resource: the server responded with a status of 422";
 // How long hera may take beyond a receipt's own wait to check the boxes in the pane's dialog and see the call answered.
