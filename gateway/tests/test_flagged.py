@@ -543,12 +543,12 @@ class Goals:
         return {} if self.goal is None else {ARES: self.goal}
 
 
-def sent_resume(ctx):
+def sent_resume(ctx, device="gateway"):
     from agent_inbox.suggested import RESUME
     with txn(ctx.db):
         ctx.db.execute("INSERT INTO conductor_sends (send_id, session_id, chat_id, op, prompt, state, device_id, "
-                       "created_at) VALUES ('s1', ?, ?, 'suggested', ?, 'sent', 'gateway', ?)",
-                       (ARES, "chat:" + ARES, RESUME, ctx.clock.now()))
+                       "created_at) VALUES ('s1', ?, ?, 'suggested', ?, 'sent', ?, ?)",
+                       (ARES, "chat:" + ARES, RESUME, device, ctx.clock.now()))
 
 
 def test_a_goal_that_he_resumed_there_clears_it_and_one_that_went_on_by_the_gateway_or_by_itself_does_not(tmp_path):
@@ -702,7 +702,8 @@ def test_a_claude_line_is_his_by_whose_it_is_whatever_its_source(tmp_path):
     assert his("claude", claude(source="queued"), at, [])
     assert his("claude", claude(source="suggestion_accepted"), at, [])
     assert his("claude", claude(origin=None, source="queued", turnOrigin="human"), at, [])
-    goal = "<command-message>goal</command-message>\n<command-name>/goal</command-name>\n<command-args>Ship it</command-args>"
+    goal = ("<command-message>goal</command-message>\n<command-name>/goal</command-name>\n"
+            "<command-args>Ship it</command-args>")
     assert his("claude", claude(goal, origin=None, source=None, turnOrigin="human"), at, [])
     for output in ("<bash-input>make test</bash-input>", "<bash-stdout>ok</bash-stdout><bash-stderr></bash-stderr>",
                    "<local-command-stdout>Set model</local-command-stdout>"):
@@ -918,3 +919,100 @@ def test_the_engine_judges_a_flagged_session_that_its_listing_lacks_as_it_judges
     assert reader.session.id in session_flags(ctx.db)
     round_(30, {})
     assert reader.session.id not in session_flags(ctx.db) and cleared_by(ctx) == ["unlisted"]
+
+
+# What the reviewers' random sequences found on the merged form (their fuzzflag.py on this tip).
+
+def test_a_goal_resume_of_his_from_the_app_given_before_the_press_and_typed_after_it_clears_nothing(tmp_path):
+    # his message `/goal-resume`, given before the press and still on its way then, is no act after it (A), and the
+    # goal that it resumes is the gateway's typing, not his at the terminal (D)
+    from agent_inbox.readers.goalstate import Goal
+    ctx, _ = ha_ctx(tmp_path)
+    ctx.pinative = Goals("paused", CTX_NOW - 600)
+    flag(ctx)
+    ctx.clock.t += 1
+    sent_resume(ctx, device="7c1e2b9a40d3")
+    ctx.clock.t += 20
+    ctx.pinative.goal = Goal("active", ctx.clock.now() - 19)
+    judged(ctx)
+    assert ARES in session_flags(ctx.db)
+
+
+def test_a_question_that_the_app_answered_by_the_dialogs_keys_is_not_his_at_the_terminal(tmp_path):
+    # with no bridge the gateway answers pi-ask-user by its dialog's keys, and the result carries no `inbox`: the call
+    # of an item answered from the app, whatever its time, is none of his; one whose answer came to nothing is
+    from agent_inbox.clock import ts
+    ctx, _ = ha_ctx(tmp_path)
+    native = poll(ctx)["native"]
+    answered(ctx, poll(ctx, item_id="page:00000000000a", native={**native, "tool_use_id": "c1"}), state="applied")
+    answered(ctx, poll(ctx, item_id="page:00000000000b", native={**native, "tool_use_id": "c2"}), state="undelivered")
+    answered(ctx, theirs(ctx, item_id="page:00000000000c", native={**native, "tool_use_id": "c3"}), state="applied")
+    ours = flags._ours(ctx.db, ARES)
+    assert ours == {"c1"}
+    at = CTX_NOW
+
+    def result(call):
+        return json.dumps({"type": "message", "timestamp": ts(at + 5), "message": {
+            "role": "toolResult", "toolCallId": call, "toolName": "ask_user", "timestamp": int((at + 5) * 1000),
+            "content": [], "details": {"response": {"kind": "selection"}, "cancelled": False}}})
+    assert not flags.his_prompt("pi", result("c1"), at, [], ours=ours)
+    assert flags.his_prompt("pi", result("c2"), at, [], ours=ours)
+
+
+def test_a_read_begun_for_a_flag_that_was_set_again_meanwhile_clears_nothing(tmp_path):
+    # a press again from another item while the record is read: what the read found is judged by the flag it began
+    # for, and the newer flag stands
+    import asyncio
+    from tests.test_pinative import entry
+    from tests.test_warden_dialog import Reader
+    reader = Reader(tmp_path, held=[])
+    ctx = reader.ctx
+    ctx.fleet = None
+    reader.round()
+    sid = reader.session.id
+    flags.flag(ctx, sid, at=ctx.clock.now(), by="7c1e2b9a40d3", host="hera", now=ctx.clock.now())
+    ctx.clock.t += 10
+    reader.pane.entries.append(entry({"role": "user", "content": "Between the two."}, at=ts_of(ctx.clock.now())))
+    reader.pane.save()
+    ctx.clock.t += 10
+    ctx.sources.now = ctx.clock.t
+    run(ctx.pinative.refresh_local())
+
+    async def go():
+        sessions = ctx.sources.sessions
+        tasks = flags.due(ctx, {}, sessions, ctx.clock.now(), gone_judge(ctx, sessions))
+        assert tasks
+        flags.flag(ctx, sid, at=ctx.clock.now(), by="7c1e2b9a40d3", host="hera", now=ctx.clock.now())
+        await asyncio.gather(*tasks)
+    run(go())
+    assert session_flags(ctx.db)[sid]["at"] == ctx.clock.now() and cleared_by(ctx) == []
+
+
+def ts_of(at):
+    from agent_inbox.clock import ts
+    return ts(at)
+
+
+def test_a_record_read_forward_passes_over_the_result_of_a_question_that_the_app_answered(tmp_path):
+    from agent_inbox.shape.piask import native_id
+    from tests.test_pinative import ask, assistant, result
+    from tests.test_warden_dialog import Reader
+    reader = Reader(tmp_path, held=[])
+    ctx = reader.ctx
+    ctx.fleet = None
+    reader.round()
+    sid = reader.session.id
+    flags.flag(ctx, sid, at=ctx.clock.now(), by="7c1e2b9a40d3", host="hera", now=ctx.clock.now())
+    mine = poll(ctx)
+    from agent_inbox.lifecycle import close
+    item = poll(ctx, item_id=native_id(sid, "call_9"), asker={**mine["asker"], "session_id": sid},
+                native={**mine["native"], "tool_use_id": "call_9"})
+    with txn(ctx.db):                                                     # answered from the app, before the press
+        put_item(ctx.db, close(item, "answered", "answered", ctx.clock.now(), ctx.cfg.tz, key="1", secs=0),
+                 ctx.clock.now(), ctx.tag_key)
+    answered(ctx, item, state="applied", given=ctx.clock.now() - 5)
+    reader.pane.entries += [assistant(ask("call_9")), result("call_9")]   # its keys typed by the gateway
+    reader.pane.save()
+    reader.round()
+    judged(ctx)
+    assert sid in session_flags(ctx.db), cleared_by(ctx)

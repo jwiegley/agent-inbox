@@ -231,7 +231,7 @@ def _resumed(ctx: Context, session_id: str, entry: dict, at: float) -> str | Non
     """D: "goal" where the session's goal goes on now, in a state begun after `at`, and was not going at the press
     (none, complete, or not read then: `goal` None or not in _GOING) or was seen not going since (`_stopped_since`);
     where it was not seen stopped, its state's time must be known; and no `/goal-resume` of the gateway's went there
-    since `at`."""
+    since `at`, whoever's it was."""
     from agent_inbox.suggested import RESUME
     goal, before = _goal(ctx, session_id), entry.get("goal")
     if goal is None or goal.state not in _GOING or before in _GOING:
@@ -240,9 +240,9 @@ def _resumed(ctx: Context, session_id: str, entry: dict, at: float) -> str | Non
         return None
     if goal.since is not None and goal.since < at:
         return None
-    if ctx.db.execute("SELECT 1 FROM conductor_sends WHERE session_id = ? AND device_id = ? AND prompt = ? "
-                      "AND created_at >= ? LIMIT 1", (session_id, GATEWAY_DEVICE, RESUME, at)).fetchone():
-        return None
+    if ctx.db.execute("SELECT 1 FROM conductor_sends WHERE session_id = ? AND prompt = ? AND created_at >= ? LIMIT 1",
+                      (session_id, RESUME, at)).fetchone():
+        return None  # the gateway typed it: its own, or his from the app, which A judges by when he gave it
     return "goal"
 
 
@@ -280,9 +280,12 @@ async def _typed(ctx: Context, session, entry: dict) -> None:
         sent = [(row["created_at"], row["prompt"]) for row in ctx.db.execute(
             "SELECT created_at, prompt FROM conductor_sends WHERE session_id = ? AND created_at >= ? "
             "ORDER BY created_at", (session_id, entry["at"] - SENT_WITHIN_S))]
-        loops = _loops(session_id, chunk.lines) if session.tool == "pi" else ()
-        if any(his_prompt(session.tool, line, entry["at"], sent, loops, timed=timed) for line in chunk.lines):
-            clear(ctx, session_id, "typed", ctx.clock.now())
+        pi = session.tool == "pi"
+        loops, ours = (_loops(session_id, chunk.lines), _ours(ctx.db, session_id)) if pi else ((), ())
+        if any(his_prompt(session.tool, line, entry["at"], sent, loops, timed=timed, ours=ours)
+               for line in chunk.lines):
+            if flagged_at(ctx.db, session_id) == entry["at"]:  # not a flag set again while the record was read
+                clear(ctx, session_id, "typed", ctx.clock.now())
             return
         with txn(ctx.db):
             flags = session_flags(ctx.db)
@@ -294,9 +297,9 @@ async def _typed(ctx: Context, session, entry: dict) -> None:
 
 
 def his_prompt(tool: str | None, line: object, at: float, sent: list[tuple[float, str]], loops: tuple = (), *,
-               timed: bool = False) -> bool:
+               timed: bool = False, ours: object = ()) -> bool:
     """Whether `line`, one of a session's record, is an act of his after `at` (B): a question of pi-ask-user's that
-    he answered in its dialog (`_answered_in_its_pane`); or a prompt of his, by the tool's own word of whose a line
+    he answered in its dialog (`_answered_in_its_pane`), and not one of `ours`; or a prompt of his, by the tool's own word of whose a line
     is (`_pi`, `_claude`), the output of a `!` command or a local command of his among them (_OUTPUT), and then by
     its words, which are no program's: not a turn of pi-loop's (`loops`, the prompts of its tasks) nor
     `_his_words`'. A line that the gateway typed there is matched by `sent`, its sends' times and texts, each taken
@@ -308,7 +311,7 @@ def his_prompt(tool: str | None, line: object, at: float, sent: list[tuple[float
     if not isinstance(entry, dict):
         return False
     if tool == "pi" and _answered_in_its_pane(entry, at):
-        return True
+        return entry["message"].get("toolCallId") not in ours
     found = _pi(entry) if tool == "pi" else _claude(entry) if tool == "claude" else None
     if found is None:
         return False
@@ -337,6 +340,16 @@ def _loops(session_id: str, lines: list) -> tuple[str, ...]:
         except (ValueError, TypeError, KeyError, AttributeError, RecursionError):
             continue
     return _LOOPS.get(session_id, ())
+
+
+def _ours(db, session_id: str) -> set:
+    """The calls of the session's questions that the app answered, whatever its answer's time: the gateway types
+    such an answer into pi-ask-user's dialog where its bridge is off, and the result then carries no `inbox`. An
+    answer that came to nothing typed nothing."""
+    return {row[0] for row in db.execute(
+        "SELECT json_extract(i.data, '$.native.tool_use_id') FROM answers AS a JOIN items AS i ON i.id = a.target "
+        "WHERE i.session_id = ? AND a.state NOT IN (SELECT value FROM json_each(?))",
+        (session_id, json.dumps(_NOTHING))) if row[0] is not None}
 
 
 def _answered_in_its_pane(entry: dict, at: float) -> bool:
