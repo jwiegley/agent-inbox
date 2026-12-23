@@ -58,10 +58,10 @@ def paused(state="PAUSED"):
     return live(f"[PI GOAL {state} goalId={GOAL}]\nThe goal is {state.lower()}.")
 
 
-def resumed(n=1):
+def resumed(n=1, at=AT):
     """pi-goal-x's continuation event of a `/goal-resume`, the goal `active` (`readers.goalstate`)."""
     return {"type": "custom_message", "customType": "pi-goal-event", "id": f"ev{n:06d}", "parentId": None,
-            "timestamp": AT, "content": "Continue.", "display": False, "details": {"goalId": GOAL, "status": "active"}}
+            "timestamp": at, "content": "Continue.", "display": False, "details": {"goalId": GOAL, "status": "active"}}
 
 
 def big(results):
@@ -402,7 +402,7 @@ def test_what_he_wrote_in_the_replys_turn_is_his_taking_over_though_the_tail_has
 
 
 @pytest.mark.parametrize("turn", [
-    [resumed(9), paused(), said_pi("Blocked again.")],  # by `/goal-resume` at the terminal
+    [resumed(9, ts(LATER + 5)), paused(), said_pi("Blocked again.")],  # by `/goal-resume` at the terminal
     [said_pi("Half", stop="aborted")]])
 def test_a_goal_that_went_on_and_stopped_anew_and_a_turn_he_broke_off_are_left_in_silence(tmp_path, turn):
     ctx, deck, item = made(tmp_path, VENDOR, turn=turn)
@@ -500,7 +500,7 @@ def test_a_second_poll_that_he_lets_be_or_that_stands_makes_no_false_failure(tmp
     assert len(kept(ctx)) == (1 if act is None else 0)
     tick(ctx, goalresume.LAST_S)
     assert deck.sent == [VENDOR_REPLY] and get_item(ctx.db, item["id"])["reason"] == said
-    assert [one["at"] for one in kept(ctx)] == ([ctx.clock.t] if act is None else [])  # it waits for him
+    assert [one["kept"] for one in kept(ctx)] == ([ctx.clock.t] if act is None else [])  # it waits for him
 
 
 def test_what_he_types_between_the_tick_and_the_send_is_not_typed_over(tmp_path, monkeypatch):
