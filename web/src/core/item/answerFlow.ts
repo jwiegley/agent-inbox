@@ -202,7 +202,7 @@ import { ItemCopies } from "./copies";
 import type { Shown } from "./copies";
 import { atTheTerminal, chatAction, replyAction } from "./escapeAction";
 import { walkEnded } from "./goalReview";
-import { notDelivered } from "./notDelivered";
+import { DROPPED_WITH, notDelivered } from "./notDelivered";
 import { conditionRefusal, looksLikeCommand, replyRefusal, replyRefusalOn } from "./replyText";
 import type { SheetDraft, SheetForm } from "./sheetDraft";
 import { AFTER_HOLD_MS, OUTCOME_MS, stripRests, withoutUndo } from "./strip";
@@ -965,11 +965,6 @@ function namedAs(said: string, item: Item): Named {
 function namedForm(item: Item): Named {
   return namedAs(L.formAnswers, item);
 }
-
-// The reasons an item closes for (C1.5) under which an answer of his that hera dropped from its hold is one that did not go: its question is gone,
-// was superseded, or its session ended. Where he answered the question at the terminal, or another answer settled it, nothing is to be said of the
-// dropped one (J261; the gateway's DROPPED_WITH, CC-237).
-const DROPPED_WITH: ReadonlySet<string> = new Set(["question_gone", "superseded", "session_ended"]);
 
 // What the strip says of an answer that went nowhere, by what names it, where its item closed with it and so has no row to say it: `item` as the
 // sync that brought the answer's `receipt` shows it (CC-236). hera's refusal is said in her own line; an answer dropped from its hold as its
