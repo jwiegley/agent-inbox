@@ -99,7 +99,8 @@ is still pending, as the worker keeps it, and with it the request that the copy 
 a poll gives it. A completed turn is the agent's message in the session's chat, its text sanitized first (§12.2 item 2,
 C0.4), under the source key `reply:send:<send_id>`, and the row turns `replied`; where a declaration that stands on
 the chat has already made that same response the chat's message, no second copy is stored, and the row's reply is
-that message (`_declared_message`; C8.12). A reply to More or Digest begins the
+that message (`_declared_message`; C8.12). Words that went into a Pi session's work may have a second one after it, the
+turn's last words, under `reply:send:<send_id>:end` (`_read_on`; CC-235). A reply to More or Digest begins the
 steward's chat when it has none (§7.1); the reply to a declared poll's label, the row of an `ask:` item, is a message
 only where the store holds the session's chat, and makes none (C8.12); a reply to John's own asks, his message, Send
 again, More and Digest, and the
@@ -242,7 +243,7 @@ from agent_inbox.readers.scanstate import HERA
 from agent_inbox.readers.stewards import StewardFiles
 from agent_inbox.readers.transcripts import LAUNCHER_FAILED, Transcripts, identity_for
 from agent_inbox.readers.wardenheld import SEND_OP as WARDEN_OP, WardenHeld
-from agent_inbox.suggested import COMMANDS, RESUME, SEND_OP as SUGGESTED_OP, Suggested
+from agent_inbox.suggested import COMMANDS, RESUMABLE, RESUME, SEND_OP as SUGGESTED_OP, Suggested
 from agent_inbox.receipts import HA_DEVICE, writer_of
 from agent_inbox.sanitize import sanitize
 from agent_inbox.shape.chats import (around_ask, chat_route, newest_binding, prose_parts, quick_replies,
@@ -1042,8 +1043,8 @@ class Reply:
     `later`, given to `feed`, are the gateway's later sends to the session: the text of each, and its id where it went
     into work. The prompt of one that comes into this text's own turn, `since`, does not end it: of the messages with
     words after it, which `heard` counts, the first is that one's answer, and the turn's last this one's. Of two that
-    went into the turn of another's the later has its last words. Any other prompt ends the turn, but not before a word
-    was said, nor while it goes on after the opening."""
+    went into the turn of another's the later has its last words. Any other prompt ends the turn; but one that is none
+    of his does not before a word was said, nor in the middle of a turn into which this text or a later one went."""
 
     def __init__(self, plain: bool = False, into: bool = False) -> None:
         self.asked, self.said, self.over, self.last, self.done = False, None, False, None, False
@@ -1130,7 +1131,7 @@ class Reply:
                     his = [went for one, went in later or () if same_words(_said(content), one, tool)]
                     goes_on = self.over is False or self.error  # (Pi asks again after an error, with what was queued)
                     if later is not None and not self.error and not his and (
-                            (self.said is None or self.given) if goes_on else
+                            self.said is None or self.since or self.into if goes_on else
                             self.said is None and not self.since and not self.given):
                         continue
                     if his and his[-1] and goes_on:
@@ -1150,8 +1151,11 @@ class Reply:
                 self.passed += role == "assistant"
                 self.own = not self.into or (role == "assistant" and message.get("stopReason") == "stop")
             elif result:
-                self.over, self.error, self.status = False, False, None
+                self.over, self.error, self.status = None if _stops_goal(message) else False, False, None
             elif role == "assistant":
+                if (self.since or self.given) and self.over and not self.error:
+                    self.done = True  # another turn, which no prompt began: a background agent's result, say
+                    return
                 erred, status = _error_of(tool, entry, message)
                 # What Claude Code says of an error that it flags is the program's own, none of the session's words
                 words = "" if erred and tool == "claude" else _said(content)
@@ -1169,6 +1173,15 @@ class Reply:
                     self.over = True if stopped in _CLAUDE_ENDED else False if stopped in _CLAUDE_GOES_ON else None
                 self.error, self.errors = erred, self.errors + erred
                 self.status = None if self.plain else status
+
+
+def _stops_goal(message: dict) -> bool:
+    """Whether a tool's result in a Pi session is of pi-goal-x's `update_goal`, and its goal at work no more: it ends
+    the run with no message after it, and its words stand beside the call, unless pi-goal-x refused the call and the
+    turn goes on, which the result does not say (CC-235)."""
+    goal = message["details"].get("goal") if isinstance(message.get("details"), dict) else None
+    return message.get("toolName") == "update_goal" and isinstance(goal, dict) \
+        and goal.get("status") in ("complete", *RESUMABLE)
 
 
 def _queued(entry: dict) -> str | None:
@@ -1497,19 +1510,21 @@ async def _own_poll(ctx: Context, row: sqlite3.Row) -> dict:
     which nothing was said besides, is `followed`: its answer is that one's.
 
     Taken, they have the first words after them at once, with the state from which their row, `replied` then, is read on
-    (`more`; `_read_on`): the turn's last words are a second answer, where they are other words, and where none of his
-    messages began the turn, since that one has them (`Reply.since`). Else the row's end is `followed` too. That turn is
-    over also where the session rests, since the call that completes a goal ends it with no message more."""
+    (`more`; `_read_on`): the turn's last words are a second answer, where they are other words, and where no message
+    of his that began the turn has them (`Reply.since`) or waits for them within its hour (`_match`). Else the row's end
+    is `followed` too, also once the session rests: a run that completes its goal ends with no message more."""
     baseline = json.loads(row["baseline"])
     state = baseline["state"]
     session = None if ctx.catalog is None else ctx.catalog.session(row["session_id"])
     if session is None:
         return dict(LAUNCHER_FAILED)
     erred, status, into, waits, answered = False, None, _INTO in state, _waits(state), row["state"] == "replied"
-    if answered and ctx.db.execute(
-            "SELECT 1 FROM conductor_sends WHERE session_id = ? AND json_extract(CASE WHEN json_valid(baseline) THEN "
-            f"baseline END, '$.state.{_REPLY}.since') = ?", (row["session_id"], row["send_id"])).fetchone():
-        return {"outcome": "followed"}
+    first = answered and ctx.db.execute(  # the message that began the turn, which has its last words
+        "SELECT state, reply_message_id FROM conductor_sends WHERE session_id = ? AND json_extract(CASE WHEN "
+        f"json_valid(baseline) THEN baseline END, '$.state.{_REPLY}.since') = ?",
+        (row["session_id"], row["send_id"])).fetchone()
+    if first and (first["state"] == "sent" or first["reply_message_id"] is not None):
+        return {"outcome": "pending", "state": state} if first["state"] == "sent" else {"outcome": "followed"}
     # (asked before the record is read on, which may gain a line between the two)
     rests = into and await _rests(ctx, session, state[_INTO] + OWN_CONFIRM_S)
     if _AFTER in state:
@@ -1565,7 +1580,6 @@ async def _own_poll(ctx: Context, row: sqlite3.Row) -> dict:
         if reply.heard > 1 and _still_sent(ctx.db, reply.since):  # what was said to that one goes first
             return {"outcome": "pending", "state": {**state, "seen": None}}
         content, over = (None, False) if found is None else found
-        over = True if reply.given and rests else over
         erred, status = over is not False and reply.erred(), reply.status
         if erred and reply.done:  # the next prompt follows the error: the record says that the turn is over
             return _errored(state, status, content)
@@ -2903,7 +2917,8 @@ async def _match(ctx: Context, row: sqlite3.Row, result: dict, now: float) -> in
     Words that went into a Pi session's work (CC-235) have their hour from when they were taken. Not taken, by the
     poll or since the record gained nothing for QUEUED_MOST_S, they are held for good, as input that may have landed;
     and a message whose answer is a later one's (`followed`) is `replied`, with no line. With their first answer they
-    are `replied` too, so that nothing waits for them, and their row is read on (`_read_on`)."""
+    are `replied` too, so that nothing waits for them, and their row is read on (`_read_on`): for the turn's end also
+    from the hour on of a message that began the turn, which is `followed` by them then."""
     if row["state"] != "sent":
         return await _late(ctx, row, result, now)
     baseline = json.loads(row["baseline"])
@@ -2911,7 +2926,8 @@ async def _match(ctx: Context, row: sqlite3.Row, result: dict, now: float) -> in
     state = result["state"] if isinstance(result.get("state"), dict) else _state_of(row)
     waits, since = _waits(state), max(row["sent_at"] or 0, state.get(_INTO) or 0)
     expired = row["sent_at"] is not None and now - since > (QUEUED_MOST_S if waits else NO_REPLY_S)
-    if outcome == "followed":
+    if outcome == "followed" or (
+            expired and (outcome == "pending" or failed) and (state.get(_REPLY) or {}).get("since")):
         _unmatched(ctx, row, now, event="conductor.followed", state="replied", line=None)
         return 0
     if outcome == "untaken" or (outcome == "pending" and waits and expired):

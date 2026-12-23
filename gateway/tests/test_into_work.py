@@ -1026,16 +1026,45 @@ def test_a_job_with_its_report_to_come_is_no_message_that_waits(tmp_path):
     assert work.john(THIRD, park=True) == ("sent", QUEUED) and work.chat()[2] == "agent"
 
 
-def test_what_a_goal_or_another_does_after_the_turn_is_no_answer_to_the_job(tmp_path):
+@pytest.mark.parametrize("begins", [RESUMED, user("And the title?"), {
+    "type": "custom_message", "customType": "subagent-result", "id": "n01", "content": "The agent is done.",
+    "timestamp": RESUMED["timestamp"]}])
+def test_what_a_goal_or_another_does_after_the_turn_is_no_answer_to_the_job(tmp_path, begins):
     after = [calls(call("g1")), ran("g1"), says("The next step is done.")]
-    for n, begins in enumerate((RESUMED, user("And the title?"))):
+    for n in range(begins["type"] == "custom_message" and begins is not RESUMED, 2):
         work = at_rest(tmp_path / str(n), JOB)
-        work.gain(calls(call("c1")))
-        assert work.john() == ("sent", QUEUED)
-        work.gain(ran("c1"), user(WORDS), says(REPORT), begins, *after)
+        if n:                                                        # with an added word, and alone
+            work.gain(calls(call("c1")))
+            assert work.john() == ("sent", QUEUED)
+        work.gain(*[ran("c1"), user(WORDS)] * n, says(REPORT), begins, *after)
         for _ in range(3):
             work.tick()
         assert work.agent() == [REPORT] and work.said(JOB) == ("replied", None)
+
+
+@pytest.mark.parametrize("hour", [None, "at work", "away"])
+def test_a_line_of_anothers_in_the_middle_of_that_turn_and_its_hour_lose_no_report(tmp_path, hour):
+    """agent-mail's doorbell, say: it ended the job's part in the turn, whose end the added word's had left to it."""
+    work = at_rest(tmp_path, JOB, far=hour == "away")
+    work.gain(goes_on(START, "c1"))
+    work.tick(31)
+    assert work.john(park=True)[1].startswith(QUEUED)
+    work.gain(ran("c1"), user(WORDS), goes_on(FIRST, "c2"))
+    work.tick(31)
+    work.tick(31)
+    if hour is not None:                                             # and its host away all that hour, or not
+        work.away = hour == "away"
+        work.tick(3700)
+        work.away = False
+        assert work.said(JOB) == ("replied", None) and work.chat() == ("open", True, "john")
+    work.gain(ran("c2"), goes_on("One more look.", "c3"), ran("c3"), user("[mail] 1 waits."), goes_on("Noted.", "c4"))
+    work.tick(31)
+    assert work.agent() == [FIRST]
+    work.gain(ran("c4"), says(REPORT))
+    for _ in range(3):
+        work.tick(400)
+    assert work.agent() == [FIRST, REPORT]
+    assert {row["state"] for row in work.ctx.db.execute("SELECT state FROM conductor_sends")} == {"replied"}
 
 
 def test_a_question_with_which_the_agent_stopped_its_goal_is_the_jobs_answer_and_what_follows_his_reply_the_replys(
@@ -1059,13 +1088,48 @@ def test_a_question_with_which_the_agent_stopped_its_goal_is_the_jobs_answer_and
     assert work.agent() == [asks["text"], REPORT]
 
 
-def test_words_that_come_while_the_turns_last_hooks_run_begin_a_turn_of_their_own(tmp_path):
+BLOCKED = entry({**COMPLETED["message"], "details": {"version": 3, "goal": {"id": "g", "status": "blocked"}}})
+TITLE = "It needs a title. Which one?"
+STOPS = [calls({"type": "text", "text": TITLE}, call("g1", "update_goal", status="blocked")), BLOCKED]
+
+
+@pytest.mark.parametrize("queued", [False, True])
+def test_the_question_beside_the_goals_own_stop_is_the_jobs_answer_once_the_session_rests(tmp_path, queued):
+    """No message follows that call; and words of his that Pi had queued begin a run of their own right after it."""
+    work = at_rest(tmp_path, JOB)
+    work.gain(calls(call("c1")))
+    assert not queued or work.john() == ("sent", QUEUED)
+    work.gain(ran("c1"), *STOPS)
+    work.tick(status="running")
+    assert work.agent() == []                                        # (it may be refused, and the turn goes on then)
+    if queued:
+        work.gain(user(WORDS), goes_on(FIRST, "c2"), ran("c2"), says(REPORT))
+        for _ in range(3):
+            work.tick()
+    else:
+        work.rests()
+    assert work.agent() == [TITLE, *[FIRST, REPORT] * queued] and work.said(JOB) == ("replied", None)
+
+
+def test_a_stop_of_the_goal_that_was_refused_ends_no_turn(tmp_path):
+    work = at_rest(tmp_path, JOB)
+    work.gain(*STOPS)
+    for _ in range(3):
+        work.tick(status="running")
+    work.gain(goes_on("Now I found the key.", "c2"), ran("c2"), says(REPORT))
+    work.tick()
+    assert work.agent() == [REPORT]
+
+
+@pytest.mark.parametrize("mail", [False, True])
+def test_words_that_come_while_the_turns_last_hooks_run_begin_a_turn_of_their_own(tmp_path, mail):
+    """Whose end is their answer, though a line of another's comes in the middle of it."""
     work = Work(tmp_path, ASKED, says("Done."))
     assert work.john() == ("sent", QUEUED)
     work.gain(user(WORDS), goes_on(FIRST, "c1"))
     work.tick()
     assert work.agent() == [] and work.said() == ("sent", TAKEN)
-    work.gain(ran("c1"), says(REPORT))
+    work.gain(ran("c1"), *[user("[mail] 1 waits."), goes_on("Noted.", "c2"), ran("c2")] * mail, says(REPORT))
     work.tick()
     assert work.agent() == [REPORT]
 

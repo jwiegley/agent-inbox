@@ -400,8 +400,8 @@ def _suggested_now(db: sqlite3.Connection, item: dict, now: float) -> bool:
 
 
 async def _settled(ctx: Context, item_id: str) -> None:
-    """Wait until the message of a taken `/goal-resume` is `goalresume.SETTLE_S` old, and then, HOOKS_S at the most, while
-    Pi's own editor says that its turn's last hooks run: before that Pi loses the command and its executor sends
+    """Wait until the message of a taken `/goal-resume` is `goalresume.SETTLE_S` old, and then, HOOKS_S at the most,
+    while Pi's own editor says that its turn's last hooks run: before that Pi loses the command and its executor sends
     nothing, and the gateway's own answer has one try, which would come to nothing."""
     item = get_item(ctx.db, item_id)
     if item is not None and suggestedask.is_suggested(item) and suggestedask.reply_of(item, "1") == RESUME:
