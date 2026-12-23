@@ -17,6 +17,7 @@ from agent_inbox.lifecycle import close
 from agent_inbox.readers import pinative
 from agent_inbox.readers.catalog import HostState
 from agent_inbox.readers.wardenheld import SEND_OP as WARDEN_OP
+from agent_inbox.receipts import HA_DEVICE
 from agent_inbox.store import get_item, get_messages, put_item, txn
 from agent_inbox.suggested import RESUME, SEND_OP as SUGGESTED_OP
 from tests.helpers import client_for, enrol, run, settled, signed
@@ -25,7 +26,7 @@ from tests.test_conductor_route import NOW
 from tests.test_own_way import IDLE_SCREEN, UNVERIFIED, pi_ctx, sends, typing
 from tests.test_piasks import SID
 from tests.test_pinative import ask, assistant, entry, user
-from tests.test_warden_reading import call, calls, ran, says
+from tests.test_warden_reading import call, calls, held, ran, says
 
 WORDS = "Please also check the second page."
 ASKED = user("Clean the tree.")
@@ -200,11 +201,14 @@ def test_his_words_go_into_the_work_at_once_and_the_first_words_after_them_answe
     ("message", "/compact"), ("message", " /new"), ("message", "!ls"), ("resend", "/goal-pause"),
     ("message", "/goal-status"), ("message", RESUME), (SUGGESTED_OP, RESUME),  # (no goal of the session's is paused)
     (WARDEN_OP, WORDS), (SUGGESTED_OP, WORDS), ("answer", "1"), ("more", "Q-1 more")])
-@pytest.mark.parametrize("status", ["running", "waiting"])
-def test_every_other_write_is_refused_while_the_session_works_as_before(tmp_path, op, text, status):
-    work = Work(tmp_path, ASKED, calls(call("c1")), status=status)
+@pytest.mark.parametrize("seen_by", ["the listing", "the record", "the editor"])
+def test_every_other_write_is_refused_while_the_session_works(tmp_path, op, text, seen_by):
+    """The editor alone says it of a turn that has just begun: typed then, `/compact` breaks that turn off."""
+    editor = seen_by == "the editor"
+    work = Work(tmp_path, ASKED, says("Done.") if editor else calls(call("c1")),
+                status="running" if seen_by == "the listing" else "waiting")
     assert work.send(text, op) == ("refused", "working")
-    assert work.pane.did == [] and work.ctx.calls == []
+    assert work.pane.did == (["look"] if editor else []) and work.ctx.calls == []
 
 
 @pytest.mark.parametrize("op", [WARDEN_OP, "answer", "more", "message"])
@@ -223,6 +227,20 @@ def test_a_question_that_the_record_shows_refuses_his_words_unseen_and_so_does_a
     work = Work(tmp_path / "no-end", ASKED, calls(call("c1")), far=True)
     work.unread = ("end",)                                           # his words could be lost to sight in a long turn
     assert work.send() == ("refused", "working") and work.pane.did == []
+
+
+@pytest.mark.parametrize("step", [
+    [calls(call("c1")), held()], [calls(call("c1"), call("c2")), held()],
+    [calls(call("c1"), call("c2")), held(), ran("c2")], [calls(call("c1"), call("c2")), ran("c1"), held("c2")]])
+@pytest.mark.parametrize("status", ["running", "waiting"])
+def test_his_words_do_not_go_behind_a_held_call_that_he_has_not_seen(tmp_path, step, status):
+    """The agent is writing its question, and pi-warden takes the user's next words for the answer: a "Yes, go ahead"
+    that was said of something else would let the call run."""
+    work = Work(tmp_path, ASKED, *step, status=status)
+    assert work.john("Yes, go ahead with it.") == ("held_unsent", "Not sent: the session is working")
+    assert "paste" not in work.pane.did and sends(work.ctx) == []
+    work.gain(calls(call("c3")))                                     # but the agent went on without it
+    assert work.john("Yes, go ahead with it.") == ("sent", QUEUED)
 
 
 # At rest.
@@ -401,6 +419,22 @@ def test_quick_steps_that_ended_before_the_enter_passed_nothing_over(tmp_path):
     assert work.said() == ("held_uncertain", HELD)
 
 
+def test_a_reply_from_a_notification_that_was_not_taken_is_told_by_its_one_line(tmp_path):
+    """Its row was marked as dealt with when Pi queued the words (`notify.policy.say_outcomes`)."""
+    work = queued(tmp_path)
+    row = work.row()
+    work.ctx.db.execute("UPDATE conductor_sends SET device_id = ? WHERE send_id = ?", (HA_DEVICE, row["send_id"]))
+    work.ctx.db.execute("UPDATE answers SET device_id = ?, payload = json_set(payload, '$.lined', 'none') "
+                        "WHERE answer_id = ?", (HA_DEVICE, row["message_id"]))
+    lined = lambda: work.ctx.db.execute("SELECT json_extract(payload, '$.lined') FROM answers WHERE answer_id = ?",
+                                        (row["message_id"],)).fetchone()[0]
+    work.tick()
+    assert lined() == "none"
+    work.gain(ran("c1"), says("Done."))
+    work.rests()
+    assert work.row()["state"] == "held" and lined() is None
+
+
 def test_held_words_are_held_for_good(tmp_path):
     """No later prompt is theirs, not even these very words: he has been told, and what he enters himself he sees."""
     work = queued(tmp_path)
@@ -485,6 +519,38 @@ def test_words_that_a_stop_a_restart_or_a_compaction_writes_into_the_record_were
     work.tick()
     assert work.said() == ("sent", TAKEN)
     work.rests(status)
+    assert work.said() == ("held_uncertain", HELD) and work.chat() == ("open", True, "john") and work.agent() == []
+
+
+COMPLETED = entry({"role": "toolResult", "toolCallId": "g1", "toolName": "update_goal", "isError": False, "content": [
+    {"type": "text", "text": "Goal complete. The notes are in one page."}],
+    "details": {"version": 3, "goal": {"id": "g", "status": "complete"}}})  # with which pi-goal-x ends the turn
+
+
+def test_words_in_the_run_that_completes_the_goal_have_the_answer_that_stands_beside_the_call(tmp_path):
+    """Measured on a real Pi: no message of the assistant's follows that call's result."""
+    work = queued(tmp_path, park=True)
+    said = {"type": "text", "text": "It has three pages, and the goal is reached."}
+    work.gain(ran("c1"), user(WORDS), calls(said, call("g1", "update_goal", status="complete")), COMPLETED)
+    work.rests()
+    assert work.said() == ("replied", None) and work.agent() == ["It has three pages, and the goal is reached."]
+    assert work.chat() == ("open", True, "john")
+
+
+@pytest.mark.parametrize("last", [[calls(call("g1", "update_goal", status="complete")), COMPLETED], [says("")]])
+@pytest.mark.parametrize("park", [False, True])
+def test_words_after_which_nothing_is_said_are_held_once_the_session_rests_and_their_chat_is_back(tmp_path, last, park):
+    work = queued(tmp_path, park=park)
+    work.gain(ran("c1"), user(WORDS), calls(call("c2")))
+    work.tick(20)
+    work.tick(3000, status="waiting")                                # a listing that is wrong, and a call at work
+    assert work.said() == ("sent", TAKEN)
+    work.gain(ran("c2"))
+    for _ in range(3):
+        work.tick(15)                                                # the model answers: Pi's editor says so
+    assert work.said() == ("sent", TAKEN)
+    work.gain(*last)
+    work.rests()
     assert work.said() == ("held_uncertain", HELD) and work.chat() == ("open", True, "john") and work.agent() == []
 
 

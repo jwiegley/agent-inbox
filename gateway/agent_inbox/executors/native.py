@@ -170,9 +170,8 @@ AUDIT_OP = "native-answer"
 # A tmux session's name as the gateway will name one to tmux: what agent-deck makes (`agentdeck_<title>_<id>`),
 # and nothing that tmux, ssh or a shell could read as anything but a name. It never begins with a dash.
 TMUX = "tmux"  # found on the gateway's PATH, as agent-deck is
-# The first line of a look: tmux's own mode in the pane, whether the pane is dead, the pane's own id, and where the
-# terminal's cursor stands in it: its column, a dot and its row, each from 0 (CC-235). It is of the same moment as the
-# screen under it: tmux runs the two parts of the one command (`look_argv`) with nothing drawn between them.
+# The first line of a look: tmux's own mode in the pane, whether the pane is dead, the pane's own id, and the terminal's
+# cursor, its column, a dot and its row, each from 0 (CC-235), of the same moment as the screen under it (`look_argv`).
 FLAGS = "#{pane_in_mode} #{pane_dead} #{pane_id} #{cursor_x}.#{cursor_y}"
 PANE_ID = re.compile(r"%[0-9]{1,9}")  # a pane's id as tmux gives one: what every command after the first look aims at
 CURSOR = re.compile(r"[0-9]{1,5}\.[0-9]{1,5}")  # the cursor's place, as a look gives it
@@ -505,11 +504,10 @@ def _pasteable(text: str) -> str:
 
 
 def paste_argv(target: str, text: str, socket: str | None = None) -> list[str]:
-    """The one command that pastes `text`, a message of John's, into the pane `target` (CC-235): it fills a buffer of
-    tmux's with it, pastes that between the marks of a paste (`-p`), so that no line's end in it is an Enter, and
-    deletes the buffer. tmux runs its parts together, so two pastes at once do not mix, and stops at the first that
-    fails: with no such pane no buffer is filled. Into a pane in a mode of tmux's own, scrolled back since the look,
-    nothing is pasted, since tmux leaves the marks out there and every line's end would be an Enter."""
+    """The one command that pastes `text`, a message of John's, into the pane `target` (CC-235) between the marks of a
+    paste (`-p`), so that no line's end in it is an Enter; but not into one that was scrolled back since the look, where
+    tmux leaves the marks out. tmux runs its parts together, so two pastes at once do not mix, and stops at the first
+    that fails: with no such pane no buffer is filled."""
     if PANE_ID.fullmatch(target) is None:
         raise ValueError("no pane that the native executor pastes into")
     return tmux_argv(socket, "has-session", "-t", target, ";",
@@ -520,9 +518,8 @@ def paste_argv(target: str, text: str, socket: str | None = None) -> list[str]:
 
 def enter_argv(target: str, at: str, socket: str | None = None) -> list[str]:
     """The one command that sends Enter to the pane `target` only while the terminal's cursor stands at `at` (CURSOR),
-    where the look that allowed the Enter saw it, the pane in no mode of tmux's own, where the key would be tmux's; and
-    that else sends nothing and prints `moved` (CC-235). tmux itself compares and sends, so that a dialog drawn since
-    that look, which has moved the cursor, takes no Enter. No word of a text is ever in what tmux expands."""
+    where the look that allowed the Enter saw it, the pane in no mode of tmux's own; and else prints `moved` (CC-235).
+    tmux itself compares and sends, so that a dialog drawn since that look, which has moved the cursor, takes none."""
     if PANE_ID.fullmatch(target) is None or CURSOR.fullmatch(at) is None:
         raise ValueError("no Enter that the native executor sends")
     return tmux_argv(socket, "if-shell", "-F", "-t", target,
@@ -836,8 +833,7 @@ def cursor_of(screen: list[str] | None) -> str | None:
 def pi_composer(screen: list[str] | None) -> pibox.Composer | None:
     """Pi's own editor on `screen`, a look's lines, where it takes the keys (`pibox.composer`; CC-235). None, on which
     nothing is typed, for every other look: a dialog's; one that failed, of a dead pane, or of a pane in a mode of
-    tmux's own; and one whose cursor's place is not had or lies nowhere in the editor. Whether the terminal shows the
-    cursor does not matter: Pi hides it, and tmux says where it stands all the same."""
+    tmux's own; and one that does not say where the cursor stands."""
     at = cursor_of(screen)
     return None if at is None else box_on(
         screen, lambda lines: pibox.composer(lines, *(int(one) for one in at.split("."))))[0]

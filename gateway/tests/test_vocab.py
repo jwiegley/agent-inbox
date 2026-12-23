@@ -161,7 +161,7 @@ def test_receipts_are_c11_2():
     assert RECEIPTS == expected
 
 QUEUED_CELL = ("`sent`, conductor route, `queued` (a working Claude session took it into its composer's queue, "
-               "C8.6)")
+               "C8.6, or a Pi session was given it at work, C8.17)")
 
 # Which line of which C11.4 row each key of DELIVERY takes: the row's first cell, and the index of the line in
 # its second.

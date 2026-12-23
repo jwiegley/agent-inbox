@@ -272,8 +272,11 @@ class Reading:
     # blocked, the user having broken it off, or an error or its length, None for any other.
     said_id: str | None = dataclasses.field(default=None, compare=False)
     stopped: float | None = dataclasses.field(default=None, compare=False)
-    # And when a turn was last broken off by the user, or a goal at work last stopped by the agent itself (STOPS).
-    aborted: float | None = dataclasses.field(default=None, compare=False)
+    # And whether the newest message is of a turn that the user broke off.
+    aborted: bool = dataclasses.field(default=False, compare=False)
+    # And whether pi-warden held a call of the newest step (`readers.wardenheld`), of which the agent has said nothing
+    # yet: words of the user's that came now would pass for the answer to its question (`conductor._own_way`; CC-235).
+    holding: bool = dataclasses.field(default=False, compare=False)
 
 
 NONE = Reading("none")
@@ -432,12 +435,12 @@ def judge(lines: list[bytes] | list[str], *, whole: bool, earlier: Sequence[byte
         reading = dataclasses.replace(reading, tasks=own.tasks())
     told = goal.told()
     reading = dataclasses.replace(reading, said=last.said, ended=last.ended, event=last.event,
-                                  said_id=last.said_id, stopped=last.stopped, aborted=last.aborted)
+                                  said_id=last.said_id, stopped=last.stopped, aborted=last.aborted,
+                                  holding=last.holding)
     return reading if told is None else dataclasses.replace(reading, goal=told.goal, told=told)
 
 
 TASKS_SET = "Task list set and confirmed"  # what pi-goal-x's `set_goal_tasks` answers once its list was confirmed
-STOPS = ("Goal blocked. ", "Goal paused by the agent: ")  # and its `update_goal` where it stopped a goal at work
 
 
 class _Last:
@@ -451,25 +454,27 @@ class _Last:
         self.event: str | None = None
         self.said_id: str | None = None
         self.stopped: float | None = None
-        self.aborted: float | None = None
+        self.aborted = self.holding = False
 
     def note(self, entry: dict | None) -> None:
         message = entry.get("message") if entry is not None and entry.get("type") == "message" else None
         if entry is None:
             self.said = self.said_id = self.ended = self.stopped = None
+            self.aborted = self.holding = False
         elif isinstance(message, dict) and message.get("role") in ("user", "assistant", "toolResult"):
             end = message.get("stopReason") if message.get("role") == "assistant" else None
             at = zoned_seconds(entry.get("timestamp")) or 0.0  # no time: long ago
-            said, tool = wardenheld._text(message.get("content")) or "", message.get("toolName")
-            self.ended = at if end == "stop" else None
-            if end == "aborted" or (tool == "update_goal" and said.startswith(STOPS)):
-                self.aborted = at
+            self.ended, self.aborted = at if end == "stop" else None, end == "aborted"
+            self.holding = message["role"] == "toolResult" and (
+                self.holding or wardenheld.HEAD.match(wardenheld._text(message.get("content"))) is not None)
             goal = (message["details"].get("goal") if isinstance(message.get("details"), dict) else None) or {}
             over = end in ("aborted", "error", "length") or (
-                tool == "update_goal" and isinstance(goal, dict) and goal.get("status") in suggested.RESUMABLE)
+                message.get("toolName") == "update_goal" and isinstance(goal, dict)
+                and goal.get("status") in suggested.RESUMABLE)
             self.stopped = at if over else None
-            if tool == goaltasks.TASKS_TOOL and isinstance(goal, dict) \
-                    and goal.get("status") in suggested.RESUMABLE and said.startswith(TASKS_SET):
+            if message.get("toolName") == goaltasks.TASKS_TOOL and isinstance(goal, dict) \
+                    and goal.get("status") in suggested.RESUMABLE \
+                    and (wardenheld._text(message.get("content")) or "").startswith(TASKS_SET):
                 self.ended = at  # confirmed on a goal that is not at work, it ends the turn with no word after it
             if message.get("role") == "user":
                 self.said, self.said_id = wardenheld._text(message.get("content")), entry.get("id")

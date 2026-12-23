@@ -18,7 +18,7 @@
 // that order, and nothing early. `Stay blocked` sends nothing at all, and no row of the session comes back. On the
 // item's screen the answers have no line under them, and his own words sit behind `Submit custom response`, in the
 // place of Reply: it opens the sheet of his words, whose Cancel sends nothing and whose Send sends them, and
-// `/goal-resume` follows their turn as it follows a reply's.
+// `/goal-resume` follows their turn as it follows a reply's. They may have several lines, which go as one message.
 //
 // Each case makes the session and ends it, whatever became of it.
 import type { Locator, Page } from "@playwright/test";
@@ -133,6 +133,42 @@ test("hisOwnWordsSitBehindSubmitCustomResponseWhoseCancelSendsNothingAndWhoseSen
     await press(page.getByTestId("sheet-send"), phone);
     await expect.poll(() => suggestedKinds(), { message: "his words, their turn's end, and then the goal resumed", timeout: FOLLOW_MS })
       .toEqual([["user", OWN], ["assistant", TURN_DONE], ["resumed", "active"]]);
+  } finally {
+    ended();
+  }
+});
+
+// Since CC-239 his own words may have several lines: the gateway sends them as a chat's message, at most 4,000 characters with their line breaks
+// (CC-234's third round). In the projects that have keys Shift-Return makes the line break and Return sends; on a phone the text goes into the
+// field whole, and its Send sends. hera is sent both lines in one call, the session's record holds them as ONE message of his, and `/goal-resume`
+// follows its turn.
+test("hisOwnWordsMayHaveTwoLinesWhichGoAsOneMessage", async ({ fresh }, info) => {
+  test.setTimeout(TEST_MS);
+  const phone = info.project.name.endsWith("-phone"), FIRST = "Approve it.", SECOND = "But only the fixture store.", BOTH = FIRST + "\n" + SECOND;
+  const page = await atTheStream(fresh);
+  const seen = watch(fresh);
+  try {
+    wardenSuggests();
+    const row = await requestRow(page);
+    await open(page, row);
+    await press(page.getByTestId("custom-response"), phone);
+    const field = page.getByTestId("sheet-text");
+    await expect(page.getByTestId("sheet-hint")).toHaveText("At most 4,000 characters");
+    if (phone) {
+      await field.fill(BOTH);
+      await press(page.getByTestId("sheet-send"), phone);
+    } else {
+      await field.pressSequentially(FIRST);
+      await page.keyboard.press("Shift+Enter");
+      await field.pressSequentially(SECOND);
+      await expect(field, "Shift-Return's line break is in his words").toHaveValue(BOTH);
+      await page.keyboard.press("Enter");
+    }
+    await expect(field, "sent, the sheet has closed").toHaveCount(0);
+    await expect.poll(() => seen.bodies("POST", "/reply").map((body) => (body as { text?: unknown }).text), { message: "both lines, in one call" }).toEqual([BOTH]);
+    await expect(page.getByTestId("strip-line")).toHaveText("\u2713 Recorded", { timeout: RECEIPT_WAIT_MS });
+    await expect.poll(() => suggestedKinds(), { message: "his two lines, one message, their turn's end, and then the goal resumed", timeout: FOLLOW_MS })
+      .toEqual([["user", BOTH], ["assistant", TURN_DONE], ["resumed", "active"]]);
   } finally {
     ended();
   }

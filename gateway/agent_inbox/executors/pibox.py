@@ -615,18 +615,12 @@ def idle_prompt(screen: list[str]) -> bool:
     return len(below) <= IDLE_BELOW_MOST and not any(line[0] in (TOP[0], LEFT[0], BOTTOM) for line in below)
 
 
-# Pi's own editor (CC-235), into which a message is pasted while the session works. Pi draws the text between two
-# EDGES, lines of a rule as wide as the pane (`CustomEditor.renderTopBorder` and pi-tui's `Editor.render`; real captures
-# of Pi 1.10.0 and 1.11.0, `tests/fixtures/pi_editor.json`). The upper one carries Pi's spinner and its word while Pi
-# works, and `<n> more` after an arrow where the text has lines above those that the editor shows. Above and below the
-# two stand the transcript, queued lines, the lines of extensions, a menu and Pi's foot, in any number.
-#
-# Whether the editor takes the keys is told by the terminal's CURSOR, which Pi puts into the part of the screen that
-# does, hidden or not: into the editor at the end of its text, on the line over the lower edge. No frame tells it: a
-# dialog drawn over the transcript, pi-ask-user's overlay or pi-goal-x's task list, leaves the empty editor on the
-# screen under it, while pi-goal-x's dashboard has a frame too and stands over the editor while a goal runs. While a
-# dialog without a cursor of its own takes the keys, the cursor is left where the last line drawn ended, which may be
-# the editor's own: at the pane's last column, and not at the text's end.
+# Pi's own editor (CC-235). Pi draws its text between two EDGES, lines of a rule as wide as the pane (real captures of
+# Pi 1.10.0 and 1.11.0, `tests/fixtures/pi_editor.json`). The upper one carries Pi's spinner and its word while Pi
+# works, and `<n> more` after an arrow where the text has lines above those that are shown. Whether the editor takes the
+# keys is told by the terminal's CURSOR, hidden or not: at the end of the text, on the line over the lower edge. No
+# frame tells it: a dialog drawn over the transcript leaves the empty editor on the screen, and the cursor where the
+# last line drawn ended, at the pane's last column maybe.
 _EDGE = re.compile(r"\u2500\u2500.{16,}\u2500\u2500")
 _HIDDEN = re.compile(r" \u2191 \d+ more ")
 # What Pi shows in place of a long paste, more than ten lines or 1,000 characters of it (`Editor.handlePaste`)
@@ -647,10 +641,10 @@ class Composer:
 
 def composer(screen: list[str], column: int, row: int) -> Composer | None:
     """Pi's own editor on `screen`, a pane's lines top to bottom without their trailing spaces, where it takes the
-    keys: the last two edges on the screen, with the terminal's cursor, at `column` and `row`, each from 0, on the
-    line over the lower one at the end of what stands there (above). None where the cursor stands anywhere else. An
-    empty line does not show Pi's margin, nor a line the space that it ends in, so the cursor may be that far past the
-    characters that are seen; and one cell more for each that a selector makes an emoji, which `cells` counts as one."""
+    keys: the last two edges, with the terminal's cursor, at `column` and `row`, each from 0, on the line over the
+    lower one at the end of what stands there; else None. An empty line does not show Pi's margin, nor a line the space
+    that it ends in, so the cursor may be that far past the characters that are seen; and one cell more for each that a
+    selector makes an emoji, which `cells` counts as one."""
     edges = [index for index, line in enumerate(screen) if _EDGE.fullmatch(line)]
     if len(edges) < 2 or not edges[-2] < row == edges[-1] - 1:
         return None

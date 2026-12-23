@@ -237,7 +237,7 @@ async def send_choice(ctx: Context, item: dict, answer: dict, session: Session, 
         goalresume.keep(ctx, item_id, session, text, goal, since, ctx.clock.now())
         known = await _delivered(ctx, session, destination, asked, text)
         if known:
-            goalresume.shown(ctx, item_id, session, ctx.clock.now())
+            goalresume.shown(ctx, item_id, session, text, ctx.clock.now())
     if not known:
         log_event("native.stopped", target=item_id, answer=answer["answer_id"], outcome=_UNCERTAIN, cause=None,
                   arrows=0)

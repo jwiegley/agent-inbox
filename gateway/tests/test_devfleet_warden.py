@@ -393,12 +393,14 @@ def suggested_kinds(cfg):
     return out
 
 
+@pytest.mark.parametrize("words", [None, "Approve it.\nBut only the fixture store."])  # his own, two lines of them
 def test_the_development_gateway_sends_the_reply_and_then_goal_resume_after_its_turn(fleet_up, tmp_path,
-                                                                                    monkeypatch):
+                                                                                    monkeypatch, words):
     import asyncio
     from agent_inbox.executors import goalresume
     from agent_inbox.shape.suggestedask import is_suggested
     from agent_inbox.suggested import Suggested
+    from tests.test_warden_answer import reply
     monkeypatch.setattr(goalresume, "EVERY_S", 0.2)
     monkeypatch.setattr(goalresume, "SETTLE_S", 1.0)  # the fixture's turn ends by the wall clock: a second will do
     cfg = fleet_up
@@ -414,9 +416,10 @@ def test_the_development_gateway_sends_the_reply_and_then_goal_resume_after_its_
     assert is_suggested(item) and [one["label"] for one in item["options"]] == [
         "Send: " + wardenpanes.SUGGESTED, "Stay blocked"]
     ctx.device = enrol(ctx)
-    status, _ = answer(ctx, item, "1")
+    status, _ = answer(ctx, item, "1") if words is None else reply(ctx, item, words)
     assert status == 202 and receipt(ctx)["state"] == "recorded", receipt(ctx)
-    assert suggested_kinds(cfg)[:1] == [("user", wardenpanes.SUGGESTED)]
+    said = words or wardenpanes.SUGGESTED
+    assert suggested_kinds(cfg)[:1] == [("user", said)]
 
     async def rounds():
         for _ in range(60):  # the reply's turn runs TURN_S; each round reads the record and tries what waits
@@ -428,9 +431,9 @@ def test_the_development_gateway_sends_the_reply_and_then_goal_resume_after_its_
                 return
             await asyncio.sleep(0.25)
     run(rounds())
-    assert suggested_kinds(cfg) == [("user", wardenpanes.SUGGESTED), ("assistant", wardenpanes.TURN_DONE),
-                                    ("resumed", "active")]
-    assert get_item(ctx.db, item["id"])["reason"]["text"].startswith("Answered 1")  # success says nothing more
+    assert suggested_kinds(cfg) == [("user", said), ("assistant", wardenpanes.TURN_DONE), ("resumed", "active")]
+    answered = "Answered 1" if words is None else "Answered"
+    assert get_item(ctx.db, item["id"])["reason"]["text"].startswith(answered)  # success says nothing more
 
 
 def test_stay_blocked_on_the_fleets_request_sends_nothing(fleet_up, tmp_path, monkeypatch):

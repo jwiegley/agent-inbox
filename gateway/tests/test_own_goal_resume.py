@@ -11,7 +11,7 @@ import pytest
 
 from agent_inbox.api.app import build_app
 from agent_inbox.clock import ts
-from agent_inbox.executors import conductor, goalresume
+from agent_inbox.executors import conductor, goalresume, suggestedsend
 from agent_inbox.executors.discussion import app_event, stored_message, turn_key
 from agent_inbox.receipts import HA_DEVICE
 from agent_inbox.shape.piask import native_id
@@ -188,59 +188,110 @@ def test_a_request_for_the_very_command_that_ends_that_turn_is_answered_by_it(tm
     assert deck.sent == [RESUME] and kept(ctx) == [] and open_items(ctx.db) == []
 
 
-def test_his_next_words_into_that_turn_and_the_paused_goals_own_tool_lose_no_resume(tmp_path):
+def test_the_paused_goals_own_tool_and_words_at_the_terminal_lose_no_resume(tmp_path):
     """`set_goal_tasks` moves the time at which the goal's state began, once the tail holds nothing older of it."""
     ctx, deck, _ = made(tmp_path, [header(), result(updatedAt=ts(poll.LATER - 3600)), user("Go on.")], session=RUNS)
-    pane, ctx.run_text = PiEditor(held.PANE, working=True), None
-    ctx.run_text = pane.local
     says(ctx, park=True)
-    says(ctx, "And the letter.")
-    assert pane.entered == ["And the letter."] and deck.sent == [] and [one["tries"] for one in kept(ctx)] == [0]
     goes_on(deck, held.typed("And the letter."), *poll.big(8)[:-1],
             result(tool="set_goal_tasks", status="paused", updatedAt=ts(ctx.clock.t + 20)))
     tick(ctx, 5)
-    assert len(kept(ctx)) == 1
-    ctx.run_text = deck.local
+    assert deck.sent == [] and len(kept(ctx)) == 1
     ends(ctx)
     goes_on(deck, said_pi("Both are done."))
     tick(ctx, 5)
     assert deck.sent == [RESUME] and kept(ctx) == []
 
 
-def stopped(text, status="blocked"):
-    """The result of an `update_goal` that answered `text`."""
-    one = result(status=status)
-    one["message"]["content"][0]["text"] = text
-    return one
+LETTER = "And the letter."
 
 
-@pytest.mark.parametrize("last", [
-    said_pi("Half", stop="aborted"),                                 # Escape, or a pause at the terminal
-    stopped("Goal blocked. Continuation stopped; the goal is waiting for the user to resume, revise, or cancel it."),
-    stopped("Goal paused by the agent: a word is missing. Stop now; the user can resume with /goal-resume.", "paused")])
+def adds(tmp_path, own):
+    """A session at work, whose goal is to be resumed after its turn: after a reply of his, or by his own press; and
+    then words of his that Pi has queued."""
+    ctx, deck, item = made(tmp_path, AT_WORK if own else poll.VENDOR, turn=[], session=RUNS if own else PI)
+    if own:
+        says(ctx, park=True)
+    else:
+        poll.answer(ctx, item, "1")
+    sent, pane = deck.sent[:], PiEditor(held.PANE, working=True)
+    ctx.run_text = pane.local
+    says(ctx, LETTER)
+    assert pane.entered == [LETTER] and deck.sent == sent and [one["after"] for one in kept(ctx)] == [LETTER]
+    ctx.run_text = deck.local
+    return ctx, deck, sent, item
+
+
+@pytest.mark.parametrize("own", [False, True])
+def test_words_that_he_adds_in_that_turn_make_the_goal_wait_for_theirs(tmp_path, own):
+    """Dropped by them, the goal would stay paused, and nobody would say so."""
+    ctx, deck, sent, item = adds(tmp_path, own)
+    goes_on(deck, hold.calls(hold.call("b1")), hold.ran("b1"))
+    tick(ctx, 60)
+    assert deck.sent == sent and len(kept(ctx)) == 1                 # queued still
+    goes_on(deck, held.typed(LETTER), said_pi("The page and the letter are done."))
+    ends(ctx)
+    tick(ctx, 5)
+    assert deck.sent == [*sent, RESUME] and kept(ctx) == []
+    tick(ctx, goalresume.LAST_S)
+    assert deck.sent == [*sent, RESUME]
+
+
+@pytest.mark.parametrize("own", [False, True])
+def test_an_escape_before_pi_took_the_added_words_ends_it(tmp_path, own):
+    ctx, deck, sent, item = adds(tmp_path, own)
+    said = None if own else get_item(ctx.db, item["id"])["reason"]
+    goes_on(deck, at(ctx, said_pi("Half", stop="aborted"), 5))
+    ends(ctx)
+    for _ in range(2):
+        tick(ctx, goalresume.LAST_S)
+    assert deck.sent == sent and kept(ctx) == [] and (own or get_item(ctx.db, item["id"])["reason"] == said)
+
+
+def test_words_that_he_adds_before_the_record_shows_the_reply_are_waited_for_too(tmp_path, monkeypatch):
+    ctx, deck, item = made(tmp_path, poll.VENDOR, turn=[])
+    seen = suggestedsend._delivered
+
+    async def then(*args):
+        goalresume.follow(ctx.db, SID, LETTER, ctx.clock.t)          # as `conductor._own_way` does under the lock
+        return await seen(*args)
+    monkeypatch.setattr(suggestedsend, "_delivered", then)
+    poll.answer(ctx, item, "1")
+    tick(ctx, 5)
+    assert len(kept(ctx)) == 1
+    goes_on(deck, held.typed(LETTER), said_pi("Both are done."))
+    tick(ctx, 5)
+    assert deck.sent[1:] == [RESUME]
+
+
+@pytest.mark.parametrize("last", [said_pi("Half", stop="aborted"), said_pi("", stop="error")])
 def test_a_turn_that_is_broken_off_after_his_press_ends_it_and_one_before_it_does_not(tmp_path, last):
-    """The agent's own stop is of a goal that went on, resumed at the terminal in that very turn, say."""
     ctx, deck, _ = made(tmp_path, AT_WORK, session=RUNS)
     says(ctx, park=True)
     ends(ctx)
-    goes_on(deck, at(ctx, last, 5), at(ctx, held.typed("Leave that."), 6), at(ctx, said_pi("Left."), 7))
+    goes_on(deck, at(ctx, last, 5))
     tick(ctx, 60)
-    assert deck.sent == [] and kept(ctx) == [] and line(ctx) == SENT
-    ctx, deck, _ = made(tmp_path / "before", [*AT_WORK, last], taken=False)
-    says(ctx)                                                        # pressed because of it, and lost
-    tick(ctx, 31)
-    assert deck.sent == [RESUME] * 2
+    aborted = last["message"]["stopReason"] == "aborted"             # Escape, or a pause at the terminal
+    assert deck.sent == ([] if aborted else [RESUME]) and kept(ctx) == [] and line(ctx) == SENT
+    ctx, deck, _ = made(tmp_path / "before", [*AT_WORK, last], session=RUNS)  # as the listing says for a while still
+    says(ctx, park=True)                                             # pressed because of it
+    assert deck.sent == [] and len(kept(ctx)) == 1
+    ends(ctx)
+    tick(ctx, 5)
+    assert deck.sent == [RESUME] and kept(ctx) == []
 
 
-def test_a_stop_of_the_goal_that_pi_goal_x_refuses_ends_nothing(tmp_path):
+def test_a_goal_tool_that_ends_no_turn_sends_nothing_into_it(tmp_path):
+    """pi-goal-x refuses the call, whose result looks like the goal's own stop: Pi's editor says that the turn runs."""
     ctx, deck, _ = made(tmp_path, AT_WORK, session=RUNS)
     says(ctx, park=True)
-    goes_on(deck, at(ctx, stopped("Goal is blocked; update_goal(blocked) applies only to an active goal."), 5))
-    tick(ctx, 6)
-    assert len(kept(ctx)) == 1 and deck.sent == []
+    ctx.run_text = PiEditor(held.PANE, working=True).local
+    goes_on(deck, at(ctx, result(), 5))
+    tick(ctx, 20)
+    assert deck.sent == [] and [one["tries"] for one in kept(ctx)] == [0]
+    ctx.run_text = deck.local
     ends(ctx)
     goes_on(deck, at(ctx, said_pi("Done: please review page two."), 5))
-    tick(ctx, 16)
+    tick(ctx, 31)
     assert deck.sent == [RESUME] and kept(ctx) == []
 
 
@@ -298,8 +349,8 @@ def test_another_command_of_his_ends_one_that_he_pressed_while_a_turn_ran_too(tm
     assert deck.sent == ["/goal-pause"] and kept(ctx) == []
 
 
-def test_his_words_through_the_inbox_end_a_replys_before_the_record_shows_them(tmp_path):
-    """A slow `input` hook has them still, and the goal's own turn would come before theirs."""
+def test_his_words_to_a_session_at_rest_end_a_replys_before_the_record_shows_them(tmp_path):
+    """As before: a slow `input` hook has them still, and the goal's own turn would come before theirs."""
     ctx, deck, item = made(tmp_path, poll.VENDOR)
     poll.answer(ctx, item, "1")
     deck.on_send = lambda text: None
