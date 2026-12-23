@@ -10,7 +10,6 @@ import pytest
 
 from agent_inbox.api.app import build_app
 from agent_inbox.clock import ts
-from agent_inbox.engine import Engine
 from agent_inbox.executors import conductor, goalresume
 from agent_inbox.executors.discussion import app_event, stored_message, turn_key
 from agent_inbox.receipts import HA_DEVICE
@@ -84,8 +83,7 @@ def test_three_lost_tries_are_said_once_on_his_message_and_a_restart_between_los
     ctx, deck, _ = made(tmp_path, BLOCKED, taken=False)
     says(ctx, park=True)
     tick(ctx, 31)
-    ctx.engine = Engine(ctx, ctx.sources)  # a restart: the entry is the store's
-    goalresume._TASKS.clear()
+    poll.restarted(ctx, tmp_path / "pi")  # a new reader and a new engine: the entry is the store's
     tick(ctx, 31)
     assert deck.sent == [RESUME] * 3 and line(ctx) == SENT
     tick(ctx, 31)
@@ -111,8 +109,8 @@ def test_what_he_writes_or_resumes_meanwhile_ends_it_with_nothing_said(tmp_path,
 
 @pytest.mark.parametrize("entries, text", [
     ([header(), user("Go on."), said_pi("Done.")], RESUME),
-    ([header(), paused(), resumed(1), user("Go on."), said_pi("Done.")], RESUME), (BLOCKED, RESUME + " now")])
-def test_no_goal_an_active_one_and_a_longer_command_are_as_they_were(tmp_path, entries, text):
+    ([header(), result(status="complete"), user("Go on."), said_pi("Done.")], RESUME), (BLOCKED, RESUME + " now")])
+def test_no_goal_a_finished_one_and_a_longer_command_are_as_they_were(tmp_path, entries, text):
     ctx, deck, _ = made(tmp_path, entries, taken=False)
     says(ctx, text)
     assert deck.sent == [text] and kept(ctx) == []
@@ -131,6 +129,97 @@ def test_a_question_that_opens_holds_the_next_try_back_and_so_do_ten_seconds(tmp
     deck.save()
     tick(ctx, 60)
     assert deck.sent == [RESUME] and len(kept(ctx)) == 1
+
+
+def test_a_goal_that_went_on_and_was_blocked_anew_beyond_the_tail_is_left(tmp_path):
+    ctx, deck, _ = made(tmp_path, [header(), result(updatedAt=ts(poll.LATER - 3600)), user("Go on."),
+                                   said_pi("The fixture is missing.")], taken=False)
+    says(ctx)
+    deck.entries += [resumed(7), *poll.big(8)[:-1], result(updatedAt=ts(ctx.clock.t + 20))]
+    deck.save()
+    tick(ctx, 60)
+    reading = ctx.pinative.readings()[SID][0]
+    assert (reading.event, reading.said_id) == (None, None) and deck.sent == [RESUME] and kept(ctx) == []
+
+
+def test_another_command_of_his_through_the_inbox_ends_it(tmp_path):
+    ctx, deck, _ = made(tmp_path, BLOCKED, taken=False)
+    deck.on_send = lambda text: None
+    says(ctx)
+    says(ctx, "/goal-pause")
+    tick(ctx, 31)
+    assert deck.sent == [RESUME, "/goal-pause"] and kept(ctx) == []
+
+
+def test_three_tries_are_judged_only_by_a_reading_made_since_the_last(tmp_path):
+    ctx, deck, _ = made(tmp_path, BLOCKED, taken=False)
+    says(ctx)
+    tick(ctx, 31)
+    tick(ctx, 31)
+    assert deck.sent == [RESUME] * 3
+    refresh = ctx.pinative.refresh_local
+
+    async def away():
+        return None
+    ctx.pinative.refresh_local = away
+    tick(ctx, 60)
+    assert line(ctx) == SENT and len(kept(ctx)) == 1 and deck.sent == [RESUME] * 3
+    ctx.pinative.refresh_local = refresh
+    deck.entries.append(resumed(8))  # the third was taken after all
+    deck.save()
+    tick(ctx, 60)
+    assert line(ctx) == SENT and kept(ctx) == []
+
+
+@pytest.mark.parametrize("stop", ["error", "length"])
+def test_a_turn_that_failed_is_over_for_his_own_command(tmp_path, stop):
+    ctx, deck, _ = made(tmp_path, [header(), paused(), user("Go on."), said_pi("Half", stop=stop)], taken=False)
+    says(ctx)
+    tick(ctx, 31)
+    assert deck.sent == [RESUME] * 2
+
+
+def test_a_goal_that_the_record_calls_active_is_not_followed(tmp_path):
+    ctx, deck, _ = made(tmp_path, [header(), resumed(1), user("Go on."), said_pi("Overloaded.")], taken=False)
+    says(ctx)
+    tick(ctx, 31)
+    assert deck.sent == [RESUME] and kept(ctx) == []
+
+
+def test_a_reading_made_before_his_command_says_nothing_of_it(tmp_path):
+    """At the reader's last round the goal was at work; it was blocked since, and he resumes it at once."""
+    ctx, deck, _ = made(tmp_path, [header(), resumed(1), user("Go on."), said_pi("Working.")], taken=False)
+    deck.entries += [held.typed("How far are you?"), result(), said_pi("Blocked: the fixture is missing.")]
+    deck.save()
+    ctx.clock.t = ctx.sources.now = ctx.clock.t + 3
+    says(ctx)
+    run(ctx.engine.tick())  # before the reader's next round
+    assert len(kept(ctx)) == 1
+    tick(ctx, 31)
+    assert deck.sent == [RESUME] * 2
+
+
+def test_a_restart_and_a_failed_listing_of_its_host_lose_no_retry(tmp_path):
+    ctx, deck, _ = made(tmp_path, BLOCKED, taken=False)
+    says(ctx)
+    poll.restarted(ctx, tmp_path / "pi")
+    assert len(kept(ctx)) == 1
+    tick(ctx, 31)
+    assert deck.sent == [RESUME] * 2
+    hosts = ctx.catalog.hosts()
+    ctx.catalog.hosts = lambda: {name: dataclasses.replace(one, reachable=False) for name, one in hosts.items()}
+    tick(ctx, 31)
+    assert ctx.pinative.goals() == {} and len(kept(ctx)) == 1 and deck.sent == [RESUME] * 2
+    ctx.catalog.hosts = lambda: hosts
+    tick(ctx, 31)
+    assert deck.sent == [RESUME] * 3
+
+
+def test_his_command_holds_no_turn_though_agent_deck_calls_it_submitted(tmp_path):
+    ctx, deck, _ = made(tmp_path, BLOCKED)
+    deck.reply = dict(poll.VERIFIED)
+    says(ctx)
+    assert held.sends(ctx)[-1]["state"] == "uncertain" and conductor._turn_of(ctx.db, f"chat:{SID}") == "john"
 
 
 def test_a_reply_from_a_notification_is_told_once_more_by_its_own_line(tmp_path):

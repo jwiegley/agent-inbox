@@ -63,6 +63,13 @@ def resumed(n=1):
             "timestamp": AT, "content": "Continue.", "display": False, "details": {"goalId": GOAL, "status": "active"}}
 
 
+def big(results):
+    """A turn that writes `results` results of 40,000 characters, and its end."""
+    calls = [one for n in range(results) for one in (
+        hold.calls(hold.call(f"b{n}")), hold.ran(f"b{n}", text="x" * 40_000))]
+    return [*calls, said_pi("Built it.")]
+
+
 class Session(held.Held):
     """The scripted session: a reply typed is the user's message, with `added` after it as an extension may add, and
     the turn that it begins ends at once in the entries `turn` (none leaves it running); `/goal-resume` writes the
@@ -271,13 +278,226 @@ def test_a_goal_completed_or_resumed_in_the_replys_turn_takes_no_goal_resume(tmp
     assert deck.sent == [VENDOR_REPLY] and kept(ctx) == []
 
 
-@pytest.mark.parametrize("session", [None, dataclasses.replace(PI, status="stopped")])
-def test_a_session_unlisted_or_halted_takes_no_goal_resume(tmp_path, session):
+@pytest.mark.parametrize("away", ["not listed yet", "unreachable", None])
+@pytest.mark.parametrize("session", [None, dataclasses.replace(PI, status="stopped"),
+                                     dataclasses.replace(PI, archived=True)])
+def test_a_session_whose_host_is_away_waits_in_silence_and_one_gone_halted_or_archived_ends(tmp_path, session, away):
     ctx, deck, item = made(tmp_path, VENDOR)
     answer(ctx, item, "1")
+    said = get_item(ctx.db, item["id"])["reason"]
     ctx.sources.sessions = {} if session is None else {SID: session}
+    hosts = {} if away == "not listed yet" else {
+        name: dataclasses.replace(one, reachable=away is None) for name, one in ctx.catalog.hosts().items()}
+    ctx.catalog.hosts = lambda: hosts
     tick(ctx)
+    assert deck.sent == [VENDOR_REPLY] and len(kept(ctx)) == (1 if session is None and away else 0)
+    tick(ctx, goalresume.LAST_S)
+    assert deck.sent == [VENDOR_REPLY] and kept(ctx) == [] and get_item(ctx.db, item["id"])["reason"] == said
+
+
+def restarted(ctx, root):
+    """The gateway started again over the same store: a new reader, which has read nothing, and a new engine, whose
+    first tick comes before the reader's first round."""
+    goalresume._TASKS.clear()
+    ctx.pinative = PiNative(ctx, roots=(root,), claude_roots=())
+    ctx.engine = Engine(ctx, ctx.sources)
+    ctx.holds.attach(ctx.engine)
+    run(ctx.engine.tick())
+
+
+def test_a_restart_in_the_replys_turn_loses_no_resume(tmp_path):
+    ctx, deck, item = made(tmp_path, VENDOR, turn=[])
+    answer(ctx, item, "1")
+    restarted(ctx, tmp_path / "pi")
+    assert len(kept(ctx)) == 1
+    deck.entries.append(said_pi("Updated."))
+    deck.save()
+    tick(ctx, 30)
+    assert deck.sent == [VENDOR_REPLY, RESUME] and kept(ctx) == []
+
+
+def test_a_reading_older_than_the_look_that_showed_the_reply_is_no_taking_over(tmp_path):
+    ctx, deck, item = made(tmp_path, VENDOR)
+    ctx.clock.t = ctx.sources.now = ctx.clock.t + 5
+    answer(ctx, item, "1")
+    reading, at = ctx.pinative.readings()[SID]
+    assert at < kept(ctx)[0]["seen"] and reading.said != VENDOR_REPLY
+    run(ctx.engine.tick())  # before the reader's next round
+    assert len(kept(ctx)) == 1
+    tick(ctx, 30)
+    assert deck.sent == [VENDOR_REPLY, RESUME]
+
+
+def test_a_gateway_stopped_while_it_looks_for_the_reply_keeps_the_resume(tmp_path, monkeypatch):
+    ctx, deck, item = made(tmp_path, VENDOR)
+    kept_then = []
+
+    async def looks(*_args):
+        kept_then.extend(kept(ctx))
+        return True
+    monkeypatch.setattr(suggestedsend, "_delivered", looks)
+    answer(ctx, item, "1")
+    assert [one["after"] for one in kept_then] == [VENDOR_REPLY]
+
+
+@pytest.mark.parametrize("known", [True, False])
+def test_a_turn_longer_than_the_readers_tail_is_followed_by_the_resume(tmp_path, monkeypatch, known):
+    ctx, deck, item = made(tmp_path, VENDOR, turn=[])
+    if not known:  # the send did not prove it: the first reading that shows it does
+        monkeypatch.setattr(suggestedsend, "_delivered", lambda *_: asyncio.sleep(0, False))
+    answer(ctx, item, "1")
+    if not known:
+        tick(ctx, 1)
+    assert kept(ctx)[0]["seen"] is not None
+    deck.entries += big(8)
+    deck.save()
+    tick(ctx, 1)
+    assert ctx.pinative.readings()[SID][0].said is None and deck.sent == [VENDOR_REPLY, RESUME]
+
+
+def test_what_he_wrote_in_the_replys_turn_is_his_taking_over_though_the_tail_has_lost_it_since(tmp_path):
+    ctx, deck, item = made(tmp_path, VENDOR, turn=[])
+    answer(ctx, item, "1")
+    deck.entries.append(held.typed("And do the letter too."))
+    deck.save()
+    tick(ctx, 1)
+    deck.entries += big(8)
+    deck.save()
+    tick(ctx, 60)
     assert deck.sent == [VENDOR_REPLY] and kept(ctx) == []
+
+
+@pytest.mark.parametrize("turn", [
+    [resumed(9), paused(), said_pi("Blocked again.")],  # by `/goal-resume` at the terminal
+    [said_pi("Half", stop="aborted")]])
+def test_a_goal_that_went_on_and_stopped_anew_and_a_turn_he_broke_off_are_left_in_silence(tmp_path, turn):
+    ctx, deck, item = made(tmp_path, VENDOR, turn=turn)
+    answer(ctx, item, "1")
+    said = get_item(ctx.db, item["id"])["reason"]
+    tick(ctx, 60)
+    assert deck.sent == [VENDOR_REPLY] and kept(ctx) == [] and get_item(ctx.db, item["id"])["reason"] == said
+
+
+def test_the_paused_goals_own_tools_in_the_replys_turn_are_no_stopping_anew(tmp_path):
+    """`update_goal` refused, after which the turn goes on, and `set_goal_tasks`, which a paused goal takes."""
+    refused = [result(tool="set_goal_tasks", status="paused", updatedAt=ts(LATER + 20)),
+               result(status="paused", updatedAt=ts(LATER + 20))]
+    ctx, deck, item = made(tmp_path, VENDOR, turn=refused)
+    answer(ctx, item, "1")
+    tick(ctx, 60)
+    assert deck.sent == [VENDOR_REPLY] and len(kept(ctx)) == 1  # the turn goes on
+    deck.entries.append(said_pi("Updated."))
+    deck.save()
+    tick(ctx, 5)
+    assert deck.sent == [VENDOR_REPLY, RESUME]
+
+
+def test_a_long_turn_in_which_the_paused_goals_own_tool_ran_is_followed_by_the_resume(tmp_path):
+    ctx, deck, item = made(tmp_path, VENDOR, turn=[])
+    answer(ctx, item, "1")
+    deck.entries += [*big(8)[:-1], result(tool="set_goal_tasks", status="paused", updatedAt=ts(LATER + 20)),
+                     said_pi("Updated.")]
+    deck.save()
+    tick(ctx, 60)
+    assert ctx.pinative.readings()[SID][0].said is None and deck.sent == [VENDOR_REPLY, RESUME]
+
+
+def test_a_listed_session_whose_host_is_away_for_six_hours_is_given_up_in_silence(tmp_path):
+    ctx, deck, item = made(tmp_path, VENDOR, turn=[])
+    answer(ctx, item, "1")
+    said, hosts = get_item(ctx.db, item["id"])["reason"], ctx.catalog.hosts()
+    ctx.catalog.hosts = lambda: {name: dataclasses.replace(one, reachable=False) for name, one in hosts.items()}
+    tick(ctx, 60)
+    assert len(kept(ctx)) == 1
+    tick(ctx, goalresume.LAST_S)
+    assert deck.sent == [VENDOR_REPLY] and kept(ctx) == [] and get_item(ctx.db, item["id"])["reason"] == said
+
+
+def test_a_try_whose_entry_he_dropped_while_it_waited_for_the_lock_types_nothing(tmp_path, monkeypatch):
+    ctx, deck, item = made(tmp_path, VENDOR)
+    answer(ctx, item, "1")
+    read = goalresume.read_now
+
+    async def reads(*args):
+        goalresume.drop(ctx.db, SID)  # `/goal-pause`, say, whose send had the lock
+        return await read(*args)
+    monkeypatch.setattr(goalresume, "read_now", reads)
+    tick(ctx, 30)
+    assert deck.sent == [VENDOR_REPLY] and kept(ctx) == []
+
+
+def test_a_try_is_counted_as_it_is_let_go_so_that_a_restart_finds_it(tmp_path):
+    ctx, deck, item = made(tmp_path, VENDOR)
+    answer(ctx, item, "1")
+    then = []
+    deck.on_send = lambda text: (then.extend((one["tries"], one["typed_at"]) for one in kept(ctx)), deck.typed(text))
+    tick(ctx, 30)
+    assert deck.sent == [VENDOR_REPLY, RESUME] and then == [(1, ctx.clock.t)]
+
+
+@pytest.mark.parametrize("act", ["2", "read", "noise", None])
+def test_a_second_poll_that_he_lets_be_or_that_stands_makes_no_false_failure(tmp_path, act):
+    from agent_inbox.api.writes import _mark_read
+    ctx, deck, item = made(tmp_path, VENDOR, turn=[said_pi("Please reply:\n\n> Done.")])
+    answer(ctx, item, "1")
+    tick(ctx, 60)
+    second, said = get_item(ctx.db, native_id(SID, REPLY_CALL + deck.entries[-1]["id"])), \
+        get_item(ctx.db, item["id"])["reason"]
+    if act == "2":
+        answer(ctx, second, "2")
+    elif act is not None:
+        _mark_read(ctx, second, ctx.device, ctx.clock.t, noise=act == "noise")
+    assert len(kept(ctx)) == (1 if act is None else 0)
+    tick(ctx, goalresume.LAST_S)
+    assert deck.sent == [VENDOR_REPLY] and get_item(ctx.db, item["id"])["reason"] == said
+    assert [one["at"] for one in kept(ctx)] == ([ctx.clock.t] if act is None else [])  # it waits for him
+
+
+def test_what_he_types_between_the_tick_and_the_send_is_not_typed_over(tmp_path, monkeypatch):
+    ctx, deck, item = made(tmp_path, VENDOR)
+    answer(ctx, item, "1")
+    read = goalresume.read_now
+
+    async def then(*args):
+        deck.entries += [held.typed("Stop there."), said_pi("Stopped.")]
+        deck.save()
+        return await read(*args)
+    monkeypatch.setattr(goalresume, "read_now", then)
+    tick(ctx)
+    assert deck.sent == [VENDOR_REPLY]
+
+
+def test_a_try_that_typed_nothing_is_not_counted_and_the_next_waits_thirty_seconds(tmp_path):
+    ctx, deck, item = made(tmp_path, VENDOR)
+    answer(ctx, item, "1")
+    deck.fail.add("send")
+
+    def tried():
+        return sum(argv[-1] == SID and "send" in argv for argv, _ in deck.calls)
+    before = tried()
+    for number in range(1, 5):
+        tick(ctx, 31)
+        tick(ctx, 5)
+        assert tried() - before == number and kept(ctx)[0]["tries"] == 0
+    deck.fail.clear()
+    tick(ctx, 31)
+    assert deck.sent[-1] == RESUME and kept(ctx) == []
+
+
+VERIFIED = {"success": True, "tagged": False, "submitted": True, "delivery": "verified"}
+
+
+def test_no_goal_resume_holds_the_chats_turn_though_agent_deck_calls_it_submitted(tmp_path):
+    ctx, deck, item = made(tmp_path, VENDOR)
+    answer(ctx, item, "1")
+    deck.reply = dict(VERIFIED)
+    tick(ctx)
+    assert deck.sent == [VENDOR_REPLY, RESUME] and held.sends(ctx)[-1]["state"] == "sent"
+    assert conductor._turn_of(ctx.db, f"chat:{SID}") == "john"
+    ctx, deck, item = made(tmp_path / "alone", [header(), paused(), user("Go on."), said_pi(RESUME_ONLY)])
+    deck.reply = dict(VERIFIED)
+    answer(ctx, item, "1")
+    assert receipt(ctx)["state"] == "recorded" and conductor._turn_of(ctx.db, f"chat:{SID}") == "john"
 
 
 def test_a_session_with_no_paused_goal_gets_the_reply_alone(tmp_path):
@@ -293,6 +513,18 @@ def test_his_own_words_go_and_goal_resume_follows_them(tmp_path):
     assert status == 202 and deck.sent == ["Approve it, and then stop."]
     tick(ctx)
     assert deck.sent == ["Approve it, and then stop.", RESUME]
+
+
+def test_his_own_words_take_line_breaks_and_a_chat_messages_length(tmp_path):
+    words = "Approve it, but:\n\n- only on titan\n- " + "x" * 600
+    ctx, deck, item = made(tmp_path, VENDOR)
+    status, _ = held.reply(ctx, item, words)
+    assert status == 202 and deck.sent == [words] and receipt(ctx)["state"] == "recorded"
+    tick(ctx)
+    assert deck.sent == [words, RESUME]
+    ctx, deck, item = made(tmp_path / "long", VENDOR)
+    status, body = held.reply(ctx, item, "x" * 4001)
+    assert (status, body["error"]["code"]) == (422, "text_too_long") and deck.sent == []
 
 
 def test_a_reply_that_an_extension_lengthened_in_the_record_is_delivered_and_followed(tmp_path):
@@ -385,6 +617,16 @@ def test_a_goal_resume_that_is_never_taken_goes_three_times_and_is_then_said_onc
     assert deck.resumes() == 3 and get_item(ctx.db, item["id"])["rev"] == stored["rev"]  # said once
 
 
+def test_a_resume_not_done_is_home_assistants_line_too_where_it_is_on(tmp_path):
+    import types
+    ctx, deck, item = made(tmp_path, VENDOR, turn=[])
+    answer(ctx, item, "1")
+    lines = []
+    ctx.notifier = types.SimpleNamespace(ha_on=lambda: True, send_line=lambda *args: lines.append(args))
+    goalresume.not_done(ctx, item["id"], "expired", LATER)
+    assert lines == [(item["tag"], "withdrawn", LATER)]
+
+
 def test_a_goal_resume_kept_six_hours_is_said_not_done(tmp_path):
     ctx, deck, item = made(tmp_path, VENDOR, turn=[])  # the reply's turn never ends
     answer(ctx, item, "1")
@@ -463,7 +705,8 @@ def test_auto_approve_never_sends_the_reply_that_it_sent_last_into_the_session(t
     ("Continue.", True), ("continue with the letter, and then stop at the list", True), ("Resume", True),
     ("Yes, retry", True), ("restart the build", True), ("Go on.", True), ("keep going", True), (RESUME, True),
     ("go", True), ("Go!", True), ("go away", False), ("switch", False), ("none", False), (J265_REPLY, False),
-    ("Is it fine?", False), ("I'll approve it.", False), ("Approved.", False)])
+    ("Yes, I approve the edit.", True), ("yes, I authorize it", True), ("Is it fine?", False),
+    ("I'll approve it.", False), ("Approved.", False)])
 def test_auto_approve_takes_a_reply_that_approves_or_says_to_go_on_and_no_other(reply, takes):
     item = {"options": [{"key": "1", "label": "Send: " + reply, "enabled": True},
                         {"key": "2", "label": STAY, "enabled": True}]}
@@ -483,16 +726,16 @@ def test_auto_approve_never_sends_its_last_reply_again_though_the_goals_resume_w
 
 
 def test_auto_approve_takes_a_reply_that_he_last_sent_himself(tmp_path):
-    ctx, deck, item = made(tmp_path, VENDOR, turn=[said_pi(VENDOR_HASH)])
+    ctx, deck, item = made(tmp_path, VENDOR, turn=[])
     answer(ctx, item, "1")
-    settings.set_auto_approve(ctx.db, True, "7c1e2b9a40d3", ctx.clock.t)
-    tick(ctx)
-    assert deck.sent == [VENDOR_REPLY, VENDOR_REPLY]
+    ctx.clock.advance(30)
+    assert again(ctx, deck) and deck.sent == [VENDOR_REPLY, VENDOR_REPLY]
 
 
 def asks_again(ctx, deck, text):
     """The goal stops again, in a message that asks for its reply; the poll of it, a minute on."""
     asking = said_pi(text)
+    asking["timestamp"] = ts(ctx.clock.t + 30)
     deck.entries += [paused(), asking]
     deck.save()
     tick(ctx, 60)
@@ -528,6 +771,57 @@ def test_his_message_into_the_session_breaks_the_row_and_his_stay_blocked_does_n
     assert asks_again(ctx, deck, RESUME_ONLY)["state"] == "answered" and deck.sent == [*sent, RESUME]
 
 
+def written(ctx, state, op="message", dt=0.0):
+    """A write of his into the session, `dt` seconds from now, as `answers` keeps it."""
+    if get_item(ctx.db, f"chat:{SID}") is None:
+        session_item(ctx, f"chat:{SID}", "chat", "discussion", SID, ts(LATER))
+    ctx.db.execute("INSERT INTO answers (device_id, answer_id, op, target, binding_sha256, state, receipt, payload, "
+                   "created_at) VALUES (?, ?, ?, ?, '', ?, '{}', '{}', ?)",
+                   (ctx.device, f"w{ctx.clock.t}{state}{op}", op, f"chat:{SID}", state, ctx.clock.t + dt))
+
+
+def again(ctx, deck, text=VENDOR_HASH):
+    """Auto-approve on, and the session's message `text`, written now, at the next tick: whether it was taken."""
+    settings.set_auto_approve(ctx.db, True, "7c1e2b9a40d3", ctx.clock.t)
+    before = len(deck.sent)
+    asking = said_pi(text)
+    asking["timestamp"] = ts(ctx.clock.t)
+    deck.entries.append(asking)
+    deck.save()
+    tick(ctx, 1)
+    return len(deck.sent) > before
+
+
+@pytest.mark.parametrize("state, dt, takes", [
+    ("in_hold", -5, False), ("sending", -5, False), ("held", -5, False), ("retrying", -5, False),  # he goes first
+    ("sent", 0.5, False), ("held_uncertain", 0.5, False),  # typed, and not in the record yet
+    ("sent", -5, True), ("cancelled", 0.5, True), ("held_unsent", 0.5, True), ("session_stopped", 0.5, True)])
+def test_auto_approve_takes_nothing_of_a_message_that_he_wrote_after_or_is_writing_to(tmp_path, state, dt, takes):
+    ctx, deck, _ = made(tmp_path, [header(), user("Go on."), said_pi("Working.")])
+    written(ctx, state, dt=dt)
+    assert again(ctx, deck) is takes
+
+
+@pytest.mark.parametrize("state, op, takes", [
+    ("sent", "message", True), ("cancelled", "answer", False), ("session_stopped", "message", False),
+    ("applied", "read", False), ("applied", "done", False)])
+def test_the_same_reply_goes_again_only_after_an_act_of_his_that_had_its_effect(tmp_path, state, op, takes):
+    ctx, deck, _ = made(tmp_path, VENDOR, auto=True)
+    tick(ctx, 60)
+    assert deck.sent == [VENDOR_REPLY, RESUME]
+    written(ctx, state, op, dt=-5)
+    assert again(ctx, deck) is takes
+
+
+def test_a_reply_of_auto_approves_that_never_went_is_not_its_last(tmp_path):
+    ctx, deck, item = made(tmp_path, [header(), paused(), user("Go on."), said_pi("Working.")])
+    deck.fail.add("send")
+    assert not again(ctx, deck) and held.sends(ctx)[-1]["state"] == "refused"
+    deck.fail.clear()
+    ctx.clock.advance(60)
+    assert again(ctx, deck) and deck.sent == [VENDOR_REPLY]
+
+
 def test_a_goal_resume_that_followed_an_approval_is_not_the_reply_that_was_last_sent(tmp_path):
     ctx, deck, _ = made(tmp_path, VENDOR, auto=True)
     tick(ctx, 60)
@@ -557,9 +851,9 @@ def test_a_claude_session_whose_own_goal_is_paused_takes_no_resume(tmp_path):
     ctx, _, item = made(tmp_path, VENDOR)
     goal = ctx.pinative.goals()[SID]
     assert goal.state == "paused"
-    goalresume.keep(ctx, item["id"], dataclasses.replace(PI, tool="claude"), "Continue.", goal, LATER)
+    goalresume.keep(ctx, item["id"], dataclasses.replace(PI, tool="claude"), "Continue.", goal, None, LATER)
     assert kept(ctx) == []
-    goalresume.keep(ctx, item["id"], PI, "Continue.", goal, LATER)
+    goalresume.keep(ctx, item["id"], PI, "Continue.", goal, None, LATER)
     assert len(kept(ctx)) == 1
 
 
@@ -583,6 +877,24 @@ def test_a_holds_approve_sends_the_agents_own_reply_and_the_goal_is_resumed_afte
     assert deck.sent == ["I approve running `git clean -fd`."] and receipt(ctx)["state"] == "recorded"
     tick(ctx)
     assert deck.sent[-1] == RESUME and kept(ctx) == []
+
+
+def test_his_own_words_to_a_hold_are_followed_and_an_approve_that_the_record_never_showed_is_not(tmp_path):
+    ctx, deck, _ = made(tmp_path, HELD_HERE)
+    held.reply(ctx, get_item(ctx.db, native_id(SID, HOLD_CALL + "c1")), "Yes, but only there.")
+    tick(ctx)
+    assert deck.sent == ["Yes, but only there.", RESUME]
+    ctx, deck, _ = made(tmp_path / "lost", HELD_HERE)
+    deck.on_send = lambda text: None
+    answer(ctx, get_item(ctx.db, native_id(SID, HOLD_CALL + "c1")), "1")
+    assert receipt(ctx)["state"] == "uncertain" and kept(ctx) == []
+
+
+def test_a_holds_approve_never_sends_a_reply_that_declines(tmp_path):
+    asks_no = "pi-warden held the clean. Please reply:\n\n> No, I do not approve running it."
+    ctx, deck, _ = made(tmp_path, [*HELD_HERE[:-1], hold.says(asks_no)])
+    answer(ctx, get_item(ctx.db, native_id(SID, HOLD_CALL + "c1")), "1")
+    assert deck.sent == ["Yes, approved: go ahead and run the held bash call exactly as it was."]
 
 
 def test_a_holds_decline_resumes_nothing(tmp_path):
@@ -683,6 +995,20 @@ def test_a_session_seen_halted_ends_its_poll_as_any_calls_and_its_chat_is_kept_o
     for dt in (10, 15, asks.AFTER + 10):
         asks.tick(ctx, engine, asks.T0 + dt, suggests(), sessions=asks.RESUMED)
     assert asks.state_of(ctx, POLL)[2] == "session_ended" and not engine._warden_holds(SID)
+
+
+@pytest.mark.parametrize("act", ["stay", "read", "noise"])
+def test_nor_once_the_session_was_stopped_and_started(tmp_path, act):
+    ctx, engine = asks.engine_of(tmp_path)
+    asks.talk(ctx, engine, asks.T0)
+    asks.talk(ctx, engine, asks.T0 + 5, suggests())
+    acted(ctx, act)
+    asks.tick(ctx, engine, asks.T0 + 10, None, sessions=asks.STOPPED, discussions=([asks.DISCUSSION], []),
+              router_rows=[])
+    since = asks.head(ctx)
+    for dt in (15, asks.QUIET + 20, 1800 + 60):
+        asks.talk(ctx, engine, asks.T0 + dt, suggests())
+    assert asks.chat_events(ctx, since) == [] and engine._acted_on(SID)
 
 
 @pytest.mark.parametrize("act", ["stay", "read", "noise"])

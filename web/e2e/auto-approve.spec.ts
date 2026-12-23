@@ -946,7 +946,14 @@ test("theLogsHeadCountsHerasApprovalsAndHerLineIsPlainInTheLightSchemeAndInTheDa
     const counted = async (): Promise<string> => decisionSummary(await marks.count(), await lines.count());
     expect(await marks.count(), "the fixture's log holds an approval of hera's").toBeGreaterThan(0);
     expect(await lines.count()).toBeGreaterThan(await marks.count());
-    const said = await counted();
+    // The log reads on after its first lines: its count is taken once it has stood for half a second (on a busy machine it stood at two lines, then at nine).
+    let said = "";
+    await expect.poll(async () => {
+      const was = said;
+      await page.waitForTimeout(500);
+      said = await counted();
+      return said !== "" && said === was;
+    }, { message: "the log has read all it reads by itself", timeout: LIVE_WAIT_MS }).toBe(true);
     expect(said).toMatch(/^[1-9]\d* auto-approved among the \d+ answers read so far$/);
     await expect(head).toHaveText(said);
     await expect(head).toHaveAttribute("data-auto", "true");

@@ -11,7 +11,8 @@ on the answer call (CC-19), and `not_answerable` for any other via but `router-t
 session's own question, `native-text` (C8.19);
 the display digest, `item_changed`, which counts toward the breaker (§13.9); the text, one line of 1 to 2,000
 characters and not the field's own placeholder (`_line`: `empty_text`, `text_too_long`, `one_line`,
-`placeholder_text`), for the item of a call that pi-warden held, whose Reply is typed into Pi's composer, a text
+`placeholder_text`; for his own response to a message's suggested replies the text as a chat message's is held,
+`sanitize.outbound`), for the item of a call that pi-warden held, whose Reply is typed into Pi's composer, a text
 that the composer would run as a command, `command_reply` (C8.25), and for a card of a steward's own
 session the steward's grammar (`_check_steward`: `use_answer_bar`, `confirm_control`); the row's mark, `item_changed`
 again, so that the device reads the item again, while the card's router row cannot be read or its snapshot marks no
@@ -87,7 +88,7 @@ from agent_inbox.readers.routerstore import RouterRow
 from agent_inbox.readers.transcripts import Transcripts
 from agent_inbox.receipts import holds_answer, line_receipt, new_receipt, record_receipt, writer_of
 from agent_inbox.piasks import is_native
-from agent_inbox.sanitize import exact_line, looks_like_command, one_line, reads_as_empty
+from agent_inbox.sanitize import exact_line, looks_like_command, one_line, outbound, reads_as_empty
 from agent_inbox.shape.piask import NATIVE_TEXT
 from agent_inbox.shape.suggestedask import is_suggested
 from agent_inbox.shape.wardenhold import is_hold
@@ -145,7 +146,10 @@ async def accept_reply(ctx: Context, request: web.Request, device_id: str, item_
     if digest != item["display_digest"]:
         ctx.switches.note_digest_mismatch(now)
         raise GatewayError("item_changed")
-    sent = _own_line(text) if own else _line("text", text)
+    if own and is_suggested(item):  # a message into its session, by a chat message's own rule (C8.9)
+        sent = outbound(text)
+    else:
+        sent = _own_line(text) if own else _line("text", text)
     if own and (is_hold(item) or is_suggested(item)) and looks_like_command(sent):
         # A hold's Reply is a message into Pi's composer (C8.25), which runs such a line as a command: refused
         # here, with his text still in the sheet, and never taken only to be found undeliverable; and so is his own
