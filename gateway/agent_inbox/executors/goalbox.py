@@ -9,11 +9,14 @@ this reader does not read; the auditor's line, one of AUDITOR; the three numbere
 pointer `> ` before one of them and a star after the first; the line of the keys, HINT; and a closing rule. A
 dialog cut to a short pane has no blank line in it and fewer of the draft's words; its rows are the same. A draft
 taller than its pane loses the auditor's line and the closing rule (seen of pi-goal-x 0.39.4 in Pi 1.11.0; CC-258):
-Pi's foot stands right under the keys' line then.
+Pi's foot stands right under the keys' line then. Pi cuts the dialog from below by what stands over it, a goal's
+panel or another extension's lines, so that the keys' line goes too where there are more of those: the foot stands
+under the rows then (`_cut_off`), and the arrows, seen to move the pointer before Enter, are the proof of the keys.
 
 **What is refused.** `read` gives the box only where the screen shows the dialog whole enough to answer: the header
 under its rule, the three rows as LABELS has them with the pointer on exactly one, the keys' line whole and
-reading the default keys, and under it nothing but the closing rule and Pi's foot, or the foot alone, which holds the
+reading the default keys, or cut off as above, and under it nothing but the closing rule and Pi's foot, or the foot
+alone, which holds the
 dialog to the end of the pane as the rule does: no editor of Pi's stands under it. Anything else that shows a part
 of a dialog is named by why it is not whole: `head`, `hint`, `frame`, `foot`, `rows`, `pointer`. So other labels,
 another language, rebound keys, a keys' line that a narrow pane cut, a dialog whose rows a short pane cut off, a
@@ -61,6 +64,18 @@ def _rule(line: str) -> bool:
     return len(line) >= RULE_LEAST and set(line) == {RULE}
 
 
+def _cut_off(lines: list[str], head: int) -> int | None:
+    """Where Pi's foot begins in a dialog that Pi cut from below, its keys' line gone with its closing rule
+    (CC-258): the first line under the third row that is not blank, one blank line between them at the most. None
+    where no third row stands, where nothing is under it, and where what is there begins with a space, as the
+    dialog's own keys' line does and no line of Pi's foot: other keys, another language or a cut line of the keys."""
+    rows = [at for at in range(head + 1, len(lines)) if lines[at][len(POINTER):] == f"{len(LABELS)}. {LABELS[-1]}"]
+    under = [at for at in range(rows[-1] + 1, len(lines)) if lines[at]] if rows else []
+    if not under or under[0] - rows[-1] > 2 or any(lines[at].startswith(" ") for at in under):
+        return None
+    return under[0]
+
+
 def read(lines: list[str]) -> Box | str | None:
     """What `lines`, a screen's, show of the dialog: the box where it is whole (the module's docstring); why it
     is not, where a part of one is there; None where none is."""
@@ -70,13 +85,15 @@ def read(lines: list[str]) -> Box | str | None:
         return "head" if HINT in lines else None
     head = heads[-1]
     hints = [at for at in range(head + 1, len(lines)) if lines[at] == HINT]
-    if len(hints) != 1:
+    if len(hints) > 1:
         return "hint"
-    hint = hints[0]
+    hint = hints[0] if hints else _cut_off(lines, head)
+    if hint is None:
+        return "hint"
     if any(_rule(line) for line in lines[head + 1:hint]):
         return "frame"
-    closed = hint + 1 < len(lines) and _rule(lines[hint + 1])
-    foot = [line for line in lines[hint + 1 + closed:] if line]
+    closed = bool(hints) and hint + 1 < len(lines) and _rule(lines[hint + 1])
+    foot = [line for line in lines[hint + bool(hints) + closed:] if line]
     if len(foot) > FOOT_MOST or any(map(_rule, foot)) or not (closed or foot):
         return "foot"
     last = hint - 1 if lines[hint - 1] else hint - 2  # one blank line before the keys' line, or none

@@ -143,6 +143,20 @@ def test_with_no_closing_rule_the_foot_holds_the_dialog_to_the_end_of_the_pane()
     assert goalbox.read([*cut, "", *goalboxes.composer()]) == "foot"  # words that a session printed, the editor under them
 
 
+def test_a_dialog_that_pi_cut_above_its_keys_line_is_read_by_its_rows_over_pis_foot():
+    """CC-258: seen of a tweak at 108x87 under the goal's panel, and of a draft under four lines of an extension's."""
+    whole = dialog(auditor=None, pointer=2)[:-1]
+    assert whole[-1] == HINT and whole[-2] == ""
+    for cut in (whole[:-1], whole[:-2]):  # the blank line over the keys' line, or not even that
+        assert goalbox.read(screen(cut)) == Box("goal", 2, None)
+        assert goalbox.read(screen(cut, foot=("~/proj",))) == Box("goal", 2, None)
+        assert goalbox.read(screen(cut, foot=())) == "hint"  # nothing under it
+        assert goalbox.read(screen(cut, foot=("a", "b", "c", "d", "e"))) == "foot"
+        assert goalbox.read([*cut, *goalboxes.composer()]) in ("hint", "foot")  # printed words, the editor under them
+        assert goalbox.read(screen([*cut, " j/k navigate \u2022 Enter select"])) == "hint"  # other keys
+    assert goalbox.read(screen(whole[:-3])) == "hint"  # the last row cut off as well
+
+
 def test_a_short_rule_is_no_rule():
     short = [RULE * (goalbox.RULE_LEAST - 1) if line == RULE * 120 else line for line in dialog()]
     assert goalbox.read(screen(short)) == "head"

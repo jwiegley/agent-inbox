@@ -19,13 +19,19 @@ and `Submit` after them, and a blank line; and then one of three things, with a 
 The tab that is shown is told by a colour, which a screen's lines do not hold: which question a tab's lines
 are is the caller's to tell, by the call's own words (`readers.goaldialogs`).
 
+**A dialog taller than its pane** (CC-258; seen of pi-goal-x 0.39.4 in Pi 1.11.0) loses the blank lines over its
+rows and then lines of its context, from the end (`goal-dialog-fit.ts`, `fitOptionsInFrame`), so its rows stand
+right under what is left of the context. And Pi gives the dialog fewer lines than it drew, cut from the bottom,
+where something of Pi's stands over it: the closing rule goes first, and Pi's foot stands right under the keys.
+
 **What is refused.** `read` gives the box only where the screen shows the dialog whole: the closing rule with
-nothing under it but Pi's foot, the keys' line whole and reading the default keys, a rule above it, the tabs'
-line whole where there is one, and under it a tab's rows numbered from 1 with the pointer on exactly one, or
-the review, or the editor. Anything else that shows a part of one is named by why it is not whole: `hint`,
-`frame`, `foot`, `tabs`, `rows`, `pointer`, `review`. A screen with no keys' line of the dialog's shows none,
-None. pi-goal-x's proposal dialog is the same frame under other keys (`executors.goalbox.HINT`), and is none of
-this reader's.
+nothing under it but Pi's foot, or the foot right under the keys' line, which holds the dialog to the end of the
+pane as the rule does, since Pi's editor draws rules of its own; the keys' line whole and reading the default keys,
+a rule above it, the tabs' line whole where there is one, and under it a tab's rows numbered from 1 with the pointer
+on exactly one, or the review, or the editor. Anything else that shows a part of one is named by why it is not
+whole: `hint`, `frame`, `foot`, `tabs`, `rows`, `pointer`, `review`. A screen with no keys' line of the dialog's
+shows none, None. pi-goal-x's proposal dialog is the same frame under other keys (`executors.goalbox.HINT`), and is
+none of this reader's.
 """
 import re
 from dataclasses import dataclass
@@ -48,7 +54,7 @@ TABS = re.compile(r" \u2190 ((?: [\u25a1\u25a0] q[1-9][0-9]?  )+) \u2713 Submit 
 TICKED = "\u25a0"
 ROW = re.compile(r"(> |  )([1-9][0-9]?)\. (.*)")
 ANSWER = re.compile(r" q([1-9][0-9]?): (.*)")
-FOOT_MOST = 4  # the lines of Pi's own under the closing rule, at the most
+FOOT_MOST = 4  # the lines of Pi's own under the dialog, at the most
 SELECT, EDITOR, REVIEW = "select", "editor", "review"
 
 
@@ -80,6 +86,18 @@ def _rule(line: str) -> bool:
     return len(line) >= RULE_LEAST and set(line) == {RULE}
 
 
+def footed(lines: list[str], under: int) -> bool:
+    """Whether nothing but Pi's foot stands in `lines`, a screen's, from the line `under` on, the first under a
+    dialog's keys: a closing rule and then the foot or nothing; or, of a dialog that lost its rule (the module's "A
+    dialog taller than its pane"), the foot right there. Pi's editor under words that only look like a dialog has
+    rules, and a pane that ends with the keys' line may have cut anything: neither is a foot."""
+    closed = under < len(lines) and _rule(lines[under])
+    foot = [line for line in lines[under + closed:] if line]
+    if len(foot) > FOOT_MOST or any(map(_rule, foot)):
+        return False
+    return closed or (under < len(lines) and lines[under] != "")
+
+
 def read(lines: list[str]) -> Box | str | None:
     """What `lines`, a screen's, show of the dialog: the box where it is whole (the module's docstring); why it
     is not, where a part of one is there; None where none is."""
@@ -88,11 +106,10 @@ def read(lines: list[str]) -> Box | str | None:
     if not hints:
         return "hint" if any(TABS.fullmatch(line) for line in lines) else None
     hint = hints[-1]
-    close = hint + (2 if lines[hint] == EDITOR_HINT else 1)  # the editor's keys stand a blank line over the rule
-    if close >= len(lines) or not _rule(lines[close]) or any(lines[hint + 1:close]):
-        return "foot"
-    foot = [line for line in lines[close + 1:] if line]
-    if len(foot) > FOOT_MOST or any(map(_rule, foot)):
+    under = hint + 1
+    if lines[hint] == EDITOR_HINT and under < len(lines) and not lines[under]:
+        under += 1  # the editor's keys stand a blank line over the rule
+    if not footed(lines, under):
         return "foot"
     top = next((at for at in range(hint - 1, -1, -1) if _rule(lines[at])), None)
     if top is None:
@@ -113,11 +130,11 @@ def read(lines: list[str]) -> Box | str | None:
         return "tabs"
     if lines[hint] == EDITOR_HINT:
         return Box(EDITOR, tabs) if EDITOR_HEAD in body else "frame"
-    if not body or body[-1]:
+    if not body or (body[-1] and "" in body):  # no blank line over the keys, in a dialog that has others
         return "rows"
     if tabs is not None and body[0] == REVIEW_HEAD:
         return _review(body, tabs)
-    return _select(body[:-1], tabs)
+    return _select(body if body[-1] else body[:-1], tabs)
 
 
 def _review(body: list[str], tabs: tuple[bool, ...]) -> Box | str:
@@ -137,11 +154,16 @@ def _review(body: list[str], tabs: tuple[bool, ...]) -> Box | str:
 
 def _select(body: list[str], tabs: tuple[bool, ...] | None) -> Box | str:
     """A question's tab of `body`, the lines between the top rule, or the tabs' line, and the blank line over
-    the keys' line."""
+    the keys' line. In a dialog that lost its blank lines (the module's "A dialog taller than its pane") the rows
+    begin at the last line that reads as the first; whose they are is held to the call's own (`goaldialogs`)."""
     first = len(body)
     while first > 0 and body[first - 1]:
         first -= 1
-    if first == 0 or first == len(body):  # no blank line over the rows, or no row
+    spaced = first > 0
+    if not spaced:
+        first = next((at for at in range(len(body) - 1, 0, -1)
+                      for found in [ROW.fullmatch(body[at])] if found is not None and found[2] == "1"), 0)
+    if first == 0 or first == len(body):  # no line over the rows, or no row
         return "rows"
     rows, pointed, starred = [], [], None
     for line in body[first:]:
@@ -163,4 +185,4 @@ def _select(body: list[str], tabs: tuple[bool, ...] | None) -> Box | str:
             starred, rows[number - 1] = number, label[:-len(STAR)]
     if len(pointed) != 1:
         return "pointer"
-    return Box(SELECT, tabs, tuple(body[:first - 1]), tuple(map(squeezed, rows)), pointed[0], starred)
+    return Box(SELECT, tabs, tuple(body[:first - spaced]), tuple(map(squeezed, rows)), pointed[0], starred)

@@ -16,6 +16,9 @@ session's own Chat. What is its own:
   are no Markdown and every line counts. It says nothing of pi-goal-x's completion auditor, which the gateway
   turns on before any row is taken (John's J254 of 2026-12-21, "that should always be enabled"), as CC-226's item
   of a goal draft through the bridge says nothing of it.
+- **A shortened context** (CC-258; `selectbox.Box.cut`) is said to be one, over the block (SHORTENED), and a goal
+  draft's proposal shown so stands on SELECT_RULE, so Auto-approve leaves it to John: neither the draft's words nor
+  its auditor's line are all on the screen.
 - **Its risk** is `risky` by a floor of its own, under the gateway's assessment, which may raise it: a script's
   prompt on a call at work. Its rule says which floor: GOAL_RULE for pi-goal-x's proposal of a goal draft
   (`is_draft`), whose Confirm starts a goal that goes on by itself, and SELECT_RULE for every other dialog.
@@ -45,6 +48,7 @@ GOAL_RULE = "script-goal-draft"  # and of the item of pi-goal-x's proposal of a 
 DRAFT_ASKS = tuple(header.strip() for header in HEADERS)  # the proposal's two questions: `Confirm Goal Draft`, ...
 CONFIRM = "Confirm"  # the title of the row that Auto-approve takes (J254; `executors.ownsubmit`'s CONFIRM, CC-226)
 READ = "A dialog of {title}'s, opened by its `{tool}` call: read from the session's screen."
+SHORTENED = "The dialog is taller than its pane, so **part of its text may be missing below**."
 _TOOL = re.compile(r"[A-Za-z0-9_.:-]{1,64}")  # a tool's name that the context says as it stands
 
 
@@ -90,7 +94,7 @@ def _context(session: Session, asked: SelectAsked) -> str:
     """What the item says under its ask (the module's docstring), cleaned."""
     tool = asked.tool if _TOOL.fullmatch(asked.tool) else "tool"
     said = READ.format(title=served(session.title) or "the session", tool=tool)
-    return "\n\n".join(part for part in (said, _fenced(asked.context)) if part)
+    return "\n\n".join(part for part in (said, SHORTENED if asked.cut else None, _fenced(asked.context)) if part)
 
 
 def shape_select_dialog(session: Session, asked: SelectAsked, *, positron_hosts: tuple[str, ...],
@@ -102,7 +106,7 @@ def shape_select_dialog(session: Session, asked: SelectAsked, *, positron_hosts:
     titled = [(served(title) or "", served(description)) for title, description in asked.options]
     item = shape_native(session, asked.call_id, asked.asked_at, served(asked.question), _context(session, asked),
                         titled, positron_hosts=positron_hosts, first_seen=first_seen, needs=no_terminal(session),
-                        floor="risky", floor_rule=GOAL_RULE if is_draft(asked) else SELECT_RULE)
+                        floor="risky", floor_rule=GOAL_RULE if is_draft(asked) and not asked.cut else SELECT_RULE)
     if asked.recommended is not None and asked.recommended <= len(item["options"]):
         item["options"][asked.recommended - 1]["recommended"] = True
     return item
