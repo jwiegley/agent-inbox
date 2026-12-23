@@ -152,3 +152,44 @@ def test_a_push_device_is_sent_no_card_its_card_is_named_stale_and_its_badge_cou
     with txn(ctx.db):
         sender.join(mac, get_item(ctx.db, late["id"]), CTX_NOW, decision=10, counts=False)
     assert sender._joined(mac) == []
+
+
+# Nothing of the gateway's own in a flagged session.
+
+def test_auto_approve_takes_nothing_and_no_review_is_submitted_in_a_flagged_session(tmp_path):
+    from agent_inbox import settings
+    from agent_inbox.executors import ownsubmit
+    from tests.helpers import make_ctx
+    from tests.test_auto_approve import asked
+    from tests.test_own_submit import review
+    ctx = make_ctx(tmp_path)
+    settings.set_auto_approve(ctx.db, True, "7c1e2b9a40d3", ctx.clock.now())
+
+    async def taken(item):
+        with txn(ctx.db):
+            return ownsubmit.take(ctx, item, ctx.clock.now())
+    for item in (asked(), review()):
+        session = item["asker"]["session_id"]
+        flag(ctx, session)
+        assert not ownsubmit.approving(ctx.db, item) and run(taken(item)) is None
+        flags.unflag(ctx, session, ctx.clock.now())
+        assert run(taken(item))["state"] == "sending"                    # and as before once the flag is gone
+    assert ownsubmit.approving(ctx.db, asked())
+
+
+def test_the_gateways_own_goal_resume_is_dropped_at_the_flag_and_none_is_judged_while_it_stands(tmp_path):
+    from agent_inbox.executors import goalresume
+    ctx, _ = ha_ctx(tmp_path)
+    entry = {"item": "qna:2b3b5c56de32", "session": ARES, "host": "hera", "after": "Go on.", "at": ctx.clock.now(),
+             "tries": 0, "typed_at": None, "seen": None, "event": None, "goal": None}
+    with txn(ctx.db):
+        goalresume._write(ctx.db, [entry])
+    flag(ctx)
+    assert not goalresume.on_its_way(ctx.db, ARES)
+    with txn(ctx.db):
+        goalresume._write(ctx.db, [entry])                                # one kept since, as a reply's typing keeps it
+    ctx.clock.t += 10 * goalresume.LAST_S
+    assert goalresume.due(ctx, {}, {}, ctx.clock.now()) == [] and goalresume.on_its_way(ctx.db, ARES)
+    flags.unflag(ctx, ARES, ctx.clock.now())
+    goalresume.due(ctx, {}, {}, ctx.clock.now())
+    assert not goalresume.on_its_way(ctx.db, ARES)                       # judged again once the flag is gone
