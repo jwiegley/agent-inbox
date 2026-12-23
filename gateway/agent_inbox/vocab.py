@@ -66,7 +66,7 @@ REFUSALS: dict[str, tuple[int, str]] = {
     "invalid_choice": (422, "Not one of its options."),
     # One option sent for a question that takes several (C3.3; CC-179): the page is one from before such a
     # question was served with its boxes, and a reload brings the page that sends them.
-    "page_outdated": (422, "This question takes several options. Reload the page to answer it."),
+    "page_outdated": (422, "Reload the page to answer this question."),
     "choice_needs_pane": (422, "This option needs the terminal."),
     # A tap on an option that the reader's look disabled meanwhile, the question's box at its editor of a typed
     # answer (C8.15; CC-168): the option's own reason, which is what he can do, and not `choice_needs_pane`.

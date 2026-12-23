@@ -10,7 +10,7 @@ import pytest
 
 from agent_inbox import questionbridge as bridge
 from agent_inbox.executors import ownsubmit
-from agent_inbox.model import blank_item, contextless, snapshot
+from agent_inbox.model import blank_item, contextless, form_digest, snapshot
 from agent_inbox.shape.piask import TYPED_ANSWER
 from agent_inbox.store import get_item, put_item, txn
 from tests.helpers import CTX_NOW, run
@@ -136,6 +136,15 @@ def test_one_option_answers_no_series_and_nothing_is_sent(tmp_path, over):
     ctx, pane, item = made(tmp_path, spec=series())
     status, said = tap(ctx, item, None if "choices" in over else "1", **over)
     assert (status, said["error"]["code"]) == (422, "page_outdated")
+    assert pane.calls == [] and native_records(ctx) == [] and get_item(ctx.db, item["id"])["state"] == "open"
+
+
+def test_a_page_from_before_it_that_answers_it_as_any_other_form_is_asked_to_reload(tmp_path):
+    ctx, pane, item = made(tmp_path, spec=series())
+    form = {"from": 1, "digest": form_digest(item), "answers": [{"choice": "2"}, {"choice": "1"}, {"text": "Any day."}]}
+    status, said = tap(ctx, item, None, form=form)
+    assert (status, said["error"]["code"], said["error"]["reason"]) == (
+        422, "page_outdated", "Reload the page to answer this question.")
     assert pane.calls == [] and native_records(ctx) == [] and get_item(ctx.db, item["id"])["state"] == "open"
 
 

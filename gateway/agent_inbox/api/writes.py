@@ -777,6 +777,8 @@ def _check_form(ctx: Context, item: dict | None, given: dict, row: RouterRow | N
     if "opening" in whole or item.get("direct"):
         from agent_inbox import questionbridge
         direct = item.get("direct")
+        if direct and "opening" not in whole:
+            raise GatewayError("page_outdated")  # answered as any other form: a page from before CC-245
         if not direct or whole.get("opening") != direct["opening"] or given["display_digest"] != item["display_digest"]:
             raise GatewayError("item_changed")
         _check_bridge(ctx, item, given)
