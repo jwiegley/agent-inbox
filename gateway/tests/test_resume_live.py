@@ -35,6 +35,7 @@ from agent_inbox.readers.run import RunResult, run_json, run_text
 from agent_inbox.readers.scanstate import StateView, parse_pass
 from agent_inbox.store import get_item, open_items
 from agent_inbox.suggested import RESUME
+from agent_inbox.withdrawal import send_in_flight
 from tests import test_goal_dialogs_live, test_typed_ask_live
 from tests import test_own_goal_resume as own
 from tests.helpers import run
@@ -331,3 +332,19 @@ def test_a_question_that_he_asks_back_sets_nothing_going(lab):
     lab.pane.wait(lambda: lab.told()[-2:] == ["he says", "stop"], "the agent's word on it")
     quiet(lab, 25)
     assert lab.resumes() == 0 and kept(lab.ctx) == []
+
+
+def test_a_command_of_his_waits_for_no_reply_and_a_line_that_only_begins_as_one_has_its_own(lab):
+    """CC-252, by what a real Pi writes: nothing of a command that it takes, and as his message a line whose command it
+    does not know."""
+    script(lab.pane, [{"say": "It is missing. Which store shall I use?"}, {"say": "The second one. Shall I take it out?"}])
+    lab.says("What is missing?")
+    lab.rounds(lambda: lab.chat()["ask"] == "Which store shall I use?", "the question in the chat")
+    lab.says("/goal-pause")
+    quiet(lab, 15)
+    states = "SELECT state FROM conductor_sends ORDER BY rowid DESC LIMIT 1"
+    assert lab.ctx.db.execute(states).fetchone()["state"] == "sent" and lab.told()[-2:] == ["he says", "stop"]
+    assert (lab.chat()["stream"], lab.chat()["chat"]["turn"]) == ("rest", "john") and not send_in_flight(lab.ctx.db, SID)
+    lab.says("/etc/hosts has an old line: which one?")
+    lab.rounds(lambda: lab.chat()["ask"] == "Shall I take it out?", "the reply to a line that is no command")
+    assert lab.ctx.db.execute(states).fetchone()["state"] == "replied"

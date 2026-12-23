@@ -255,7 +255,7 @@ from agent_inbox.store import get_item, put_item, put_message, txn
 from agent_inbox.vocab import CHAT_UNDER_QUESTION, DELIVERY, REFUSALS, GatewayError, line as vocab_line
 # Rule 5's own, so that each has one copy: the chats that a reply brings back, and the reading of the newest request
 # that a read of the copy found in the session's transcript.
-from agent_inbox.withdrawal import _BROUGHT_BACK, _observed_request, settle_unapplied
+from agent_inbox.withdrawal import _BROUGHT_BACK, AWAITS_REPLY, _observed_request, settle_unapplied
 
 SEND_TIMEOUT_S = 90.0  # agent-deck's send types at once (`--no-wait`) and confirms its submission within this; a send
 #                        that runs past it is uncertain and never made again (§7.4)
@@ -1643,12 +1643,17 @@ def _ended(ctx: Context, send_id: str | None, attempt: _Send, state: str, code: 
 
 
 def _turn_of(db: sqlite3.Connection, chat_id: str) -> str:
-    """The chat's turn as its sends make it (C1.2): the agent's while a send to it waits for its reply, else John's.
-    The gateway's own `/goal-resume` waits for none, whatever agent-deck said: no reply is matched to a command."""
-    waiting = db.execute("SELECT 1 FROM conductor_sends WHERE chat_id = ? AND state = 'sent' "
-                         "AND NOT (op = ? AND prompt = ?) LIMIT 1",
-                         (chat_id, SUGGESTED_OP, RESUME)).fetchone() is not None
+    """The chat's turn as its sends make it (C1.2): the agent's while a send to it waits for its reply, else John's. A
+    command waits for none, whatever agent-deck said (`withdrawal.AWAITS_REPLY`)."""
+    waiting = db.execute(f"SELECT 1 FROM conductor_sends WHERE chat_id = ? AND {AWAITS_REPLY} LIMIT 1",
+                         (chat_id,)).fetchone() is not None
     return "agent" if waiting else "john"
+
+
+def _asked_in(baseline: dict) -> bool:
+    """Whether the record had shown the send's prompt by the poll that kept `baseline` (`Reply.kept`)."""
+    state = baseline.get("state")
+    return isinstance(state, dict) and Reply.of(state.get(_REPLY)).asked
 
 
 def _turn_follows(ctx: Context, chat_id: str, now: float) -> None:
@@ -2670,6 +2675,8 @@ async def _match(ctx: Context, row: sqlite3.Row, result: dict, now: float) -> in
             with txn(ctx.db):
                 ctx.db.execute("UPDATE conductor_sends SET baseline = ? WHERE send_id = ? AND state = 'sent'",
                                (json.dumps(kept, ensure_ascii=False), row["send_id"]))
+                if _asked_in(kept) and not _asked_in(baseline):  # a line that began as a command, and is a message (CC-252)
+                    _turn_follows(ctx, row["chat_id"], now)
         return 0
     if failed:  # logged once for the send while its polls go on failing (`_poll_failed`)
         if expired:  # held, and polled again later (M22)
