@@ -23,7 +23,7 @@ from agent_inbox.readers.wardenheld import SEND_OP as WARDEN_OP
 from agent_inbox.shape.piask import native_id
 from agent_inbox.shape.suggestedask import RULE, STAY, is_suggested, only_reply
 from agent_inbox.shape.wardenhold import is_hold, sent_by
-from agent_inbox.store import get_item, meta_get
+from agent_inbox.store import get_item, meta_get, open_items
 from agent_inbox.suggested import REPLY_CALL, RESUME, SEND_OP, Suggested
 from tests import test_piasks as asks
 from tests import test_warden_answer as held
@@ -300,6 +300,20 @@ def test_a_question_in_the_replys_turn_holds_goal_resume_back_until_his_answer_t
     assert [(one["item"], one["after"]) for one in kept(ctx)] == [(second["id"], "Approve it again.")]
     tick(ctx)
     assert deck.sent == [VENDOR_REPLY, "Approve it again.", RESUME]
+
+
+def test_a_request_for_goal_resume_itself_holds_it_back_no_more_and_asks_him_nothing(tmp_path):
+    """The reply's turn ends with `Please reply: /goal-resume`, which the gateway is about to send."""
+    asks = said_pi(RESUME_ONLY)
+    asks["timestamp"] = ts(LATER - 4)
+    ctx, deck, item = made(tmp_path, VENDOR, turn=[asks])
+    answer(ctx, item, "1")
+    tick(ctx)
+    assert deck.sent == [VENDOR_REPLY] and open_items(ctx.db) == []  # not ten seconds old yet
+    tick(ctx, 6)
+    assert deck.sent == [VENDOR_REPLY, RESUME] and kept(ctx) == []
+    run(ctx.engine.tick())                                           # by a reading made before the command went
+    assert open_items(ctx.db) == [] and get_item(ctx.db, item["id"])["reason"]["code"] == "answered"
 
 
 def test_a_message_of_his_after_the_reply_takes_over_and_nothing_is_typed(tmp_path):

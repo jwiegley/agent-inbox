@@ -478,7 +478,8 @@ class NativeAsks:
         with his answer on its way, or closed after the message was written, having taken its place; where the
         message's one reply is `/goal-resume` and the session's goal, as the reader keeps it, is neither paused nor
         blocked; where its session was seen halted since (`_over`), as any call's; and where the store holds no item
-        of it and the message was older than FRESH_S when it was first seen, its chat staying as it is. ACTED where
+        of it and the message was older than FRESH_S when it was first seen, or that one reply is a command which the
+        gateway sends by itself (`executors.goalresume.answers`; CC-235), its chat staying as it is. ACTED where
         its item was closed by his act, answered (Stay blocked among his answers) or marked read (Not a question
         among those): the message's ask is over, no poll comes back for it, Mark read's return neither
         (`_native_held`), and no chat row (`_acted_on`). STANDS otherwise. None for any other reading. A newer
@@ -498,7 +499,9 @@ class NativeAsks:
                       "NULL OR state IN (SELECT value FROM json_each(?)) OR closed_at >= ?) LIMIT 1",
                       (session_id, json.dumps(IN_FLIGHT_STATES), now if asked is None else asked)).fetchone():
             return INERT
-        return INERT if stored is None and asked is not None and now - asked > FRESH_S else STANDS
+        from agent_inbox.executors import goalresume  # which builds on what this module's callers do
+        return INERT if stored is None and ((asked is not None and now - asked > FRESH_S) or (
+            resume_only and goalresume.answers(db, session_id, asked))) else STANDS
 
     def _acted_on(self, session_id: object) -> bool:
         """Whether this tick's reading of the session shows a message whose poll he acted on (`_suggestion`, ACTED):

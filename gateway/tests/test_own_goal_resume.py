@@ -16,7 +16,7 @@ from agent_inbox.executors.discussion import app_event, stored_message, turn_key
 from agent_inbox.readers import pinative
 from agent_inbox.receipts import HA_DEVICE
 from agent_inbox.shape.piask import native_id
-from agent_inbox.store import get_item
+from agent_inbox.store import get_item, open_items
 from agent_inbox.suggested import REPLY_CALL, RESUME
 from tests import test_suggested_answer as poll
 from tests import test_warden_answer as held
@@ -76,9 +76,11 @@ def test_his_command_that_is_taken_is_proved_at_once_and_nothing_is_said(tmp_pat
     [header(), paused(), user("Go on."), said_pi("Half", stop="aborted")], STOPPED_AT])  # and beside a poll for it
 def test_a_command_that_is_lost_goes_again_and_the_event_after_the_second_ends_it(tmp_path, entries):
     ctx, deck, _ = made(tmp_path, entries, taken=False)
+    polls = lambda: [one["id"] for one in open_items(ctx.db) if one["kind"] == "poll"]
+    before = polls()
     says(ctx)
     tick(ctx, 29)
-    assert deck.sent == [RESUME] and len(kept(ctx)) == 1
+    assert deck.sent == [RESUME] and len(kept(ctx)) == 1 and polls() == before
     deck.taken = True
     tick(ctx, 2)
     assert deck.sent == [RESUME] * 2 and kept(ctx) == [] and line(ctx) == SENT
@@ -163,6 +165,16 @@ def test_a_question_that_ends_the_turn_he_pressed_it_in_waits_for_his_answer(tmp
     assert deck.sent == ["Approve it again.", RESUME] and kept(ctx) == []
 
 
+def test_a_request_for_the_very_command_that_ends_the_turn_he_pressed_it_in_is_answered_by_it(tmp_path):
+    ctx, deck, _ = made(tmp_path, AT_WORK)
+    deck.editor.working = True
+    says(ctx, park=True)
+    deck.editor.working = False
+    deck.ends(said_pi(RESUME_ONLY))
+    tick(ctx, 5)
+    assert deck.sent == [RESUME] and kept(ctx) == [] and open_items(ctx.db) == []
+
+
 @pytest.mark.parametrize("texts", [("And the letter.", RESUME), (RESUME, "And the letter.")])
 def test_his_words_in_the_same_turn_lose_no_resume(tmp_path, texts):
     ctx, deck, _ = made(tmp_path, AT_WORK, session=dataclasses.replace(PI, status="running"))
@@ -193,11 +205,14 @@ def test_a_long_turn_in_which_the_paused_goals_own_tool_ran_loses_none_of_his(tm
 
 
 def test_one_that_a_draft_keeps_out_at_rest_is_his_still(tmp_path):
-    ctx, deck, _ = made(tmp_path, BLOCKED)
+    ctx, deck, _ = made(tmp_path, AT_WORK)
+    deck.ends(said_pi(RESUME_ONLY))                                  # not read by the reader yet
     deck.editor.draft = "Half a thought"
     says(ctx, park=True)
     assert deck.sent == [] and kept(ctx) == [] and get_item(ctx.db, f"chat:{SID}")["stream"] is not None
     assert line(ctx) == ("held_unsent", "Not sent: a menu or a draft is open in the session")
+    tick(ctx, 5)                                                     # and the request for it is a poll, as ever
+    assert get_item(ctx.db, native_id(SID, REPLY_CALL + deck.entries[-1]["id"]))["stream"] is not None
 
 
 @pytest.mark.parametrize("change", [dict(working=True), dict(mode="1 0")])  # pi-warden's judge, which would lose it
