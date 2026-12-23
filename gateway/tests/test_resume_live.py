@@ -323,6 +323,26 @@ def test_the_agents_next_question_in_the_chat_waits_for_his_answer(lab):
     assert [text for text, _ in lab.typed] == ["What is missing?", "The scratch store.", "On 8765, please.", RESUME]
 
 
+def test_a_question_in_the_reply_to_words_that_he_added_to_the_turn_waits_for_his_answer(lab):
+    """CC-235: the gateway's own hand puts them into Pi's queue, and Pi takes them at the end of the command."""
+    item = asked(lab, [ask(WHICH), {"call": {"name": "bash", "args": {"command": "sleep 15"}}},
+                       {"say": "SQLite it is, and the letter is done. On which port shall it listen?"},
+                       {"say": "Port 8765 it is."}])
+    lab.answers(item, "1")
+    lab.pane.wait(lambda: lab.told()[-1] == "bash", "the command at work")
+    lab.rounds(lambda: lab.ctx.pinative.readings()[SID][0].waiting, "the command read")
+    lab.says("And the letter.")
+    assert own.line(lab.ctx) == ("sent", "Queued; the session is working")
+    assert [(one["item"], one["after"]) for one in kept(lab.ctx)] == [(CHAT, "And the letter.")]
+    lab.rounds(lambda: lab.chat()["ask"] == "On which port shall it listen?", "the question in the chat")
+    quiet(lab, 25)
+    assert lab.typed == [] and lab.chat()["stream"] == "rest" and len(kept(lab.ctx)) == 1
+    lab.says("On 8765, please.")
+    lab.rounds(lambda: lab.resumes() and not kept(lab.ctx), "the goal's resume")
+    assert [text for text, _ in lab.typed] == ["On 8765, please.", RESUME]
+    assert lab.told().count("he says") == 3  # what he said at the terminal, and both of these
+
+
 def test_a_question_that_he_asks_back_sets_nothing_going(lab):
     script(lab.pane, [{"say": "Which port shall it listen on?"}, {"say": "8765 and 8766 are free; 8765 is the usual one."}])
     lab.says("What is missing?")

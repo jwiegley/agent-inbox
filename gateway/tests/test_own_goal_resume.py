@@ -334,7 +334,8 @@ def test_words_that_he_adds_before_the_record_shows_the_reply_are_waited_for_too
     seen = suggestedsend._delivered
 
     async def then(*args):
-        goalresume.follow(ctx.db, SID, LETTER, ctx.clock.t)          # as `conductor._own_way` does under the lock
+        # as `conductor._own_way` does under the lock
+        goalresume.follow(ctx.db, SID, LETTER, ctx.clock.t, (f"chat:{SID}", ctx.device, str(uuid.uuid4())))
         return await seen(*args)
     monkeypatch.setattr(suggestedsend, "_delivered", then)
     poll.answer(ctx, item, "1")

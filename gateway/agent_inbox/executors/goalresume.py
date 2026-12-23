@@ -34,9 +34,10 @@ message's poll was typed (`executors.suggestedsend`), or once the record showed 
 that pi-warden held, or any other of the answers above, where the record said, as it went, that the session's goal was
 paused or blocked. A later one of the same session takes the entry's place. Stay blocked, Mark read and Not a question
 on a poll of the session, and any other message of his that is typed into it, drop it (`drop`). But words of his that
-Pi queued in that turn (CC-235) take the place of `after`, not yet seen, `queued` true (`follow`), and the entry waits
-for their turn, which may begin long after that one's end, a slow hook or a compaction between them. So does an entry of
-his own that he pressed while a turn ran, for words that he sends after that turn's end.
+Pi queued in that turn (CC-235) take the place of `after`, not yet seen, `queued` true, and the entry, which is one of
+his words in the chat from there on, waits for their turn (`follow`), which may begin long after that one's end, a slow
+hook or a compaction between them. So does an entry of his own that he pressed while a turn ran, for words that he sends
+after that turn's end.
 
 **At each tick** (`due`), by what the reader keeps of the session, in this order: a session listed as halted or
 archived, or missing from a listing of its host that was got, the entry goes; one not read since this process began,
@@ -201,18 +202,20 @@ def keep(ctx: Context, item_id: str | None, session: Session, after: str, goal: 
                                   "event": event, "goal": goal.since, "message": message, "kept": ctx.clock.now()})
 
 
-def shown(ctx: Context, item_id: str, session: Session, after: str, now: float) -> None:
-    """The reply `after` of the session's entry for `item_id` is in its record, as its executor has just read."""
+def shown(ctx: Context, item_id: str, session: Session, now: float) -> None:
+    """The reply of the session's entry for `item_id` is in its record, as its executor has just read."""
     for entry in _kept(ctx.db):
-        if (entry["session"], entry["item"], entry.get("after")) == (session.id, item_id, after):
+        if (entry["session"], entry["item"]) == (session.id, item_id):
             _changed(ctx.db, entry, seen=now)
 
 
-def follow(db, session_id: str, words: str, now: float) -> None:
-    """The session's entry waits from now on for the turn of `words`, which he added while it waited for another."""
+def follow(db, session_id: str, words: str, now: float, message: tuple[str, str, str] | None = None) -> None:
+    """The session's entry waits from now on for the turn of `words`, which he added while it waited for another. It is
+    one after his words in the chat then, his `message` there; but one that he pressed himself keeps the press's."""
     for entry in _kept(db):
         if entry["session"] == session_id:
-            _changed(db, entry, after=words, seen=None, at=now, kept=now, queued=True)
+            mine = {} if entry["item"] is None else {"item": message[0], "message": message}
+            _changed(db, entry, after=words, seen=None, at=now, kept=now, queued=True, **mine)
 
 
 def typed(ctx: Context, session: Session, reading: pinative.Reading, now: float, *,
@@ -303,8 +306,9 @@ def _asks_again(db, entry: dict) -> bool:
     if "wrote" not in entry and entry["item"] != chat_id:
         return False
     if message is not None and db.execute("SELECT 1 FROM conductor_sends WHERE device_id = ? AND message_id = ? AND "
-                                          "state = 'sent' LIMIT 1", message[1:]).fetchone() is not None:
-        return True
+                                          f"(state = 'sent' OR (state = 'replied' AND {conductor._MARKED_LATE})) "
+                                          "LIMIT 1", message[1:]).fetchone() is not None:
+        return True  # (one that is `replied` and marked so is read on for its turn's last words; CC-235)
     chat = get_item(db, chat_id)
     if chat is None or chat["stream"] is None or chat["ask"] is None:
         return False

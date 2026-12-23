@@ -654,13 +654,13 @@ async def _own_way(ctx: Context, send_id: str, attempt: _Send, text: str, flight
     # reading of the last response, as before.
     read = await _record_read(ctx, current)
     words = words and read is not None and not read[0].holding
+    mine = None if attempt.message_id is None else (attempt.chat_id, attempt.device_id, attempt.message_id)
 
     def resumes(waits: bool) -> bool:
         """Whether his `/goal-resume`, typed now or, where it `waits`, to go once the turn is over, is `goalresume`'s:
         a command writes no prompt, and whether it was taken is the entry's to find out, and to try again."""
-        return resume and read is not None and goalresume.typed(
-            ctx, current, read[0], ctx.clock.now(), waits=waits,
-            message=(attempt.chat_id, attempt.device_id, attempt.message_id))
+        return resume and read is not None and goalresume.typed(ctx, current, read[0], ctx.clock.now(), waits=waits,
+                                                                message=mine)
     works = works or (pi and _mid_call(read))
     if works and resumes(True):
         return _settle(ctx, send_id, attempt, "uncertain", RESUMES, ctx.clock.now())
@@ -728,20 +728,23 @@ async def _own_way(ctx: Context, send_id: str, attempt: _Send, text: str, flight
         entered = False
         if state == "uncertain" and typed is not None and idle is False and ctx.cfg.pi_idle_send == "send":
             entered = await _idle_enter(terminal, send_id)
+    asked = _asked(ctx, attempt, text) if pi else None  # as the store has it, before what follows
     if state != "refused" and attempt.message_id is not None:
         if resumes(False):
             return _settle(ctx, send_id, attempt, "uncertain", RESUMES, ctx.clock.now(), idle_enter=entered)
         if not into:  # he says something else there: `/goal-pause`, say
             goalresume.drop(ctx.db, current.id, text if words else None, began)
-        elif state == "sent":
-            goalresume.follow(ctx.db, current.id, text, began)  # (a turn broken off from here on gives them back)
+        elif state == "sent":  # (a turn broken off from here on gives them back)
+            if asked is not None:  # an answer all the same (CC-247), and not in the record yet
+                goalresume.keep(ctx, asked, current, text, goalresume.resumable(ctx, current, read[0]), read[0].event,
+                                began)
+            goalresume.follow(ctx.db, current.id, text, began, mine)
     if into and state == "sent":
         with txn(ctx.db):
             ctx.db.execute(f"UPDATE conductor_sends SET baseline = json_set(baseline, '$.state.{_INTO}', ?) "
                            "WHERE send_id = ?", (ctx.clock.now(), send_id))
     # a steward's line, his answer or one of its calls: delivered by its session's own record alone, where one is read
     answer = attempt.op == "answer" or attempt.op in STEWARD_OPS
-    asked = _asked(ctx, attempt, text) if current.tool == "pi" else None  # as the store has it, before what follows
     if typed is not None and (state == "uncertain" or (answer and state == "sent")
                               or (asked is not None and (state, code) == ("sent", None))):
         if await _typed_since(ctx, current, text, typed, stood.get(_FROM)):
@@ -749,8 +752,7 @@ async def _own_way(ctx: Context, send_id: str, attempt: _Send, text: str, flight
             state, code = "sent", None
             if asked is not None:  # an answer to the session's question, in its record: its goal goes on after it (CC-247)
                 goalresume.keep(ctx, asked, current, text, goalresume.resumable(ctx, current, read[0]), read[0].event,
-                                ctx.clock.now(), known=True, message=None if attempt.message_id is None else (
-                                    attempt.chat_id, attempt.device_id, attempt.message_id))
+                                ctx.clock.now(), known=True, message=mine)
         elif answer:
             # Typed, and the record does not show it yet: a session in mid-turn reads a queued line later. Not a
             # doubt, and not sent again: the record is read for it at each tick, up to WATCH_S (`watch_typed`).
@@ -1586,7 +1588,8 @@ async def _own_poll(ctx: Context, row: sqlite3.Row) -> dict:
             away = now - state.get("polled", now)
             state = {**state, "polled": now, _INTO: now if gained else state[_INTO] + (away if away > AWAY_S else 0)}
         if reply.opening is not None and not answered:
-            return {"outcome": "completed", "content": reply.opening, "more": {**state, _INTO: ctx.clock.now()}}
+            more = {} if reply.over and reply.said is None else {"more": {**state, _INTO: ctx.clock.now()}}
+            return {"outcome": "completed", "content": reply.opening, **more}  # (none where it ended the turn)
         if later is not None and reply.said is None and not reply.error and (
                 reply.done or ((reply.since or reply.given) and (reply.over or rests))):
             return {"outcome": "followed"}
