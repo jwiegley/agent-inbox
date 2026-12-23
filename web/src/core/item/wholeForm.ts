@@ -190,12 +190,13 @@ export function isBridged(item: Item): boolean {
   return item.direct !== undefined || (item.native.tool_use_id ?? "").startsWith("broker:");
 }
 
-// Whether `item`, a copy that a row holds, is a question of Pi's question bridge whose bridge
-// block the copy lacks, and that its row answers: one that one tap answers, or a series (CC-246). Every row's copy lacks it: hera serves the block (`direct`) with the item read whole alone
-// (C3.2; the gateway's model.contextless), and the display digest that a tap binds covers it (C5.1), so the page
-// cannot bind a tap to such a copy. Such a row has its buttons all the same, under every other guard of a device
-// that may act, and a press that sends reads the item whole first and answers that copy (`AnswerFlow.answer`; CC-222;
-// `AnswerFlow.answerForm`). What the copy read whole then is, a question of one tap or the series he answered, it bears out.
+// Whether `item`, a copy that a row holds, is a question of Pi's question bridge that its row answers, one that one tap
+// answers or a series (CC-246), whose bridge block the copy lacks. Every row's copy lacks it: hera serves the block
+// (`direct`) with the item read whole alone (C3.2; the gateway's model.contextless), and the display digest that an answer
+// binds covers it (C5.1), so the page cannot bind an answer to such a copy. Such a row has its buttons all the same, under
+// every other guard of a device that may act, and a press that sends reads the item whole first and answers that copy
+// (`AnswerFlow.answer`; CC-222; `AnswerFlow.answerForm`), which bears out that it is a question of one tap, or the series
+// he answered.
 export function readsBridgeFirst(item: Item): boolean {
   return item.direct === undefined && isBridged(item) && ((item.options ?? []).length > 0 || item.form !== null)
     && !item.withheld && item.marks.needs_pane === null && !hasUnknownValues(item);
