@@ -407,6 +407,8 @@ describe("the lines this client composes", () => {
     expect(L.answerNotSent("Birch", "inbox-selftest-live", "Too many requests: wait 1 s.")).toBe("Not sent \u00B7 Birch \u00B7 inbox-selftest-live \u00B7 Too many requests: wait 1 s.");
     expect(L.answerNotSent("1", "ares-pipeline", L.neverReachedHeraBack)).toBe("Not sent \u00B7 1 \u00B7 ares-pipeline \u00B7 it did not reach hera: the question is back in the list");
     expect(L.answerNotSent("1", "ares-pipeline", L.notSentHeraRefused(404))).toBe("Not sent \u00B7 1 \u00B7 ares-pipeline \u00B7 hera refused (404)");
+    // A reason that says no more than that it was not sent is left out: the line has said so (CC-236).
+    for (const why of ["Not sent", L.notSentSend]) expect(L.answerNotSent("File (2) only", "ares-pipeline", why), why).toBe("Not sent \u00B7 File (2) only \u00B7 ares-pipeline");
     // hera's refusal of an answer that closed its question, said after what named the answer, with nothing before it (CC-236).
     expect(L.answerRefused("Birch", "inbox-selftest-live", "Already answered at the terminal")).toBe("Birch \u00B7 inbox-selftest-live \u00B7 Already answered at the terminal");
     // An answer's one more try, in its hold's form: the strip draws each without the Undo its template ends in.

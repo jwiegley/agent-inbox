@@ -847,9 +847,11 @@ export function submittingAnswers(title: string): string {
 // Own (John's word of 2026-12-05, on a Confirm that never reached its session: a press either becomes an answer or the page tells him plainly
 // that it did not). An answer that the strip had said was on its way, and that did not go, the screen gone on from its item: that it was not
 // sent, which answer of which session's, by what the strip named them (`optionSaid`, the title), and why: hera's own reason as it stands
-// (C11.0), or the device's.
+// (C11.0), or the device's. A reason that says no more than that it was not sent is left out (CC-236).
 export function answerNotSent(said: string, title: string, why: string): string {
-  return "Not sent \u00B7 " + said + " \u00B7 " + title + " \u00B7 " + (why.startsWith(NOT_SENT_HEAD) ? why.slice(NOT_SENT_HEAD.length) : why);
+  const line = notSent + " \u00B7 " + said + " \u00B7 " + title;
+  if (why === notSent || why === notSentSend) return line;
+  return line + " \u00B7 " + (why.startsWith(NOT_SENT_HEAD) ? why.slice(NOT_SENT_HEAD.length) : why);
 }
 
 // What a reason of the device's own begins with where it says the same already (`notSentHeraRefused`): the line says it once.
