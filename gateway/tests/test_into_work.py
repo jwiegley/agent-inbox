@@ -30,6 +30,9 @@ from tests.test_pinative import ask, assistant, entry, user
 from tests.test_warden_reading import call, calls, held, ran, says
 
 WORDS = "Please also check the second page."
+JOB, THIRD = "Mend the failing checks, please, and tell me what was wrong.", "And the third."
+START, FIRST = "I run the checks first.", "That comes after them."
+REPORT = "Two of them read the clock twice. Shall I commit?"
 ASKED = user("Clean the tree.")
 CHAT = f"chat:{SID}"
 QUEUED, TAKEN = "Queued; the session is working", "Sent; no reply matched yet"
@@ -102,7 +105,7 @@ class Work:
     def restarted(self):
         """The gateway started again over the same store: a new reader, and nothing of what the process kept."""
         self.ctx.pinative, self.ctx.polls = pinative.PiNative(self.ctx, roots=self.ctx.pinative.roots), SendPolls()
-        for kept in (conductor._OWN_POLLED, conductor._LATE_POLLED, conductor._POLL_FAILED):
+        for kept in (conductor._LATE_POLLED, conductor._POLL_FAILED):
             kept.clear()
 
     def send(self, text=WORDS, op="message"):
@@ -165,6 +168,23 @@ class Work:
 
     def row(self):
         return self.ctx.db.execute("SELECT * FROM conductor_sends ORDER BY rowid DESC LIMIT 1").fetchone()
+
+
+def at_rest(tmp_path, text=WORDS, *entries, op="message", **more):
+    """A session that was at rest, to which agent-deck gave his message `text`, and that works on it."""
+    work = Work(tmp_path, *(entries or (ASKED, says("Done."))), status="waiting", working=False, **more)
+    typing(work.ctx, work.record, UNVERIFIED, *work.entries, user(text))
+    deck, work.ctx.run_text = work.ctx.run, work.pane.local
+    if more.get("far"):                                              # `agent-deck remote clio session send ...`
+        work.ctx.run = lambda argv, **given: (
+            deck([argv[0], *argv[3:]], **given) if argv[1] == "remote" else work.far(argv, **given))
+    if op == "message":
+        assert work.john(text, park=True)[0] == "sent"
+    else:                                                            # an answer that is a message, or a Send again
+        assert work.send(text, op) == ("sent", None)
+    work.entries.append(user(text))
+    work.pane.working = True
+    return work
 
 
 def queued(tmp_path, *entries, park=False, text=WORDS, **more):
@@ -876,6 +896,128 @@ def test_a_second_message_ends_the_first_one_at_rest_that_has_no_word_yet(tmp_pa
     work.tick()
     assert work.said() == work.said("And the third.") == ("replied", None) and work.chat()[1]
     assert work.agent() == ["All three are in order."]
+
+
+# A job of his, and a word that he adds to it.
+
+def plays(work, *steps, apart=True):
+    """The turn goes on by `steps`: a text of his, which he sends into the work and Pi takes at the next step, or what
+    the assistant says, with a call, or, as the last of a turn, a tuple. The gateway reads after each, or, not `apart`,
+    not before the end. What the agent said in the chat, in its order, comes back."""
+    waiting, calling = [], None
+    for n, step in enumerate(steps):
+        if step in (WORDS, THIRD):
+            assert work.john(step, park=True)[1].startswith(QUEUED)
+            waiting.append(step)
+            continue
+        if calling is not None:
+            work.gain(ran(calling), *map(user, waiting))
+            waiting = []
+        calling = None if isinstance(step, tuple) else f"s{n}"
+        work.gain(*(says(one) for one in step) if calling is None else [goes_on(step, calling)])
+        if calling is None:
+            work.gain(*map(user, waiting))
+            waiting = []
+        if apart:
+            work.tick(31)
+    for _ in range(3):
+        work.tick(31)
+    return work.agent()
+
+
+@pytest.mark.parametrize("far", [False, True])
+@pytest.mark.parametrize("apart", [True, False])
+@pytest.mark.parametrize("steps, said", [
+    ((START, WORDS, FIRST, "", (REPORT,)), [FIRST, REPORT]),
+    (("", WORDS, "", "", (REPORT,)), [REPORT]),                      # it says nothing but the report
+    (("", WORDS, FIRST, "", (REPORT,)), [FIRST, REPORT]),
+    ((START, WORDS, "", "", (REPORT,)), [START, REPORT]),            # the report is what it says to the added word
+    ((START, WORDS, (FIRST,)), [START, FIRST]),                      # and so are the turn's last words here
+    (("", WORDS, FIRST, THIRD, "And that.", (REPORT,)), [FIRST, "And that.", REPORT]),
+    (("", WORDS, THIRD, FIRST, "", (REPORT,)), [FIRST, REPORT]),
+    ((WORDS, (START,), FIRST, (REPORT,)), [START, REPORT]),          # it was writing its one answer: a turn of its own
+    ((WORDS, THIRD, (START,), FIRST, (REPORT,)), [START, REPORT])])  # and one for both
+def test_the_turns_last_words_answer_the_job_and_the_first_ones_after_it_a_word_that_he_added(
+        tmp_path, steps, said, apart, far):
+    work = at_rest(tmp_path, JOB, far=far)
+    assert plays(work, *steps, apart=apart) == said
+    assert work.chat() == ("open", True, "john")
+    assert {row["state"] for row in work.ctx.db.execute("SELECT state FROM conductor_sends")} == {"replied"}
+
+
+@pytest.mark.parametrize("op", [SUGGESTED_OP, WARDEN_OP, "resend"])
+def test_so_does_the_turn_of_an_answer_that_was_a_message(tmp_path, op):
+    assert plays(at_rest(tmp_path, JOB, op=op), START, WORDS, FIRST, (REPORT,)) == [FIRST, REPORT]
+
+
+def test_a_job_with_its_report_to_come_is_no_message_that_waits(tmp_path):
+    """The chat is back with the first answer, and stays though the session works on (rule 10)."""
+    work = at_rest(tmp_path, JOB)
+    work.gain(goes_on(START, "c1"))
+    work.tick()
+    assert work.chat() == ("done_for_now", False, "agent") and work.john(park=True) == ("sent", QUEUED)
+    work.gain(ran("c1"), user(WORDS))
+    work.tick()
+    assert work.chat()[2] == "agent"
+    work.gain(goes_on(FIRST, "c2"))
+    work.tick()
+    assert work.chat() == ("open", True, "john") and work.said(JOB) == ("sent", TAKEN)
+    assert work.john(THIRD, park=True) == ("sent", QUEUED) and work.chat()[2] == "agent"
+
+
+def test_what_a_goal_or_another_does_after_the_turn_is_no_answer_to_the_job(tmp_path):
+    after = [calls(call("g1")), ran("g1"), says("The next step is done.")]
+    for n, begins in enumerate((RESUMED, user("And the title?"))):
+        work = at_rest(tmp_path / str(n), JOB)
+        work.gain(calls(call("c1")))
+        assert work.john() == ("sent", QUEUED)
+        work.gain(ran("c1"), user(WORDS), says(REPORT), begins, *after)
+        for _ in range(3):
+            work.tick()
+        assert work.agent() == [REPORT] and work.said(JOB) == ("replied", None)
+
+
+def test_a_question_with_which_the_agent_stopped_its_goal_is_the_jobs_answer_and_what_follows_his_reply_the_replys(
+        tmp_path):
+    """No message ends that turn but the call; he answers at rest, by agent-deck, and that begins another."""
+    asks = {"type": "text", "text": "It needs a title. Which one?"}
+    work = Work(tmp_path, ASKED, calls(call("c1")))
+    assert work.john() == ("sent", QUEUED)
+    work.gain(ran("c1"), says("Page zero is written."), user(WORDS), calls(call("c2")), ran("c2"),
+              calls(asks, call("g1", "update_goal", status="blocked")), COMPLETED)
+    work.tick()
+    work.pane.working = False
+    work.ctx.catalog.listed[SID] = dataclasses.replace(work.session, status="waiting")
+    typing(work.ctx, work.record, UNVERIFIED, *work.entries, user(THIRD))
+    work.ctx.run_text = work.pane.local
+    assert work.john(THIRD) == ("sent", TAKEN) and len(sends(work.ctx)) == 1
+    work.entries.append(user(THIRD))
+    work.gain(goes_on("Then I set it.", "c3"), ran("c3"), says(REPORT))
+    for _ in range(3):
+        work.tick()
+    assert work.agent() == [asks["text"], REPORT]
+
+
+def test_words_that_come_while_the_turns_last_hooks_run_begin_a_turn_of_their_own(tmp_path):
+    work = Work(tmp_path, ASKED, says("Done."))
+    assert work.john() == ("sent", QUEUED)
+    work.gain(user(WORDS), goes_on(FIRST, "c1"))
+    work.tick()
+    assert work.agent() == [] and work.said() == ("sent", TAKEN)
+    work.gain(ran("c1"), says(REPORT))
+    work.tick()
+    assert work.agent() == [REPORT]
+
+
+def test_an_error_that_pi_tries_again_with_the_added_word_ends_the_job_no_sooner(tmp_path):
+    work = at_rest(tmp_path, JOB)
+    work.gain(goes_on(START, "c1"), ran("c1"), FAILED)
+    work.tick()
+    assert work.john() == ("sent", QUEUED)
+    work.gain(user(WORDS), goes_on(FIRST, "c2"), ran("c2"), says(REPORT))
+    for _ in range(2):
+        work.tick()
+    assert work.agent() == [FIRST, REPORT] and work.said(JOB) == work.said() == ("replied", None)
 
 
 # A session of another host.

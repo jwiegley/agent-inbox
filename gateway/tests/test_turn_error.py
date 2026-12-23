@@ -59,7 +59,7 @@ def no_waits(monkeypatch):
     async def at_once(seconds):
         return None
     monkeypatch.setattr(conductor.asyncio, "sleep", at_once)
-    for kept in (conductor._POLL_FAILED, conductor._LATE_POLLED, conductor._OWN_POLLED):
+    for kept in (conductor._POLL_FAILED, conductor._LATE_POLLED):
         kept.clear()
 
 
