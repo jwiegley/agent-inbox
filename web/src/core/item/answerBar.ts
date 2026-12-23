@@ -294,10 +294,10 @@ function settledLine(item: Item): string {
 //    `needs_pane` mark needs it with the mark's line; a withheld item is
 //    `loading`, with hera's line where she refused the last read of it,
 //    `refusedRead`; and an item with no document to digest needs the pane
-//    with `Answer in the pane.` again. But a series of Pi's question bridge,
+//    with `Answer in the pane.` again. But a question of Pi's question bridge,
 //    as a row's copy holds it until the item is read whole, is asked at once
-//    off that copy, as any form is (`readsBridgeFirst`; CC-246): a press on
-//    an option keeps it, and the one that sends reads the item whole first.
+//    off that copy (`asksMeanwhile`; CC-246), and a press that sends reads the
+//    item whole first.
 // 4. `uncertain` or `not_applied`: `settled`, on the gateway's reason, else
 //    on its receipt's line, and `toSession` where a session asks the item.
 //    Being re-read: `settled`, on `Changed in the pane: re-reading`.
@@ -341,7 +341,7 @@ export function answerBar(item: Item, shownVersion: Item | null, size: TypeSize,
     return { type: "settled", line: local.sendingLines.get(item.id) ?? L.sending(sendingKey(item)) };
   if (item.stream === null) return { type: "resolved", line: settledLine(item) };
   if (shownVersion !== null && !sameServedDigest(shownVersion, item)) return { type: "changed" };
-  if (!deviceCanAct(item) && !(item.form !== null && readsBridgeFirst(item))) {
+  if (!deviceCanAct(item) && !asksMeanwhile(item)) {
     if (hasUnknownValues(item)) return { type: "needsPane", reason: L.answerInThePane };
     if (item.marks.needs_pane !== null) return { type: "needsPane", reason: item.marks.needs_pane };
     if (item.withheld) return refusedRead === null ? { type: "loading" } : { type: "loading", refused: refusedRead };
@@ -390,6 +390,15 @@ export function answerBar(item: Item, shownVersion: Item | null, size: TypeSize,
     // and a poll of suggested replies, his words behind `Submit custom response` (CC-234).
     ...(custom ? { custom: true as const } : beyondBar(item)) };
   return hostDown ? { type: "unreachable", line: L.unreachableAnswerWhenBack(item.asker.host), answers } : answers;
+}
+
+// Whether `item`, a question of Pi's question bridge as a row's copy holds it, without the bridge's block (`readsBridgeFirst`), is asked by its
+// screen off that copy, before it has been read whole (CC-246; until then its screen said `Answer at the terminal` for the time of that read): a
+// series of several questions, as any form is, whose presses keep until the last; and a question of one, a form of one question among them, whose
+// first press sends, where it is routine. What a risky or protected one decides, as the call that pi-warden asks about, comes with the read, and
+// no button of it is live before.
+function asksMeanwhile(item: Item): boolean {
+  return readsBridgeFirst(item) && ((item.form !== null && item.form.steps > 2) || item.risk.level === "routine");
 }
 
 // What the bar of `item` offers beside its taps, where it is a question of Pi's question bridge that one tap answers (`tapsDirect`), or one of a

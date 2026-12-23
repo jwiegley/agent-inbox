@@ -101,3 +101,23 @@ export async function timeTheQuestion(page: Page): Promise<() => Promise<number 
     return typeof pressed === "number" && typeof came === "number" ? came - pressed : null;
   }, QUESTION_MARK);
 }
+
+// Holds back hera's answer to the read of one item whole until `release`, as a slow network does, and notes from then on each bar that the item's
+// screen says (its `data-bar`), in order: what he sees of an item that he opens from its row before it is read whole.
+export async function holdTheRead(page: Page): Promise<{ release: () => void; bars: () => Promise<string[]> }> {
+  let release: () => void = () => undefined;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  await page.route("**/v1/items/page*", async (route) => {
+    if (route.request().method() === "GET") await held;
+    await route.continue();
+  });
+  await page.evaluate(() => {
+    const bars: string[] = [];
+    Reflect.set(window, "inboxE2eBars", bars);
+    new MutationObserver(() => {
+      const bar = document.querySelector('[data-testid="item"]')?.getAttribute("data-bar");
+      if (bar != null && bars.at(-1) !== bar) bars.push(bar);
+    }).observe(document.body, { subtree: true, childList: true, attributes: true });
+  });
+  return { release, bars: () => page.evaluate(() => Reflect.get(window, "inboxE2eBars") as string[]) };
+}

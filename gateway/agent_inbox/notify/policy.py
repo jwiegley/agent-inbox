@@ -502,6 +502,8 @@ def fall_due(ctx: Context, sender: Dispatcher, now: float) -> None:
     over, held, due = [], [], []
     for row in db.execute("SELECT item_id, seen_at, held FROM ha_arrivals WHERE state = 'waiting'").fetchall():
         item = get_item(db, row["item_id"])
+        if item is not None and flagged(item):
+            continue  # it waits with its session's flag, and has its 20 s anew as that goes (`flags.unflag`; CC-248)
         level = None if item is None else level_of(item, sender.unsent())
         if level is None:
             over.append(row["item_id"])

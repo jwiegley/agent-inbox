@@ -248,12 +248,14 @@ from agent_inbox.shape.chats import (around_ask, chat_route, newest_binding, pro
                                      shape_conductor_chat, shape_session_chat)
 from agent_inbox.shape.escapes import route_escape
 from agent_inbox.shape.risk import assess
+from agent_inbox.shape.suggestedask import is_suggested
+from agent_inbox.shape.wardenhold import is_hold
 from agent_inbox.sources import read_output
 from agent_inbox.store import get_item, put_item, put_message, txn
 from agent_inbox.vocab import CHAT_UNDER_QUESTION, DELIVERY, REFUSALS, GatewayError, line as vocab_line
 # Rule 5's own, so that each has one copy: the chats that a reply brings back, and the reading of the newest request
 # that a read of the copy found in the session's transcript.
-from agent_inbox.withdrawal import _BROUGHT_BACK, _observed_request, settle_unapplied
+from agent_inbox.withdrawal import _BROUGHT_BACK, AWAITS_REPLY, _observed_request, settle_unapplied
 
 SEND_TIMEOUT_S = 90.0  # agent-deck's send types at once (`--no-wait`) and confirms its submission within this; a send
 #                        that runs past it is uncertain and never made again (§7.4)
@@ -709,20 +711,34 @@ async def _own_way(ctx: Context, send_id: str, attempt: _Send, text: str, flight
 
 def _asked(ctx: Context, attempt: _Send, text: str) -> str | None:
     """The item whose question `text` answers, for the goal's resume after it (`executors.goalresume`; CC-247): the poll
-    that the session declared, where `text` is its label; and the session's chat, where the row that he wrote in asked
-    him something (its `ask`), his turn still, and stood in the Inbox, until this message of his parked it at the most
-    (`api.chats._park`). None for a command, for words to a chat that asked nothing, and for a send whose own executor
-    keeps the entry."""
+    that the session declared, where `text` is its label; and the session's chat, where a question of the session's
+    stands beside it (`_asks_apart`), and where the row that he wrote in asked him something (its `ask`), his turn
+    still, and stood in the Inbox, until this message of his parked it at the most (`api.chats._park`). None for a
+    command, for a question that he asks back, for words to a chat that asked nothing, and for a send whose own
+    executor keeps the entry."""
     if attempt.op == "answer":
         return attempt.item_id
     chat = get_item(ctx.db, attempt.chat_id)
-    if attempt.op not in _OWN_WAY_OPS or text.lstrip().startswith(COMMANDS) or chat is None or chat["chat"] is None \
-            or chat["ask"] is None or chat["chat"]["turn"] != "john":
+    if attempt.op not in _OWN_WAY_OPS or text.lstrip().startswith(COMMANDS) or text.rstrip().endswith(("?", "\u061f")) \
+            or chat is None or chat["chat"] is None:
+        return None
+    if _asks_apart(ctx.db, attempt.session_id):
+        return chat["id"]
+    if chat["ask"] is None or chat["chat"]["turn"] != "john":
         return None
     parked = ctx.db.execute(
         "SELECT CASE WHEN json_valid(payload) THEN json_extract(payload, '$.park_from.state') END FROM answers "
         "WHERE device_id = ? AND answer_id = ?", (attempt.device_id, attempt.message_id)).fetchone()
     return chat["id"] if chat["stream"] is not None or (parked is not None and parked[0] == "open") else None
+
+
+def _asks_apart(db: sqlite3.Connection, session_id: str) -> bool:
+    """Whether a question that the session asks in its own prose stands in the Inbox as a row of its own, which keeps
+    the chat's row out and which his words in the chat answer: a poll that it declared, a call that pi-warden held, or
+    a message that asks for a reply word for word."""
+    return any(item["id"].startswith("ask:") or is_hold(item) or is_suggested(item) for item in (
+        json.loads(row["data"]) for row in db.execute(
+            "SELECT data FROM items WHERE session_id = ? AND stream IS NOT NULL AND state = 'open'", (session_id,))))
 
 
 def _pi_terminal(ctx: Context, session: Session) -> "Terminal | None":
@@ -1627,12 +1643,17 @@ def _ended(ctx: Context, send_id: str | None, attempt: _Send, state: str, code: 
 
 
 def _turn_of(db: sqlite3.Connection, chat_id: str) -> str:
-    """The chat's turn as its sends make it (C1.2): the agent's while a send to it waits for its reply, else John's.
-    The gateway's own `/goal-resume` waits for none, whatever agent-deck said: no reply is matched to a command."""
-    waiting = db.execute("SELECT 1 FROM conductor_sends WHERE chat_id = ? AND state = 'sent' "
-                         "AND NOT (op = ? AND prompt = ?) LIMIT 1",
-                         (chat_id, SUGGESTED_OP, RESUME)).fetchone() is not None
+    """The chat's turn as its sends make it (C1.2): the agent's while a send to it waits for its reply, else John's. A
+    command waits for none, whatever agent-deck said (`withdrawal.AWAITS_REPLY`)."""
+    waiting = db.execute(f"SELECT 1 FROM conductor_sends WHERE chat_id = ? AND {AWAITS_REPLY} LIMIT 1",
+                         (chat_id,)).fetchone() is not None
     return "agent" if waiting else "john"
+
+
+def _asked_in(baseline: dict) -> bool:
+    """Whether the record had shown the send's prompt by the poll that kept `baseline` (`Reply.kept`)."""
+    state = baseline.get("state")
+    return isinstance(state, dict) and Reply.of(state.get(_REPLY)).asked
 
 
 def _turn_follows(ctx: Context, chat_id: str, now: float) -> None:
@@ -2654,6 +2675,8 @@ async def _match(ctx: Context, row: sqlite3.Row, result: dict, now: float) -> in
             with txn(ctx.db):
                 ctx.db.execute("UPDATE conductor_sends SET baseline = ? WHERE send_id = ? AND state = 'sent'",
                                (json.dumps(kept, ensure_ascii=False), row["send_id"]))
+                if _asked_in(kept) and not _asked_in(baseline):  # a line that began as a command, and is a message (CC-252)
+                    _turn_follows(ctx, row["chat_id"], now)
         return 0
     if failed:  # logged once for the send while its polls go on failing (`_poll_failed`)
         if expired:  # held, and polled again later (M22)

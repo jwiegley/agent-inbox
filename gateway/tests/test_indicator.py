@@ -142,24 +142,27 @@ def test_the_badge_is_not_unread_nor_c2_6s_badge():
 
 def page_says(item):
     """`rowOfTheInbox` of model.ts over a stored item, term for term, with `arrange`'s filter on the stream; the
-    page's `quiet` is the page's own and is false here."""
+    page's `quiet`, and its own presses in `flagged`, are the page's own and false here."""
     said_ = item["asker"]["conductor"] is not None or item["asker"]["steward"] is not None
     unverified = item["kind"] == "chat" and LOCAL_ONLY in (item["ask"] or "")
     section = "questions" if item["kind"] in ("poll", "yesno") else "chats" if item["kind"] == "chat" else "notices"
     under = item["kind"] == "chat" and item["marks"]["needs_pane"] == CHAT_UNDER_QUESTION
     needs = item["marks"]["needs_pane"]
-    return item["stream"] is not None and not said_ and not unverified and (
+    flagged = item["asker"].get("flagged") is True
+    return item["stream"] is not None and not said_ and not unverified and not flagged and (
         section == "notices" or needs is None or needs == TYPED_ANSWER or under)
 
 
 def test_every_combination_reads_as_the_pages_rule_reads_it():
     seen = set()
-    for kind, state, needs, conductor, steward, ask in itertools.product(
+    for kind, state, needs, conductor, steward, ask, flagged in itertools.product(
             ("poll", "yesno", "chat", "notice", "other"), ("open", "held", "uncertain", "answered"),
             (None, TYPED_ANSWER, CHAT_UNDER_QUESTION, ANSWER_IN_PANE, NO_TERMINAL), (None, "director"),
-            (None, "nix-steward"), ("Deploy now?", "Draft" + LOCAL_ONLY, None)):
+            (None, "nix-steward"), ("Deploy now?", "Draft" + LOCAL_ONLY, None), (False, True)):
         one = an_item(kind, state=state, needs=needs, conductor=conductor, steward=steward, ask=ask)
-        assert inbox_row(one) is page_says(one), (kind, state, needs, conductor, steward, ask)
+        if flagged:
+            one["asker"]["flagged"] = True
+        assert inbox_row(one) is page_says(one), (kind, state, needs, conductor, steward, ask, flagged)
         seen.add(inbox_row(one))
     assert seen == {True, False}
 
@@ -168,9 +171,10 @@ def test_the_pages_rule_and_its_fixed_words_stand_as_this_copy_was_made_from_the
     # The gateway's rule is a copy of the page's. Where this fails the page's rule has moved: read it again, move
     # `lifecycle.inbox_row` and `page_says` with it, and then these lines.
     model = (WEB / "stream" / "model.ts").read_text(encoding="utf-8")
-    assert ("  const rowOfTheInbox = (item: Item): boolean => !said(item) && !unverified(item) && !quiet(item)\n"
+    assert ("  const rowOfTheInbox = (item: Item): boolean => !said(item) && !unverified(item) && !quiet(item) && !flagged(item)\n"
             '    && (sectionOf(item) === "notices" || item.marks.needs_pane === null || item.marks.needs_pane === '
             "TYPED_ANSWER || underQuestion(item));\n") in model
+    assert "  const flagged = (item: Item): boolean => (item.asker.flagged === true && health?.session_flags === true)\n" in model
     assert ("  const said = (item: Item): boolean => item.asker.conductor !== null || item.asker.steward !== null;\n"
             in model)
     assert ('  const unverified = (item: Item): boolean => item.kind === "chat" && (whole(item).ask ?? "")'

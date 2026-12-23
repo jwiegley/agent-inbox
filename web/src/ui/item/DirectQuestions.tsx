@@ -55,11 +55,12 @@ export function DirectContext({ direct, ask, step = false }: { direct: Direct; a
 // pressed where he skipped it and has come back to it (`skipped`). The field
 // takes his words while the screen's controls only wait their settle time,
 // as when such a question has just come: typing sends nothing. Where he has
-// checked boxes of a question of several, his words go with them, and the
-// field is called so (`beside`). `onSend` is given its click's count, a
-// key's 0. A function of its props that calls no hook.
-export function DirectText({ text, limit, valid, busy, risk, step = false, skipped = false, beside = false, onInput, onSend, onCancel, onSkip }: {
-  text: string; limit: number; valid: boolean; busy: Busy; risk: string; step?: boolean; skipped?: boolean; beside?: boolean;
+// checked boxes of a question of several, which this box now covers, his
+// words go with them, and the field names them (`beside`, their labels).
+// `onSend` is given its click's count, a key's 0. A function of its props
+// that calls no hook.
+export function DirectText({ text, limit, valid, busy, risk, step = false, skipped = false, beside = "", onInput, onSend, onCancel, onSkip }: {
+  text: string; limit: number; valid: boolean; busy: Busy; risk: string; step?: boolean; skipped?: boolean; beside?: string;
   onInput: (text: string) => void; onSend: (clicks: number) => void; onCancel?: () => void; onSkip?: (clicks: number) => void;
 }): VNode {
   const keyed = (event: KeyboardEvent): void => {
@@ -69,7 +70,7 @@ export function DirectText({ text, limit, valid, busy, risk, step = false, skipp
     if (step === "send") onSend(0);
   };
   return <section class="item-context direct-questions" data-testid="direct-text" data-alone={onCancel === undefined ? "true" : undefined}>
-    <label class="direct-field">{beside ? L.additional : L.answer}
+    <label class="direct-field">{beside === "" ? L.answer : L.additionTo(beside)}
       <textarea value={text} rows={4} autoComplete="off" spellcheck={false} disabled={busy === true} enterkeyhint="send" onKeyDown={keyed}
         onInput={event => onInput(event.currentTarget.value.replace(/\r\n?/g, "\n"))} />
       <small>{L.count(text, limit)}</small>

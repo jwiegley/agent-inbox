@@ -19,7 +19,7 @@ import { join } from "node:path";
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./fixtures";
 import { readEnv } from "./support/env";
-import { answersListed, answersSent, answersTaken, atTheStream, boxes } from "./support/wholeForm";
+import { answersListed, answersSent, answersTaken, atTheStream, boxes, holdTheRead } from "./support/wholeForm";
 import { openForm } from "./support/fleet";
 import { AT_ONCE_MS, dump, LIST_SETTLE_MS, listedIds, nextOf, onlyQuestions, option, ROW_START, ROW_WAIT_MS, takeSelectReports, timeTheAdvance, waitedOut,
   WRITE_WAIT_MS } from "./support/page";
@@ -200,6 +200,72 @@ test("Pi broker: a question of one choice is answered at one tap on its screen",
     oneOptionSent(seen, "2");
     expect(guard.violations).toEqual([]);
   } finally {
+    fixture("stop");
+  }
+});
+
+// Opened from its row, a question of one is asked at once off the row's copy, before hera's answer to the item's read has come (CC-246): its
+// options stand and nothing else was said, where `Answer at the terminal` stood until then, and a press is his answer, sent once the item is read.
+test("Pi broker: a question of one choice stands at once while the item is read, and a press then is his answer", async ({ fresh, guard }, info) => {
+  test.skip(!readEnv().fleet || !process.env.AGENT_INBOX_ASK_LIVE_EXT, "requires fixture fleet and managed Pi package");
+  test.setTimeout(150_000);
+  const phone = info.project.name.endsWith("-phone");
+  const { page, seen } = await atTheStream(fresh, "broker");
+  let release: () => void = () => undefined;
+  try {
+    const before = await listedIds(page);
+    fixture("freeform");
+    const row = await newRowOf(page, "Pick a sample", before);
+    const read = await holdTheRead(page);
+    release = read.release;
+    await row.getByTestId("row-open").click({ position: ROW_START });
+    await expect.poll(() => barOptions(page), { timeout: ROW_WAIT_MS }).toEqual([["Alpha", false, "1"], ["Beta", false, "2"]]);
+    await expect(page.getByTestId("custom-response"), "what it allows beside them comes with the read").toHaveCount(0);
+    await waitedOut(page, LIST_SETTLE_MS);
+    await press(option(page, "2"), phone);
+    expect(await read.bars(), "the bar was its options from the first").toEqual(expect.arrayContaining(["options"]));
+    expect(await read.bars()).not.toContain("needsPane");
+    await waitedOut(page, LIST_SETTLE_MS);
+    expect(answersSent(seen), "nothing goes before the item is read").toHaveLength(0);
+    release();
+    await expect.poll(() => answersTaken(seen), { timeout: WRITE_WAIT_MS }).toEqual([202]);
+    await expect.poll(() => fixture("result"), { timeout: RESULT_WAIT_MS, intervals: [2000] }).toContain("User answered: Beta");
+    oneOptionSent(seen, "2");
+    expect(guard.violations).toEqual([]);
+  } finally {
+    release();
+    fixture("stop");
+  }
+});
+
+// But a risky or protected one waits for that read, which brings what it decides: over pi-warden's question no Allow once is live, and none is
+// drawn, before the call it asks about stands on the screen.
+test("Pi broker: pi-warden's question has no button on its screen before the call it asks about is read", async ({ fresh, guard }, info) => {
+  test.skip(!readEnv().fleet || !process.env.AGENT_INBOX_ASK_LIVE_EXT, "requires fixture fleet and managed Pi package");
+  test.setTimeout(150_000);
+  const phone = info.project.name.endsWith("-phone");
+  const { page, seen } = await atTheStream(fresh, "broker");
+  let release: () => void = () => undefined;
+  try {
+    fixture("warden");
+    const row = await rowOf(page, WARDEN_ASK);
+    const read = await holdTheRead(page);
+    release = read.release;
+    await row.getByTestId("row-open").click({ position: ROW_START });
+    await expect(page.getByTestId("panel-question")).toHaveText(WARDEN_ASK);
+    await waitedOut(page, LIST_SETTLE_MS);
+    await expect(option(page, "1")).toHaveCount(0);
+    await expect(page.getByTestId("direct-review")).toHaveCount(0);
+    release();
+    await expect.poll(() => barOptions(page), { timeout: ROW_WAIT_MS }).toEqual([["Allow once", true, "1"], ["Deny", true, "2"]]);
+    await expect(page.getByTestId("direct-review")).toContainText(WARDEN_CALL);
+    await waitedOut(page, LIST_SETTLE_MS);
+    await press(option(page, "2"), phone);
+    await expect.poll(() => answersTaken(seen), { timeout: WRITE_WAIT_MS }).toEqual([202]);
+    await expect.poll(() => fixture("result"), { timeout: RESULT_WAIT_MS, intervals: [2000] }).toBe("denied and did not run");
+    expect(guard.violations).toEqual([]);
+  } finally {
+    release();
     fixture("stop");
   }
 });

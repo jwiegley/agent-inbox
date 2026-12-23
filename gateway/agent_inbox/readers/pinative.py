@@ -271,6 +271,9 @@ class Reading:
     said: str | None = dataclasses.field(default=None, compare=False)
     ended: float | None = dataclasses.field(default=None, compare=False)
     event: str | None = dataclasses.field(default=None, compare=False)
+    # When that message of the user's and that event were written, by the record's own times (CC-247).
+    said_at: float | None = dataclasses.field(default=None, compare=False)
+    event_at: float | None = dataclasses.field(default=None, compare=False)
     # And for a `/goal-resume` of John's own there: the id of that message of the user's; and the time of the newest
     # message where the turn is over with no such end, pi-goal-x's `update_goal` having left the goal paused or
     # blocked, the user having broken it off, or an error or its length, None for any other.
@@ -437,7 +440,8 @@ def judge(lines: list[bytes] | list[str], *, whole: bool, earlier: Sequence[byte
     reading = dataclasses.replace(reading, drafting=last.drafting)
     told = goal.told()
     reading = dataclasses.replace(reading, said=last.said, ended=last.ended, event=last.event,
-                                  said_id=last.said_id, stopped=last.stopped, aborted=last.aborted)
+                                  said_id=last.said_id, said_at=last.said_at, event_at=last.event_at,
+                                  stopped=last.stopped, aborted=last.aborted)
     return reading if told is None else dataclasses.replace(reading, goal=told.goal, told=told)
 
 
@@ -455,6 +459,8 @@ class _Last:
         self.ended: float | None = None
         self.event: str | None = None
         self.said_id: str | None = None
+        self.said_at: float | None = None
+        self.event_at: float | None = None
         self.stopped: float | None = None
         self.aborted = False
 
@@ -478,9 +484,10 @@ class _Last:
                 self.ended = at  # confirmed on a goal that is not at work, it ends the turn with no word after it
             if message.get("role") == "user":
                 self.said, self.said_id = wardenheld._text(message.get("content")), entry.get("id")
+                self.said_at = at
         elif entry.get("type") == "custom_message" and entry.get("customType") == goalstate.EVENT \
                 and isinstance(entry.get("id"), str):
-            self.event = entry["id"]
+            self.event, self.event_at = entry["id"], zoned_seconds(entry.get("timestamp"))
         elif entry.get("type") == "custom" and entry.get("customType") == GOAL_ENTRY:
             self.drafting = _draft(entry.get("data")) is not None
 

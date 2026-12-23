@@ -1163,7 +1163,7 @@ export function ItemScreen(props: ItemScreenProps): VNode {
         {screen !== null && (tapped || custom !== undefined) && bridged !== undefined && <DirectContext direct={bridged} ask={screen.item.ask} step={asksItself} />}
         {screen !== null && custom !== undefined && view?.shown && <DirectText text={words} limit={custom.textLimit}
           valid={fitsDirect(custom, [{ text: trimmed }])} busy={holds} risk={screen.item.risk.level} step={keeps} skipped={wordsAlone?.given === "skip"}
-          beside={(boxes?.checked.length ?? 0) > 0}
+          beside={boxes === undefined ? "" : screen.bar.type === "options" ? screen.bar.buttons.filter((one) => boxes.checked.includes(one.key)).map((one) => one.label).join(", ") : ""}
           onInput={(typed) => current?.enter([{ text: typed }])} onSend={(clicks) => void current?.sendCustom(trimmed, clicks)}
           onCancel={wordsAlone === null ? () => void current?.cancelOpened() : undefined}
           onSkip={wordsAlone?.skips === true ? (clicks) => void current?.skipQuestion(clicks) : undefined} />}

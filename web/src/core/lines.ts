@@ -21,6 +21,7 @@ import type { RouterCapabilities } from "./wire/health";
 // Own: the structured Pi broker review and local draft editor (implementation plan D).
 export const direct = {
   answer: "Your answer", additional: "Additional answer", comment: "Optional comment",
+  additionTo: (labels: string) => "Additional answer, with " + labels,
   skip: "Skip this question", instead: "Answer instead", many: "Select all that apply.",
   clear: "Clear answers", send: "Send to Pi",
   risk: (level: string) => (level === "protected" ? "Protected" : "Risky") + " decision. Review all answers before sending.",

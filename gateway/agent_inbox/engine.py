@@ -91,7 +91,7 @@ from agent_inbox import copycaps, flags, route, stewardlines
 from agent_inbox.executors import goalresume, ownsubmit
 from agent_inbox.clock import parse_ts
 from agent_inbox.context import Context
-from agent_inbox.currency import Currency, _letters, his_newest
+from agent_inbox.currency import Currency, _letters, folded_question, his_newest
 from agent_inbox.declared import Declared, asked_since, standing
 from agent_inbox.executors.conductor import (REPLY_KEY, _turn_of, _with_reply, asking, conductor_name_of, empty,
                                              following, made_chat, match_replies, readings_of, sent_again,
@@ -430,7 +430,9 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
         except Exception as error:  # its failure stops nothing of the tick
             log_event("engine.goalresume_failed", error=type(error).__name__.lower())
         try:
-            flags.due(self.ctx, self._native, snap.sessions, snap.now)  # a flag that he cleared by his act (CC-248)
+            flags.due(self.ctx, self._native, snap.sessions, snap.now,  # a flag that he cleared by his act (CC-248)
+                      lambda session_id, host: self._session_gone({"asker": {"session_id": session_id, "host": host}},
+                                                                  snap))
         except Exception as error:  # its failure stops nothing of the tick
             log_event("engine.flags_failed", error=type(error).__name__.lower())
         await self._settle_messages()
@@ -1118,6 +1120,7 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
                     listed.add((named, page.key))
                 held = named is not None and _folded(self.ctx.db, page, named)
                 folded = held and not _asked_anew(self.ctx.db, page, named, p, clean)
+                joined = _left_closed(self.ctx.db, page, named, p) if folded else None
                 # Settled before it is shown (J91): a question that the scanner pages anew, of a session whose own
                 # record the gateway reads, is neither folded nor made an item until a reading newer than this
                 # gateway's first sight of the page says whether it is a call's box; the pass is read again meanwhile.
@@ -1135,7 +1138,7 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
                             self._close(stored, "resolved_elsewhere", "superseded", snap.now, None)
                         continue
                     self._fold_prose(page, named, session, stored, snap, folded=folded, anew=held and not folded,
-                                     clean=clean)
+                                     joined=joined, clean=clean)
                     continue
                 item = shape_page(page, session=session, positron_hosts=self.ctx.cfg.positron_hosts,
                                   first_seen=snap.now if stored is None else parse_ts(stored["since"]), form=kept,
@@ -1164,7 +1167,8 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
             log_event("shape.failed", item="steward_lines", error=type(error).__name__.lower())
 
     def _fold_prose(self, page: Page, session_id: str, session: Session | None, stored: dict | None,
-                    snap: Snapshot, *, folded: bool, anew: bool = False, clean: dict[str, float]) -> None:
+                    snap: Snapshot, *, folded: bool, anew: bool = False, joined: float | None = None,
+                    clean: dict[str, float]) -> None:
         """A prose question of the session `session_id` folded into its chat, `chat:<session_id>` (§4.3 row 10, CC-9):
         the agent's message of the page (`pages.prose_message`), stored once for each page key, so that a pass that
         pages the question again, and a restart, add nothing, and with it the chat, John's turn, its newest agent
@@ -1181,7 +1185,9 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
         next pass (`_asked_anew`). The stored page then closes `superseded`, once. A page that the chat holds already,
         `folded`, adds nothing; one whose key the chat holds from an earlier asking, the question having left the pane
         since (`anew`, `_asked_anew`), is a message of its own, at the snapshot's time whatever page was once stored
-        for its key, under the key's next source key (`_asking_key`), so that each asking keeps its own time.
+        for its key, under the key's next source key (`_asking_key`), so that each asking keeps its own time. And a
+        folded one that left its chat closed when it joined it, at `joined` (`_left_closed`), is folded again as it
+        was then, its message stored already.
 
         A page whose session only the scanner's record names waits, unfolded, while its host has never been listed in
         this process, the snapshot lacking the host or holding no listing of it, for at most HOST_WAIT_S from the
@@ -1199,9 +1205,9 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
         chat_id = f"chat:{session_id}"
         now = snap.now
         waiting = stored is not None and stored["stream"] is not None and not anew  # the page's own wait goes on
-        _, message = prose_message(page, chat_id, parse_ts(stored["since"]) if waiting else now)
+        _, message = prose_message(page, chat_id, joined or (parse_ts(stored["since"]) if waiting else now))
         db = self.ctx.db
-        if not folded:
+        if not folded or joined is not None:
             if send_in_flight(db, session_id):
                 return
             location = sanitize(page.where)
@@ -1235,7 +1241,8 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
                                            snap, message["text"], key)
                     folded = _as_shaped(folded, before, handover)
                     written = self._store(folded, before, now)
-                    put_message(db, message, now, key, written["positron"])
+                    if joined is None:
+                        put_message(db, message, now, key, written["positron"])
         if stored is not None and (stored["reason"] or {}).get("code") != "superseded":
             self._close(stored, "resolved_elsewhere", "superseded", now, None)
 
@@ -1625,8 +1632,10 @@ def _asked_anew(db: sqlite3.Connection, page: Page, session_id: str, p: PassResu
     its question (CC-9): the page's key is its session and its text, so a session that asks the same words again,
     "Shall I proceed?" after each step, pages the same key. It is a new asking once the question has left the pane
     and come back, which either of these shows:
-    - the chat closed `Answered at the terminal`, which says that its question left, and the pass `p` that pages the key
-      began after that close, so that a pass read again, or one begun before the close, reopens nothing;
+    - the chat closed `Answered at the terminal`, which says that its question left, the pass `p` that pages the key
+      began after that close, so that a pass read again, or one begun before the close, reopens nothing, and no asking
+      of the key was stored since: one that joined the chat and left it closed (`_left_closed`) is the same asking at
+      every later pass, of which that close, which speaks of the question before it, says nothing (CC-254);
     - a pass begun after the key's newest asking read the page's location cleanly and found no question there (`clean`,
       the clean passes before `p`, `_clean_passes`).
     The newest asking is the newest message stored for the key (`_askings`), else, for a key that the chat holds
@@ -1636,14 +1645,33 @@ def _asked_anew(db: sqlite3.Connection, page: Page, session_id: str, p: PassResu
     chat = get_item(db, f"chat:{session_id}")
     if chat is None or chat["chat"] is None:
         return False
-    reason = chat["reason"] or {}
-    if (chat["state"], reason.get("code")) == ("resolved_elsewhere", "answered_in_pane"):
-        if p.started_at > parse_ts(reason["at"]):
-            return True
-    askings = _askings(db, page.key)
+    closed_at, askings = _answered_at(chat), _askings(db, page.key)
+    if closed_at is not None and p.started_at > closed_at and not (askings and askings[-1] > closed_at):
+        return True
     newest = askings[-1] if askings else chat["chat"]["last_agent_at"] and parse_ts(chat["chat"]["last_agent_at"])
     clean_at = clean.get(sanitize(page.where))
     return clean_at is not None and newest is not None and clean_at > newest
+
+
+def _answered_at(chat: dict) -> float | None:
+    """When `chat` closed `Answered at the terminal`; None for one that stands otherwise."""
+    reason = chat["reason"] or {}
+    closed = (chat["state"], reason.get("code")) == ("resolved_elsewhere", "answered_in_pane")
+    return parse_ts(reason["at"]) if closed else None
+
+
+def _left_closed(db: sqlite3.Connection, page: Page, session_id: str, p: PassResult) -> float | None:
+    """When `page` joined the chat of the session `session_id`, where it did so after that closed `Answered at the
+    terminal`, left it closed (`Currency._folding`), and is its newest question still; None for any other page. Each
+    pass `p` begun after that has the chat judged again, with no second message (CC-254): a page that came a moment
+    after another question of the session was answered is taken for that one's own box, and a later pass that still
+    pages it shows that it is not. The same pass read again shows nothing."""
+    chat = get_item(db, f"chat:{session_id}")
+    closed_at = None if chat is None or chat["chat"] is None else _answered_at(chat)
+    if closed_at is None or not folded_question(chat) or chat["native"].get("dedupe_key") != page.key:
+        return None
+    joined = max(_askings(db, page.key), default=closed_at)
+    return joined if closed_at < joined < p.started_at else None
 
 
 def _asks_again(chat: dict, newest: tuple[str, dict] | None, text: str, clean_at: float | None, *,

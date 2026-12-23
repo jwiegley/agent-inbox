@@ -78,12 +78,12 @@ def test_a_page_that_asks_an_open_question_shows_its_chat_and_a_page_that_report
     assert said(fleet) == [R.PROSE_TEXT, STATUS["question"]]
 
 
-@pytest.mark.parametrize("state,code", [("done_for_now", None), ("resolved_elsewhere", "answered_in_pane")])
+@pytest.mark.parametrize("state,code", [("done_for_now", "done_for_now"), ("resolved_elsewhere", "answered_in_pane")])
 def test_a_chat_out_of_the_stream_stays_as_it_left_when_a_page_asks_nothing_and_comes_back_when_one_asks(
         tmp_path, state, code):
     fleet = R.ProseFleet(tmp_path)
     fleet.tick([R.PROSE_PAGE])
-    if code is None:
+    if state == "done_for_now":
         R.put_down(fleet)
     else:
         R.put_item(fleet.ctx.db, R.close(get_item(fleet.ctx.db, CHAT), state, code, fleet.now, R.PROSE_TZ), fleet.now,

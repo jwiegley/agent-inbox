@@ -13,7 +13,7 @@ import { readEnv } from "./support/env";
 import { openForm } from "./support/fleet";
 import { backToTheStream, LIST_SETTLE_MS, listedIds, middleOf, nextOf, onlyQuestions, option, ROW_START, ROW_WAIT_MS, takeSelectReports, waitedOut, WRITE_WAIT_MS } from "./support/page";
 import { press } from "./support/wardenPage";
-import { answersListed, answersSent, answersTaken, atTheStream } from "./support/wholeForm";
+import { answersListed, answersSent, answersTaken, atTheStream, holdTheRead } from "./support/wholeForm";
 
 function fixture(action: string): string {
   const env = readEnv(), cwd = join(env.repoRoot, "gateway");
@@ -180,19 +180,8 @@ test("Pi series: its first question stands at once while the item is read, and n
   let release: () => void = () => undefined;
   try {
     const { row, id } = await asked(page);
-    const held = new Promise<void>((resolve) => { release = resolve; });
-    await page.route("**/v1/items/page*", async (route) => {
-      if (route.request().method() === "GET") await held;
-      await route.continue();
-    });
-    await page.evaluate(() => {
-      const bars: string[] = [];
-      Reflect.set(window, "__bars", bars);
-      new MutationObserver(() => {
-        const bar = document.querySelector('[data-testid="item"]')?.getAttribute("data-bar");
-        if (bar != null && bars.at(-1) !== bar) bars.push(bar);
-      }).observe(document.body, { subtree: true, childList: true, attributes: true });
-    });
+    const read = await holdTheRead(page);
+    release = read.release;
     await row.getByTestId("row-open").click({ position: ROW_START });
     await expect(page.getByTestId("item")).toHaveAttribute("data-item", id);
     await expect(page.getByTestId("panel-question")).toHaveText(ASKED[0][0]);
@@ -202,7 +191,7 @@ test("Pi series: its first question stands at once while the item is read, and n
     release();
     await screenAsks(page, 1);
     expect(await option(page, "2").boundingBox(), "the option stands where it stood").toEqual(stood);
-    expect(await page.evaluate(() => Reflect.get(window, "__bars")), "the bar was its options from the first").toEqual(["options"]);
+    expect(await read.bars(), "the bar was its options from the first").toEqual(["options"]);
     await waitedOut(page, LIST_SETTLE_MS);
     for (const [key, next] of [["1", 2], ["1", 3]] as const) {
       await press(option(page, key), phone);

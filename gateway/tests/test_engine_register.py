@@ -28,6 +28,7 @@ from agent_inbox.readers.run import RunResult
 from agent_inbox.readers.transcripts import Transcripts
 from agent_inbox.sources import LiveSources, stewards_dir
 from agent_inbox.store import events_after, get_messages, meta_set, open_items, txn
+from agent_inbox.suggested import RESUME, SEND_OP
 from agent_inbox.vocab import ANSWER_IN_PANE
 from tests.helpers import CTX_NOW, fake_runner, make_discussion_db, make_router_db
 
@@ -1674,7 +1675,7 @@ def test_a_missed_menu_detected_again_takes_its_shaped_escapes(tmp_path):
 from agent_inbox.shape.pages import shape_page as shape_a_page
 from agent_inbox.executors.conductor import empty
 from agent_inbox.shape.chats import shape_session_chat
-from tests.helpers import open_ids
+from tests.helpers import open_ids, session_item
 
 PROSE_SESSION = "de0e0002-1794100000"  # the fixture fleet's dev-prose
 PROSE_TEXT = ("The buffered append path is about 40% faster on the fixture store, and the synchronous one never loses "
@@ -1802,6 +1803,7 @@ def put_down(fleet):
     """The prose session's chat as Done for now leaves it: out of the stream, parked on nothing."""
     chat = get_item(fleet.ctx.db, f"chat:{PROSE_SESSION}")
     put_item(fleet.ctx.db, {**chat, "state": "done_for_now", "stream": None,
+                            "reason": {"code": "done_for_now", "text": "Done for now", "at": ts(fleet.now)},
                             "chat": {**chat["chat"], "parked": True, "turn": "agent"}}, fleet.now, fleet.ctx.tag_key)
 
 
@@ -1923,6 +1925,85 @@ def test_a_question_asked_again_between_two_others_comes_back(tmp_path):
     chat = get_item(fleet.ctx.db, f"chat:{PROSE_SESSION}")
     assert (chat["state"], chat["ask"], len(agent_messages(fleet.ctx, chat["id"]))) == ("open", PROSE_ASK, 3)
 
+
+def test_a_page_that_does_not_bring_its_chat_back_joins_it_once_while_it_stays_on_screen(tmp_path):
+    """CC-254: it asks nothing (J93), so the chat stays closed `Answered at the terminal`. That close told of the
+    question before it, and made a new asking of the page at every pass, a thousand times in a row."""
+    fleet = ProseFleet(tmp_path)
+    fleet.tick([PROSE_PAGE])
+    fleet.tick([])
+    fleet.tick([AT_WORK])
+    head = head_seq(fleet.ctx.db)
+    for new_pass in (True, False, True):
+        fleet.tick([AT_WORK], new_pass=new_pass)
+    fleet.restart()
+    fleet.tick([AT_WORK])
+    assert prose_chat(fleet) == ("resolved_elsewhere", None, 2) and head_seq(fleet.ctx.db) == head
+    fleet.tick([])  # it left the pane, and then stands there again: a message of its own, once
+    fleet.tick([AT_WORK])
+    fleet.tick([AT_WORK])
+    assert prose_chat(fleet) == ("resolved_elsewhere", None, 3)
+
+
+AT_WORK = {**PROSE_PAGE, "question": "The fixture store is at step four of nine."}
+FOLLOWING = {**PROSE_PAGE, "question": "Which of the two paths should the fixture store keep?"}
+
+
+def a_moment_after_a_card(tmp_path, pages):
+    """The prose session's chat closed as answered at the terminal, a card of the session answered since, and 15 s
+    later a pass that pages `pages`: they are taken for that card's own box (C1.8, "One row for one question"). Each
+    pass here begins before the tick that reads it, as in life, and after the tick before."""
+    fleet = ProseFleet(tmp_path)
+    fleet.now += 45
+    fleet.tick([PROSE_PAGE])
+    fleet.tick([])
+    session_item(fleet.ctx, "qna:0a0b0c0d0e0f", "poll", "question", PROSE_SESSION, ts(fleet.now), stream="blocking")
+    fleet.tick([])
+    fleet.now -= 15
+    fleet.tick([], new_pass=False)  # the card stands 45 s after that pass, and is answered
+    card = get_item(fleet.ctx.db, "qna:0a0b0c0d0e0f")
+    put_item(fleet.ctx.db, close(card, "answered", "answered", fleet.now, PROSE_TZ, key="1", secs=3), fleet.now,
+             fleet.ctx.tag_key)
+    fleet.now -= 45  # and the next pass is read 15 s later, a minute after the last
+    fleet.tick(pages)
+    assert prose_chat(fleet) == ("resolved_elsewhere", None, 1 + len(pages))
+    return fleet
+
+
+def test_the_agents_next_question_a_moment_after_an_answer_comes_in_at_the_next_pass_as_one_message(tmp_path):
+    fleet = a_moment_after_a_card(tmp_path, [FOLLOWING])
+    asked_at = fleet.now
+    fleet.engine._pages_wait = True  # another page of that pass waits for its reading (J91), so it is read again
+    fleet.tick([FOLLOWING], new_pass=False)  # which shows nothing new: the page may be the card's box still
+    assert prose_chat(fleet) == ("resolved_elsewhere", None, 2)
+    fleet.tick([FOLLOWING])
+    assert prose_chat(fleet) == ("open", "rest", 2)
+    chat = get_item(fleet.ctx.db, f"chat:{PROSE_SESSION}")
+    assert (chat["ask"], chat["since"]) == (FOLLOWING["question"], ts(asked_at))
+    fleet.tick([])
+    assert prose_chat(fleet) == ("resolved_elsewhere", None, 2)
+    fleet.tick([FOLLOWING])  # and asked again after that
+    assert prose_chat(fleet) == ("open", "rest", 3)
+
+
+def test_a_question_under_a_newer_message_of_the_agents_brings_no_chat_back(tmp_path):
+    fleet = a_moment_after_a_card(tmp_path, [FOLLOWING])
+    chat = get_item(fleet.ctx.db, f"chat:{PROSE_SESSION}")
+    replied = {**chat, "native": {**chat["native"], "kind": None},  # as a reply of the direct route leaves it
+               "chat": {**chat["chat"], "last_agent_at": ts(fleet.now + 1)}}
+    put_item(fleet.ctx.db, replied, fleet.now, fleet.ctx.tag_key)
+    fleet.tick([FOLLOWING])
+    assert prose_chat(fleet) == ("resolved_elsewhere", None, 2)
+
+
+def test_a_question_that_another_page_of_its_session_followed_brings_no_chat_back_for_that_one(tmp_path):
+    fleet = a_moment_after_a_card(tmp_path, [FOLLOWING, AT_WORK])  # the newest is the report under it
+    head = head_seq(fleet.ctx.db)
+    fleet.tick([FOLLOWING, AT_WORK])
+    fleet.tick([FOLLOWING, AT_WORK])
+    assert prose_chat(fleet) == ("resolved_elsewhere", None, 3) and head_seq(fleet.ctx.db) == head
+
+
 def test_a_prose_question_joins_the_chat_a_session_already_has(tmp_path):
     fleet = ProseFleet(tmp_path)
     made = empty(shape_session_chat(PROSE_SESSION, DEV_PROSE, host="hera", route="conductor", binding=None,
@@ -2014,6 +2095,22 @@ def test_a_prose_question_paged_while_johns_answer_awaits_its_reply_waits_for_it
     fleet.tick([REPLY_PAGE])
     assert [m["text"] for m in agent_messages(fleet.ctx, f"chat:{PROSE_SESSION}")] == [REPLY_TEXT, PROSE_TEXT]
     assert open_ids(fleet.ctx) == [f"chat:{PROSE_SESSION}"]
+
+
+@pytest.mark.parametrize("state, there", [("sending", False), ("sent", True)])
+def test_a_prose_question_waits_for_no_reply_to_the_gateways_own_goal_resume(tmp_path, state, there):
+    """No reply is ever matched to that command, whose send reads `sent` for an hour (CC-247's review): the question
+    that the goal ended its next turn with stayed out of the Inbox as long, and the goal blocked."""
+    fleet = ProseFleet(tmp_path)
+    with txn(fleet.ctx.db):
+        fleet.ctx.db.execute(
+            "INSERT INTO conductor_sends (send_id, session_id, chat_id, op, prompt, baseline, sent_at, state, "
+            "created_at) VALUES ('s-1', ?, ?, ?, ?, '{}', ?, ?, ?)",
+            (PROSE_SESSION, f"chat:{PROSE_SESSION}", SEND_OP, RESUME, fleet.now, state, fleet.now))
+    fleet.tick([PROSE_PAGE])
+    assert (open_ids(fleet.ctx) == [f"chat:{PROSE_SESSION}"]) is there
+    if there:
+        assert get_item(fleet.ctx.db, f"chat:{PROSE_SESSION}")["ask"] == PROSE_ASK
 
 
 # The report's waits at idle prose questions (design §4.5, §16.1, §16.2), from the fold to the report: a prose question

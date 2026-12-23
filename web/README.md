@@ -6532,10 +6532,13 @@ C8.30, CC-187), and takes all the answers in one write. The page's side
   question at once. What is the bridge's own:
   - **It is asked at once** off the row's copy as it is opened, as any
     form is, and takes a press on an option meanwhile, though that copy
-    lacks the bridge's block (rule 3 of `answerBar`; `readsBridgeFirst`):
+    lacks the bridge's block (rule 3 of `answerBar`; `asksMeanwhile`):
     until the item was read whole a bridged question said `Answer at the
     terminal`. What the question allows beside its options comes with the
-    block, after them.
+    block, after them. So is a bridged question of one, a form of one
+    question among them, where it is routine. A risky or protected one
+    waits for the read, which brings what it decides, as the call that
+    pi-warden asks about: no button of it is live before.
   - **What it asks is what the bridge's block says**, to the letter
     (`saysTheBlock` of `src/core/item/wholeForm.ts`): he answers what the
     form's questions say, and the write is bound to the block. An item of
