@@ -133,7 +133,7 @@ def shown(ctx: Context, item_id: str, session: Session, now: float) -> None:
             _changed(ctx.db, entry, seen=now)
 
 
-def awaited(ctx: Context, session: Session, reading: pinative.Reading) -> bool:
+def resumable(ctx: Context, session: Session, reading: pinative.Reading) -> bool:
     """Whether a goal of the session's waits for a `/goal-resume`: pi-goal-x's, paused or blocked by the record that
     was read as `reading`."""
     return session.tool == "pi" and getattr(goal_of(ctx, session, reading), "state", None) in RESUMABLE
@@ -143,9 +143,9 @@ def typed(ctx: Context, session: Session, reading: pinative.Reading, now: float,
           message: tuple[str, str, str] | None = None, tries: int = 1) -> bool:
     """The entry of a `/goal-resume` that John himself has just had typed into `session`, its first try (the module's
     "His own"), and whether there is one: `reading` is the record read before the typing, by which a goal must wait
-    for it (`awaited`). `message` is his message as `conductor.not_resumed` names it, None for a press that names
+    for it (`resumable`). `message` is his message as `conductor.not_resumed` names it, None for a press that names
     none. With no `tries` nothing is typed yet: it goes once the turn at work is over."""
-    if not awaited(ctx, session, reading):
+    if not resumable(ctx, session, reading):
         return False
     since = goal_of(ctx, session, reading).since
     _put(ctx.db, session.id, {"item": None, "session": session.id, "host": session.host, "at": now, "tries": tries,

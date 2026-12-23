@@ -640,7 +640,7 @@ async def _own_way(ctx: Context, send_id: str, attempt: _Send, text: str, flight
     # reading of the last response, as before.
     read = await _record_read(ctx, current)
     from agent_inbox.executors import goalresume  # which builds on this module
-    resumes = read is not None and text.strip() == RESUME and goalresume.awaited(ctx, current, read[0])
+    resumes = read is not None and text.strip() == RESUME and goalresume.resumable(ctx, current, read[0])
 
     def followed(tries: int) -> dict:
         """A `/goal-resume` of John's that a goal waits for, `executors.goalresume`'s from here on: typed, as the first
