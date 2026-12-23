@@ -592,6 +592,18 @@ def test_a_goal_questionnaire_is_never_taken_whatever_its_titles(tmp_path):
         assert approve_only(item) is None, name
 
 
+def test_a_goal_draft_whose_result_pi_warden_shortened_is_answered_and_not_uncertain(tmp_path):
+    # CC-253: so one of the first 29 drafts was, on 2026-12-23, its proof in the record 1.2 s after the answer
+    ctx, pane, item = approving(tmp_path, "propose_goal_draft", GOAL_DRAFT, on=False)
+    whole = pane.goal_draft
+
+    def shortened(answers, receipt):
+        said = "[pi-warden: the next 51 lines repeat an earlier goal_questionnaire result - omitted]"
+        return {**whole(answers, receipt), "content": [{"type": "text", "text": said}]}
+    pane.goal_draft = shortened
+    assert tap(ctx, item, "1")[1]["settled"]["state"] == "recorded" and pane.outcome() == "created"
+
+
 @pytest.mark.parametrize("at", ["record", "describe"])
 def test_auto_approve_turned_off_while_the_bridge_is_asked_leaves_a_goal_drafts_approval_not_sent(
         tmp_path, monkeypatch, caplog, at):

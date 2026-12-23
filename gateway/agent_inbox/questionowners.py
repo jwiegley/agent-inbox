@@ -69,21 +69,11 @@ def task_shape(tasks):
     return shape
 
 
-def expected(spec, answers, resolved, receipt):
+def expected(spec, answers, receipt):
     """Persist hashes only. Verify the chosen action, not just possession of a receipt."""
     owner = spec['owner']
-    if owner == 'goal_questionnaire':
-        lines = []
-        for q, answer in zip(spec['questions'], resolved):
-            text = '**Q:** ' + q['question']
-            if q.get('context'):
-                text += '\n' + q['context']
-            if q['options']:
-                text += '\nOptions: ' + ' / '.join(o['title'] for o in q['options'])
-            response = answer['response']
-            lines.append(text + '\n**A:** ' + (response.get('text') or response['selections'][0]))
-        return {'decision': digest([receipt, 'answered']),
-                'content': digest([{'type': 'text', 'text': '\n\n---\n\n'.join(lines)}])}
+    if owner == 'goal_questionnaire':  # the receipt has the digest of the answers
+        return {'decision': digest([receipt, 'answered'])}
     index = int(answers[0]['choices'][0]) - 1
     data = metadata(spec)
     if owner == 'warden':
@@ -125,9 +115,8 @@ def matches(proof, expected, message=None):
         return False
     if message is None:
         return action in ('allowed', 'denied')
-    content = digest(message.get('content'))
-    if proof.get('content') != content or expected.get('content', content) != content:
-        return False
+    # Not the result's text, though its owner signs that too: pi-warden leaves out of a long one, afterwards, the lines
+    # that repeat an earlier result (CC-253)
     previous, current = proof.get('previous'), proof.get('current')
     if action == 'answered':
         return True
