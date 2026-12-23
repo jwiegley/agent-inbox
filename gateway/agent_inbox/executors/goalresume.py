@@ -32,7 +32,8 @@ that pi-warden held, or any other of the answers above, where the record said, a
 paused or blocked. A later one of the same session takes the entry's place. Stay blocked, Mark read and Not a question
 on a poll of the session, and any other message of his that is typed into it, drop it (`drop`). But words of his that
 Pi queued in that turn (CC-235) take the place of `after`, not yet seen, `queued` true (`follow`), and the entry waits
-for their turn, which may begin long after that one's end, a slow hook or a compaction between them.
+for their turn, which may begin long after that one's end, a slow hook or a compaction between them. So does an entry of
+his own that he pressed while a turn ran, for words that he sends after that turn's end.
 
 **At each tick** (`due`), by what the reader keeps of the session, in this order: a session listed as halted or
 archived, or missing from a listing of its host that was got, the entry goes; one not read since this process began,
@@ -217,8 +218,12 @@ def typed(ctx: Context, session: Session, reading: pinative.Reading, now: float,
     return True
 
 
-def drop(db, session_id: str | None) -> None:
-    """The session's entry gone, by an act of John's there (the module's "Kept")."""
+def drop(db, session_id: str | None, words: str | None = None, now: float = 0.0) -> None:
+    """The session's entry gone, by an act of John's there (the module's "Kept"); but one of his own that he pressed
+    while a turn ran waits for the turn of his `words`, which came after that (`follow`)."""
+    if words is not None and any(entry["session"] == session_id and "after" in entry and entry["item"] is None
+                                 for entry in _kept(db)):
+        return follow(db, session_id, words, now)
     _put(db, session_id, None)
 
 

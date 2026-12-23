@@ -285,6 +285,31 @@ def test_an_escape_before_pi_took_the_added_words_ends_it(tmp_path, monkeypatch,
     assert deck.sent == sent and kept(ctx) == [] and (own or get_item(ctx.db, item["id"])["reason"] == said)
 
 
+@pytest.mark.parametrize("asks", [False, True])                      # or later, to the request that holds it back
+def test_his_next_words_at_rest_make_a_press_that_has_not_gone_wait_for_their_turn(tmp_path, asks):
+    ctx, deck, _ = made(tmp_path, AT_WORK, turn=[], session=RUNS)
+    says(ctx, park=True)
+    goes_on(deck, at(ctx, said_pi("Held.\n\nPlease reply:\n\n> Approve it again." if asks else "The page is done."), 0))
+    ends(ctx)
+    tick(ctx, 120 if asks else 3)
+    assert deck.sent == []
+    says(ctx, "What is next?")
+    assert deck.sent == ["What is next?"] and len(kept(ctx)) == 1
+    tick(ctx, 60)
+    goes_on(deck, said_pi("The letter."))
+    tick(ctx, 5)
+    assert deck.sent == ["What is next?", RESUME] and kept(ctx) == []
+
+
+def test_a_command_of_his_at_rest_ends_a_press_that_has_not_gone(tmp_path):
+    ctx, deck, _ = made(tmp_path, AT_WORK, turn=[], session=RUNS)
+    says(ctx, park=True)
+    goes_on(deck, said_pi("The page is done."))
+    ends(ctx)
+    says(ctx, "/goal-pause")
+    assert deck.sent == ["/goal-pause"] and kept(ctx) == []
+
+
 @pytest.mark.parametrize("own", [False, True])
 def test_added_words_that_did_not_go_end_nothing(tmp_path, own):
     """A dialog opened as they came, say, and they read `Held`."""

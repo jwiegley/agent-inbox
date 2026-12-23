@@ -727,8 +727,8 @@ async def _own_way(ctx: Context, send_id: str, attempt: _Send, text: str, flight
     if state != "refused" and attempt.message_id is not None:
         if resumes(False):
             return _settle(ctx, send_id, attempt, "uncertain", RESUMES, ctx.clock.now(), idle_enter=entered)
-        if not into:
-            goalresume.drop(ctx.db, current.id)  # he says something else there: `/goal-pause`, say
+        if not into:  # he says something else there: `/goal-pause`, say
+            goalresume.drop(ctx.db, current.id, text if words else None, began)
         elif state == "sent":
             goalresume.follow(ctx.db, current.id, text, began)  # (a turn broken off from here on gives them back)
     if into and state == "sent":
