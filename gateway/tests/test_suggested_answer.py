@@ -7,6 +7,7 @@ nothing of the user's, the goal's continuation event alone."""
 import asyncio
 import dataclasses
 import json
+import types
 
 import pytest
 
@@ -232,6 +233,37 @@ def test_goal_resume_waits_while_the_turn_runs_and_after_an_error_that_pi_tries_
     deck.save()
     tick(ctx)
     assert deck.sent == [VENDOR_REPLY, RESUME] and kept(ctx) == []
+
+
+def test_a_reply_whose_turn_ends_by_asking_for_goal_resume_is_followed_by_it_and_by_no_poll(tmp_path):
+    """The agent acts on the reply and ends its turn by asking for the very command that is about to go (CC-244):
+    he is asked nothing."""
+    ctx, deck, item = made(tmp_path, VENDOR, turn=[])
+    answer(ctx, item, "1")
+    asking = said_pi(RESUME_ONLY)
+    asking["timestamp"] = ts(ctx.clock.t - 4)
+    deck.entries.append(asking)
+    deck.save()
+    poll = native_id(SID, REPLY_CALL + asking["id"])
+    tick(ctx)  # four seconds after that message: not yet
+    assert deck.sent == [VENDOR_REPLY] and get_item(ctx.db, poll) is None
+    tick(ctx, 6)
+    assert deck.sent == [VENDOR_REPLY, RESUME] and kept(ctx) == []
+    tick(ctx, 60)
+    assert deck.sent == [VENDOR_REPLY, RESUME] and get_item(ctx.db, poll) is None
+
+
+def test_a_poll_for_goal_resume_comes_once_the_resume_that_was_to_go_has_failed(tmp_path):
+    ctx, deck, item = made(tmp_path, VENDOR, turn=[said_pi(RESUME_ONLY)], taken=False)
+    answer(ctx, item, "1")
+    poll = native_id(SID, REPLY_CALL + deck.entries[-1]["id"])
+    for _ in range(3):
+        assert get_item(ctx.db, poll) is None
+        tick(ctx, 60)
+    tick(ctx, 60)
+    assert deck.sent == [VENDOR_REPLY, RESUME, RESUME, RESUME] and kept(ctx) == []
+    tick(ctx, 10)
+    assert get_item(ctx.db, poll)["state"] == "open"
 
 
 def test_goal_resume_goes_no_sooner_than_ten_seconds_after_the_turns_last_answer(tmp_path):
@@ -962,6 +994,24 @@ def test_the_poll_of_a_message_is_its_sessions_one_row(tmp_path):
     asks.talk(ctx, engine, asks.T0 + 5, suggests())
     assert asks.state_of(ctx, POLL) == ("open", "blocking", None)
     assert asks.state_of(ctx, asks.CHAT) == ("resolved_elsewhere", None, "superseded")
+
+
+def test_a_message_that_asks_for_the_resume_on_its_way_is_no_poll_and_no_chat_row_until_that_has_failed(
+        tmp_path, monkeypatch):
+    ctx, engine = asks.engine_of(tmp_path)
+    ctx.pinative.goals = lambda: {SID: types.SimpleNamespace(state="paused", since=None)}
+    standing = [SID]
+    monkeypatch.setattr(goalresume, "on_its_way", lambda db, session_id: session_id in standing)
+    asks.talk(ctx, engine, asks.T0)
+    assert asks.state_of(ctx, asks.CHAT) == ("open", "rest", None)
+    for dt in (5, 10, asks.QUIET + 20):
+        asks.talk(ctx, engine, asks.T0 + dt, suggests(replies=(RESUME,)))
+        assert asks.state_of(ctx, POLL) is None
+        assert asks.state_of(ctx, asks.CHAT) == ("resolved_elsewhere", None, "superseded")
+        assert engine._pending(SID) is None and engine._warden_holds(SID)  # as for a poll that he acted on
+    standing.clear()
+    asks.talk(ctx, engine, asks.T0 + asks.QUIET + 25, suggests(replies=(RESUME,)))
+    assert asks.state_of(ctx, POLL) == ("open", "blocking", None)
 
 
 def test_a_message_older_than_a_day_when_first_seen_makes_no_poll_and_its_chat_stays(tmp_path):

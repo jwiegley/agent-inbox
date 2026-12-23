@@ -144,6 +144,11 @@ def drop(db, session_id: str | None) -> None:
     _put(db, session_id, None)
 
 
+def on_its_way(db, session_id: object) -> bool:
+    """Whether an entry of the session stands: `/goal-resume` is to go there by itself, or has just gone."""
+    return any(entry["session"] == session_id for entry in _kept(db))
+
+
 def _put(db, session_id: str | None, entry: dict | None) -> None:
     with txn(db):
         kept = _kept(db)
@@ -216,7 +221,9 @@ def judged(entry: dict, session: Session, read: tuple[pinative.Reading | None, f
         if seen is not None and (reading.aborted or (reading.said is not None and not after)):
             return GOES  # he broke the turn off, or wrote something else
         after = after or (reading.said is None and seen is not None)
-        if reading.state != "none" or (reading.said is None and not after):
+        # (a turn that ends by asking for the very command that is to go holds nothing back; CC-244)
+        asks = reading.state != "none" and getattr(reading.asked, "replies", None) != (RESUME,)
+        if asks or (reading.said is None and not after):
             return WAITS
     if reading.opening is not None or reading.waiting or over is None or now - over < SETTLE_S:
         return WAITS
