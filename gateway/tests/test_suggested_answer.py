@@ -30,6 +30,7 @@ from tests import test_warden_answer as held
 from tests import test_warden_reading as hold
 from tests.fakes import FakeSources
 from tests.helpers import enrol, kept_as, make_ctx, run, session_item
+from tests.pipanes import PiEditor
 from tests.test_goal_state import GOAL, live, result
 from tests.test_native_answer import Catalog, answer, receipt
 from tests.test_piasks import PI, SID
@@ -850,6 +851,23 @@ def test_auto_approve_takes_nothing_of_a_message_that_he_wrote_after_or_is_writi
     ctx, deck, _ = made(tmp_path, [header(), user("Go on."), said_pi("Working.")])
     written(ctx, state, dt=dt)
     assert again(ctx, deck) is takes
+
+
+def test_auto_approve_takes_nothing_while_words_of_his_wait_in_the_sessions_queue(tmp_path):
+    """Entered into the work before the agent's message, and not in the record yet (CC-235): he goes first."""
+    at_work = dataclasses.replace(PI, status="running")
+    ctx, deck, _ = made(tmp_path, [header(), user("Go on."), hold.calls(hold.call("b1"))], session=at_work)
+    ctx.run_text = PiEditor(held.PANE, working=True).local
+    got = run(conductor.send(ctx, at_work, "Not that way.", chat_id=f"chat:{SID}", op="message"))
+    assert (got["state"], got["code"]) == ("sent", "queued") and deck.sent == []
+    ctx.run_text = deck.local
+    ctx.clock.advance(5)
+    deck.entries.append(hold.ran("b1"))
+    assert not again(ctx, deck) and deck.sent == []
+    deck.entries += [held.typed("Not that way."), said_pi("Understood.")]
+    deck.save()
+    tick(ctx, 5)
+    assert again(ctx, deck) and deck.sent == [VENDOR_REPLY]
 
 
 @pytest.mark.parametrize("state, op, takes", [

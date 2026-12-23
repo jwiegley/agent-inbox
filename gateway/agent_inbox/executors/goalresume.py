@@ -55,6 +55,11 @@ holds it back no more than it held his own; and the turn may be over by the goal
 by `stop` or in an error or at its length. His message reads `sent` meanwhile and after; over, it says why, as one
 that did not go (`conductor.not_resumed`).
 
+Pressed while a turn runs, it types nothing (CC-235): the entry has no try yet, and `goal` is None. Its first try comes
+once that turn is over and leaves no question, which he would not have seen. Neither the paused goal's own tools end
+such an entry, nor what he writes there, words that Pi had queued among them. But a turn that is broken off since does,
+by Escape, by a pause at the terminal, or by the agent's own stop of the goal, which had gone on (`Reading.aborted`).
+
 **Limits**, known and left: `/goal-resume` goes even where the agent ends the reply's turn with a question in its own
 prose, since J264 asks for it at once after the reply; and with two open goals and none focused it opens pi-goal-x's
 chooser, which stays. A goal that pi-goal-x paused by itself, after a provider's error, a spent allowance or a wait's
@@ -126,22 +131,30 @@ def shown(ctx: Context, item_id: str, session: Session, now: float) -> None:
 
 
 def typed(ctx: Context, session: Session, reading: pinative.Reading, now: float, *,
-          message: tuple[str, str, str] | None = None) -> bool:
+          message: tuple[str, str, str] | None = None, tries: int = 1) -> bool:
     """The entry of a `/goal-resume` that John himself has just had typed into `session`, its first try (the module's
     "His own"), and whether there is one: `reading` is the record read before the typing, whose goal must be paused
-    or blocked. `message` is his message as `conductor.not_resumed` names it, None for a press that names none."""
+    or blocked. `message` is his message as `conductor.not_resumed` names it, None for a press that names none. With no
+    `tries` nothing was typed: it was pressed while a turn runs."""
     goal = goal_of(ctx, session, reading)
     if session.tool != "pi" or getattr(goal, "state", None) not in RESUMABLE:
         return False
-    _put(ctx.db, session.id, {"item": None, "session": session.id, "host": session.host, "at": now, "tries": 1,
-                              "typed_at": now, "since": reading.event, "said": reading.said_id, "goal": goal.since,
-                              "message": message})
+    _put(ctx.db, session.id, {"item": None, "session": session.id, "host": session.host, "at": now, "tries": tries,
+                              "typed_at": now if tries else None, "since": reading.event, "said": reading.said_id,
+                              "goal": (goal.since or now) if tries else None, "message": message})
     return True
 
 
-def drop(db, session_id: str | None) -> None:
-    """The session's entry gone, by an act of John's there (the module's "Kept")."""
-    _put(db, session_id, None)
+def drop(db, session_id: str | None, *, words: bool = False) -> None:
+    """The session's entry gone, by an act of John's there (the module's "Kept"); but not by `words` of his where he
+    pressed for the goal himself while a turn ran."""
+    if not (words and any(one["session"] == session_id and _in_turn(one) for one in _kept(db))):
+        _put(db, session_id, None)
+
+
+def _in_turn(entry: dict) -> bool:
+    """Whether the entry is of a `/goal-resume` that John pressed while a turn ran (the module's "His own")."""
+    return "since" in entry and entry["goal"] is None
 
 
 def on_its_way(db, session_id: object) -> bool:
@@ -204,11 +217,16 @@ def judged(entry: dict, session: Session, read: tuple[pinative.Reading | None, f
         return WAITS  # not read yet, or its host away, or read before the typing: nothing is known
     if getattr(goal, "state", None) not in RESUMABLE:
         return GOES
-    if "since" in entry and (goal.since or 0.0) > (entry["goal"] or entry["at"]):
-        return GOES  # it went on, before the reader's tail, and was stopped anew
+    # (a turn that ends by asking for the very command that is to go holds nothing back; CC-244)
+    asks = reading.state != "none" and getattr(reading.asked, "replies", None) != (RESUME,)
     if "since" in entry:  # his own
-        if reading.event not in (None, entry["since"]) or reading.said_id not in (None, entry["said"]):
-            return GOES  # proved, or he wrote something else
+        if reading.event not in (None, entry["since"]) or (reading.aborted and reading.stopped > entry["at"]):
+            return GOES  # proved, or he broke the turn off since
+        if _in_turn(entry):
+            if asks:
+                return WAITS
+        elif (goal.since or 0.0) > entry["goal"] or reading.said_id not in (None, entry["said"]):
+            return GOES  # it went on, before the reader's tail, and was stopped anew; or he wrote something else
         # (a box of the session's own is a call with no result, under which no turn is over)
         over = reading.ended if reading.ended is not None else reading.stopped
         after = True
@@ -221,8 +239,6 @@ def judged(entry: dict, session: Session, read: tuple[pinative.Reading | None, f
         if seen is not None and (reading.aborted or (reading.said is not None and not after)):
             return GOES  # he broke the turn off, or wrote something else
         after = after or (reading.said is None and seen is not None)
-        # (a turn that ends by asking for the very command that is to go holds nothing back; CC-244)
-        asks = reading.state != "none" and getattr(reading.asked, "replies", None) != (RESUME,)
         if asks or (reading.said is None and not after):
             return WAITS
     if reading.opening is not None or reading.waiting or over is None or now - over < SETTLE_S:

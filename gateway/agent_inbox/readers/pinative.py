@@ -272,7 +272,8 @@ class Reading:
     # blocked, the user having broken it off, or an error or its length, None for any other.
     said_id: str | None = dataclasses.field(default=None, compare=False)
     stopped: float | None = dataclasses.field(default=None, compare=False)
-    # And whether the newest message is of a turn that the user broke off.
+    # And whether the newest message is of a turn that the user broke off, or is the agent's own stop of a goal that was
+    # at work (STOPS): either way the goal's work ended there anew.
     aborted: bool = dataclasses.field(default=False, compare=False)
 
 
@@ -437,6 +438,7 @@ def judge(lines: list[bytes] | list[str], *, whole: bool, earlier: Sequence[byte
 
 
 TASKS_SET = "Task list set and confirmed"  # what pi-goal-x's `set_goal_tasks` answers once its list was confirmed
+STOPS = ("Goal blocked. ", "Goal paused by the agent: ")  # and its `update_goal` where it stopped a goal at work
 
 
 class _Last:
@@ -460,15 +462,15 @@ class _Last:
         elif isinstance(message, dict) and message.get("role") in ("user", "assistant", "toolResult"):
             end = message.get("stopReason") if message.get("role") == "assistant" else None
             at = zoned_seconds(entry.get("timestamp")) or 0.0  # no time: long ago
-            self.ended, self.aborted = at if end == "stop" else None, end == "aborted"
+            said, tool = wardenheld._text(message.get("content")) or "", message.get("toolName")
+            self.ended = at if end == "stop" else None
+            self.aborted = end == "aborted" or (tool == "update_goal" and said.startswith(STOPS))
             goal = (message["details"].get("goal") if isinstance(message.get("details"), dict) else None) or {}
             over = end in ("aborted", "error", "length") or (
-                message.get("toolName") == "update_goal" and isinstance(goal, dict)
-                and goal.get("status") in suggested.RESUMABLE)
+                tool == "update_goal" and isinstance(goal, dict) and goal.get("status") in suggested.RESUMABLE)
             self.stopped = at if over else None
-            if message.get("toolName") == goaltasks.TASKS_TOOL and isinstance(goal, dict) \
-                    and goal.get("status") in suggested.RESUMABLE \
-                    and (wardenheld._text(message.get("content")) or "").startswith(TASKS_SET):
+            if tool == goaltasks.TASKS_TOOL and isinstance(goal, dict) \
+                    and goal.get("status") in suggested.RESUMABLE and said.startswith(TASKS_SET):
                 self.ended = at  # confirmed on a goal that is not at work, it ends the turn with no word after it
             if message.get("role") == "user":
                 self.said, self.said_id = wardenheld._text(message.get("content")), entry.get("id")
