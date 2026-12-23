@@ -6,9 +6,10 @@
 //
 // Every length is counted in code points (`for (const c of text)`), as hera
 // counts, never in UTF-16 units.
-import { conditionTooLong, nothingToSend, oneLine, replyTooLong, typedCount, typedTooLong } from "../lines";
+import { conditionTooLong, nothingToSend, oneLine, replyTooLong, textTooLong, typedCount, typedTooLong } from "../lines";
 import { hasUnknownValues } from "../wire/item";
 import type { Item } from "../wire/item";
+import { isSuggestedPoll } from "./suggested";
 
 // The most a Reply's or a No, then chat's text holds, in code points (C3.3).
 export const REPLY_LIMIT = 2000;
@@ -20,6 +21,9 @@ export const REPLY_RAW_LIMIT = 16_000;
 // The most a typed answer into a session's own question holds, a Reply via
 // `native-text`, in code points (C3.3, C8.19).
 export const TYPED_LIMIT = 500;
+
+// The most a chat's message holds, in code points, as hera counts them (CC-24).
+export const MESSAGE_LIMIT = 4000;
 
 // The most a steward's condition holds, in code points (C3.3).
 export const CONDITION_LIMIT = 300;
@@ -107,6 +111,15 @@ export function typedRefusal(text: string): string | null {
   return refusal(text, TYPED_LIMIT, typedTooLong);
 }
 
+// Why `text` cannot be sent as a chat's message, or null when it can: nothing but white space, `Nothing to send.`, or more than
+// MESSAGE_LIMIT code points of the text as it stands, never fewer than hera counts once it has sanitized it, `Too long: at most
+// 4000 characters.` Its line breaks are its own (hera's `sanitize.outbound`). It is the chat's composer's rule, and that of his own
+// words on a poll of suggested replies, which go into the session as such a message (`replyRefusalOn`).
+export function messageRefusal(text: string): string | null {
+  if (!NOT_WHITE_SPACE.test(text)) return nothingToSend;
+  return longerThan(text, MESSAGE_LIMIT) ? textTooLong : null;
+}
+
 // Whether a Reply to `item` is a typed answer into a session's own question: its Reply goes via `native-text` (C8.19).
 export function isTypedAnswer(item: Item): boolean {
   return item.escapes.reply?.via === "native-text";
@@ -181,8 +194,10 @@ export function typedState(text: string, refused: string | null, sending: boolea
   return { count: typedCounter(text), line: refused ?? why, canSend: text !== "" && why === null && !sending };
 }
 
-// Why `text` cannot be sent as a Reply to `item`, or null when it can: a typed answer's rule where it is one, else a Reply's.
+// Why `text` cannot be sent as a Reply to `item`, or null when it can: a chat's message's rule on a poll of a message's suggested
+// replies (CC-234), a typed answer's where it is one, a held call's among them, else a Reply's.
 export function replyRefusalOn(item: Item, text: string): string | null {
+  if (isSuggestedPoll(item)) return messageRefusal(text);
   return isTypedAnswer(item) ? typedRefusal(text) : replyRefusal(text);
 }
 

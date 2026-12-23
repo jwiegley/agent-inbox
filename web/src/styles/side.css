@@ -39,6 +39,20 @@
   margin-block-start: var(--s-3);
 }
 
+/* The room of the one line, and Resume all at its end (J266), whose own room
+   is kept where it is not offered (stream.css). */
+.fleet-under {
+  display: flex;
+  align-items: center;
+  height: calc(var(--lh-ui) * var(--fs-meta));
+  padding-inline-end: var(--s-5);
+}
+
+.fleet-under > .fleet-line {
+  flex: 1;
+  min-width: 0;
+}
+
 /* The search: a field as wide as the list, clear of its edges. It is drawn
    as the look's field and not as the engine's own search box, which keeps
    its own frame and corners. */

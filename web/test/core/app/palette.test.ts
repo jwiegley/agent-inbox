@@ -13,7 +13,7 @@ import { SETTLE_MS } from "../../../src/core/settle";
 import { T0 } from "../../support/keys";
 
 // A palette with nothing to list: no text, no action offered, no conductor, no session and no item.
-const empty: Parameters<typeof paletteEntries>[0] = { query: "", offered: () => false, conductors: [], sessions: [], items: [] };
+const empty: Parameters<typeof paletteEntries>[0] = { query: "", offered: () => false, resumable: false, conductors: [], sessions: [], items: [] };
 
 // Every screen the key map knows.
 const SCREENS = ["stream", "item", "chat", "fleet", "pane", "history", "health", "settings"] as const satisfies readonly KeyContext["screen"][];
@@ -115,6 +115,7 @@ describe("the palette, on what no Swift test holds", () => {
   const full: Parameters<typeof paletteEntries>[0] = {
     query: "",
     offered: (action) => action.type === "chat" || action.type === "undo",
+    resumable: false,
     conductors: [{ name: "ares-steward", sessionId: "c0c0c0c0-1794000000" }, { name: "nix-steward", sessionId: null }, { name: "conductor", sessionId: "d1d1d1d1-1794000100" }],
     sessions: [{ id: "0a1b2c3d-1794000000", title: "ares-pipeline", host: "hera" }, { id: "9b8a7c6d-1794005000", title: null, host: "clio" }],
     items: [{ id: "qna:2b3b5c56de32", title: "Positron item" }, { id: "stq:nix-steward:nix-4", title: "nix-steward" }],

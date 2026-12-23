@@ -94,7 +94,7 @@ describe("the key map's sheet (section 8; the addendum, section 7)", () => {
 });
 
 // The palette over the fleet's sample and the stream's, on Health under the router review, where the key map has seven actions, Back among them.
-const found = (query: string = "") => paletteFound({ query, screen: "health", backGoes: true, snapshot: fleetFull(), rows: STREAM, local: NO_MARKS, nowMs: T0, timeZone: LA });
+const found = (query: string = "") => paletteFound({ query, screen: "health", backGoes: true, snapshot: fleetFull(), resumable: false, rows: STREAM, local: NO_MARKS, nowMs: T0, timeZone: LA });
 const model = (highlighted: string | null = null, line: string | null = null, query: string = ""): PaletteScreenModel => paletteScreen(found(query), highlighted, line);
 
 // What the view's hands were handed, in order.
@@ -272,7 +272,7 @@ describe("the two sheets and the page's keys: their wiring", () => {
     expect(palette).toMatch(/useEffect\(\(\) => \{\n\s+void session\.fleet\.refresh\(\);\n\s+\}, \[session\]\);/);
     expect(palette.match(/fleet\.refresh\(\)/g)).toHaveLength(1);
     expect(palette).toContain("const fleet = signalOf(session.fleet.state).value;");
-    expect(palette).toContain("const found = paletteFound({ query: text.value, screen, backGoes, snapshot: fleet.snapshot, rows: session.stream.rows, local: signalOf(session.local).value, nowMs: drawnAt, timeZone });");
+    expect(palette).toContain("const found = paletteFound({ query: text.value, screen, backGoes, snapshot: fleet.snapshot, resumable: session.resumable().length > 0, rows: session.stream.rows,\n    local: signalOf(session.local).value, nowMs: drawnAt, timeZone });");
     expect(palette).toContain("const drawn = paletteScreen(found, highlight.entry(ids), fleet.line);");
     // It asks hera nothing else itself, and keeps nothing it found: no memo, no ref and no signal holds an entry.
     expect(palette).not.toMatch(/\.call\(|fetch\(|whole\(|tagOf\(|openChat\(|startChat\(|flow\./);

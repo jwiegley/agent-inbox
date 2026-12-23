@@ -1,8 +1,7 @@
 """John's own `/goal-resume`, a message sent through the Inbox into a Pi session whose goal is paused or blocked
 (CC-234; `executors.goalresume`, "His own"): its typing the first try, proved by the goal's new continuation event,
-sent again where none comes, and said once, on the message, where three did nothing. It goes into Pi's own editor, and
-where a turn runs once that is over (CC-235). The session is `tests.test_suggested_answer`'s, its file a real one and
-its pane scripted."""
+sent again where none comes, and said once, on the message, where three did nothing. The session is
+`tests.test_suggested_answer`'s, its file a real one and agent-deck scripted."""
 import dataclasses
 import json
 import uuid
@@ -13,25 +12,19 @@ from agent_inbox.api.app import build_app
 from agent_inbox.clock import ts
 from agent_inbox.executors import conductor, goalresume
 from agent_inbox.executors.discussion import app_event, stored_message, turn_key
-from agent_inbox.readers import pinative
 from agent_inbox.receipts import HA_DEVICE
-from agent_inbox.shape.piask import native_id
-from agent_inbox.store import get_item, open_items
-from agent_inbox.suggested import REPLY_CALL, RESUME
+from agent_inbox.store import get_item
+from agent_inbox.suggested import RESUME
 from tests import test_suggested_answer as poll
 from tests import test_warden_answer as held
-from tests import test_warden_reading as hold
 from tests.helpers import client_for, run, settled, signed
-from tests.pipanes import PiEditor
 from tests.test_goal_state import result
 from tests.test_piasks import PI, SID
-from tests.test_pinative import ask, assistant, header, user
-from tests.test_pinative import result as ask_ended
+from tests.test_pinative import header, user
 from tests.test_suggested import said_pi
 from tests.test_suggested_answer import RESUME_ONLY, STOPPED_AT, kept, made, no_waits, paused, resumed, tick  # noqa: F401
 
 BLOCKED = [header(), resumed(0), paused(), user("Go on."), said_pi("The fixture is missing.")]
-AT_WORK = BLOCKED[:-1]
 LOST = ("held_uncertain", "Not done: /goal-resume went three times and the goal did not go on; look at the session")
 
 
@@ -76,11 +69,9 @@ def test_his_command_that_is_taken_is_proved_at_once_and_nothing_is_said(tmp_pat
     [header(), paused(), user("Go on."), said_pi("Half", stop="aborted")], STOPPED_AT])  # and beside a poll for it
 def test_a_command_that_is_lost_goes_again_and_the_event_after_the_second_ends_it(tmp_path, entries):
     ctx, deck, _ = made(tmp_path, entries, taken=False)
-    polls = lambda: [one["id"] for one in open_items(ctx.db) if one["kind"] == "poll"]
-    before = polls()
     says(ctx)
     tick(ctx, 29)
-    assert deck.sent == [RESUME] and len(kept(ctx)) == 1 and polls() == before
+    assert deck.sent == [RESUME] and len(kept(ctx)) == 1
     deck.taken = True
     tick(ctx, 2)
     assert deck.sent == [RESUME] * 2 and kept(ctx) == [] and line(ctx) == SENT
@@ -125,119 +116,6 @@ def test_no_goal_a_finished_one_and_a_longer_command_are_as_they_were(tmp_path, 
     assert deck.sent == [text] and kept(ctx) == []
 
 
-@pytest.mark.parametrize("stands", [None, "a dialog", "scrolled", "a question"])  # None: the model answers
-@pytest.mark.parametrize("entry", [False, True])                     # and beside the entry of a reply before it
-def test_one_pressed_while_a_turn_runs_types_nothing_and_goes_once_that_is_over(tmp_path, stands, entry):
-    """He presses Resume, here or for all, while the session works on his answer: nothing of it comes back to him."""
-    call, done = ((assistant(ask()), ask_ended()) if stands == "a question"
-                  else (hold.calls(hold.call("b1")), hold.ran("b1")))
-    ctx, deck, item = made(tmp_path, poll.VENDOR if entry else AT_WORK, turn=[])
-    if entry:
-        poll.answer(ctx, item, "1")
-    before, deck.editor.working = deck.sent[:], True
-    deck.entries += [call] if stands else []                         # (not read by the reader's own rounds yet)
-    deck.save()
-    deck.editor.dialog = ["", " a dialog", ""] if stands == "a dialog" else None
-    deck.editor.mode = "1 0" if stands == "scrolled" else "0 0"
-    says(ctx, park=True)
-    assert deck.sent == before and line(ctx) == SENT and [one["tries"] for one in kept(ctx)] == [0]
-    assert get_item(ctx.db, f"chat:{SID}")["stream"] is None
-    tick(ctx, 5)
-    assert deck.sent == before                                       # the turn runs, and is let run
-    deck.editor.dialog, deck.editor.mode, deck.editor.working = None, "0 0", False
-    deck.ends(*([done] if stands else []), said_pi("The page is done."))
-    tick(ctx, 5)
-    assert deck.sent == [*before, RESUME] and kept(ctx) == [] and line(ctx) == SENT
-
-
-def test_a_question_that_ends_the_turn_he_pressed_it_in_waits_for_his_answer(tmp_path):
-    """He has not seen it: typed into that turn, it was measured to set the goal going over it, unseen by him."""
-    ctx, deck, _ = made(tmp_path, AT_WORK, turn=[said_pi("Done.")])
-    deck.editor.working = True
-    says(ctx, park=True)
-    deck.editor.working = False
-    deck.ends(said_pi("Pi Warden held it again.\n\nPlease reply:\n\n> Approve it again."))
-    tick(ctx, 60)
-    item = get_item(ctx.db, native_id(SID, REPLY_CALL + deck.entries[-1]["id"]))
-    assert deck.sent == [] and len(kept(ctx)) == 1 and item["stream"] is not None
-    poll.answer(ctx, item, "1")
-    tick(ctx)
-    assert deck.sent == ["Approve it again.", RESUME] and kept(ctx) == []
-
-
-def test_a_request_for_the_very_command_that_ends_the_turn_he_pressed_it_in_is_answered_by_it(tmp_path):
-    ctx, deck, _ = made(tmp_path, AT_WORK)
-    deck.editor.working = True
-    says(ctx, park=True)
-    deck.editor.working = False
-    deck.ends(said_pi(RESUME_ONLY))
-    tick(ctx, 5)
-    assert deck.sent == [RESUME] and kept(ctx) == [] and open_items(ctx.db) == []
-
-
-@pytest.mark.parametrize("texts", [("And the letter.", RESUME), (RESUME, "And the letter.")])
-def test_his_words_in_the_same_turn_lose_no_resume(tmp_path, texts):
-    ctx, deck, _ = made(tmp_path, AT_WORK, session=dataclasses.replace(PI, status="running"))
-    deck.editor.working, deck.on_send = True, lambda text: None      # Pi queues what is entered
-    for text in texts:
-        says(ctx, text, park=True)
-    assert deck.sent == ["And the letter."] and len(kept(ctx)) == 1
-    deck.entries.append(held.typed("And the letter."))
-    deck.save()
-    tick(ctx, 5)
-    deck.editor.working, deck.on_send = False, deck.typed
-    deck.ends(said_pi("Both are done."))
-    tick(ctx, 5)
-    assert deck.sent == ["And the letter.", RESUME] and kept(ctx) == []
-
-
-def test_a_long_turn_in_which_the_paused_goals_own_tool_ran_loses_none_of_his(tmp_path):
-    """`set_goal_tasks` moves the time at which the goal's state began, once the tail holds nothing older of it."""
-    ctx, deck, _ = made(tmp_path, [header(), result(updatedAt=ts(poll.LATER - 3600)), user("Go on.")])
-    deck.editor.working = True
-    says(ctx)
-    deck.editor.working = False
-    deck.ends(*poll.big(8)[:-1], result(tool="set_goal_tasks", status="paused", updatedAt=ts(ctx.clock.t + 20)),
-              said_pi("Updated."))
-    tick(ctx, 40)
-    reading = ctx.pinative.readings()[SID][0]
-    assert (reading.event, reading.said) == (None, None) and deck.sent == [RESUME] and kept(ctx) == []
-
-
-def test_one_that_a_draft_keeps_out_at_rest_is_his_still(tmp_path):
-    ctx, deck, _ = made(tmp_path, AT_WORK)
-    deck.ends(said_pi(RESUME_ONLY))                                  # not read by the reader yet
-    deck.editor.draft = "Half a thought"
-    says(ctx, park=True)
-    assert deck.sent == [] and kept(ctx) == [] and get_item(ctx.db, f"chat:{SID}")["stream"] is not None
-    assert line(ctx) == ("held_unsent", "Not sent: a menu or a draft is open in the session")
-    tick(ctx, 5)                                                     # and the request for it is a poll, as ever
-    assert get_item(ctx.db, native_id(SID, REPLY_CALL + deck.entries[-1]["id"]))["stream"] is not None
-
-
-@pytest.mark.parametrize("change", [dict(working=True), dict(mode="1 0")])  # pi-warden's judge, which would lose it
-def test_one_pressed_at_a_turns_end_waits_for_pis_rest_and_for_a_pane_that_can_be_seen(tmp_path, change):
-    ctx, deck, _ = made(tmp_path, BLOCKED)
-    for name, value in change.items():
-        setattr(deck.editor, name, value)
-    says(ctx)
-    tick(ctx, 5)
-    assert deck.sent == [] and line(ctx) == SENT and [one["tries"] for one in kept(ctx)] == [0]
-    deck.editor.working, deck.editor.mode = False, "0 0"
-    tick(ctx, 31)
-    assert deck.sent == [RESUME] and kept(ctx) == []
-
-
-def test_one_that_was_left_in_the_editor_is_entered_by_the_next_try_and_not_typed_again(tmp_path):
-    ctx, deck, _ = made(tmp_path, BLOCKED)
-    deck.editor.fail.add("enter")
-    says(ctx)
-    assert deck.sent == [] and deck.editor.draft == RESUME and line(ctx) == SENT
-    deck.editor.fail.clear()
-    tick(ctx, 31)
-    assert deck.sent == [RESUME] and deck.editor.did.count("paste") == 1 and kept(ctx) == []
-
-
 def test_a_question_that_opens_holds_the_next_try_back_and_so_do_ten_seconds(tmp_path):
     ctx, deck, _ = made(tmp_path, BLOCKED, taken=False)
     says(ctx)
@@ -264,25 +142,13 @@ def test_a_goal_that_went_on_and_was_blocked_anew_beyond_the_tail_is_left(tmp_pa
     assert (reading.event, reading.said_id) == (None, None) and deck.sent == [RESUME] and kept(ctx) == []
 
 
-def test_his_words_through_the_inbox_end_a_replys_before_the_record_shows_them(tmp_path):
-    """A slow `input` hook has them still, and the goal's own turn would come before theirs."""
-    ctx, deck, item = made(tmp_path, poll.VENDOR)
-    poll.answer(ctx, item, "1")
+def test_another_command_of_his_through_the_inbox_ends_it(tmp_path):
+    ctx, deck, _ = made(tmp_path, BLOCKED, taken=False)
     deck.on_send = lambda text: None
-    assert len(kept(ctx)) == 1
-    says(ctx, "And the letter.")
-    assert deck.sent[1:] == ["And the letter."] and kept(ctx) == []
-
-
-@pytest.mark.parametrize("at_work", [False, True])
-def test_another_command_of_his_through_the_inbox_ends_it(tmp_path, at_work):
-    ctx, deck, _ = made(tmp_path, AT_WORK if at_work else BLOCKED, taken=False)
-    deck.on_send, deck.editor.working = lambda text: None, at_work
     says(ctx)
-    assert len(kept(ctx)) == 1
     says(ctx, "/goal-pause")
     tick(ctx, 31)
-    assert deck.sent == [RESUME, "/goal-pause"][at_work:] and kept(ctx) == []
+    assert deck.sent == [RESUME, "/goal-pause"] and kept(ctx) == []
 
 
 def test_three_tries_are_judged_only_by_a_reading_made_since_the_last(tmp_path):
@@ -349,8 +215,9 @@ def test_a_restart_and_a_failed_listing_of_its_host_lose_no_retry(tmp_path):
     assert deck.sent == [RESUME] * 3
 
 
-def test_his_command_holds_no_turn(tmp_path):
+def test_his_command_holds_no_turn_though_agent_deck_calls_it_submitted(tmp_path):
     ctx, deck, _ = made(tmp_path, BLOCKED)
+    deck.reply = dict(poll.VERIFIED)
     says(ctx)
     assert held.sends(ctx)[-1]["state"] == "uncertain" and conductor._turn_of(ctx.db, f"chat:{SID}") == "john"
 
@@ -371,18 +238,7 @@ def test_a_reply_from_a_notification_is_told_once_more_by_its_own_line(tmp_path)
 def test_another_hosts_session_is_followed_through_its_own_host(tmp_path):
     ctx, deck, _ = held.made(tmp_path, far=True, entries=BLOCKED)
     ctx.clock.t = ctx.sources.now = poll.LATER
-    deck.on_send, pane = lambda text: None, PiEditor(held.PANE)
-
-    async def there(argv, *, stdin=None, **more):  # its record by the reader's script, and its pane by the pane's own
-        if argv[0] == pinative.SSH and stdin != pinative.REMOTE_SCRIPT:
-            return await pane.remote(argv, stdin=stdin, **more)
-        return await deck.run(argv, stdin=stdin, **more)
-
-    def entered(text):
-        deck.sent.append(text)
-        deck.on_send(text)
-        deck.save()
-    ctx.run, pane.on_enter = there, entered
+    deck.on_send = lambda text: None
 
     def round_of(dt):
         ctx.clock.t = ctx.sources.now = ctx.clock.t + dt

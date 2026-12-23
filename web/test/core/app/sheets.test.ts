@@ -82,8 +82,8 @@ describe("the key help (the addendum, section 7)", () => {
 });
 
 // What is shown, with `over` in the place of some of it: the fleet's sample, the stream's sample, on the stream's list, a root, from which Back goes nowhere.
-const shown = (over: Partial<PaletteShown> = {}): PaletteShown => ({ query: "", screen: "stream", backGoes: false, snapshot: fleetFull(), rows: STREAM, local: NO_MARKS, nowMs: T0,
-  timeZone: LA, ...over });
+const shown = (over: Partial<PaletteShown> = {}): PaletteShown => ({ query: "", screen: "stream", backGoes: false, snapshot: fleetFull(), resumable: false, rows: STREAM,
+  local: NO_MARKS, nowMs: T0, timeZone: LA, ...over });
 const idsOf = (entries: readonly PaletteEntry[], section: string): string[] => entries.filter((entry) => entry.section === section).map((entry) => entry.id);
 
 describe("what the palette finds (S11; section 8)", () => {
@@ -98,7 +98,7 @@ describe("what the palette finds (S11; section 8)", () => {
     expect(idsOf(found, "items")).toEqual(STREAM.map((item) => "item-" + item.id));
     // It is paletteEntries over those lists, and nothing of its own beside.
     expect(found).toEqual(paletteEntries({
-      query: "", offered: (action) => offeredOn(action, "stream", false),
+      query: "", offered: (action) => offeredOn(action, "stream", false), resumable: false,
       conductors: [{ name: "director", sessionId: IDS.director }, { name: "nix-steward", sessionId: IDS.steward }],
       sessions: fleetFull().sessions.map((session) => ({ id: session.id, title: session.title, host: session.host })),
       items: found.filter((entry) => entry.section === "items").map((entry) => ({ id: entry.id.slice("item-".length), title: entry.title })),
@@ -138,6 +138,19 @@ describe("what the palette finds (S11; section 8)", () => {
     expect(idsOf(paletteFound(shown({ screen: "fleet" })), "actions")).not.toContain("action-Reply");
     const none = paletteFound(shown({ screen: null }));
     expect([idsOf(none, "actions"), idsOf(none, "conductors").length, idsOf(none, "items").length]).toEqual([[], 2, STREAM.length]);
+  });
+
+  // J266, CC-239: the press that resumes every goal, after the screen's own actions, and wherever he stands; not listed where a press would do nothing.
+  it("resumeAllGoalsIsListedOnAnyScreenWhileThereIsAGoalToResumeAndNotOtherwise", () => {
+    for (const screen of ["stream", "item", "chat", "fleet", "pane", "history", "health", "settings", null] as const) {
+      const without = idsOf(paletteFound(shown({ screen })), "actions"), listed = paletteFound(shown({ screen, resumable: true })).filter((entry) => entry.section === "actions");
+      expect(without, String(screen)).not.toContain("action-Resume all goals");
+      expect(listed.map((entry) => entry.id), String(screen)).toEqual([...without, "action-Resume all goals"]);
+      expect(listed.at(-1)).toEqual({ id: "action-Resume all goals", section: "actions", title: "Resume all goals", detail: null, target: { type: "resumeAll" } });
+    }
+    // Found by its name, first among what holds the text, so that Return takes it.
+    expect(paletteFound(shown({ query: "resu", resumable: true })).map((entry) => entry.id)).toEqual(["action-Resume all goals"]);
+    expect(paletteFound(shown({ query: "fleet", resumable: true })).map((entry) => entry.id)).not.toContain("action-Resume all goals");
   });
 
   // Before the fleet's read, and after a purge, the model holds no snapshot: the palette then lists neither a conductor nor a session, whatever it listed before.
@@ -207,8 +220,9 @@ describe("what taking an entry of the palette comes to (ruling F14)", () => {
     scriptFleet(f);
     f.on("POST", "/v1/chats", { status: 200, json: { chat_id: CHAT, created: true } });
     await model.show({ type: "fleet" });
-    const pushed: [Route, JsonValue][] = [], tagsAsked: string[] = [], done: KeyAction[] = [];
+    const pushed: [Route, JsonValue][] = [], tagsAsked: string[] = [], done: KeyAction[] = [], resumes: string[] = [];
     const session = {
+      resumeAll: (): void => void resumes.push("all"),
       flow, fleet: model, line: new Cell<string | null>(null), shows: new Cell<boolean>(true), heldChatPushed: new Cell<HeldChatReturn | null>(null),
       // A conductor's chat names no item: it corrects nothing.
       chatOpenedOn: (): Promise<void> => Promise.reject(new Error("the palette's chat names no item")),
@@ -221,7 +235,7 @@ describe("what taking an entry of the palette comes to (ruling F14)", () => {
     const p = { session, act: (action: KeyAction): void => void done.push(action), shownNow: (): string | null => at, push: (to: Route, state: JsonValue): void => void pushed.push([to, state]) };
     const chatsAsked = (): unknown[] => f.requests.filter((request) => request.method === "POST" && request.path === "/v1/chats")
       .map((request) => (JSON.parse(new TextDecoder().decode(request.body)) as { session?: unknown }).session);
-    return { f, model, session, p, pushed, tagsAsked, done, chatsAsked, moveTo: (place: string | null): void => void (at = place) };
+    return { f, model, session, p, pushed, tagsAsked, done, resumes, chatsAsked, moveTo: (place: string | null): void => void (at = place) };
   }
 
   it("anActionGoesToThePagesHandForActionsAndNothingElseIsDone", async () => {
@@ -229,7 +243,13 @@ describe("what taking an entry of the palette comes to (ruling F14)", () => {
     await takeEntry({ type: "action", action: { type: "choose", index: 2 } }, s.p);
     await takeEntry({ type: "action", action: { type: "keyMap" } }, s.p);
     expect(s.done).toEqual([{ type: "choose", index: 2 }, { type: "keyMap" }]);
-    expect([s.pushed, s.tagsAsked, s.chatsAsked(), s.session.line.get()]).toEqual([[], [], [], null]);
+    expect([s.pushed, s.tagsAsked, s.chatsAsked(), s.session.line.get(), s.resumes]).toEqual([[], [], [], null, []]);
+  });
+
+  it("resumeAllGoalsIsThePressForAllAndLeavesHimWhereHeStands", async () => {
+    const s = await fixture();
+    await takeEntry({ type: "resumeAll" }, s.p);
+    expect([s.resumes, s.done, s.pushed, s.tagsAsked, s.chatsAsked(), s.session.line.get()]).toEqual([["all"], [], [], [], [], null]);
   });
 
   it("aSessionsDetailIsPushedOverTheFleetByItsIdAlone", async () => {

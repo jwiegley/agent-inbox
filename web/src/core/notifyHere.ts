@@ -200,6 +200,7 @@
 // `onFault` as the error alone, but for one in taking away the card of an
 // item that closed well, which is dropped.
 import { routePath } from "./app/routes";
+import { DROPPED_WITH } from "./item/notDelivered";
 import * as L from "./lines";
 import { Cell } from "./observe";
 import { LOCK_LOOKING } from "./ports";
@@ -258,9 +259,6 @@ function saysTheFixedLines(says: CardWords | null): boolean {
 const CLOSES: ReadonlySet<string> = new Set(["answered", "resolved_elsewhere", "answered_on_discord", "defaulted", "policy", "marked_read", "done_for_now", "cleared", "refused"]);
 const FAILED: ReadonlySet<string> = new Set(["refused", "not_done", "uncertain", "not_applied", "not_sent_restart", "not_delivered"]);
 const UNSENT: ReadonlySet<string> = new Set(["refused", "uncertain"]);
-// And the closes that took with them his answer dropped from its hold as its question ended, `dropped` and `resolved` (notify/
-// policy.py's DROPPED_WITH; CC-237): never one that he or another answer settled (J261).
-const DROPPED_WITH: ReadonlySet<string> = new Set(["question_gone", "superseded", "session_ended"]);
 
 // The words that end hera's receipt `review_finished` where her walk of a task list's whole review found the review confirmed at
 // the terminal (the gateway's vocab.py: `RECEIPTS` with REVIEW_FINISHED's `confirmed`; notify/policy.py's REVIEW_CONFIRMED_THERE;

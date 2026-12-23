@@ -160,7 +160,7 @@ from agent_inbox.audit import append_audit, audit_body
 from agent_inbox.canonical import canonical_json, sha256_hex
 from agent_inbox.clock import parse_ts, ts
 from agent_inbox.context import Context
-from agent_inbox.executors import conductor, goalresume, native
+from agent_inbox.executors import goalresume, native
 from agent_inbox.ids import new_uuid
 from agent_inbox.lifecycle import said, stream_of
 from agent_inbox.logrule import log_event
@@ -372,17 +372,17 @@ def _reading(item: dict) -> str:
 def _suggested_now(db: sqlite3.Connection, item: dict, now: float) -> bool:
     """Whether Auto-approve takes `item` now, where it is a message's suggested replies that `approve_only` names (the
     module's "Which question"): the message no older than FRESH_S; nothing of his written into the session since it, an
-    answer or words of any device's, unless it came to nothing, and nothing of his on its way there, in the session's
-    own queue too (`conductor.words_wait`): he goes first, whether or not the record shows his words yet; and its
-    reply not the one that Auto-approve last sent into that session, by the session's newest send of SUGGESTED_OP
-    that typed: a `/goal-resume` among them only where it was its item's own reply, not where it followed another
-    (`executors.goalresume`). An act of his in the session between the two, an answer or words that had their effect,
-    lets the same text go again; Stay blocked, which refuses it, does not."""
+    answer or words of any device's, unless it came to nothing, and nothing of his on its way there: he goes first,
+    whether or not the record shows his words yet; and its reply not the one that Auto-approve last
+    sent into that session, by the session's newest send of SUGGESTED_OP that typed: a `/goal-resume` among them only
+    where it was its item's own reply, not where it followed another (`executors.goalresume`). An act of his in the
+    session between the two, an answer or words that had their effect, lets the same text go again; Stay blocked,
+    which refuses it, does not."""
     since, session_id = parse_ts(item["since"]), item["asker"]["session_id"]
     his = ("SELECT 1 FROM answers AS a JOIN items AS i ON i.id = a.target WHERE i.session_id = ? AND a.device_id != ? "
            "AND a.op IN ('answer', 'reply', 'message', 'resend', 'chat') "
            "AND a.state NOT IN (SELECT value FROM json_each(?)) AND ")
-    if now - since > FRESH_S or conductor.words_wait(db, session_id) or db.execute(
+    if now - since > FRESH_S or db.execute(
             his + "(a.created_at > ? OR a.state IN (SELECT value FROM json_each(?))) LIMIT 1",
             (session_id, GATEWAY_DEVICE, json.dumps(_NOTHING), since, json.dumps(_ON_ITS_WAY))).fetchone():
         return False

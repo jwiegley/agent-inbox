@@ -86,6 +86,62 @@ describe("a press on a link of the fleet's summary (J198)", () => {
     expect(b.session.stream.orderedIds).toContain(CHAT);
   });
 
+  // A reply to his Why that he has not read is such a row: a press that parked its chat would put it away as Done for now, and nothing would bring it
+  // back. The press leaves the Inbox as it found it.
+  it("whereTheSessionsChatStandsInTheInboxAPressLeavesItsRowThere", async () => {
+    const b = await following();
+    taking(b);
+    const opening = gate(b.f, "POST", "/v1/chats", { status: 200, json: { chat_id: CHAT, created: false } });
+    const sending = gate(b.f, "POST", MESSAGES, accepted(H, "message", CHAT));
+    await b.session.changed(frame(chat("rest")));
+    await settle();
+    const stood = (): unknown[] => [b.session.stream.orderedIds.includes(CHAT), b.session.local.get().quiet.size];
+    expect(stood()).toEqual([true, 0]);
+    const pressed = b.session.quickSay(SESSION, "/goal-resume", true);
+    const during = [stood()];
+    opening.open();
+    await settle();
+    during.push(stood());
+    sending.open();
+    expect(await pressed).toBeNull();
+    await settle();
+    expect([...during, stood()], "at the press, while the message is out, and once hera took it").toEqual([[true, 0], [true, 0], [true, 0]]);
+    expect(bodiesTo(b.f, MESSAGES)).toEqual([{ message_id: A_WRITE_ID, text: "/goal-resume", as_command: true, confirm: null, hold_ms: 0, shown_message_id: null, park: false }]);
+    // Put away by him since, it is no row, and the next press leaves none.
+    await b.session.changed(frame(chat(null)));
+    expect(await b.session.quickSay(SESSION, "/goal-resume", true)).toBeNull();
+    expect(bodiesTo(b.f, MESSAGES).map((body) => body["park"])).toEqual([false, true]);
+  });
+
+  // The last row he dealt with was that session's chat, and the summary comes in its place at once, before hera is heard to have taken his Done for now: her
+  // stream has the chat still, and the Inbox lists it no more.
+  it("aChatHeHasJustLeftIsNoRowAndAPressParksItAsBefore", async () => {
+    const b = await following(), left = chat("rest");
+    taking(b);
+    b.f.on("POST", "/v1/chats/" + CHAT + "/done", accepted(H, "done", CHAT));
+    await b.session.changed(frame(left));
+    expect((await b.session.flow.write({ type: "done", chat: left }, null)).type).toBe("held");
+    await settle();
+    expect([b.session.stream.orderedIds.includes(CHAT), b.session.stored(CHAT)?.stream]).toEqual([false, "rest"]);
+    const pressed = b.session.quickSay(SESSION, "/goal-resume", true);
+    expect([...b.session.local.get().quiet]).toEqual([SESSION]);
+    expect(await pressed).toBeNull();
+    expect(bodiesTo(b.f, MESSAGES).map((body) => body["park"])).toEqual([true]);
+  });
+
+  // A filter hides a row, and its chat is unread all the same.
+  it("aRowThatTheFiltersHideStaysToo", async () => {
+    const b = await following();
+    taking(b);
+    await b.session.changed(frame(chat("rest")));
+    b.session.stream.setFilter({ kinds: ["poll"], host: null, group: null, riskyOnly: false });
+    expect(b.session.stream.orderedIds).not.toContain(CHAT);
+    expect(await b.session.quickSay(SESSION, "/goal-resume", true)).toBeNull();
+    expect(bodiesTo(b.f, MESSAGES).map((body) => body["park"])).toEqual([false]);
+    b.session.stream.setFilter(null);
+    expect(b.session.stream.orderedIds).toContain(CHAT);
+  });
+
   it("aLineHeraRefusesComesBackAsHerReasonAndNothingOfThePressIsKept", async () => {
     const b = await following();
     taking(b);

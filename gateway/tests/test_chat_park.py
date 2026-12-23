@@ -150,6 +150,51 @@ def test_a_parked_message_in_a_chat_done_for_now_parks_it_and_leaves_its_reason(
     assert chat["reason"] == done["reason"]  # the time he put it down, and not this message's
 
 
+# A chat that he is just putting away (CC-242). Resume all appears as he leaves the last row, so its press comes within
+# the seconds of that row's own Undo.
+
+DONE = f"/v1/chats/{CHAT}/done"
+
+
+def putting_away(write_id):
+    return {"write_id": write_id, "hold_ms": 5000}
+
+
+def hold_states(ctx):
+    return [tuple(row) for row in ctx.db.execute("SELECT op, state FROM holds ORDER BY rowid")]
+
+
+@pytest.mark.parametrize("park", [True, False])
+def test_his_message_to_a_chat_that_he_is_just_putting_away_takes_that_as_done(tmp_path, park):
+    ctx, d = opened(tmp_path)
+    in_the_stream(ctx)
+    (done, sent) = calls(ctx, d, (DONE, putting_away(OTHER_MID)), (PATH, parking(RESUME, as_command=True, park=park)),
+                         tick=NOW)
+    assert (done[0], sent[0]) == (202, 202)
+    assert hold_states(ctx) == [("done", "applied"), ("message", "applied")]
+    assert lifecycle(ctx)[:3] == ("done_for_now", None, "done_for_now")
+    ((_, stdin),) = agent_deck_sends(ctx)
+    assert stdin == RESUME
+    calls(ctx, d, tick=NOW + 6)  # when the Done would have fallen due: nothing more
+    assert lifecycle(ctx)[:3] == ("done_for_now", None, "done_for_now") and len(agent_deck_sends(ctx)) == 1
+
+
+def test_a_message_from_another_device_waits_for_the_undo_of_the_one_that_is_putting_the_chat_away(tmp_path):
+    ctx, d = opened(tmp_path)
+    in_the_stream(ctx)
+    other = enrol(ctx, 3)
+    calls(ctx, d, (DONE, putting_away(OTHER_MID)))
+
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            r = await signed(c, "POST", PATH, keyid=other + ".sig", scalar=3, created=NOW,
+                             body=json.dumps(parking()).encode())
+            got = await r.json()
+            return r.status, got["error"]["code"], got["winner"]["by"], got["winner"]["device_id"]
+    assert run(go()) == (409, "already_answered", "app", d)
+    assert hold_states(ctx) == [("done", "held")] and lifecycle(ctx)[0] == "held"
+
+
 def test_a_parked_message_leaves_a_chat_that_left_for_another_reason_as_it_left(tmp_path):
     ctx, d = opened(tmp_path)
     left = close(in_the_stream(ctx), "resolved_elsewhere", "nothing_asked", NOW - 600, ctx.cfg.tz)

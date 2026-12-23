@@ -176,6 +176,16 @@ class Holds:
         pending = self._pending("AND op = ? AND target = ?", (op, target))
         return _hold_json(self._row(pending[0])) if pending else None
 
+    async def at_once(self, op: str, target: str, device_id: str, now: float) -> None:
+        """The hold of the op `op` that `device_id` placed on `target`, where one still waits, begun now and not when it
+        falls due, its applier awaited: his next act on the same thing leaves its Undo behind (CC-242). Another
+        device's hold waits on, and one that may not take effect is dropped as at its time (`_begin`)."""
+        pending = [] if self._stopping() else self._pending("AND op = ? AND target = ? AND device_id = ?",
+                                                            (op, target, device_id))
+        for hold_id in pending:
+            if (hold := self._begin(hold_id, now)) is not None:
+                await self._apply(hold)
+
     def cancel(self, hold_id: str, device_id: str, now: float, *, request_sig: dict | None = None) -> dict:
         """Undo the hold `hold_id` for `device_id`, the device that placed it, while it is held, and return C3.3's body,
         `{"hold_id", "state": "cancelled", "op", "target"}`: its items back in the stream and its answer's receipt

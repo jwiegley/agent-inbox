@@ -1,13 +1,13 @@
 """CC-234 (John's J264 and J265): the poll of a message's suggested replies, end to end on the gateway: the item,
 Stay blocked, a reply's tap and his own words with the record's confirmation, the goal resumed after the reply's turn
 (`executors.goalresume`), a hold's Approve that sends the agent's own reply, Auto-approve's take, and which messages
-make a poll (the engine). A Pi session's file is a real file of the test's; agent-deck and the session's pane, whose
-editor takes `/goal-resume` (`tests.pipanes`), are scripted, and write what they are given to the file as Pi does: a
-reply as the user's message and the turn after it, and `/goal-resume` as nothing of the user's, the goal's
-continuation event alone, which one typed into a turn has at that turn's end."""
+make a poll (the engine). A Pi session's file is a real file of the test's; agent-deck is scripted, and writes what
+it is given to the file as Pi does: a reply as the user's message and the turn after it, and `/goal-resume` as
+nothing of the user's, the goal's continuation event alone."""
 import asyncio
 import dataclasses
 import json
+import types
 
 import pytest
 
@@ -23,20 +23,19 @@ from agent_inbox.readers.wardenheld import SEND_OP as WARDEN_OP
 from agent_inbox.shape.piask import native_id
 from agent_inbox.shape.suggestedask import RULE, STAY, is_suggested, only_reply
 from agent_inbox.shape.wardenhold import is_hold, sent_by
-from agent_inbox.store import get_item, meta_get, open_items
+from agent_inbox.store import get_item, meta_get
 from agent_inbox.suggested import REPLY_CALL, RESUME, SEND_OP, Suggested
 from tests import test_piasks as asks
 from tests import test_warden_answer as held
 from tests import test_warden_reading as hold
 from tests.fakes import FakeSources
 from tests.helpers import enrol, kept_as, make_ctx, run, session_item
-from tests.pipanes import PiEditor
 from tests.test_goal_state import GOAL, live, result
 from tests.test_native_answer import Catalog, answer, receipt
 from tests.test_piasks import PI, SID
 from tests.test_pinative import AT, assistant, header, user
 from tests.test_pinative import ask as ask_user
-from tests.test_suggested import J265, J265_REPLY, VENDOR_HASH, VENDOR_REPLY, goal_call, said_pi
+from tests.test_suggested import J265, J265_REPLY, VENDOR_HASH, VENDOR_REPLY, said_pi
 
 LATER = zoned_seconds(AT) + 600  # the clock: ten minutes after the record's own times
 
@@ -76,43 +75,20 @@ class Session(held.Held):
     """The scripted session: a reply typed is the user's message, with `added` after it as an extension may add, and
     the turn that it begins ends at once in the entries `turn` (none leaves it running); `/goal-resume` writes the
     goal's continuation event and no message of the user's, as pi-goal-x's command does, unless `taken` is false:
-    then it is lost, as one typed at a turn's end was measured to be. One typed while the turn runs is written as
-    that ends (`ends`). `editor` is the pane."""
+    then it is lost, as one typed at a turn's end was measured to be."""
 
     def __init__(self, root, entries, *, turn=None, taken=True, added=""):
         super().__init__(root, entries)
         self.turn = [said_pi("Updated the hash; the build passes.")] if turn is None else list(turn)
-        self.taken, self.added, self.due = taken, added, False
+        self.taken, self.added = taken, added
         self.on_send = self.typed
-        self.editor = PiEditor(held.PANE)
-        self.editor.on_enter = self.entered
-
-    async def local(self, argv, **more):
-        return await self.editor.local(argv, **more)
-
-    def entered(self, text):
-        self.sent.append(text)
-        self.on_send(text)
-        self.save()
 
     def typed(self, text):
-        if text != RESUME:
-            self.entries += [held.typed(text + self.added), *self.turn]
-        elif self.taken and self.runs():
-            self.due = True
-        elif self.taken:
-            self.entries.append(resumed(len(self.sent)))
-
-    def runs(self):
-        """Whether a turn runs: nothing said yet to the user's message, or a call without its result."""
-        message = self.entries[-1].get("message") or {}
-        return message.get("role") == "user" or message.get("stopReason") == "toolUse"
-
-    def ends(self, *entries):
-        """The turn that ran goes on with `entries` to its end, and with it the goal that was resumed meanwhile."""
-        self.entries += [*entries, *([resumed(len(self.sent))] if self.due else [])]
-        self.due = False
-        self.save()
+        if text == RESUME:
+            if self.taken:
+                self.entries.append(resumed(len(self.sent)))
+            return
+        self.entries += [held.typed(text + self.added), *self.turn]
 
     def resumes(self):
         return self.sent.count(RESUME)
@@ -259,6 +235,37 @@ def test_goal_resume_waits_while_the_turn_runs_and_after_an_error_that_pi_tries_
     assert deck.sent == [VENDOR_REPLY, RESUME] and kept(ctx) == []
 
 
+def test_a_reply_whose_turn_ends_by_asking_for_goal_resume_is_followed_by_it_and_by_no_poll(tmp_path):
+    """The agent acts on the reply and ends its turn by asking for the very command that is about to go (CC-244):
+    he is asked nothing."""
+    ctx, deck, item = made(tmp_path, VENDOR, turn=[])
+    answer(ctx, item, "1")
+    asking = said_pi(RESUME_ONLY)
+    asking["timestamp"] = ts(ctx.clock.t - 4)
+    deck.entries.append(asking)
+    deck.save()
+    poll = native_id(SID, REPLY_CALL + asking["id"])
+    tick(ctx)  # four seconds after that message: not yet
+    assert deck.sent == [VENDOR_REPLY] and get_item(ctx.db, poll) is None
+    tick(ctx, 6)
+    assert deck.sent == [VENDOR_REPLY, RESUME] and kept(ctx) == []
+    tick(ctx, 60)
+    assert deck.sent == [VENDOR_REPLY, RESUME] and get_item(ctx.db, poll) is None
+
+
+def test_a_poll_for_goal_resume_comes_once_the_resume_that_was_to_go_has_failed(tmp_path):
+    ctx, deck, item = made(tmp_path, VENDOR, turn=[said_pi(RESUME_ONLY)], taken=False)
+    answer(ctx, item, "1")
+    poll = native_id(SID, REPLY_CALL + deck.entries[-1]["id"])
+    for _ in range(3):
+        assert get_item(ctx.db, poll) is None
+        tick(ctx, 60)
+    tick(ctx, 60)
+    assert deck.sent == [VENDOR_REPLY, RESUME, RESUME, RESUME] and kept(ctx) == []
+    tick(ctx, 10)
+    assert get_item(ctx.db, poll)["state"] == "open"
+
+
 def test_goal_resume_goes_no_sooner_than_ten_seconds_after_the_turns_last_answer(tmp_path):
     ctx, deck, item = made(tmp_path, VENDOR, turn=[])
     answer(ctx, item, "1")
@@ -272,26 +279,10 @@ def test_goal_resume_goes_no_sooner_than_ten_seconds_after_the_turns_last_answer
     assert deck.sent == [VENDOR_REPLY, RESUME]
 
 
-def test_goal_resume_waits_for_the_pane_to_show_the_turns_end_too(tmp_path):
-    ctx, deck, item = made(tmp_path, VENDOR)
-    answer(ctx, item, "1")
-    deck.editor.working = True                                       # pi-warden's judge still runs: it would be lost
-    tick(ctx)
-    assert deck.sent == [VENDOR_REPLY] and kept(ctx)[0]["tries"] == 0
-    deck.editor.working = False
-    tick(ctx, 31)
-    assert deck.sent == [VENDOR_REPLY, RESUME] and kept(ctx) == []
-
-
 def test_a_question_in_the_replys_turn_holds_goal_resume_back_until_his_answer_to_it(tmp_path):
-    """And nothing goes into that turn: a `/goal-resume` typed there was measured to set the goal going over the
-    question, which he was then not shown (CC-235)."""
     again = "Pi Warden held it again.\n\nPlease reply:\n\n> Approve it again."
-    ctx, deck, item = made(tmp_path, VENDOR, turn=[])
+    ctx, deck, item = made(tmp_path, VENDOR, turn=[said_pi(again)])
     answer(ctx, item, "1")
-    tick(ctx, 60)
-    assert deck.sent == [VENDOR_REPLY] and "paste" not in deck.editor.did
-    deck.ends(said_pi(again))
     tick(ctx, 60)
     assert deck.sent == [VENDOR_REPLY] and len(kept(ctx)) == 1
     second = get_item(ctx.db, native_id(SID, REPLY_CALL + deck.entries[-1]["id"]))
@@ -300,20 +291,6 @@ def test_a_question_in_the_replys_turn_holds_goal_resume_back_until_his_answer_t
     assert [(one["item"], one["after"]) for one in kept(ctx)] == [(second["id"], "Approve it again.")]
     tick(ctx)
     assert deck.sent == [VENDOR_REPLY, "Approve it again.", RESUME]
-
-
-def test_a_request_for_goal_resume_itself_holds_it_back_no_more_and_asks_him_nothing(tmp_path):
-    """The reply's turn ends with `Please reply: /goal-resume`, which the gateway is about to send."""
-    asks = said_pi(RESUME_ONLY)
-    asks["timestamp"] = ts(LATER - 4)
-    ctx, deck, item = made(tmp_path, VENDOR, turn=[asks])
-    answer(ctx, item, "1")
-    tick(ctx)
-    assert deck.sent == [VENDOR_REPLY] and open_items(ctx.db) == []  # not ten seconds old yet
-    tick(ctx, 6)
-    assert deck.sent == [VENDOR_REPLY, RESUME] and kept(ctx) == []
-    run(ctx.engine.tick())                                           # by a reading made before the command went
-    assert open_items(ctx.db) == [] and get_item(ctx.db, item["id"])["reason"]["code"] == "answered"
 
 
 def test_a_message_of_his_after_the_reply_takes_over_and_nothing_is_typed(tmp_path):
@@ -543,26 +520,32 @@ def test_what_he_types_between_the_tick_and_the_send_is_not_typed_over(tmp_path,
 def test_a_try_that_typed_nothing_is_not_counted_and_the_next_waits_thirty_seconds(tmp_path):
     ctx, deck, item = made(tmp_path, VENDOR)
     answer(ctx, item, "1")
-    deck.editor.draft = "Half a thought of his"
+    deck.fail.add("send")
 
     def tried():
-        return sum(row["prompt"] == RESUME and row["state"] == "refused" for row in held.sends(ctx))
+        return sum(argv[-1] == SID and "send" in argv for argv, _ in deck.calls)
     before = tried()
     for number in range(1, 5):
         tick(ctx, 31)
         tick(ctx, 5)
         assert tried() - before == number and kept(ctx)[0]["tries"] == 0
-    deck.editor.draft = ""
+    deck.fail.clear()
     tick(ctx, 31)
-    assert deck.sent == [VENDOR_REPLY, RESUME] and kept(ctx) == []
+    assert deck.sent[-1] == RESUME and kept(ctx) == []
 
 
-def test_no_goal_resume_holds_the_chats_turn(tmp_path):
+VERIFIED = {"success": True, "tagged": False, "submitted": True, "delivery": "verified"}
+
+
+def test_no_goal_resume_holds_the_chats_turn_though_agent_deck_calls_it_submitted(tmp_path):
     ctx, deck, item = made(tmp_path, VENDOR)
     answer(ctx, item, "1")
+    deck.reply = dict(VERIFIED)
     tick(ctx)
-    assert deck.sent == [VENDOR_REPLY, RESUME] and conductor._turn_of(ctx.db, f"chat:{SID}") == "john"
+    assert deck.sent == [VENDOR_REPLY, RESUME] and held.sends(ctx)[-1]["state"] == "sent"
+    assert conductor._turn_of(ctx.db, f"chat:{SID}") == "john"
     ctx, deck, item = made(tmp_path / "alone", [header(), paused(), user("Go on."), said_pi(RESUME_ONLY)])
+    deck.reply = dict(VERIFIED)
     answer(ctx, item, "1")
     assert receipt(ctx)["state"] == "recorded" and conductor._turn_of(ctx.db, f"chat:{SID}") == "john"
 
@@ -869,22 +852,6 @@ def test_auto_approve_takes_nothing_of_a_message_that_he_wrote_after_or_is_writi
     assert again(ctx, deck) is takes
 
 
-def test_auto_approve_takes_nothing_while_words_of_his_wait_in_the_sessions_queue(tmp_path):
-    """Entered into the work before the agent's message, and not in the record yet (CC-235): he goes first."""
-    at_work = dataclasses.replace(PI, status="running")
-    ctx, deck, _ = made(tmp_path, [header(), user("Go on."), hold.calls(hold.call("b1"))], session=at_work)
-    deck.on_send = lambda text: None                                 # Pi queues them
-    got = run(conductor.send(ctx, at_work, "Not that way.", chat_id=f"chat:{SID}", op="message"))
-    assert (got["state"], got["code"]) == ("sent", "queued") and deck.sent == ["Not that way."]
-    ctx.clock.advance(5)
-    deck.entries.append(hold.ran("b1"))
-    assert not again(ctx, deck) and deck.sent == ["Not that way."]
-    deck.entries += [held.typed("Not that way."), said_pi("Understood.")]
-    deck.save()
-    tick(ctx, 5)
-    assert again(ctx, deck) and deck.sent == ["Not that way.", VENDOR_REPLY]
-
-
 @pytest.mark.parametrize("state, op, takes", [
     ("sent", "message", True), ("cancelled", "answer", False), ("session_stopped", "message", False),
     ("applied", "read", False), ("applied", "done", False)])
@@ -940,12 +907,9 @@ def test_a_claude_session_whose_own_goal_is_paused_takes_no_resume(tmp_path):
     assert len(kept(ctx)) == 1
 
 
-@pytest.mark.parametrize("asking", [VENDOR[-1:], goal_call(VENDOR_HASH, "paused")])  # or the goal's own stop ends it
-def test_auto_approve_takes_the_reply_of_a_session_that_its_listing_shows_running(tmp_path, asking):
-    running = dataclasses.replace(PI, status="running")
-    ctx, deck, _ = made(tmp_path, [*VENDOR[:-1], *asking], auto=True, session=running)
-    item = get_item(ctx.db, native_id(SID, REPLY_CALL + asking[0]["id"]))
-    assert deck.sent == [VENDOR_REPLY] and item["state"] == "answered"
+def test_auto_approve_takes_the_reply_of_a_session_that_its_listing_shows_running(tmp_path):
+    ctx, deck, item = made(tmp_path, VENDOR, auto=True, session=dataclasses.replace(PI, status="running"))
+    assert deck.sent == [VENDOR_REPLY] and get_item(ctx.db, item["id"])["state"] == "answered"
 
 
 # A hold whose agent asks for its approval word for word: the hold's item stays, and Approve sends those words.
@@ -1030,6 +994,24 @@ def test_the_poll_of_a_message_is_its_sessions_one_row(tmp_path):
     asks.talk(ctx, engine, asks.T0 + 5, suggests())
     assert asks.state_of(ctx, POLL) == ("open", "blocking", None)
     assert asks.state_of(ctx, asks.CHAT) == ("resolved_elsewhere", None, "superseded")
+
+
+def test_a_message_that_asks_for_the_resume_on_its_way_is_no_poll_and_no_chat_row_until_that_has_failed(
+        tmp_path, monkeypatch):
+    ctx, engine = asks.engine_of(tmp_path)
+    ctx.pinative.goals = lambda: {SID: types.SimpleNamespace(state="paused", since=None)}
+    standing = [SID]
+    monkeypatch.setattr(goalresume, "on_its_way", lambda db, session_id: session_id in standing)
+    asks.talk(ctx, engine, asks.T0)
+    assert asks.state_of(ctx, asks.CHAT) == ("open", "rest", None)
+    for dt in (5, 10, asks.QUIET + 20):
+        asks.talk(ctx, engine, asks.T0 + dt, suggests(replies=(RESUME,)))
+        assert asks.state_of(ctx, POLL) is None
+        assert asks.state_of(ctx, asks.CHAT) == ("resolved_elsewhere", None, "superseded")
+        assert engine._pending(SID) is None and engine._warden_holds(SID)  # as for a poll that he acted on
+    standing.clear()
+    asks.talk(ctx, engine, asks.T0 + asks.QUIET + 25, suggests(replies=(RESUME,)))
+    assert asks.state_of(ctx, POLL) == ("open", "blocking", None)
 
 
 def test_a_message_older_than_a_day_when_first_seen_makes_no_poll_and_its_chat_stays(tmp_path):

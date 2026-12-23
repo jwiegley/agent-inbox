@@ -8,7 +8,8 @@
 // I would like there to be two links next to the session name. One is the resume link to send the goal resume
 // command, and the other is a Y link which sends that question I told you asking why are you blocked or paused and
 // what can I do to help you continue work on the goal". And (J200): "This is the text for the "why" question,
-// although it should be customizable in the Settings".
+// although it should be customizable in the Settings". And in the last three cases Resume all (J266), which presses
+// every line's Resume at once: in the summary's head, in the Fleet's and from the command palette.
 //
 // WHAT IS THE FLEET'S AND WHAT IS STOOD IN (support/glancePage.ts). No session of the fixture fleet has a goal, so
 // a goal that reads paused or blocked is stood in on the page's own read of the fleet. The Pi session of the two
@@ -21,24 +22,28 @@
 // the case declares (`ownList`), but the first and the third, which let the pressed session's chat through, to hold
 // what a press makes of the Inbox itself.
 //
-// What the file types and leaves, in a project: one line into dev-warden's pane in the first case and two in the
-// second, each answered by the session, and none in the third, whose one send the fleet's switch fails. The session's answer brings its chat into hera's stream, where it would
+// What the file types and leaves, in a project: two lines into dev-warden's pane in the first case and two in the
+// second, each answered by the session, and none in the third, whose one send the fleet's switch fails. The session's
+// answer brings its chat into hera's stream, where it would
 // stand as a row for every spec after this one, hera keeping it when the session is taken away (seen 2026-12-09:
 // the row stood 90 s after `dev-fleet warden --end`), and so does the chat that a delivery which failed brings
 // back: so each of the three cases ends by leaving that chat with Done for now, from its own row, on a page that
-// lists it, and dev-warden is then taken away whole. A chat is opened with
-// dev-idle and with dev-doorbell, which hera makes closed and out of her stream, and nothing is typed into either. The page's
-// clock is the test's own in the case of a line that comes under his pointer, and the machine's again at its end.
+// lists it, and dev-warden is then taken away whole. A chat is opened with dev-idle, with dev-doorbell and with
+// dev-remote-shell, which hera makes closed and out of her stream, and nothing is typed into any of them. The case of
+// the Fleet's Resume all declares a question for dev-prose and answers it at its end, which types the answer there.
+// The page's clock is the test's own in the case of a line that comes under his pointer, and the machine's again at
+// its end.
 import type { BrowserContext, Locator, Page } from "@playwright/test";
 import { expect, LIVE_WAIT_MS, pairIn, takeLines, test } from "./fixtures";
-import { openSettings, takeSettingsReports, toTheStream } from "./support/appPage";
+import { answered, declaredPoll, openSettings, PROSE, takeSettingsReports, toTheStream } from "./support/appPage";
 import { readEnv } from "./support/env";
-import { endWardenDialog, wardenHeld } from "./support/fleet";
+import { endWardenDialog, typedIn, wardenHeld } from "./support/fleet";
 import { logLines } from "./support/log";
-import { boxes, failNextSend, glanceOf, lineBoxes, lineOf, linkOf, ownList, saidOf, standIn, takeMessages, titles, watched } from "./support/glancePage";
-import type { Standing, StoodIn } from "./support/glancePage";
+import { boxes, everyFrame, failNextSend, glanceOf, lineBoxes, lineOf, linkOf, ownList, saidOf, standIn, takeMessages, titles, watched } from "./support/glancePage";
+import type { Standing, StoodIn, Taken } from "./support/glancePage";
 import { uniqueName } from "./support/gateway";
-import { FRAMES_MS, letPass, openStream, RECORDED_WAIT_MS, ROW_START, ROW_WAIT_MS, stopClock, watch, WRITE_ID, WRITE_WAIT_MS } from "./support/page";
+import { FRAMES_MS, letPass, middleOf, openStream, RECORDED_WAIT_MS, ROW_START, ROW_WAIT_MS, rowOf, stopClock, watch, WRITE_ID, WRITE_WAIT_MS } from "./support/page";
+import { leastTarget } from "./support/look";
 import { refuse } from "./support/parity";
 import { WARDEN, wardenReplies } from "./support/warden";
 
@@ -63,6 +68,8 @@ const UNPROCESSABLE_LINES = ["Failed to load resource: the server responded with
 const SETTLED_MS = 500;
 // How long the second case looks, on the worker's page, for the row of the chat its session answered in.
 const LEFT_WAIT_MS = 30_000;
+// What dev-warden says after a line that answers no held call (the gateway's devfleet/wardenpanes.py, `replied`).
+const NOTED = "Noted.";
 // How long a case looks for a request that must not have been made.
 const NOTHING_SENT_MS = 1_500;
 
@@ -71,11 +78,12 @@ test.beforeEach(() => {
 });
 
 // A device of the case's own on `fresh`, whose Inbox lists nothing but what begins with `mine` and the chats of the
-// sessions `chatsOf` names, at the summary of the fleet with `of` stood in: the page, live, and its stand-ins.
-async function atTheSummary(fresh: BrowserContext, mine: string, of: Record<string, StoodIn>, chatsOf: readonly string[] = []): Promise<{ page: Page; standing: Standing }> {
+// sessions `chatsOf` names, at the summary of the fleet with `of` stood in, and with `still` no line of it changing
+// for what a session does meanwhile: the page, live, and its stand-ins.
+async function atTheSummary(fresh: BrowserContext, mine: string, of: Record<string, StoodIn>, chatsOf: readonly string[] = [], still: boolean = false): Promise<{ page: Page; standing: Standing }> {
   await ownList(fresh, mine, chatsOf);
   const { page } = await pairIn(fresh, uniqueName("links"));
-  const standing = await standIn(page, new Map(Object.entries(of)));
+  const standing = await standIn(page, new Map(Object.entries(of)), still);
   await openStream(page);
   await expect(page.getByTestId("stream-clear")).toBeVisible({ timeout: ROW_WAIT_MS });
   await expect(glanceOf(page)).toBeVisible({ timeout: LIVE_WAIT_MS });
@@ -134,7 +142,9 @@ function messages(seen: ReturnType<typeof watch>): { bodies: unknown[]; chats: s
 // now follows it; the line says Sending and then Sent, the summary never leaves the document and the Inbox lists
 // no row meanwhile; the question is typed into the session's pane and stands in its record; and when the session
 // has answered, its chat is a row of the Inbox, which is where the answer is read. In one column the summary gives
-// way to it as to any row; beside the list it stays, as it stays though any item comes (J201).
+// way to it as to any row; beside the list it stays, as it stays though any item comes (J201). And that row, which
+// he has not read, is taken away by no Resume (CC-239): pressed by the line's own link beside the list, or in one
+// column by the Fleet's Resume all, the message parks nothing, and the row is there in every frame of the press.
 test("aPressLeavesTheInboxEmptyAndTheSummaryStandingAndTheSessionsAnswerComesAsItsChatsRow", async ({ fresh }, info) => {
   test.setTimeout(LINKS_TEST_MS);
   const phone = info.project.name.endsWith("-phone");
@@ -169,8 +179,23 @@ test("aPressLeavesTheInboxEmptyAndTheSummaryStandingAndTheSessionsAnswerComesAsI
     // And that row came only after his question had been typed: it is the answer's, and no row of the press's own making.
     expect(((await read()).rowAt ?? 0) > typedAt, "the Inbox's first row came after the question was typed").toBe(true);
     expect(wardenReplies()).toEqual([WHY]);
-    // The chat is left for now, so that no row of it stands in hera's stream for the specs after this one.
-    await leftForNow(page, "chat:" + id, ROW_WAIT_MS);
+    // He has not read it, and resumes the goal: the row stays.
+    if (phone) await page.getByTestId("nav-fleet").click();
+    const resume = phone ? resumeAllOf(page) : linkOf(line, "resume");
+    await expect(resume).toBeVisible({ timeout: LIVE_WAIT_MS });
+    await page.waitForTimeout(STILL_MS + 400);
+    const stood = await everyFrame(page, '[data-testid="row"][data-item="chat:' + id + '"]');
+    await press(page, resume, phone);
+    await expect.poll(() => seen.responses("POST", "/messages").map((answer) => answer.status), { message: "hera took the command too", timeout: WRITE_WAIT_MS }).toEqual([202, 202]);
+    expect(messages(seen).bodies[1]).toEqual({ message_id: expect.stringMatching(WRITE_ID), text: GOAL_RESUME, as_command: true, confirm: null, hold_ms: 0, shown_message_id: null, park: false });
+    if (phone) await toTheStream(page);
+    await expect(row, "the answer that he has not read").toBeVisible();
+    if (!phone) expect((await stood()).stood, "the row in each frame: never without one").not.toContain("");
+    await expect.poll(() => wardenReplies(), { message: "the session's record holds both", timeout: WRITE_WAIT_MS }).toEqual([WHY, GOAL_RESUME]);
+    // The chat is left for now once it has the session's answer to that too, so that no row of it stands in hera's stream for the specs after this one.
+    await row.getByTestId("row-open").click({ position: ROW_START });
+    await expect(page.getByTestId("chat").locator('[data-testid="message"][data-from="agent"]').last()).toContainText(NOTED, { timeout: ROW_WAIT_MS });
+    await leftFromItsScreen(page, row);
     await standing.end();
   } finally {
     endWardenDialog();
@@ -482,9 +507,10 @@ test("aLinesWordAndItsLinksComeAndGoAndNoLinkOrLineMoves", async ({ fresh }, inf
 // whose goals read paused, titled alike but for two letters turned round, so that their links stand at the same
 // place across: one is listed, and the pointer rests on its Resume. The fleet changes, the other is listed over it,
 // and the first stands a line lower: the Resume under the pointer is now the other session's. A press within 600
-// ms of that sends nothing, to either. After the 600 ms a press there sends the command to the session whose line
-// is under the pointer now, and never to the one whose line it was. The page's clock is the test's own, stopped
-// from before the change, so that the 600 ms are the page's and no machine's.
+// ms of that sends nothing, to either, on that link or on the head's Resume all, which the second goal has brought.
+// After the 600 ms a press there sends the command to the session whose line is under the pointer now, and never to
+// the one whose line it was. The page's clock is the test's own, stopped from before the change, so that the 600 ms
+// are the page's and no machine's.
 test("aLineThatComesUnderHisPointerTakesNoPressAtOnceAndThenSendsToItsOwnSession", async ({ fresh }, info) => {
   test.setTimeout(LINKS_TEST_MS);
   const phone = info.project.name.endsWith("-phone");
@@ -525,6 +551,14 @@ test("aLineThatComesUnderHisPointerTakesNoPressAtOnceAndThenSendsToItsOwnSession
     await letPass(page, FRAMES_MS);
     expect([seen.bodies("POST", "/v1/chats"), taken], "a press within 600 ms of the move sent nothing").toEqual([[], []]);
     await expect(page.getByTestId("fleet-glance-said").filter({ hasText: /./ }), "no line says anything of a press").toHaveCount(0);
+    // Nor does Resume all, which has just come into the head with the second goal to resume, take a press at once (J266).
+    await expect(resumeAllOf(page)).toBeVisible();
+    await pressAt(page, await middleOf(resumeAllOf(page)), phone);
+    if (!phone) await page.mouse.move(point.x, point.y);
+    await letPass(page, FRAMES_MS);
+    await page.waitForTimeout(NOTHING_SENT_MS);
+    await letPass(page, FRAMES_MS);
+    expect([seen.bodies("POST", "/v1/chats"), taken], "a press on Resume all within 600 ms of its coming sent nothing").toEqual([[], []]);
 
     // After the 600 ms: the press goes to the session whose line is under the pointer.
     await letPass(page, STILL_MS);
@@ -620,4 +654,198 @@ test("eachLinkIsNamedForWhatItDoesReachedByTabAndPressedByEnterAndSpace", async 
   }
   await end();
   await standing.end();
+});
+
+// Resume all (John's J266 of 2026-12-22, his choice: "One press resumes every blocked or paused goal, on all hosts, except those with a question
+// waiting for you."): one button, in the head of the summary and in the Fleet's, and an entry of the command palette. The sessions are the fleet's
+// two that have no pane to type into and one of its remote's, made Pi's with a stopped goal on the page's read, and each message is taken in hera's
+// place.
+const REMOTE = "dev-remote-shell";
+const STOPPED: Record<string, StoodIn> = { [IDLE]: { tool: "pi", goal: "paused" }, [DOORBELL]: { tool: "pi", goal: "blocked" }, [REMOTE]: { tool: "pi", goal: "paused" } };
+// And one whose goal stands stopped still while the session is at work, as on the answer he has just given: no press of Resume all takes it.
+const AT_WORK = "dev-running", WITH_ONE_AT_WORK: Record<string, StoodIn> = { ...STOPPED, [AT_WORK]: { tool: "pi", goal: "paused", status: "working" } };
+// The stopped goals have gone on and stopped anew, at this moment: only then, or after two minutes, does Resume all offer one that hera took a Resume to.
+function stoppedAnew(standing: Standing): void {
+  const since = new Date().toISOString();
+  for (const [title, as] of Object.entries(STOPPED)) standing.of.set(title, { ...as, since });
+}
+// hera's refusal of a chat with a session that can be spoken with at its terminal alone.
+const AT_ITS_TERMINAL = "Chat with this session at its terminal for now.";
+const resumeAllOf = (page: Page): Locator => page.getByTestId("resume-all");
+
+// To whom each of `taken` went, by the title of its session, in the order of the titles, with what it said and whether as a command.
+function sentTo(taken: readonly Taken[], standing: Standing): unknown[] {
+  const titled = new Map([...standing.ids].map(([title, id]) => ["chat:" + id, title]));
+  return taken.map((one) => [titled.get(one.chat) ?? one.chat, one.body["text"], one.body["as_command"]]).sort();
+}
+const RESUMED = [IDLE, DOORBELL, REMOTE].sort().map((title) => [title, GOAL_RESUME, true]);
+
+// (g) In the summary's head. With two lines or more to resume it is drawn at the end of the head's one line, on the phone 375 px wide too, whose
+// counts stand whole, and it is as large as any control for the page's pointer. Two presses at one point, as a finger that taps twice, send ONE
+// message to each of the three sessions, the command, and none to the one at work; each line says Sending and then Sent of its own; the strip says
+// nothing besides. The button is then gone, its room kept, and it stays away though the lines say nothing any more, until the goals stop anew: no part
+// of the summary has stood anywhere else in any frame that the page drew meanwhile. With one line alone to resume it is not drawn: the line has its
+// own link, as the line of the session at work has.
+test("oneResumeAllSendsEachStoppedGoalItsOwnResumeOnceAndNothingMovesAsTheButtonGoesAndComes", async ({ fresh }, info) => {
+  test.setTimeout(LINKS_TEST_MS + SAID_MS + 2 * NEXT_READ_MS);
+  const phone = info.project.name.endsWith("-phone");
+  const { page, standing } = await atTheSummary(fresh, "Keep the fixture links of " + info.project.name + " all at once at " + String(Date.now()), WITH_ONE_AT_WORK, [], true);
+  if (phone) await page.setViewportSize({ width: 375, height: 812 });
+  const { taken, end } = await takeMessages(page);
+  const button = resumeAllOf(page);
+  await expect(button).toBeVisible({ timeout: LIVE_WAIT_MS });
+  await expect(button).toHaveAccessibleName("Resume all goals");
+  await page.waitForTimeout(STILL_MS + 400);
+  const head = await page.getByTestId("fleet-glance").evaluate((own) => {
+    const counts = own.querySelector<HTMLElement>('[data-testid="fleet-glance-head"]'), all = own.querySelector('[data-testid="resume-all"]'), line = own.querySelector('[data-testid="fleet-glance-line"]');
+    const [a, b, c] = [counts, all, line].map((el) => el?.getBoundingClientRect() ?? new DOMRect());
+    const words = document.createRange();
+    if (all !== null) words.selectNodeContents(all);
+    return { whole: counts !== null && counts.scrollWidth <= counts.clientWidth, beside: (a?.right ?? 0) <= words.getBoundingClientRect().left,
+      atTheEnd: Math.abs(words.getBoundingClientRect().right - (c?.right ?? 0)) < 1, over: (b?.bottom ?? 1) <= (c?.top ?? 0), size: [b?.width ?? 0, b?.height ?? 0],
+      sideways: document.documentElement.scrollWidth > document.documentElement.clientWidth };
+  });
+  const least = await leastTarget(page);
+  expect({ ...head, size: head.size.every((side) => side >= least) }, JSON.stringify(head)).toEqual({ whole: true, beside: true, atTheEnd: true, over: true, size: true, sideways: false });
+  const point = await middleOf(button);
+  const read = await everyFrame(page, ".glance-head, .resume-all, .glance-line, .glance-title, .glance-line .glance-link, .glance-word, .glance-host");
+  const said = await watched(page, IDLE);
+
+  await pressAt(page, point, phone);
+  await page.waitForTimeout(250);
+  await pressAt(page, point, phone);
+  for (const title of Object.keys(STOPPED)) await expect(saidOf(lineOf(page, title)), title).toHaveText(SENT, { timeout: WRITE_WAIT_MS });
+  await expect(button, "with nothing left to resume the button is not drawn").toBeHidden();
+  await page.waitForTimeout(NOTHING_SENT_MS);
+  expect(sentTo(taken, standing), "two presses at one point sent each session the command once").toEqual(RESUMED);
+  expect((await said()).said).toEqual([SENDING, SENT]);
+  await expect(page.getByTestId("strip-line"), "the lines say it, and nothing else does").toHaveCount(0);
+
+  // The lines' time over, they say nothing and the button stays away: hera may not have read yet that a goal goes on. One that stops anew is his to resume.
+  for (const title of Object.keys(STOPPED)) await expect(saidOf(lineOf(page, title)), title).toHaveText("", { timeout: SAID_MS + 10_000 });
+  await page.waitForTimeout(NOTHING_SENT_MS);
+  await expect(button).toBeHidden();
+  stoppedAnew(standing);
+  await expect(button).toBeVisible({ timeout: NEXT_READ_MS });
+  await page.waitForTimeout(STILL_MS);
+  const frames = await read();
+  expect(frames.stood, "in " + String(frames.frames) + " frames every part stood where it stood").toHaveLength(1);
+  expect(frames.offered, "drawn, gone, drawn again").toEqual([true, false, true]);
+  expect(frames.frames).toBeGreaterThan(50);
+  info.annotations.push({ type: "measured", description: String(frames.frames) + " frames from before the press until the button was back, one standing" });
+
+  // One line alone to resume: it has its own link, and the head no button.
+  standing.of.set(DOORBELL, { tool: "pi", goal: "active" });
+  standing.of.set(REMOTE, { tool: "claude", goal: "paused" });
+  await expect(button, "one line alone, beside the one at work").toBeHidden({ timeout: NEXT_READ_MS });
+  for (const title of [IDLE, AT_WORK]) await expect(linkOf(lineOf(page, title), "resume"), title).toBeVisible();
+  await end();
+  await standing.end();
+});
+
+// (h) In the Fleet's head, while the Inbox lists a row: the question of a session whose goal is stopped too, which the press leaves out. Two
+// presses at one point send each of the other three its command once, and nothing to the one at work. The head says so in the room of its one line for
+// its time, and the button is gone until the goals stop anew; and no part of the Fleet's head, its search or its first rows has stood anywhere else in
+// any frame. Then one of the three is refused: the head says to how many Resume was sent, and the strip which did not go and why, with nothing to open;
+// and the button stands again at once, for that one.
+test("theFleetsHeadResumesTheStoppedGoalsWhileTheInboxListsARowAndLeavesOutTheSessionThatAsks", async ({ fresh, guard }, info) => {
+  test.setTimeout(LINKS_TEST_MS + SAID_MS + NEXT_READ_MS);
+  const phone = info.project.name.endsWith("-phone"), mine = "Keep the fixture goals of " + info.project.name + " stopped at " + String(Date.now()) + "?";
+  const asked = declaredPoll(mine);
+  await ownList(fresh, mine);
+  const { page } = await pairIn(fresh, uniqueName("links"));
+  const standing = await standIn(page, new Map(Object.entries({ ...WITH_ONE_AT_WORK, [PROSE]: { tool: "pi", goal: "blocked" } })), true);
+  const { taken, end } = await takeMessages(page);
+  await openStream(page);
+  await expect(rowOf(page, asked), "the Inbox lists the question").toBeVisible({ timeout: ROW_WAIT_MS });
+  await page.getByTestId("nav-fleet").click();
+  const button = resumeAllOf(page), head = page.locator(".fleet-under [role=status]");
+  await expect(button).toBeVisible({ timeout: LIVE_WAIT_MS });
+  await expect(button).toHaveAccessibleName("Resume all goals");
+  // The search under it takes every press on its own box.
+  const search = await page.getByTestId("fleet-search").boundingBox(), across = await middleOf(button);
+  expect(await page.evaluate(([x, y]) => document.elementFromPoint(x ?? 0, y ?? 0)?.getAttribute("data-testid"), [across.x, (search?.y ?? 0) + 1])).toBe("fleet-search");
+  await page.waitForTimeout(STILL_MS + 400);
+  const point = await middleOf(button);
+  const read = await everyFrame(page, '.fleet-header, .fleet-under, .fleet-line, .resume-all, .fleet-search, [data-testid="fleet-section-title"], [data-testid="session-row"]');
+
+  await pressAt(page, point, phone);
+  await page.waitForTimeout(250);
+  await pressAt(page, point, phone);
+  await expect(head).toHaveText("Resume sent to 3 goals", { timeout: WRITE_WAIT_MS });
+  await expect(button).toBeHidden();
+  await page.waitForTimeout(NOTHING_SENT_MS);
+  expect(sentTo(taken, standing), "each stopped goal's session once, and nothing to the one that asks and the one at work").toEqual(RESUMED);
+  await expect(page.getByTestId("strip-line")).toHaveCount(0);
+  await expect(head, "the head's word leaves by itself").toHaveText("", { timeout: SAID_MS + 10_000 });
+  await page.waitForTimeout(NOTHING_SENT_MS);
+  await expect(button, "hera may not have read yet that a goal goes on").toBeHidden();
+  stoppedAnew(standing);
+  await expect(button).toBeVisible({ timeout: NEXT_READ_MS });
+  const frames = await read();
+  expect(frames.stood, "in " + String(frames.frames) + " frames every part stood where it stood").toHaveLength(1);
+  expect(frames.offered, "drawn, gone, drawn again").toEqual([true, false, true]);
+
+  // One of the three is refused, in hera's own form.
+  const refused = standing.ids.get(DOORBELL) ?? "";
+  await page.route((url) => url.pathname.endsWith(refused + "/messages"), (route) => route.fulfill({ status: 422, contentType: "application/json",
+    body: JSON.stringify({ error: { code: "chat_unavailable", reason: AT_ITS_TERMINAL, args: {}, retry_after_s: null } }) }));
+  await pressAt(page, point, phone);
+  await expect(head).toHaveText("Resume sent to 2 of 3 goals", { timeout: WRITE_WAIT_MS });
+  await expect(page.getByTestId("strip-line")).toHaveText("Not sent \u00B7 Resume \u00B7 " + DOORBELL + " \u00B7 " + AT_ITS_TERMINAL);
+  await expect(page.getByTestId("strip")).toHaveAttribute("data-tone", "danger");
+  await expect(page.getByTestId("strip-open"), "there is nothing to open").toHaveCount(0);
+  await expect(button, "what did not go can be pressed again").toBeVisible();
+  expect(sentTo(taken, standing)).toHaveLength(5);
+  expect(UNPROCESSABLE_LINES.reduce((sum, said) => sum + takeLines(guard, said), 0), "the browser's line for the refusal").toBe(1);
+  await end();
+  await standing.end();
+  // The question is answered, so that it stands in no list after this.
+  const typed = typedIn(PROSE);
+  await toTheStream(page);
+  await answered(page, asked, typed);
+});
+
+// (i) From the command palette, wherever he stands: by its key, or by the button at Settings' foot where there are no keys. `Resume all goals` is
+// found by its first letters, and taken it sends each session its command once and leaves the page where it stands. Opened again while nothing is
+// left to resume, the palette lists no such entry.
+test("resumeAllGoalsIsAnEntryOfThePaletteWhileThereIsOneToResume", async ({ fresh, guard, browserName }, info) => {
+  test.setTimeout(LINKS_TEST_MS);
+  const phone = info.project.name.endsWith("-phone");
+  await ownList(fresh, "Keep the fixture palette of " + info.project.name + " at " + String(Date.now()));
+  const { page } = await pairIn(fresh, uniqueName("links"));
+  const standing = await standIn(page, new Map(Object.entries(STOPPED)), true);
+  const { taken, end } = await takeMessages(page);
+  await openStream(page);
+  await openSettings(page);
+  const sheet = page.locator('[data-testid="sheet"][data-sheet="palette"]'), entry = page.locator('[data-testid="palette-entry"][data-entry="action-Resume all goals"]');
+  const typed = async (): Promise<void> => {
+    if (phone) await page.getByTestId("open-palette").tap();
+    else await page.keyboard.press("ControlOrMeta+k");
+    await expect(page.getByTestId("palette-field")).toBeFocused();
+    await expect(page.locator('[data-testid="palette-section"][data-section="sessions"]'), "the fleet's read has come").toBeVisible({ timeout: LIVE_WAIT_MS });
+    await page.getByTestId("palette-field").fill("resu");
+  };
+  await typed();
+  await expect(entry).toBeVisible();
+  await expect(entry).toHaveText("Resume all goals");
+  await expect(entry, "Return takes it").toHaveAttribute("data-highlighted", "true");
+  // Nothing is taken in the settle time after the fleet's read moved what is listed.
+  await page.waitForTimeout(STILL_MS + 400);
+  if (phone) await entry.tap();
+  else await page.keyboard.press("Enter");
+  await expect(sheet).toHaveCount(0);
+  await expect.poll(() => taken.length, { message: "one message to each", timeout: WRITE_WAIT_MS }).toBe(3);
+  expect(sentTo(taken, standing)).toEqual(RESUMED);
+  await expect(page.getByTestId("settings"), "he stays where he stood").toBeVisible();
+  await expect(page.getByTestId("strip-line")).toHaveCount(0);
+
+  await typed();
+  await expect(entry, "nothing is left to resume").toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(sheet).toHaveCount(0);
+  expect(taken).toHaveLength(3);
+  await end();
+  await standing.end();
+  await takeSettingsReports(guard, browserName, 1);
 });

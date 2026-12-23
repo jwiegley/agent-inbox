@@ -148,6 +148,7 @@ const constants: [string, string][] = [
   ["noThenChatPrompt", "What should the agent do instead?"],
   ["oneLineHint", "One line, at most 2,000 characters"],
   ["oneLineHintTyped", "One line, at most 500 characters"],
+  ["messageHint", "At most 4,000 characters"],
   ["typedMark", "type an answer"],
   ["severalMark", "choose several"],
   ["severalOnItsScreen", "More than one option may be chosen: open the question to choose."],
@@ -164,6 +165,10 @@ const constants: [string, string][] = [
   // CC-236: what a chat's message that did not go is named by on the strip. The word is this client's.
   ["chatMessage", "message"],
   ["yourAnswers", "Your answers"],
+  // J266, CC-239: the one press that resumes every stopped goal, by its button and by its whole name.
+  ["resume", "Resume"],
+  ["resumeAll", "Resume all"],
+  ["resumeAllGoals", "Resume all goals"],
   ["typedWaits", "The session waits for your typed answer."],
   ["typedAnswer", "Your answer"],
   // John's J237 and J236 of 2026-12-17 (CC-196, CC-197): the line over the options of a box at its empty editor, and the tag and the
@@ -410,6 +415,10 @@ describe("the lines this client composes", () => {
     // A reason that says no more than that it was not sent is left out: the line has said so (CC-236).
     for (const why of ["Not sent", L.notSentSend]) expect(L.answerNotSent("File (2) only", "ares-pipeline", why), why).toBe("Not sent \u00B7 File (2) only \u00B7 ares-pipeline");
     // hera's refusal of an answer that closed its question, said after what named the answer, with nothing before it (CC-236).
+    // What the Fleet's head says of Resume all, on its way and once each is answered (CC-239).
+    expect([L.goals(1), L.goals(3)]).toEqual(["1 goal", "3 goals"]);
+    expect([L.resumingGoals(1), L.resumingGoals(5), L.resumeSentTo(5, 5), L.resumeSentTo(4, 5), L.resumeSentTo(1, 1)]).toEqual([
+      "Resuming 1 goal\u2026", "Resuming 5 goals\u2026", "Resume sent to 5 goals", "Resume sent to 4 of 5 goals", "Resume sent to 1 goal"]);
     expect(L.answerRefused("Birch", "inbox-selftest-live", "Already answered at the terminal")).toBe("Birch \u00B7 inbox-selftest-live \u00B7 Already answered at the terminal");
     // An answer's one more try, in its hold's form: the strip draws each without the Undo its template ends in.
     expect([L.answerSendingAgain("Birch", "inbox-selftest-live"), L.answerWaitingToSend("1", "ares-pipeline")]).toEqual([

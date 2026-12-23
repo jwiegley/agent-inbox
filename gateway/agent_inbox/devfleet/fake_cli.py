@@ -84,8 +84,7 @@ STATE_ENV = "AGENT_INBOX_STATE"
 FLEET_FILE = Path("fleet") / "fleet.json"  # under the state directory
 STEWARDS = Path("fleet") / "conductor"  # under the state directory: each steward's directory, `sources.stewards_dir`
 # Under the state directory: the one-use switch that fails a send, a file named by the session's id while it is armed
-# (`fleet.fail_next_send`). Nothing reads it but `_send`, and dev-warden's pane for a paste of the gateway's own
-# (`wardenpanes._Editor`), and a fleet as written has none (`fleet.write_fleet`).
+# (`fleet.fail_next_send`). Nothing but `_send` reads it, and a fleet as written has none (`fleet.write_fleet`).
 SEND_FAILS = Path("fleet") / "send-fails"
 # Under the state directory: the queue of each session that is set to queue, a file named by the session's id while
 # the session is working (`queue_on`), which holds the texts it queued since, a line of JSON each, until its turn ends

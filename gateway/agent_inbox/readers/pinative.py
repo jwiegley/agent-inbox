@@ -261,10 +261,9 @@ class Reading:
     where: str | None = dataclasses.field(default=None, compare=False)
     # A Pi record's alone (`_Last`), for the step that resumes a goal after a reply (`executors.goalresume`): the
     # text of the newest message of the user's among the lines read, None where they hold none; the time of the
-    # newest message of all where it is the assistant's that ended its turn by itself (`stop`) and the goal has not
-    # gone on since, else None; and the id of the newest continuation event of pi-goal-x's
-    # (`readers.goalstate.EVENT`), the one proof that a `/goal-resume` was taken. No part of what a reading is
-    # compared by.
+    # newest message of all where it is the assistant's that ended its turn by itself (`stop`), else None; and the
+    # id of the newest continuation event of pi-goal-x's (`readers.goalstate.EVENT`), the one proof that a
+    # `/goal-resume` was taken. No part of what a reading is compared by.
     said: str | None = dataclasses.field(default=None, compare=False)
     ended: float | None = dataclasses.field(default=None, compare=False)
     event: str | None = dataclasses.field(default=None, compare=False)
@@ -437,6 +436,9 @@ def judge(lines: list[bytes] | list[str], *, whole: bool, earlier: Sequence[byte
     return reading if told is None else dataclasses.replace(reading, goal=told.goal, told=told)
 
 
+TASKS_SET = "Task list set and confirmed"  # what pi-goal-x's `set_goal_tasks` answers once its list was confirmed
+
+
 class _Last:
     """What a record's lines say last of its conversation and its goal's going on (`Reading.said`, `Reading.ended`,
     `Reading.event`), told each line's object as the goal's trackers are (`_tell`): a line that could not be read
@@ -459,14 +461,20 @@ class _Last:
             end = message.get("stopReason") if message.get("role") == "assistant" else None
             at = zoned_seconds(entry.get("timestamp")) or 0.0  # no time: long ago
             self.ended, self.aborted = at if end == "stop" else None, end == "aborted"
-            self.stopped = at if end in ("aborted", "error", "length") or goal_stops(message) else None
-            if tasks_set(message):
-                self.ended = at
+            goal = (message["details"].get("goal") if isinstance(message.get("details"), dict) else None) or {}
+            over = end in ("aborted", "error", "length") or (
+                message.get("toolName") == "update_goal" and isinstance(goal, dict)
+                and goal.get("status") in suggested.RESUMABLE)
+            self.stopped = at if over else None
+            if message.get("toolName") == goaltasks.TASKS_TOOL and isinstance(goal, dict) \
+                    and goal.get("status") in suggested.RESUMABLE \
+                    and (wardenheld._text(message.get("content")) or "").startswith(TASKS_SET):
+                self.ended = at  # confirmed on a goal that is not at work, it ends the turn with no word after it
             if message.get("role") == "user":
                 self.said, self.said_id = wardenheld._text(message.get("content")), entry.get("id")
         elif entry.get("type") == "custom_message" and entry.get("customType") == goalstate.EVENT \
                 and isinstance(entry.get("id"), str):
-            self.event, self.ended, self.stopped = entry["id"], None, None  # the goal goes on, in a turn of its own
+            self.event = entry["id"]
 
 
 def _reviews(reading: Reading) -> bool:
@@ -620,34 +628,14 @@ def _suggested(entry: dict, message: dict, ended: bool = False) -> suggested.Sug
     return suggested.suggestion(entry.get("id"), zoned_seconds(at) if isinstance(at, str) else None, said, "pi")
 
 
-TASKS_SET = "Task list set and confirmed"  # what pi-goal-x's `set_goal_tasks` answers once its list was confirmed
-
-
-def _of_a_goal_at_rest(result: dict, tool: str) -> bool:
-    """Whether `result`, a message of a Pi record, is of pi-goal-x's `tool` and shows the goal blocked or paused."""
+def _goal_stopped(before: tuple[dict, dict] | None, result: dict) -> suggested.Suggested | None:
+    """`_suggested` of the message `before`, where `result`, the record's newest, is the result of its one call,
+    pi-goal-x's `update_goal`, that left the goal blocked or paused: that result ends the turn (`terminate`), and the
+    message's text is the agent's last word."""
     details = result.get("details")
     goal = details.get("goal") if isinstance(details, dict) else None
-    return (result.get("role") == "toolResult" and result.get("toolName") == tool and isinstance(goal, dict)
-            and goal.get("status") in suggested.RESUMABLE)
-
-
-def goal_stops(result: dict) -> bool:
-    """Whether `result`, a message of a Pi record, is of the `update_goal` that left the goal blocked or paused: it
-    ends the turn by itself (`terminate`), with no message of the assistant's after it."""
-    return _of_a_goal_at_rest(result, "update_goal")
-
-
-def tasks_set(result: dict) -> bool:
-    """Whether `result`, a message of a Pi record, is of a task list that John confirmed while the goal was not at
-    work: it ends the turn too, with no word after it (measured on a real Pi; CC-234)."""
-    return (_of_a_goal_at_rest(result, goaltasks.TASKS_TOOL)
-            and (wardenheld._text(result.get("content")) or "").startswith(TASKS_SET))
-
-
-def _goal_stopped(before: tuple[dict, dict] | None, result: dict) -> suggested.Suggested | None:
-    """`_suggested` of the message `before`, where `result`, the record's newest, is the result of its one call by
-    which the goal stopped (`goal_stops`): the message's text is the agent's last word."""
-    if before is None or not goal_stops(result):
+    if before is None or result.get("toolName") != "update_goal" or not isinstance(goal, dict) \
+            or goal.get("status") not in ("blocked", "paused") or result.get("role") != "toolResult":
         return None
     content = before[1].get("content")
     calls = [block.get("id") for block in content if isinstance(block, dict) and block.get("type") == "toolCall"] \
@@ -1768,6 +1756,9 @@ class PiNative:
         # By Pi session id of a host that takes bridge questions: the `ask_user` call whose first sight with no
         # opening was held for one read (`_held_once`; CC-230)
         self._unopened: dict[str, str] = {}
+        # By Pi session id: what the owner of its bridged question last described, and whether the last try gave
+        # nothing (`questionbridge.observe`; CC-242)
+        self._described: dict[str, tuple[str, dict, bool]] = {}
         # By Pi session id of this host: the timer after which those calls are read again (`wardenscreen.SOON_S`)
         self._warden_soon: dict[str, asyncio.Task] = {}
         # By Pi session id: the state of its goal as its record last said it (`readers.goalstate`; C3.7)
@@ -1979,7 +1970,7 @@ class PiNative:
         for kept in (self._readings, self._at, self._local, self._far, self._scripted, self._screens,
                      self._menu_seen, self._menu_kept,
                      self._unread, self._goal_unseen, self._goal_unread, self._warden_waiting, self._warden_soon,
-                     self._ask_looked, self._unopened,
+                     self._ask_looked, self._unopened, self._described,
                      self._goals, self._goal_file, self._stepped, self._far_tail, self._far_spent,
                      self._claude_goals):
             for gone in kept.keys() - named:
@@ -2516,7 +2507,7 @@ class PiNative:
             self._scripted.pop(session.id, None)
             self._warden_soon.pop(session.id, None)
             ok, destination = self._pane(session)
-            return await questionbridge.observe(self._ctx, session, reading, ok, destination)
+            return await questionbridge.observe(self._ctx, session, reading, ok, destination, self._described)
         if session.tool == "pi":  # a call with no result yet may be one that pi-warden holds in its dialog
             held = await wardenscreen.screened(self, session, reading)
             if held is not None:

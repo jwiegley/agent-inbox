@@ -71,6 +71,7 @@ import type { KeyTaker } from "../keys";
 import { ConductorRow } from "./ConductorRow";
 import { NOTHING_OVER, useShownNow } from "./DetailParts";
 import { FleetHeader } from "./FleetHeader";
+import type { FleetResume } from "./FleetHeader";
 import { useSettled } from "../look/useSettled";
 import { flag, SessionRow } from "./SessionRow";
 import { SessionsTable } from "./SessionsTable";
@@ -82,6 +83,8 @@ const THE_FLEET: FleetShown = { type: "fleet" };
 export interface FleetListProps {
   // The screen, as core made it.
   screen: FleetScreenModel;
+  // Resume all, in the list's head.
+  resume: FleetResume;
   // The words sought.
   query: string;
   // The selected row; null while none is.
@@ -122,11 +125,11 @@ function Section({ section, title, children }: { section: FleetSection; title: s
 // in core's order, the hosts' and the run as the one table of sessions after
 // the others. Its root hears a focus that comes into the list, from any row's
 // control. A function of its props, which calls no hook.
-export function FleetList({ screen, query, selected, timeZone, root, onQuery, onSort, onToggleGroup, onOpen, onFocusIn, settling = false }: FleetListProps): VNode {
+export function FleetList({ screen, resume, query, selected, timeZone, root, onQuery, onSort, onToggleGroup, onOpen, onFocusIn, settling = false }: FleetListProps): VNode {
   const hosts = screen.sections.flatMap((section) => (section.type === "host" || section.type === "run" ? [section] : []));
   return (
     <div class="fleet" data-testid="fleet" data-sort={screen.sort} data-old={flag(screen.old)} ref={root} onFocusIn={onFocusIn}>
-      <FleetHeader header={screen.header} line={screen.line} query={query} onQuery={onQuery} />
+      <FleetHeader header={screen.header} line={screen.line} resume={resume} query={query} onQuery={onQuery} />
       {screen.sections.map((section) => {
         switch (section.type) {
           case "needs":
@@ -330,6 +333,17 @@ export function FleetScreen({ app, session, kept, state, front, layout, now, tim
   const turned = turn.drew(alone, now());
   const settling = turn.left(now()) !== null;
   useSettled(() => turn.left(now()));
+  // Resume all, in the list's head (J266): offered while there is one goal
+  // to resume, since no row of the Fleet has a Resume of its own. A press
+  // made as the pane turned was for what stood there before, as a row's is.
+  void signalOf(session.says.said).value;
+  void signalOf(session.says.all).value;
+  const resume: FleetResume = {
+    offered: session.resumable().length > 0, said: session.says.allWord(now()),
+    onPress: () => {
+      if (turn.left(now()) === null) session.resumeAll();
+    },
+  };
   useLayoutEffect(() => {
     const back = rowToBringBack(turned, kept.selection.selected.get(), seen);
     if (back !== null) rowsOf(back)[0]?.scrollIntoView({ block: "nearest" });
@@ -447,7 +461,7 @@ export function FleetScreen({ app, session, kept, state, front, layout, now, tim
   }, [keys]);
 
   return (
-    <FleetList screen={screen} query={query} selected={selected} timeZone={timeZone} root={list}
+    <FleetList screen={screen} resume={resume} query={query} selected={selected} timeZone={timeZone} root={list}
       onQuery={(words) => kept.query.set(words)} onSort={(sort) => kept.sort.set(sort)} onToggleGroup={(host) => kept.toggleGroup(host)} settling={settling} onOpen={open} onFocusIn={focusTaken} />
   );
 }

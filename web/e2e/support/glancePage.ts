@@ -103,18 +103,18 @@ export async function ownList(context: BrowserContext, mine: string, chatsOf: re
 export const glanceOf = (page: Page): Locator => page.getByTestId("fleet-glance");
 
 // What a case stands in of a session on the page's read of the fleet, by the title hera serves it under: its
-// tool, its goal's state with or without a wait scheduled, null for no goal, and its title. A member left out is
-// hera's own.
-export interface StoodIn { tool?: string; goal?: string | null; waits?: boolean; title?: string }
+// tool, its status, its goal's state with or without a wait scheduled, null for no goal, since when the goal reads
+// so, one moment for all unless the case says another, and its title. A member left out is hera's own.
+export interface StoodIn { tool?: string; status?: string; goal?: string | null; since?: string; waits?: boolean; title?: string }
 
 // The stand-ins of a page, which a case changes while the page stands; and the id of each session hera served, by its own title.
 export interface Standing { of: Map<string, StoodIn>; ids: Map<string, string>; end: () => Promise<void> }
 
 // From now on each read of the fleet by `page` is hera's own answer with `of` stood in, as it holds at that
 // answer: a case changes the map, and the page's next read, every 30 s at the least, draws by it. With `still`,
-// the sessions of hera's first answer are those of every later one too, so that no line of the summary changes for
-// what a session of the fleet does meanwhile: for a case that holds where the lines stand over some seconds in
-// which a session answers a poll.
+// the sessions of hera's first answer are those of every later one too, each as of that later one's listing, so
+// that no line of the summary changes for what a session of the fleet does meanwhile, nor by growing old: for a
+// case that holds where the lines stand over some seconds in which a session answers a poll.
 export async function standIn(page: Page, of: Map<string, StoodIn> = new Map(), still: boolean = false): Promise<Standing> {
   const ids = new Map<string, string>();
   let first: unknown[] | null = null;
@@ -122,13 +122,14 @@ export async function standIn(page: Page, of: Map<string, StoodIn> = new Map(), 
     const fleet = objectOf(json);
     const served = Array.isArray(fleet["sessions"]) ? fleet["sessions"] as unknown[] : [];
     if (first === null) first = served;
+    const listed = new Map(served.map((one) => [objectOf(one)["id"], objectOf(one)["as_of"]]));
     return { ...fleet, sessions: (still ? first : served).map((one) => {
-      const session = objectOf(one), served = String(session["title"]), stood = of.get(served);
+      const own = objectOf(one), session: Record<string, unknown> = { ...own, as_of: listed.get(own["id"]) ?? own["as_of"] }, served = String(session["title"]), stood = of.get(served);
       ids.set(served, String(session["id"]));
-      if (stood === undefined) return one;
-      const goal = stood.goal === undefined ? {} : { goal: stood.goal === null ? null : { state: stood.goal, since: "2026-12-04T19:27:00.000Z",
+      if (stood === undefined) return session;
+      const goal = stood.goal === undefined ? {} : { goal: stood.goal === null ? null : { state: stood.goal, since: stood.since ?? "2026-12-04T19:27:00.000Z",
         wait: stood.waits === true ? { until: new Date(Date.now() + 2 * 3_600_000).toISOString(), next_check: null } : null } };
-      return { ...session, ...(stood.tool === undefined ? {} : { tool: stood.tool }), ...(stood.title === undefined ? {} : { title: stood.title }), ...goal };
+      return { ...session, ...(stood.tool === undefined ? {} : { tool: stood.tool }), ...(stood.status === undefined ? {} : { status: stood.status }), ...(stood.title === undefined ? {} : { title: stood.title }), ...goal };
     }) };
   });
   return { of, ids, end };
@@ -221,6 +222,35 @@ export function failNextSend(sessionId: string): void {
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   chmodSync(directory, 0o700);
   writeFileSync(join(directory, sessionId), "", { mode: 0o600 });
+}
+
+// From now on, at each frame that `page` draws: where every element that `parts` finds stands, a part that is not drawn among them, and whether
+// Resume all is drawn. The function that is given back ends it, and says how many frames there were, each different standing that was seen, and
+// what Resume all was, one word a change.
+export interface Frames { frames: number; stood: string[]; offered: boolean[] }
+export async function everyFrame(page: Page, parts: string): Promise<() => Promise<Frames>> {
+  await page.evaluate((selector) => {
+    const log: { frames: number; stood: string[]; offered: boolean[]; on: boolean } = { frames: 0, stood: [], offered: [], on: true };
+    Reflect.set(window, "__resumeAllFrames", log);
+    const look = (): void => {
+      if (!log.on) return;
+      log.frames += 1;
+      const now = [...document.querySelectorAll(selector)].map((el) => {
+        const box = el.getBoundingClientRect();
+        return (el.getAttribute("data-testid") ?? el.className) + " " + [box.left, box.top, box.width, box.height].map((n) => Math.round(n * 100) / 100).join(" ");
+      }).join("; ");
+      if (!log.stood.includes(now)) log.stood.push(now);
+      const button = document.querySelector('[data-testid="resume-all"]'), offered = button !== null && button.getClientRects().length > 0 && getComputedStyle(button).visibility === "visible";
+      if (log.offered.at(-1) !== offered) log.offered.push(offered);
+      requestAnimationFrame(look);
+    };
+    requestAnimationFrame(look);
+  }, parts);
+  return () => page.evaluate(() => {
+    const log = Reflect.get(window, "__resumeAllFrames") as Frames & { on: boolean };
+    log.on = false;
+    return { frames: log.frames, stood: log.stood, offered: log.offered };
+  });
 }
 
 // From before a press: what the line titled `title` says of it, each word once as it changes; whether the summary

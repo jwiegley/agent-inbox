@@ -16,8 +16,20 @@
 // its place take no press for GLANCE_STILL_MS, so that a line that moved
 // under his finger sends nothing; none is taken while a word of the line is
 // on its way; and a link whose word hera took takes none while the line
-// says so. And a press leaves the Inbox empty, so that the summary stands
-// for his next (`InboxSession.quickSay`).
+// says so, but where its goal has moved since. And a press leaves the Inbox
+// empty, so that the summary stands for his next (`InboxSession.quickSay`).
+//
+// At the end of its head stands Resume all (John's J266 of 2026-12-22: "One
+// press resumes every blocked or paused goal, on all hosts, except those
+// with a question waiting for you."), offered where a press would resume two
+// goals or more: one alone has its own link. The press is a press on the
+// Resume of each, in one instant, and each line says what came of its own as
+// it says it of a link's; nothing else says it. The button keeps its room
+// where it is not offered (side/ResumeAll.tsx), and takes no press for
+// GLANCE_STILL_MS from its coming, as the links of a line that has just come
+// take none: the summary comes into the place of the last row he answered.
+// What a line says of a press is the session's (side/quickSays.ts), so that
+// it says the same of one made in the Fleet's head or from the palette.
 //
 // Where it stands is the page's to say, and it is drawn once. In one column
 // he is left at the list, and it stands there under the line of an empty
@@ -31,12 +43,13 @@
 // the Fleet is shown (C2.4), so the summary stands as one for as long as it
 // is drawn: the snapshot is read at its coming and every 30 s after.
 import type { VNode } from "preact";
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useRef } from "preact/hooks";
 import type { InboxSession } from "../../core/app/session";
 import type { FleetShown } from "../../core/side/shown";
-import { glance, glanceHead, glanceSpoken, linkSpoken, whyText, GLANCE_LABEL, GLANCE_SAID_MS, GLANCE_SENDING, GLANCE_SENT, GLANCE_STILL_MS, GLANCE_WORD } from "../../core/stream/glance";
-import type { GlanceAct, GlanceLine } from "../../core/stream/glance";
+import { glanceHead, glanceOfFleet, glanceSpoken, linkSpoken, whyText, GLANCE_LABEL, GLANCE_STILL_MS, GLANCE_WORD } from "../../core/stream/glance";
+import type { Glance, GlanceAct, GlanceLine } from "../../core/stream/glance";
 import { signalOf } from "../cells";
+import { ResumeAll } from "../side/ResumeAll";
 
 const THE_FLEET: FleetShown = { type: "fleet" };
 
@@ -47,60 +60,72 @@ export interface FleetGlanceProps {
   timeZone: string;
 }
 
-// What a line says of the last press on one of its links, `kind`: on its way (`line` null, `done` false), taken (`done`), or hera's line; and when it was pressed.
-interface Said { kind: GlanceAct["kind"]; done: boolean; line: string | null; at: number }
-
 export function FleetGlance({ session, now, timeZone }: FleetGlanceProps): VNode | null {
-  const fleet = session.fleet;
-  const [said, setSaid] = useState<ReadonlyMap<string, Said>>(new Map());
+  const { fleet, says } = session;
   // Where each line stood at the last drawing, and since when: its place among the lines and its colour.
   const places = useRef(new Map<string, { index: number; colour: string; since: number }>());
+  // Since when the head has offered Resume all; null while it does not.
+  const offeredAt = useRef<number | null>(null);
   useEffect(() => {
     void fleet.show(THE_FLEET);
     return () => fleet.hide(THE_FLEET);
   }, [fleet]);
-  const snapshot = signalOf(fleet.state).value.snapshot;
+  void signalOf(fleet.state).value;
+  void signalOf(says.said).value;
   // The Why link's question is the device's setting (J200), read at each drawing: a change in Settings is the next press's text.
   const why = whyText(signalOf(session.settings).value);
-  if (snapshot === null) return null;
-  const nowMs = now();
-  const seen = glance(snapshot.sessions.flatMap((one) => fleet.fleetRow(one, nowMs, timeZone) ?? []), new Map(snapshot.sessions.map((one) => [one.id, one.tool])), why);
-  if (seen.lines.length === 0) return null;
+  const nowMs = now(), seen = glanceOfFleet(fleet, nowMs, timeZone, why);
+  if (seen === null || seen.lines.length === 0) return null;
   const stood = new Map<string, { index: number; colour: string; since: number }>();
   seen.lines.forEach((line, index) => {
     const was = places.current.get(line.id);
     stood.set(line.id, was !== undefined && was.index === index && was.colour === line.colour ? was : { index, colour: line.colour, since: nowMs });
   });
   places.current = stood;
-  const saidOf = (line: GlanceLine): string | null => {
-    const one = said.get(line.id);
-    if (one === undefined || nowMs - one.at > GLANCE_SAID_MS) return null;
-    return one.line ?? (one.done ? GLANCE_SENT : GLANCE_SENDING);
-  };
-  const press = (line: GlanceLine, act: GlanceAct): void => {
-    const at = now(), place = places.current.get(line.id), one = said.get(line.id);
-    if (place === undefined || at - place.since < GLANCE_STILL_MS) return;
-    if (one !== undefined && one.line === null && at - one.at <= GLANCE_SAID_MS && (!one.done || one.kind === act.kind)) return;
-    const put = (next: Said): void => setSaid((was) => new Map(was).set(line.id, next));
-    put({ kind: act.kind, done: false, line: null, at });
-    void session.quickSay(line.id, act.text, act.asCommand).then(
-      (refusal) => put({ kind: act.kind, done: refusal === null, line: refusal, at }),
-      () => put({ kind: act.kind, done: false, line: session.offlineLine(), at }),
-    );
-  };
+  const offered = session.resumable().length > 1;
+  offeredAt.current = offered ? offeredAt.current ?? nowMs : null;
+  const still = (since: number | null | undefined): boolean => since !== null && since !== undefined && now() - since >= GLANCE_STILL_MS;
+  return (
+    <GlanceDrawn seen={seen} offered={offered} wordOf={(id) => says.wordOf(id, nowMs)}
+      onPress={(line, act) => {
+        if (still(places.current.get(line.id)?.since) && says.takes(line, act, now())) void says.say(line, act);
+      }}
+      onResumeAll={() => {
+        if (still(offeredAt.current)) says.resumeEach(session.resumable());
+      }} />
+  );
+}
+
+export interface GlanceDrawnProps {
+  // The summary, as core made it.
+  seen: Glance;
+  // Whether its head offers Resume all.
+  offered: boolean;
+  // What the line of a session, by its id, says of the last press on it; null for nothing.
+  wordOf: (id: string) => string | null;
+  // A link of a line was pressed.
+  onPress: (line: GlanceLine, act: GlanceAct) => void;
+  onResumeAll: () => void;
+}
+
+// The summary, drawn of core's one value. A function of its props, which calls no hook.
+export function GlanceDrawn({ seen, offered, wordOf, onPress, onResumeAll }: GlanceDrawnProps): VNode {
   return (
     <section class="glance" data-testid="fleet-glance" aria-label={GLANCE_LABEL}>
-      <h2 class="glance-head label" data-testid="fleet-glance-head">{glanceHead(seen.counts)}</h2>
+      <div class="glance-top">
+        <h2 class="glance-head label" data-testid="fleet-glance-head">{glanceHead(seen.counts)}</h2>
+        <ResumeAll offered={offered} onPress={onResumeAll} />
+      </div>
       <ul class="glance-lines">
         {seen.lines.map((line) => {
-          const word = saidOf(line);
+          const word = wordOf(line.id);
           return (
             <li class="glance-line" key={line.id} data-colour={line.colour} data-old={line.old ? "" : undefined} data-testid="fleet-glance-line">
               <span class="glance-dot" aria-hidden="true" />
               <span class="glance-title">{line.title}</span>
               {line.acts.map((act) => (
                 <button type="button" class="glance-link" key={act.kind} data-testid="fleet-glance-link" data-act={act.kind} aria-label={linkSpoken(act, line.title)}
-                  title={act.says} onClick={() => press(line, act)}>
+                  title={act.says} onClick={() => onPress(line, act)}>
                   {act.label}
                 </button>
               ))}

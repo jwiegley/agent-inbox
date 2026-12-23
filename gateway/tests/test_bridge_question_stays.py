@@ -305,6 +305,71 @@ def test_a_question_read_whole_stays_open_whatever_its_broker_says_of_it_while_i
     assert stands(ctx) == OPEN
 
 
+@pytest.mark.parametrize("said", ["fail", "changed"])
+def test_a_question_keeps_its_place_in_his_list_through_one_round_in_which_its_broker_gives_no_word(tmp_path, said):
+    """The broker asks agent-deck about its session before it answers, for 2.5 s at the most, and says `changed`
+    where that took longer; the client may fail for a round too. Each took the question out of his list and gave
+    it back at the next round (three times in an hour on hera, 2026-12-23; CC-242). It leaves at the second round
+    in a row, and comes back at the first good one."""
+    ctx, record = made(tmp_path)
+    record.begun()
+    record.asked()
+    record.opened()
+    seen = []
+    for word in ("open", said, "open", said, said, said, "open", said):
+        record.said = word
+        round_(ctx)
+        item = get_item(ctx.db, ITEM)
+        seen.append((word, item["marks"]["needs_pane"] is None and all(one["enabled"] for one in item["options"])))
+    assert seen == [("open", True), (said, True), ("open", True), (said, True), (said, False), (said, False),
+                    ("open", True), (said, True)]
+
+
+def test_the_next_question_is_not_shown_by_the_words_of_the_one_before_while_its_broker_gives_no_word(tmp_path):
+    """What is kept of a broker's words is one opening's: the session's next question, whose broker fails at its
+    first try, is the terminal's until it answers."""
+    ctx, record = made(tmp_path)
+    record.begun()
+    record.asked()
+    record.opened()
+    assert round_(ctx).asked.direct is not None
+    record.add(result(CALL, "ask_user", "User answered: The lower tier"),
+               assistant(NEXT_ENTRY, NEXT, "ask_user", NEXT_QUESTION))
+    record.opened(NEXT_BOUND, NEXT_SPEC)
+    record.said = "fail"
+    following = native_id(SID, broker(NEXT_BOUND))
+    round_(ctx)
+    assert get_item(ctx.db, following)["marks"]["needs_pane"] == "Answer at the terminal"
+    record.said = "open"
+    round_(ctx)
+    item = get_item(ctx.db, following)
+    assert item["marks"]["needs_pane"] is None
+    assert [one["label"] for one in item["options"]] == ["The lower", "The upper"]
+
+
+def test_a_question_touched_at_its_terminal_and_left_there_comes_back_to_his_list(tmp_path):
+    """A key in the question's box makes it the terminal's alone for half a minute (pi-ask-user's TERMINAL_MS;
+    CC-241): the item is then answered at the terminal, which keeps it out of the page's list. Left alone, the
+    broker opens it again, and the same item takes a tap as before."""
+    ctx, record = made(tmp_path)
+    record.begun()
+    record.asked()
+    record.opened()
+
+    def seen():
+        round_(ctx)
+        item = get_item(ctx.db, ITEM)
+        return item["marks"]["needs_pane"], [one["enabled"] for one in item["options"]], stands(ctx)
+
+    free, taken = (None, [True, True], OPEN), ("Answer at the terminal", [False, False], OPEN)
+    assert seen() == free
+    record.said = "local"
+    assert [seen(), seen()] == [taken, taken]
+    record.said = "open"
+    assert [seen(), seen()] == [free, free]
+    assert stands(ctx, OWN) is None  # and never another item of the call
+
+
 async def pi_wardens_dialog(reader, session, reading):
     """A look at the pane as it shows pi-warden's own dialog of the held call (`wardenscreen._on_screen`), which
     stands there while the bridge's question of it does."""

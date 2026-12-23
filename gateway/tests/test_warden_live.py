@@ -15,8 +15,7 @@ screen, given through the signed API while the dialog stands, before the reader'
 gateway's own way would have agent-deck type it and press Enter, and Enter in this dialog takes Yes; agent-deck is
 stood in for here by a runner that types the text and Enter into the pane exactly so (`Gateway.deck`), so that a
 send which the gateway lets through does approve the held call, in the real dialog, and one that it refuses is seen
-to have typed nothing. Since CC-235 the gateway puts his words into Pi's own editor while the session works, by its
-own hand: into the dialog it types nothing after one look, and into a command that runs they go at once.
+to have typed nothing.
 
 It runs only where it is asked for: marked `hera`, and skipped unless AGENT_INBOX_WARDEN_LIVE is 1 and `pi`, tmux
 and pi-warden's extension are found: the build that the running system installs, asked of the system and never the
@@ -42,7 +41,6 @@ import pytest
 from agent_inbox.api.app import build_app
 from agent_inbox.engine import Engine
 from agent_inbox.executors import wardenbox
-from agent_inbox.executors.conductor import prompts_of
 from agent_inbox.executors.wardenbox import Box
 from agent_inbox.readers import pinative
 from agent_inbox.readers.pinative import PiNative
@@ -202,8 +200,6 @@ class Gateway:
         step = {"by": self.who, "ms": round((time.monotonic() - self.began) * 1000)}
         if argv[2] == "display-message":
             step.update(does="look", screen=None if result.text is None else result.text.split("\n")[:-1])
-        elif self.who == "chat" and argv[2] in ("set-buffer", "if-shell"):   # his words, into Pi's own editor
-            step.update(does="paste" if argv[2] == "set-buffer" else "enter")
         else:
             assert argv[2] == "send-keys" and argv[-1] in ("Down", "Up", "Enter"), argv   # and no other key, ever
             step.update(does="key", key=argv[-1])
@@ -405,23 +401,14 @@ def test_the_gateways_own_reader_and_executor_answer_a_real_pi_wardens_dialog_an
                  item, "1", before_tap=moved, settle=pane.gone)
     assert got["keys"] == ["Up", "Enter"] and got["victim_there"] is False, got
 
-    # 2. A command that still runs after its Yes: sent, and never recorded by this answer. A message of his from the
-    # chat screen goes into its work at once, by the gateway's own hand, and Pi takes it as the command ends (CC-235).
+    # 2. A command that still runs after its Yes: sent, and never recorded by this answer.
     pane, gateway = live("slow")
     reading, item = held(pane, gateway, SLOW)
     got = run_of(pane, gateway, "yes-slow", "Yes to a command that goes on running for six seconds", typed, reading,
                  item, "1")
     assert got["keys"] == ["Enter"] and (got["receipt"]["state"], got["receipt"]["code"]) == ("sent", "dialog_closed")
     assert got["victim_there"] is False
-    gateway.read()                                                   # the dialog is gone, and the call at work
-    said = gateway.chat("And tidy the index.")
-    assert (said["state"], said["line"]) == ("sent", "Queued; the session is working") and gateway.typed == [], said
-    assert [step["does"] for step in said["gateway"]] == ["look", "paste", "look", "enter", "look"]
     pane.wait(lambda: any("finished" in line for line in pane.screen()), "the scripted close", within=40)
-    time.sleep(1.5)
-    said = [json.loads(line).get("message") or {} for line in pane.lines()]
-    assert [one["role"] for one in said if one][-3:] == ["toolResult", "user", "assistant"]
-    assert prompts_of(pane.lines(), "pi", "And tidy the index.") == 1
 
     # 3. Two held calls of one message: the answer to the first sends no key to the second's dialog.
     pane, gateway = live("two")
@@ -504,18 +491,17 @@ def test_the_gateways_own_reader_and_executor_answer_a_real_pi_wardens_dialog_an
     chats = [gateway.chat("Go on, then.")]                           # before any round of the reader
     time.sleep(1.5)
     assert pane.victim.exists(), "a message typed into the dialog approved the held call"
-    del gateway.seen[:]
     first, none = gateway.read()
     assert first.state == "none" and first.waiting and none is None and gateway.seen == [], first
     chats.append(gateway.chat("And once more."))                     # in the reader's first round
     time.sleep(1.5)
     assert pane.victim.exists(), "a message typed into the dialog approved the held call"
     for said in chats:
-        assert (said["state"], said["line"], [step["does"] for step in said["gateway"]]) == (
-            "held_unsent", "Not sent: a menu or a draft is open in the session", ["look"]), said
+        assert (said["state"], said["line"], said["gateway"]) == (
+            "held_unsent", "Not sent: the session is working", []), said
     assert gateway.typed == [] and isinstance(pane.box(), Box) and pane.box().pointer == 1 and pane.results() == []
     runs.append(told(gateway, pane, "chat-into-dialog", "a message from the chat screen, through the signed API, "
-                     "while the dialog stands: once before the reader's first round and once in it; one look of "
+                     "while the dialog stands: once before the reader's first round and once in it; no command of "
                      "the gateway's, nothing typed, the dialog as it was", typed, first, None, [], unseen(caplog),
                      chats=chats, typed_by_agent_deck=list(gateway.typed)))
     pane.key("Down", "Enter")                                        # No, by the test's own hand

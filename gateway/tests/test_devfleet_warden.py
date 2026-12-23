@@ -3,7 +3,6 @@ session in which pi-warden holds a risky call, in its dialog or with no dialog, 
 development gateway's own reader of Pi sessions looks and its pane drawn as the real one was captured, so that the
 development gateway reads the held call itself, makes its item, and answers it as it answers a real session's. The
 session is no part of the fleet that `up` starts: it is there only between `hold` and `end`."""
-import asyncio
 import dataclasses
 import json
 import os
@@ -375,7 +374,7 @@ def test_the_development_gateway_answers_a_hold_by_one_message_that_agent_decks_
 
 def suggested_kinds(cfg):
     """What the record gained after the request, in order: each user's message by its text, each assistant's
-    message by its text, and the goal's continuation event as `resumed`."""
+    message by its text, the goal's continuation event as `resumed`, and an early `/goal-resume` as `early`."""
     out, after = [], False
     for one in entries(cfg):
         message = one.get("message") or {}
@@ -389,73 +388,46 @@ def suggested_kinds(cfg):
             out.append((message["role"], text))
         elif one.get("customType") == "pi-goal-event":
             out.append(("resumed", one["details"]["status"]))
+        elif one.get("customType") == wardenpanes.EARLY:
+            out.append(("early", None))
     return out
-
-
-def suggesting(cfg, tmp_path, monkeypatch):
-    """The fleet's session with its request, its pane at its prompt, the direct route paused as with no approved copy,
-    and the clock the wall's, by which the fixture writes its record: `(ctx, session)`."""
-    wardenfleet.hold(cfg, suggest=True)
-    ctx, session = gateway_over(cfg, tmp_path, monkeypatch)
-    ctx.clock.t = ctx.sources.now = time.time()
-    ctx.switches.pause_path("conductor", "router_drift", ctx.clock.now())
-    tick(ctx)
-    ctx.device = enrol(ctx)
-    return ctx, session
-
-
-def rounds(ctx, done):
-    """The gateway's rounds, a quarter of a second apart, the session listed anew at each, until `done`."""
-    from agent_inbox.executors import goalresume
-
-    async def go():
-        for _ in range(120):
-            await ctx.pinative.refresh_local()
-            ctx.clock.t = ctx.sources.now = time.time()
-            await ctx.engine.tick()
-            await asyncio.gather(*list(goalresume._TASKS.values()))
-            if done():
-                return
-            await asyncio.sleep(0.25)
-        raise AssertionError("not within thirty seconds")
-    run(go())
-
-
-def test_his_words_go_into_the_fleets_session_at_work_and_wait_there_for_the_turns_end(fleet_up, tmp_path, monkeypatch):
-    """A real tmux and a program that reads its keys, the gateway's own commands between them (CC-235)."""
-    cfg = fleet_up
-    ctx, session = suggesting(cfg, tmp_path, monkeypatch)
-    send = lambda text: run(conductor.send(ctx, session, text, chat_id=f"chat:{session.id}", op="message"))
-    assert send("Clean it, please.")["state"] == "sent"             # at rest: by agent-deck's stand-in, and its turn
-    ctx.catalog.listed[session.id] = dataclasses.replace(session, status="running")
-    words = "Then tidy its index,\nand say \"done\"."
-    assert send(words)["code"] == "queued"
-    assert suggested_kinds(cfg) == [("user", "Clean it, please.")]
-    states = lambda: [row["state"] for row in ctx.db.execute("SELECT state FROM conductor_sends ORDER BY rowid")]
-    rounds(ctx, lambda: states() == ["replied"] * 2)
-    assert suggested_kinds(cfg) == [("user", "Clean it, please."), ("assistant", wardenpanes.TURN_DONE),
-                                    ("user", words), ("assistant", wardenpanes.TURN_DONE)]
 
 
 def test_the_development_gateway_sends_the_reply_and_then_goal_resume_after_its_turn(fleet_up, tmp_path,
                                                                                     monkeypatch):
+    import asyncio
     from agent_inbox.executors import goalresume
     from agent_inbox.shape.suggestedask import is_suggested
     from agent_inbox.suggested import Suggested
     monkeypatch.setattr(goalresume, "EVERY_S", 0.2)
     monkeypatch.setattr(goalresume, "SETTLE_S", 1.0)  # the fixture's turn ends by the wall clock: a second will do
     cfg = fleet_up
-    ctx, session = suggesting(cfg, tmp_path, monkeypatch)
+    wardenfleet.hold(cfg, suggest=True)
     assert row_of(cfg)["status"] == "waiting"
+    ctx, session = gateway_over(cfg, tmp_path, monkeypatch)
+    ctx.clock.t = ctx.sources.now = time.time()  # the fixture's record is written by the wall clock
+    ctx.switches.pause_path("conductor", "router_drift", ctx.clock.now())   # as with no approved copy: the own way
+    tick(ctx)
     asked = ctx.pinative.readings()[session.id][0].asked
     assert isinstance(asked, Suggested) and asked.replies == (wardenpanes.SUGGESTED,)
     item = get_item(ctx.db, native_id(session.id, asked.call_id))
     assert is_suggested(item) and [one["label"] for one in item["options"]] == [
         "Send: " + wardenpanes.SUGGESTED, "Stay blocked"]
+    ctx.device = enrol(ctx)
     status, _ = answer(ctx, item, "1")
     assert status == 202 and receipt(ctx)["state"] == "recorded", receipt(ctx)
     assert suggested_kinds(cfg)[:1] == [("user", wardenpanes.SUGGESTED)]
-    rounds(ctx, lambda: ("resumed", "active") in suggested_kinds(cfg))
+
+    async def rounds():
+        for _ in range(60):  # the reply's turn runs TURN_S; each round reads the record and tries what waits
+            await ctx.pinative.refresh_local()
+            ctx.clock.t = ctx.sources.now = time.time()
+            await ctx.engine.tick()
+            await asyncio.gather(*list(goalresume._TASKS.values()))
+            if ("resumed", "active") in suggested_kinds(cfg):
+                return
+            await asyncio.sleep(0.25)
+    run(rounds())
     assert suggested_kinds(cfg) == [("user", wardenpanes.SUGGESTED), ("assistant", wardenpanes.TURN_DONE),
                                     ("resumed", "active")]
     assert get_item(ctx.db, item["id"])["reason"]["text"].startswith("Answered 1")  # success says nothing more

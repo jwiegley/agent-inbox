@@ -77,9 +77,7 @@ describe("the fleet at a glance (J158)", () => {
     expect(glance([blocked], tools, whyText({ why_question: null })).lines[0]?.acts[1]?.text).toBe(WHY_TEXT);
     // The summary reads it of the device's settings at each drawing, so that a change in Settings is the next press's text.
     const screen = readText("src/ui/stream/FleetGlance.tsx");
-    expect(screen).toContain("  const why = whyText(signalOf(session.settings).value);");
-    expect(screen).toContain("new Map(snapshot.sessions.map((one) => [one.id, one.tool])), why);");
-    expect(screen.indexOf("const why = whyText(")).toBeLessThan(screen.indexOf("if (snapshot === null) return null;"));
+    expect(screen).toContain("  const why = whyText(signalOf(session.settings).value);\n  const nowMs = now(), seen = glanceOfFleet(fleet, nowMs, timeZone, why);\n  if (seen === null");
   });
 
   // Seen in a browser on 2026-12-09, on the first form: the line's word of a press stood between the links and the line's own word, a title cut
@@ -181,7 +179,7 @@ describe("the fleet at a glance (J158)", () => {
     expect(screen).toContain('const THE_FLEET: FleetShown = { type: "fleet" };');
     expect(screen).toContain("  useEffect(() => {\n    void fleet.show(THE_FLEET);\n    return () => fleet.hide(THE_FLEET);\n  }, [fleet]);");
     // The effect stands before the drawing that draws nothing: a summary with no snapshot yet is the one that must ask for it.
-    expect(screen.indexOf("fleet.show(THE_FLEET)")).toBeLessThan(screen.indexOf("if (snapshot === null) return null;"));
+    expect(screen.indexOf("fleet.show(THE_FLEET)")).toBeLessThan(screen.indexOf("if (seen === null || seen.lines.length === 0) return null;"));
     // And it asks for no row's lines: those are the Fleet's own list's.
     expect(screen).not.toContain("rowsShown");
   });

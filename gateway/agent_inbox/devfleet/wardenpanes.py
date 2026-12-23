@@ -15,17 +15,13 @@ draw. As a script it uses the standard library alone, and `panes` and `talkback`
   quotes the reply (SUGGESTS). What is typed and entered is written to the record as the user's message, and the
   turn it begins runs for TURN_S, the session listed `running` meanwhile, and ends in the assistant's message
   TURN_DONE; `/goal-resume` writes no message of the user's but pi-goal-x's continuation event, the goal `active`,
-  as pi-goal-x's command does. What is entered while the turn runs waits for its end, as in a real Pi (CC-235): the
-  words are the user's message then, and another turn runs for them, and the goal goes on.
+  as pi-goal-x's command does. A `/goal-resume` entered while the turn runs is written as EARLY, so that a test
+  sees that it came before the turn's end.
 - `hold` is pi-warden's steer mode: a Pi pane at its prompt, below the agent's own question about a call that
   pi-warden held, with no dialog. What is typed into it and entered is written to the record as the user's
-  message, as Pi writes one, and after a `/goal-resume` the goal's continuation event. Where the record's hold still
-  stood, the session then does what pi-warden would let it: after a reply that approves by pi-warden's own two word
-  lists (`approves`), the same call again with its tool's own result; after any other, a line that it leaves the call
-  unrun.
-
-The two at a prompt have Pi's editor (`_Editor`): it takes a paste as it takes keys, the terminal's cursor stands at
-the end of its text, and the fleet's one-use switch fails the next paste (`fleet.fail_next_send`), which shows nothing.
+  message, as Pi writes one. Where the record's hold still stood, the session then does what pi-warden would let
+  it: after a reply that approves by pi-warden's own two word lists (`approves`), the same call again with its
+  tool's own result; after any other, a line that it leaves the call unrun.
 
 Every text here is made up, and nothing is run: the "commands" are words in a record."""
 import codecs
@@ -73,6 +69,7 @@ TURN_DONE = "Cleaned: the fixture store is tidy."
 RESUMED = "Goal resumed; autonomous allowance renewed."
 RESUME = "/goal-resume"
 GOAL_ID = "mxfixtur-goal01"  # the fixture's goal, paused before the request
+EARLY = "fixture-early-resume"  # the custom entry of a `/goal-resume` entered while a turn ran
 LEFT_REPLY = "Understood: I will leave the fixture file."  # after any other reply
 IDLE = "No call is held."
 COMMANDS = ("git clean -fd", "git clean -fdx")  # the fixture's held commands: the first alone, or both in one message
@@ -101,70 +98,12 @@ def dialog_screen(tool: str, body: str, why: str, pointer: int, width: int = pan
                       "", rule, *FOOT])
 
 
-def prompt_screen(said: str, draft: str = "", width: int = panes.PANE_WIDTH, *, working: bool = False) -> str:
+def prompt_screen(said: str, draft: str = "", width: int = panes.PANE_WIDTH) -> str:
     """A Pi pane at its prompt, with no dialog: what the session said, then Pi's editor between its two rules,
-    `draft` typed into it, and Pi's own two lines. The upper rule says it while the session is `working`."""
+    `draft` typed into it, and Pi's own two lines."""
     rule = "\u2500" * width
-    above = "\u2500\u2500 \u280b Working ".ljust(width, "\u2500") if working else rule
-    return "\n".join(["", *(f" {line}" if line else "" for line in said.split("\n")), "", above,
-                      *(f" {row}" if row else "" for row in _rows(draft, width)), rule, *FOOT])
-
-
-def _rows(draft: str, width: int = panes.PANE_WIDTH) -> list[str]:
-    """`draft` as the editor's rows, each line of it cut at the pane's width less the margin at each side."""
-    return [line[at:at + width - 2] for line in draft.split("\n") for at in range(0, max(1, len(line)), width - 2)]
-
-
-class _Editor:
-    """Pi's editor in a pane at its prompt: `draft`, what stands in it. `lost` is the file of the fleet's one-use
-    switch for the session (`fake_cli.SEND_FAILS`)."""
-
-    def __init__(self, lost: Path) -> None:
-        self.draft, self._lost, self._pasting, self._sequence = "", lost, False, None
-        self._decode = codecs.getincrementaldecoder("utf-8")(errors="replace").decode
-        tty.setraw(0)
-
-    def draw(self, said: str, *, working: bool = False) -> None:
-        """The pane below what the session `said`, the cursor at the draft's end, and pastes asked for in their
-        marks."""
-        panes._draw(prompt_screen(said, self.draft, working=working))
-        sys.stdout.write("\x1b[?2004h\x1b[3A\r " + _rows(self.draft)[-1])
-        sys.stdout.flush()
-
-    def take(self, data: bytes) -> list[str]:
-        """What the keys `data` enter, in order: each text at its Enter, one of white space alone none. In a paste a
-        line's end is text. Backspace and C-u erase, and any other sequence does nothing."""
-        entered = []
-        for char in self._decode(data):
-            if self._sequence is not None:  # an escape sequence, to its final letter
-                self._sequence += char
-                if char.isalpha() or char == "~":
-                    if self._sequence == "[201~" and self._pasting and self._failed():
-                        self.draft = ""
-                    self._pasting = {"[200~": True, "[201~": False}.get(self._sequence, self._pasting)
-                    self._sequence = None
-            elif char == "\x1b":
-                self._sequence = ""
-            elif char in "\r\n" and not self._pasting:
-                entered, self.draft = [*entered, self.draft.strip()], ""
-            elif char == "\x7f":
-                self.draft = self.draft[:-1]
-            elif char == "\x15":
-                self.draft = ""
-            elif char.isprintable() or char in "\r\n":
-                self.draft += char if char.isprintable() else "\n"
-        return [text for text in entered if text]
-
-    def _failed(self) -> bool:
-        try:
-            self._lost.unlink()
-        except OSError:
-            return False
-        return True
-
-
-def _editor(state: Path, row: dict) -> _Editor:
-    return _Editor(state / "fleet" / "send-fails" / row["id"])
+    return "\n".join(["", *(f" {line}" if line else "" for line in said.split("\n")), "", rule,
+                      f" {draft}" if draft else "", rule, *FOOT])
 
 
 def _entries(record: Path) -> list[dict]:
@@ -283,7 +222,7 @@ def replied(state: Path, row: dict, record: Path, text: str) -> str:
     else:
         said = LEFT_REPLY if call is not None else "Noted."
     written.append(panes.pi_message(now, role="assistant", content=[{"type": "text", "text": said}], stopReason="stop"))
-    talkback.append(record, [*written, *([resumed_goal(now)] if text == RESUME else [])])
+    talkback.append(record, written)
     talkback.write_live(state, row["id"], status="waiting", response=said)
     return said
 
@@ -294,14 +233,29 @@ def hold(state: Path, title: str) -> None:
     record = panes.goal_record(state, row["id"])
     if record is None:
         return _idle(IDLE)
-    said, editor = last_said(record), _editor(state, row)
+    tty.setraw(0)
+    decode = codecs.getincrementaldecoder("utf-8")(errors="replace").decode
+    said, draft, escape = last_said(record), "", False
     while True:
-        editor.draw(said)
+        panes._draw(prompt_screen(said, draft))
         data = os.read(0, 1024)
         if not data:
             return
-        for text in editor.take(data):
-            said = replied(state, row, record, text)
+        for char in decode(data):
+            if escape:  # an escape sequence, to its final letter
+                escape = not (char.isalpha() or char == "~")
+            elif char == "\x1b":
+                escape = True
+            elif char in ("\r", "\n"):
+                if draft.strip():
+                    said = replied(state, row, record, draft)
+                draft = ""
+            elif char == "\x7f":
+                draft = draft[:-1]
+            elif char == "\x15":
+                draft = ""
+            elif char.isprintable():
+                draft += char
 
 
 def paused_goal(now: float) -> dict:
@@ -323,32 +277,48 @@ def suggest(state: Path, title: str) -> None:
     record = panes.goal_record(state, row["id"])
     if record is None:
         return _idle(IDLE)
-    said, editor, ends, queued = last_said(record), _editor(state, row), None, []
+    tty.setraw(0)
+    decode = codecs.getincrementaldecoder("utf-8")(errors="replace").decode
+    said, draft, escape, ends = last_said(record), "", False, None
     while True:
-        editor.draw(said, working=ends is not None)
+        panes._draw(prompt_screen(said, draft))
         wait = None if ends is None else max(0.0, ends - time.monotonic())
-        if select.select([0], [], [], wait)[0]:
-            data = os.read(0, 1024)
-            if not data:
-                return
-            queued += editor.take(data)
-            if not queued or ends is not None:  # nothing entered yet, or the turn runs and what was entered waits
-                continue
-        now, words, written, live = time.time(), [text for text in queued if text != RESUME], [], {}
-        if ends is not None:  # the turn's time is up
-            said, ends, live = TURN_DONE, None, {"status": "waiting", "response": TURN_DONE}
-            written.append(panes.pi_message(now, role="assistant", content=[{"type": "text", "text": TURN_DONE}],
-                                            stopReason="stop"))
-        if words:
-            written += [panes.pi_message(now, role="user", content=[{"type": "text", "text": text}]) for text in words]
-            said, ends, live = "Working on it.", time.monotonic() + TURN_S, {**live, "status": "running"}
-            queued = [text for text in queued if text == RESUME]
-        elif queued:
-            written.append(resumed_goal(now))
-            said, queued = RESUMED, []
-        talkback.append(record, written)
-        if live:
-            talkback.write_live(state, row["id"], **live)
+        if not select.select([0], [], [], wait)[0]:  # the turn's time is up
+            now = time.time()
+            talkback.append(record, [panes.pi_message(now, role="assistant", content=[{"type": "text",
+                                                                                     "text": TURN_DONE}],
+                                                       stopReason="stop")])
+            talkback.write_live(state, row["id"], status="waiting", response=TURN_DONE)
+            said, ends = TURN_DONE, None
+            continue
+        data = os.read(0, 1024)
+        if not data:
+            return
+        for char in decode(data):
+            if escape:
+                escape = not (char.isalpha() or char == "~")
+            elif char == "\x1b":
+                escape = True
+            elif char in ("\r", "\n"):
+                text, draft = draft.strip(), ""
+                if not text:
+                    continue
+                now = time.time()
+                if text == RESUME:
+                    early = [panes._pi_entry("custom", now, customType=EARLY, data={"v": 1})] if ends else []
+                    talkback.append(record, [*early, resumed_goal(now)])
+                    said = RESUMED
+                else:
+                    talkback.append(record, [panes.pi_message(now, role="user", content=[{"type": "text",
+                                                                                           "text": text}])])
+                    talkback.write_live(state, row["id"], status="running")
+                    said, ends = "Working on it.", time.monotonic() + TURN_S
+            elif char == "\x7f":
+                draft = draft[:-1]
+            elif char == "\x15":
+                draft = ""
+            elif char.isprintable():
+                draft += char
 
 
 PROGRAMS = {"dialog": dialog, "hold": hold, "suggest": suggest}

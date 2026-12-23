@@ -3,6 +3,7 @@
 // of his words. Every word is made up.
 import { describe, expect, it } from "vitest";
 import { answerBar } from "../../../src/core/item/answerBar";
+import { replyRefusalOn } from "../../../src/core/item/replyText";
 import { customReply, isSuggestedPoll, SUGGESTED } from "../../../src/core/item/suggested";
 import { NO_MARKS } from "../../../src/core/stream/local";
 import type { Item } from "../../../src/core/wire/item";
@@ -52,5 +53,16 @@ describe("the poll of suggested replies", () => {
     const hold = poll({ native: { ...poll().native, tool_use_id: "pi-warden-hold:c1" } });
     expect(customReply(hold)).toBe(false);
     expect([options(hold).custom, options(hold).reply]).toEqual([undefined, { title: "Reply", enabled: true }]);
+  });
+
+  // The gateway sends them as a chat's message since CC-234's third round (`sanitize.outbound`): at most 4,000 characters, line breaks kept.
+  it("hisOwnWordsOnItAreJudgedAsTheChatsComposerJudgesAMessageAndEveryOtherReplyAsOneLine", () => {
+    const words = "Approve it, but:\n\n- only on the fixture store\t(both halves)", ONE_LINE = "One line only: no line break or tab.";
+    for (const fits of [words, "x".repeat(4000), "\u{1F642}".repeat(4000), "  Approve it. ", "/goal-resume"]) expect(replyRefusalOn(poll(), fits), fits.slice(0, 20)).toBeNull();
+    expect([replyRefusalOn(poll(), "x".repeat(4001)), replyRefusalOn(poll(), " \n\t "), replyRefusalOn(poll(), "")]).toEqual(["Too long: at most 4000 characters.", "Nothing to send.", "Nothing to send."]);
+    // A held call's Reply goes by the same via, and an ordinary question's by the router: one line each, by its own limit.
+    const hold = poll({ native: { ...poll().native, tool_use_id: "pi-warden-hold:c1" } });
+    expect([replyRefusalOn(hold, words), replyRefusalOn(hold, "x".repeat(501))]).toEqual([ONE_LINE, "Too long: at most 500 characters."]);
+    expect([replyRefusalOn(item("c17-poll-r6"), words), replyRefusalOn(item("c17-poll-r6"), "x".repeat(2001))]).toEqual([ONE_LINE, "Too long: at most 2000 characters."]);
   });
 });

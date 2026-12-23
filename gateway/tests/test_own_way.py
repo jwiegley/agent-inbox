@@ -16,7 +16,6 @@ from agent_inbox.readers.catalog import HostState
 from agent_inbox.readers.pinative import NONE, Reading
 from agent_inbox.readers.run import RunResult, TextResult
 from tests.helpers import REQUIRED_KEYS, client_for, make_ctx, run
-from tests.pipanes import PiEditor
 from tests.test_claudenative import CLAUDE_ID, asst, prompt, text as said_block
 from tests.test_claudenative import write as write_transcript
 from tests.test_conductor_route import (NOW, OUTPUT, SENT, SID, STEWARD_CHAT, chat_message, launched, messages,
@@ -315,15 +314,17 @@ def test_the_same_words_sent_before_confirm_nothing(tmp_path):
     kept = lambda *more: record(again, *more)
     kept()
     typing(ctx, kept, UNVERIFIED)                                    # one prompt of these words before, and one after
-    ctx.run_text = PiEditor().local                                  # cut off there, and at rest by its editor
     assert run(send(ctx, session, "Go on, then.", chat_id=f"chat:{PI_SID}", op="message"))["state"] == "uncertain"
     typing(ctx, kept, UNVERIFIED, again)                             # and one more: this send's
-    ctx.run_text = PiEditor().local
     assert run(send(ctx, session, "Go on, then.", chat_id=f"chat:{PI_SID}", op="message"))["state"] == "sent"
 
 
-def test_a_pi_session_at_its_own_question_takes_no_send(tmp_path):   # (one at work: tests/test_into_work.py)
-    ctx, session, record = pi_ctx(tmp_path)
+def test_a_pi_session_at_work_takes_no_send_and_one_at_its_own_question_takes_none(tmp_path):
+    ctx, session, record = pi_ctx(tmp_path, status="running")
+    typing(ctx, record, UNVERIFIED)
+    got = run(send(ctx, session, "Go on, then.", chat_id=f"chat:{PI_SID}", op="message"))
+    assert (got["state"], got["code"]) == ("refused", "working") and ctx.calls == []
+    ctx, session, record = pi_ctx(tmp_path / "asking")
     ctx.pinative.now = {PI_SID: (Reading("pending", pinative.Asked("c", None, "Which?", None, ())), float(NOW))}
     typing(ctx, record, UNVERIFIED)
     got = run(send(ctx, session, "Go on, then.", chat_id=f"chat:{PI_SID}", op="message"))
@@ -348,15 +349,14 @@ def test_a_session_of_a_tool_with_no_record_keeps_agent_decks_own_answer(tmp_pat
     assert got["state"] == "uncertain" and "--require-input-prompt" in sends(ctx)[0][0]
 
 
-def test_the_prompts_of_a_record_are_counted_by_their_words():
+def test_the_prompts_of_a_record_are_counted_by_their_exact_words():
     pi = [json.dumps(one) for one in (
         header(), entry({"role": "user", "content": "Go on."}), entry({"role": "user", "content": " Go on.\n"}),
         entry({"role": "user", "content": [{"type": "text", "text": "Go "}, {"type": "text", "text": "on."}]}),
         entry({"role": "user", "content": "Go on. And more."}), entry({"role": "assistant", "content": "Go on."}),
         entry({"role": "toolResult", "content": "Go on."}), {"type": "custom", "message": {"role": "user",
                                                                                          "content": "Go on."}})]
-    assert prompts_of([*pi, "not json", "[]", '"text"'], "pi", "Go on.") == 4  # a Pi session's by their beginning
-    assert prompts_of(pi, "pi", "Go on. And") == 1 and prompts_of(pi, "pi", "on.") == 0
+    assert prompts_of([*pi, "not json", "[]", '"text"'], "pi", "Go on.") == 3
     claude = [json.dumps(one) for one in (
         prompt("Go on."), prompt("Go on. "), prompt("Go on.", isSidechain=True), prompt("Stop."),
         asst(said_block("Go on.")), {"type": "last-prompt", "lastPrompt": "Go on."})]

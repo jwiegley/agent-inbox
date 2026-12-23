@@ -17,7 +17,7 @@ import { digestOfItem } from "../../../src/core/digest";
 import { AnswerFlow } from "../../../src/core/item/answerFlow";
 import type { FlowDeps, FlowResult } from "../../../src/core/item/answerFlow";
 import type { Shown } from "../../../src/core/item/copies";
-import { ConditionSheet, KeptLetters, TextSheet, withoutLoneSurrogates } from "../../../src/core/item/sheets";
+import { ConditionSheet, KeptLetters, TextSheet, formWords, withoutLoneSurrogates } from "../../../src/core/item/sheets";
 import { GatewayClient } from "../../../src/core/net/client";
 import { STORES, openDb, requested } from "../../../src/core/store/db";
 import { DraftStore, conditionKey } from "../../../src/core/store/drafts";
@@ -99,6 +99,31 @@ describe("the sheets: the plan's own cases", () => {
     await sheet.send();
     expect(sheet.state.get().closed).toBe("sent");
     expect(new TextSheet(flow, "reply", () => version).state.get().text).toBe("");       // the draft left the sheet at the 202
+  });
+
+  // His own words on a poll of suggested replies (`Submit custom response`; CC-234, CC-239) go into the session as a chat's message: the sheet takes
+  // several lines and says its limit, and what he typed goes whole. On a held call, whose Reply goes the same way, it takes one line as before.
+  it("theWordsOfASuggestedRepliesPollGoWholeOnSeveralLinesAndAHoldsStayOne", async () => {
+    const words = "Approve it, but:\n- only the fixture store", via = { enabled: true, via: "native-text", reason: null }, base = item("c17-poll-r6");
+    const asked = (call: string): Shown<Item> => show({ ...base, escapes: { ...base.escapes, reply: via }, native: { ...base.native, tool_use_id: call } });
+    f.on("POST", REPLY, (request) => ({ status: 202, json: replyAccepted(request) }));
+    const hold = new TextSheet(flow, "reply", () => asked("pi-warden-hold:c1"));
+    hold.type(words);
+    await hold.send();
+    expect([hold.hint, hold.state.get().line, f.requests.length]).toEqual(["One line, at most 500 characters", ONE_LINE, 0]);
+    hold.type("");
+    const poll = asked("suggested-reply:m1"), sheet = new TextSheet(flow, "reply", () => poll);
+    expect(sheet.hint).toBe("At most 4,000 characters");
+    sheet.type("x".repeat(4001));
+    await sheet.send();
+    expect([sheet.state.get().line, f.requests.length]).toEqual(["Too long: at most 4000 characters.", 0]);
+    // The line stands while what he types is still too long, and goes with the first text that can go, before any Send.
+    sheet.type("x".repeat(4002));
+    expect(sheet.state.get().line).toBe("Too long: at most 4000 characters.");
+    sheet.type(words);
+    expect(sheet.state.get().line).toBeNull();
+    await sheet.send();
+    expect([sheet.state.get().closed, f.requests.length, sentBody(0)["text"]]).toEqual(["sent", 1, words]);
   });
 
   // Review Focus 1.
@@ -272,6 +297,12 @@ describe("the sheets: this client's own cases", () => {
     sheet.type("first\nsecond");
     await sheet.send();
     expect([sheet.state.get().line, sheet.state.get().text]).toEqual([ONE_LINE, "first\nsecond"]);
+    // So is the field of a form's question that the screen asks itself (`formWords`), whatever the Reply of the version is.
+    const forms = formWords(() => version, "", () => "Too long: at most 500 characters.");
+    forms.type("x".repeat(501));
+    await forms.send();
+    forms.type("x".repeat(502));
+    expect([forms.hint, forms.state.get().line]).toEqual(["One line, at most 500 characters", "Too long: at most 500 characters."]);
   });
 
   it("aLineStaysOnlyWhileTheTextStillEarnsIt", async () => {

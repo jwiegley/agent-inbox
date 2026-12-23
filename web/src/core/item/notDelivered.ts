@@ -40,6 +40,12 @@ function wereWords(answer: Answer): boolean {
   return answer.path === "text" || answer.text !== null;
 }
 
+// The reasons an item closes for (C1.5) under which an answer of his that hera dropped from its hold is one that did not go: its question is gone,
+// was superseded, or its session ended (the gateway's notify/policy.py, DROPPED_WITH; CC-237). Where he answered the question at the terminal, or
+// another answer settled it, nothing of his is lost with the dropped one (J261). The strip says such an answer (answerFlow.ts), and a notification
+// that the page raised of its item stays (notifyHere.ts).
+export const DROPPED_WITH: ReadonlySet<string> = new Set(["question_gone", "superseded", "session_ended"]);
+
 // What `item` says of an answer of his that was not delivered, where it is a question that came back: a poll or
 // a yes/no that is open and in the stream, whose answer's receipt is `undelivered` with a line. Null for every
 // other item: one whose answer is still tried or was delivered, one that has left the stream, and a notice.

@@ -1078,19 +1078,19 @@ def test_a_message_whose_chat_is_gone_when_its_hold_falls_due_is_dropped_not_sen
 # the device's own hold, never the pane; and a chat done for now and parked on a turn of John's is unparked when that
 # turn settles with no reply to come.
 
-def test_a_done_or_a_message_refused_while_a_done_is_pending_names_the_devices_own_hold(tmp_path):
+def test_a_done_refused_while_a_done_is_pending_names_the_devices_own_hold(tmp_path):
+    # A message from the device that placed it is refused no more (CC-242), and one from another names it too:
+    # `test_chat_park`'s two cases of a chat that he is just putting away.
     ctx, d = setup(tmp_path)
     async def go():
         async with client_for(build_app(ctx)) as c:
             assert (await done(c, d, hold_ms=5000)).status == 202
             first = await done(c, d)
-            second = await message(c, d)
-            return (first.status, await first.json()), (second.status, await second.json())
-    (status, got), (message_status, message_got) = run(go())
+            return first.status, await first.json()
+    status, got = run(go())
     assert (status, got["error"]["code"], got["error"]["reason"]) == (
         409, "already_answered", "Already answered on iPhone.")
     assert got["winner"] == {"by": "app", "device_id": d, "via": None, "choice": None, "at": ts(NOW)}
-    assert (message_status, message_got["winner"]["by"], message_got["winner"]["device_id"]) == (409, "app", d)
 
 @pytest.mark.parametrize("end", ["refused", "undo"])
 def test_a_turn_that_ends_with_no_reply_to_come_unparks_the_chat_done_for_now(tmp_path, end):
