@@ -116,7 +116,7 @@ test("theRowOfAQuestionThatOnlyHisWordsAnswerSaysSoAndItsReplyOpensTheItemWithTh
   // What the row offers, the list settled: Reply first, and nothing of it disabled.
   await waitedOut(page, LIST_SETTLE_MS);
   await expect(row.locator('button[data-settling="true"]')).toHaveCount(0);
-  expect(await controlsOf(row), "the row's controls").toEqual([["row-open", null, false], ["row-action", "reply", false], ["row-action", "read", false], ["row-more", null, false]]);
+  expect(await controlsOf(row), "the row's controls").toEqual([["row-open", null, false], ["row-action", "reply", false], ["row-action", "read", false], ["row-action", "flag", false], ["row-more", null, false]]);
   await expect(rowButton(row, "reply")).toHaveText("Reply");
   if (phone) await row.dispatchEvent("contextmenu");
   else {
@@ -125,7 +125,7 @@ test("theRowOfAQuestionThatOnlyHisWordsAnswerSaysSoAndItsReplyOpensTheItemWithTh
   }
   const menu = page.getByTestId("row-menu");
   await expect(menu).toBeVisible();
-  expect((await controlsOf(menu)).map(([, action, off]) => [action, off]), "the menu's entries").toEqual([["reply", false], ["open", false], ["read", false], ["pane", false], ["noise", false],
+  expect((await controlsOf(menu)).map(([, action, off]) => [action, off]), "the menu's entries").toEqual([["reply", false], ["open", false], ["read", false], ["flag", false], ["pane", false], ["noise", false],
     ["copy", false]]);
   await page.keyboard.press("Escape");
   await expect(menu).toHaveCount(0);
@@ -291,7 +291,7 @@ test("itsScreenHasTheFieldWhereTheOptionsWouldStandAndSaysItsCountNearTheLimit",
   await item.getByTestId("item-menu").click();
   await expect(page.getByTestId("menu-copy")).toBeVisible();
   expect(await page.locator('[data-testid^="menu-"]').evaluateAll((all) => all.map((one) => [one.getAttribute("data-testid"), (one as HTMLButtonElement).disabled])), "the menu's entries")
-    .toEqual([["menu-read", false], ["menu-noise", false], ["menu-copy", false], ["menu-chat", false]]);
+    .toEqual([["menu-read", false], ["menu-flag", false], ["menu-noise", false], ["menu-copy", false], ["menu-chat", false]]);
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("menu-copy")).toHaveCount(0);
 

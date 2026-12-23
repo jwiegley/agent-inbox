@@ -173,6 +173,11 @@ describe("where he sees it (J272)", () => {
     // The picture is the eye's: the row's one control is named by core, whose words say it (`fleetRowSpoken`).
     const mark = byTestId([drawn(ROW)], "session-flag");
     expect([mark.tag, mark.props["aria-hidden"], textOf(mark)]).toEqual(["span", "true", MARK]);
+    // The sheet: a session's line keeps the mark's room at its end always, and the mark gives all of its own back, so that a full line, a long name with
+    // its goal's mark on a phone, moves nothing for it (the browser's measure is e2e/flag.spec.ts).
+    const sheet = readText("src/styles/side.css"), room = "var(--s-7) + var(--s-3)";
+    expect(sheet).toContain(".fleet-table tr[data-session] .fleet-name {\n  padding-inline-end: calc(" + room + ");\n}");
+    expect(sheet).toMatch(/\.fleet-name > \.fleet-flag \{\n {2}flex: none;\n {2}width: var\(--s-7\);\n {2}margin-inline-end: calc\(-1 \* \(var\(--s-7\) \+ var\(--s-3\)\)\);\n/);
   });
 
   it("inTheSummaryItEndsTheLineAndIsSaidThere", () => {
