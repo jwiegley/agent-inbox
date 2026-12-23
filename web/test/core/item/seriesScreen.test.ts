@@ -25,7 +25,7 @@ import type { Item } from "../../../src/core/wire/item";
 import { parseJson } from "../../../src/core/wire/json";
 import { formatWireTime } from "../../../src/core/wire/time";
 import { settle } from "../../support/clock";
-import { BRIDGE_ID, bridgeItem, bridgeQuestion, direct, listed, SERIES, seriesItem } from "../../support/bridge";
+import { BRIDGE_ID, bridgeItem, bridgeQuestion, direct, GOAL_DRAFT, listed, SERIES, seriesItem, WARDEN, WARDEN_ASK } from "../../support/bridge";
 import { refusal } from "../../support/pages";
 import type { Answer as Scripted } from "../../support/scriptedFetch";
 import { answerOf, bench, bodiesTo, change, COUNTS, gate, H, HEALTH, holdOf, live, POLL, sample, sentTo, wholeOf } from "../../support/session";
@@ -382,6 +382,67 @@ describe("a series of Pi's question bridge on its screen", () => {
     s.b.f.on("POST", ANSWER, held(s));
     expect(await m.submitDirect(m.view.get().shown!, [{ choices: ["1"] }, { skip: true }, { text: "Friday" }])).toEqual({ type: "held", holdId: H });
     expect(writes(s)).toEqual([{ v: 1, opening: SERIES.opening, answers: [{ choices: ["1"] }, { skip: true }, { text: "Friday" }] }]);
+    m.close(); await settle();
+  });
+});
+
+// And a question of ONE (the coordinator's word of 2026-12-23, on what CC-246 measured: `Answer at the terminal`, with `Terminal view` and `Not a
+// question`, stood on every bridged question he opened from its row until it was read whole): it is asked at once off the row's copy too. But a
+// routine one alone: what a risky or protected one decides, pi-warden's command above all, comes with the read, and no button of it is live before.
+describe("a question of one of Pi's question bridge, opened from its row before it is read whole", () => {
+  // The model on the item, its read held back until `open`.
+  async function opening(of: Item): Promise<{ s: Stage; m: ItemScreenModel; open: () => Promise<void> }> {
+    const s = await staged(of), reading = gate(s.b.f, "GET", wholeOf(BRIDGE_ID), { status: 200, json: { item: JSON.parse(JSON.stringify(s.whole)) as Record<string, unknown> } });
+    const m = new ItemScreenModel(s.b.session, BRIDGE_ID, s.deps);
+    m.refresh();
+    return { s, m, open: async () => { reading.open(); await settle(); } };
+  }
+  const PICK = direct("ask_user", [bridgeQuestion("Pick a sample", ["Alpha", "Beta"], { allowFreeform: true, allowComment: true })]);
+
+  it("aRoutineOneIsAskedAtOnceAndWhatItAllowsBesideItsOptionsComesWithTheReadBeginningNoWait", async () => {
+    const { s, m, open } = await opening(bridgeItem(PICK));
+    expect([shows(m), labels(m), beside(m)]).toEqual([[BRIDGE_ID, null, "Pick a sample", null], ["Alpha", "Beta"], [undefined, undefined, undefined, undefined]]);
+    await rest(s);
+    await open();
+    expect([shows(m), labels(m), beside(m), m.view.get().waits]).toEqual([[BRIDGE_ID, null, "Pick a sample", null], ["Alpha", "Beta"], [true, undefined, true, undefined], false]);
+    m.close(); await settle();
+  });
+
+  it("aPressBeforeTheReadIsHisAnswerOfTheCopyReadWholeAndTheScreenGoesOnAtIt", async () => {
+    const { s, m, open } = await opening(bridgeItem(PICK));
+    await rest(s);
+    s.b.f.on("POST", ANSWER, held(s));
+    const answering = m.tapOption("2");
+    await settle();
+    expect(sentTo(s.b.f, "POST", ANSWER)).toEqual([]);
+    await open();
+    expect(await answering).toEqual({ type: "held", holdId: H });
+    expect(bodiesTo(s.b.f, ANSWER)).toMatchObject([{ choice: "2", path: "screen", display_digest: s.whole.display_digest }]);
+    expect(m.view.get().id).toBe(POLL);
+    m.close(); await settle();
+  });
+
+  it("aRiskyOrProtectedOneWaitsForItsReadWithNoButtonOfItLive", async () => {
+    for (const [name, of, ask] of [["pi-warden's", bridgeItem(WARDEN, "protected"), WARDEN_ASK], ["a goal draft", bridgeItem(GOAL_DRAFT, "risky"), "Review goal draft"], ["a protected question", bridgeItem(PICK, "protected"), "Pick a sample"],
+      ["one of several choices", seriesItem(direct("ask_user", [bridgeQuestion("Which may go?", ["This", "That"], { allowMultiple: true })]), "protected"), "Which may go?"]] as const) {
+      const { s, m, open } = await opening(of);
+      await rest(s);
+      expect([m.view.get().screen?.bar, m.view.get().whole, m.view.get().screen?.content.question], name).toEqual([{ type: "needsPane", reason: L.answerInThePane }, null, ask]);
+      expect([await m.tapOption("1"), m.toggleOption("1"), await m.key({ type: "choose", index: 0 }), m.view.get().armedKey], name).toEqual([null, false, null, null]);
+      await open();
+      // Its options come with what they decide, and wait their settle time from their coming.
+      expect([optionsBar(m).armed, m.view.get().waits, sentTo(s.b.f, "POST", ANSWER)], name).toEqual([true, true, []]);
+      m.close(); await settle();
+    }
+  });
+
+  // A question of one that takes several choices, or his words alone, is a form of that one (CC-245), whose first press sends: by the same rule.
+  it("aRoutineFormOfOneQuestionIsAskedAtOnceToo", async () => {
+    const { s, m, open } = await opening(seriesItem(direct("ask_user", [bridgeQuestion("Which of these?", ["Hammer", "Level"], { allowMultiple: true, allowFreeform: true })])));
+    await rest(s);
+    expect([shows(m), optionsBar(m).several, m.toggleOption("2"), m.view.get().whole?.sends]).toEqual([[BRIDGE_ID, null, "Which of these?", null], true, true, true]);
+    await open();
+    expect([beside(m), s.b.session.checks.checked(m.view.get().screen!.item)]).toEqual([[true, undefined, undefined, undefined], ["2"]]);
     m.close(); await settle();
   });
 });
