@@ -2413,22 +2413,24 @@ describe("a quick reply refused once he has left its chat (CC-236)", () => {
   const said = (b: Bench, id: string, title: string, why: string): Strip => ({ text: "Not sent \u00B7 message \u00B7 " + title + " \u00B7 " + why, undoable: false, tone: "danger",
     target: id, untilMs: null, holdId: null, opens: id, sinceMs: b.clock.now() });
 
-  // His reply tapped in the chat of `model`, its call held; then he leaves the chat, which its screen says by closing it, and `meanwhile` is done
-  // before `answer` comes.
-  async function refusedOnceHeLeft(b: Bench, model: ChatModel, answer: Scripted, meanwhile: () => Promise<unknown> = async () => undefined): Promise<void> {
+  const PROXY: Scripted = { status: 403, text: "<html><body>403 Forbidden</body></html>" };
+  // His reply tapped in the chat of `model`, or `typed` sent from its composer, its call held; then he leaves the chat, which its screen says by
+  // closing it, and `meanwhile` is done before `answer` comes.
+  async function refusedOnceHeLeft(b: Bench, model: ChatModel, answer: Scripted, meanwhile: () => Promise<unknown> = async () => undefined,
+    typed: string | null = null): Promise<void> {
     const id = view(model).id, held = gate(b.f, "POST", chatOf(id), answer);
-    const sending = model.sendOwnReply(REPLY, tapOn(model));
+    if (typed !== null) model.typed(typed);
+    const sending = typed === null ? model.sendOwnReply(REPLY, tapOn(model)) : model.send(tapOn(model));
     await until(() => sentTo(b.f, "POST", chatOf(id)).length === 1);
     b.session.closeChat(id);
     expect(b.session.chatModel(id), "kept for the call that is out").toBe(model);
     await meanwhile();
     held.open();
-    expect(await sending).toBe(false);
+    expect(await sending, "not taken").not.toBe(true);
     await settle();
   }
 
   it("itsWordsAreTheChatsDraftAndTheStripSaysThatTheMessageDidNotGo", async () => {
-    const PROXY: Scripted = { status: 403, text: "<html><body>403 Forbidden</body></html>" };
     for (const [answer, why] of [[CONTROL, WHY], [refuses(409, "chat_closed", "Chat closed: open it again."), "Chat closed: open it again."],
       [PROXY, "hera refused (403)"]] as const) {
       const b = await following();
@@ -2481,17 +2483,44 @@ describe("a quick reply refused once he has left its chat (CC-236)", () => {
     }
   });
 
-  // He may open the chat again before the session lets the model go: his words stand in its composer once, a personal chat's and a Positron one's.
+  // A text he typed in a Positron chat's composer is in no store and goes with the model: `typed` is sent, he leaves, and `answer` comes. It is said,
+  // naming the chat, and kept in the flow's memory for the chat's next composer, once, under its id, and in no store (the coordinator's ruling of
+  // 2026-12-23; J261).
+  async function typedInAPositronChat(answer: Scripted, why: string): Promise<void> {
+    const TYPED = "Skip lane seven.", b = await bench();
+    await live(b);
+    const archive = item("chat-handover", { positron: true, seq: 1013 });
+    b.f.on("GET", wholeOf(ARCHIVE), { status: 200, json: { item: archive } });
+    b.f.on("GET", chatOf(ARCHIVE), chatPage(rawMessagesOf(ARCHIVE)));
+    await b.session.changed(page([withheldForm(archive)]));
+    const model = await settled(b, b.session.stored(ARCHIVE)!);
+    await refusedOnceHeLeft(b, model, answer, undefined, TYPED);
+    expect([b.session.flow.strip.get(), view(model).prompt]).toEqual([said(b, ARCHIVE, "archive-migrate", why), null]);
+    await b.session.changed(change());
+    expect(b.session.chatModel(ARCHIVE)).toBeNull();
+    const again = await opened(b, b.session.stored(ARCHIVE)!);
+    expect([view(again).draft, view(again).line, b.session.flow.takeTextsBack(ARCHIVE)]).toEqual([TYPED, NOT_SENT, []]);
+    for (const [name, text] of await everyStore(b)) expect(text, name + " holds John's words").not.toContain(TYPED);
+  }
+
+  it("aPositronChatsTypedTextThatHeraRefusesOnceHeHasLeftIsSaidAndKeptForItsNextComposer", () => typedInAPositronChat(CONTROL, WHY));
+
+  it("aPositronChatsTypedTextWhoseCallIsLostOnceHeHasLeftIsSaidAndKeptForItsNextComposer", () => typedInAPositronChat({ fail: true }, OFFLINE_SINCE));
+
+  // He may open the chat again before the session lets the model go: his words stand in its composer once, a personal chat's and a Positron one's, his
+  // quick reply and a text he typed, after hera's own refusal and after a proxy's, under which the model had kept the text with its id already.
   it("hisWordsStandOnceWhereHeComesBackToTheChatAtOnce", async () => {
-    for (const positron of [false, true]) {
-      const b = await following(), chat = item("chat-handover", { positron, seq: 1013 });
-      b.f.on("GET", wholeOf(ARCHIVE), { status: 200, json: { item: chat } });
-      b.f.on("GET", chatOf(ARCHIVE), chatPage(rawMessagesOf(ARCHIVE)));
-      await b.session.changed(page([positron ? withheldForm(chat) : chat]));
-      const model = await settled(b, b.session.stored(ARCHIVE)!);
-      await refusedOnceHeLeft(b, model, CONTROL);
-      const again = await opened(b, b.session.stored(ARCHIVE)!);
-      expect([again === model, view(again).draft, view(again).line], String(positron)).toEqual([true, REPLY, NOT_SENT]);
+    for (const [positron, typed] of [[false, null], [true, null], [true, "Skip lane seven."]] as const) {
+      for (const answer of [CONTROL, PROXY]) {
+        const b = await following(), chat = item("chat-handover", { positron, seq: 1013 });
+        b.f.on("GET", wholeOf(ARCHIVE), { status: 200, json: { item: chat } });
+        b.f.on("GET", chatOf(ARCHIVE), chatPage(rawMessagesOf(ARCHIVE)));
+        await b.session.changed(page([positron ? withheldForm(chat) : chat]));
+        const model = await settled(b, b.session.stored(ARCHIVE)!);
+        await refusedOnceHeLeft(b, model, answer, undefined, typed);
+        const again = await opened(b, b.session.stored(ARCHIVE)!);
+        expect([again === model, view(again).draft, view(again).line], [positron, typed, answer.status].join(" ")).toEqual([true, typed ?? REPLY, NOT_SENT]);
+      }
     }
   });
 
@@ -2512,8 +2541,8 @@ describe("a quick reply refused once he has left its chat (CC-236)", () => {
     expect(b.session.flow.strip.get()).toMatchObject({ text: "Message to ingest-worker-3 \u00B7 Undo", undoable: true, holdId: H });
   });
 
-  // A text he typed in the composer stands there still, and in the chat's stored draft: the strip says nothing of it, as before, and what hera asks
-  // of it is asked where he comes back to the chat before the model goes.
+  // A text he typed in a personal chat's composer stands there still, and in the chat's stored draft: the strip says nothing of it, as before, and
+  // what hera asks of it is asked where he comes back to the chat before the model goes.
   it("aTextOfTheComposersIsTheChatsDraftStillAndIsNotSaid", async () => {
     const b = await following();
     b.f.on("GET", chatOf(TALK), fixturePage());

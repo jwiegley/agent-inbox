@@ -9573,8 +9573,11 @@ efficiency." (His speech-to-text wrote "red" for "read".)
   chat's; and his words are the chat's draft, or, a Positron chat's, the
   flow's in memory for its next composer (`#refused`, `#stays`; the
   flow's `messageNotSent`). Until then they went with the chat's model,
-  which the session keeps for the call that is out, without a word. A
-  text typed in the composer is taken as before.
+  which the session keeps for the call that is out, without a word. So is
+  a text typed in a Positron chat's composer said and kept, refused or its
+  call lost, since no store keeps it (`goesUnseen`); one typed in a
+  personal chat's composer is its stored draft still, and is taken as
+  before.
 
 Held by `theRowsEndIsItsLeaveActionThenChatAndNeverOpen` and
 `aChatsDoneForNowIsAWriteOfItsRowAndTheFirstButtonAtItsEnd` of
