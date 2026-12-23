@@ -9893,6 +9893,14 @@ of my interactions with it back at home."
   (C10.1), as one gone back to does. The page then offers Flag nowhere, no
   row, menu, screen, key, palette or key help, and a stamp left on an item
   hides nothing: such a gateway could not take it off.
+- **The cache of the build before the flag** holds a flagged session's items
+  without the stamp, which that build passed over, and no event brings an
+  item again that does not change: its rows would stand until each did. Such
+  a cache is known by its health, which was kept without the word of whether
+  hera has the flag (`knewNoFlag` of `src/core/store/cache.ts`). The first
+  open of a build that knows the flag gives it up, as one of seven days is,
+  and reads hera's open items anew. Nothing else that the browser keeps goes
+  with it: his unsent answers, his drafts, his settings.
 - **A row of what was** that a flag set in another window took says `Flagged`
   (`tookIt` of `src/core/stream/screen.ts`), and not that it waits no longer.
 - **Known limit.** Flag is not offered on an item that has left the stream,
