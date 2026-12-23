@@ -21,7 +21,7 @@ from agent_inbox.lifecycle import close
 from agent_inbox.readers.catalog import HostState
 from agent_inbox.readers.goalstate import Goal
 from agent_inbox.readers.pinative import PiNative, judge
-from agent_inbox.readers.run import RunResult
+from agent_inbox.readers.run import RunResult, TextResult
 from agent_inbox.readers.wardenheld import HOLD_CALL
 from agent_inbox.readers.wardenheld import SEND_OP as WARDEN_OP
 from agent_inbox.shape.piask import native_id
@@ -311,6 +311,50 @@ def test_an_entry_of_the_gateway_before_this_one_is_given_up_on_its_item(tmp_pat
     for _ in range(4):
         tick(ctx, 31)
     assert kept(ctx) == [] and get_item(ctx.db, item["id"])["reason"]["code"] == "not_done"
+
+
+RULE = "\u2500" * 100
+FOOT = ["/Users/dev/scratch/proj (master)", "0.0%/200k (auto)"]
+
+
+@pytest.mark.parametrize("lines, his", [
+    ([RULE, "", RULE], False),  # a real Pi's editor, empty; and with a line of his, a long one, and one while it works
+    ([RULE, " and when that is do", RULE], True),
+    (["\u2500\u2500 \u2191 5 more " + RULE[:88], " decides how long a tick waits.", RULE], True),
+    (["\u2500\u2500 \u2807 Working " + RULE[:87], " a draft of his", RULE], True),
+    (["\u2500\u2500 \u2807 Working " + RULE[:87], "", RULE], False),
+    ([RULE, "", " warden: allow this bash call?", "", " \u2192 Yes", "   No", "", RULE], True),  # nor over a dialog there
+    (["a rule of its own", RULE, "text", RULE, "", RULE], False), (["no editor at all"], False)])
+def test_a_line_that_he_has_half_written_is_read_of_pis_editor(lines, his):
+    assert goalresume.drafted(["0 0 %7", " Noted.", *lines, *FOOT]) is his
+
+
+def test_a_line_that_he_has_half_written_at_the_terminal_is_not_sent_with_the_command(tmp_path):
+    """The box gone, the editor shows it again: `/goal-resume` was typed behind it, and the agent given both."""
+    ctx, deck, item = asked(tmp_path)
+    answer(ctx, item, "1")
+    deck.goes_on(said_pi("SQLite it is."))
+    rest, deck.screen = deck.screen, [RULE, " and when that is do", RULE, *FOOT]
+    for _ in range(4):
+        tick(ctx, 31)
+    assert deck.sent == [] and [one["tries"] for one in kept(ctx)] == [0]
+    deck.screen = rest
+    tick(ctx, 31)
+    assert deck.sent == [RESUME] and kept(ctx) == []
+
+
+def test_a_look_that_fails_holds_the_command_back_no_more_than_before(tmp_path):
+    ctx, deck, item = asked(tmp_path)
+    answer(ctx, item, "1")
+    deck.goes_on(said_pi("SQLite it is."))
+    assert not goalresume.drafted(None)
+    looks = ctx.run_text
+
+    async def fails(argv, **more):
+        return TextResult(1, "", False) if argv[2:3] == ["display-message"] else await looks(argv, **more)
+    ctx.run_text = fails
+    tick(ctx, 60)
+    assert deck.sent == [RESUME]
 
 
 def test_an_answer_that_the_record_does_not_show_is_followed_by_nothing(tmp_path):

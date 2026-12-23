@@ -87,6 +87,7 @@ more; and so is one whose user wrote something else there while its host was awa
 """
 import asyncio
 import json
+import re
 
 from agent_inbox.context import Context
 from agent_inbox.executors import conductor
@@ -109,6 +110,9 @@ CONFIRM_S = 30.0  # how long the record is read for the goal's continuation afte
 AGAIN_S = 30.0  # and how long after a try the next may go
 EVERY_S = 1.0
 LAST_S = 6 * 3600.0  # how long an entry is kept at the most
+# An edge of Pi's own editor (real captures of Pi 1.10.0 and 1.11.0): a rule as wide as the pane, the upper of the two
+# with the spinner while Pi works, and `<n> more` over a text of more lines than are shown.
+EDGE = re.compile(r"\u2500\u2500.{16,}\u2500\u2500")
 GOES, WAITS = "goes", "waits"
 _TASKS: dict[str, asyncio.Task] = {}
 
@@ -364,6 +368,9 @@ async def _try(ctx: Context, entry: dict) -> None:
                     or _polled(ctx.db, current.id) \
                     or not _stands(ctx.db, entry):  # dropped by an act of his while this waited for the lock
                 return "changed"
+            terminal = conductor._pi_terminal(ctx, current)
+            if terminal is not None and drafted(await terminal.look()):
+                return "draft"  # typed behind it, the command would go to the agent with his line, which is not done
             since.append(reading.event)
             _changed(ctx.db, entry, tries=entry["tries"] + 1, typed_at=now)  # so that a restart now finds it counted
             return None
@@ -378,6 +385,15 @@ async def _try(ctx: Context, entry: dict) -> None:
             _changed(ctx.db, entry)  # known: nothing more, and nothing said
     except Exception as error:
         log_event("goalresume.failed", session=entry["session"], error=type(error).__name__.lower())
+
+
+def drafted(screen: list[str] | None) -> bool:
+    """Whether Pi's editor holds a line of his, half written, on the pane that a look shows
+    (`executors.native.Terminal.look`): any text between the last two lines there that are an EDGE, a dialog that
+    stands in the editor's place as well. A look that failed tells of none."""
+    lines = [line.rstrip() for line in (screen or [])[1:]]
+    edges = [index for index, one in enumerate(lines) if EDGE.fullmatch(one)]
+    return len(edges) > 1 and any(lines[edges[-2] + 1:edges[-1]])
 
 
 async def resumed(ctx: Context, session: Session, destination: str | None, since: str | None) -> bool:
