@@ -55,7 +55,7 @@ class Pane:
     """One real Pi in a tmux session on a server of the test's own; `say` and `key` are the test's own hand."""
 
     def __init__(self, base: Path, tmux_dir: str, found: tuple, *, extra_env: dict[str, str] | None = None,
-                 warden: dict | None = None):
+                 warden: dict | None = None, more: tuple[str, ...] = ()):
         self.base, self.root, self.env = base, base / "root", {**os.environ, "TMUX_TMPDIR": tmux_dir, "TMUX": ""}
         pi, faux, ext = found
         for made in ("home", "tmp", "agent", "proj", f"root/{SID}"):
@@ -74,6 +74,7 @@ class Pane:
                 "FAUX_SCRIPT": str(self.script), "FAUX_LOG": str(base / "faux.log"), "PI_AI_FAUX": faux, **(extra_env or {})}
         argv = ["env", "-i", *(f"{name}={value}" for name, value in keep.items()), pi, "--offline", "--no-approve",
                 "--no-context-files", "--no-extensions", "--no-skills", "--no-prompt-templates", "--no-mcp", "-e", ext,
+                *(word for one in more for word in ("-e", one)),
                 "-e", str(FIXTURES / "goal_state_faux.ts"), "--provider", "faux", "--model", "faux-1", "--session-dir",
                 str(self.root / SID)]
         self.tmux("new-session", "-d", "-s", NAME, "-x", "120", "-y", "50", "-c", str(base / "proj"), *argv)
