@@ -1,8 +1,9 @@
 // The command palette (S11; section 8): any action the keys take on the
-// screen in front, any conductor that has a session, any session of the
-// fleet and any item, found by the text typed into its field; and the entry
-// Return takes among them, which is held by its id (PaletteHighlight), and
-// for how long nothing is taken once what it lists has moved by an arrival.
+// screen in front, Resume all goals (J266), any conductor that has a
+// session, any session of the fleet and any item, found by the text typed
+// into its field; and the entry Return takes among them, which is held by
+// its id (PaletteHighlight), and for how long nothing is taken once what it
+// lists has moved by an arrival.
 //
 // PaletteHighlight.swift is carried whole, and given the page's clock for
 // that settle time, which the native palette had none of. Of
@@ -123,9 +124,10 @@ export class PaletteHighlight {
 export type PaletteSection = "actions" | "conductors" | "sessions" | "items";
 
 // What taking an entry does: an action of the key map, done by the screen
-// in front once the palette has closed; the chat with a conductor, by the
-// id of the conductor's session; a session's detail; an item's screen.
-export type PaletteTarget = { type: "action"; action: KeyAction } | { type: "conductor"; sessionId: string } | { type: "session"; sessionId: string }
+// in front once the palette has closed; Resume all (J266); the chat with a
+// conductor, by the id of the conductor's session; a session's detail; an
+// item's screen.
+export type PaletteTarget = { type: "action"; action: KeyAction } | { type: "resumeAll" } | { type: "conductor"; sessionId: string } | { type: "session"; sessionId: string }
   | { type: "item"; itemId: string };
 
 // One thing the palette lists: its id, by which the highlight holds it, its
@@ -191,9 +193,10 @@ export function sectionTitle(section: PaletteSection): string {
 }
 
 // What the palette lists for the text `query` in its field: the actions of
-// PALETTE_ACTIONS that `offered` says the screen in front offers, then the
-// conductors that have a session, then the sessions, then the items, each
-// list in the order given.
+// PALETTE_ACTIONS that `offered` says the screen in front offers; after them
+// Resume all goals, which has no key and is no screen's own, while there is
+// a goal to resume (`resumable`); then the conductors that have a session,
+// then the sessions, then the items, each list in the order given.
 //
 // An action's entry is `action-` and its title; a conductor's `conductor-`
 // and its name, which is its title; a session's `session-` and its id, its
@@ -207,7 +210,7 @@ export function sectionTitle(section: PaletteSection): string {
 //
 // Each call gives entries of its own, and an action's target a copy of the
 // action.
-export function paletteEntries(p: { query: string; offered: (action: KeyAction) => boolean; conductors: readonly { name: string; sessionId: string | null }[];
+export function paletteEntries(p: { query: string; offered: (action: KeyAction) => boolean; resumable: boolean; conductors: readonly { name: string; sessionId: string | null }[];
   sessions: readonly { id: string; title: string | null; host: string }[]; items: readonly { id: string; title: string }[] }): PaletteEntry[] {
   const wanted = p.query.trim().toLowerCase();
   const holds = (text: string): boolean => text.toLowerCase().includes(wanted);
@@ -218,6 +221,7 @@ export function paletteEntries(p: { query: string; offered: (action: KeyAction) 
       const title = actionTitle(action);
       return found({ id: "action-" + title, section: "actions", title, detail: null, target: { type: "action", action: { ...action } } }, null);
     }),
+    ...(p.resumable ? found({ id: "action-" + L.resumeAllGoals, section: "actions", title: L.resumeAllGoals, detail: null, target: { type: "resumeAll" } }, null) : []),
     ...p.conductors.flatMap(({ name, sessionId }) => (sessionId === null ? []
       : found({ id: "conductor-" + name, section: "conductors", title: name, detail: null, target: { type: "conductor", sessionId } }, null))),
     ...p.sessions.flatMap(({ id, title, host }) => found({ id: "session-" + id, section: "sessions", title: title ?? id, detail: host, target: { type: "session", sessionId: id } }, id)),

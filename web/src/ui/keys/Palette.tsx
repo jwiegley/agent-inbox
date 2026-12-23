@@ -1,11 +1,12 @@
 // The command palette (the design, section 8; S11; the look-and-feel
 // addendum, 4.6): what the palette's key opens on every screen, and the
 // `Command palette` button at Settings' foot where there is no keyboard. Any
-// action the keys take on the screen in front, any conductor that has a
-// session, any session of the fleet and any item of the stream, found by
-// the text typed into its field. It is the look's one sheet, of a kind of
-// its own: a modal dialog, which opens with the focus in its field, and
-// under which only Escape and its own two arrows reach the page.
+// action the keys take on the screen in front, Resume all goals while there
+// is one to resume (J266), any conductor that has a session, any session of
+// the fleet and any item of the stream, found by the text typed into its
+// field. It is the look's one sheet, of a kind of its own: a modal dialog,
+// which opens with the focus in its field, and under which only Escape and
+// its own two arrows reach the page.
 //
 // What it lists is core's, made anew at each drawing (paletteFound and
 // paletteScreen of core/app/sheets.ts) of the fleet's snapshot as its model
@@ -166,7 +167,8 @@ export function Palette({ session, screen, backGoes, opener, now, timeZone, keys
   const fleet = signalOf(session.fleet.state).value;
   void signalOf(session.stream.view).value;
   const drawnAt = now();
-  const found = paletteFound({ query: text.value, screen, backGoes, snapshot: fleet.snapshot, rows: session.stream.rows, local: signalOf(session.local).value, nowMs: drawnAt, timeZone });
+  const found = paletteFound({ query: text.value, screen, backGoes, snapshot: fleet.snapshot, resumable: session.resumable().length > 0, rows: session.stream.rows,
+    local: signalOf(session.local).value, nowMs: drawnAt, timeZone });
   const ids = found.map((entry) => entry.id);
   // The highlight is told of the drawing in the drawing itself, and when it
   // was: a new text highlights the first found, and the same text keeps the
