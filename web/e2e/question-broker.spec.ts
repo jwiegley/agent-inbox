@@ -9,14 +9,17 @@
 // in the inbox and clicking an answer instantly begins sending it in the background and moves me then to the next
 // item") so is a question of one choice that takes typed words too, as pi-ask-user's do by default: one tap sends its
 // choice alone, and on the item's screen `Submit custom response` opens a box for his words alone, whose Send sends them
-// (his word of the same day: "It asks for an option selection OR an explanatory text"). A question of any other shape
-// keeps the bridge's editor: choices, words and a note, then Send to Pi, which sends at once (J255).
+// (his word of the same day: "It asks for an option selection OR an explanatory text"). Any other question, and any
+// series, is a form that is asked one question at a time, as any is (CC-245, CC-246; his J270 of 2026-12-23: "There
+// should only be one approach here."): a series of questions of one choice is question-series.spec.ts's, and here is
+// one of a question of several choices and one that only his words answer. The bridge's editor is `Answer with a note`
+// alone, of the one question it stands on.
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./fixtures";
 import { readEnv } from "./support/env";
-import { answersSent, answersTaken, atTheStream } from "./support/wholeForm";
+import { answersListed, answersSent, answersTaken, atTheStream, boxes, holdTheRead } from "./support/wholeForm";
 import { openForm } from "./support/fleet";
 import { AT_ONCE_MS, dump, LIST_SETTLE_MS, listedIds, nextOf, onlyQuestions, option, ROW_START, ROW_WAIT_MS, takeSelectReports, timeTheAdvance, waitedOut,
   WRITE_WAIT_MS } from "./support/page";
@@ -71,33 +74,71 @@ function oneOptionSent(seen: Parameters<typeof answersSent>[0], key: string): vo
   expect(Object.keys(sent[0] as object), "no editor's form in a tap's answer").not.toContain("form");
 }
 
-// The question of a shape that one tap does not answer: the bridge's editor, its choices, its words and a note, then Send,
-// which sends at once: there is no Review step (CC-226; John's J255 of 2026-12-21: "Click Send should send, never ask me
-// whether I want to submit the questions I just selected").
+// A call of two questions that no tap answers whole (the fixture's `mixed`, and `private`, the same of a Positron session): one that takes
+// several of its options, with a note where he gives one, and one that only his words answer. It is asked one question at a time (CC-246;
+// John's J270): the first by its boxes, whose Next goes on, or by the note's editor of that question alone; the second by the box of his
+// words, which stands there at once, and whose Send sends both in the bridge's one write (J255: there is no Review step). Until CC-246 the
+// bridge's editor asked both at once.
 for (const mode of ["mixed", "private"]) {
-  test(`Pi broker: ${mode} answer from a paired browser`, async ({ fresh, guard }) => {
+  test(`Pi broker: ${mode} answer from a paired browser`, async ({ fresh, guard }, info) => {
     test.skip(!readEnv().fleet || !process.env.AGENT_INBOX_ASK_LIVE_EXT, "requires fixture fleet and managed Pi package");
     test.setTimeout(150_000);
+    const phone = info.project.name.endsWith("-phone");
     const { page, seen } = await atTheStream(fresh, "broker");
     try {
+      const before = await listedIds(page);
       fixture(mode);
-      const row = page.getByTestId("row").filter({ hasText: "Pick a sample" });
-      await expect(row).toHaveCount(1, { timeout: ROW_WAIT_MS });
+      const row = await newRowOf(page, "Pick a sample", before);
+      await expect(row.getByTestId("row-mark").first()).toHaveText("Question 1 of 2");
+      await expect(row.getByTestId("row-options"), "a question that takes several has no button on its row").toHaveCount(0);
       await row.getByTestId("row-open").click({ position: ROW_START });
-      const editor = page.getByTestId("direct-questions");
-      await expect(editor).toBeVisible({ timeout: ROW_WAIT_MS });
-      await editor.getByRole("button", { name: "Beta" }).click();
-      const text = mode === "private" ? "private-probe-answer\nLine two" : "Line one\nLine two";
-      await editor.getByRole("button", { name: "Alpha" }).click();
-      await editor.getByLabel(/Optional comment/).fill(mode === "private" ? "private-probe-comment" : "Both samples");
-      await editor.getByLabel(/Your answer/).fill(text);
-      expect(answersSent(seen), "choosing and typing send nothing").toHaveLength(0);
-      await expect(editor.getByTestId("review-direct"), "no Review step").toHaveCount(0);
+      const item = page.getByTestId("item"), step = page.getByTestId("panel-step"), editor = page.getByTestId("direct-questions"), box = page.getByTestId("direct-text");
+      await expect(step).toHaveText("Question 1 of 2", { timeout: ROW_WAIT_MS });
+      // Its boxes, and beside them what it allows: a skip and a note, and no words of his own.
+      await expect.poll(() => boxes(page), { timeout: ROW_WAIT_MS }).toEqual([["1", false], ["2", false]]);
+      await expect(page.getByTestId("skip-answer")).toBeVisible();
+      for (const absent of ["custom-response", "direct-questions", "direct-text"]) await expect(page.getByTestId(absent), absent + " is not drawn").toHaveCount(0);
       if (mode === "private") {
-        await expect(editor).toContainText("private-probe-prompt");
+        await expect(page.getByTestId("panel-question")).toContainText("private-probe-prompt");
         expect(await dump(page)).not.toContain("private-probe-");
       }
+      await waitedOut(page, LIST_SETTLE_MS);
+      await press(item.locator('[data-testid="check-row"][data-key="1"]'), phone);
+      await press(item.getByTestId("bar-submit"), phone);
+      // The second question, with the box of his words at once: no Cancel, there being no bar under it, and the skip.
+      await expect(page.getByTestId("panel-question")).toHaveText("Sample notes");
+      await expect(step).toHaveText("Question 2 of 2");
+      await expect(box.getByRole("button")).toHaveText(["Skip this question", "Send to Pi"]);
+      expect(await answersListed(page)).toEqual([["1. " + (mode === "private" ? "Pick a sample private-probe-prompt" : "Pick a sample"), "Alpha", true]]);
+      // The question that came has the focus, as any form's, and not the box; R gives it, as at any question that only his words answer, and
+      // Escape takes it away and stays on the item.
+      const field = box.getByLabel(/Your answer/), id = String(await item.getAttribute("data-item"));
+      await expect(page.getByTestId("panel-question")).toBeFocused();
+      await page.keyboard.press("r");
+      await expect(field).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(field).not.toBeFocused();
+      await expect(item).toHaveAttribute("data-item", id);
+      await expect(field, "the key that gave the focus typed nothing").toHaveValue("");
+      // Back to the first by his answer, for a note: the box he checked is checked, and the note's editor opens on that choice.
+      await waitedOut(page, LIST_SETTLE_MS);
+      await press(page.getByTestId("review-answer"), phone);
+      await expect(step).toHaveText("Question 1 of 2");
+      expect(await boxes(page)).toEqual([["1", true], ["2", false]]);
+      await waitedOut(page, LIST_SETTLE_MS);
+      await press(page.getByTestId("answer-with-note"), phone);
+      await expect(editor.getByRole("button")).toHaveText(["Alpha", "Beta", "Cancel", "Clear answers", "Next"]);
+      await expect(editor.getByRole("button", { name: "Alpha" })).toHaveAttribute("aria-pressed", "true");
+      await editor.getByRole("button", { name: "Beta" }).click();
+      const note = mode === "private" ? "private-probe-comment" : "Both samples", text = mode === "private" ? "private-probe-answer\nLine two" : "Line one\nLine two";
+      await editor.getByLabel(/Optional comment/).fill(note);
       await editor.getByTestId("send-direct").click();
+      await expect(step).toHaveText("Question 2 of 2");
+      await expect(page.getByTestId("review-answer")).toHaveText("Alpha, Beta \u00B7 " + note);
+      await field.fill(text);
+      expect(answersSent(seen), "choosing and typing send nothing").toHaveLength(0);
+      if (mode === "private") expect(await dump(page)).not.toContain("private-probe-");
+      await box.getByTestId("send-direct").click();
       await expect.poll(() => answersTaken(seen), { timeout: WRITE_WAIT_MS }).toEqual([202]);
       await expect.poll(() => fixture("result"), { timeout: 30_000, intervals: [2000] }).toContain(text);
       if (mode === "private") {
@@ -105,6 +146,7 @@ for (const mode of ["mixed", "private"]) {
         expect(await dump(page)).not.toContain("private-probe-");
       }
       expect(answersSent(seen)).toHaveLength(1);
+      expect(answersSent(seen)[0]).toMatchObject({ choice: null, path: "screen", form: { v: 1, answers: [{ choices: ["1", "2"], comment: note }, { text }] } });
       expect(guard.violations).toEqual([]);
     } finally {
       fixture("stop");
@@ -158,6 +200,72 @@ test("Pi broker: a question of one choice is answered at one tap on its screen",
     oneOptionSent(seen, "2");
     expect(guard.violations).toEqual([]);
   } finally {
+    fixture("stop");
+  }
+});
+
+// Opened from its row, a question of one is asked at once off the row's copy, before hera's answer to the item's read has come (CC-246): its
+// options stand and nothing else was said, where `Answer at the terminal` stood until then, and a press is his answer, sent once the item is read.
+test("Pi broker: a question of one choice stands at once while the item is read, and a press then is his answer", async ({ fresh, guard }, info) => {
+  test.skip(!readEnv().fleet || !process.env.AGENT_INBOX_ASK_LIVE_EXT, "requires fixture fleet and managed Pi package");
+  test.setTimeout(150_000);
+  const phone = info.project.name.endsWith("-phone");
+  const { page, seen } = await atTheStream(fresh, "broker");
+  let release: () => void = () => undefined;
+  try {
+    const before = await listedIds(page);
+    fixture("freeform");
+    const row = await newRowOf(page, "Pick a sample", before);
+    const read = await holdTheRead(page);
+    release = read.release;
+    await row.getByTestId("row-open").click({ position: ROW_START });
+    await expect.poll(() => barOptions(page), { timeout: ROW_WAIT_MS }).toEqual([["Alpha", false, "1"], ["Beta", false, "2"]]);
+    await expect(page.getByTestId("custom-response"), "what it allows beside them comes with the read").toHaveCount(0);
+    await waitedOut(page, LIST_SETTLE_MS);
+    await press(option(page, "2"), phone);
+    expect(await read.bars(), "the bar was its options from the first").toEqual(expect.arrayContaining(["options"]));
+    expect(await read.bars()).not.toContain("needsPane");
+    await waitedOut(page, LIST_SETTLE_MS);
+    expect(answersSent(seen), "nothing goes before the item is read").toHaveLength(0);
+    release();
+    await expect.poll(() => answersTaken(seen), { timeout: WRITE_WAIT_MS }).toEqual([202]);
+    await expect.poll(() => fixture("result"), { timeout: RESULT_WAIT_MS, intervals: [2000] }).toContain("User answered: Beta");
+    oneOptionSent(seen, "2");
+    expect(guard.violations).toEqual([]);
+  } finally {
+    release();
+    fixture("stop");
+  }
+});
+
+// But a risky or protected one waits for that read, which brings what it decides: over pi-warden's question no Allow once is live, and none is
+// drawn, before the call it asks about stands on the screen.
+test("Pi broker: pi-warden's question has no button on its screen before the call it asks about is read", async ({ fresh, guard }, info) => {
+  test.skip(!readEnv().fleet || !process.env.AGENT_INBOX_ASK_LIVE_EXT, "requires fixture fleet and managed Pi package");
+  test.setTimeout(150_000);
+  const phone = info.project.name.endsWith("-phone");
+  const { page, seen } = await atTheStream(fresh, "broker");
+  let release: () => void = () => undefined;
+  try {
+    fixture("warden");
+    const row = await rowOf(page, WARDEN_ASK);
+    const read = await holdTheRead(page);
+    release = read.release;
+    await row.getByTestId("row-open").click({ position: ROW_START });
+    await expect(page.getByTestId("panel-question")).toHaveText(WARDEN_ASK);
+    await waitedOut(page, LIST_SETTLE_MS);
+    await expect(option(page, "1")).toHaveCount(0);
+    await expect(page.getByTestId("direct-review")).toHaveCount(0);
+    release();
+    await expect.poll(() => barOptions(page), { timeout: ROW_WAIT_MS }).toEqual([["Allow once", true, "1"], ["Deny", true, "2"]]);
+    await expect(page.getByTestId("direct-review")).toContainText(WARDEN_CALL);
+    await waitedOut(page, LIST_SETTLE_MS);
+    await press(option(page, "2"), phone);
+    await expect.poll(() => answersTaken(seen), { timeout: WRITE_WAIT_MS }).toEqual([202]);
+    await expect.poll(() => fixture("result"), { timeout: RESULT_WAIT_MS, intervals: [2000] }).toBe("denied and did not run");
+    expect(guard.violations).toEqual([]);
+  } finally {
+    release();
     fixture("stop");
   }
 });

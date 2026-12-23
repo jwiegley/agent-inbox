@@ -241,13 +241,15 @@ from agent_inbox.readers.scanstate import HERA
 from agent_inbox.readers.stewards import StewardFiles
 from agent_inbox.readers.transcripts import LAUNCHER_FAILED, Transcripts, identity_for
 from agent_inbox.readers.wardenheld import SEND_OP as WARDEN_OP, WardenHeld
-from agent_inbox.suggested import RESUME, SEND_OP as SUGGESTED_OP, Suggested
+from agent_inbox.suggested import COMMANDS, RESUME, SEND_OP as SUGGESTED_OP, Suggested
 from agent_inbox.receipts import HA_DEVICE, writer_of
 from agent_inbox.sanitize import sanitize
 from agent_inbox.shape.chats import (around_ask, chat_route, newest_binding, prose_parts, quick_replies,
                                      shape_conductor_chat, shape_session_chat)
 from agent_inbox.shape.escapes import route_escape
 from agent_inbox.shape.risk import assess
+from agent_inbox.shape.suggestedask import is_suggested
+from agent_inbox.shape.wardenhold import is_hold
 from agent_inbox.sources import read_output
 from agent_inbox.store import get_item, put_item, put_message, txn
 from agent_inbox.vocab import CHAT_UNDER_QUESTION, DELIVERY, REFUSALS, GatewayError, line as vocab_line
@@ -686,10 +688,16 @@ async def _own_way(ctx: Context, send_id: str, attempt: _Send, text: str, flight
         goalresume.drop(ctx.db, current.id)  # he says something else there: `/goal-pause`, say
     # a steward's line, his answer or one of its calls: delivered by its session's own record alone, where one is read
     answer = attempt.op == "answer" or attempt.op in STEWARD_OPS
-    if typed is not None and (state == "uncertain" or (answer and state == "sent")):
+    asked = _asked(ctx, attempt, text) if current.tool == "pi" else None  # as the store has it, before what follows
+    if typed is not None and (state == "uncertain" or (answer and state == "sent")
+                              or (asked is not None and (state, code) == ("sent", None))):
         if await _typed_since(ctx, current, text, typed, stood.get(_FROM)):
             log_event("conductor.own_confirmed", send=send_id)
             state, code = "sent", None
+            if asked is not None:  # an answer to the session's question, in its record: its goal goes on after it (CC-247)
+                goalresume.keep(ctx, asked, current, text, goalresume.resumable(ctx, current, read[0]), read[0].event,
+                                ctx.clock.now(), known=True, message=None if attempt.message_id is None else (
+                                    attempt.chat_id, attempt.device_id, attempt.message_id))
         elif answer:
             # Typed, and the record does not show it yet: a session in mid-turn reads a queued line later. Not a
             # doubt, and not sent again: the record is read for it at each tick, up to WATCH_S (`watch_typed`).
@@ -699,6 +707,38 @@ async def _own_way(ctx: Context, send_id: str, attempt: _Send, text: str, flight
     unproven = current.remote is not None and not ctx.cfg.remote_delivery_proven
     return _settle(ctx, send_id, attempt, state, code, ctx.clock.now(), remote_unproven=unproven,
                    idle_enter=entered)
+
+
+def _asked(ctx: Context, attempt: _Send, text: str) -> str | None:
+    """The item whose question `text` answers, for the goal's resume after it (`executors.goalresume`; CC-247): the poll
+    that the session declared, where `text` is its label; and the session's chat, where a question of the session's
+    stands beside it (`_asks_apart`), and where the row that he wrote in asked him something (its `ask`), his turn
+    still, and stood in the Inbox, until this message of his parked it at the most (`api.chats._park`). None for a
+    command, for a question that he asks back, for words to a chat that asked nothing, and for a send whose own
+    executor keeps the entry."""
+    if attempt.op == "answer":
+        return attempt.item_id
+    chat = get_item(ctx.db, attempt.chat_id)
+    if attempt.op not in _OWN_WAY_OPS or text.lstrip().startswith(COMMANDS) or text.rstrip().endswith(("?", "\u061f")) \
+            or chat is None or chat["chat"] is None:
+        return None
+    if _asks_apart(ctx.db, attempt.session_id):
+        return chat["id"]
+    if chat["ask"] is None or chat["chat"]["turn"] != "john":
+        return None
+    parked = ctx.db.execute(
+        "SELECT CASE WHEN json_valid(payload) THEN json_extract(payload, '$.park_from.state') END FROM answers "
+        "WHERE device_id = ? AND answer_id = ?", (attempt.device_id, attempt.message_id)).fetchone()
+    return chat["id"] if chat["stream"] is not None or (parked is not None and parked[0] == "open") else None
+
+
+def _asks_apart(db: sqlite3.Connection, session_id: str) -> bool:
+    """Whether a question that the session asks in its own prose stands in the Inbox as a row of its own, which keeps
+    the chat's row out and which his words in the chat answer: a poll that it declared, a call that pi-warden held, or
+    a message that asks for a reply word for word."""
+    return any(item["id"].startswith("ask:") or is_hold(item) or is_suggested(item) for item in (
+        json.loads(row["data"]) for row in db.execute(
+            "SELECT data FROM items WHERE session_id = ? AND stream IS NOT NULL AND state = 'open'", (session_id,))))
 
 
 def _pi_terminal(ctx: Context, session: Session) -> "Terminal | None":
@@ -1846,9 +1886,10 @@ def not_resumed(ctx: Context, chat_id: str, device_id: str, message_id: str, sai
     notification its one line (`notify.policy.say_outcomes`), whose row is asked again."""
     with txn(ctx.db):
         stored = stored_message(ctx.db, turn_key(write_event(ctx.db, device_id, message_id)))
-        if stored is None or (stored["delivery"] or {}).get("state") != "sent":
+        if stored is None or (stored["delivery"] or {}).get("state") not in ("sent", "replied"):
             return
-        _give(ctx, chat_id, device_id, message_id, stored, delivery("held_uncertain", said), None, now)
+        _give(ctx, chat_id, device_id, message_id, stored,
+              {**stored["delivery"], "state": "held_uncertain", "line": said}, None, now)
         ctx.db.execute("UPDATE answers SET payload = json_remove(payload, '$.lined') WHERE device_id = ? AND "
                        "answer_id = ?", (HA_DEVICE, message_id))
     log_event("conductor.not_resumed", chat=chat_id, message=message_id)

@@ -313,6 +313,7 @@ def _shape_direct(session: Session, asked: Asked, *, positron_hosts: tuple[str, 
 ALL_QUESTIONS = "**All {n} questions**"  # the line over the list of a form's questions, in its context
 THIS_QUESTION = "*this question*"  # said in that list of the question that the item now asks
 AT_TERMINAL = "*answered at the terminal*"  # and of one behind it whose answer the gateway never saw chosen
+SKIPPED = "Skipped"  # and the answer, in it, of a question of the bridge's that he skipped
 
 
 def _listing(questions: list[str | None], progress: Progress) -> str:
@@ -368,6 +369,24 @@ def shape_form(session: Session, call_id: str, asked_at: float | None, heading: 
     item["form"] = {"step": progress.step, "steps": len(steps) + 1, "review": review, "questions": questions}
     item["native"]["question_index"] = progress.step - 1
     return item
+
+
+def closed_series(item: dict, answers: list[dict]) -> dict:
+    """`item`, a series of the bridge's (`_shape_direct`), as it closes once the bridge has taken `answers`, one a
+    question: at its review, as a form answered at the terminal closes (`shape_form`; `executors.native._write`), so
+    that the history lists every question with what he answered: the titles chosen, his words, each on one line, and
+    his note, or SKIPPED."""
+    spec, said = item["direct"]["spec"], []
+    for one, given in zip(spec["questions"], answers):
+        titles = ", ".join(one["options"][int(key) - 1]["title"] for key in given.get("choices", ()))
+        words = [" ".join(given[part].split()) for part in ("text", "comment") if part in given]
+        said.append(" \u00b7 ".join(filter(None, (titles, *words))) or SKIPPED)
+    steps = len(said) + 1
+    listed = _listing([one["question"] for one in spec["questions"]], Progress(steps, tuple(said)))
+    return {**item, "ask": REVIEW_ASK, "context": "\n\n".join(filter(None, (spec.get("heading"), listed))),
+            "context_format": "markdown", "options": [option("1", SUBMIT_ANSWERS)], "select": None,
+            "form": {"step": steps, "steps": steps, "review": True, "questions": None},
+            "native": {**item["native"], "question_index": steps - 1}}
 
 
 def _question(step: dict, answered: str | None, done: bool) -> dict:

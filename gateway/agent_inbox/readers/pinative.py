@@ -259,6 +259,10 @@ class Reading:
     # (`readers.codexnative.Turn.where`), None where the lines read hold none. No part of what a reading is
     # compared by.
     where: str | None = dataclasses.field(default=None, compare=False)
+    # A Pi record's alone (`_Last`): whether a goal draft is open, a tweak of a goal among them, by the newest entry of
+    # one that the lines tell of (GOAL_ENTRY); None where they tell of none, when the last that the reader saw stands
+    # (`PiNative.drafting`; CC-247). No part of what a reading is compared by.
+    drafting: bool | None = dataclasses.field(default=None, compare=False)
     # A Pi record's alone (`_Last`), for the step that resumes a goal after a reply (`executors.goalresume`): the
     # text of the newest message of the user's among the lines read, None where they hold none; the time of the
     # newest message of all where it is the assistant's that ended its turn by itself (`stop`), else None; and the
@@ -267,6 +271,9 @@ class Reading:
     said: str | None = dataclasses.field(default=None, compare=False)
     ended: float | None = dataclasses.field(default=None, compare=False)
     event: str | None = dataclasses.field(default=None, compare=False)
+    # When that message of the user's and that event were written, by the record's own times (CC-247).
+    said_at: float | None = dataclasses.field(default=None, compare=False)
+    event_at: float | None = dataclasses.field(default=None, compare=False)
     # And for a `/goal-resume` of John's own there: the id of that message of the user's; and the time of the newest
     # message where the turn is over with no such end, pi-goal-x's `update_goal` having left the goal paused or
     # blocked, the user having broken it off, or an error or its length, None for any other.
@@ -420,7 +427,7 @@ def judge(lines: list[bytes] | list[str], *, whole: bool, earlier: Sequence[byte
         if entry is not None and entry.get("type") == "custom" and entry.get("customType") == GOAL_ENTRY \
                 and line not in within:
             draft, drafted = _draft(entry.get("data")), True
-    last = _Last()
+    last = _Last(draft is not None if drafted else None)
     reading = _judged(lines, whole, (goal, own, last), draft, drafted)
     if (reading.state == "pending" or reading.waiting) and any(
             "agent-inbox." in line if isinstance(line, str) else b"agent-inbox." in line for line in lines):
@@ -430,9 +437,11 @@ def judge(lines: list[bytes] | list[str], *, whole: bool, earlier: Sequence[byte
         reading = dataclasses.replace(reading, state="none", asked=None)  # a bridge's opening stands: no poll
     if _reviews(reading):
         reading = dataclasses.replace(reading, tasks=own.tasks())
+    reading = dataclasses.replace(reading, drafting=last.drafting)
     told = goal.told()
     reading = dataclasses.replace(reading, said=last.said, ended=last.ended, event=last.event,
-                                  said_id=last.said_id, stopped=last.stopped, aborted=last.aborted)
+                                  said_id=last.said_id, said_at=last.said_at, event_at=last.event_at,
+                                  stopped=last.stopped, aborted=last.aborted)
     return reading if told is None else dataclasses.replace(reading, goal=told.goal, told=told)
 
 
@@ -442,13 +451,16 @@ TASKS_SET = "Task list set and confirmed"  # what pi-goal-x's `set_goal_tasks` a
 class _Last:
     """What a record's lines say last of its conversation and its goal's going on (`Reading.said`, `Reading.ended`,
     `Reading.event`), told each line's object as the goal's trackers are (`_tell`): a line that could not be read
-    leaves nothing of the conversation known."""
+    leaves nothing of the conversation known. `drafting` is what is known of a goal draft before the first line."""
 
-    def __init__(self) -> None:
+    def __init__(self, drafting: bool | None = None) -> None:
+        self.drafting = drafting
         self.said: str | None = None
         self.ended: float | None = None
         self.event: str | None = None
         self.said_id: str | None = None
+        self.said_at: float | None = None
+        self.event_at: float | None = None
         self.stopped: float | None = None
         self.aborted = False
 
@@ -472,9 +484,12 @@ class _Last:
                 self.ended = at  # confirmed on a goal that is not at work, it ends the turn with no word after it
             if message.get("role") == "user":
                 self.said, self.said_id = wardenheld._text(message.get("content")), entry.get("id")
+                self.said_at = at
         elif entry.get("type") == "custom_message" and entry.get("customType") == goalstate.EVENT \
                 and isinstance(entry.get("id"), str):
-            self.event = entry["id"]
+            self.event, self.event_at = entry["id"], zoned_seconds(entry.get("timestamp"))
+        elif entry.get("type") == "custom" and entry.get("customType") == GOAL_ENTRY:
+            self.drafting = _draft(entry.get("data")) is not None
 
 
 def _reviews(reading: Reading) -> bool:
@@ -1766,6 +1781,7 @@ class PiNative:
         # By Pi session id: which file that state was read of, on hera its device and inode and on another host
         # its name, so that what stood ends when another file becomes the session's record
         self._goal_file: dict[str, object] = {}
+        self._drafting: dict[str, bool] = {}  # by Pi session id: `Reading.drafting`, as that file last told it
         # And of each of hera's Claude sessions, by session id: the Claude session that its listing named when
         # its transcript was read for its own goal, and what that read left (`readers.claudegoal.Kept`; CC-154)
         self._claude_goals: dict[str, tuple[object, "claudegoal.Kept"]] = {}
@@ -1851,16 +1867,24 @@ class PiNative:
                   if kept.goal is not None}
         return {**self._goals, **claude}
 
+    def drafting(self, session_id: str) -> bool | None:
+        """Whether a goal draft of the Pi session's is open, a tweak of its goal among them, by the newest entry of
+        one that any read of its record told of (`Reading.drafting`); None where none did."""
+        return self._drafting.get(session_id)
+
     def _note_goal(self, session_id: str, reading: Reading, file: object | None) -> None:
         """Keep what stands of the goal of the session `session_id` after `reading`, a read of its record
         (`readers.goalstate.kept`): what stood where its lines told nothing, and nothing where they say none.
         `file` names the file that was read, None where none was. What stood was another file's word where that
         is not the file read before, Pi's `/new` or a resume of another session, and ends there: a new record
-        says nothing of a goal by itself."""
+        says nothing of a goal by itself. So too whether a draft of one is open (`drafting`)."""
         if file is not None:
             if self._goal_file.get(session_id, file) != file:
                 self._goals.pop(session_id, None)
+                self._drafting.pop(session_id, None)
             self._goal_file[session_id] = file
+        if reading.drafting is not None:
+            self._drafting[session_id] = reading.drafting
         stands = goalstate.kept(self._goals.get(session_id), reading.told)
         if stands is None:
             self._goals.pop(session_id, None)
@@ -1983,7 +2007,7 @@ class PiNative:
                      self._menu_seen, self._menu_kept,
                      self._unread, self._goal_unseen, self._goal_unread, self._warden_waiting, self._warden_soon,
                      self._ask_looked, self._unopened, self._described,
-                     self._goals, self._goal_file, self._stepped, self._far_tail, self._far_spent,
+                     self._goals, self._goal_file, self._drafting, self._stepped, self._far_tail, self._far_spent,
                      self._claude_goals):
             for gone in kept.keys() - named:
                 del kept[gone]

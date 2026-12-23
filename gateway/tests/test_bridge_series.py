@@ -5,16 +5,19 @@ questions in `form.questions` (C8.30), at the first, and the page asks them one 
 Its write is the bridge's as before, one answer a question under its `opening` (`api.writes._check_form`). The scripted
 session is test_bridge_tap's. Every word here is made up."""
 import copy
+import json
 
 import pytest
 
 from agent_inbox import questionbridge as bridge
 from agent_inbox.executors import ownsubmit
 from agent_inbox.model import blank_item, contextless, snapshot
+from agent_inbox.readers.run import RunResult
 from agent_inbox.shape.piask import TYPED_ANSWER
 from agent_inbox.store import get_item, put_item, txn
 from tests.helpers import CTX_NOW, run
-from tests.test_bridge_tap import GOAL_DRAFT, TASK_LIST, made, native_records, question, shaped, spec_of, tap, whole
+from tests.test_bridge_tap import (GOAL_DRAFT, TASK_LIST, made, native_records, question, reply, shaped, spec_of, tap,
+                                   whole)
 
 pytestmark = pytest.mark.usefixtures("no_waits")
 
@@ -129,6 +132,80 @@ def test_the_whole_answer_of_a_series_goes_through_the_bridge_as_before(tmp_path
     assert status == 202 and said["settled"]["state"] == "recorded" and pane.submitted == [answers]
     assert get_item(ctx.db, item["id"])["state"] == "answered"
     assert pane.result().startswith("User answered 2 of 3 questions:")
+
+
+def test_an_answered_series_closes_at_its_review_which_lists_what_he_answered(tmp_path):
+    ctx, _, item = made(tmp_path, spec=series(heading="Three things to settle"))
+    assert whole(ctx, item, [{"choices": ["2"]}, {"text": "Whatever fits.\nAsk Ada."}, {"skip": True}])[0] == 202
+    closed = get_item(ctx.db, item["id"])
+    assert closed["state"] == "answered" and closed["ask"] == "Submit these answers?"
+    assert closed["form"] == {"step": 4, "steps": 4, "review": True, "questions": None}
+    assert [one["label"] for one in closed["options"]] == ["Submit answers"]
+    assert closed["context"] == ("Three things to settle\n\n**All 3 questions**\n\n1. Which colour? **Blue**\n"
+                                 "2. Which size? **Whatever fits. Ask Ada.**\n3. Which day? **Skipped**")
+
+
+def test_its_review_joins_the_boxes_his_words_and_his_note(tmp_path):
+    spec = spec_of("ask_user", question("Which of these?", ("Hammer", "Saw", "File"), allowMultiple=True, allowFreeform=True,
+                                        allowComment=True), question("Go on?", ("Yes", "No")))
+    ctx, _, item = made(tmp_path, spec=spec)
+    assert whole(ctx, item, [{"choices": ["1", "3"], "text": "And nails.", "comment": "By noon."}, {"choices": ["1"]}])[0] == 202
+    closed = get_item(ctx.db, item["id"])
+    assert (item["select"], closed["select"]) == ("many", "one")
+    assert closed["context"] == (
+        "**All 2 questions**\n\n1. Which of these? **Hammer, File \u00b7 And nails. \u00b7 By noon.**\n2. Go on? **Yes**")
+
+
+def test_a_series_that_was_not_sent_stands_at_its_first_question_again(tmp_path, monkeypatch):
+    ctx, pane, item = made(tmp_path, spec=series())
+    monkeypatch.setattr(bridge, "owns_route", lambda *_: False)
+    assert whole(ctx, item, ANSWERS)[1]["settled"]["state"] == "refused"
+    back = get_item(ctx.db, item["id"])
+    assert (back["state"], back["form"], back["ask"]) == ("open", item["form"], item["ask"]) and pane.submitted == []
+
+
+def test_a_form_of_one_question_closes_as_that_question(tmp_path):
+    ctx, _, item = made(tmp_path, spec=spec_of("ask_user", question("Which of these?", ("Hammer", "Saw"), allowMultiple=True)))
+    assert whole(ctx, item, [{"choices": ["1", "2"]}])[0] == 202
+    closed = get_item(ctx.db, item["id"])
+    assert closed["state"] == "answered" and (closed["ask"], closed["form"]) == (item["ask"], item["form"])
+
+
+def answering(pane, *said):
+    """The session's client, whose first answers to `describe` are `said`, one after another, and then its owner's."""
+    left = list(said)
+
+    async def run_(argv, *, stdin=None, **more):
+        if left and stdin is not None and json.loads(stdin)["op"] == "describe":
+            pane.calls.append("describe")
+            return left.pop(0)
+        return await pane.run(argv, stdin=stdin, **more)
+    return run_
+
+
+CHANGED, FAILED, LOCAL = reply({"state": "changed"}), RunResult(1, None, 0, "", False), reply({"state": "local"})
+ANSWERS = [{"choices": ["1"]}, {"choices": ["2"]}, {"skip": True}]
+
+
+@pytest.mark.parametrize("slow", [CHANGED, FAILED], ids=["changed", "no answer"])
+def test_an_owner_slow_for_a_moment_is_asked_again_and_no_answer_of_the_series_is_lost(tmp_path, slow):
+    # The owner asks agent-deck about its session before each reply, for 2.5 s at the most, and says `changed` where
+    # that takes longer (CC-242). At the delivery that cost him every answer: the row came back at its first question.
+    ctx, pane, item = made(tmp_path, spec=series())
+    pane.calls.clear()
+    ctx.run = answering(pane, slow)
+    assert whole(ctx, item, ANSWERS)[1]["settled"]["state"] == "recorded"
+    assert pane.submitted == [ANSWERS] and pane.calls == ["describe", "describe", "submit"]
+
+
+@pytest.mark.parametrize("said", [(CHANGED, CHANGED), (FAILED, FAILED), (LOCAL,)], ids=["changed", "no answer", "local"])
+def test_one_that_says_so_twice_or_is_answered_there_takes_nothing(tmp_path, said):
+    ctx, pane, item = made(tmp_path, spec=series())
+    pane.calls.clear()
+    ctx.run = answering(pane, *said)
+    assert whole(ctx, item, ANSWERS)[1]["settled"]["state"] == "refused"
+    assert get_item(ctx.db, item["id"])["state"] == "resolved_elsewhere"
+    assert pane.submitted == [] and pane.calls == ["describe"] * len(said)
 
 
 @pytest.mark.parametrize("over", [{}, {"choices": ["1"]}, {"path": "keyboard"}], ids=["an option", "several", "a key"])

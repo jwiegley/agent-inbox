@@ -11,7 +11,7 @@ from agent_inbox.model import display_digest
 from agent_inbox.readers import catalog
 from agent_inbox.readers.catalog import REMOTE_PERIOD_S, STALE_AFTER_S
 from agent_inbox.receipts import GATEWAY_DEVICE, as_write
-from agent_inbox.shape.piask import native_id
+from agent_inbox.shape.piask import closed_series, native_id
 from agent_inbox.store import get_item, meta_get, txn
 
 
@@ -108,7 +108,8 @@ async def reconcile(ctx):
                 if (not current or current['state'] != 'uncertain'
                         or not native.holds_answer(current, writer, answer_id)):
                     continue
-                native._write(ctx, item['id'], answer, native._ANSWERED, ctx.clock.now(), late_proof=True, digits=0)
+                native._write(ctx, item['id'], answer, native._ANSWERED, ctx.clock.now(), late_proof=True, digits=0,
+                              was=(session, attempt.get('goal')))
         except (KeyError, TypeError, ValueError, OSError, RecursionError):
             continue
 
@@ -138,7 +139,11 @@ async def send(ctx, session, item: dict, answer: dict) -> dict:
     called = False
 
     def settle(outcome):
-        return native._write(ctx, item_id, answer, outcome, ctx.clock.now(), digits=0 if called else None)
+        # A series closes at its review, as every form does (C8.30; CC-245); one question stays the one it was.
+        series = outcome == native._ANSWERED and (item['form'] or {}).get('steps', 0) > 2
+        shaped = (lambda: closed_series(get_item(ctx.db, item_id), form['answers'])) if series else None
+        return native._write(ctx, item_id, answer, outcome, ctx.clock.now(), digits=0 if called else None,
+                             shaped=shaped)
 
     if (not session or not direct or form.get('opening') != direct['opening'] or form.get('v') != 1
             or answer.get('display_digest') != item['display_digest']):
@@ -156,6 +161,10 @@ async def send(ctx, session, item: dict, answer: dict) -> dict:
                     or native_id(session.id, 'broker:' + direct['opening']) != item_id):
                 return settle(native._GONE)
             description = await bridge.exchange(ctx.run, host, bound, 'describe')
+            if (host is None and description is None) or (description or {}).get('state') == 'changed':
+                # The owner asks agent-deck about its session first, and says `changed` where that is slow for a moment
+                # (CC-242). Nothing is reserved or sent yet, and a refusal here costs him every answer of a series.
+                description = await bridge.exchange(ctx.run, host, bound, 'describe')
             if host is not None and description is None:
                 raise _RemoteUnavailable('no description')
             if (not description or description.get('state') != 'open' or description.get('binding') != bound
@@ -185,7 +194,8 @@ async def send(ctx, session, item: dict, answer: dict) -> dict:
                             or wait['cause'] != 'no_record'
                             or ctx.clock.now() >= wait['first_at'] + redelivery.WINDOW_S):
                         return settle(native._NOT_SENT)
-                row = bridge.reserve_attempt(ctx.db, writer, answer_id, bound, display, direct['spec'], form['answers'])
+                row = bridge.reserve_attempt(ctx.db, writer, answer_id, bound, display, direct['spec'], form['answers'],
+                                             goal=native.goal_seen())
                 if not native._calling(ctx, item_id, answer):
                     raise ValueError('no audit')
             called = True

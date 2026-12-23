@@ -544,8 +544,9 @@ def route(db: sqlite3.Connection, *, deck: str, session: str, entry: str, call: 
 
 
 def reserve_attempt(db: sqlite3.Connection, writer: str, answer_id: str, bound: dict, display: str,
-                    spec: dict, answers: list) -> dict:
-    """Call in the delivery transaction. Only opaque IDs and hashes survive erasure."""
+                    spec: dict, answers: list, goal: dict | None = None) -> dict:
+    """Call in the delivery transaction. Only opaque IDs and hashes survive erasure, and `goal`, the state of the
+    session's goal as the answer went, for the resume after a late proof (executors.goalresume.seen; CC-247)."""
     if not db.in_transaction or not _HASH.fullmatch(display):
         raise ValueError('invalid reservation')
     check_spec(bound, spec)
@@ -564,6 +565,6 @@ def reserve_attempt(db: sqlite3.Connection, writer: str, answer_id: str, bound: 
                 else questionowners.expected(spec, answers, resolved, receipt))
     from agent_inbox.shape.piask import native_id
     row = {'v': 1, 'attempt': attempt, 'fingerprint': fingerprint, 'expected': expected,
-           'item': native_id(bound['deck'], 'broker:' + digest(bound))}
+           'item': native_id(bound['deck'], 'broker:' + digest(bound)), **({} if goal is None else {'goal': goal})}
     meta_set(db, key, json.dumps(row))
     return row

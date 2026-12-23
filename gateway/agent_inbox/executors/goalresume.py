@@ -1,19 +1,42 @@
 """A paused goal resumed after its reply (CC-234; John's J264 of 2026-12-22: "submitting that text should also, as a
 second message afterward, send the text `/goal-resume` as a second follow-up submission"): pi-goal-x's command, sent
-into a Pi session once the turn of the reply has ended.
+into a Pi session once the turn of the reply has ended. And after every other answer of his since CC-247 (his J271 of
+2026-12-23: "If I ever answer a question in a session, and after answering the question, the goal was paused before and
+still is paused after in that turn, then automatically send the goal resume statement").
+
+**Which answers** (CC-247): each to a question of a Pi session that is given in the Inbox, by him or by Auto-approve,
+and that the record then shows, where the goal was paused or blocked as it went (`resumable`):
+
+- to a call of the session's own, whatever its kind and however it is carried, a skip and his own words among them
+  (`executors.native._write`, which sees every one, told what the answer's first read of the record said: `seen`,
+  `answered`), and one that the question bridge's record proves late (`executors.direct.reconcile`);
+- a reply of a message's poll, or his own words there (`executors.suggestedsend`), and any answer to a call that
+  pi-warden held, a Decline too (`executors.wardensteer`), each a message of the user's;
+- the label of a poll that the session declared, and his own words in the session's chat, a message, where the chat
+  asks him something, its turn his, and stood in the Inbox, or where such a poll, a hold or a message's poll stood
+  there in its place (`executors.conductor._asked`).
+
+Not one given at the terminal, where he is; not Stay blocked, which answers nothing; not words of his in the chat that
+end with a question mark, with which he asks back; and not one to a draft or a questionnaire of pi-goal-x's own, nor
+any while a draft or a tweak of a goal is open (`readers.pinative.PiNative.drafting`), since a `/goal-resume` then
+throws the open revision away and the old goal goes on.
 
 **Why after that turn.** pi-warden judges a held call that is tried again by the user's newest prompt, which must be
 the reply when the agent tries the call in the reply's own turn. `/goal-resume <reply>` in one line was measured on a
 real Pi with a slow `input` hook, as John's sessions have one: the goal's own turn came first in 26 runs of 26.
 
 **Kept** (`keep`): one entry a session in meta's GOAL_RESUMES, `{item, session, host, after, at, tries, typed_at,
-seen, event, goal}`, `event` the goal's newest continuation event and `goal` the time at which its state had begun,
-both as `after` was typed, `typed_at` the time of its last try and `seen` the time at which the record was first seen
-to show `after`, and nothing else, so that a gateway rolled back ignores it. It is kept as soon as a reply of a
+seen, event, goal, message, kept}`, `event` the goal's newest continuation event and `goal` the time at which its state
+had begun, both as `after` was typed, `typed_at` the time of its last try, `seen` the time at which the record was first
+seen to show `after`, `message` his message where `after` is his words in the chat, and `kept` the start of its six
+hours, and nothing else, so that a gateway rolled back ignores it. It is kept as soon as a reply of a
 message's poll was typed (`executors.suggestedsend`), or once the record showed an Approve or his own words of a call
-that pi-warden held (`executors.wardensteer`), where the record said, as it was typed, that the session's goal was
+that pi-warden held, or any other of the answers above, where the record said, as it went, that the session's goal was
 paused or blocked. A later one of the same session takes the entry's place. Stay blocked, Mark read and Not a question
-on a poll of the session, and any other message of his that is typed into it, drop it (`drop`).
+on a poll of the session, and any other message of his that is typed into it, drop it (`drop`); and so does his flag
+on the session (`flags.flag`; CC-248). While the flag stands an entry of the session, one kept by his answer under it
+among them, is neither judged nor tried (`due`); his answer from the Inbox clears the flag, and the entry goes on then
+as any other.
 
 **At each tick** (`due`), by what the reader keeps of the session, in this order: a session listed as halted or
 archived, or missing from a listing of its host that was got, the entry goes; one not read since this process began,
@@ -27,8 +50,17 @@ active, and the turn goes on. A question that stands, a turn not ended (the newe
 `stop`, or a task list that he confirmed, with which pi-goal-x ends the turn; one that ended in `error` or `length` is
 none, as Pi tries again by itself), one that ended under SETTLE_S ago, and `after` not yet seen: not now. A turn that
 wrote more than the reader's tail shows no message of the user's: once seen, that says nothing. A message is `after`
-where it begins with it, both stripped, since an extension may add to a typed line. Else `/goal-resume` is sent by the
-direct route, op SEND_OP, as a command, the same look again under the session's lock, and known by a new continuation
+where it begins with it, both stripped, since an extension may add to a typed line. The answer to a call is no message:
+its entry has an empty `after`, whose turn is the one that runs, for which any end after it will do, but his breaking
+it off since; and it keeps `wrote`, the user's newest message as the answer went, since a newer one is his taking over
+here too, that of a tweak of the goal begun at the terminal among them. An entry that holds no message or no event,
+none having lain in the lines read then, may see an old one in a longer read (CC-157): only one written since `at` is
+new to it (`_newer`). A poll that the session declared (`_polled`) is a question that stands, though the record says
+nothing of it; and after an answer to a call or his words in the chat, so is a question that came since and stands in
+the chat's row, or that may come with the reply to those words, while that is not in the chat (`_asks_again`), but for
+one whether to resume, to which J271 is the answer. Else `/goal-resume` is sent by the
+direct route, op SEND_OP, as a command, the same look again under the session's lock and one at the pane, where a line
+that he has half written in the editor is let stand (`drafted`), and known by a new continuation
 event of the goal's in the record within CONFIRM_S (`resumed`). Not known, it goes again AGAIN_S after the last, TRIES
 times in all: on a goal that runs the command only prints a notice. A try that the look under the lock or the route
 refused typed nothing and is not counted; the next waits AGAIN_S all the same.
@@ -38,8 +70,9 @@ turn's last answer is recorded until a slow `agent_end` hook has run is taken, s
 SETTLE_S; only the continuation event proves one, not the goal's file nor the screen; and a second one set the goal
 going in each of those runs, where an unneeded one did no harm.
 
-**Over**: TRIES sends and a reading of the session made since the last, or LAST_S since the entry was kept. The item's
-reason is then `not_done`, its line `vocab.RESUME_NOT_DONE`'s, with its one notification on each carrier: Home
+**Over**: TRIES sends and a reading of the session made since the last, or LAST_S since the entry was `kept`. The item's
+reason is then `not_done`, its line `vocab.RESUME_NOT_DONE`'s, or for his words in a chat the line under them says so
+(`conductor.not_resumed`), with its one notification on each carrier: Home
 Assistant's line, and for web push, whose card the item's close stamped, that stamp taken off so that its close is
 dealt with again (`not_done`). LAST_S begins again, though, while a question of the session's stands, which waits for
 him, and while nothing is known of the session, its host away or its record unread. Success says nothing anywhere
@@ -55,17 +88,23 @@ holds it back no more than it held his own; and the turn may be over by the goal
 by `stop` or in an error or at its length. His message reads `sent` meanwhile and after; over, it says why, as one
 that did not go (`conductor.not_resumed`).
 
-**Limits**, known and left: `/goal-resume` goes even where the agent ends the reply's turn with a question in its own
-prose, since J264 asks for it at once after the reply; and with two open goals and none focused it opens pi-goal-x's
-chooser, which stays. A goal that pi-goal-x paused by itself, after a provider's error, a spent allowance or a wait's
-deadline, reads `active` in the record until the next request to the model: a `/goal-resume` of John's makes no entry
-then, and it is not lost either, since that pause comes after every `agent_end` hook. A goal that went on after a
-reply and was stopped anew, all of it more than the reader's tail ago and between two of its rounds, is resumed once
-more; and so is one whose user wrote something else there while its host was away, those words before the tail too.
+**Limits**, known and left: `/goal-resume` goes even where the agent ends the turn with a question in its own prose,
+after a suggested reply, an approval or a label, since J264 asks for it at once, and after any other answer where that
+question comes into the Inbox only later, by the scanner's pass; and with two open goals and none focused it opens
+pi-goal-x's chooser, which stays. A goal that pi-goal-x paused by itself, after a provider's error, a spent allowance or
+a wait's deadline, reads `active` in the record until the next request to the model: a `/goal-resume` of John's makes no
+entry then, and it is not lost either, since that pause comes after every `agent_end` hook. So does one that he paused
+by `/goal-pause` at the terminal: his answer in the chat to a question from before that resumes nothing. His
+`/goal-pause` from the Inbox between an answer through the question bridge and its late proof does not keep that proof
+from resuming the goal: there is no entry yet to drop, and a command writes nothing in the record. A goal that went on
+after a reply and was stopped anew, all of it more than the reader's tail ago and between two of its rounds, is resumed
+once more; and so is one whose user wrote something else there while its host was away, those words before the tail too.
 """
 import asyncio
 import json
+import re
 
+from agent_inbox.clock import zoned_seconds
 from agent_inbox.context import Context
 from agent_inbox.executors import conductor
 from agent_inbox.lifecycle import close
@@ -74,9 +113,9 @@ from agent_inbox.readers import goalstate, pinative
 from agent_inbox.readers.catalog import Session
 from agent_inbox.readers.scanstate import HERA
 from agent_inbox.receipts import GATEWAY_DEVICE
-from agent_inbox.shape import escapes
+from agent_inbox.shape import escapes, goalask, selectdialog, suggestedask, wardenhold
 from agent_inbox.shape.fleet import halted
-from agent_inbox.store import get_item, meta_get, meta_set, put_item, session_flags, txn
+from agent_inbox.store import IN_FLIGHT_STATES, get_item, meta_get, meta_set, put_item, session_flags, txn
 from agent_inbox.suggested import RESUMABLE, RESUME, SEND_OP
 from agent_inbox.vocab import REASONS, RESUME_NOT_DONE, line
 
@@ -87,6 +126,10 @@ CONFIRM_S = 30.0  # how long the record is read for the goal's continuation afte
 AGAIN_S = 30.0  # and how long after a try the next may go
 EVERY_S = 1.0
 LAST_S = 6 * 3600.0  # how long an entry is kept at the most
+# An edge of Pi's own editor (real captures of Pi 1.10.0 and 1.11.0): a rule as wide as the pane, the upper of the two
+# with the spinner while Pi works, and `<n> more` over a text of more lines than are shown.
+EDGE = re.compile(r"\u2500\u2500.{16,}\u2500\u2500")
+_TO_RESUME = re.compile(r"\bresume\b", re.I)  # a question whether to resume, `/goal-resume` in it as well
 GOES, WAITS = "goes", "waits"
 _TASKS: dict[str, asyncio.Task] = {}
 
@@ -101,21 +144,56 @@ def goal_of(ctx: Context, session: Session, reading: pinative.Reading) -> object
     return goalstate.kept(kept_goals(ctx).get(session.id), reading.told)
 
 
+def resumable(ctx: Context, session: Session, reading: pinative.Reading) -> goalstate.Goal | None:
+    """The session's goal (`goal_of`) for the entry of an answer that goes now (`keep`, which takes one that is paused
+    or blocked): None while a draft or a tweak of a goal is open, by `reading`, the record read now, or as the reader
+    last saw it, since a `/goal-resume` would throw its revision away."""
+    kept = getattr(ctx.pinative, "drafting", None)
+    drafting = reading.drafting if reading.drafting is not None or kept is None else kept(session.id)
+    return None if drafting else goal_of(ctx, session, reading)
+
+
+def seen(ctx: Context, session: Session, reading: pinative.Reading) -> dict | None:
+    """What `answered` is told of a call's answer that goes now, `reading` its first read of the record: the goal's
+    state and since when, its newest continuation event, the user's newest message and the time, as plain JSON, which
+    the question bridge's executor keeps for a late proof; None where there is none (`resumable`)."""
+    goal = resumable(ctx, session, reading)
+    return None if goal is None else {"state": goal.state, "since": goal.since, "event": reading.event,
+                                      "wrote": reading.said_id, "at": ctx.clock.now()}
+
+
+def answered(ctx: Context, item: dict, session: Session, was: dict | None) -> None:
+    """An answer to a call of the session's own, his or Auto-approve's, had its effect (`executors.native._write`): the
+    entry for the end of the call's turn, `was` what the record said as the answer went (`seen`). Nothing after an
+    answer to a draft or a questionnaire of pi-goal-x's own, by the bridge, in its dialog or under a script's call (a
+    draft's own dialog stands only while the record says that the draft is open, `resumable`); nor after one whose
+    executor keeps an entry itself, or none (`executors.wardensteer`, `executors.suggestedsend`)."""
+    owner = ((item.get("direct") or {}).get("spec") or {}).get("owner")
+    if was is None or owner in ("propose_goal_draft", "goal_questionnaire") or goalask.is_quest(item) \
+            or item["risk"]["rule"] == selectdialog.GOAL_RULE or wardenhold.is_hold(item) \
+            or suggestedask.is_suggested(item):
+        return
+    keep(ctx, item["id"], session, "", goalstate.Goal(was["state"], was["since"]), was["event"], was["at"])
+    for entry in _kept(ctx.db):
+        if (entry["session"], entry["item"]) == (session.id, item["id"]):
+            _changed(ctx.db, entry, wrote=was["wrote"])
+
+
 def delivered(said: str | None, text: str) -> bool:
     """Whether `said`, a message of the user's in the record, is `text` as delivered: it begins with it, both
     stripped (Pi trims the outer spaces of a line, and pi-dynamic-workflows adds to one that names a workflow)."""
     return said is not None and said.strip().startswith(text.strip())
 
 
-def keep(ctx: Context, item_id: str, session: Session, after: str, goal: object, event: str | None,
-         now: float, *, known: bool = False) -> None:
+def keep(ctx: Context, item_id: str | None, session: Session, after: str, goal: object, event: str | None,
+         now: float, *, known: bool = False, message: tuple[str, str, str] | None = None) -> None:
     """The entry of a Pi session whose goal `goal` was paused or blocked, its newest continuation event `event`, when
     `after` was typed for the item `item_id`, in place of any of the session's (the module's "Kept"); nothing for any
-    other. `known`: the record has shown `after` already."""
+    other. `known`: the record has shown `after` already. `message` is that of a press of his own (`typed`)."""
     if session.tool == "pi" and getattr(goal, "state", None) in RESUMABLE:
         _put(ctx.db, session.id, {"item": item_id, "session": session.id, "host": session.host, "after": after,
                                   "at": now, "tries": 0, "typed_at": None, "seen": now if known else None,
-                                  "event": event, "goal": goal.since})
+                                  "event": event, "goal": goal.since, "message": message, "kept": ctx.clock.now()})
 
 
 def shown(ctx: Context, item_id: str, session: Session, now: float) -> None:
@@ -135,7 +213,7 @@ def typed(ctx: Context, session: Session, reading: pinative.Reading, now: float,
         return False
     _put(ctx.db, session.id, {"item": None, "session": session.id, "host": session.host, "at": now, "tries": 1,
                               "typed_at": now, "since": reading.event, "said": reading.said_id, "goal": goal.since,
-                              "message": message})
+                              "message": message, "kept": now})
     return True
 
 
@@ -187,10 +265,43 @@ def _changed(db, entry: dict, **changes: object) -> None:
                     for one in _kept(db) if changes or not _same(one, entry)])
 
 
+def _polled(db, session_id: str) -> bool:
+    """Whether a poll that the session declared (`agent_inbox.declared`) stands, or has his answer on its way: a
+    question of which its record says nothing."""
+    return db.execute("SELECT 1 FROM items WHERE session_id = ? AND id >= 'ask:' AND id < 'ask;' AND "
+                      "(stream IS NOT NULL OR state IN (SELECT value FROM json_each(?))) LIMIT 1",
+                      (session_id, json.dumps(IN_FLIGHT_STATES))).fetchone() is not None
+
+
+def _asks_again(db, entry: dict) -> bool:
+    """Whether the session's chat asks him something that came after the answer which `entry` follows, an answer to a
+    call or his words in that chat: its row stands in the Inbox with the question, or the reply to those words, which
+    may ask one, is not in the chat yet. The goal does not go on over it, and his answer there makes an entry of its
+    own. Not where it asks whether to resume, to which J271 is the answer; and never after a reply that the agent asked
+    for, an approval or a label, whose goal goes on at once (J264)."""
+    chat_id, message = f"chat:{entry['session']}", entry.get("message")
+    if "wrote" not in entry and entry["item"] != chat_id:
+        return False
+    if message is not None and db.execute("SELECT 1 FROM conductor_sends WHERE device_id = ? AND message_id = ? AND "
+                                          "state = 'sent' LIMIT 1", message[1:]).fetchone() is not None:
+        return True
+    chat = get_item(db, chat_id)
+    if chat is None or chat["stream"] is None or chat["ask"] is None:
+        return False
+    return (zoned_seconds(chat["since"]) or 0.0) >= entry["at"] and _TO_RESUME.search(chat["ask"]) is None
+
+
 def _away(ctx: Context, host: str | None) -> bool:
     """Whether `host`'s listing says nothing of a session that it lacks: none was got yet, or the last failed."""
     state = ctx.catalog.hosts().get(host)
     return state is None or not state.reachable
+
+
+def _newer(entry: dict, kept: str | None, newest: str | None, when: float | None) -> bool:
+    """Whether `newest`, the user's newest message or the goal's newest continuation event by a reading, written at
+    `when`, came after the one that `entry` keeps, `kept`. Where it keeps none, none lay in the lines read then, and a
+    longer read may show an older one (CC-157): only one written since the entry's time counts."""
+    return newest not in (None, kept) and (kept is not None or (when or 0.0) >= entry["at"])
 
 
 def judged(entry: dict, session: Session, read: tuple[pinative.Reading | None, float], goal: object,
@@ -206,25 +317,29 @@ def judged(entry: dict, session: Session, read: tuple[pinative.Reading | None, f
         return GOES
     if "since" in entry and (goal.since or 0.0) > (entry["goal"] or entry["at"]):
         return GOES  # it went on, before the reader's tail, and was stopped anew
+    if "wrote" in entry and not entry["after"] and _newer(entry, entry["wrote"], reading.said_id, reading.said_at):
+        return GOES  # an answer to a call has no words to wait for: he wrote something since, a tweak of the goal, say
     if "since" in entry:  # his own
-        if reading.event not in (None, entry["since"]) or reading.said_id not in (None, entry["said"]):
+        if _newer(entry, entry["since"], reading.event, reading.event_at) \
+                or _newer(entry, entry["said"], reading.said_id, reading.said_at):
             return GOES  # proved, or he wrote something else
-        # (a box of the session's own is a call with no result, under which no turn is over)
-        over = reading.ended if reading.ended is not None else reading.stopped
         after = True
     else:
-        after, seen, over = delivered(reading.said, entry["after"]), entry.get("seen"), reading.ended
+        after, seen = not entry["after"] or delivered(reading.said, entry["after"]), entry.get("seen")
         if seen is not None and at < seen:
             return WAITS  # read before the reply was
-        if reading.event not in (None, entry["event"]):
+        if _newer(entry, entry["event"], reading.event, reading.event_at):
             return GOES  # it went on since, and was stopped anew
-        if seen is not None and (reading.aborted or (reading.said is not None and not after)):
+        broken = reading.aborted and (seen is not None or (reading.stopped or 0.0) > entry["at"])
+        if broken or (seen is not None and reading.said is not None and not after):
             return GOES  # he broke the turn off, or wrote something else
         after = after or (reading.said is None and seen is not None)
         # (a turn that ends by asking for the very command that is to go holds nothing back; CC-244)
         asks = reading.state != "none" and getattr(reading.asked, "replies", None) != (RESUME,)
         if asks or (reading.said is None and not after):
             return WAITS
+    # Any end will do for one of his own; a box of the session's own is a call with no result, under which none is
+    over = reading.stopped if reading.ended is None and entry["item"] is None else reading.ended
     if reading.opening is not None or reading.waiting or over is None or now - over < SETTLE_S:
         return WAITS
     return None if after else GOES
@@ -240,7 +355,7 @@ def due(ctx: Context, native: dict, sessions: dict, now: float) -> list[asyncio.
         if session_id in _TASKS or session_id in flagged:  # a flagged session's is neither judged nor ended (CC-248)
             continue
         session, (reading, at) = sessions.get(session_id), native.get(session_id, (None, 0.0))
-        if "after" in entry and entry.get("seen") is None and reading is not None and at >= entry["at"] \
+        if entry.get("after") and entry.get("seen") is None and reading is not None and at >= entry["at"] \
                 and delivered(reading.said, entry["after"]):
             _changed(ctx.db, entry, seen=at)
             entry = {**entry, "seen": at}
@@ -249,20 +364,23 @@ def due(ctx: Context, native: dict, sessions: dict, now: float) -> list[asyncio.
             why = WAITS if _away(ctx, entry["host"]) else GOES
         else:
             why = judged(entry, session, (reading, at), goal, now)
+        polled = why is None and (_polled(ctx.db, session_id) or _asks_again(ctx.db, entry))
+        why = WAITS if polled else why
         known = reading is not None and reading.state != "unknown"
-        if why == WAITS and (not known or reading.state == "pending") and now - entry["at"] >= LAST_S:
-            _changed(ctx.db, entry, at=now)  # his question stands, or nothing is known of the session: the entry waits
+        old = now - entry.get("kept", entry["at"]) >= LAST_S
+        if old and why == WAITS and (not known or reading.state == "pending" or polled):
+            _changed(ctx.db, entry, kept=now)  # a question of his stands, or nothing is known of the session: it waits
         elif why == GOES:
             _changed(ctx.db, entry)
-        elif now - entry["at"] >= LAST_S or (entry["tries"] >= TRIES and now - entry["typed_at"] >= AGAIN_S
-                                             and known and at > entry["typed_at"]):
+        elif old or (entry["tries"] >= TRIES and now - entry["typed_at"] >= AGAIN_S
+                     and known and at > entry["typed_at"]):
             _changed(ctx.db, entry)
             why = "tries" if entry["tries"] >= TRIES else "expired"
-            if entry["item"] is not None:
-                not_done(ctx, entry["item"], why, now)
-            elif entry["message"] is not None:
+            if entry.get("message") is not None:
                 conductor.not_resumed(ctx, *entry["message"], line(REASONS["not_done"][0], ctx.cfg.tz,
                                                                    reason=RESUME_NOT_DONE[why]), now)
+            elif entry["item"] is not None:
+                not_done(ctx, entry["item"], why, now)
         elif why is None and entry["tries"] < TRIES and (entry["typed_at"] is None
                                                          or now - entry["typed_at"] >= AGAIN_S):
             task = _TASKS[session_id] = ctx.drain.carry(_try(ctx, entry))
@@ -284,7 +402,12 @@ async def _try(ctx: Context, entry: dict) -> None:
             reading, _ = await read_now(ctx, current, destination)
             now = ctx.clock.now()
             if judged(entry, current, (reading, now), goal_of(ctx, current, reading), now) is not None \
-                    or not _stands(ctx.db, entry):  # dropped by an act of his while this waited for the lock
+                    or _polled(ctx.db, current.id) or _asks_again(ctx.db, entry):
+                return "changed"
+            terminal = conductor._pi_terminal(ctx, current)
+            if terminal is not None and drafted(await terminal.look()):
+                return "draft"  # typed behind it, the command would go to the agent with his line, which is not done
+            if not _stands(ctx.db, entry):  # dropped by an act of his while this waited, for the lock or for the look
                 return "changed"
             since.append(reading.event)
             _changed(ctx.db, entry, tries=entry["tries"] + 1, typed_at=now)  # so that a restart now finds it counted
@@ -300,6 +423,15 @@ async def _try(ctx: Context, entry: dict) -> None:
             _changed(ctx.db, entry)  # known: nothing more, and nothing said
     except Exception as error:
         log_event("goalresume.failed", session=entry["session"], error=type(error).__name__.lower())
+
+
+def drafted(screen: list[str] | None) -> bool:
+    """Whether Pi's editor holds a line of his, half written, on the pane that a look shows
+    (`executors.native.Terminal.look`): any text between the last two lines there that are an EDGE, a dialog that
+    stands in the editor's place as well. A look that failed tells of none."""
+    lines = [line.rstrip() for line in (screen or [])[1:]]
+    edges = [index for index, one in enumerate(lines) if EDGE.fullmatch(one)]
+    return len(edges) > 1 and any(lines[edges[-2] + 1:edges[-1]])
 
 
 async def resumed(ctx: Context, session: Session, destination: str | None, since: str | None) -> bool:

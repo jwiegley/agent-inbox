@@ -230,7 +230,7 @@ import { ItemPager } from "./pager";
 import { typedRefusal } from "./replyText";
 import { severalKey } from "./several";
 import type { Walk } from "./pager";
-import { fitsDirect, riskOfAnswers, sendingItem, stepItem } from "./wholeForm";
+import { fitsDirect, formAnswerOf, riskOfAnswers, sendingItem, stepItem } from "./wholeForm";
 import type { AnsweredRow, FormAnswer } from "./wholeForm";
 import type { DirectAnswer } from "../wire/direct";
 
@@ -476,7 +476,8 @@ export class ItemScreenModel {
   #stood: string | null = null;
   // The item shown whose answer bar he put the box of his words or the bridge's editor in the place of (`openCustom`, `openEditor`), and
   // which, for as long as it is the item shown; null for any other.
-  #opened: { id: string; what: "custom" | "note" } | null = null;
+  // Of a question of a form that the screen asks itself (CC-246), `at` is its number, and it goes with that question.
+  #opened: { id: string; what: "custom" | "note"; at: number | null } | null = null;
   // The item a text sheet's Send is out for, from its press until the screen says what the Send came to (`sheetSending`).
   #sheetOut: string | null = null;
   // The item whose write he undid, while it still stands as the one he acted on: until it is his to answer again (`undo`).
@@ -668,6 +669,7 @@ export class ItemScreenModel {
         whole = asked.whole;
       }
       this.#form = asked === null ? null : { id: item.id, drawn: asked.screen.item, whole: asked.whole };
+      if (whole !== null && this.#opened !== null && this.#opened.at !== whole.question) this.#opened = null;
       // The words of a question that was not delivered come after their notice, and move its acts: the controls wait anew then.
       const words = screen.bar.type === "notice" && typeof screen.bar.undelivered?.question === "string";
       // And hera's line for a read she refused comes after the wait's, with the Terminal view under it: that control waits from its coming.
@@ -741,8 +743,9 @@ export class ItemScreenModel {
     const lined = bar === "settled" || bar === "resolved" || (!his && bar === "changed") || replaced;
     const kept = id !== null && this.#live !== null && lined
       ? { bar: this.#live.bar, armedKey: this.#live.armedKey, offlineLine: this.#live.offlineLine, seen: !his } : null;
-    // The box of his words or the bridge's editor in the bar's place, where he opened it on this item and its bar offers it still.
-    const what = this.#opened?.id === id ? this.#opened.what : null;
+    // The box of his words or the bridge's editor in the bar's place, where he opened it on this item and its bar offers it still; and on a
+    // question of a series that has no option, which only his words answer, the box at once (CC-246).
+    const what = this.#opened?.id === id ? this.#opened.what : whole !== null && screen?.bar.type === "options" && screen.bar.buttons.length === 0 ? "custom" : null;
     const opened = id === null || what === null || screen?.bar.type !== "options" || screen.bar[what] !== true ? null : what;
     this.view.set({
       id,
@@ -805,8 +808,7 @@ export class ItemScreenModel {
     const screen = shownScreen({ item: drawn, version: null, ...laid });
     // Where he has come back to a question he answered with one of its options, that option is drawn as his (`chosenOn`): the list
     // under the question holds his answers to the others alone. His boxes stand checked (`checks`), and his words open in the field.
-    const kept = stand.answers.get(stand.question), chosen = kept !== undefined && "choice" in kept ? kept.choice : null;
-    return { screen: { ...screen, bar: chosenOn(screen.bar, chosen), offlineLine: sends && laid.offline ? riskyOutbox : null },
+    return { screen: { ...screen, bar: chosenOn(screen.bar, stand.answers.get(stand.question)), offlineLine: sends && laid.offline ? riskyOutbox : null },
       whole: { question: stand.question, answers: forms.answered(item, stand.question), sends } };
   }
 
@@ -884,7 +886,7 @@ export class ItemScreenModel {
   keptWords(): string {
     const form = this.#formNow();
     const answer = form === null ? undefined : this.#session.forms.stand(form.shown.item)?.answers.get(form.question);
-    return answer !== undefined && "text" in answer ? answer.text : "";
+    return answer !== undefined && "text" in answer && !("choices" in answer) ? answer.text : "";
   }
 
   // A press on an answer of his in the list of what he has answered, under
@@ -903,11 +905,20 @@ export class ItemScreenModel {
 
   directHoldMs(): number { return Math.max(3000, this.#session.flow.holdMs()); }
 
-  submitDirect(shown: Shown<Item>, answers: DirectAnswer[]): Promise<FlowResult | null> {
+  // The Send of the bridge's own controls, the box of his words, the skip and the editor: `answers` answer the version `shown`, which is the one
+  // on screen, whole, by the one write of the bridge, under the hold and its Undo. But on a question of a series that the screen asks itself
+  // (CC-246) they are the answer of that question alone, which is kept, the next question showing, and at the last sends, as an option pressed
+  // there is (`#keep`). Null, with nothing sent or kept, where `shown` is not what is on screen, where the question takes no such answer, and
+  // while the screen's controls wait. `clicks` is the press's count, as `tapOption` takes it: a later click of a double click answers no question
+  // of a series, which may be the one that came, its box or its skip where this one's stood (`#oneClick`).
+  submitDirect(shown: Shown<Item>, answers: DirectAnswer[], clicks: number = 1): Promise<FlowResult | null> {
     const view = this.view.get(), opening = shown.item.direct?.opening;
     if (this.#closed || !opening || !view.shown || view.screen?.bar.type !== "options" ||
         !sameServedDigest(shown.item, view.shown.item) || !sameServedDigest(shown.item, view.screen.item) ||
         view.screen.item.direct?.opening !== opening || this.#waiting()) return Promise.resolve(null);
+    const form = this.#formNow(), given = formAnswerOf(answers[0]);
+    if (form !== null && !this.#oneClick(form, clicks)) return Promise.resolve(null);
+    if (form !== null) return (given === null ? null : this.#keep(form, given, "screen")) ?? Promise.resolve(null);
     const direct = { v: 1 as const, opening, answers };
     return this.#made(shown.item.id, () => this.#session.flow.answerForm(shown, { direct }, "screen"), "answered", null, "screen");
   }
@@ -1159,7 +1170,7 @@ export class ItemScreenModel {
   #open(what: "custom" | "note"): boolean {
     const view = this.view.get(), bar = view.screen?.bar;
     if (this.#closed || this.#holds() || view.id === null || view.opened !== null || bar === undefined || bar.type !== "options" || bar[what] !== true) return false;
-    this.#opened = { id: view.id, what };
+    this.#opened = { id: view.id, what, at: view.whole?.question ?? null };
     this.#armed = null;
     this.refresh();
     return true;
@@ -1167,16 +1178,17 @@ export class ItemScreenModel {
 
   // What he has entered of the question of Pi's question bridge on screen and not sent, in the box of his words or in the bridge's editor, in the
   // shape it is sent in: the session keeps it (`FormAnswers.entered`), so that it outlives the drawing that he entered it in, and both draw it from
-  // here (CC-236). Null for nothing entered, and on any other item.
+  // here (CC-236). Of a series, which the screen asks a question at a time, what he has entered of the question on screen (CC-246). Null for
+  // nothing entered, and on any other item.
   entered(): readonly DirectAnswer[] | null {
-    const shown = this.view.get().shown;
-    return shown === null ? null : this.#session.forms.entered(shown.item);
+    const { shown, whole } = this.view.get();
+    return shown === null ? null : this.#session.forms.entered(shown.item, whole?.question);
   }
 
   // He changed it to `answers`; null, his Clear in the editor, lets go of it.
   enter(answers: readonly DirectAnswer[] | null): void {
-    const shown = this.view.get().shown;
-    if (!this.#closed && shown !== null) this.#session.forms.enter(shown.item, answers);
+    const { shown, whole } = this.view.get();
+    if (!this.#closed && shown !== null) this.#session.forms.enter(shown.item, answers, whole?.question);
   }
 
   // Cancel, under the box of his words or the note's editor (CC-226, its second round): the answer bar comes back in
@@ -1191,9 +1203,10 @@ export class ItemScreenModel {
   }
 
   // Escape, under either (CC-236): the bar comes back as at Cancel, but what he had entered is kept, for the next time he opens it on this item. Until
-  // then Escape there was the screen's Back, and took his words with it. False, and nothing changes, where neither stands.
+  // then Escape there was the screen's Back, and took his words with it. False, and nothing changes, where neither stands, and for the box of a
+  // question that only his words answer, which he did not open and under which there is no bar.
   shutOpened(): boolean {
-    if (this.#closed || this.view.get().opened === null) return false;
+    if (this.#closed || this.#opened === null || this.view.get().opened === null) return false;
     this.#opened = null;
     this.#changedAt = this.#deps.now();
     this.refresh();
@@ -1204,20 +1217,26 @@ export class ItemScreenModel {
   // (its `allowFreeform`; `_resolved` takes either a choice or words), as the editor's whole answer of the version on screen, sent at
   // once under the hold and its Undo, the screen going on as from any answer (`submitDirect`; J255). Null, with nothing sent, where no
   // such box stands, and where the words are none the question takes (`fitsDirect`: empty, padded, too long, or holding a control).
-  sendCustom(text: string): Promise<FlowResult | null> {
-    const view = this.view.get(), direct = view.shown?.item.direct;
-    if (view.opened !== "custom" || view.shown === null || direct === undefined || !fitsDirect(direct, [{ text }])) return Promise.resolve(null);
-    return this.submitDirect(view.shown, [{ text }]);
+  // On a question of a series that the screen asks itself they are that question's answer, as the item it draws says it, and the series
+  // goes on (`submitDirect`; CC-246). And on a question that takes several, the boxes he had checked before he opened the box go with his
+  // words, as the bridge takes them: nothing he checked is dropped unsaid. `clicks` is the press's count, as `submitDirect` takes it.
+  sendCustom(text: string, clicks: number = 1): Promise<FlowResult | null> {
+    const view = this.view.get(), screen = view.screen, direct = screen?.item.direct;
+    const boxes = screen?.bar.type === "options" && screen.bar.several === true ? this.#session.checks.checked(screen.item) : [];
+    const answer: DirectAnswer = boxes.length === 0 ? { text } : { choices: [...boxes], text };
+    if (view.opened !== "custom" || view.shown === null || direct === undefined || !fitsDirect(direct, [answer])) return Promise.resolve(null);
+    return this.submitDirect(view.shown, [answer], clicks);
   }
 
   // A press on `Skip this question` (the bar's `skips`; CC-226), on a question of the bridge that allows a skip: it is answered skipped,
-  // `{skip: true}`, at once, as the editor's whole answer of the version on screen under the hold and its Undo (`submitDirect`). Null,
-  // with nothing sent, where the bar on screen offers no such control, while the box of his words or the editor stands in its place,
-  // and while the screen's controls wait or a screen covers it.
-  skipQuestion(): Promise<FlowResult | null> {
+  // `{skip: true}`, at once, as the editor's whole answer of the version on screen under the hold and its Undo, or as that question's answer
+  // of a series (`submitDirect`). Null, with nothing sent, where the bar on screen offers no such control, while the box of his words or the
+  // editor that he opened stands in its place, and while the screen's controls wait or a screen covers it. `clicks` is the press's count, as
+  // `submitDirect` takes it.
+  skipQuestion(clicks: number = 1): Promise<FlowResult | null> {
     const view = this.view.get(), bar = view.screen?.bar;
-    if (this.#holds() || view.shown === null || view.opened !== null || bar === undefined || bar.type !== "options" || bar.skips !== true) return Promise.resolve(null);
-    return this.submitDirect(view.shown, [{ skip: true }]);
+    if (this.#holds() || view.shown === null || this.#opened !== null || bar === undefined || bar.type !== "options" || bar.skips !== true) return Promise.resolve(null);
+    return this.submitDirect(view.shown, [{ skip: true }], clicks);
   }
 
   // A digit, Y or N, or Return (section 8; S6.7), on the screen as it is
