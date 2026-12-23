@@ -138,16 +138,19 @@ def test_a_text_is_pasted_without_the_white_space_at_its_ends_and_with_a_space_a
 
 def test_a_text_is_pasted_by_one_tmux_command_as_one_argument_and_entered_only_where_the_cursor_was_seen():
     assert look_argv(PANE)[6] == FLAGS and FLAGS.endswith(" #{cursor_x}.#{cursor_y}")
-    given = paste_argv(PANE, "a\n\tb; c;")
-    assert given == ["tmux", "-u", "set-buffer", "-b", "agent-inbox", "--", "a\n\tb; c\\;", ";", "paste-buffer", "-p",
-                     "-d", "-b", "agent-inbox", "-t", PANE]
+    # tmux stops the list where the pane is gone, so that no buffer is left, and pastes into no pane that is scrolled
+    # back, where it leaves the marks of a paste out and each line's end is an Enter
+    assert paste_argv(PANE, "a\n\tb; c;") == [
+        "tmux", "-u", "has-session", "-t", PANE, ";", "set-buffer", "-b", "agent-inbox", "--", "a\n\tb; c\\;", ";",
+        "if-shell", "-F", "-t", PANE, "#{pane_in_mode}", "delete-buffer -b agent-inbox",
+        "paste-buffer -p -d -b agent-inbox -t %12"]
     assert paste_argv(PANE, "x", "gui")[:4] == ["tmux", "-L", "gui", "-u"]
     assert enter_argv(PANE, "37.33") == [
-        "tmux", "-u", "if-shell", "-F", "-t", PANE, "#{==:#{cursor_x}.#{cursor_y},37.33}", "send-keys -t %12 Enter",
-        "display-message -p moved"]
+        "tmux", "-u", "if-shell", "-F", "-t", PANE, "#{==:#{pane_in_mode}.#{cursor_x}.#{cursor_y},0.37.33}",
+        "send-keys -t %12 Enter", "display-message -p moved"]
     for bad in (lambda: paste_argv("=name:", "x"), lambda: paste_argv(PANE, ""), lambda: paste_argv(PANE, "a\x1b[201~"),
                 lambda: paste_argv(PANE, "a\rb"), lambda: paste_argv(PANE, "x" * 16002),
-                lambda: paste_argv(PANE, f"a\n{REMOTE_TYPE_MARK}\nb"), lambda: enter_argv("=name:", "1.2"),
+                lambda: enter_argv("=name:", "1.2"),
                 lambda: enter_argv(PANE, "1.2}"), lambda: enter_argv(PANE, "#{x}"), lambda: enter_argv(PANE, "")):
         with pytest.raises(ValueError):
             bad()
@@ -236,7 +239,8 @@ def far_tmux(tmp_path, moved=False):
 
 @SHELLS
 @pytest.mark.parametrize("text", [HOSTILE, "one line", "-t evil", "ends in one;", "x" * 16001, "\U0001F680" * 4000,
-                                  "an odd ' apostrophe\nand a \" quote"])
+                                  "an odd ' apostrophe\nand a \" quote", f"a\n{REMOTE_TYPE_MARK}\nmain \"$@\"\nb",
+                                  f"{REMOTE_TYPE_MARK}\n{REMOTE_TYPE_MARK}_"])
 def test_the_remote_paste_step_gives_tmux_the_whole_text_as_one_argument(tmp_path, shell, text):
     env = far_tmux(tmp_path)
     words = remote_step_argv("clio", "paste", NAME, PANE)[10:]
@@ -244,9 +248,24 @@ def test_the_remote_paste_step_gives_tmux_the_whole_text_as_one_argument(tmp_pat
     assert got.data == {"state": "seen", "screen": ["0 0 %12 5.1", "row", ""]}
     given = text[:-1] + "\\;" if text.endswith(";") else text
     pasted, seen, rest = (tmp_path / "calls").read_text().split(">\n\n")
-    assert pasted == (f"<-u><set-buffer><-b><agent-inbox><--><{given}><;><paste-buffer><-p><-d><-b><agent-inbox><-t>"
-                      f"<{PANE}") and seen.startswith(f"<-u><display-message><-p><-t><{PANE}><{FLAGS}><;>") and not rest
+    assert pasted == (
+        f"<-u><has-session><-t><{PANE}><;><set-buffer><-b><agent-inbox><--><{given}><;><if-shell><-F><-t><{PANE}>"
+        f"<#{{pane_in_mode}}><delete-buffer -b agent-inbox><paste-buffer -p -d -b agent-inbox -t {PANE}")
+    assert seen.startswith(f"<-u><display-message><-p><-t><{PANE}><{FLAGS}><;>") and not rest
     assert not (tmp_path / "pwned").exists()
+
+
+@SHELLS
+@pytest.mark.parametrize("step", ["type", "paste"])
+def test_a_script_that_a_lost_connection_cut_short_types_nothing(tmp_path, shell, step):
+    env, text = far_tmux(tmp_path), "Do not delete the old branch"
+    whole = remote_type_stdin(text, step)
+    for cut in (whole.index(text) + 13, whole.index(text) + len(text), whole.index(text) + len(text) + 8,
+                len(whole) - len('main "$@"\n')):
+        run(run_json([shell, "-s", "--", step, NAME, PANE], stdin=whole[:cut], timeout=30, env=env))
+        assert not (tmp_path / "calls").exists(), whole[cut - 20:cut]
+    run(run_json([shell, "-s", "--", step, NAME, PANE], stdin=whole, timeout=30, env=env))
+    assert text in (tmp_path / "calls").read_text()
 
 
 @SHELLS
@@ -267,7 +286,7 @@ def test_the_remote_steps_hold_a_paste_and_a_cursors_place_to_their_forms(tmp_pa
     assert not (tmp_path / "calls").exists()                         # and tmux was given nothing
     assert step(REMOTE_STEP, "enter", NAME, PANE, "37.33") == {"state": "sent"}
     assert (tmp_path / "calls").read_text() == (
-        f"<-u><if-shell><-F><-t><{PANE}><#{{==:#{{cursor_x}}.#{{cursor_y}},37.33}}><send-keys -t {PANE} Enter>"
-        "<display-message -p moved>\n\n")
+        f"<-u><if-shell><-F><-t><{PANE}><#{{==:#{{pane_in_mode}}.#{{cursor_x}}.#{{cursor_y}},0.37.33}}>"
+        f"<send-keys -t {PANE} Enter><display-message -p moved>\n\n")
     far_tmux(tmp_path, moved=True)
     assert step(REMOTE_STEP, "enter", NAME, PANE, "37.33") == {"state": "moved"}

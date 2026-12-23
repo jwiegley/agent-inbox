@@ -43,11 +43,11 @@ class PiEditor:
         return name not in self.fail
 
     def _pasted(self, text: str) -> None:
-        if self.dialog is None and not self.lost:
+        if self.dialog is None and not self.lost and self.mode == "0 0":
             self.draft += text
 
     def _enter(self, at: str) -> bool:
-        if at != self.cursor():
+        if at != self.cursor() or self.mode != "0 0":
             self.did[-1] = "moved"
             return False
         text, self.draft = self.draft, ""
@@ -60,14 +60,14 @@ class PiEditor:
         if argv[2] == "display-message":
             assert argv == look_argv(argv[5]) and argv[5] in (self.pane, look_argv(argv[5])[5])
             return said(self._begin("look"), "\n".join(self.look()) + "\n")
-        if argv[2] == "set-buffer":
-            text = argv[6][:-2] + ";" if argv[6].endswith("\\;") else argv[6]
+        if argv[2] == "has-session":
+            text = argv[10][:-2] + ";" if argv[10].endswith("\\;") else argv[10]
             assert argv == paste_argv(self.pane, text), argv
             ok = self._begin("paste")
             self._pasted(text)
             return said(ok)
         assert argv[2] == "if-shell", argv                            # no key at all but the Enter that may not go
-        at = argv[6].removesuffix("}").rpartition(",")[2]
+        at = argv[6].removesuffix("}").rpartition(",0.")[2]
         assert argv == enter_argv(self.pane, at), argv
         return said(True, "" if self._enter(at) else "moved\n") if self._begin("enter") else said(False)
 
@@ -76,7 +76,8 @@ class PiEditor:
         step, words = argv[10], argv[11:]
         seen = lambda: {"state": "seen", "screen": [*self.look(), ""]}
         if step == "paste":
-            text = stdin.partition("<<'AGENT_INBOX_TYPED_TEXT'\n")[2].rpartition("\nAGENT_INBOX_TYPED_TEXT\n")[0]
+            mark, _, rest = stdin.partition("<<'")[2].partition("'\n")
+            text = rest.rpartition(f"\n{mark}\n")[0]
             assert stdin == remote_type_stdin(text, "paste") and words[1:] == [self.pane], argv
             ok = self._begin("paste")
             self._pasted(text)

@@ -190,7 +190,7 @@ ARROWS = ("Down", "Up")  # the keys that move the pointer of Claude Code's dialo
 ARROWS_MOST = 12  # the arrows of one answer at the most: its nine options, the two rows after them, and the proof
 TYPED_MOST = NATIVE_TEXT_MOST  # the characters of a typed answer at the most, and of the Backspaces that erase one
 PASTED_MOST = 16001  # the bytes of a pasted message at the most: 4,000 characters of four each, and a space (CC-235)
-_TYPING = frozenset(("send-keys", "paste-buffer", "if-shell"))  # the commands of tmux's that may put keys into a pane
+_TYPING = frozenset(("send-keys", "if-shell"))  # the commands of tmux's that may put keys into a pane
 
 # The script of one step on another host, given to `sh -s` on its standard input: `[-L <socket>] <step> <tmux
 # session> <pane> [<digit>]`, the two words before the step there only for a session whose tmux server is not the
@@ -274,8 +274,8 @@ case "$step" in
     if [ -z "$key" ]; then
       tm send-keys -t "$target" Enter >/dev/null 2>&1 || say failed
     else
-      moved=$(tm if-shell -F -t "$target" "#{==:#{cursor_x}.#{cursor_y},$key}" "send-keys -t $target Enter" \
-        'display-message -p moved' 2>/dev/null) || say failed
+      moved=$(tm if-shell -F -t "$target" "#{==:#{pane_in_mode}.#{cursor_x}.#{cursor_y},0.$key}" \
+        "send-keys -t $target Enter" 'display-message -p moved' 2>/dev/null) || say failed
       if [ -n "$moved" ]; then say moved; fi
     fi
     say sent ;;
@@ -293,8 +293,8 @@ printf '""]}\n'
 # words are no argument of ssh's and no word of the
 # script's: they stand in a here-document whose delimiter is quoted, which no shell expands, are read from it by
 # `cat` as they are, but for the ends of lines after them, and are given to tmux as one quoted argument after `--`.
-# (The here-document is `main`'s standard input and stands in no `$(...)`, where the bash 3.2 of macOS would trip over
-# an odd quote in it.) A last `;` is kept from tmux,
+# (The here-document is a group's and stands in no `$(...)`, where the bash 3.2 of macOS would trip over an odd quote in
+# it.) `main` is called after it, so that a script cut short on its way types nothing. A last `;` is kept from tmux,
 # which would end its command there (`type_argv`). It prints what REMOTE_STEP prints, the pane's lines after the
 # keys among it. The text is put between REMOTE_TYPE and REMOTE_TYPE_END (`remote_type_stdin`).
 REMOTE_TYPE_MARK = "AGENT_INBOX_TYPED_TEXT"
@@ -317,7 +317,6 @@ if [ "${#name}" -gt 128 ]; then say refused; fi
 case "$pane" in %*) ;; *) say refused ;; esac
 case "${pane#%}" in ''|*[!0-9]*) say refused ;; esac
 if [ "${#pane}" -gt 10 ]; then say refused; fi
-text=$(cat)
 if [ -z "$text" ] || [ "${#text}" -gt "$most" ]; then say refused; fi
 t=$(command -v tmux 2>/dev/null) || t=''
 if [ -z "$t" ]; then
@@ -332,7 +331,8 @@ case "$text" in *\;) text="${text%;}\\;" ;; esac
 if [ "$step" = type ]; then
   tm send-keys -l -t "$pane" -- "$text" >/dev/null 2>&1 || say failed
 else
-  tm set-buffer -b agent-inbox -- "$text" \; paste-buffer -p -d -b agent-inbox -t "$pane" >/dev/null 2>&1 || say failed
+  tm has-session -t "$pane" \; set-buffer -b agent-inbox -- "$text" \; if-shell -F -t "$pane" '#{pane_in_mode}' \
+    'delete-buffer -b agent-inbox' "paste-buffer -p -d -b agent-inbox -t $pane" >/dev/null 2>&1 || say failed
 fi
 sleep 0.3
 shown=$(tm display-message -p -t "$pane" '#{pane_in_mode} #{pane_dead} #{pane_id} #{cursor_x}.#{cursor_y}' \; \
@@ -341,9 +341,9 @@ printf '{"state":"seen","screen":['
 printf '%s\n' "$shown" | quote
 printf '""]}\n'
 }
-main "$@" <<'AGENT_INBOX_TYPED_TEXT'
+{ text=$(cat); } <<'AGENT_INBOX_TYPED_TEXT'
 """
-REMOTE_TYPE_END = "\n" + REMOTE_TYPE_MARK + "\n"
+REMOTE_TYPE_END = "\n" + REMOTE_TYPE_MARK + "\nmain \"$@\"\n"
 
 # The answers that an executor of this process is sending, by device and answer id, each with when it began on the
 # monotonic clock: the settle of a cut-off answer passes them over for SENDING_BOUND_S. None outlives the process.
@@ -496,10 +496,9 @@ def _ending(text: str) -> str:
 
 
 def _pasteable(text: str) -> str:
-    """`text`, where it is a message that this module pastes (CC-235): something, no more than PASTED_MOST bytes, no
-    control character but a line's end and a tab, so that nothing in it can end the paste, and no line of its own
-    that would end the remote's here-document. Else a ValueError."""
-    if not text or len(text.encode("utf-8")) > PASTED_MOST or REMOTE_TYPE_MARK in text.split("\n") \
+    """`text`, where it is a message that this module pastes (CC-235): something, no more than PASTED_MOST bytes, and
+    no control character but a line's end and a tab, so that nothing in it can end the paste. Else a ValueError."""
+    if not text or len(text.encode("utf-8")) > PASTED_MOST \
             or any(unicodedata.category(char) == "Cc" and char not in "\n\t" for char in text):
         raise ValueError("no text that the native executor pastes")
     return text
@@ -508,22 +507,27 @@ def _pasteable(text: str) -> str:
 def paste_argv(target: str, text: str, socket: str | None = None) -> list[str]:
     """The one command that pastes `text`, a message of John's, into the pane `target` (CC-235): it fills a buffer of
     tmux's with it, pastes that between the marks of a paste (`-p`), so that no line's end in it is an Enter, and
-    deletes the buffer. tmux runs the two parts together, so two pastes at once do not mix."""
+    deletes the buffer. tmux runs its parts together, so two pastes at once do not mix, and stops at the first that
+    fails: with no such pane no buffer is filled. Into a pane in a mode of tmux's own, scrolled back since the look,
+    nothing is pasted, since tmux leaves the marks out there and every line's end would be an Enter."""
     if PANE_ID.fullmatch(target) is None:
         raise ValueError("no pane that the native executor pastes into")
-    return tmux_argv(socket, "set-buffer", "-b", "agent-inbox", "--", _ending(_pasteable(text)), ";",
-                     "paste-buffer", "-p", "-d", "-b", "agent-inbox", "-t", target)
+    return tmux_argv(socket, "has-session", "-t", target, ";",
+                     "set-buffer", "-b", "agent-inbox", "--", _ending(_pasteable(text)), ";",
+                     "if-shell", "-F", "-t", target, "#{pane_in_mode}", "delete-buffer -b agent-inbox",
+                     f"paste-buffer -p -d -b agent-inbox -t {target}")
 
 
 def enter_argv(target: str, at: str, socket: str | None = None) -> list[str]:
     """The one command that sends Enter to the pane `target` only while the terminal's cursor stands at `at` (CURSOR),
-    where the look that allowed the Enter saw it, and that else sends nothing and prints `moved` (CC-235). tmux itself
-    compares and sends, so that a dialog drawn since that look, which has moved the cursor, takes no Enter. No word
-    of a text is ever in what tmux expands."""
+    where the look that allowed the Enter saw it, the pane in no mode of tmux's own, where the key would be tmux's; and
+    that else sends nothing and prints `moved` (CC-235). tmux itself compares and sends, so that a dialog drawn since
+    that look, which has moved the cursor, takes no Enter. No word of a text is ever in what tmux expands."""
     if PANE_ID.fullmatch(target) is None or CURSOR.fullmatch(at) is None:
         raise ValueError("no Enter that the native executor sends")
-    return tmux_argv(socket, "if-shell", "-F", "-t", target, "#{==:#{cursor_x}.#{cursor_y}," + at + "}",
-                     f"send-keys -t {target} Enter", "display-message -p moved")
+    return tmux_argv(socket, "if-shell", "-F", "-t", target,
+                     "#{==:#{pane_in_mode}.#{cursor_x}.#{cursor_y},0." + at + "}", f"send-keys -t {target} Enter",
+                     "display-message -p moved")
 
 
 def wipe_argv(target: str, count: int, socket: str | None = None) -> list[str]:
@@ -536,8 +540,12 @@ def wipe_argv(target: str, count: int, socket: str | None = None) -> list[str]:
 
 def remote_type_stdin(text: str, step: str = "type") -> str:
     """What the remote's step `type`, or `paste`, is given on its standard input: REMOTE_TYPE, the text's one line, or
-    the message, and REMOTE_TYPE_END."""
-    return REMOTE_TYPE + (_typeable if step == "type" else _pasteable)(text) + REMOTE_TYPE_END
+    the message, and REMOTE_TYPE_END, their mark made longer than any line of the text's that is one."""
+    mark = REMOTE_TYPE_MARK
+    while mark in text.split("\n"):
+        mark += "_"
+    head, end = (part.replace(REMOTE_TYPE_MARK, mark) for part in (REMOTE_TYPE, REMOTE_TYPE_END))
+    return head + (_typeable if step == "type" else _pasteable)(text) + end
 
 
 def remote_step_argv(destination: str, step: str, name: str, pane: str, key: str | None = None, *,
