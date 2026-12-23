@@ -698,8 +698,8 @@ test("oneResumeAllSendsEachStoppedGoalItsOwnResumeOnceAndNothingMovesAsTheButton
   await expect(button).toBeVisible({ timeout: SAID_MS + 10_000 });
   await page.waitForTimeout(STILL_MS);
   const frames = await read();
-  expect(frames.offered, "drawn, gone, drawn again").toEqual([true, false, true]);
   expect(frames.stood, "in " + String(frames.frames) + " frames every part stood where it stood").toHaveLength(1);
+  expect(frames.offered, "drawn, gone, drawn again").toEqual([true, false, true]);
   expect(frames.frames).toBeGreaterThan(50);
   info.annotations.push({ type: "measured", description: String(frames.frames) + " frames from before the press until the button was back, one standing" });
 
@@ -749,8 +749,8 @@ test("theFleetsHeadResumesTheStoppedGoalsWhileTheInboxListsARowAndLeavesOutTheSe
   await expect(head, "the head's word leaves by itself").toHaveText("", { timeout: SAID_MS + 10_000 });
   await expect(button).toBeVisible();
   const frames = await read();
-  expect(frames.offered).toEqual([true, false, true]);
   expect(frames.stood, "in " + String(frames.frames) + " frames every part stood where it stood").toHaveLength(1);
+  expect(frames.offered, "drawn, gone, drawn again").toEqual([true, false, true]);
 
   // One of the three is refused, in hera's own form.
   const refused = standing.ids.get(DOORBELL) ?? "";

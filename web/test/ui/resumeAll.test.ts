@@ -67,4 +67,18 @@ describe("the button Resume all (J266)", () => {
     press(byTestId(drawn(true, null, null), "resume-all"));
     expect(presses).toBe(1);
   });
+
+  // The two screens' wiring, read from their text; what it comes to is e2e/glance-links.spec.ts's.
+  it("isOfferedFromTwoLinesInTheSummaryAndFromOneInTheFleetAndTakesNoPressAsItsPlaceComes", () => {
+    const summary = readText("src/ui/stream/FleetGlance.tsx"), fleet = readText("src/ui/side/FleetScreen.tsx");
+    // One line alone has its own link; a press at once after the button came was for what stood there before; and what a press takes is made anew at it.
+    expect(summary).toContain("  const offered = session.resumable().length > 1;\n  offeredAt.current = offered ? offeredAt.current ?? nowMs : null;");
+    expect(summary).toContain("now() - since >= GLANCE_STILL_MS;");
+    expect(summary).toContain("        if (still(offeredAt.current)) says.resumeEach(session.resumable());");
+    // No row of the Fleet has a Resume of its own; and a press made as the list's pane turned waits as a row's does.
+    expect(fleet).toContain("    offered: session.resumable().length > 0, said: session.says.allWord(now()),");
+    expect(fleet).toContain("      if (turn.left(now()) === null) session.resumeAll();");
+    // Each is drawn again at a press.
+    for (const [screen, cells] of [[summary, ["says.said"]], [fleet, ["session.says.said", "session.says.all"]]] as const) for (const cell of cells) expect(screen).toContain("  void signalOf(" + cell + ").value;");
+  });
 });

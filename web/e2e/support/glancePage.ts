@@ -240,7 +240,7 @@ export async function everyFrame(page: Page, parts: string): Promise<() => Promi
         return (el.getAttribute("data-testid") ?? el.className) + " " + [box.left, box.top, box.width, box.height].map((n) => Math.round(n * 100) / 100).join(" ");
       }).join("; ");
       if (!log.stood.includes(now)) log.stood.push(now);
-      const button = document.querySelector('[data-testid="resume-all"]'), offered = button !== null && getComputedStyle(button).visibility === "visible";
+      const button = document.querySelector('[data-testid="resume-all"]'), offered = button !== null && button.getClientRects().length > 0 && getComputedStyle(button).visibility === "visible";
       if (log.offered.at(-1) !== offered) log.offered.push(offered);
       requestAnimationFrame(look);
     };
