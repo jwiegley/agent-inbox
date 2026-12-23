@@ -224,38 +224,9 @@ def shape_pi_ask(session: Session, asked: Asked, *, positron_hosts: tuple[str, .
     hera's.
 
     A call that Pi's question bridge opened (`asked.direct`, its specification checked) is answered through the
-    bridge, never by keys. Where one tap answers it (`questionbridge.one_tap`; CC-222, John's J245, and since CC-226,
-    his J252, a question of one choice whatever else it allows) its options are
-    the item's own: keyed `1` to `n` in the specification's order, each labelled with its title and described by
-    its description, every one enabled, the box's limit of nine digits being no limit of the bridge's; a tap on one
-    is answered as any option is (`api.writes`) and delivered as the editor's whole answer of that one choice
-    (`questionbridge.tapped`, `executors.direct`). Any other has no options, and the page's editor answers it.
-    The question that the item asks is the one that it shows (`questionbridge.shown`): of pi-goal-x's goal-draft
-    confirmation, the question beside its Completion auditor, which the gateway answers Enabled itself (CC-226,
-    John's J254); its risk is assessed over every question all the same."""
+    bridge, never by keys (`_shape_direct`)."""
     if asked.direct:
-        spec = asked.direct["spec"]
-        questions = spec["questions"]
-        asks = shown(spec)
-        first = asks[0] if len(asks) == 1 else questions[0]
-        ask = spec.get("heading") or first["question"]
-        item = shape_native(session, asked.call_id, asked.asked_at, ask, first.get("context"), [],
-                            positron_hosts=positron_hosts, first_seen=first_seen, needs=None)
-        item["direct"] = asked.direct
-        if one_tap(spec):  # one tap answers it, on its row and on its screen (CC-222; J245)
-            item["options"] = [option(str(number), one["title"], one.get("description"))
-                               for number, one in enumerate(first["options"], 1)]
-        floor, rule = {
-            "warden": ("protected", "warden-confirm"),
-            "propose_goal_draft": ("risky", "goal-draft"),
-            "set_goal_tasks": ("risky", "goal-task-list"),
-        }.get(spec["owner"], ("routine", None))
-        item["risk"] = assess(floor=floor, floor_rule=rule,
-            ask="\n".join([ask, *(q["question"] for q in questions)]),
-            options=[option(str(i), o["title"], o.get("description")) for q in questions
-                     for i, o in enumerate(q["options"], 1)],
-            context="\n".join(q.get("context", "") for q in questions), command=None)
-        return item
+        return _shape_direct(session, asked, positron_hosts=positron_hosts, first_seen=first_seen)
     if asked.terminal_only:
         return shape_native(session, asked.call_id, asked.asked_at, _served(asked.question), _served(asked.context),
                             _titled(asked.options), positron_hosts=positron_hosts, first_seen=first_seen,
@@ -281,11 +252,68 @@ def shape_pi_ask(session: Session, asked: Asked, *, positron_hosts: tuple[str, .
                         many=not asked.batch and asked.multiple)
 
 
+# The level of risk that a question of Pi's question bridge has by its owner, and the rule that says so.
+_BRIDGE_FLOORS = {"warden": ("protected", "warden-confirm"), "propose_goal_draft": ("risky", "goal-draft"),
+                  "set_goal_tasks": ("risky", "goal-task-list")}
+
+
+def _shape_direct(session: Session, asked: Asked, *, positron_hosts: tuple[str, ...], first_seen: float) -> dict:
+    """The item of `asked`, a call that Pi's question bridge opened. It says the bridge's own block (`direct`), and
+    has no mark: it is answered from the app, whatever the session's terminal shows.
+
+    Where one tap answers it (`questionbridge.one_tap`; CC-222, John's J245, and since CC-226, his J252, a question
+    of one choice whatever else it allows) its options are the item's own: keyed `1` to `n` in the specification's
+    order, each labelled with its title and described by its description, every one enabled, the box's limit of
+    nine digits being no limit of the bridge's; a tap on one is answered as any option is (`api.writes`) and
+    delivered as the editor's whole answer of that one choice (`questionbridge.tapped`, `executors.direct`). The
+    question that such an item asks is the one that it shows (`questionbridge.shown`): of pi-goal-x's goal-draft
+    confirmation, the question beside its Completion auditor, which the gateway answers Enabled itself (CC-226,
+    John's J254); its risk is assessed over every question all the same.
+
+    Any other is a form (C8.30), at its first question (CC-245; John's J270 of 2026-12-23, of a series that came
+    through the bridge with all its questions at once and no button on its row: "Each question should be its own
+    card [...] There should only be one approach here."): `form.questions` says each question of the specification
+    with its options, keyed and labelled so, `select` `many` where it takes several, `typed` where it takes his own
+    words, its context under the call's heading, and its own risk; and the item's own fields are the first one's, as
+    a form's step has them (`shape_form`). It is answered whole, by one write that names the bridge's opening
+    (`api.writes._check_form`), and never a step at a time: no part of it stands anywhere before that."""
+    spec = asked.direct["spec"]
+    questions, heading = spec["questions"], spec.get("heading")
+    floor, rule = _BRIDGE_FLOORS.get(spec["owner"], ("routine", None))
+
+    def shaped(ask: str, context: str | None, one: dict, over: list[dict]) -> dict:
+        """The item of the question `one`, which asks `ask`, its risk assessed over the questions `over`."""
+        item = shape_native(session, asked.call_id, asked.asked_at, ask, context, [], positron_hosts=positron_hosts,
+                            first_seen=first_seen, needs=None, many=one["allowMultiple"])
+        item["options"] = [option(str(number), given["title"], given.get("description"))
+                           for number, given in enumerate(one["options"], 1)]
+        item["risk"] = assess(
+            floor=floor, floor_rule=rule, ask="\n".join([ask, *(q["question"] for q in over)]),
+            options=[option(str(i), o["title"], o.get("description")) for q in over
+                     for i, o in enumerate(q["options"], 1)],
+            context="\n".join(q.get("context", "") for q in over), command=None)
+        return item
+    if one_tap(spec):
+        only = shown(spec)[0]
+        item = shaped(heading or only["question"], only.get("context"), only, questions)
+    else:
+        def step(one: dict) -> dict:
+            context = "\n\n".join(filter(None, (heading, one.get("context")))) or None
+            return shaped(one["question"], context, one, [one])
+        item = step(questions[0])
+        item["form"] = {"step": 1, "steps": len(questions) + 1, "review": False, "questions": [
+            {**_question(step(one), None, False), "typed": one["allowFreeform"]} for one in questions]}
+        item["native"]["question_index"] = 0
+    item["direct"] = asked.direct
+    return item
+
+
 # A call of several questions, answered a question at a time (C8.18).
 
 ALL_QUESTIONS = "**All {n} questions**"  # the line over the list of a form's questions, in its context
 THIS_QUESTION = "*this question*"  # said in that list of the question that the item now asks
 AT_TERMINAL = "*answered at the terminal*"  # and of one behind it whose answer the gateway never saw chosen
+SKIPPED = "Skipped"  # and the answer, in it, of a question of the bridge's that he skipped
 
 
 def _listing(questions: list[str | None], progress: Progress) -> str:
@@ -341,6 +369,24 @@ def shape_form(session: Session, call_id: str, asked_at: float | None, heading: 
     item["form"] = {"step": progress.step, "steps": len(steps) + 1, "review": review, "questions": questions}
     item["native"]["question_index"] = progress.step - 1
     return item
+
+
+def closed_series(item: dict, answers: list[dict]) -> dict:
+    """`item`, a series of the bridge's (`_shape_direct`), as it closes once the bridge has taken `answers`, one a
+    question: at its review, as a form answered at the terminal closes (`shape_form`; `executors.native._write`), so
+    that the history lists every question with what he answered: the titles chosen, his words, each on one line, and
+    his note, or SKIPPED."""
+    spec, said = item["direct"]["spec"], []
+    for one, given in zip(spec["questions"], answers):
+        titles = ", ".join(one["options"][int(key) - 1]["title"] for key in given.get("choices", ()))
+        words = [" ".join(given[part].split()) for part in ("text", "comment") if part in given]
+        said.append(" \u00b7 ".join(filter(None, (titles, *words))) or SKIPPED)
+    steps = len(said) + 1
+    listed = _listing([one["question"] for one in spec["questions"]], Progress(steps, tuple(said)))
+    return {**item, "ask": REVIEW_ASK, "context": "\n\n".join(filter(None, (spec.get("heading"), listed))),
+            "context_format": "markdown", "options": [option("1", SUBMIT_ANSWERS)], "select": None,
+            "form": {"step": steps, "steps": steps, "review": True, "questions": None},
+            "native": {**item["native"], "question_index": steps - 1}}
 
 
 def _question(step: dict, answered: str | None, done: bool) -> dict:

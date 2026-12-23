@@ -94,11 +94,12 @@ class Pane:
             params = json.loads(self.spec["review"])["params"]
             call = {"type": "toolCall", "id": CALL, "name": owner, "arguments": params}
         else:
-            one = self.spec["questions"][0]
             # The call's arguments as pi-ask-user's are, which the reader compares with the specification
-            # (`questionbridge.agrees`): its question, its options, and whether it takes typed words and several.
-            arguments = {"question": one["question"], "options": one["options"], "allowFreeform": one["allowFreeform"],
-                         "allowMultiple": one["allowMultiple"]}
+            # (`questionbridge.agrees`): its question, its context and its options, and whether it takes typed words
+            # and several; and for a series (CC-245) `questions`, each of them so.
+            asked = [{**{key: one[key] for key in ("question", "options", "allowFreeform", "allowMultiple")},
+                      **({"context": one["context"]} if "context" in one else {})} for one in self.spec["questions"]]
+            arguments = asked[0] if len(asked) == 1 else {"questions": asked}
             call = {"type": "toolCall", "id": CALL, "name": owner, "arguments": arguments}
         self.bound = dict(v=1, host="hera", deck=SID, session=PI_SESSION, epoch=EPOCH, entry=ENTRY, call=CALL,
                           owner=owner, opening=OPENING, revision=1, digest=bridge.digest(self.spec))
@@ -378,10 +379,12 @@ OTHER_SHAPES = {
 
 
 @pytest.mark.parametrize("spec", OTHER_SHAPES.values(), ids=OTHER_SHAPES.keys())
-def test_a_question_of_any_other_shape_carries_no_options_and_keeps_the_editor(spec):
+def test_a_question_of_any_other_shape_is_a_form_of_its_questions(spec):
+    # Until CC-245 (John's J270) it had no options, and the bridge's editor asked all its questions at once.
     assert not bridge.one_tap(spec)
     item = shaped(spec)
-    assert item["options"] == [] and item["direct"]["spec"] == spec and item["marks"]["needs_pane"] is None
+    assert [one["ask"] for one in item["form"]["questions"]] == [one["question"] for one in spec["questions"]]
+    assert item["direct"]["spec"] == spec and item["marks"]["needs_pane"] is None
 
 
 def test_the_shapes_held_are_the_brief_list_and_none_is_missed():
@@ -538,7 +541,6 @@ def test_a_bridge_question_of_another_shape_still_refuses_an_option_as_a_page_fr
     # Several choices and typed words: since CC-226 typed words alone no longer make a question of one the editor's.
     spec = spec_of("ask_user", question(allowMultiple=True, allowFreeform=True))
     ctx, pane, item = made(tmp_path, spec=spec)
-    assert item["options"] == []
     assert tap(ctx, item, "1")[1]["error"]["code"] == "page_outdated" and pane.calls == []
     status, said = whole(ctx, item, [{"text": "Something else"}])
     assert status == 202 and said["settled"]["state"] == "recorded" and pane.submitted == [[{"text": "Something else"}]]
@@ -739,4 +741,5 @@ ANOTHER_GOAL_DRAFT = {
 def test_a_goal_draft_of_other_titles_or_another_shape_is_shown_as_it_comes(spec):
     assert bridge.own_answers(spec) == {} and not bridge.one_tap(spec)
     item = shaped(spec)
-    assert item["options"] == [] and item["direct"]["spec"] == spec  # the editor answers it, every question, as before
+    assert item["direct"]["spec"] == spec  # every question is his to answer, one after another (CC-245)
+    assert [one["ask"] for one in item["form"]["questions"]] == [one["question"] for one in spec["questions"]]
