@@ -65,6 +65,7 @@ from agent_inbox.shape.risk import norm_label
 from agent_inbox.sources import Snapshot
 from agent_inbox.store import (IN_FLIGHT_STATES, due_returns, get_item, items_by_ids, open_items, put_item,
                                set_return_at, txn, written_at)
+from agent_inbox.suggested import RESUME, SEND_OP
 from agent_inbox.vocab import VIA_WORDS
 
 if TYPE_CHECKING:  # the context's own module needs nothing of this one
@@ -955,9 +956,10 @@ def _waiting_since(item: dict, rows: dict[str, RouterRow] | None) -> float | Non
 
 def send_in_flight(db: sqlite3.Connection, session_id: str) -> bool:
     """Whether a send of the gateway's direct route to the session `session_id` is `sending` or `sent`, its reply not
-    yet matched (CC-9)."""
-    return db.execute("SELECT 1 FROM conductor_sends WHERE session_id = ? AND state IN ('sending', 'sent') LIMIT 1",
-                      (session_id,)).fetchone() is not None
+    yet matched (CC-9). The gateway's own `/goal-resume`, once sent, waits for none: no reply is matched to a command
+    (`executors.conductor._turn_of`)."""
+    return db.execute("SELECT 1 FROM conductor_sends WHERE session_id = ? AND (state = 'sending' OR (state = 'sent' "
+                      "AND NOT (op = ? AND prompt = ?))) LIMIT 1", (session_id, SEND_OP, RESUME)).fetchone() is not None
 
 
 def own_requests(db: sqlite3.Connection, session_id: str) -> set[str] | None:

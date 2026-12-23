@@ -250,6 +250,8 @@ from agent_inbox.shape.chats import (around_ask, chat_route, newest_binding, pro
                                      shape_conductor_chat, shape_session_chat)
 from agent_inbox.shape.escapes import route_escape
 from agent_inbox.shape.risk import assess
+from agent_inbox.shape.suggestedask import is_suggested
+from agent_inbox.shape.wardenhold import is_hold
 from agent_inbox.sources import read_output
 from agent_inbox.store import get_item, put_item, put_message, txn
 from agent_inbox.vocab import CHAT_UNDER_QUESTION, DELIVERY, REFUSALS, GatewayError, line as vocab_line
@@ -617,11 +619,11 @@ async def _own_way(ctx: Context, send_id: str, attempt: _Send, text: str, flight
     stays `uncertain`, as for a session of any other tool.
 
     A Pi session's pane is looked at before the send (`_idle_on`): its idle dialog standing already refuses
-    the send, `menu`, and so does any text in Pi's editor, behind which agent-deck would type; and an editor that says
-    that Pi works refuses it, `working`, whatever the listing says still, but for the words of one of _TURN_READ
-    (CC-235). Where that look showed none of them and the send is left `uncertain`, the dialog that then stands is this
-    send's, and takes one Enter (`_idle_enter`), unless gateway.toml's `pi_idle_send` is `hold`; the record is then read
-    as above.
+    the send, `menu`, and so does any text in Pi's editor, behind which agent-deck would type, or a dialog in its place
+    (`pibox.drafted`); and an editor that says that Pi works refuses it, `working`, whatever the listing says still, but
+    for the words of one of _TURN_READ (CC-235). Where that look showed none of them and the send is left `uncertain`,
+    the dialog that then stands is this send's, and takes one Enter (`_idle_enter`), unless gateway.toml's
+    `pi_idle_send` is `hold`; the record is then read as above.
 
     **Into a Pi session's work** (CC-235). John's own words, a message or its Send again that is no command, go into
     a session at work, by its listing, its record or Pi's own editor, by the gateway's hand (`_into_editor`): Pi queues
@@ -630,7 +632,7 @@ async def _own_way(ctx: Context, send_id: str, attempt: _Send, text: str, flight
     end, since they might be lost to sight. At rest they go so only where the editor holds these very words already.
     His own `/goal-resume` at work types nothing: it is kept, his message `sent`, and goes once the turn is over
     (`executors.goalresume`)."""
-    from agent_inbox.executors import goalresume, native  # of which the first builds on this module
+    from agent_inbox.executors import goalresume, native, pibox  # of which the first builds on this module
     # The one rule by which the session's chat says so beforehand (`asking`, `under_question`; CC-170)
     if asking(None if ctx.pinative is None else ctx.pinative.readings(), current.id) is True:
         return _settle(ctx, send_id, attempt, "refused", "menu", ctx.clock.now())
@@ -694,7 +696,7 @@ async def _own_way(ctx: Context, send_id: str, attempt: _Send, text: str, flight
         screen = await terminal.look()
         idle, editor = _idle_on(screen), native.pi_composer(screen)
         works = editor is not None and editor.working and (command or attempt.op not in _TURN_READ)
-        draft = editor is not None and editor.text.strip() != ""
+        draft, _ = native.box_on(screen, pibox.drafted)
         if works and resumes(True):
             return _settle(ctx, send_id, attempt, "uncertain", RESUMES, ctx.clock.now())
         into = words and (works or draft)
@@ -762,20 +764,34 @@ async def _own_way(ctx: Context, send_id: str, attempt: _Send, text: str, flight
 
 def _asked(ctx: Context, attempt: _Send, text: str) -> str | None:
     """The item whose question `text` answers, for the goal's resume after it (`executors.goalresume`; CC-247): the poll
-    that the session declared, where `text` is its label; and the session's chat, where the row that he wrote in asked
-    him something (its `ask`), his turn still, and stood in the Inbox, until this message of his parked it at the most
-    (`api.chats._park`). None for a command, for words to a chat that asked nothing, and for a send whose own executor
-    keeps the entry."""
+    that the session declared, where `text` is its label; and the session's chat, where a question of the session's
+    stands beside it (`_asks_apart`), and where the row that he wrote in asked him something (its `ask`), his turn
+    still, and stood in the Inbox, until this message of his parked it at the most (`api.chats._park`). None for a
+    command, for a question that he asks back, for words to a chat that asked nothing, and for a send whose own
+    executor keeps the entry."""
     if attempt.op == "answer":
         return attempt.item_id
     chat = get_item(ctx.db, attempt.chat_id)
-    if attempt.op not in _OWN_WAY_OPS or text.lstrip().startswith(COMMANDS) or chat is None or chat["chat"] is None \
-            or chat["ask"] is None or chat["chat"]["turn"] != "john":
+    if attempt.op not in _OWN_WAY_OPS or text.lstrip().startswith(COMMANDS) or text.rstrip().endswith(("?", "\u061f")) \
+            or chat is None or chat["chat"] is None:
+        return None
+    if _asks_apart(ctx.db, attempt.session_id):
+        return chat["id"]
+    if chat["ask"] is None or chat["chat"]["turn"] != "john":
         return None
     parked = ctx.db.execute(
         "SELECT CASE WHEN json_valid(payload) THEN json_extract(payload, '$.park_from.state') END FROM answers "
         "WHERE device_id = ? AND answer_id = ?", (attempt.device_id, attempt.message_id)).fetchone()
     return chat["id"] if chat["stream"] is not None or (parked is not None and parked[0] == "open") else None
+
+
+def _asks_apart(db: sqlite3.Connection, session_id: str) -> bool:
+    """Whether a question that the session asks in its own prose stands in the Inbox as a row of its own, which keeps
+    the chat's row out and which his words in the chat answer: a poll that it declared, a call that pi-warden held, or
+    a message that asks for a reply word for word."""
+    return any(item["id"].startswith("ask:") or is_hold(item) or is_suggested(item) for item in (
+        json.loads(row["data"]) for row in db.execute(
+            "SELECT data FROM items WHERE session_id = ? AND stream IS NOT NULL AND state = 'open'", (session_id,))))
 
 
 def _pi_terminal(ctx: Context, session: Session) -> "Terminal | None":

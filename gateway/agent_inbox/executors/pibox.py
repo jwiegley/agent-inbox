@@ -655,6 +655,13 @@ def composer(screen: list[str], column: int, row: int) -> Composer | None:
     return Composer("\n".join(screen[edges[-2] + 1:edges[-1]]), above != screen[edges[-2]], above.strip("\u2500") != "")
 
 
+def drafted(screen: list[str]) -> bool:
+    """Whether something stands between the last two edges on `screen`: a line that is half written, wherever the cursor
+    is in it, or a dialog in the editor's place. What is typed then goes behind it, or into it."""
+    edges = [index for index, line in enumerate(screen) if _EDGE.fullmatch(line)]
+    return len(edges) > 1 and any(screen[edges[-2] + 1:edges[-1]])
+
+
 def pasted(text: str) -> str:
     """`text` as it is pasted into Pi's editor: without the white space at its ends, which Pi takes off as it is
     entered; and with a space after a last backslash, since Enter right after one breaks the line and sends nothing."""

@@ -24,7 +24,7 @@ from agent_inbox.store import get_item, get_messages, put_item, txn
 from agent_inbox.suggested import RESUME, SEND_OP as SUGGESTED_OP
 from agent_inbox.withdrawal import send_in_flight
 from tests.helpers import client_for, enrol, run, settled, signed
-from tests.pipanes import PiEditor
+from tests.pipanes import FOOT, RULE, PiEditor
 from tests.test_conductor_route import NOW
 from tests.test_own_way import IDLE_SCREEN, UNVERIFIED, pi_ctx, sends, typing
 from tests.test_piasks import SID
@@ -351,6 +351,17 @@ def test_nothing_is_typed_where_a_dialog_a_draft_or_no_pane_is_seen(tmp_path):
     work.pane.draft, look = WORDS, work.pane.look                    # nor where more stands above his very words
     work.pane.look = lambda: [line.replace("\u280b Working", "\u2191 3 more") for line in look()]
     assert work.send() == ("refused", "menu") and work.pane.did == ["look"]
+
+
+@pytest.mark.parametrize("change", [
+    dict(draft="half a thought", cursor=lambda: "1.4"),              # he left the cursor at the beginning of his line
+    dict(dialog=["", " Said before.", RULE, " Which model?", " \u2192 one", "   two", RULE, *FOOT])])  # `/model`, say
+def test_at_rest_too_nothing_goes_behind_his_line_or_into_a_dialog_in_the_editors_place(tmp_path, change):
+    work = Work(tmp_path, ASKED, says("Done."), status="waiting", working=False)
+    for name, value in change.items():
+        setattr(work.pane, name, value)
+    assert work.send() == ("refused", "menu") and work.send("/compact") == ("refused", "menu")
+    assert sends(work.ctx) == [] and work.pane.entered == [] and work.pane.draft == change.get("draft", "")
 
 
 @pytest.mark.parametrize("working", [False, True])

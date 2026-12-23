@@ -13,7 +13,8 @@
 //   bridge that allows more than its one tap gives (CC-226), `Submit custom
 //   response`, `Skip this question` and `Answer with a note`, each where the
 //   bar says the question allows it (`custom`, `skips`, `note`), each waiting
-//   as the options do; Reply, Chat and More, each
+//   as the options do, and so after the boxes of one that takes several
+//   (CC-246); Reply, Chat and More, each
 //   only where it is enabled; and, where the panel offers it,
 //   the Context button. While a key has armed an option (S6.7) that option
 //   is drawn armed, the confirming control stands beside the options, and a
@@ -78,12 +79,12 @@ export interface BarActions {
   more: () => void;
   // The sheet of every option, past four, given its press.
   moreOptions?: (event: MouseEvent) => void;
-  // On the bar of a question of Pi's question bridge that one tap answers and that allows more (CC-226): `Submit custom response`, the box
-  // of his words in the bar's place (the bar's `custom`); `Skip this question`, which answers it skipped at once (`skips`); and `Answer
-  // with a note`, the bridge's editor in the bar's place (`note`). On a poll of suggested replies (CC-234) `Submit custom response`
-  // opens the sheet of his words, and is given its press.
+  // On the bar of a question of Pi's question bridge that allows more than its options give (CC-226, CC-246): `Submit custom response`, the box
+  // of his words in the bar's place (the bar's `custom`); `Skip this question`, which answers it skipped at once (`skips`), given its click's
+  // count; and `Answer with a note`, the bridge's editor in the bar's place (`note`). On a poll of suggested replies (CC-234) `Submit custom
+  // response` opens the sheet of his words, and is given its press.
   custom?: (event: MouseEvent) => void;
-  skipAnswer?: () => void;
+  skipAnswer?: (clicks: number) => void;
   note?: () => void;
   // The Context button: the context comes in front of the panel, or goes back behind it.
   context: () => void;
@@ -239,6 +240,21 @@ function Escape(props: { which: "reply" | "chat" | "more"; button: EscapeButton 
   );
 }
 
+// What a question of Pi's question bridge offers beside its options or its boxes, each where the bar says that the question allows it (CC-226,
+// CC-246), after them and in this order; and the one he answered it by drawn as pressed, where he has come back to it (`given`). With no
+// `actions` they are a room: each in its place, disabled and under no name.
+function Beside({ bar, busy, actions }: { bar: OptionsBar; busy: Busy; actions: BarActions | null }): (VNode | false)[] {
+  const control = (which: "custom" | "skip" | "note", offered: boolean, testid: string, words: string, onPress: ((event: MouseEvent) => void) | undefined): VNode | false => offered && (
+    <Button key={testid} variants={["quiet"]} testid={actions === null ? undefined : testid} busy={busy} disabled={actions === null} pressed={bar.given === which ? true : undefined}
+      onClick={actions === null ? undefined : onPress}>{words}</Button>
+  );
+  return [
+    control("custom", bar.custom === true, "custom-response", L.submitCustomResponse, actions?.custom),
+    control("skip", bar.skips === true, "skip-answer", L.direct.skip, (event) => actions?.skipAnswer?.(event.detail)),
+    control("note", bar.note === true, "answer-with-note", L.answerWithANote, () => actions?.note?.()),
+  ];
+}
+
 // A bar's line in the answers' place: a quote, which a reader of the page hears as it comes.
 function Line({ line }: { line: string }): VNode {
   return <p class="quote" role="status" data-testid="bar-line">{line}</p>;
@@ -316,6 +332,7 @@ function AnswersRoom(props: { answers: OptionsBar; itemId: string; contextOffere
       <OfflineRoom key="offline" line={null} room />,
       ...Several({ bar: answers, itemId: props.itemId, boxes: { ...props.boxes, room: true }, busy: false }),
       <div key="escapes" class="item-escapes">
+        {Beside({ bar: answers, busy: false, actions: null })}
         {kept(answers.more)}
         {kept(answers.reply)}
         {kept(answers.chat)}
@@ -330,9 +347,7 @@ function AnswersRoom(props: { answers: OptionsBar; itemId: string; contextOffere
     <p key="armed" class="vh" />,
     <div key="escapes" class="item-escapes">
       {answers.moreSheet !== null && <Button variants={["quiet"]} disabled>{L.moreOptions}</Button>}
-      {answers.custom === true && <Button variants={["quiet"]} disabled>{L.submitCustomResponse}</Button>}
-      {answers.skips === true && <Button variants={["quiet"]} disabled>{L.direct.skip}</Button>}
-      {answers.note === true && <Button variants={["quiet"]} disabled>{L.answerWithANote}</Button>}
+      {Beside({ bar: answers, busy: false, actions: null })}
       {kept(answers.more)}
       {kept(answers.reply)}
       {kept(answers.chat)}
@@ -476,7 +491,7 @@ export function AnswerBar({ bar, itemId, offlineLine, armedKey, contextOffered, 
         return (
           <div class="item-bar" data-testid="bar" data-whole="true">
             <OfflineRoom line={null} />
-            <p class="quote" data-testid="bar-reason">{L.formOnItsScreen}</p>
+            <p class="quote" data-testid="bar-reason">{bar.one === true ? L.questionOnItsScreen : L.formOnItsScreen}</p>
             <Options buttons={bar.buttons} layout={bar.style} itemId={itemId} risky={false} armedKey={null} disabled busy={false} onAnswer={() => undefined} />
             <div class="item-escapes">
               {contextOffered && <Button variants={["quiet"]} testid="context-button" pressed={contextFront} onClick={actions.context}>{L.context}</Button>}
@@ -495,6 +510,7 @@ export function AnswerBar({ bar, itemId, offlineLine, armedKey, contextOffered, 
               <Options key="options" buttons={bar.buttons} layout={bar.style} itemId={itemId} risky={false} armedKey={null} disabled busy={false} onAnswer={() => undefined} />,
             ]}
             <div class="item-escapes">
+              {Beside({ bar, busy, actions })}
               <Escape which="more" button={bar.more} busy={busy} onPress={actions.more} />
               <Escape which="reply" button={bar.reply} busy={busy} onPress={actions.reply} />
               <Escape which="chat" button={bar.chat} busy={busy} onPress={actions.chat} />
@@ -527,9 +543,7 @@ export function AnswerBar({ bar, itemId, offlineLine, armedKey, contextOffered, 
           {armed !== null && <Button variants={["danger"]} testid="bar-confirm" name={L.confirm} busy={busy} onClick={actions.confirm}>{L.returnToConfirm}</Button>}
           <div class="item-escapes">
             {bar.moreSheet !== null && <Button variants={["quiet"]} testid="more-options" busy={busy} onClick={actions.moreOptions}>{L.moreOptions}</Button>}
-            {bar.custom === true && <Button variants={["quiet"]} testid="custom-response" busy={busy} onClick={actions.custom}>{L.submitCustomResponse}</Button>}
-            {bar.skips === true && <Button variants={["quiet"]} testid="skip-answer" busy={busy} onClick={actions.skipAnswer}>{L.direct.skip}</Button>}
-            {bar.note === true && <Button variants={["quiet"]} testid="answer-with-note" busy={busy} onClick={actions.note}>{L.answerWithANote}</Button>}
+            {Beside({ bar, busy, actions })}
             <Escape which="more" button={bar.more} busy={busy} onPress={actions.more} />
             <Escape which="reply" button={bar.reply} busy={busy} onPress={actions.reply} />
             <Escape which="chat" button={bar.chat} busy={busy} onPress={actions.chat} />

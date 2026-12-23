@@ -30,6 +30,7 @@ import { answerBar } from "../../../src/core/item/answerBar";
 import type { AnswerBar } from "../../../src/core/item/answerBar";
 import { AnswerFlow, HEARD_MARGIN_MS, RESEND_TRY_MS, RESEND_WAIT_MOST_S, RESEND_WITHIN_MS, stripTitle } from "../../../src/core/item/answerFlow";
 import type { FlowDeps, FlowResult } from "../../../src/core/item/answerFlow";
+import type { FormAnswer } from "../../../src/core/item/wholeForm";
 import { ItemCopies } from "../../../src/core/item/copies";
 import type { Shown } from "../../../src/core/item/copies";
 import { holdMs } from "../../../src/core/item/hold";
@@ -56,7 +57,7 @@ import { ORIGIN, ScriptedFetch } from "../../support/scriptedFetch";
 import type { Answer as Scripted } from "../../support/scriptedFetch";
 import { DEVICE, answerOf, deletes, gate, holdOf, refuses, show, until } from "../../support/session";
 import { wholeOf } from "../../support/session";
-import { BRIDGE_ID, bridgeItem, WARDEN } from "../../support/bridge";
+import { BRIDGE_ID, bridgeItem, listed, SERIES, seriesItem, WARDEN } from "../../support/bridge";
 
 const STREAM = manifest("stream-basic"), DIALOGS = manifest("dialog-basic"), DECLARED = manifest("declared-basic"), FLEET = manifest("fleet-basic");
 
@@ -4245,5 +4246,105 @@ describe("a question of Pi's question bridge, answered from its row", () => {
     w.f.on("POST", BRIDGE_ANSWER, { status: 202, json: { ...ACCEPTED, target: BRIDGE_ID } });
     expect(await w.flow.answer(new ItemCopies().show(whole), "2", null, "screen")).toEqual({ type: "held", holdId: H });
     expect(asked()).toEqual(["POST " + BRIDGE_ANSWER]);
+  });
+
+  // A series of them (CC-246; John's J270 of 2026-12-23), which hera serves as a form (CC-245): its one write is made as any form's is
+  // (`answerForm`), of the answers kept as any form's are, and carries them as the bridge takes them. Made from its row, whose copy lacks the
+  // bridge's block, it reads the item whole first, by the one path of a tap on a question of one.
+  describe("a series of them", () => {
+    const SUBMITTING = "Submitting answers \u00B7 ares-pipeline \u00B7 Undo";
+    const ANSWERS: FormAnswer[] = [{ choice: "2" }, { text: " Whatever fits.\nAsk Ada. " }, { skip: true }];
+    const WRITTEN = [{ choices: ["2"] }, { text: "Whatever fits.\nAsk Ada." }, { skip: true }];
+    async function series(): Promise<{ whole: Item; row: Item }> {
+      const whole = seriesItem(SERIES);
+      whole.display_digest = (await digestOfItem(whole))!;
+      return { whole, row: listed(whole) };
+    }
+    const submit = (of: Item): Promise<FlowResult> => w.flow.answerForm(new ItemCopies().show(of), ANSWERS, "screen");
+
+    it("isReadWholeAndWrittenOnceAsTheBridgeTakesIt", async () => {
+      const { whole, row } = await series();
+      w.f.on("GET", wholeOf(BRIDGE_ID), json(whole));
+      w.f.on("POST", BRIDGE_ANSWER, { status: 202, json: { ...ACCEPTED, target: BRIDGE_ID } });
+      expect(await submit(row)).toEqual({ type: "held", holdId: H });
+      expect(asked()).toEqual(["GET " + wholeOf(BRIDGE_ID), "POST " + BRIDGE_ANSWER]);
+      const { answer_id: answerId, ...body } = bodyOf(w.f, 1);
+      expect(isUuid(String(answerId))).toBe(true);
+      expect(body).toEqual({ choice: null, condition: null, display_digest: whole.display_digest, given_at: "2026-11-07T22:20:05.000Z", hold_ms: 3000, outbox: false, path: "screen",
+        form: { v: 1, opening: SERIES.opening, answers: WRITTEN } });
+      expect([w.flow.strip.get(), sending(w)]).toMatchObject([{ text: SUBMITTING, undoable: true, target: BRIDGE_ID }, [BRIDGE_ID]]);
+    });
+
+    it("fromItsScreensCopyIsWrittenWithNoRead", async () => {
+      const { whole } = await series();
+      w.f.on("POST", BRIDGE_ANSWER, { status: 202, json: { ...ACCEPTED, target: BRIDGE_ID } });
+      expect(await submit(whole)).toEqual({ type: "held", holdId: H });
+      expect([asked(), (bodyOf(w.f, 0)["form"] as { answers: unknown }).answers]).toEqual([["POST " + BRIDGE_ANSWER], WRITTEN]);
+    });
+
+    it("isRefusedAsChangedWhereTheCopyReadWholeIsAnotherAndOfflineWithNoRead", async () => {
+      const named: string[] = [];
+      w = await world({ onItemChanged: (id) => named.push(id) });
+      const { whole, row } = await series();
+      const later = seriesItem(SERIES, "risky"), odd = "0".repeat(64);
+      later.display_digest = (await digestOfItem(later))!;
+      // Another version; the same digest over a copy that does not make it; and a copy that says no question, as a gateway from before serves it.
+      const old = { ...bridgeItem(SERIES), display_digest: (await digestOfItem(bridgeItem(SERIES)))! };
+      // A form of other questions under the digest that the row drew, which covers the bridge's block alone: what the row asked is not what it says.
+      const questions = whole.form!.questions!, other = { ...whole, form: { ...whole.form!, questions: [questions[1]!, questions[0]!, questions[2]!] } };
+      expect(await digestOfItem(other)).toBe(whole.display_digest);
+      for (const [name, read, drawn] of [["another version", later, row], ["a digest of its own", { ...whole, display_digest: odd }, { ...row, display_digest: odd }],
+        ["no form", old, { ...row, display_digest: old.display_digest }], ["another form", other, row], ["a row of another form", whole, listed(other)]] as const) {
+        w.f.on("GET", wholeOf(BRIDGE_ID), json(read));
+        expect(await submit(drawn), name).toEqual({ type: "refused", line: L.questionChanged });
+      }
+      expect([asked(), named]).toEqual([Array(5).fill("GET " + wholeOf(BRIDGE_ID)), Array(5).fill(BRIDGE_ID)]);
+      w = await world();
+      w.knobs.offline = true;
+      expect([await submit(row), asked(), await w.outbox.all()]).toEqual([{ type: "refused", line: L.riskyOutbox }, [], []]);
+    });
+
+    it("answersThatAreNotOneForEachQuestionEachItsOwnAreRefusedAndNothingIsSent", async () => {
+      const { whole, row } = await series();
+      w.f.on("GET", wholeOf(BRIDGE_ID), json(whole));
+      const wrong: FormAnswer[][] = [[{ choice: "1" }, { choice: "1" }], [{ choice: "3" }, { choice: "1" }, { choice: "1" }], [{ choices: ["1"], comment: "x" }, { choice: "1" }, { choice: "1" }]];
+      for (const answers of wrong) for (const of of [whole, row])
+        expect(await w.flow.answerForm(new ItemCopies().show(of), answers, "screen")).toEqual({ type: "refused", line: L.formChanged });
+      expect(asked().filter((one) => one.startsWith("POST"))).toEqual([]);
+    });
+
+    it("isNeverAnsweredAStepAtATimeWhateverHeraSaysOfTheWrite", async () => {
+      const { whole, row } = await series();
+      w.f.on("GET", wholeOf(BRIDGE_ID), json(whole));
+      w.f.on("POST", BRIDGE_ANSWER, { status: 400, json: { error: { code: "malformed", reason: "Could not read the request.", args: {} } } });
+      for (const of of [row, whole]) expect(await submit(of)).toEqual({ type: "refused", line: "Could not read the request.", code: "malformed" });
+      expect(w.flow.marks.get().stepwise).toBeUndefined();
+      // And one option of it from elsewhere answers nothing: it says where the form is answered.
+      for (const of of [row, whole]) expect(await w.flow.answer(new ItemCopies().show(of), "1", null, "screen")).toEqual({ type: "refused", line: L.formOnItsScreen });
+    });
+
+    // A press made while the page is on its way to hera waits for the arrival, the read inside the wait, as a tap on a question of one does.
+    it("aPressWaitsForThePagesArrivalAndIsThenReadAndSentAndHisUndoEndsIt", async () => {
+      const { whole, row } = await series();
+      for (const undone of [false, true]) {
+        let open = true, end: () => void = () => {};
+        const arrival = new Promise<void>((resolve) => { end = resolve; });
+        w = await world({ arriving: () => (open ? arrival : null) });
+        w.knobs.offline = true;
+        w.f.on("GET", wholeOf(BRIDGE_ID), json(whole));
+        w.f.on("POST", BRIDGE_ANSWER, { status: 202, json: { ...ACCEPTED, target: BRIDGE_ID } });
+        const submitting = submit(row);
+        await settle();
+        expect([asked(), sending(w), w.flow.strip.get()?.text]).toEqual([[], [BRIDGE_ID], "Waiting for hera \u00B7 answers \u00B7 ares-pipeline \u00B7 Undo"]);
+        expect(await submit(row)).toEqual({ type: "refused", line: "Sending answers" });
+        if (undone) expect(await w.flow.undo()).toEqual({ type: "undone" });
+        w.knobs.offline = false;
+        open = false;
+        end();
+        expect(await submitting).toEqual(undone ? { type: "refused", line: "Sending answers" } : { type: "held", holdId: H });
+        await settle();
+        expect(asked()).toEqual(undone ? [] : ["GET " + wholeOf(BRIDGE_ID), "POST " + BRIDGE_ANSWER]);
+      }
+    });
   });
 });

@@ -550,7 +550,7 @@ def reserve_attempt(db: sqlite3.Connection, writer: str, answer_id: str, bound: 
     if not db.in_transaction or not _HASH.fullmatch(display):
         raise ValueError('invalid reservation')
     check_spec(bound, spec)
-    resolved = resolve(spec, answers)
+    resolve(spec, answers)  # refuses answers that do not fit the questions
     key = 'pi_attempt:' + digest([writer, answer_id])
     fingerprint = digest([bound, display, answers])
     previous = meta_get(db, key)
@@ -562,7 +562,7 @@ def reserve_attempt(db: sqlite3.Connection, writer: str, answer_id: str, bound: 
     attempt = secrets.token_hex(16)
     receipt = {'binding': bound, 'attempt': attempt, 'display': display, 'response': digest(answers)}
     expected = (digest(ask_result(spec, answers, receipt)) if bound['owner'] == 'ask_user'
-                else questionowners.expected(spec, answers, resolved, receipt))
+                else questionowners.expected(spec, answers, receipt))
     from agent_inbox.shape.piask import native_id
     row = {'v': 1, 'attempt': attempt, 'fingerprint': fingerprint, 'expected': expected,
            'item': native_id(bound['deck'], 'broker:' + digest(bound)), **({} if goal is None else {'goal': goal})}

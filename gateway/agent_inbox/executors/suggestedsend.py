@@ -108,7 +108,7 @@ def _stands(ctx: Context, item: dict, session: Session, reading: pinative.Readin
 def followed(lines: list, tool: str, message_id: str) -> str | None:
     """What followed the message `message_id` in a session's record, `lines` its lines in order, by the record's
     tool: the text of the user's message, where the first message of the conversation after it is the user's; the
-    empty text where it is anything else; None while nothing follows it, and where the lines do not hold it."""
+    empty text where it is the agent's; None while nothing follows it, and where the lines do not hold it."""
     if tool == "claude":
         return _followed_claude(lines, message_id)
     if tool == "codex":
@@ -119,8 +119,10 @@ def followed(lines: list, tool: str, message_id: str) -> str | None:
         message = entry.get("message") if entry is not None and entry.get("type") == "message" else None
         if not isinstance(message, dict):
             continue
-        if found and message.get("role") != "toolResult":  # the results of its own calls are none of the user's
-            return wardenheld._text(message.get("content")) if message.get("role") == "user" else ""
+        # Neither the results of its own calls follow it, nor the system prompt that Pi writes again right before the
+        # user's message wherever that has changed since the last request (CC-250)
+        if found and message.get("role") in ("user", "assistant"):
+            return wardenheld._text(message.get("content")) if message["role"] == "user" else ""
         found = found or entry.get("id") == message_id
     return None
 

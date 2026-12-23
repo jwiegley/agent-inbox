@@ -15,20 +15,22 @@ import pytest
 from agent_inbox import settings
 from agent_inbox.clock import ts
 from agent_inbox.engine import Engine
-from agent_inbox.executors import conductor, direct, goalresume, native, nativeselect, questionlock
+from agent_inbox.executors import conductor, direct, goalresume, native, nativeselect, pibox, questionlock
 from agent_inbox.executors.discussion import app_event, stored_message, turn_key
 from agent_inbox.lifecycle import close
 from agent_inbox.readers.catalog import HostState
+from agent_inbox.readers.declarations import Spool
 from agent_inbox.readers.goalstate import Goal
 from agent_inbox.readers.pinative import PiNative, judge
-from agent_inbox.readers.run import RunResult
+from agent_inbox.readers.run import RunResult, TextResult
 from agent_inbox.readers.wardenheld import HOLD_CALL
 from agent_inbox.readers.wardenheld import SEND_OP as WARDEN_OP
 from agent_inbox.shape.piask import native_id
-from agent_inbox.store import get_item, meta_set, put_item, txn
+from agent_inbox.store import get_item, meta_set, open_items, put_item, txn
 from agent_inbox.suggested import RESUME
 from tests import test_bridge_approve as approve
 from tests import test_bridge_tap as tap
+from tests import test_declared_accept as declared_poll
 from tests import test_form_submit as forms
 from tests import test_goal_answer as goal_draft
 from tests import test_goal_ask_answer as goal_ask
@@ -37,6 +39,7 @@ from tests import test_own_goal_resume as own
 from tests import test_select_answer as select
 from tests import test_warden_answer as held
 from tests import test_warden_dialog_answer as warden_dialog
+from tests import test_warden_reading as hold
 from tests.fakes import FakeSources
 from tests.goalpanes import DRAFT, ONE_KEYS, TASKS_KEYS, quest, tasks
 from tests.helpers import enrol, events, make_ctx, run, session_item
@@ -46,7 +49,7 @@ from tests.test_native_answer import OPTIONS, QUESTION, Catalog, answer, receipt
 from tests.test_piasks import PI, SID
 from tests.test_pinative import ask as ask_user
 from tests.test_pinative import assistant, header, user
-from tests.test_suggested import VENDOR_REPLY, said_pi
+from tests.test_suggested import VENDOR_HASH, VENDOR_REPLY, said_pi
 from tests.test_suggested_answer import (HELD_HERE, LATER, VENDOR, VERIFIED, Session, big, kept, made,  # noqa: F401
                                          no_waits, paused, restarted, resumed, tick)
 
@@ -165,7 +168,8 @@ def test_a_goal_stopped_before_the_executor_looks_for_the_result_was_none_as_the
 
 @pytest.mark.parametrize("turn", [
     [resumed(9), said_pi("Going on.")],  # by the agent itself, or at the terminal
-    [resumed(9), paused(), said_pi("Blocked again.")], [result(status="complete"), said_pi("The goal is complete.")]])
+    [resumed(9, ts(LATER + 5)), paused(), said_pi("Blocked again.")],
+    [result(status="complete"), said_pi("The goal is complete.")]])
 def test_a_goal_that_went_on_or_was_completed_in_that_turn_takes_no_goal_resume(tmp_path, turn):
     ctx, deck, item = asked(tmp_path)
     answer(ctx, item, "1")
@@ -211,6 +215,56 @@ def test_what_he_does_at_the_terminal_in_that_turn_is_his_taking_over_in_silence
     assert deck.sent == [] and kept(ctx) == [] and get_item(ctx.db, item["id"])["reason"] == said
 
 
+PICTURE = [assistant({"type": "toolCall", "id": "call_shot", "name": "read", "arguments": {"path": "page.png"}},
+                     stop="toolUse"),
+           {"type": "message", "id": "5e0e0001", "parentId": None, "timestamp": ts(LATER + 5),
+            "message": {"role": "toolResult", "toolCallId": "call_shot", "toolName": "read", "isError": False,
+                        "content": [{"type": "image", "data": "A" * 600_000, "mimeType": "image/png"}]}}]
+SEVERAL = [hold.calls(*(hold.call(f"p{n}") for n in range(14))), *(hold.ran(f"p{n}", text="x" * 40_000) for n in range(14))]
+LONG = [header(), resumed(90), user("Go on."), *big(7)[:-1], paused()]  # his words and the goal's event before the tail
+
+
+def goes_on(deck, *entries):
+    deck.entries += entries
+    deck.save()
+
+
+@pytest.mark.parametrize("large", [PICTURE, SEVERAL])  # one line longer than the tail, or one message's results
+def test_old_words_and_an_old_event_that_a_longer_read_shows_in_that_turn_are_no_new_ones(tmp_path, large):
+    """While they are the newest of the record, the reader reads further back (CC-157)."""
+    ctx, deck, item = asked(tmp_path, [*LONG, CALL])
+    answer(ctx, item, "1")
+    (entry,) = kept(ctx)
+    assert entry["wrote"] is None and entry["event"] is None
+    deck.goes_on(*large)
+    tick(ctx, 5)
+    reading, _ = ctx.pinative.readings()[SID]
+    assert reading.said_id is not None and reading.event is not None and len(kept(ctx)) == 1
+    deck.goes_on(at(ctx, said_pi("SQLite it is."), 1))
+    tick(ctx, 60)
+    assert deck.sent == [RESUME] and kept(ctx) == []
+
+
+def test_so_too_after_a_reply_and_after_his_own_lost_command(tmp_path):
+    ctx, deck, item = made(tmp_path / "reply", [*LONG, said_pi(VENDOR_HASH)], turn=PICTURE)
+    answer(ctx, item, "1")
+    tick(ctx, 5)
+    assert len(kept(ctx)) == 1
+    goes_on(deck, at(ctx, said_pi("The hash is new."), 1))
+    tick(ctx, 60)
+    assert deck.sent == [VENDOR_REPLY, RESUME] and kept(ctx) == []
+    ctx, deck, _ = made(tmp_path / "own", [*LONG, said_pi("The fixture is missing.")], taken=False)
+    own.says(ctx)
+    goes_on(deck, *PICTURE)
+    tick(ctx, 5)
+    assert len(kept(ctx)) == 1
+    deck.taken = True
+    goes_on(deck, at(ctx, said_pi("Looked at it."), 1))
+    tick(ctx, 60)
+    tick(ctx, 5)
+    assert deck.sent == [RESUME] * 2 and kept(ctx) == []
+
+
 def test_an_entry_that_was_turned_to_words_he_added_to_the_turn_waits_for_theirs(tmp_path):
     """CC-235 turns the session's entry, whatever it waits for, to a message that he sends into the running turn."""
     ctx, deck, item = asked(tmp_path)
@@ -254,11 +308,64 @@ def test_an_entry_of_the_gateway_before_this_one_is_given_up_on_its_item(tmp_pat
     ctx, deck, item = asked(tmp_path, taken=False)
     answer(ctx, item, "1")
     meta_set(ctx.db, goalresume.GOAL_RESUMES, json.dumps([
-        {key: value for key, value in one.items() if key not in ("message", "wrote")} for one in kept(ctx)]))
+        {key: value for key, value in one.items() if key not in ("message", "wrote", "kept")} for one in kept(ctx)]))
     deck.goes_on(said_pi("SQLite it is."))
     for _ in range(4):
         tick(ctx, 31)
     assert kept(ctx) == [] and get_item(ctx.db, item["id"])["reason"]["code"] == "not_done"
+
+
+RULE = "\u2500" * 100
+FOOT = ["/Users/dev/scratch/proj (master)", "0.0%/200k (auto)"]
+
+
+@pytest.mark.parametrize("lines, his", [
+    ([RULE, "", RULE], False),  # a real Pi's editor, empty; and with a line of his, a long one, and one while it works
+    ([RULE, " and when that is do", RULE], True),
+    (["\u2500\u2500 \u2191 5 more " + RULE[:88], " decides how long a tick waits.", RULE], True),
+    (["\u2500\u2500 \u2807 Working " + RULE[:87], " a draft of his", RULE], True),
+    (["\u2500\u2500 \u2807 Working " + RULE[:87], "", RULE], False),
+    ([RULE, "", " warden: allow this bash call?", "", " \u2192 Yes", "   No", "", RULE], True),  # nor over a dialog there
+    (["a rule of its own", RULE, "text", RULE, "", RULE], False), (["no editor at all"], False),
+    ([RULE, " a pane that is cut off"], False)])
+def test_a_line_that_he_has_half_written_is_read_of_pis_editor(lines, his):
+    assert pibox.drafted([" Noted.", *lines, *FOOT]) is his
+
+
+def test_a_line_that_he_has_half_written_at_the_terminal_is_not_sent_with_the_command(tmp_path):
+    """The box gone, the editor shows it again: `/goal-resume` was typed behind it, and the agent given both."""
+    ctx, deck, item = asked(tmp_path)
+    answer(ctx, item, "1")
+    deck.goes_on(said_pi("SQLite it is."))
+    rest, deck.screen = deck.screen, [RULE, " and when that is do", RULE, *FOOT]
+    for _ in range(4):
+        tick(ctx, 31)
+    assert deck.sent == [] and [one["tries"] for one in kept(ctx)] == [0]
+    deck.screen = rest
+    tick(ctx, 31)
+    assert deck.sent == [RESUME] and kept(ctx) == []
+
+
+def test_what_he_drops_while_the_pane_is_looked_at_is_not_typed(tmp_path, monkeypatch):
+    ctx, deck, item = asked(tmp_path)
+    answer(ctx, item, "1")
+    deck.goes_on(said_pi("SQLite it is."))
+    monkeypatch.setattr(pibox, "drafted", lambda _screen: goalresume.drop(ctx.db, SID))
+    tick(ctx, 60)
+    assert deck.sent == [] and kept(ctx) == []
+
+
+def test_a_look_that_fails_holds_the_command_back_no_more_than_before(tmp_path):
+    ctx, deck, item = asked(tmp_path)
+    answer(ctx, item, "1")
+    deck.goes_on(said_pi("SQLite it is."))
+    looks = ctx.run_text
+
+    async def fails(argv, **more):
+        return TextResult(1, "", False) if argv[2:3] == ["display-message"] else await looks(argv, **more)
+    ctx.run_text = fails
+    tick(ctx, 60)
+    assert deck.sent == [RESUME]
 
 
 def test_an_answer_that_the_record_does_not_show_is_followed_by_nothing(tmp_path):
@@ -273,6 +380,24 @@ def test_a_question_answered_at_the_terminal_is_followed_by_nothing(tmp_path):
     deck.goes_on(boxed.chosen("call_1", "SQLite"), said_pi("SQLite it is."))
     tick(ctx, 60)
     assert get_item(ctx.db, item["id"])["reason"]["code"] == "answered_in_pane" and deck.sent == [] and kept(ctx) == []
+
+
+def test_a_turn_that_he_broke_off_is_so_after_a_night_with_the_host_away_too(tmp_path):
+    """The six hours begin again while nothing is known of the session, and the time of his answer stays: once it moved
+    past his Escape, the question was said `Not done` another six hours after."""
+    ctx, deck, item = asked(tmp_path)
+    answer(ctx, item, "1")
+    said, hosts = get_item(ctx.db, item["id"])["reason"], ctx.catalog.hosts()
+    ctx.catalog.hosts = lambda: {name: dataclasses.replace(one, reachable=False) for name, one in hosts.items()}
+    deck.goes_on(at(ctx, said_pi("Half", stop="aborted"), 5))
+    tick(ctx, 60)
+    tick(ctx, goalresume.LAST_S)
+    assert len(kept(ctx)) == 1
+    ctx.catalog.hosts = lambda: hosts
+    tick(ctx, 60)
+    assert kept(ctx) == []
+    tick(ctx, goalresume.LAST_S)
+    assert deck.sent == [] and get_item(ctx.db, item["id"])["reason"] == said
 
 
 def test_a_restart_in_that_turn_loses_no_resume(tmp_path):
@@ -491,6 +616,20 @@ def test_an_answer_that_the_record_shows_only_later_is_followed_by_the_goal_as_i
     assert pane.sent == [RESUME][:follows]
 
 
+def test_a_proof_that_comes_after_a_night_is_followed_and_not_said_to_be_over(tmp_path):
+    ctx, pane, item = bridged(tmp_path)
+    show = approve.held_back(ctx, pane)
+    tap.tap(ctx, item, "1")
+    show()
+    ctx.run = pane.run  # what comes from now on is held back no more
+    ctx.clock.t += goalresume.LAST_S + 3600
+    pane.add(at(ctx, said_pi("Noted."), -20))
+    run(direct.reconcile(ctx))
+    said = get_item(ctx.db, item["id"])["reason"]
+    turn(ctx, 1)
+    assert pane.sent == [RESUME] and kept(ctx) == [] and get_item(ctx.db, item["id"])["reason"] == said
+
+
 def test_a_late_proof_of_an_answer_that_met_a_goal_at_work_is_followed_by_nothing(tmp_path):
     ctx, pane, item = bridged(tmp_path, before=(resumed(1),))
     show = approve.held_back(ctx, pane)
@@ -514,6 +653,12 @@ def chat_that(tmp_path, reply, **more):
     return ctx, deck
 
 
+def asks_him(ctx, dt, stream="rest"):
+    """The session's chat asks him another thing, `dt` seconds from now, its row in `stream`."""
+    put_item(ctx.db, {**get_item(ctx.db, CHAT), "ask": "Which port?", "since": ts(ctx.clock.t + dt), "stream": stream},
+             ctx.clock.t, ctx.tag_key)
+
+
 @pytest.mark.parametrize("park, verified", [(True, False), (False, False), (False, True)])
 def test_his_words_in_a_chat_that_asks_him_are_an_answer(tmp_path, park, verified):
     ctx, deck = chat_that(tmp_path, "Which store shall the index use?")
@@ -525,6 +670,116 @@ def test_his_words_in_a_chat_that_asks_him_are_an_answer(tmp_path, park, verifie
     tick(ctx, 1)
     assert deck.sent == ["The scratch store.", RESUME] and kept(ctx) == []
     assert own.line(ctx) == ("replied", None)
+
+
+def test_a_reply_that_asks_him_again_waits_for_his_answer_which_is_followed_then(tmp_path):
+    """The goal went on over that question, and his answer to it was refused: the session was at work."""
+    ctx, deck = chat_that(tmp_path, "Which store shall the index use?")
+    deck.turn = [said_pi("Thank you. And on which port shall it listen?")]
+    own.says(ctx, "The scratch store.", park=True)
+    for dt in (1, 60, goalresume.LAST_S):  # as long as it stands
+        tick(ctx, dt)
+    chat = get_item(ctx.db, CHAT)
+    assert (chat["stream"], chat["ask"], chat["chat"]["turn"]) == ("rest", "And on which port shall it listen?", "john")
+    assert deck.sent == ["The scratch store."] and waits(ctx) == [(CHAT, "The scratch store.", 0)]
+    deck.turn = [said_pi("Port 8765 it is.")]
+    own.says(ctx, "On 8765.", park=True)
+    tick(ctx, 1)
+    assert deck.sent == ["The scratch store.", "On 8765.", RESUME] and kept(ctx) == []
+
+
+@pytest.mark.parametrize("ask", ["Shall I resume the goal now?", "Will you send /goal-resume?", "Resume, or wait for the hash?"])
+def test_a_reply_that_asks_whether_to_resume_is_answered_by_the_resume(tmp_path, ask):
+    ctx, deck = chat_that(tmp_path, "Which store shall the index use?")
+    deck.turn = [said_pi("Thank you. " + ask)]
+    own.says(ctx, "The scratch store.")
+    tick(ctx, 1)
+    assert get_item(ctx.db, CHAT)["ask"] == ask and deck.sent == ["The scratch store.", RESUME]
+
+
+def test_a_reply_that_is_not_in_the_chat_yet_is_waited_for(tmp_path):
+    """Another host's replies are looked for twice a minute, and the reader may have seen the turn's end before."""
+    ctx, deck = chat_that(tmp_path, "Which store shall the index use?")
+    own.says(ctx, "The scratch store.")
+    run(ctx.pinative.refresh_local())
+    ctx.clock.t += 60
+
+    async def due():
+        tasks = goalresume.due(ctx, ctx.pinative.readings(), {SID: PI}, ctx.clock.t)
+        await asyncio.gather(*tasks)
+        return len(tasks)
+    assert run(due()) == 0 and len(kept(ctx)) == 1
+    run(conductor.match_replies(ctx, ctx.clock.t))
+    assert run(due()) == 1 and deck.sent == ["The scratch store.", RESUME]
+
+
+@pytest.mark.parametrize("follows, since, stream, goes", [
+    ("a call", 5, "rest", False), ("a call", 5, None, True),  # while it stands: he may put its row away
+    ("a call", -5, "rest", True),  # one that stood before that answer is no question that came after it
+    ("a reply", 5, "rest", True), ("a hold", 5, "rest", True), ("a label", 5, "rest", True)])  # J264: at once
+def test_only_after_an_answer_to_a_call_or_words_in_the_chat_does_a_question_there_hold_goal_resume_back(
+        tmp_path, follows, since, stream, goes):
+    ctx, deck = chat_that(tmp_path, "The store is missing.")
+    item = {"a call": "page:call", "a reply": "page:reply", "a hold": "page:hold", "a label": POLL}[follows]
+    after = "" if follows == "a call" else "What is missing?"
+    goalresume.keep(ctx, item, PI, after, Goal("paused", None), "ev000000", ctx.clock.t, known=follows != "a call")
+    if follows == "a call":
+        goalresume._changed(ctx.db, *kept(ctx), wrote=ctx.pinative.readings()[SID][0].said_id)
+    asks_him(ctx, since, stream)
+    tick(ctx, 10)
+    assert get_item(ctx.db, CHAT)["ask"] == "Which port?" and deck.sent == [RESUME] * goes
+
+
+@pytest.mark.parametrize("words", ["Which ones are free?", "Is that not the old one?  \n", "\u06a9\u062f\u0627\u0645\u061f"])
+def test_a_question_that_he_asks_back_is_no_answer(tmp_path, words):
+    ctx, deck = chat_that(tmp_path, "Which port shall it listen on?")
+    deck.turn = [said_pi("8765 and 8766 are free; 8765 is the usual one.")]
+    own.says(ctx, words)
+    tick(ctx, 60)
+    assert len(deck.sent) == 1 and kept(ctx) == []
+
+
+def stands_apart(tmp_path, what):
+    """`(ctx, deck, item)`: the session's question, asked in its own prose, stands in the Inbox as a row of its own, and
+    the chat's row is out for it: a poll that it declared, a hold of pi-warden's, or a reply that its message asks for."""
+    asks = {"a declared poll": [said_pi(declared_poll.BODY)], "a suggested reply": [said_pi(VENDOR_HASH)],
+            "a hold": [hold.calls(hold.call("c1")), hold.held("c1"), hold.says()]}[what]
+    ctx, deck, _ = made(tmp_path, [header(), paused(), user("Go on."), *asks], turn=[said_pi("Noted; I leave it there.")])
+    if what == "a declared poll":
+        ctx.sources._spool = Spool(tmp_path / "spool")
+        declared_poll.declare(ctx.sources.spool().path, declared_poll.ARGV, now=ctx.clock.t - 6,
+                              tmux_session=PI.tmux_session)
+        declared_poll.said(ctx.sources, declared_poll.BODY, at=ctx.clock.t - 2, version=None, session=SID)
+        tick(ctx, 1)
+    (item,) = open_items(ctx.db)
+    assert not item["id"].startswith("chat:")
+    return ctx, deck, item
+
+
+@pytest.mark.parametrize("what", ["a declared poll", "a hold", "a suggested reply"])
+@pytest.mark.parametrize("words, follows", [
+    ("Use the scratch copy for it.", True), ("Which copy do you mean?", False), ("/goal-pause", False)])
+def test_his_words_in_the_chat_answer_the_question_that_stands_there_as_a_row_of_its_own(tmp_path, what, words, follows):
+    ctx, deck, item = stands_apart(tmp_path, what)
+    if words[0] == "/":
+        deck.on_send = lambda text: None
+    own.says(ctx, words)
+    assert waits(ctx) == [(CHAT, words, 0)] * follows
+    if what == "a declared poll":  # as agent-deck reads the session's last response from then on
+        declared_poll.moved(ctx.sources, {"outcome": "completed", "request_id": "r2", "message_id": "m2",
+                                          "body": "Noted; I leave it there."}, session=SID)
+    for _ in range(3):
+        tick(ctx, 30)
+    assert deck.sent == [words, *[RESUME] * follows] and kept(ctx) == []
+
+
+@pytest.mark.parametrize("session, how", [
+    (SID, {"state": "answered"}), ("2b3c4d5e-1794000700", {"stream": "blocking"})])  # it is over, or another session's
+def test_a_poll_that_does_not_stand_there_makes_no_answer_of_his_words(tmp_path, session, how):
+    ctx, deck = chat_that(tmp_path, "The store is missing.")
+    session_item(ctx, POLL, "poll", "declared", session, ts(ctx.clock.t), **how)
+    own.says(ctx, "Leave it.")
+    assert deck.sent == ["Leave it."] and kept(ctx) == []
 
 
 @pytest.mark.parametrize("words", ["/goal-pause", "!ls", RESUME + " now"])
@@ -655,14 +910,15 @@ def test_a_poll_that_the_session_declared_holds_goal_resume_back_and_its_six_hou
     assert deck.sent == [RESUME]
 
 
-def test_a_poll_declared_while_the_try_waited_for_the_lock_holds_it_back(tmp_path, monkeypatch):
-    ctx, deck, item = asked(tmp_path)
-    answer(ctx, item, "1")
-    deck.goes_on(said_pi("One thing more."))
+@pytest.mark.parametrize("comes", ["a declared poll", "a question in the chat"])
+def test_a_question_that_comes_while_the_try_waited_for_the_lock_holds_it_back(tmp_path, monkeypatch, comes):
+    ctx, deck = chat_that(tmp_path, "The store is missing.")
+    goalresume.keep(ctx, "page:call", PI, "", Goal("paused", None), "ev000000", ctx.clock.t)
+    goalresume._changed(ctx.db, *kept(ctx), wrote=ctx.pinative.readings()[SID][0].said_id)
     read = goalresume.read_now
 
     async def then(*args):
-        declared(ctx)
+        declared(ctx) if comes == "a declared poll" else asks_him(ctx, 60)
         return await read(*args)
     monkeypatch.setattr(goalresume, "read_now", then)
     tick(ctx, 60)

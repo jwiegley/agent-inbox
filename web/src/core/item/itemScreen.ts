@@ -52,7 +52,7 @@ export interface ItemScreen {
   // closed until John opens it, and never above the question. A context in
   // any other format stands between the question and the options.
   contextIsCapture: boolean;
-  // A multi-question form's step, `Question 1 of 2` or `Review` (S6.11); null for an item that is no form.
+  // A multi-question form's step, `Question 1 of 2` or `Review` (S6.11); null for an item that is no form, and for a form of one question.
   step: string | null;
 }
 
@@ -107,7 +107,7 @@ export function itemScreen(p: { item: Item; shownVersion: Item | null; nowMs: nu
     contextFormat: item.context_format,
     notShown: notShownOfThePatch(item),
     contextIsCapture: item.context !== null && item.context_format === CAPTURE_FORMAT,
-    step: item.form === null ? null : L.formStep(item.form.step, item.form.steps, item.form.review),
+    step: L.stepSaid(item.form),
   };
 }
 

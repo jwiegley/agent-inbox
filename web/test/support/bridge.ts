@@ -3,7 +3,7 @@
 // hera's own where one tap answers it, by her rule (the gateway's questionbridge.one_tap) as it is written out here,
 // apart from the page's own reading of it. Every word is made up.
 import type { Direct, DirectQuestion } from "../../src/core/wire/direct";
-import type { Item, ItemOption } from "../../src/core/wire/item";
+import type { FormQuestion, Item, ItemOption } from "../../src/core/wire/item";
 import { item } from "./pages";
 
 export const BRIDGE_ID = "page:0f1e2d3c4b5a69788796a5b4c3d2e1f0";
@@ -48,3 +48,33 @@ export function bridgeItem(of: Direct, level = "routine", over: Partial<Item> = 
     native: { ...base.native, router_id: null, question_index: null, tool_use_id: "broker:" + "b".repeat(64) },
     risk: { level, rule: level === "protected" ? "warden-confirm" : null, context_word: null }, ...over };
 }
+
+// A call of `of` that one tap does not answer, as hera serves it since CC-245 (John's J270 of 2026-12-23: "Each question
+// should be its own card, and if that question is a poll-type question, then the buttons for that card should also appear
+// in the inbox pane. [...] There should only be one approach here."; the gateway's shape.piask, `_shape_direct`): a form at
+// its first question that says every question of the specification, each with its options keyed from 1, `many` where it
+// takes several, `typed` where it takes his words, its context under the call's heading, and its own level of risk, all
+// `risk` unless `levels` says one for each; and the item's own fields its first question's.
+export function seriesItem(of: Direct, risk = "routine", over: Partial<Item> = {}, levels: readonly string[] = []): Item {
+  const questions = of.spec.questions.map((one, at): FormQuestion => ({
+    ask: one.question, context: [of.spec.heading, one.context].filter((text) => text !== undefined).join("\n\n") || null,
+    options: one.options.map((option, n) => ({ key: String(n + 1), label: option.title, description: option.description ?? null, recommended: false, enabled: true, disabled_reason: null })),
+    select: one.allowMultiple ? "many" : null, typed: one.allowFreeform, risk: levels[at] ?? risk, done: false, answered: null }));
+  const first = questions[0]!, base = bridgeItem(of, first.risk);
+  return { ...base, ask: first.ask, context: first.context, context_format: first.context === null ? null : "markdown", options: first.options, select: first.select,
+    form: { step: 1, steps: questions.length + 1, review: false, questions }, native: { ...base.native, question_index: 0 },
+    escapes: { ...base.escapes, reply: { enabled: false, via: null, reason: "A typed answer: answer at the terminal" } }, ...over };
+}
+
+// `of` as a list and an event serve it: without the bridge's block, and without the context of any question.
+export function listed(of: Item): Item {
+  const { direct: _direct, ...row } = of;
+  return { ...row, context: null, context_format: null,
+    form: of.form === null ? null : { ...of.form, questions: of.form.questions?.map((question) => ({ ...question, context: null })) ?? null } };
+}
+
+// pi-ask-user's series as John's are (28 of them by 2026-12-23): three questions of one choice, each taking his own words and a skip.
+export const SERIES = direct("ask_user", [
+  bridgeQuestion("Which colour?", ["Red", "Blue"], { allowFreeform: true, allowSkip: true }),
+  { ...bridgeQuestion("Which size?", ["Small", "Large", "Any"], { allowFreeform: true, allowSkip: true }), context: "The sizes are in stock." },
+  bridgeQuestion("Which day?", ["Monday", "Friday"], { allowFreeform: true, allowSkip: true })], { heading: "Three things to settle" });

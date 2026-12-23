@@ -2209,11 +2209,11 @@ describe("a question of Pi's question bridge", () => {
     expect(answers.map((el) => String(el.props.class).includes("btn--danger"))).toEqual([true, true]);
     // The screen draws the panel and its bar for such a question, and the editor for every other.
     const text = readText("src/ui/item/ItemScreen.tsx");
-    expect(text).toContain("const tapped = screen !== null && bridged !== undefined && tapsDirect(screen.item) && opened === null;");
+    expect(text).toContain("const tapped = screen !== null && bridged !== undefined && (tapsDirect(screen.item) || asksItself) && opened === null;");
     expect(text).toContain("const direct = tapped || custom !== undefined ? undefined : bridged;");
     expect(text).toContain("const panel = screen === null || direct || custom ? null");
     expect(text).toContain("{screen !== null && direct && view?.shown && <DirectQuestions key={direct.opening} direct={direct} shown={view.shown}");
-    expect(text).toContain("{screen !== null && (tapped || custom !== undefined) && bridged !== undefined && <DirectContext direct={bridged} ask={screen.item.ask} />}");
+    expect(text).toContain("{screen !== null && (tapped || custom !== undefined) && bridged !== undefined && <DirectContext direct={bridged} ask={screen.item.ask} step={asksItself} />}");
     expect(text).toContain('{screen !== null && !direct && <Context part="body" screen={screen}');
     // A question of any other shape carries no options of hera's: its bar has no option to press, and the editor answers it.
     // (Until CC-226 a question of one choice that took a note was such a one; J252 made it one tap's, below.)
@@ -2307,7 +2307,7 @@ describe("a question of Pi's question bridge", () => {
     expect(text).toContain('onCancel={opened === "note" ? () => void current?.cancelOpened() : undefined} />}');
     expect(readText("src/ui/item/DirectQuestions.tsx")).toContain('{onCancel !== undefined && <Button key="cancel" busy={busy} variants={["quiet"]} testid="cancel-direct" onClick={onCancel}>{cancel}</Button>}');
     expect(text).toContain("      if (shown !== null && customReply(shown.item)) reply(event);\n      else void current?.openCustom();\n    },\n"
-      + "    note: () => void current?.openEditor(),\n    skipAnswer: () => void current?.skipQuestion(),\n");
+      + "    note: () => void current?.openEditor(),\n    skipAnswer: (clicks) => void current?.skipQuestion(clicks),\n");
   });
 
   // CC-236 (John's J253 and J256, and J115 of the Reply's sheet): Return in the box sends it, Shift-Return makes a line break, and where Send takes
@@ -2358,9 +2358,11 @@ describe("a question of Pi's question bridge", () => {
     const text = readText("src/ui/item/ItemScreen.tsx");
     expect(text).toContain("disarm: () => current?.shutOpened() === true || current?.disarm() === true,");
     expect(text).toContain('      if (opened === "custom") {\n        if (holds !== false) return false;\n        void current?.sendCustom(trimmed);');
-    expect(text).toContain("  void signalOf(session.forms.entries).value;\n  const entered = current?.entered() ?? null, words = entered?.[0]?.text ?? \"\", trimmed = words.trim();");
+    expect(text).toContain("  void signalOf(session.forms.entries).value;\n  const entered = current?.entered() ?? null, words = entered?.[0]?.text ?? \"\", trimmed = wordsSent(words);");
     expect(text).toContain("<DirectText text={words} limit={custom.textLimit}\n          valid={fitsDirect(custom, [{ text: trimmed }])}");
-    expect(text).toContain("onInput={(typed) => current?.enter([{ text: typed }])} onSend={() => void current?.sendCustom(trimmed)} onCancel={() => void current?.cancelOpened()} />}");
+    expect(text).toContain('beside={boxes === undefined ? "" : screen.bar.type === "options" ? screen.bar.buttons.filter((one) => boxes.checked.includes(one.key)).map((one) => one.label).join(", ") : ""}');
+    expect(text).toContain("onInput={(typed) => current?.enter([{ text: typed }])} onSend={(clicks) => void current?.sendCustom(trimmed, clicks)}\n"
+      + "          onCancel={wordsAlone === null ? () => void current?.cancelOpened() : undefined}\n");
     expect(text).toContain("answers={entered} onAnswers={(answers) => current?.enter(answers)}");
     expect(text).not.toMatch(/customText|customWords/);
     expect(readText("src/ui/item/DirectQuestions.tsx")).not.toMatch(/useState|useSignal/);
