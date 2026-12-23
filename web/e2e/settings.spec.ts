@@ -350,6 +350,9 @@ test("theWhyQuestionIsKeptAsHeLeavesItsFieldAndUseTheDefaultGivesTheBuildsOwnBac
     const box = control.getBoundingClientRect();
     return [box.top, box.height];
   }), [...UNDER_WHY]);
+  // He has scrolled the field to where he uses it, with `Use the default` in sight under it. A browser scrolls the pane itself to a control that Tab gives the
+  // focus while it is out of sight, as that one is at a phone's height until he scrolls: that is his own press, and no control's move.
+  const inSight = (): Promise<void> => field.evaluate((el) => el.scrollIntoView({ block: "center" }));
 
   // The field is named by its label, holds the build's own question, and says what it is for; the way back has nothing to give.
   await expect(page.getByLabel("Why question")).toHaveValue(WHY_DEFAULT);
@@ -357,6 +360,7 @@ test("theWhyQuestionIsKeptAsHeLeavesItsFieldAndUseTheDefaultGivesTheBuildsOwnBac
   await expect(field).toHaveAccessibleDescription("What the Why link sends a paused or blocked Pi session, from the fleet's summary. For this device only; left empty, it is the default again.");
   await expect(back).toHaveText("Use the default");
   await expect(back).toBeDisabled();
+  await inSight();
   const stood = await stand();
 
   // A question of two lines, typed with spaces about it: nothing is written while he types, and it is kept, trimmed, once he leaves the field.
@@ -379,6 +383,7 @@ test("theWhyQuestionIsKeptAsHeLeavesItsFieldAndUseTheDefaultGivesTheBuildsOwnBac
   await expect(field).toHaveValue(WHY_OWN);
   await expect(back).toBeEnabled();
   expect(await kept()).toBe(WHY_OWN);
+  await inSight();
 
   // The field left empty is the build's own question again.
   await field.fill("   ");
