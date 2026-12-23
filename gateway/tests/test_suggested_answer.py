@@ -37,7 +37,7 @@ from tests.test_piasks import PI, SID
 from tests.test_pinative import AT, assistant, header, user
 from tests.test_pinative import ask as ask_user
 from tests.test_pinative import result as ask_ended
-from tests.test_suggested import J265, J265_REPLY, VENDOR_HASH, VENDOR_REPLY, said_pi
+from tests.test_suggested import J265, J265_REPLY, VENDOR_HASH, VENDOR_REPLY, goal_call, said_pi
 
 LATER = zoned_seconds(AT) + 600  # the clock: ten minutes after the record's own times
 
@@ -620,15 +620,22 @@ def test_a_claude_session_whose_own_goal_is_paused_takes_no_resume(tmp_path):
     ctx, _, item = made(tmp_path, VENDOR)
     goal = ctx.pinative.goals()[SID]
     assert goal.state == "paused"
-    goalresume.keep(ctx, item["id"], dataclasses.replace(PI, tool="claude"), "Continue.", goal, LATER, early=True)
-    assert kept(ctx) == [] and goalresume._TASKS == {}
-    goalresume.keep(ctx, item["id"], PI, "Continue.", goal, LATER, early=False)
+
+    async def keep(session):
+        goalresume.keep(ctx, item["id"], session, "Continue.", goal, LATER)
+        await asyncio.gather(*list(goalresume._TASKS.values()))
+    run(keep(dataclasses.replace(PI, tool="claude")))
+    assert kept(ctx) == []
+    run(keep(PI))
     assert len(kept(ctx)) == 1
 
 
-def test_auto_approve_takes_the_reply_of_a_session_that_its_listing_shows_running(tmp_path):
-    ctx, deck, item = made(tmp_path, VENDOR, auto=True, session=dataclasses.replace(PI, status="running"))
-    assert deck.sent == [VENDOR_REPLY] and get_item(ctx.db, item["id"])["state"] == "answered"
+@pytest.mark.parametrize("asking", [VENDOR[-1:], goal_call(VENDOR_HASH, "paused")])  # or the goal's own stop ends it
+def test_auto_approve_takes_the_reply_of_a_session_that_its_listing_shows_running(tmp_path, asking):
+    running = dataclasses.replace(PI, status="running")
+    ctx, deck, _ = made(tmp_path, [*VENDOR[:-1], *asking], auto=True, session=running)
+    item = get_item(ctx.db, native_id(SID, REPLY_CALL + asking[0]["id"]))
+    assert deck.sent == [VENDOR_REPLY] and item["state"] == "answered"
 
 
 # A hold whose agent asks for its approval word for word: the hold's item stays, and Approve sends those words.

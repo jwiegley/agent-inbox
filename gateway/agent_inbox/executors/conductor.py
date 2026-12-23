@@ -679,7 +679,7 @@ async def _own_way(ctx: Context, send_id: str, attempt: _Send, text: str, flight
             return _settle(ctx, send_id, attempt, "refused", "menu", ctx.clock.now())
         entered = False
         if into:
-            state, code = await _into_editor(ctx, terminal, text, flight, over=read[0].ended is not None)
+            state, code = await _into_editor(ctx, terminal, text, flight, over=_turn_over(read))
         else:
             flight.called_at = ctx.clock.monotonic()
             result = await dispatch(ctx.run(send_argv(ctx.cfg, current, guarded=current.tool != "pi"), stdin=text,
@@ -725,8 +725,8 @@ def _goes_in(op: str, text: str, session: Session, read: "tuple[Reading, list] |
 
     Every other write is refused at work: any other command, since `/compact` and `/new` stop it, a steward's line, a
     label, an answer to a hold. The session is at work where its record shows a call with no result, and where the
-    listing says `running`, unless the record says that the turn has ended: a listing is up to 10 s old, and 60 s
-    from another host."""
+    listing says `running`, unless the record says that the turn is over (`_turn_over`): a listing is up to 10 s old,
+    and 60 s from another host."""
     if session.tool != "pi":
         return False, False
     line, calling, running = text.strip(), _mid_call(read), session.status == "running"
@@ -736,7 +736,13 @@ def _goes_in(op: str, text: str, session: Session, read: "tuple[Reading, list] |
         into = op in _OWN_WAY_OPS and (calling or running)
     if into and read is not None:
         return True, calling and read[0].state != "none"
-    return False, calling or (running and (read is None or read[0].ended is None))
+    return False, calling or (running and not _turn_over(read))
+
+
+def _turn_over(read: "tuple[Reading, list] | None") -> bool:
+    """Whether a Pi session's record, read as `read`, says that its turn is over: its newest message is the answer
+    that ended it, or its reading is one of a session at its prompt (AT_PROMPT), a goal's own stop among them."""
+    return read is not None and (read[0].ended is not None or isinstance(read[0].asked, AT_PROMPT))
 
 
 async def _into_editor(ctx: Context, terminal: "Terminal", text: str, flight: _Flight, *, over: bool
@@ -980,7 +986,9 @@ class Reply:
     what `reply_of` gives of them all. `kept` is what a send's baseline carries of it between two polls, and `of`
     takes that up again: whether the prompt was found, the words of the last message that said anything, whether
     the turn has ended, the message that those words are of (a Claude message's blocks are a line each), and
-    whether the next prompt was reached, after which nothing more is read.
+    whether the next prompt was reached, after which nothing more is read. A goal's continuation event in a Pi
+    session is such a prompt, once the turn has said something: what a goal then does by itself is no answer to him
+    (CC-235).
 
     **A turn that ended in an error** (CC-212). It notes too whether the newest message of the assistant's after
     the prompt is an error's (`_error_of`), how many of the turn's messages were, and the newest one's HTTP status
@@ -1050,6 +1058,8 @@ class Reply:
             if self.asked and tool == "claude" and kind == "system" and entry.get("subtype") == "turn_duration":
                 self.over = True
                 continue
+            if tool == "pi" and entry.get("customType") == EVENT and self.said is not None:
+                self.over = self.done = True  # the goal goes on by itself, in a turn of its own (CC-235)
             if tool == "claude" and kind == "attachment":
                 # A line given to a turn in progress is that turn's prompt from there on: what the turn says
                 # after it answers it. One that comes after the prompt is found begins no turn, and ends none.
@@ -1069,8 +1079,8 @@ class Reply:
                 self.asked = same_words(_said(content), text, tool)
             elif not self.asked:
                 continue
-            elif result:
-                self.over, self.error, self.status = False, False, None
+            elif result:  # (a goal's own stop ends the turn, with no message after it; CC-235)
+                self.over, self.error, self.status = tool == "pi" and pinative.goal_stops(message), False, None
             elif role == "assistant":
                 erred, status = _error_of(tool, entry, message)
                 # What Claude Code says of an error that it flags is the program's own, none of the session's words

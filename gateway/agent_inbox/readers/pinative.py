@@ -602,14 +602,19 @@ def _suggested(entry: dict, message: dict, ended: bool = False) -> suggested.Sug
     return suggested.suggestion(entry.get("id"), zoned_seconds(at) if isinstance(at, str) else None, said, "pi")
 
 
-def _goal_stopped(before: tuple[dict, dict] | None, result: dict) -> suggested.Suggested | None:
-    """`_suggested` of the message `before`, where `result`, the record's newest, is the result of its one call,
-    pi-goal-x's `update_goal`, that left the goal blocked or paused: that result ends the turn (`terminate`), and the
-    message's text is the agent's last word."""
+def goal_stops(result: dict) -> bool:
+    """Whether `result`, a message of a Pi record, is the result of pi-goal-x's `update_goal` that left the goal
+    blocked or paused: it ends the turn by itself (`terminate`), with no message of the assistant's after it."""
     details = result.get("details")
     goal = details.get("goal") if isinstance(details, dict) else None
-    if before is None or result.get("toolName") != "update_goal" or not isinstance(goal, dict) \
-            or goal.get("status") not in ("blocked", "paused") or result.get("role") != "toolResult":
+    return (result.get("role") == "toolResult" and result.get("toolName") == "update_goal" and isinstance(goal, dict)
+            and goal.get("status") in ("blocked", "paused"))
+
+
+def _goal_stopped(before: tuple[dict, dict] | None, result: dict) -> suggested.Suggested | None:
+    """`_suggested` of the message `before`, where `result`, the record's newest, is the result of its one call by
+    which the goal stopped (`goal_stops`): the message's text is the agent's last word."""
+    if before is None or not goal_stops(result):
         return None
     content = before[1].get("content")
     calls = [block.get("id") for block in content if isinstance(block, dict) and block.get("type") == "toolCall"] \

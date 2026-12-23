@@ -12,11 +12,11 @@ message's poll that went or is uncertain (`executors.suggestedsend`), and after 
 that pi-warden held, which the record showed (`executors.wardensteer`), where the record said, as it was typed, that
 the session's goal was paused or blocked. A later one of the same session takes the entry's place, its text `after`.
 
-**At once** (CC-235; `keep`'s `early`): where the record has shown the reply, `/goal-resume` goes into its turn, which
-is at work, by Pi's own editor (`conductor._into_editor`), under the session's lock with the look again: the goal
-still paused or blocked, the reply the user's newest message, and its turn not ended. pi-goal-x then goes on by
-itself as that turn ends. It was measured to work each time and to leave the turn whole; nothing is judged of it, and
-the entry stays as it is, so that what follows makes up for one that did not go.
+**At once** (`keep`; CC-235): as soon as the record shows the reply, `/goal-resume` goes into its turn, which is at
+work, by Pi's own editor (`conductor._into_editor`), after a look under the session's lock: the goal still paused or
+blocked, the reply the user's newest message, and its turn not ended. pi-goal-x then goes on by itself as that turn
+ends. It was measured to work each time and to leave the turn whole. Nothing is judged of it, and the entry stays as
+it is, so that what follows makes up for one that did not go or was lost.
 
 **At each tick** (`due`), by what the reader keeps of the session, in this order (`judged`): its goal neither
 paused nor blocked, the entry goes and nothing is typed (he or the agent resumed it); the session halted or no
@@ -88,17 +88,16 @@ def delivered(said: str | None, text: str) -> bool:
     return said is not None and conductor.same_words(said, text, "pi")
 
 
-def keep(ctx: Context, item_id: str, session: Session, after: str, goal: object, now: float, *, early: bool) -> None:
+def keep(ctx: Context, item_id: str, session: Session, after: str, goal: object, now: float) -> None:
     """The entry of a Pi session whose goal `goal` was paused or blocked when `after` was typed for the item
-    `item_id`, in place of any of the session's (the module's "Kept"); nothing for any other. With `early`, where the
-    record has shown `after`, `/goal-resume` goes at once (the module's "At once")."""
+    `item_id`, in place of any of the session's (the module's "Kept"), and its first try (the "At once"); nothing for
+    any other."""
     if session.tool != "pi" or getattr(goal, "state", None) not in RESUMABLE:
         return
     entry = {"item": item_id, "session": session.id, "after": after, "at": now, "tries": 0, "typed_at": None}
     with txn(ctx.db):
         _write(ctx.db, [*(one for one in _kept(ctx.db) if one["session"] != session.id), entry])
-    if early and session.id not in _TASKS:
-        _begin(ctx, entry, early=True)
+    _begin(ctx, entry, early=True)
 
 
 def _kept(db) -> list[dict]:

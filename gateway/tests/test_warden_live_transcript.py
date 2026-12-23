@@ -131,7 +131,8 @@ def test_the_look_alike_of_warden_test_was_never_looked_at_and_made_no_item():
 
 def test_a_message_from_the_chat_screen_typed_nothing_into_the_dialog_and_went_through_once_the_turn_was_over():
     into, after = (RUNS[name] for name in CHAT)
-    # The dialog stood, the reader had kept nothing of it yet or a call at work: both messages refused by the record
+    # The dialog stood, the reader had kept nothing of it yet or a call at work: both messages refused by the record, as
+    # the rule was until CC-235 (his words now meet the dialog by one look: test_warden_live.py)
     assert into["reading"] == ["none", None] and into["item"] is None and into["gateway"] == []
     assert [(said["state"], said["line"], said["gateway"]) for said in into["chats"]] == 2 * [
         ("held_unsent", NATIVE_NOT_SENT["working"], [])]

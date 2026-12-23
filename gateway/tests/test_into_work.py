@@ -23,6 +23,7 @@ from tests.test_conductor_route import NOW
 from tests.test_own_way import UNVERIFIED, pi_ctx, sends, typing
 from tests.test_piasks import SID
 from tests.test_pinative import ask, assistant, entry, user
+from tests.test_suggested import goal_call
 from tests.test_warden_reading import call, calls, ran, says
 
 WORDS = "Please also check the second page."
@@ -81,7 +82,8 @@ class Work:
         self.record(*self.entries)
 
     def send(self, text=WORDS, op="message"):
-        got = run(send(self.ctx, self.session, text, chat_id=CHAT, op=op, item_id="stq:Q-1" if op == "answer" else None))
+        item = "stq:Q-1" if op == "answer" else None
+        got = run(send(self.ctx, self.session, text, chat_id=CHAT, op=op, item_id=item))
         return got["state"], got["code"]
 
     def john(self, text=WORDS, *, park=False):
@@ -96,7 +98,7 @@ class Work:
                 assert (await post("/v1/chats", {"session": SID})).status == 200
                 message = str(uuid.uuid4())
                 got = await post(f"/v1/chats/{CHAT}/messages", {
-                    "message_id": message, "text": text, "as_command": text.startswith("/"), "confirm": None,
+                    "message_id": message, "text": text, "as_command": text.startswith(("/", "!")), "confirm": None,
                     "hold_ms": 0, **({"park": True, "shown_message_id": None} if park else {})})
                 assert got.status == 202, await got.text()
                 await settled(self.ctx, self.device, message)
@@ -276,6 +278,18 @@ def test_words_that_the_agents_next_messages_pass_over_are_held_and_the_chat_he_
     assert work.pane.entered == [WORDS]                              # and nothing is typed again
 
 
+def test_a_step_that_ended_just_before_the_enter_passed_nothing_over(tmp_path):
+    work = Work(tmp_path, ASKED, calls(call("c1")))
+    work.pane.before = lambda name: name == "enter" and work.gain(ran("c1"), calls(call("c2")))
+    assert work.john() == ("sent", QUEUED)
+    work.gain(ran("c2"), calls(call("c3")))
+    work.tick()
+    assert work.said() == ("sent", QUEUED)
+    work.gain(ran("c3"), calls(call("c4")))
+    work.tick()
+    assert work.said() == ("held_uncertain", HELD)
+
+
 def test_words_that_wait_behind_others_are_not_passed_over(tmp_path):
     work = queued(tmp_path)                                          # Pi set to take one queued line a step
     for n in range(3):
@@ -342,6 +356,19 @@ def test_words_taken_after_more_than_an_hour_have_their_own_hour_for_the_reply(t
     assert work.said() == ("sent", QUEUED)
     work.tick(1900)
     assert work.said() == ("held_no_reply", "Held: no reply yet; check the session")
+
+
+def test_the_answer_of_a_running_goal_is_the_end_of_his_own_turn_however_late_it_is_read(tmp_path):
+    work = queued(tmp_path)
+    more = [RESUMED, calls(call("c3")), ran("c3"), says("The next step is done.")]
+    work.gain(ran("c1"), user(WORDS), calls(call("c2")), ran("c2"), says("Both pages are in order."), *more)
+    assert work.tick() == 1 and work.agent() == ["Both pages are in order."]
+    work = queued(tmp_path / "stopped")                              # the goal's own stop ends it with no message more
+    work.gain(ran("c1"), user(WORDS), *goal_call("The second page needs a word of yours."))
+    assert work.tick() == 1 and work.agent() == ["The second page needs a word of yours."]
+    work = queued(tmp_path / "wordless")                             # a turn that said nothing is no answer yet
+    work.gain(ran("c1"), user(WORDS), says(""), *more)
+    assert work.tick() == 1 and work.agent() == ["The next step is done."]
 
 
 def test_two_messages_that_pi_takes_together_have_one_answer(tmp_path):

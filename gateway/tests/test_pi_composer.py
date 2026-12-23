@@ -4,6 +4,7 @@ terminals are scripted; the scripts of another host are run by each shell with a
 given."""
 import dataclasses
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -44,8 +45,10 @@ def test_the_captures_are_of_the_two_versions_that_the_reader_was_written_for():
 @EVERY
 @pytest.mark.parametrize("name", ["rest", "work", "queued", "menu", "widgets", "goal", "work-regular"])
 def test_an_empty_editor_is_read_as_one_at_rest_and_at_work_whatever_stands_about_it(version, name):
-    """Under the lines of two extensions, over a menu, under a goal's dashboard in a frame: none is a dialog."""
+    """Under the lines of two extensions, over a menu, under a goal's dashboard in a frame: none is a dialog. And by
+    its upper edge Pi is at work, or is not."""
     assert pi_composer(look(version, name)) == EMPTY
+    assert pi_composer(look(version, name)).working is (name != "rest")
 
 
 @EVERY
@@ -75,6 +78,8 @@ def test_a_draft_is_no_empty_editor_and_neither_are_empty_lines_alone(version):
 def test_a_pasted_text_is_seen_whole_by_its_words_its_visible_end_or_pis_own_mark(version, name):
     shown, text = pi_composer(look(version, name)), PASTED[name]
     assert holds(shown, text) and shown.cut is (name == "scrolled") and not holds(EMPTY, text)
+    at_rest = [re.sub(" . Working ", "\u2500" * 11, line) for line in look(version, name)]
+    assert shown.working and pi_composer(at_rest).working is False   # `5 more` lines above are no work
     flags, *lines = look(version, name)
     column, row = (int(one) for one in flags.split()[3].split("."))
     for at in (f"{len(max(lines, key=len)) - 1}.{row}", f"{column - 5}.{row}", f"{column}.{row - 1}"):
