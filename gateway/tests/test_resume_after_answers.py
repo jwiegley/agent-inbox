@@ -19,16 +19,18 @@ from agent_inbox.executors import conductor, direct, goalresume, native, natives
 from agent_inbox.executors.discussion import app_event, stored_message, turn_key
 from agent_inbox.lifecycle import close
 from agent_inbox.readers.catalog import HostState
+from agent_inbox.readers.declarations import Spool
 from agent_inbox.readers.goalstate import Goal
 from agent_inbox.readers.pinative import PiNative, judge
 from agent_inbox.readers.run import RunResult, TextResult
 from agent_inbox.readers.wardenheld import HOLD_CALL
 from agent_inbox.readers.wardenheld import SEND_OP as WARDEN_OP
 from agent_inbox.shape.piask import native_id
-from agent_inbox.store import get_item, meta_set, put_item, txn
+from agent_inbox.store import get_item, meta_set, open_items, put_item, txn
 from agent_inbox.suggested import RESUME
 from tests import test_bridge_approve as approve
 from tests import test_bridge_tap as tap
+from tests import test_declared_accept as declared_poll
 from tests import test_form_submit as forms
 from tests import test_goal_answer as goal_draft
 from tests import test_goal_ask_answer as goal_ask
@@ -679,6 +681,49 @@ def test_only_after_an_answer_to_a_call_or_words_in_the_chat_does_a_question_the
              ctx.tag_key)
     tick(ctx, 10)
     assert get_item(ctx.db, CHAT)["ask"] == "Which port?" and deck.sent == [RESUME] * goes
+
+
+@pytest.mark.parametrize("words", ["Which ones are free?", "Is that not the old one?  \n", "\u06a9\u062f\u0627\u0645\u061f"])
+def test_a_question_that_he_asks_back_is_no_answer(tmp_path, words):
+    ctx, deck = chat_that(tmp_path, "Which port shall it listen on?")
+    deck.turn = [said_pi("8765 and 8766 are free; 8765 is the usual one.")]
+    own.says(ctx, words)
+    tick(ctx, 60)
+    assert len(deck.sent) == 1 and kept(ctx) == []
+
+
+def stands_apart(tmp_path, what):
+    """`(ctx, deck, item)`: the session's question, asked in its own prose, stands in the Inbox as a row of its own, and
+    the chat's row is out for it: a poll that it declared, a hold of pi-warden's, or a reply that its message asks for."""
+    asks = {"a declared poll": [said_pi(declared_poll.BODY)], "a suggested reply": [said_pi(VENDOR_HASH)],
+            "a hold": [hold.calls(hold.call("c1")), hold.held("c1"), hold.says()]}[what]
+    ctx, deck, _ = made(tmp_path, [header(), paused(), user("Go on."), *asks], turn=[said_pi("Noted; I leave it there.")])
+    if what == "a declared poll":
+        ctx.sources._spool = Spool(tmp_path / "spool")
+        declared_poll.declare(ctx.sources.spool().path, declared_poll.ARGV, now=ctx.clock.t - 6,
+                              tmux_session=PI.tmux_session)
+        declared_poll.said(ctx.sources, declared_poll.BODY, at=ctx.clock.t - 2, version=None, session=SID)
+        tick(ctx, 1)
+    (item,) = open_items(ctx.db)
+    assert not item["id"].startswith("chat:")
+    return ctx, deck, item
+
+
+@pytest.mark.parametrize("what", ["a declared poll", "a hold", "a suggested reply"])
+@pytest.mark.parametrize("words, follows", [
+    ("Use the scratch copy for it.", True), ("Which copy do you mean?", False), ("/goal-pause", False)])
+def test_his_words_in_the_chat_answer_the_question_that_stands_there_as_a_row_of_its_own(tmp_path, what, words, follows):
+    ctx, deck, item = stands_apart(tmp_path, what)
+    if words[0] == "/":
+        deck.on_send = lambda text: None
+    own.says(ctx, words)
+    assert waits(ctx) == [(CHAT, words, 0)] * follows
+    if what == "a declared poll":  # as agent-deck reads the session's last response from then on
+        declared_poll.moved(ctx.sources, {"outcome": "completed", "request_id": "r2", "message_id": "m2",
+                                          "body": "Noted; I leave it there."}, session=SID)
+    for _ in range(3):
+        tick(ctx, 30)
+    assert deck.sent == [words, *[RESUME] * follows] and kept(ctx) == []
 
 
 @pytest.mark.parametrize("words", ["/goal-pause", "!ls", RESUME + " now"])
