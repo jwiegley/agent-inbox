@@ -217,7 +217,7 @@ async def send_choice(ctx: Context, item: dict, answer: dict, session: Session, 
             return _SETTLED
         if not native._calling(ctx, item_id, answer):
             return "unbegun"
-        called.append((reading.asked, goalresume.goal_of(ctx, current, reading), reading.event))
+        called.append((reading.asked, goalresume.resumable(ctx, current, reading), reading.event))
         return None
 
     sent = await send(ctx, session, text, chat_id=f"chat:{session.id}", op=SEND_OP, item_id=item_id,

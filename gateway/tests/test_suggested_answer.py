@@ -977,11 +977,13 @@ def test_a_holds_approve_never_sends_a_reply_that_declines(tmp_path):
     assert deck.sent == ["Yes, approved: go ahead and run the held bash call exactly as it was."]
 
 
-def test_a_holds_decline_resumes_nothing(tmp_path):
+def test_a_holds_decline_is_followed_too(tmp_path):
+    """He answered (John's J271; CC-247)."""
     ctx, deck, _ = made(tmp_path, HELD_HERE)
     answer(ctx, get_item(ctx.db, native_id(SID, HOLD_CALL + "c1")), "2")
+    assert [(one["after"], one["seen"] is not None) for one in kept(ctx)] == [("No. Leave that call unrun.", True)]
     tick(ctx)
-    assert deck.sent == ["No. Leave that call unrun."] and kept(ctx) == []
+    assert deck.sent == ["No. Leave that call unrun.", RESUME] and kept(ctx) == []
 
 
 # The reply to an answer of the agent's own ask is the agent's turn as any other: a report makes no row of its own.
