@@ -168,7 +168,7 @@ from agent_inbox.model import SELECT_MANY, broker_owned, display_digest, display
 from agent_inbox.readers import claudenative, codexnative, goaldialogs
 from agent_inbox.receipts import GATEWAY_DEVICE, OWN_BY, as_write, holds_answer, new_receipt
 from agent_inbox.shape import selectdialog, suggestedask
-from agent_inbox.store import get_item, meta_get, meta_set, txn
+from agent_inbox.store import get_item, meta_get, meta_set, session_flags, txn
 from agent_inbox.suggested import RESUME, SEND_OP as SUGGESTED_OP
 from agent_inbox.vocab import RECEIPTS, SUBMIT_ANSWERS, GatewayError, line
 
@@ -344,7 +344,11 @@ def approving(db: sqlite3.Connection, item: dict) -> bool:
     """Whether Auto-approve takes `item` now, a question that `approve_only` names at its level, by the settings as
     the store holds them: a routine or a risky one while Auto-approve is on, and a protected one while its second
     box is on as well (J247; `settings.auto_approve_protected_on`, which asks both). Asked by `take`, by `_carry`
-    and, for a question of Pi's question bridge, by the bridge's executor at its last check (`executors.direct`)."""
+    and, for a question of Pi's question bridge, by the bridge's executor at its last check (`executors.direct`).
+    Never while its session is flagged, by the store's own entry and not the item's stamp, which `take` runs before
+    (J272, CC-248)."""
+    if (item.get("asker") or {}).get("session_id") in session_flags(db):
+        return False
     if item["risk"]["level"] in _LEVELS:
         return settings.auto_approve_on(db)
     return settings.auto_approve_protected_on(db)
@@ -430,7 +434,10 @@ def take(ctx: Context, item: dict, now: float) -> dict | None:
     In the caller's transaction, with the write of the item that it returns: the try is kept and the acceptance
     recorded here, AUDIT_OP for a review and APPROVE_OP for an approval, so that they stand or fall with that
     write. The caller then hands the stored item to `dispatch`, once its transaction is over. A question of Pi's
-    question bridge is taken by the same rule as any other (CC-222; John's J246): until then none was."""
+    question bridge is taken by the same rule as any other (CC-222; John's J246): until then none was. Nothing is
+    taken in a flagged session, a review neither (J272, CC-248)."""
+    if (item.get("asker") or {}).get("session_id") in session_flags(ctx.db):
+        return None
     key, op = submit_only(item), AUDIT_OP
     if key is None:
         key, op = approve_only(item, protected=True), APPROVE_OP

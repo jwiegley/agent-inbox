@@ -836,7 +836,7 @@ def test_the_ops_whose_holds_hold_no_item_say_so():
     assert [op for op in sorted(HOLD_APPLIERS) if not HOLD_APPLIERS[op].holds_target] == [
         "digest", "drop", "message", "more", "resend", "undo-decision", "unread"]
     assert [op for op in sorted(HOLD_APPLIERS) if HOLD_APPLIERS[op].holds_target] == [
-        "answer", "chat", "done", "read", "read-batch", "reply"]
+        "answer", "chat", "done", "flag", "read", "read-batch", "reply"]   # and CC-248's flag, as Mark read
     assert Applier(recording([])).holds_target is True
 
 @pytest.mark.parametrize("op", ["unread", "read"])

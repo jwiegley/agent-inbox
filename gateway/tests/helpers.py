@@ -124,7 +124,8 @@ def client_for(app: web.Application) -> TestClient:
 # they include a chat opened with no hold, by its session and from an item. Chat on an
 # item is one of them only in its unheld form: its held form names a `message_id` and no `write_id` (C3.3).
 _NAMES_A_WRITE = {
-    "POST": re.compile(r"/v1/(?:items/read|items/[^/]+/(?:more|drop|read|chat)|chats|chats/[^/]+/done|"
+    "POST": re.compile(r"/v1/(?:items/read|items/[^/]+/(?:more|drop|read|chat|flag)|sessions/[^/]+/flag|chats|"
+                       r"chats/[^/]+/done|"
                        r"stewards/[^/]+/digest|decisions/[^/]+/[^/]+/undo|router/approve|push/test|"
                        r"settings/auto-approve(?:-protected)?)"),
     "PUT": re.compile(r"/v1/push/subscription"),
@@ -1124,16 +1125,16 @@ def ha_due(ctx: Context) -> None:
 
 def ha_due_as_before(ctx: Context) -> None:
     """`ha_due` as a gateway did it before John's word of 2026-12-03, with the notifier's rule that nothing of a
-    conductor's or a steward's notifies switched off for these two steps (`lifecycle.said`, as `notify.policy` reads
-    it): so that the card of a steward's question stands, as one posted before that word still does on the phone.
-    What is answered from such a card goes as it always did, and that path is what a test wants of it."""
+    conductor's or a steward's notifies switched off for these two steps (`lifecycle.unlisted`, as `notify.policy`
+    reads it since CC-248): so that the card of a steward's question stands, as one posted before that word still does
+    on the phone. What is answered from such a card goes as it always did, and that path is what a test wants of it."""
     from agent_inbox.notify import policy
-    kept = policy.said
-    policy.said = lambda item: False
+    kept = policy.unlisted
+    policy.unlisted = lambda item: False
     try:
         ha_due(ctx)
     finally:
-        policy.said = kept
+        policy.unlisted = kept
 
 
 def ha_burst(ctx: Context, n: int, session: str = ARES, start: int = 0) -> list[dict]:

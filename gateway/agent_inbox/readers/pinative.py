@@ -1837,6 +1837,18 @@ class PiNative:
         self._early_until[session.host] = now + EARLY_FOR_S
         self._early[session.host] = min(self._early.get(session.host, now + EARLY_PERIOD_S), now + EARLY_PERIOD_S)
 
+    def record_place(self, session_id: str) -> dict | None:
+        """Where the session's record was last read up to, in `readers.forward`'s form `{"file", "at"}`: on hera the
+        file's device and inode and its size, on another host its name and size; None where none was read (J272,
+        CC-248: a flag's place at its press)."""
+        if session_id in self._local:
+            dev, ino, size = self._local[session_id][:3]
+            return {"file": f"{dev}:{ino}", "at": size}
+        if session_id in self._far:
+            name, size, _ = self._far[session_id]
+            return {"file": name, "at": size}
+        return None
+
     def goals(self) -> dict[str, "goalstate.Goal"]:
         """The state of each Pi session's goal, by session id, as its record last said it: the newest word that
         any read of the session has given, kept through the reads that tell nothing of a goal, which a tail that

@@ -60,7 +60,7 @@ APP_VECTOR = Path(__file__).resolve().parents[2] / "web/test/fixtures/wire/fleet
 # The page's sample of the fleet (the vector that the native app's tests shared, kept by the web client's): the
 # SHA-256 of its JSON, keys sorted, no white space, ASCII (`canonical_sha256`). A change to C3.7's first example
 # fails the test below until the sample has moved with it, and this digest after the sample.
-APP_VECTOR_SHA256 = "2c96ea74542248119963043197b2987cbd525b2993884a4a3432735faac5f6f7"
+APP_VECTOR_SHA256 = "c7608fb3124bd4e2d02d144ef5260376a8a04c0df55da8601028a1f43c728434"  # CC-248: flagged_at
 
 def canonical_sha256(doc):
     return hashlib.sha256(json.dumps(doc, sort_keys=True, separators=(",", ":")).encode("ascii")).hexdigest()

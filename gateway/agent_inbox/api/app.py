@@ -150,7 +150,7 @@ def build_app(ctx: Context) -> web.Application:
     `static.BundleError` where it is not whole; one that has a bundle keeps its own. Every response then takes the
     page's headers as it is prepared (`_headers`)."""
     # Each group of calls imports this module's helpers, so it comes in here.
-    from agent_inbox.api import chats, ha, push, reads, roster, router, writes
+    from agent_inbox.api import chats, flagging, ha, push, reads, roster, router, writes
     from agent_inbox.api import settings as settings_api
     from agent_inbox.api import fleet as fleet_api
     if ctx.fleet is None:
@@ -169,6 +169,7 @@ def build_app(ctx: Context) -> web.Application:
     app.add_routes(ha.routes(ctx))
     app.add_routes(push.routes(ctx))
     app.add_routes(settings_api.routes(ctx))
+    app.add_routes(flagging.routes(ctx))
     if ctx.bundle is None:
         ctx.bundle = static.load_bundle(ctx.cfg)
     app.add_routes(static.routes(ctx.bundle))
