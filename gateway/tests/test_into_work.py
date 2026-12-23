@@ -3,6 +3,7 @@
 where it saw them whole, and says that they went only by the session's record. Every other write, a command of his
 among them, is refused at work as before. The record is a real file of the test's, read by the gateway's own readers;
 the pane is `tests.pipanes`, and agent-deck, which types blind, is counted."""
+import asyncio
 import dataclasses
 import json
 import uuid
@@ -270,6 +271,9 @@ def test_nothing_is_typed_behind_a_text_that_stands_in_the_editor(tmp_path, op, 
 def test_words_of_his_that_an_abort_gave_back_are_entered_as_they_stand_when_he_sends_them_again(tmp_path):
     """At rest they begin a turn, whose last words are the answer, as for any message at rest."""
     long = "Please also check the second page, its links and the three notes under it, before you go on with the third."
+    mark = Work(tmp_path / "mark", ASKED, says("Done."), status="waiting", working=False)
+    mark.pane.draft = "[paste #1 +12 lines]"                         # a paste of his at the terminal, as long as his words
+    assert mark.send("\n".join(["A line."] * 12)) == ("refused", "menu") and mark.pane.entered == []
     work = queued(tmp_path, text=long, park=True)
     work.gain(ran("c1", text="Command aborted"), ABORTED)            # Escape at the terminal
     work.rests()
@@ -380,6 +384,46 @@ def test_a_text_that_is_not_seen_or_not_entered_is_uncertain(tmp_path, change):
     for name, value in change.items():
         setattr(work.pane, name, value)
     assert work.send() == ("uncertain", None) and work.pane.entered == [] and work.pane.did.count("paste") == 1
+
+
+class Late(PiEditor):
+    """Pi draws its editor anew a moment after an Enter: until a wait, a look shows the text that has gone."""
+
+    def __init__(self, monkeypatch, **more):
+        super().__init__(**more)
+        self.gone, sleep = "", asyncio.sleep
+
+        async def waits(seconds, *rest):
+            if seconds > 0:
+                self.gone = ""
+            await sleep(0)
+        monkeypatch.setattr(native, "SETTLE_S", 0.3)
+        monkeypatch.setattr(conductor.asyncio, "sleep", waits)
+        self.on_enter = lambda text: setattr(self, "gone", text)
+
+    def cursor(self):
+        return self.with_what_is_gone(super().cursor)
+
+    def look(self):
+        return self.with_what_is_gone(super().look)
+
+    def with_what_is_gone(self, asked):
+        draft, self.draft = self.draft, self.draft or self.gone
+        try:
+            return asked()
+        finally:
+            self.draft = draft
+
+
+@pytest.mark.parametrize("second", ["Go on.", "And check the third page."])
+def test_a_second_message_finds_the_editor_drawn_anew(tmp_path, monkeypatch, second):
+    """Both wait for the one lock, and the second looks as soon as the first is out: what went is no draft of his, nor
+    the second's own words."""
+    work = Work(tmp_path, ASKED, calls(call("c1")))
+    work.pane = Late(monkeypatch, working=True)
+    work.ctx.run_text = work.pane.local
+    assert work.send("Go on.")[0] == work.send(second)[0] == "sent"
+    assert work.pane.entered == ["Go on.", second]
 
 
 @pytest.mark.parametrize("far", [False, True])
@@ -557,6 +601,21 @@ def test_words_after_which_nothing_is_said_are_held_once_the_session_rests_and_t
     work.gain(*last)
     work.rests()
     assert work.said() == ("held_uncertain", HELD) and work.chat() == ("open", True, "john") and work.agent() == []
+
+
+@pytest.mark.parametrize("taken", [False, True])
+def test_a_dialog_over_a_turn_with_no_call_at_work_is_no_rest(tmp_path, taken):
+    """A selector that he opened at the terminal hides the editor and its spinner, and the listing says `waiting`."""
+    work = queued(tmp_path)
+    work.gain(ran("c1"), *([user(WORDS)] if taken else []))
+    work.pane.dialog = DIALOG
+    for _ in range(5):
+        work.tick(15, status="waiting")
+    assert work.said() == ("sent", TAKEN if taken else QUEUED)
+    work.pane.dialog = None
+    work.gain(*([] if taken else [user(WORDS)]), says("Both pages are in order."))
+    work.tick()
+    assert work.said() == ("replied", None)
 
 
 @pytest.mark.parametrize("last", [[ABORTED], [says("")]])

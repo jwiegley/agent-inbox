@@ -712,6 +712,7 @@ async def _own_way(ctx: Context, send_id: str, attempt: _Send, text: str, flight
     async with permit(ctx, current) as ready:
         if not ready:
             return _settle(ctx, send_id, attempt, "refused", "menu", ctx.clock.now())
+        began = ctx.clock.now()
         if into:
             state, code = await _into_editor(ctx, terminal, text, flight)
             idle = False  # it saw Pi's editor there, where the dialog would stand
@@ -726,10 +727,10 @@ async def _own_way(ctx: Context, send_id: str, attempt: _Send, text: str, flight
     if state != "refused" and attempt.message_id is not None:
         if resumes(False):
             return _settle(ctx, send_id, attempt, "uncertain", RESUMES, ctx.clock.now(), idle_enter=entered)
-        if into:
-            goalresume.follow(ctx.db, current.id, text, ctx.clock.now())
-        else:
+        if not into:
             goalresume.drop(ctx.db, current.id)  # he says something else there: `/goal-pause`, say
+        elif state == "sent":
+            goalresume.follow(ctx.db, current.id, text, began)  # (a turn broken off from here on gives them back)
     if into and state == "sent":
         with txn(ctx.db):
             ctx.db.execute(f"UPDATE conductor_sends SET baseline = json_set(baseline, '$.state.{_INTO}', ?) "
@@ -779,7 +780,8 @@ async def _into_editor(ctx: Context, terminal: "Terminal", text: str, flight: _F
     2. The text is pasted whole, and must be seen whole. While the editor is empty still, Pi, held up at the disk, has
        not read the paste, and is waited for up to six seconds. A text not seen so is never typed again.
     3. Enter goes only while the cursor stands where that look saw it (`Terminal.enter`), so that a dialog drawn since
-       takes none. One whose answer was lost has gone all the same where the next look finds the editor empty."""
+       takes none. One whose answer was lost has gone all the same where the next look finds the editor empty. Pi then
+       has a moment to draw its editor anew, before the session's next send looks at it."""
     from agent_inbox.executors import native, pibox  # the executor of a session's own question
     line = pibox.pasted(text)
     for look in range(3):
@@ -790,7 +792,7 @@ async def _into_editor(ctx: Context, terminal: "Terminal", text: str, flight: _F
             break
     if native.unseen(screen) is not None:
         return "refused", "working"
-    left = editor is not None and not editor.cut and pibox.holds(editor, line)
+    left = editor is not None and not editor.cut and pibox.squeezed(editor.text) == pibox.squeezed(line)
     if editor is None or (editor.text and not left):
         return "refused", "menu"
     flight.called_at = ctx.clock.monotonic()
@@ -812,6 +814,7 @@ async def _into_editor(ctx: Context, terminal: "Terminal", text: str, flight: _F
             return "uncertain", None
     else:
         return "uncertain", None
+    await asyncio.sleep(native.SETTLE_S)
     return ("sent", _QUEUED) if working else ("uncertain", None)
 
 
@@ -1386,17 +1389,18 @@ def _listed_at_rest(ctx: Context, session: Session, since: float) -> bool:
 
 async def _rests(ctx: Context, session: Session, since: float) -> bool:
     """Whether a Pi session takes nothing more of what it has queued (CC-235): at rest by a listing got after `since`,
-    by its editor, and by its record, read now, which shows no call with no result, over which a dialog may stand; or
-    ended in such a call, by that listing and with no pane to be seen. A record that is not read says nothing."""
+    by its pane, where one is seen, whose editor takes the keys and does not say that Pi works, and by its record, read
+    now, which shows no call with no result; or ended in such a call, by that listing and with no pane to be seen. A
+    dialog hides the editor, whatever runs under it, and a record that is not read says nothing."""
     if not _listed_at_rest(ctx, session, since):
         return False
     from agent_inbox.executors.native import pi_composer, unseen  # the executor of a session's own question
     read, terminal = await _record_read(ctx, session), _pi_terminal(ctx, session)
     screen = None if terminal is None else await terminal.look()
-    editor = pi_composer(screen)
-    if read is None or (editor is not None and editor.working):
+    editor, why = pi_composer(screen), unseen(screen)
+    if read is None or (why is None and (editor is None or editor.working)):
         return False
-    return not _mid_call(read) or (session.status in _GONE and unseen(screen) == "no_terminal")
+    return not _mid_call(read) or (session.status in _GONE and why == "no_terminal")
 
 
 async def _own_poll(ctx: Context, row: sqlite3.Row) -> dict:

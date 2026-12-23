@@ -14,7 +14,8 @@ message's poll was typed (`executors.suggestedsend`), or once the record showed 
 that pi-warden held (`executors.wardensteer`), where the record said, as it was typed, that the session's goal was
 paused or blocked. A later one of the same session takes the entry's place. Stay blocked, Mark read and Not a question
 on a poll of the session, and any other message of his that is typed into it, drop it (`drop`). But words of his that
-Pi queued in that turn (CC-235) take the place of `after`, not yet seen, and the entry waits for theirs (`follow`).
+Pi queued in that turn (CC-235) take the place of `after`, not yet seen, `queued` true (`follow`), and the entry waits
+for their turn, which may begin long after that one's end, a slow hook or a compaction between them.
 
 **At each tick** (`due`), by what the reader keeps of the session, in this order: a session listed as halted or
 archived, or missing from a listing of its host that was got, the entry goes; one not read since this process began,
@@ -109,8 +110,9 @@ def goal_of(ctx: Context, session: Session, reading: pinative.Reading) -> object
 
 def delivered(said: str | None, text: str) -> bool:
     """Whether `said`, a message of the user's in the record, is `text` as delivered: it begins with it, both
-    stripped (Pi trims the outer spaces of a line, and pi-dynamic-workflows adds to one that names a workflow)."""
-    return said is not None and said.strip().startswith(text.strip())
+    stripped (Pi trims the outer spaces of a line, and pi-dynamic-workflows adds to one that names a workflow), or it
+    is what a Pi session makes of it besides (`conductor.same_words`)."""
+    return said is not None and (said.strip().startswith(text.strip()) or conductor.same_words(said, text, "pi"))
 
 
 def keep(ctx: Context, item_id: str | None, session: Session, after: str, goal: object, event: str | None,
@@ -135,7 +137,7 @@ def follow(db, session_id: str, words: str, now: float) -> None:
     """The session's entry waits from now on for the turn of `words`, which he added while it waited for another."""
     for entry in _kept(db):
         if entry["session"] == session_id and "after" in entry:
-            _changed(db, entry, after=words, seen=None, at=now)
+            _changed(db, entry, after=words, seen=None, at=now, queued=True)
 
 
 def typed(ctx: Context, session: Session, reading: pinative.Reading, now: float, *,
@@ -242,10 +244,10 @@ def judged(entry: dict, session: Session, read: tuple[pinative.Reading | None, f
         if asks or (reading.said is None and not after):
             return WAITS
     # Any end will do for one of his own; a box of the session's own is a call with no result, under which none is
-    over = reading.ended if reading.ended is not None or entry["item"] is not None else reading.stopped
+    over = reading.stopped if reading.ended is None and entry["item"] is None else reading.ended
     if reading.opening is not None or reading.waiting or over is None or now - over < SETTLE_S:
         return WAITS
-    return None if after else GOES
+    return None if after else WAITS if entry.get("queued") else GOES  # (words that were queued are still to come)
 
 
 def due(ctx: Context, native: dict, sessions: dict, now: float) -> list[asyncio.Task]:

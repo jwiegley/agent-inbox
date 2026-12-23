@@ -205,7 +205,7 @@ def test_the_paused_goals_own_tool_and_words_at_the_terminal_lose_no_resume(tmp_
 LETTER = "And the letter."
 
 
-def adds(tmp_path, own):
+def adds(tmp_path, own, words=LETTER):
     """A session at work, whose goal is to be resumed after its turn: after a reply of his, or by his own press; and
     then words of his that Pi has queued."""
     ctx, deck, item = made(tmp_path, AT_WORK if own else poll.VENDOR, turn=[], session=RUNS if own else PI)
@@ -215,20 +215,23 @@ def adds(tmp_path, own):
         poll.answer(ctx, item, "1")
     sent, pane = deck.sent[:], PiEditor(held.PANE, working=True)
     ctx.run_text = pane.local
-    says(ctx, LETTER)
-    assert pane.entered == [LETTER] and deck.sent == sent and [one["after"] for one in kept(ctx)] == [LETTER]
-    ctx.run_text = deck.local
+    says(ctx, words)
+    assert pane.entered == [words] and deck.sent == sent and [one["after"] for one in kept(ctx)] == [words]
+    ctx.run_text = PiEditor(held.PANE).local
     return ctx, deck, sent, item
 
 
 @pytest.mark.parametrize("own", [False, True])
-def test_words_that_he_adds_in_that_turn_make_the_goal_wait_for_theirs(tmp_path, own):
-    """Dropped by them, the goal would stay paused, and nobody would say so."""
-    ctx, deck, sent, item = adds(tmp_path, own)
+@pytest.mark.parametrize("words, recorded", [
+    (LETTER, LETTER), ("And the letter. #high", LETTER), ("And:\n\tthe letter.", "And:\n    the letter.")])
+def test_words_that_he_adds_in_that_turn_make_the_goal_wait_for_theirs(tmp_path, own, words, recorded):
+    """Dropped by them, the goal would stay paused, and nobody would say so. The record holds them without the tag
+    that pi-smart-router takes, and with four spaces for a tab."""
+    ctx, deck, sent, item = adds(tmp_path, own, words)
     goes_on(deck, hold.calls(hold.call("b1")), hold.ran("b1"))
     tick(ctx, 60)
     assert deck.sent == sent and len(kept(ctx)) == 1                 # queued still
-    goes_on(deck, held.typed(LETTER), said_pi("The page and the letter are done."))
+    goes_on(deck, held.typed(recorded), said_pi("The page and the letter are done."))
     ends(ctx)
     tick(ctx, 5)
     assert deck.sent == [*sent, RESUME] and kept(ctx) == []
@@ -237,14 +240,63 @@ def test_words_that_he_adds_in_that_turn_make_the_goal_wait_for_theirs(tmp_path,
 
 
 @pytest.mark.parametrize("own", [False, True])
-def test_an_escape_before_pi_took_the_added_words_ends_it(tmp_path, own):
+@pytest.mark.parametrize("last, dt", [
+    (said_pi("The page is done."), -3), (said_pi("The page is done."), 3), (said_pi("", stop="aborted"), -3)])
+def test_words_that_pi_takes_long_after_that_turn_are_waited_for_too(tmp_path, own, last, dt):
+    """Its last hooks run before that, or a compaction, for more than ten seconds after the turn's end; also one that he
+    typed at the terminal, which broke the turn off before he wrote."""
     ctx, deck, sent, item = adds(tmp_path, own)
-    said = None if own else get_item(ctx.db, item["id"])["reason"]
-    goes_on(deck, at(ctx, said_pi("Half", stop="aborted"), 5))
+    goes_on(deck, at(ctx, last, dt))
     ends(ctx)
-    for _ in range(2):
-        tick(ctx, goalresume.LAST_S)
+    for _ in range(3):
+        tick(ctx, 5)
+    assert deck.sent == sent and len(kept(ctx)) == 1
+    goes_on(deck, held.typed(LETTER), said_pi("And the letter is."))
+    ctx.clock.t = ctx.sources.now = ctx.clock.t + 5
+    run(ctx.engine.tick())                                           # the reply's poll has read them, the reader not yet
+    assert deck.sent == sent and len(kept(ctx)) == 1
+    tick(ctx, 5)
+    assert deck.sent == [*sent, RESUME]
+
+
+@pytest.mark.parametrize("own", [False, True])
+@pytest.mark.parametrize("dt", [5, 0])                               # or while the gateway is at the send of the words
+def test_an_escape_before_pi_took_the_added_words_ends_it(tmp_path, monkeypatch, own, dt):
+    paste = conductor._into_editor
+
+    async def takes_time(ctx, *rest):
+        ctx.clock.t += 0.6
+        return await paste(ctx, *rest)
+    monkeypatch.setattr(conductor, "_into_editor", takes_time)
+    ctx, deck, sent, item = adds(tmp_path, own)
+    dt -= 0.3
+    said = None if own else get_item(ctx.db, item["id"])["reason"]
+    goes_on(deck, at(ctx, said_pi("Half", stop="aborted"), dt))
+    ends(ctx)
+    hosts = ctx.catalog.hosts()
+    ctx.catalog.hosts = lambda: {name: dataclasses.replace(one, listed_at=ctx.clock.t) for name, one in hosts.items()}
+    for seconds in (*[5] * 6, goalresume.LAST_S, goalresume.LAST_S):  # a few seconds later the words are held
+        tick(ctx, seconds)
     assert deck.sent == sent and kept(ctx) == [] and (own or get_item(ctx.db, item["id"])["reason"] == said)
+
+
+@pytest.mark.parametrize("own", [False, True])
+def test_added_words_that_did_not_go_end_nothing(tmp_path, own):
+    """A dialog opened as they came, say, and they read `Held`."""
+    ctx, deck, item = made(tmp_path, AT_WORK if own else poll.VENDOR, turn=[], session=RUNS if own else PI)
+    if own:
+        says(ctx, park=True)
+    else:
+        poll.answer(ctx, item, "1")
+    sent, pane = deck.sent[:], PiEditor(held.PANE, working=True)
+    pane.lost, ctx.run_text = True, pane.local
+    says(ctx, LETTER)
+    assert line(ctx)[0] == "held_uncertain" and pane.entered == [] and len(kept(ctx)) == 1
+    ctx.run_text = deck.local
+    goes_on(deck, said_pi("The page is done."))
+    ends(ctx)
+    tick(ctx, 5)
+    assert deck.sent == [*sent, RESUME]
 
 
 def test_words_that_he_adds_before_the_record_shows_the_reply_are_waited_for_too(tmp_path, monkeypatch):
