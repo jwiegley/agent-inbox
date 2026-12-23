@@ -120,6 +120,13 @@ export function fitsDirect(direct: Direct, answers: DirectAnswer[]): boolean {
   });
 }
 
+// His own words from the box of `Submit custom response`, `text` as he typed it, as the answer that is sent: trimmed, since the question takes none
+// that begins or ends in white space (`fitsDirect`) and an iPhone's keyboard puts a space after a word by itself, under which the box took no
+// Send and Return did nothing (CC-236).
+export function inHisWords(text: string): DirectAnswer[] {
+  return [{ text: text.trim() }];
+}
+
 // Whether one tap answers a question of Pi's question bridge whose specification is `spec` (CC-222; John's J245 of
 // 2026-12-20: "It should only need a click of "Allow once", on a button within the inbox list or the right-side
 // entry."): it asks one question, which has at least one option and takes one of them, whatever else it allows,
@@ -319,6 +326,22 @@ interface Kept {
   positron: boolean;
 }
 
+// What is kept of a question of Pi's question bridge that he has not answered yet (`FormAnswers.entered`).
+interface Entered {
+  // What it was entered to: the question's opening, and the level of risk it had, as one text.
+  of: string;
+  // In the shape it is sent in, one for each question of the opening: as he typed it, his words untrimmed.
+  answers: readonly DirectAnswer[];
+  // Whether the item is Positron's, as the item last handed in said: it goes at a purge of Positron text.
+  positron: boolean;
+}
+
+// What is entered to `item` is of: its opening, which is one asking of the question by Pi, at the level of risk it has, since a question whose
+// risk hera raises under the same opening has his choice asked again. Null where the copy holds no question of the bridge, as a row's.
+function openingOf(item: Item): string | null {
+  return item.direct === undefined ? null : JSON.stringify([item.direct.opening, item.risk.level]);
+}
+
 // What `item`'s kept answers are of, null where it is no form answered whole.
 function formOf(item: Item): string | null {
   const covered = formDigestDocument(item);
@@ -326,7 +349,9 @@ function formOf(item: Item): string | null {
 }
 
 // His answers to the forms he has begun, by the item's id: the session's,
-// for its life (above).
+// for its life (above). And what he has entered of a question of Pi's
+// question bridge and not sent (`entered`), which is kept beside them and
+// goes as they do.
 export class FormAnswers {
   // Counts the changes of a form's answers, and of the question its screen opens at, that no answer of his on its screen made, for a screen
   // that draws a form to draw again: hera's refusal of a form's write, his press on an answer in the list of his answers, and his press on
@@ -337,7 +362,11 @@ export class FormAnswers {
   // form's answers let go at hera's refusal (`forget`). The rows of the Inbox's list read his answers (J251; `next`),
   // and the stream's screen draws them again at each.
   readonly draft = new Cell<number>(0);
+  // Counts the changes of what he has entered of a question of Pi's question bridge, for the one screen that draws it (`entered`): no row reads it.
+  readonly entries = new Cell<number>(0);
   readonly #kept = new Map<string, Kept>();
+  // What he has entered of the questions of Pi's question bridge, by the item's id.
+  readonly #entered = new Map<string, Entered>();
   // The items whose answers were let go because hera serves another form under the id, each until its screen has said so (`changed`).
   readonly #changed = new Set<string>();
 
@@ -506,32 +535,60 @@ export class FormAnswers {
     this.changes.set(this.changes.get() + 1);
   }
 
-  // Whether an answer of his to any form is kept: what a page loaded anew would lose, which no store holds.
+  // What he has entered of the question of Pi's question bridge that `item` holds, and not sent (CC-236): in the box of his own words
+  // (`[{ text }]`), or in the bridge's editor, both of which draw it from here. So it stands through a step to another item, a host that hera
+  // loses for a moment, and the hold of the answer it was sent as, whose Undo gives the question back with it. Null for nothing entered; what
+  // was entered to another opening, or at another level of risk (`openingOf`), is let go.
+  entered(item: Item): readonly DirectAnswer[] | null {
+    const kept = this.#entered.get(item.id), of = openingOf(item);
+    if (kept === undefined || of === null) return null;
+    if (item.positron) kept.positron = true;
+    if (kept.of === of) return kept.answers;
+    this.#entered.delete(item.id);
+    return null;
+  }
+
+  // He entered `answers` there, each change of his: they are kept in place of what was. With null, his Clear or his Cancel, and with answers that
+  // say nothing, nothing is kept of the question any more.
+  enter(item: Item, answers: readonly DirectAnswer[] | null): void {
+    const of = openingOf(item);
+    if (of === null) return;
+    if (answers === null || answers.every((answer) => Object.values(answer).every((given) => given === ""))) this.#entered.delete(item.id);
+    else this.#entered.set(item.id, { of, answers, positron: item.positron });
+    this.entries.set(this.entries.get() + 1);
+  }
+
+  // Whether an answer of his to any form is kept, or anything he entered of a question of the bridge: what a page loaded anew would lose, which no
+  // store holds.
   any(): boolean {
-    return [...this.#kept.values()].some((kept) => kept.answers.size > 0);
+    return this.#entered.size > 0 || [...this.#kept.values()].some((kept) => kept.answers.size > 0);
   }
 
   // A purge of Positron text (C1.6): the answers of every Positron form are let go, his typed words among them, a form kept as a Positron
-  // item's and one whose item the session holds as one now (`positronNow`, by the item's id). A personal form's stand. Nothing is told here:
-  // the purge's own count draws every screen again once it is whole (the session's `purges`).
+  // item's and one whose item the session holds as one now (`positronNow`, by the item's id); and so is what he entered of a question of the
+  // bridge. A personal item's stand. Nothing is told here: the purge's own count draws every screen again once it is whole (the session's
+  // `purges`).
   forgetPositron(positronNow: (id: string) => boolean): void {
     for (const [id, kept] of [...this.#kept]) {
       if (!kept.positron && !positronNow(id)) continue;
       this.#kept.delete(id);
       this.#changed.delete(id);
     }
+    for (const [id, kept] of [...this.#entered]) if (kept.positron || positronNow(id)) this.#entered.delete(id);
   }
 
-  // The item `id` has left the stream for good, answered or gone: what he had answered of its form is of nothing he can submit, and is let
-  // go, with nothing told: its screen draws no form of it.
+  // The item `id` has left the stream for good, answered or gone: what he had answered of its form, or entered of its question, is of nothing
+  // he can submit, and is let go, with nothing told: its screen draws no form of it.
   left(id: string): void {
     this.#kept.delete(id);
     this.#changed.delete(id);
+    this.#entered.delete(id);
   }
 
-  // Every form's answers are let go: the pairing's end.
+  // Every form's answers are let go, and all he entered: the pairing's end.
   forgetAll(): void {
     this.#changed.clear();
     this.#kept.clear();
+    this.#entered.clear();
   }
 }

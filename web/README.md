@@ -2573,6 +2573,30 @@ records a typed line as the user's message). Run in `chromium-desktop`,
 | `twoHeldCallsAreOneRowWhoseContextListsBothUnderTheAnswersAndApproveSendsTheOneMessage` | two calls held in one turn, the stand-in's: one row whose line is `pi-warden held 2 calls`, no command's block, Approve saying `pi-warden runs one call for each approval and holds the next again, which comes back as its own question.` before `Sends:` and the message for both; the context under the answers and the Reply: `1. bash`, its command, its reasons, `2. bash`, its command, its reasons, `The agent asks:` and the agent's words, the two blocks on three lines and on one, neither wrapped nor wider than its box; Approve is `\u2713 Recorded` and the record gains the one message |
 | `withAutoApproveOnAHoldIsARowAsBeforeAndIsNeverApproved` | hera's Auto-approve ticked in Settings: the hold is a row with its two answers, stands twenty seconds, and nothing is typed into the session; the setting is left off |
 
+**A reply that an agent tells John to send word for word, in the browser**
+(`e2e/suggested-reply.spec.ts`; CC-234, John's J264 and J265 of
+2026-12-22). The gateway makes a poll of a session's newest message that says
+`Please reply:` (or `say:`, `reply with`, and the like) and quotes the reply:
+one option for each reply, `Send: <its text>`, and `Stay blocked`, with no
+line under either; a reply goes as one message, and for a Pi session whose
+goal is paused `/goal-resume` follows once that message's turn has ended,
+ten seconds after its last answer at the soonest. The page changes
+in one place: the poll offers his own words as `Submit custom response`, in
+the place of its Reply, which opens the sheet of his words
+(`src/core/item/suggested.ts`; the bar's `custom`). The session is the
+gateway's fixture `dev-warden` in its third form (`wardenSuggests` of
+`e2e/support/fleet.ts`; `dev-fleet warden --suggest`), whose pane runs a turn
+of three seconds for what is typed and takes `/goal-resume` as pi-goal-x does;
+the record's own order is read by `suggestedKinds` of `e2e/support/warden.ts`.
+Run alone in each of the suite's four projects and in the Firefox of
+`e2e/flicker/flicker.config.ts`.
+
+| Test | Holds |
+|---|---|
+| `aRequestForAReplyIsAPollWhoseRowSendsTheReplyAtOneTapAndGoalResumeFollowsItsTurn` | the request is the session's one row, a risky poll under its `!`, whose line is its question and whose buttons are `Send: <the reply>` and `Stay blocked`; one press on the first is `Answered Send: ...` and then `\u2713 Recorded`, one answer written; the session's record then holds the reply as the user's message, the turn's end, and the goal resumed, in that order and nothing early, and ten seconds later still each once |
+| `stayBlockedOnTheRowSendsNothingAtAll` | `Stay blocked` on the row is `Answered Stay blocked` and then `\u2713 Nothing sent`; the poll's row goes, the record gains nothing in ten seconds, and no row of the session comes back |
+| `hisOwnWordsSitBehindSubmitCustomResponseWhoseCancelSendsNothingAndWhoseSendGoesThenGoalResume` | the screen asks `Send the reply that the agent asks for?` with the two answers and no line under them, no Reply, and `Submit custom response`; it opens the sheet of his words, whose Cancel closes it with nothing sent, and whose Send sends his words, after whose turn `/goal-resume` follows |
+
 **pi-warden's approval dialog, in the browser** (`e2e/warden-dialog.spec.ts`;
 the same word of John's). In its confirm mode, the Positron hosts',
 pi-warden stops a risky call in a dialog of two rows in the session's pane.
@@ -5478,7 +5502,14 @@ answer it when hera is reachable.`, is the line's why
 (`notSentAfterItsWait`), and the row says `Not sent`
 (`aConfirmPressedWhileHeraIsNotHeardAndRefusedAfterItsWaitIsSaidPlainlyAndItsRowMarked`
 of `e2e/goal-draft.spec.ts`; measured before: the strip empty for the 5 s,
-then that line for 2 s of no item, under the item that followed). Not
+then that line for 2 s of no item, under the item that followed). And so
+for hera's refusal that closes its item, as where the question was answered
+at its terminal meanwhile (CC-236): a receipt's line gives way to a newer
+write's live Undo, and that item has no row to say it, so that it was said
+nowhere. It waits for the strip now, as `{label} \u00B7 {title} \u00B7 {hera's
+line}` (`answerRefused`), with no control (`#settle`, `showStopped`;
+`aRefusalThatClosedItsQuestionIsSaidOnceANewerAnswersUndoHasLetTheStripGo`
+of `e2e/states.spec.ts`). Not
 changed: a refusal at the tap, where
 the screen stays on the item and the strip's line is of what he looks at;
 the refusal of a Mark read or a Not a question; and the flow's results,
@@ -5571,8 +5602,16 @@ own line with its Undo, the Queued strip, or the line that says it did not
 go. While it stands it is a live Undo to every late line of another write,
 which never replaces one. A Reply, a held Chat and a Mark read that wait so
 say nothing on the strip, as before: the ruling's line is an answer's, and
-their screens stay or say their own. Held by `the answer flow: a tap made
-while the page is on its way to hera` of
+their screens stay or say their own. A tap on the row of a question of Pi's
+question bridge, whose item is read whole before it can be answered
+(CC-222), waits so too, and the read goes inside the wait (`reads` of
+`arrived`; CC-236): his Undo ends both, and a read that hera refuses, or
+that finds her still not heard, is said as an answer that did not go is.
+Until then that read refused at once with the Offline line, and the tap was
+lost (`while the page is on its way to hera` of the same file's bridge
+cases, and `Pi broker: a tap on a Pi poll's row while the page arrives waits
+and is sent` of `e2e/question-broker.spec.ts`). Held by `the answer flow: a
+tap made while the page is on its way to hera` of
 `test/core/item/answerFlow.test.ts`
 (`hisUndoEndsTheWaitAtOnceWithNothingSentAndTheItemIsHisAgain`,
 `theWaitingLineIsNoOtherWritesToTakeAndGivesWayToWhatTheTapComesTo`), the
@@ -6452,7 +6491,15 @@ C8.30, CC-187), and takes all the answers in one write. The page's side
   `src/core/app/session.ts`, which says why no other state is one). They
   are of the form as he saw it: where hera serves it with
   other questions or at another step, they are let go, and the passing
-  line says `The form changed: answer it again.`
+  line says `The form changed: answer it again.` The same memory keeps
+  what he has entered of a question of Pi's question bridge and not sent,
+  the words in the box of `Submit custom response` or the answers in the
+  bridge's editor, for the same opening at the same level of risk
+  (`entered`; CC-236), and lets go of it by the same hooks, or at his
+  Cancel or `Clear answers`: until then the Undo of its send, a step to
+  another item or a host lost for a moment emptied either
+  (`theBridgesEditorKeepsWhatHeEnteredThroughAStepAwayAndTheUndoOfItsSend`
+  of `e2e/states.spec.ts`).
 - **A Positron form** is asked once its item is read whole, in memory.
   Its stored and listed form holds no question (`withheldForm` of
   `src/core/wire/item.ts` nulls `form.questions`), and the cache keeps no
@@ -9527,15 +9574,28 @@ efficiency." (His speech-to-text wrote "red" for "read".)
   an effect his press never saw. So `confirm_control` is asked of his own
   reply as of any message, and nothing goes until he gives it; until that
   ruling CC-227 gave it at once as well.
-- **What comes back to the composer.** A reply that goes as a command
-  waits in no outbox, which keeps no confirmation (`#keep`): sent while
-  hera cannot be reached, or with no answer, it comes back to the
-  composer as `Not sent \u00B7 Send`, kept under its id as his own
-  (`#keepText`), and Send of exactly that text again goes under that id as
-  it would have at his tap, asked nothing of a command (`#idFor`). Any
-  other reply is queued as before. The hold and its Undo stay, being no
-  question. A chip of the chat's own, hera's words, and a text typed in
-  the composer keep their confirmations as before.
+- **What comes back to the composer.** Since CC-236 a reply that goes as
+  a command waits in the outbox as any other does, its entry marked
+  `as_command`, his press its confirmation: sent while hera cannot be
+  reached, or with no answer, it goes by itself as a command once she
+  answers (`#keep`; until CC-236 it waited in no outbox, which keeps no
+  other confirmation). One the outbox does not take, a Positron chat's
+  among them, comes back to the composer as `Not sent \u00B7 Send`, kept
+  under its id as his own (`#keepText`), and Send of exactly that text
+  again goes under that id as it would have at his tap, asked nothing of a
+  command (`#idFor`). The hold and its Undo stay, being no question. A
+  chip of the chat's own, hera's words, and a text typed in the composer
+  keep their confirmations as before.
+- **A reply refused once he has left the chat** (CC-236). Where he left
+  before hera answered, by J, K, Escape or another row, her refusal, her
+  question of a steward's control among them, asks nothing of him: the
+  strip says `Not sent \u00B7 message \u00B7 {title} \u00B7 {why}`, as of an answer
+  that did not go, behind a newer write's live Undo, its `Open` the
+  chat's; and his words are the chat's draft, or, a Positron chat's, the
+  flow's in memory for its next composer (`#refused`, `#stays`; the
+  flow's `messageNotSent`). Until then they went with the chat's model,
+  which the session keeps for the call that is out, without a word. A
+  text typed in the composer is taken as before.
 
 Held by `theRowsEndIsItsLeaveActionThenChatAndNeverOpen` and
 `aChatsDoneForNowIsAWriteOfItsRowAndTheFirstButtonAtItsEnd` of
@@ -9547,15 +9607,19 @@ Held by `theRowsEndIsItsLeaveActionThenChatAndNeverOpen` and
 `test/ui/stream.test.ts`, the group `his own quick replies go at once
 (J253)` of `test/core/chat/modelSend.test.ts` (among its cases
 `aQuickReplyThatReadsAsAStewardsControlDrawsHerConfirmationAndSendsNothingUntilHeConfirms`,
+`aCommandReplyTappedWhileHeraCannotBeReachedWaitsInTheOutboxAndGoesByItselfAsOne`,
 `aCommandReplyThatComesBackToTheComposerGoesAsOneWhenSendSendsItAgain`
-and `aCommandsQuestionThatComesOnceHeLeftTheChatStillSendsHisReply`), and
+and `aCommandsQuestionThatComesOnceHeLeftTheChatStillSendsHisReply`), the
+group `a quick reply refused once he has left its chat (CC-236)` of
+`test/core/app/session.test.ts`, and
 `johnsOwnRepliesAreAGroupOfChipsThatIsAlwaysThereAndHoldsNothingWithNoReply`
 of `test/ui/chat.test.ts`; and in a browser by
 `aChatsRowEndsWithDoneForNowThenChatAndMoreAndItsPressIsTheMenusWrite` of
 `e2e/stream.spec.ts`, and `aQuickReplyThatReadsAsACommandGoesAtOnceAsOne`,
-`aStewardsControlInAQuickReplyIsAskedOfHimAndNothingGoesUntilHeConfirms`
-and `aCommandHeraReadsInAQuickReplyIsConfirmedAtOnceAndNeverDrawn` of
-`e2e/handover.spec.ts`.
+`aStewardsControlInAQuickReplyIsAskedOfHimAndNothingGoesUntilHeConfirms`,
+`aCommandHeraReadsInAQuickReplyIsConfirmedAtOnceAndNeverDrawn` and
+`aQuickReplyRefusedOnceHeHasLeftItsChatIsSaidOnTheStripAndStandsInTheComposer`
+of `e2e/handover.spec.ts`.
 
 ## W3: what is built
 

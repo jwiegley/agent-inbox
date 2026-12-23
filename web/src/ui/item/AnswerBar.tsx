@@ -80,8 +80,9 @@ export interface BarActions {
   moreOptions?: (event: MouseEvent) => void;
   // On the bar of a question of Pi's question bridge that one tap answers and that allows more (CC-226): `Submit custom response`, the box
   // of his words in the bar's place (the bar's `custom`); `Skip this question`, which answers it skipped at once (`skips`); and `Answer
-  // with a note`, the bridge's editor in the bar's place (`note`).
-  custom?: () => void;
+  // with a note`, the bridge's editor in the bar's place (`note`). On a poll of suggested replies (CC-234) `Submit custom response`
+  // opens the sheet of his words, and is given its press.
+  custom?: (event: MouseEvent) => void;
   skipAnswer?: () => void;
   note?: () => void;
   // The Context button: the context comes in front of the panel, or goes back behind it.

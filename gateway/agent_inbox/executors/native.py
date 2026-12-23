@@ -160,8 +160,8 @@ from agent_inbox.receipts import (GATEWAY_DEVICE, as_write, holds_answer, line_r
                                   with_receipt)
 from agent_inbox.receipts import kept_receipt as _kept  # under the name that the dialogs' executors call it by
 from agent_inbox.sanitize import NATIVE_TEXT_MOST
-from agent_inbox.shape import (claudeask, codexask, escapes, goalask, goaldraft, limitmenu, selectdialog, wardendialog,
-                               wardenhold)
+from agent_inbox.shape import (claudeask, codexask, escapes, goalask, goaldraft, limitmenu, selectdialog,
+                               suggestedask, wardendialog, wardenhold)
 from agent_inbox.shape.piask import NATIVE_TEXT, answerable, native_id, served
 from agent_inbox.store import get_item, put_item, txn
 from agent_inbox.vocab import GOAL_NOT_DONE, NATIVE_NOT_SENT, REVIEW_FINISHED
@@ -371,6 +371,9 @@ _FINISHED = "review_finished"
 # rate-limit options menu seen gone after Enter (C8.24). Such an answer is `sent`, never `recorded`.
 # And pi-warden's approval dialog seen gone, its call's result not in the record yet (`executors.nativewarden`).
 _SEEN_ONLY = ("menu_closed", "dialog_closed")
+# And of an answer that sent nothing by its own word, `Stay blocked` of a message's suggested replies (CC-234): such
+# an answer is `applied`, never `recorded`, since the record gains nothing of it.
+_APPLIED_ONLY = ("stayed",)
 
 
 class _Stop(Exception):
@@ -969,6 +972,9 @@ async def _send_terminal(ctx: Context, item: dict, answer: dict, session: Sessio
     if wardenhold.is_hold(item):  # a call that pi-warden held: one message into the session's chat, and no key
         from agent_inbox.executors import wardensteer  # which builds on this module
         return await wardensteer.send_choice(ctx, item, answer, session, terminal, destination)
+    if suggestedask.is_suggested(item):  # a message's suggested replies (CC-234): one message, or none, and no key
+        from agent_inbox.executors import suggestedsend  # which builds on this module
+        return await suggestedsend.send_choice(ctx, item, answer, session, terminal, destination)
     if codexask.is_question(item):  # a Codex session's question (C8.27): arrows and Enter, by what the screen shows
         from agent_inbox.executors import nativecodex  # which builds on this module
         return await nativecodex.send_choice(ctx, item, answer, session, terminal, destination)
@@ -1076,8 +1082,10 @@ def _terminal(ctx: Context, item: dict, session: Session | None, answer: dict) -
     if (not item["id"].startswith("page:") or item["native"].get("tool_use_id") is None
             or item["marks"]["needs_pane"] is not None or not asked):
         raise _Stop(_NOT_SENT, "at_terminal")
-    # A Codex call's item is answered in a Codex session, and every other in a Pi or a Claude one
-    tools = (codexask.TOOL,) if codexask.is_codex(item) else pinative.TOOLS
+    # A Codex call's item is answered in a Codex session, a message's suggested replies in their session whatever
+    # its tool (CC-234), and every other in a Pi or a Claude one
+    tools = (codexask.TOOL,) if codexask.is_codex(item) else (*pinative.TOOLS, codexask.TOOL) \
+        if suggestedask.is_suggested(item) else pinative.TOOLS
     if session is None or session.tool not in tools or not isinstance(session.tmux_session, str) \
             or TMUX_NAME.fullmatch(session.tmux_session) is None:
         raise _Stop(_NOT_SENT, "no_terminal")
@@ -1408,6 +1416,8 @@ def _receipt(ctx: Context, outcome: str, why: str | None, now: float, pointer: i
     tz = ctx.cfg.tz
     if outcome == _ANSWERED and done in _SEEN_ONLY:  # the screen's word alone: sent, and never `recorded`
         return line_receipt("sent", done, now, tz)
+    if outcome == _ANSWERED and done in _APPLIED_ONLY:  # nothing sent, as the answer itself says
+        return line_receipt("applied", done, now, tz)
     if outcome == _ANSWERED:
         return line_receipt("recorded", done, now, tz)
     if outcome == _NOT_DONE:

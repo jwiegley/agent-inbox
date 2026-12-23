@@ -13,6 +13,7 @@ from agent_inbox.executors.conductor import asking, asking_of, following, under_
 from agent_inbox.readers.pinative import NONE, Asked, Reading, unknown
 from agent_inbox.readers.wardenheld import WardenHeld
 from agent_inbox.store import get_item, put_item
+from agent_inbox.suggested import REPLY_CALL, Suggested
 from agent_inbox.vocab import ANSWER_IN_PANE, CHAT_UNDER_QUESTION
 from tests.fakes import FakeSources
 from tests.helpers import run
@@ -22,6 +23,8 @@ from tests.test_session_chats import (AGAIN, BOUND, MID, NOW, STEWARD, WORKER, a
 CHAT = f"chat:{WORKER}"
 ASKED = Reading("pending", Asked("call_1", None, "Which store?", None, (("SQLite", None), ("Postgres", None))))
 HELD = Reading("pending", object.__new__(WardenHeld))               # held by pi-warden, no dialog: a message answers it
+# a message that suggests replies (CC-234): its poll stands, and the session at its prompt takes his chat's message
+SUGGESTS = Reading("pending", Suggested(REPLY_CALL + "m1", None, 'Please reply: "Approve it."', ("Approve it.",), "pi"))
 LIVE = {"enabled": True, "via": "conductor", "reason": None}
 OFF = {"enabled": False, "via": "conductor", "reason": CHAT_UNDER_QUESTION}
 
@@ -85,8 +88,8 @@ def test_a_write_to_a_chat_is_refused_in_the_words_of_whatever_mark_the_chat_car
 
 # What the reader knows.
 
-@pytest.mark.parametrize("reading, stands", [(ASKED, True), (NONE, False), (HELD, False), (unknown("unread"), None),
-                                             (None, None)])
+@pytest.mark.parametrize("reading, stands", [(ASKED, True), (NONE, False), (HELD, False), (SUGGESTS, False),
+                                             (unknown("unread"), None), (None, None)])
 def test_the_session_stands_in_a_dialog_only_where_the_reader_reads_a_call_pending_there(tmp_path, reading, stands):
     ctx, _ = setup(tmp_path)
     reads(ctx, reading)
@@ -122,7 +125,7 @@ def test_it_takes_text_again_when_the_call_is_over(tmp_path):
     assert len(agent_deck_sends(ctx)) == 1
 
 
-@pytest.mark.parametrize("reading", [None, unknown("unread"), NONE, HELD])
+@pytest.mark.parametrize("reading", [None, unknown("unread"), NONE, HELD, SUGGESTS])
 def test_where_the_reader_reads_no_dialog_the_chat_is_as_it_was(tmp_path, reading):
     ctx, d = setup(tmp_path)
     reads(ctx, reading)

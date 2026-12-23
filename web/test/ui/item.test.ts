@@ -34,14 +34,15 @@ import { openDb } from "../../src/core/store/db";
 import { SettingsStore } from "../../src/core/store/settings";
 import { NO_MARKS } from "../../src/core/stream/local";
 import type { Item } from "../../src/core/wire/item";
-import type { DirectQuestion } from "../../src/core/wire/direct";
+import type { DirectAnswer, DirectQuestion } from "../../src/core/wire/direct";
+import { ItemCopies } from "../../src/core/item/copies";
 import { Frame } from "../../src/ui/Frame";
 import { typedState } from "../../src/core/item/replyText";
 import * as L from "../../src/core/lines";
 import { AnswerBar } from "../../src/ui/item/AnswerBar";
 import type { BarActions, Boxes, TypedField } from "../../src/ui/item/AnswerBar";
 import { Context } from "../../src/ui/item/Context";
-import { DirectContext, DirectText } from "../../src/ui/item/DirectQuestions";
+import { DirectContext, DirectQuestions, DirectText } from "../../src/ui/item/DirectQuestions";
 import { DropConfirm } from "../../src/ui/item/DropConfirm";
 import { ItemBar, itemMenu, menuFocus } from "../../src/ui/item/ItemBar";
 import { MoreOptionsSheet } from "../../src/ui/item/MoreOptionsSheet";
@@ -2083,8 +2084,8 @@ describe("the undo strip (S6.5, S6.6; 4.11)", () => {
     expect(text).toMatch(/useEffect\(\(\) => \{\n\s+current\?\.setCovered\(covered\);\n\s+\}, \[current, covered\]\);/);
     expect(text).toContain("taking.current = { onKey, armed: stands().armed };");
     expect(text).not.toMatch(/takesItsKeys|armedKey !==/);
-    // Escape lets the model's armed answer go before it goes back.
-    expect(text).toContain("disarm: () => current?.disarm() === true,");
+    // Escape lets the box of his words or the note's editor go, then the model's armed answer, before it goes back (CC-236).
+    expect(text).toContain("disarm: () => current?.shutOpened() === true || current?.disarm() === true,");
     // What stands over the item, its sheet and its menu, is core's record (item/over.ts, held by screenModel.test.ts): the screen makes one over the session's purges, asks it in
     // each drawing what stands over the view drawn, under a screen pushed over the item or the cover of a hidden page too, and draws that. It keeps no sheet and no menu of its
     // own, judges none, and hears no purge for them.
@@ -2301,12 +2302,89 @@ describe("a question of Pi's question bridge", () => {
     // The screen's wiring: the box stands only where the model says it was opened, and its Send is the model's, of the field's words.
     const text = readText("src/ui/item/ItemScreen.tsx");
     expect(text).toContain('const custom = screen !== null && bridged !== undefined && opened === "custom" ? bridged : undefined;');
-    expect(text).toContain("{screen !== null && custom !== undefined && view?.shown && <DirectText text={customText.value} limit={custom.textLimit}");
-    expect(text).toContain("onSend={() => void current?.sendCustom(customText.value)}\n          onCancel={() => void current?.cancelOpened()} />}");
+    expect(text).toContain("{screen !== null && custom !== undefined && view?.shown && <DirectText text={words} limit={custom.textLimit}");
     // The note's editor has its Cancel where it stands in the bar's place, and no other editor has one.
     expect(text).toContain('onCancel={opened === "note" ? () => void current?.cancelOpened() : undefined} />}');
     expect(readText("src/ui/item/DirectQuestions.tsx")).toContain('{onCancel !== undefined && <Button key="cancel" busy={busy} variants={["quiet"]} testid="cancel-direct" onClick={onCancel}>{cancel}</Button>}');
-    expect(text).toContain("    custom: () => void current?.openCustom(),\n    note: () => void current?.openEditor(),\n    skipAnswer: () => void current?.skipQuestion(),\n");
+    expect(text).toContain("      if (shown !== null && customReply(shown.item)) reply(event);\n      else void current?.openCustom();\n    },\n"
+      + "    note: () => void current?.openEditor(),\n    skipAnswer: () => void current?.skipQuestion(),\n");
+  });
+
+  // CC-236 (John's J253 and J256, and J115 of the Reply's sheet): Return in the box sends it, Shift-Return makes a line break, and on a
+  // risky question, or where Send takes no press, Return does nothing. The phone's key says Send.
+  it("returnInTheBoxOfHisWordsSendsItAsInTheReplysSheet", () => {
+    const keyOf = (over: Partial<{ key: string; shiftKey: boolean; metaKey: boolean; repeat: boolean }> = {}) => {
+      let prevented = false;
+      return { event: { key: "Enter", shiftKey: false, metaKey: false, ctrlKey: false, altKey: false, repeat: false, isComposing: false, ...over,
+        preventDefault: () => { prevented = true; } }, prevented: () => prevented };
+    };
+    const field = (valid: boolean, risk: string, busy: boolean | "settling", sent: string[]): El => all(expand(DirectText({ text: "Gamma", limit: 4000, valid, busy, risk,
+      onInput: () => undefined, onSend: () => void sent.push("sent"), onCancel: () => undefined })), (el) => el.tag === "textarea")[0]!;
+    const sent: string[] = [];
+    const routine = field(true, "routine", false, sent);
+    expect(routine.props.enterkeyhint).toBe("send");
+    const onKey = routine.props.onKeyDown as (event: unknown) => void;
+    const plain = keyOf();
+    onKey(plain.event);
+    expect([sent, plain.prevented()]).toEqual([["sent"], true]);
+    // Shift-Return is the browser's line break; Cmd-Return the page's send key; a repeat sends nothing more.
+    for (const over of [{ shiftKey: true }, { metaKey: true }]) {
+      const one = keyOf(over);
+      onKey(one.event);
+      expect([sent.length, one.prevented()], JSON.stringify(over)).toEqual([1, false]);
+    }
+    const held = keyOf({ repeat: true });
+    onKey(held.event);
+    expect([sent.length, held.prevented()]).toEqual([1, true]);
+    // No key sends a risky answer, nor words the question does not take, nor while the controls wait: Return does nothing.
+    for (const [valid, risk, busy] of [[true, "risky", false], [true, "protected", false], [false, "routine", false], [true, "routine", "settling"], [true, "routine", true]] as const) {
+      const none: string[] = [];
+      const one = keyOf();
+      (field(valid, risk, busy, none).props.onKeyDown as (event: unknown) => void)(one.event);
+      expect([none, one.prevented()], String(valid) + risk + String(busy)).toEqual([[], true]);
+    }
+  });
+
+  // CC-236: the screen's wiring of the box and of the editor. Escape lets either go before it goes back; the send key sends the box on a routine
+  // question; and what he enters in either is the model's to keep and to give (`entered`, `enter`; screenModel.test.ts holds through what),
+  // drawn anew at each change of it: the screen has no copy of its own. His words are trimmed once, for whether they may be sent and as they are.
+  it("theScreenDrawsWhatTheSessionKeepsOfHisWordsAndEscapeAndTheSendKeyAreTheBoxs", () => {
+    const text = readText("src/ui/item/ItemScreen.tsx");
+    expect(text).toContain("disarm: () => current?.shutOpened() === true || current?.disarm() === true,");
+    expect(text).toContain('      if (opened === "custom") {\n        if (screen?.item.risk.level !== "routine" || holds !== false) return false;\n        void current?.sendCustom(words);');
+    expect(text).toContain("  void signalOf(session.forms.entries).value;\n  const entered = current?.entered() ?? null, words = entered?.[0]?.text ?? \"\";");
+    expect(text).toContain("valid={fitsDirect(custom, inHisWords(words))}");
+    expect(text).toContain("onInput={(typed) => current?.enter([{ text: typed }])} onSend={() => void current?.sendCustom(words)} onCancel={() => void current?.cancelOpened()} />}");
+    expect(text).toContain("answers={entered} onAnswers={(answers) => current?.enter(answers)}");
+    expect(text).not.toMatch(/customText|customWords/);
+    expect(readText("src/ui/item/DirectQuestions.tsx")).not.toMatch(/useState|useSignal/);
+  });
+
+  // CC-236. The bridge's editor draws the answers it is given and keeps none itself: each change of his is handed on whole, one answer for each
+  // question, and his Clear hands on none. So it stands as he left it when the screen draws it again.
+  it("theEditorDrawsTheAnswersItIsGivenAndHandsOnEachChange", () => {
+    const TWO = direct("ask_user", [bridgeQuestion("Pick a sample", ["Alpha", "Beta"], { allowComment: true }), bridgeQuestion("Say why", [], { allowFreeform: true })]);
+    const handed: (DirectAnswer[] | null)[] = [], sent: DirectAnswer[][] = [];
+    const shown = new ItemCopies().show(bridgeItem(TWO));
+    const drawn = (answers: readonly DirectAnswer[] | null): Node[] => expand(DirectQuestions({ direct: TWO, shown, answers, holdMs: 3000, busy: false, risk: "routine",
+      onAnswers: (now) => void handed.push(now), submit: (_, now) => void sent.push(now) }));
+    const options = (of: Node[]): [string, unknown][] => all(of, (el) => el.tag === "button" && ["Alpha", "Beta"].includes(textOf(el))).map((el) => [textOf(el), el.props["aria-pressed"]]);
+    const fields = (of: Node[]): unknown[] => all(of, (el) => el.tag === "textarea").map((el) => el.props.value);
+    const typed = (el: El, value: string): void => (el.props.onInput as (event: unknown) => void)({ currentTarget: { value } });
+    const blank = drawn(null);
+    expect([options(blank), fields(blank), byTestId(blank, "send-direct").props.disabled]).toEqual([[["Alpha", "false"], ["Beta", "false"]], [""], true]);
+    press(all(blank, (el) => el.tag === "button" && textOf(el) === "Beta")[0]!);
+    typed(all(blank, (el) => el.tag === "textarea")[0]!, "As I said");
+    expect(handed).toEqual([[{ choices: ["2"] }, {}], [{}, { text: "As I said" }]]);
+    // Given what he had entered, it draws that, may be sent, and a change of one answer hands on the other as it stands.
+    const kept: DirectAnswer[] = [{ choices: ["2"] }, { text: "As I said" }], again = drawn(kept);
+    expect([options(again), fields(again), byTestId(again, "send-direct").props.disabled]).toEqual([[["Alpha", "false"], ["Beta", "true"]], ["", "As I said"], undefined]);
+    typed(all(again, (el) => el.tag === "textarea")[0]!, "Only once");
+    expect(handed.at(-1)).toEqual([{ choices: ["2"], comment: "Only once" }, { text: "As I said" }]);
+    press(byTestId(again, "send-direct"));
+    expect(sent).toEqual([kept]);
+    press(all(again, (el) => el.tag === "button" && textOf(el) === L.direct.clear)[0]!);
+    expect(handed.at(-1)).toBeNull();
   });
 
   it("drawsTheReviewAndTheWordsThatTheAskIsNotAndNothingWhereThereIsNone", () => {

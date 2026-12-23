@@ -243,6 +243,34 @@ export function wardenWaits(): boolean {
 }
 
 // The texts of the user's messages that the session's record holds after its hold, in their order: what was typed into its pane, by the gateway or at the terminal.
+// What dev-warden's record gained after the agent's request for a reply (`wardenSuggests` of support/fleet.ts;
+// CC-234), in order: each message of the user's and of the assistant's as its role and its text, the goal's
+// continuation event as `resumed` and its status, and a `/goal-resume` that came while a turn ran as `early`.
+export function suggestedKinds(): (string | null)[][] {
+  if (!existsSync(directory())) return [];
+  const files = spawnSync("ls", [directory()], { encoding: "utf8" }).stdout.split("\n").filter((name) => name.endsWith(".jsonl"));
+  const file = files[0];
+  if (file === undefined) return [];
+  const entries = readFileSync(join(directory(), file), "utf8").split("\n").filter((line) => line !== "").map((line): unknown => JSON.parse(line));
+  const out: (string | null)[][] = [];
+  let after = false;
+  for (const entry of entries) {
+    if (!isObject(entry)) continue;
+    const message = isObject(entry["message"]) ? entry["message"] : null;
+    const content: unknown = message === null ? null : message["content"];
+    const text = Array.isArray(content) ? content.map((block: unknown) => (isObject(block) && typeof block["text"] === "string" ? block["text"] : "")).join("") : "";
+    if (message !== null && message["role"] === "assistant" && text.includes("Please reply:")) {
+      after = true;
+      continue;
+    }
+    if (!after) continue;
+    if (message !== null && (message["role"] === "user" || message["role"] === "assistant")) out.push([String(message["role"]), text]);
+    else if (entry["customType"] === "pi-goal-event") out.push(["resumed", isObject(entry["details"]) ? String(entry["details"]["status"]) : null]);
+    else if (entry["customType"] === "fixture-early-resume") out.push(["early", null]);
+  }
+  return out;
+}
+
 export function wardenReplies(): string[] {
   if (!existsSync(directory())) return [];
   const files = spawnSync("ls", [directory()], { encoding: "utf8" }).stdout.split("\n").filter((name) => name.endsWith(".jsonl"));

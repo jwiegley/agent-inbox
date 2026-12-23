@@ -241,6 +241,7 @@ from agent_inbox.readers.scanstate import HERA
 from agent_inbox.readers.stewards import StewardFiles
 from agent_inbox.readers.transcripts import LAUNCHER_FAILED, Transcripts, identity_for
 from agent_inbox.readers.wardenheld import SEND_OP as WARDEN_OP, WardenHeld
+from agent_inbox.suggested import SEND_OP as SUGGESTED_OP, Suggested
 from agent_inbox.receipts import HA_DEVICE, writer_of
 from agent_inbox.sanitize import sanitize
 from agent_inbox.shape.chats import (around_ask, chat_route, newest_binding, prose_parts, quick_replies,
@@ -564,11 +565,12 @@ def own_way_carries(op: str, item_id: str | None, device_id: str | None) -> bool
     grammar (STEWARD_OPS; the coordinator's ruling of 2026-12-02). Not an answer from a notification, the pseudo
     device's, which is not held (C7.3); nor a declared poll's label, which the path's refusal still meets. And
     his answer to a call that pi-warden held in a Pi session (WARDEN_OP; `executors.wardensteer`), which is a
-    message into the session's chat and nothing else.
+    message into the session's chat and nothing else; and his answer to a message's suggested replies, a reply or his
+    own words (SUGGESTED_OP; `executors.suggestedsend`; CC-234), which is one too.
 
     This is what the own way carries WHILE NO COPY ALLOWS THE PATH. Where one allows it, every write into a Pi
     session goes by the own way, whatever its op (`_locked`; CC-138)."""
-    if op in _OWN_WAY_OPS or op in STEWARD_OPS or op == WARDEN_OP:
+    if op in _OWN_WAY_OPS or op in STEWARD_OPS or op in (WARDEN_OP, SUGGESTED_OP):
         return True
     return (op == "answer" and isinstance(item_id, str) and item_id.startswith(_STEWARD_QUESTION)
             and device_id != HA_DEVICE)
@@ -583,7 +585,8 @@ async def _own_way(ctx: Context, send_id: str, attempt: _Send, text: str, flight
     In this order, each a refusal with nothing typed: the session's own question is open, by the reading that the
     gateway keeps of a Pi or a Claude session (`menu`: text typed then would go into the question's box; but not
     for a call that pi-warden held, `readers.wardenheld`, which opens no box and waits for a message); a Pi
-    session is working (`working`); a writer of the discussion route stands before the send (`_other_writer`); a
+    session is working (`working`), as its listing says, unless the send is of SUGGESTED_OP, whose own look under
+    the lock read the turn over (CC-234); a writer of the discussion route stands before the send (`_other_writer`); a
     Pi session is in the middle of a call by its own record, read afresh here under the session's lock
     (`working`; `_mid_call`), whatever agent-deck lists it as and whatever the reader last kept of it; the
     session keeps no record that the gateway reads and its last response cannot be read (`session_changed`),
@@ -614,7 +617,10 @@ async def _own_way(ctx: Context, send_id: str, attempt: _Send, text: str, flight
     # The one rule by which the session's chat says so beforehand (`asking`, `under_question`; CC-170)
     if asking(None if ctx.pinative is None else ctx.pinative.readings(), current.id) is True:
         return _settle(ctx, send_id, attempt, "refused", "menu", ctx.clock.now())
-    if current.tool == "pi" and current.status == "running":
+    if current.tool == "pi" and current.status == "running" and attempt.op != SUGGESTED_OP:
+        # but not an answer to a message's suggested replies, nor the goal's resume after one (CC-234): their own
+        # look has just read under this lock that the turn is over, which a listing may say later, and `_mid_call`
+        # still guards below
         return _settle(ctx, send_id, attempt, "refused", "working", ctx.clock.now())
     writer = await _other_writer(ctx, attempt.session_id)
     if writer is not None:
@@ -1022,6 +1028,11 @@ async def _record_lines(ctx: Context, session: Session) -> list | None:
     return None if read is None else read[1]
 
 
+# The readings that are pending with no box open, the session at its prompt: a call that pi-warden held and the agent
+# then asked about (`readers.wardenheld`), and a message that tells the user what to send (`suggested`; CC-234)
+AT_PROMPT = (WardenHeld, Suggested)
+
+
 def _mid_call(read: "tuple[Reading, list] | None") -> bool:
     """Whether a Pi session's record, as `_record_read` gave it, shows the session in the middle of a call: the
     newest assistant message has a call with no result (`Reading.waiting`, `readers.wardenheld.Turn.waiting`),
@@ -1029,12 +1040,12 @@ def _mid_call(read: "tuple[Reading, list] | None") -> bool:
     (`readers.pinative.DRAFT_UNREAD`: its dialog may stand, and an Enter after typed text would take the row
     it points at); or one of the session's own questions is pending by the record, which is a call with no
     result too. A call that pi-warden held and the agent then asked about is none: it has its result, and the
-    session is at its prompt. A record that could not be read at all, and one whose newest lines could not be
-    judged, show no call."""
+    session is at its prompt; and so is a message that tells the user what to send (AT_PROMPT). A record that could
+    not be read at all, and one whose newest lines could not be judged, show no call."""
     if read is None:
         return False
     reading = read[0]
-    return bool(reading.waiting) or (reading.state == "pending" and not isinstance(reading.asked, WardenHeld))
+    return bool(reading.waiting) or (reading.state == "pending" and not isinstance(reading.asked, AT_PROMPT))
 
 
 async def _codex_mid_call(ctx: Context, attempt: _Send, session: Session) -> bool:
@@ -1947,7 +1958,8 @@ def asking(readings: dict | None, session_id: str | None) -> bool | None:
     session with its time (`readers.pinative.PiNative.readings`, of a Pi, a Claude or a Codex session): True
     where its reading shows a call pending, its question's box, a goal draft's dialog, pi-warden's or a limit's
     menu, into which typed text would go; but False for a call that pi-warden held (`readers.wardenheld`), which
-    opens no box and waits for a message, and for a reading that shows no call pending; and None where nothing is
+    opens no box and waits for a message, and for a message that suggests replies (`suggested`; CC-234), which is
+    no box either (AT_PROMPT), and for a reading that shows no call pending; and None where nothing is
     known: no readings, none of this session, or one that proves nothing. The direct route refuses a send by
     this (`_own_way`, `menu`), and the session's chat says so beforehand by it (`under_question`)."""
     got = None if readings is None else readings.get(session_id)
@@ -1955,8 +1967,9 @@ def asking(readings: dict | None, session_id: str | None) -> bool | None:
         return None
     reading = got[0]
     if reading.state == "pending":
-        # A call that pi-warden held is pending with no box open: the session is at its prompt, and takes a message
-        return not isinstance(reading.asked, WardenHeld)
+        # A call that pi-warden held, and a message that suggests replies, are pending with no box open: the
+        # session is at its prompt, and takes a message
+        return not isinstance(reading.asked, AT_PROMPT)
     return False if reading.state == "none" else None
 
 

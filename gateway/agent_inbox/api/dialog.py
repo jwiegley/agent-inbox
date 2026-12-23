@@ -89,6 +89,7 @@ from agent_inbox.receipts import holds_answer, line_receipt, new_receipt, record
 from agent_inbox.piasks import is_native
 from agent_inbox.sanitize import exact_line, looks_like_command, one_line, reads_as_empty
 from agent_inbox.shape.piask import NATIVE_TEXT
+from agent_inbox.shape.suggestedask import is_suggested
 from agent_inbox.shape.wardenhold import is_hold
 from agent_inbox.store import IN_FLIGHT_STATES, get_item, put_item, put_message, txn
 from agent_inbox.vocab import DELIVERY, HELD_UNTITLED, SENDING_LINE, GatewayError, line, not_answerable
@@ -145,9 +146,10 @@ async def accept_reply(ctx: Context, request: web.Request, device_id: str, item_
         ctx.switches.note_digest_mismatch(now)
         raise GatewayError("item_changed")
     sent = _own_line(text) if own else _line("text", text)
-    if own and is_hold(item) and looks_like_command(sent):
+    if own and (is_hold(item) or is_suggested(item)) and looks_like_command(sent):
         # A hold's Reply is a message into Pi's composer (C8.25), which runs such a line as a command: refused
-        # here, with his text still in the sheet, and never taken only to be found undeliverable
+        # here, with his text still in the sheet, and never taken only to be found undeliverable; and so is his own
+        # response to a message's suggested replies (CC-234), which goes into its session's composer as a message
         raise GatewayError("command_reply")
     _check_steward(ctx, item, None, sent)
     # The row that the text goes into: for a card, the one that the router row's snapshot marks now; for a

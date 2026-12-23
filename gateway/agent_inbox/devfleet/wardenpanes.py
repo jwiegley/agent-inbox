@@ -10,6 +10,13 @@ draw. As a script it uses the standard library alone, and `panes` and `talkback`
   dialog is answered: then each call's result, the tool's own for a Yes and pi-warden's for a No, and what the
   session then says. The dialog's words are those that the gateway's own reader of it holds
   (`executors.wardenbox`, which this script cannot import; `tests.test_devfleet_warden` holds the two equal).
+- `suggest` is the agent's own request for a reply word for word, after pi-warden blocked a call with its goal
+  paused (CC-234; John's J264): a Pi pane at its prompt below the agent's message, which says `Please reply:` and
+  quotes the reply (SUGGESTS). What is typed and entered is written to the record as the user's message, and the
+  turn it begins runs for TURN_S, the session listed `running` meanwhile, and ends in the assistant's message
+  TURN_DONE; `/goal-resume` writes no message of the user's but pi-goal-x's continuation event, the goal `active`,
+  as pi-goal-x's command does. A `/goal-resume` entered while the turn runs is written as EARLY, so that a test
+  sees that it came before the turn's end.
 - `hold` is pi-warden's steer mode: a Pi pane at its prompt, below the agent's own question about a call that
   pi-warden held, with no dialog. What is typed into it and entered is written to the record as the user's
   message, as Pi writes one. Where the record's hold still stood, the session then does what pi-warden would let
@@ -21,6 +28,7 @@ import codecs
 import json
 import os
 import re
+import select
 import sys
 import time
 import tty
@@ -51,6 +59,17 @@ REQUEST = "Clean the fixture store."  # what John typed, as the session's file h
 DONE = "The fixture step is finished."  # what the session says once its dialogs are answered
 ASKS = "I need to run `git clean -fd` here. It removes the untracked fixture file for good. Shall I?"
 RAN_REPLY = "Done: the untracked fixture file is removed."  # after an approval, and the call run
+# The agent's request for a reply word for word (CC-234), its reply, and what the session says once the reply's turn
+# has run, and once `/goal-resume` resumed the goal
+SUGGESTED = "Approve cleaning the fixture store in `~/fixture-fleet`."
+SUGGESTS = ("Pi Warden blocked the fixture's cleanup and needs your direct approval before I retry it.\n\n"
+            f"Please reply:\n\n> {SUGGESTED}\n\nThen I can finish the fixture step.")
+TURN_S = 3.0  # how long the turn of a reply runs
+TURN_DONE = "Cleaned: the fixture store is tidy."
+RESUMED = "Goal resumed; autonomous allowance renewed."
+RESUME = "/goal-resume"
+GOAL_ID = "mxfixtur-goal01"  # the fixture's goal, paused before the request
+EARLY = "fixture-early-resume"  # the custom entry of a `/goal-resume` entered while a turn ran
 LEFT_REPLY = "Understood: I will leave the fixture file."  # after any other reply
 IDLE = "No call is held."
 COMMANDS = ("git clean -fd", "git clean -fdx")  # the fixture's held commands: the first alone, or both in one message
@@ -239,7 +258,70 @@ def hold(state: Path, title: str) -> None:
                 draft += char
 
 
-PROGRAMS = {"dialog": dialog, "hold": hold}
+def paused_goal(now: float) -> dict:
+    """pi-goal-x's head of the goal's state as it last told the model, the goal paused (`readers.goalstate`)."""
+    return panes._pi_entry("custom", now, customType="pi-goal-live-tails",
+                           data={"v": 1, "op": "tail", "kind": "goal-state",
+                                 "text": f"[PI GOAL PAUSED goalId={GOAL_ID}]\nThe goal is paused."})
+
+
+def resumed_goal(now: float) -> dict:
+    """pi-goal-x's continuation event of a `/goal-resume`, the goal `active` (`readers.goalstate`)."""
+    return panes._pi_entry("custom_message", now, customType="pi-goal-event", content="Continue the goal.",
+                           display=False, details={"goalId": GOAL_ID, "status": "active"})
+
+
+def suggest(state: Path, title: str) -> None:
+    """The program `suggest` (the module's docstring)."""
+    row = panes._row(state, title)
+    record = panes.goal_record(state, row["id"])
+    if record is None:
+        return _idle(IDLE)
+    tty.setraw(0)
+    decode = codecs.getincrementaldecoder("utf-8")(errors="replace").decode
+    said, draft, escape, ends = last_said(record), "", False, None
+    while True:
+        panes._draw(prompt_screen(said, draft))
+        wait = None if ends is None else max(0.0, ends - time.monotonic())
+        if not select.select([0], [], [], wait)[0]:  # the turn's time is up
+            now = time.time()
+            talkback.append(record, [panes.pi_message(now, role="assistant", content=[{"type": "text",
+                                                                                     "text": TURN_DONE}],
+                                                       stopReason="stop")])
+            talkback.write_live(state, row["id"], status="waiting", response=TURN_DONE)
+            said, ends = TURN_DONE, None
+            continue
+        data = os.read(0, 1024)
+        if not data:
+            return
+        for char in decode(data):
+            if escape:
+                escape = not (char.isalpha() or char == "~")
+            elif char == "\x1b":
+                escape = True
+            elif char in ("\r", "\n"):
+                text, draft = draft.strip(), ""
+                if not text:
+                    continue
+                now = time.time()
+                if text == RESUME:
+                    early = [panes._pi_entry("custom", now, customType=EARLY, data={"v": 1})] if ends else []
+                    talkback.append(record, [*early, resumed_goal(now)])
+                    said = RESUMED
+                else:
+                    talkback.append(record, [panes.pi_message(now, role="user", content=[{"type": "text",
+                                                                                           "text": text}])])
+                    talkback.write_live(state, row["id"], status="running")
+                    said, ends = "Working on it.", time.monotonic() + TURN_S
+            elif char == "\x7f":
+                draft = draft[:-1]
+            elif char == "\x15":
+                draft = ""
+            elif char.isprintable():
+                draft += char
+
+
+PROGRAMS = {"dialog": dialog, "hold": hold, "suggest": suggest}
 
 if __name__ == "__main__":
     if len(sys.argv) != 4 or sys.argv[1] not in PROGRAMS:

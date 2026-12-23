@@ -17,6 +17,7 @@ import { walkEndedOf } from "./goalReview";
 import { isTypedAnswer, takesWords, tapsAreTyped } from "./replyText";
 import { answerKey, takesSeveral } from "./several";
 import { beyondTaps } from "./bridgeAsks";
+import { customReply } from "./suggested";
 import { answersWhole, tapsDirect } from "./wholeForm";
 
 // One option as a button: on the answer bar, in its "More options" sheet, and
@@ -367,13 +368,16 @@ export function answerBar(item: Item, shownVersion: Item | null, size: TypeSize,
   // asks its questions in this bar's place (`whole`). Not once hera has refused the form whole, after which its steps answer it.
   const typed = reply !== null && reply.enabled && isTypedAnswer(item);
   const whole = answersWhole(item, local.stepwise) && (buttons.some((button) => button.enabled) || typed);
-  const answers: OptionsBar = { type: "options", buttons, moreSheet: options.length > 4 && !several ? options.map(barButton) : null, reply, chat: chatShown,
+  // A poll of a message's suggested replies offers his own words as `Submit custom response`, in the place of its Reply (CC-234; J265).
+  const custom = customReply(item);
+  const answers: OptionsBar = { type: "options", buttons, moreSheet: options.length > 4 && !several ? options.map(barButton) : null, reply: custom ? null : reply, chat: chatShown,
     more, style: styleOf(buttons, size), armed: isRiskyOrProtected(item), ...(submits ? { submit: true as const } : {}), ...(words ? { words: true as const } : {}),
     ...(several ? { several: true as const } : {}), ...(whole ? { whole: true as const } : {}),
     // The box of the session's question stands at its empty editor: a tap is sent as the option's label, typed (J237, CC-196).
     ...(tapsAreTyped(item) && !several && !whole && !words ? { typedTaps: true as const } : {}),
-    // A question of Pi's question bridge that one tap answers and that allows more than a tap gives: those, each behind a control (CC-226).
-    ...beyondBar(item) };
+    // A question of Pi's question bridge that one tap answers and that allows more than a tap gives: those, each behind a control (CC-226);
+    // and a poll of suggested replies, his words behind `Submit custom response` (CC-234).
+    ...(custom ? { custom: true as const } : beyondBar(item)) };
   return hostDown ? { type: "unreachable", line: L.unreachableAnswerWhenBack(item.asker.host), answers } : answers;
 }
 

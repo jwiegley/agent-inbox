@@ -22,7 +22,9 @@
 //   that hera asks of one all the same is given by the page at once and
 //   never drawn; but a steward's control's confirmation is drawn, and nothing
 //   goes until he gives it (the coordinator's ruling on the review of CC-227;
-//   the design's SEC-1).
+//   the design's SEC-1). Where he has left the chat before that question
+//   comes, the strip says that the message did not go, and the reply is the
+//   chat's draft (CC-236).
 //
 // What hera then does with the name, in a chat that a discussion binds, is
 // e2e/zzz-handover-rows.spec.ts. Here dev-prose is bound to none, whatever
@@ -39,7 +41,7 @@ import { agentIds, agentsAfter, answered, atTheList, chatRow, giveReplies, openC
 import { objectOf } from "./support/digest";
 import { readEnv } from "./support/env";
 import { later, laterSoon, scan, typedIn, typedOnce } from "./support/fleet";
-import { goOffline, goOnline, member, openStream, outbox, ROW_START, ROW_WAIT_MS, takeTheCut, WRITE_WAIT_MS } from "./support/page";
+import { backToTheStream, goOffline, goOnline, member, openStream, outbox, ROW_START, ROW_WAIT_MS, takeTheCut, WRITE_WAIT_MS } from "./support/page";
 import type { Watched } from "./support/page";
 
 // The session these tests chat with.
@@ -413,13 +415,15 @@ async function confirmDrawn(page: Page): Promise<boolean> {
 
 // hera's question `asked`, staged for the first send of a message alone (a POST of a chat's `/messages`), as a 422 in her
 // own form (C0.6; C11.1's `confirm_control` with C11.6's effect, or `confirm_command`): that request reaches hera in no
-// form, and every later one goes on to her as the page made it. The function that is given back ends the route.
-async function askOnce(page: Page, asked: { code: string; reason: string; args: Record<string, string> }): Promise<() => Promise<void>> {
+// form, and every later one goes on to her as the page made it. Her question comes once `after` has, where it is given. The
+// function that is given back ends the route.
+async function askOnce(page: Page, asked: { code: string; reason: string; args: Record<string, string> }, after: Promise<void> = Promise.resolve()): Promise<() => Promise<void>> {
   const sends = (url: URL): boolean => url.pathname.endsWith("/messages");
   let staged = false;
   const ask = async (route: Route): Promise<void> => {
     if (route.request().method() !== "POST" || staged) return route.fallback();
     staged = true;
+    await after;
     return route.fulfill({ status: 422, contentType: "application/json", body: JSON.stringify({ error: { ...asked, retry_after_s: null } }) });
   };
   await page.route(sends, ask);
@@ -507,6 +511,44 @@ test("aCommandHeraReadsInAQuickReplyIsConfirmedAtOnceAndNeverDrawn", async ({ fr
   await typedOnce(PROSE, typed, "> " + ASKED_REPLY);
   expect(await confirmDrawn(page), "a confirmation, drawn at any moment").toBe(false);
   await expect(page.getByTestId("confirm")).toHaveCount(0);
+  // hera's staged question is the test's own doing.
+  await expect.poll(() => guard.console, "the browser's line for the staged question").toContain(STAGED_LINE);
+  expect(takeLines(guard, STAGED_LINE)).toBe(1);
+});
+
+// CC-236. He taps a quick reply and leaves the chat before hera has answered. Her question of a steward's control, staged and
+// held back until he has left, is asked of no one: the strip says that the message did not go, naming the chat, its Open
+// opens the chat again, and his reply stands in the composer. Until CC-236 the reply went with the chat's model, without a
+// word. Nothing was typed into the session's pane.
+test("aQuickReplyRefusedOnceHeHasLeftItsChatIsSaidOnTheStripAndStandsInTheComposer", async ({ fresh, guard }) => {
+  test.setTimeout(LONG_TEST_MS);
+  const { page, seen } = await ownDevice(fresh, 0);
+  await giveReplies(page, [CONTROL_REPLY]);
+  await openChat(page, PROSE);
+  const typed = typedIn(PROSE);
+  const reply = page.locator('[data-testid="reply"][data-word="' + CONTROL_REPLY + '"]');
+  await expect(reply, "his own reply, over the composer").toBeVisible();
+  let hasLeft: () => void = () => undefined;
+  const lift = await askOnce(page, { code: "confirm_control", reason: "Confirm: " + CONTROL_EFFECT + ".", args: { control: CONTROL_REPLY, effect: CONTROL_EFFECT } },
+    new Promise<void>((resolve) => { hasLeft = resolve; }));
+  try {
+    await reply.click();
+    await expect.poll(() => posted(seen).length, { timeout: WRITE_WAIT_MS }).toBe(1);
+    await backToTheStream(page);
+    hasLeft();
+    await expect(page.getByTestId("strip-line")).toHaveText("Not sent \u00B7 message \u00B7 " + PROSE + " \u00B7 Confirm: " + CONTROL_EFFECT + ".", { timeout: WRITE_WAIT_MS });
+    await expect(page.getByTestId("confirm"), "nothing is asked of a man who is not there").toHaveCount(0);
+    const open = page.getByTestId("strip-open");
+    await expect(open).toBeEnabled();
+    await open.click();
+    await expect(chat(page).composer).toHaveValue(CONTROL_REPLY);
+    await expect(page.getByTestId("strip-line")).toHaveCount(0);
+    expect(answered(seen), "nothing more was sent").toEqual([422]);
+    expect(typedIn(PROSE), "nothing was typed into dev-prose's pane").toEqual(typed);
+  } finally {
+    hasLeft();
+    await lift();
+  }
   // hera's staged question is the test's own doing.
   await expect.poll(() => guard.console, "the browser's line for the staged question").toContain(STAGED_LINE);
   expect(takeLines(guard, STAGED_LINE)).toBe(1);

@@ -386,3 +386,177 @@ test("Pi broker: Cancel under Submit custom response brings the options back and
     fixture("stop");
   }
 });
+
+// CC-236 (John's J253 and J256): the box of his words is kept and answered by the keyboard as the Reply's sheet is (J115).
+// Escape lets the box go, and he stays on the item, his words kept for the box's next coming; a second Escape goes back.
+// Cmd-Return (or Ctrl-Return) in the box sends his words.
+test("Pi broker: Escape lets the box of his words go and keeps them, a second Escape goes back, and the send key sends them", async ({ fresh, guard }, info) => {
+  test.skip(!readEnv().fleet || !process.env.AGENT_INBOX_ASK_LIVE_EXT, "requires fixture fleet and managed Pi package");
+  test.setTimeout(150_000);
+  const phone = info.project.name.endsWith("-phone");
+  const { page, seen } = await atTheStream(fresh, "broker");
+  try {
+    const before = await listedIds(page);
+    fixture("freeform");
+    const row = await newRowOf(page, "Pick a sample", before);
+    const id = String(await row.getAttribute("data-item"));
+    await row.getByTestId("row-open").click({ position: ROW_START });
+    const item = page.getByTestId("item");
+    await expect(item).toHaveAttribute("data-item", id, { timeout: ROW_WAIT_MS });
+    await expect.poll(() => barOptions(page), { timeout: ROW_WAIT_MS }).toEqual([["Alpha", false, "1"], ["Beta", false, "2"]]);
+    const at = page.url();
+    await press(page.getByTestId("custom-response"), phone);
+    const box = page.getByTestId("direct-text"), field = box.getByLabel(/Your answer/);
+    await expect(field).toBeFocused();
+    const words = "Gamma, kept through Escape";
+    await field.fill(words);
+    // Escape: the box goes, the bar comes back, and he is still on the item; nothing was sent.
+    await page.keyboard.press("Escape");
+    await expect(box).toHaveCount(0);
+    await expect(page.getByTestId("custom-response")).toBeVisible();
+    await expect(item).toHaveAttribute("data-item", id);
+    expect(page.url(), "the first Escape does not go back").toBe(at);
+    // A second Escape goes back, as ever.
+    await page.keyboard.press("Escape");
+    await expect.poll(() => page.url(), { timeout: WRITE_WAIT_MS }).not.toBe(at);
+    expect(answersSent(seen), "Escape sends nothing").toHaveLength(0);
+    // The item again: the box comes back with his words.
+    const again = page.locator('[data-testid="row"][data-item="' + id + '"]');
+    await again.getByTestId("row-open").click({ position: ROW_START });
+    await expect(item).toHaveAttribute("data-item", id, { timeout: ROW_WAIT_MS });
+    await waitedOut(page, LIST_SETTLE_MS);
+    await press(page.getByTestId("custom-response"), phone);
+    await expect(field, "his words were kept").toHaveValue(words);
+    await field.focus();
+    // The send key sends them.
+    await page.keyboard.press("ControlOrMeta+Enter");
+    await expect.poll(() => answersTaken(seen), { timeout: WRITE_WAIT_MS }).toEqual([202]);
+    await expect.poll(() => fixture("result"), { timeout: RESULT_WAIT_MS, intervals: [2000] }).toContain(words);
+    expect(answersSent(seen)[0]).toMatchObject({ choice: null, path: "screen", form: { v: 1, answers: [{ text: words }] } });
+    expect(guard.violations).toEqual([]);
+  } finally {
+    fixture("stop");
+  }
+});
+
+// CC-236: Return in the box sends his words, Shift-Return makes a line break in them, and a space after the last word, which
+// an iPhone's keyboard puts there by itself, keeps nothing from going: they are sent trimmed. His Undo of them sent brings
+// the item back with his words still in the box, as he typed them, when he opens it again. Cancel then drops them.
+test("Pi broker: Return sends the box of his words, and after his Undo the box still holds them", async ({ fresh, guard }, info) => {
+  test.skip(!readEnv().fleet || !process.env.AGENT_INBOX_ASK_LIVE_EXT, "requires fixture fleet and managed Pi package");
+  test.setTimeout(150_000);
+  const phone = info.project.name.endsWith("-phone");
+  const { page, seen } = await atTheStream(fresh, "broker");
+  try {
+    const before = await listedIds(page);
+    fixture("freeform");
+    const row = await newRowOf(page, "Pick a sample", before);
+    const id = String(await row.getAttribute("data-item"));
+    await row.getByTestId("row-open").click({ position: ROW_START });
+    const item = page.getByTestId("item");
+    await expect(item).toHaveAttribute("data-item", id, { timeout: ROW_WAIT_MS });
+    await expect.poll(() => barOptions(page), { timeout: ROW_WAIT_MS }).toEqual([["Alpha", false, "1"], ["Beta", false, "2"]]);
+    await press(page.getByTestId("custom-response"), phone);
+    const box = page.getByTestId("direct-text"), field = box.getByLabel(/Your answer/);
+    await expect(field).toBeFocused();
+    await expect(field).toHaveAttribute("enterkeyhint", "send");
+    await field.pressSequentially("Gamma");
+    await page.keyboard.press("Shift+Enter");
+    await field.pressSequentially("then Delta ");
+    const words = "Gamma\nthen Delta";
+    await expect(field).toHaveValue(words + " ");
+    expect(answersSent(seen), "Shift-Return sends nothing").toHaveLength(0);
+    await page.keyboard.press("Enter");
+    await expect.poll(() => answersTaken(seen), { timeout: WRITE_WAIT_MS }).toEqual([202]);
+    expect(answersSent(seen)[0]).toMatchObject({ choice: null, form: { v: 1, answers: [{ text: words }] } });
+    // His Undo, within the hold: the item is back, and the box at its press holds his words.
+    await page.getByTestId("strip-undo").click();
+    await expect(item).toHaveAttribute("data-item", id, { timeout: WRITE_WAIT_MS });
+    await expect(page.getByTestId("custom-response")).toBeEnabled({ timeout: WRITE_WAIT_MS });
+    await waitedOut(page, LIST_SETTLE_MS);
+    await press(page.getByTestId("custom-response"), phone);
+    await expect(field, "his words came back with the item").toHaveValue(words + " ");
+    // Cancel drops them: the box comes again empty.
+    await press(box.getByTestId("cancel-direct"), phone);
+    await expect(box).toHaveCount(0);
+    await waitedOut(page, LIST_SETTLE_MS);
+    await press(page.getByTestId("custom-response"), phone);
+    await expect(field, "Cancel dropped them").toHaveValue("");
+    await press(box.getByTestId("cancel-direct"), phone);
+    await waitedOut(page, LIST_SETTLE_MS);
+    // An option answers it, and that is what Pi hears: the undone words never went.
+    await press(option(page, "1"), phone);
+    await expect.poll(() => answersTaken(seen), { timeout: WRITE_WAIT_MS }).toEqual([202, 202]);
+    await expect.poll(() => fixture("result"), { timeout: RESULT_WAIT_MS, intervals: [2000] }).toContain("User answered: Alpha");
+    expect(guard.violations).toEqual([]);
+  } finally {
+    fixture("stop");
+  }
+});
+
+// CC-236: a tap on a Pi poll's row while the page is only on its way to hera, its first sync held back as a phone's
+// network holds it, waits for the arrival and is sent, as any other question's tap is (app/arrival.ts). The row's copy
+// lacks the bridge's block, so the item is read whole first; until CC-236 that read refused at once with `Offline:
+// answer it when hera is reachable.`, and the tap was lost. The sync is held until the press is made and said to wait.
+test("Pi broker: a tap on a Pi poll's row while the page arrives waits and is sent", async ({ fresh, guard }, info) => {
+  test.skip(!readEnv().fleet || !process.env.AGENT_INBOX_ASK_LIVE_EXT, "requires fixture fleet and managed Pi package");
+  test.setTimeout(150_000);
+  const phone = info.project.name.endsWith("-phone");
+  const { page, seen } = await atTheStream(fresh, "broker");
+  let release: () => void = () => undefined;
+  try {
+    const before = await listedIds(page);
+    fixture("single");
+    const row = await newRowOf(page, "Pick a sample", before);
+    const id = String(await row.getAttribute("data-item"));
+    await expect.poll(() => rowButtons(row), { timeout: ROW_WAIT_MS }).toEqual([["Alpha", "btn", "answer:1"], ["Beta", "btn", "answer:2"]]);
+    // A new document whose syncs are held: the row is drawn from the cache, and the page is not live.
+    const pressed = new Promise<void>((resolve) => { release = resolve; });
+    await page.route("**/v1/sync*", async (route) => {
+      await pressed;
+      await route.continue();
+    });
+    await page.reload({ waitUntil: "domcontentloaded" });
+    const beta = page.locator('[data-testid="row"][data-item="' + id + '"]').getByTestId("row-options").locator('[data-action="answer:2"]');
+    await expect(beta).toBeEnabled({ timeout: ROW_WAIT_MS });
+    await press(beta, phone);
+    await expect(page.getByTestId("strip-line")).toHaveText(/^Waiting for hera \u00B7 Beta \u00B7 /);
+    expect(answersSent(seen), "nothing goes while the page is on its way").toHaveLength(0);
+    release();
+    await expect.poll(() => answersTaken(seen), { timeout: WRITE_WAIT_MS }).toEqual([202]);
+    await expect.poll(() => fixture("result"), { timeout: RESULT_WAIT_MS, intervals: [2000] }).toContain("User answered: Beta");
+    oneOptionSent(seen, "2");
+    expect(guard.violations).toEqual([]);
+  } finally {
+    release();
+    fixture("stop");
+  }
+});
+
+// CC-236: over the session's chat, the pinned panel of a Pi question offers its options and no Submit custom response,
+// Answer with a note or Skip this question, none of which a pinned panel answers: they are its own screen's, as a
+// steward's More is. Until CC-236 they were drawn there, and did nothing.
+test("Pi broker: a Pi question pinned over its session's chat draws no control that does nothing there", async ({ fresh, guard }) => {
+  test.skip(!readEnv().fleet || !process.env.AGENT_INBOX_ASK_LIVE_EXT, "requires fixture fleet and managed Pi package");
+  test.setTimeout(150_000);
+  const { page } = await atTheStream(fresh, "broker");
+  try {
+    const before = await listedIds(page);
+    fixture("freeform");
+    const row = await newRowOf(page, "Pick a sample", before);
+    const id = String(await row.getAttribute("data-item"));
+    await row.getByTestId("row-open").click({ position: ROW_START });
+    const item = page.getByTestId("item");
+    await expect(item).toHaveAttribute("data-item", id, { timeout: ROW_WAIT_MS });
+    await expect(page.getByTestId("custom-response"), "its own screen offers it").toBeVisible({ timeout: ROW_WAIT_MS });
+    await page.getByTestId("item-menu").click();
+    await page.getByTestId("menu-chat").click();
+    const pinned = page.locator('[data-testid="pinned"][data-item="' + id + '"]');
+    await expect(pinned).toBeVisible({ timeout: WRITE_WAIT_MS });
+    await expect(pinned.getByTestId("option")).toHaveCount(2);
+    for (const dead of ["custom-response", "answer-with-note", "skip-answer"]) await expect(pinned.getByTestId(dead), dead).toHaveCount(0);
+    expect(guard.violations).toEqual([]);
+  } finally {
+    fixture("stop");
+  }
+});

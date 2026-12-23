@@ -129,10 +129,12 @@ from agent_inbox.shape.limitmenu import shape_limit_menu
 from agent_inbox.shape.fleet import halted
 from agent_inbox.shape.piask import NATIVE_TEXT, native_id, shape_pi_ask
 from agent_inbox.shape.selectdialog import shape_select_dialog
+from agent_inbox.shape.suggestedask import is_suggested, shape_suggested
 from agent_inbox.shape.wardendialog import shape_warden_dialog
 from agent_inbox.shape.wardenhold import shape_warden_hold
 from agent_inbox.sources import Snapshot
-from agent_inbox.store import get_item, meta_get, meta_set, open_items, txn
+from agent_inbox.store import IN_FLIGHT_STATES, get_item, meta_get, meta_set, open_items, txn
+from agent_inbox.suggested import RESUME, RESUMABLE, Suggested
 from agent_inbox.vocab import EDITOR_HOLDS, EDITOR_OPEN
 
 # Settled before it is shown (the module's docstring; John's decision of 2026-12-01, J91). How long a new card or
@@ -162,6 +164,8 @@ _NO_RECORD = ("no-directory", "no-file", "not-a-session-id", "no-destination", "
 
 ENDED = "pi_calls_ended"  # meta's key: the ids of the items of the calls whose session was seen halted, oldest first
 ENDED_MOST = 500  # and no more of them than this: the oldest are dropped
+FRESH_S = 24 * 3600.0  # a message that suggests replies and is older than this when it is first seen makes no poll
+INERT, ACTED, STANDS = "inert", "acted", "stands"  # what a message that suggests replies makes (`_suggestion`)
 
 # The closes that the call's item comes back from at registration, when a read later than the close shows its call
 # pending: the card that took its place has gone, and a read that said `none` wrongly, as where the directory's
@@ -193,7 +197,8 @@ def _shaped(session: Session, asked: object, *, positron_hosts: tuple[str, ...],
     a call that Codex asks an approval for, whose dialog the reader saw whole, by that module's other (C8.28); the
     tab that pi-goal-x's questionnaire shows and its task list's confirmation, each by its own (`shape.goalask`;
     C8.29); a select dialog that a script's call opened, which the reader saw the same twice, by its own
-    (`shape.selectdialog`; CC-231); a call of several questions at the step that `progress` says (C8.18)."""
+    (`shape.selectdialog`; CC-231); the replies that a session's newest message tells John to send, by its own
+    (`shape.suggestedask`; CC-234); a call of several questions at the step that `progress` says (C8.18)."""
     shape = shape_claude_ask if isinstance(asked, claudenative.Asked) else \
         shape_codex_ask if isinstance(asked, CodexAsked) else \
         shape_codex_approval if isinstance(asked, CodexApproval) else \
@@ -201,6 +206,7 @@ def _shaped(session: Session, asked: object, *, positron_hosts: tuple[str, ...],
         shape_warden_hold if isinstance(asked, WardenHeld) else \
         shape_warden_dialog if isinstance(asked, WardenAsked) else \
         shape_select_dialog if isinstance(asked, SelectAsked) else \
+        shape_suggested if isinstance(asked, Suggested) else \
         shape_goal_draft if isinstance(asked, GoalAsked) else \
         shape_quest if isinstance(asked, QuestAsked) else \
         shape_tasks if isinstance(asked, TasksAsked) else \
@@ -389,7 +395,7 @@ class NativeAsks:
         forms = None  # where each form stands (C8.18), read once, and only where a call is pending
         for session_id, (reading, _) in self._native.items():
             session = snap.sessions.get(session_id)
-            if session is None or reading.state != "pending":
+            if session is None or reading.state != "pending" or self._suggestion(session_id, reading) == INERT:
                 continue
             try:
                 forms = read_forms(self.ctx.db) if forms is None else forms
@@ -461,10 +467,45 @@ class NativeAsks:
         that reading; None for any other reading, for none, and for a call that is over though its file still
         shows it (`_over`)."""
         reading, at = self._native.get(session_id, (None, 0.0))
-        if reading is None or reading.state != "pending":
+        if reading is None or reading.state != "pending" or self._suggestion(session_id, reading) in (INERT, ACTED):
             return None
         item_id = native_id(session_id, reading.asked.call_id)
         return None if self._over(item_id) else (item_id, at)
+
+    def _suggestion(self, session_id: object, reading: Reading) -> str | None:
+        """What a reading that shows the replies of the session's newest message (`suggested.Suggested`; CC-234)
+        makes. INERT, no poll at all: where a question that the agent declared (`ask:`) stands, in the stream or
+        with his answer on its way, or closed after the message was written, having taken its place; where the
+        message's one reply is `/goal-resume` and the session's goal, as the reader keeps it, is neither paused nor
+        blocked; where its session was seen halted since (`_over`), as any call's; and where the store holds no item
+        of it and the message was older than FRESH_S when it was first seen, its chat staying as it is. ACTED where
+        its item was closed by his act, answered (Stay blocked among his answers) or marked read (Not a question
+        among those): the message's ask is over, no poll comes back for it, Mark read's return neither
+        (`_native_held`), and no chat row (`_acted_on`). STANDS otherwise. None for any other reading. A newer
+        message makes its own."""
+        if not isinstance(reading.asked, Suggested):
+            return None
+        item_id, reader = native_id(session_id, reading.asked.call_id), self.ctx.pinative
+        resume_only = reading.asked.replies == (RESUME,)
+        goal = reader.goals().get(session_id) if resume_only and hasattr(reader, "goals") else None
+        if self._over(item_id) or (resume_only and getattr(goal, "state", None) not in RESUMABLE):
+            return INERT
+        db, now, asked = self.ctx.db, self.ctx.clock.now(), reading.asked.asked_at
+        if db.execute("SELECT 1 FROM items WHERE session_id = ? AND id >= 'ask:' AND id < 'ask;' AND (stream IS NOT "
+                      "NULL OR state IN (SELECT value FROM json_each(?)) OR closed_at >= ?) LIMIT 1",
+                      (session_id, json.dumps(IN_FLIGHT_STATES), now if asked is None else asked)).fetchone():
+            return INERT
+        stored = get_item(db, item_id)
+        if stored is None:
+            return INERT if asked is not None and now - asked > FRESH_S else STANDS
+        return ACTED if stored["stream"] is None and stored["state"] in ("answered", "marked_read") else STANDS
+
+    def _acted_on(self, session_id: object) -> bool:
+        """Whether this tick's reading of the session shows a message whose poll he acted on (`_suggestion`, ACTED):
+        its chat stays out of the stream while that message is the session's newest
+        (`currency.Currency._under_question`)."""
+        reading, _ = self._native.get(session_id, (None, 0.0))
+        return reading is not None and reading.state == "pending" and self._suggestion(session_id, reading) == ACTED
 
     def _review_forms(self, session_id: str, item: dict) -> list[dict]:
         """Every item that the store holds of the task list's review that `item`, a call's own item as it is
@@ -501,11 +542,14 @@ class NativeAsks:
 
     def _warden_holds(self, session_id: object) -> bool:
         """Whether this tick's reading of the session shows a call that pi-warden held waiting on the user
-        (`readers.wardenheld`): a question with no box, which the agent asked in its own words, so that the
+        (`readers.wardenheld`), or the replies that its newest message suggests, unless that message makes no poll
+        (`_suggestion`; CC-234): a question with no box, which the agent asked in its own words, so that the
         session's chat holds the same question whatever brought its newest message there
         (`currency.Currency._under_question`)."""
         reading, _ = self._native.get(session_id, (None, 0.0))
-        return reading is not None and reading.state == "pending" and isinstance(reading.asked, WardenHeld)
+        if reading is None or reading.state != "pending":
+            return False
+        return isinstance(reading.asked, WardenHeld) or self._suggestion(session_id, reading) in (ACTED, STANDS)
 
     def _over(self, item_id: str) -> bool:
         """Whether the call of the item `item_id` is over because its session was seen halted (the module's "A
@@ -737,6 +781,8 @@ class NativeAsks:
                 if reading.state != "pending" or native_id(session_id, reading.asked.call_id) != item["id"]:
                     self._close(item, "resolved_elsewhere", "answered_in_pane", snap.now,
                                 pane_winner(snap.now))
+                elif self._suggestion(session_id, reading) == INERT:  # a question that the agent declared stands
+                    self._close(item, "resolved_elsewhere", "superseded", snap.now, None)
                 elif _card_is_row(item, cards.get(session_id, [])):
                     self._close(item, "resolved_elsewhere", "superseded", snap.now, None)
             except Exception as error:
@@ -760,8 +806,8 @@ class NativeAsks:
     def _native_held(self, item: dict) -> bool | None:
         """Whether the call of `item`, a call's item out of the stream, is still pending by this tick's reading of
         its session; None while that reading proves nothing, or there is none; and never for a call that is over
-        (`_over`)."""
-        if self._over(item["id"]):
+        (`_over`), nor for the poll of a message's suggested replies (`_suggestion`)."""
+        if self._over(item["id"]) or is_suggested(item):  # his act on a message's poll ended its ask (CC-234)
             return False
         session_id = item["asker"]["session_id"]
         reading, _ = self._native.get(session_id, (None, 0.0))

@@ -2230,6 +2230,42 @@ describe("the answer flow: this client's own", () => {
     expect([w.flow.strip.get(), sending(w), deletes(w.f)]).toEqual([null, [], []]);
   });
 
+  // CC-236. He answers one item, then the next within seconds; hera then refuses the first, whose question was answered at the terminal or
+  // changed, and closes its item with it. The second's Undo has the strip and the first has no row to say her line on, so that until CC-236
+  // it was said nowhere. It waits behind that Undo and is said once the strip is free, after the answer's words and its session's title, as
+  // the line of a walk that stopped is (`showStopped`): standing, with no control, its item being closed, and no row marked.
+  it("aRefusalThatClosedItsItemIsSaidOnceANewerUndoHasLetTheStripGo", async () => {
+    const WHY = "That question changed or was answered locally. No input sent.", SAID = "File (2) only \u00B7 ares-pipeline \u00B7 " + WHY;
+    // The receipt `state` of the first answer comes with its item in `stream`, the second's Undo on the strip; then that Undo is pressed, and the
+    // strip is free. The first is given at a tap or, `queued`, goes from the outbox once hera is heard, by a write that keeps no name of its own.
+    async function behindAnUndo(state: string, stream: "rest" | null, queued = false): Promise<{ w: World; during: boolean; after: Strip | null }> {
+      const w = await world();
+      w.f.on("POST", ANSWER, accepted(H));
+      w.f.on("POST", answerOf(YESNO), accepted(H2, { target: YESNO }));
+      w.knobs.offline = queued;
+      await w.flow.answer(show(sample(POLL)), "1", null, "screen");
+      w.knobs.offline = false;
+      if (queued) await w.flow.flush();
+      const first = firstAnswerId(w.f);
+      await w.flow.answer(show(sample(YESNO)), "1", null, "screen");
+      const newer = w.flow.strip.get();
+      w.flow.itemsChanged([withAnswer(sample(POLL, { stream }), { state, code: null, text: state === "recorded" ? RECORDED : WHY, at: null }, first)], null);
+      const during = newer?.undoable === true && w.flow.strip.get() === newer;
+      w.flow.holdsChanged([hold(w, H2, YESNO, "cancelled")], null);
+      return { w, during, after: w.flow.strip.get() };
+    }
+    for (const queued of [false, true]) {
+      const { w, during, after } = await behindAnUndo("refused", null, queued);
+      expect([during, after, [...w.flow.marks.get().returned]], String(queued)).toEqual([true, { ...standing(w, SAID, POLL), shut: true }, []]);
+    }
+    // Whatever keeps its item in the list, or brings it back there, says itself on its row, and `Not sent` would be false of an uncertain one;
+    // and a success stays unsaid (J261).
+    for (const [state, stream] of [["refused", "rest"], ["uncertain", "rest"], ["dropped", "rest"], ["recorded", null]] as const) {
+      const { during, after } = await behindAnUndo(state, stream);
+      expect([during, after], state).toEqual([true, null]);
+    }
+  });
+
   // A dropped hold's reason, as a receipt's line, never replaces a newer write's live Undo strip.
   it("aDroppedHoldsReasonWaitsBehindANewerUndo", async () => {
     const w = await world();
@@ -3940,6 +3976,182 @@ describe("a question of Pi's question bridge, answered from its row", () => {
     w.f.on("GET", wholeOf(BRIDGE_ID), { status: 404, json: { error: { code: "not_found", reason: "No such item.", args: {} } } });
     expect(await w.flow.answer(new ItemCopies().show(row), "1", null, "screen")).toEqual({ type: "refused", line: "No such item." });
     expect(asked()).toEqual(["GET " + wholeOf(BRIDGE_ID)]);
+  });
+
+  // The copy read whole stands for the row's in all that follows the tap: a routine one whose call got no answer waits in the outbox, bound to the
+  // digest of that copy. The row's own has none, and the outbox would not take it.
+  it("aTapWhoseCallGotNoAnswerWaitsInTheOutboxUnderTheCopyReadWhole", async () => {
+    const whole = bridgeItem(WARDEN), row: Item = { ...whole, context: null };
+    whole.display_digest = row.display_digest = (await digestOfItem(whole))!;
+    delete row.direct;
+    w.f.on("GET", wholeOf(BRIDGE_ID), json(whole));
+    w.f.on("POST", BRIDGE_ANSWER, { fail: true });
+    expect(await w.flow.answer(new ItemCopies().show(row), "1", null, "screen")).toEqual({ type: "queued" });
+    expect((await w.outbox.all()).map((entry) => [entry.target, entry.key, entry.digest])).toEqual([[BRIDGE_ID, "1", whole.display_digest]]);
+  });
+
+  // CC-236. A tap on the row while the page is on its way to hera (app/arrival.ts) waits for the arrival as any other question's tap does,
+  // and the item is read whole inside that wait: the row is marked from the press, his Undo ends the wait and the read with it, and the tap is
+  // taken in the turn the wait ends. Until then the read refused at once with the Offline line, and the tap was lost.
+  describe("while the page is on its way to hera", () => {
+    const WAITING = "Waiting for hera \u00B7 Allow once \u00B7 ares-pipeline \u00B7 Undo";
+    const NO_ITEM: Scripted = { status: 404, json: { error: { code: "not_found", reason: "No such item.", args: {} } } };
+    // The world's page is on its way until `arrive` says what the arrival found: hera heard, or out of reach.
+    let arrive: (heard: boolean) => void;
+    async function onItsWay(): Promise<void> {
+      let open = true, end: () => void = () => {};
+      const arrival = new Promise<void>((resolve) => { end = resolve; });
+      w = await world({ arriving: () => (open ? arrival : null) });
+      w.knobs.offline = true;
+      arrive = (heard) => {
+        w.knobs.offline = !heard;
+        open = false;
+        end();
+      };
+    }
+    beforeEach(onItsWay);
+    const tap = (row: Item, key = "1"): Promise<FlowResult> => w.flow.answer(new ItemCopies().show(row), key, null, "screen");
+    const returned = (): string[] => [...w.flow.marks.get().returned];
+
+    it("aTapWaitsForTheArrivalAndIsThenReadAndSent", async () => {
+      const { whole, row } = await served();
+      w.f.on("GET", wholeOf(BRIDGE_ID), json(whole));
+      w.f.on("POST", BRIDGE_ANSWER, { status: 202, json: { ...ACCEPTED, target: BRIDGE_ID } });
+      const answering = tap(row);
+      expect(sending(w)).toEqual([BRIDGE_ID]);
+      await settle();
+      expect([asked(), w.flow.strip.get()?.text]).toEqual([[], WAITING]);
+      // A second tap meanwhile is refused with the first one's line, and nothing more waits.
+      expect(await tap(row, "2")).toEqual({ type: "refused", line: "Sending 1" });
+      arrive(true);
+      expect(await answering).toEqual({ type: "held", holdId: H });
+      expect(asked()).toEqual(["GET " + wholeOf(BRIDGE_ID), "POST " + BRIDGE_ANSWER]);
+      expect(w.flow.strip.get()).toMatchObject({ text: "Answered Allow once \u00B7 ares-pipeline \u00B7 Undo", undoable: true, target: BRIDGE_ID });
+    });
+
+    // Every word of the marks is heard: the row is never his to answer again between the press and hera's answer, the read among it.
+    it("theRowIsSendingFromThePressToHerasAnswer", async () => {
+      const { whole, row } = await served();
+      const reading = gate(w.f, "GET", wholeOf(BRIDGE_ID), json(whole)), posting = gate(w.f, "POST", BRIDGE_ANSWER, { status: 202, json: { ...ACCEPTED, target: BRIDGE_ID } });
+      const heard: boolean[] = [];
+      w.flow.marks.subscribe((marks) => heard.push(marks.sending.has(BRIDGE_ID)));
+      const answering = tap(row);
+      arrive(true);
+      await arrived(w.f, 1);
+      expect([sending(w), w.flow.strip.get()?.text]).toEqual([[BRIDGE_ID], WAITING]);
+      reading.open();
+      await arrived(w.f, 2);
+      posting.open();
+      expect(await answering).toEqual({ type: "held", holdId: H });
+      expect([heard.length > 0, heard.every((marked) => marked), sending(w)]).toEqual([true, true, [BRIDGE_ID]]);
+    });
+
+    // Where the arrival finds hera out of reach, the tap is refused as before, and said as an answer that did not go, its row `Not sent`; and
+    // of two that waited, each is said, the second once the first one's line has gone at his act.
+    it("eachTapWhoseArrivalFindsHeraOutOfReachIsSaidNotSentAndNoneIsLost", async () => {
+      const { row } = await served();
+      const other: Item = { ...row, id: "page:1f1e2d3c4b5a69788796a5b4c3d2e1f0", asker: { ...row.asker, title: "ingest-worker-2" } };
+      const first = tap(row), second = tap(other, "2");
+      await settle();
+      arrive(false);
+      expect([await first, await second]).toEqual([{ type: "refused", line: L.riskyOutbox }, { type: "refused", line: L.riskyOutbox }]);
+      expect([asked(), sending(w), returned()]).toEqual([[], [], [BRIDGE_ID, other.id]]);
+      expect(w.flow.strip.get()).toEqual(standing(w, "Not sent \u00B7 Allow once \u00B7 ares-pipeline \u00B7 " + L.riskyOutbox, BRIDGE_ID));
+      await w.clock.advance(1_000);
+      w.flow.acted(w.clock.now());
+      expect(w.flow.strip.get()).toEqual(standing(w, "Not sent \u00B7 Deny \u00B7 ingest-worker-2 \u00B7 " + L.riskyOutbox, other.id));
+    });
+
+    // His Undo ends the wait: nothing is read of the question once the page has arrived, nothing is sent, and nothing is said of it, whether
+    // hera is heard then or not.
+    it("anUndoneTapReadsNothingAndSaysNothing", async () => {
+      for (const heard of [true, false]) {
+        await onItsWay();
+        const { row } = await served();
+        const answering = tap(row);
+        await settle();
+        expect(await w.flow.undo()).toEqual({ type: "undone" });
+        expect(await answering).toEqual({ type: "refused", line: "Sending 1" });
+        arrive(heard);
+        await settle();
+        expect([asked(), w.flow.strip.get(), sending(w), returned()], String(heard)).toEqual([[], null, [], []]);
+      }
+      // And so where his Undo comes as the page arrives, hera heard already and the wait not over yet.
+      await onItsWay();
+      const { whole, row } = await served();
+      w.f.on("GET", wholeOf(BRIDGE_ID), json(whole));
+      const answering = tap(row);
+      arrive(true);
+      expect(await w.flow.undo()).toEqual({ type: "undone" });
+      expect(await answering).toEqual({ type: "refused", line: "Sending 1" });
+      await settle();
+      expect([asked(), w.flow.strip.get(), sending(w), returned()]).toEqual([[], null, [], []]);
+    });
+
+    // And so while the question is read: what the read brings, hera's refusal of it among it, is of a tap that is over.
+    it("anUndoWhileTheQuestionIsReadEndsTheTapThere", async () => {
+      const { whole, row } = await served();
+      for (const [name, answer] of [["read", json(whole)], ["refused", NO_ITEM]] as const) {
+        await onItsWay();
+        const reading = gate(w.f, "GET", wholeOf(BRIDGE_ID), answer);
+        const answering = tap(row);
+        arrive(true);
+        await arrived(w.f, 1);
+        expect(await w.flow.undo()).toEqual({ type: "undone" });
+        expect(await answering).toEqual({ type: "refused", line: "Sending 1" });
+        reading.open();
+        await settle();
+        expect([asked(), w.flow.strip.get(), sending(w), returned()], name).toEqual([["GET " + wholeOf(BRIDGE_ID)], null, [], []]);
+      }
+    });
+
+    // hera's refusal of the read comes after he has answered another item: that answer's Undo stays on the strip, and the line of the tap that
+    // did not go waits behind it.
+    it("aReadRefusedAfterTheArrivalWaitsBehindANewerAnswersUndo", async () => {
+      const { row } = await served();
+      const reading = gate(w.f, "GET", wholeOf(BRIDGE_ID), NO_ITEM);
+      w.f.on("POST", ANSWER, accepted(H2));
+      const answering = tap(row);
+      arrive(true);
+      await arrived(w.f, 1);
+      expect(await w.flow.answer(show(sample(POLL)), "1", null, "screen")).toEqual({ type: "held", holdId: H2 });
+      const newer = w.flow.strip.get();
+      reading.open();
+      expect(await answering).toEqual({ type: "refused", line: "No such item." });
+      expect([newer?.undoable, newer?.target, w.flow.strip.get(), sending(w), returned()]).toEqual([true, POLL, newer, [POLL], [BRIDGE_ID]]);
+      // That answer undone, the strip is free, and the line is said.
+      w.flow.holdsChanged([hold(w, H2, POLL, "cancelled")], null);
+      expect(w.flow.strip.get()).toEqual(standing(w, "Not sent \u00B7 Allow once \u00B7 ares-pipeline \u00B7 No such item.", BRIDGE_ID));
+    });
+  });
+
+  // On a page that hera is heard on the read is a round trip after the tap, in which he may answer another item: its Undo stays on the strip
+  // too, and hera's refusal of the read is said once the strip is free. With no such Undo it is said at once, for its 2 s, as any refusal.
+  it("aReadRefusedOnALivePageTakesNoNewerUndoFromTheStrip", async () => {
+    const { row } = await served();
+    const reading = gate(w.f, "GET", wholeOf(BRIDGE_ID), { status: 404, json: { error: { code: "not_found", reason: "No such item.", args: {} } } });
+    w.f.on("POST", ANSWER, accepted(H2));
+    const answering = w.flow.answer(new ItemCopies().show(row), "1", null, "screen");
+    await arrived(w.f, 1);
+    await w.flow.answer(show(sample(POLL)), "1", null, "screen");
+    const newer = w.flow.strip.get();
+    reading.open();
+    expect(await answering).toEqual({ type: "refused", line: "No such item." });
+    expect([newer?.undoable, w.flow.strip.get()]).toEqual([true, newer]);
+    w.flow.holdsChanged([hold(w, H2, POLL, "cancelled")], null);
+    expect(w.flow.strip.get()).toEqual(standing(w, "Not sent \u00B7 Allow once \u00B7 ares-pipeline \u00B7 No such item.", BRIDGE_ID));
+    const alone = await world();
+    alone.f.on("GET", wholeOf(BRIDGE_ID), { status: 404, json: { error: { code: "not_found", reason: "No such item.", args: {} } } });
+    await alone.flow.answer(new ItemCopies().show(row), "1", null, "screen");
+    expect(alone.flow.strip.get()).toEqual(outcome(alone, "No such item.", BRIDGE_ID));
+    // And an Undo that stood there at his tap is no newer one: with hera known to be out of reach the tap is refused there and then, as any is.
+    const known = await world();
+    known.f.on("POST", ANSWER, accepted(H2));
+    await known.flow.answer(show(sample(POLL)), "1", null, "screen");
+    expect(known.flow.strip.get()?.undoable).toBe(true);
+    known.knobs.offline = true;
+    await known.flow.answer(new ItemCopies().show(row), "1", null, "screen");
+    expect([known.flow.strip.get(), [...known.flow.marks.get().returned]]).toEqual([outcome(known, L.riskyOutbox, BRIDGE_ID), []]);
   });
 
   it("aCopyThatHoldsTheBlockAlreadyIsAnsweredWithNoRead", async () => {

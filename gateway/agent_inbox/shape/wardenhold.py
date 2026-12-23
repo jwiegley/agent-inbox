@@ -14,8 +14,10 @@ id made of the hold's, its session's own Chat. What is its own:
   the item has no command of its own.
 - **Its two options** are Approve and Decline, in that order, keyed 1 and 2. A tap sends ONE fixed message into
   the session's chat (`approve_text`, `decline_text`), which each option says under its label; no key is sent to
-  any dialog, since none is open (`executors.wardensteer`). **Its Reply** takes John's own words instead, which
-  are sent as that message.
+  any dialog, since none is open (`executors.wardensteer`). Approve's is the agent's own reply where its question
+  suggests exactly one that approves (CC-234, John's J264: the exact approval text it asks for). **Its Reply** takes
+  John's own words instead, which are sent as that message. After an Approve or his words that the record shows,
+  a goal that is paused or blocked is resumed once that turn has ended (`executors.goalresume`).
 - **Its risk** is `protected` by a floor of its own (WARDEN_RULE), whatever its words: pi-warden held the call
   because it may be destructive, and Approve lets it run. So Auto-approve never takes it
   (`executors.ownsubmit.approve_only`).
@@ -36,6 +38,7 @@ session is (C1.6).
 """
 import re
 
+from agent_inbox import suggested
 from agent_inbox.readers.catalog import Session
 from agent_inbox.readers.wardenheld import HOLD_CALL, HeldCall, WardenHeld
 from agent_inbox.shape.piask import no_terminal, served, shape_native
@@ -70,8 +73,14 @@ def is_hold(item: dict) -> bool:
 
 
 def approve_text(asked: WardenHeld) -> str:
-    """The one message that Approve sends (the module's docstring): it names the held call by its tool only
-    where that is one of TOOLS, so that no word of a session's is ever typed back into it."""
+    """The one message that Approve sends (the module's docstring): the reply that the agent's own question
+    suggests word for word, where it suggests exactly one and pi-warden's word lists read it as approving
+    (`suggested.replies`; CC-234, John's J264); else a fixed text, which names the held call by its tool only where
+    that is one of TOOLS, so that no word of a session's is typed back into it but the agent's own reply."""
+    own = suggested.replies(asked.said)
+    if own is not None and len(own) == 1 and own[0] != suggested.RESUME and APPROVES.search(own[0]) \
+            and not DECLINES.search(own[0]):
+        return own[0]
     if len(asked.calls) != 1:
         return "Yes, approved: go ahead and run the held calls exactly as they were."
     tool = asked.calls[0].tool

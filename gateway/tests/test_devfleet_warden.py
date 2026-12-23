@@ -8,6 +8,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -103,7 +104,7 @@ def test_a_call_waits_only_while_it_has_no_result_and_is_held_only_until_the_use
 def test_the_script_runs_where_the_package_cannot_be_imported(tmp_path):
     out = subprocess.run([sys.executable, "-E", "-S", "-B", str(wardenfleet.PANES)], cwd=tmp_path, capture_output=True,
                          text=True, timeout=30)
-    assert out.returncode == 2 and out.stderr.startswith("usage: wardenpanes.py dialog|hold <state> <title>")
+    assert out.returncode == 2 and out.stderr.startswith("usage: wardenpanes.py dialog|hold|suggest <state> <title>")
 
 
 # The session, on the fleet's own tmux server.
@@ -234,9 +235,10 @@ def test_the_command_opens_it_in_each_form_and_ends_it(fleet_up, capsys):
     cfg = fleet_up
     argv = ["--env", "dev", "--state-dir", str(cfg.state_dir), "dev-fleet", "warden"]
     capsys.readouterr()
-    for flags in (["--steer", "--two"], ["--end", "--two"], ["--end", "--steer"]):
+    for flags in (["--steer", "--two"], ["--end", "--two"], ["--end", "--steer"], ["--suggest", "--steer"],
+                  ["--suggest", "--two"], ["--end", "--suggest"]):
         assert main([*argv, *flags]) == 1
-        assert "dev-fleet warden takes --end alone, and --steer without --two" in capsys.readouterr().err
+        assert "dev-fleet warden takes --end alone, --steer without --two, and --suggest alone" in capsys.readouterr().err
     assert row_of(cfg) is None
     assert main(argv) == 0 and capsys.readouterr().out == "dev-warden: a held call waits for approval\n"
     assert len(reading(cfg).waiting) == 1
@@ -247,6 +249,10 @@ def test_the_command_opens_it_in_each_form_and_ends_it(fleet_up, capsys):
     capsys.readouterr()
     assert main([*argv, "--end"]) == 0 and capsys.readouterr().out == "dev-warden: ended\n" and row_of(cfg) is None
     assert main([*argv, "--steer"]) == 0 and isinstance(reading(cfg).asked, WardenHeld)
+    assert main([*argv, "--end"]) == 0
+    capsys.readouterr()
+    assert main([*argv, "--suggest"]) == 0 and capsys.readouterr().out == "dev-warden: a request for a reply waits\n"
+    assert reading(cfg).asked.replies == (wardenpanes.SUGGESTED,)
     assert main([*argv, "--end"]) == 0 and main([*argv, "--end"]) == 0   # with none there, nothing to do
 
 
@@ -362,3 +368,82 @@ def test_the_development_gateway_answers_a_hold_by_one_message_that_agent_decks_
     assert (len(results(cfg)) == 2 and results(cfg)[-1][0] is False) is ran
     assert get_item(ctx.db, item["id"])["state"] == "answered"
     assert judge([json.dumps(one) for one in entries(cfg)], whole=True).state == "none"
+
+
+# The agent's request for a reply word for word (CC-234; John's J264): the poll, one message, then /goal-resume.
+
+def suggested_kinds(cfg):
+    """What the record gained after the request, in order: each user's message by its text, each assistant's
+    message by its text, the goal's continuation event as `resumed`, and an early `/goal-resume` as `early`."""
+    out, after = [], False
+    for one in entries(cfg):
+        message = one.get("message") or {}
+        text = "".join(block.get("text", "") for block in message.get("content") or [] if isinstance(block, dict))
+        if message.get("role") == "assistant" and text == wardenpanes.SUGGESTS:
+            after = True
+            continue
+        if not after:
+            continue
+        if message.get("role") in ("user", "assistant"):
+            out.append((message["role"], text))
+        elif one.get("customType") == "pi-goal-event":
+            out.append(("resumed", one["details"]["status"]))
+        elif one.get("customType") == wardenpanes.EARLY:
+            out.append(("early", None))
+    return out
+
+
+def test_the_development_gateway_sends_the_reply_and_then_goal_resume_after_its_turn(fleet_up, tmp_path,
+                                                                                    monkeypatch):
+    import asyncio
+    from agent_inbox.executors import goalresume
+    from agent_inbox.shape.suggestedask import is_suggested
+    from agent_inbox.suggested import Suggested
+    monkeypatch.setattr(goalresume, "EVERY_S", 0.2)
+    monkeypatch.setattr(goalresume, "SETTLE_S", 1.0)  # the fixture's turn ends by the wall clock: a second will do
+    cfg = fleet_up
+    wardenfleet.hold(cfg, suggest=True)
+    assert row_of(cfg)["status"] == "waiting"
+    ctx, session = gateway_over(cfg, tmp_path, monkeypatch)
+    ctx.clock.t = ctx.sources.now = time.time()  # the fixture's record is written by the wall clock
+    ctx.switches.pause_path("conductor", "router_drift", ctx.clock.now())   # as with no approved copy: the own way
+    tick(ctx)
+    asked = ctx.pinative.readings()[session.id][0].asked
+    assert isinstance(asked, Suggested) and asked.replies == (wardenpanes.SUGGESTED,)
+    item = get_item(ctx.db, native_id(session.id, asked.call_id))
+    assert is_suggested(item) and [one["label"] for one in item["options"]] == [
+        "Send: " + wardenpanes.SUGGESTED, "Stay blocked"]
+    ctx.device = enrol(ctx)
+    status, _ = answer(ctx, item, "1")
+    assert status == 202 and receipt(ctx)["state"] == "recorded", receipt(ctx)
+    assert suggested_kinds(cfg)[:1] == [("user", wardenpanes.SUGGESTED)]
+
+    async def rounds():
+        for _ in range(60):  # the reply's turn runs TURN_S; each round reads the record and tries what waits
+            await ctx.pinative.refresh_local()
+            ctx.clock.t = ctx.sources.now = time.time()
+            await ctx.engine.tick()
+            await asyncio.gather(*list(goalresume._TASKS.values()))
+            if ("resumed", "active") in suggested_kinds(cfg):
+                return
+            await asyncio.sleep(0.25)
+    run(rounds())
+    assert suggested_kinds(cfg) == [("user", wardenpanes.SUGGESTED), ("assistant", wardenpanes.TURN_DONE),
+                                    ("resumed", "active")]
+    assert get_item(ctx.db, item["id"])["reason"]["text"].startswith("Answered 1")  # success says nothing more
+
+
+def test_stay_blocked_on_the_fleets_request_sends_nothing(fleet_up, tmp_path, monkeypatch):
+    cfg = fleet_up
+    wardenfleet.hold(cfg, suggest=True)
+    ctx, session = gateway_over(cfg, tmp_path, monkeypatch)
+    tick(ctx)
+    asked = ctx.pinative.readings()[session.id][0].asked
+    item = get_item(ctx.db, native_id(session.id, asked.call_id))
+    ctx.device = enrol(ctx)
+    status, _ = answer(ctx, item, "2")
+    assert status == 202 and receipt(ctx)["state"] == "applied"
+    tick(ctx)
+    assert suggested_kinds(cfg) == [] and get_item(ctx.db, item["id"])["state"] == "answered"
+    with pytest.raises(fleet.FleetError, match="takes neither --steer nor --two"):
+        wardenfleet.hold(cfg, suggest=True, steer=True)

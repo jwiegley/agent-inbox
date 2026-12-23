@@ -333,10 +333,7 @@ def test_signed_hold_to_pi_and_back(tmp_path, managed_pane, case, monkeypatch):
         # the rename itself, the listing's title against the catalog's (`executors.direct.destination`).
         deck = Path(helper).with_name('agent-deck')
         deck.write_text(deck.read_text().replace('pi-work', 'huquq-private'))
-        bound = opening(pane)
-        assert request(helper, 'describe', bound) == {'state': 'changed'}
-        assert request(helper, 'submit', bound, attempt='f'*32, display=item['display_digest'],
-                       answers=body['form']['answers']) == {'state': 'changed'}
+        assert request(helper, 'describe', opening(pane))['state'] == 'open'  # the helper asks no title
         async def forbidden(*args, **kwargs):
             pytest.fail('read a renamed record')
         monkeypatch.setattr(ctx.pinative, 'record_now', forbidden)
