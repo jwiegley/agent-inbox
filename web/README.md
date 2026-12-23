@@ -8995,8 +8995,8 @@ needed and how can I help you to continue?`"
   /v1/chats`), and one message is posted to it with `hold_ms` 0, `confirm`
   null and `shown_message_id` null: for Resume `/goal-resume` with
   `as_command` true, for Why his question with `as_command` false. The
-  line says `Sending\u2026`, then `Sent` for 20 s, or hera's own reason
-  where she refused.
+  line says `Sending\u2026` until hera has answered, and then for 20 s
+  `Sent`, or her own reason where she refused.
 - **The question is a setting.** Settings has a field, `Why question`,
   after the quick replies: the text Why sends, kept when he leaves the
   field (and when Settings goes while a text stands typed), with `Use
@@ -9016,9 +9016,8 @@ needed and how can I help you to continue?`"
   row it ended the empty Inbox at his first press and took the summary,
   and every other line's links, away (the first form, seen in a browser
   on 2026-12-09). The message now says `park` (C3.4, CC-180; `park` of
-  `MessageBody`, true from `quickSay` and false from every other
-  caller): hera puts the chat down as she takes the message, as Done for
-  now puts one down, on every device, and brings it back once: at the
+  `MessageBody`): hera puts the chat down as she takes the message, as Done
+  for now puts one down, on every device, and brings it back once: at the
   session's reply, which is where the answer to his question is read, or
   at a delivery that did not reach the session, so that a line the
   summary said was sent and that did not go is shown him, with hera's
@@ -9030,7 +9029,12 @@ needed and how can I help you to continue?`"
   by a read of the chat and a Done for now after the message (5ed6b566);
   both are gone. Beside the list the summary stays when that row comes,
   as it stays though any item comes (J201); in one column it gives way
-  to it.
+  to it. *A row that stands already stays* (CC-239): where the Inbox lists
+  the session's chat as he presses, a filter or none, the message says no
+  `park` and the list keeps the row, since it may be a reply that he has
+  not read, to his Why above all, which nothing would bring back. A chat he
+  has just left with Done for now is no such row, though hera may not have
+  heard of that yet (`listedItems` of `src/core/stream/model.ts`).
 - **Nothing moves under the finger.** A line that has changed its place
   or its colour takes no press on a link for 600 ms (`GLANCE_STILL_MS`):
   the press on a line that has just come under his pointer sends
@@ -9078,16 +9082,22 @@ was dropped."
 
 - **What it takes.** Each line of the summary that has a `Resume` of its own
   which takes a press, on every host, but a session's with a question open
-  that waits for him (`InboxSession.resumable`; `QuickSays.resumable` of
-  `src/core/side/quickSays.ts`): no second rule says which goal stands
-  stopped. A question of any kind counts (`InboxSession.asking`), a poll, a
-  form, a held call or a goal draft, one that its terminal alone takes and
-  that so has no row (J123) among them, and so does one whose answer of his
-  is on its way still; a chat's row and a notice do not. The set of those
-  sessions is made when something draws or presses Resume all, and at no
-  drawing of the Inbox's list.
+  that waits for him and one's that is at work (`InboxSession.resumable`;
+  `QuickSays.resumable` of `src/core/side/quickSays.ts`): no second rule says
+  which goal stands stopped. A question of any kind counts
+  (`InboxSession.asking`), a poll, a form, a held call or a goal draft, one
+  that its terminal alone takes and that so has no row (J123) among them, and
+  so does one whose answer of his is on its way still; a chat's row and a
+  notice do not. The set of those sessions is made when something draws or
+  presses Resume all, and at no drawing of the Inbox's list. A session at work
+  (`working`, by the status hera serves) may read stopped all the same: as
+  often as not it works on the answer he has just given, and hera resumes its
+  goal at that turn's end (CC-234). She refuses a line sent into the work, and
+  each refusal would be a row of his Inbox. Its own link takes a press as
+  before.
 - **What a press is.** The `Resume` of each, in one instant: one
-  `/goal-resume` a session, as its link sends it. That each goal then goes
+  `/goal-resume` a session, as its link sends it, the row of a chat that the
+  Inbox lists staying where it stands (above). That each goal then goes
   on, and the second and the third try where Pi dropped the command, are the
   gateway's (CC-234): the page sends it once. No confirmation asks (J253).
 - **Where it stands.** `Resume all` at the end of the summary's head, while a
@@ -9099,21 +9109,28 @@ was dropped."
   while there is one.
 - **What is said of it.** In the summary each line says what came of its own
   `Resume`, as after a press of its link, and nothing else says it. In the
-  Fleet's head the one line says `Resuming 5 goals\u2026` and then `Resume sent
-  to 5 goals`, or `Resume sent to 4 of 5 goals`, for 20 s from the press, and
-  the list's own line has its room again. What did not go from there or from
-  the palette is said on the strip, as a message of his that did not go is
-  (CC-236), once each has been answered: `Not sent \u00B7 Resume \u00B7 {title} \u00B7
-  {why}`, with nothing to open; and one line, `5 goals` in the title's place,
-  where one reason stopped several, as hera out of reach stops them all.
+  Fleet's head the one line says `Resuming 5 goals\u2026` until hera has
+  answered each, and then for 20 s `Resume sent to 5 goals`, or `Resume sent
+  to 4 of 5 goals`; the list's own line has its room again after that. What
+  did not go from there or from the palette is said on the strip, as a message
+  of his that did not go is (CC-236), once each has been answered: `Not sent
+  \u00B7 Resume \u00B7 {title} \u00B7 {why}`, with nothing to open; and one line, `5
+  goals` in the title's place, where one reason stopped several, as hera out of
+  reach stops them all. It is `1 goal` where the fleet lists the session no
+  more, as once the page was hidden meanwhile, since a Positron session's title
+  may then be said no longer (C1.6).
 - **A second press sends nothing twice.** What came of each session's last
   press is one record of the pairing's (`session.says`), for the links, both
   buttons and the palette. Resume all, wherever it is pressed, leaves a
-  session that a word is on its way to, and one that any of them sent a
-  `Resume` in the last 20 s, the time for which a line says `Sent`, but where
-  its goal has moved since, to another state or to another stop; one that hera
-  refused is taken again at once. So the button goes with the press, and comes
-  back when there is something to resume.
+  session that a word is on its way to, however long hera takes, and for two
+  minutes one whose `Resume` she took from any of them (`RESUMED_MS`), but
+  where its goal has moved since, to another state or to another stop; one that
+  she refused is taken again at once. Two minutes, and not the 20 s for which a
+  line says `Sent`, after which the links take a press: she reads a goal on
+  another host every 30 s, so that one which goes on already may read stopped
+  still, and of one that does not she says so herself after her three tries. So
+  the button goes with the press, and comes back when there is something to
+  resume.
 - **Nothing moves by it.** The button is in the page whether or not it is
   offered; where it is not, it is disabled and undrawn, and keeps its room
   (`ResumeAll` of `src/ui/side/ResumeAll.tsx`; `.resume-all` of

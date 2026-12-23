@@ -48,7 +48,7 @@ describe("Resume all (J266)", () => {
   const ready = (all: readonly GlanceLine[], asking: ReadonlySet<string> = NONE): string[] => ids(says.resumable(all, asking, nowMs));
 
   it("takesEachLineThatHasAResumeOfItsOwnAndNoSessionWithAQuestionThatWaitsForHim", () => {
-    const all = lines({ a: { goal: "paused" }, b: { goal: "blocked" }, c: { goal: "blocked", status: "working" },
+    const all = lines({ a: { goal: "paused" }, b: { goal: "blocked" }, c: { goal: "blocked", status: "needs_you" },
       // None of these has the link (glance.test.ts): another tool's, another state's, a paused goal under an error, an old listing's, and a conductor's has no line.
       d: { goal: "paused", tool: "claude" }, e: { goal: "failed" }, f: { goal: "budget_limited" }, g: { goal: "active" }, h: { goal: null }, i: { goal: "paused", status: "error" },
       j: { goal: "paused", old: true }, k: { goal: "paused", role: "steward" } });
@@ -56,6 +56,15 @@ describe("Resume all (J266)", () => {
     expect(ready(all, new Set(["b", "h", "elsewhere"]))).toEqual(["a", "c"]);
     expect(ready(all, new Set(["a", "b", "c"]))).toEqual([]);
     expect(ready(lines({ d: { goal: null } }))).toEqual([]);
+  });
+
+  // The answer he has just given is with its session, whose goal reads stopped until hera resumes it at that turn's end (CC-234): a Resume sent into
+  // that work is refused, and each refusal would be a row of his Inbox.
+  it("aSessionAtWorkIsLeftOutUntilItsTurnHasEndedAndItsOwnLinksTakeAPressAsBefore", () => {
+    const at = (status: string): GlanceLine[] => lines({ a: { goal: "paused", status }, b: { goal: "blocked", status }, c: { goal: "blocked" } });
+    expect(ready(at("working"))).toEqual(["c"]);
+    for (const line of at("working")) expect(line.acts.map((act) => says.takes(line, act, nowMs)), line.id).toEqual([true, true]);
+    expect(ready(at("idle"))).toEqual(["a", "b", "c"]);
   });
 
   it("onePressSendsEachItsOwnResumeOnceInTheSameInstantAndASecondSendsNothing", async () => {
@@ -69,12 +78,43 @@ describe("Resume all (J266)", () => {
     await answer(null);
     expect([says.wordOf("a", nowMs), says.wordOf("c", nowMs)]).toEqual(["Sent", "Sent"]);
     says.resumeAll(says.resumable(all, new Set(["b"]), nowMs));
-    nowMs += GLANCE_SAID_MS;
+    const taken = nowMs, a = all.find((line) => line.id === "a")!;
+    nowMs = taken + GLANCE_SAID_MS;
+    expect([says.wordOf("a", nowMs), says.takes(a, a.acts[0]!, nowMs)]).toEqual(["Sent", false]);
+    // The lines' time over they say nothing and their own links take a press again. Resume all leaves them for two minutes: a goal on another host,
+    // which hera reads every 30 s, may go on already, and one that does not hera says herself after her three tries.
+    nowMs += 1;
+    expect([says.wordOf("a", nowMs), says.takes(a, a.acts[0]!, nowMs), ready(all, new Set(["b"]))]).toEqual([null, true, []]);
+    nowMs = taken + 120_000;
     says.resumeAll(says.resumable(all, new Set(["b"]), nowMs));
     expect(sent).toHaveLength(2);
-    // The lines' time over, goals that stand stopped still are his to resume again.
+    // Goals that stand stopped still after that are his to resume again.
     nowMs += 1;
-    expect([says.wordOf("a", nowMs), ready(all, new Set(["b"]))]).toEqual([null, ["a", "c"]]);
+    expect(ready(all, new Set(["b"]))).toEqual(["a", "c"]);
+  });
+
+  // While hera is slow: a press is two calls, each given 15 s.
+  it("aWordOnItsWayStandsUntilHeraAnswersItAndItsTimeRunsFromHerAnswer", async () => {
+    const all = lines({ a: { goal: "paused" }, b: { goal: "blocked" } }), a = all.find((line) => line.id === "a")!;
+    says.resumeAll(says.resumable(all, NONE, nowMs));
+    nowMs += 28_000;
+    expect([says.wordOf("a", nowMs), says.wordOf("b", nowMs), says.allWord(nowMs)]).toEqual(["Sending\u2026", "Sending\u2026", "Resuming 2 goals\u2026"]);
+    expect([ready(all), a.acts.map((act) => says.takes(a, act, nowMs))]).toEqual([[], [false, false]]);
+    says.resumeAll(says.resumable(all, NONE, nowMs));
+    expect(sent).toHaveLength(2);
+    // Answered at last, each says so for its whole time, a refusal as well as a success, and the one line too.
+    await answer(null, "a");
+    await answer("Chat with this session at its terminal for now.", "b");
+    const answered = nowMs;
+    for (nowMs of [answered, answered + GLANCE_SAID_MS])
+      expect([says.wordOf("a", nowMs), says.wordOf("b", nowMs), says.allWord(nowMs)]).toEqual(["Sent", "Chat with this session at its terminal for now.", "Resume sent to 1 of 2 goals"]);
+    nowMs = answered + GLANCE_SAID_MS + 1;
+    expect([says.wordOf("a", nowMs), says.wordOf("b", nowMs), says.allWord(nowMs), ready(all)]).toEqual([null, null, null, ["b"]]);
+    // And the two minutes of the one that hera took run from her taking.
+    nowMs = answered + 120_000;
+    expect(ready(all)).toEqual(["b"]);
+    nowMs += 1;
+    expect(ready(all)).toEqual(["a", "b"]);
   });
 
   it("aGoalThatHasStoppedAgainSinceThePressIsResumedAgain", async () => {
@@ -104,7 +144,7 @@ describe("Resume all (J266)", () => {
     // Asked why since, it is one just resumed all the same: its own link takes a press, and Resume all leaves it, until that time is over.
     expect([says.wordOf("a", nowMs), says.takes(a, resume, nowMs), ready(all)]).toEqual(["Sent", true, ["b"]]);
     expect(sent).toEqual([["a", "/goal-resume", true], ["a", why.text, false]]);
-    nowMs += GLANCE_SAID_MS + 1;
+    nowMs += 120_001;
     expect(ready(all)).toEqual(["a", "b"]);
     // One that he has only asked why is no goal resumed.
     void says.say(a, why);
@@ -137,11 +177,12 @@ describe("Resume all (J266)", () => {
     nowMs += 1;
     expect(says.allWord(nowMs)).toBeNull();
     // One goal alone; and where none went the head says nothing: that is told apart.
+    nowMs += 120_000;
     says.resumeAll(says.resumable(all, new Set(["b", "c"]), nowMs));
     expect(says.allWord(nowMs)).toBe("Resuming 1 goal\u2026");
     await answer(null);
     expect(says.allWord(nowMs)).toBe("Resume sent to 1 goal");
-    nowMs += GLANCE_SAID_MS + 1;
+    nowMs += 120_001;
     lost.add("a");
     says.resumeAll(says.resumable(all, new Set(["b", "c"]), nowMs));
     await settle();

@@ -103,9 +103,9 @@ export async function ownList(context: BrowserContext, mine: string, chatsOf: re
 export const glanceOf = (page: Page): Locator => page.getByTestId("fleet-glance");
 
 // What a case stands in of a session on the page's read of the fleet, by the title hera serves it under: its
-// tool, its goal's state with or without a wait scheduled, null for no goal, and its title. A member left out is
-// hera's own.
-export interface StoodIn { tool?: string; goal?: string | null; waits?: boolean; title?: string }
+// tool, its status, its goal's state with or without a wait scheduled, null for no goal, since when the goal reads
+// so, one moment for all unless the case says another, and its title. A member left out is hera's own.
+export interface StoodIn { tool?: string; status?: string; goal?: string | null; since?: string; waits?: boolean; title?: string }
 
 // The stand-ins of a page, which a case changes while the page stands; and the id of each session hera served, by its own title.
 export interface Standing { of: Map<string, StoodIn>; ids: Map<string, string>; end: () => Promise<void> }
@@ -127,9 +127,9 @@ export async function standIn(page: Page, of: Map<string, StoodIn> = new Map(), 
       const own = objectOf(one), session: Record<string, unknown> = { ...own, as_of: listed.get(own["id"]) ?? own["as_of"] }, served = String(session["title"]), stood = of.get(served);
       ids.set(served, String(session["id"]));
       if (stood === undefined) return session;
-      const goal = stood.goal === undefined ? {} : { goal: stood.goal === null ? null : { state: stood.goal, since: "2026-12-04T19:27:00.000Z",
+      const goal = stood.goal === undefined ? {} : { goal: stood.goal === null ? null : { state: stood.goal, since: stood.since ?? "2026-12-04T19:27:00.000Z",
         wait: stood.waits === true ? { until: new Date(Date.now() + 2 * 3_600_000).toISOString(), next_check: null } : null } };
-      return { ...session, ...(stood.tool === undefined ? {} : { tool: stood.tool }), ...(stood.title === undefined ? {} : { title: stood.title }), ...goal };
+      return { ...session, ...(stood.tool === undefined ? {} : { tool: stood.tool }), ...(stood.status === undefined ? {} : { status: stood.status }), ...(stood.title === undefined ? {} : { title: stood.title }), ...goal };
     }) };
   });
   return { of, ids, end };

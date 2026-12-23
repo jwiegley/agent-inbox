@@ -704,10 +704,13 @@ export class InboxSession {
     this.says = new QuickSays({
       say: (sessionId, text, asCommand) => this.quickSay(sessionId, text, asCommand),
       lost: () => this.offlineLine(),
-      // On the strip, by the goal's title, or by how many they are where one reason stopped several.
+      // On the strip, by the goal's title, or by how many they are where one reason stopped several; and by `1 goal` once the fleet lists the session no
+      // more, as after a purge, since a Positron session's title may be said no longer and no other place tells whose it was (C1.6).
       notSent: ([first, ...more], why) => {
-        if (first !== undefined) this.flow.pressNotSent(L.resume, more.length > 0 ? { id: first.id, title: L.goals(1 + more.length), positron: false }
-          : { id: first.id, title: first.title, positron: this.fleet.session(first.id)?.positron === true }, why);
+        if (first === undefined) return;
+        const listed = more.length === 0 ? this.fleet.session(first.id) : null;
+        this.flow.pressNotSent(L.resume, listed === null ? { id: first.id, title: L.goals(1 + more.length), positron: false }
+          : { id: first.id, title: first.title, positron: listed.positron }, why);
       },
       now: this.#now,
     });
@@ -1283,24 +1286,39 @@ export class InboxSession {
   // While the press's calls are out the list makes no row of that session's
   // chat (`local.quiet`; stream/model.ts), whatever frame of it comes before
   // hera's answer; once she has answered, the chat is as she serves it.
+  //
+  // Where the chat's row stands in the Inbox already, as beside the summary
+  // or under the Fleet's Resume all it may, the message parks nothing and
+  // the list keeps the row (CC-239): it may be a reply that he has not
+  // read, to his Why as often as not, which nothing would bring back. What
+  // the Inbox lists says so, a row that a filter hides among it, and not
+  // hera's stream, which has a chat that he has just left until she has
+  // heard of that.
   async quickSay(sessionId: string, text: string, asCommand: boolean): Promise<string | null> {
+    const chatId = "chat:" + sessionId;
+    if (this.stream.listedItems.some((item) => item.id === chatId)) return this.#sayInChat(sessionId, text, asCommand, false);
     this.#quieten(sessionId, 1);
     try {
-      const opened = await this.startChat(sessionId);
-      if (opened.chatId === null) return opened.line ?? L.answerInThePane;
-      const chatId = opened.chatId, id = newUuid();
-      const reply = await this.flow.call(() => postMessage(chatId, { message_id: id, text, as_command: asCommand, confirm: null, hold_ms: 0,
-        shown_message_id: null, park: true }, id));
-      switch (reply.type) {
-        case "accepted": return null;
-        case "refused": return reply.refusal.error.reason;
-        case "unsent": return unsentLine(reply, L.answerInThePane);
-        case "dropped": return L.deviceRevoked;
-        case "lost":
-        case "unreadable": return this.offlineLine();
-      }
+      return await this.#sayInChat(sessionId, text, asCommand, true);
     } finally {
       this.#quieten(sessionId, -1);
+    }
+  }
+
+  // The two calls of such a press, with the message parking its chat or not: null once hera took it, else the line to show.
+  async #sayInChat(sessionId: string, text: string, asCommand: boolean, park: boolean): Promise<string | null> {
+    const opened = await this.startChat(sessionId);
+    if (opened.chatId === null) return opened.line ?? L.answerInThePane;
+    const chatId = opened.chatId, id = newUuid();
+    const reply = await this.flow.call(() => postMessage(chatId, { message_id: id, text, as_command: asCommand, confirm: null, hold_ms: 0,
+      shown_message_id: null, park }, id));
+    switch (reply.type) {
+      case "accepted": return null;
+      case "refused": return reply.refusal.error.reason;
+      case "unsent": return unsentLine(reply, L.answerInThePane);
+      case "dropped": return L.deviceRevoked;
+      case "lost":
+      case "unreadable": return this.offlineLine();
     }
   }
 

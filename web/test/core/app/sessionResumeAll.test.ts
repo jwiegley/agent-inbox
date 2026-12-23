@@ -11,7 +11,7 @@ import { scriptFleet } from "../../support/fleetFixture";
 import { IDS, fleetBody } from "../../support/fleetSamples";
 import { item, refusal } from "../../support/pages";
 import { A_WRITE_ID } from "../../support/scriptedFetch";
-import { H, MENU, NOTICE, PERMISSION, POLL, POSITRON, STEWARD, accepted, answerOf, bodiesTo, bodyOf, displayed, following, frame, page, sample, sending, sentTo, show } from "../../support/session";
+import { H, MENU, NOTICE, PERMISSION, POLL, POSITRON, STEWARD, accepted, answerOf, bodiesTo, bodyOf, displayed, following, frame, gate, page, sample, sending, sentTo, show } from "../../support/session";
 import type { Bench } from "../../support/session";
 
 const THE_FLEET: FleetShown = { type: "fleet" };
@@ -21,16 +21,17 @@ const messagesOf = (id: string): string => "/v1/chats/chat:" + id + "/messages";
 // `of` as the session `session` asks it, or as nobody's where that is null.
 const askedBy = (of: Item, session: string | null, over: Partial<Item> = {}): Item => ({ ...of, asker: { ...of.asker, session_id: session }, ...over });
 
-// The sample fleet with every session a Pi's whose goal stands stopped: nobody else has a Resume.
-function allStopped(raw: { [key: string]: JsonValue }): void {
+// The sample fleet with every session a Pi's at rest whose goal stands stopped, but that those in `working` are at work: nobody else has a Resume.
+function allStopped(raw: { [key: string]: JsonValue }, working: ReadonlySet<string>): void {
   for (const one of raw["sessions"] as { [key: string]: JsonValue }[])
-    Object.assign(one, { tool: "pi", goal: { state: one["id"] === IDS.ares ? "blocked" : "paused", since: "2026-11-07T22:00:00.000Z", wait: null } });
+    Object.assign(one, { tool: "pi", ...(one["status"] === "unreachable" ? {} : { status: working.has(String(one["id"])) ? "working" : "idle" }),
+      goal: { state: one["id"] === IDS.ares ? "blocked" : "paused", since: "2026-11-07T22:00:00.000Z", wait: null } });
 }
 
-// hera as Resume all finds her: that fleet, a chat for each session that is asked for, and each message taken.
-async function stoppedFleet(b: Bench): Promise<void> {
+// hera as Resume all finds her: that fleet, as it stands at each read of it, a chat for each session that is asked for, and each message taken.
+async function stoppedFleet(b: Bench, working: ReadonlySet<string> = new Set()): Promise<void> {
   scriptFleet(b.f);
-  b.f.on("GET", "/v1/fleet", () => ({ status: 200, json: fleetBody("fleet-full", allStopped) }));
+  b.f.on("GET", "/v1/fleet", () => ({ status: 200, json: fleetBody("fleet-full", (raw) => allStopped(raw, working)) }));
   b.f.on("POST", CHATS, (request) => ({ status: 200, json: { chat_id: "chat:" + String(bodyOf(request)["session"]), created: true } }));
   for (const id of Object.values(IDS)) b.f.on("POST", messagesOf(id), accepted(H, "message", "chat:" + id));
   await b.session.fleet.show(THE_FLEET);
@@ -92,6 +93,38 @@ describe("one press for every goal (J266)", () => {
     expect(resumable(b)).toEqual([IDS.positron, IDS.andoria].sort());
   });
 
+  // He has answered the last questions of two sessions, and the summary comes: each is at work on his answer, its goal stopped still until hera resumes
+  // it at that turn's end (CC-234).
+  it("aSessionAtWorkOnTheAnswerHeHasJustGivenIsLeftOutUntilThatTurnHasEnded", async () => {
+    const b = await following(), working = new Set([IDS.ares, IDS.andoria]);
+    await b.session.changed(page([], { resynced: true }));
+    await stoppedFleet(b, working);
+    expect(resumable(b)).toEqual([IDS.positron]);
+    b.session.resumeAll();
+    await settle();
+    expect(b.f.requests.filter((request) => request.method === "POST" && request.path.endsWith("/messages")).map((request) => request.path)).toEqual([messagesOf(IDS.positron)]);
+    // Its turn over and its goal stopped still, a session is his to resume.
+    working.delete(IDS.ares);
+    await b.session.fleet.show(THE_FLEET);
+    await b.clock.advance(30_000);
+    await b.session.fleet.readDue(b.clock.now());
+    await settle();
+    expect(resumable(b)).toEqual([IDS.ares]);
+  });
+
+  // A chat's row is no question of his: its session is resumed like any other, and the row, which may be a reply that he has not read, stays.
+  it("aChatsRowKeepsItsSessionInAndStaysWhereItStands", async () => {
+    const b = await following(), chat = item("fleet-chat"), row = { ...chat, id: "chat:" + IDS.ares, chat: { ...chat.chat!, session_id: IDS.ares }, asker: { ...chat.asker, session_id: IDS.ares } };
+    await b.session.changed(page([row], { resynced: true }));
+    await stoppedFleet(b);
+    expect([displayed(b), resumable(b)]).toEqual([[row.id], [IDS.ares, IDS.positron, IDS.andoria].sort()]);
+    b.session.resumeAll();
+    expect(displayed(b)).toEqual([row.id]);
+    await settle();
+    expect(displayed(b)).toEqual([row.id]);
+    expect([IDS.ares, IDS.positron, IDS.andoria].map((id) => bodiesTo(b.f, messagesOf(id)).map((body) => body["park"]))).toEqual([[false], [true], [true]]);
+  });
+
   it("isOneMessageToEachAsItsOwnLinkSendsItAndASecondPressSendsNone", async () => {
     const b = await following();
     await b.session.changed(page([askedBy(sample(POLL), IDS.ares, { seq: 2_001 })], { resynced: true }));
@@ -125,6 +158,20 @@ describe("one press for every goal (J266)", () => {
     expect(resumable(b)).toEqual([IDS.positron]);
     b.session.flow.withholdPositronTitles();
     expect(b.session.flow.strip.get()?.text).toBe("Not sent \u00B7 Resume \u00B7 Positron item \u00B7 Chat with this session at its terminal for now.");
+  });
+
+  // The page was hidden while the press was on its way, and with it every title of the fleet's was let go (C1.6): the line names no session.
+  it("aFailureSaidOnceTheFleetIsForgottenNamesNoSession", async () => {
+    const b = await following();
+    await b.session.changed(page([], { resynced: true }));
+    await stoppedFleet(b);
+    const refused = gate(b.f, "POST", messagesOf(IDS.positron), { status: 422, json: refusal("chat_unavailable", "Chat with this session at its terminal for now.") });
+    b.session.resumeAll();
+    await settle();
+    b.session.setVisible(false);
+    refused.open();
+    await settle();
+    expect(b.session.flow.strip.get()?.text).toBe("Not sent \u00B7 Resume \u00B7 1 goal \u00B7 Chat with this session at its terminal for now.");
   });
 
   // With hera out of reach the whole press is one line, and not one a goal, each to be put away by an act of his.
