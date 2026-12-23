@@ -52,8 +52,10 @@ export function DirectContext({ direct, ask, step = false }: { direct: Direct; a
 // question. And a question that only his words answer has the box at once,
 // with no bar to go back to: no Cancel, and in its place, where the question
 // allows a skip, `Skip this question` (`onSkip`, given its click's count),
-// pressed where he skipped it and has come back to it (`skipped`). A
-// function of its props that calls no hook.
+// pressed where he skipped it and has come back to it (`skipped`). The field
+// takes his words while the screen's controls only wait their settle time,
+// as when such a question has just come: typing sends nothing. A function of
+// its props that calls no hook.
 export function DirectText({ text, limit, valid, busy, risk, step = false, skipped = false, onInput, onSend, onCancel, onSkip }: {
   text: string; limit: number; valid: boolean; busy: Busy; risk: string; step?: boolean; skipped?: boolean;
   onInput: (text: string) => void; onSend: () => void; onCancel?: () => void; onSkip?: (clicks: number) => void;
@@ -66,7 +68,7 @@ export function DirectText({ text, limit, valid, busy, risk, step = false, skipp
   };
   return <section class="item-context direct-questions" data-testid="direct-text" data-alone={onCancel === undefined ? "true" : undefined}>
     <label class="direct-field">{L.answer}
-      <textarea value={text} rows={4} autoComplete="off" spellcheck={false} disabled={busy !== false} enterkeyhint="send" onKeyDown={keyed}
+      <textarea value={text} rows={4} autoComplete="off" spellcheck={false} disabled={busy === true} enterkeyhint="send" onKeyDown={keyed}
         onInput={event => onInput(event.currentTarget.value.replace(/\r\n?/g, "\n"))} />
       <small>{L.count(text, limit)}</small>
     </label>

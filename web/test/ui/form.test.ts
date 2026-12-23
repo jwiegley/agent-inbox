@@ -279,6 +279,13 @@ describe("a question of a series of Pi's question bridge", () => {
     expect(told).toEqual(["skip 1"]);
     expect(buttons(box({}))).toEqual([["send-direct", L.direct.send]]);
     expect(byTestId(box({ onSkip: () => undefined, busy: true }), "skip-answer").props.disabled).toBe(true);
+    // It comes with its question, whose controls wait their settle time: the field takes his words, and R and a tap, meanwhile, since typing sends
+    // nothing, and its buttons and Return wait. While a write is under way the field takes none.
+    const settling = box({ onSkip: () => undefined, busy: "settling" }), area = (of: ReturnType<typeof expand>) => all(of, (el) => el.tag === "textarea")[0]!;
+    expect([area(settling).props.disabled, byTestId(settling, "skip-answer").props.disabled, byTestId(settling, "send-direct").props.disabled]).toEqual([false, true, true]);
+    told.length = 0;
+    (area(settling).props.onKeyDown as (event: unknown) => void)({ key: "Enter", shiftKey: false, metaKey: false, ctrlKey: false, altKey: false, repeat: false, isComposing: false, preventDefault: () => undefined });
+    expect([told, area(box({ busy: true })).props.disabled]).toEqual([[], true]);
   });
 
   it("theNotesEditorOffersNoSkipOfItsOwnAndSaysNextWhereItOnlyKeeps", () => {
