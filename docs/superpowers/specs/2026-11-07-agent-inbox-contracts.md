@@ -1298,32 +1298,38 @@ A Topic's `steward` is one of the snapshot's Conductors: of the stewards that `c
      "positron": false, "role": null, "conductor": null,
      "status": "needs_you", "reason": {"code": "waiting_on_you", "text": "1 waiting on you"},
      "as_of": "2026-11-12T22:20:01.000Z", "last_activity_at": "2026-11-12T22:08:10.000Z",
-     "open_items": ["qna:2b3b5c56de32"], "chat_id": null, "goal": null},
+     "open_items": ["qna:2b3b5c56de32"], "chat_id": null, "goal": null,
+     "flagged_at": null},
     {"id": "9b8a7c6d-1794005000", "host": "hera", "title": "positron-eval-harness", "tool": "claude", "group": "Positron",
      "positron": true, "role": null, "conductor": null,
      "status": "working", "reason": {"code": "turn_running", "text": "turn running"},
      "as_of": "2026-11-12T22:20:01.000Z", "last_activity_at": "2026-11-12T22:19:58.000Z",
-     "open_items": [], "chat_id": null, "goal": null},
+     "open_items": [], "chat_id": null, "goal": null,
+     "flagged_at": null},
     {"id": "3c4d5e6f-1794001200", "host": "hera", "title": "conductor-director", "tool": "codex", "group": "conductor",
      "positron": false, "role": "director", "conductor": "director",
      "status": "idle", "reason": {"code": "at_prompt", "text": "at its prompt"},
      "as_of": "2026-11-12T22:20:01.000Z", "last_activity_at": "2026-11-12T22:19:24.000Z",
-     "open_items": [], "chat_id": "chat:3c4d5e6f-1794001200", "goal": null},
+     "open_items": [], "chat_id": "chat:3c4d5e6f-1794001200", "goal": null,
+     "flagged_at": null},
     {"id": "5e6f7a8b-1794003600", "host": "hera", "title": "conductor-nix-steward", "tool": "claude", "group": "conductor",
      "positron": false, "role": "steward", "conductor": "nix-steward",
      "status": "needs_you", "reason": {"code": "waiting_on_you", "text": "1 waiting on you"},
      "as_of": "2026-11-12T22:20:01.000Z", "last_activity_at": "2026-11-12T22:11:02.000Z",
-     "open_items": ["stq:nix-steward:nix-4"], "chat_id": "chat:5e6f7a8b-1794003600", "goal": null},
+     "open_items": ["stq:nix-steward:nix-4"], "chat_id": "chat:5e6f7a8b-1794003600", "goal": null,
+     "flagged_at": null},
     {"id": "7f6e5d4c-1794002400", "host": "andoria-08", "title": "ledger-semantics", "tool": "claude", "group": "my-sessions",
      "positron": false, "role": null, "conductor": null,
      "status": "working", "reason": {"code": "background_workflow", "text": "background workflow running"},
      "as_of": "2026-11-12T22:19:12.000Z", "last_activity_at": "2026-11-12T22:19:01.000Z",
-     "open_items": [], "chat_id": null, "goal": null},
+     "open_items": [], "chat_id": null, "goal": null,
+     "flagged_at": null},
     {"id": "1a2b3c4d-1794000600", "host": "clio", "title": "pi-translate", "tool": "pi", "group": "my-sessions",
      "positron": false, "role": null, "conductor": null,
      "status": "unreachable", "reason": {"code": "host_unreachable", "text": "clio unreachable since 12:14"},
      "as_of": "2026-11-12T20:13:02.000Z", "last_activity_at": "2026-11-12T20:05:40.000Z",
-     "open_items": [], "chat_id": null, "goal": null}
+     "open_items": [], "chat_id": null, "goal": null,
+     "flagged_at": null}
   ],
   "conductors": [
     {"name": "director", "role": "director", "session_id": "3c4d5e6f-1794001200", "title": "conductor-director",
@@ -1354,7 +1360,8 @@ The detail of the session that waits on John, as `GET /v1/sessions/0a1b2c3d-1794
               "positron": false, "role": null, "conductor": null,
               "status": "needs_you", "reason": {"code": "waiting_on_you", "text": "1 waiting on you"},
               "as_of": "2026-11-12T22:20:11.000Z", "last_activity_at": "2026-11-12T22:08:10.000Z",
-              "open_items": ["qna:2b3b5c56de32"], "chat_id": null, "goal": null},
+              "open_items": ["qna:2b3b5c56de32"], "chat_id": null, "goal": null,
+              "flagged_at": null},
   "said": "I compared the two migration files. File (1) only renames columns; file (2) also rewrites the archive index.",
   "said_at": "2026-11-12T22:08:09.000Z",
   "doing": null,
@@ -4055,6 +4062,7 @@ A tap on the line opens the health view, which shows the whole snapshot.
 | `secret_text` | 422 | `Not sent: the answer looks like it holds a secret; type it at the terminal` |
 | `unseen_text` | 422 | `Not sent: the answer holds characters that cannot be shown; type it again` |
 | `use_done` | 422 | `A chat leaves with Done for now.` |
+| `not_flaggable` | 422 | `Only a session's own items can be flagged.` |
 | `notices_only` | 422 | `Only notices can be marked read together.` |
 | `chat_unavailable` | 422 | `Chat with this session at its terminal for now.` |
 | `resend_needs_pane` | 422 | `Not sent: the session is no longer listed.` (Send again to a session that the catalog no longer lists, C3.4) |

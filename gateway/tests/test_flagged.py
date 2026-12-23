@@ -193,3 +193,104 @@ def test_the_gateways_own_goal_resume_is_dropped_at_the_flag_and_none_is_judged_
     flags.unflag(ctx, ARES, ctx.clock.now())
     goalresume.due(ctx, {}, {}, ctx.clock.now())
     assert not goalresume.on_its_way(ctx.db, ARES)                       # judged again once the flag is gone
+
+
+# The two calls.
+
+def call(ctx, method, path, body=None):
+    """A signed call of the phone's (`ha_ctx`'s iPhone): `(status, body)`."""
+    from agent_inbox.api.app import build_app
+    from tests.helpers import client_for, signed
+
+    async def go():
+        async with client_for(build_app(ctx)) as client:
+            got = await signed(client, method, path, body=b"" if body is None else json.dumps(body).encode(),
+                               keyid=ctx.cfg.ha.iphone + ".sig", scalar=1, created=int(ctx.clock.now()))
+            return got.status, await got.json()
+    return run(go())
+
+
+def due(ctx, seconds=4):
+    ctx.clock.advance(seconds)
+    run(ctx.holds.tick(ctx.clock.now()))
+
+
+def pressed(ctx, item, hold_ms=3000, at=None):
+    from agent_inbox.clock import ts
+    return call(ctx, "POST", f"/v1/items/{item['id']}/flag",
+                {"given_at": ts(ctx.clock.now() if at is None else at), "hold_ms": hold_ms})
+
+
+def test_the_held_flag_holds_its_item_and_flags_the_session_from_the_press_as_it_falls_due(tmp_path):
+    from agent_inbox.clock import ts
+    ctx, _ = ha_ctx(tmp_path)
+    item, other = poll(ctx), theirs(ctx)
+    given = ctx.clock.now() - 2
+    status, body = pressed(ctx, item, at=given)
+    assert status == 202 and (body["op"], body["target"]) == ("flag", item["id"]) and body["hold_id"]
+    held = get_item(ctx.db, item["id"])
+    assert (held["state"], held["stream"]) == ("held", None) and session_flags(ctx.db) == {}
+    due(ctx)
+    back = get_item(ctx.db, item["id"])
+    assert (back["state"], back["stream"], back["reason"], back["asker"]["flagged"]) == (
+        "open", "blocking", None, True)                                   # as it was, and the session's flag on it
+    assert flags.flagged_at(ctx.db, ARES) == given and session_flags(ctx.db)[ARES]["by"] == ctx.cfg.ha.iphone
+    assert "flagged" not in get_item(ctx.db, other["id"])["asker"]
+    fleet = {row["id"]: row for row in ctx.fleet.refresh(ctx.clock.now())["sessions"]}
+    assert fleet[ARES]["flagged_at"] == ts(given)
+    assert all(row["flagged_at"] is None for session, row in fleet.items() if session != ARES)
+
+
+def test_its_undo_gives_the_item_back_and_flags_nothing(tmp_path):
+    ctx, _ = ha_ctx(tmp_path)
+    item = poll(ctx, state="uncertain")
+    status, body = pressed(ctx, item)
+    assert call(ctx, "DELETE", f"/v1/holds/{body['hold_id']}")[0] == 200
+    due(ctx)
+    back = get_item(ctx.db, item["id"])
+    assert (back["state"], back["stream"]) == ("uncertain", "blocking") and session_flags(ctx.db) == {}
+
+
+def test_a_flag_from_an_item_that_left_flags_its_session_and_leaves_the_item_as_it_is(tmp_path):
+    ctx, _ = ha_ctx(tmp_path)
+    item = poll(ctx)
+    with txn(ctx.db):
+        gone = put_item(ctx.db, {**item, "state": "marked_read", "stream": None}, ctx.clock.now(), ctx.tag_key)
+    assert pressed(ctx, gone)[0] == 202
+    due(ctx)
+    assert get_item(ctx.db, item["id"])["state"] == "marked_read" and ARES in session_flags(ctx.db)
+
+
+def test_a_flag_is_refused_where_there_is_no_session_of_his_to_flag(tmp_path):
+    ctx, _ = ha_ctx(tmp_path)
+    mine = poll(ctx)
+    steward = poll(ctx, item_id="qna:00000000000c", asker={**mine["asker"], "steward": "nix-steward"})
+    nameless = poll(ctx, item_id="qna:00000000000d", asker={**mine["asker"], "session_id": None})
+    assert pressed(ctx, steward)[1]["error"]["code"] == "not_flaggable"
+    assert pressed(ctx, nameless)[1]["error"]["code"] == "not_flaggable"
+    assert call(ctx, "POST", "/v1/items/qna:00000000000e/flag", {"given_at": "2026-11-07T22:20:00.000Z",
+                                                                 "hold_ms": 0})[0] == 404
+    bad = call(ctx, "POST", f"/v1/items/{mine['id']}/flag", {"given_at": "now", "hold_ms": 0})
+    assert bad[1]["error"]["code"] == "malformed" and len(session_flags(ctx.db)) == 0
+    assert pressed(ctx, mine)[0] == 202
+    assert pressed(ctx, mine)[1]["error"]["code"] == "already_answered"   # held by the first
+
+
+def test_the_sessions_own_toggle_sets_and_takes_off_its_flag_with_no_hold(tmp_path):
+    from agent_inbox.clock import ts
+    from tests.helpers import NIX
+    ctx, _ = ha_ctx(tmp_path)
+    item = poll(ctx)
+    status, body = call(ctx, "POST", f"/v1/sessions/{ARES}/flag", {"flagged": True})
+    assert (status, body) == (200, {"session_id": ARES, "flagged_at": ts(ctx.clock.now())})
+    assert get_item(ctx.db, item["id"])["asker"]["flagged"] is True
+    assert call(ctx, "POST", f"/v1/sessions/{ARES}/flag", {"flagged": False}) == (
+        200, {"session_id": ARES, "flagged_at": None})
+    assert "flagged" not in get_item(ctx.db, item["id"])["asker"]
+    assert call(ctx, "POST", f"/v1/sessions/{NIX}/flag", {"flagged": True})[1]["error"]["code"] == "not_flaggable"
+    assert call(ctx, "POST", f"/v1/sessions/{OTHER}/flag", {"flagged": True})[1]["error"]["code"] == \
+        "session_not_listed"
+    assert call(ctx, "POST", f"/v1/sessions/{OTHER}/flag", {"flagged": False})[0] == 200   # off always goes through
+    assert call(ctx, "POST", f"/v1/sessions/{ARES}/flag", {"flagged": "yes"})[1]["error"]["code"] == "malformed"
+    ops = [row["op"] for row in ctx.db.execute("SELECT op FROM audit WHERE op = 'session-flag'")]
+    assert len(ops) >= 3

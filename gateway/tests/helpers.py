@@ -124,7 +124,8 @@ def client_for(app: web.Application) -> TestClient:
 # they include a chat opened with no hold, by its session and from an item. Chat on an
 # item is one of them only in its unheld form: its held form names a `message_id` and no `write_id` (C3.3).
 _NAMES_A_WRITE = {
-    "POST": re.compile(r"/v1/(?:items/read|items/[^/]+/(?:more|drop|read|chat)|chats|chats/[^/]+/done|"
+    "POST": re.compile(r"/v1/(?:items/read|items/[^/]+/(?:more|drop|read|chat|flag)|sessions/[^/]+/flag|chats|"
+                       r"chats/[^/]+/done|"
                        r"stewards/[^/]+/digest|decisions/[^/]+/[^/]+/undo|router/approve|push/test|"
                        r"settings/auto-approve(?:-protected)?)"),
     "PUT": re.compile(r"/v1/push/subscription"),
