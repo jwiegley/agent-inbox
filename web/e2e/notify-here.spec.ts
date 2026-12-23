@@ -32,9 +32,9 @@
 // (src/core/net/listen.ts), and its line reads hidden throughout.
 //
 // The file allows the worker: a notification is raised through the page's
-// registration. What it types and leaves, in a project: nine operations,
-// `> Keep` six times in dev-prose's pane and three times in dev-positron's,
-// each the answer to a poll that a test declared; six devices paired, each
+// registration. What it types and leaves, in a project: eleven operations,
+// `> Keep` seven times in dev-prose's pane and four times in dev-positron's,
+// each the answer to a poll that a test declared; seven devices paired, each
 // revoked with its profile; no declared question standing, and no
 // subscription of web push, the last case having turned its own off.
 //
@@ -53,16 +53,23 @@
 // of its hiding. The browser's push is the stub's of push.spec.ts
 // (support/push.ts), which subscribes at the fleet's fake push service (the
 // file's last case).
+//
+// And, since John's J272 of 2026-12-23 (CC-249), that nothing of a session he
+// has flagged raises one ("I won't get notifications about them"): a case of
+// its own, before the one of web push.
 import type { Page } from "@playwright/test";
 import { expect, LIVE_WAIT_MS, paced, pairIn, test } from "./fixtures";
 import { answered, declaredPoll, keepRecorded, openSettings, PROSE, takeSettingsReports, toTheStream } from "./support/appPage";
+import { proseAsItBegan } from "./support/began";
+import { openChat } from "./support/chat";
 import { readEnv } from "./support/env";
 import { declare, scan, typedIn, typedOnce } from "./support/fleet";
+import { openFleet, openSession } from "./support/fleetPage";
 import { uniqueName } from "./support/gateway";
 import { lookAway, notificationsOf, press } from "./support/notifyHere";
 import { stubPush } from "./support/push";
 import type { Notifications, RaisedCard } from "./support/notifyHere";
-import { answerPath, dump, kept, LIST_SETTLE_MS, live, member, open, openStream, option, RECORDED_WAIT_MS, ROW_WAIT_MS, rowButton, rowOf, SECOND_WORD_MS, setVisibility,
+import { answerPath, dump, kept, LIST_SETTLE_MS, live, member, open, openStream, option, RECORDED_WAIT_MS, ROW_WAIT_MS, rowButton, rowOf, SECOND_WORD_MS, setVisibility, SETTLE_MS,
   waitedOut, watch, WRITE_WAIT_MS } from "./support/page";
 import { untilControlled } from "./support/worker";
 
@@ -571,6 +578,78 @@ test("aHiddenPagesTitleAndIconCountTheRowsThatComeAndGoBeforeItIsShown", async (
 // card being hera's to send. The line under the choice says that an open tab stays connected for it.
 const ALWAYS_SAYS = "hera sends them through this browser's push service (Mozilla's for Firefox, Apple's for Safari, Google's for Chrome), "
   + "encrypted to this browser, even with no Inbox tab open. An Inbox tab that is open stays connected to hera in the background, to keep its count current.";
+
+// John's J272 of 2026-12-23 (CC-249): "If any further notifications or messages come through for that one, they won't show up. I won't get
+// notifications about them, and they won't show up in the inbox." He flags dev-prose on its chat's screen and looks away. What the session asks then
+// comes to the page and is no row and no notification, while another session's question, asked after it, raises its one. The flag taken off, on
+// another page of the browser, the question that came under it is a row, and is told as any that comes. Both are answered, so that no declared
+// question is left standing.
+test("aFlaggedSessionRaisesNothingWhileAnotherDoesAndIsNewsAgainOnceItsFlagGoes", async ({ fresh, guard, browserName }) => {
+  test.setTimeout(420_000);
+  const { page, notes } = await paired(fresh, "flagged");
+  await turnedOn(page);
+  await proseAsItBegan(page);
+  expect(await notes.cards(page), "the notifications once the list is drawn").toEqual([]);
+  // The flag taken off by the toggle of the session's own screen, on a page of its own.
+  const unflag = async (): Promise<void> => {
+    const second = await fresh.newPage();
+    try {
+      await openFleet(second);
+      await openSession(second, PROSE);
+      const toggle = second.getByTestId("detail-flag");
+      await expect(toggle).toHaveText("Unflag");
+      await toggle.click();
+      await expect(toggle).toHaveText("Flag", { timeout: WRITE_WAIT_MS });
+    } finally {
+      await second.close();
+    }
+  };
+  let flagged = false;
+  try {
+    await openChat(page, PROSE);
+    await waitedOut(page, SETTLE_MS);
+    await page.getByTestId("chat-flag").click();
+    flagged = true;
+    await expect(page.getByTestId("strip-line")).toHaveText("Flagged \u00B7 " + PROSE);
+    await expect(page.getByTestId("strip-undo"), "the hold is over").toHaveCount(0, { timeout: WRITE_WAIT_MS });
+    await toTheStream(page);
+    await live(page);
+    await lookAway(page, true);
+
+    const typed = typedIn(PROSE), typedPositron = typedIn("dev-positron");
+    const ask = "Does a question of a flagged session stay quiet?", under = declaredPoll(ask);
+    await expect.poll(async () => (await dump(page)).includes(ask), { message: "the page has what the session asked under the flag", timeout: ROW_WAIT_MS }).toBe(true);
+    const positron = "ask:" + declare("dev-positron", ["--ask", "Is another session's question told meanwhile?", ...KEEP_OR_NOT]);
+    scan();
+    const [other] = await standing(notes, page, 1);
+    if (other === undefined) throw new Error("no notification stands");
+    expect([other.title, other.body], "the one that stands is the other session's").toEqual([FIXED_TITLE, POSITRON_ITEM]);
+    await expect(rowOf(page, positron)).toBeVisible({ timeout: ROW_WAIT_MS });
+    await page.waitForTimeout(SECOND_WORD_MS);
+    expect(await notes.cards(page), "the notifications once hera has said both questions twice").toEqual([other]);
+    await expect(rowOf(page, under)).toHaveCount(0);
+
+    await unflag();
+    flagged = false;
+    const told = (await standing(notes, page, 2)).find((one) => one.tag !== other.tag);
+    expect([told?.title, told?.body], "what came under the flag is told once the flag has gone").toEqual([PROSE, ask]);
+    await expect(rowOf(page, under)).toBeVisible({ timeout: ROW_WAIT_MS });
+
+    // He is back, and answers both: neither notification stands.
+    await lookAway(page, false);
+    await answered(page, under, typed);
+    await toTheStream(page);
+    await live(page);
+    await open(page, rowOf(page, positron));
+    await option(page, "A").click();
+    await typedOnce("dev-positron", typedPositron, KEPT);
+    expect(await standing(notes, page, 0), "the notifications once both are answered").toEqual([]);
+  } finally {
+    if (flagged) await unflag();
+  }
+  await takeSettingsReports(guard, browserName, 1);
+});
+
 
 test("aHiddenPageUnderWebPushCountsTheRowThatComesAndRaisesNothingOfItsOwn", async ({ fresh, guard, browserName }) => {
   test.setTimeout(420_000);

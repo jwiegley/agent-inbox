@@ -22,6 +22,7 @@
 // (routes.ts, endpoints.ts).
 import { paneSession } from "../item/canAct";
 import * as L from "../lines";
+import type { LocalState } from "../stream/local";
 import type { Conductor, FleetSession } from "../wire/fleet";
 import type { Item } from "../wire/item";
 import { parseWireTime } from "../wire/time";
@@ -491,6 +492,12 @@ export type ChatTarget = FleetKeyTarget & { chatSession: string };
 export function footLine(fleet: FleetModel, what: FleetShown): string | null {
   if ((what.type !== "session" && what.type !== "steward") || keyTargetOf(fleet, what) !== null) return null;
   return fleet.state.get().snapshot === null ? L.notListedYet : L.listedNoLonger;
+}
+
+// Whether the bar of the session's own screen has the flag's toggle (J272), which sets the flag and takes it off: hera has the flag (`flags`), the
+// fleet lists the session, and it is no conductor's and no steward's, whose flag she refuses (C8.31's `not_flaggable`).
+export function hasFlagToggle(session: FleetSession | null, local: LocalState): boolean {
+  return local.flags === true && session !== null && session.role === null && session.conductor === null;
 }
 
 // What C and P open for the detail `what`: a session's chat and its pane, on

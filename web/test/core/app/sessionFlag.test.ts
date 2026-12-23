@@ -11,6 +11,7 @@
 // the stream again with their stamp. No row of the session may stand in any
 // drawing between them.
 import { describe, expect, it } from "vitest";
+import { ItemCopies } from "../../../src/core/item/copies";
 import { streamScreen } from "../../../src/core/stream/screen";
 import { StableStream } from "../../../src/core/stream/stable";
 import type { Item } from "../../../src/core/wire/item";
@@ -57,9 +58,11 @@ describe("Flag on an item of a session (J272)", () => {
     const b = await following();
     const call = gate(b.f, "POST", FLAG, accepted(H, "flag", POLL)), rest = others(b), listed = rest.length + 2;
     expect([own(b), numbers(b)]).toEqual([[POLL, CHAT], [listed, COUNTS.unread + 1]]);
-    const going = flag(b);
+    const at = b.session.stream.view.get().generation, going = flag(b);
     // Before hera has answered anything, and in the very turn of the press.
     expect([own(b), others(b), numbers(b)]).toEqual([[], rest, [listed - 2, COUNTS.unread - 1]]);
+    // It is his own press that took them, and nothing of them was resolved elsewhere, which is what cancels a swipe on a row.
+    expect([...b.session.stream.departedSince(at)]).toEqual([]);
     expect(b.session.flow.strip.get()).toEqual({ text: LINE, undoable: true, tone: "neutral", target: POLL, untilMs: null, holdId: null });
     call.open();
     expect(await going).toEqual({ type: "held", holdId: H });
@@ -115,6 +118,36 @@ describe("Flag on an item of a session (J272)", () => {
     expect([sending(b), others(b)]).toEqual([[], rest]);
     await comes(frame(stamped({ ...late(0), id: "qna:00000000b0b0" }, 1_207)));
     expect(seen.at(-1)).toEqual([]);
+  });
+
+  // hera announces the hold's end before the flag is written: until she has given the pressed item back, what the session asks is not stamped yet.
+  it("aSessionOfOneItemIsKeptOutUntilHeraHasGivenThatItemBack", async () => {
+    const b = await following();
+    await b.session.changed(frame({ ...chat(1_150), rev: 9, stream: null, state: "resolved_elsewhere" }));
+    b.f.on("POST", FLAG, accepted(H, "flag", POLL));
+    await flag(b);
+    await b.session.changed(frame(held(poll(), 1_201)));
+    const seen: unknown[] = [];
+    for (const part of [{ holds: [hold(H, "flag", POLL, "applied")] }, frame(late(1_202)), frame(stamped(late(0), 1_203)), frame(stamped(poll(), 1_204))]) {
+      await b.session.changed(change(part));
+      seen.push([own(b), sending(b)]);
+    }
+    expect(seen).toEqual([[[], [POLL]], [[], [POLL]], [[], [POLL]], [[], []]]);
+  });
+
+  // An answer of his to the item is on its way: hera refuses the flag as she refuses a Mark read there, and the session is kept out no longer.
+  it("aFlagRefusedForAnAnswerOnItsWayLeavesNothingOfTheSessionHidden", async () => {
+    const b = await following(), WHY = "Already answered.";
+    await b.session.changed(frame({ ...chat(1_150), rev: 9, stream: null, state: "resolved_elsewhere" }));
+    b.f.on("POST", "/v1/items/" + POLL + "/answer", accepted("6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5c", "answer", POLL));
+    await b.session.flow.answer(new ItemCopies().show(poll()), "1", null, "swipe");
+    expect(sending(b)).toEqual([POLL]);
+    const call = gate(b.f, "POST", FLAG, refuses(409, "already_answered", WHY)), going = flag(b);
+    await b.session.changed(frame(late(1_201)));
+    expect(own(b), "while the flag is on its way").toEqual([]);
+    call.open();
+    expect(await going).toEqual({ type: "refused", line: WHY });
+    expect([own(b), sending(b)]).toEqual([[LATE], [POLL]]);
   });
 
   it("theNumbersStandAsHisPressLeftThemUntilHersFollow", async () => {
@@ -216,7 +249,11 @@ describe("Flag on an item of a session (J272)", () => {
     await b.session.changed(frame(stamped(poll(), 1_201)));
     expect([b.session.local.get().flags, own(b), numbers(b)]).toEqual([true, [CHAT], [others(b).length + 1, COUNTS.unread + 1]]);
     await b.session.changed(change({ health: HEALTH }));
-    expect([b.session.local.get().flags, own(b)]).toEqual([undefined, [POLL, CHAT]]);
+    expect([b.session.local.get().flags, own(b), numbers(b)]).toEqual([undefined, [POLL, CHAT], [others(b).length + 2, COUNTS.unread + 1]]);
+    // Such a hera counts the item as any other, and so does the page: his Mark read there takes it out of the number at the press.
+    b.f.on("POST", "/v1/items/" + POLL + "/read", accepted(H, "read", POLL));
+    await b.session.flow.write({ type: "read" }, new ItemCopies().show(stamped(poll(), 1_201)));
+    expect([own(b), b.session.counts?.unread]).toEqual([[CHAT], COUNTS.unread]);
     await b.session.changed(change({ health: { ...HEALTH, session_flags: true } }));
     expect([b.session.local.get().flags, own(b)]).toEqual([true, [CHAT]]);
   });
@@ -286,6 +323,19 @@ describe("the page's own notifications of a flagged session (J272)", () => {
     await b.session.changed(frame({ ...poll(1_402), rev: 10 }));
     await settle();
     expect(raised()).toEqual(["here:show " + late(0).tag, "here:show " + poll().tag]);
+  });
+
+  // What he knew of and closed under the flag, answered at its terminal, is asked again once the flag has gone: that is news.
+  it("whatClosedUnderTheFlagAndIsAskedAgainIsNews", async () => {
+    const { b, raised } = await notifying();
+    await b.session.changed(frame(stamped(poll(), 1_201), stamped(chat(), 1_202)));
+    await b.session.changed(frame({ ...poll(1_203), rev: 9, stream: null, state: "resolved_elsewhere" }));
+    await b.session.changed(frame(back(chat(), 1_301)));
+    await settle();
+    expect(raised()).toEqual([]);
+    await b.session.changed(frame({ ...poll(1_302), rev: 10 }));
+    await settle();
+    expect(raised()).toEqual(["here:show " + poll().tag]);
   });
 
   it("takesTheCardOfAFlaggedItemAwayWhoeverRaisedIt", async () => {
