@@ -74,9 +74,9 @@ from agent_inbox.readers import goalstate, pinative
 from agent_inbox.readers.catalog import Session
 from agent_inbox.readers.scanstate import HERA
 from agent_inbox.receipts import GATEWAY_DEVICE
-from agent_inbox.shape import escapes
+from agent_inbox.shape import escapes, goalask, goaldraft, selectdialog, suggestedask, wardenhold
 from agent_inbox.shape.fleet import halted
-from agent_inbox.store import get_item, meta_get, meta_set, put_item, txn
+from agent_inbox.store import IN_FLIGHT_STATES, get_item, meta_get, meta_set, put_item, txn
 from agent_inbox.suggested import RESUMABLE, RESUME, SEND_OP
 from agent_inbox.vocab import REASONS, RESUME_NOT_DONE, line
 
@@ -101,21 +101,54 @@ def goal_of(ctx: Context, session: Session, reading: pinative.Reading) -> object
     return goalstate.kept(kept_goals(ctx).get(session.id), reading.told)
 
 
+def stopped(ctx: Context, session: Session, reading: pinative.Reading) -> goalstate.Goal | None:
+    """The goal of `session` where an answer that goes now is to be followed: paused or blocked by `reading`, its record
+    read now, with no draft or tweak of a goal open, whose revision a `/goal-resume` would throw away. None else."""
+    goal, kept = goal_of(ctx, session, reading), getattr(ctx.pinative, "drafting", None)
+    drafting = reading.drafting if reading.drafting is not None or kept is None else kept(session.id)
+    return goal if session.tool == "pi" and getattr(goal, "state", None) in RESUMABLE and not drafting else None
+
+
+def seen(ctx: Context, session: Session, reading: pinative.Reading) -> dict | None:
+    """What `answered` is told of a call's answer that goes now, `reading` its first read of the record: the goal's
+    state and since when, its newest continuation event, the user's newest message and the time, as plain JSON, which
+    the question bridge's executor keeps for a late proof; None where nothing is to follow the answer (`stopped`)."""
+    goal = stopped(ctx, session, reading)
+    return None if goal is None else {"state": goal.state, "since": goal.since, "event": reading.event,
+                                      "wrote": reading.said_id, "at": ctx.clock.now()}
+
+
+def answered(ctx: Context, item: dict, session: Session, was: dict | None) -> None:
+    """An answer to a call of the session's own, his or Auto-approve's, had its effect (`executors.native._write`): the
+    entry for the end of the call's turn, `was` what the record said as the answer went (`seen`). Nothing after an
+    answer to a draft or a questionnaire of pi-goal-x's own, nor after one whose executor keeps its own entry, or none
+    (`executors.wardensteer`, `executors.suggestedsend`)."""
+    owner = ((item.get("direct") or {}).get("spec") or {}).get("owner")
+    if was is None or owner in ("propose_goal_draft", "goal_questionnaire") or goaldraft.is_goal(item) \
+            or goalask.is_quest(item) or wardenhold.is_hold(item) or suggestedask.is_suggested(item) \
+            or (selectdialog.is_select(item) and item["risk"]["rule"] == selectdialog.GOAL_RULE):
+        return
+    keep(ctx, item["id"], session, "", goalstate.Goal(was["state"], was["since"]), was["event"], was["at"])
+    for entry in _kept(ctx.db):
+        if (entry["session"], entry["item"], entry["at"]) == (session.id, item["id"], was["at"]):
+            _changed(ctx.db, entry, wrote=was["wrote"])
+
+
 def delivered(said: str | None, text: str) -> bool:
     """Whether `said`, a message of the user's in the record, is `text` as delivered: it begins with it, both
     stripped (Pi trims the outer spaces of a line, and pi-dynamic-workflows adds to one that names a workflow)."""
     return said is not None and said.strip().startswith(text.strip())
 
 
-def keep(ctx: Context, item_id: str, session: Session, after: str, goal: object, event: str | None,
-         now: float, *, known: bool = False) -> None:
+def keep(ctx: Context, item_id: str | None, session: Session, after: str, goal: object, event: str | None,
+         now: float, *, known: bool = False, message: tuple[str, str, str] | None = None) -> None:
     """The entry of a Pi session whose goal `goal` was paused or blocked, its newest continuation event `event`, when
     `after` was typed for the item `item_id`, in place of any of the session's (the module's "Kept"); nothing for any
-    other. `known`: the record has shown `after` already."""
+    other. `known`: the record has shown `after` already. `message` is that of a press of his own (`typed`)."""
     if session.tool == "pi" and getattr(goal, "state", None) in RESUMABLE:
         _put(ctx.db, session.id, {"item": item_id, "session": session.id, "host": session.host, "after": after,
                                   "at": now, "tries": 0, "typed_at": None, "seen": now if known else None,
-                                  "event": event, "goal": goal.since})
+                                  "event": event, "goal": goal.since, "message": message})
 
 
 def shown(ctx: Context, item_id: str, session: Session, now: float) -> None:
@@ -187,6 +220,14 @@ def _changed(db, entry: dict, **changes: object) -> None:
                     for one in _kept(db) if changes or not _same(one, entry)])
 
 
+def _polled(db, session_id: str) -> bool:
+    """Whether a poll that the session declared (`agent_inbox.declared`) stands, or has his answer on its way: a
+    question of which its record says nothing."""
+    return db.execute("SELECT 1 FROM items WHERE session_id = ? AND id >= 'ask:' AND id < 'ask;' AND (stream IS NOT NULL "
+                      "OR state IN (SELECT value FROM json_each(?))) LIMIT 1",
+                      (session_id, json.dumps(IN_FLIGHT_STATES))).fetchone() is not None
+
+
 def _away(ctx: Context, host: str | None) -> bool:
     """Whether `host`'s listing says nothing of a session that it lacks: none was got yet, or the last failed."""
     state = ctx.catalog.hosts().get(host)
@@ -206,25 +247,28 @@ def judged(entry: dict, session: Session, read: tuple[pinative.Reading | None, f
         return GOES
     if "since" in entry and (goal.since or 0.0) > (entry["goal"] or entry["at"]):
         return GOES  # it went on, before the reader's tail, and was stopped anew
+    if "wrote" in entry and reading.said_id not in (None, entry["wrote"]):
+        return GOES  # an answer to a call has no words to wait for: he wrote something since, a tweak of the goal, say
     if "since" in entry:  # his own
         if reading.event not in (None, entry["since"]) or reading.said_id not in (None, entry["said"]):
             return GOES  # proved, or he wrote something else
-        # (a box of the session's own is a call with no result, under which no turn is over)
-        over = reading.ended if reading.ended is not None else reading.stopped
         after = True
     else:
-        after, seen, over = delivered(reading.said, entry["after"]), entry.get("seen"), reading.ended
+        after, seen = not entry["after"] or delivered(reading.said, entry["after"]), entry.get("seen")
         if seen is not None and at < seen:
             return WAITS  # read before the reply was
         if reading.event not in (None, entry["event"]):
             return GOES  # it went on since, and was stopped anew
-        if seen is not None and (reading.aborted or (reading.said is not None and not after)):
+        broken = reading.aborted and (seen is not None or (reading.stopped or 0.0) > entry["at"])
+        if broken or (seen is not None and reading.said is not None and not after):
             return GOES  # he broke the turn off, or wrote something else
         after = after or (reading.said is None and seen is not None)
         # (a turn that ends by asking for the very command that is to go holds nothing back; CC-244)
         asks = reading.state != "none" and getattr(reading.asked, "replies", None) != (RESUME,)
         if asks or (reading.said is None and not after):
             return WAITS
+    # Any end will do for one of his own; a box of the session's own is a call with no result, under which none is
+    over = reading.stopped if reading.ended is None and entry["item"] is None else reading.ended
     if reading.opening is not None or reading.waiting or over is None or now - over < SETTLE_S:
         return WAITS
     return None if after else GOES
@@ -239,7 +283,7 @@ def due(ctx: Context, native: dict, sessions: dict, now: float) -> list[asyncio.
         if session_id in _TASKS:
             continue
         session, (reading, at) = sessions.get(session_id), native.get(session_id, (None, 0.0))
-        if "after" in entry and entry.get("seen") is None and reading is not None and at >= entry["at"] \
+        if entry.get("after") and entry.get("seen") is None and reading is not None and at >= entry["at"] \
                 and delivered(reading.said, entry["after"]):
             _changed(ctx.db, entry, seen=at)
             entry = {**entry, "seen": at}
@@ -248,8 +292,10 @@ def due(ctx: Context, native: dict, sessions: dict, now: float) -> list[asyncio.
             why = WAITS if _away(ctx, entry["host"]) else GOES
         else:
             why = judged(entry, session, (reading, at), goal, now)
+        polled = why is None and _polled(ctx.db, session_id)
+        why = WAITS if polled else why
         known = reading is not None and reading.state != "unknown"
-        if why == WAITS and (not known or reading.state == "pending") and now - entry["at"] >= LAST_S:
+        if why == WAITS and (not known or reading.state == "pending" or polled) and now - entry["at"] >= LAST_S:
             _changed(ctx.db, entry, at=now)  # his question stands, or nothing is known of the session: the entry waits
         elif why == GOES:
             _changed(ctx.db, entry)
@@ -257,11 +303,11 @@ def due(ctx: Context, native: dict, sessions: dict, now: float) -> list[asyncio.
                                              and known and at > entry["typed_at"]):
             _changed(ctx.db, entry)
             why = "tries" if entry["tries"] >= TRIES else "expired"
-            if entry["item"] is not None:
-                not_done(ctx, entry["item"], why, now)
-            elif entry["message"] is not None:
+            if entry.get("message") is not None:
                 conductor.not_resumed(ctx, *entry["message"], line(REASONS["not_done"][0], ctx.cfg.tz,
                                                                    reason=RESUME_NOT_DONE[why]), now)
+            elif entry["item"] is not None:
+                not_done(ctx, entry["item"], why, now)
         elif why is None and entry["tries"] < TRIES and (entry["typed_at"] is None
                                                          or now - entry["typed_at"] >= AGAIN_S):
             task = _TASKS[session_id] = ctx.drain.carry(_try(ctx, entry))
@@ -283,6 +329,7 @@ async def _try(ctx: Context, entry: dict) -> None:
             reading, _ = await read_now(ctx, current, destination)
             now = ctx.clock.now()
             if judged(entry, current, (reading, now), goal_of(ctx, current, reading), now) is not None \
+                    or _polled(ctx.db, current.id) \
                     or not _stands(ctx.db, entry):  # dropped by an act of his while this waited for the lock
                 return "changed"
             since.append(reading.event)

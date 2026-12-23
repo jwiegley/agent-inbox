@@ -108,7 +108,8 @@ async def reconcile(ctx):
                 if (not current or current['state'] != 'uncertain'
                         or not native.holds_answer(current, writer, answer_id)):
                     continue
-                native._write(ctx, item['id'], answer, native._ANSWERED, ctx.clock.now(), late_proof=True, digits=0)
+                native._write(ctx, item['id'], answer, native._ANSWERED, ctx.clock.now(), late_proof=True, digits=0,
+                              was=(session, attempt.get('goal')))
         except (KeyError, TypeError, ValueError, OSError, RecursionError):
             continue
 
@@ -185,7 +186,8 @@ async def send(ctx, session, item: dict, answer: dict) -> dict:
                             or wait['cause'] != 'no_record'
                             or ctx.clock.now() >= wait['first_at'] + redelivery.WINDOW_S):
                         return settle(native._NOT_SENT)
-                row = bridge.reserve_attempt(ctx.db, writer, answer_id, bound, display, direct['spec'], form['answers'])
+                row = bridge.reserve_attempt(ctx.db, writer, answer_id, bound, display, direct['spec'], form['answers'],
+                                             goal=native.goal_seen())
                 if not native._calling(ctx, item_id, answer):
                     raise ValueError('no audit')
             called = True

@@ -329,6 +329,9 @@ _SENDING: dict[tuple[str, str], float] = {}
 # which file, where the record is the file that the session's Pi holds open and not its directory's (CC-134;
 # `readers.pinative.PiNative.record_now`). None outside an answer, where a read remembers nothing.
 _RECORD_SEEN: contextvars.ContextVar[dict | None] = contextvars.ContextVar("native_record_seen", default=None)
+# And what that answer's first read of the record said of the session's goal, under `was`, with the session: what the
+# goal's resume after the answer is held to (`goalresume.seen`; CC-247). None outside an answer too.
+_GOAL_SEEN: contextvars.ContextVar[dict | None] = contextvars.ContextVar("native_goal_seen", default=None)
 
 _ANSWERED, _GONE, _NOT_SENT, _UNCERTAIN = "answered", "gone", "not_sent", "uncertain"
 _CHOSEN = "chosen"  # one question of a call of several, chosen in its dialog and seen ticked there (C8.18)
@@ -755,6 +758,27 @@ def pi_editor(screen: list[str] | None, asked: Asked) -> str | None:
 
 async def read_now(ctx: Context, session: Session, destination: str | None, *,
                    require_held: bool = False) -> tuple[pinative.Reading, list]:
+    """The session's record read now (`_read_now`); and of an answer's first read that proves something, what it says
+    of the session's goal, kept for what follows the answer (`_GOAL_SEEN`), whose failure costs the read nothing."""
+    reading, lines = await _read_now(ctx, session, destination, require_held=require_held)
+    seen = _GOAL_SEEN.get()
+    if seen is not None and "was" not in seen and reading.state != "unknown":
+        try:
+            from agent_inbox.executors import goalresume  # which builds on this module
+            seen["was"] = session, goalresume.seen(ctx, session, reading)
+        except Exception as error:
+            log_event("native.goal_unseen", session=session.id, error=type(error).__name__.lower())
+    return reading, lines
+
+
+def goal_seen() -> dict | None:
+    """What the first read of the answer now under way said of its session's goal (`_GOAL_SEEN`), as plain JSON; None
+    where nothing is to follow the answer."""
+    return ((_GOAL_SEEN.get() or {}).get("was") or (None, None))[1]
+
+
+async def _read_now(ctx: Context, session: Session, destination: str | None, *,
+                    require_held: bool = False) -> tuple[pinative.Reading, list]:
     """The session's record read now: its reading and its tail's lines (`pinative.read_record`; for a Claude
     session its transcript's, `claudenative.read_record`), over ssh for a session of another host. `unknown` with
     no lines where the context has no reader to say where the records are, and where the read fails.
@@ -847,11 +871,12 @@ async def send_native_answer(ctx: Context, item: dict, answer: dict) -> dict:
     this process's (`_SENDING`)."""
     sending = (answer["device_id"], answer["answer_id"])
     _SENDING[sending] = ctx.clock.monotonic()
-    seen = _RECORD_SEEN.set({})
+    seen, goal = _RECORD_SEEN.set({}), _GOAL_SEEN.set({})
     try:
         return await _send(ctx, item, answer)
     finally:
         _RECORD_SEEN.reset(seen)
+        _GOAL_SEEN.reset(goal)
         _SENDING.pop(sending, None)
 
 
@@ -1357,7 +1382,7 @@ def _write(ctx: Context, item_id: str, answer: dict, outcome: str, now: float, *
            digits: int | None = None, pointer: int | None = None, arrows: int | None = None,
            step: tuple[int, int] | None = None, shaped: Callable[[], dict] | None = None,
            progress: Progress | None = None, more: dict | None = None, done: str | None = None,
-           late_proof: bool = False) -> dict:
+           late_proof: bool = False, was: tuple[Session, dict | None] | None = None) -> dict:
     """In one transaction: the receipt of `outcome` on the answer's row of `answers`, while that is unsettled, and
     on the item, moved as the outcome moves it (`_moved`), while the item still holds the answer in `sending`; and,
     for an answer whose `calling` record was written, the outcome's record, with `digits`, the digits that were
@@ -1382,7 +1407,11 @@ def _write(ctx: Context, item_id: str, answer: dict, outcome: str, now: float, *
 
     A form answered whole (C8.30) ends here too, once: where its review was submitted and the record confirms it,
     the item is first written as `shaped` shapes it, at its review, which lists every answer, and then closed, so
-    that the history shows what was answered. Its questions before that are `stepped`'s."""
+    that the history shows what was answered. Its questions before that are `stepped`'s.
+
+    And every answer that had its effect, `_ANSWERED`, whoever gave it, is told to the step that resumes a stopped goal
+    after it (`goalresume.answered`; CC-247), with what its first read of the record said of the goal (`_GOAL_SEEN`),
+    or `was`, of an answer that is proved late. That step's failure costs the answer nothing."""
     from agent_inbox.executors import ownsubmit  # which builds on this module
     device_id, answer_id, db = answer["device_id"], answer["answer_id"], ctx.db
     receipt = _receipt(ctx, outcome, why, now, pointer, step, done)
@@ -1424,6 +1453,13 @@ def _write(ctx: Context, item_id: str, answer: dict, outcome: str, now: float, *
         kept = _kept(db, device_id, answer_id)
     if own is not None:
         ownsubmit.dispatch(ctx, stored)
+    was = was or (_GOAL_SEEN.get() or {}).get("was")
+    if outcome == _ANSWERED and was is not None and stored is not None:
+        try:
+            from agent_inbox.executors import goalresume  # which builds on this module
+            goalresume.answered(ctx, stored, *was)
+        except Exception as error:
+            log_event("native.resume_unkept", target=item_id, error=type(error).__name__.lower())
     ctx.bus.notify()
     return receipt if kept is None else kept
 
