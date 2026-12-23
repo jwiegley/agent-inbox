@@ -7,11 +7,14 @@ and held to them line for line (`tests.test_goalbox`): nothing here is taken fro
 of HEADERS, a sisyphus draft's own or every other draft's (a tweak's is the plain one); the draft's words, which
 this reader does not read; the auditor's line, one of AUDITOR; the three numbered rows, in LABELS' order, the
 pointer `> ` before one of them and a star after the first; the line of the keys, HINT; and a closing rule. A
-dialog cut to a short pane has no blank line in it and fewer of the draft's words; its rows are the same.
+dialog cut to a short pane has no blank line in it and fewer of the draft's words; its rows are the same. A draft
+taller than its pane loses the auditor's line and the closing rule (seen of pi-goal-x 0.39.4 in Pi 1.11.0; CC-258):
+Pi's foot stands right under the keys' line then.
 
 **What is refused.** `read` gives the box only where the screen shows the dialog whole enough to answer: the header
 under its rule, the three rows as LABELS has them with the pointer on exactly one, the keys' line whole and
-reading the default keys, the closing rule, and under it nothing but Pi's foot. Anything else that shows a part
+reading the default keys, and under it nothing but the closing rule and Pi's foot, or the foot alone, which holds the
+dialog to the end of the pane as the rule does: no editor of Pi's stands under it. Anything else that shows a part
 of a dialog is named by why it is not whole: `head`, `hint`, `frame`, `foot`, `rows`, `pointer`. So other labels,
 another language, rebound keys, a keys' line that a narrow pane cut, a dialog whose rows a short pane cut off, a
 dialog that words of a session's own imitate above the editor, and every other layout or version are refused,
@@ -72,8 +75,9 @@ def read(lines: list[str]) -> Box | str | None:
     hint = hints[0]
     if any(_rule(line) for line in lines[head + 1:hint]):
         return "frame"
-    foot = [line for line in lines[hint + 2:] if line]
-    if hint + 1 >= len(lines) or not _rule(lines[hint + 1]) or len(foot) > FOOT_MOST or any(map(_rule, foot)):
+    closed = hint + 1 < len(lines) and _rule(lines[hint + 1])
+    foot = [line for line in lines[hint + 1 + closed:] if line]
+    if len(foot) > FOOT_MOST or any(map(_rule, foot)) or not (closed or foot):
         return "foot"
     last = hint - 1 if lines[hint - 1] else hint - 2  # one blank line before the keys' line, or none
     first = last - len(LABELS) + 1

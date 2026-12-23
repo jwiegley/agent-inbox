@@ -106,7 +106,7 @@ def changed(drawn: list[str], old: str, new: str) -> list[str]:
     ("hint", changed(dialog(), " \u2022 a toggle auditor", "")),
     ("hint", changed(dialog(), "a toggle auditor", "a togg\u2026")),  # cut by a narrow pane
     ("hint", [*dialog()[:-2], HINT, *dialog()[-2:]]),  # twice
-    ("foot", dialog()[:-1]),  # no closing rule
+    ("foot", [*dialog()[:-1], "Some", "words", "said"]),  # no closing rule, and more under it than Pi's foot
     ("foot", [*dialog(), RULE * 120, ""]),  # an editor under it: this is no dialog at the foot of the pane
     ("head", changed(dialog(), "Confirm Goal Draft", "Confirm Goal Plan")),  # another header
     ("head", changed(dialog(), " Confirm Goal Draft", "Confirm Goal Draft")),  # not as drawn
@@ -124,6 +124,23 @@ def test_the_foot_is_pi_s_own_few_lines():
     assert goalbox.read(screen(dialog(), foot=("a", "b", "c", "d", "e"))) == "foot"
     assert goalbox.read(screen(dialog(), foot=("a", "", "b", "", "c", "", "d", ""))) == Box("goal", 1, True)
     assert goalbox.read(screen(dialog(), foot=())) == Box("goal", 1, True)
+
+
+def test_a_draft_taller_than_its_pane_has_no_closing_rule_and_no_auditor_line():
+    """CC-258 (J273): pi-goal-x 0.39.4 in Pi 1.11.0 shortens such a dialog; Pi's foot stands right under the keys."""
+    for kind in ("goal", "sisyphus"):
+        for pointer in (1, 2, 3):
+            cut = dialog(kind, pointer, None, middle=("\u2502   Its words, cut",))
+            cut = [line for at, line in enumerate(cut[:-1]) if line or at > 5]  # as drawn: no blank line over the rows
+            assert goalbox.read(screen(cut)) == Box(kind, pointer, None), (kind, pointer)
+    assert goalbox.read(screen(dialog()[:-1])) == Box("goal", 1, True)
+
+
+def test_with_no_closing_rule_the_foot_holds_the_dialog_to_the_end_of_the_pane():
+    cut = dialog()[:-1]
+    assert goalbox.read(screen(cut, foot=())) == "foot"  # nothing under it: the pane's own end may have cut it
+    assert goalbox.read(screen(cut, foot=("a", "b", "c", "d", "e"))) == "foot"
+    assert goalbox.read([*cut, "", *goalboxes.composer()]) == "foot"  # words that a session printed, the editor under them
 
 
 def test_a_short_rule_is_no_rule():
