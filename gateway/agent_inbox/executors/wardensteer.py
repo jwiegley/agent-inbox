@@ -33,8 +33,9 @@ that followed the hold (`readers.wardenheld.reply_to`): the user's, beginning wi
 (`executors.goalresume.delivered`), is `recorded`, the item `answered`; any other message there, or none within
 `native.CONFIRM_S`, is `uncertain`, never a success. What pi-warden then makes of the reply is the session's to
 say, in its chat: an approval releases one held call when the agent retries it. After an Approve or his own words
-that the record showed, a goal of the session's that the record said was paused or blocked is resumed once that
-turn has ended (`executors.goalresume.keep`; CC-234); not after a Decline. The reply to the answer is the agent's
+that the record showed, a goal of the session's that the record said was paused or blocked is resumed, at once and,
+where that did not do it, once that turn has ended (`executors.goalresume.keep`; CC-234, CC-235); not after a
+Decline. The reply to the answer is the agent's
 turn as any other is, a row only where it asks (`currency.johns_write`).
 
 | What happened | Receipt | Item |
@@ -167,8 +168,8 @@ async def send_choice(ctx: Context, item: dict, answer: dict, session: Session, 
     if outcome != _ANSWERED:
         log_event("native.stopped", target=item_id, answer=answer["answer_id"], outcome=outcome, cause=None, arrows=0)
     elif answer.get("text") is not None or int(answer["choice"]) == APPROVE:
-        try:  # an approval that the record showed: the goal resumed once its turn has ended (CC-234)
-            goalresume.keep(ctx, item_id, session, text, goal, ctx.clock.now())
+        try:  # an approval that the record showed: the goal resumed (CC-234), at once and by a later look (CC-235)
+            goalresume.keep(ctx, item_id, session, text, goal, ctx.clock.now(), early=True)
         except Exception as error:  # its failure costs the answer nothing
             log_event("warden.keep_failed", target=item_id, error=type(error).__name__.lower())
     return native._write(ctx, item_id, answer, outcome, ctx.clock.now(), digits=0)

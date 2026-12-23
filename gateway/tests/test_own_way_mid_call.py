@@ -1,9 +1,11 @@
-"""Nothing of John's is typed into a Pi session that is in the middle of a call (the coordinator's ruling of
+"""Nothing is typed blind into a Pi session that is in the middle of a call (the coordinator's ruling of
 2026-12-04, on the hazard that pi-warden's approval dialog made plain): a call that pi-warden holds in its dialog is
 in the session's record exactly as a command that runs is, a call with no result, and an Enter that follows typed
 text into that dialog takes the row it points at, which is Yes. So the gateway's own way reads the session's record
 afresh, under the session's lock, before it types, and refuses `working` where the newest assistant message has any
-call without a result, whatever agent-deck lists the session as and whatever the reader last kept of it.
+call without a result, whatever agent-deck lists the session as and whatever the reader last kept of it. John's own
+words alone go in then, by the gateway's own hand and only where Pi's editor is seen to take the keys (CC-235;
+tests/test_into_work.py): here his words meet the dialog as it was captured, and an answer to a hold the rest.
 
 The records are real files of the test's; agent-deck and the pane are scripted, and a send that reaches either is
 seen in `ctx.calls` or in the pane's keys."""
@@ -21,6 +23,7 @@ from agent_inbox.readers.pinative import NONE, PiNative
 from agent_inbox.readers.run import RunResult
 from agent_inbox.readers.wardenheld import SEND_OP, WardenAsked
 from agent_inbox.store import get_messages
+from agent_inbox.suggested import SEND_OP as SUGGESTED_OP
 from tests.helpers import client_for, enrol, make_ctx, run, settled, signed
 from tests.test_claudenative import ask as claude_ask
 from tests.test_claudenative import asst, prompt
@@ -57,7 +60,7 @@ def session_with(tmp_path, *more, status="waiting", tool="pi"):
     return ctx, session
 
 
-def given(ctx, session, op="message"):
+def given(ctx, session, op=SEND_OP):
     got = run(send(ctx, session, WORDS, chat_id=f"chat:{SID}", op=op))
     return got["state"], got["code"]
 
@@ -77,8 +80,8 @@ def test_a_call_with_no_result_refuses_the_send_whatever_agent_deck_lists_the_se
     assert given(ctx, session) == ("refused", "working") and untouched(ctx)
 
 
-@pytest.mark.parametrize("op", ["message", "resend", SEND_OP])
-def test_every_write_that_the_own_way_carries_into_a_pi_session_is_refused_alike(tmp_path, op):
+@pytest.mark.parametrize("op", ["more", "undo-decision", SEND_OP, SUGGESTED_OP])
+def test_every_write_of_the_own_ways_but_his_own_words_is_refused_alike(tmp_path, op):
     ctx, session = session_with(tmp_path, ASKED, calls(call("c9")))
     assert conductor.own_way_carries(op, None, None)
     assert given(ctx, session, op) == ("refused", "working") and untouched(ctx)
@@ -213,10 +216,11 @@ def test_a_message_sent_before_the_reader_has_seen_the_dialog_approves_nothing(t
     ctx, session, pane, sent = dialog_standing(tmp_path, rounds, far=far)
     kept = ctx.pinative.readings().get(SID)
     assert kept is None or kept[0].state == "none"                   # the two-round rule: no dialog is kept yet
-    assert given(ctx, session) == ("refused", "working")
+    assert given(ctx, session) == ("refused", "working")             # by the record alone, and no look at the pane
+    looked = lambda: [argv for argv, stdin in pane.calls if stdin != pinative.REMOTE_SCRIPT]
+    assert looked() == []
+    assert given(ctx, session, "message") == ("refused", "menu") and len(looked()) == 1  # and his words by one look
     assert sent == [] and pane.keys == [] and pane.open and pane.answers == {}
-    looked = [argv for argv, stdin in pane.calls if stdin != pinative.REMOTE_SCRIPT]
-    assert looked == []                                              # by the record alone, and no look at the pane
 
 
 def chatted(ctx, text=WORDS):
@@ -240,12 +244,12 @@ def chatted(ctx, text=WORDS):
 
 
 @pytest.mark.parametrize("rounds", [0, 1])
-def test_his_message_from_the_chat_screen_is_kept_unsent_and_says_that_the_session_is_working(tmp_path, rounds):
+def test_his_message_from_the_chat_screen_is_kept_unsent_and_says_that_a_dialog_is_open(tmp_path, rounds):
     ctx, session, pane, sent = dialog_standing(tmp_path, rounds)
     john = chatted(ctx)
     assert (john["from"], john["text"]) == ("john", WORDS)
     assert (john["delivery"]["state"], john["delivery"]["line"], john["delivery"]["resend"]) == (
-        "held_unsent", "Not sent: the session is working", True)
+        "held_unsent", "Not sent: a menu or a draft is open in the session", True)
     assert sent == [] and pane.keys == [] and pane.open and pane.answers == {}
     (row,) = ctx.db.execute("SELECT state, op FROM conductor_sends").fetchall()
     assert (row["state"], row["op"]) == ("refused", "message")

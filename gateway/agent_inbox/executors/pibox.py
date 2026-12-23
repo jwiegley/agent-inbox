@@ -59,7 +59,7 @@ at the width it has (`squeezed`).
 """
 import re
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from agent_inbox.readers.pinative import Asked
 
@@ -638,9 +638,11 @@ MARGIN_MOST = 3  # the columns that Pi leaves free at the editor's side, at the 
 @dataclass(frozen=True)
 class Composer:
     """Pi's own editor on a screen: `text`, the lines that it shows, as one text, empty for an editor that holds
-    nothing; and `cut`, whether the text has lines above them that it does not show."""
+    nothing; `cut`, whether the text has lines above them that it does not show; and `working`, whether Pi is at work
+    by the editor's upper edge, which then carries its spinner and a word."""
     text: str
     cut: bool
+    working: bool = field(default=False, compare=False)
 
 
 def composer(screen: list[str], column: int, row: int) -> Composer | None:
@@ -655,7 +657,8 @@ def composer(screen: list[str], column: int, row: int) -> Composer | None:
     past = column - cells(_TONES.sub("", screen[row]))
     if not 0 <= past <= MARGIN_MOST + screen[row].count("\ufe0f"):
         return None
-    return Composer("\n".join(screen[edges[-2] + 1:edges[-1]]), _HIDDEN.search(screen[edges[-2]]) is not None)
+    above = _HIDDEN.sub("", screen[edges[-2]])
+    return Composer("\n".join(screen[edges[-2] + 1:edges[-1]]), above != screen[edges[-2]], above.strip("\u2500") != "")
 
 
 def pasted(text: str) -> str:

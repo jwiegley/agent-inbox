@@ -233,15 +233,16 @@ from agent_inbox.lifecycle import reopen, stream_of
 from agent_inbox.logrule import log_event
 from agent_inbox.model import blank_message
 from agent_inbox.notify.policy import arrive_again, level_of
-from agent_inbox.readers import forward
+from agent_inbox.readers import forward, pinative
 from agent_inbox.readers.catalog import LIST_TIMEOUT_S, REMOTE_TIMEOUT_S, Session, is_positron
 from agent_inbox.readers.claudenative import LIMIT_ERROR
+from agent_inbox.readers.goalstate import EVENT
 from agent_inbox.readers.run import RunResult
 from agent_inbox.readers.scanstate import HERA
 from agent_inbox.readers.stewards import StewardFiles
 from agent_inbox.readers.transcripts import LAUNCHER_FAILED, Transcripts, identity_for
 from agent_inbox.readers.wardenheld import SEND_OP as WARDEN_OP, WardenHeld
-from agent_inbox.suggested import SEND_OP as SUGGESTED_OP, Suggested
+from agent_inbox.suggested import COMMANDS, RESUME, SEND_OP as SUGGESTED_OP, Suggested
 from agent_inbox.receipts import HA_DEVICE, writer_of
 from agent_inbox.sanitize import sanitize
 from agent_inbox.shape.chats import (around_ask, chat_route, newest_binding, prose_parts, quick_replies,
@@ -352,6 +353,9 @@ OWN_CONFIRM_S = 10.0
 OWN_CONFIRM_EVERY_S = 1.0
 OWN_CONFIRM_READS_MOST = 12
 OWN_REMOTE_POLL_S = 30.0
+GOAL = "/goal"  # what begins a command of pi-goal-x's, the one kind that goes into a Pi session's own editor (CC-235)
+STEPS_MOST = 2  # so many messages of the assistant's in a row passed over a line that was entered into its work
+_TAG = re.compile(r"\s+#[a-z]+\Z", re.IGNORECASE)  # what pi-smart-router takes off the end of a line
 OWN_IDLE_LOOKS = 3  # the looks in which a Pi session's idle dialog is looked for after a send, and how far apart
 OWN_IDLE_EVERY_S = 0.5
 _RECORDED = ("pi", "claude")  # the tools whose sessions keep a record that the gateway reads (`executors.native`)
@@ -584,11 +588,10 @@ async def _own_way(ctx: Context, send_id: str, attempt: _Send, text: str, flight
 
     In this order, each a refusal with nothing typed: the session's own question is open, by the reading that the
     gateway keeps of a Pi or a Claude session (`menu`: text typed then would go into the question's box; but not
-    for a call that pi-warden held, `readers.wardenheld`, which opens no box and waits for a message); a Pi
-    session is working (`working`), as its listing says, unless the send is of SUGGESTED_OP, whose own look under
-    the lock read the turn over (CC-234); a writer of the discussion route stands before the send (`_other_writer`); a
-    Pi session is in the middle of a call by its own record, read afresh here under the session's lock
-    (`working`; `_mid_call`), whatever agent-deck lists it as and whatever the reader last kept of it; the
+    for a call that pi-warden held, `readers.wardenheld`, which opens no box and waits for a message); a writer of
+    the discussion route stands before the send (`_other_writer`); a Pi session is working, by its listing or by a
+    call with no result in its own record, read afresh here under the session's lock, and the write is not one that
+    goes into its work (`working`; `_goes_in`); the
     session keeps no record that the gateway reads and its last response cannot be read (`session_changed`),
     since the reply is known by its being another (`_own_poll`); the write is no longer wanted, or the kill switch
     or the breaker is set (`_baselined`). The baseline kept is marked `own_way`, with the Claude conversation that
@@ -610,18 +613,22 @@ async def _own_way(ctx: Context, send_id: str, attempt: _Send, text: str, flight
     more prompt of John's text than it did before the send, within OWN_CONFIRM_S, the send is `sent`. Else it
     stays `uncertain`, as for a session of any other tool.
 
-    A Pi session's pane is looked at before the send (`_idle_shown`): its idle dialog standing already refuses
+    **Into a Pi session's work** (CC-235). John's own words go into a Pi session that works at once, and a command of
+    pi-goal-x's always, by the gateway's own hand (`_into_editor`) in the place of agent-deck's send, which neither
+    looks at Pi's editor nor waits for its dialogs. Pi queues the words and takes them at the end of the step at work.
+    That they went is the record's to say: at once, or else the message is `Queued; the session is working` and
+    is watched there (`watch_typed`) until his words show, or until the record shows that they were not taken.
+    `/goal-resume` writes no prompt there and is known by the goal's continuation event (`prompts_of`), any other
+    `/goal` command by the editor alone, and none is answered (`_over`). The gateway's own `/goal-resume` after a
+    reply is known by its caller (`executors.goalresume`), and ends `uncertain` here.
+
+    Else a Pi session's pane is looked at before the send (`_idle_shown`): its idle dialog standing already refuses
     the send, `menu`. Where that look showed none and the send is left `uncertain`, the dialog that then stands
     is this send's, and takes one Enter (`_idle_enter`), unless gateway.toml's `pi_idle_send` is `hold`; the
     record is then read as above."""
     # The one rule by which the session's chat says so beforehand (`asking`, `under_question`; CC-170)
     if asking(None if ctx.pinative is None else ctx.pinative.readings(), current.id) is True:
         return _settle(ctx, send_id, attempt, "refused", "menu", ctx.clock.now())
-    if current.tool == "pi" and current.status == "running" and attempt.op != SUGGESTED_OP:
-        # but not an answer to a message's suggested replies, nor the goal's resume after one (CC-234): their own
-        # look has just read under this lock that the turn is over, which a listing may say later, and `_mid_call`
-        # still guards below
-        return _settle(ctx, send_id, attempt, "refused", "working", ctx.clock.now())
     writer = await _other_writer(ctx, attempt.session_id)
     if writer is not None:
         log_event("conductor.one_writer", send=send_id, op=attempt.op, cause=writer)
@@ -630,10 +637,12 @@ async def _own_way(ctx: Context, send_id: str, attempt: _Send, text: str, flight
     # line that it ended with before the send, and read on from where it ended (`_FROM`). Else agent-deck's
     # reading of the last response, as before.
     read = await _record_read(ctx, current)
-    if (current.tool == "pi" and _mid_call(read)) or await _codex_mid_call(ctx, attempt, current):
-        # A call with no result: a command at work, or one that pi-warden holds in its dialog, where the Enter
-        # after typed text would take the row that the dialog points at. Nothing of John's is typed into it.
-        # Nor into a Codex session in the middle of a call, whose dialog takes a typed character (C8.27).
+    into, kept_out = _goes_in(attempt.op, text, current, read)
+    terminal = _pi_terminal(ctx, current)
+    if kept_out or (into and terminal is None) or await _codex_mid_call(ctx, attempt, current):
+        # At work, and what is typed blind may meet a dialog: where pi-warden holds a call in its own, the Enter
+        # after typed text would take the row that the dialog points at. Nor is anything typed into a Codex session
+        # in the middle of a call, whose dialog takes a typed character (C8.27).
         log_event("conductor.mid_call", send=send_id, op=attempt.op)
         return _settle(ctx, send_id, attempt, "refused", "working", ctx.clock.now())
     recorded = None if read is None else read[1]
@@ -651,8 +660,8 @@ async def _own_way(ctx: Context, send_id: str, attempt: _Send, text: str, flight
         ended = await forward.read(ctx, current, None)
         if ended is not None:
             stood[_FROM] = forward.place(ended)
-    terminal, idle = _pi_terminal(ctx, current), None
-    if terminal is not None:
+    idle = None
+    if terminal is not None and not into:
         # A Pi session's pane, looked at before a key: its idle dialog standing already takes letters as its own
         # keys, so nothing is typed into it; and a look that shows none makes one that shows after the send this
         # send's own.
@@ -668,16 +677,25 @@ async def _own_way(ctx: Context, send_id: str, attempt: _Send, text: str, flight
     async with permit(ctx, current) as ready:
         if not ready:
             return _settle(ctx, send_id, attempt, "refused", "menu", ctx.clock.now())
-        flight.called_at = ctx.clock.monotonic()
-        result = await dispatch(ctx.run(send_argv(ctx.cfg, current, guarded=current.tool != "pi"), stdin=text,
-                                        timeout=SEND_TIMEOUT_S, env=development_env(ctx.cfg)), deck_completed)
-        state, code = _outcome(result, send_id)
         entered = False
-        if state == "uncertain" and typed is not None and idle is False and ctx.cfg.pi_idle_send == "send":
-            entered = await _idle_enter(terminal, send_id)
+        if into:
+            state, code = await _into_editor(ctx, terminal, text, flight, over=read[0].ended is not None)
+        else:
+            flight.called_at = ctx.clock.monotonic()
+            result = await dispatch(ctx.run(send_argv(ctx.cfg, current, guarded=current.tool != "pi"), stdin=text,
+                                            timeout=SEND_TIMEOUT_S, env=development_env(ctx.cfg)), deck_completed)
+            state, code = _outcome(result, send_id)
+            if state == "uncertain" and typed is not None and idle is False and ctx.cfg.pi_idle_send == "send":
+                entered = await _idle_enter(terminal, send_id)
     # a steward's line, his answer or one of its calls: delivered by its session's own record alone, where one is read
     answer = attempt.op == "answer" or attempt.op in STEWARD_OPS
-    if typed is not None and (state == "uncertain" or (answer and state == "sent")):
+    if into:
+        log_event("conductor.into_editor", send=send_id, op=attempt.op, state=state, code=code)
+        if state == "sent" and attempt.op == SUGGESTED_OP:
+            state = "uncertain"
+        elif state == "sent" and _record_tells(text):
+            code = await _taken(ctx, send_id, current, text, typed, stood.get(_FROM))
+    elif typed is not None and (state == "uncertain" or (answer and state == "sent")):
         if await _typed_since(ctx, current, text, typed, stood.get(_FROM)):
             log_event("conductor.own_confirmed", send=send_id)
             state, code = "sent", None
@@ -688,8 +706,99 @@ async def _own_way(ctx: Context, send_id: str, attempt: _Send, text: str, flight
             log_event("conductor.own_watched", send=send_id)
             state, code = "sent", UNSEEN
     unproven = current.remote is not None and not ctx.cfg.remote_delivery_proven
-    return _settle(ctx, send_id, attempt, state, code, ctx.clock.now(), remote_unproven=unproven,
-                   idle_enter=entered)
+    settled = _settle(ctx, send_id, attempt, state, code, ctx.clock.now(), remote_unproven=unproven,
+                      idle_enter=entered)
+    if into and (state, code) == ("sent", None) and text.strip().startswith(COMMANDS):  # taken, with no reply to come
+        _over(ctx, ctx.db.execute("SELECT * FROM conductor_sends WHERE send_id = ?", (send_id,)).fetchone(),
+              ctx.clock.now())
+    return settled
+
+
+def _goes_in(op: str, text: str, session: Session, read: "tuple[Reading, list] | None") -> tuple[bool, bool]:
+    """How a write goes into `session` now, its record read as `read` (CC-235): whether it goes into a Pi session's
+    own editor by the gateway's hand (`_into_editor`), and whether it is refused as the session works.
+
+    Into the editor go John's own words, his message and its Send again, while the session is at work: Pi queues a
+    line. So does a command of pi-goal-x's at any time, his own or the gateway's own resume of a goal, since no
+    prompt of the record ever shows one. They are refused while the record, which must have been read, shows a
+    question of the session's own, or a call whose own words could not be read (`_mid_call`).
+
+    Every other write is refused at work: any other command, since `/compact` and `/new` stop it, a steward's line, a
+    label, an answer to a hold. The session is at work where its record shows a call with no result, and where the
+    listing says `running`, unless the record says that the turn has ended: a listing is up to 10 s old, and 60 s
+    from another host."""
+    if session.tool != "pi":
+        return False, False
+    line, calling, running = text.strip(), _mid_call(read), session.status == "running"
+    if line.startswith(COMMANDS):
+        into = line.startswith(GOAL) and op in (*_OWN_WAY_OPS, SUGGESTED_OP)
+    else:
+        into = op in _OWN_WAY_OPS and (calling or running)
+    if into and read is not None:
+        return True, calling and read[0].state != "none"
+    return False, calling or (running and (read is None or read[0].ended is None))
+
+
+async def _into_editor(ctx: Context, terminal: "Terminal", text: str, flight: _Flight, *, over: bool
+                       ) -> tuple[str, str | None]:
+    """`text` put into Pi's own editor and entered, once (CC-235), and what came of it, as `_outcome` says it. Each
+    look is one command, the pane and its cursor together, and the editor is read only where the cursor stands in
+    it, at the end of its text: a dialog that takes the keys has it (`native.pi_composer`).
+
+    1. Before anything is typed the editor must take the keys and hold nothing. A dialog, a menu or a draft of
+       John's refuses the write, `menu`; a pane that cannot be looked at, `working`. So does Pi at work by its
+       editor where the record says that the turn is `over`, for `/goal-resume`: typed while a hook at the turn's
+       end still runs, pi-warden's judge, it is taken and lost (measured; `executors.goalresume`).
+    2. The text is pasted whole and looked for, LOOKS_MOST times: the editor must hold exactly it. One not seen
+       so is `uncertain`, never typed again.
+    3. Enter goes in one command with the last question, whether the cursor stands where that look saw it
+       (`Terminal.enter`), so that a dialog drawn meanwhile takes none; the editor is then looked at again.
+    4. The editor is looked at until it is empty: Pi has read the Enter, and what the record gains from here on
+       comes after it. For words that is no proof that they went, which the record gives; it is the one proof of a
+       command that leaves nothing there, `uncertain` without it."""
+    from agent_inbox.executors import native, pibox  # the executor of a session's own question
+    line, screen = pibox.pasted(text), await terminal.look()
+    editor = native.pi_composer(screen)
+    if native.unseen(screen) is not None or (over and editor is not None and editor.working
+                                             and line.startswith(RESUME)):
+        return "refused", "working"
+    if editor is None or editor.text:
+        return "refused", "menu"
+    flight.called_at = ctx.clock.monotonic()
+    screen = await terminal.paste(line)
+    for look in range(native.LOOKS_MOST):
+        if look:
+            await asyncio.sleep(native.SETTLE_S)
+            screen = await terminal.look()
+        editor = native.pi_composer(screen)
+        if editor is not None and pibox.holds(editor, line) and await terminal.enter(native.cursor_of(screen)):
+            break
+    else:
+        return "uncertain", None
+    for _ in range(native.LOOKS_MOST):
+        await asyncio.sleep(native.SETTLE_S)
+        editor = native.pi_composer(await terminal.look())
+        if editor is not None and not editor.text:
+            return "sent", None
+    return ("sent" if _record_tells(line) else "uncertain"), None
+
+
+def _record_tells(text: str) -> bool:
+    """Whether a Pi session's record shows that it took `text`: words, as a prompt, and `/goal-resume`, by the goal's
+    continuation event (`prompts_of`); not any other command of pi-goal-x's."""
+    return not text.strip().startswith(COMMANDS) or text.strip().startswith(RESUME)
+
+
+async def _taken(ctx: Context, send_id: str, session: Session, text: str, typed: int, place: dict | None
+                 ) -> str | None:
+    """The code of a send whose `text` was entered into a Pi session's editor (`_into_editor`): None where the
+    record, read once, shows it already; else `queued`, the send watched from here on (`_watch`). `typed` and
+    `place` are what the record held of it, and where it ended, before the send."""
+    after = None if place is None else await _typed_after(ctx, session, text, place)
+    if after is not None and after[0]:
+        return None
+    _watch(ctx, send_id, typed, ctx.clock.now(), place if after is None else after[1], into=True)
+    return _QUEUED
 
 
 def _pi_terminal(ctx: Context, session: Session) -> "Terminal | None":
@@ -928,7 +1037,6 @@ class Reply:
         return self.asked and self.error
 
     def feed(self, lines: list, tool: str | None, text: str) -> None:
-        wanted = text.strip()
         for line in lines:
             if self.done:
                 return
@@ -945,7 +1053,7 @@ class Reply:
             if tool == "claude" and kind == "attachment":
                 # A line given to a turn in progress is that turn's prompt from there on: what the turn says
                 # after it answers it. One that comes after the prompt is found begins no turn, and ends none.
-                self.asked = self.asked or _queued(entry) == wanted
+                self.asked = self.asked or _queued(entry) == text.strip()
                 continue
             message = entry.get("message")
             if not isinstance(message, dict) or kind != ("message" if tool == "pi" else message.get("role")) \
@@ -958,7 +1066,7 @@ class Reply:
                 if self.asked:
                     self.over = self.done = True  # the next prompt: the turn that answered this one is over
                     return
-                self.asked = _said(content).strip() == wanted
+                self.asked = same_words(_said(content), text, tool)
             elif not self.asked:
                 continue
             elif result:
@@ -990,9 +1098,19 @@ def _queued(entry: dict) -> str | None:
     return queued["prompt"].strip() if isinstance(queued.get("prompt"), str) else None
 
 
+def same_words(said: str, text: str, tool: str | None) -> bool:
+    """Whether the prompt `said` of a session's own record is John's `text`: the same words, the white space at
+    their ends apart. In a Pi session it begins with them (CC-234), since pi-dynamic-workflows adds to a line that
+    names a workflow, with four spaces for a tab, as Pi writes one that was pasted, and without a last `#high` or
+    another tag of pi-smart-router's, which takes it off (CC-235)."""
+    said, text = said.strip(), text.strip()
+    return said == text or (tool == "pi" and said.startswith(_TAG.sub("", text).replace("\t", "    ")))
+
+
 def prompts_of(lines: list, tool: str | None, text: str) -> int:
-    """How many prompts of exactly `text`, the white space at its ends apart, the lines of a session's own record
-    hold: a Pi session file's `message` entries of the role `user`, by the text of their content; a Claude
+    """How many prompts of `text` (`same_words`) the lines of a session's own record
+    hold: a Pi session file's `message` entries of the role `user`, by the text of their content, and in the place
+    of a `/goal-resume`, which is no prompt, the continuation events of the goal (CC-235); a Claude
     transcript's `user` lines, no sidechain's, whose content is that text, as Claude Code writes a typed prompt,
     and its `attachment` lines of the type `queued_command` whose `prompt` is that text, as Claude Code 2.1 writes
     a line that was typed while a turn ran and given to that turn: the session read it, though no turn began with
@@ -1006,6 +1124,9 @@ def prompts_of(lines: list, tool: str | None, text: str) -> int:
         if tool == "claude" and isinstance(entry, dict) and entry.get("type") == "attachment":
             found += _queued(entry) == wanted
             continue
+        if tool == "pi" and text.strip().startswith(RESUME):
+            found += isinstance(entry, dict) and entry.get("customType") == EVENT
+            continue
         message = entry.get("message") if isinstance(entry, dict) else None
         if not isinstance(message, dict) or message.get("role") != "user":
             continue
@@ -1017,7 +1138,7 @@ def prompts_of(lines: list, tool: str | None, text: str) -> int:
         said = content if isinstance(content, str) else "".join(
             block["text"] for block in content if isinstance(block, dict) and block.get("type") == "text"
             and isinstance(block.get("text"), str)) if isinstance(content, list) else None
-        found += said is not None and said.strip() == wanted
+        found += said is not None and same_words(said, text, tool)
     return found
 
 
@@ -1114,21 +1235,25 @@ async def _typed_since(ctx: Context, session: Session, text: str, before: int, p
     return False
 
 
-async def _typed_after(ctx: Context, session: Session, text: str, place: dict) -> tuple[bool, dict] | None:
+async def _typed_after(ctx: Context, session: Session, text: str, place: dict) -> tuple[bool, dict, list] | None:
     """Whether the session's record holds a prompt of `text` in what it gained after `place` (`readers.forward`,
-    one read), and the place after what was read; None where the record cannot be read from that place."""
+    one read), the place after what was read, and its lines; None where the record cannot be read from that place."""
     got = await forward.read(ctx, session, place)
     if got is None:
         return None
     found = await asyncio.to_thread(prompts_of, got.lines, session.tool, text)
-    return found > 0, forward.place(got)
+    return found > 0, forward.place(got), got.lines
 
 
-def _watch(ctx: Context, send_id: str, typed: int, now: float, place: dict | None = None) -> None:
+def _watch(ctx: Context, send_id: str, typed: int, now: float, place: dict | None = None, *,
+           into: bool = False) -> None:
     """Keep on the send's baseline that its text was typed and is not in the session's record yet: `typed`, the
     prompts of it that the record held before the send, and the time until which the record is read for one more;
-    and `place`, where the record ended before the send, from which it is read on (`_FROM`), where that was had."""
-    watch = {"typed": typed, "until": now + WATCH_S, "seen": None, **({} if place is None else {_FROM: place})}
+    and `place`, where the record ended before the send, from which it is read on (`_FROM`), where that was had.
+    A text entered `into` a Pi session's work has no such time, since the step at work may run for an hour: the
+    record says whether it was taken (`_not_taken`), by what `_stepped` keeps of what it gains (CC-235)."""
+    watch = {"typed": typed, "until": None if into else now + WATCH_S, "seen": None,
+             **({"at": now, "steps": 0} if into else {}), **({} if place is None else {_FROM: place})}
     with txn(ctx.db):
         ctx.db.execute("UPDATE conductor_sends SET baseline = json_set(baseline, '$.' || ?, json(?)) WHERE send_id = ?",
                        (WATCH, json.dumps(watch), send_id))
@@ -1152,6 +1277,11 @@ async def watch_typed(ctx: Context, now: float) -> int:
     with none, and the row ends `uncertain`, the one case in which a typed answer is a doubt. Until either the
     row stays as it is. Nothing is ever typed here. How many sends were seen.
 
+    **Into a Pi session's work** (CC-235). A text that the gateway entered there has no such time. The record shows
+    it, and it is seen, a command then over (`_over`); or the record shows that it was not taken (`_not_taken`), and
+    John's message reads `Held: input may have landed; check the session`, its chat back in the stream. His words
+    are looked for as a held row's reply is even then, since he may enter them himself from where Pi gave them back.
+
     **Not before its host's first listing** (CC-199). After a start the catalog has no row of a remote's session
     until the remotes' first round ends, and with no row the record cannot be read. A send whose WATCH_S ended
     while the gateway was down, or ends in the first moments of the process, would then end `uncertain` at the
@@ -1161,27 +1291,38 @@ async def watch_typed(ctx: Context, now: float) -> int:
     does the tick after the bound, with or without a row; and a send whose host was listed without its session
     is judged at once, as before."""
     seen = 0
-    rows = ctx.db.execute("SELECT send_id, session_id, chat_id, item_id, prompt, baseline FROM conductor_sends "
-                          "WHERE state = 'sent' ORDER BY sent_at, rowid").fetchall()
-    for row in rows:
+    for row in ctx.db.execute("SELECT * FROM conductor_sends WHERE state = 'sent' ORDER BY sent_at, rowid").fetchall():
         watch = watched(row["baseline"])  # read here, row by row: a baseline that cannot be read is not the others'
         if watch is None or watch.get("seen") is not None:
             continue
         try:
-            if _awaits_listing(ctx, row):
-                continue  # no row to read its record by yet, and none refused: judged after the listing (CC-199)
+            if not _poll_due(ctx, row):  # no row to read its record by yet, and none refused: judged after the listing
+                continue                 # (CC-199); nor is another host's record read at every tick
+            _OWN_POLLED[row["send_id"]] = ctx.clock.monotonic()
             session = None if ctx.catalog is None else ctx.catalog.session(row["session_id"])
             place = watch.get(_FROM) if isinstance(watch.get(_FROM), dict) else None
             after = None if session is None or place is None else await _typed_after(ctx, session, row["prompt"], place)
             if after is not None:  # read on from its place: found there, or the place moved on for the next tick
-                shown = watch["typed"] + after[0]
+                shown, watch = watch["typed"] + after[0], {**watch, _FROM: after[1]}
+                watch = watch if watch["until"] is not None else _stepped(watch, after[2], now)
                 with txn(ctx.db):
-                    ctx.db.execute(f"UPDATE conductor_sends SET baseline = json_set(baseline, '$.{WATCH}.{_FROM}', "
-                                   "json(?)) WHERE send_id = ? AND state = 'sent'", (json.dumps(after[1]), row["send_id"]))
+                    ctx.db.execute(f"UPDATE conductor_sends SET baseline = json_set(baseline, '$.{WATCH}', json(?)) "
+                                   "WHERE send_id = ? AND state = 'sent'", (json.dumps(watch), row["send_id"]))
             else:
                 shown = None if session is None else await _prompts(ctx, session, row["prompt"])
+            taken, command = shown is not None and shown > watch["typed"], row["prompt"].strip().startswith(COMMANDS)
+            if watch["until"] is None and taken and command:
+                _over(ctx, row, now)
+                seen += 1
+                continue
+            if watch["until"] is None and not taken:
+                if session is not None and await _not_taken(ctx, session, watch, command):
+                    kept = {key: value for key, value in json.loads(row["baseline"]).items() if key != WATCH}
+                    _unmatched(ctx, row, now, baseline=kept if command else {**kept, _LATE: True},
+                               event="conductor.own_unseen", state="held_uncertain", line=_UNCERTAIN_LINE)
+                continue
             with txn(ctx.db):
-                if shown is not None and shown > watch["typed"]:
+                if taken:
                     ctx.db.execute(f"UPDATE conductor_sends SET baseline = json_set(baseline, '$.{WATCH}.seen', ?) "
                                    "WHERE send_id = ? AND state = 'sent'", (now, row["send_id"]))
                     log_event("conductor.own_confirmed", send=row["send_id"], watched=True)
@@ -1194,6 +1335,53 @@ async def watch_typed(ctx: Context, now: float) -> int:
         except Exception as error:  # one row that cannot be read is not the others'
             log_event("conductor.watch_failed", send=row["send_id"], error=type(error).__name__.lower())
     return seen
+
+
+def _stepped(watch: dict, lines: list, now: float) -> dict:
+    """The `watch` of a text entered into a Pi session's work, once its record has gained `lines`: `steps`, how many
+    messages of the assistant's it gained since the last one of the user's, one that was aborted counting for
+    STEPS_MOST, since Pi then gives what was queued back to its editor; and `at`, when it last gained a message."""
+    for line in lines:
+        entry = pinative._entry(line)
+        message = entry.get("message") if entry is not None and entry.get("type") == "message" else None
+        if isinstance(message, dict):
+            said = STEPS_MOST if message.get("stopReason") == "aborted" else watch["steps"] + 1
+            steps = {"user": 0, "assistant": said}.get(message.get("role"), watch["steps"])
+            watch = {**watch, "steps": steps, "at": now}
+    return watch
+
+
+async def _not_taken(ctx: Context, session: Session, watch: dict, command: bool) -> bool:
+    """Whether a text entered into the work of the Pi session `session`, not in its record yet, was not taken, by its
+    `watch` (`_stepped`; CC-235). Pi takes what was queued as the step at work ends, before the assistant's next
+    message, so words that STEPS_MOST messages of the assistant's in a row passed over were not. Nor was any text
+    that a session at rest has not taken: one that a listing shows so OWN_CONFIRM_S after the record last gained a
+    message, or later, with no call that waits, in which a dialog may hold it up; and one that has stopped."""
+    if not command and watch["steps"] >= STEPS_MOST:
+        return True
+    return _rests(ctx, session, watch["at"] + OWN_CONFIRM_S) and (
+        session.status in _GONE or not _mid_call(await _record_read(ctx, session)))
+
+
+def _rests(ctx: Context, session: Session, since: float) -> bool:
+    """Whether the catalog lists `session`, not `running`, by a listing of its host got after `since`."""
+    listed = ctx.catalog.hosts().get(session.host)
+    return (session.status != "running" and listed is not None and listed.listed_at is not None
+            and listed.listed_at > since)
+
+
+def _over(ctx: Context, row: sqlite3.Row, now: float) -> None:
+    """The send of `row` ended with no reply of its own to come (CC-235): a command of pi-goal-x's that the session
+    took, which nothing answers; or a message that the next prompt followed before the session said anything, as
+    where Pi took several at once, whose answer is that prompt's. The row and John's message are `replied`, with no
+    line, and the chat's turn follows; nothing brings the chat back."""
+    with txn(ctx.db):
+        if ctx.db.execute("UPDATE conductor_sends SET state = 'replied' WHERE send_id = ? AND state IN "
+                          "('sent', 'held')", (row["send_id"],)).rowcount:
+            chat = get_item(ctx.db, row["chat_id"])
+            _johns_delivery(ctx, row, "replied", None, now, True if chat is None else chat["positron"])
+            _turn_follows(ctx, row["chat_id"], now)
+    _OWN_POLLED.pop(row["send_id"], None)
 
 
 def _marked(row: sqlite3.Row, mark: str) -> bool:
@@ -1279,6 +1467,8 @@ async def _own_poll(ctx: Context, row: sqlite3.Row) -> dict:
             # An error the record's last word: the turn's end once it is seen again with the session at rest,
             # as below. The version is the count of the turn's errors, and nothing of any.
             version, timestamp = f"{_ERRED}:{reply.errors}", None
+        elif session.tool == "pi" and reply.done and not (content or "").strip():
+            return {"outcome": "followed"}  # the next prompt came before a word was said: its answer is this one's
         elif not (content or "").strip() or over is False:
             return {"outcome": "pending", "state": {**state, "seen": None}}
         elif over:
@@ -1295,10 +1485,7 @@ async def _own_poll(ctx: Context, row: sqlite3.Row) -> dict:
     now, seen = ctx.clock.now(), state.get("seen")
     if not (isinstance(seen, list) and len(seen) == 3 and seen[:2] == [version, timestamp]):
         return {"outcome": "pending", "state": {**state, "seen": [version, timestamp, now]}}
-    listed = ctx.catalog.hosts().get(session.host)
-    over = (session.status != "running" and listed is not None and listed.listed_at is not None
-            and listed.listed_at > seen[2])
-    if not over:
+    if not _rests(ctx, session, seen[2]):
         return {"outcome": "pending", "state": state}
     return _errored(state, status, content) if erred else {"outcome": "completed", "content": content}
 
@@ -2327,9 +2514,10 @@ async def match_replies(ctx: Context, now: float) -> int:
     _words_past_their_day(ctx, now)
     rows = [row for row in ctx.db.execute(
         f"SELECT * FROM conductor_sends WHERE state = 'sent' OR (state = 'held' AND sent_at >= ? AND {_MARKED_LATE}) "
-        "ORDER BY sent_at, rowid", (now - LATE_REPLY_S,)) if not _unseen(row)]
+        "ORDER BY sent_at, rowid", (now - LATE_REPLY_S,))
+        if not _unseen(row) or watched(row["baseline"])["until"] is None]  # (one entered into a session's work)
     gone = _gone_since(ctx, rows, now)
-    rows = [row for row in rows if row["send_id"] in gone or _poll_due(ctx, row)]
+    rows = [row for row in rows if row["send_id"] in gone or (not _unseen(row) and _poll_due(ctx, row))]
     if not rows:
         return 0
     info = routercopy.current(ctx.db, ctx.cfg)
@@ -2568,11 +2756,15 @@ async def _match(ctx: Context, row: sqlite3.Row, result: dict, now: float) -> in
     that the hour bounds every row not yet settled (the coordinator's ruling on Task 35c, in 40d); and a poll that the
     copy held, or that answered out of form, ends it at once. A poll of the gateway's own way that found the turn
     ended in an error (`_own_poll`'s `errored`; CC-212) ends the row `held` too, at once (`_turn_erred`)."""
+    if result.get("outcome") == "followed":
+        _over(ctx, row, now)
+        return 0
     if row["state"] == "held":
         return await _late(ctx, row, result, now)
     baseline = json.loads(row["baseline"])
     outcome, failed = result.get("outcome"), _poll_failed(ctx, row["send_id"], result)
-    expired = row["sent_at"] is not None and now - row["sent_at"] > NO_REPLY_S
+    taken = (watched(row["baseline"]) or {}).get("seen") or 0  # a text that waited for a step's end: its hour then
+    expired = row["sent_at"] is not None and now - max(row["sent_at"], taken) > NO_REPLY_S
     if outcome == "completed" and isinstance(result.get("content"), str):
         made = None
         if get_item(ctx.db, row["chat_id"]) is None and row["op"] in _BEGINS:
@@ -2889,7 +3081,8 @@ def _johns_ask(row: sqlite3.Row) -> bool:
 
 
 def _unmatched(ctx: Context, row: sqlite3.Row, now: float, *, baseline: dict | None = None,
-               event: str = "conductor.unmatched", line: str = _NO_REPLY_LINE, **logged: object) -> None:
+               event: str = "conductor.unmatched", line: str = _NO_REPLY_LINE, state: str = "held_no_reply",
+               **logged: object) -> None:
     """A row whose reply cannot be matched from its baseline any more, its poll held by the copy or answered out of
     form, or its reply not come within the hour: the row ends `held`, with `baseline` as its baseline when given, the
     one its last poll left, John's message reads `Held: no reply yet; check the session`, and the chat's turn follows.
@@ -2899,7 +3092,9 @@ def _unmatched(ctx: Context, row: sqlite3.Row, now: float, *, baseline: dict | N
     the words that its polls carried either, unless it is one polled again whose turn has an error for its newest
     message, not yet taken for its end: those words stay, and they alone (`_carried`).
     A row whose turn ended in an error ends so too, with `line`, the line that says it, in that line's place, and
-    what the log says of it besides in `logged` (`_match`; CC-212)."""
+    what the log says of it besides in `logged` (`_match`; CC-212). So does one whose text a Pi session did not take
+    (`watch_typed`; CC-235), John's message then in the delivery `state` `held_uncertain`, which brings back the
+    chat that it had parked."""
     log_event(event, send=row["send_id"], **logged)
     with txn(ctx.db):
         if not _still_sent(ctx.db, row["send_id"]):
@@ -2913,7 +3108,8 @@ def _unmatched(ctx: Context, row: sqlite3.Row, now: float, *, baseline: dict | N
         ctx.db.execute("UPDATE conductor_sends SET state = 'held', baseline = COALESCE(?, baseline) WHERE send_id = ?",
                        (None if kept is None else json.dumps(kept, ensure_ascii=False), row["send_id"]))
         chat = get_item(ctx.db, row["chat_id"])
-        _johns_delivery(ctx, row, "held_no_reply", line, now, True if chat is None else chat["positron"])
+        _johns_delivery(ctx, row, state, line, now, True if chat is None else chat["positron"])
+        back_undelivered(ctx, row["chat_id"], row["device_id"], row["message_id"], {"state": state, "line": line}, now)
         _turn_follows(ctx, row["chat_id"], now)
         chat = get_item(ctx.db, row["chat_id"])
         if chat is not None and _left_as(chat, "moved_on") and _turn_of(ctx.db, row["chat_id"]) == "john":

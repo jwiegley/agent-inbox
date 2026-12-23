@@ -362,13 +362,10 @@ def test_an_answer_that_something_else_settled_while_it_waited_types_nothing(tmp
 
 # The direct route's own guards, and what the record then says.
 
-def test_a_session_at_work_takes_no_message_and_the_answer_is_kept(tmp_path):
+def test_a_listing_that_still_shows_the_session_at_work_keeps_no_answer_back(tmp_path):
     ctx, deck, item = made(tmp_path, session=dataclasses.replace(PI, status="running"))
-    answer(ctx, item, "1")
-    stopped(ctx, deck, "working")
-    assert [(one["status"], one.get("reason"), one.get("digits")) for one in records(ctx)] == [
-        ("calling", None, None), ("not_sent", "working", 0)]
-    assert NATIVE_NOT_SENT["working"] == "Not sent: the session is working"
+    answer(ctx, item, "1")                                           # its record says that the turn has ended (CC-235)
+    assert deck.sent == [APPROVE] and receipt(ctx)["state"] == "recorded"
 
 
 def test_an_idle_dialog_that_stands_in_the_pane_takes_no_message(tmp_path):
@@ -382,8 +379,10 @@ def test_a_send_that_agent_deck_refuses_before_it_types_is_not_sent(tmp_path):
     ctx, deck, item = made(tmp_path)
     deck.fail.add("send")
     answer(ctx, item, "1")
-    assert deck.sent == []
-    assert state(ctx) == kept_as(receipt(ctx), "working")
+    stopped(ctx, deck, "working")
+    assert [(one["status"], one.get("reason"), one.get("digits")) for one in records(ctx)] == [
+        ("calling", None, None), ("not_sent", "working", 0)]
+    assert NATIVE_NOT_SENT["working"] == "Not sent: the session is working"
 
 
 def test_a_message_that_the_record_does_not_show_is_uncertain_and_never_sent_again(tmp_path):

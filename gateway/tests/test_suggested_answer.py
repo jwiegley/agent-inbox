@@ -1,9 +1,10 @@
 """CC-234 (John's J264 and J265): the poll of a message's suggested replies, end to end on the gateway: the item,
 Stay blocked, a reply's tap and his own words with the record's confirmation, the goal resumed after the reply's turn
 (`executors.goalresume`), a hold's Approve that sends the agent's own reply, Auto-approve's take, and which messages
-make a poll (the engine). A Pi session's file is a real file of the test's; agent-deck is scripted, and writes what
-it is given to the file as Pi does: a reply as the user's message and the turn after it, and `/goal-resume` as
-nothing of the user's, the goal's continuation event alone."""
+make a poll (the engine). A Pi session's file is a real file of the test's; agent-deck and the session's pane, whose
+editor takes `/goal-resume` (`tests.pipanes`), are scripted, and write what they are given to the file as Pi does: a
+reply as the user's message and the turn after it, and `/goal-resume` as nothing of the user's, the goal's
+continuation event alone, which one typed into a turn has at that turn's end."""
 import asyncio
 import dataclasses
 import json
@@ -24,16 +25,18 @@ from agent_inbox.shape.suggestedask import RULE, STAY, is_suggested, only_reply
 from agent_inbox.shape.wardenhold import is_hold, sent_by
 from agent_inbox.store import get_item, meta_get
 from agent_inbox.suggested import REPLY_CALL, RESUME, SEND_OP, Suggested
-from tests import test_piasks as asks
+from tests import test_native_answer, test_piasks as asks
 from tests import test_warden_answer as held
 from tests import test_warden_reading as hold
 from tests.fakes import FakeSources
 from tests.helpers import enrol, kept_as, make_ctx, run, session_item
+from tests.pipanes import PiEditor, await_resumes
 from tests.test_goal_state import GOAL, live, result
 from tests.test_native_answer import Catalog, answer, receipt
 from tests.test_piasks import PI, SID
 from tests.test_pinative import AT, assistant, header, user
 from tests.test_pinative import ask as ask_user
+from tests.test_pinative import result as ask_ended
 from tests.test_suggested import J265, J265_REPLY, VENDOR_HASH, VENDOR_REPLY, said_pi
 
 LATER = zoned_seconds(AT) + 600  # the clock: ten minutes after the record's own times
@@ -51,6 +54,7 @@ def no_waits(monkeypatch):
     monkeypatch.setattr(conductor, "OWN_CONFIRM_READS_MOST", 3)
     monkeypatch.setattr(goalresume, "EVERY_S", 0.01)
     monkeypatch.setattr(goalresume, "CONFIRM_S", 0.05)
+    await_resumes(monkeypatch, test_native_answer, held)
 
 
 def paused(state="PAUSED"):
@@ -67,20 +71,38 @@ class Session(held.Held):
     """The scripted session: a reply typed is the user's message, with `added` after it as an extension may add, and
     the turn that it begins ends at once in the entries `turn` (none leaves it running); `/goal-resume` writes the
     goal's continuation event and no message of the user's, as pi-goal-x's command does, unless `taken` is false:
-    then it is lost, as one typed at a turn's end was measured to be."""
+    then it is lost, as one typed at a turn's end was measured to be. One typed while the turn runs is written as
+    that ends (`ends`). `editor` is the pane."""
 
     def __init__(self, root, entries, *, turn=None, taken=True, added=""):
         super().__init__(root, entries)
         self.turn = [said_pi("Updated the hash; the build passes.")] if turn is None else list(turn)
-        self.taken, self.added = taken, added
+        self.taken, self.added, self.due = taken, added, False
         self.on_send = self.typed
+        self.editor = PiEditor(held.PANE)
+        self.editor.on_enter = self.entered
+
+    async def local(self, argv, **more):
+        return await self.editor.local(argv, **more)
+
+    def entered(self, text):
+        self.sent.append(text)
+        self.on_send(text)
+        self.save()
 
     def typed(self, text):
-        if text == RESUME:
-            if self.taken:
-                self.entries.append(resumed(len(self.sent)))
-            return
-        self.entries += [held.typed(text + self.added), *self.turn]
+        if text != RESUME:
+            self.entries += [held.typed(text + self.added), *self.turn]
+        elif self.taken and (self.entries[-1].get("message") or {}).get("role") == "user":
+            self.due = True
+        elif self.taken:
+            self.entries.append(resumed(len(self.sent)))
+
+    def ends(self, *entries):
+        """The turn that ran goes on with `entries` to its end, and with it the goal that was resumed meanwhile."""
+        self.entries += [*entries, *([resumed(len(self.sent))] if self.due else [])]
+        self.due = False
+        self.save()
 
     def resumes(self):
         return self.sent.count(RESUME)
@@ -193,7 +215,38 @@ def test_stay_blocked_sends_nothing_and_nothing_comes_back(tmp_path):
     assert ctx.engine._pending(SID) is None and ctx.engine._acted_on(SID)
 
 
-# A reply, and the goal resumed after its turn.
+# A reply, and the goal resumed: at once, into the reply's own turn.
+
+@pytest.mark.parametrize("state", ["PAUSED", "BLOCKED"])
+def test_goal_resume_goes_into_the_replys_turn_as_soon_as_the_record_shows_the_reply(tmp_path, state):
+    ctx, deck, item = made(tmp_path, [header(), paused(state), user("Why are you blocked?"), said_pi(VENDOR_HASH)],
+                           turn=[])
+    answer(ctx, item, "1")
+    assert deck.sent == [VENDOR_REPLY, RESUME] and deck.editor.entered == [RESUME]
+    assert receipt(ctx)["state"] == "recorded" and [one["tries"] for one in kept(ctx)] == [0]
+    tick(ctx, 60)
+    assert deck.sent == [VENDOR_REPLY, RESUME] and len(kept(ctx)) == 1  # the turn runs, and is let run
+    deck.ends(said_pi("Updated the hash."))
+    tick(ctx, 5)
+    assert deck.sent == [VENDOR_REPLY, RESUME] and kept(ctx) == []      # the goal goes on by itself
+    assert get_item(ctx.db, item["id"])["reason"]["code"] == "answered"
+
+
+@pytest.mark.parametrize("lost", ["not taken", "a dialog", "a question"])
+def test_one_that_did_not_go_or_was_lost_goes_again_once_the_turn_has_ended(tmp_path, lost):
+    turn = [assistant(ask_user())] if lost == "a question" else []
+    ctx, deck, item = made(tmp_path, VENDOR, turn=turn, taken=lost != "not taken")
+    deck.editor.dialog = ["", " a dialog", ""] if lost == "a dialog" else None
+    answer(ctx, item, "1")
+    early = [RESUME] if lost == "not taken" else []
+    assert deck.sent == [VENDOR_REPLY, *early] and [one["tries"] for one in kept(ctx)] == [0]
+    deck.taken, deck.editor.dialog = True, None
+    deck.ends(*([ask_ended()] if turn else []), said_pi("Updated the hash."))
+    tick(ctx)
+    assert deck.sent == [VENDOR_REPLY, *early, RESUME] and kept(ctx) == []
+
+
+# And by the later look, once that turn has ended.
 
 @pytest.mark.parametrize("state", ["PAUSED", "BLOCKED"])
 def test_a_reply_goes_once_and_goal_resume_follows_its_turns_end_once(tmp_path, state):
@@ -202,8 +255,9 @@ def test_a_reply_goes_once_and_goal_resume_follows_its_turns_end_once(tmp_path, 
     assert status == 202 and deck.sent == [VENDOR_REPLY] and receipt(ctx)["state"] == "recorded"
     stored = get_item(ctx.db, item["id"])
     assert stored["state"] == "answered" and stored["reason"]["text"].startswith("Answered 1")
-    (row,) = held.sends(ctx)
+    row, resume = held.sends(ctx)                                    # the turn was over before the first could go
     assert (row["op"], row["item_id"], row["prompt"]) == (SEND_OP, item["id"], VENDOR_REPLY)
+    assert (resume["prompt"], resume["state"]) == (RESUME, "refused")
     assert [(one["item"], one["after"], one["tries"]) for one in kept(ctx)] == [(item["id"], VENDOR_REPLY, 0)]
     tick(ctx)  # the reply's turn has ended, nothing asked, the goal paused: it goes, and its event says it was taken
     assert deck.sent == [VENDOR_REPLY, RESUME] and kept(ctx) == []
@@ -213,31 +267,40 @@ def test_a_reply_goes_once_and_goal_resume_follows_its_turns_end_once(tmp_path, 
 
 
 def test_goal_resume_waits_while_the_turn_runs_and_after_an_error_that_pi_tries_again(tmp_path):
-    ctx, deck, item = made(tmp_path, VENDOR, turn=[said_pi("The model failed.", stop="error")])
+    ctx, deck, item = made(tmp_path, VENDOR, turn=[said_pi("The model failed.", stop="error")], taken=False)
     answer(ctx, item, "1")
+    assert deck.sent == [VENDOR_REPLY, RESUME]                       # the first, into the turn, and lost
     tick(ctx, 60)
-    assert deck.sent == [VENDOR_REPLY] and len(kept(ctx)) == 1
-    deck.entries.append(said_pi("Updated the hash.", stop="length"))
-    deck.save()
+    assert deck.resumes() == 1 and len(kept(ctx)) == 1
+    deck.ends(said_pi("Updated the hash.", stop="length"))
     tick(ctx, 60)
-    assert deck.sent == [VENDOR_REPLY] and len(kept(ctx)) == 1
-    deck.entries.append(said_pi("Updated the hash."))
-    deck.save()
+    assert deck.resumes() == 1 and len(kept(ctx)) == 1
+    deck.taken = True
+    deck.ends(said_pi("Updated the hash."))
     tick(ctx)
-    assert deck.sent == [VENDOR_REPLY, RESUME] and kept(ctx) == []
+    assert deck.sent == [VENDOR_REPLY, RESUME, RESUME] and kept(ctx) == []
 
 
 def test_goal_resume_goes_no_sooner_than_ten_seconds_after_the_turns_last_answer(tmp_path):
-    ctx, deck, item = made(tmp_path, VENDOR, turn=[])
-    answer(ctx, item, "1")
     end = said_pi("Updated the hash.")
-    end["timestamp"] = ts(ctx.clock.t - 4)
-    deck.entries.append(end)
-    deck.save()
+    end["timestamp"] = ts(LATER - 4)
+    ctx, deck, item = made(tmp_path, VENDOR, turn=[end])             # over before the first could go
+    answer(ctx, item, "1")
     tick(ctx)
     assert deck.sent == [VENDOR_REPLY]
     tick(ctx, 6)
     assert deck.sent == [VENDOR_REPLY, RESUME]
+
+
+def test_goal_resume_waits_for_the_pane_to_show_the_turns_end_too(tmp_path):
+    ctx, deck, item = made(tmp_path, VENDOR)
+    answer(ctx, item, "1")
+    deck.editor.working = True                                       # pi-warden's judge still runs: it would be lost
+    tick(ctx)
+    assert deck.sent == [VENDOR_REPLY] and kept(ctx)[0]["tries"] == 0
+    deck.editor.working = False
+    tick(ctx, 31)
+    assert deck.sent == [VENDOR_REPLY, RESUME] and kept(ctx) == []
 
 
 def test_a_question_in_the_replys_turn_holds_goal_resume_back_until_his_answer_to_it(tmp_path):
@@ -386,10 +449,10 @@ def test_a_goal_resume_that_is_never_taken_goes_three_times_and_is_then_said_onc
 
 
 def test_a_goal_resume_kept_six_hours_is_said_not_done(tmp_path):
-    ctx, deck, item = made(tmp_path, VENDOR, turn=[])  # the reply's turn never ends
+    ctx, deck, item = made(tmp_path, VENDOR, turn=[])  # the reply's turn never ends, whatever went into it
     answer(ctx, item, "1")
     tick(ctx, goalresume.LAST_S)
-    assert deck.sent == [VENDOR_REPLY] and kept(ctx) == []
+    assert deck.sent == [VENDOR_REPLY, RESUME] and kept(ctx) == []
     assert get_item(ctx.db, item["id"])["reason"]["text"] == ("Not done: the goal was not resumed within six hours; "
                                                               "look at the session")
 
@@ -557,9 +620,9 @@ def test_a_claude_session_whose_own_goal_is_paused_takes_no_resume(tmp_path):
     ctx, _, item = made(tmp_path, VENDOR)
     goal = ctx.pinative.goals()[SID]
     assert goal.state == "paused"
-    goalresume.keep(ctx, item["id"], dataclasses.replace(PI, tool="claude"), "Continue.", goal, LATER)
-    assert kept(ctx) == []
-    goalresume.keep(ctx, item["id"], PI, "Continue.", goal, LATER)
+    goalresume.keep(ctx, item["id"], dataclasses.replace(PI, tool="claude"), "Continue.", goal, LATER, early=True)
+    assert kept(ctx) == [] and goalresume._TASKS == {}
+    goalresume.keep(ctx, item["id"], PI, "Continue.", goal, LATER, early=False)
     assert len(kept(ctx)) == 1
 
 
@@ -583,6 +646,9 @@ def test_a_holds_approve_sends_the_agents_own_reply_and_the_goal_is_resumed_afte
     assert deck.sent == ["I approve running `git clean -fd`."] and receipt(ctx)["state"] == "recorded"
     tick(ctx)
     assert deck.sent[-1] == RESUME and kept(ctx) == []
+    ctx, deck, _ = made(tmp_path / "at-once", HELD_HERE, turn=[])    # and, where that turn runs on, into it
+    answer(ctx, get_item(ctx.db, native_id(SID, HOLD_CALL + "c1")), "1")
+    assert deck.sent == ["I approve running `git clean -fd`.", RESUME] and len(kept(ctx)) == 1
 
 
 def test_a_holds_decline_resumes_nothing(tmp_path):
@@ -598,7 +664,7 @@ def test_an_answer_to_the_agents_own_ask_is_no_write_of_his(tmp_path):
     assert not johns_write(SEND_OP, None) and not johns_write(WARDEN_OP, None) and johns_write("message", "m1")
     ctx, deck, item = made(tmp_path, VENDOR)
     answer(ctx, item, "1")
-    (row,) = held.sends(ctx)
+    row = held.sends(ctx)[0]
     assert answers_john(ctx.db, {"id": f"chat:{SID}"}, "reply:send:" + row["send_id"]) is False
 
 

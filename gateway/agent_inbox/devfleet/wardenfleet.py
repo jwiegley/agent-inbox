@@ -13,7 +13,7 @@ It is opened in one of two forms, as pi-warden's own two modes:
   was paused, the agent's own message that asks for a reply word for word, quoted under `Please reply:`; the
   pane at its prompt (`wardenpanes.suggest`), whose session runs a turn for what is typed and takes
   `/goal-resume` as pi-goal-x does. The gateway makes a poll of it and answers it by one message, then
-  `/goal-resume` once that message's turn has ended (`executors.suggestedsend`, `executors.goalresume`).
+  `/goal-resume` into that message's turn (`executors.suggestedsend`, `executors.goalresume`).
 - **the hold** (`hold` with `steer`): pi-warden's steer mode. The record holds the call, pi-warden's result that
   held it, and the agent's own question, and the pane is at its prompt with no dialog; the gateway answers it by
   one message into the session (`executors.wardensteer`), which agent-deck's stand-in types into the pane.

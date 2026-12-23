@@ -32,7 +32,8 @@ and tried again), and is known by a new continuation event of the goal's, as the
 
 **Then `/goal-resume`** (J264): after any other reply of a Pi session that went or is uncertain, where the record
 said that its goal was paused or blocked when it was typed, the session's entry is kept (`goalresume.keep`), and the
-goal is resumed once the reply's turn has ended. A Claude or a Codex session gets the reply alone. An answer of his
+goal is resumed: at once, into the reply's own turn, where the record showed the reply (CC-235), and once that turn
+has ended where that did not do it. A Claude or a Codex session gets the reply alone. An answer of his
 that was not sent is his still, kept and tried again as any answer of his that could not be delivered (C8.21);
 Auto-approve's is never tried again.
 
@@ -232,8 +233,8 @@ async def send_choice(ctx: Context, item: dict, answer: dict, session: Session, 
         known = await goalresume.resumed(ctx, session, destination, since)
     else:
         known = await _delivered(ctx, session, destination, asked, text)
-        try:  # the goal resumed once this reply's turn has ended, where it was paused or blocked
-            goalresume.keep(ctx, item_id, session, text, goal, ctx.clock.now())
+        try:  # the goal resumed, where it was paused or blocked: at once where the record shows the reply, else later
+            goalresume.keep(ctx, item_id, session, text, goal, ctx.clock.now(), early=known)
         except Exception as error:  # its failure costs the answer nothing
             log_event("suggested.keep_failed", target=item_id, error=type(error).__name__.lower())
     if not known:

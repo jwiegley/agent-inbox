@@ -12,6 +12,12 @@ message's poll that went or is uncertain (`executors.suggestedsend`), and after 
 that pi-warden held, which the record showed (`executors.wardensteer`), where the record said, as it was typed, that
 the session's goal was paused or blocked. A later one of the same session takes the entry's place, its text `after`.
 
+**At once** (CC-235; `keep`'s `early`): where the record has shown the reply, `/goal-resume` goes into its turn, which
+is at work, by Pi's own editor (`conductor._into_editor`), under the session's lock with the look again: the goal
+still paused or blocked, the reply the user's newest message, and its turn not ended. pi-goal-x then goes on by
+itself as that turn ends. It was measured to work each time and to leave the turn whole; nothing is judged of it, and
+the entry stays as it is, so that what follows makes up for one that did not go.
+
 **At each tick** (`due`), by what the reader keeps of the session, in this order (`judged`): its goal neither
 paused nor blocked, the entry goes and nothing is typed (he or the agent resumed it); the session halted or no
 longer listed, it goes; a question stands, the turn has not ended (the newest message the assistant's, ended `stop`;
@@ -25,8 +31,9 @@ the look under the lock or the route refused typed nothing and is not counted; t
 
 Measured on a real Pi (1.10.0, pi-goal-x 0.37.1 and 0.39.4, pi-warden): a `/goal-resume` typed from just before the
 turn's last answer is recorded until a slow `agent_end` hook has run is taken, said and lost, 36 runs of 36, hence
-SETTLE_S; only the continuation event proves one, not the goal's file nor the screen; and a second one set the goal
-going in each of those runs, where an unneeded one did no harm.
+SETTLE_S, and Pi at work by its editor refuses one while the record says that the turn is over; only the continuation
+event proves one, not the goal's file nor the screen; and a second one set the goal going in each of those runs, where
+an unneeded one did no harm.
 
 **Over**: TRIES sends, or LAST_S since the entry was kept. The item's reason is then `not_done`, its line
 `vocab.RESUME_NOT_DONE`'s, with its one notification on each carrier: Home Assistant's line, and for web push,
@@ -78,17 +85,20 @@ def goal_of(ctx: Context, session: Session, reading: pinative.Reading) -> object
 def delivered(said: str | None, text: str) -> bool:
     """Whether `said`, a message of the user's in the record, is `text` as delivered: it begins with it, both
     stripped (Pi trims the outer spaces of a line, and pi-dynamic-workflows adds to one that names a workflow)."""
-    return said is not None and said.strip().startswith(text.strip())
+    return said is not None and conductor.same_words(said, text, "pi")
 
 
-def keep(ctx: Context, item_id: str, session: Session, after: str, goal: object, now: float) -> None:
+def keep(ctx: Context, item_id: str, session: Session, after: str, goal: object, now: float, *, early: bool) -> None:
     """The entry of a Pi session whose goal `goal` was paused or blocked when `after` was typed for the item
-    `item_id`, in place of any of the session's (the module's "Kept"); nothing for any other."""
+    `item_id`, in place of any of the session's (the module's "Kept"); nothing for any other. With `early`, where the
+    record has shown `after`, `/goal-resume` goes at once (the module's "At once")."""
     if session.tool != "pi" or getattr(goal, "state", None) not in RESUMABLE:
         return
     entry = {"item": item_id, "session": session.id, "after": after, "at": now, "tries": 0, "typed_at": None}
     with txn(ctx.db):
         _write(ctx.db, [*(one for one in _kept(ctx.db) if one["session"] != session.id), entry])
+    if early and session.id not in _TASKS:
+        _begin(ctx, entry, early=True)
 
 
 def _kept(db) -> list[dict]:
@@ -114,12 +124,13 @@ def _changed(db, entry: dict, **changes: object) -> None:
 
 
 def judged(entry: dict, session: Session | None, reading: pinative.Reading | None, goal: object,
-           now: float) -> str | None:
-    """GOES, WAITS, or None where `/goal-resume` may go now (the module's "At each tick")."""
+           now: float, *, early: bool = False) -> str | None:
+    """GOES, WAITS, or None where `/goal-resume` may go now (the module's "At each tick"), or, `early`, into the
+    reply's own turn while that is at work (its "At once")."""
     if getattr(goal, "state", None) not in RESUMABLE or session is None or halted(session):
         return GOES
-    if reading is None or reading.state != "none" or reading.opening is not None or reading.ended is None \
-            or now - reading.ended < SETTLE_S or reading.said is None:
+    if reading is None or reading.state != "none" or reading.opening is not None or reading.said is None \
+            or (reading.ended is not None if early else reading.ended is None or now - reading.ended < SETTLE_S):
         return WAITS
     return None if delivered(reading.said, entry["after"]) else GOES
 
@@ -141,15 +152,19 @@ def due(ctx: Context, native: dict, sessions: dict, now: float) -> list[asyncio.
             _changed(ctx.db, entry)
             not_done(ctx, entry["item"], "tries" if entry["tries"] >= TRIES else "expired", now)
         elif why is None and (entry["typed_at"] is None or now - entry["typed_at"] >= AGAIN_S):
-            task = _TASKS[session_id] = ctx.drain.carry(_try(ctx, entry))
-            task.add_done_callback(lambda _done, one=session_id: _TASKS.pop(one, None))
-            tasks.append(task)
+            tasks.append(_begin(ctx, entry))
     return tasks
 
 
-async def _try(ctx: Context, entry: dict) -> None:
+def _begin(ctx: Context, entry: dict, *, early: bool = False) -> asyncio.Task:
+    task = _TASKS[entry["session"]] = ctx.drain.carry(_try(ctx, entry, early))
+    task.add_done_callback(lambda _done: _TASKS.pop(entry["session"], None))
+    return task
+
+
+async def _try(ctx: Context, entry: dict, early: bool) -> None:
     """One send of the entry's `/goal-resume`, with the look again under the session's lock (`judged`), and its
-    proof (`resumed`)."""
+    proof (`resumed`); of an `early` one nothing more is asked, and it is not counted."""
     try:
         session = None if ctx.catalog is None else ctx.catalog.session(entry["session"])
         if session is None:
@@ -158,13 +173,16 @@ async def _try(ctx: Context, entry: dict) -> None:
 
         async def before(current: Session) -> str | None:
             reading, _ = await read_now(ctx, current, destination)
-            if judged(entry, current, reading, goal_of(ctx, current, reading), ctx.clock.now()) is not None:
+            if judged(entry, current, reading, goal_of(ctx, current, reading), ctx.clock.now(),
+                      early=early) is not None:
                 return "changed"
             since.append(reading.event)
             return None
 
         sent = await conductor.send(ctx, session, RESUME, chat_id=f"chat:{session.id}", op=SEND_OP,
                                     item_id=entry["item"], device_id=GATEWAY_DEVICE, before=before)
+        if early:
+            return
         if sent["state"] == "refused" or not since:  # nothing typed: not counted
             _changed(ctx.db, entry, typed_at=ctx.clock.now())
             return
