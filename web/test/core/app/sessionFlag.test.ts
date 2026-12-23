@@ -11,6 +11,8 @@
 // the stream again with their stamp. No row of the session may stand in any
 // drawing between them.
 import { describe, expect, it } from "vitest";
+import { streamScreen } from "../../../src/core/stream/screen";
+import { StableStream } from "../../../src/core/stream/stable";
 import type { Item } from "../../../src/core/wire/item";
 import { formatWireTime } from "../../../src/core/wire/time";
 import { settle } from "../../support/clock";
@@ -65,6 +67,27 @@ describe("Flag on an item of a session (J272)", () => {
     expect(bodiesTo(b.f, FLAG)).toEqual([{ given_at: formatWireTime(T0), hold_ms: 3000, write_id: A_WRITE_ID }]);
     expect(b.session.flow.strip.get()).toEqual({ text: LINE, undoable: true, tone: "neutral", target: POLL, untilMs: T0 + 3000, holdId: H });
     expect(b.faults).toEqual([]);
+  });
+
+  // The list he looks at (stable.ts): a row that another hand takes stands on as a row of what was, and one that his own press takes does not (J100).
+  it("theListDrawsNoneOfTheirRowsFromHisPressOnNorOneOfWhatWas", async () => {
+    const b = await following(), list = new StableStream();
+    b.f.on("POST", FLAG, accepted(H, "flag", POLL));
+    const drawn = (): string[] => streamScreen({ view: b.session.stream.view.get(), list, local: b.session.local.get(), rowCopies: new Map(), openGroups: new Set(), synced: true,
+      lastSyncedMs: T0, nowMs: b.clock.now(), timeZone: "UTC", stored: (id) => b.session.stored(id) }).sections.flatMap((one) => one.rows.map((row) => row.type + " " + ("itemId" in row ? row.itemId : row.key)));
+    const before = drawn(), rest = before.filter((one) => one !== "item " + POLL && one !== "item " + CHAT);
+    expect([before.length - rest.length, rest.length > 0]).toEqual([2, true]);
+    const going = flag(b), seen = [drawn()];
+    await going;
+    const comes = async (part: Parameters<typeof change>[0]): Promise<void> => {
+      await b.session.changed(change(part));
+      seen.push(drawn());
+    };
+    await comes(frame(held(poll(), 1_201)));
+    await comes({ holds: [hold(H, "flag", POLL, "applied")] });
+    await comes(frame(stamped(chat(), 1_202)));
+    await comes(frame(stamped(poll(), 1_203)));
+    expect(seen).toEqual(Array.from({ length: 5 }, () => rest));
   });
 
   it("whatTheSessionAsksMeanwhileIsNoRowAndNoDrawingBetweenHerFramesHasOne", async () => {

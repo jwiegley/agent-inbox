@@ -247,6 +247,27 @@ describe("the stream's screen", () => {
     expect(lineOf()).toEqual([POLL, "gone", "No longer waiting", true, true]);
   });
 
+  // A flag he set on the session in another window or on another device (J272) takes its rows here as hera stamps their items, which are in the
+  // stream still: a row of what was says what took it. A stamp that a gateway without the flag has left on an item says nothing.
+  it("aRowThatAFlagSetElsewhereTookSaysFlagged", () => {
+    const poll = item("c17-poll"), notice = item("notice-stall");
+    const has = decodeHealth(parseJson('{"session_flags":true}')), local = { ...NO_MARKS, flags: true } as const;
+    const { model, list } = listOf([poll, notice]);
+    const flagged: Item = { ...poll, asker: { ...poll.asker, flagged: true } };
+    const p = { ...PLAIN, local, list, stored: (id: string): Item | null => (id === POLL ? flagged : null) };
+    streamScreen({ ...p, view: model.view.get() });
+    model.update([flagged, notice], counts, has, local);
+    const screen = streamScreen({ ...p, view: model.view.get() }), was = screen.sections[0]?.rows[0];
+    expect(was?.type === "was" ? [was.itemId, was.stale, was.line] : null).toEqual([POLL, "gone", "Flagged"]);
+    // The row of an item answered at its terminal alone, under a gateway gone back to one without the flag: the stamp on it is no word of hers.
+    const pane = { ...flagged, marks: { ...poll.marks, needs_pane: "Answer at the terminal: ares-pipeline on hera" } }, old = listOf([poll, notice]);
+    const q = { ...PLAIN, list: old.list, stored: (id: string): Item | null => (id === POLL ? pane : null) };
+    streamScreen({ ...q, view: old.model.view.get() });
+    old.model.update([pane, notice], counts, null, NO_MARKS);
+    const left = streamScreen({ ...q, view: old.model.view.get() }).sections[0]?.rows[0];
+    expect(left?.type === "was" ? left.line : null).toBe("Answer at the terminal");
+  });
+
   // John's word of 2026-12-03 (what he sees does not change under him): a row whose item hera took stands on as a row of what was,
   // drawn as it was with a line that says so, and is no item's, while a row he can still press stands after it. The rows of what
   // was at the list's end, and all of them once every row is one, leave by themselves (98875a4d: nothing would come up under his
