@@ -51,7 +51,7 @@ def managed_pane(tmp_path, request):
     with tempfile.TemporaryDirectory(dir='/tmp', prefix='aq-') as td:
         env = dict(PATH=str(commands)+os.pathsep+os.environ['PATH'], TMUX_TMPDIR=td,
                    PI_QUESTION_HOST='hera', AGENTDECK_INSTANCE_ID=SID, PI_QUESTION_WARDEN='1')
-        if owner == 'warden-deadline':
+        if owner in ('warden-deadline', 'left-alone'):
             # Advance only the isolated Pi process's monotonic clock, after
             # the modal opens. No change to the installed Warden or broker.
             clock = commands/'clock.cjs'
@@ -96,6 +96,26 @@ def test_remote_deadline_does_not_deny_terminal_allow(managed_pane):
     pane.wait(lambda: pane.results('bash'), 'terminal allow', within=12)
     assert counted.read_text() == 'x'
     assert not any(e.get('customType') == 'agent-inbox.decision.v1' for e in bridge.ancestry(tail(pane)))
+
+
+@pytest.mark.parametrize('managed_pane', ['left-alone'], indirect=True)
+def test_a_key_at_the_terminal_holds_a_question_only_while_somebody_is_there(managed_pane):
+    """An arrow key in the box makes the question the terminal's alone; left alone, it takes an answer from
+    elsewhere again (pi-ask-user's TERMINAL_MS; CC-241)."""
+    pane, helper = managed_pane
+    pane.arm(('ask_user', {'question': 'Inspect the fixture?', 'options': [{'title': 'Yes'}, {'title': 'No'}]}))
+    pane.say('Ask the fixture question')
+    pane.wait(lambda: opening(pane), 'broker opening', within=15)
+    bound = opening(pane)
+    answer = dict(attempt='a'*32, display='b'*64, answers=[{'choices': ['1']}])
+    assert request(helper, 'describe', bound)['state'] == 'open'
+    pane.tmux('send-keys', '-t', f'={NAME}:', 'Down')
+    pane.wait(lambda: request(helper, 'describe', bound)['state'] == 'local', 'the key', within=5)
+    assert request(helper, 'submit', bound, **answer)['state'] == 'local' and not pane.results('ask_user')
+    Path(helper).with_name('advance').touch()
+    assert request(helper, 'describe', bound)['state'] == 'open'
+    assert request(helper, 'submit', bound, **answer)['state'] == 'accepted'
+    pane.wait(lambda: pane.results('ask_user'), 'the result', within=12)
 
 
 def test_controlled_send_loses_after_inspection(managed_pane, monkeypatch):
