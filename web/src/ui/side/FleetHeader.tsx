@@ -6,6 +6,15 @@
 // going moves a row under a finger. The room is a status, in the page from
 // the start, so that a reader's software hears the line when it comes.
 //
+// At the end of that room stands Resume all (John's J266 of 2026-12-22), so
+// that he can press it while the Inbox lists rows still, on a phone too,
+// where the fleet's summary with its lines is not to be had. Its own room is
+// kept where it is not offered (ResumeAll.tsx). No line of the Fleet says
+// what came of a press, so the head does, in that one room and in the place
+// of the list's line, for as long as a line of the summary says it: that it
+// is on its way, and then to how many goals Resume was sent. One that did
+// not go is said on the strip, as a message that did not go is.
+//
 // The words are core's (core/side/fleetScreen.ts): this draws them and
 // decides nothing. The search's words are the screen's, handed in, and each
 // change is handed back; they are shown nowhere else and stored nowhere. The
@@ -23,22 +32,31 @@
 // nothing.
 import type { VNode } from "preact";
 import * as L from "../../core/lines";
+import { ResumeAll } from "./ResumeAll";
+
+// Resume all in the Fleet's head: whether it is offered, what its last press came to while that is said, null for nothing, and its press.
+export interface FleetResume { offered: boolean; said: string | null; onPress: () => void }
 
 export interface FleetHeaderProps {
   // The Fleet's own line; empty with no snapshot.
   header: string;
   // The one line under it; null for none.
   line: string | null;
+  resume: FleetResume;
   // The words sought.
   query: string;
   onQuery: (words: string) => void;
 }
 
-export function FleetHeader({ header, line, query, onQuery }: FleetHeaderProps): VNode {
+export function FleetHeader({ header, line, resume, query, onQuery }: FleetHeaderProps): VNode {
+  const under = resume.said ?? line;
   return (
     <>
       <p class="fleet-header row-mark" data-testid="fleet-header">{header}</p>
-      <div class="fleet-line row-mark" role="status">{line !== null && <span data-testid="fleet-line">{line}</span>}</div>
+      <div class="fleet-under">
+        <div class="fleet-line row-mark" role="status">{under !== null && <span data-testid="fleet-line">{under}</span>}</div>
+        <ResumeAll offered={resume.offered} onPress={resume.onPress} />
+      </div>
       <div class="fleet-search">
         <input type="search" class="field" data-testid="fleet-search" aria-label={L.search} placeholder={L.search} autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck={false} value={query}
           onInput={(event) => onQuery(event.currentTarget.value)} />

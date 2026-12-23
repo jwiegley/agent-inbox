@@ -113,6 +113,7 @@ interface Asked { done: string[] }
 function list(screen: FleetScreenModel, asked: Asked = { done: [] }, selected: FleetRowTarget | null = null, query: string = "", settling: boolean = false): El[] {
   return expand(FleetList({
     screen, query, selected, timeZone: LA, settling,
+    resume: { offered: false, said: null, onPress: () => void asked.done.push("resume") },
     onQuery: (words: string) => void asked.done.push("query:" + words),
     onSort: (sort: FleetSort) => void asked.done.push("sort:" + sort),
     onToggleGroup: (host: string) => void asked.done.push("group:" + host),
@@ -139,9 +140,11 @@ describe("the Fleet's list (S10.1)", () => {
     expect(drawn).toHaveLength(1);
     const [fleet] = drawn as [El];
     expect([fleet.tag, fleet.props["data-testid"], fleet.props["data-sort"], fleet.props["data-old"]]).toEqual(["div", "fleet", "host", undefined]);
-    // The header is the list's first child, one line always; then the room of the one line under it, kept with no line in it; then the search.
-    const [header, room] = fleet.children as [El, El];
+    // The header is the list's first child, one line always; then the room of the one line under it, kept with no line in it, with Resume all's at its
+    // end (resumeAll.test.ts); then the search.
+    const [header, under] = fleet.children as [El, El], [room, button] = under.children as [El, El];
     expect([header.props["data-testid"], textOf(header)]).toEqual(["fleet-header", "hera 4 \u00B7 remotes 2 \u00B7 clio unreachable 2h"]);
+    expect(button.props["data-testid"]).toBe("resume-all");
     expect([room.props.class, room.props.role, room.children]).toEqual(["fleet-line row-mark", "status", []]);
     expect(withId(drawn, "fleet-line")).toEqual([]);
     const search = byTestId(drawn, "fleet-search");
@@ -175,7 +178,7 @@ describe("the Fleet's list (S10.1)", () => {
     const asked: Asked = { done: [] };
     const drawn = list(screen({ state: "backoff" }), asked, null, "nix");
     const [fleet] = drawn as [El];
-    const [header, room] = fleet.children as [El, El];
+    const [header, under] = fleet.children as [El, El], [room] = under.children as [El];
     expect([textOf(header), header.props.class]).toEqual(["", "fleet-header row-mark"]);
     expect((room.children as El[]).map((el) => [el.props["data-testid"], textOf(el)])).toEqual([["fleet-line", "Nothing to show while hera is unreachable"]]);
     expect(withId(drawn, "fleet-section")).toEqual([]);

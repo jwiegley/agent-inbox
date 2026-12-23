@@ -560,9 +560,23 @@
   max-width: var(--measure);
 }
 
+/* The summary's head: how many sessions bear each colour, in one line cut at
+   its end, and Resume all at the far end (J266). */
+.glance-top {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-4);
+  margin-bottom: var(--s-3);
+}
+
 .glance-head {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
   color: var(--text-muted);
-  margin: 0 0 var(--s-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .glance-line {
@@ -649,6 +663,24 @@
   text-underline-offset: 0.15em;
   white-space: nowrap;
   cursor: pointer;
+}
+
+/* Resume all (J266), at the end of the summary's head and of the Fleet's
+   (side.css): a link as a line's is, in a control's least box (--control-min).
+   The box stands out of its line over the room about the words, most of it
+   over them, where no other control is, and its line is as high as the words
+   alone. Where the button is not offered it is not drawn and keeps its room,
+   so that nothing moves by its coming or going. */
+.resume-all {
+  display: inline-flex;
+  align-items: flex-end;
+  height: var(--control-min);
+  padding: 0 var(--s-5) var(--s-2);
+  margin: calc(var(--lh-ui) * var(--fs-ui) + var(--s-2) - var(--control-min)) calc(-1 * var(--s-5)) calc(-1 * var(--s-2));
+}
+
+.resume-all:disabled {
+  visibility: hidden;
 }
 
 /* What came of a press on a link: on its way, taken, or hera's reason. It
