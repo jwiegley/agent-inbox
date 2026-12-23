@@ -383,12 +383,13 @@ async def _try(ctx: Context, entry: dict) -> None:
             reading, _ = await read_now(ctx, current, destination)
             now = ctx.clock.now()
             if judged(entry, current, (reading, now), goal_of(ctx, current, reading), now) is not None \
-                    or _polled(ctx.db, current.id) or _asks_again(ctx.db, entry) \
-                    or not _stands(ctx.db, entry):  # dropped by an act of his while this waited for the lock
+                    or _polled(ctx.db, current.id) or _asks_again(ctx.db, entry):
                 return "changed"
             terminal = conductor._pi_terminal(ctx, current)
             if terminal is not None and drafted(await terminal.look()):
                 return "draft"  # typed behind it, the command would go to the agent with his line, which is not done
+            if not _stands(ctx.db, entry):  # dropped by an act of his while this waited, for the lock or for the look
+                return "changed"
             since.append(reading.event)
             _changed(ctx.db, entry, tries=entry["tries"] + 1, typed_at=now)  # so that a restart now finds it counted
             return None

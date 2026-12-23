@@ -345,6 +345,15 @@ def test_a_line_that_he_has_half_written_at_the_terminal_is_not_sent_with_the_co
     assert deck.sent == [RESUME] and kept(ctx) == []
 
 
+def test_what_he_drops_while_the_pane_is_looked_at_is_not_typed(tmp_path, monkeypatch):
+    ctx, deck, item = asked(tmp_path)
+    answer(ctx, item, "1")
+    deck.goes_on(said_pi("SQLite it is."))
+    monkeypatch.setattr(goalresume, "drafted", lambda _screen: goalresume.drop(ctx.db, SID))
+    tick(ctx, 60)
+    assert deck.sent == [] and kept(ctx) == []
+
+
 def test_a_look_that_fails_holds_the_command_back_no_more_than_before(tmp_path):
     ctx, deck, item = asked(tmp_path)
     answer(ctx, item, "1")
