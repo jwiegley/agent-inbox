@@ -9839,18 +9839,33 @@ of my interactions with it back at home."
   that its session has in the stream (`marksOf` of
   `src/core/item/answerFlow.ts`) and names the session itself
   (`FlowMarks.flagging`), so that what the session asks inside the hold is no
-  row either. Her frame of the hold's end comes before the frames of its
-  items, so the marks stand until each of them bears her stamp
-  (`#flagStands`), and for 5 s at the most (`FLAG_HEARD_MS`): in doubt a row
-  shows, since a question that stays hidden is hidden in silence.
+  row either. While the hold waits hera sends nothing of the items, and on
+  every other device they stand as they did. Her frame of the hold's end
+  comes before the frames that stamp them, so the marks stand until each of
+  them bears her stamp (`#letFlagsGo`). Where a stamp never comes, as of a
+  flag she could not write, they go once she has been heard for 5 s past the
+  hold's end (`FLAG_HEARD_MS`), on the stream or by a sync: in doubt a row
+  shows, since a question that stays hidden is hidden in silence. While she
+  is slow or out of reach they stand.
+- **On a hidden page**, which hears hera's items, and no hold and no sync
+  ("Notifications from the loaded page", below), what the page tells its
+  notifier and counts on its title is without the marks of a flag whose hold
+  is over by those 5 s (`marksPast`): her stamps say by then what is no row,
+  and their going what is one again. The page's own list keeps the marks
+  until it is shown and her sync has come: it holds the items as they were
+  when the page was hidden, and the session's rows would stand there again
+  for a moment as he comes back.
 - **Where he sees it.** The mark, the flag's emoji, small: last on the name's
   line in the Fleet's rows, whatever the session's state, and at the end of
   its line in the summary under an empty Inbox; a screen reader hears
   `Flagged`. It is there from his press on: the snapshot says it up to 10 s
   later (`FleetDeps.flagged`). The session's own screen says `Flagged 14:02.
   Kept out of the Inbox until you go on with it at the computer.`, and its
-  bar has the toggle, `Unflag` or `Flag`, which is not held: the toggle takes
-  itself back.
+  bar has the toggle, `Unflag` or `Flag`, from his press on as the Fleet's
+  row has its mark (`FleetModel.isFlagged`). It is not held: the toggle takes
+  itself back. `Unflag` inside the hold of a flag he pressed elsewhere takes
+  that hold back first (`undoFlag`), whatever the strip offers to undo, since
+  hera has no flag to take off until the hold is over.
 - **Nothing moves by it.** A session's line in the Fleet keeps the mark's
   room at its end always, and the mark takes none of its own (`.fleet-flag`
   of `src/styles/side.css`): where a long name and its goal's mark fill the
@@ -9877,10 +9892,8 @@ of my interactions with it back at home."
   hides nothing: such a gateway could not take it off.
 - **A row of what was** that a flag set in another window took says `Flagged`
   (`tookIt` of `src/core/stream/screen.ts`), and not that it waits no longer.
-- **Known limits.** Flag is not offered on an item that has left the stream,
-  as one opened from Read: the session's own screen has the toggle. `Unflag`
-  pressed there while the flag is still in its hold comes before the flag:
-  the button goes on saying `Unflag`, and a second press takes it off.
+- **Known limit.** Flag is not offered on an item that has left the stream,
+  as one opened from Read: the session's own screen has the toggle.
 
 Held by `test/core/app/sessionFlag.test.ts` and `test/ui/flag.test.ts`, by
 `aRowThatAFlagSetElsewhereTookSaysFlagged` of
@@ -12101,7 +12114,7 @@ notification for the row; the count alone did not follow.
   rows the Inbox would list with them: each peeked snapshot over the held
   item of its id where it is the later, by the list's own rule for a row.
   That is the number of the rows the session tells the notifier
-  (`#notifierRows` of `src/core/app/session.ts`), kept in a cell of its
+  (`#tellRows` of `src/core/app/session.ts`), kept in a cell of its
   own, `InboxSession.hiddenListed`, which is null while no peeked
   snapshot stands; the root hands `carried` that number in the place of
   `StreamView.listed` while it is not null (`listedCarried` of

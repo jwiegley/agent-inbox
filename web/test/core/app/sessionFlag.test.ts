@@ -6,10 +6,11 @@
 // them back. hera's own half, and what clears a flag, are the gateway's
 // (gateway/tests/test_flagged.py); in a browser it is e2e/flag.spec.ts.
 //
-// The frames of a hold that falls due come one by one, and the page draws
-// after each: the hold's own first, `applied`, then the items hera puts in
-// the stream again with their stamp. No row of the session may stand in any
-// drawing between them.
+// While the hold waits hera sends nothing of any item, and each keeps its
+// state on every other device. The frames of a hold that falls due come one
+// by one, and the page draws after each: the hold's own first, `applied`,
+// then the session's items, each with her stamp. No row of the session may
+// stand in any drawing between them.
 import { describe, expect, it } from "vitest";
 import { ItemCopies } from "../../../src/core/item/copies";
 import { detailRow } from "../../../src/core/side/detailScreens";
@@ -34,10 +35,10 @@ const FLAG = "/v1/items/" + POLL + "/flag", LINE = "Flagged \u00B7 ares-pipeline
 const chat = (seq: number = 1_100): Item => ({ ...item("prose-chat"), seq });
 const poll = (seq: number = 1_001): Item => ({ ...sample(POLL), seq });
 const late = (seq: number): Item => ({ ...sample(POLL), id: LATE, tag: "00000000a7e5a7e5", seq });
-// `one` as hera puts it in the stream again while its session is flagged; as she holds it for a write; and as it was.
+// `one` as hera sends it once its session is flagged, and once the flag has gone; and closed, as by an answer at its terminal.
 const stamped = (one: Item, seq: number): Item => ({ ...one, seq, rev: one.rev + 1, asker: { ...one.asker, flagged: true } });
-const held = (one: Item, seq: number): Item => ({ ...one, seq, rev: one.rev + 1, stream: null, state: "held" });
 const back = (one: Item, seq: number): Item => ({ ...one, seq, rev: one.rev + 2 });
+const closed = (one: Item, seq: number): Item => ({ ...one, seq, rev: 9, stream: null, state: "resolved_elsewhere" });
 
 // A page that follows stream-basic with the session's chat beside its question, from a hera that takes flags.
 async function following(on: Parameters<typeof bench>[0] = {}): Promise<Bench> {
@@ -87,11 +88,10 @@ describe("Flag on an item of a session (J272)", () => {
       await b.session.changed(change(part));
       seen.push(drawn());
     };
-    await comes(frame(held(poll(), 1_201)));
     await comes({ holds: [hold(H, "flag", POLL, "applied")] });
     await comes(frame(stamped(chat(), 1_202)));
     await comes(frame(stamped(poll(), 1_203)));
-    expect(seen).toEqual(Array.from({ length: 5 }, () => rest));
+    expect(seen).toEqual(Array.from({ length: 4 }, () => rest));
   });
 
   it("whatTheSessionAsksMeanwhileIsNoRowAndNoDrawingBetweenHerFramesHasOne", async () => {
@@ -103,52 +103,48 @@ describe("Flag on an item of a session (J272)", () => {
       await b.session.changed(change(part));
       seen.push(own(b));
     };
-    await comes(frame(held(poll(), 1_201)));
     await comes(frame(late(1_202)));
-    // The hold falls due: its own frame comes first, and only then the items, each in a frame of its own. A gateway may first give the
-    // pressed item back as it was and stamp it after.
+    // The hold falls due: its own frame comes first, and only then the items, each in a frame of its own.
     await comes({ holds: [hold(H, "flag", POLL, "applied")] });
     expect(b.session.flow.strip.get(), "nothing is left to undo").toBeNull();
-    await comes(frame(back(poll(), 1_203)));
     await comes(frame(stamped(chat(), 1_204)));
     await comes(frame(stamped(late(0), 1_205)));
     await comes(frame(stamped(poll(), 1_206)));
     await comes({ counts: { ...COUNTS, unread: COUNTS.unread - 1 } });
-    expect(seen).toEqual(Array.from({ length: 8 }, () => []));
+    expect(seen).toEqual(Array.from({ length: 6 }, () => []));
     // Hera's word of them stands for the page's own mark from here: whatever comes under the flag is no row either.
     expect([sending(b), others(b)]).toEqual([[], rest]);
     await comes(frame(stamped({ ...late(0), id: "qna:00000000b0b0" }, 1_207)));
     expect(seen.at(-1)).toEqual([]);
   });
 
-  // hera announces the hold's end before the flag is written: until she has given the pressed item back, what the session asks is not stamped yet.
-  it("aSessionOfOneItemIsKeptOutUntilHeraHasGivenThatItemBack", async () => {
+  // Another session's frame may come between the hold's and the item's, and a question asked under the flag before it.
+  it("aSessionOfOneItemIsKeptOutUntilThatItemBearsHerStamp", async () => {
     const b = await following();
-    await b.session.changed(frame({ ...chat(1_150), rev: 9, stream: null, state: "resolved_elsewhere" }));
+    await b.session.changed(frame(closed(chat(), 1_150)));
     b.f.on("POST", FLAG, accepted(H, "flag", POLL));
     await flag(b);
-    await b.session.changed(frame(held(poll(), 1_201)));
     const seen: unknown[] = [];
-    for (const part of [{ holds: [hold(H, "flag", POLL, "applied")] }, frame(late(1_202)), frame(stamped(late(0), 1_203)), frame(stamped(poll(), 1_204))]) {
+    for (const part of [{ holds: [hold(H, "flag", POLL, "applied")] }, frame({ ...sample(MENU), seq: 1_202 }), frame(stamped(late(0), 1_203)), frame(stamped(poll(), 1_204))]) {
       await b.session.changed(change(part));
       seen.push([own(b), sending(b)]);
     }
     expect(seen).toEqual([[[], [POLL]], [[], [POLL]], [[], [POLL]], [[], []]]);
   });
 
-  // An answer of his to the item is on its way: hera refuses the flag as she refuses a Mark read there, and the session is kept out no longer.
-  it("aFlagRefusedForAnAnswerOnItsWayLeavesNothingOfTheSessionHidden", async () => {
-    const b = await following(), WHY = "Already answered.";
-    await b.session.changed(frame({ ...chat(1_150), rev: 9, stream: null, state: "resolved_elsewhere" }));
-    b.f.on("POST", "/v1/items/" + POLL + "/answer", accepted("6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5c", "answer", POLL));
+  // An answer of his to one item of the session is on its way as he flags it from another. The flag refused, the session is kept out no longer,
+  // and the answer goes on.
+  it("aFlagRefusedWhileAnAnswerIsOnItsWayLeavesNothingElseOfTheSessionHidden", async () => {
+    const b = await following(), WHY = "Only a session's own items can be flagged.";
+    b.f.on("POST", "/v1/items/" + POLL + "/answer", accepted(H2, "answer", POLL));
     await b.session.flow.answer(new ItemCopies().show(poll()), "1", null, "swipe");
-    expect(sending(b)).toEqual([POLL]);
-    const call = gate(b.f, "POST", FLAG, refuses(409, "already_answered", WHY)), going = flag(b);
+    expect([own(b), sending(b)]).toEqual([[CHAT], [POLL]]);
+    const call = gate(b.f, "POST", "/v1/items/" + CHAT + "/flag", refuses(422, "not_flaggable", WHY)), going = flag(b, chat());
     await b.session.changed(frame(late(1_201)));
     expect(own(b), "while the flag is on its way").toEqual([]);
     call.open();
     expect(await going).toEqual({ type: "refused", line: WHY });
-    expect([own(b), sending(b)]).toEqual([[LATE], [POLL]]);
+    expect([[...own(b)].sort(), sending(b)]).toEqual([[CHAT, LATE].sort(), [POLL]]);
   });
 
   it("theNumbersStandAsHisPressLeftThemUntilHersFollow", async () => {
@@ -160,13 +156,13 @@ describe("Flag on an item of a session (J272)", () => {
       await b.session.changed(change(part));
       read.push(b.session.counts?.unread);
     };
-    await comes(frame(held(poll(), 1_201)));
-    await comes({ counts: { ...COUNTS, unread: at - 1 } });
+    // Hers inside the hold count both items still.
+    await comes({ counts: { ...COUNTS, unread: at } });
     await comes({ holds: [hold(H, "flag", POLL, "applied")] });
     await comes(frame(stamped(chat(), 1_202)));
     await comes(frame(stamped(poll(), 1_203)));
     await comes({ counts: { ...COUNTS, unread: at - 2 } });
-    expect(read).toEqual(Array.from({ length: 7 }, () => at - 2));
+    expect(read).toEqual(Array.from({ length: 6 }, () => at - 2));
   });
 
   it("theFlagGoneEachItemThatStillWaitsIsARowAgain", async () => {
@@ -182,10 +178,9 @@ describe("Flag on an item of a session (J272)", () => {
     b.f.on("POST", FLAG, accepted(H, "flag", POLL));
     b.f.on("DELETE", holdOf(H), cancelled(H, "flag", POLL));
     await flag(b);
-    await b.session.changed(frame(held(poll(), 1_201)));
     expect(own(b)).toEqual([]);
     expect(await b.session.flow.undo()).toEqual({ type: "undone" });
-    await b.session.changed(change({ ...frame(back(poll(), 1_202)), holds: [hold(H, "flag", POLL, "cancelled")] }));
+    await b.session.changed(change({ holds: [hold(H, "flag", POLL, "cancelled")] }));
     expect([own(b), sending(b), deletes(b.f), b.session.flow.strip.get()]).toEqual([[POLL, CHAT], [], [holdOf(H)], null]);
     // What the session asks next is a row, as before the press.
     await b.session.changed(frame(late(1_203)));
@@ -200,9 +195,8 @@ describe("Flag on an item of a session (J272)", () => {
     // A gateway started anew drops what it held.
     b.f.on("POST", FLAG, accepted(H, "flag", POLL));
     await flag(b);
-    await b.session.changed(frame(held(poll(), 1_201)));
     const reason = { code: "restart", text: "Not sent: gateway restarted", at: formatWireTime(T0) };
-    await b.session.changed(change({ ...frame(back(poll(), 1_202)), holds: [hold(H, "flag", POLL, "dropped", { reason })] }));
+    await b.session.changed(change({ holds: [hold(H, "flag", POLL, "dropped", { reason })] }));
     expect([own(b), b.session.flow.strip.get()?.text]).toEqual([[POLL, CHAT], reason.text]);
   });
 
@@ -213,22 +207,69 @@ describe("Flag on an item of a session (J272)", () => {
     expect([own(b), bodiesTo(b.f, FLAG)]).toEqual([[POLL, CHAT], []]);
   });
 
-  // A flag that hera applied and then could not write, or one that he cleared in the same moment at the terminal: her items never come stamped. In
-  // doubt they show: a question that stays hidden is hidden in silence.
-  it("wereHerWordOfTheFlagNeverToComeTheRowsStandAgainAfterAFewSeconds", async () => {
+  // The page's tick `ms` after his press, in the engine's state `state`, hera last heard `heard` after it; and what stands then.
+  async function tickedAt(b: Bench, ms: number, heard: number = ms, state: "live" | "backoff" = "live"): Promise<unknown[]> {
+    await b.clock.advance(T0 + ms - b.clock.now());
+    b.session.connectionChanged(state, { ...CONNECTION, lastHeardMs: T0 + heard });
+    b.session.tick(b.clock.now());
+    return [own(b), sending(b)];
+  }
+
+  // A flag that hera applied and could not write, say: her items never come stamped. In doubt they show, since a question that stays hidden is hidden
+  // in silence; but only once she was heard for long enough past the hold's end, for she may be slow, and say nothing of anything meanwhile.
+  it("heardForAFewSecondsPastTheHoldWithNoStampTheRowsStandAgain", async () => {
     const b = await following();
     b.f.on("POST", FLAG, accepted(H, "flag", POLL));
     await flag(b);
-    await b.session.changed(frame(held(poll(), 1_201)));
-    await b.clock.advance(3_000);
+    expect(await tickedAt(b, 3_100)).toEqual([[], [POLL, CHAT]]);
     await b.session.changed(change({ holds: [hold(H, "flag", POLL, "applied")] }));
-    await b.session.changed(frame(back(poll(), 1_202)));
-    await b.clock.advance(4_000);
-    b.session.tick(b.clock.now());
-    expect(own(b)).toEqual([]);
-    await b.clock.advance(1_000);
-    b.session.tick(b.clock.now());
-    expect([own(b), sending(b)]).toEqual([[POLL, CHAT], []]);
+    expect(await tickedAt(b, 7_999)).toEqual([[], [POLL, CHAT]]);
+    expect(await tickedAt(b, 20_000, 7_999), "nothing heard of her since").toEqual([[], [POLL, CHAT]]);
+    expect(await tickedAt(b, 20_100, 8_000)).toEqual([[POLL, CHAT], []]);
+  });
+
+  // The connection goes inside the hold and comes back: nothing of the session stands in the list meanwhile, and her sync says how it is.
+  it("aConnectionLostInsideTheHoldKeepsThemOutUntilHerSyncSaysHowTheyStand", async () => {
+    const back60 = [back(poll(), 1_301), back(chat(), 1_302)], stamped60 = [stamped(poll(), 1_301), stamped(chat(), 1_302)];
+    for (const [items, stands] of [[stamped60, []], [back60, [POLL, CHAT]]] as const) {
+      const b = await following(), health = { ...HEALTH, session_flags: true };
+      b.f.on("POST", FLAG, accepted(H, "flag", POLL));
+      await flag(b);
+      expect(await tickedAt(b, 60_000, 1_000, "backoff")).toEqual([[], [POLL, CHAT]]);
+      b.session.connectionChanged("syncing", CONNECTION);
+      await b.session.changed(page([...items], { health, holds: [hold(H, "flag", POLL, "applied")], serverTime: formatWireTime(T0 + 60_000) }));
+      expect([own(b), sending(b)]).toEqual([stands, []]);
+    }
+  });
+
+  // A resync brings the open items anew and no hold's end. Served within the hold or at its end it says nothing of the flag; her stamps do, and their
+  // going, as ever.
+  it("aResyncInsideTheHoldTellsNoEndOfItAndTheFlagLetsGoOfThemAllTheSame", async () => {
+    const b = await following(), health = { ...HEALTH, session_flags: true };
+    b.f.on("POST", FLAG, accepted(H, "flag", POLL));
+    await flag(b);
+    for (const ms of [1_000, 3_500]) {
+      await b.clock.advance(T0 + ms - b.clock.now());
+      b.session.connectionChanged("syncing", CONNECTION);
+      await b.session.changed(page([...STREAM, chat()], { health, resynced: true, serverTime: formatWireTime(T0 + ms) }));
+      expect(await tickedAt(b, ms + 100), String(ms)).toEqual([[], [POLL, CHAT]]);
+    }
+    await b.session.changed(frame(stamped(poll(), 1_301), stamped(chat(), 1_302)));
+    expect([own(b), sending(b), b.session.flow.strip.get()]).toEqual([[], [], null]);
+    await b.session.changed(frame(back(poll(), 1_401), back(chat(), 1_402)));
+    expect(own(b)).toEqual([POLL, CHAT]);
+  });
+
+  // He flagged the session on another device a moment before: its items come stamped inside this flag's own hold, which its Undo still takes back.
+  it("aStampFromElsewhereInsideTheHoldLeavesItsUndoStanding", async () => {
+    const b = await following();
+    b.f.on("POST", FLAG, accepted(H, "flag", POLL));
+    b.f.on("DELETE", holdOf(H), cancelled(H, "flag", POLL));
+    await flag(b);
+    await b.session.changed(frame(stamped(poll(), 1_201), stamped(chat(), 1_202)));
+    expect([own(b), sending(b), b.session.flow.strip.get()?.undoable]).toEqual([[], [], true]);
+    expect(await b.session.flow.undo()).toEqual({ type: "undone" });
+    expect([own(b), deletes(b.f)]).toEqual([[], [holdOf(H)]]);
   });
 
   // The pressed item's own question may be answered at its terminal inside the hold: it closes, and the flag stands for the rest.
@@ -236,10 +277,23 @@ describe("Flag on an item of a session (J272)", () => {
     const b = await following();
     b.f.on("POST", FLAG, accepted(H, "flag", POLL));
     await flag(b);
-    await b.session.changed(frame({ ...held(poll(), 1_201), state: "resolved_elsewhere" }));
+    await b.session.changed(frame(closed(poll(), 1_201)));
     await b.session.changed(change({ holds: [hold(H, "flag", POLL, "applied")] }));
     expect(own(b)).toEqual([]);
     await b.session.changed(frame(stamped(chat(), 1_202)));
+    expect([own(b), sending(b)]).toEqual([[], []]);
+  });
+
+  // The session asks nothing as the hold falls due: no stamp can say that the flag stands, and what it asks in the hold's last moment is no row.
+  it("aSessionWhoseLastItemClosesInsideTheHoldIsKeptOutAllTheSame", async () => {
+    const b = await following();
+    b.f.on("POST", FLAG, accepted(H, "flag", POLL));
+    await flag(b);
+    await b.session.changed(frame(closed(poll(), 1_201), closed(chat(), 1_202)));
+    await b.session.changed(frame(late(1_203)));
+    expect(own(b)).toEqual([]);
+    await b.session.changed(change({ holds: [hold(H, "flag", POLL, "applied")] }));
+    await b.session.changed(frame(stamped(late(0), 1_204)));
     expect([own(b), sending(b)]).toEqual([[], []]);
   });
 
@@ -287,12 +341,11 @@ describe("the page's own notifications of a flagged session (J272)", () => {
     b.f.on("POST", FLAG, accepted(H, "flag", POLL));
     b.f.on("DELETE", holdOf(H), cancelled(H, "flag", POLL));
     await flag(b);
-    await b.session.changed(frame(held(poll(), 1_201)));
     await b.session.changed(frame(late(1_202)));
     await settle();
     expect(raised(), "what comes inside the hold").toEqual([]);
     await b.session.flow.undo();
-    await b.session.changed(change({ ...frame(back(poll(), 1_203)), holds: [hold(H, "flag", POLL, "cancelled")] }));
+    await b.session.changed(change({ holds: [hold(H, "flag", POLL, "cancelled")] }));
     await settle();
     // The two he saw are his own act's; the third is news to him, and a row now.
     expect(raised()).toEqual(["here:show " + late(0).tag]);
@@ -307,7 +360,6 @@ describe("the page's own notifications of a flagged session (J272)", () => {
     const { b, raised } = await notifying();
     b.f.on("POST", FLAG, accepted(H, "flag", POLL));
     await flag(b);
-    await b.session.changed(frame(held(poll(), 1_201)));
     await b.session.changed(change({ holds: [hold(H, "flag", POLL, "applied")] }));
     await b.session.changed(frame(stamped(chat(), 1_202)));
     await b.session.changed(frame(stamped(poll(), 1_203)));
@@ -324,6 +376,40 @@ describe("the page's own notifications of a flagged session (J272)", () => {
     await b.session.changed(frame({ ...poll(1_402), rev: 10 }));
     await settle();
     expect(raised()).toEqual(["here:show " + late(0).tag, "here:show " + poll().tag]);
+  });
+
+  // A hidden page hears hera's items and no hold (net/listen.ts). Until the flag has gone the session is kept out, and from then on it is told and
+  // counted as any other, though the page has heard nothing of how its own flag's hold ended. What the page itself lists stands as it was when the
+  // page was hidden, with none of the session's rows among it, until it is shown and her sync has come.
+  it("aPageHiddenInsideTheHoldTellsAndCountsTheSessionAgainOnceTheFlagHasGone", async () => {
+    const { b, raised } = await notifying();
+    b.f.on("POST", FLAG, accepted(H, "flag", POLL));
+    await flag(b);
+    const listed = b.session.stream.view.get().listed!;
+    b.session.setVisible(false);
+    b.session.connectionChanged("hidden", CONNECTION);
+    b.session.peekBegan();
+    b.session.peekHeard(true);
+    // The rows it counts, the notifications it has raised, and what of the session its own list has, once the listener has brought `items`.
+    const peeked = async (ms: number, ...items: Item[]): Promise<unknown[]> => {
+      await b.clock.advance(T0 + ms - b.clock.now());
+      for (const one of items) b.session.peek(one);
+      await settle();
+      return [b.session.hiddenListed.get(), raised(), own(b)];
+    };
+    expect(await peeked(2_000, late(1_201)), "inside the hold").toEqual([listed, [], []]);
+    expect(await peeked(3_100, stamped(chat(), 1_202)), "the first stamp").toEqual([listed, [], []]);
+    expect(await peeked(3_200, stamped(late(0), 1_203), stamped(poll(), 1_204))).toEqual([listed, [], []]);
+    expect(await peeked(60_000, { ...sample(MENU), seq: 1_250 }), "another session's").toEqual([listed, [], []]);
+    // The flag goes. He knew of two of the three, and of the third nobody has told him.
+    expect(await peeked(120_000, back(poll(), 1_301), back(chat(), 1_302), back(late(0), 1_303))).toEqual([listed + 3, ["here:show " + late(0).tag], []]);
+    b.session.setVisible(true);
+    b.session.connectionChanged("syncing", CONNECTION);
+    b.session.tick(b.clock.now());
+    expect(own(b), "shown again, before her sync").toEqual([]);
+    await b.session.changed(page([back(poll(), 1_301), back(chat(), 1_302), back(late(0), 1_303)], { health: { ...HEALTH, session_flags: true },
+      holds: [hold(H, "flag", POLL, "applied")], serverTime: formatWireTime(T0 + 120_000) }));
+    expect([...own(b)].sort()).toEqual([CHAT, LATE, POLL].sort());
   });
 
   // A page loaded while the flag stands, as he comes to his desk: what it finds flagged it never had as a row, and the flag goes as he takes the
@@ -442,9 +528,23 @@ describe("the toggle on the session's own screen (J272)", () => {
     expect([deletes(b.f), bodiesTo(b.f, TOGGLE)]).toEqual([[holdOf(H)], [{ flagged: false, write_id: A_WRITE_ID }]]);
     expect([row(), sending(b), b.session.stream.rows.map((one) => one.id).includes(asks.id)]).toEqual([[false, null], [MENU], true]);
     expect([strip?.target, b.session.flow.strip.get()]).toEqual([MENU, strip]);
-    // Past its hold there is none to take back: the call alone goes.
-    await b.session.setFlag(IDS.andoria, false);
-    expect([deletes(b.f).length, bodiesTo(b.f, TOGGLE).length]).toEqual([1, 2]);
+  });
+
+  it("aSecondUnflagTakesNothingBackAgainNorOnePastTheHoldAndNorDoesFlag", async () => {
+    const { b, asks } = await flaggedFromItsChat();
+    b.f.on("POST", TOGGLE, { status: 200, json: { session_id: IDS.andoria, flagged_at: null } });
+    const call = gate(b.f, "DELETE", holdOf(H), cancelled(H, "flag", asks.id)), going = [b.session.setFlag(IDS.andoria, false), b.session.setFlag(IDS.andoria, false)];
+    expect(b.session.flow.strip.get(), "the strip offers its Undo no more").toBeNull();
+    call.open();
+    await Promise.all(going);
+    expect([deletes(b.f), bodiesTo(b.f, TOGGLE).length]).toEqual([[holdOf(H)], 2]);
+    // Fallen due, and hera's word of that not here yet; and the toggle's other way.
+    const later = await flaggedFromItsChat();
+    later.b.f.on("POST", TOGGLE, { status: 200, json: { session_id: IDS.andoria, flagged_at: AT } });
+    await later.b.session.setFlag(IDS.andoria, true);
+    await later.b.clock.advance(3_000);
+    await later.b.session.setFlag(IDS.andoria, false);
+    expect([deletes(later.b.f), bodiesTo(later.b.f, TOGGLE).map((body) => body["flagged"])]).toEqual([[], [true, false]]);
   });
 
   it("whatHeraRefusesAndACallWithNoAnswerIsSaidAndTheRowStandsAsSheHasIt", async () => {

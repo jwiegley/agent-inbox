@@ -429,10 +429,10 @@ const TOO_MANY_REQUESTS = 429;
 // whether hera is heard (`offline`) and not when it last was.
 const OFFLINE_LINE = L.offline(null);
 
-// How long after hera's hold of a flag ended applied her word of the session's
-// items is waited for (`#flagStands`): her frames of them follow that one at
-// once. Past it the session's rows stand as she serves them: a question that
-// stays hidden is hidden in silence.
+// How long past the end of a flag's hold hera is heard before the session's
+// items are taken to stand as she has served them (`#letFlagsGo`): her frames
+// of them follow that end at once. In doubt they show: a question that stays
+// hidden is hidden in silence.
 export const FLAG_HEARD_MS = 5_000;
 
 // The statuses with which hera refuses an entry of the outbox for itself, its
@@ -731,10 +731,8 @@ class TrackedWrite {
   // by what the flow has learned of it since, which words its line once
   // Positron text is purged. Null for any other write.
   message: { onCancel: (() => void) | null; positron: boolean } | null = null;
-  // For a flag, the session it flags (J272); null for any other write. And when its hold ended applied, by the device's clock: the write is over then,
-  // with nothing to undo, and its items stay on their way until hera's word of them has come (`#flagStands`). Null before.
+  // For a flag, the session it flags (J272); null for any other write.
   session: string | null = null;
-  appliedAtMs: number | null = null;
 
   // An answer unless `op` says otherwise.
   constructor(marks: readonly string[], answerId: string | null, key: string | null, target: string, op: string = "answer") {
@@ -2296,6 +2294,13 @@ export class AnswerFlow {
     await this.#cancel(write);
   }
 
+  // The marks without each flag of his whose hold is over by FLAG_HEARD_MS at `nowMs` (J272): what a hidden page tells its rows by, which hears hera's
+  // items, and no hold and no sync (the session's `peek`). Her stamps say by then what is no row, and their going what is one again. `marks` keeps the
+  // flag until the page is shown and her sync has come: the page's own list holds the items as they were when it was hidden, with no stamp.
+  marksPast(nowMs: number): FlowMarks {
+    return this.#marksNow((write) => write.session === null || write.dueAtMs === null || nowMs < write.dueAtMs + FLAG_HEARD_MS);
+  }
+
   // What a sync shows of the flow's answers. The feed is the snapshot of
   // every item in `sending` and of `itemsToWatch` after each change, changed
   // or not, in the stream or out of it. `serverTime` is hera's `server_time`
@@ -2334,8 +2339,8 @@ export class AnswerFlow {
   // its item's id from then on (C1.6). The feed holds the items of
   // `itemsToWatch` for that too.
   //
-  // A flag whose hold ended applied lets go of its items once hera's word of
-  // them all has come (`#flagStands`).
+  // A flag lets go of the session's items once hera's word of them all has
+  // come (`#letFlagsGo`).
   //
   // An answer to a steward's question that settled on `sent` settles a
   // second time when its receipt moves on: the strip shows that receipt's
@@ -2347,7 +2352,7 @@ export class AnswerFlow {
   itemsChanged(items: readonly Item[], serverTime: string | null): void {
     const serverMs = this.#heras(serverTime);
     this.#changing(() => {
-      for (const write of [...this.#onTheirWay]) if (write.appliedAtMs !== null && this.#flagStands(write, items)) this.#stopSending(write);
+      this.#letFlagsGo(serverMs);
       for (const item of items) {
         for (const write of [...this.#writes])
           if (write.holdUnknown && write.byReceipt && write.marks.includes(item.id)) this.#learn(write, item, serverMs);
@@ -2406,8 +2411,12 @@ export class AnswerFlow {
   // under the same conditions. One whose item carries its answer was
   // `itemsChanged`'s to settle when the frame that brought it came, and is
   // left to it.
+  //
+  // So it says of a flag whose hold is over and whose session's items have
+  // not come with her stamp (`#letFlagsGo`).
   streamHeard(items: readonly Item[], heardMs: number): void {
     this.#changing(() => {
+      this.#letFlagsGo(heardMs);
       for (const item of items) {
         for (const write of [...this.#writes]) {
           if (!write.holdUnknown || !write.byReceipt || !write.marks.includes(item.id)) continue;
@@ -2521,7 +2530,6 @@ export class AnswerFlow {
         else this.#clearStrip();
       }
       this.#dropUnheld(nowMs);
-      for (const write of [...this.#onTheirWay]) if (write.appliedAtMs !== null && nowMs >= write.appliedAtMs + FLAG_HEARD_MS) this.#stopSending(write);
     });
   }
 
@@ -3462,9 +3470,8 @@ export class AnswerFlow {
     const strip = write.byReceipt && this.#stripOwner === write ? this.#shown : null, withheld = this.#shownWithheld;
     this.#forget(write);
     if (strip !== null) this.#keepLine(write, strip, withheld);
-    // A flag's items stay on their way until her word of them has come: the frame of the hold comes before theirs (`#flagStands`).
-    if (write.session !== null) write.appliedAtMs = this.#deps.now();
-    else if (!write.byReceipt) this.#stopSending(write);
+    // A flag's items stay on their way until her word of them has come: the frame of the hold comes before theirs (`#letFlagsGo`).
+    if (write.session === null && !write.byReceipt) this.#stopSending(write);
     if (write.message !== null && write.holdId !== null) this.#appliedMessageHolds.add(write.holdId);
   }
 
@@ -4292,13 +4299,18 @@ export class AnswerFlow {
     return this.#writes.includes(write);
   }
 
-  // Whether hera's word has come of the items of the session that `write` flags, its hold having ended applied (J272): the item he pressed it on,
-  // which she held for the write, is held no longer, and each that the session has in the stream bears her stamp. `items` is the feed of
-  // `itemsChanged`, that item's snapshot among them. Her frames come one by one, and until the last of them a row of the session would stand again
-  // for a moment, at the list's end, and may be told as news.
-  #flagStands(write: TrackedWrite, items: readonly Item[]): boolean {
-    if (items.find((item) => item.id === write.marks[0])?.state === "held") return false;
-    return (this.#deps.ofSession?.(write.session ?? "") ?? []).every((item) => item.asker.flagged === true);
+  // Lets go of the items of each flag of his (J272) once hera's word of them has come: every item that the session has in the stream bears her stamp.
+  // Her frames of them come one by one, and until the last a row of the session would stand again for a moment, at the list's end, and may be told as
+  // news. And of the items of each flag whose hold fell due FLAG_HEARD_MS or more before `heardMs`, every word of hers up to then being taken: she
+  // could not write it, it has gone again, or the session has nothing in the stream to stamp. `heardMs` is null where nothing says how far she is
+  // heard, and she is heard no further while she is slow or out of reach.
+  #letFlagsGo(heardMs: number | null): void {
+    for (const write of [...this.#onTheirWay]) {
+      if (write.session === null) continue;
+      const items = this.#deps.ofSession?.(write.session) ?? [];
+      const past = heardMs !== null && write.dueAtMs !== null && heardMs >= write.dueAtMs + FLAG_HEARD_MS;
+      if (past || (items.length > 0 && items.every((item) => item.asker.flagged === true))) this.#stopSending(write);
+    }
   }
 
   // `write` is no longer on its way: its item leaves `sending` unless another write on its way marks it.
@@ -4577,10 +4589,11 @@ export class AnswerFlow {
   // Chat, or hera's own word of how far its sending has come once she has
   // said one (`progressed`); and for any other write its own line, the
   // device's at the tap, then the 202's `receipt.text`, without the Undo
-  // its strip's button stands for.
-  #marksNow(): FlowMarks {
+  // its strip's button stands for. A write that `counts` does not hold of is
+  // passed over.
+  #marksNow(counts: (write: TrackedWrite) => boolean = () => true): FlowMarks {
     const sending = new Set<string>(), sendingLines = new Map<string, string>(), flagging = new Set<string>();
-    for (const write of this.#onTheirWay) {
+    for (const write of this.#onTheirWay.filter(counts)) {
       if (write.session !== null) flagging.add(write.session);
       for (const itemId of write.marks) {
         sending.add(itemId);

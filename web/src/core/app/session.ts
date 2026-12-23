@@ -1676,8 +1676,7 @@ export class InboxSession {
     if (this.#closed || this.#visible || this.notify === null) return;
     if (!this.#peeked.take(item, this.stored(item.id))) return;
     this.notify.seen(item);
-    const marks = this.flow.marks.get();
-    this.notify.listed(this.#rowsToTell(), [...marks.sending, ...marks.queued]);
+    this.#tellRows();
   }
 
   // The listening of a hidden page begins: what its first stream replays,
@@ -1713,29 +1712,34 @@ export class InboxSession {
     this.notify?.catchUpBegins();
   }
 
-  // The rows told to `notify`: the stream's own, the ones the Inbox lists;
-  // and while a hidden page's peeked items stand, the rows the list's rule
-  // makes of the items held with each peeked one over the one of its id,
-  // where it is the later of the two.
-  #notifierRows(): Item[] {
-    if (this.#peeked.size === 0) return this.stream.listedItems;
+  // The rows a hidden page's peeked items make: those the list's rule makes
+  // of the items held with each peeked one over the one of its id, where it
+  // is the later of the two, under the device's own marks as `marks` has
+  // them.
+  #peekedRows(marks: FlowMarks): Item[] {
     const items = this.#peeked.over(this.#inStream, (id) => this.stored(id));
     const model = this.#peekModel ??= new StreamModel(this.#now);
     model.unsubmitted.clear();
     for (const id of this.stream.unsubmitted) model.unsubmitted.add(id);
-    model.update(items, this.counts, this.#health, this.local.get());
+    model.update(items, this.counts, this.#health, { ...this.local.get(), sending: marks.sending, flagging: marks.flagging ?? new Set() });
     return model.listedItems;
   }
 
-  // The rows to tell `notify` now, their count kept as they are made
-  // (`hiddenListed`): the number of them while a peeked item stands, and
-  // null while none does, the list's own number being theirs then. null too
-  // before any counts are held, as the list's number is (`StreamView.listed`
-  // of stream/model.ts): a list that is not drawn yet has no count.
-  #rowsToTell(): Item[] {
-    const rows = this.#notifierRows();
-    this.hiddenListed.set(this.#peeked.size === 0 || this.counts === null ? null : rows.length);
-    return rows;
+  // Tells `notify` the rows now, with what this device has a write out to:
+  // the stream's own, the ones the Inbox lists; and while a hidden page's
+  // peeked items stand, the rows they make, under the marks without a flag
+  // whose hold is over (the flow's `marksPast`; J272). Their count is kept
+  // as they are told (`hiddenListed`): the number of them while a peeked
+  // item stands, and null while none does, the list's own number being
+  // theirs then. null too before any counts are held, as the list's number
+  // is (`StreamView.listed` of stream/model.ts): a list that is not drawn
+  // yet has no count.
+  #tellRows(): void {
+    if (this.notify === null) return;
+    const peeks = this.#peeked.size > 0, marks = peeks ? this.flow.marksPast(this.#now()) : this.flow.marks.get();
+    const rows = peeks ? this.#peekedRows(marks) : this.stream.listedItems;
+    this.hiddenListed.set(peeks && this.counts !== null ? rows.length : null);
+    this.notify.listed(rows, [...marks.sending, ...marks.queued]);
   }
 
   // A key or a pointer went down: presence's touch, reported at most every
@@ -2252,7 +2256,7 @@ export class InboxSession {
     this.#fed = { items, counts, health: this.#health, local };
     this.stream.update(items, counts, this.#health, local);
     // The rows the Inbox lists now, and what this device has a write out to: what became a row may raise its notification (J224).
-    this.notify?.listed(this.#rowsToTell(), [...marks.sending, ...marks.queued]);
+    this.#tellRows();
     this.#rowsChanged();
     this.#autoSubmit();
   }
