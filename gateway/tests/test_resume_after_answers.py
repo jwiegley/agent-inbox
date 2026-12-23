@@ -623,6 +623,64 @@ def test_his_words_in_a_chat_that_asks_him_are_an_answer(tmp_path, park, verifie
     assert own.line(ctx) == ("replied", None)
 
 
+def test_a_reply_that_asks_him_again_waits_for_his_answer_which_is_followed_then(tmp_path):
+    """The goal went on over that question, and his answer to it was refused: the session was at work."""
+    ctx, deck = chat_that(tmp_path, "Which store shall the index use?")
+    deck.turn = [said_pi("Thank you. And on which port shall it listen?")]
+    own.says(ctx, "The scratch store.", park=True)
+    for dt in (1, 60, goalresume.LAST_S):  # as long as it stands
+        tick(ctx, dt)
+    chat = get_item(ctx.db, CHAT)
+    assert (chat["stream"], chat["ask"], chat["chat"]["turn"]) == ("rest", "And on which port shall it listen?", "john")
+    assert deck.sent == ["The scratch store."] and waits(ctx) == [(CHAT, "The scratch store.", 0)]
+    deck.turn = [said_pi("Port 8765 it is.")]
+    own.says(ctx, "On 8765.", park=True)
+    tick(ctx, 1)
+    assert deck.sent == ["The scratch store.", "On 8765.", RESUME] and kept(ctx) == []
+
+
+@pytest.mark.parametrize("ask", ["Shall I resume the goal now?", "Will you send /goal-resume?", "Resume, or wait for the hash?"])
+def test_a_reply_that_asks_whether_to_resume_is_answered_by_the_resume(tmp_path, ask):
+    ctx, deck = chat_that(tmp_path, "Which store shall the index use?")
+    deck.turn = [said_pi("Thank you. " + ask)]
+    own.says(ctx, "The scratch store.")
+    tick(ctx, 1)
+    assert get_item(ctx.db, CHAT)["ask"] == ask and deck.sent == ["The scratch store.", RESUME]
+
+
+def test_a_reply_that_is_not_in_the_chat_yet_is_waited_for(tmp_path):
+    """Another host's replies are looked for twice a minute, and the reader may have seen the turn's end before."""
+    ctx, deck = chat_that(tmp_path, "Which store shall the index use?")
+    own.says(ctx, "The scratch store.")
+    run(ctx.pinative.refresh_local())
+    ctx.clock.t += 60
+
+    async def due():
+        tasks = goalresume.due(ctx, ctx.pinative.readings(), {SID: PI}, ctx.clock.t)
+        await asyncio.gather(*tasks)
+        return len(tasks)
+    assert run(due()) == 0 and len(kept(ctx)) == 1
+    run(conductor.match_replies(ctx, ctx.clock.t))
+    assert run(due()) == 1 and deck.sent == ["The scratch store.", RESUME]
+
+
+@pytest.mark.parametrize("follows, since, goes", [
+    ("a call", 5, False), ("a call", -5, True),  # one that stood before that answer is no question that came after it
+    ("a reply", 5, True), ("a hold", 5, True), ("a label", 5, True)])  # J264: at once
+def test_only_after_an_answer_to_a_call_or_words_in_the_chat_does_a_question_there_hold_goal_resume_back(
+        tmp_path, follows, since, goes):
+    ctx, deck = chat_that(tmp_path, "The store is missing.")
+    item = {"a call": "page:call", "a reply": "page:reply", "a hold": "page:hold", "a label": POLL}[follows]
+    after = "" if follows == "a call" else "What is missing?"
+    goalresume.keep(ctx, item, PI, after, Goal("paused", None), "ev000000", ctx.clock.t, known=follows != "a call")
+    if follows == "a call":
+        goalresume._changed(ctx.db, *kept(ctx), wrote=ctx.pinative.readings()[SID][0].said_id)
+    put_item(ctx.db, {**get_item(ctx.db, CHAT), "ask": "Which port?", "since": ts(ctx.clock.t + since)}, ctx.clock.t,
+             ctx.tag_key)
+    tick(ctx, 10)
+    assert get_item(ctx.db, CHAT)["ask"] == "Which port?" and deck.sent == [RESUME] * goes
+
+
 @pytest.mark.parametrize("words", ["/goal-pause", "!ls", RESUME + " now"])
 def test_a_command_in_a_chat_that_asks_him_is_no_answer(tmp_path, words):
     ctx, deck = chat_that(tmp_path, "Which store shall the index use?")

@@ -89,6 +89,7 @@ import asyncio
 import json
 import re
 
+from agent_inbox.clock import zoned_seconds
 from agent_inbox.context import Context
 from agent_inbox.executors import conductor
 from agent_inbox.lifecycle import close
@@ -113,6 +114,7 @@ LAST_S = 6 * 3600.0  # how long an entry is kept at the most
 # An edge of Pi's own editor (real captures of Pi 1.10.0 and 1.11.0): a rule as wide as the pane, the upper of the two
 # with the spinner while Pi works, and `<n> more` over a text of more lines than are shown.
 EDGE = re.compile(r"\u2500\u2500.{16,}\u2500\u2500")
+_TO_RESUME = re.compile(r"\bresume\b", re.I)  # a question whether to resume, `/goal-resume` in it as well
 GOES, WAITS = "goes", "waits"
 _TASKS: dict[str, asyncio.Task] = {}
 
@@ -256,6 +258,23 @@ def _polled(db, session_id: str) -> bool:
                       (session_id, json.dumps(IN_FLIGHT_STATES))).fetchone() is not None
 
 
+def _asks_again(db, entry: dict) -> bool:
+    """Whether the session's chat asks him something that came after the answer which `entry` follows, an answer to a
+    call or his words in that chat: its row stands in the Inbox with the question, or the reply to those words, which
+    may ask one, is not in the chat yet. The goal does not go on over it, and his answer there makes an entry of its own.
+    Not where it asks whether to resume, to which J271 is the answer; and never after a reply that the agent asked for,
+    an approval or a label, whose goal goes on at once (J264)."""
+    chat_id, message = f"chat:{entry['session']}", entry.get("message")
+    if "wrote" not in entry and entry["item"] != chat_id:
+        return False
+    if message is not None and db.execute("SELECT 1 FROM conductor_sends WHERE device_id = ? AND message_id = ? AND "
+                                          "state = 'sent' LIMIT 1", message[1:]).fetchone() is not None:
+        return True
+    chat = get_item(db, chat_id)
+    return (chat is not None and chat["stream"] is not None and chat["ask"] is not None and chat["chat"]["turn"] == "john"
+            and (zoned_seconds(chat["since"]) or 0.0) >= entry["at"] and _TO_RESUME.search(chat["ask"]) is None)
+
+
 def _away(ctx: Context, host: str | None) -> bool:
     """Whether `host`'s listing says nothing of a session that it lacks: none was got yet, or the last failed."""
     state = ctx.catalog.hosts().get(host)
@@ -328,7 +347,7 @@ def due(ctx: Context, native: dict, sessions: dict, now: float) -> list[asyncio.
             why = WAITS if _away(ctx, entry["host"]) else GOES
         else:
             why = judged(entry, session, (reading, at), goal, now)
-        polled = why is None and _polled(ctx.db, session_id)
+        polled = why is None and (_polled(ctx.db, session_id) or _asks_again(ctx.db, entry))
         why = WAITS if polled else why
         known = reading is not None and reading.state != "unknown"
         if why == WAITS and (not known or reading.state == "pending" or polled) and now - entry["at"] >= LAST_S:
@@ -365,7 +384,7 @@ async def _try(ctx: Context, entry: dict) -> None:
             reading, _ = await read_now(ctx, current, destination)
             now = ctx.clock.now()
             if judged(entry, current, (reading, now), goal_of(ctx, current, reading), now) is not None \
-                    or _polled(ctx.db, current.id) \
+                    or _polled(ctx.db, current.id) or _asks_again(ctx.db, entry) \
                     or not _stands(ctx.db, entry):  # dropped by an act of his while this waited for the lock
                 return "changed"
             terminal = conductor._pi_terminal(ctx, current)
