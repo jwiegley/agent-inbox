@@ -2258,11 +2258,88 @@ describe("the answer flow: this client's own", () => {
       const { w, during, after } = await behindAnUndo("refused", null, queued);
       expect([during, after, [...w.flow.marks.get().returned]], String(queued)).toEqual([true, { ...standing(w, SAID, POLL), shut: true }, []]);
     }
+    // So is a Reply's, as the words of a suggested reply's own box are, and a held Chat's, each under its own word: they name no option.
+    for (const [op, word] of [["reply", "Reply"], ["chat", "Chat"]] as const) {
+      const w = await world(), asked = item("c17-poll-r6"), path = "/v1/items/" + asked.id + "/" + op;
+      w.f.on("POST", path, accepted(H, { op, target: asked.id, chat_id: op === "chat" ? "chat:0a1b2c3d-1794000000" : null }));
+      w.f.on("POST", answerOf(YESNO), accepted(H2, { target: YESNO }));
+      expect(op === "reply" ? await w.flow.reply(show(asked), "Both, one migration.") : (await w.flow.heldChat(show(asked), null, false)).result).toEqual({ type: "held", holdId: H });
+      const id = String(bodyOf(w.f, 0)["message_id"]);
+      await w.flow.answer(show(sample(YESNO)), "1", null, "screen");
+      w.flow.itemsChanged([withAnswer({ ...asked, stream: null }, { state: "refused", code: "changed", text: WHY, at: null }, id, { path: "text", choice: null })], null);
+      expect(w.flow.strip.get()?.undoable, op).toBe(true);
+      w.flow.holdsChanged([hold(w, H2, YESNO, "cancelled")], null);
+      expect(w.flow.strip.get(), op).toEqual({ ...standing(w, word + " \u00B7 " + stripTitle(asked) + " \u00B7 " + WHY, asked.id), shut: true });
+    }
     // Whatever keeps its item in the list, or brings it back there, says itself on its row, and `Not sent` would be false of an uncertain one;
     // and a success stays unsaid (J261).
     for (const [state, stream] of [["refused", "rest"], ["uncertain", "rest"], ["dropped", "rest"], ["recorded", null]] as const) {
       const { during, after } = await behindAnUndo(state, stream);
       expect([during, after], state).toEqual([true, null]);
+    }
+  });
+
+  // CC-236, its third round. An answer whose question ended inside its hold, gone, superseded or its session ended: hera drops the hold and closes the
+  // item, whose row is gone, and behind a newer Undo nothing said that the answer did not go. It is said once the strip is free, with the reason her item
+  // gives, whichever comes first: the item with the answer's receipt, or the hold's end, which names no reason, so that the item, watched for it until
+  // it comes, says it. Not where he answered the question at the terminal, or it was settled another way: that was his own act (J261).
+  it("anAnswerDroppedAsItsQuestionEndedIsSaidOnceANewerUndoHasLetTheStripGo", async () => {
+    const SAID = "Not sent \u00B7 File (2) only \u00B7 ares-pipeline \u00B7 ";
+    // And one dropped at hera's restart, whose question has gone since: it did not go either. A question that the restart brought back to the list says
+    // so on its row, and nothing is said of it here.
+    const cases = [["question_gone", "Question gone", true], ["superseded", "Superseded", true], ["session_ended", "Session ended", true],
+      ["answered_in_pane", "Answered at the terminal: 1", false], ["answered_on_discord", "Answered on Discord: 1", false],
+      ["question_gone", "Question gone", true, "restart"], ["not_sent_restart", "Not sent: gateway restarted", false, "restart"]] as const;
+    for (const order of ["the item first", "the hold first", "the item once the strip is free"] as const) {
+      for (const [code, text, said, by = "resolved"] of cases) {
+        const w = await world(), at = formatWireTime(w.clock.now()), name = order + ": " + code + " " + by, back = code === "not_sent_restart";
+        w.f.on("POST", ANSWER, accepted(H));
+        w.f.on("POST", answerOf(YESNO), accepted(H2, { target: YESNO }));
+        await w.flow.answer(show(sample(POLL)), "1", null, "screen");
+        const first = firstAnswerId(w.f);
+        await w.flow.answer(show(sample(YESNO)), "1", null, "screen");
+        const newer = w.flow.strip.get();
+        const ended = (): void => w.flow.holdsChanged([hold(w, H, POLL, "dropped", { reason: { code: by, text: "Not sent", at } })], null);
+        const closed = (): void => w.flow.itemsChanged([withAnswer(sample(POLL, { stream: back ? "blocking" : null, state: back ? "open" : "resolved_elsewhere",
+          reason: { code, text, at } }), { state: "dropped", code: by, text: "Not sent", at }, first)], null);
+        const free = (): void => w.flow.holdsChanged([hold(w, H2, YESNO, "cancelled")], null);
+        if (order === "the item first") {
+          closed();
+          ended();
+        } else {
+          ended();
+          expect(w.flow.itemsToWatch.has(POLL), name).toBe(true);
+          if (order === "the hold first") closed();
+        }
+        expect([newer?.undoable, w.flow.strip.get()], name).toEqual([true, newer]);
+        free();
+        if (order === "the item once the strip is free") {
+          expect(w.flow.strip.get(), name).toBeNull();
+          closed();
+        }
+        expect(w.flow.strip.get(), name).toEqual(said ? { ...standing(w, SAID + text, POLL), shut: true } : null);
+        expect([w.flow.itemsToWatch.has(POLL), [...w.flow.marks.get().returned]], name).toEqual([false, []]);
+      }
+    }
+  });
+
+  // What waits so for its item names no title of a Positron item once its text is purged, as any line of the strip (C1.6), and goes with the pairing.
+  it("whatAnAnswerDroppedWithItsQuestionIsNamedByIsWithheldAtAPurge", async () => {
+    const asked: Item = { ...sample(POLL), positron: true };
+    for (const over of ["a purge", "the end"] as const) {
+      const w = await world(), at = formatWireTime(w.clock.now());
+      w.f.on("POST", ANSWER, accepted(H));
+      w.f.on("POST", answerOf(YESNO), accepted(H2, { target: YESNO }));
+      await w.flow.answer(show(asked), "1", null, "screen");
+      await w.flow.answer(show(sample(YESNO)), "1", null, "screen");
+      w.flow.holdsChanged([hold(w, H, POLL, "dropped", { reason: { code: "resolved", text: "Not sent", at } })], null);
+      if (over === "a purge") w.flow.withholdPositronTitles();
+      else w.flow.close();
+      expect(w.flow.itemsToWatch.has(POLL), over).toBe(over === "a purge");
+      w.flow.itemsChanged([withAnswer({ ...asked, stream: null, reason: { code: "question_gone", text: "Question gone", at } }, { state: "dropped", code: "resolved", text: "Not sent", at },
+        firstAnswerId(w.f))], null);
+      w.flow.holdsChanged([hold(w, H2, YESNO, "cancelled")], null);
+      expect(w.flow.strip.get()?.text ?? null, over).toBe(over === "a purge" ? "Not sent \u00B7 1 \u00B7 Positron item \u00B7 Question gone" : null);
     }
   });
 
@@ -2276,6 +2353,15 @@ describe("the answer flow: this client's own", () => {
     const newer = w.flow.strip.get();
     w.flow.holdsChanged([hold(w, H2, STQ, "dropped", because(w, "Not sent: gateway restarted"))], null);
     expect([w.flow.strip.get(), sending(w)]).toEqual([newer, [POLL]]);
+    // An answer's item is watched then, to say whether it closed with it (above); a Mark read's is not, since no item tells of one.
+    expect([...w.flow.itemsToWatch]).toEqual([STQ]);
+    const read = await world();
+    read.f.on("POST", "/v1/items/" + YESNO + "/read", accepted(H2, { op: "read", target: YESNO }));
+    read.f.on("POST", ANSWER, accepted(H));
+    await read.flow.write({ type: "read" }, show(sample(YESNO)));
+    await read.flow.answer(show(sample(POLL)), "1", null, "screen");
+    read.flow.holdsChanged([hold(read, H2, YESNO, "dropped", { op: "read", ...because(read, "Not sent: gateway restarted") })], null);
+    expect([sending(read), [...read.flow.itemsToWatch]]).toEqual([[POLL], []]);
   });
 
   // A lost answer's line, `Queued` for one that waits and the uncertain

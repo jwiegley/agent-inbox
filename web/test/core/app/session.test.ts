@@ -1086,6 +1086,25 @@ describe("one session for a pairing: what the flow, the stream and the log are t
     expect(b.session.flow.strip.get()).toMatchObject({ text: "\u2713 Applied", tone: "success" });
   });
 
+  // CC-236. hera drops an answer's hold as its question goes, behind the Undo of the next one: the hold's end names no reason, and the item, which is
+  // sending no more and has left the stream, comes in a later frame. The flow is shown it all the same, and says that the answer did not go.
+  it("theFlowIsShownTheItemOfAnAnswerDroppedWithItsQuestion", async () => {
+    const b = await following(), at = "2026-11-07T22:20:06.000Z";
+    b.f.on("POST", answerOf(POLL), accepted(H, "answer", POLL));
+    b.f.on("POST", answerOf(STQ), accepted(H2, "answer", STQ));
+    b.f.on("DELETE", holdOf(H2), cancelled(H2, "answer", STQ));
+    await b.session.flow.answer(show(sample(POLL)), "1", null, "screen");
+    const answerId = String(bodiesTo(b.f, answerOf(POLL))[0]!.answer_id);
+    await b.session.flow.answer(show(sample(STQ)), "A", null, "screen");
+    await b.session.changed(change({ holds: [hold(H, "answer", POLL, "dropped", { reason: { code: "resolved", text: "Not sent", at } })] }));
+    expect(sending(b)).toEqual([STQ]);
+    await b.session.changed(frame(sample(POLL, { seq: 1013, rev: 9, state: "resolved_elsewhere", stream: null, reason: { code: "question_gone", text: "Question gone", at },
+      answer: answerOfDevice(answerId, { state: "dropped", code: "resolved", text: "Not sent", at }) })));
+    expect([b.session.flow.strip.get()?.undoable, b.session.flow.strip.get()?.target]).toEqual([true, STQ]);
+    expect(await b.session.flow.undo()).toEqual({ type: "undone" });
+    expect(b.session.flow.strip.get()).toMatchObject({ text: "Not sent \u00B7 File (2) only \u00B7 ares-pipeline \u00B7 Question gone", tone: "danger", untilMs: null, shut: true });
+  });
+
   // hera's later word of an item that is out of the stream changes neither the stream's rows nor the device's marks: the session says of every change
   // it takes that one came (`changes`), by which the item's screen looks again at the item it shows and at those marked read in its pass.
   it("everyChangeTheSessionTakesIsToldEvenWhereNeitherTheStreamNorTheMarksMove", async () => {
