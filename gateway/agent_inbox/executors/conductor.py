@@ -677,12 +677,13 @@ async def _own_way(ctx: Context, send_id: str, attempt: _Send, text: str, flight
         entered = False
         if state == "uncertain" and typed is not None and idle is False and ctx.cfg.pi_idle_send == "send":
             entered = await _idle_enter(terminal, send_id)
-    if state != "refused" and attempt.message_id is not None and read is not None \
-            and text.strip() == RESUME and goalresume.typed(
+    if state != "refused" and attempt.message_id is not None:
+        if read is not None and text.strip() == RESUME and goalresume.typed(
                 ctx, current, read[0], ctx.clock.now(),
                 message=(attempt.chat_id, attempt.device_id, attempt.message_id)):
-        # A command writes no prompt: whether it was taken is the entry's to find out, and to try again
-        return _settle(ctx, send_id, attempt, "uncertain", RESUMES, ctx.clock.now(), idle_enter=entered)
+            # A command writes no prompt: whether it was taken is the entry's to find out, and to try again
+            return _settle(ctx, send_id, attempt, "uncertain", RESUMES, ctx.clock.now(), idle_enter=entered)
+        goalresume.drop(ctx.db, current.id)  # he says something else there: `/goal-pause`, say
     # a steward's line, his answer or one of its calls: delivered by its session's own record alone, where one is read
     answer = attempt.op == "answer" or attempt.op in STEWARD_OPS
     if typed is not None and (state == "uncertain" or (answer and state == "sent")):
@@ -1602,9 +1603,11 @@ def _ended(ctx: Context, send_id: str | None, attempt: _Send, state: str, code: 
 
 
 def _turn_of(db: sqlite3.Connection, chat_id: str) -> str:
-    """The chat's turn as its sends make it (C1.2): the agent's while a send to it waits for its reply, else John's."""
-    waiting = db.execute("SELECT 1 FROM conductor_sends WHERE chat_id = ? AND state = 'sent' LIMIT 1",
-                         (chat_id,)).fetchone() is not None
+    """The chat's turn as its sends make it (C1.2): the agent's while a send to it waits for its reply, else John's.
+    The gateway's own `/goal-resume` waits for none, whatever agent-deck said: no reply is matched to a command."""
+    waiting = db.execute("SELECT 1 FROM conductor_sends WHERE chat_id = ? AND state = 'sent' "
+                         "AND NOT (op = ? AND prompt = ?) LIMIT 1",
+                         (chat_id, SUGGESTED_OP, RESUME)).fetchone() is not None
     return "agent" if waiting else "john"
 
 
