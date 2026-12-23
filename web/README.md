@@ -8851,7 +8851,8 @@ actually 'need' me. Don't show them in the status list."
 
 - **What it is.** One line a session: a dot in its colour, the session's
   title, the Fleet's word for it and its host, under a head that counts
-  each colour (`2 blocked \u00B7 5 waiting \u00B7 4 working \u00B7 6 at rest`). Red
+  each colour (`2 blocked \u00B7 5 waiting \u00B7 4 working \u00B7 6 at rest`), at whose
+  end `Resume all` stands since J266 (below, "Resume all, since J266"). Red
   first, then yellow, green and grey, each by title, so that a line moves
   only when its session's colour changes. A line takes no press, so a
   line that changes its colour or its place changes no control under a
@@ -8985,11 +8986,11 @@ needed and how can I help you to continue?`"
   (`glanceActs` and `glance` of `src/core/stream/glance.ts`).
 - **What a press sends.** At once, with no hold and no second step
   (`InboxSession.quickSay`): hera is asked for the session's chat (`POST
-  /v1/chats`), the chat is read whole, and one message is posted to it
-  with `hold_ms` 0, `confirm` null and `shown_message_id` null: for
-  Resume `/goal-resume` with `as_command` true, for Why his question
-  with `as_command` false. The line says `Sending\u2026`, then `Sent`
-  for 20 s, or hera's own reason where she refused.
+  /v1/chats`), and one message is posted to it with `hold_ms` 0, `confirm`
+  null and `shown_message_id` null: for Resume `/goal-resume` with
+  `as_command` true, for Why his question with `as_command` false. The
+  line says `Sending\u2026`, then `Sent` for 20 s, or hera's own reason
+  where she refused.
 - **The question is a setting.** Settings has a field, `Why question`,
   after the quick replies: the text Why sends, kept when he leaves the
   field (and when Settings goes while a text stands typed), with `Use
@@ -9029,8 +9030,8 @@ needed and how can I help you to continue?`"
   the press on a line that has just come under his pointer sends
   nothing, and after that a press sends to the session of the line that
   is pressed. No press is taken while a word of the line is on its way,
-  and the same link takes none while the line says `Sent`; the other
-  link does. What the line says of a press stands in the room of its own
+  and the same link takes none while the line says `Sent`, but where its
+  goal has moved since (J266); the other link does. What the line says of a press stands in the room of its own
   word and host, which are not drawn meanwhile and keep their room
   (`.glance-end`, `.glance-said` of `src/styles/stream.css`): its coming
   and going change no width on the line. In the first form it stood
@@ -9048,17 +9049,79 @@ needed and how can I help you to continue?`"
   no link can be given 32 px of height without either overlapping the
   line under it or making every line taller.
 
-Held by `e2e/glance-links.spec.ts`, nine cases: the Pi session of the
-three that type is the fixture fleet's own (`dev-warden`, `dev-fleet
-warden --steer`), the delivery that fails in one of them is the fleet's
-own one-use switch, and a goal's state is stood in on the page's read of
-the fleet everywhere, since no session of the fixture fleet has a goal
+Held by the first nine cases of `e2e/glance-links.spec.ts`: the Pi session
+of the three that type is the fixture fleet's own (`dev-warden`,
+`dev-fleet warden --steer`), the delivery that fails in one of them is the
+fleet's own one-use switch, and a goal's state is stood in on the page's
+read of the fleet everywhere, since no session of the fixture fleet has a goal
 (`e2e/support/glancePage.ts`, which says what `dev-fleet` lacks for one).
 And by `test/core/app/sessionQuickSay.test.ts`,
 `test/core/settings/why.test.ts`, `test/core/stream/glance.test.ts` and
 the list's case of `test/core/stream/model.test.ts`; the setting in a
 browser by `theWhyQuestionIsKeptAsHeLeavesItsFieldAndUseTheDefaultGivesTheBuildsOwnBack`
 of `e2e/settings.spec.ts`.
+
+### Resume all, since J266
+
+John's choice of 2026-12-22 (J266): "One press resumes every blocked or
+paused goal, on all hosts, except those with a question waiting for you. The
+Inbox checks that each goal really goes on and sends the command again if it
+was dropped."
+
+- **What it takes.** Each line of the summary that has a `Resume` of its own
+  which takes a press, on every host, but a session's with a question open
+  that waits for him (`InboxSession.resumable`; `QuickSays.resumable` of
+  `src/core/side/quickSays.ts`): no second rule says which goal stands
+  stopped. A question of any kind counts (`InboxSession.asking`), a poll, a
+  form, a held call or a goal draft, one that its terminal alone takes and
+  that so has no row (J123) among them, and so does one whose answer of his
+  is on its way still; a chat's row and a notice do not. The set of those
+  sessions is made when something draws or presses Resume all, and at no
+  drawing of the Inbox's list.
+- **What a press is.** The `Resume` of each, in one instant: one
+  `/goal-resume` a session, as its link sends it. That each goal then goes
+  on, and the second and the third try where Pi dropped the command, are the
+  gateway's (CC-234): the page sends it once. No confirmation asks (J253).
+- **Where it stands.** `Resume all` at the end of the summary's head, while a
+  press would resume two lines or more: one alone has its own link. The same
+  button at the end of the room of the Fleet's one line, under the Fleet's
+  own (`FleetHeader`), so that he has it while the Inbox lists rows, on a
+  phone too: from one goal on, since no row of the Fleet has a `Resume`. And
+  `Resume all goals`, the last action of the command palette on every screen,
+  while there is one.
+- **What is said of it.** In the summary each line says what came of its own
+  `Resume`, as after a press of its link, and nothing else says it. In the
+  Fleet's head the one line says `Resuming 5 goals\u2026` and then `Resume sent
+  to 5 goals`, or `Resume sent to 4 of 5 goals`, for 20 s from the press, and
+  the list's own line has its room again. What did not go from there or from
+  the palette is said on the strip, as a message of his that did not go is
+  (CC-236), once each has been answered: `Not sent \u00B7 Resume \u00B7 {title} \u00B7
+  {why}`, with nothing to open; and one line, `5 goals` in the title's place,
+  where one reason stopped several, as hera out of reach stops them all.
+- **A second press sends nothing twice.** What came of each session's last
+  press is one record of the pairing's (`session.says`), for the links, both
+  buttons and the palette. Resume all, wherever it is pressed, leaves a
+  session that a word is on its way to, and one that any of them sent a
+  `Resume` in the last 20 s, the time for which a line says `Sent`, but where
+  its goal has moved since, to another state or to another stop; one that hera
+  refused is taken again at once. So the button goes with the press, and comes
+  back when there is something to resume.
+- **Nothing moves by it.** The button is in the page whether or not it is
+  offered; where it is not, it is disabled and undrawn, and keeps its room
+  (`ResumeAll` of `src/ui/side/ResumeAll.tsx`; `.resume-all` of
+  `src/styles/stream.css`). The head's counts are one line, cut at their end.
+  It looks like a line's link and is as large as any control, 44 px high under
+  a finger and 28 under a mouse: its box stands out of its line, over the room
+  above the words. In the summary it takes no press for 600 ms from its
+  coming, as a line's links take none, since the summary comes into the place
+  of the last row he answered.
+
+Held by `test/core/side/quickSays.test.ts`,
+`test/core/app/sessionResumeAll.test.ts`, `test/ui/resumeAll.test.ts`, the
+palette's cases of `test/core/app/sheets.test.ts`, and three cases of
+`e2e/glance-links.spec.ts`: two of them measure every part of the summary, or
+of the Fleet's head and its first rows, at each frame that the page draws from
+before the press until the button is back.
 
 ### A reply in a chat of the pass moves on, since J210
 
@@ -11452,7 +11515,8 @@ map itself (`keyHelp`), so that there is no second list to drift; `G` then
 `I`, `R` or `F` goes to the Inbox, the History or the Fleet, `G` waiting 1.5 s
 for its letter, and Cmd-1 to Cmd-3 do the same where the page receives them,
 as in an installed window; and the command palette finds any action the keys
-take on the screen in front, any conductor that has a session, any session of
+take on the screen in front, `Resume all goals` while there is one to resume
+(J266), any conductor that has a session, any session of
 the fleet and any item by its id. **Cmd-K opens the palette everywhere, in a
 text field too; Ctrl-K opens it only while no text field has the focus** (the
 mid-stream ruling M4): in a field Ctrl-K is the system's and the browser's own
