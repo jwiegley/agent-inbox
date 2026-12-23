@@ -1154,6 +1154,23 @@ describe("The flow's part in a chat: the plan's own cases", () => {
     expect([g.faults, await g.drafts.get(CHAT), await g.outbox.all()]).toEqual([[down], null, []]);
   });
 
+  // CC-236. A message that did not go once he had left its chat is said on the strip behind a live Undo; and of two of one chat the last is said,
+  // once, since the line leads to the chat, where the words of both are: a Positron chat's under their ids, for its next composer.
+  it("ofTwoMessagesOfOneChatThatDidNotGoTheLastIsSaidAndTheWordsOfBothAreKept", async () => {
+    const chat = item("chat-handover");
+    flow.track(held(H, TALK), sample(TALK), () => undefined);
+    flow.messageNotSent(chat, "Chat closed: open it again.", { text: "Noted, go on.", id: A });
+    flow.messageNotSent(chat, "Confirm: close the topic.", { text: "Close it out", id: B });
+    expect(flow.strip.get()).toMatchObject({ text: TO_WORKER, undoable: true });
+    f.on("DELETE", holdOf(H), cancelled(H, "message", TALK));
+    expect(await flow.undo()).toEqual({ type: "undone" });
+    expect(flow.strip.get()).toMatchObject({ text: "Not sent \u00B7 message \u00B7 archive-migrate \u00B7 Confirm: close the topic.", tone: "danger", untilMs: null, opens: CHAT });
+    await clock.advance(1_000);
+    flow.acted(clock.now());
+    expect(flow.strip.get()).toBeNull();
+    expect(flow.takeTextsBack(CHAT)).toEqual([{ text: "Noted, go on.", id: A }, { text: "Close it out", id: B }]);
+  });
+
   // A flow whose pairing has ended keeps, writes and sends nothing of a chat.
   it("aClosedFlowKeepsAndWritesNothingOfAChat", async () => {
     await queue(tapOf(handover));
@@ -1168,6 +1185,8 @@ describe("The flow's part in a chat: the plan's own cases", () => {
     flow.messagesTurnedPositron(entries);
     await flow.putTextBack("Not kept.", OTHER, null, true);
     await flow.putTextBack("Not handed over.", CHAT, null, true);
+    flow.messageNotSent(item("chat-handover"), "Chat closed: open it again.", { text: "Nor this.", id: A });
+    expect(flow.strip.get()).toBeNull();
     await clock.advance(600_000);
     await flow.moveExpiredMessages(clock.now());
     await flow.flush();

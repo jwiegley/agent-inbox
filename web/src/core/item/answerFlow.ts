@@ -825,6 +825,10 @@ const NOTHING_WAITS: Waiting = { answers: [], review: [], messages: [] };
 type Tap = { type: "done"; result: FlowResult } | { type: "entering"; entered: Promise<FlowResult> }
   | { type: "begun"; write: TrackedWrite; covered: JsonValue; parts: AnswerParts };
 
+// What came of reading a question of Pi's question bridge whole, for a tap on its row (`#readBridge`): the copy that the tap answers; the line
+// that says why there is none, which is on no strip yet; or neither, the pairing having ended.
+type BridgeRead = { type: "read"; shown: Shown<Item> } | { type: "refused"; line: string } | { type: "dropped" };
+
 // What the tap of a form's Submit came to before its first wait (`answerForm`): an outcome there and then, or a write
 // begun, with the two documents its digests are of, the display's and the form's, and what its body says beside them.
 type FormTap = { type: "done"; result: FlowResult } | { type: "begun"; write: TrackedWrite; covered: JsonValue; form: JsonValue; parts: FormParts };
@@ -839,7 +843,8 @@ interface Waits { type: "waits"; until: Promise<void> }
 interface Arriving { marks: readonly string[]; line: string; undone: boolean; end: () => void }
 
 // An answer's tap that waits so, as the strip says it (`#arrived`): what the answer is named by, and what its tap comes to where his Undo ends the wait.
-interface WaitSaid<T> { named: Named; undone: () => T }
+// `reads`, where the tap has something to read of hera before it can be taken, is that read: it goes once the page has arrived, inside the same wait.
+interface WaitSaid<T> { named: Named; undone: () => T; reads?: () => Promise<void> }
 
 // What the tap of a Reply or a held Chat came to before its first wait: an
 // outcome there and then; or a write begun, with the document its digest is
@@ -951,9 +956,14 @@ function namedOf(item: Item, key: string, several: readonly string[] | null = nu
     withheld: item.positron && !item.withheld ? { said: said(withheldForm(item)), title: stripTitle(withheldForm(item)) } : null };
 }
 
-// What the one write of a form's answers to `item` is named by on those lines: `answers`, and the item's title (the forms' design, A5).
+// What a write that is no answer of an option's is named by on those lines: `said`, the word for it, and the title of its item, or of its chat.
+function namedAs(said: string, item: Item): Named {
+  return { said, title: stripTitle(item), withheld: item.positron && !item.withheld ? { said, title: stripTitle(withheldForm(item)) } : null };
+}
+
+// What the one write of a form's answers to `item` is named by there: `answers`, and the item's title (the forms' design, A5).
 function namedForm(item: Item): Named {
-  return { said: L.formAnswers, title: stripTitle(item), withheld: item.positron && !item.withheld ? { said: L.formAnswers, title: stripTitle(withheldForm(item)) } : null };
+  return namedAs(L.formAnswers, item);
 }
 
 // The number of the question that hera's refusal of a form's write names, from 1 (`error.args.question`; C8.30); null where it names none.
@@ -1215,17 +1225,28 @@ export class AnswerFlow {
   // version; and while hera is out of reach, since such an answer does not wait in the outbox.
   async answer(shown: Shown<Item>, key: string, condition: string | null, path: AnswerPath, answerId?: string, several?: readonly string[]): Promise<FlowResult> {
     // A question of Pi's question bridge that one tap answers, as a row's copy holds it, without the bridge's block that the digest covers: the
-    // item is read whole first, and that copy answered, the version the row drew (`#readBridge`; CC-222, John's J245).
+    // item is read whole first, and that copy answered, the version the row drew (`#readBridge`; CC-222, John's J245). Of a tap made while the
+    // page is on its way to hera the read goes inside the wait for its arrival (`#arrived`, `reads`; CC-236): the row is marked from the press
+    // until the answer is, and his Undo ends the read with the wait. Until then the read refused at once with the Offline line.
+    const named = namedOf(shown.item, key, several ?? null), stood = this.#shown;
+    let read: BridgeRead = { type: "read", shown }, reads: (() => Promise<void>) | undefined, tap: Tap | Waits | null = null;
     if (readsBridgeFirst(shown.item)) {
-      const whole = await this.#readBridge(shown);
-      if (whole.type === "done") return whole.result;
-      shown = whole.shown;
+      if (this.#closed) return refused(L.deviceRevoked);
+      const id = shown.item.id, first = this.#onTheirWay.find((write) => write.marks.includes(id)) ?? this.#arrivingAt(id);
+      if (first !== undefined) return refused(first.line);
+      reads = async () => {
+        read = await this.#readBridge(shown);
+      };
+      const until = this.#arriving();
+      if (until === null) await reads();
+      else tap = { type: "waits", until };
     }
     // Up to the strip nothing waits, but for a tap made while the page is on its way to hera (`#arrived`).
-    let tap = this.#changing(() => this.#tap(shown, key, condition, path, answerId, true, several));
+    tap ??= this.#changing((): Tap | Waits => (read.type === "read" ? this.#tap(read.shown, key, condition, path, answerId, true, several)
+      : { type: "done", result: this.#notRead(read, shown.item, named, this.#shown === stood || !this.#undoStripIsLive(null)) }));
     if (tap.type === "waits") {
-      tap = await this.#arrived(tap.until, [shown.item.id], L.sending(key), () => this.#tap(shown, key, condition, path, answerId, false, several),
-        { named: namedOf(shown.item, key, several ?? null), undone: (): Tap => ({ type: "done", result: refused(L.sending(key)) }) });
+      tap = await this.#arrived(tap.until, [shown.item.id], L.sending(key), (): Tap => (read.type === "read" ? this.#tap(read.shown, key, condition, path, answerId, false, several)
+        : { type: "done", result: this.#notRead(read, shown.item, named, false) }), { named, undone: () => ({ type: "done", result: refused(L.sending(key)) }), reads });
       // The press waited for the page's arrival, its item marked as a write's is, and the screen went on from it meanwhile: a refusal that
       // ends the wait, as of an answer that may not wait while hera is still not heard, is said as any answer that did not go.
       if (tap.type === "done" && tap.result.type === "refused") {
@@ -1236,6 +1257,7 @@ export class AnswerFlow {
     if (tap.type === "done") return tap.result;
     if (tap.type === "entering") return tap.entered;
     const { write, covered, parts } = tap;
+    if (read.type === "read") shown = read.shown;
     const item = shown.item;
 
     let digest: string;
@@ -1831,6 +1853,26 @@ export class AnswerFlow {
     this.#trackMessage(accepted, line(chat), withheldLineOf(chat, line), chat.positron, onCancel, true);
   }
 
+  // A message of John's to `chat` did not go, as `why` says, once he had left
+  // the chat, whose composer and its line would have told him (chat/model.ts,
+  // `stays`; CC-236). It is said as an answer that did not go is
+  // (`showNotSent`): in the danger's tone, naming the chat, for no set time,
+  // behind a newer write's live Undo, with the control that opens the chat,
+  // where his words are. The line names no word of the message, and reads as
+  // the chat withheld once Positron text is purged. `back` is the message's
+  // text under its id where no composer of the chat is open to take it and no
+  // store may, a Positron chat's: it is kept for the one that opens next
+  // (`takeTextsBack`). Nothing is said or kept of a flow that is closed.
+  messageNotSent(chat: Item, why: string, back: TextBack | null): void {
+    if (this.#closed) return;
+    if (back !== null) this.#keepFor(chat.id, back, true);
+    this.#changing(() => {
+      this.#letGoNotSent(chat.id);
+      this.#owed.push({ target: chat.id, named: namedAs(L.chatMessage, chat), compose: (said, title) => L.answerNotSent(said, title, why) });
+      this.#showOwed();
+    });
+  }
+
   // A screen has the chat `chatId` open: `takeBack` is its composer, which
   // takes every text of the chat that comes back from now on, and the
   // function returned ends that. A text is handed over with the line that
@@ -2278,7 +2320,8 @@ export class AnswerFlow {
         const progress = progressOf(answer.receipt);
         if (progress !== null) this.#progressed(item.id, answerId, progress);
         if (!FINAL_RECEIPTS.has(answer.receipt.state)) continue;
-        if (this.#onTheirWay.some((write) => write.answerId === answerId && write.marks.includes(item.id))) this.#settle(item.id, answerId, saidByLabel(item, answer.receipt));
+        if (this.#onTheirWay.some((write) => write.answerId === answerId && write.marks.includes(item.id)))
+          this.#settle(item.id, answerId, saidByLabel(item, answer.receipt), item);
       }
       for (const item of items) {
         this.#learnDraft(item);
@@ -2731,6 +2774,8 @@ export class AnswerFlow {
       this.#stripArriving = arriving;
     });
     await Promise.race([until, ended]);
+    // What the tap has to read before it is taken is read inside the wait, which stands as it stood; a wait that he undid reads nothing.
+    if (waiting?.reads !== undefined && !arriving.undone) await Promise.race([waiting.reads(), ended]);
     return this.#changing(() => {
       this.#arrivals.delete(arriving);
       if (this.#stripArriving === arriving) this.#clearStrip();
@@ -2746,22 +2791,18 @@ export class AnswerFlow {
 
   // The item of `shown`, a question of Pi's question bridge whose copy lacks the bridge's block (`readsBridgeFirst`), read whole for a tap on
   // one of its options (CC-222), and shown as the version to answer: where hera serves it under the digest of the copy that the row drew, the
-  // page's own digest of what came is that digest (C5.1), and one tap answers it (`tapsDirect`). Else the refusal that the tap comes to, with
+  // page's own digest of what came is that digest (C5.1), and one tap answers it (`tapsDirect`). Else the line that the tap is refused with,
   // nothing sent: offline, or where the read brings no word of hera's, that it waits for hera, since an answer that the bridge binds never
   // waits in the outbox; her own refusal of the read, in her words; and for any other copy, that the question changed, its item told to
-  // whoever shows it (`onItemChanged`), so that it is read again.
-  async #readBridge(shown: Shown<Item>): Promise<{ type: "read"; shown: Shown<Item> } | { type: "done"; result: FlowResult }> {
+  // whoever shows it (`onItemChanged`), so that it is read again. The line is given back and put on no strip here, since the read may come a
+  // good while after the tap: what stands there by then, and whether the tap stands at all, is the caller's to judge (`#notRead`; CC-236).
+  async #readBridge(shown: Shown<Item>): Promise<BridgeRead> {
     const item = shown.item;
-    const done = (result: FlowResult): { type: "done"; result: FlowResult } => ({ type: "done", result });
-    if (this.#closed) return done(refused(L.deviceRevoked));
-    if (this.#deps.offline()) return done(this.#changing(() => this.#refuse(L.riskyOutbox, item.id)));
+    if (this.#closed) return { type: "dropped" };
+    if (this.#deps.offline()) return { type: "refused", line: L.riskyOutbox };
     const reply = await this.call(() => readItem(item.id));
-    if (this.#closed || reply.type === "dropped") return done(refused(L.deviceRevoked));
-    if (reply.type === "refused" && isHerasOwn(reply.refusal)) {
-      const line = reply.refusal.error.reason;
-      return done(this.#changing(() => this.#refuse(line, item.id)));
-    }
-    if (reply.type !== "accepted") return done(this.#changing(() => this.#refuse(L.riskyOutbox, item.id)));
+    if (this.#closed || reply.type === "dropped") return { type: "dropped" };
+    if (reply.type !== "accepted") return { type: "refused", line: failedLine(reply) ?? L.riskyOutbox };
     const read = reply.value.item;
     let differs: boolean;
     try {
@@ -2775,9 +2816,20 @@ export class AnswerFlow {
       } catch {
         // The refusal stands.
       }
-      return done(this.#changing(() => this.#refuse(L.questionChanged, item.id)));
+      return { type: "refused", line: L.questionChanged };
     }
     return { type: "read", shown: new ItemCopies().show(read) };
+  }
+
+  // What the tap on the row of `item` comes to where its question was not read whole, `read` saying why (`#readBridge`): refused, with nothing
+  // sent. Of a pairing that ended nothing is said on the strip. Any other line is said for its 2 s where it may be `atOnce`, as a refusal at the
+  // tap is; and where it may not, the press having waited for the page's arrival, or another answer's Undo having come to the strip while the
+  // question was read, which nothing takes from it, as of an answer that did not go (`#saysNotSent`).
+  #notRead(read: Exclude<BridgeRead, { type: "read" }>, item: Item, named: Named, atOnce: boolean): FlowResult {
+    if (read.type === "dropped" || this.#closed) return refused(L.deviceRevoked);
+    if (atOnce) return this.#refuse(read.line, item.id);
+    this.#saysNotSent(item.id, named, read.line);
+    return refused(read.line);
   }
 
   // The tap, up to its line on the strip: `answer` says in which order.
@@ -3366,7 +3418,15 @@ export class AnswerFlow {
   // A receipt that says hera's walk of a task list's review stopped is not
   // an outcome of 2 s: it is said as the line of an answer that did not
   // go, standing (`showStopped`).
-  #settle(itemId: string, answerId: string, receipt: Receipt): void {
+  //
+  // Any other line gives way to a newer write's live Undo, and is said no
+  // more: the item says what became of its answer, on its row where it is
+  // in the list. But hera's refusal that took its item out of the stream,
+  // `item` as the sync that brought the receipt shows it, has no row to say
+  // it: that line waits behind the Undo, after the answer's words and its
+  // title, and stands as a stopped walk's does (CC-236).
+  #settle(itemId: string, answerId: string, receipt: Receipt, item: Item | null = null): void {
+    const settling = this.#onTheirWay.find((write) => write.answerId === answerId);
     for (const write of new Set([...this.#onTheirWay, ...this.#writes])) if (write.answerId === answerId) this.#settleSheet(write, receipt);
     this.#onTheirWay = this.#onTheirWay.filter((write) => write.answerId !== answerId);
     for (const write of this.#writes.filter((one) => one.answerId === answerId)) this.#forget(write);
@@ -3376,8 +3436,13 @@ export class AnswerFlow {
       this.#showStopped(itemId, stopped);
       return;
     }
-    if (receipt.text === null || this.#undoStripIsLive(null)) return;
-    this.#showOutcome(receipt.text, toneOf(receipt), itemId);
+    if (receipt.text === null) return;
+    if (!this.#undoStripIsLive(null)) {
+      this.#showOutcome(receipt.text, toneOf(receipt), itemId);
+    } else if (receipt.state === "refused" && item !== null && item.stream === null && settling !== undefined && settling.key !== null) {
+      // An answer sent from the outbox keeps no name of its own: it is named as the item names it now.
+      this.#showStopped(itemId, receipt.text, settling.named ?? namedOf(item, settling.key));
+    }
   }
 
   // hera's word `text` of how far the sending of the answer `answerId` to
@@ -4182,10 +4247,16 @@ export class AnswerFlow {
     const shown = this.#shown;
     if (shown === null || shown.text !== line || shown.undoable || shown.opens !== undefined || this.#stripOwner !== null) return;
     this.#clearStrip();
-    this.#returned.add(item.id);
-    this.#toSay.add(item.id);
-    this.#letGoNotSent(item.id);
-    this.#owed.push({ target: item.id, named, compose: (said, title) => L.answerNotSent(said, title, line) });
+    this.#saysNotSent(item.id, named, line);
+  }
+
+  // The answer `named` to the item `itemId` went nowhere, as `line` says, no write of it having begun: its row says `Not sent`, and the line that
+  // says so of the strip waits for it to be free (`#showOwed`).
+  #saysNotSent(itemId: string, named: Named, line: string): void {
+    this.#returned.add(itemId);
+    this.#toSay.add(itemId);
+    this.#letGoNotSent(itemId);
+    this.#owed.push({ target: itemId, named, compose: (said, title) => L.answerNotSent(said, title, line) });
     this.#showOwed();
   }
 
@@ -4201,9 +4272,14 @@ export class AnswerFlow {
   // stopped and what he is to do, and it is `shut`: its item is closed, and
   // it has no control (strip.ts). Nothing is marked: the item is no row
   // that is his to answer again.
-  #showStopped(target: string, line: string): void {
+  //
+  // And so any refusal of hers that closed its item, where a newer write's
+  // Undo has the strip (`settle`; CC-236): the line then comes well after
+  // its answer, and is said after what `named` it.
+  #showStopped(target: string, line: string, named: Named | null = null): void {
     this.#letGoNotSent(target);
-    this.#owed.push({ target, named: { said: "", title: "", withheld: null }, compose: () => line, shut: true });
+    this.#owed.push({ target, named: named ?? { said: "", title: "", withheld: null }, shut: true,
+      compose: (said, title) => (named === null ? line : L.answerRefused(said, title, line)) });
     this.#showOwed();
   }
 
@@ -4702,7 +4778,7 @@ export class AnswerFlow {
     // Built before the entry is marked: an entry that has no call was never sent, and no send of it is said tried.
     let endpoint: Endpoint<HoldAccepted>;
     try {
-      endpoint = postMessage(target, { message_id: id, text, as_command: false, confirm: null, hold_ms: entry.hold_ms,
+      endpoint = postMessage(target, { message_id: id, text, as_command: entry.as_command === true, confirm: null, hold_ms: entry.hold_ms,
         shown_message_id: entry.shown_message_id, park: false }, id);
     } catch {
       return went(refused(L.notSentSend), true, entryScope(id));

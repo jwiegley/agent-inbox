@@ -230,7 +230,7 @@ import { ItemPager } from "./pager";
 import { typedRefusal } from "./replyText";
 import { severalKey } from "./several";
 import type { Walk } from "./pager";
-import { fitsDirect, riskOfAnswers, sendingItem, stepItem } from "./wholeForm";
+import { fitsDirect, inHisWords, riskOfAnswers, sendingItem, stepItem } from "./wholeForm";
 import type { AnsweredRow, FormAnswer } from "./wholeForm";
 import type { DirectAnswer } from "../wire/direct";
 
@@ -1165,12 +1165,34 @@ export class ItemScreenModel {
     return true;
   }
 
+  // What he has entered of the question of Pi's question bridge on screen and not sent, in the box of his words or in the bridge's editor, in the
+  // shape it is sent in: the session keeps it (`FormAnswers.entered`), so that it outlives the drawing that he entered it in, and both draw it from
+  // here (CC-236). Null for nothing entered, and on any other item.
+  entered(): readonly DirectAnswer[] | null {
+    const shown = this.view.get().shown;
+    return shown === null ? null : this.#session.forms.entered(shown.item);
+  }
+
+  // He changed it to `answers`; null, his Clear in the editor, lets go of it.
+  enter(answers: readonly DirectAnswer[] | null): void {
+    const shown = this.view.get().shown;
+    if (!this.#closed && shown !== null) this.#session.forms.enter(shown.item, answers);
+  }
+
   // Cancel, under the box of his words or the note's editor (CC-226, its second round): the answer bar comes back in
-  // their place, its options and every control after them, and nothing is sent; the box's words go with it. The bar
+  // their place, its options and every control after them, and nothing is sent; what he had entered goes with it. The bar
   // comes under the finger that pressed, as the sheet of every option does (`moreOptions`), so the wait begins anew:
   // the second tap of a double tap on Cancel answers nothing (its third round). False, and nothing changes, where
   // neither stands.
   cancelOpened(): boolean {
+    if (!this.shutOpened()) return false;
+    this.enter(null);
+    return true;
+  }
+
+  // Escape, under either (CC-236): the bar comes back as at Cancel, but what he had entered is kept, for the next time he opens it on this item. Until
+  // then Escape there was the screen's Back, and took his words with it. False, and nothing changes, where neither stands.
+  shutOpened(): boolean {
     if (this.#closed || this.view.get().opened === null) return false;
     this.#opened = null;
     this.#changedAt = this.#deps.now();
@@ -1180,12 +1202,12 @@ export class ItemScreenModel {
 
   // Send, under the box of his words (`openCustom`): his words alone, `{text}`, the answer of a question of the bridge that allows them
   // (its `allowFreeform`; `_resolved` takes either a choice or words), as the editor's whole answer of the version on screen, sent at
-  // once under the hold and its Undo, the screen going on as from any answer (`submitDirect`; J255). Null, with nothing sent, where no
-  // such box stands, and where the words are none the question takes (`fitsDirect`: empty, padded, too long, or holding a control).
+  // once under the hold and its Undo, the screen going on as from any answer (`submitDirect`; J255). They go trimmed (`inHisWords`). Null, with
+  // nothing sent, where no such box stands, and where the words are none the question takes (`fitsDirect`: empty, too long, or holding a control).
   sendCustom(text: string): Promise<FlowResult | null> {
-    const view = this.view.get(), direct = view.shown?.item.direct;
-    if (view.opened !== "custom" || view.shown === null || direct === undefined || !fitsDirect(direct, [{ text }])) return Promise.resolve(null);
-    return this.submitDirect(view.shown, [{ text }]);
+    const view = this.view.get(), direct = view.shown?.item.direct, answers = inHisWords(text);
+    if (view.opened !== "custom" || view.shown === null || direct === undefined || !fitsDirect(direct, answers)) return Promise.resolve(null);
+    return this.submitDirect(view.shown, answers);
   }
 
   // A press on `Skip this question` (the bar's `skips`; CC-226), on a question of the bridge that allows a skip: it is answered skipped,

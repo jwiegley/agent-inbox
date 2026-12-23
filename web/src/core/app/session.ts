@@ -474,9 +474,9 @@ export class InboxSession {
   readonly fieldAsked = new FieldAsked();
   // The boxes he has checked on each question that takes several of its options, for the question's screen (item/checks.ts).
   readonly checks = new Checks();
-  // His answers to the questions of each form that is answered whole, for the form's screen (item/wholeForm.ts; J221): in memory alone. A
-  // Positron form's go at a purge of Positron text (`purge`), an item's once it has left the stream for good (`#place`), and all of them when
-  // the pairing ends (`close`).
+  // His answers to the questions of each form that is answered whole, for the form's screen (item/wholeForm.ts; J221), and what he has entered of
+  // a question of Pi's question bridge and not sent (CC-236): in memory alone. A Positron form's go at a purge of Positron text (`purge`), an
+  // item's once it has left the stream for good (`#place`), and all of them when the pairing ends (`close`).
   readonly forms = new FormAnswers();
   // Counts the purges: a screen that holds Positron text drops it when this moves.
   readonly purges = new Cell<number>(0);

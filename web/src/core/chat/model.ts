@@ -1142,8 +1142,11 @@ export class ChatModel {
   // confirmation is asked of him as before (the coordinator's ruling on the
   // review of CC-227; the design's SEC-1): his list serves every chat, and
   // `Close it out` in a steward's chat is her control `close`, whose effect
-  // his press never saw. The hold and its Undo stay, being no question. A
-  // reply that comes back to the composer, offline or with no answer, is
+  // his press never saw. The hold and its Undo stay, being no question. One
+  // that goes as a command, given while hera cannot be reached or with no
+  // answer, waits in the outbox marked so, and goes by itself as one
+  // (CC-236), as a reply that is no command does. A reply that comes back to
+  // the composer, a Positron chat's or one the outbox does not take, is
   // kept with its id as his own (`#keepText`), and goes as it would have at
   // his tap when Send sends exactly that text again under that id. A text
   // typed in the composer keeps its confirmation (`send`).
@@ -1385,7 +1388,9 @@ export class ChatModel {
   // A model closed while the call was out shows nothing more; a hold hera
   // placed is handed to the flow all the same, so that its Undo is offered;
   // and his own quick reply that hera asks to send as a command goes again
-  // at once, as it would have on the screen (`confirmedCommand`).
+  // at once, as it would have on the screen (`confirmedCommand`). A model
+  // that he left with the call out is not closed: the session keeps it for
+  // that call (`pendingHolds`), and no screen draws it (`undrawn`).
   //
   // It says whether the message was taken on this model's screen: hera's
   // 202, or the outbox's keeping of it.
@@ -1571,16 +1576,26 @@ export class ChatModel {
   // one. A steward's control's confirmation is asked of his own reply as of
   // any message (the design's SEC-1; the coordinator's ruling on the review
   // of CC-227): it names an effect that his press never saw.
+  //
+  // Where he has left the chat meanwhile, so that no screen draws the model,
+  // nothing is asked, and no line set, that he would never see: a word the
+  // composer never held, his own quick reply or a chip's, stays with him as
+  // `stays` says. A text of the composer's is taken as ever: a personal
+  // chat's stands in its stored draft still.
   #refused(message: Outgoing, refusal: Refusal, status: number): Outgoing | null {
     this.#deps.standing?.note(refusal, status, this.#chat.chat?.route ?? null);
     if (!bindsNothing(refusal, status)) this.#keepText(message);
     const error = refusal.error;
+    const again = confirmedCommand(message, refusal);
+    if (again !== null) return again;
+    if (this.#undrawn && !message.fromComposer) {
+      this.#stays(message, L.notSentSend, error.reason);
+      return null;
+    }
     if (!isHerasOwn(refusal)) {
       this.#setSendLine(error.reason);
       return null;
     }
-    const again = confirmedCommand(message, refusal);
-    if (again !== null) return again;
     const control = error.code === "confirm_control" ? controlOf(error.args) : null;
     if (error.code === "confirm_command" && !message.atOnce) this.#ask({ type: "command" }, message);
     else if (control !== null) this.#ask({ type: "control", name: control.name, effect: control.effect }, message);
@@ -1612,11 +1627,12 @@ export class ChatModel {
   // 7.5): `Queued: sends when hera answers` shows until hera's list shows
   // the message or the outbox no longer holds it. A Positron chat's (C1.6),
   // one John confirmed something for, since the outbox keeps no
-  // confirmation, and one the outbox does not take stay in the composer
-  // with `Not sent \u00B7 Send`, kept with their id, so that the same text
-  // goes again under it: a chip's word, which the composer never held, is
-  // put before what the composer holds, on a line of its own, so that the
-  // line speaks of words John sees.
+  // confirmation but his own quick reply's as a command (`as_command`; his
+  // press is that confirmation: J253, CC-236), and one the outbox does not
+  // take stay in the composer with `Not sent \u00B7 Send`, kept with their
+  // id, so that the same text goes again under it: a chip's word, which the
+  // composer never held, is put before what the composer holds, on a line of
+  // its own, so that the line speaks of words John sees.
   //
   // `tried` says whether a send of the message may have reached hera: its
   // POST was made and got no answer, or it goes under an id kept from an
@@ -1639,7 +1655,8 @@ export class ChatModel {
     if (this.#takeSnapshot()) void this.#fetch();
     const chat = this.#chat;
     const personal = !this.#isPositrons();
-    const confirmed = message.asCommand || message.confirm !== null;
+    // A confirmation of his waits in no outbox, but for his own quick reply's as a command, his press being it (J253; CC-236).
+    const confirmed = (message.asCommand && !message.atOnce) || message.confirm !== null;
     if (personal && !confirmed && (await this.#enqueue(chat, message, holdMs, tried))) {
       if (this.#closed) return false;
       this.#left(message);
@@ -1657,7 +1674,7 @@ export class ChatModel {
       return true;
     }
     if (this.#closed) return false;
-    this.#stays(message, L.notSentSend);
+    this.#stays(message, L.notSentSend, this.#deps.offlineLine());
     return false;
   }
 
@@ -1666,7 +1683,21 @@ export class ChatModel {
   // did not come from the composer comes back as any text does, before what
   // the composer holds; the composer's own text is in it still, and is put
   // back only into a composer John emptied meanwhile.
-  #stays(message: Outgoing, line: string): void {
+  //
+  // John may have left the chat with the call out, and no screen draws the
+  // model (`undrawn`; CC-236). Neither the composer nor `line` is before him
+  // then, and the model goes at the next change: the strip says of a word the
+  // composer never held that the message did not go, and `why`. A personal
+  // chat's words are its stored draft from here. A Positron chat's model is
+  // no composer meanwhile, and no store takes its words: the flow keeps them
+  // for the composer the chat opens next, as it does an undone message's.
+  #stays(message: Outgoing, line: string, why: string = line): void {
+    if (this.#undrawn && !message.fromComposer) {
+      this.#placeAsComposer();
+      const kept = this.#leaveComposer !== null;
+      this.#deps.flow.messageNotSent(this.#chat, why, kept ? null : { text: message.text, id: message.id });
+      if (!kept) return;
+    }
     this.#keepText(message);
     if (!message.fromComposer) this.#comesBack(message.text);
     else if (this.#draft === "") this.#setDraft(message.text);
@@ -1677,7 +1708,7 @@ export class ChatModel {
   async #enqueue(chat: Item, message: Outgoing, holdMs: number, tried: boolean): Promise<boolean> {
     try {
       await this.#deps.outbox.enqueueMessage(chat, { messageId: message.id, text: message.text, givenAt: formatWireTime(message.atMs), holdMs,
-        tap: message.tap, tried });
+        tap: message.tap, tried, asCommand: message.asCommand && message.atOnce });
       return true;
     } catch {
       return false;

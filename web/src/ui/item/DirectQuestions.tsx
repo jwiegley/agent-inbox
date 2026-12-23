@@ -1,11 +1,11 @@
 import type { VNode } from "preact";
-import { useState } from "preact/hooks";
 import type { Shown } from "../../core/item/copies";
 import type { Item } from "../../core/wire/item";
 import type { Direct, DirectAnswer } from "../../core/wire/direct";
 import { DIRECT_BODY_MAX, directBytes, fitsDirect } from "../../core/item/wholeForm";
 import { cancel, direct as L, reviewQuestion } from "../../core/lines";
 import { Button } from "../look/Button";
+import { returnStep } from "./returnSends";
 import type { Busy } from "../look/Button";
 
 // What the editor shows over a question's choices, read alone, for a question
@@ -35,16 +35,26 @@ export function DirectContext({ direct, ask }: { direct: Direct; ask: string | n
 // Cancel and Send, and nothing else, no option to tick and no Review. Send
 // sends his words alone, at once, under the hold and its Undo (the screen
 // model's `sendCustom`); Cancel brings the answer bar back and sends
-// nothing (`cancelOpened`; the second round of CC-226). `text` is the
-// screen's own, and `valid` whether the question takes it. A function of
-// its props that calls no hook.
+// nothing (`cancelOpened`; the second round of CC-226). `text` is his words
+// as he typed them, which the screen's model keeps and gives (`entered`;
+// CC-236), and `valid` whether the question takes them. Return in the field
+// sends, as in the Reply's sheet (returnSends.ts; John's J115), and
+// Shift-Return makes a line break; on a risky question no key sends (S6.7),
+// and Return does nothing (CC-236). A function of its props that calls no
+// hook.
 export function DirectText({ text, limit, valid, busy, risk, onInput, onSend, onCancel }: {
   text: string; limit: number; valid: boolean; busy: Busy; risk: string;
   onInput: (text: string) => void; onSend: () => void; onCancel: () => void;
 }): VNode {
+  const keyed = (event: KeyboardEvent): void => {
+    const step = returnStep(event, valid && busy === false && risk === "routine");
+    if (step === "leave") return;
+    event.preventDefault();
+    if (step === "send") onSend();
+  };
   return <section class="item-context direct-questions" data-testid="direct-text">
     <label class="direct-field">{L.answer}
-      <textarea value={text} rows={4} autoComplete="off" spellcheck={false} disabled={busy !== false}
+      <textarea value={text} rows={4} autoComplete="off" spellcheck={false} disabled={busy !== false} enterkeyhint="send" onKeyDown={keyed}
         onInput={event => onInput(event.currentTarget.value.replace(/\r\n?/g, "\n"))} />
       <small>{L.count(text, limit)}</small>
     </label>
@@ -56,27 +66,32 @@ export function DirectText({ text, limit, valid, busy, risk, onInput, onSend, on
   </section>;
 }
 
+// The bridge's editor, of the questions of `direct`: `answers` is what he has
+// entered of them, null for nothing yet, which the screen's model keeps and
+// gives (`entered`), and each change of his is handed to `onAnswers` whole,
+// his Clear as null. It holds nothing itself, so that it stands as he left it
+// when the screen draws it again, after an Undo, a step to another item or a
+// host lost for a moment (CC-236). A function of its props that calls no hook.
 // Never journal drafts. Send binds the answers to the version shown at
 // the press (`shown`), and sends them at once, under the hold and its Undo:
 // there is no review step (CC-226; John's J255 of 2026-12-21: "I don't
 // even want a "Review" button on any of these multi-question forms. Click
 // Send should send, never ask me whether I want to submit the questions I
 // just selected."). A version that hera serves under another digest is the
-// bar's `changed`, under which the editor is not drawn: the answers chosen
-// on the version before go with it. Where the editor stands in the answer
+// bar's `changed`, under which the editor is not drawn; and what he had
+// entered is his again on the new one under the same opening at the same
+// level of risk alone (`entered`). Where the editor stands in the answer
 // bar's place for a choice and its note (`Answer with a note`), `onCancel`
 // is given, and its Cancel brings the bar back and sends nothing.
-export function DirectQuestions({ direct, shown, busy, risk, submit, holdMs, onCancel }: {
-  direct: Direct; shown: Shown<Item>; holdMs: number; busy: Busy; risk: string;
-  submit: (shown: Shown<Item>, answers: DirectAnswer[]) => void; onCancel?: () => void;
+export function DirectQuestions({ direct, shown, answers: entered, busy, risk, submit, holdMs, onAnswers, onCancel }: {
+  direct: Direct; shown: Shown<Item>; answers: readonly DirectAnswer[] | null; holdMs: number; busy: Busy; risk: string;
+  submit: (shown: Shown<Item>, answers: DirectAnswer[]) => void; onAnswers: (answers: DirectAnswer[] | null) => void; onCancel?: () => void;
 }): VNode {
   const { questions, heading } = direct.spec;
-  const [answers, setAnswers] = useState<DirectAnswer[]>(() => questions.map(() => ({})));
+  const answers = questions.map((_, i): DirectAnswer => entered?.[i] ?? {});
   const bytes = directBytes({ v: 1, opening: direct.opening, answers }, holdMs);
   const valid = fitsDirect(direct, answers) && bytes <= DIRECT_BODY_MAX;
-  const change = (i: number, answer: DirectAnswer): void => {
-    setAnswers(old => old.map((a, n) => n === i ? answer : a));
-  };
+  const change = (i: number, answer: DirectAnswer): void => onAnswers(answers.map((a, n) => n === i ? answer : a));
   return <section class="item-context direct-questions" data-testid="direct-questions">
     {heading && <h3>{heading}</h3>}
     {direct.spec.review && <p class="direct-description" dir="ltr">{direct.spec.review}</p>}
@@ -129,7 +144,7 @@ export function DirectQuestions({ direct, shown, busy, risk, submit, holdMs, onC
     {risk !== "routine" && <p role="alert"><strong>{L.risk(risk)}</strong></p>}
     <div class="direct-actions">
       {onCancel !== undefined && <Button key="cancel" busy={busy} variants={["quiet"]} testid="cancel-direct" onClick={onCancel}>{cancel}</Button>}
-      <Button busy={busy} variants={["quiet"]} onClick={() => setAnswers(questions.map(() => ({})))}>{L.clear}</Button>
+      <Button busy={busy} variants={["quiet"]} onClick={() => onAnswers(null)}>{L.clear}</Button>
       <Button key="send" busy={busy} variants={[risk === "routine" ? "primary" : "danger"]} disabled={!valid}
         testid="send-direct" onClick={() => submit(shown, answers)}>{L.send}</Button>
     </div>
