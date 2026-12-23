@@ -305,6 +305,29 @@ def test_a_question_read_whole_stays_open_whatever_its_broker_says_of_it_while_i
     assert stands(ctx) == OPEN
 
 
+def test_a_question_touched_at_its_terminal_and_left_there_comes_back_to_his_list(tmp_path):
+    """A key in the question's box makes it the terminal's alone for half a minute (pi-ask-user's TERMINAL_MS;
+    CC-241): the item is then answered at the terminal, which keeps it out of the page's list. Left alone, the
+    broker opens it again, and the same item takes a tap as before."""
+    ctx, record = made(tmp_path)
+    record.begun()
+    record.asked()
+    record.opened()
+
+    def seen():
+        round_(ctx)
+        item = get_item(ctx.db, ITEM)
+        return item["marks"]["needs_pane"], [one["enabled"] for one in item["options"]], stands(ctx)
+
+    free, taken = (None, [True, True], OPEN), ("Answer at the terminal", [False, False], OPEN)
+    assert seen() == free
+    record.said = "local"
+    assert [seen(), seen()] == [taken, taken]
+    record.said = "open"
+    assert [seen(), seen()] == [free, free]
+    assert stands(ctx, OWN) is None  # and never another item of the call
+
+
 async def pi_wardens_dialog(reader, session, reading):
     """A look at the pane as it shows pi-warden's own dialog of the held call (`wardenscreen._on_screen`), which
     stands there while the bridge's question of it does."""
