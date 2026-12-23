@@ -40,8 +40,8 @@ export function DirectContext({ direct, ask }: { direct: Direct; ask: string | n
 // CC-236), and `valid` whether the question takes them. Return in the field
 // sends, as in the Reply's sheet (returnSends.ts; John's J115), and
 // Shift-Return makes a line break; on a risky question no key sends (S6.7),
-// and Return does nothing (CC-236). A function of its props that calls no
-// hook.
+// Return does nothing and the phone's key does not say Send (CC-236). A
+// function of its props that calls no hook.
 export function DirectText({ text, limit, valid, busy, risk, onInput, onSend, onCancel }: {
   text: string; limit: number; valid: boolean; busy: Busy; risk: string;
   onInput: (text: string) => void; onSend: () => void; onCancel: () => void;
@@ -54,7 +54,7 @@ export function DirectText({ text, limit, valid, busy, risk, onInput, onSend, on
   };
   return <section class="item-context direct-questions" data-testid="direct-text">
     <label class="direct-field">{L.answer}
-      <textarea value={text} rows={4} autoComplete="off" spellcheck={false} disabled={busy !== false} enterkeyhint="send" onKeyDown={keyed}
+      <textarea value={text} rows={4} autoComplete="off" spellcheck={false} disabled={busy !== false} enterkeyhint={risk === "routine" ? "send" : undefined} onKeyDown={keyed}
         onInput={event => onInput(event.currentTarget.value.replace(/\r\n?/g, "\n"))} />
       <small>{L.count(text, limit)}</small>
     </label>

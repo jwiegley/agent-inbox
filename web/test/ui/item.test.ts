@@ -2310,7 +2310,7 @@ describe("a question of Pi's question bridge", () => {
   });
 
   // CC-236 (John's J253 and J256, and J115 of the Reply's sheet): Return in the box sends it, Shift-Return makes a line break, and on a
-  // risky question, or where Send takes no press, Return does nothing. The phone's key says Send.
+  // risky question, or where Send takes no press, Return does nothing. The phone's key says Send where it sends, on a routine question alone.
   it("returnInTheBoxOfHisWordsSendsItAsInTheReplysSheet", () => {
     const keyOf = (over: Partial<{ key: string; shiftKey: boolean; metaKey: boolean; repeat: boolean }> = {}) => {
       let prevented = false;
@@ -2339,8 +2339,9 @@ describe("a question of Pi's question bridge", () => {
     for (const [valid, risk, busy] of [[true, "risky", false], [true, "protected", false], [false, "routine", false], [true, "routine", "settling"], [true, "routine", true]] as const) {
       const none: string[] = [];
       const one = keyOf();
-      (field(valid, risk, busy, none).props.onKeyDown as (event: unknown) => void)(one.event);
-      expect([none, one.prevented()], String(valid) + risk + String(busy)).toEqual([[], true]);
+      const now = field(valid, risk, busy, none);
+      (now.props.onKeyDown as (event: unknown) => void)(one.event);
+      expect([none, one.prevented(), now.props.enterkeyhint], String(valid) + risk + String(busy)).toEqual([[], true, risk === "routine" ? "send" : undefined]);
     }
   });
 
@@ -2350,10 +2351,10 @@ describe("a question of Pi's question bridge", () => {
   it("theScreenDrawsWhatTheSessionKeepsOfHisWordsAndEscapeAndTheSendKeyAreTheBoxs", () => {
     const text = readText("src/ui/item/ItemScreen.tsx");
     expect(text).toContain("disarm: () => current?.shutOpened() === true || current?.disarm() === true,");
-    expect(text).toContain('      if (opened === "custom") {\n        if (screen?.item.risk.level !== "routine" || holds !== false) return false;\n        void current?.sendCustom(words);');
-    expect(text).toContain("  void signalOf(session.forms.entries).value;\n  const entered = current?.entered() ?? null, words = entered?.[0]?.text ?? \"\";");
-    expect(text).toContain("valid={fitsDirect(custom, inHisWords(words))}");
-    expect(text).toContain("onInput={(typed) => current?.enter([{ text: typed }])} onSend={() => void current?.sendCustom(words)} onCancel={() => void current?.cancelOpened()} />}");
+    expect(text).toContain('      if (opened === "custom") {\n        if (screen?.item.risk.level !== "routine" || holds !== false) return false;\n        void current?.sendCustom(trimmed);');
+    expect(text).toContain("  void signalOf(session.forms.entries).value;\n  const entered = current?.entered() ?? null, words = entered?.[0]?.text ?? \"\", trimmed = words.trim();");
+    expect(text).toContain("<DirectText text={words} limit={custom.textLimit}\n          valid={fitsDirect(custom, [{ text: trimmed }])}");
+    expect(text).toContain("onInput={(typed) => current?.enter([{ text: typed }])} onSend={() => void current?.sendCustom(trimmed)} onCancel={() => void current?.cancelOpened()} />}");
     expect(text).toContain("answers={entered} onAnswers={(answers) => current?.enter(answers)}");
     expect(text).not.toMatch(/customText|customWords/);
     expect(readText("src/ui/item/DirectQuestions.tsx")).not.toMatch(/useState|useSignal/);

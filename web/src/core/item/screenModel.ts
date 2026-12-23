@@ -230,7 +230,7 @@ import { ItemPager } from "./pager";
 import { typedRefusal } from "./replyText";
 import { severalKey } from "./several";
 import type { Walk } from "./pager";
-import { fitsDirect, inHisWords, riskOfAnswers, sendingItem, stepItem } from "./wholeForm";
+import { fitsDirect, riskOfAnswers, sendingItem, stepItem } from "./wholeForm";
 import type { AnsweredRow, FormAnswer } from "./wholeForm";
 import type { DirectAnswer } from "../wire/direct";
 
@@ -1202,12 +1202,12 @@ export class ItemScreenModel {
 
   // Send, under the box of his words (`openCustom`): his words alone, `{text}`, the answer of a question of the bridge that allows them
   // (its `allowFreeform`; `_resolved` takes either a choice or words), as the editor's whole answer of the version on screen, sent at
-  // once under the hold and its Undo, the screen going on as from any answer (`submitDirect`; J255). They go trimmed (`inHisWords`). Null, with
-  // nothing sent, where no such box stands, and where the words are none the question takes (`fitsDirect`: empty, too long, or holding a control).
+  // once under the hold and its Undo, the screen going on as from any answer (`submitDirect`; J255). Null, with nothing sent, where no
+  // such box stands, and where the words are none the question takes (`fitsDirect`: empty, padded, too long, or holding a control).
   sendCustom(text: string): Promise<FlowResult | null> {
-    const view = this.view.get(), direct = view.shown?.item.direct, answers = inHisWords(text);
-    if (view.opened !== "custom" || view.shown === null || direct === undefined || !fitsDirect(direct, answers)) return Promise.resolve(null);
-    return this.submitDirect(view.shown, answers);
+    const view = this.view.get(), direct = view.shown?.item.direct;
+    if (view.opened !== "custom" || view.shown === null || direct === undefined || !fitsDirect(direct, [{ text }])) return Promise.resolve(null);
+    return this.submitDirect(view.shown, [{ text }]);
   }
 
   // A press on `Skip this question` (the bar's `skips`; CC-226), on a question of the bridge that allows a skip: it is answered skipped,
