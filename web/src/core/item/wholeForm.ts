@@ -52,11 +52,25 @@
 // stands at. Where hera serves the item with other questions or at another
 // step, his answers are of a form that is no more, and are let go
 // (`FormAnswers.of`): the screen then begins at the form's step.
+//
+// A series of Pi's question bridge is such a form too (CC-245, CC-246;
+// John's J270 of 2026-12-23: "Each question should be its own card, and if
+// that question is a poll-type question, then the buttons for that card
+// should also appear in the inbox pane. [...] There should only be one
+// approach here."): hera serves every bridged question that one tap does not
+// answer as a form at its first question, and all of the above holds for it.
+// Two things are the bridge's own. What a question takes beside a tap, by its
+// own flags in the bridge's block (`direct`): his words of several lines, a
+// note beside a choice, a skip (`takes`). And the one write, which names the
+// bridge's opening (`directForm`). The block comes with the item read whole
+// alone, so a row's copy lacks it, and its write reads the item whole first
+// (`readsBridgeFirst`; `AnswerFlow.answerForm`).
 import { canonicalBytes, CanonicalError } from "../canonical";
 import { formAnswerBody } from "../net/endpoints";
 import { formDigestDocument } from "../digest";
 import { Cell } from "../observe";
 import { KNOWN, isKnown } from "../wire/enums";
+import { skippedAnswer } from "../lines";
 import { hasUnknownValues } from "../wire/item";
 import type { Escape, FormQuestion, Item } from "../wire/item";
 import { typedRefusal } from "./replyText";
@@ -68,7 +82,11 @@ const MANY = "many";
 // forms' design, A3): an option's key; the keys of the options checked, in
 // the options' order, for a question that takes several; or his own words,
 // as he typed them, where the question takes words.
-export type FormAnswer = { choice: string } | { choices: readonly string[] } | { text: string };
+export type DialogAnswer = { choice: string } | { choices: readonly string[] } | { text: string };
+
+// And an answer to one question of a series of Pi's question bridge (CC-246), which may have more: his words beside
+// the options he checked, a note beside his choice, or a skip, as the bridge takes them (wire/direct.ts).
+export type FormAnswer = { choice: string } | { choices: readonly string[]; text?: string; comment?: string } | { text: string } | { skip: true };
 
 // The questions of `item` where it is a form whose answers hera takes whole,
 // and that this build can answer so; null for every other item, which is
@@ -120,6 +138,22 @@ export function fitsDirect(direct: Direct, answers: DirectAnswer[]): boolean {
   });
 }
 
+// The one write of `answers`, one for each question of the series whose bridge's block is `direct`, as the bridge takes it
+// (CC-246): under its opening, an option pressed as a choice of one, and his words trimmed.
+export function directForm(direct: Direct, answers: readonly FormAnswer[]): DirectForm {
+  return { v: 1, opening: direct.opening, answers: trimmedAnswers(answers.map((answer): DirectAnswer =>
+    ("choice" in answer ? { choices: [answer.choice] } : "choices" in answer ? { ...answer, choices: [...answer.choices] } : answer))) };
+}
+
+// `answer`, an answer of the bridge's own controls to one question, as the answer of that question of a series (CC-246); null for one that says
+// nothing.
+export function formAnswerOf(answer: DirectAnswer | undefined): FormAnswer | null {
+  if (answer?.skip === true) return { skip: true };
+  const { choices, text, comment } = answer ?? {};
+  if (choices !== undefined) return { choices, ...(text === undefined ? {} : { text }), ...(comment === undefined ? {} : { comment }) };
+  return text === undefined ? null : { text };
+}
+
 // `answers` as they are judged and sent (CC-236): his words trimmed, since a question takes none that begins or ends in white space (`fitsDirect`) and
 // an iPhone's keyboard puts a space after a word by itself, under which Send took no press; and words that are white space alone left out, so that a
 // note or an addition that says nothing is none. What he typed is drawn and kept as he typed it.
@@ -150,14 +184,20 @@ export function tapsDirect(item: Item): boolean {
   return item.direct !== undefined && (item.options ?? []).length > 0 && oneTap(item.direct.spec);
 }
 
-// Whether `item`, a copy that a row holds, is a question of Pi's question bridge that one tap answers whose bridge
-// block the copy lacks. Every row's copy lacks it: hera serves the block (`direct`) with the item read whole alone
+// Whether `item` is a question of Pi's question bridge, or a series of them: by its call, which every copy of it names, the
+// copy that a row holds among them, which lacks the bridge's block.
+export function isBridged(item: Item): boolean {
+  return item.direct !== undefined || (item.native.tool_use_id ?? "").startsWith("broker:");
+}
+
+// Whether `item`, a copy that a row holds, is a question of Pi's question bridge whose bridge
+// block the copy lacks, and that its row answers: one that one tap answers, or a series (CC-246). Every row's copy lacks it: hera serves the block (`direct`) with the item read whole alone
 // (C3.2; the gateway's model.contextless), and the display digest that a tap binds covers it (C5.1), so the page
 // cannot bind a tap to such a copy. Such a row has its buttons all the same, under every other guard of a device
-// that may act, and a press reads the item whole first and answers that copy (`AnswerFlow.answer`; CC-222). hera
-// gives a bridge question options only where one tap answers it (`oneTap`), which the copy read whole bears out.
+// that may act, and a press that sends reads the item whole first and answers that copy (`AnswerFlow.answer`; CC-222;
+// `AnswerFlow.answerForm`). What the copy read whole then is, a question of one tap or the series he answered, it bears out.
 export function readsBridgeFirst(item: Item): boolean {
-  return item.direct === undefined && (item.native.tool_use_id ?? "").startsWith("broker:") && (item.options ?? []).length > 0
+  return item.direct === undefined && isBridged(item) && ((item.options ?? []).length > 0 || wholeQuestions(item) !== null)
     && !item.withheld && item.marks.needs_pane === null && !hasUnknownValues(item);
 }
 
@@ -166,6 +206,8 @@ export function wholeQuestions(item: Item): readonly FormQuestion[] | null {
   if (form === null || form.review || item.withheld || form.questions === null) return null;
   const questions = form.questions;
   if (questions.length === 0 || questions.length !== form.steps - 1 || !Number.isInteger(form.step) || form.step < 1 || form.step > questions.length) return null;
+  // A series of Pi's question bridge is answered by the bridge's own block, one answer for each of its questions in order (CC-246).
+  if (item.direct !== undefined && item.direct.spec.questions.length !== questions.length) return null;
   const read = questions.every((question, at) => (question.select === null || isKnown(KNOWN.select, question.select)) && isKnown(KNOWN.riskLevel, question.risk)
     && question.done === (at + 1 < form.step));
   const answerable = questions.every((question, at) => at + 1 < form.step || question.typed || question.options.some((option) => option.enabled));
@@ -227,24 +269,48 @@ function takesMany(question: FormQuestion): boolean {
 // one; at least one key, each an enabled option's, each once and in the
 // options' order, for a question that takes several; his words, where the
 // question takes words and they are a typed answer's (`typedRefusal`: one
-// line, 1 to 500 characters once hera's sanitizer has read them).
-export function fits(question: FormQuestion, answer: FormAnswer): boolean {
+// line, 1 to 500 characters once hera's sanitizer has read them). A session's
+// dialog takes nothing beside a choice, and no skip.
+export function fits(question: FormQuestion, answer: FormAnswer): answer is DialogAnswer {
   const enabled = question.options.filter((option) => option.enabled).map((option) => option.key);
-  if ("text" in answer) return question.typed && typedRefusal(answer.text) === null;
+  if ("skip" in answer) return false;
   if ("choice" in answer) return !takesMany(question) && enabled.includes(answer.choice);
+  if (!("choices" in answer)) return question.typed && typedRefusal(answer.text) === null;
   const chosen = new Set(answer.choices);
-  return takesMany(question) && answer.choices.length > 0 && chosen.size === answer.choices.length
+  return Object.keys(answer).length === 1 && takesMany(question) && answer.choices.length > 0 && chosen.size === answer.choices.length
     && enabled.filter((key) => chosen.has(key)).join("\n") === answer.choices.join("\n");
+}
+
+// The bridge's block of the question `number` alone, of the series `item` (CC-246): what the question takes is then read as of a bridged
+// question of one, by its own flags. Null for a copy that lacks the block, and for any other item.
+function askedAlone(item: Item, number: number): Direct | null {
+  const direct = item.direct, asked = direct?.spec.questions[number - 1];
+  return direct === undefined || asked === undefined ? null : { ...direct, spec: { ...direct.spec, questions: [asked] } };
+}
+
+// Whether `answer` is one that the question `number` of the form `item` takes: of a session's dialog by `fits`; and of a series of Pi's
+// question bridge (CC-246) as the bridge takes it (`fitsDirect`), by that question's own flags. A row's copy lacks them: there an option he
+// presses is judged by the question's own options, and any other answer, which was given on the form's screen and judged there, stands, his
+// answers being of these very questions (`formOf`); the write reads the item whole and judges every one again (`AnswerFlow.answerForm`).
+function takes(item: Item, number: number, answer: FormAnswer): boolean {
+  const question = wholeQuestions(item)?.[number - 1];
+  if (question === undefined) return false;
+  if (!isBridged(item) || "choice" in answer) return fits(question, answer);
+  const alone = askedAlone(item, number);
+  return alone === null || fitsDirect(alone, directForm(alone, [answer]).answers);
 }
 
 // What the form's screen says he answered `question` with, in its list of
 // his answers (`AnsweredRow`): the option's label, its key where it has
 // none; of several their labels, joined as an answer of several is said
-// (item/several.ts); his words as he typed them.
+// (item/several.ts), and his words or his note after them; his words as he
+// typed them; and that he skipped it.
 export function answerSaid(question: FormQuestion, answer: FormAnswer): string {
-  if ("text" in answer) return answer.text;
   const labelOf = (key: string): string => question.options.find((option) => option.key === key)?.label ?? key;
-  return "choice" in answer ? labelOf(answer.choice) : answer.choices.map(labelOf).join(", ");
+  if ("skip" in answer) return skippedAnswer;
+  if ("choice" in answer) return labelOf(answer.choice);
+  if (!("choices" in answer)) return answer.text;
+  return [answer.choices.map(labelOf).join(", "), answer.text, answer.comment].filter((said) => said !== undefined).join(" \u00B7 ");
 }
 
 // The Reply of a question's item: enabled, as a typed answer's is (C8.19), where the question takes his words; else the
@@ -260,7 +326,11 @@ function replyOf(item: Item, question: FormQuestion): Escape {
 // question's words, context, options and `select`, its level of risk, its
 // Reply where it takes his words, and the form at that step. The screen
 // draws it with the code that draws a step (itemScreen.ts, answerBar.ts).
-// Its `form` says no questions: it is one question, and is drawn as one.
+// Its `form` says no questions: it is one question, and is drawn as one. Of
+// a series of Pi's question bridge (CC-246) its bridge's block is that one
+// question's (`askedAlone`), so that what the question allows beside a tap is
+// drawn and judged as a bridged question of one's is (item/bridgeAsks.ts),
+// and its Reply is the item's own, disabled: his own words have their box.
 //
 // It is drawn and never answered: it keeps the id and the served digest of
 // `item`, by which the screen knows it for that item, and no write is made
@@ -268,14 +338,14 @@ function replyOf(item: Item, question: FormQuestion): Escape {
 // (`ItemView.shown`), which the screen's copies alone make. Null where
 // `item` is no such form or has no such question.
 export function stepItem(item: Item, number: number): Item | null {
-  const form = item.form, question = wholeQuestions(item)?.[number - 1];
+  const form = item.form, question = wholeQuestions(item)?.[number - 1], alone = askedAlone(item, number);
   if (form === null || question === undefined) return null;
   return {
-    ...item, ask: question.ask, context: question.context, context_format: question.context === null ? null : item.context_format,
+    ...item, ...(alone === null ? {} : { direct: alone }), ask: question.ask, context: question.context, context_format: question.context === null ? null : item.context_format,
     options: question.options, select: question.select,
     // The rule and the context's word are the item's own, of the step it stands at; any other question says its level alone.
     risk: number === form.step ? { ...item.risk, level: question.risk } : { level: question.risk, rule: null, context_word: null },
-    escapes: { ...item.escapes, reply: replyOf(item, question) },
+    escapes: isBridged(item) ? item.escapes : { ...item.escapes, reply: replyOf(item, question) },
     form: { step: number, steps: form.steps, review: false, questions: null },
   };
 }
@@ -342,10 +412,21 @@ function openingOf(item: Item): string | null {
   return item.direct === undefined ? null : JSON.stringify([item.direct.opening, item.risk.level]);
 }
 
+// Whether `answer`, as he entered it, says nothing: no option, no skip, and no word in either field.
+function saysNothing(answer: DirectAnswer): boolean {
+  return Object.values(answer).every((given) => given === "");
+}
+
 // What `item`'s kept answers are of, null where it is no form answered whole.
 function formOf(item: Item): string | null {
   const covered = formDigestDocument(item);
   return wholeQuestions(item) === null || covered === null || item.form === null ? null : JSON.stringify([item.form.step, covered]);
+}
+
+// Whether `a` and `b` are the same form answered whole: every question, its options and its step, whichever copy of the item each is.
+export function sameForm(a: Item, b: Item): boolean {
+  const of = formOf(a);
+  return of !== null && of === formOf(b);
 }
 
 // His answers to the forms he has begun, by the item's id: the session's,
@@ -428,8 +509,7 @@ export class FormAnswers {
     const kept = this.#of(item);
     const answers = new Map<number, FormAnswer>();
     for (const [number, answer] of kept?.answers ?? []) {
-      const question = questions[number - 1];
-      if (number >= form.step && question !== undefined && fits(question, answer)) answers.set(number, answer);
+      if (number >= form.step && takes(item, number, answer)) answers.set(number, answer);
     }
     let first: number | null = null;
     for (let number = form.step; number <= questions.length && first === null; number += 1) if (!answers.has(number)) first = number;
@@ -445,10 +525,10 @@ export class FormAnswers {
   // row sends it. False, with nothing kept, where `item` has no such
   // question to answer or the answer does not fit it.
   answer(item: Item, number: number, answer: FormAnswer): boolean {
-    const question = wholeQuestions(item)?.[number - 1], of = formOf(item);
-    if (question === undefined || of === null || number < (item.form?.step ?? 1) || !fits(question, answer)) return false;
+    const of = formOf(item);
+    if (of === null || number < (item.form?.step ?? 1) || !takes(item, number, answer)) return false;
     const kept = this.#of(item) ?? { of, answers: new Map<number, FormAnswer>(), at: null, refused: false, positron: item.positron };
-    kept.answers.set(number, "choices" in answer ? { choices: [...answer.choices] } : answer);
+    kept.answers.set(number, "choices" in answer ? { ...answer, choices: [...answer.choices] } : answer);
     kept.at = null;
     kept.refused = false;
     this.#kept.set(item.id, kept);
@@ -474,8 +554,10 @@ export class FormAnswers {
   // answered: one whose answer he pressed in the list of his answers, or one
   // that hera's refusal of the whole write named (`refused`), his answer to
   // which sends the form again where each other question has one, and which
-  // the form's row reads meanwhile (`completes`, `next`). False where the
-  // form asks no such question.
+  // the form's row reads meanwhile (`completes`, `next`). Of a series of Pi's
+  // question bridge (CC-246) the box of his words and the note's editor open
+  // on that answer, where he has entered nothing else there since. False
+  // where the form asks no such question.
   open(item: Item, number: number, refused = false): boolean {
     const questions = wholeQuestions(item), of = formOf(item);
     if (questions === null || of === null || !Number.isInteger(number) || number < (item.form?.step ?? 1) || number > questions.length) return false;
@@ -483,6 +565,8 @@ export class FormAnswers {
     kept.at = number;
     kept.refused = refused;
     this.#kept.set(item.id, kept);
+    const given = kept.answers.get(number);
+    if (item.direct !== undefined && given !== undefined && !("skip" in given) && this.entered(item, number) === null) this.enter(item, directForm(item.direct, [given]).answers, number);
     this.draft.set(this.draft.get() + 1);
     this.changes.set(this.changes.get() + 1);
     return true;
@@ -538,23 +622,31 @@ export class FormAnswers {
   // What he has entered of the question of Pi's question bridge that `item` holds, and not sent (CC-236): in the box of his own words
   // (`[{ text }]`), or in the bridge's editor, both of which draw it from here. So it stands through a step to another item, a host that hera
   // loses for a moment, and the hold of the answer it was sent as, whose Undo gives the question back with it. Null for nothing entered; what
-  // was entered to another opening, or at another level of risk (`openingOf`), is let go.
-  entered(item: Item): readonly DirectAnswer[] | null {
+  // was entered to another opening, or at another level of risk (`openingOf`), is let go. Of a series, which the screen asks a question at a
+  // time (CC-246), what he entered of the question `number` alone, from 1, as a bridged question of one's.
+  entered(item: Item, number?: number): readonly DirectAnswer[] | null {
     const kept = this.#entered.get(item.id), of = openingOf(item);
     if (kept === undefined || of === null) return null;
     if (item.positron) kept.positron = true;
-    if (kept.of === of) return kept.answers;
-    this.#entered.delete(item.id);
-    return null;
+    if (kept.of !== of) {
+      this.#entered.delete(item.id);
+      return null;
+    }
+    if (number === undefined) return kept.answers;
+    const given = kept.answers[number - 1];
+    return given === undefined || saysNothing(given) ? null : [given];
   }
 
   // He entered `answers` there, each change of his: they are kept in place of what was. With null, his Clear or his Cancel, and with answers that
-  // say nothing, nothing is kept of the question any more.
-  enter(item: Item, answers: readonly DirectAnswer[] | null): void {
+  // say nothing, nothing is kept of the question any more. Of a series, `answers` is what he entered of its question `number` alone, and what he
+  // entered of its others stands.
+  enter(item: Item, answers: readonly DirectAnswer[] | null, number?: number): void {
     const of = openingOf(item);
     if (of === null) return;
-    if (answers === null || answers.every((answer) => Object.values(answer).every((given) => given === ""))) this.#entered.delete(item.id);
-    else this.#entered.set(item.id, { of, answers, positron: item.positron });
+    const before = this.entered(item);
+    const all = number === undefined ? answers ?? [] : item.direct?.spec.questions.map((_, at) => (at === number - 1 ? answers?.[0] : before?.[at]) ?? {}) ?? [];
+    if (all.every(saysNothing)) this.#entered.delete(item.id);
+    else this.#entered.set(item.id, { of, answers: all, positron: item.positron });
     this.entries.set(this.entries.get() + 1);
   }
 

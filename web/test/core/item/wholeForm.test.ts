@@ -5,14 +5,15 @@
 // The forms are the gateway's own, from its vector file; every expected
 // value is written out here.
 import { describe, expect, it } from "vitest";
-import { DIRECT_BODY_MAX, directBytes, FormAnswers, answerSaid, answersWhole, fits, oneTap, riskOfAnswers, sendingItem, stepItem, tapsDirect, wholeQuestions } from "../../../src/core/item/wholeForm";
+import { DIRECT_BODY_MAX, directBytes, directForm, FormAnswers, answerSaid, answersWhole, fits, fitsDirect, isBridged, oneTap, readsBridgeFirst, riskOfAnswers, rowItem, rowStep, sendingItem, stepItem,
+  tapsDirect, wholeQuestions } from "../../../src/core/item/wholeForm";
 import type { FormAnswer } from "../../../src/core/item/wholeForm";
 import { digestDocument } from "../../../src/core/digest";
 import { deviceCanAct } from "../../../src/core/item/canAct";
 import type { Form, FormQuestion, Item } from "../../../src/core/wire/item";
 import type { DirectQuestion } from "../../../src/core/wire/direct";
 import { formItem } from "../../support/formVectors";
-import { bridgeItem, bridgeQuestion, direct, GOAL_DRAFT, WARDEN } from "../../support/bridge";
+import { bridgeItem, bridgeQuestion, direct, GOAL_DRAFT, listed, SERIES, seriesItem, WARDEN } from "../../support/bridge";
 import { item } from "../../support/pages";
 
 it("the direct limit includes the entire signed envelope, not just the selections", () => {
@@ -435,5 +436,122 @@ describe("what he entered of a question of Pi's question bridge", () => {
     expect([forms.entered(other()), forms.entered(asked())]).toEqual([null, [{ choices: ["2"] }, {}]]);
     forms.forgetAll();
     expect([forms.entered(asked()), forms.any()]).toEqual([null, false]);
+  });
+});
+
+// A series of Pi's question bridge (CC-246; John's J270 of 2026-12-23: "Each question should be its own card, and if that question is a
+// poll-type question, then the buttons for that card should also appear in the inbox pane. As soon as I select one answer, it should move the
+// card to the next question and the inbox entry to the next set of buttons. [...] There should only be one approach here."). hera serves it as a
+// form (CC-245), and his answers to it are kept, read and gone on from as those to any form answered whole. What differs is what the bridge
+// takes of a question beside a tap, and the one write, which is the bridge's.
+describe("a series of Pi's question bridge", () => {
+  const whole = (): Item => seriesItem(SERIES), row = (): Item => listed(whole());
+  // One question that takes several, his words beside them and a note; then one that only his words answer; then one that takes nothing more.
+  const MIXED = direct("ask_user", [bridgeQuestion("Which of these?", ["Hammer", "Level", "Tape"], { allowMultiple: true, allowFreeform: true, allowComment: true }),
+    bridgeQuestion("Anything else?", [], { allowFreeform: true, allowSkip: true }), bridgeQuestion("Go on?", ["Yes", "No"], { allowComment: true })]);
+
+  it("isAFormAnsweredWholeOnItsRowsCopyAndOnTheCopyReadWhole", () => {
+    for (const of of [whole(), row()])
+      expect([isBridged(of), answersWhole(of, undefined), wholeQuestions(of)?.map((question) => question.ask)]).toEqual([true, true, ["Which colour?", "Which size?", "Which day?"]]);
+    // What one tap answers, an item of no bridge, and the item that a gateway from before CC-245 serves of a series are no such form.
+    expect([bridgeItem(WARDEN), bridgeItem(SERIES), item("c17-poll")].map((of) => [isBridged(of), answersWhole(of, undefined)])).toEqual([[true, false], [true, false], [false, false]]);
+    // Nor one whose questions are not those of the bridge's own block, which the one write answers in order.
+    const four = direct("ask_user", [...SERIES.spec.questions, bridgeQuestion("Which way?", ["Up"])]);
+    expect(answersWhole({ ...whole(), direct: four }, undefined)).toBe(false);
+  });
+
+  it("aRowsCopyIsReadWholeFirstWhateverItsFirstQuestionOffers", () => {
+    // Its first question may offer no option: only his words answer it.
+    const words = direct("ask_user", [bridgeQuestion("Say why", [], { allowFreeform: true }), bridgeQuestion("Go on?", ["Yes", "No"])]);
+    expect([row(), listed(seriesItem(words)), whole(), listed(bridgeItem(WARDEN)), listed(bridgeItem(SERIES)), item("c17-poll")].map(readsBridgeFirst)).toEqual([true, true, false, true, false, false]);
+    expect(readsBridgeFirst({ ...row(), marks: { ...row().marks, needs_pane: "Answer in the pane." } })).toBe(false);
+  });
+
+  it("aQuestionOfItIsDrawnAsABridgeQuestionOfOne", () => {
+    const size = stepItem(whole(), 2);
+    if (size === null) throw new Error("the second question");
+    expect([size.ask, size.context, size.options?.map((option) => option.label), size.form]).toEqual(["Which size?", "Three things to settle\n\nThe sizes are in stock.", ["Small", "Large", "Any"],
+      { step: 2, steps: 4, review: false, questions: null }]);
+    // The bridge's block says that question alone, so that what it allows beside a tap is read as of a question of one; it is drawn as an item
+    // the device can act on, and no Reply of one line stands beside it.
+    expect([size.direct?.spec.questions.map((one) => one.question), size.direct?.spec.heading, size.direct?.opening, tapsDirect(size), deviceCanAct(size), size.escapes.reply?.enabled])
+      .toEqual([["Which size?"], "Three things to settle", SERIES.opening, true, true, false]);
+    expect(whole().direct?.spec.questions).toHaveLength(3);
+    // The row's copy says as much of it as it holds.
+    const drawn = stepItem(row(), 2);
+    expect([drawn?.ask, drawn?.options?.map((option) => option.label), drawn !== null && "direct" in drawn]).toEqual(["Which size?", ["Small", "Large", "Any"], false]);
+  });
+
+  it("takesOfAQuestionWhatTheBridgeTakesOfIt", () => {
+    const forms = new FormAnswers(), series = seriesItem(MIXED), long = "x".repeat(4000);
+    const takes = (number: number, answers: FormAnswer[]): boolean[] => answers.map((answer) => forms.answer(series, number, answer));
+    // Several, with his words or a note beside them, or his words alone, of several lines; no skip where it allows none, and no one key.
+    expect(takes(1, [{ choices: ["1", "3"] }, { choices: ["1"], text: "And a saw" }, { choices: ["1"], comment: "The old one" }, { text: "A saw\nand a plane" }, { choice: "1" }, { skip: true },
+      { choices: [] }, { choices: ["3", "1"] }, { choices: ["4"] }])).toEqual([true, true, true, true, false, false, false, false, false]);
+    // Only his words, up to the bridge's 4,000 characters and trimmed, or a skip.
+    expect(takes(2, [{ text: long }, { text: "  A lamp \n" }, { skip: true }, { text: long + "x" }, { text: "  \n" }, { text: "a\u0007b" }, { choice: "1" }])).toEqual([true, true, true, false, false, false, false]);
+    // One option, with a note where he gives one of at most 500; no words and no skip.
+    expect(takes(3, [{ choice: "2" }, { choices: ["2"], comment: "Not yet" }, { choices: ["2"], comment: "x".repeat(501) }, { text: "No" }, { skip: true }, { choices: ["1", "2"] }, { choice: "3" }]))
+      .toEqual([true, true, false, false, false, false, false]);
+    // And a session's own dialog takes none of the bridge's: no note, no words beside several, no skip, no second line.
+    const [paint, tools] = questionsOf(claude());
+    if (paint === undefined || tools === undefined) throw new Error("two questions");
+    expect([fits(paint, { choices: ["1"], comment: "x" }), fits(tools, { choices: ["1"], text: "x" }), fits(tools, { choices: ["1"], comment: "x" }), fits(paint, { skip: true }), fits(paint, { text: "a\nb" })])
+      .toEqual([false, false, false, false, false]);
+  });
+
+  it("hisAnswersOfItsScreenAreReadByItsRowWhoseCopyLacksTheBridgesBlock", () => {
+    const forms = new FormAnswers();
+    expect(rowStep(row(), undefined, forms)).toMatchObject({ number: 1, last: false, asked: { ask: "Which colour?" } });
+    // A skip and words of several lines, given on the screen, and an option pressed on the row between them.
+    expect([forms.answer(whole(), 1, { skip: true }), rowStep(row(), undefined, forms)?.number, forms.choose(row(), 2, "3")]).toEqual([true, 2, true]);
+    expect([rowStep(row(), undefined, forms), rowItem(row(), undefined, forms).ask]).toMatchObject([{ number: 3, last: true, asked: { ask: "Which day?" } }, "Which day?"]);
+    expect([forms.stand(whole())?.question, forms.completes(whole(), 3), forms.whole(row())]).toEqual([3, true, null]);
+    forms.answer(whole(), 3, { text: "Any day\nbut Sunday" });
+    const given = [{ skip: true }, { choice: "3" }, { text: "Any day\nbut Sunday" }];
+    expect([forms.whole(row()), forms.whole(whole()), forms.next(row()), forms.changed(row())]).toEqual([given, given, 3, false]);
+  });
+
+  it("theOneWriteCarriesHisAnswersAsTheBridgeTakesThem", () => {
+    const answers: FormAnswer[] = [{ choices: ["1", "3"], text: " And a saw ", comment: " " }, { text: " A lamp\nor two \n" }, { choice: "2" }];
+    const written = directForm(MIXED, answers);
+    expect(written).toEqual({ v: 1, opening: MIXED.opening, answers: [{ choices: ["1", "3"], text: "And a saw" }, { text: "A lamp\nor two" }, { choices: ["2"] }] });
+    expect(fitsDirect(MIXED, written.answers)).toBe(true);
+    expect(directForm(SERIES, [{ skip: true }, { choices: ["1"], comment: "Small" }]).answers).toEqual([{ skip: true }, { choices: ["1"], comment: "Small" }]);
+    // What is written is a copy of what is kept.
+    const keys = ["1"], copied = directForm(MIXED, [{ choices: keys }]);
+    keys.push("2");
+    expect(copied.answers).toEqual([{ choices: ["1"] }]);
+  });
+
+  it("theListOfHisAnswersSaysASkipAndWhatStandsBesideAChoice", () => {
+    const [tools, more, go] = wholeQuestions(seriesItem(MIXED)) ?? [];
+    if (tools === undefined || more === undefined || go === undefined) throw new Error("three questions");
+    expect([answerSaid(tools, { choices: ["1", "3"], text: "And a saw", comment: "The old ones" }), answerSaid(more, { skip: true }), answerSaid(go, { choices: ["2"], comment: "Not yet" }), answerSaid(go, { choice: "1" })])
+      .toEqual(["Hammer, Tape \u00B7 And a saw \u00B7 The old ones", "Skipped", "No \u00B7 Not yet", "Yes"]);
+  });
+
+  it("whatHeEntersOfAQuestionIsKeptByThatQuestionAndHisAnswerIsPutBackWhereHeComesBackToIt", () => {
+    const forms = new FormAnswers();
+    forms.enter(whole(), [{ text: "Teal" }], 1);
+    forms.enter(whole(), [{ text: "Huge " }], 2);
+    expect([forms.entered(whole(), 1), forms.entered(whole(), 2), forms.entered(whole(), 3), forms.any()]).toEqual([[{ text: "Teal" }], [{ text: "Huge " }], null, true]);
+    // Cleared at one question, the other's stands; cleared at both, nothing is kept.
+    forms.enter(whole(), null, 1);
+    expect([forms.entered(whole(), 1), forms.entered(whole(), 2)]).toEqual([null, [{ text: "Huge " }]]);
+    forms.enter(whole(), [{ text: "" }], 2);
+    expect([forms.entered(whole(), 2), forms.any()]).toEqual([null, false]);
+    // He comes back to a question he answered: the box opens on his words and the editor on his choice, where he has entered nothing else there since.
+    forms.answer(whole(), 1, { text: "Teal, or green" });
+    forms.answer(whole(), 2, { choice: "2" });
+    forms.answer(whole(), 3, { skip: true });
+    forms.enter(whole(), [{ text: "Teal, or gr" }], 1);
+    for (const number of [1, 2, 3]) forms.open(whole(), number);
+    expect([1, 2, 3].map((number) => forms.entered(whole(), number))).toEqual([[{ text: "Teal, or gr" }], [{ choices: ["2"] }], null]);
+    forms.enter(whole(), null, 1);
+    forms.open(whole(), 1);
+    expect(forms.entered(whole(), 1)).toEqual([{ text: "Teal, or green" }]);
+    // Another opening's go, with every question's.
+    expect([forms.entered({ ...whole(), direct: { ...SERIES, opening: "b".repeat(64) } }, 2), forms.entered(whole(), 1)]).toEqual([null, null]);
   });
 });

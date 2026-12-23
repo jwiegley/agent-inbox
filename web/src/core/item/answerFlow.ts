@@ -206,9 +206,8 @@ import { DROPPED_WITH, notDelivered } from "./notDelivered";
 import { conditionRefusal, looksLikeCommand, replyRefusal, replyRefusalOn } from "./replyText";
 import type { SheetDraft, SheetForm } from "./sheetDraft";
 import { AFTER_HOLD_MS, OUTCOME_MS, stripRests, withoutUndo } from "./strip";
-import { DIRECT_BODY_MAX, answersWhole, directBytes, fits, fitsDirect, readsBridgeFirst, tapsDirect, wholeQuestions } from "./wholeForm";
-import type { Submission } from "./wholeForm";
-import type { FormAnswer } from "./wholeForm";
+import { DIRECT_BODY_MAX, answersWhole, directBytes, directForm, fits, fitsDirect, isBridged, readsBridgeFirst, sameForm, tapsDirect, wholeQuestions } from "./wholeForm";
+import type { DialogAnswer, Submission } from "./wholeForm";
 import type { Strip, StripTone } from "./strip";
 
 // What became of a tap (S6.5, S6.6, S9.5).
@@ -819,10 +818,13 @@ interface Waiting { answers: readonly OutboxEntry[]; review: readonly OutboxEntr
 // The outbox as a flow holds it before its first reading, and once its pairing has ended.
 const NOTHING_WAITS: Waiting = { answers: [], review: [], messages: [] };
 
+// A tap that ended before its first wait, in an outcome there and then.
+type Done = { type: "done"; result: FlowResult };
+
 // What a tap came to before its first wait: an outcome there and then; an
 // answer on its way into the outbox; or a write begun, with the document its
 // digest is of and what its body says beside the digest.
-type Tap = { type: "done"; result: FlowResult } | { type: "entering"; entered: Promise<FlowResult> }
+type Tap = Done | { type: "entering"; entered: Promise<FlowResult> }
   | { type: "begun"; write: TrackedWrite; covered: JsonValue; parts: AnswerParts };
 
 // What came of reading a question of Pi's question bridge whole, for a tap on its row (`#readBridge`): the copy that the tap answers; the line
@@ -831,7 +833,7 @@ type BridgeRead = { type: "read"; shown: Shown<Item> } | { type: "refused"; line
 
 // What the tap of a form's Submit came to before its first wait (`answerForm`): an outcome there and then, or a write
 // begun, with the two documents its digests are of, the display's and the form's, and what its body says beside them.
-type FormTap = { type: "done"; result: FlowResult } | { type: "begun"; write: TrackedWrite; covered: JsonValue; form: JsonValue; parts: FormParts };
+type FormTap = Done | { type: "begun"; write: TrackedWrite; covered: JsonValue; form: JsonValue; parts: FormParts };
 
 // A tap that is not taken yet: the device has nothing against it, hera is
 // not heard, and the page is on its way to her. It is taken once `until`
@@ -1243,40 +1245,13 @@ export class AnswerFlow {
   // option, as an answer of one is for a question that takes several; with no key, or one that is no enabled option of the
   // version; and while hera is out of reach, since such an answer does not wait in the outbox.
   async answer(shown: Shown<Item>, key: string, condition: string | null, path: AnswerPath, answerId?: string, several?: readonly string[]): Promise<FlowResult> {
-    // A question of Pi's question bridge that one tap answers, as a row's copy holds it, without the bridge's block that the digest covers: the
-    // item is read whole first, and that copy answered, the version the row drew (`#readBridge`; CC-222, John's J245). Of a tap made while the
-    // page is on its way to hera the read goes inside the wait for its arrival (`#arrived`, `reads`; CC-236): the row is marked from the press
-    // until the answer is, and his Undo ends the read with the wait. Until then the read refused at once with the Offline line.
-    const named = namedOf(shown.item, key, several ?? null), stood = this.#shown;
-    let read: BridgeRead = { type: "read", shown }, reads: (() => Promise<void>) | undefined, tap: Tap | Waits | null = null;
-    if (readsBridgeFirst(shown.item)) {
-      if (this.#closed) return refused(L.deviceRevoked);
-      const id = shown.item.id, first = this.#onTheirWay.find((write) => write.marks.includes(id)) ?? this.#arrivingAt(id);
-      if (first !== undefined) return refused(first.line);
-      reads = async () => {
-        read = await this.#readBridge(shown);
-      };
-      const until = this.#arriving();
-      if (until === null) await reads();
-      else tap = { type: "waits", until };
-    }
-    // Up to the strip nothing waits, but for a tap made while the page is on its way to hera (`#arrived`).
-    tap ??= this.#changing((): Tap | Waits => (read.type === "read" ? this.#tap(read.shown, key, condition, path, answerId, true, several)
-      : { type: "done", result: this.#notRead(read, shown.item, named, this.#shown === stood || !this.#undoStripIsLive(null)) }));
-    if (tap.type === "waits") {
-      tap = await this.#arrived(tap.until, [shown.item.id], L.sending(key), (): Tap => (read.type === "read" ? this.#tap(read.shown, key, condition, path, answerId, false, several)
-        : { type: "done", result: this.#notRead(read, shown.item, named, false) }), { named, undone: () => ({ type: "done", result: refused(L.sending(key)) }), reads });
-      // The press waited for the page's arrival, its item marked as a write's is, and the screen went on from it meanwhile: a refusal that
-      // ends the wait, as of an answer that may not wait while hera is still not heard, is said as any answer that did not go.
-      if (tap.type === "done" && tap.result.type === "refused") {
-        const line = tap.result.line;
-        this.#changing(() => this.#notSentAfterItsWait(shown.item, key, line, several ?? null));
-      }
-    }
+    const taken = await this.#tapOf<Tap>(shown, { key, several: several ?? null, line: L.sending(key), named: namedOf(shown.item, key, several ?? null) },
+      (version) => this.#tap(version, key, condition, path, answerId, true, several), (version) => this.#tap(version, key, condition, path, answerId, false, several));
+    const tap = taken.tap;
     if (tap.type === "done") return tap.result;
     if (tap.type === "entering") return tap.entered;
     const { write, covered, parts } = tap;
-    if (read.type === "read") shown = read.shown;
+    shown = taken.shown;
     const item = shown.item;
 
     let digest: string;
@@ -1426,18 +1401,10 @@ export class AnswerFlow {
   // reply is tried once more under the same id, as an answer that may not
   // wait is (`again`), and is then uncertain until a sync settles it.
   async answerForm(shown: Shown<Item>, answers: Submission, path: "screen" | "keyboard", answerId?: string): Promise<FlowResult> {
-    const item = shown.item, said = L.sending(L.formAnswers);
-    let tap: FormTap | Waits = this.#changing(() => this.#formTap(shown, answers, path, answerId, true));
-    if (tap.type === "waits") {
-      tap = await this.#arrived(tap.until, [item.id], said, () => this.#formTap(shown, answers, path, answerId, false),
-        { named: namedForm(item), undone: (): FormTap => ({ type: "done", result: refused(said) }) });
-      if (tap.type === "done" && tap.result.type === "refused") {
-        const line = tap.result.line;
-        this.#changing(() => this.#notSentAfterItsWait(item, L.formAnswers, line, null, namedForm(item)));
-      }
-    }
+    const { tap, shown: version } = await this.#tapOf<FormTap>(shown, { key: L.formAnswers, several: null, line: L.sending(L.formAnswers), named: namedForm(shown.item) },
+      (of) => this.#formTap(of, answers, path, answerId, true), (of) => this.#formTap(of, answers, path, answerId, false));
     if (tap.type === "done") return tap.result;
-    const { write, covered, form, parts } = tap;
+    const { write, covered, form, parts } = tap, item = version.item;
 
     let digest: string, formDigest: string;
     try {
@@ -1459,7 +1426,7 @@ export class AnswerFlow {
         const result = this.#changing((): FlowResult => {
           this.#end(write);
           // hera does not take the write at all: the form is answered a step at a time from here on.
-          if (!item.direct && isHerasOwn(reply.refusal) && code === "malformed" && question === null) this.#stepwise.add(item.id);
+          if (!isBridged(item) && isHerasOwn(reply.refusal) && code === "malformed" && question === null) this.#stepwise.add(item.id);
           if (!write.undoRequested) this.#showNotSent(write, (name, title) => L.answerNotSent(name, title, line), true);
           return { type: "refused", line, ...(isHerasOwn(reply.refusal) ? { code } : {}), ...(question === null ? {} : { question }) };
         });
@@ -1493,13 +1460,15 @@ export class AnswerFlow {
     if (covered === null) return done(this.#refuse(L.answerInThePane, item.id));
     const form = item.direct ?? formDigestDocument(item), from = item.form?.step ?? 0;
     if (form === null) return done(this.#refuse(L.formChanged, item.id));
-    if ("direct" in answers) {
-      if (!item.direct || answers.direct.opening !== item.direct.opening || !fitsDirect(item.direct, answers.direct.answers))
-        return done(this.#refuse(L.formChanged, item.id));
+    // Of a series of Pi's question bridge, his answers are the bridge's own write, as its editor's are (CC-246).
+    const plain = "direct" in answers ? [] : answers, given: DialogAnswer[] = [];
+    const direct = "direct" in answers ? answers.direct : item.direct === undefined ? null : directForm(item.direct, plain);
+    if (direct !== null) {
+      if (!item.direct || direct.opening !== item.direct.opening || !fitsDirect(item.direct, direct.answers)) return done(this.#refuse(L.formChanged, item.id));
     } else {
-      const asked = wholeQuestions(item)?.slice(from - 1);
-      if (item.direct || !asked || answers.length !== asked.length || !asked.every((question, at) => { const answer = answers[at]; return answer !== undefined && fits(question, answer); }))
-        return done(this.#refuse(L.formChanged, item.id));
+      const asked = wholeQuestions(item)?.slice(from - 1) ?? [];
+      asked.forEach((question, at) => { const answer = plain[at]; if (answer !== undefined && fits(question, answer)) given.push(answer); });
+      if (asked.length === 0 || plain.length !== asked.length || given.length !== asked.length) return done(this.#refuse(L.formChanged, item.id));
     }
     const waits = this.#queuedLine(item.id);
     if (waits !== null) return done(refused(waits));
@@ -1512,8 +1481,7 @@ export class AnswerFlow {
 
     const parts: FormParts = { answer_id: answerId ?? this.#newId(), given_at: formatWireTime(this.#deps.now()),
       hold_ms: item.direct ? Math.max(3000, this.#deps.holdMs()) : this.#deps.holdMs(), path, from,
-      ...("direct" in answers ? { direct: structuredClone(answers.direct), answers: [] } :
-        { answers: answers.map((answer): FormAnswer => ("choices" in answer ? { choices: [...answer.choices] } : answer)) }) };
+      ...(direct === null ? {} : { direct: structuredClone(direct) }), answers: given.map((answer) => ("choices" in answer ? { choices: [...answer.choices] } : answer)) };
     if (parts.direct && directBytes(parts.direct, parts.hold_ms) > DIRECT_BODY_MAX)
       return done(this.#refuse(L.direct.size(directBytes(parts.direct, parts.hold_ms)), item.id));
     const line = (of: Item): string => L.submittingAnswers(stripTitle(of));
@@ -2822,6 +2790,46 @@ export class AnswerFlow {
     });
   }
 
+  // An answer's tap, up to its line on the strip (`answer`, `answerForm`): what it came to, and the version that it answers. That is the one he
+  // pressed on, `shown`; but of a question of Pi's question bridge, or a series of them, as a row's copy holds it, without the bridge's block that
+  // the digest covers, the item is read whole first, and that copy answered, the version the row drew (`#readBridge`; CC-222, John's J245;
+  // CC-246). Up to the strip nothing else waits, but for a tap made while the page is on its way to hera (`#arrived`): `now` makes it at his
+  // press, and `then` once the page has arrived. The read of such a tap goes inside that wait (`reads`; CC-236): the row is marked from the press
+  // until the answer is, and his Undo ends the read with the wait. Until then the read refused at once with the Offline line. `said` is what the
+  // answer is said by: its key and its options, the line that its item waits under, and what names it on the strip.
+  async #tapOf<T extends Tap | FormTap>(shown: Shown<Item>, said: { key: string; several: readonly string[] | null; line: string; named: Named },
+    now: (version: Shown<Item>) => T | Waits, then: (version: Shown<Item>) => T): Promise<{ tap: T | Done; shown: Shown<Item> }> {
+    const item = shown.item, stood = this.#shown;
+    let read: BridgeRead = { type: "read", shown }, reads: (() => Promise<void>) | undefined, until: Promise<void> | null = null;
+    const done = (result: FlowResult): Done => ({ type: "done", result });
+    const version = (): Shown<Item> => (read.type === "read" ? read.shown : shown);
+    if (readsBridgeFirst(item)) {
+      if (this.#closed) return { tap: done(refused(L.deviceRevoked)), shown };
+      const first = this.#onTheirWay.find((write) => write.marks.includes(item.id)) ?? this.#arrivingAt(item.id);
+      if (first !== undefined) return { tap: done(refused(first.line)), shown };
+      reads = async () => {
+        read = await this.#readBridge(shown);
+      };
+      until = this.#arriving();
+      if (until === null) await reads();
+    }
+    if (until === null) {
+      const tap = this.#changing((): T | Done | Waits => (read.type === "read" ? now(read.shown)
+        : done(this.#notRead(read, item, said.named, this.#shown === stood || !this.#undoStripIsLive(null)))));
+      if (tap.type !== "waits") return { tap, shown: version() };
+      until = tap.until;
+    }
+    const tap = await this.#arrived<T | Done>(until, [item.id], said.line, () => (read.type === "read" ? then(read.shown) : done(this.#notRead(read, item, said.named, false))),
+      { named: said.named, undone: () => done(refused(said.line)), reads });
+    // The press waited for the page's arrival, its item marked as a write's is, and the screen went on from it meanwhile: a refusal that
+    // ends the wait, as of an answer that may not wait while hera is still not heard, is said as any answer that did not go.
+    if (tap.type === "done" && tap.result.type === "refused") {
+      const line = tap.result.line;
+      this.#changing(() => this.#notSentAfterItsWait(item, said.key, line, said.several, said.named));
+    }
+    return { tap, shown: version() };
+  }
+
   // A Reply's or a held Chat's tap, taken at once or, where it waits for the page's arrival, after it (`#arrived`).
   async #dialogArrived(asked: DialogAsked): Promise<DialogTap> {
     const tap = this.#changing(() => this.#dialogTap(asked, true));
@@ -2830,7 +2838,8 @@ export class AnswerFlow {
 
   // The item of `shown`, a question of Pi's question bridge whose copy lacks the bridge's block (`readsBridgeFirst`), read whole for a tap on
   // one of its options (CC-222), and shown as the version to answer: where hera serves it under the digest of the copy that the row drew, the
-  // page's own digest of what came is that digest (C5.1), and one tap answers it (`tapsDirect`). Else the line that the tap is refused with,
+  // page's own digest of what came is that digest (C5.1), and one tap answers it (`tapsDirect`) or it is the series that the row's copy says
+  // (`sameForm`; CC-246). Else the line that the tap is refused with,
   // nothing sent: offline, or where the read brings no word of hera's, that it waits for hera, since an answer that the bridge binds never
   // waits in the outbox; her own refusal of the read, in her words; and for any other copy, that the question changed, its item told to
   // whoever shows it (`onItemChanged`), so that it is read again. The line is given back and put on no strip here, since the read may come a
@@ -2849,7 +2858,7 @@ export class AnswerFlow {
     } catch {
       differs = true;
     }
-    if (read.id !== item.id || read.withheld || !sameServedDigest(read, item) || differs || !tapsDirect(read)) {
+    if (read.id !== item.id || read.withheld || !sameServedDigest(read, item) || differs || !(tapsDirect(read) || (read.direct !== undefined && sameForm(read, item)))) {
       try {
         this.#deps.onItemChanged?.(item.id);
       } catch {

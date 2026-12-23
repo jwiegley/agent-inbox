@@ -466,7 +466,9 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   // The list asked for this item's field, by its row's Reply or by R (core's FieldAsked): the field takes the focus,
   // once, in the drawing that has it. An asking for the item already in front draws the screen again, and is taken so.
   void signalOf(session.fieldAsked.asked).value;
-  const fieldOf = (): HTMLTextAreaElement | null => root.current?.querySelector<HTMLTextAreaElement>('textarea[data-testid="bar-text"]') ?? null;
+  // And the field of the box that stands at once on a question of a series that only his words answer (CC-246) is found as it is, for R and for
+  // Escape, which leaves it.
+  const fieldOf = (): HTMLTextAreaElement | null => root.current?.querySelector<HTMLTextAreaElement>('textarea[data-testid="bar-text"], [data-testid="direct-text"][data-alone] textarea') ?? null;
   useEffect(() => {
     if (typed === null || shownId === null || covered || fieldOf() === null || !session.fieldAsked.take(shownId)) return;
     fieldOf()?.focus();
@@ -570,10 +572,13 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   }, [shownId, place]);
   // And so once the box of his words or the bridge's editor has come in the bar's place at his press on `Submit custom
   // response` or `Answer with a note` (CC-226; `view.opened`): the control he pressed went with the bar, and what came
-  // takes the focus at its field, or at its first control where it has no field yet, under the same rule.
-  const opened = view?.opened ?? null;
+  // takes the focus at its field, or at its first control where it has no field yet, under the same rule. But not the box
+  // of a question of a series that only his words answer (CC-246), which stands there at once by no press of his on it, and
+  // has no bar to go back to (`wordsAlone`, that question's bar): its question has the focus, and R gives it to the field.
+  const opened = view?.opened ?? null, offers = view?.screen?.bar.type === "options" ? view.screen.bar : null;
+  const wordsAlone = opened === "custom" && offers?.buttons.length === 0 ? offers : null;
   useEffect(() => {
-    if (opened === null) return;
+    if (opened === null || wordsAlone !== null) return;
     const active = document.activeElement;
     if (active !== null && active !== document.body && root.current?.contains(active) !== true) return;
     const came = root.current?.querySelector<HTMLElement>('[data-testid="direct-text"], [data-testid="direct-questions"]') ?? null;
@@ -1033,7 +1038,7 @@ export function ItemScreen(props: ItemScreenProps): VNode {
       else void current?.openCustom();
     },
     note: () => void current?.openEditor(),
-    skipAnswer: () => void current?.skipQuestion(),
+    skipAnswer: (clicks) => void current?.skipQuestion(clicks),
     context: () => {
       contextFront.value = !contextFront.value;
     },
@@ -1106,9 +1111,13 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   // Where it allows his typed words, the bar's `Submit custom response` puts the box of them in the bar's place, under
   // the same context (`view.opened`, `custom`); where it allows a note, `Answer with a note` puts the editor there.
   const bridged = screen?.bar.type === "options" ? screen.item.direct : undefined;
-  const tapped = screen !== null && bridged !== undefined && tapsDirect(screen.item) && opened === null;
+  // A series of them that hera serves as a form (CC-246; John's J270) the model asks itself, and each of its questions is drawn so, whatever it
+  // takes: its boxes where it takes several, and the box of his words at once where only they answer it.
+  const tapped = screen !== null && bridged !== undefined && (tapsDirect(screen.item) || asksItself) && opened === null;
   const custom = screen !== null && bridged !== undefined && opened === "custom" ? bridged : undefined;
   const direct = tapped || custom !== undefined ? undefined : bridged;
+  // Whether his answer to a question of a form that the model asks itself only keeps it, the next question showing.
+  const keeps = view?.whole != null && !view.whole.sends;
   const panel = screen === null || direct || custom ? null
     : <Panel screen={screen} armedKey={view?.armedKey ?? null} contextOffered={offered} contextFront={front} busy={holds} collapsed={null} actions={actions} headed flows={paged} kept={kept} field={field} boxes={boxes} />;
   return (
@@ -1134,15 +1143,19 @@ export function ItemScreen(props: ItemScreenProps): VNode {
         {/* One page: the title and its metadata, then the panel, in what scrolls. */}
         {screen !== null && paged && <Context part="top" screen={screen} earlier={view?.earlier ?? null} notDelivered={view?.notDelivered ?? null} keptBar={kept?.bar ?? null} timeZone={timeZone} origin={location.origin} onSession={asker} captureOpen={false} onCapture={() => undefined} />}
         {screen !== null && paged && panel}
+        {/* The step of a form, over the box or the editor that stands in its panel's place, as the panel says it. */}
+        {screen !== null && panel === null && screen.content.step !== null && <p class="panel-step" data-testid="panel-step">{screen.content.step}</p>}
         {screen !== null && direct && view?.shown && <DirectQuestions key={direct.opening} direct={direct} shown={view.shown}
           answers={entered} onAnswers={(answers) => current?.enter(answers)}
-          busy={holds} holdMs={current?.directHoldMs() ?? 3000} risk={screen.item.risk.level}
+          busy={holds} holdMs={current?.directHoldMs() ?? 3000} risk={screen.item.risk.level} step={keeps}
           submit={(version, answers) => void current?.submitDirect(version, answers)}
           onCancel={opened === "note" ? () => void current?.cancelOpened() : undefined} />}
-        {screen !== null && (tapped || custom !== undefined) && bridged !== undefined && <DirectContext direct={bridged} ask={screen.item.ask} />}
+        {screen !== null && (tapped || custom !== undefined) && bridged !== undefined && <DirectContext direct={bridged} ask={screen.item.ask} step={asksItself} />}
         {screen !== null && custom !== undefined && view?.shown && <DirectText text={words} limit={custom.textLimit}
-          valid={fitsDirect(custom, [{ text: trimmed }])} busy={holds} risk={screen.item.risk.level}
-          onInput={(typed) => current?.enter([{ text: typed }])} onSend={() => void current?.sendCustom(trimmed)} onCancel={() => void current?.cancelOpened()} />}
+          valid={fitsDirect(custom, [{ text: trimmed }])} busy={holds} risk={screen.item.risk.level} step={keeps} skipped={wordsAlone?.given === "skip"}
+          onInput={(typed) => current?.enter([{ text: typed }])} onSend={() => void current?.sendCustom(trimmed)}
+          onCancel={wordsAlone === null ? () => void current?.cancelOpened() : undefined}
+          onSkip={wordsAlone?.skips === true ? (clicks) => void current?.skipQuestion(clicks) : undefined} />}
         {/* What a form that the model asks itself holds answered of its other questions, under the question it asks (J255): each answer of his a way back to its question. */}
         {screen !== null && view?.whole != null && view.whole.answers.length > 0 && <FormReview rows={view.whole.answers} busy={holds} onChange={(question) => void current?.changeAnswer(question)} />}
         {screen !== null && !direct && <Context part="body" screen={screen} keptBar={kept?.bar ?? null} timeZone={timeZone} origin={location.origin} onSession={asker} captureOpen={shownId !== null && captureOf.value === shownId}

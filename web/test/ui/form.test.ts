@@ -15,10 +15,13 @@ import * as L from "../../src/core/lines";
 import { NO_MARKS } from "../../src/core/stream/local";
 import { AnswerBar } from "../../src/ui/item/AnswerBar";
 import type { BarActions } from "../../src/ui/item/AnswerBar";
+import { DirectContext, DirectQuestions, DirectText } from "../../src/ui/item/DirectQuestions";
 import { FormReview } from "../../src/ui/item/FormReview";
 import { MoreOptionsSheet } from "../../src/ui/item/MoreOptionsSheet";
 import { detailTaker, frontOf, itemScreenKey, keyDown, keyStep, pressOf, takerOf } from "../../src/ui/keys";
 import type { ItemHands, KeyFront } from "../../src/ui/keys";
+import { ItemCopies } from "../../src/core/item/copies";
+import { bridgeQuestion, direct, SERIES, seriesItem } from "../support/bridge";
 import { formItem } from "../support/formVectors";
 import { readText } from "../support/node";
 import { all, byTestId, expand, textOf, withId } from "../support/vnode";
@@ -75,13 +78,13 @@ describe("a question he comes back to, and the click's count", () => {
   if (paint === null || shelf === null) throw new Error("the questions");
 
   it("hisChoiceIsPressedAndEveryOtherOptionIsNot", () => {
-    const drawn = (key: string | null): ReturnType<typeof expand> => expand(AnswerBar({ bar: chosenOn(answerBar(paint, null, "standard", NO_MARKS), key), itemId: form.id,
+    const drawn = (key: string | null): ReturnType<typeof expand> => expand(AnswerBar({ bar: chosenOn(answerBar(paint, null, "standard", NO_MARKS), key === null ? undefined : { choice: key }), itemId: form.id,
       offlineLine: null, armedKey: null, contextOffered: false, contextFront: false, busy: false, actions: NO_HANDS }));
     expect(withId(drawn("2"), "option").map((option) => [option.props["data-key"], option.props["aria-pressed"]])).toEqual([["1", "false"], ["2", "true"], ["3", "false"]]);
     // With none kept, no option says it is pressed or not.
     expect(withId(drawn(null), "option").map((option) => option.props["aria-pressed"])).toEqual([undefined, undefined, undefined]);
     // In the sheet of every option too, of a question that has more than four.
-    const bar = chosenOn(answerBar(shelf, null, "standard", NO_MARKS), "6");
+    const bar = chosenOn(answerBar(shelf, null, "standard", NO_MARKS), { choice: "6" });
     const sheet = bar.type === "options" && bar.moreSheet !== null ? bar.moreSheet : [];
     // The sheet is its `Sheet`, a component that opens a dialog and is not expanded here: its options are drawn from its children.
     const listed = expand(MoreOptionsSheet({ model: { tapOption: () => undefined }, options: sheet, risky: false, busy: false, opener: null, onClose: () => undefined }).props.children);
@@ -213,5 +216,102 @@ describe("the form's lines, and the boxes of a question he returns to", () => {
     expect(screen).toContain("      case \"send\": return sendField(\"keyboard\");\n");
     expect(screen).toContain("onSend={(path) => void send(open, path)}");
     expect(screen.match(/sendField\(/g)).toHaveLength(2);
+  });
+});
+
+// CC-246 (John's J270 of 2026-12-23: "There should only be one approach here."): a series of Pi's question bridge is drawn as any form that the
+// screen asks itself, one question at a time, and what the bridge allows of a question beside its options stands with them: after the options of a
+// question of one choice, after the boxes of one of several, and, on a question that only his words answer, in the box that stands there at once.
+describe("a question of a series of Pi's question bridge", () => {
+  const asked = (of: ReturnType<typeof direct>, number = 1) => {
+    const item = stepItem(seriesItem(of), number);
+    if (item === null) throw new Error("no such question");
+    return item;
+  };
+  const BESIDE = ["custom-response", "skip-answer", "answer-with-note"];
+  const beside = (drawn: ReturnType<typeof expand>): [unknown, string, unknown][] => all(drawn, (el) => BESIDE.includes(String(el.props["data-testid"])))
+    .map((el) => [el.props["data-testid"], textOf(el), el.props["aria-pressed"]]);
+  const FLAGS = { allowFreeform: true, allowSkip: true, allowComment: true };
+
+  it("offersWhatItAllowsAfterItsOptionsAndAfterItsBoxesAndTheOneHeAnsweredByIsPressed", () => {
+    const told: string[] = [], hands: BarActions = { ...NO_HANDS, custom: () => void told.push("custom"), skipAnswer: (clicks) => void told.push("skip " + String(clicks)), note: () => void told.push("note") };
+    for (const several of [false, true]) {
+      const item = asked(direct("ask_user", [bridgeQuestion("Which?", ["A", "B"], { ...FLAGS, allowMultiple: several }), bridgeQuestion("And?", ["C"])]));
+      const bar = answerBar(item, null, "standard", NO_MARKS), boxes = several ? { boxes: { question: item.ask, checked: [], cleared: false, step: true, onToggle: () => true, onSubmit: () => undefined } } : {};
+      const draw = (of: typeof bar, more: { busy?: boolean } = {}): ReturnType<typeof expand> => expand(AnswerBar({ bar: of, itemId: item.id, offlineLine: null, armedKey: null,
+        contextOffered: false, contextFront: false, busy: more.busy === true, actions: hands, ...boxes }));
+      expect(withId(draw(bar), several ? "check" : "option"), String(several)).toHaveLength(2);
+      expect(beside(draw(bar)), String(several)).toEqual([["custom-response", L.submitCustomResponse, undefined], ["skip-answer", L.direct.skip, undefined], ["answer-with-note", L.answerWithANote, undefined]]);
+      // Each hands its press on, the skip with the click's count, and waits as the options do.
+      told.length = 0;
+      for (const el of all(draw(bar), (one) => BESIDE.includes(String(one.props["data-testid"])))) (el.props.onClick as (event: unknown) => void)({ detail: 2 });
+      expect([told, all(draw(bar, { busy: true }), (one) => BESIDE.includes(String(one.props["data-testid"]))).map((el) => el.props.disabled)], String(several)).toEqual([["custom", "skip 2", "note"], [true, true, true]]);
+      // The one he answered it by, where he has come back to it, is drawn pressed, as an option he chose is.
+      for (const [kept, which] of [[{ text: "x" }, 0], [{ skip: true }, 1], [{ choices: ["1"], comment: "x" }, 2]] as const)
+        expect(beside(draw(chosenOn(bar, kept))).map(([, , pressed]) => pressed), JSON.stringify(kept)).toEqual([0, 1, 2].map((at) => (at === which ? true : undefined)).map((on) => (on ? "true" : undefined)));
+      // While its host is out of reach the room keeps each control's place, inert and named by nothing.
+      const away = expand(AnswerBar({ bar: { type: "unreachable", line: "ares unreachable: answer when it is back.", answers: bar.type === "options" ? bar : null }, itemId: item.id, offlineLine: null,
+        armedKey: null, contextOffered: false, contextFront: false, busy: false, actions: hands, ...boxes }));
+      const words = [L.submitCustomResponse, L.direct.skip, L.answerWithANote];
+      expect(all(away, (el) => el.tag === "button" && words.includes(textOf(el))).map((el) => [textOf(el), el.props.disabled, el.props["data-testid"]]), String(several)).toEqual(words.map((one) => [one, true, undefined]));
+    }
+    // A question that allows nothing more offers nothing more, and one of a session's own dialog neither.
+    expect(beside(expand(AnswerBar({ bar: answerBar(asked(direct("ask_user", [bridgeQuestion("Which?", ["A"], { allowMultiple: true }), bridgeQuestion("And?", ["C"])])), null, "standard", NO_MARKS), itemId: "x",
+      offlineLine: null, armedKey: null, contextOffered: false, contextFront: false, busy: false, actions: hands })))).toEqual([]);
+  });
+
+  // The box of his words: on a question with options as on a bridged question of one, with its Cancel; on one that only his words answer there is
+  // no bar to go back to, and its skip stands there in Cancel's place, where it allows one. Its button says Next where it only keeps his answer,
+  // as the boxes' does, and Send where it sends.
+  it("theBoxOfHisWordsSaysNextOrSendAndHasTheSkipWhereNoBarStandsUnderIt", () => {
+    const told: string[] = [];
+    const box = (over: Partial<Parameters<typeof DirectText>[0]>): ReturnType<typeof expand> => expand(DirectText({ text: "Gamma", limit: 4000, valid: true, busy: false, risk: "routine",
+      onInput: () => undefined, onSend: () => void told.push("send"), ...over }));
+    const buttons = (of: ReturnType<typeof expand>): [unknown, string][] => all(of, (el) => el.tag === "button").map((el) => [el.props["data-testid"], textOf(el)]);
+    expect(buttons(box({ onCancel: () => undefined }))).toEqual([["cancel-direct", L.cancel], ["send-direct", L.direct.send]]);
+    expect(buttons(box({ onCancel: () => undefined, step: true }))).toEqual([["cancel-direct", L.cancel], ["send-direct", L.next]]);
+    const alone = box({ onSkip: (clicks) => void told.push("skip " + String(clicks)), skipped: true, step: true });
+    expect(buttons(alone)).toEqual([["skip-answer", L.direct.skip], ["send-direct", L.next]]);
+    expect(byTestId(alone, "skip-answer").props["aria-pressed"]).toBe("true");
+    (byTestId(alone, "skip-answer").props.onClick as (event: unknown) => void)({ detail: 1 });
+    expect(told).toEqual(["skip 1"]);
+    expect(buttons(box({}))).toEqual([["send-direct", L.direct.send]]);
+    expect(byTestId(box({ onSkip: () => undefined, busy: true }), "skip-answer").props.disabled).toBe(true);
+  });
+
+  it("theNotesEditorOffersNoSkipOfItsOwnAndSaysNextWhereItOnlyKeeps", () => {
+    const step = asked(direct("ask_user", [bridgeQuestion("Which?", ["A", "B"], FLAGS), bridgeQuestion("And?", ["C"])]));
+    if (step.direct === undefined) throw new Error("no block");
+    const drawn = (over: { step?: boolean }) => expand(DirectQuestions({ direct: step.direct!, shown: new ItemCopies().show(step), answers: [{ choices: ["1"] }], holdMs: 3000, busy: false, risk: "routine",
+      onAnswers: () => undefined, submit: () => undefined, onCancel: () => undefined, ...over }));
+    // The bar he came from has the skip: the editor is for a choice and its note.
+    expect(all(drawn({}), (el) => el.tag === "button").map(textOf)).toEqual(["A", "B", L.cancel, L.direct.clear, L.direct.send]);
+    expect(textOf(byTestId(drawn({ step: true }), "send-direct"))).toBe(L.next);
+    // The editor of a series with no form, from a gateway before CC-245, has each question's own, as before.
+    const old = expand(DirectQuestions({ direct: SERIES, shown: new ItemCopies().show(step), answers: null, holdMs: 3000, busy: false, risk: "routine", onAnswers: () => undefined, submit: () => undefined }));
+    expect(all(old, (el) => el.tag === "button" && textOf(el) === L.direct.skip)).toHaveLength(3);
+  });
+
+  // The heading of the call stands in each question's own context (CC-245), and is not said twice; a review is said over any question.
+  it("saysTheReviewOverItAndNotTheHeadingItsContextSays", () => {
+    const step = asked(SERIES, 2), reviewed = asked(direct("propose_goal_draft", [bridgeQuestion("Which?", ["A"]), bridgeQuestion("And?", ["B"])], { heading: "Two things", review: "The draft" }));
+    if (step.direct === undefined || reviewed.direct === undefined) throw new Error("no block");
+    expect(DirectContext({ direct: step.direct, ask: step.ask, step: true })).toBeNull();
+    const drawn = expand(DirectContext({ direct: reviewed.direct, ask: reviewed.ask, step: true }));
+    expect([textOf(byTestId(drawn, "direct-review")), all(drawn, (el) => el.tag === "h3")]).toEqual(["The draft", []]);
+  });
+
+  // The screen's wiring: it draws the question's own bar, whatever it takes, the box or the editor in the bar's place where the model says
+  // one stands, and never the editor of every question at once for a series that the model asks itself.
+  it("theScreenDrawsItsBarAndNeverTheEditorOfEveryQuestion", () => {
+    const text = readText("src/ui/item/ItemScreen.tsx");
+    expect(text).toContain("const tapped = screen !== null && bridged !== undefined && (tapsDirect(screen.item) || asksItself) && opened === null;");
+    expect(text).toContain("skipAnswer: (clicks) => void current?.skipQuestion(clicks),");
+    // The box of a question that only his words answer stands there by no press of his: it takes no focus by itself, and R gives its field the
+    // focus, and Escape takes it away, as at the field of a session's own such question.
+    expect(text).toContain("if (opened === null || wordsAlone !== null) return;");
+    expect(text).toContain("querySelector<HTMLTextAreaElement>('textarea[data-testid=\"bar-text\"], [data-testid=\"direct-text\"][data-alone] textarea')");
+    // The step's line stands over the box and the editor, which take the panel's place, as it stands in the panel.
+    expect(text).toContain('{screen !== null && panel === null && screen.content.step !== null && <p class="panel-step" data-testid="panel-step">{screen.content.step}</p>}');
   });
 });
