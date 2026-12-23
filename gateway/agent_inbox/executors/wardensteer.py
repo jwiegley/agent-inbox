@@ -35,8 +35,7 @@ that followed the hold (`readers.wardenheld.reply_to`): the user's, beginning wi
 say, in its chat: an approval releases one held call when the agent retries it. After an Approve or his own words
 that the record showed, a goal of the session's that the record said was paused or blocked is resumed, at once or
 once that turn has ended (`executors.goalresume.keep`; CC-234, CC-235); not after a Decline. The reply to the answer
-is the agent's
-turn as any other is, a row only where it asks (`currency.johns_write`).
+is the agent's turn as any other is, a row only where it asks (`currency.johns_write`).
 
 | What happened | Receipt | Item |
 |---|---|---|

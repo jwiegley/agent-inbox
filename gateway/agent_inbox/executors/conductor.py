@@ -591,14 +591,13 @@ async def _own_way(ctx: Context, send_id: str, attempt: _Send, text: str, flight
     for a call that pi-warden held, `readers.wardenheld`, which opens no box and waits for a message); a writer of
     the discussion route stands before the send (`_other_writer`); a Pi session is working, by its listing or by a
     call with no result in its own record, read afresh here under the session's lock, and the write is not one that
-    goes into its work (`working`; `_goes_in`); the
-    session keeps no record that the gateway reads and its last response cannot be read (`session_changed`),
-    since the reply is known by its being another (`_own_poll`); the write is no longer wanted, or the kill switch
-    or the breaker is set (`_baselined`). The baseline kept is marked `own_way`, with the Claude conversation that
-    the catalog names, for the fresh-context divider, and says where the reply will be looked for: for a session
-    whose own record the gateway reads, a Pi session's file or a Claude session's transcript, the mark of the
-    line that the record ended with (`record_mark`), and agent-deck's `session output` is not called at all; for
-    any other, that last response's time and version.
+    goes into its work (`working`; `_goes_in`); the session keeps no record that the gateway reads and its last
+    response cannot be read (`session_changed`), since the reply is known by its being another (`_own_poll`); the
+    write is no longer wanted, or the kill switch or the breaker is set (`_baselined`). The baseline kept is marked
+    `own_way`, with the Claude conversation that the catalog names, for the fresh-context divider, and says where
+    the reply will be looked for: for a session whose own record the gateway reads, a Pi session's file or a Claude
+    session's transcript, the mark of the line that the record ended with (`record_mark`), and agent-deck's `session
+    output` is not called at all; for any other, that last response's time and version.
 
     An answer to a steward's question (op `answer`) is delivered by the session's own record alone, where one is
     read (John's ruling of 2026-12-02 on J99): whatever agent-deck answered of a line that was typed, the record
@@ -1118,13 +1117,13 @@ def same_words(said: str, text: str, tool: str | None) -> bool:
 
 
 def prompts_of(lines: list, tool: str | None, text: str) -> int:
-    """How many prompts of `text` (`same_words`) the lines of a session's own record
-    hold: a Pi session file's `message` entries of the role `user`, by the text of their content, and in the place
-    of a `/goal-resume`, which is no prompt, the continuation events of the goal (CC-235); a Claude
-    transcript's `user` lines, no sidechain's, whose content is that text, as Claude Code writes a typed prompt,
-    and its `attachment` lines of the type `queued_command` whose `prompt` is that text, as Claude Code 2.1 writes
-    a line that was typed while a turn ran and given to that turn: the session read it, though no turn began with
-    it. A line that is none of these is passed over, whatever it holds."""
+    """How many prompts of `text` (`same_words`) the lines of a session's own record hold: a Pi session file's
+    `message` entries of the role `user`, by the text of their content, and in the place of a `/goal-resume`, which
+    is no prompt, the continuation events of the goal (CC-235); a Claude transcript's `user` lines, no sidechain's,
+    whose content is that text, as Claude Code writes a typed prompt, and its `attachment` lines of the type
+    `queued_command` whose `prompt` is that text, as Claude Code 2.1 writes a line that was typed while a turn ran
+    and given to that turn: the session read it, though no turn began with it. A line that is none of these is
+    passed over, whatever it holds."""
     wanted, found = text.strip(), 0
     for line in lines:
         try:
