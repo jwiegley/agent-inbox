@@ -145,6 +145,16 @@ def test_one_that_the_end_of_a_turn_lost_is_typed_all_the_same_and_goes_again_on
     assert deck.sent == [RESUME] * 2 and kept(ctx) == [] and line(ctx) == SENT
 
 
+def test_one_that_was_left_in_the_editor_is_entered_by_the_next_try_and_not_typed_again(tmp_path):
+    ctx, deck, _ = made(tmp_path, BLOCKED)
+    deck.editor.fail.add("enter")
+    says(ctx)
+    assert deck.sent == [] and deck.editor.draft == RESUME and line(ctx) == SENT
+    deck.editor.fail.clear()
+    tick(ctx, 31)
+    assert deck.sent == [RESUME] and deck.editor.did.count("paste") == 1 and kept(ctx) == []
+
+
 def test_a_question_that_opens_holds_the_next_try_back_and_so_do_ten_seconds(tmp_path):
     ctx, deck, _ = made(tmp_path, BLOCKED, taken=False)
     says(ctx)

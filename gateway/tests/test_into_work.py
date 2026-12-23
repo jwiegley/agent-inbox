@@ -258,6 +258,17 @@ def test_a_text_that_is_not_seen_or_not_entered_is_uncertain(tmp_path, change):
     assert work.send() == ("uncertain", None) and work.pane.entered == [] and work.pane.did.count("paste") == 1
 
 
+def test_a_text_that_stands_in_the_editor_whole_is_entered_and_not_typed_again(tmp_path):
+    work = Work(tmp_path, ASKED, calls(call("c1")))
+    work.pane.draft = WORDS                                          # left there by an earlier try, or his own
+    assert work.send() == ("sent", "queued") and work.pane.entered == [WORDS]
+    assert work.pane.did == ["look", "enter", "look"]
+    work = Work(tmp_path / "cut", ASKED, calls(call("c1")))
+    work.pane.draft, look = WORDS, work.pane.look                    # but not where more stands above it
+    work.pane.look = lambda: [line.replace("\u280b Working", "\u2191 3 more") for line in look()]
+    assert work.send() == ("refused", "menu") and work.pane.did == ["look"]
+
+
 # Whether they went is the record's to say.
 
 def queued(tmp_path, *entries, park=False, **more):

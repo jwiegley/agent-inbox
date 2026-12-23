@@ -762,11 +762,12 @@ async def _into_editor(ctx: Context, terminal: "Terminal", text: str, flight: _F
     look is one command, the pane and its cursor together, and the editor is read only where the cursor stands in
     it, at the end of its text: a dialog that takes the keys has it (`native.pi_composer`).
 
-    1. Before anything is typed the editor must take the keys and hold nothing. A dialog, a menu or a draft of
-       John's refuses the write, `menu`; a pane that cannot be looked at, `working`. So does Pi at work by its
-       editor for a write that `rests` till then, the gateway's own `/goal-resume` once the record says that the
-       turn is over: typed while a hook at the turn's end still runs, pi-warden's judge, it is taken and lost
-       (measured; `executors.goalresume`).
+    1. Before anything is typed the editor must take the keys and hold nothing, or the very text on one line, as an
+       earlier try may have left it: that is entered as it stands. A dialog, a menu or a draft of John's refuses the
+       write, `menu`; a pane that cannot be looked at, `working`. So does Pi at work by its editor for a write that
+       `rests` till then, the gateway's own `/goal-resume` once the record says that the turn is over: typed while
+       a hook at the turn's end still runs, pi-warden's judge, it is taken and lost (measured;
+       `executors.goalresume`).
     2. The text is pasted whole and looked for, LOOKS_MOST times: the editor must hold exactly it. One not seen
        so is `uncertain`, never typed again.
     3. Enter goes in one command with the last question, whether the cursor stands where that look saw it
@@ -779,10 +780,12 @@ async def _into_editor(ctx: Context, terminal: "Terminal", text: str, flight: _F
     editor = native.pi_composer(screen)
     if native.unseen(screen) is not None or (rests and editor is not None and editor.working):
         return "refused", "working"
-    if editor is None or editor.text:
+    left = editor is not None and not editor.cut and editor.text.strip() == line
+    if editor is None or (editor.text and not left):
         return "refused", "menu"
     flight.called_at = ctx.clock.monotonic()
-    screen = await terminal.paste(line)
+    if not left:
+        screen = await terminal.paste(line)
     for look in range(native.LOOKS_MOST):
         if look:
             await asyncio.sleep(native.SETTLE_S)
