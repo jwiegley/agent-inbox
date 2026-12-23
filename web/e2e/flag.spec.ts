@@ -19,8 +19,11 @@
 // - He answers the session's question on its own screen: the flag goes by
 //   itself, and the session's next question is a row.
 // - The mark's coming and going moves nothing in the Fleet's list nor in the
-//   summary under an empty Inbox. The one case with a stand-in: the fleet's
-//   `flagged_at`, so that the marks come and go where the test points.
+//   summary under an empty Inbox. The fleet's `flagged_at` is stood in there,
+//   so that the marks come and go where the test points.
+// - Under a gateway without the flag, the one before CC-248, whose health
+//   says no `session_flags`, it is offered nowhere: the page is served before
+//   the gateway is switched. That word is taken out of hera's answers there.
 //
 // That a flagged session raises no notification is e2e/notify-here.spec.ts's,
 // beside the other rules of what raises one.
@@ -28,7 +31,7 @@
 // A case leaves no flag standing: each takes off what it set, also where it
 // failed on its way (`unflagged`), since the run's one fleet and one gateway
 // serve every file after it.
-import type { Locator, Page } from "@playwright/test";
+import type { BrowserContext, Locator, Page } from "@playwright/test";
 import * as L from "../src/core/lines";
 import { expect, isPhone, LIVE_WAIT_MS, pairIn, test } from "./fixtures";
 import { declaredPoll, PROSE, toTheStream } from "./support/appPage";
@@ -39,7 +42,7 @@ import { later, openForm, paneHolds, scan, STRICT_TAKEN } from "./support/fleet"
 import { openFleet, openSession, sessionRow } from "./support/fleetPage";
 import { uniqueName } from "./support/gateway";
 import { boxes, glanceOf, lineOf, ownList, standIn } from "./support/glancePage";
-import { cancelled, dump, HOLD_S, LIST_SETTLE_MS, listedIds, middleOf, nextOf, openItem, openStream, question, ROW_WAIT_MS, rowButton, rowOf, SETTLE_MS, swipe, waitedOut, watch,
+import { ACT_WAIT_MS, actionsOf, cancelled, dump, HOLD_S, LIST_SETTLE_MS, listedIds, middleOf, nextOf, openItem, openStream, question, ROW_WAIT_MS, rowButton, rowOf, SETTLE_MS, swipe, waitedOut, watch,
   WRITE_ID, WRITE_WAIT_MS } from "./support/page";
 import type { Watched } from "./support/page";
 
@@ -316,6 +319,79 @@ test("hisAnswerOnTheSessionsOwnScreenTakesTheFlagOffAndItsNextQuestionIsARow", a
   } finally {
     if (standing) await unflagged(page, MENU);
   }
+});
+
+// Every page of `context` from now on hears a gateway that has no flag: the word that says she has it is taken out of her health, in the answers to the
+// page's syncs and in the frames of its stream, which are read by the page's own `fetch`, wrapped before the client takes it.
+async function withoutTheFlag(context: BrowserContext): Promise<void> {
+  await context.route("**/v1/sync*", async (route) => {
+    const response = await route.fetch();
+    return route.fulfill({ response, body: (await response.text()).replace(/"session_flags": ?true, ?/g, "") });
+  });
+  await context.addInitScript(() => {
+    const real = window.fetch.bind(window);
+    window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      const response = await real(input, init);
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (new URL(url, location.href).pathname !== "/v1/stream" || response.body === null || !response.ok) return response;
+      const decoder = new TextDecoder(), encoder = new TextEncoder(), without = (text: string): string => text.replace(/"session_flags": ?true, ?/g, "");
+      let rest = "";
+      const lines = new TransformStream<Uint8Array, Uint8Array>({
+        transform(chunk, out) {
+          const all = (rest + decoder.decode(chunk, { stream: true })).split("\n");
+          rest = all.pop() ?? "";
+          if (all.length > 0) out.enqueue(encoder.encode(without(all.join("\n") + "\n")));
+        },
+        flush(out) {
+          if (rest !== "") out.enqueue(encoder.encode(without(rest)));
+        },
+      });
+      return new Response(response.body.pipeThrough(lines), { status: response.status, statusText: response.statusText, headers: response.headers });
+    };
+  });
+}
+
+test("underAGatewayWithoutTheFlagItIsOfferedNowhereAndSDoesNothing", async ({ fresh }, info) => {
+  test.setTimeout(FLAG_TEST_MS);
+  const phone = isPhone(info), seen = watch(fresh);
+  openForm(MENU);
+  await withoutTheFlag(fresh);
+  const { page } = await pairIn(fresh, uniqueName("flagless"));
+  await openStream(page, 0);
+  const row = question(page, MENU), menu = page.getByTestId("row-menu"), any = page.locator('[data-action="flag"], [data-testid="item-flag"], [data-testid="menu-flag"], [data-testid="chat-flag"], [data-testid="detail-flag"]');
+  await expect(row).toBeVisible({ timeout: ROW_WAIT_MS });
+  await waitedOut(page, LIST_SETTLE_MS);
+  // The row, its end and its menu; each is there, and none has Flag.
+  expect((await actionsOf(row)).at(-1), "the row's last act").toBe("read");
+  if (phone) await row.dispatchEvent("contextmenu");
+  else {
+    await row.hover();
+    await row.getByTestId("row-more").click();
+  }
+  await expect(menu).toBeVisible();
+  await expect(any).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+  // The item's screen and its More.
+  const id = await openItem(page, MENU);
+  await waitedOut(page, SETTLE_MS);
+  await page.getByTestId("item-menu").click();
+  await expect(page.getByTestId("menu-copy")).toBeVisible();
+  await expect(any).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("menu-copy")).toHaveCount(0);
+  if (!phone) {
+    await page.keyboard.press("s");
+    await page.waitForTimeout(1_000);
+    await expect(page.getByTestId("item")).toHaveAttribute("data-item", id);
+  }
+  // The session's own screen.
+  await openFleet(page);
+  await openSession(page, MENU);
+  await expect(page.getByTestId("session-detail").getByTestId("option").first()).toBeVisible({ timeout: ACT_WAIT_MS });
+  await expect(any).toHaveCount(0);
+  await expect(page.getByTestId("session-flag")).toHaveCount(0);
+  expect(seen.paths("POST").filter((path) => path.endsWith("/flag"))).toEqual([]);
 });
 
 // In the page: where each part of every session's row of the Fleet's list stands, by the row's session and the part's name. A title's place is where it begins

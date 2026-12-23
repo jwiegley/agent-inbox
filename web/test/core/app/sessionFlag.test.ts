@@ -339,12 +339,17 @@ describe("the page's own notifications of a flagged session (J272)", () => {
     await settle();
     b.session.connectionChanged("live", CONNECTION);
     await b.session.changed(frame(stamped(late(0), 1_201)));
+    // And one that comes in a gap of the connection, by the sync that follows it.
+    const gap = later("qna:00000000c0c0", "c0c0c0c0c0c0c0c0", 0);
+    for (const state of ["backoff", "syncing"] as const) b.session.connectionChanged(state, CONNECTION);
+    await b.session.changed(page([stamped(gap, 1_250)], { health: { ...HEALTH, session_flags: true } }));
+    b.session.connectionChanged("live", CONNECTION);
     await settle();
     expect(own(b)).toEqual([]);
-    await b.session.changed(frame(back(poll(), 1_301), back(chat(), 1_302), back(late(0), 1_303)));
+    await b.session.changed(frame(back(poll(), 1_301), back(chat(), 1_302), back(late(0), 1_303), back(gap, 1_304)));
     await settle();
-    expect([...own(b)].sort()).toEqual([CHAT, LATE, POLL].sort());
-    expect(browser.calls.filter((call) => call.startsWith("here:show"))).toEqual(["here:show " + late(0).tag]);
+    expect([...own(b)].sort()).toEqual([CHAT, LATE, POLL, gap.id].sort());
+    expect(browser.calls.filter((call) => call.startsWith("here:show")).sort()).toEqual(["here:show " + late(0).tag, "here:show " + gap.tag].sort());
   });
 
   // What he knew of and closed under the flag, answered at its terminal, is asked again once the flag has gone: that is news.
