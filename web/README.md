@@ -9852,15 +9852,20 @@ of my interactions with it back at home."
   room at its end always, and the mark takes none of its own (`.fleet-flag`
   of `src/styles/side.css`): where a long name and its goal's mark fill the
   line, as on a phone, it stands in that room. In the summary it stands in
-  the margin beyond the hosts, 24 px wide for it (`.glance-flag` of
+  the margin beyond the hosts, a little smaller (`.glance-flag` of
   `src/styles/stream.css`), since a mark among the parts of a full line would
   move its two links under his finger, as the first form of what a line says
-  did (above). The head's Flag on an item's screen gives its line none of its
-  height.
+  did (above). That margin is 20 px for it, where it was 16: at 24 the head's
+  counts stood whole beside Resume all no longer on a phone 375 px wide
+  (found by `e2e/glance-links.spec.ts`). The head's Flag on an item's screen
+  gives its line none of its height.
 - **Notifications of the page's own.** A flagged session's item raises none,
   since it is no row, and its card goes from the screen, whoever raised it.
-  Once the flag goes, an item he had met as a row before is no news
-  (`#setAside` of `src/core/notifyHere.ts`), and what came under the flag is.
+  Once the flag goes, what he knew of is no news, and what came under the
+  flag is (`#setAside` of `src/core/notifyHere.ts`). He knew of an item that
+  had been a row of the page before; and a page loaded while the flag stands,
+  as he comes to his desk, takes what it finds flagged as known too, since
+  nothing that a page finds at its load raises one.
 - **Resume all leaves the session out**, from his press on; its own Resume
   and Why stay, which are his acts, and clear the flag.
 - **A gateway without the flag** says no `session_flags` in its health

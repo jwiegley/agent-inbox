@@ -23,7 +23,7 @@ import { T0 } from "../../support/keys";
 import { FakeBrowser } from "../../support/notifyFakes";
 import { item } from "../../support/pages";
 import { A_WRITE_ID } from "../../support/scriptedFetch";
-import { accepted, bench, bodiesTo, cancelled, change, COUNTS, deletes, frame, gate, H, HEALTH, hold, holdOf, live, MENU, page, POLL, refuses, sample, sending, STREAM } from "../../support/session";
+import { accepted, bench, bodiesTo, cancelled, change, CONNECTION, COUNTS, deletes, frame, gate, H, HEALTH, hold, holdOf, live, MENU, page, POLL, refuses, sample, sending, STREAM } from "../../support/session";
 import type { Bench } from "../../support/session";
 
 const ARES = "0a1b2c3d-1794000000", CHAT = "chat:" + ARES, LATE = "qna:00000000a7e5";
@@ -323,6 +323,28 @@ describe("the page's own notifications of a flagged session (J272)", () => {
     await b.session.changed(frame({ ...poll(1_402), rev: 10 }));
     await settle();
     expect(raised()).toEqual(["here:show " + late(0).tag, "here:show " + poll().tag]);
+  });
+
+  // A page loaded while the flag stands, as he comes to his desk: what it finds flagged it never had as a row, and the flag goes as he takes the
+  // session up at its terminal. What a page finds at its load raises nothing, flagged or not; what comes under the flag from then on is news.
+  it("whatThePageFindsFlaggedAtItsLoadIsNoNewsOnceTheFlagGoes", async () => {
+    const browser = new FakeBrowser();
+    browser.permission = "granted";
+    browser.atPage = false;
+    const b = await bench({ here: browser.here });
+    await b.session.saveSettings({ ...b.session.settings.get(), notify_here: true });
+    b.session.setVisible(true);
+    b.session.connectionChanged("syncing", CONNECTION);
+    await b.session.changed(page([...STREAM.filter((one) => one.id !== POLL), stamped(poll(), 1_001), stamped(chat(), 1_100)], { health: { ...HEALTH, session_flags: true } }));
+    await settle();
+    b.session.connectionChanged("live", CONNECTION);
+    await b.session.changed(frame(stamped(late(0), 1_201)));
+    await settle();
+    expect(own(b)).toEqual([]);
+    await b.session.changed(frame(back(poll(), 1_301), back(chat(), 1_302), back(late(0), 1_303)));
+    await settle();
+    expect([...own(b)].sort()).toEqual([CHAT, LATE, POLL].sort());
+    expect(browser.calls.filter((call) => call.startsWith("here:show"))).toEqual(["here:show " + late(0).tag]);
   });
 
   // What he knew of and closed under the flag, answered at its terminal, is asked again once the flag has gone: that is news.

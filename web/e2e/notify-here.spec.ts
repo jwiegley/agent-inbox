@@ -61,7 +61,7 @@ import type { Page } from "@playwright/test";
 import { expect, LIVE_WAIT_MS, paced, pairIn, test } from "./fixtures";
 import { answered, declaredPoll, keepRecorded, openSettings, PROSE, takeSettingsReports, toTheStream } from "./support/appPage";
 import { proseAsItBegan } from "./support/began";
-import { openChat } from "./support/chat";
+import { chatRow, openChat } from "./support/chat";
 import { readEnv } from "./support/env";
 import { declare, scan, typedIn, typedOnce } from "./support/fleet";
 import { openFleet, openSession } from "./support/fleetPage";
@@ -582,15 +582,17 @@ const ALWAYS_SAYS = "hera sends them through this browser's push service (Mozill
 // John's J272 of 2026-12-23 (CC-249): "If any further notifications or messages come through for that one, they won't show up. I won't get
 // notifications about them, and they won't show up in the inbox." He flags dev-prose on its chat's screen and looks away. What the session asks then
 // comes to the page and is no row and no notification, while another session's question, asked after it, raises its one. The flag taken off, on
-// another page of the browser, the question that came under it is a row, and is told as any that comes. Both are answered, so that no declared
-// question is left standing.
+// another page of the browser, the question that came under it is a row, and is told as any that comes; the session's chat, a row again too, is
+// told by neither page: the first had it as a row before the flag, and the other found it flagged as it was loaded. Both questions are answered,
+// so that no declared question is left standing.
 test("aFlaggedSessionRaisesNothingWhileAnotherDoesAndIsNewsAgainOnceItsFlagGoes", async ({ fresh, guard, browserName }) => {
   test.setTimeout(420_000);
   const { page, notes } = await paired(fresh, "flagged");
   await turnedOn(page);
   await proseAsItBegan(page);
   expect(await notes.cards(page), "the notifications once the list is drawn").toEqual([]);
-  // The flag taken off by the toggle of the session's own screen, on a page of its own.
+  // The flag taken off by the toggle of the session's own screen, on a page of its own, which he looks at no more than at the first: with any page of
+  // the Inbox looked at none is raised.
   const unflag = async (): Promise<void> => {
     const second = await fresh.newPage();
     try {
@@ -598,6 +600,7 @@ test("aFlaggedSessionRaisesNothingWhileAnotherDoesAndIsNewsAgainOnceItsFlagGoes"
       await openSession(second, PROSE);
       const toggle = second.getByTestId("detail-flag");
       await expect(toggle).toHaveText("Unflag");
+      await lookAway(second, true);
       await toggle.click();
       await expect(toggle).toHaveText("Flag", { timeout: WRITE_WAIT_MS });
     } finally {
@@ -634,6 +637,9 @@ test("aFlaggedSessionRaisesNothingWhileAnotherDoesAndIsNewsAgainOnceItsFlagGoes"
     const told = (await standing(notes, page, 2)).find((one) => one.tag !== other.tag);
     expect([told?.title, told?.body], "what came under the flag is told once the flag has gone").toEqual([PROSE, ask]);
     await expect(rowOf(page, under)).toBeVisible({ timeout: ROW_WAIT_MS });
+    await expect(chatRow(page, PROSE)).toBeVisible();
+    await page.waitForTimeout(2_000);
+    expect((await notes.cards(page)).map((card) => card.title), "and nothing more is").toEqual([FIXED_TITLE, PROSE]);
 
     // He is back, and answers both: neither notification stands.
     await lookAway(page, false);
