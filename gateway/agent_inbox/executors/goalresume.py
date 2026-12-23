@@ -258,6 +258,13 @@ def _away(ctx: Context, host: str | None) -> bool:
     return state is None or not state.reachable
 
 
+def _newer(entry: dict, kept: str | None, newest: str | None, when: float | None) -> bool:
+    """Whether `newest`, the user's newest message or the goal's newest continuation event by a reading, written at
+    `when`, came after the one that `entry` keeps, `kept`. Where it keeps none, none lay in the lines read then, and a
+    longer read may show an older one (CC-157): only one written since the entry's time counts."""
+    return newest not in (None, kept) and (kept is not None or (when or 0.0) >= entry["at"])
+
+
 def judged(entry: dict, session: Session, read: tuple[pinative.Reading | None, float], goal: object,
            now: float) -> str | None:
     """GOES, WAITS, or None where `/goal-resume` may go now (the module's "At each tick"). `read` is a reading of the
@@ -271,17 +278,18 @@ def judged(entry: dict, session: Session, read: tuple[pinative.Reading | None, f
         return GOES
     if "since" in entry and (goal.since or 0.0) > (entry["goal"] or entry["at"]):
         return GOES  # it went on, before the reader's tail, and was stopped anew
-    if "wrote" in entry and not entry["after"] and reading.said_id not in (None, entry["wrote"]):
+    if "wrote" in entry and not entry["after"] and _newer(entry, entry["wrote"], reading.said_id, reading.said_at):
         return GOES  # an answer to a call has no words to wait for: he wrote something since, a tweak of the goal, say
     if "since" in entry:  # his own
-        if reading.event not in (None, entry["since"]) or reading.said_id not in (None, entry["said"]):
+        if _newer(entry, entry["since"], reading.event, reading.event_at) \
+                or _newer(entry, entry["said"], reading.said_id, reading.said_at):
             return GOES  # proved, or he wrote something else
         after = True
     else:
         after, seen = not entry["after"] or delivered(reading.said, entry["after"]), entry.get("seen")
         if seen is not None and at < seen:
             return WAITS  # read before the reply was
-        if reading.event not in (None, entry["event"]):
+        if _newer(entry, entry["event"], reading.event, reading.event_at):
             return GOES  # it went on since, and was stopped anew
         broken = reading.aborted and (seen is not None or (reading.stopped or 0.0) > entry["at"])
         if broken or (seen is not None and reading.said is not None and not after):

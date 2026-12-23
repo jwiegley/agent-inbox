@@ -58,10 +58,10 @@ def paused(state="PAUSED"):
     return live(f"[PI GOAL {state} goalId={GOAL}]\nThe goal is {state.lower()}.")
 
 
-def resumed(n=1):
+def resumed(n=1, at=AT):
     """pi-goal-x's continuation event of a `/goal-resume`, the goal `active` (`readers.goalstate`)."""
     return {"type": "custom_message", "customType": "pi-goal-event", "id": f"ev{n:06d}", "parentId": None,
-            "timestamp": AT, "content": "Continue.", "display": False, "details": {"goalId": GOAL, "status": "active"}}
+            "timestamp": at, "content": "Continue.", "display": False, "details": {"goalId": GOAL, "status": "active"}}
 
 
 def big(results):
@@ -402,7 +402,7 @@ def test_what_he_wrote_in_the_replys_turn_is_his_taking_over_though_the_tail_has
 
 
 @pytest.mark.parametrize("turn", [
-    [resumed(9), paused(), said_pi("Blocked again.")],  # by `/goal-resume` at the terminal
+    [resumed(9, ts(LATER + 5)), paused(), said_pi("Blocked again.")],  # by `/goal-resume` at the terminal
     [said_pi("Half", stop="aborted")]])
 def test_a_goal_that_went_on_and_stopped_anew_and_a_turn_he_broke_off_are_left_in_silence(tmp_path, turn):
     ctx, deck, item = made(tmp_path, VENDOR, turn=turn)

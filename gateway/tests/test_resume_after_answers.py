@@ -37,6 +37,7 @@ from tests import test_own_goal_resume as own
 from tests import test_select_answer as select
 from tests import test_warden_answer as held
 from tests import test_warden_dialog_answer as warden_dialog
+from tests import test_warden_reading as hold
 from tests.fakes import FakeSources
 from tests.goalpanes import DRAFT, ONE_KEYS, TASKS_KEYS, quest, tasks
 from tests.helpers import enrol, events, make_ctx, run, session_item
@@ -46,7 +47,7 @@ from tests.test_native_answer import OPTIONS, QUESTION, Catalog, answer, receipt
 from tests.test_piasks import PI, SID
 from tests.test_pinative import ask as ask_user
 from tests.test_pinative import assistant, header, user
-from tests.test_suggested import VENDOR_REPLY, said_pi
+from tests.test_suggested import VENDOR_HASH, VENDOR_REPLY, said_pi
 from tests.test_suggested_answer import (HELD_HERE, LATER, VENDOR, VERIFIED, Session, big, kept, made,  # noqa: F401
                                          no_waits, paused, restarted, resumed, tick)
 
@@ -165,7 +166,8 @@ def test_a_goal_stopped_before_the_executor_looks_for_the_result_was_none_as_the
 
 @pytest.mark.parametrize("turn", [
     [resumed(9), said_pi("Going on.")],  # by the agent itself, or at the terminal
-    [resumed(9), paused(), said_pi("Blocked again.")], [result(status="complete"), said_pi("The goal is complete.")]])
+    [resumed(9, ts(LATER + 5)), paused(), said_pi("Blocked again.")],
+    [result(status="complete"), said_pi("The goal is complete.")]])
 def test_a_goal_that_went_on_or_was_completed_in_that_turn_takes_no_goal_resume(tmp_path, turn):
     ctx, deck, item = asked(tmp_path)
     answer(ctx, item, "1")
@@ -209,6 +211,56 @@ def test_what_he_does_at_the_terminal_in_that_turn_is_his_taking_over_in_silence
     deck.goes_on(*turn(ctx))
     tick(ctx, 60)
     assert deck.sent == [] and kept(ctx) == [] and get_item(ctx.db, item["id"])["reason"] == said
+
+
+PICTURE = [assistant({"type": "toolCall", "id": "call_shot", "name": "read", "arguments": {"path": "page.png"}},
+                     stop="toolUse"),
+           {"type": "message", "id": "5e0e0001", "parentId": None, "timestamp": ts(LATER + 5),
+            "message": {"role": "toolResult", "toolCallId": "call_shot", "toolName": "read", "isError": False,
+                        "content": [{"type": "image", "data": "A" * 600_000, "mimeType": "image/png"}]}}]
+SEVERAL = [hold.calls(*(hold.call(f"p{n}") for n in range(14))), *(hold.ran(f"p{n}", text="x" * 40_000) for n in range(14))]
+LONG = [header(), resumed(90), user("Go on."), *big(7)[:-1], paused()]  # his words and the goal's event before the tail
+
+
+def goes_on(deck, *entries):
+    deck.entries += entries
+    deck.save()
+
+
+@pytest.mark.parametrize("large", [PICTURE, SEVERAL])  # one line longer than the tail, or one message's results
+def test_old_words_and_an_old_event_that_a_longer_read_shows_in_that_turn_are_no_new_ones(tmp_path, large):
+    """While they are the newest of the record, the reader reads further back (CC-157)."""
+    ctx, deck, item = asked(tmp_path, [*LONG, CALL])
+    answer(ctx, item, "1")
+    (entry,) = kept(ctx)
+    assert entry["wrote"] is None and entry["event"] is None
+    deck.goes_on(*large)
+    tick(ctx, 5)
+    reading, _ = ctx.pinative.readings()[SID]
+    assert reading.said_id is not None and reading.event is not None and len(kept(ctx)) == 1
+    deck.goes_on(at(ctx, said_pi("SQLite it is."), 1))
+    tick(ctx, 60)
+    assert deck.sent == [RESUME] and kept(ctx) == []
+
+
+def test_so_too_after_a_reply_and_after_his_own_lost_command(tmp_path):
+    ctx, deck, item = made(tmp_path / "reply", [*LONG, said_pi(VENDOR_HASH)], turn=PICTURE)
+    answer(ctx, item, "1")
+    tick(ctx, 5)
+    assert len(kept(ctx)) == 1
+    goes_on(deck, at(ctx, said_pi("The hash is new."), 1))
+    tick(ctx, 60)
+    assert deck.sent == [VENDOR_REPLY, RESUME] and kept(ctx) == []
+    ctx, deck, _ = made(tmp_path / "own", [*LONG, said_pi("The fixture is missing.")], taken=False)
+    own.says(ctx)
+    goes_on(deck, *PICTURE)
+    tick(ctx, 5)
+    assert len(kept(ctx)) == 1
+    deck.taken = True
+    goes_on(deck, at(ctx, said_pi("Looked at it."), 1))
+    tick(ctx, 60)
+    tick(ctx, 5)
+    assert deck.sent == [RESUME] * 2 and kept(ctx) == []
 
 
 def test_an_entry_that_was_turned_to_words_he_added_to_the_turn_waits_for_theirs(tmp_path):
