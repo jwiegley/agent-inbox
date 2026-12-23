@@ -17,21 +17,21 @@ on a poll of the session, and any other message of his that is typed into it, dr
 
 **At each tick** (`due`), by what the reader keeps of the session, in this order: a session listed as halted or
 archived, or missing from a listing of its host that was got, the entry goes; one not read since this process began,
-or whose host is not listed yet or is away, says nothing of its goal: not now (`_away`, `judged`); its goal neither
-paused nor blocked, the entry goes and nothing is typed (he or the agent resumed it). So does one whose goal went on
-since and was stopped anew: a newer continuation event says so, or, where the tail holds no message of the user's, a
-state that began later (within the tail that alone says nothing, since a paused goal's own tools move its
-`updatedAt`). Once `after` was seen, another newest message of the user's is his taking over, and a turn that he broke
-off is his too: the entry goes, in mid-turn as well. The goal's own `update_goal` ends nothing here: pi-goal-x refuses
-it for a goal that is not active, and the turn goes on. A question that stands, a turn not ended (the newest message
-the assistant's, ended `stop`; one that ended in `error` or `length` is none, as Pi tries again by itself), one that
-ended under SETTLE_S ago, and `after` not yet seen: not now. A turn that wrote more than the reader's tail shows no
-message of the user's: once seen, that says nothing. A message is `after` where it begins with it, both stripped,
-since an extension may add to a typed line. Else `/goal-resume` is sent by the direct route, op SEND_OP, as a command,
-the same look again under the session's lock, and known by a new continuation event of the goal's in the record within
-CONFIRM_S (`resumed`). Not known, it goes again AGAIN_S after the last, TRIES times in all: on a goal that runs the
-command only prints a notice. A try that the look under the lock or the route refused typed nothing and is not
-counted; the next waits AGAIN_S all the same.
+or since the typing, or whose host is not listed yet or is away, says nothing of its goal: not now (`_away`,
+`judged`); its goal neither paused nor blocked, the entry goes and nothing is typed (he or the agent resumed it). So
+does one whose goal went on since and was stopped anew, as a newer continuation event says. (That its state began
+later says nothing here: a paused goal's own tools, `set_goal_tasks` among them, move its `updatedAt`.) Once `after`
+was seen, another newest message of the user's is his taking over, and a turn that he broke off is his too: the entry
+goes, in mid-turn as well. The goal's own `update_goal` ends nothing here: pi-goal-x refuses it for a goal that is not
+active, and the turn goes on. A question that stands, a turn not ended (the newest message the assistant's, ended
+`stop`; one that ended in `error` or `length` is none, as Pi tries again by itself), one that ended under SETTLE_S
+ago, and `after` not yet seen: not now. A turn that wrote more than the reader's tail shows no message of the user's:
+once seen, that says nothing. A message is `after` where it begins with it, both stripped, since an extension may add
+to a typed line. Else `/goal-resume` is sent by the direct route, op SEND_OP, as a command, the same look again under
+the session's lock, and known by a new continuation event of the goal's in the record within CONFIRM_S (`resumed`).
+Not known, it goes again AGAIN_S after the last, TRIES times in all: on a goal that runs the command only prints a
+notice. A try that the look under the lock or the route refused typed nothing and is not counted; the next waits
+AGAIN_S all the same.
 
 Measured on a real Pi (1.10.0, pi-goal-x 0.37.1 and 0.39.4, pi-warden): a `/goal-resume` typed from just before the
 turn's last answer is recorded until a slow `agent_end` hook has run is taken, said and lost, 36 runs of 36, hence
@@ -41,8 +41,8 @@ going in each of those runs, where an unneeded one did no harm.
 **Over**: TRIES sends and a reading of the session made since the last, or LAST_S since the entry was kept. The item's
 reason is then `not_done`, its line `vocab.RESUME_NOT_DONE`'s, with its one notification on each carrier: Home
 Assistant's line, and for web push, whose card the item's close stamped, that stamp taken off so that its close is
-dealt with again (`not_done`). In silence, though, for a session whose host is away; and while a question of the
-session's stands, LAST_S begins again: it waits for him. Success says nothing anywhere (J261).
+dealt with again (`not_done`). In silence, though, for a session whose host is away or whose record is unread; and
+while a question of the session's stands, LAST_S begins again: it waits for him. Success says nothing anywhere (J261).
 
 **His own** (`typed`): a message of John's that is `/goal-resume` and nothing else, sent through the Inbox into a Pi
 session whose goal the record says is paused or blocked, makes the session's entry too, its typing the first try
@@ -58,7 +58,9 @@ that did not go (`conductor.not_resumed`).
 prose, since J264 asks for it at once after the reply; and with two open goals and none focused it opens pi-goal-x's
 chooser, which stays. A goal that pi-goal-x paused by itself, after a provider's error, a spent allowance or a wait's
 deadline, reads `active` in the record until the next request to the model: a `/goal-resume` of John's makes no entry
-then, and it is not lost either, since that pause comes after every `agent_end` hook.
+then, and it is not lost either, since that pause comes after every `agent_end` hook. A goal that went on after a
+reply and was stopped anew, all of it more than the reader's tail ago and between two of its rounds, is resumed once
+more; and so is one whose user wrote something else there while its host was away, those words before the tail too.
 """
 import asyncio
 import json
@@ -162,13 +164,21 @@ def _write(db, kept: list[dict]) -> None:
     meta_set(db, GOAL_RESUMES, json.dumps(kept, separators=(",", ":")))
 
 
+def _same(one: dict, entry: dict) -> bool:
+    return (one["session"], one.get("item"), one.get("at")) == (entry["session"], entry["item"], entry["at"])
+
+
+def _stands(db, entry: dict) -> bool:
+    """Whether `entry` is kept still, neither dropped nor replaced."""
+    return any(_same(one, entry) for one in _kept(db))
+
+
 def _changed(db, entry: dict, **changes: object) -> None:
     """The entry `entry` changed by `changes`, or gone where there are none, in a transaction of its own; nothing
     where a later one took its place meanwhile."""
-    same = (entry["session"], entry["item"], entry["at"])
     with txn(db):
-        _write(db, [one if (one["session"], one.get("item"), one.get("at")) != same else {**one, **changes}
-                    for one in _kept(db) if changes or (one["session"], one.get("item"), one.get("at")) != same])
+        _write(db, [{**one, **changes} if _same(one, entry) else one
+                    for one in _kept(db) if changes or not _same(one, entry)])
 
 
 def _away(ctx: Context, host: str | None) -> bool:
@@ -184,11 +194,11 @@ def judged(entry: dict, session: Session, read: tuple[pinative.Reading | None, f
     reading, at = read
     if halted(session) or session.archived:
         return GOES
-    if reading is None or reading.state == "unknown":
-        return WAITS  # not read yet, or its host away: nothing is known
+    if reading is None or reading.state == "unknown" or at < entry["at"]:
+        return WAITS  # not read yet, or its host away, or read before the typing: nothing is known
     if getattr(goal, "state", None) not in RESUMABLE:
         return GOES
-    if (goal.since or 0.0) > (entry["goal"] or entry["at"]) and ("since" in entry or reading.said is None):
+    if "since" in entry and (goal.since or 0.0) > (entry["goal"] or entry["at"]):
         return GOES  # it went on, before the reader's tail, and was stopped anew
     if "since" in entry:  # his own
         if reading.event not in (None, entry["since"]) or reading.said_id not in (None, entry["said"]):
@@ -239,8 +249,8 @@ def due(ctx: Context, native: dict, sessions: dict, now: float) -> list[asyncio.
                                              and known and at > entry["typed_at"]):
             _changed(ctx.db, entry)
             why = "tries" if entry["tries"] >= TRIES else "expired"
-            if session is None:
-                continue  # its host is away: nothing is known, and nothing said
+            if session is None or not known or _away(ctx, entry["host"]):
+                continue  # its host is away, or its record unread: nothing is known, and nothing said
             if entry["item"] is not None:
                 not_done(ctx, entry["item"], why, now)
             elif entry["message"] is not None:
@@ -266,17 +276,19 @@ async def _try(ctx: Context, entry: dict) -> None:
         async def before(current: Session) -> str | None:
             reading, _ = await read_now(ctx, current, destination)
             now = ctx.clock.now()
-            if judged(entry, current, (reading, now), goal_of(ctx, current, reading), now) is not None:
+            if judged(entry, current, (reading, now), goal_of(ctx, current, reading), now) is not None \
+                    or not _stands(ctx.db, entry):  # dropped by an act of his while this waited for the lock
                 return "changed"
             since.append(reading.event)
+            _changed(ctx.db, entry, tries=entry["tries"] + 1, typed_at=now)  # so that a restart now finds it counted
             return None
 
         sent = await conductor.send(ctx, session, RESUME, chat_id=f"chat:{session.id}", op=SEND_OP,
                                     item_id=entry["item"], device_id=GATEWAY_DEVICE, before=before)
         if sent["state"] == "refused" or not since:  # nothing typed: not counted
-            _changed(ctx.db, entry, typed_at=ctx.clock.now())
+            _changed(ctx.db, entry, tries=entry["tries"], typed_at=ctx.clock.now())
             return
-        _changed(ctx.db, entry, tries=entry["tries"] + 1, typed_at=ctx.clock.now())
+        _changed(ctx.db, entry, typed_at=ctx.clock.now())
         if await resumed(ctx, session, destination, since[0]):
             _changed(ctx.db, entry)  # known: nothing more, and nothing said
     except Exception as error:
