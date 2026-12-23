@@ -463,6 +463,8 @@ describe("a series of Pi's question bridge", () => {
       ["an option more", [colour, { ...size, options: [...size.options, { title: "None" }] }, day]], ["several of them", [colour, size, { ...day, allowMultiple: true }]],
       ["no words of his", [{ ...colour, allowFreeform: false }, size, day]]];
     for (const [name, questions] of others) expect(answersWhole({ ...whole(), direct: { ...SERIES, spec: { ...SERIES.spec, questions } } }, undefined), name).toBe(false);
+    // Nor one of which an option's key is not its place, by which the write names it.
+    expect(answersWhole(withQuestion(whole(), 1, (question) => ({ ...question, options: question.options.map((option) => ({ ...option, key: String(3 - Number(option.key)) })) })), undefined)).toBe(false);
   });
 
   it("aRowsCopyIsReadWholeFirstWhateverItsFirstQuestionOffers", () => {

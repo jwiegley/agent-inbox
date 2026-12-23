@@ -155,6 +155,18 @@ describe("a series of Pi's question bridge on its screen", () => {
     m.close(); await settle();
   });
 
+  // A series that begins with a question that only his words answer, and that he left half answered, opens at the question he comes to, and not at
+  // the item's own, its first.
+  it("beforeItIsReadWholeItStandsAtTheQuestionHeCameToWhateverItsFirstOffers", async () => {
+    const s = await staged(direct("ask_user", [bridgeQuestion("Say why", [], { allowFreeform: true }), bridgeQuestion("Go on?", ["Yes", "No"])]));
+    gate(s.b.f, "GET", wholeOf(BRIDGE_ID), { status: 200, json: {} });
+    expect(s.b.session.forms.answer(s.whole, 1, { text: "As I said" })).toBe(true);
+    const m = new ItemScreenModel(s.b.session, BRIDGE_ID, s.deps);
+    m.refresh();
+    expect([shows(m), labels(m), said(m)]).toEqual([[BRIDGE_ID, "Question 2 of 2", "Go on?", null], ["Yes", "No"], ["As I said"]]);
+    m.close(); await settle();
+  });
+
   it("aCustomResponseIsKeptInTheMiddleAndSentAtTheEnd", async () => {
     const s = await staged(), m = await opened(s);
     await m.tapOption("1");
