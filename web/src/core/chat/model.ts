@@ -549,7 +549,8 @@ export class ChatModel {
   readonly #kept = new Map<string, string>();
   // The ids among them of his own quick replies, which go again as they
   // would have at his tap (`#keepText`, `#idFor`; J253), each until its
-  // pair is let go.
+  // pair is let go; and those of his replies that the outbox took, which
+  // come back out of it after its 600 s (`#keep`; CC-236).
   readonly #keptAtOnce = new Set<string>();
   // John's messages that hera holds and its list does not show yet, by id, each in its hold's state.
   readonly #echoes = new Map<string, ChatMessage>();
@@ -1661,6 +1662,8 @@ export class ChatModel {
       if (this.#closed) return false;
       this.#left(message);
       this.#queued.set(message.id, message.text);
+      // One that comes back out of the outbox is his own reply still, and goes as it would have at his tap (`#idFor`).
+      if (message.atOnce) this.#keptAtOnce.add(message.id);
       // It waits anew, and is awaited no longer, whatever was noted of an earlier departure under its id. Where the
       // flow's newest reading shows the id in the outbox, an older reading that still tells of its earlier wait, the
       // message is followed from here: the next reading may be no news, and tell the model nothing. A reading that
