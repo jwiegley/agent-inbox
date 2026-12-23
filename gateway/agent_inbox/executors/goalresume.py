@@ -33,6 +33,14 @@ going in each of those runs, where an unneeded one did no harm.
 whose card the item's close stamped, that stamp taken off so that its close is dealt with again (`not_done`).
 Success says nothing anywhere (J261).
 
+**His own** (`typed`): a message of John's that is `/goal-resume` and nothing else, sent through the Inbox into a Pi
+session whose goal the record says is paused or blocked, makes the session's entry too, its typing the first try
+(`conductor._own_way`). In place of `item` and `after` it keeps `since`, the newest continuation event before the
+typing, `said`, the id of the user's newest message then, and `message`. A newer event, or a newer message of the
+user's, drops it. A message that only suggests or asks for a reply holds it back no more than it held his own; and
+the turn may be over by the goal's own call or broken off as well as by `stop` (`Reading.stopped`). His message
+reads `sent` meanwhile and after; over, it says why, as one that did not go (`conductor.not_resumed`).
+
 **Limits**, known and left: `/goal-resume` goes even where the agent ends the reply's turn with a question in its
 own prose, since J264 asks for it at once after the reply; and with two open goals and none focused it opens
 pi-goal-x's chooser, which stays.
@@ -52,7 +60,7 @@ from agent_inbox.shape import escapes
 from agent_inbox.shape.fleet import halted
 from agent_inbox.store import get_item, meta_get, meta_set, put_item, txn
 from agent_inbox.suggested import RESUMABLE, RESUME, SEND_OP
-from agent_inbox.vocab import RESUME_NOT_DONE
+from agent_inbox.vocab import REASONS, RESUME_NOT_DONE, line
 
 GOAL_RESUMES = "goal_resumes"  # meta's key: the entries, one a session at the most
 TRIES = 3
@@ -91,13 +99,27 @@ def keep(ctx: Context, item_id: str, session: Session, after: str, goal: object,
         _write(ctx.db, [*(one for one in _kept(ctx.db) if one["session"] != session.id), entry])
 
 
+def typed(ctx: Context, session: Session, reading: pinative.Reading, now: float, *,
+          message: tuple[str, str, str] | None = None) -> bool:
+    """The entry of a `/goal-resume` that John himself has just had typed into `session`, its first try (the module's
+    "His own"), and whether there is one: `reading` is the record read before the typing, whose goal must be paused
+    or blocked. `message` is his message as `conductor.not_resumed` names it, None for a press that names none."""
+    if session.tool != "pi" or getattr(goal_of(ctx, session, reading), "state", None) not in RESUMABLE:
+        return False
+    entry = {"item": None, "session": session.id, "at": now, "tries": 1, "typed_at": now, "since": reading.event,
+             "said": reading.said_id, "message": message}
+    with txn(ctx.db):
+        _write(ctx.db, [*(one for one in _kept(ctx.db) if one["session"] != session.id), entry])
+    return True
+
+
 def _kept(db) -> list[dict]:
     try:
         kept = json.loads(meta_get(db, GOAL_RESUMES) or "[]")
     except ValueError:
         return []
     return [one for one in kept if isinstance(one, dict) and isinstance(one.get("session"), str)
-            and isinstance(one.get("after"), str)] if isinstance(kept, list) else []
+            and (isinstance(one.get("after"), str) or "since" in one)] if isinstance(kept, list) else []
 
 
 def _write(db, kept: list[dict]) -> None:
@@ -118,6 +140,13 @@ def judged(entry: dict, session: Session | None, reading: pinative.Reading | Non
     """GOES, WAITS, or None where `/goal-resume` may go now (the module's "At each tick")."""
     if getattr(goal, "state", None) not in RESUMABLE or session is None or halted(session):
         return GOES
+    if "since" in entry and reading is not None:  # his own: proved, or he wrote something else since
+        if reading.event not in (None, entry["since"]) or reading.said_id not in (None, entry["said"]):
+            return GOES
+        over = reading.stopped if reading.ended is None else reading.ended
+        # (a box of the session's own is a call with no result, under which no turn is over)
+        return WAITS if reading.state == "unknown" or reading.opening is not None or reading.waiting \
+            or over is None or now - over < SETTLE_S else None
     if reading is None or reading.state != "none" or reading.opening is not None or reading.ended is None \
             or now - reading.ended < SETTLE_S or reading.said is None:
         return WAITS
@@ -139,7 +168,12 @@ def due(ctx: Context, native: dict, sessions: dict, now: float) -> list[asyncio.
             _changed(ctx.db, entry)
         elif now - entry["at"] >= LAST_S or (entry["tries"] >= TRIES and now - entry["typed_at"] >= AGAIN_S):
             _changed(ctx.db, entry)
-            not_done(ctx, entry["item"], "tries" if entry["tries"] >= TRIES else "expired", now)
+            why = "tries" if entry["tries"] >= TRIES else "expired"
+            if entry["item"] is not None:
+                not_done(ctx, entry["item"], why, now)
+            elif entry["message"] is not None:
+                conductor.not_resumed(ctx, *entry["message"], line(REASONS["not_done"][0], ctx.cfg.tz,
+                                                                   reason=RESUME_NOT_DONE[why]), now)
         elif why is None and (entry["typed_at"] is None or now - entry["typed_at"] >= AGAIN_S):
             task = _TASKS[session_id] = ctx.drain.carry(_try(ctx, entry))
             task.add_done_callback(lambda _done, one=session_id: _TASKS.pop(one, None))

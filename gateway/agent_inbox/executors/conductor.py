@@ -241,7 +241,7 @@ from agent_inbox.readers.scanstate import HERA
 from agent_inbox.readers.stewards import StewardFiles
 from agent_inbox.readers.transcripts import LAUNCHER_FAILED, Transcripts, identity_for
 from agent_inbox.readers.wardenheld import SEND_OP as WARDEN_OP, WardenHeld
-from agent_inbox.suggested import SEND_OP as SUGGESTED_OP, Suggested
+from agent_inbox.suggested import RESUME, SEND_OP as SUGGESTED_OP, Suggested
 from agent_inbox.receipts import HA_DEVICE, writer_of
 from agent_inbox.sanitize import sanitize
 from agent_inbox.shape.chats import (around_ask, chat_route, newest_binding, prose_parts, quick_replies,
@@ -302,6 +302,7 @@ _JOHNS = ("message", "resend", "more", "digest")
 _ON_QUESTION = ("more", "drop")  # the steward calls on a steward question, `<q-id> more` and `<q-id> drop` (C8.6)
 _DIVIDER = "fresh-context"  # C2.2: "Fresh context 14:40", which the app composes from the message's `at`
 _BEFORE_S = 0.001  # a divider stands this far before John's message, a C0.3 timestamp's one millisecond
+RESUMES = "resumes"  # the code of an `uncertain` send, his `/goal-resume`, that `executors.goalresume` follows
 _UNCERTAIN_LINE = DELIVERY[("held_uncertain", None)]  # "Held: input may have landed; check the session"
 # The code of a send that was not made because a writer of the discussion route stood before it (`_other_writer`):
 # John's message is held with Send again, `Held: nothing sent` (C8.6, C11.4)
@@ -664,6 +665,7 @@ async def _own_way(ctx: Context, send_id: str, attempt: _Send, text: str, flight
     refused = _baselined(ctx, send_id, attempt, baseline, wanted, own_way=True)
     if refused is not None:
         return _settle(ctx, send_id, attempt, "refused", refused, ctx.clock.now())
+    from agent_inbox.executors import goalresume  # which builds on this module
     from agent_inbox.executors.questionlock import permit
     async with permit(ctx, current) as ready:
         if not ready:
@@ -675,6 +677,12 @@ async def _own_way(ctx: Context, send_id: str, attempt: _Send, text: str, flight
         entered = False
         if state == "uncertain" and typed is not None and idle is False and ctx.cfg.pi_idle_send == "send":
             entered = await _idle_enter(terminal, send_id)
+    if state != "refused" and attempt.message_id is not None and read is not None \
+            and text.strip() == RESUME and goalresume.typed(
+                ctx, current, read[0], ctx.clock.now(),
+                message=(attempt.chat_id, attempt.device_id, attempt.message_id)):
+        # A command writes no prompt: whether it was taken is the entry's to find out, and to try again
+        return _settle(ctx, send_id, attempt, "uncertain", RESUMES, ctx.clock.now(), idle_enter=entered)
     # a steward's line, his answer or one of its calls: delivered by its session's own record alone, where one is read
     answer = attempt.op == "answer" or attempt.op in STEWARD_OPS
     if typed is not None and (state == "uncertain" or (answer and state == "sent")):
@@ -1774,7 +1782,9 @@ def delivery_of(state: str, code: str | None, now: float, tz: str, *, remote_unp
     """The delivery of John's message after a direct-route send whose outcome is `state` and `code`, settled at `now`,
     and the code its row of `answers` keeps (C8.6, C2.2, C11.4): `sent`, `Sent; no reply matched yet`, or for a line
     that a working Claude session queued `Queued; the session is working`, each saying that the outcome may be
-    unconfirmed while `remote_unproven`; `held_uncertain` when the text may have landed; `held_unsent`, with Send again,
+    unconfirmed while `remote_unproven`; `sent` too for his `/goal-resume` that the gateway follows (RESUMES), whose
+    row stays `uncertain`, since no reply is ever matched to a command; `held_uncertain` when the text may have
+    landed; `held_unsent`, with Send again,
     for agent-deck's refusals before typing, `Not sent: the session is working` or `Not sent: a menu or a draft is open
     in the session`, and, `Held: nothing sent`, for a session changed at the recheck and for a send that a writer of
     the discussion route stood before (`turn_unsettled`); `session_stopped` for one that the recheck found
@@ -1783,6 +1793,8 @@ def delivery_of(state: str, code: str | None, now: float, tz: str, *, remote_unp
     if state == "sent":
         variant = ("queued" if code == _QUEUED else "conductor") + ("-remote-unproven" if remote_unproven else "")
         return {**delivery("sent", DELIVERY[("sent", variant)]), "sent_at": ts(now)}, None
+    if state == "uncertain" and code == RESUMES:
+        return {**delivery("sent", DELIVERY[("sent", "conductor")]), "sent_at": ts(now)}, None
     if state == "uncertain":
         return delivery("held_uncertain", _UNCERTAIN_LINE), None
     if code in _HELD_UNSENT:
@@ -1809,13 +1821,35 @@ def _johns_outcome(ctx: Context, attempt: _Send, state: str, code: str | None, n
     if stored is not None and (stored["delivery"] or {}).get("state") != "sending":
         log_event("conductor.settled_elsewhere", chat=attempt.chat_id, message=attempt.message_id)
         return
-    if not _rides_held_chat(ctx.db, attempt.device_id, attempt.message_id):
-        record_delivery(ctx.db, attempt.device_id, attempt.message_id, given, kept, now)
+    _give(ctx, attempt.chat_id, attempt.device_id, attempt.message_id, stored, given, kept, now)
+
+
+def _give(ctx: Context, chat_id: str, device_id: str, message_id: str, stored: dict | None, given: dict,
+          kept: str | None, now: float) -> None:
+    """In the caller's transaction: the delivery `given`, its code `kept`, on John's message `stored` and its row."""
+    if not _rides_held_chat(ctx.db, device_id, message_id):
+        record_delivery(ctx.db, device_id, message_id, given, kept, now)
     if stored is not None:
-        chat = get_item(ctx.db, attempt.chat_id)
-        put_message(ctx.db, {**stored, "delivery": given}, now, key, True if chat is None else chat["positron"])
+        chat = get_item(ctx.db, chat_id)
+        put_message(ctx.db, {**stored, "delivery": given}, now, turn_key(write_event(ctx.db, device_id, message_id)),
+                    True if chat is None else chat["positron"])
     # A message that parked its chat and was not sent brings the chat back, for its line to be seen (CC-180)
-    back_undelivered(ctx, attempt.chat_id, attempt.device_id, attempt.message_id, given, now)
+    back_undelivered(ctx, chat_id, device_id, message_id, given, now)
+
+
+def not_resumed(ctx: Context, chat_id: str, device_id: str, message_id: str, said: str, now: float) -> None:
+    """John's `/goal-resume`, given up (`executors.goalresume`): its message, `sent` till now, says `said` as one that
+    may not have gone, with what follows of that: its chat back where it parked it, and for a reply from a
+    notification its one line (`notify.policy.say_outcomes`), whose row is asked again."""
+    with txn(ctx.db):
+        stored = stored_message(ctx.db, turn_key(write_event(ctx.db, device_id, message_id)))
+        if stored is None or (stored["delivery"] or {}).get("state") != "sent":
+            return
+        _give(ctx, chat_id, device_id, message_id, stored, delivery("held_uncertain", said), None, now)
+        ctx.db.execute("UPDATE answers SET payload = json_remove(payload, '$.lined') WHERE device_id = ? AND "
+                       "answer_id = ?", (HA_DEVICE, message_id))
+    log_event("conductor.not_resumed", chat=chat_id, message=message_id)
+    ctx.bus.notify()
 
 
 # The steward calls' sends (C3.3, C3.4): More, Drop, Digest and D-n undo.
