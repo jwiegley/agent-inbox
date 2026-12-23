@@ -207,7 +207,7 @@ NATIVE_NOT_SENT = {
     # an answer that is a message into the session's chat, a call that pi-warden held (`executors.wardensteer`):
     # the direct route's own refusals before it types (C8.6)
     "working": "Not sent: the session is working",
-    "menu": "Not sent: a question is open in the session",
+    "menu": "Not sent: a question or a draft is open in the session",
     "turn_unsettled": "Not sent: another message to the session is still on its way",
     "session_stopped": "Not sent: the session is stopped",
     "session_changed": "Not sent: the session is not as it was listed",
@@ -361,7 +361,7 @@ NOT_DELIVERED: dict[str, str] = {
     # a steward's question, typed into its session by the conductor route (C8.6, C8.17; J99)
     "steward_unread": "the steward's files could not be read",
     "no_session": "the steward's session is not listed",
-    "menu": "a question is open in the session",
+    "menu": "a question or a draft is open in the session",
     "working": "the session is working",
     "turn_unsettled": "another message to the session is still on its way",
     "session_stopped": "the session is stopped",

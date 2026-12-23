@@ -4452,7 +4452,7 @@ These are no line of the app's: `agent-inbox revoke` and `agent-inbox pair`'s of
 | `editor_holds` | `Something is typed in the question's box: answer at the terminal` |
 | `chat_under_question` | `A question is open in the session: answer it first` |
 | `working` | `Not sent: the session is working` |
-| `menu` | `Not sent: a question is open in the session` |
+| `menu` | `Not sent: a question or a draft is open in the session` |
 | `turn_unsettled` | `Not sent: another message to the session is still on its way` |
 | `session_stopped` | `Not sent: the session is stopped` |
 | `session_changed` | `Not sent: the session is not as it was listed` |

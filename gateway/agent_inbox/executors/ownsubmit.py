@@ -222,6 +222,7 @@ TASKS = ("Confirm task list", "Keep current tasks")
 _NOTHING = ("cancelled", "dropped", "refused", "undelivered", "held_unsent", "session_stopped")
 _ON_ITS_WAY = ("in_hold", "held", "sending", "retrying")
 FRESH_S = 3600.0  # the age of a message at the most when Auto-approve takes its suggested reply (CC-234)
+HOOKS_S, LOOK_S = 60.0, 2.0  # how long at the most a turn's last hooks are waited for, and how often looked at (CC-235)
 
 
 def _begins(words: tuple[str, ...]) -> re.Pattern[str]:
@@ -399,13 +400,21 @@ def _suggested_now(db: sqlite3.Connection, item: dict, now: float) -> bool:
 
 
 async def _settled(ctx: Context, item_id: str) -> None:
-    """Wait until the message of a taken `/goal-resume` is `goalresume.SETTLE_S` old, before which Pi loses the command
-    and its executor sends nothing: the gateway's own answer has one try, and would come to nothing."""
+    """Wait until the message of a taken `/goal-resume` is `goalresume.SETTLE_S` old, and then, HOOKS_S at the most, while
+    Pi's own editor says that its turn's last hooks run: before that Pi loses the command and its executor sends
+    nothing, and the gateway's own answer has one try, which would come to nothing."""
     item = get_item(ctx.db, item_id)
     if item is not None and suggestedask.is_suggested(item) and suggestedask.reply_of(item, "1") == RESUME:
         left = goalresume.SETTLE_S - (ctx.clock.now() - parse_ts(item["since"]))
         if left > 0:
             await asyncio.sleep(min(left, goalresume.SETTLE_S) + 0.1)
+        session = ctx.catalog.session(item["asker"]["session_id"])
+        terminal = None if session is None else conductor._pi_terminal(ctx, session)
+        for _ in range(0 if terminal is None else int(HOOKS_S / LOOK_S)):
+            editor = native.pi_composer(await terminal.look())
+            if editor is None or not editor.working:
+                break
+            await asyncio.sleep(LOOK_S)
 
 
 def _writable(ctx: Context, item: dict, now: float) -> bool:

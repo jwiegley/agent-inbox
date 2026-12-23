@@ -336,7 +336,7 @@ def test_the_idle_dialog_that_his_words_open_takes_its_one_enter(tmp_path):
 
 def test_nothing_is_typed_where_a_dialog_a_draft_or_no_pane_is_seen(tmp_path):
     for n, (change, code, looks) in enumerate([
-            (dict(dialog=DIALOG), "menu", 3), (dict(draft="half a thought"), "menu", 1), (dict(draft="\n"), "menu", 1),
+            (dict(dialog=DIALOG), "menu", 3), (dict(draft="half a thought"), "menu", 1),
             (dict(mode="1 0"), "working", 1), (dict(mode="0 1"), "working", 1), (dict(fail={"look"}), "working", 1)]):
         work = Work(tmp_path / str(n), ASKED, calls(call("c1")))
         for name, value in change.items():
@@ -351,6 +351,17 @@ def test_nothing_is_typed_where_a_dialog_a_draft_or_no_pane_is_seen(tmp_path):
     work.pane.draft, look = WORDS, work.pane.look                    # nor where more stands above his very words
     work.pane.look = lambda: [line.replace("\u280b Working", "\u2191 3 more") for line in look()]
     assert work.send() == ("refused", "menu") and work.pane.did == ["look"]
+
+
+@pytest.mark.parametrize("working", [False, True])
+def test_an_editor_that_holds_only_an_empty_line_is_empty(tmp_path, working):
+    """A stray Ctrl+J: there is nothing in the pane by which he could know it."""
+    work = Work(tmp_path, ASKED, calls(call("c1")) if working else says("Done."), status="waiting", working=working)
+    work.pane.draft = "\n"
+    typing(work.ctx, work.record, UNVERIFIED, *work.entries, user(WORDS))
+    work.ctx.run_text = work.pane.local
+    assert work.john() == ("sent", QUEUED if working else TAKEN)
+    assert work.pane.entered == ["\n" + WORDS] * working and len(sends(work.ctx)) == (not working)
 
 
 def test_a_look_into_a_frame_that_pi_is_still_drawing_is_made_again(tmp_path):
@@ -694,6 +705,31 @@ def test_a_session_that_ended_in_the_middle_of_a_call_did_not_take_them(tmp_path
     assert work.said() == ("held_uncertain", HELD) and work.chat()[1]
 
 
+def test_a_night_in_which_its_host_was_away_counts_for_no_waiting_message(tmp_path):
+    """A laptop, its lid closed over a command: the words are taken as it goes on, seconds after it is back."""
+    work = queued(tmp_path, far=True)
+    work.tick(31)
+    work.away = True
+    work.tick(7 * 3600)
+    work.away = False
+    work.unread = ("on",)                                            # nor does a first reading that fails
+    work.tick(31)
+    work.unread = ()
+    work.tick(31)
+    assert work.said()[1].startswith(QUEUED)
+    work.gain(ran("c1"), user(WORDS), says(REPORT))
+    work.tick(31)
+    assert work.said() == ("replied", None) and work.agent() == [REPORT]
+
+
+def test_words_taken_and_answered_between_two_readings_after_more_than_six_hours_are_answered(tmp_path):
+    work = queued(tmp_path)
+    work.tick()
+    work.gain(ran("c1"), user(WORDS), says(REPORT))
+    work.tick(6 * 3600 + 60)
+    assert work.said() == ("replied", None) and work.agent() == [REPORT]
+
+
 def test_no_message_is_queued_for_ever(tmp_path):
     work = queued(tmp_path)                                          # Pi killed hard in mid-call, and started again
     work.pane.working = False
@@ -708,9 +744,11 @@ def test_no_message_is_queued_for_ever(tmp_path):
     assert work.said() == ("held_uncertain", HELD)
 
 
-def test_a_chat_that_he_put_away_himself_meanwhile_comes_back_with_the_words_and_stays(tmp_path):
+@pytest.mark.parametrize("state, code", [("done_for_now", "done_for_now"), ("resolved_elsewhere", "superseded")])
+def test_a_chat_that_is_out_of_the_list_comes_back_with_the_held_words_and_stays(tmp_path, state, code):
+    """He put it away, or a question of the session's had taken it out."""
     work = queued(tmp_path)
-    put_away(work)                                                   # Done for now
+    put_away(work, state, code)
     work.gain(ran("c1"), says("Done."))
     work.rests()
     assert work.said() == ("held_uncertain", HELD) and work.chat() == ("open", True, "john")
@@ -724,6 +762,25 @@ def test_an_error_that_pi_tries_again_holds_nothing_and_the_words_come_with_the_
     half = entry({**FAILED["message"], "content": [{"type": "text", "text": "Both pages a"}]})
     work.gain(user(WORDS), half, says("Back again."))                # what the failed request had said is no answer
     assert work.tick() == 1 and work.agent() == ["Back again."]
+
+
+@pytest.mark.parametrize("at_work", [False, True])
+def test_the_first_message_to_a_session_that_has_no_record_yet_has_its_reply(tmp_path, at_work):
+    """Pi writes its record with its first answer: until then there is none, and at work no end to read on from."""
+    work = Work(tmp_path, status="running" if at_work else "waiting", working=at_work)
+    next((tmp_path / "pi" / SID).iterdir()).unlink()
+    typing(work.ctx, lambda *typed: None, {**UNVERIFIED, "submitted": True, "delivery": "submitted"})
+    work.ctx.run_text = work.pane.local
+    got = work.john(park=True)
+    assert [stdin for _, stdin in work.ctx.calls] == [WORDS] * (not at_work)  # and no reading of agent-deck's
+    if at_work:
+        assert got == ("held_unsent", "Not sent: the session is working")
+        return
+    assert got == ("sent", TAKEN)
+    work.tick()
+    work.gain(user(WORDS), says(REPORT))
+    work.tick()
+    assert work.said() == ("replied", None) and work.agent() == [REPORT] and work.chat()[1]
 
 
 def test_words_taken_after_more_than_an_hour_have_their_own_hour_for_the_reply(tmp_path):

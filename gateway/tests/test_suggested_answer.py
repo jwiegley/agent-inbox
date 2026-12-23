@@ -927,6 +927,25 @@ def test_auto_approves_goal_resume_waits_until_its_message_is_ten_seconds_old(tm
     assert waits == [6.1] and deck.sent == [RESUME] and get_item(ctx.db, item["id"])["state"] == "answered"
 
 
+@pytest.mark.parametrize("hooks", [25, 3600])
+def test_auto_approves_goal_resume_waits_for_the_turns_last_hooks_a_minute_at_the_most(tmp_path, monkeypatch, hooks):
+    """All that time Pi's editor says that it works, and Pi loses a command."""
+    ctx, deck, item = made(tmp_path, STOPPED_AT)
+    pane, began, sleep = PiEditor(held.PANE, working=True), ctx.clock.t, asyncio.sleep
+    ctx.run_text = pane.local
+
+    async def slept(seconds):
+        ctx.clock.advance(seconds)
+        pane.working = ctx.clock.t - began < hooks
+        await sleep(0)
+    monkeypatch.setattr(asyncio, "sleep", slept)
+    settings.set_auto_approve(ctx.db, True, "7c1e2b9a40d3", ctx.clock.t)
+    tick(ctx)
+    took = hooks == 25
+    assert deck.sent == [RESUME] * took and get_item(ctx.db, item["id"])["state"] == ("answered" if took else "open")
+    assert pane.did.count("look") > 25 or took
+
+
 def test_a_claude_session_whose_own_goal_is_paused_takes_no_resume(tmp_path):
     ctx, _, item = made(tmp_path, VENDOR)
     goal = ctx.pinative.goals()[SID]

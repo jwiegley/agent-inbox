@@ -359,6 +359,7 @@ OWN_IDLE_LOOKS = 3  # the looks in which a Pi session's idle dialog is looked fo
 OWN_IDLE_EVERY_S = 0.5
 PASSED_MOST = 2  # the assistant's messages in a row that pass over words entered into its work, till they are held
 QUEUED_MOST_S = 6 * 3600.0  # ... and how long the record may gain nothing while they wait (CC-235)
+AWAY_S = 1800.0  # but a longer time than this between two readings, their host away, say, counts for none of it
 _TAG = re.compile(r"\s+#[a-z]+\Z", re.IGNORECASE)  # what pi-smart-router takes off the end of a line
 _RECORDED = ("pi", "claude")  # the tools whose sessions keep a record that the gateway reads (`executors.native`)
 # C11.1's line for a write paused on the conductor path, as C11.4's lines print theirs, without a closing period.
@@ -692,7 +693,7 @@ async def _own_way(ctx: Context, send_id: str, attempt: _Send, text: str, flight
         screen = await terminal.look()
         idle, editor = _idle_on(screen), native.pi_composer(screen)
         works = editor is not None and editor.working and (command or attempt.op not in _TURN_READ)
-        draft = editor is not None and editor.text != ""
+        draft = editor is not None and editor.text.strip() != ""
         if works and resumes(True):
             return _settle(ctx, send_id, attempt, "uncertain", RESUMES, ctx.clock.now())
         into = words and (works or draft)
@@ -817,7 +818,7 @@ async def _into_editor(ctx: Context, terminal: "Terminal", text: str, flight: _F
     if native.unseen(screen) is not None:
         return "refused", "working"
     left = editor is not None and not editor.cut and pibox.squeezed(editor.text) == pibox.squeezed(line)
-    if editor is None or (editor.text and not left):
+    if editor is None or (editor.text.strip() and not left):
         return "refused", "menu"
     flight.called_at = ctx.clock.monotonic()
     if not left:
@@ -1266,8 +1267,10 @@ async def _record_read(ctx: Context, session: Session) -> "tuple[Reading, list] 
     """The session's own record read afresh, as the gateway's answer to a session's question reads it
     (`executors.native.read_now`): its reading and the lines of its end, of a Pi session's file or a Claude
     session's transcript; None for a session of a tool that keeps none that the gateway reads, and where no line
-    of it could be read and its reading shows no call with no result either."""
+    of it could be read and its reading shows no call with no result either. A Pi session that has none yet has one with
+    no line: Pi writes it with its first answer (CC-235)."""
     from agent_inbox.executors.native import read_now  # the executor of a session's own question
+    from agent_inbox.readers.pinative import unread_cause
     if session.tool not in _RECORDED:
         return None
     destination = None
@@ -1277,7 +1280,7 @@ async def _record_read(ctx: Context, session: Session) -> "tuple[Reading, list] 
             return None
     reading, lines = await read_now(ctx, session, destination)
     if not lines and reading.state == "unknown" and not reading.waiting:  # (another host's unknown has no lines)
-        return None
+        return (reading, []) if session.tool == "pi" and unread_cause(reading.cause) == "no_record" else None
     return reading, lines
 
 
@@ -1527,8 +1530,7 @@ async def _own_poll(ctx: Context, row: sqlite3.Row) -> dict:
             await asyncio.to_thread(reply.feed, got.lines, session.tool, row["prompt"], later)
             if "seen" not in state:  # the first poll: what the assistant wrote before the Enter passed nothing over
                 reply.passed = 0
-            state = {**state, _FROM: forward.place(got), _REPLY: reply.kept(),
-                     **({_INTO: ctx.clock.now()} if waits and got.lines else {})}
+            state = {**state, _FROM: forward.place(got), _REPLY: reply.kept()}
             found = reply.found()
             if found is not None and got.next < got.size and not reply.done:
                 found = (found[0], False)  # more of the record is to be read: the next poll's
@@ -1546,7 +1548,12 @@ async def _own_poll(ctx: Context, row: sqlite3.Row) -> dict:
                 # audit 55c's F4). What else the row kept of the place's read is as it was, and a row still
                 # `sent` keeps its words, as at any poll.
                 state = _wordless({"state": state})["state"]
-        rests = rests and not (got is not None and got.lines)  # (it wrote on since that was asked)
+        gained = got is not None and bool(got.lines)
+        rests = rests and not gained  # (it wrote on since that was asked)
+        if waits:
+            now = ctx.clock.now()
+            away = now - state.get("polled", now)
+            state = {**state, "polled": now, _INTO: now if gained else state[_INTO] + (away if away > AWAY_S else 0)}
         if reply.opening is not None and not answered:
             return {"outcome": "completed", "content": reply.opening, "more": {**state, _INTO: ctx.clock.now()}}
         if later is not None and reply.said is None and not reply.error and (
@@ -2907,7 +2914,7 @@ async def _match(ctx: Context, row: sqlite3.Row, result: dict, now: float) -> in
     if outcome == "followed":
         _unmatched(ctx, row, now, event="conductor.followed", state="replied", line=None)
         return 0
-    if outcome == "untaken" or (waits and expired):
+    if outcome == "untaken" or (outcome == "pending" and waits and expired):
         _unmatched(ctx, row, now, event="conductor.untaken", state="held_uncertain", line=_UNCERTAIN_LINE)
         return 0
     if outcome == "completed" and isinstance(result.get("content"), str):
@@ -3276,7 +3283,7 @@ def _unmatched(ctx: Context, row: sqlite3.Row, now: float, *, baseline: dict | N
             back_undelivered(ctx, row["chat_id"], row["device_id"], row["message_id"], {"state": state, "line": line},
                              now)
             chat = get_item(ctx.db, row["chat_id"])
-            if chat is not None and chat["state"] == "done_for_now":
+            if chat is not None and (chat["state"] == "done_for_now" or _left_as(chat, "superseded")):
                 put_item(ctx.db, reopen(chat), now, ctx.tag_key)
             # (a reply from a notification was dealt with as it was queued: its row is asked again for its one line)
             ctx.db.execute("UPDATE answers SET payload = json_remove(payload, '$.lined') WHERE device_id = ? AND "
