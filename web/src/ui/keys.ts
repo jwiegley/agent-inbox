@@ -897,7 +897,7 @@ export interface ChatHands {
   pane: () => boolean;
   // Done for now's own press, or Mark read's on an item that is no chat by its id.
   leave: () => void;
-  // Flag's own press beside it (J272), and says whether there is one: false where the chat offers none. A screen that has no such act hands none.
+  // Flag's own press (J272), and says whether there is one: false where the chat offers none. A screen that has no such act hands none.
   flag?: () => boolean;
   // The strip's Undo.
   undo: () => void;
@@ -942,7 +942,8 @@ export interface ChatScreenState {
 // - pane: the pane of the chat's session.
 // - markReadOrDone: Done for now's press, where the screen shows it: under
 //   an empty composer that offers it, and under a bar that needs the pane.
-// - flag: Flag's press, which stands beside it.
+// - flag: Flag's press, where the chat offers it, whatever stands under the
+//   composer: with his words in it that is Send, and Flag is the menu's.
 // - undo: the strip's Undo.
 // - escape: the focus leaves the composer when it has it; else, back.
 //
@@ -983,7 +984,7 @@ export function chatKey(action: KeyAction, state: ChatScreenState, hands: ChatHa
       hands.leave();
       return true;
     case "flag":
-      return (state.bottom === "doneForNow" || state.bottom === "needsPane") && hands.flag?.() === true;
+      return hands.flag?.() === true;
     case "undo":
       hands.undo();
       return true;

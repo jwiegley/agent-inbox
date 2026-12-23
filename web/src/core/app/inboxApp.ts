@@ -495,8 +495,8 @@ export class InboxApp {
   }
 
   // At each open of the page, once. It reads whether the storage persists,
-  // empties a cache that no sync has confirmed for 7 days (7.3), and reads
-  // the key store. With an active key the page is `paired`: the cells take
+  // empties a cache that no sync has confirmed for 7 days (7.3) or that a
+  // build before the flag on a session kept (J272), and reads the key store. With an active key the page is `paired`: the cells take
   // what the cache holds, and an engine is made, which syncs at once when
   // `visible`. Without one it is `unpaired`. Either way a pairing that a
   // reload interrupted while hera waited takes up its wait.

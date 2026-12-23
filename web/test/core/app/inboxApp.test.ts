@@ -39,6 +39,8 @@ import { chainBroken, chainRewound, newDevice, stranger } from "../../../src/cor
 import { START } from "../../../src/core/security/audit";
 import { SecurityState } from "../../../src/core/security/state";
 import type { Cache } from "../../../src/core/store/cache";
+import { DraftStore } from "../../../src/core/store/drafts";
+import { Outbox } from "../../../src/core/store/outbox";
 import { DEFAULT_SETTINGS, SettingsStore } from "../../../src/core/store/settings";
 import { STORES, commitPairing, committed, openDb, requested } from "../../../src/core/store/db";
 import { connectionSegment, freshnessSegments, freshnessText } from "../../../src/core/stream/freshness";
@@ -1202,6 +1204,40 @@ describe("the start (7.3, 7.4)", () => {
     expect(asked()).toEqual([OPEN_ITEMS, FIRST_SYNC]);
     // Nothing of the stale cache is left: what it holds is hera's open items, none, as they were read a moment ago.
     expect(await cache.read()).toEqual({ cursor: 0, items: [], counts: null, health: null, roster: null, syncedAt: clock.now() });
+  });
+
+  // J272 (CC-249): the first open of a build that knows the flag, on the cache of the build before it, which kept a flagged session's question without
+  // hera's stamp. The cache is begun anew, once, and nothing else of his goes with it.
+  it("aCacheOfTheBuildBeforeTheFlagIsBegunAnewOnceAndNothingOfHisOwnGoesWithIt", async () => {
+    await pairedAs(DEVICE, await testKey());
+    await plantCache(T0 - 60_000);
+    const { session_flags: _none, ...before } = decodeHealth({});
+    await plant("cache", "health", before);
+    // An answer that waits for his review, a draft, his settings, and which items he has opened.
+    await new Outbox(db, DEVICE).enqueueAnswer(new ItemCopies().show(decodeItem(parseJson(fixture("c17-poll")))), { key: "1", condition: null, path: "screen",
+      answerId: "6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b", givenAt: formatWireTime(T0 - 1_200_000), holdMs: 3_000, tried: false });
+    await new DraftStore(db).set(YESNO, "the second approach", { positron: false });
+    await new SettingsStore(db).write({ ...DEFAULT_SETTINGS, hold_seconds: 2 });
+    await plant("marks", "opened:" + POLL, { at: T0 - 5_000 });
+    const own = async (): Promise<unknown[]> => Promise.all(["outbox", "drafts", "settings", "marks"].map((store) => requested(db.transaction(store).objectStore(store).getAll())));
+    const his = await own();
+    expect(his.map((kept) => (kept as unknown[]).length)).toEqual([1, 1, 1, 1]);
+
+    const poll = parseJson(fixture("c17-poll")) as { asker: object };
+    f.on("GET", "/v1/items", { status: 200, json: { items: [{ ...poll, asker: { ...poll.asker, flagged: true } }, parseJson(fixture("prose-yesno"))], head: 1_002 } });
+    f.on("GET", "/v1/sync", page({ next: 1_002, head: 1_002, health: { session_flags: true } }));
+    const app = makeApp();
+    await app.start(true);
+    await settle();
+    expect(asked().slice(0, 2)).toEqual([OPEN_ITEMS, "/v1/sync?after=1002&limit=500&audit_after=0&build=" + BUNDLE]);
+    expect([app.syncState.get(), app.session.get()!.stream.listedItems.map((one) => one.id), await own()]).toEqual([{ name: "live" }, [YESNO], his]);
+    // The next open goes on from what this build has kept.
+    app.setVisible(false);
+    await settle();
+    const from = f.requests.length;
+    await (await secondWindow()).start(true);
+    await settle();
+    expect([asked().slice(from).filter((path) => path.startsWith("/v1/items") || path.startsWith("/v1/sync")), await own()]).toEqual([["/v1/sync?after=1002&limit=500&audit_after=0&build=" + BUNDLE], his]);
   });
 
   it("aWaitInterruptedByAReloadResumesAtTheStart", async () => {

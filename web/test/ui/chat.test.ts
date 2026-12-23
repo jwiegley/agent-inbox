@@ -128,8 +128,9 @@ describe("the chat's bar (3.2)", () => {
     expect(ids(bar)).toEqual(["chat-bar", "chat-back", "chat-title", "chat-new-window", "chat-more"]);
   });
 
-  // The parity pass's Task 24. More is the bar's last control and opens the chat's menu, which holds Copy id alone: the native chat's menu
-  // holds Open in New Window, which is the bar's own anchor here, and a chat's menu never offers Not a question (C3.3).
+  // The parity pass's Task 24. More is the bar's last control and opens the chat's menu, which holds Copy id, and Flag where the chat offers it
+  // (flag.test.ts): the native chat's menu holds Open in New Window, which is the bar's own anchor here, and a chat's menu never offers Not a
+  // question (C3.3).
   it("moreOpensAMenuOfCopyIdAndNeverOffersNotAQuestion", () => {
     const done: string[] = [];
     const hands = { onMenu: (): void => void done.push("menu"), onCopyId: (): void => void done.push("copy") };

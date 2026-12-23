@@ -15,12 +15,19 @@
 // - From an item's screen, at the end of its head's first line, where it
 //   moves nothing, and by S: on to the next item, and Undo brings back the
 //   item and its row.
-// - From a chat's screen, beside Done for now in the one row.
-// - He answers the session's question on its own screen: the flag goes by
-//   itself, and the session's next question is a row.
+// - From a chat's screen, beside Done for now in the one row; and with his
+//   words in its composer, where the bottom has Send, from the menu of its
+//   bar and by S. The words stay there.
+// - The session's own screen knows of the flag from his press on, inside the
+//   hold, and `Unflag` there takes it back.
+// - He answers the session's question, on its own screen or at its terminal:
+//   the flag goes by itself, and the session's next question is a row.
 // - The mark's coming and going moves nothing in the Fleet's list nor in the
-//   summary under an empty Inbox. The one case with a stand-in: the fleet's
-//   `flagged_at`, so that the marks come and go where the test points.
+//   summary under an empty Inbox. The fleet's `flagged_at` is stood in there,
+//   so that the marks come and go where the test points.
+// - Under a gateway without the flag, the one before CC-248, whose health
+//   says no `session_flags`, it is offered nowhere: the page is served before
+//   the gateway is switched. That word is taken out of hera's answers there.
 //
 // That a flagged session raises no notification is e2e/notify-here.spec.ts's,
 // beside the other rules of what raises one.
@@ -28,18 +35,18 @@
 // A case leaves no flag standing: each takes off what it set, also where it
 // failed on its way (`unflagged`), since the run's one fleet and one gateway
 // serve every file after it.
-import type { Locator, Page } from "@playwright/test";
+import type { BrowserContext, Locator, Page } from "@playwright/test";
 import * as L from "../src/core/lines";
 import { expect, isPhone, LIVE_WAIT_MS, pairIn, test } from "./fixtures";
 import { declaredPoll, PROSE, toTheStream } from "./support/appPage";
 import { proseAsItBegan } from "./support/began";
 import { box, chatRow, openChat } from "./support/chat";
 import { readEnv } from "./support/env";
-import { later, openForm, paneHolds, scan, STRICT_TAKEN } from "./support/fleet";
+import { answerMenuInThePane, later, openForm, paneHolds, scan, STRICT_TAKEN } from "./support/fleet";
 import { openFleet, openSession, sessionRow } from "./support/fleetPage";
 import { uniqueName } from "./support/gateway";
 import { boxes, glanceOf, lineOf, ownList, standIn } from "./support/glancePage";
-import { cancelled, dump, HOLD_S, LIST_SETTLE_MS, listedIds, middleOf, nextOf, openItem, openStream, question, ROW_WAIT_MS, rowButton, rowOf, SETTLE_MS, swipe, waitedOut, watch,
+import { ACT_WAIT_MS, actionsOf, cancelled, dump, HOLD_S, LIST_SETTLE_MS, listedIds, middleOf, nextOf, openItem, openStream, question, ROW_WAIT_MS, rowButton, rowOf, SETTLE_MS, swipe, waitedOut, watch,
   WRITE_ID, WRITE_WAIT_MS } from "./support/page";
 import type { Watched } from "./support/page";
 
@@ -280,6 +287,145 @@ test("onAChatFlagStandsBesideDoneForNowAndTheChatIsLeft", async ({ fresh }, info
   }
 });
 
+// He begins to answer, and sees that he has to do it at the computer.
+test("aChatThatHoldsHisWordsIsFlaggedFromItsMenuAndByItsKeyAndTheWordsStayThere", async ({ fresh }, info) => {
+  test.setTimeout(FLAG_TEST_MS);
+  const phone = isPhone(info), seen = watch(fresh), WORDS = "the second approach, but first";
+  const { page } = await pairIn(fresh, uniqueName("flagwords"));
+  await openStream(page, HOLD_S);
+  await proseAsItBegan(page);
+  const chat = chatRow(page, PROSE), composer = page.getByTestId("composer");
+  await expect(chat).toBeVisible({ timeout: ROW_WAIT_MS });
+  const id = (await chat.getAttribute("data-item")) ?? "";
+  let standing = false;
+  try {
+    const undone = async (calls: number, press: () => Promise<void>, back: () => Promise<void>): Promise<void> => {
+      await expect(composer).toHaveValue(WORDS);
+      await expect(page.getByTestId("chat-flag"), "the bottom has Send, and no Flag").toHaveCount(0);
+      await waitedOut(page, SETTLE_MS);
+      await press();
+      standing = true;
+      await expect(page.locator('[data-testid="chat"][data-item="' + id + '"]'), "the chat is left at the press").toHaveCount(0);
+      await expect(line(page)).toHaveText("Flagged \u00B7 " + PROSE);
+      await expect.poll(() => seen.responses("POST", flagsOf(id)).map((answer) => answer.status), { message: "hera took the flag", timeout: WRITE_WAIT_MS }).toEqual(Array.from({ length: calls }, () => 202));
+      const hold = String((seen.responses("POST", flagsOf(id)).at(-1)?.json as { hold_id?: unknown } | undefined)?.hold_id);
+      await back();
+      await cancelled(seen, hold);
+      standing = false;
+      await toTheStream(page);
+      await waitedOut(page, LIST_SETTLE_MS);
+      await openChat(page, PROSE);
+    };
+    await openChat(page, PROSE);
+    await composer.fill(WORDS);
+    const entry = page.getByTestId("chat-menu-flag");
+    await undone(1, async () => {
+      await page.getByTestId("chat-more").click();
+      await expect(entry).toHaveText("Flag");
+      await expect(entry).toBeInViewport({ ratio: 1 });
+      await entry.click();
+    }, () => undo(page).click());
+    // S once the focus has left the composer, where it is a letter of his; and Z.
+    if (!phone) await undone(2, async () => {
+      await composer.focus();
+      await page.keyboard.press("Escape");
+      await expect(composer).not.toBeFocused();
+      await page.keyboard.press("s");
+    }, () => page.keyboard.press("z"));
+    await expect(composer, "his words, as he left them").toHaveValue(WORDS);
+    expect(seen.paths("POST").filter((path) => path.endsWith("/messages") || path.endsWith("/done")), "nothing went to the session").toEqual([]);
+  } finally {
+    if (standing) await unflagged(page, PROSE);
+  }
+});
+
+// The session's own screen stands beside the Fleet's list, or over it on a phone, and both know of his flag from the press on: hera's snapshot says it
+// some seconds after the hold. She hears of the press here only once his hand stands over the toggle, so that the whole hold is before him there,
+// however slow the run.
+test("theSessionsOwnScreenKnowsTheFlagInsideItsHoldAndUnflagThereTakesItBack", async ({ fresh }, info) => {
+  test.setTimeout(FLAG_TEST_MS);
+  const phone = isPhone(info), seen = watch(fresh);
+  openForm(MENU);
+  const { page } = await pairIn(fresh, uniqueName("flaghold"));
+  // The Fleet has been read once, so that nothing of it is waited for inside the hold.
+  await openFleet(page, HOLD_S);
+  await expect(sessionRow(page, MENU)).toBeVisible();
+  await page.getByTestId("nav-stream").click();
+  const asked = question(page, MENU);
+  await expect(asked).toBeVisible({ timeout: ROW_WAIT_MS });
+  const id = (await asked.getAttribute("data-item")) ?? "";
+  let hears = (): void => undefined;
+  const heard = new Promise<void>((resolve) => {
+    hears = resolve;
+  });
+  await page.route((url) => url.pathname === flagsOf(id), async (route) => {
+    await heard;
+    await route.continue();
+  });
+  let standing = false;
+  try {
+    await flagOnRow(page, asked, phone);
+    standing = true;
+    await page.getByTestId("nav-fleet").click();
+    await expect(markOf(page, MENU)).toBeVisible();
+    await openSession(page, MENU);
+    await expect(toggle(page)).toBeVisible();
+    expect([await toggle(page).textContent(), await page.getByTestId("detail-flagged").count()], "the toggle knows, and since when is hera's to say").toEqual(["Unflag", 0]);
+    await waitedOut(page, SETTLE_MS);
+    expect(seen.responses("POST", flagsOf(id)), "hera has not heard of it yet").toEqual([]);
+    hears();
+    await expect.poll(() => seen.responses("POST", flagsOf(id)).map((answer) => answer.status), { message: "hera took the flag", timeout: WRITE_WAIT_MS }).toEqual([202]);
+    await toggle(page).click();
+    await expect(toggle(page)).toHaveText("Flag");
+    const hold = String((seen.responses("POST", flagsOf(id)).at(-1)?.json as { hold_id?: unknown } | undefined)?.hold_id);
+    await cancelled(seen, hold);
+    await expect(undo(page), "nothing is left to undo").toHaveCount(0);
+    // Past the end that the hold would have had, no flag stands, and the row is the one it was.
+    await page.waitForTimeout(HOLD_S * 1_000);
+    await expect(toggle(page)).toHaveText("Flag");
+    standing = false;
+    await toTheStream(page);
+    await expect(rowOf(page, id)).toBeVisible({ timeout: ROW_WAIT_MS });
+    await page.getByTestId("nav-fleet").click();
+    await expect(sessionRow(page, MENU)).toBeVisible();
+    await expect(page.getByTestId("session-flag")).toHaveCount(0);
+  } finally {
+    hears();
+    if (standing) await unflagged(page, MENU);
+  }
+});
+
+// He is at the computer, and answers the menu where it stands.
+test("answeredAtItsTerminalTheFlagGoesByItselfAndTheSessionsNextQuestionIsARow", async ({ fresh }, info) => {
+  test.setTimeout(FLAG_TEST_MS);
+  const phone = isPhone(info), seen = watch(fresh);
+  openForm(MENU);
+  const { page } = await pairIn(fresh, uniqueName("flagpane"));
+  await openStream(page, 0);
+  const asked = question(page, MENU);
+  await expect(asked).toBeVisible({ timeout: ROW_WAIT_MS });
+  const id = (await asked.getAttribute("data-item")) ?? "";
+  let standing = false;
+  try {
+    await flagOnRow(page, asked, phone);
+    standing = true;
+    await expect(rowOf(page, id)).toHaveCount(0);
+    await flagTaken(page, seen, id);
+    await openFleet(page);
+    await expect(markOf(page, MENU)).toBeVisible({ timeout: NEXT_READ_MS });
+    await answerMenuInThePane();
+    await expect(markOf(page, MENU), "the flag goes with no press on the page").toHaveCount(0, { timeout: NEXT_READ_MS });
+    standing = false;
+    expect(seen.paths("POST").filter((path) => path.startsWith("/v1/sessions/"))).toEqual([]);
+    openForm(MENU);
+    await toTheStream(page);
+    await expect(question(page, MENU), "what the session asks next is a row").toBeVisible({ timeout: ROW_WAIT_MS });
+    expect(await question(page, MENU).getAttribute("data-item")).not.toBe(id);
+  } finally {
+    if (standing) await unflagged(page, MENU);
+  }
+});
+
 test("hisAnswerOnTheSessionsOwnScreenTakesTheFlagOffAndItsNextQuestionIsARow", async ({ fresh }, info) => {
   test.setTimeout(FLAG_TEST_MS);
   const phone = isPhone(info), seen = watch(fresh);
@@ -316,6 +462,79 @@ test("hisAnswerOnTheSessionsOwnScreenTakesTheFlagOffAndItsNextQuestionIsARow", a
   } finally {
     if (standing) await unflagged(page, MENU);
   }
+});
+
+// Every page of `context` from now on hears a gateway that has no flag: the word that says she has it is taken out of her health, in the answers to the
+// page's syncs and in the frames of its stream, which are read by the page's own `fetch`, wrapped before the client takes it.
+async function withoutTheFlag(context: BrowserContext): Promise<void> {
+  await context.route("**/v1/sync*", async (route) => {
+    const response = await route.fetch();
+    return route.fulfill({ response, body: (await response.text()).replace(/"session_flags": ?true, ?/g, "") });
+  });
+  await context.addInitScript(() => {
+    const real = window.fetch.bind(window);
+    window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      const response = await real(input, init);
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (new URL(url, location.href).pathname !== "/v1/stream" || response.body === null || !response.ok) return response;
+      const decoder = new TextDecoder(), encoder = new TextEncoder(), without = (text: string): string => text.replace(/"session_flags": ?true, ?/g, "");
+      let rest = "";
+      const lines = new TransformStream<Uint8Array, Uint8Array>({
+        transform(chunk, out) {
+          const all = (rest + decoder.decode(chunk, { stream: true })).split("\n");
+          rest = all.pop() ?? "";
+          if (all.length > 0) out.enqueue(encoder.encode(without(all.join("\n") + "\n")));
+        },
+        flush(out) {
+          if (rest !== "") out.enqueue(encoder.encode(without(rest)));
+        },
+      });
+      return new Response(response.body.pipeThrough(lines), { status: response.status, statusText: response.statusText, headers: response.headers });
+    };
+  });
+}
+
+test("underAGatewayWithoutTheFlagItIsOfferedNowhereAndSDoesNothing", async ({ fresh }, info) => {
+  test.setTimeout(FLAG_TEST_MS);
+  const phone = isPhone(info), seen = watch(fresh);
+  openForm(MENU);
+  await withoutTheFlag(fresh);
+  const { page } = await pairIn(fresh, uniqueName("flagless"));
+  await openStream(page, 0);
+  const row = question(page, MENU), menu = page.getByTestId("row-menu"), any = page.locator('[data-action="flag"], [data-testid="item-flag"], [data-testid="menu-flag"], [data-testid="chat-flag"], [data-testid="detail-flag"]');
+  await expect(row).toBeVisible({ timeout: ROW_WAIT_MS });
+  await waitedOut(page, LIST_SETTLE_MS);
+  // The row, its end and its menu; each is there, and none has Flag.
+  expect((await actionsOf(row)).at(-1), "the row's last act").toBe("read");
+  if (phone) await row.dispatchEvent("contextmenu");
+  else {
+    await row.hover();
+    await row.getByTestId("row-more").click();
+  }
+  await expect(menu).toBeVisible();
+  await expect(any).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+  // The item's screen and its More.
+  const id = await openItem(page, MENU);
+  await waitedOut(page, SETTLE_MS);
+  await page.getByTestId("item-menu").click();
+  await expect(page.getByTestId("menu-copy")).toBeVisible();
+  await expect(any).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("menu-copy")).toHaveCount(0);
+  if (!phone) {
+    await page.keyboard.press("s");
+    await page.waitForTimeout(1_000);
+    await expect(page.getByTestId("item")).toHaveAttribute("data-item", id);
+  }
+  // The session's own screen.
+  await openFleet(page);
+  await openSession(page, MENU);
+  await expect(page.getByTestId("session-detail").getByTestId("option").first()).toBeVisible({ timeout: ACT_WAIT_MS });
+  await expect(any).toHaveCount(0);
+  await expect(page.getByTestId("session-flag")).toHaveCount(0);
+  expect(seen.paths("POST").filter((path) => path.endsWith("/flag"))).toEqual([]);
 });
 
 // In the page: where each part of every session's row of the Fleet's list stands, by the row's session and the part's name. A title's place is where it begins

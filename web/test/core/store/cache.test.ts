@@ -587,6 +587,30 @@ describe("a resync, a search by tag, and the seven days", () => {
     }
   });
 
+  // J272 (CC-249). A page of a build before the flag kept a flagged session's item without hera's stamp, and no event brings an item again: this build
+  // would show it as a row until it changed. Such a cache is known by its health, which that build kept without the word of whether hera has the flag.
+  it("theCacheOfABuildThatKnewOfNoFlagIsGivenUpAtTheNextOpenAndOnceAlone", async () => {
+    const { session_flags: _none, ...kept } = HEALTH;
+    const others = async (): Promise<string> => JSON.stringify(await Promise.all(STORES.filter((name) => name !== "cache").map((name) => requested(db.transaction(name).objectStore(name).getAll()))));
+    for (const name of STORES) {
+      const tx = db.transaction(name, "readwrite");
+      if (name !== "cache") tx.objectStore(name).put({ of: name }, "his");
+      await committed(tx);
+    }
+    const his = await others();
+    await applyPage(page([item("c17-poll")], 1043, { health: HEALTH, syncedAt: T0 }), 0);
+    await plant(db, "health", kept);
+    expect(await cache.pruneStale(T0)).toBe(true);
+    expect([await cache.read(), (await records(db)).size, await others()]).toEqual([EMPTY, 0, his]);
+    // What this build keeps says one or the other, also under a gateway that sends no such word; and a cache with no health yet says nothing of it.
+    for (const health of [HEALTH, { ...HEALTH, session_flags: true }, null]) {
+      await cache.empty();
+      await applyPage(page([item("c17-poll")], 1043, { health, syncedAt: T0 }), 0);
+      const before = await cache.read();
+      expect([await cache.pruneStale(T0), await cache.read()], JSON.stringify(health?.session_flags)).toEqual([false, before]);
+    }
+  });
+
   // What the sync engine asks before its first page (net/sync.ts: a fresh cache is resynced, and never walked from 0).
   it("theTimeASyncConfirmedTheCacheIsReadByItself", async () => {
     // None in a new store, and none from a page short of head, whatever cursor and time of its reading it keeps.

@@ -2106,7 +2106,7 @@ open decision 3; W7 takes them should one engine not be enough).
 | `aHeldPressOnAChipSendsItOnceWhileJohnWrites` | chat | the same for hera's chips, in `dev-prose`'s chat: a yes/no question of the session's brings the chips, and a poll declared after it is pinned over the composer; held so on `Yes`, the press is one message, which names the question and is typed once | desktop |
 | `aHeldPressOnSendAgainResendsWhileJohnWrites` | chat | the same for a write control of the list: held so on Send again under a message that was not sent at the menu, the press is one Send again, which hera holds at the menu still, with nothing typed | desktop |
 | `aHeldPressOnAMessagesUndoUndoesItWhileJohnWrites` | chat | the same for a message's Undo: a message sent by Cmd-Return or Ctrl-Return, the focus staying in the composer, is undone inside its 5 s hold by a press held so on its Undo: one cancelled hold, the text the composer's again, and the pane as it stood | desktop |
-| `theChatsBarsMoreOpensItsMenuAndCopyIdCopiesTheChatsId` | chat | the parity pass's Task 24, in `dev-prose`'s chat: More on the chat's bar (`chat-more`) opens the chat's menu, whose one entry is `Copy id`, in view and with the focus, and which holds no `Not a question`; a press elsewhere shuts it, and with a keyboard Escape shuts it, leaves the chat on screen and hands More the focus again; `Copy id` shuts it and hands the clipboard the chat's own id, once; nothing of it writes to hera | all four |
+| `theChatsBarsMoreOpensItsMenuAndCopyIdCopiesTheChatsId` | chat | the parity pass's Task 24, in `dev-prose`'s chat: More on the chat's bar (`chat-more`) opens the chat's menu, whose entries are `Flag` (J272) and `Copy id`, which is in view and has the focus, and which holds no `Not a question`; a press elsewhere shuts it, and with a keyboard Escape shuts it, leaves the chat on screen and hands More the focus again; `Copy id` shuts it and hands the clipboard the chat's own id, once; nothing of it writes to hera | all four |
 | `noMenuOfAChatOffersNotAQuestion` | chat | C3.3, case 46 of the reviews' list, by the parity pass's Task 31, on a device of the test's own: the menu of `dev-prose`'s chat's row in the stream, opened by the row's More, and the menu of the chat's bar's More each hold `Copy id` and no `Not a question`, the row's no action `noise`; the chat's screen draws no menu of an item's screen (`item-menu`); and nothing of it writes to hera | desktop |
 | `copyIdOnAChatsMenuSaysCopiedOnTheNotice` | chat | John's J62 (the parity pass's Task 49), in `dev-prose`'s chat, opened from its row: `Copy id` of the chat's menu hands the test's own clipboard the chat's id, the menu shuts, and the page's notice, recorded from before the press, said nothing, then `Copied` in the success tone, then nothing again; nothing of it writes to hera | all four |
 | `aPinnedMenuOfSevenAnswersItsSixthFromMoreOptions` | chat | John's J60 (the parity pass's Task 24), in `dev-menu`'s chat with its menu of seven open (`menuOf("seven")`), the question's id taken once its row of the stream reads the seven's `Which lane should the evaluation run first?` (`sevenAsked`; until hera's next tick, 5 s at the most, the row is still that of the menu of two just answered in its pane, whose id the case took once in `chromium-phone` in the whole run of 2026-11-27; `aDoubleTapOnMoreOptionsAnswersNothing` waits the same way): the pinned panel shows four options and More options, which takes its press once the panel's controls wait no more; the sheet lists all seven, and the sixth, which only the sheet lists, tapped there closes the sheet and is one answer, 202, with the key hera served for it, by the path `screen`; `dev-menu` is brought back to its own menu (`settleMenu`) | all four |
@@ -9825,11 +9825,14 @@ of my interactions with it back at home."
   that hovers and in the phone's swipe, before the menu's More, and in the
   menu; on an item's screen, at the end of the head's first line, after
   everything that line says, and in More's menu; on a chat's screen beside
-  Done for now, in the one row; by the key `S` on all three (no `F`: that is
-  the second press of `G F`, which would flag by accident once the `G` had
-  lapsed); and from the palette. One rule says where (`offersFlag` of
-  `src/core/stream/local.ts`): on an item in the stream that a session asks,
-  no conductor's and no steward's, and not flagged already.
+  Done for now, in the one row, and in the menu of its bar's More, whatever
+  stands under the composer: he begins to answer, and sees that he has to do
+  it at the computer, and the words stay in the composer; by the key `S` on
+  all three (no `F`: that is the second press of `G F`, which would flag by
+  accident once the `G` had lapsed); and from the palette. One rule says
+  where (`offersFlag` of `src/core/stream/local.ts`): on an item in the
+  stream that a session asks, no conductor's and no steward's, and not
+  flagged already.
 - **What a press does.** It is a held write as Mark read is, with the strip's
   `Flagged \u00B7 {title} \u00B7 Undo` and no confirmation (J253). Every row of
   the session leaves the list in the one drawing of the press, and the screen
@@ -9839,18 +9842,35 @@ of my interactions with it back at home."
   that its session has in the stream (`marksOf` of
   `src/core/item/answerFlow.ts`) and names the session itself
   (`FlowMarks.flagging`), so that what the session asks inside the hold is no
-  row either. Her frame of the hold's end comes before the frames of its
-  items, so the marks stand until each of them bears her stamp
-  (`#flagStands`), and for 5 s at the most (`FLAG_HEARD_MS`): in doubt a row
-  shows, since a question that stays hidden is hidden in silence.
+  row either. While the hold waits hera sends nothing of the items, and on
+  every other device they stand as they did. Her frame of the hold's end
+  comes before the frames that stamp them, so the marks stand until each of
+  them bears her stamp (`#letFlagsGo`). Where a stamp never comes, as of a
+  flag she could not write, they go once she has been heard for 5 s past that
+  frame (`FLAG_HEARD_MS`), and with a sync that reaches her head, which
+  brings every stamp she had set: in doubt a row shows, since a question that
+  stays hidden is hidden in silence. While she is slow or out of reach they
+  stand. A resync tells no hold's end, and the hold is then taken to end as
+  it falls due (`holdsMissed`).
+- **On a hidden page**, which hears hera's items, and no hold and no sync
+  ("Notifications from the loaded page", below), her stamp on each of the
+  session's items says that the hold is over, or those 5 s past its due time.
+  What the page tells its notifier and counts on its title is without the
+  flag's marks from then on, and follows her stamps (`marksPeeked`). The
+  page's own list keeps the marks until it is shown and her sync has come: it
+  holds the items as they were when the page was hidden, and the session's
+  rows would stand there again for a moment as he comes back.
 - **Where he sees it.** The mark, the flag's emoji, small: last on the name's
   line in the Fleet's rows, whatever the session's state, and at the end of
   its line in the summary under an empty Inbox; a screen reader hears
   `Flagged`. It is there from his press on: the snapshot says it up to 10 s
   later (`FleetDeps.flagged`). The session's own screen says `Flagged 14:02.
   Kept out of the Inbox until you go on with it at the computer.`, and its
-  bar has the toggle, `Unflag` or `Flag`, which is not held: the toggle takes
-  itself back.
+  bar has the toggle, `Unflag` or `Flag`, from his press on as the Fleet's
+  row has its mark (`FleetModel.isFlagged`). It is not held: the toggle takes
+  itself back. `Unflag` inside the hold of a flag he pressed elsewhere takes
+  that hold back first (`undoFlag`), whatever the strip offers to undo, since
+  hera has no flag to take off until the hold is over.
 - **Nothing moves by it.** A session's line in the Fleet keeps the mark's
   room at its end always, and the mark takes none of its own (`.fleet-flag`
   of `src/styles/side.css`): where a long name and its goal's mark fill the
@@ -9875,12 +9895,18 @@ of my interactions with it back at home."
   (C10.1), as one gone back to does. The page then offers Flag nowhere, no
   row, menu, screen, key, palette or key help, and a stamp left on an item
   hides nothing: such a gateway could not take it off.
+- **The cache of the build before the flag** holds a flagged session's items
+  without the stamp, which that build passed over, and no event brings an
+  item again that does not change: its rows would stand until each did. Such
+  a cache is known by its health, which was kept without the word of whether
+  hera has the flag (`knewNoFlag` of `src/core/store/cache.ts`). The first
+  open of a build that knows the flag gives it up, as one of seven days is,
+  and reads hera's open items anew. Nothing else that the browser keeps goes
+  with it: his unsent answers, his drafts, his settings.
 - **A row of what was** that a flag set in another window took says `Flagged`
   (`tookIt` of `src/core/stream/screen.ts`), and not that it waits no longer.
-- **Known limits.** Flag is not offered on an item that has left the stream,
-  as one opened from Read: the session's own screen has the toggle. `Unflag`
-  pressed there while the flag is still in its hold comes before the flag:
-  the button goes on saying `Unflag`, and a second press takes it off.
+- **Known limit.** Flag is not offered on an item that has left the stream,
+  as one opened from Read: the session's own screen has the toggle.
 
 Held by `test/core/app/sessionFlag.test.ts` and `test/ui/flag.test.ts`, by
 `aRowThatAFlagSetElsewhereTookSaysFlagged` of
@@ -12101,7 +12127,7 @@ notification for the row; the count alone did not follow.
   rows the Inbox would list with them: each peeked snapshot over the held
   item of its id where it is the later, by the list's own rule for a row.
   That is the number of the rows the session tells the notifier
-  (`#notifierRows` of `src/core/app/session.ts`), kept in a cell of its
+  (`#tellRows` of `src/core/app/session.ts`), kept in a cell of its
   own, `InboxSession.hiddenListed`, which is null while no peeked
   snapshot stands; the root hands `carried` that number in the place of
   `StreamView.listed` while it is not null (`listedCarried` of

@@ -16,6 +16,7 @@ import type { LocalState } from "../../src/core/stream/local";
 import { rowActions } from "../../src/core/stream/rowActions";
 import type { Item } from "../../src/core/wire/item";
 import { ChatBottom } from "../../src/ui/chat/ChatBottom";
+import { ChatRegion } from "../../src/ui/chat/ChatScreen";
 import { Context } from "../../src/ui/item/Context";
 import { ItemBar, itemMenu, menuFocus } from "../../src/ui/item/ItemBar";
 import { chatKey, itemKey, itemScreenKey } from "../../src/ui/keys";
@@ -113,10 +114,33 @@ describe("where he flags a session (J272)", () => {
     expect(withId(foot({}, { onFlag: null }).nodes, "chat-flag")).toEqual([]);
   });
 
+  // He begins to answer, and sees that he has to do it at the computer: with his words in the composer the bottom has Send, and Flag is the menu's.
+  it("andInTheChatsMenuWhateverStandsUnderTheComposer", () => {
+    const done: string[] = [];
+    const menu = (over: Partial<Parameters<typeof ChatRegion>[0]>): El[] => {
+      const nodes = expand(ChatRegion({ id: "chat:e6f7a8b9-1794060000", listed: true, positron: false, bottom: "send", writing: false, title: "archive-migrate", tag: "e6f7a8b9e6f7a8b9", onBack: nothing, onPane: nothing,
+        menuOpen: true, onMenu: nothing, onCopyId: () => void done.push("copy"), onFocused: nothing, onPressed: nothing, onReleased: nothing, ...over }));
+      return all(nodes, (el) => el.props.class === "menu")[0]!.children as El[];
+    };
+    const open = menu({ onFlag: () => void done.push("flag") });
+    // It is a menu's item as Copy id is, which keeps the focus as the menu opens: that one starts no write.
+    expect(open.map((el) => [el.props["data-testid"], textOf(el), el.props.class, el.props.role, el.props["data-focus"]]))
+      .toEqual([["chat-menu-flag", "Flag", "btn btn--row", "menuitem", undefined], ["chat-menu-copy", "Copy id", "btn btn--row", "menuitem", "true"]]);
+    for (const entry of open) press(entry);
+    expect(done).toEqual(["flag", "copy"]);
+    // It waits with the bottom's; and where the chat offers none, the menu is as it was.
+    expect(menu({ onFlag: nothing, flagBusy: "settling" })[0]!.props["data-settling"]).toBe("true");
+    for (const none of [{}, { onFlag: null }]) expect(menu(none).map((el) => el.props["data-testid"])).toEqual(["chat-menu-copy"]);
+  });
+
   it("theChatsScreenOffersItByTheOneRuleAndLeavesByIt", () => {
     const text = readText("src/ui/chat/ChatScreen.tsx");
     expect(text).toContain("offersFlag(");
     expect(text).toContain('leaveAndGoOn(model, "flag", goOn)');
+    // To the menu and to the bottom alike, the menu shut by its press.
+    expect(text.match(/onFlag=\{flags \? flagIt : null\}/g)).toHaveLength(2);
+    expect(text).toMatch(/const flagIt = \(\): void => \{\n {4}over\.shutMenu\(\);\n/);
+    expect(text).toContain('flagBusy={view?.waits === true && "settling"}');
   });
 });
 
@@ -142,7 +166,8 @@ describe("S on an item's screen and on a chat's (J272)", () => {
     expect([itemScreenKey(FLAG, { ...stands, busy: true }, itemHands(asked, true)), asked]).toEqual([true, ["input"]]);
   });
 
-  it("onAChatItIsTakenWhereEIs", () => {
+  // E is Done for now's press, where that stands. Flag is the menu's too, and S is its key with his words in the composer as without.
+  it("onAChatItIsTakenWhereverTheChatOffersItWhateverStandsUnderTheComposer", () => {
     const hands = (done: string[], offered: boolean): ChatHands => ({ send: nothing, sendAndNext: nothing, next: nothing, compose: () => false, pane: () => false, leave: nothing, undo: nothing, shut: () => false,
       sendSheet: () => false, blur: () => false, back: nothing, flag: () => {
         done.push("flag");
@@ -152,9 +177,10 @@ describe("S on an item's screen and on a chat's (J272)", () => {
       const done: string[] = [];
       return [chatKey(FLAG, { bottom, over }, hands(done, offered)), done];
     };
-    expect([at("doneForNow"), at("needsPane")]).toEqual([[true, ["flag"]], [true, ["flag"]]]);
-    expect([at("send"), at("next"), at(null), at("doneForNow", "menu")]).toEqual(Array.from({ length: 4 }, () => [false, []]));
-    expect(at("doneForNow", "none", false)).toEqual([false, ["flag"]]);
+    expect([at("doneForNow"), at("needsPane"), at("send")]).toEqual(Array.from({ length: 3 }, () => [true, ["flag"]]));
+    // Under what stands over the chat, and before the chat has its model, it is no key; nor where the chat offers none, as one that has left the stream.
+    expect([at("send", "menu"), at(null)]).toEqual([[false, []], [false, []]]);
+    expect(at("next", "none", false)).toEqual([false, ["flag"]]);
   });
 });
 
