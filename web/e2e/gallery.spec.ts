@@ -35,7 +35,7 @@ const ICONS: readonly string[] = [
   "mark", "nav-inbox", "nav-history", "nav-fleet", "nav-health", "nav-settings",
   "kind-poll", "kind-yesno", "kind-chat", "kind-notice", "kind-survey",
   "reply", "chat", "pane", "undo", "copy", "filter", "search", "more", "back", "up", "down", "disclose", "send", "close", "add", "check",
-  "clock", "offline", "update", "alarm", "sort", "inspector", "window", "key", "sidebar",
+  "clock", "offline", "update", "alarm", "sort", "inspector", "window", "key", "sidebar", "flag",
 ];
 // The side of an icon in CSS pixels, by its class; half its stroke of 1.75; and the side of its grid.
 const ICON_SIDES: Readonly<Record<string, number>> = { "icon": 20, "icon icon--tag": 16, "icon icon--nav": 24 };
@@ -279,9 +279,9 @@ test("everyIconIsDrawnInsideItsBox", async ({ page }) => {
       holder: svg.parentElement === null ? "" : getComputedStyle(svg.parentElement).color, width: rect.width, height: rect.height,
     };
   }));
-  // The 36 names are all there, each at its three sizes.
+  // The 37 names are all there, each at its three sizes.
   expect([...new Set(drawn.map((icon) => icon.name))]).toEqual(ICONS);
-  expect(ICONS).toHaveLength(36);
+  expect(ICONS).toHaveLength(37);
   expect(drawn.map((icon) => icon.name + " " + icon.classes)).toEqual(ICONS.flatMap((name) => [name + " icon icon--tag", name + " icon", name + " icon icon--nav"]));
   for (const icon of drawn) {
     const which = icon.name + " (" + icon.classes + ")";

@@ -10,10 +10,12 @@ import pytest
 
 from agent_inbox.executors import conductor
 from agent_inbox.executors.discussion import app_event, stored_message, turn_key
-from agent_inbox.store import get_item, txn
+from agent_inbox.lifecycle import close
+from agent_inbox.store import get_item, put_item, txn
 from agent_inbox.withdrawal import send_in_flight
 from tests import test_own_goal_resume as own
 from tests import test_warden_answer as held
+from tests.helpers import run
 from tests.test_engine_register import PROSE_PAGE, PROSE_SESSION, ProseFleet, johns_answer_sent, open_ids
 from tests.test_piasks import SID
 from tests.test_suggested import said_pi
@@ -46,6 +48,75 @@ def test_a_command_leaves_the_turn_his_and_holds_nothing_back(tmp_path, words):
         chat = get_item(ctx.db, CHAT)
         assert (chat["stream"], chat["ask"], turn(ctx)) == ("rest", "Which store shall the index use?", "john")
         assert states(ctx)[-1] == "sent" and not send_in_flight(ctx.db, SID)  # polled still, and waited for by none
+
+
+HOUR = conductor.NO_REPLY_S + 10
+NO_REPLY = ("held_no_reply", "Held: no reply yet; check the session")
+
+
+@pytest.mark.parametrize("words", ["/goal-pause", "  /compact now"])
+def test_a_commands_hour_ends_in_silence(tmp_path, words):
+    """CC-255: no reply was to come, so none is said to be missing. Its chat stands as it did, and it is polled no
+    more."""
+    ctx, _ = submitted(tmp_path, words)
+    tick(ctx, 5)
+    stood = get_item(ctx.db, CHAT)
+    assert own.line(ctx) == ("sent", "Sent; no reply matched yet")
+    tick(ctx, HOUR)
+    assert states(ctx)[-1] == "replied" and own.line(ctx) == ("replied", None)
+    assert get_item(ctx.db, CHAT) == stood
+    polled = ctx.db.execute("SELECT baseline FROM conductor_sends ORDER BY rowid DESC LIMIT 1").fetchone()["baseline"]
+    assert "late" not in json.loads(polled)
+
+
+def test_a_commands_end_brings_back_no_chat_and_sets_no_turn(tmp_path):
+    """Both are for a reply that was waited for. The turn here is another's, a discussion's of the same chat, say."""
+    ctx, _ = submitted(tmp_path, "/goal-pause")
+    tick(ctx, 5)
+    chat = close(get_item(ctx.db, CHAT), "resolved_elsewhere", "moved_on", ctx.clock.now(), ctx.cfg.tz)
+    put_item(ctx.db, {**chat, "chat": {**chat["chat"], "turn": "agent"}}, ctx.clock.now(), ctx.tag_key)
+    ctx.clock.t += HOUR
+    run(conductor.match_replies(ctx, ctx.clock.now()))
+    left = get_item(ctx.db, CHAT)
+    assert states(ctx)[-1] == "replied" and own.line(ctx) == ("replied", None)
+    assert (left["state"], left["stream"], left["reason"]["code"], left["chat"]["turn"]) == (
+        "resolved_elsewhere", None, "moved_on", "agent")
+
+
+def test_a_chat_put_away_with_a_command_waits_no_longer_than_its_hour(tmp_path):
+    ctx, _ = submitted(tmp_path, "/goal-pause")
+    chat = close(get_item(ctx.db, CHAT), "done_for_now", "done_for_now", ctx.clock.now(), ctx.cfg.tz)
+    put_item(ctx.db, {**chat, "chat": {**chat["chat"], "parked": True}}, ctx.clock.now(), ctx.tag_key)
+    tick(ctx, 5)
+    assert get_item(ctx.db, CHAT)["chat"]["parked"] is True
+    tick(ctx, HOUR)
+    chat = get_item(ctx.db, CHAT)
+    assert (chat["state"], chat["stream"], chat["chat"]["parked"]) == ("done_for_now", None, False)
+
+
+@pytest.mark.parametrize("words, shown", [("/etc/hosts has an old line: which one?", "at once"),
+                                          ("/etc/hosts has an old line: which one?", "at the last read"),
+                                          ("The scratch store.", "at once"), ("The scratch store.", "never")])
+def test_a_message_that_has_no_reply_in_its_hour_is_held_as_before(tmp_path, words, shown):
+    ctx, deck = submitted(tmp_path, words, writes=[held.typed(words)] if shown == "at once" else [])
+    tick(ctx, 5)
+    if shown == "at the last read":
+        deck.entries.append(held.typed(words))
+        deck.save()
+    tick(ctx, HOUR)
+    assert states(ctx)[-1] == "held" and own.line(ctx) == NO_REPLY and turn(ctx) == "john"
+
+
+@pytest.mark.parametrize("read, ends", [(True, ("replied", None)), (False, NO_REPLY)])
+def test_a_command_whose_host_went_away_ends_by_what_its_record_had_shown(tmp_path, read, ends):
+    """Not read since the send, whether the line went as a message is not known, and a reply may stand there."""
+    ctx, _ = submitted(tmp_path, "/review the index")
+    if read:
+        tick(ctx, 5)
+    ctx.catalog.listed = {}
+    ctx.clock.t += HOUR
+    run(conductor.match_replies(ctx, ctx.clock.now()))
+    assert states(ctx)[-1] == ("replied" if read else "held") and own.line(ctx) == ends
 
 
 def test_his_words_after_a_command_answer_the_question_that_stands(tmp_path):
