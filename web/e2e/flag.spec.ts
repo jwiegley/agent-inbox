@@ -340,7 +340,8 @@ test("aChatThatHoldsHisWordsIsFlaggedFromItsMenuAndByItsKeyAndTheWordsStayThere"
 });
 
 // The session's own screen stands beside the Fleet's list, or over it on a phone, and both know of his flag from the press on: hera's snapshot says it
-// some seconds after the hold.
+// some seconds after the hold. She hears of the press here only once his hand stands over the toggle, so that the whole hold is before him there,
+// however slow the run.
 test("theSessionsOwnScreenKnowsTheFlagInsideItsHoldAndUnflagThereTakesItBack", async ({ fresh }, info) => {
   test.setTimeout(FLAG_TEST_MS);
   const phone = isPhone(info), seen = watch(fresh);
@@ -353,10 +354,17 @@ test("theSessionsOwnScreenKnowsTheFlagInsideItsHoldAndUnflagThereTakesItBack", a
   const asked = question(page, MENU);
   await expect(asked).toBeVisible({ timeout: ROW_WAIT_MS });
   const id = (await asked.getAttribute("data-item")) ?? "";
+  let hears = (): void => undefined;
+  const heard = new Promise<void>((resolve) => {
+    hears = resolve;
+  });
+  await page.route((url) => url.pathname === flagsOf(id), async (route) => {
+    await heard;
+    await route.continue();
+  });
   let standing = false;
   try {
     await flagOnRow(page, asked, phone);
-    const at = Date.now();
     standing = true;
     await page.getByTestId("nav-fleet").click();
     await expect(markOf(page, MENU)).toBeVisible();
@@ -364,8 +372,9 @@ test("theSessionsOwnScreenKnowsTheFlagInsideItsHoldAndUnflagThereTakesItBack", a
     await expect(toggle(page)).toBeVisible();
     expect([await toggle(page).textContent(), await page.getByTestId("detail-flagged").count()], "the toggle knows, and since when is hera's to say").toEqual(["Unflag", 0]);
     await waitedOut(page, SETTLE_MS);
-    const inside = Date.now() - at;
-    expect(inside, "the press is inside the hold").toBeLessThan(HOLD_S * 1_000 - 500);
+    expect(seen.responses("POST", flagsOf(id)), "hera has not heard of it yet").toEqual([]);
+    hears();
+    await expect.poll(() => seen.responses("POST", flagsOf(id)).map((answer) => answer.status), { message: "hera took the flag", timeout: WRITE_WAIT_MS }).toEqual([202]);
     await toggle(page).click();
     await expect(toggle(page)).toHaveText("Flag");
     const hold = String((seen.responses("POST", flagsOf(id)).at(-1)?.json as { hold_id?: unknown } | undefined)?.hold_id);
@@ -381,6 +390,7 @@ test("theSessionsOwnScreenKnowsTheFlagInsideItsHoldAndUnflagThereTakesItBack", a
     await expect(sessionRow(page, MENU)).toBeVisible();
     await expect(page.getByTestId("session-flag")).toHaveCount(0);
   } finally {
+    hears();
     if (standing) await unflagged(page, MENU);
   }
 });
