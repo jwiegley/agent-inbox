@@ -57,6 +57,9 @@ export interface LocalState {
   // now (J198; `InboxSession.quickSay`), by the session's id: such a chat is
   // no row of the Inbox while the press's calls are out (model.ts, `arrange`).
   quiet: ReadonlySet<string>;
+  // The sessions a flag of his is on its way to (J272; the flow's `flagging`): nothing such a session asks or says is a row, what comes of it
+  // meanwhile among it. Left out while there is none.
+  flagging?: ReadonlySet<string>;
 }
 
 // A device with no marks of its own. A state made from it by a spread shares

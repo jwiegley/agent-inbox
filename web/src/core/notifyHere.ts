@@ -50,6 +50,9 @@
 //   hera's refusal of his write gave back, one that comes back as he looks
 //   away from his press. The time is short on purpose: a session that asks
 //   again after his Reply is the same item, a row again, and raises;
+// - it is no row that he had met before he flagged its session (J272,
+//   CC-249), and that comes back as the flag goes: he knew of it then, and
+//   what came under the flag is news to him;
 // - he is looking at no page of the Inbox in this browser (below).
 //
 // When it raises. A row that comes while hera is heard, by an event of the
@@ -382,6 +385,10 @@ export class HereNotifier {
   // on its way, a microtask on.
   readonly #closedWell = new Map<string, string>();
   #takingAway = false;
+  // The ids of the items that have been rows since the page was loaded and were not seen to close; and those of them that a flag on their session
+  // took (J272), whose coming back as the flag goes is no news.
+  readonly #met = new Set<string>();
+  readonly #setAside = new Set<string>();
 
   constructor(deps: HereDeps) {
     this.#deps = deps;
@@ -519,6 +526,9 @@ export class HereNotifier {
     for (const id of this.#acting) if (!out.has(id)) this.#own.set(id, now);
     for (const id of out) this.#own.set(id, now);
     this.#acting = out;
+    // What he had met before a flag took it, and is a row again: the flag has gone, and it is no news.
+    const known = new Set(rows.flatMap((item) => (this.#setAside.delete(item.id) ? [item.id] : [])));
+    for (const item of rows) this.#met.add(item.id);
 
     const was = this.#rows;
     const next = new Map<string, Row>();
@@ -546,7 +556,7 @@ export class HereNotifier {
     // The first rows are what the page found at its load, and raise nothing.
     if (was === null) return;
 
-    const came = rows.filter((item) => !was.has(item.id) && !this.#own.has(item.id)).map((item) => item.id);
+    const came = rows.filter((item) => !was.has(item.id) && !this.#own.has(item.id) && !known.has(item.id)).map((item) => item.id);
     if (came.length === 0) return;
     if (!this.#live) {
       // A catch-up's rows wait for the round's end; a round that raises nothing gathers none.
@@ -596,8 +606,15 @@ export class HereNotifier {
   // brought (`peek`). An item that closed well (`closedWell`) has its card taken away, whoever raised it, as the head of this file
   // has it: once hera is heard, and while she is heard once the change that brought it is whole. A later snapshot of the item that
   // is no such close keeps its card, as the snapshot of an item that came back.
+  //
+  // So has an item of a session he has flagged (J272), though it waits still: nothing of that session notifies him until the flag goes.
   seen(item: Item): void {
-    if (closedWell(item)) this.#closedWell.set(item.id, item.tag);
+    const flagged = item.asker.flagged === true;
+    if (item.stream === null && CLOSES.has(item.state)) {
+      this.#met.delete(item.id);
+      this.#setAside.delete(item.id);
+    } else if (flagged && this.#met.has(item.id)) this.#setAside.add(item.id);
+    if (flagged || closedWell(item)) this.#closedWell.set(item.id, item.tag);
     else this.#closedWell.delete(item.id);
     if (this.#live) this.#takeAwaySoon();
   }

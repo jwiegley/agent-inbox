@@ -381,6 +381,11 @@ const constants: [string, string][] = [
   // permission, and the title of the notification of a Positron item, which is a push card's (sw/push.ts). The words are this client's.
   ["notificationsBlocked", "Notifications are blocked for this site in the browser's settings"],
   ["notificationTitle", "Agent inbox"],
+  // John's J272 of 2026-12-23 (CC-249): the flag on a session that needs him at the computer. The words are this client's, the mark his own.
+  ["flagAction", "Flag"],
+  ["unflagAction", "Unflag"],
+  ["flagMark", "\u{1F6A9}"],
+  ["flaggedWord", "Flagged"],
 ];
 
 describe("the lines this client composes", () => {
@@ -599,6 +604,8 @@ describe("the lines this client composes", () => {
     expect([L.youInThePane("git status"), L.youInThePane(null)]).toEqual(["You, at the terminal: git status", "You, at the terminal"]);
     expect(L.anotherSessionSentAMessage).toBe("Another session sent a message");
     expect(L.confirmControl("pause ingest-steward: it stops nudging and offering")).toBe("Confirm: pause ingest-steward: it stops nudging and offering.");
+    expect(L.flagged("archive-migrate")).toBe("Flagged \u00B7 archive-migrate \u00B7 Undo");
+    expect(L.flaggedSays("14:02")).toBe("Flagged 14:02. Kept out of the Inbox until you go on with it at the computer.");
     expect([L.messageTo("archive-migrate"), L.doneForNow("archive-migrate")]).toEqual(["Message to archive-migrate \u00B7 Undo", "Done for now \u00B7 archive-migrate \u00B7 Undo"]);
     expect([L.afterOtherInput, L.message, L.showMore, L.sendAgain, L.openInNewWindow]).toEqual(["after other input", "Message", "Show more", "Send again", "Open in New Window"]);
     expect(L.textTooLong).toBe("Too long: at most 4000 characters.");
@@ -624,6 +631,9 @@ describe("the lines this client composes", () => {
     // A row's control says the goal's mark after its word, and nothing of it where the row has none.
     expect(L.fleetRowSpoken("Working", "tron", "hera", "turn running", null, "1 minute ago", [], L.goalMarkWord("blocked"))).toBe("Working, Goal blocked, tron, on hera, turn running, 1 minute ago");
     expect(L.fleetRowSpoken("Working", "tron", "hera", "turn running", null, "1 minute ago", [])).toBe("Working, tron, on hera, turn running, 1 minute ago");
+    // And of a session he has flagged (J272): the mark is a picture, so its word is said, after the status and the goal.
+    expect(L.fleetRowSpoken("Working", "tron", "hera", "turn running", null, "1 minute ago", [], L.goalMarkWord("blocked"), true)).toBe("Working, Goal blocked, Flagged, tron, on hera, turn running, 1 minute ago");
+    expect(L.fleetRowSpoken("Working", "tron", "hera", "turn running", null, "1 minute ago", [], null, true)).toBe("Working, Flagged, tron, on hera, turn running, 1 minute ago");
   });
 
   it("the fleet's header, sections and rows", () => {

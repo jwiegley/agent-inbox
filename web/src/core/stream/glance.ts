@@ -147,6 +147,8 @@ export interface GlanceLine {
   goal: string;
   // Its session is at work now, by the status hera serves, whatever its goal says: Resume all leaves such a one (side/quickSays.ts).
   working: boolean;
+  // He has flagged its session as his to deal with at the computer (J272): the line bears the mark, whatever its colour and its word, and Resume all leaves it.
+  flagged: boolean;
 }
 
 // The colours in the order the lines stand: what most wants a look first.
@@ -173,7 +175,7 @@ export function glance(rows: readonly FleetRow[], tools: ReadonlyMap<string, str
   const lines = rows.filter((row) => row.roleMark === null).map((row): GlanceLine => ({
     id: row.id, colour: glanceColour(row), title: row.title, word: glanceWord(row), host: row.host, old: row.grey,
     acts: row.grey ? [] : glanceActs(row, tools.get(row.id) ?? null, why), goal: row.goal === null ? "" : row.goal.state + " " + (row.goal.since ?? ""),
-    working: row.status === "working",
+    working: row.status === "working", flagged: row.flagged,
   }));
   lines.sort((a, b) => ORDER.indexOf(a.colour) - ORDER.indexOf(b.colour) || a.title.localeCompare(b.title) || a.id.localeCompare(b.id));
   return { lines, counts: ORDER.map((colour) => ({ colour, n: lines.filter((line) => line.colour === colour).length })) };

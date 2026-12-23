@@ -176,7 +176,7 @@ import { digestDocument, digestOf, formDigestDocument, sameServedDigest, servedD
 import * as L from "../lines";
 import { GatewayError } from "../net/client";
 import type { GatewayClient } from "../net/client";
-import { answer as answerCall, answerBody, cancelHold, chatDone, drop as dropCall, formAnswerBody, heldChat as heldChatCall, heldChatBody, markRead, markReadBatch,
+import { answer as answerCall, answerBody, cancelHold, chatDone, drop as dropCall, flagItem, formAnswerBody, heldChat as heldChatCall, heldChatBody, markRead, markReadBatch,
   more as moreCall, openChat as openChatCall, postMessage, readItem, redeliver as redeliverCall, reply as replyCall, replyBody, typeDigest,
   undoDecision } from "../net/endpoints";
 import type { AnswerParts, AnswerPath, Endpoint, FormParts } from "../net/endpoints";
@@ -254,8 +254,8 @@ export type OpenedChat = { type: "opened"; chatId: string } | { type: "refused";
 export type Redelivery = { type: "done"; itemId: string; state: string } | { type: "refused"; line: string };
 
 // A held write other than an answer (S6.6, C3.3, C3.4). `readBatch`, `done`,
-// `digest`, `unread` and `undoDecision` name what they act on; the others
-// act on the item `write` is given.
+// `digest`, `unread`, `undoDecision` and `flag` name what they act on; the
+// others act on the item `write` is given.
 // - read: Mark read.
 // - noise: Not a question, which marks the item read as noise.
 // - more: a steward question's More.
@@ -281,9 +281,16 @@ export type Redelivery = { type: "done"; itemId: string; state: string } | { typ
 //   session. It names the steward and the decision, and the item whose
 //   answer led to the decision, which the strip names until hera's 202 does;
 //   it carries nothing of a version shown.
+// - flag: the flag on the session that asks the item (J272, CC-249), which
+//   is then John's to deal with at the computer. It names the item he
+//   pressed it on, a question, a notice or a chat, so that its line can be
+//   worded again for the item withheld at a purge; it carries no digest.
+//   From the press nothing of that session is a row: it marks every item of
+//   the session in the stream (`FlowDeps.ofSession`), and names the session
+//   itself (`FlowMarks.flagging`), for what the session asks meanwhile.
 export type WriteOp = { type: "read" } | { type: "noise" } | { type: "more" } | { type: "drop" } | { type: "readBatch"; ids: string[] }
   | { type: "done"; chat: Item } | { type: "digest"; steward: string; sessionId: string | null } | { type: "unread"; item: Item }
-  | { type: "undoDecision"; itemId: string; steward: string; decision: string };
+  | { type: "undoDecision"; itemId: string; steward: string; decision: string } | { type: "flag"; item: Item };
 
 // What an open chat's composer is handed (`chatOpened`): a text of John's
 // that comes back to it, the line that goes under it, null for none, and the
@@ -329,7 +336,9 @@ export interface FlowMarks { sending: ReadonlySet<string>; queued: ReadonlySet<s
   returned: ReadonlySet<string>;
   // The forms that say all their questions and are answered a step at a time all the same, for the rest of the session: hera refused the one
   // write of their answers as a body she cannot read (`answerForm`). Left out while there is none.
-  stepwise?: ReadonlySet<string> }
+  stepwise?: ReadonlySet<string>;
+  // The sessions a flag of his is on its way to (J272), by their ids, from his press to hera's word that the flag stands. Left out while there is none.
+  flagging?: ReadonlySet<string> }
 
 // What the flow is given. `holdMs` and `offline` are read at every tap;
 // `arriving` is asked before a tap is taken, and gives what the tap waits
@@ -362,14 +371,17 @@ export interface FlowMarks { sending: ReadonlySet<string>; queued: ReadonlySet<s
 // `now`, a hold's `due_at` and a sync's `server_time`, is read through it
 // (`#heras`), so that a device whose clock is off hera's times its Undo and
 // its strip by her hold all the same. Left out, her times are taken as the
-// device's own, as they were before the page measured.
+// device's own, as they were before the page measured. `ofSession` gives the
+// items in the stream that a session asks, as the device holds them, which a
+// flag on it takes out of the list with the one he pressed it on (J272);
+// left out, that one alone.
 export interface FlowDeps { client: Pick<GatewayClient, "call">; outbox: Outbox; drafts: DraftStore; locks: LockPort; holdMs: () => number;
   offline: () => boolean; arriving?: () => Promise<void> | null; now: () => number; onDevice?: (herasMs: number) => number; timeZone: string;
   // The page's sleep, by which an answer's second try is bounded and a door's 429 is waited out (`again`); without it neither is timed, and no 429 is waited.
   sleep?: (ms: number) => Promise<void>;
   deviceId: string | null; newId?: () => string;
   onUndo?: (answerId: string | null, target: string) => void; onItemChanged?: (itemId: string) => void; onFault?: (error: unknown) => void;
-  heldAsPositron?: (chatId: string) => Promise<boolean>; channel?: ChannelPort }
+  heldAsPositron?: (chatId: string) => Promise<boolean>; channel?: ChannelPort; ofSession?: (sessionId: string) => readonly Item[] }
 
 // The receipt states an answer settles in (C1.2): every state after `sending`.
 // Since J90 they include `retrying` and `undelivered` (C8.21): an answer that
@@ -416,6 +428,12 @@ const TOO_MANY_REQUESTS = 429;
 // for a sync: C11.7's `Offline`, in its bare form, since the flow is told
 // whether hera is heard (`offline`) and not when it last was.
 const OFFLINE_LINE = L.offline(null);
+
+// How long after hera's hold of a flag ended applied her word of the session's
+// items is waited for (`#flagStands`): her frames of them follow that one at
+// once. Past it the session's rows stand as she serves them: a question that
+// stays hidden is hidden in silence.
+export const FLAG_HEARD_MS = 5_000;
 
 // The statuses with which hera refuses an entry of the outbox for itself, its
 // item or its body, and for good: the entry leaves the outbox, where the
@@ -713,6 +731,10 @@ class TrackedWrite {
   // by what the flow has learned of it since, which words its line once
   // Positron text is purged. Null for any other write.
   message: { onCancel: (() => void) | null; positron: boolean } | null = null;
+  // For a flag, the session it flags (J272); null for any other write. And when its hold ended applied, by the device's clock: the write is over then,
+  // with nothing to undo, and its items stay on their way until hera's word of them has come (`#flagStands`). Null before.
+  session: string | null = null;
+  appliedAtMs: number | null = null;
 
   // An answer unless `op` says otherwise.
   constructor(marks: readonly string[], answerId: string | null, key: string | null, target: string, op: string = "answer") {
@@ -870,13 +892,16 @@ type WriteTap = { type: "done"; result: FlowResult }
   | { type: "begun"; write: TrackedWrite; covered: JsonValue | null; call: (digest: string | null) => Endpoint<HoldAccepted> };
 
 // The items that the write `op` on `item` marks from its tap (`writeTap`):
-// the notices of a batch, the chat left, the item marked read or dropped;
-// none for any other, which marks none.
-function marksOf(op: WriteOp, item: Item | null): string[] {
+// the notices of a batch, the chat left, the item marked read or dropped,
+// and of a flag the item he pressed it on and then every other that its
+// session has in the stream, as `ofSession` gives them; none for any other,
+// which marks none.
+function marksOf(op: WriteOp, item: Item | null, ofSession: FlowDeps["ofSession"]): string[] {
   switch (op.type) {
     case "readBatch": return [...op.ids];
     case "done": return [op.chat.id];
     case "read": case "noise": case "drop": return item === null ? [] : [item.id];
+    case "flag": return [...new Set([op.item.id, ...(op.item.asker.session_id === null ? [] : ofSession?.(op.item.asker.session_id) ?? []).map((one) => one.id)])];
     default: return [];
   }
 }
@@ -926,7 +951,7 @@ const NO_IDS: ReadonlySet<string> = new Set();
 function sameMarks(a: FlowMarks, b: FlowMarks): boolean {
   return sameSet(a.sending, b.sending) && sameSet(a.queued, b.queued) && sameMap(a.sendingLines, b.sendingLines)
     && sameMap(a.reviewLines, b.reviewLines) && a.notSent === b.notSent && sameSet(a.returned, b.returned)
-    && sameSet(a.stepwise ?? NO_IDS, b.stepwise ?? NO_IDS);
+    && sameSet(a.stepwise ?? NO_IDS, b.stepwise ?? NO_IDS) && sameSet(a.flagging ?? NO_IDS, b.flagging ?? NO_IDS);
 }
 
 function sameDraft(a: SheetDraft | undefined, b: SheetDraft | undefined): boolean {
@@ -2097,7 +2122,7 @@ export class AnswerFlow {
   async write(op: WriteOp, shown: Shown<Item> | null): Promise<FlowResult> {
     const item = shown?.item ?? null;
     let tap = this.#changing(() => this.#writeTap(op, item, true));
-    if (tap.type === "waits") tap = await this.#arrived(tap.until, marksOf(op, item), L.sending(null), () => this.#writeTap(op, item, false));
+    if (tap.type === "waits") tap = await this.#arrived(tap.until, marksOf(op, item, this.#deps.ofSession), L.sending(null), () => this.#writeTap(op, item, false));
     if (tap.type === "done") return tap.result;
     const { write, covered, call } = tap;
     const target = write.target;
@@ -2297,6 +2322,9 @@ export class AnswerFlow {
   // its item's id from then on (C1.6). The feed holds the items of
   // `itemsToWatch` for that too.
   //
+  // A flag whose hold ended applied lets go of its items once hera's word of
+  // them all has come (`#flagStands`).
+  //
   // An answer to a steward's question that settled on `sent` settles a
   // second time when its receipt moves on: the strip shows that receipt's
   // text for 2 s, unless a newer write's Undo strip is live.
@@ -2307,6 +2335,7 @@ export class AnswerFlow {
   itemsChanged(items: readonly Item[], serverTime: string | null): void {
     const serverMs = this.#heras(serverTime);
     this.#changing(() => {
+      for (const write of [...this.#onTheirWay]) if (write.appliedAtMs !== null && this.#flagStands(write, items)) this.#stopSending(write);
       for (const item of items) {
         for (const write of [...this.#writes])
           if (write.holdUnknown && write.byReceipt && write.marks.includes(item.id)) this.#learn(write, item, serverMs);
@@ -2480,6 +2509,7 @@ export class AnswerFlow {
         else this.#clearStrip();
       }
       this.#dropUnheld(nowMs);
+      for (const write of [...this.#onTheirWay]) if (write.appliedAtMs !== null && nowMs >= write.appliedAtMs + FLAG_HEARD_MS) this.#stopSending(write);
     });
   }
 
@@ -3420,7 +3450,9 @@ export class AnswerFlow {
     const strip = write.byReceipt && this.#stripOwner === write ? this.#shown : null, withheld = this.#shownWithheld;
     this.#forget(write);
     if (strip !== null) this.#keepLine(write, strip, withheld);
-    if (!write.byReceipt) this.#stopSending(write);
+    // A flag's items stay on their way until her word of them has come: the frame of the hold comes before theirs (`#flagStands`).
+    if (write.session !== null) write.appliedAtMs = this.#deps.now();
+    else if (!write.byReceipt) this.#stopSending(write);
     if (write.message !== null && write.holdId !== null) this.#appliedMessageHolds.add(write.holdId);
   }
 
@@ -4103,9 +4135,10 @@ export class AnswerFlow {
     }
     // What the strip names before hera's 202 names the write's `target`:
     // the item, a batch's first notice, the chat, the steward, the item
-    // marked unread, or the item whose answer led to the decision undone.
+    // marked unread or flagged, or the item whose answer led to the decision
+    // undone.
     const target = op.type === "readBatch" ? op.ids[0] ?? "" : op.type === "done" ? op.chat.id : op.type === "digest" ? op.steward
-      : op.type === "unread" ? op.item.id : op.type === "undoDecision" ? op.itemId : item?.id ?? "";
+      : op.type === "unread" || op.type === "flag" ? op.item.id : op.type === "undoDecision" ? op.itemId : item?.id ?? "";
     const until = wait ? this.#arriving() : null;
     if (until !== null) return { type: "waits", until };
     if (this.#deps.offline()) return done(this.#refuse(OFFLINE_LINE, target));
@@ -4123,6 +4156,15 @@ export class AnswerFlow {
       write.withheldLine = withheldLineOf(chat, line);
       this.#begin(write, line(chat));
       return { type: "begun", write, covered: null, call: () => chatDone(chat.id, holdMs) };
+    }
+    if (op.type === "flag") {
+      // Given at the press: hera flags the session from then, whenever the hold falls due (C8.31).
+      const flagged = op.item, line = (of: Item): string => L.flagged(stripTitle(of)), givenAt = formatWireTime(this.#deps.now());
+      const write = new TrackedWrite(marksOf(op, null, this.#deps.ofSession), null, null, flagged.id, "flag");
+      write.session = flagged.asker.session_id;
+      write.withheldLine = withheldLineOf(flagged, line);
+      this.#begin(write, line(flagged));
+      return { type: "begun", write, covered: null, call: () => flagItem(flagged.id, givenAt, holdMs) };
     }
     if (op.type === "digest") {
       // hera's hold of a Digest names the chat of the steward's session
@@ -4236,6 +4278,15 @@ export class AnswerFlow {
   // Whether `write` is still tracked: neither settled nor taken back.
   #isTracked(write: TrackedWrite): boolean {
     return this.#writes.includes(write);
+  }
+
+  // Whether hera's word has come of the items of the session that `write` flags, its hold having ended applied (J272): the item he pressed it on,
+  // which she held for the write, is held no longer, and each that the session has in the stream bears her stamp. `items` is the feed of
+  // `itemsChanged`, that item's snapshot among them. Her frames come one by one, and until the last of them a row of the session would stand again
+  // for a moment, at the list's end, and may be told as news.
+  #flagStands(write: TrackedWrite, items: readonly Item[]): boolean {
+    if (items.find((item) => item.id === write.marks[0])?.state === "held") return false;
+    return (this.#deps.ofSession?.(write.session ?? "") ?? []).every((item) => item.asker.flagged === true);
   }
 
   // `write` is no longer on its way: its item leaves `sending` unless another write on its way marks it.
@@ -4516,8 +4567,9 @@ export class AnswerFlow {
   // device's at the tap, then the 202's `receipt.text`, without the Undo
   // its strip's button stands for.
   #marksNow(): FlowMarks {
-    const sending = new Set<string>(), sendingLines = new Map<string, string>();
+    const sending = new Set<string>(), sendingLines = new Map<string, string>(), flagging = new Set<string>();
     for (const write of this.#onTheirWay) {
+      if (write.session !== null) flagging.add(write.session);
       for (const itemId of write.marks) {
         sending.add(itemId);
         if (!sendingLines.has(itemId)) sendingLines.set(itemId, write.byReceipt ? write.progress ?? L.sending(write.key) : withoutUndo(write.line));
@@ -4537,7 +4589,7 @@ export class AnswerFlow {
       if (line !== null) reviewLines.set(entry.target, line);
     }
     return { sending, queued, sendingLines, reviewLines, notSent: this.#waiting.review.length, returned: new Set(this.#returned),
-      ...(this.#stepwise.size === 0 ? {} : { stepwise: new Set(this.#stepwise) }) };
+      ...(this.#stepwise.size === 0 ? {} : { stepwise: new Set(this.#stepwise) }), ...(flagging.size === 0 ? {} : { flagging }) };
   }
 
   // The line of an answer that waits for John's review, `Answer 1, given 14:02 offline`; null for an entry without its key or its time.
