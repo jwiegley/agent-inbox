@@ -409,7 +409,7 @@ test("Pi broker: Escape lets the box of his words go and keeps them, a second Es
     const box = page.getByTestId("direct-text"), field = box.getByLabel(/Your answer/);
     await expect(field).toBeFocused();
     const words = "Gamma, kept through Escape";
-    await field.fill(words);
+    await field.fill(words + " ");
     // Escape: the box goes, the bar comes back, and he is still on the item; nothing was sent.
     await page.keyboard.press("Escape");
     await expect(box).toHaveCount(0);
@@ -426,9 +426,9 @@ test("Pi broker: Escape lets the box of his words go and keeps them, a second Es
     await expect(item).toHaveAttribute("data-item", id, { timeout: ROW_WAIT_MS });
     await waitedOut(page, LIST_SETTLE_MS);
     await press(page.getByTestId("custom-response"), phone);
-    await expect(field, "his words were kept").toHaveValue(words);
+    await expect(field, "his words were kept, as he typed them").toHaveValue(words + " ");
     await field.focus();
-    // The send key sends them.
+    // The send key sends them, trimmed.
     await page.keyboard.press("ControlOrMeta+Enter");
     await expect.poll(() => answersTaken(seen), { timeout: WRITE_WAIT_MS }).toEqual([202]);
     await expect.poll(() => fixture("result"), { timeout: RESULT_WAIT_MS, intervals: [2000] }).toContain(words);
