@@ -101,6 +101,18 @@ def test_a_claude_reply_more_than_its_tail_after_the_prompt_is_read(tmp_path):
     assert reply["text"] == "All quiet."
 
 
+def test_a_line_that_claude_code_holds_queued_waits_for_the_turns_end_however_much_the_turn_says(tmp_path):
+    ctx, session, record = pi_ctx(tmp_path, tool="claude")           # (a Pi session takes one sooner: CC-235)
+    sending(ctx, record)
+    assert run(send(ctx, session, "Status?", chat_id=CHAT, op="message"))["state"] == "sent"
+    assert run(match_replies(ctx, NOW + 5)) == 0
+    work = [asst(said_block(f"I will look at {n}."), f"msg_{n}", stop="tool_use") for n in range(3, 6)]
+    record(*work)
+    assert run(match_replies(ctx, NOW + 10)) == 0 and rows(ctx)[0]["state"] == "sent"
+    record(*work, prompt("Status?"), asst(said_block("All quiet."), "msg_6", stop="end_turn"))
+    assert run(match_replies(ctx, NOW + 15)) == 1 and rows(ctx)[0]["state"] == "replied"
+
+
 def test_each_poll_reads_only_what_was_written_since_the_last_and_no_more_than_its_bound(tmp_path, monkeypatch):
     ctx, session, record = pi_ctx(tmp_path)
     sending(ctx, record, asked())

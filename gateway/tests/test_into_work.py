@@ -758,16 +758,49 @@ def test_the_same_words_sent_twice_are_each_their_own_prompts(tmp_path, texts, a
     assert work.agent() == (["Going on."] if apart or read else []) + ["All of it is done."]
 
 
-def test_the_first_ones_prompt_that_comes_while_the_second_of_the_same_words_is_sent_is_the_first_ones(tmp_path):
-    work = queued(tmp_path, ASKED, status="waiting", text="Go on.")
+@pytest.mark.parametrize("far", [False, True])                       # and a host that gives no more of its record then
+def test_the_first_ones_prompt_that_comes_while_the_second_of_the_same_words_is_sent_is_the_first_ones(tmp_path, far):
+    work = queued(tmp_path, ASKED, status="waiting", text="Go on.", far=far)
     looks = work.pane.did.count("look")                              # the record's end is read, and then the pane
-    work.pane.before = lambda name: work.pane.did.count("look") == looks + 1 and len(work.entries) == 1 and work.gain(
-        user("Go on."), calls(call("c1")))
-    assert work.john("Go on.") == ("sent", QUEUED)
+
+    def comes(name):
+        if work.pane.did.count("look") == looks + 1 and len(work.entries) == 1:
+            work.gain(user("Go on."), calls(call("c1")))
+            work.unread = ("on",)
+    work.pane.before = comes
+    assert work.john("Go on.")[1].startswith(QUEUED)
+    work.unread = ()
     work.gain(ran("c1"), says("One is done."), user("Go on."), says("Both are done."))
-    for _ in range(3):
-        work.tick()
+    for _ in range(4):
+        work.tick(31)
     assert work.his("Go on.") == [("replied", None)] * 2 and work.agent() == ["One is done.", "Both are done."]
+
+
+def test_the_same_words_again_and_again_are_each_their_own_prompts(tmp_path):
+    work = queued(tmp_path, text="Go on.")
+    work.gain(ran("c1"), user("Go on."), calls(call("c2")))
+    work.tick()                                                      # the first is taken, and the turn says no word yet
+    for _ in range(3):
+        assert work.john("Go on.")[1] == QUEUED
+    for n in (3, 4, 5):
+        work.gain(ran(f"c{n - 1}"), user("Go on."), goes_on(f"That was step {n}.", f"c{n}"))
+    work.tick()
+    assert work.his("Go on.") == [("replied", None)] * 4 and work.agent() == [f"That was step {n}." for n in (3, 4, 5)]
+
+
+def test_words_that_pi_gave_back_are_ahead_of_none_at_rest(tmp_path):
+    """Escape, and he cleared the editor there: he sends them again before the first ones are held."""
+    work = queued(tmp_path)
+    work.gain(ran("c1", text="Command aborted"), ABORTED)
+    work.pane.working = False
+    work.ctx.catalog.listed[SID] = dataclasses.replace(work.session, status="waiting")
+    typing(work.ctx, work.record, UNVERIFIED, *work.entries, user(WORDS))
+    work.ctx.run_text = work.pane.local
+    assert work.john() == ("sent", TAKEN)
+    work.entries.append(user(WORDS))
+    work.gain(says("Both pages are in order."))
+    work.tick()
+    assert work.his() == [("replied", None)] * 2
 
 
 def test_a_message_that_is_on_its_way_still_is_a_later_one(tmp_path, monkeypatch):
@@ -885,6 +918,7 @@ def test_a_host_that_is_away_costs_no_command_and_says_nothing_of_his_words(tmp_
     for _ in range(65):
         work.tick(61)
     assert work.reads == before and work.said() == ("sent", TAKEN)
+    assert conductor._poll_due(work.ctx, {**dict(work.row()), "baseline": '{"own_way": true}'})  # (not so any other)
     work.away = False
     work.gain(ran("c2"), says("Both pages are in order."))
     work.tick(30)

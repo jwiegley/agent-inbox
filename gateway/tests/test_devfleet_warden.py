@@ -203,7 +203,7 @@ def test_a_hold_with_no_dialog_is_read_from_the_record_alone_and_answered_by_wha
     assert isinstance(read.asked, WardenHeld) and read.asked.said == wardenpanes.ASKS
     assert [(one.tool, one.command, one.reasons) for one in read.asked.calls] == [
         ("bash", "git clean -fd", wardenpanes.WHY)]
-    no = wardenhold.decline_text(read.asked)
+    no = wardenhold.decline_text(read.asked) + "\nLeave the file where it is."  # a line feed enters nothing
     subprocess.run(["tmux", "send-keys", "-t", row_of(cfg)["tmux_session"], "-l", "--", no],
                    env={**os.environ, **development_env(cfg)}, check=True, timeout=10)
     keys(cfg, "Enter")

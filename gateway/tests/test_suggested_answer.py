@@ -641,6 +641,18 @@ def test_a_reply_that_the_record_shows_only_later_is_uncertain_and_its_goal_resu
     assert deck.sent == [VENDOR_REPLY, RESUME] and kept(ctx) == []
 
 
+def test_a_reply_that_the_record_never_shows_resumes_nothing_once_he_wrote_something_else(tmp_path):
+    ctx, deck, item = made(tmp_path, VENDOR)
+    deck.on_send = lambda text: None
+    answer(ctx, item, "1")
+    tick(ctx, 5)
+    assert len(kept(ctx)) == 1                                       # the message asks still
+    deck.entries += [held.typed("Leave it."), said_pi("All right.")]
+    deck.save()
+    tick(ctx, 5)
+    assert deck.sent == [VENDOR_REPLY] and kept(ctx) == []
+
+
 # The goal's resume that is never taken, and one that waits too long.
 
 def test_a_goal_resume_that_is_never_taken_goes_three_times_and_is_then_said_once(tmp_path):

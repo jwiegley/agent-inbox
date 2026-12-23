@@ -701,10 +701,9 @@ async def _own_way(ctx: Context, send_id: str, attempt: _Send, text: str, flight
             return _settle(ctx, send_id, attempt, "refused", "working" if works else "menu", ctx.clock.now())
     if into and (terminal is None or _FROM not in stood):
         return _settle(ctx, send_id, attempt, "refused", "working", ctx.clock.now())
-    if into:
-        stood = await _behind_the_same(ctx, current, text, stood)
     baseline = {_OWN_WAY: True, "identity": {"thread": current.claude_session_id},
-                "state": stood, **_OWN_WRITE_MARK[own_write]}
+                "state": {**stood, **(_behind_the_same(ctx.db, current.id, text) if into else {})},
+                **_OWN_WRITE_MARK[own_write]}
     refused = _baselined(ctx, send_id, attempt, baseline, wanted, own_way=True)
     if refused is not None:
         return _settle(ctx, send_id, attempt, "refused", refused, ctx.clock.now())
@@ -818,19 +817,17 @@ async def _into_editor(ctx: Context, terminal: "Terminal", text: str, flight: _F
     return ("sent", _QUEUED) if working else ("uncertain", None)
 
 
-async def _behind_the_same(ctx: Context, session: Session, text: str, stood: dict) -> dict:
-    """`stood`, the state of a send of `text` into a Pi session, told of the same words of John's that Pi holds queued
-    from before: their prompts come first. How many is read here, since one may have been taken since its last poll."""
-    for one in ctx.db.execute("SELECT prompt, baseline FROM conductor_sends WHERE session_id = ? AND state = 'sent' "
-                              "ORDER BY rowid", (session.id,)).fetchall():
-        before = _state_of(one)
-        if _waits(before) and same_words(one["prompt"], text, "pi"):
-            ahead, got = Reply.of(before.get(_REPLY)), await forward.read(ctx, session, before[_FROM])
-            if got is not None:
-                ahead.feed(got.lines, "pi", one["prompt"])
-                stood = {**stood, _FROM: forward.place(got),
-                         _REPLY: {**Reply().kept(), "behind": ahead.behind + (not ahead.asked)}}
-    return stood
+def _behind_the_same(db: sqlite3.Connection, session_id: str, text: str) -> dict:
+    """Where the prompt of `text`, sent into a Pi session's work, is looked for while the same words of his wait there
+    from before: from the place to which the record was read for the last of those, behind their own prompts."""
+    behind = {}
+    for one in db.execute("SELECT prompt, baseline FROM conductor_sends WHERE session_id = ? AND state = 'sent' "
+                          "ORDER BY rowid", (session_id,)):
+        state = _state_of(one)
+        if _waits(state) and same_words(one["prompt"], text, "pi"):
+            ahead = Reply.of(state.get(_REPLY)).behind + 1
+            behind = {_FROM: state[_FROM], _REPLY: {**Reply().kept(), "behind": ahead}}
+    return behind
 
 
 def _idle_on(screen: list[str] | None) -> bool | None:

@@ -85,9 +85,13 @@ def test_a_command_that_is_lost_goes_again_and_the_event_after_the_second_ends_i
     assert deck.sent == [RESUME] * 2
 
 
-def test_three_lost_tries_are_said_once_on_his_message_and_a_restart_between_loses_nothing(tmp_path):
-    ctx, deck, _ = made(tmp_path, BLOCKED, taken=False)
+@pytest.mark.parametrize("works", [False, True])                     # and so are those of one pressed in a turn
+def test_three_lost_tries_are_said_once_on_his_message_and_a_restart_between_loses_nothing(tmp_path, works):
+    ctx, deck, _ = made(tmp_path, BLOCKED, taken=False, session=RUNS if works else PI)
     says(ctx, park=True)
+    if works:
+        ends(ctx)
+        tick(ctx, 5)
     tick(ctx, 31)
     poll.restarted(ctx, tmp_path / "pi")  # a new reader and a new engine: the entry is the store's
     tick(ctx, 31)
@@ -215,6 +219,7 @@ def adds(tmp_path, own, words=LETTER):
         poll.answer(ctx, item, "1")
     sent, pane = deck.sent[:], PiEditor(held.PANE, working=True)
     ctx.run_text = pane.local
+    ctx.clock.t += 5
     says(ctx, words)
     assert pane.entered == [words] and deck.sent == sent and [one["after"] for one in kept(ctx)] == [words]
     ctx.run_text = PiEditor(held.PANE).local

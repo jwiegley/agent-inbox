@@ -460,7 +460,7 @@ class _Last:
         message = entry.get("message") if entry is not None and entry.get("type") == "message" else None
         if entry is None:
             self.said = self.said_id = self.ended = self.stopped = None
-            self.aborted = self.holding = False
+            self.aborted = False
         elif isinstance(message, dict) and message.get("role") in ("user", "assistant", "toolResult"):
             end = message.get("stopReason") if message.get("role") == "assistant" else None
             at = zoned_seconds(entry.get("timestamp")) or 0.0  # no time: long ago

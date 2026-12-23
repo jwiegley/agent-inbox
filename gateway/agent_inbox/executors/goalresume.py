@@ -136,7 +136,7 @@ def shown(ctx: Context, item_id: str, session: Session, after: str, now: float) 
 def follow(db, session_id: str, words: str, now: float) -> None:
     """The session's entry waits from now on for the turn of `words`, which he added while it waited for another."""
     for entry in _kept(db):
-        if entry["session"] == session_id and "after" in entry:
+        if entry["session"] == session_id:
             _changed(db, entry, after=words, seen=None, at=now, queued=True)
 
 
