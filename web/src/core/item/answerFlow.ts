@@ -992,7 +992,8 @@ function questionNamed(refusal: Refusal): number | null {
 }
 
 // A line that says an answer did not go, which waits for the strip: what it reads of the names it is given, and the answer's item and names.
-// `shut` is set, and only then present, for hera's line of a walk that stopped, whose item is closed (`showStopped`): the strip's line has no control.
+// `shut` is set, and only then present, for a line with nothing to open, as hera's of a walk that stopped, whose item is closed (`showStopped`): the
+// strip's line has no control.
 interface NotSent { target: string; named: Named; compose: (said: string, title: string) => string; shut?: true }
 
 export class AnswerFlow {
@@ -1894,6 +1895,20 @@ export class AnswerFlow {
       this.#owed.push({ target: chat.id, named: namedAs(L.chatMessage, chat), compose: (said, title) => L.answerNotSent(said, title, why) });
       this.#showOwed();
     });
+  }
+
+  // What one press sends several sessions, Resume all's Resume (John's J266
+  // of 2026-12-22), did not go to one, as `why` says, or to several for that
+  // one reason. It is said as a message that did not go is
+  // (`messageNotSent`), but with no control: no chat of his was opened for
+  // it, and the goal stands in the Fleet with its Resume. `said` names what
+  // was sent, and `to` whom: the session's title, or how many they are,
+  // under the id by which a later word of the same takes the line's place.
+  // A Positron session's title reads withheld once Positron text is purged.
+  pressNotSent(said: string, to: { id: string; title: string; positron: boolean }, why: string): void {
+    if (this.#closed) return;
+    const named: Named = { said, title: to.title, withheld: to.positron ? { said, title: L.positronItem } : null };
+    this.#changing(() => this.#showStopped(to.id, (sent, title) => L.answerNotSent(sent, title, why), named));
   }
 
   // A screen has the chat `chatId` open: `takeBack` is its composer, which
@@ -4315,7 +4330,8 @@ export class AnswerFlow {
   // And so what is said of any answer that went nowhere and whose item
   // closed with it, where a newer write's Undo has the strip
   // (`showItsClose`; CC-236): it comes well after its answer, and `compose`
-  // says it after what `named` the answer.
+  // says it after what `named` the answer. And of a press of Resume all that
+  // did not go to a session, which has no item (`pressNotSent`).
   #showStopped(target: string, compose: NotSent["compose"], named: Named = { said: "", title: "", withheld: null }): void {
     this.#letGoNotSent(target);
     this.#owed.push({ target, named, shut: true, compose });

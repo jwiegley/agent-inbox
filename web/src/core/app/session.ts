@@ -219,6 +219,7 @@ import { FleetModel } from "../side/fleetModel";
 import { PaneModel } from "../side/pane";
 import { PaneLease } from "../side/paneLease";
 import { PaneScreenModel } from "../side/paneScreen";
+import { QuickSays } from "../side/quickSays";
 import { ReviewModel } from "../side/review";
 import type { FleetShown } from "../side/shown";
 import type { Cache, CacheSnapshot } from "../store/cache";
@@ -232,7 +233,9 @@ import type { TimingRecord } from "../store/timing";
 import { DealtCounts } from "../stream/dealt";
 import { unheardLine } from "../stream/freshness";
 import { fullSwipeEnabled } from "../stream/fullSwipe";
-import { NO_MARKS } from "../stream/local";
+import { glanceOfFleet } from "../stream/glance";
+import type { GlanceLine } from "../stream/glance";
+import { NO_MARKS, sectionOf } from "../stream/local";
 import type { LocalState } from "../stream/local";
 import { StreamModel } from "../stream/model";
 import type { ChatMessage } from "../wire/events";
@@ -515,6 +518,9 @@ export class InboxSession {
   // The fleet of this pairing (S10): memory only, read while the page may
   // show Positron text, and emptied first at every purge.
   readonly fleet: FleetModel;
+  // What came of each line he sent a session at one press, by a link of the
+  // fleet's summary or by Resume all (J198, J266): memory only.
+  readonly says: QuickSays;
   // The read history of this pairing (S5.4): memory only, handed what leaves
   // the stream at each change, and emptied at every purge.
   readonly history: HistoryModel;
@@ -694,6 +700,16 @@ export class InboxSession {
       // While the page may show Positron text, so never once the session is closed.
       mayRead: () => this.#mayHoldText(),
       onFault: this.#fault,
+    });
+    this.says = new QuickSays({
+      say: (sessionId, text, asCommand) => this.quickSay(sessionId, text, asCommand),
+      lost: () => this.offlineLine(),
+      // On the strip, by the goal's title, or by how many they are where one reason stopped several.
+      notSent: ([first, ...more], why) => {
+        if (first !== undefined) this.flow.pressNotSent(L.resume, more.length > 0 ? { id: first.id, title: L.goals(1 + more.length), positron: false }
+          : { id: first.id, title: first.title, positron: this.fleet.session(first.id)?.positron === true }, why);
+      },
+      now: this.#now,
     });
     this.history = new HistoryModel({
       // With the signal of a search's ask, which the model aborts once John has typed past it.
@@ -1286,6 +1302,35 @@ export class InboxSession {
     } finally {
       this.#quieten(sessionId, -1);
     }
+  }
+
+  // The sessions that wait for an answer of his, by id: those of the Inbox's
+  // open questions, whatever their kind, a poll, a form, a held call or a
+  // goal draft, and whether or not the list has a row of one, as it has none
+  // of a question that its terminal alone takes; and those of the questions
+  // whose answer of his is on its way still. A chat's row and a notice are
+  // none. It is made at each asking and only then, by what draws or presses
+  // Resume all: no drawing of the Inbox's list asks for it.
+  get asking(): ReadonlySet<string> {
+    const answered = [...this.flow.marks.get().sending].flatMap((id) => this.stored(id) ?? []);
+    return new Set([...this.#inStream.values(), ...answered].flatMap((item) => (sectionOf(item) === "questions" ? item.asker.session_id ?? [] : [])));
+  }
+
+  // The lines of the fleet's summary that Resume all takes now (John's J266
+  // of 2026-12-22: "One press resumes every blocked or paused goal, on all
+  // hosts, except those with a question waiting for you."): each that has a
+  // Resume of its own which takes a press, but those of the sessions above
+  // (side/quickSays.ts). None while no snapshot of the fleet is held.
+  resumable(): GlanceLine[] {
+    const nowMs = this.#now(), fleet = glanceOfFleet(this.fleet, nowMs, this.#timeZone);
+    return fleet === null ? [] : this.says.resumable(fleet.lines, this.asking, nowMs);
+  }
+
+  // Resume all, pressed where no line of the summary says what came of it,
+  // in the Fleet's head or from the command palette: what it came to is said
+  // in the Fleet's head, and on the strip where one did not go.
+  resumeAll(): void {
+    this.says.resumeAll(this.resumable());
   }
 
   // One press more of the fleet's summary writes into the chat of the session

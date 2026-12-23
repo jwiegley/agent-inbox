@@ -1171,6 +1171,29 @@ describe("The flow's part in a chat: the plan's own cases", () => {
     expect(flow.takeTextsBack(CHAT)).toEqual([{ text: "Noted, go on.", id: A }, { text: "Close it out", id: B }]);
   });
 
+  // J266, CC-239. A Resume of the Fleet's one press for all that did not go is said as a message that did not go is, by the goal's title and why; it leads
+  // nowhere, since no chat of it is open; and a Positron session's title goes with the purge. One line a session, or for several that one reason stopped.
+  it("aResumeThatDidNotGoIsSaidByItsGoalAsAMessageIsAndLeadsNowhere", async () => {
+    flow.track(held(H, TALK), sample(TALK), () => undefined);
+    flow.pressNotSent("Resume", { id: "s-1", title: "atlas", positron: false }, "A question is open in the session: answer it first.");
+    flow.pressNotSent("Resume", { id: "s-2", title: "ares evals", positron: true }, "Chat with this session at its terminal for now.");
+    flow.pressNotSent("Resume", { id: "s-1", title: "atlas", positron: false }, "Not sent: hera refused it.");
+    // Behind a live Undo, and one line a session: the last word of it.
+    expect(flow.strip.get()).toMatchObject({ text: TO_WORKER, undoable: true });
+    f.on("DELETE", holdOf(H), cancelled(H, "message", TALK));
+    expect(await flow.undo()).toEqual({ type: "undone" });
+    expect(flow.strip.get()).toMatchObject({ text: "Not sent \u00B7 Resume \u00B7 ares evals \u00B7 Chat with this session at its terminal for now.", tone: "danger", untilMs: null, shut: true });
+    flow.withholdPositronTitles();
+    expect(flow.strip.get()?.text).toBe("Not sent \u00B7 Resume \u00B7 Positron item \u00B7 Chat with this session at its terminal for now.");
+    // His next act has the next of them, as of any such line.
+    await clock.advance(1_000);
+    flow.acted(clock.now());
+    expect(flow.strip.get()).toMatchObject({ text: "Not sent \u00B7 Resume \u00B7 atlas \u00B7 hera refused it.", shut: true });
+    await clock.advance(1_000);
+    flow.acted(clock.now());
+    expect(flow.strip.get()).toBeNull();
+  });
+
   // A flow whose pairing has ended keeps, writes and sends nothing of a chat.
   it("aClosedFlowKeepsAndWritesNothingOfAChat", async () => {
     await queue(tapOf(handover));
@@ -1186,6 +1209,7 @@ describe("The flow's part in a chat: the plan's own cases", () => {
     await flow.putTextBack("Not kept.", OTHER, null, true);
     await flow.putTextBack("Not handed over.", CHAT, null, true);
     flow.messageNotSent(item("chat-handover"), "Chat closed: open it again.", { text: "Nor this.", id: A });
+    flow.pressNotSent("Resume", { id: "s-1", title: "atlas", positron: false }, "Chat with this session at its terminal for now.");
     expect(flow.strip.get()).toBeNull();
     await clock.advance(600_000);
     await flow.moveExpiredMessages(clock.now());

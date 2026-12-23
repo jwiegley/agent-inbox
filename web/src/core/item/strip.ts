@@ -41,12 +41,14 @@ export interface Strip {
   opens?: string;
   // And when that line came into the strip, by the page's clock.
   sinceMs?: number;
-  // Only on such a line, and only where hera closed the item of that answer
-  // in the same step as she refused it: a walk of a task list's review that
-  // stopped (CC-176; goalReview.ts). The line stands as every such line
-  // does, until his next act, and has no control: nothing is to be answered
-  // on its item, and her line, which says what he is to do, is two lines of
-  // a phone's strip whole and is cut beside a control.
+  // Only on such a line, and only where there is nothing to open: where hera
+  // closed the item of that answer in the same step as she refused it, a walk
+  // of a task list's review that stopped (CC-176; goalReview.ts), or where
+  // the line is of a goal's Resume, which no item asked for (CC-239). The
+  // line stands as every such line does, until his next act, and has no
+  // control: nothing is to be answered on its item, and her line, which says
+  // what he is to do, is two lines of a phone's strip whole and is cut beside
+  // a control.
   shut?: true;
 }
 

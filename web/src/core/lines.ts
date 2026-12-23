@@ -863,6 +863,23 @@ export function answerRefused(said: string, title: string, line: string): string
   return said + " \u00B7 " + title + " \u00B7 " + line;
 }
 
+// The link of a stopped goal's line in the fleet's summary (J198), and what the strip names its press by where it did not go.
+export const resume = "Resume";
+// J266, CC-239. One press that sends Resume to every goal that stands stopped: its button in the head of the fleet's summary and in the Fleet's head;
+// its whole name, to a screen reader and in the command palette; and what the Fleet's head says of the press, while it is on its way and once hera has
+// answered each. Those that did not go are said on the strip (`answerNotSent`), by the goal's title or, where one reason stopped several, by how many.
+export const resumeAll = "Resume all";
+export const resumeAllGoals = "Resume all goals";
+export function goals(n: number): string {
+  return String(n) + (n === 1 ? " goal" : " goals");
+}
+export function resumingGoals(n: number): string {
+  return "Resuming " + goals(n) + "\u2026";
+}
+export function resumeSentTo(sent: number, of: number): string {
+  return "Resume sent to " + (sent === of ? "" : String(sent) + " of ") + goals(of);
+}
+
 // Own (CC-236). What a chat's message is named by where the strip says that it did not go, in the place of an answer's option (`answerNotSent`).
 export const chatMessage = "message";
 

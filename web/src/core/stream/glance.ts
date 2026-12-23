@@ -23,6 +23,7 @@
 // where it is outside the three: a role this build does not know has its
 // line, as it has its row in the Fleet.
 import * as L from "../lines";
+import type { FleetModel } from "../side/fleetModel";
 import { decidingGoal, goalTone } from "../side/goal";
 import type { FleetRow } from "../side/rows";
 import type { Settings } from "../store/settings";
@@ -113,7 +114,7 @@ export function glanceActs(row: Pick<FleetRow, "status" | "goal">, tool: string 
   const reading = decidingGoal(row);
   if (reading !== "paused" && reading !== "blocked") return [];
   return [
-    { kind: "resume", text: GOAL_RESUME, asCommand: true, label: "Resume", says: "Resume the goal" },
+    { kind: "resume", text: GOAL_RESUME, asCommand: true, label: L.resume, says: "Resume the goal" },
     { kind: "why", text: why, asCommand: false, label: "Why", says: "Ask why it is " + reading },
   ];
 }
@@ -142,6 +143,8 @@ export interface GlanceLine {
   old: boolean;
   // The line's links, Resume and Why, and what each sends its session; none for a line that has no link.
   acts: readonly GlanceAct[];
+  // Its goal's state and since when that stands, as one text, by which a press knows a goal that has moved since (side/quickSays.ts); empty for none.
+  goal: string;
 }
 
 // The colours in the order the lines stand: what most wants a look first.
@@ -167,10 +170,17 @@ export interface Glance {
 export function glance(rows: readonly FleetRow[], tools: ReadonlyMap<string, string | null> = new Map(), why: string = WHY_TEXT): Glance {
   const lines = rows.filter((row) => row.roleMark === null).map((row): GlanceLine => ({
     id: row.id, colour: glanceColour(row), title: row.title, word: glanceWord(row), host: row.host, old: row.grey,
-    acts: row.grey ? [] : glanceActs(row, tools.get(row.id) ?? null, why),
+    acts: row.grey ? [] : glanceActs(row, tools.get(row.id) ?? null, why), goal: row.goal === null ? "" : row.goal.state + " " + (row.goal.since ?? ""),
   }));
   lines.sort((a, b) => ORDER.indexOf(a.colour) - ORDER.indexOf(b.colour) || a.title.localeCompare(b.title) || a.id.localeCompare(b.id));
   return { lines, counts: ORDER.map((colour) => ({ colour, n: lines.filter((line) => line.colour === colour).length })) };
+}
+
+// The glance of `fleet` as it stands at `nowMs` by the page's clock, a row of each session its snapshot lists; null with no snapshot.
+export function glanceOfFleet(fleet: Pick<FleetModel, "state" | "fleetRow">, nowMs: number, timeZone: string, why: string = WHY_TEXT): Glance | null {
+  const snapshot = fleet.state.get().snapshot;
+  return snapshot === null ? null
+    : glance(snapshot.sessions.flatMap((one) => fleet.fleetRow(one, nowMs, timeZone) ?? []), new Map(snapshot.sessions.map((one) => [one.id, one.tool])), why);
 }
 
 // What each colour is called in the summary's head.
