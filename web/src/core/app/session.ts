@@ -1273,8 +1273,11 @@ export class InboxSession {
   // (J272; C8.31). It is not held, since the toggle itself takes it back.
   // Once hera has taken it the fleet is read again, so that the screen says
   // what she has; her refusal, and a call that got no answer, is said on the
-  // page's passing line, and the toggle stands as she last said.
+  // page's passing line, and the toggle stands as she last said. A flag of his
+  // that is in its hold still is taken back first: she has none to take off
+  // until then, and would set it as the hold falls due.
   async setFlag(sessionId: string, on: boolean): Promise<void> {
+    if (!on) await this.flow.undoFlag(sessionId);
     const reply = await this.flow.call(() => flagSession(sessionId, on));
     switch (reply.type) {
       case "accepted":

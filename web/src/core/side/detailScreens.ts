@@ -95,7 +95,7 @@ export function shownConductor(fleet: FleetModel, name: string): Conductor | nul
 export function detailRow(fleet: FleetModel, id: string, nowMs: number, timeZone: string): FleetRow | null {
   const session = shownSession(fleet, id), clock = fleet.clock(nowMs);
   if (session === null || clock === null) return null;
-  return sessionRow({ session, host: fleet.host(session.host), read: null, readAt: null, clock, timeZone });
+  return sessionRow({ session, host: fleet.host(session.host), read: null, readAt: null, clock, timeZone, flagged: fleet.isFlagged(id) });
 }
 
 // What a session's detail shows under Doing (S10.6).

@@ -12,6 +12,7 @@
 // drawing between them.
 import { describe, expect, it } from "vitest";
 import { ItemCopies } from "../../../src/core/item/copies";
+import { detailRow } from "../../../src/core/side/detailScreens";
 import { streamScreen } from "../../../src/core/stream/screen";
 import { StableStream } from "../../../src/core/stream/stable";
 import type { Item } from "../../../src/core/wire/item";
@@ -23,7 +24,7 @@ import { T0 } from "../../support/keys";
 import { FakeBrowser } from "../../support/notifyFakes";
 import { item } from "../../support/pages";
 import { A_WRITE_ID } from "../../support/scriptedFetch";
-import { accepted, bench, bodiesTo, cancelled, change, CONNECTION, COUNTS, deletes, frame, gate, H, HEALTH, hold, holdOf, live, MENU, page, POLL, refuses, sample, sending, STREAM } from "../../support/session";
+import { accepted, bench, bodiesTo, cancelled, change, CONNECTION, COUNTS, deletes, frame, gate, H, H2, HEALTH, hold, holdOf, live, MENU, page, POLL, refuses, sample, sending, STREAM } from "../../support/session";
 import type { Bench } from "../../support/session";
 
 const ARES = "0a1b2c3d-1794000000", CHAT = "chat:" + ARES, LATE = "qna:00000000a7e5";
@@ -406,6 +407,44 @@ describe("the toggle on the session's own screen (J272)", () => {
       expect(bodiesTo(b.f, TOGGLE).at(-1), String(on)).toEqual({ flagged: on, write_id: A_WRITE_ID });
       expect([fleet.reads() - before, row(), b.session.flow.strip.get(), b.session.line.get()], String(on)).toEqual([1, [on, line], null, null]);
     }
+  });
+
+  // He flags a session from its chat; the chat is `asks`, and hera holds the flag.
+  async function flaggedFromItsChat(): Promise<{ b: Bench; fleet: { flagged: string | null; reads: () => number }; asks: Item; row: () => unknown[] }> {
+    const b = await following(), fleet = fleetOf(b), asks = { ...chat(1_200), id: "chat:" + IDS.andoria, asker: { ...chat().asker, session_id: IDS.andoria } };
+    await b.session.fleet.show({ type: "session", id: IDS.andoria });
+    await b.session.changed(frame(asks));
+    b.f.on("POST", "/v1/items/" + asks.id + "/flag", accepted(H, "flag", asks.id));
+    await flag(b, asks);
+    return { b, fleet, asks, row: () => {
+      const drawn = detailRow(b.session.fleet, IDS.andoria, b.clock.now(), "UTC")!;
+      return [drawn.flagged, drawn.flaggedLine];
+    } };
+  }
+
+  // The Fleet's row bears the mark from his press on; the session's own screen offered `Flag` beside it for ten seconds more, and a press there set a
+  // second flag, which the strip's Undo did not take back.
+  it("theSessionsOwnScreenKnowsAFlagFromHisPressOn", async () => {
+    const { b, row } = await flaggedFromItsChat();
+    expect([b.session.fleet.fleetRow(b.session.fleet.session(IDS.andoria)!, b.clock.now(), "UTC")!.flagged, row()]).toEqual([true, [true, null]]);
+  });
+
+  // hera has no flag to take off until the hold ends, and would set it then.
+  it("unflagInsideTheHoldTakesThatFlagBackAndNoOtherWrite", async () => {
+    const { b, asks, row } = await flaggedFromItsChat();
+    // He has marked another session's item read since: the strip offers that one's Undo.
+    b.f.on("POST", "/v1/items/" + MENU + "/read", accepted(H2, "read", MENU));
+    await b.session.flow.write({ type: "read" }, new ItemCopies().show(sample(MENU)));
+    const strip = b.session.flow.strip.get();
+    b.f.on("DELETE", holdOf(H), cancelled(H, "flag", asks.id));
+    b.f.on("POST", TOGGLE, { status: 200, json: { session_id: IDS.andoria, flagged_at: null } });
+    await b.session.setFlag(IDS.andoria, false);
+    expect([deletes(b.f), bodiesTo(b.f, TOGGLE)]).toEqual([[holdOf(H)], [{ flagged: false, write_id: A_WRITE_ID }]]);
+    expect([row(), sending(b), b.session.stream.rows.map((one) => one.id).includes(asks.id)]).toEqual([[false, null], [MENU], true]);
+    expect([strip?.target, b.session.flow.strip.get()]).toEqual([MENU, strip]);
+    // Past its hold there is none to take back: the call alone goes.
+    await b.session.setFlag(IDS.andoria, false);
+    expect([deletes(b.f).length, bodiesTo(b.f, TOGGLE).length]).toEqual([1, 2]);
   });
 
   it("whatHeraRefusesAndACallWithNoAnswerIsSaidAndTheRowStandsAsSheHasIt", async () => {

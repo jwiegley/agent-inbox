@@ -2284,6 +2284,18 @@ export class AnswerFlow {
     return outcome;
   }
 
+  // Takes back his flag on the session `sessionId` that its hold keeps still (J272), whatever write the strip offers to undo: what `Unflag` on the
+  // session's own screen does first (`InboxSession.setFlag`). Nothing where there is none, as once the hold is over.
+  async undoFlag(sessionId: string): Promise<void> {
+    const nowMs = this.#deps.now(), write = this.#writes.find((one) => one.session === sessionId && !one.undoRequested && one.inWindow(nowMs));
+    if (this.#closed || write === undefined) return;
+    write.undoRequested = true;
+    this.#changing(() => {
+      if (this.#stripOwner === write) this.#clearStrip();
+    });
+    await this.#cancel(write);
+  }
+
   // What a sync shows of the flow's answers. The feed is the snapshot of
   // every item in `sending` and of `itemsToWatch` after each change, changed
   // or not, in the stream or out of it. `serverTime` is hera's `server_time`
