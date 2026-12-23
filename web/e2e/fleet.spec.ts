@@ -784,7 +784,9 @@ test("theDashboardMeetsSectionEightsRulesForControlsAndGrey", async ({ page }) =
   for (let presses = 0; presses <= stops; presses += 1) {
     await page.keyboard.press("Tab");
     const focused = await page.evaluate(focusedRow);
-    if (!focused.inList) break;
+    // The last row is the document's last stop. The press after it leaves the document, but for Firefox as Playwright drives it, where it leaves the focus on that
+    // row (CC-209; support/parity.ts, tabStops): the round is over either way.
+    if (!focused.inList || (focused.session !== null && focused.session === reached.at(-1))) break;
     if (focused.session === null) continue;
     reached.push(focused.session);
     expect(focused.name, "the accessible name of the control of the row of " + focused.session).toContain(focused.words ?? "");
