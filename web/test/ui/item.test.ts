@@ -2358,9 +2358,9 @@ describe("a question of Pi's question bridge", () => {
     const text = readText("src/ui/item/ItemScreen.tsx");
     expect(text).toContain("disarm: () => current?.shutOpened() === true || current?.disarm() === true,");
     expect(text).toContain('      if (opened === "custom") {\n        if (holds !== false) return false;\n        void current?.sendCustom(trimmed);');
-    expect(text).toContain("  void signalOf(session.forms.entries).value;\n  const entered = current?.entered() ?? null, words = entered?.[0]?.text ?? \"\", trimmed = words.trim();");
+    expect(text).toContain("  void signalOf(session.forms.entries).value;\n  const entered = current?.entered() ?? null, words = entered?.[0]?.text ?? \"\", trimmed = wordsSent(words);");
     expect(text).toContain("<DirectText text={words} limit={custom.textLimit}\n          valid={fitsDirect(custom, [{ text: trimmed }])}");
-    expect(text).toContain("onInput={(typed) => current?.enter([{ text: typed }])} onSend={() => void current?.sendCustom(trimmed)}\n"
+    expect(text).toContain("onInput={(typed) => current?.enter([{ text: typed }])} onSend={(clicks) => void current?.sendCustom(trimmed, clicks)}\n"
       + "          onCancel={wordsAlone === null ? () => void current?.cancelOpened() : undefined}\n");
     expect(text).toContain("answers={entered} onAnswers={(answers) => current?.enter(answers)}");
     expect(text).not.toMatch(/customText|customWords/);

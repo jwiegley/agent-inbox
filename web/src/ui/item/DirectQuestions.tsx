@@ -54,20 +54,22 @@ export function DirectContext({ direct, ask, step = false }: { direct: Direct; a
 // allows a skip, `Skip this question` (`onSkip`, given its click's count),
 // pressed where he skipped it and has come back to it (`skipped`). The field
 // takes his words while the screen's controls only wait their settle time,
-// as when such a question has just come: typing sends nothing. A function of
-// its props that calls no hook.
-export function DirectText({ text, limit, valid, busy, risk, step = false, skipped = false, onInput, onSend, onCancel, onSkip }: {
-  text: string; limit: number; valid: boolean; busy: Busy; risk: string; step?: boolean; skipped?: boolean;
-  onInput: (text: string) => void; onSend: () => void; onCancel?: () => void; onSkip?: (clicks: number) => void;
+// as when such a question has just come: typing sends nothing. Where he has
+// checked boxes of a question of several, his words go with them, and the
+// field is called so (`beside`). `onSend` is given its click's count, a
+// key's 0. A function of its props that calls no hook.
+export function DirectText({ text, limit, valid, busy, risk, step = false, skipped = false, beside = false, onInput, onSend, onCancel, onSkip }: {
+  text: string; limit: number; valid: boolean; busy: Busy; risk: string; step?: boolean; skipped?: boolean; beside?: boolean;
+  onInput: (text: string) => void; onSend: (clicks: number) => void; onCancel?: () => void; onSkip?: (clicks: number) => void;
 }): VNode {
   const keyed = (event: KeyboardEvent): void => {
     const step = returnStep(event, valid && busy === false);
     if (step === "leave") return;
     event.preventDefault();
-    if (step === "send") onSend();
+    if (step === "send") onSend(0);
   };
   return <section class="item-context direct-questions" data-testid="direct-text" data-alone={onCancel === undefined ? "true" : undefined}>
-    <label class="direct-field">{L.answer}
+    <label class="direct-field">{beside ? L.additional : L.answer}
       <textarea value={text} rows={4} autoComplete="off" spellcheck={false} disabled={busy === true} enterkeyhint="send" onKeyDown={keyed}
         onInput={event => onInput(event.currentTarget.value.replace(/\r\n?/g, "\n"))} />
       <small>{L.count(text, limit)}</small>
@@ -77,7 +79,7 @@ export function DirectText({ text, limit, valid, busy, risk, step = false, skipp
       {onSkip !== undefined && <Button key="skip" busy={busy} variants={["quiet"]} testid="skip-answer" pressed={skipped ? true : undefined}
         onClick={(event) => onSkip(event.detail)}>{L.skip}</Button>}
       <Button key="send" busy={busy} variants={[risk === "routine" ? "primary" : "danger"]} disabled={!valid}
-        testid="send-direct" onClick={onSend}>{step ? next : L.send}</Button>
+        testid="send-direct" onClick={(event) => onSend(event.detail)}>{step ? next : L.send}</Button>
     </div>
   </section>;
 }
@@ -110,7 +112,7 @@ export function DirectText({ text, limit, valid, busy, risk, step = false, skipp
 // which says no `form` for one.
 export function DirectQuestions({ direct, shown, answers: entered, busy, risk, step = false, submit, holdMs, onAnswers, onCancel }: {
   direct: Direct; shown: Shown<Item>; answers: readonly DirectAnswer[] | null; holdMs: number; busy: Busy; risk: string; step?: boolean;
-  submit: (shown: Shown<Item>, answers: DirectAnswer[]) => void; onAnswers: (answers: DirectAnswer[] | null) => void; onCancel?: () => void;
+  submit: (shown: Shown<Item>, answers: DirectAnswer[], clicks: number) => void; onAnswers: (answers: DirectAnswer[] | null) => void; onCancel?: () => void;
 }): VNode {
   const { questions, heading } = direct.spec;
   const answers = questions.map((_, i): DirectAnswer => entered?.[i] ?? {}), sent = trimmedAnswers(answers);
@@ -171,7 +173,7 @@ export function DirectQuestions({ direct, shown, answers: entered, busy, risk, s
       {onCancel !== undefined && <Button key="cancel" busy={busy} variants={["quiet"]} testid="cancel-direct" onClick={onCancel}>{cancel}</Button>}
       <Button busy={busy} variants={["quiet"]} onClick={() => onAnswers(null)}>{L.clear}</Button>
       <Button key="send" busy={busy} variants={[risk === "routine" ? "primary" : "danger"]} disabled={!valid}
-        testid="send-direct" onClick={() => submit(shown, sent)}>{step ? next : L.send}</Button>
+        testid="send-direct" onClick={(event) => submit(shown, sent, event.detail)}>{step ? next : L.send}</Button>
     </div>
   </section>;
 }

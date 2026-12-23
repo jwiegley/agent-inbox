@@ -245,6 +245,55 @@ describe("a series of Pi's question bridge on its screen", () => {
     m.close(); await settle();
   });
 
+  // What pi-ask-user asks by default where it takes several: his own words beside the boxes. They go together, as the bridge takes them.
+  it("theBoxesHeCheckedGoAlongWithHisOwnWords", async () => {
+    const tools = bridgeQuestion("Which of these?", ["Hammer", "Level", "Tape"], { allowMultiple: true, allowFreeform: true });
+    const s = await staged(direct("ask_user", [tools, bridgeQuestion("Go on?", ["Yes", "No"])])), m = await opened(s);
+    expect([m.toggleOption("1"), m.toggleOption("3"), m.openCustom()]).toEqual([true, true, true]);
+    m.enter([{ text: "And nails." }]);
+    expect(await m.sendCustom("And nails.")).toBeNull();
+    expect([shows(m)[1], said(m)]).toEqual(["Question 2 of 2", ["Hammer, Tape \u00B7 And nails."]]);
+    // He goes back to it: his boxes as he had them, the control of his words drawn as his, and his words in its box.
+    await rest(s);
+    expect([m.changeAnswer(1), s.b.session.checks.checked(m.view.get().screen!.item), beside(m)]).toEqual([true, ["1", "3"], [true, undefined, undefined, "custom"]]);
+    await rest(s);
+    expect([m.openCustom(), m.entered()?.[0]?.text]).toEqual([true, "And nails."]);
+    // With no box checked his words are the whole answer, as on a question of one choice.
+    expect(m.shutOpened()).toBe(true);
+    await rest(s);
+    expect([m.toggleOption("1"), m.toggleOption("3"), m.openCustom()]).toEqual([true, true, true]);
+    await rest(s);
+    expect([await m.sendCustom("None of them."), said(m)]).toEqual([null, ["None of them."]]);
+    await rest(s);
+    expect([m.changeAnswer(1), m.toggleOption("2")]).toEqual([true, false]);
+    await rest(s);
+    expect([m.toggleOption("2"), m.openCustom(), await m.sendCustom("And glue.")]).toEqual([true, true, null]);
+    await rest(s);
+    s.b.f.on("POST", ANSWER, held(s));
+    expect(await m.tapOption("1")).toEqual({ type: "held", holdId: H });
+    expect(writes(s)).toEqual([{ v: 1, opening: SERIES.opening, answers: [{ choices: ["2"], text: "And glue." }, { choices: ["1"] }] }]);
+    m.close(); await settle();
+  });
+
+  // The box of the next question's words stands where this one's stood: the second click of a slow double click on Next would send what he had begun there.
+  it("aLaterClickOnNextInTheBoxOfHisWordsAnswersNothingOfTheQuestionThatCame", async () => {
+    const words = (ask: string) => bridgeQuestion(ask, [], { allowFreeform: true });
+    const s = await staged(direct("ask_user", [words("Why?"), words("And then?")])), m = await opened(s);
+    m.enter([{ text: "As before" }]);
+    expect(await m.sendCustom("As before")).toBeNull();
+    await rest(s);
+    m.enter([{ text: "A draft he has not fin" }]);
+    expect([m.changeAnswer(1), shows(m)[1]]).toEqual([true, "Question 1 of 2"]);
+    await rest(s);
+    expect([await m.sendCustom("As before"), shows(m)[1], m.entered()]).toEqual([null, "Question 2 of 2", [{ text: "A draft he has not fin" }]]);
+    await rest(s);
+    expect([await m.sendCustom("A draft he has not fin", 2), shows(m)[1], s.b.session.line.get(), sentTo(s.b.f, "POST", ANSWER)]).toEqual([null, "Question 2 of 2", L.notTaken, []]);
+    // His next press is his answer to that line.
+    s.b.f.on("POST", ANSWER, held(s));
+    expect(await m.sendCustom("Then we go on", 2)).toEqual({ type: "held", holdId: H });
+    m.close(); await settle();
+  });
+
   it("aNoteBesideAChoiceIsKeptInTheMiddleAndTheNextQuestionHasItsOwnBar", async () => {
     const s = await staged(MIXED), m = await opened(s);
     expect([m.openEditor(), shows(m)[3]]).toEqual([true, "note"]);

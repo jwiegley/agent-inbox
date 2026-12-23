@@ -154,11 +154,21 @@ export function formAnswerOf(answer: DirectAnswer | undefined): FormAnswer | nul
   return text === undefined ? null : { text };
 }
 
-// `answers` as they are judged and sent (CC-236): his words trimmed, since a question takes none that begins or ends in white space (`fitsDirect`) and
-// an iPhone's keyboard puts a space after a word by itself, under which Send took no press; and words that are white space alone left out, so that a
-// note or an addition that says nothing is none. What he typed is drawn and kept as he typed it.
+// His words as they are judged and sent (CC-236): trimmed, since a question takes none that begins or ends in white space (`fitsDirect`) and an
+// iPhone's keyboard puts a space after a word by itself, under which Send took no press; and without the format characters that no screen shows (CC-246),
+// a joined emoji's joiner, a half-space, a soft hyphen or a pasted zero-width space, since the bridge takes no words that hold one, and would refuse a
+// whole series for them, no question named. What he typed is drawn and kept as he typed it.
+export function wordsSent(words: string | undefined): string {
+  return (words ?? "").replace(/\p{Cf}/gu, "").trim();
+}
+
+// `answers` as they are judged and sent: his words so (`wordsSent`), and words of which nothing is left, left out, so that a note or an addition that
+// says nothing is none.
 export function trimmedAnswers(answers: readonly DirectAnswer[]): DirectAnswer[] {
-  return answers.map(({ text, comment, ...rest }) => ({ ...rest, ...(text?.trim() ? { text: text.trim() } : {}), ...(comment?.trim() ? { comment: comment.trim() } : {}) }));
+  return answers.map(({ text, comment, ...rest }) => {
+    const said = wordsSent(text), note = wordsSent(comment);
+    return { ...rest, ...(said === "" ? {} : { text: said }), ...(note === "" ? {} : { comment: note }) };
+  });
 }
 
 // Whether one tap answers a question of Pi's question bridge whose specification is `spec` (CC-222; John's J245 of
@@ -353,7 +363,9 @@ export function stepItem(item: Item, number: number): Item | null {
   const form = item.form, question = wholeQuestions(item)?.[number - 1], alone = askedAlone(item, number);
   if (form === null || question === undefined) return null;
   return {
-    ...item, ...(alone === null ? {} : { direct: alone }), ask: question.ask, context: question.context, context_format: question.context === null ? null : item.context_format,
+    ...item, ...(alone === null ? {} : { direct: alone }), ask: question.ask,
+    // The item's own format is its first question's, null where that one has no context; a question's context is Markdown (C8.30).
+    context: question.context, context_format: question.context === null ? null : item.context_format ?? "markdown",
     options: question.options, select: question.select,
     // The rule and the context's word are the item's own, of the step it stands at; any other question says its level alone.
     risk: number === form.step ? { ...item.risk, level: question.risk } : { level: question.risk, rule: null, context_word: null },

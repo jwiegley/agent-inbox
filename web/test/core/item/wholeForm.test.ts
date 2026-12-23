@@ -507,6 +507,12 @@ describe("a series of Pi's question bridge", () => {
       .toEqual([false, false, false, false, false]);
   });
 
+  // The item's own `context_format` is its first question's, null where that one has no context: a later question's context is Markdown all the same (C8.30).
+  it("aLaterQuestionsContextIsMarkdownWhereTheFirstHasNone", () => {
+    const series = seriesItem(direct("ask_user", [bridgeQuestion("Which colour?", ["Red"]), { ...bridgeQuestion("Which size?", ["Small"]), context: "**In stock**: all" }]));
+    expect([series.context_format, stepItem(series, 1)?.context_format, stepItem(series, 2)?.context, stepItem(series, 2)?.context_format]).toEqual([null, null, "**In stock**: all", "markdown"]);
+  });
+
   it("hisAnswersOfItsScreenAreReadByItsRowWhoseCopyLacksTheBridgesBlock", () => {
     const forms = new FormAnswers();
     expect(rowStep(row(), undefined, forms)).toMatchObject({ number: 1, last: false, asked: { ask: "Which colour?" } });
@@ -525,6 +531,10 @@ describe("a series of Pi's question bridge", () => {
     expect(written).toEqual({ v: 1, opening: MIXED.opening, answers: [{ choices: ["1", "3"], text: "And a saw" }, { text: "A lamp\nor two" }, { choices: ["2"] }] });
     expect(fitsDirect(MIXED, written.answers)).toBe(true);
     expect(directForm(SERIES, [{ skip: true }, { choices: ["1"], comment: "Small" }]).answers).toEqual([{ skip: true }, { choices: ["1"], comment: "Small" }]);
+    // What no screen shows of his words, a joiner in an emoji, a half-space, a soft hyphen or a pasted zero-width space, goes: the bridge takes no
+    // words that hold one, and would refuse the whole series, no question named. Words that are nothing else are none.
+    expect(directForm(SERIES, [{ text: "co\u00ADoperate\u200B \u{1F937}\u200D\u2642" }, { text: "\u0645\u06CC\u200C\u0631\u0648\u0645" }, { choices: ["1"], comment: "\u200B" }]).answers)
+      .toEqual([{ text: "cooperate \u{1F937}\u2642" }, { text: "\u0645\u06CC\u0631\u0648\u0645" }, { choices: ["1"] }]);
     // What is written is a copy of what is kept.
     const keys = ["1"], copied = directForm(MIXED, [{ choices: keys }]);
     keys.push("2");

@@ -277,6 +277,14 @@ describe("a question of a series of Pi's question bridge", () => {
     expect(byTestId(alone, "skip-answer").props["aria-pressed"]).toBe("true");
     (byTestId(alone, "skip-answer").props.onClick as (event: unknown) => void)({ detail: 1 });
     expect(told).toEqual(["skip 1"]);
+    // Next and Send hand their click's count on, so that the second click of a double click answers nothing of the question that came; a key's is 0.
+    told.length = 0;
+    const counted = box({ onSend: (clicks) => void told.push("send " + String(clicks)), step: true });
+    (byTestId(counted, "send-direct").props.onClick as (event: unknown) => void)({ detail: 2 });
+    (all(counted, (el) => el.tag === "textarea")[0]!.props.onKeyDown as (event: unknown) => void)({ key: "Enter", shiftKey: false, metaKey: false, ctrlKey: false, altKey: false, repeat: false, isComposing: false, preventDefault: () => undefined });
+    expect(told).toEqual(["send 2", "send 0"]);
+    // Beside boxes that he checked, the field is called an addition to them: they go together.
+    expect([box({}), box({ beside: true })].map((of) => textOf(all(of, (el) => el.tag === "label")[0]!).replace(/\d.*$/, ""))).toEqual([L.direct.answer, L.direct.additional]);
     expect(buttons(box({}))).toEqual([["send-direct", L.direct.send]]);
     expect(byTestId(box({ onSkip: () => undefined, busy: true }), "skip-answer").props.disabled).toBe(true);
     // It comes with its question, whose controls wait their settle time: the field takes his words, and R and a tap, meanwhile, since typing sends
@@ -291,11 +299,14 @@ describe("a question of a series of Pi's question bridge", () => {
   it("theNotesEditorOffersNoSkipOfItsOwnAndSaysNextWhereItOnlyKeeps", () => {
     const step = asked(direct("ask_user", [bridgeQuestion("Which?", ["A", "B"], FLAGS), bridgeQuestion("And?", ["C"])]));
     if (step.direct === undefined) throw new Error("no block");
-    const drawn = (over: { step?: boolean }) => expand(DirectQuestions({ direct: step.direct!, shown: new ItemCopies().show(step), answers: [{ choices: ["1"] }], holdMs: 3000, busy: false, risk: "routine",
+    const drawn = (over: Partial<Parameters<typeof DirectQuestions>[0]>) => expand(DirectQuestions({ direct: step.direct!, shown: new ItemCopies().show(step), answers: [{ choices: ["1"] }], holdMs: 3000, busy: false, risk: "routine",
       onAnswers: () => undefined, submit: () => undefined, onCancel: () => undefined, ...over }));
     // The bar he came from has the skip: the editor is for a choice and its note.
     expect(all(drawn({}), (el) => el.tag === "button").map(textOf)).toEqual(["A", "B", L.cancel, L.direct.clear, L.direct.send]);
     expect(textOf(byTestId(drawn({ step: true }), "send-direct"))).toBe(L.next);
+    let clicks = -1;
+    (byTestId(drawn({ submit: (_shown, _answers, count) => void (clicks = count) }), "send-direct").props.onClick as (event: unknown) => void)({ detail: 2 });
+    expect(clicks).toBe(2);
     // The editor of a series with no form, from a gateway before CC-245, has each question's own, as before.
     const old = expand(DirectQuestions({ direct: SERIES, shown: new ItemCopies().show(step), answers: null, holdMs: 3000, busy: false, risk: "routine", onAnswers: () => undefined, submit: () => undefined }));
     expect(all(old, (el) => el.tag === "button" && textOf(el) === L.direct.skip)).toHaveLength(3);

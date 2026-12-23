@@ -128,7 +128,7 @@ import { ItemScreenModel, formPlace } from "../../core/item/screenModel";
 import { wordsLost } from "../../core/item/notDelivered";
 import { typedState } from "../../core/item/replyText";
 import { ConditionSheet as Condition, TextSheet, formWords } from "../../core/item/sheets";
-import { fitsDirect, tapsDirect } from "../../core/item/wholeForm";
+import { fitsDirect, tapsDirect, wordsSent } from "../../core/item/wholeForm";
 import * as L from "../../core/lines";
 import { detailAskedBy } from "../../core/side/detailScreens";
 import { screenOf, sideScreenOf, stateFor } from "../../core/side/screens";
@@ -586,10 +586,10 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   }, [shownId, opened]);
   // What he has entered of a question of the bridge, in that box or in its editor, is the session's to keep (core/item/wholeForm.ts, `entered`; CC-236), and
   // the screen has no copy of it: each change of it draws the screen again, as a purge of Positron text does, and the words in the box are its first answer's.
-  // They stand as he typed them, and are judged and sent trimmed: the question takes none that begins or ends in white space (`fitsDirect`), and an iPhone's
-  // keyboard puts a space after a word by itself, under which Send took no press and Return did nothing.
+  // They stand as he typed them, and are judged and sent as the bridge takes them (`wordsSent`): an iPhone's keyboard puts a space after a word by itself,
+  // under which Send took no press and Return did nothing.
   void signalOf(session.forms.entries).value;
-  const entered = current?.entered() ?? null, words = entered?.[0]?.text ?? "", trimmed = words.trim();
+  const entered = current?.entered() ?? null, words = entered?.[0]?.text ?? "", trimmed = wordsSent(words);
 
   // A pass that ended at an act of John's that closed the item it showed
   // (J104; the model's `closedOut`): beside a list the detail stands empty,
@@ -1148,12 +1148,13 @@ export function ItemScreen(props: ItemScreenProps): VNode {
         {screen !== null && direct && view?.shown && <DirectQuestions key={direct.opening} direct={direct} shown={view.shown}
           answers={entered} onAnswers={(answers) => current?.enter(answers)}
           busy={holds} holdMs={current?.directHoldMs() ?? 3000} risk={screen.item.risk.level} step={keeps}
-          submit={(version, answers) => void current?.submitDirect(version, answers)}
+          submit={(version, answers, clicks) => void current?.submitDirect(version, answers, clicks)}
           onCancel={opened === "note" ? () => void current?.cancelOpened() : undefined} />}
         {screen !== null && (tapped || custom !== undefined) && bridged !== undefined && <DirectContext direct={bridged} ask={screen.item.ask} step={asksItself} />}
         {screen !== null && custom !== undefined && view?.shown && <DirectText text={words} limit={custom.textLimit}
           valid={fitsDirect(custom, [{ text: trimmed }])} busy={holds} risk={screen.item.risk.level} step={keeps} skipped={wordsAlone?.given === "skip"}
-          onInput={(typed) => current?.enter([{ text: typed }])} onSend={() => void current?.sendCustom(trimmed)}
+          beside={(boxes?.checked.length ?? 0) > 0}
+          onInput={(typed) => current?.enter([{ text: typed }])} onSend={(clicks) => void current?.sendCustom(trimmed, clicks)}
           onCancel={wordsAlone === null ? () => void current?.cancelOpened() : undefined}
           onSkip={wordsAlone?.skips === true ? (clicks) => void current?.skipQuestion(clicks) : undefined} />}
         {/* What a form that the model asks itself holds answered of its other questions, under the question it asks (J255): each answer of his a way back to its question. */}

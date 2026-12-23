@@ -909,13 +909,15 @@ export class ItemScreenModel {
   // on screen, whole, by the one write of the bridge, under the hold and its Undo. But on a question of a series that the screen asks itself
   // (CC-246) they are the answer of that question alone, which is kept, the next question showing, and at the last sends, as an option pressed
   // there is (`#keep`). Null, with nothing sent or kept, where `shown` is not what is on screen, where the question takes no such answer, and
-  // while the screen's controls wait.
-  submitDirect(shown: Shown<Item>, answers: DirectAnswer[]): Promise<FlowResult | null> {
+  // while the screen's controls wait. `clicks` is the press's count, as `tapOption` takes it: a later click of a double click answers no question
+  // of a series, which may be the one that came, its box or its skip where this one's stood (`#oneClick`).
+  submitDirect(shown: Shown<Item>, answers: DirectAnswer[], clicks: number = 1): Promise<FlowResult | null> {
     const view = this.view.get(), opening = shown.item.direct?.opening;
     if (this.#closed || !opening || !view.shown || view.screen?.bar.type !== "options" ||
         !sameServedDigest(shown.item, view.shown.item) || !sameServedDigest(shown.item, view.screen.item) ||
         view.screen.item.direct?.opening !== opening || this.#waiting()) return Promise.resolve(null);
     const form = this.#formNow(), given = formAnswerOf(answers[0]);
+    if (form !== null && !this.#oneClick(form, clicks)) return Promise.resolve(null);
     if (form !== null) return (given === null ? null : this.#keep(form, given, "screen")) ?? Promise.resolve(null);
     const direct = { v: 1 as const, opening, answers };
     return this.#made(shown.item.id, () => this.#session.flow.answerForm(shown, { direct }, "screen"), "answered", null, "screen");
@@ -1216,23 +1218,25 @@ export class ItemScreenModel {
   // once under the hold and its Undo, the screen going on as from any answer (`submitDirect`; J255). Null, with nothing sent, where no
   // such box stands, and where the words are none the question takes (`fitsDirect`: empty, padded, too long, or holding a control).
   // On a question of a series that the screen asks itself they are that question's answer, as the item it draws says it, and the series
-  // goes on (`submitDirect`; CC-246).
-  sendCustom(text: string): Promise<FlowResult | null> {
-    const view = this.view.get(), direct = view.screen?.item.direct;
-    if (view.opened !== "custom" || view.shown === null || direct === undefined || !fitsDirect(direct, [{ text }])) return Promise.resolve(null);
-    return this.submitDirect(view.shown, [{ text }]);
+  // goes on (`submitDirect`; CC-246). And on a question that takes several, the boxes he had checked before he opened the box go with his
+  // words, as the bridge takes them: nothing he checked is dropped unsaid. `clicks` is the press's count, as `submitDirect` takes it.
+  sendCustom(text: string, clicks: number = 1): Promise<FlowResult | null> {
+    const view = this.view.get(), screen = view.screen, direct = screen?.item.direct;
+    const boxes = screen?.bar.type === "options" && screen.bar.several === true ? this.#session.checks.checked(screen.item) : [];
+    const answer: DirectAnswer = boxes.length === 0 ? { text } : { choices: [...boxes], text };
+    if (view.opened !== "custom" || view.shown === null || direct === undefined || !fitsDirect(direct, [answer])) return Promise.resolve(null);
+    return this.submitDirect(view.shown, [answer], clicks);
   }
 
   // A press on `Skip this question` (the bar's `skips`; CC-226), on a question of the bridge that allows a skip: it is answered skipped,
   // `{skip: true}`, at once, as the editor's whole answer of the version on screen under the hold and its Undo, or as that question's answer
   // of a series (`submitDirect`). Null, with nothing sent, where the bar on screen offers no such control, while the box of his words or the
   // editor that he opened stands in its place, and while the screen's controls wait or a screen covers it. `clicks` is the press's count, as
-  // `tapOption` takes it: a later click of a double click skips no question of a series, which may be the one that came (`#oneClick`).
+  // `submitDirect` takes it.
   skipQuestion(clicks: number = 1): Promise<FlowResult | null> {
-    const view = this.view.get(), bar = view.screen?.bar, form = this.#formNow();
+    const view = this.view.get(), bar = view.screen?.bar;
     if (this.#holds() || view.shown === null || this.#opened !== null || bar === undefined || bar.type !== "options" || bar.skips !== true) return Promise.resolve(null);
-    if (form !== null && !this.#oneClick(form, clicks)) return Promise.resolve(null);
-    return this.submitDirect(view.shown, [{ skip: true }]);
+    return this.submitDirect(view.shown, [{ skip: true }], clicks);
   }
 
   // A digit, Y or N, or Return (section 8; S6.7), on the screen as it is
