@@ -9846,18 +9846,20 @@ of my interactions with it back at home."
   every other device they stand as they did. Her frame of the hold's end
   comes before the frames that stamp them, so the marks stand until each of
   them bears her stamp (`#letFlagsGo`). Where a stamp never comes, as of a
-  flag she could not write, they go once she has been heard for 5 s past the
-  hold's end (`FLAG_HEARD_MS`), on the stream or by a sync: in doubt a row
-  shows, since a question that stays hidden is hidden in silence. While she
-  is slow or out of reach they stand.
+  flag she could not write, they go once she has been heard for 5 s past that
+  frame (`FLAG_HEARD_MS`), and with a sync that reaches her head, which
+  brings every stamp she had set: in doubt a row shows, since a question that
+  stays hidden is hidden in silence. While she is slow or out of reach they
+  stand. A resync tells no hold's end, and the hold is then taken to end as
+  it falls due (`holdsMissed`).
 - **On a hidden page**, which hears hera's items, and no hold and no sync
-  ("Notifications from the loaded page", below), what the page tells its
-  notifier and counts on its title is without the marks of a flag whose hold
-  is over by those 5 s (`marksPast`): her stamps say by then what is no row,
-  and their going what is one again. The page's own list keeps the marks
-  until it is shown and her sync has come: it holds the items as they were
-  when the page was hidden, and the session's rows would stand there again
-  for a moment as he comes back.
+  ("Notifications from the loaded page", below), her stamp on each of the
+  session's items says that the hold is over, or those 5 s past its due time.
+  What the page tells its notifier and counts on its title is without the
+  flag's marks from then on, and follows her stamps (`marksPeeked`). The
+  page's own list keeps the marks until it is shown and her sync has come: it
+  holds the items as they were when the page was hidden, and the session's
+  rows would stand there again for a moment as he comes back.
 - **Where he sees it.** The mark, the flag's emoji, small: last on the name's
   line in the Fleet's rows, whatever the session's state, and at the end of
   its line in the summary under an empty Inbox; a screen reader hears

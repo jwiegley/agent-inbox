@@ -852,6 +852,7 @@ export class InboxSession {
       }
       this.#refresh();
       this.#autoSubmit();
+      if (change.resynced) this.flow.holdsMissed();
       this.flow.itemsChanged(this.#watched(), change.serverTime);
       this.flow.holdsChanged(change.holds, change.serverTime);
       if (this.#state === "live" && this.#visible) this.#flush();
@@ -1712,12 +1713,9 @@ export class InboxSession {
     this.notify?.catchUpBegins();
   }
 
-  // The rows a hidden page's peeked items make: those the list's rule makes
-  // of the items held with each peeked one over the one of its id, where it
-  // is the later of the two, under the device's own marks as `marks` has
-  // them.
-  #peekedRows(marks: FlowMarks): Item[] {
-    const items = this.#peeked.over(this.#inStream, (id) => this.stored(id));
+  // The rows that `items` make under the device's own marks `marks`, by the
+  // list's rule: a hidden page's, each peeked item over the one of its id.
+  #peekedRows(items: Item[], marks: FlowMarks): Item[] {
     const model = this.#peekModel ??= new StreamModel(this.#now);
     model.unsubmitted.clear();
     for (const id of this.stream.unsubmitted) model.unsubmitted.add(id);
@@ -1727,18 +1725,21 @@ export class InboxSession {
 
   // Tells `notify` the rows now, with what this device has a write out to:
   // the stream's own, the ones the Inbox lists; and while a hidden page's
-  // peeked items stand, the rows they make, under the marks without a flag
-  // whose hold is over (the flow's `marksPast`; J272). Their count is kept
-  // as they are told (`hiddenListed`): the number of them while a peeked
-  // item stands, and null while none does, the list's own number being
-  // theirs then. null too before any counts are held, as the list's number
-  // is (`StreamView.listed` of stream/model.ts): a list that is not drawn
-  // yet has no count.
+  // peeked items stand, the rows the list's rule makes of the items held
+  // with each peeked one over the one of its id, where it is the later of
+  // the two, under the marks without a flag that is over (the flow's
+  // `marksPeeked`; J272). Their count is kept as they are told
+  // (`hiddenListed`): the number of them while a peeked item stands, and
+  // null while none does, the list's own number being theirs then. null too
+  // before any counts are held, as the list's number is
+  // (`StreamView.listed` of stream/model.ts): a list that is not drawn yet
+  // has no count.
   #tellRows(): void {
     if (this.notify === null) return;
-    const peeks = this.#peeked.size > 0, marks = peeks ? this.flow.marksPast(this.#now()) : this.flow.marks.get();
-    const rows = peeks ? this.#peekedRows(marks) : this.stream.listedItems;
-    this.hiddenListed.set(peeks && this.counts !== null ? rows.length : null);
+    const items = this.#peeked.size === 0 ? null : this.#peeked.over(this.#inStream, (id) => this.stored(id));
+    const marks = items === null ? this.flow.marks.get() : this.flow.marksPeeked(items, this.#now());
+    const rows = items === null ? this.stream.listedItems : this.#peekedRows(items, marks);
+    this.hiddenListed.set(items === null || this.counts === null ? null : rows.length);
     this.notify.listed(rows, [...marks.sending, ...marks.queued]);
   }
 
