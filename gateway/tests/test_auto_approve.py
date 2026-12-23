@@ -174,7 +174,8 @@ def test_health_says_the_setting_so_that_every_page_hears_a_change(tmp_path):
     ctx = make_ctx(tmp_path)
     health = Health(ctx)
     before = health.snapshot(CTX_NOW)
-    assert before["auto_approve"] == OFF and list(before)[-4:] == ["auto_approve", "auto_approve_protected", "web", "proxy"]
+    assert before["auto_approve"] == OFF and list(before)[-5:] == [
+        "auto_approve", "auto_approve_protected", "session_flags", "web", "proxy"]   # CC-248's key beside them
     switch(ctx, True)
     after = health.snapshot(CTX_NOW)
     assert after["auto_approve"]["enabled"] is True
