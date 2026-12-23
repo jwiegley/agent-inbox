@@ -10,7 +10,8 @@ import { join } from "node:path";
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./fixtures";
 import { readEnv } from "./support/env";
-import { LIST_SETTLE_MS, listedIds, middleOf, option, ROW_START, ROW_WAIT_MS, waitedOut, WRITE_WAIT_MS } from "./support/page";
+import { openForm } from "./support/fleet";
+import { backToTheStream, LIST_SETTLE_MS, listedIds, middleOf, nextOf, onlyQuestions, option, ROW_START, ROW_WAIT_MS, takeSelectReports, waitedOut, WRITE_WAIT_MS } from "./support/page";
 import { press } from "./support/wardenPage";
 import { answersListed, answersSent, answersTaken, atTheStream } from "./support/wholeForm";
 
@@ -154,6 +155,221 @@ test("Pi series: its screen asks one question at a time, lists his answers and s
     await waitedOut(page, LIST_SETTLE_MS);
     await press(option(page, "1"), phone);
     await writtenOnce(seen, [{ choices: ["2"] }, { choices: ["2"] }, { choices: ["1"] }], ["3 of 3", "Which colour? \u2192 Blue", "Which size? \u2192 Large", "Which day? \u2192 Monday"], 2);
+    expect(guard.violations).toEqual([]);
+  } finally {
+    fixture("stop");
+  }
+});
+
+// Where the list stands beside the item, its row follows the screen and the screen the row; in one pane the list is the way back.
+async function listOf(page: Page): Promise<void> {
+  if (!(await page.getByTestId("stream").isVisible())) await backToTheStream(page);
+}
+
+test("Pi series: a question answered on the screen, the next on the row and the last on the screen again are one write", async ({ fresh, guard }, info) => {
+  skipped();
+  const phone = info.project.name.endsWith("-phone");
+  const { page, seen } = await atTheStream(fresh, "series");
+  try {
+    const { row, id } = await asked(page);
+    await opened(page, row, id);
+    await screenAsks(page, 1);
+    await waitedOut(page, LIST_SETTLE_MS);
+    await press(option(page, "1"), phone);
+    await screenAsks(page, 2);
+    await listOf(page);
+    await rowReads(row, 2);
+    await waitedOut(page, LIST_SETTLE_MS);
+    await press(button(row, "3"), phone);
+    // Beside the list the screen goes on with the row; in one pane the press opens the series, at its next question.
+    await expect(page.getByTestId("item")).toHaveAttribute("data-item", id);
+    await screenAsks(page, 3);
+    expect(await answersListed(page)).toEqual([["1. Which colour?", "Red", true], ["2. Which size?", "Any", true]]);
+    expect(answersSent(seen)).toHaveLength(0);
+    await waitedOut(page, LIST_SETTLE_MS);
+    await press(option(page, "2"), phone);
+    await writtenOnce(seen, [{ choices: ["1"] }, { choices: ["3"] }, { choices: ["2"] }], ["3 of 3", "Which size? \u2192 Any"]);
+    expect(guard.violations).toEqual([]);
+  } finally {
+    fixture("stop");
+  }
+});
+
+// His own words, in the middle and at the end: the box in the bar's place, of several lines, whose Return goes on to the next question and at
+// the last sends; trimmed as they are sent, and back in their box after his Undo.
+test("Pi series: a custom response goes on in the middle and sends at the end, and Undo keeps his words", async ({ fresh, guard }, info) => {
+  skipped();
+  const phone = info.project.name.endsWith("-phone");
+  const { page, seen } = await atTheStream(fresh, "series");
+  try {
+    const { row, id } = await asked(page);
+    await opened(page, row, id);
+    await waitedOut(page, LIST_SETTLE_MS);
+    await press(option(page, "2"), phone);
+    await screenAsks(page, 2);
+    await waitedOut(page, LIST_SETTLE_MS);
+    await press(page.getByTestId("custom-response"), phone);
+    const box = page.getByTestId("direct-text"), field = box.getByLabel(/Your answer/);
+    await expect(field, "the box's field takes the focus").toBeFocused();
+    await expect(page.getByTestId("panel-step"), "the step stands over the box").toHaveText(step(2));
+    await expect(box.getByRole("button")).toHaveText(["Cancel", "Next"]);
+    await field.pressSequentially("Whatever fits.");
+    await page.keyboard.press("Shift+Enter");
+    await field.pressSequentially("Ask Ada. ");
+    await page.keyboard.press("Enter");
+    // The next question with its own bar, and nothing sent.
+    await screenAsks(page, 3);
+    await expect(box).toHaveCount(0);
+    expect(await answersListed(page)).toEqual([["1. Which colour?", "Blue", true], ["2. Which size?", "Whatever fits.\nAsk Ada.", true]]);
+    expect(answersSent(seen)).toHaveLength(0);
+    // The last in his words too: Send says so, and sends.
+    await waitedOut(page, LIST_SETTLE_MS);
+    await press(page.getByTestId("custom-response"), phone);
+    await expect(field, "the box of this question is empty").toHaveValue("");
+    await expect(box.getByRole("button")).toHaveText(["Cancel", "Send to Pi"]);
+    await field.fill("Any day but Sunday");
+    await press(box.getByTestId("send-direct"), phone);
+    const answers = [{ choices: ["2"] }, { text: "Whatever fits.\nAsk Ada." }, { text: "Any day but Sunday" }];
+    await expect.poll(() => answersTaken(seen), { timeout: WRITE_WAIT_MS }).toEqual([202]);
+    expect(answersSent(seen)[0]).toMatchObject({ choice: null, form: { v: 1, answers } });
+    // His Undo: the last question, his words behind the control that is drawn as his answer; and the one in the middle has its own.
+    await page.getByTestId("strip-undo").click();
+    await expect(page.getByTestId("item")).toHaveAttribute("data-item", id, { timeout: WRITE_WAIT_MS });
+    await screenAsks(page, 3);
+    await expect(page.getByTestId("custom-response")).toHaveAttribute("aria-pressed", "true");
+    await waitedOut(page, LIST_SETTLE_MS);
+    await press(page.getByTestId("review-answer").nth(1), phone);
+    await screenAsks(page, 2);
+    await waitedOut(page, LIST_SETTLE_MS);
+    await press(page.getByTestId("custom-response"), phone);
+    await expect(field, "as he typed them").toHaveValue("Whatever fits.\nAsk Ada. ");
+    await field.fill("Medium");
+    await press(box.getByTestId("send-direct"), phone);
+    await screenAsks(page, 3);
+    await waitedOut(page, LIST_SETTLE_MS);
+    await press(page.getByTestId("custom-response"), phone);
+    await expect(field).toHaveValue("Any day but Sunday");
+    await press(box.getByTestId("send-direct"), phone);
+    await writtenOnce(seen, [{ choices: ["2"] }, { text: "Medium" }, { text: "Any day but Sunday" }], ["3 of 3", "Which size? \u2192 Medium", "Which day? \u2192 Any day but Sunday"], 2);
+    expect(guard.violations).toEqual([]);
+  } finally {
+    fixture("stop");
+  }
+});
+
+test("Pi series: Skip this question goes on, and at the last question sends", async ({ fresh, guard }, info) => {
+  skipped();
+  const phone = info.project.name.endsWith("-phone");
+  const { page, seen } = await atTheStream(fresh, "series");
+  try {
+    const { row, id } = await asked(page);
+    await opened(page, row, id);
+    await screenAsks(page, 1);
+    await waitedOut(page, LIST_SETTLE_MS);
+    await press(page.getByTestId("skip-answer"), phone);
+    await screenAsks(page, 2);
+    expect(await answersListed(page)).toEqual([["1. Which colour?", "Skipped", true]]);
+    await waitedOut(page, LIST_SETTLE_MS);
+    await press(option(page, "1"), phone);
+    await screenAsks(page, 3);
+    expect(answersSent(seen)).toHaveLength(0);
+    await waitedOut(page, LIST_SETTLE_MS);
+    await press(page.getByTestId("skip-answer"), phone);
+    await writtenOnce(seen, [{ skip: true }, { choices: ["1"] }, { skip: true }], ["1 of 3", "Which colour? \u2192 (skipped)", "Which size? \u2192 Small"]);
+    expect(guard.violations).toEqual([]);
+  } finally {
+    fixture("stop");
+  }
+});
+
+// What he answered, and what he typed and did not send, stand through a step to another item and back; the list's row reads the same question.
+test("Pi series: his answers and his words stand through a step to another item and back", async ({ fresh, guard, browserName }, info) => {
+  skipped();
+  const phone = info.project.name.endsWith("-phone");
+  const { page, seen } = await atTheStream(fresh, "series");
+  try {
+    openForm("dev-menu");
+    const { row, id } = await asked(page);
+    await onlyQuestions(page);
+    await expect(row).toHaveCount(1);
+    await expect.poll(async () => nextOf(await listedIds(page), id), { message: "another question stands in the list", timeout: ROW_WAIT_MS }).not.toBeNull();
+    await opened(page, row, id);
+    await waitedOut(page, LIST_SETTLE_MS);
+    await press(option(page, "2"), phone);
+    await screenAsks(page, 2);
+    await waitedOut(page, LIST_SETTLE_MS);
+    await press(page.getByTestId("custom-response"), phone);
+    const field = page.getByTestId("direct-text").getByLabel(/Your answer/);
+    await field.fill("Between the two");
+    await page.getByTestId("item-next").click();
+    await expect(page.getByTestId("item")).not.toHaveAttribute("data-item", id);
+    await page.getByTestId("item-prev").click();
+    await expect(page.getByTestId("item")).toHaveAttribute("data-item", id);
+    await screenAsks(page, 2);
+    expect(await answersListed(page)).toEqual([["1. Which colour?", "Blue", true]]);
+    await waitedOut(page, LIST_SETTLE_MS);
+    await press(page.getByTestId("custom-response"), phone);
+    await expect(field).toHaveValue("Between the two");
+    await press(page.getByTestId("send-direct"), phone);
+    await screenAsks(page, 3);
+    await waitedOut(page, LIST_SETTLE_MS);
+    await press(option(page, "2"), phone);
+    await writtenOnce(seen, [{ choices: ["2"] }, { text: "Between the two" }, { choices: ["2"] }], ["3 of 3"]);
+    await takeSelectReports(guard, browserName, 1);
+    expect(guard.violations).toEqual([]);
+  } finally {
+    fixture("stop");
+  }
+});
+
+// Two presses at one point, `apart` ms between them: a finger's two taps, or a mouse's double click, whose second click counts 2.
+async function twice(page: Page, phone: boolean, control: Locator, apart: number): Promise<void> {
+  const at = await middleOf(control);
+  if (phone) await page.touchscreen.tap(at.x, at.y);
+  else await page.mouse.click(at.x, at.y);
+  await page.waitForTimeout(apart);
+  if (phone) await page.touchscreen.tap(at.x, at.y);
+  else {
+    await page.mouse.down({ clickCount: 2 });
+    await page.mouse.up({ clickCount: 2 });
+  }
+}
+
+// A double click answers one question, on the row and on the screen, and never the one that comes, nor sends: at once, and, of a mouse's, past
+// the settle time too, by the click's count (`REST_MS` on the row; the screen's own rule).
+test("Pi series: a double click answers one question and never the next, on its row and on its screen", async ({ fresh, guard }, info) => {
+  skipped();
+  const phone = info.project.name.endsWith("-phone");
+  const { page, seen } = await atTheStream(fresh, "series");
+  try {
+    const { row, id } = await asked(page);
+    await waitedOut(page, LIST_SETTLE_MS);
+    await twice(page, phone, button(row, "1"), 150);
+    await waitedOut(page, LIST_SETTLE_MS);
+    await listOf(page);
+    await rowReads(row, 2);
+    await opened(page, row, id);
+    await screenAsks(page, 2);
+    expect(await answersListed(page)).toEqual([["1. Which colour?", "Red", true]]);
+    // Skip stands at the last question where it stood at this one: its second press there would send the series.
+    await waitedOut(page, LIST_SETTLE_MS);
+    await twice(page, phone, page.getByTestId("skip-answer"), 150);
+    await screenAsks(page, 3);
+    await waitedOut(page, LIST_SETTLE_MS);
+    await screenAsks(page, 3);
+    expect(answersSent(seen), "nothing was sent").toHaveLength(0);
+    if (!phone) {
+      await press(page.getByTestId("review-answer").nth(1), phone);
+      await screenAsks(page, 2);
+      await waitedOut(page, LIST_SETTLE_MS);
+      await twice(page, phone, page.getByTestId("skip-answer"), LIST_SETTLE_MS);
+      await screenAsks(page, 3);
+      await expect(page.getByTestId("item").or(page.getByTestId("notice")).first()).toBeVisible();
+      expect(answersSent(seen), "nor by its second click past the settle time").toHaveLength(0);
+    }
+    await waitedOut(page, LIST_SETTLE_MS);
+    await press(option(page, "1"), phone);
+    await writtenOnce(seen, [{ choices: ["1"] }, { skip: true }, { choices: ["1"] }], ["2 of 3"]);
     expect(guard.violations).toEqual([]);
   } finally {
     fixture("stop");
