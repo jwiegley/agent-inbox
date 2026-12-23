@@ -487,6 +487,9 @@ class NativeAsks:
         item_id, reader = native_id(session_id, reading.asked.call_id), self.ctx.pinative
         resume_only = reading.asked.replies == (RESUME,)
         goal = reader.goals().get(session_id) if resume_only and hasattr(reader, "goals") else None
+        stored = get_item(self.ctx.db, item_id)
+        if stored is not None and stored["stream"] is None and stored["state"] in ("answered", "marked_read"):
+            return ACTED  # first of all: it holds though the session was halted since
         if self._over(item_id) or (resume_only and getattr(goal, "state", None) not in RESUMABLE):
             return INERT
         db, now, asked = self.ctx.db, self.ctx.clock.now(), reading.asked.asked_at
@@ -494,10 +497,7 @@ class NativeAsks:
                       "NULL OR state IN (SELECT value FROM json_each(?)) OR closed_at >= ?) LIMIT 1",
                       (session_id, json.dumps(IN_FLIGHT_STATES), now if asked is None else asked)).fetchone():
             return INERT
-        stored = get_item(db, item_id)
-        if stored is None:
-            return INERT if asked is not None and now - asked > FRESH_S else STANDS
-        return ACTED if stored["stream"] is None and stored["state"] in ("answered", "marked_read") else STANDS
+        return INERT if stored is None and asked is not None and now - asked > FRESH_S else STANDS
 
     def _acted_on(self, session_id: object) -> bool:
         """Whether this tick's reading of the session shows a message whose poll he acted on (`_suggestion`, ACTED):

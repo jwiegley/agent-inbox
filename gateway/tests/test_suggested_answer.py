@@ -473,6 +473,18 @@ def test_his_own_words_go_and_goal_resume_follows_them(tmp_path):
     assert deck.sent == ["Approve it, and then stop.", RESUME]
 
 
+def test_his_own_words_take_line_breaks_and_a_chat_messages_length(tmp_path):
+    words = "Approve it, but:\n\n- only on titan\n- " + "x" * 600
+    ctx, deck, item = made(tmp_path, VENDOR)
+    status, _ = held.reply(ctx, item, words)
+    assert status == 202 and deck.sent == [words] and receipt(ctx)["state"] == "recorded"
+    tick(ctx)
+    assert deck.sent == [words, RESUME]
+    ctx, deck, item = made(tmp_path / "long", VENDOR)
+    status, body = held.reply(ctx, item, "x" * 4001)
+    assert (status, body["error"]["code"]) == (422, "text_too_long") and deck.sent == []
+
+
 def test_a_reply_that_an_extension_lengthened_in_the_record_is_delivered_and_followed(tmp_path):
     ctx, deck, item = made(tmp_path, VENDOR, added=" (pi-dynamic-workflows: no workflow named)")
     answer(ctx, item, "1")
@@ -651,7 +663,8 @@ def test_auto_approve_never_sends_the_reply_that_it_sent_last_into_the_session(t
     ("Continue.", True), ("continue with the letter, and then stop at the list", True), ("Resume", True),
     ("Yes, retry", True), ("restart the build", True), ("Go on.", True), ("keep going", True), (RESUME, True),
     ("go", True), ("Go!", True), ("go away", False), ("switch", False), ("none", False), (J265_REPLY, False),
-    ("Is it fine?", False), ("I'll approve it.", False), ("Approved.", False)])
+    ("Yes, I approve the edit.", True), ("yes, I authorize it", True), ("Is it fine?", False),
+    ("I'll approve it.", False), ("Approved.", False)])
 def test_auto_approve_takes_a_reply_that_approves_or_says_to_go_on_and_no_other(reply, takes):
     item = {"options": [{"key": "1", "label": "Send: " + reply, "enabled": True},
                         {"key": "2", "label": STAY, "enabled": True}]}
@@ -671,16 +684,16 @@ def test_auto_approve_never_sends_its_last_reply_again_though_the_goals_resume_w
 
 
 def test_auto_approve_takes_a_reply_that_he_last_sent_himself(tmp_path):
-    ctx, deck, item = made(tmp_path, VENDOR, turn=[said_pi(VENDOR_HASH)])
+    ctx, deck, item = made(tmp_path, VENDOR, turn=[])
     answer(ctx, item, "1")
-    settings.set_auto_approve(ctx.db, True, "7c1e2b9a40d3", ctx.clock.t)
-    tick(ctx)
-    assert deck.sent == [VENDOR_REPLY, VENDOR_REPLY]
+    ctx.clock.advance(30)
+    assert again(ctx, deck) and deck.sent == [VENDOR_REPLY, VENDOR_REPLY]
 
 
 def asks_again(ctx, deck, text):
     """The goal stops again, in a message that asks for its reply; the poll of it, a minute on."""
     asking = said_pi(text)
+    asking["timestamp"] = ts(ctx.clock.t + 30)
     deck.entries += [paused(), asking]
     deck.save()
     tick(ctx, 60)
@@ -714,6 +727,57 @@ def test_his_message_into_the_session_breaks_the_row_and_his_stay_blocked_does_n
     tick(ctx, 60)  # and the goal resumed after his words, which is no reply that Auto-approve sent
     sent = list(deck.sent)
     assert asks_again(ctx, deck, RESUME_ONLY)["state"] == "answered" and deck.sent == [*sent, RESUME]
+
+
+def written(ctx, state, op="message", dt=0.0):
+    """A write of his into the session, `dt` seconds from now, as `answers` keeps it."""
+    if get_item(ctx.db, f"chat:{SID}") is None:
+        session_item(ctx, f"chat:{SID}", "chat", "discussion", SID, ts(LATER))
+    ctx.db.execute("INSERT INTO answers (device_id, answer_id, op, target, binding_sha256, state, receipt, payload, "
+                   "created_at) VALUES (?, ?, ?, ?, '', ?, '{}', '{}', ?)",
+                   (ctx.device, f"w{ctx.clock.t}{state}{op}", op, f"chat:{SID}", state, ctx.clock.t + dt))
+
+
+def again(ctx, deck, text=VENDOR_HASH):
+    """Auto-approve on, and the session's message `text`, written now, at the next tick: whether it was taken."""
+    settings.set_auto_approve(ctx.db, True, "7c1e2b9a40d3", ctx.clock.t)
+    before = len(deck.sent)
+    asking = said_pi(text)
+    asking["timestamp"] = ts(ctx.clock.t)
+    deck.entries.append(asking)
+    deck.save()
+    tick(ctx, 1)
+    return len(deck.sent) > before
+
+
+@pytest.mark.parametrize("state, dt, takes", [
+    ("in_hold", -5, False), ("sending", -5, False), ("held", -5, False), ("retrying", -5, False),  # he goes first
+    ("sent", 0.5, False), ("held_uncertain", 0.5, False),  # typed, and not in the record yet
+    ("sent", -5, True), ("cancelled", 0.5, True), ("held_unsent", 0.5, True), ("session_stopped", 0.5, True)])
+def test_auto_approve_takes_nothing_of_a_message_that_he_wrote_after_or_is_writing_to(tmp_path, state, dt, takes):
+    ctx, deck, _ = made(tmp_path, [header(), user("Go on."), said_pi("Working.")])
+    written(ctx, state, dt=dt)
+    assert again(ctx, deck) is takes
+
+
+@pytest.mark.parametrize("state, op, takes", [
+    ("sent", "message", True), ("cancelled", "answer", False), ("session_stopped", "message", False),
+    ("applied", "read", False), ("applied", "done", False)])
+def test_the_same_reply_goes_again_only_after_an_act_of_his_that_had_its_effect(tmp_path, state, op, takes):
+    ctx, deck, _ = made(tmp_path, VENDOR, auto=True)
+    tick(ctx, 60)
+    assert deck.sent == [VENDOR_REPLY, RESUME]
+    written(ctx, state, op, dt=-5)
+    assert again(ctx, deck) is takes
+
+
+def test_a_reply_of_auto_approves_that_never_went_is_not_its_last(tmp_path):
+    ctx, deck, item = made(tmp_path, [header(), paused(), user("Go on."), said_pi("Working.")])
+    deck.fail.add("send")
+    assert not again(ctx, deck) and held.sends(ctx)[-1]["state"] == "refused"
+    deck.fail.clear()
+    ctx.clock.advance(60)
+    assert again(ctx, deck) and deck.sent == [VENDOR_REPLY]
 
 
 def test_a_goal_resume_that_followed_an_approval_is_not_the_reply_that_was_last_sent(tmp_path):
@@ -782,6 +846,13 @@ def test_his_own_words_to_a_hold_are_followed_and_an_approve_that_the_record_nev
     deck.on_send = lambda text: None
     answer(ctx, get_item(ctx.db, native_id(SID, HOLD_CALL + "c1")), "1")
     assert receipt(ctx)["state"] == "uncertain" and kept(ctx) == []
+
+
+def test_a_holds_approve_never_sends_a_reply_that_declines(tmp_path):
+    asks_no = "pi-warden held the clean. Please reply:\n\n> No, I do not approve running it."
+    ctx, deck, _ = made(tmp_path, [*HELD_HERE[:-1], hold.says(asks_no)])
+    answer(ctx, get_item(ctx.db, native_id(SID, HOLD_CALL + "c1")), "1")
+    assert deck.sent == ["Yes, approved: go ahead and run the held bash call exactly as it was."]
 
 
 def test_a_holds_decline_resumes_nothing(tmp_path):
@@ -882,6 +953,20 @@ def test_a_session_seen_halted_ends_its_poll_as_any_calls_and_its_chat_is_kept_o
     for dt in (10, 15, asks.AFTER + 10):
         asks.tick(ctx, engine, asks.T0 + dt, suggests(), sessions=asks.RESUMED)
     assert asks.state_of(ctx, POLL)[2] == "session_ended" and not engine._warden_holds(SID)
+
+
+@pytest.mark.parametrize("act", ["stay", "read", "noise"])
+def test_nor_once_the_session_was_stopped_and_started(tmp_path, act):
+    ctx, engine = asks.engine_of(tmp_path)
+    asks.talk(ctx, engine, asks.T0)
+    asks.talk(ctx, engine, asks.T0 + 5, suggests())
+    acted(ctx, act)
+    asks.tick(ctx, engine, asks.T0 + 10, None, sessions=asks.STOPPED, discussions=([asks.DISCUSSION], []),
+              router_rows=[])
+    since = asks.head(ctx)
+    for dt in (15, asks.QUIET + 20, 1800 + 60):
+        asks.talk(ctx, engine, asks.T0 + dt, suggests())
+    assert asks.chat_events(ctx, since) == [] and engine._acted_on(SID)
 
 
 @pytest.mark.parametrize("act", ["stay", "read", "noise"])

@@ -128,6 +128,51 @@ CASES = [
     ('To approve, send this message: "Approve the push."', ('Approve the push.',)),
     ('In the mail to Bob, say: "I can\'t come on Friday."', None),
     ('To approve in this chat, reply "yes".', ('yes',)),
+    # a second reply, whatever stands between: his choice, and never the first alone
+    ('Reply **"Approve the edit"** to edit `sources/ai.json`, or **"Leave it"** to stop here.',
+     ('Approve the edit', 'Leave it')),
+    ('Reply **approve** to update `ai.json`, or **hold** to wait.', ('approve', 'hold')),
+    ('Reply `approve` to update `ai.json`, or `hold` to wait.', ('approve', 'hold')),
+    ('Reply **approve** to deploy v1.2, or "hold" to wait.', ('approve', 'hold')),
+    ('Reply "approve" to deploy, "hold" to wait.', ('approve', 'hold')),
+    ('Say "approve" (recommended), "skip" or "stop".', ('approve', 'skip', 'stop')),
+    ('Please reply "yes" / "no".', ('yes', 'no')),
+    ('Say "approve" to do A; "deny" to do B.', ('approve', 'deny')),
+    ('Reply "approve" and I push it, "hold" and I wait.', ('approve', 'hold')),
+    ('Reply "approve" to deploy. Or "hold" to wait.', ('approve', 'hold')),
+    ('Please reply:\n\n> Approve the build.\n\nOr, to hold it:\n\n> Hold it.', ('Approve the build.', 'Hold it.')),
+    ('Please reply with one of:\n\n> Approve the first.\n\n> Approve both.', ('Approve the first.', 'Approve both.')),
+    ('Please reply with one of:\n\n> Approve the first.\n> Approve both.', None),
+    ('Please reply with one of these: "Approve the first."', None),
+    ('Please reply with one of:\n\n> Approve the first.\n\nThe other is to wait.', None),
+    ('Reply "approve" to deploy. The other keys are "hold", "x".', ('approve',)),
+    ('Reply "approve" to update `a.json`, `b c.json` and `flake.nix`.', ('approve',)),
+    ('Reply "approve" to deploy, ' + 'and then wait a little ' * 6 + 'or "hold".', ('approve',)),
+    # quoted, denied or reported
+    ('The recognizer now reads `Please reply: "Approve the edit."` as a poll.', None),
+    ('It prints "please reply \'yes\'" and waits.', None),
+    ('Don\'t just say "yes"; tell me which of the two stores you want.', None),
+    ('I verified it by sending "Approve the edit." to the test session.', None),
+    ('The hold is lifted by replying "Approve the push."', ('Approve the push.',)),
+    ('I could not push `main`. Please reply: "Approve the push."', ('Approve the push.',)),
+    ('I changed the 3" margin. Please reply: "Approve the push."', ('Approve the push.',)),
+    ('"main" is ready. To push it, reply "Approve the push."', ('Approve the push.',)),
+    # more work offered after a finished job, and work that waits for him
+    ('All done. If it would help, reply "yes" and I will also open the upstream PR.', None),
+    ('The work is done. If useful, I can also delete the old worktrees: say "go ahead".', None),
+    ('Done. If you want it undone: say "undo".', None),
+    ('I can also file the upstream PR; just say "go ahead".', None),
+    ('Happy to also clean up the old branches, just say "yes".', None),
+    ('Optionally, reply "yes" and I file it.', None),
+    ('Happy to continue: just say "go ahead".', ('go ahead',)),
+    ('I can also see the lock. To continue, reply "go ahead".', ('go ahead',)),
+    ('You can say "continue" whenever you want.', ('continue',)),
+    # a part of a longer answer, or a blank to fill in
+    ('Reply "approve <host>" with the host you want.', None),
+    ('Reply with "approve" followed by the hash.', None),
+    ('Reply with "approve" plus the hash.', None),
+    ('Reply with "Approve option N", where N is your choice.', None),
+    ('Reply "Approve the edit to `List<int>`."', ('Approve the edit to `List<int>`.',)),
 ]
 
 
@@ -162,6 +207,12 @@ def test_only_the_tail_of_a_long_message_and_no_long_line_is_read():
     assert replies("Please reply: \"Approve it.\"\n" + "x\n" * TAIL) is None
     assert replies("x" * (LINE + 1) + "\nPlease reply: \"Approve it.\"") == ("Approve it.",)
     assert replies("Please reply: \"Approve it.\" " + "x" * LINE) is None
+
+
+def test_a_block_of_code_that_begins_before_the_tail_is_code_still():
+    log = "Log:\n```\n" + "a line of the log\n" * 330
+    assert replies(log + "```\n\nPlease reply:\n\n> Approve the edit.") == ("Approve the edit.",)
+    assert replies(log + "Type \"yes\" to continue\n```\n\nAll done.") is None
 
 
 def test_a_suggestion_needs_a_message_id_and_names_its_item_by_it():
