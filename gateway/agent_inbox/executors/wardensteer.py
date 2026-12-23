@@ -32,9 +32,9 @@ answer of his that could not be delivered (C8.21).
 that followed the hold (`readers.wardenheld.reply_to`): the user's, beginning with the text that was sent
 (`executors.goalresume.delivered`), is `recorded`, the item `answered`; any other message there, or none within
 `native.CONFIRM_S`, is `uncertain`, never a success. What pi-warden then makes of the reply is the session's to
-say, in its chat: an approval releases one held call when the agent retries it. After an Approve or his own words
-that the record showed, a goal of the session's that the record said was paused or blocked is resumed once that
-turn has ended (`executors.goalresume.keep`; CC-234); not after a Decline. The reply to the answer is the agent's
+say, in its chat: an approval releases one held call when the agent retries it. After any answer that the record
+showed, a Decline too since John's J271 (CC-247), a goal of the session's that the record said was paused or blocked
+is resumed once that turn has ended (`executors.goalresume.keep`; CC-234). The reply to the answer is the agent's
 turn as any other is, a row only where it asks (`currency.johns_write`).
 
 | What happened | Receipt | Item |
@@ -151,7 +151,7 @@ async def send_choice(ctx: Context, item: dict, answer: dict, session: Session, 
             return _SETTLED
         if not native._calling(ctx, item_id, answer):
             return "unbegun"
-        called.append((reading.asked.call_id, goalresume.stopped(ctx, current, reading), reading.event))
+        called.append((reading.asked.call_id, goalresume.resumable(ctx, current, reading), reading.event))
         return None
 
     sent = await send(ctx, session, text, chat_id=f"chat:{session.id}", op=SEND_OP, item_id=item_id,

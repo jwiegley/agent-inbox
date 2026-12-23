@@ -260,8 +260,8 @@ class Reading:
     # compared by.
     where: str | None = dataclasses.field(default=None, compare=False)
     # A Pi record's alone (`_Last`): whether a goal draft is open, a tweak of a goal among them, by the newest entry of
-    # one that the lines tell of (GOAL_ENTRY); None where they tell of none and are not the whole file's, when the
-    # last that the reader saw stands (`PiNative.drafting`; CC-247). No part of what a reading is compared by.
+    # one that the lines tell of (GOAL_ENTRY); None where they tell of none, when the last that the reader saw stands
+    # (`PiNative.drafting`; CC-247). No part of what a reading is compared by.
     drafting: bool | None = dataclasses.field(default=None, compare=False)
     # A Pi record's alone (`_Last`), for the step that resumes a goal after a reply (`executors.goalresume`): the
     # text of the newest message of the user's among the lines read, None where they hold none; the time of the
@@ -424,7 +424,7 @@ def judge(lines: list[bytes] | list[str], *, whole: bool, earlier: Sequence[byte
         if entry is not None and entry.get("type") == "custom" and entry.get("customType") == GOAL_ENTRY \
                 and line not in within:
             draft, drafted = _draft(entry.get("data")), True
-    last = _Last(draft is not None if drafted else False if whole else None)
+    last = _Last(draft is not None if drafted else None)
     reading = _judged(lines, whole, (goal, own, last), draft, drafted)
     if (reading.state == "pending" or reading.waiting) and any(
             "agent-inbox." in line if isinstance(line, str) else b"agent-inbox." in line for line in lines):

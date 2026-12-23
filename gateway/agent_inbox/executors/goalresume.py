@@ -1,6 +1,23 @@
 """A paused goal resumed after its reply (CC-234; John's J264 of 2026-12-22: "submitting that text should also, as a
 second message afterward, send the text `/goal-resume` as a second follow-up submission"): pi-goal-x's command, sent
-into a Pi session once the turn of the reply has ended.
+into a Pi session once the turn of the reply has ended. And after every other answer of his since CC-247 (his J271 of
+2026-12-23: "If I ever answer a question in a session, and after answering the question, the goal was paused before and
+still is paused after in that turn, then automatically send the goal resume statement").
+
+**Which answers** (CC-247): each to a question of a Pi session that is given in the Inbox, by him or by Auto-approve,
+and that the record then shows, where the goal was paused or blocked as it went (`resumable`):
+
+- to a call of the session's own, whatever its kind and however it is carried, a skip and his own words among them
+  (`executors.native._write`, which sees every one, told what the answer's first read of the record said: `seen`,
+  `answered`), and one that the question bridge's record proves late (`executors.direct.reconcile`);
+- a reply of a message's poll, or his own words there (`executors.suggestedsend`), and any answer to a call that
+  pi-warden held, a Decline too (`executors.wardensteer`), each a message of the user's;
+- the label of a poll that the session declared, and his own words in the session's chat, a message, where the chat
+  asks him something, its turn his, and stood in the Inbox (`executors.conductor._asked`).
+
+Not one given at the terminal, where he is; not Stay blocked, which answers nothing; and not one to a draft or a
+questionnaire of pi-goal-x's own, nor any while a draft or a tweak of a goal is open (`readers.pinative.PiNative.
+drafting`), since a `/goal-resume` then throws the open revision away and the old goal goes on.
 
 **Why after that turn.** pi-warden judges a held call that is tried again by the user's newest prompt, which must be
 the reply when the agent tries the call in the reply's own turn. `/goal-resume <reply>` in one line was measured on a
@@ -11,7 +28,7 @@ seen, event, goal}`, `event` the goal's newest continuation event and `goal` the
 both as `after` was typed, `typed_at` the time of its last try and `seen` the time at which the record was first seen
 to show `after`, and nothing else, so that a gateway rolled back ignores it. It is kept as soon as a reply of a
 message's poll was typed (`executors.suggestedsend`), or once the record showed an Approve or his own words of a call
-that pi-warden held (`executors.wardensteer`), where the record said, as it was typed, that the session's goal was
+that pi-warden held, or any other of the answers above, where the record said, as it went, that the session's goal was
 paused or blocked. A later one of the same session takes the entry's place. Stay blocked, Mark read and Not a question
 on a poll of the session, and any other message of his that is typed into it, drop it (`drop`).
 
@@ -27,7 +44,11 @@ active, and the turn goes on. A question that stands, a turn not ended (the newe
 `stop`, or a task list that he confirmed, with which pi-goal-x ends the turn; one that ended in `error` or `length` is
 none, as Pi tries again by itself), one that ended under SETTLE_S ago, and `after` not yet seen: not now. A turn that
 wrote more than the reader's tail shows no message of the user's: once seen, that says nothing. A message is `after`
-where it begins with it, both stripped, since an extension may add to a typed line. Else `/goal-resume` is sent by the
+where it begins with it, both stripped, since an extension may add to a typed line. The answer to a call is no message:
+its entry has an empty `after`, whose turn is the one that runs, for which any end after it will do, but his breaking
+it off since; and it keeps `wrote`, the user's newest message as the answer went, since a newer one is his taking over
+here too, that of a tweak of the goal begun at the terminal among them. A poll that the session declared (`_polled`) is
+a question that stands, though the record says nothing of it. Else `/goal-resume` is sent by the
 direct route, op SEND_OP, as a command, the same look again under the session's lock, and known by a new continuation
 event of the goal's in the record within CONFIRM_S (`resumed`). Not known, it goes again AGAIN_S after the last, TRIES
 times in all: on a goal that runs the command only prints a notice. A try that the look under the lock or the route
@@ -39,7 +60,8 @@ SETTLE_S; only the continuation event proves one, not the goal's file nor the sc
 going in each of those runs, where an unneeded one did no harm.
 
 **Over**: TRIES sends and a reading of the session made since the last, or LAST_S since the entry was kept. The item's
-reason is then `not_done`, its line `vocab.RESUME_NOT_DONE`'s, with its one notification on each carrier: Home
+reason is then `not_done`, its line `vocab.RESUME_NOT_DONE`'s, or for his words in a chat the line under them says so
+(`conductor.not_resumed`), with its one notification on each carrier: Home
 Assistant's line, and for web push, whose card the item's close stamped, that stamp taken off so that its close is
 dealt with again (`not_done`). LAST_S begins again, though, while a question of the session's stands, which waits for
 him, and while nothing is known of the session, its host away or its record unread. Success says nothing anywhere
@@ -74,7 +96,7 @@ from agent_inbox.readers import goalstate, pinative
 from agent_inbox.readers.catalog import Session
 from agent_inbox.readers.scanstate import HERA
 from agent_inbox.receipts import GATEWAY_DEVICE
-from agent_inbox.shape import escapes, goalask, goaldraft, selectdialog, suggestedask, wardenhold
+from agent_inbox.shape import escapes, goalask, selectdialog, suggestedask, wardenhold
 from agent_inbox.shape.fleet import halted
 from agent_inbox.store import IN_FLIGHT_STATES, get_item, meta_get, meta_set, put_item, txn
 from agent_inbox.suggested import RESUMABLE, RESUME, SEND_OP
@@ -101,19 +123,20 @@ def goal_of(ctx: Context, session: Session, reading: pinative.Reading) -> object
     return goalstate.kept(kept_goals(ctx).get(session.id), reading.told)
 
 
-def stopped(ctx: Context, session: Session, reading: pinative.Reading) -> goalstate.Goal | None:
-    """The goal of `session` where an answer that goes now is to be followed: paused or blocked by `reading`, its record
-    read now, with no draft or tweak of a goal open, whose revision a `/goal-resume` would throw away. None else."""
-    goal, kept = goal_of(ctx, session, reading), getattr(ctx.pinative, "drafting", None)
+def resumable(ctx: Context, session: Session, reading: pinative.Reading) -> goalstate.Goal | None:
+    """The session's goal (`goal_of`) for the entry of an answer that goes now (`keep`, which takes one that is paused or
+    blocked): None while a draft or a tweak of a goal is open, by `reading`, the record read now, or as the reader last
+    saw it, since a `/goal-resume` would throw its revision away."""
+    kept = getattr(ctx.pinative, "drafting", None)
     drafting = reading.drafting if reading.drafting is not None or kept is None else kept(session.id)
-    return goal if session.tool == "pi" and getattr(goal, "state", None) in RESUMABLE and not drafting else None
+    return None if drafting else goal_of(ctx, session, reading)
 
 
 def seen(ctx: Context, session: Session, reading: pinative.Reading) -> dict | None:
     """What `answered` is told of a call's answer that goes now, `reading` its first read of the record: the goal's
     state and since when, its newest continuation event, the user's newest message and the time, as plain JSON, which
-    the question bridge's executor keeps for a late proof; None where nothing is to follow the answer (`stopped`)."""
-    goal = stopped(ctx, session, reading)
+    the question bridge's executor keeps for a late proof; None where there is none (`resumable`)."""
+    goal = resumable(ctx, session, reading)
     return None if goal is None else {"state": goal.state, "since": goal.since, "event": reading.event,
                                       "wrote": reading.said_id, "at": ctx.clock.now()}
 
@@ -121,16 +144,17 @@ def seen(ctx: Context, session: Session, reading: pinative.Reading) -> dict | No
 def answered(ctx: Context, item: dict, session: Session, was: dict | None) -> None:
     """An answer to a call of the session's own, his or Auto-approve's, had its effect (`executors.native._write`): the
     entry for the end of the call's turn, `was` what the record said as the answer went (`seen`). Nothing after an
-    answer to a draft or a questionnaire of pi-goal-x's own, nor after one whose executor keeps its own entry, or none
-    (`executors.wardensteer`, `executors.suggestedsend`)."""
+    answer to a draft or a questionnaire of pi-goal-x's own, by the bridge, in its dialog or under a script's call (a
+    draft's own dialog stands only while the record says that the draft is open, `resumable`); nor after one whose
+    executor keeps an entry itself, or none (`executors.wardensteer`, `executors.suggestedsend`)."""
     owner = ((item.get("direct") or {}).get("spec") or {}).get("owner")
-    if was is None or owner in ("propose_goal_draft", "goal_questionnaire") or goaldraft.is_goal(item) \
-            or goalask.is_quest(item) or wardenhold.is_hold(item) or suggestedask.is_suggested(item) \
-            or (selectdialog.is_select(item) and item["risk"]["rule"] == selectdialog.GOAL_RULE):
+    if was is None or owner in ("propose_goal_draft", "goal_questionnaire") or goalask.is_quest(item) \
+            or item["risk"]["rule"] == selectdialog.GOAL_RULE or wardenhold.is_hold(item) \
+            or suggestedask.is_suggested(item):
         return
     keep(ctx, item["id"], session, "", goalstate.Goal(was["state"], was["since"]), was["event"], was["at"])
     for entry in _kept(ctx.db):
-        if (entry["session"], entry["item"], entry["at"]) == (session.id, item["id"], was["at"]):
+        if (entry["session"], entry["item"]) == (session.id, item["id"]):
             _changed(ctx.db, entry, wrote=was["wrote"])
 
 
@@ -247,7 +271,7 @@ def judged(entry: dict, session: Session, read: tuple[pinative.Reading | None, f
         return GOES
     if "since" in entry and (goal.since or 0.0) > (entry["goal"] or entry["at"]):
         return GOES  # it went on, before the reader's tail, and was stopped anew
-    if "wrote" in entry and reading.said_id not in (None, entry["wrote"]):
+    if "wrote" in entry and not entry["after"] and reading.said_id not in (None, entry["wrote"]):
         return GOES  # an answer to a call has no words to wait for: he wrote something since, a tweak of the goal, say
     if "since" in entry:  # his own
         if reading.event not in (None, entry["since"]) or reading.said_id not in (None, entry["said"]):

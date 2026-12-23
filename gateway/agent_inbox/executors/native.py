@@ -758,11 +758,11 @@ def pi_editor(screen: list[str] | None, asked: Asked) -> str | None:
 
 async def read_now(ctx: Context, session: Session, destination: str | None, *,
                    require_held: bool = False) -> tuple[pinative.Reading, list]:
-    """The session's record read now (`_read_now`); and of an answer's first read that proves something, what it says
-    of the session's goal, kept for what follows the answer (`_GOAL_SEEN`), whose failure costs the read nothing."""
+    """The session's record read now (`_read_now`); and what an answer's first read says of the session's goal, kept for
+    what follows the answer (`_GOAL_SEEN`), whose failure costs the read nothing."""
     reading, lines = await _read_now(ctx, session, destination, require_held=require_held)
     seen = _GOAL_SEEN.get()
-    if seen is not None and "was" not in seen and reading.state != "unknown":
+    if seen is not None and "was" not in seen:
         try:
             from agent_inbox.executors import goalresume  # which builds on this module
             seen["was"] = session, goalresume.seen(ctx, session, reading)
@@ -773,7 +773,7 @@ async def read_now(ctx: Context, session: Session, destination: str | None, *,
 
 def goal_seen() -> dict | None:
     """What the first read of the answer now under way said of its session's goal (`_GOAL_SEEN`), as plain JSON; None
-    where nothing is to follow the answer."""
+    where it said nothing that a resume may follow."""
     return ((_GOAL_SEEN.get() or {}).get("was") or (None, None))[1]
 
 

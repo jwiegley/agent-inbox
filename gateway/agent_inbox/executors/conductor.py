@@ -693,7 +693,7 @@ async def _own_way(ctx: Context, send_id: str, attempt: _Send, text: str, flight
             log_event("conductor.own_confirmed", send=send_id)
             state, code = "sent", None
             if asked is not None:  # an answer to the session's question, in its record: its goal goes on after it (CC-247)
-                goalresume.keep(ctx, asked, current, text, goalresume.stopped(ctx, current, read[0]), read[0].event,
+                goalresume.keep(ctx, asked, current, text, goalresume.resumable(ctx, current, read[0]), read[0].event,
                                 ctx.clock.now(), known=True, message=None if attempt.message_id is None else (
                                     attempt.chat_id, attempt.device_id, attempt.message_id))
         elif answer:
@@ -711,11 +711,12 @@ def _asked(ctx: Context, attempt: _Send, text: str) -> str | None:
     """The item whose question `text` answers, for the goal's resume after it (`executors.goalresume`; CC-247): the poll
     that the session declared, where `text` is its label; and the session's chat, where the row that he wrote in asked
     him something (its `ask`), his turn still, and stood in the Inbox, until this message of his parked it at the most
-    (`api.chats._park`). None for a command, and for words to a chat that asked nothing."""
+    (`api.chats._park`). None for a command, for words to a chat that asked nothing, and for a send whose own executor
+    keeps the entry."""
     if attempt.op == "answer":
-        return attempt.item_id if (attempt.item_id or "").startswith("ask:") else None
+        return attempt.item_id
     chat = get_item(ctx.db, attempt.chat_id)
-    if attempt.message_id is None or text.lstrip().startswith(COMMANDS) or chat is None or chat["chat"] is None \
+    if attempt.op not in _OWN_WAY_OPS or text.lstrip().startswith(COMMANDS) or chat is None or chat["chat"] is None \
             or chat["ask"] is None or chat["chat"]["turn"] != "john":
         return None
     parked = ctx.db.execute(
