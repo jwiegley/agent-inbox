@@ -100,10 +100,15 @@ class Session(held.Held):
     def typed(self, text):
         if text != RESUME:
             self.entries += [held.typed(text + self.added), *self.turn]
-        elif self.taken and (self.entries[-1].get("message") or {}).get("role") == "user":
+        elif self.taken and self.runs():
             self.due = True
         elif self.taken:
             self.entries.append(resumed(len(self.sent)))
+
+    def runs(self):
+        """Whether a turn runs: nothing said yet to the user's message, or a call without its result."""
+        message = self.entries[-1].get("message") or {}
+        return message.get("role") == "user" or message.get("stopReason") == "toolUse"
 
     def ends(self, *entries):
         """The turn that ran goes on with `entries` to its end, and with it the goal that was resumed meanwhile."""
@@ -224,10 +229,10 @@ def test_stay_blocked_sends_nothing_and_nothing_comes_back(tmp_path):
 
 # A reply, and the goal resumed: at once, into the reply's own turn.
 
-@pytest.mark.parametrize("state", ["PAUSED", "BLOCKED"])
-def test_goal_resume_goes_into_the_replys_turn_as_soon_as_the_record_shows_the_reply(tmp_path, state):
+@pytest.mark.parametrize("state, turn", [("PAUSED", []), ("BLOCKED", []), ("PAUSED", [hold.calls(hold.call("b1"))])])
+def test_goal_resume_goes_into_the_replys_turn_as_soon_as_the_record_shows_the_reply(tmp_path, state, turn):
     ctx, deck, item = made(tmp_path, [header(), paused(state), user("Why are you blocked?"), said_pi(VENDOR_HASH)],
-                           turn=[])
+                           turn=turn)                                # nothing said yet, or its first call at work
     answer(ctx, item, "1")
     assert deck.sent == [VENDOR_REPLY, RESUME] and deck.editor.entered == [RESUME]
     assert receipt(ctx)["state"] == "recorded" and [one["tries"] for one in kept(ctx)] == [0]

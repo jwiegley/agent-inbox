@@ -258,6 +258,12 @@ def test_a_text_that_is_not_seen_or_not_entered_is_uncertain(tmp_path, change):
     assert work.send() == ("uncertain", None) and work.pane.entered == [] and work.pane.did.count("paste") == 1
 
 
+def test_words_entered_just_before_a_dialog_took_the_editors_place_are_the_records_to_tell(tmp_path):
+    work = Work(tmp_path, ASKED, calls(call("c1")))
+    work.pane.on_enter = lambda text: setattr(work.pane, "dialog", DIALOG)
+    assert work.send() == ("sent", "queued") and work.pane.entered == [WORDS]
+
+
 def test_a_text_that_stands_in_the_editor_whole_is_entered_and_not_typed_again(tmp_path):
     work = Work(tmp_path, ASKED, calls(call("c1")))
     work.pane.draft = WORDS                                          # left there by an earlier try, or his own
