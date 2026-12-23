@@ -352,7 +352,7 @@ def row(ctx, session_id=LISTED_PI):
 def test_every_row_has_a_goal_and_it_is_null_where_nothing_is_known(tmp_path):
     ctx = example_fleet(tmp_path).ctx
     body = ctx.fleet.refresh(ctx.clock.now())
-    assert all(list(one)[-1] == "goal" and one["goal"] is None for one in body["sessions"])
+    assert all(list(one)[-2:] == ["goal", "flagged_at"] and one["goal"] is None for one in body["sessions"])  # CC-248
     ctx.pinative = Goals()
     assert all(one["goal"] is None for one in ctx.fleet.refresh(ctx.clock.now())["sessions"])
 

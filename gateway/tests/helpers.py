@@ -1125,16 +1125,16 @@ def ha_due(ctx: Context) -> None:
 
 def ha_due_as_before(ctx: Context) -> None:
     """`ha_due` as a gateway did it before John's word of 2026-12-03, with the notifier's rule that nothing of a
-    conductor's or a steward's notifies switched off for these two steps (`lifecycle.said`, as `notify.policy` reads
-    it): so that the card of a steward's question stands, as one posted before that word still does on the phone.
-    What is answered from such a card goes as it always did, and that path is what a test wants of it."""
+    conductor's or a steward's notifies switched off for these two steps (`lifecycle.unlisted`, as `notify.policy`
+    reads it since CC-248): so that the card of a steward's question stands, as one posted before that word still does
+    on the phone. What is answered from such a card goes as it always did, and that path is what a test wants of it."""
     from agent_inbox.notify import policy
-    kept = policy.said
-    policy.said = lambda item: False
+    kept = policy.unlisted
+    policy.unlisted = lambda item: False
     try:
         ha_due(ctx)
     finally:
-        policy.said = kept
+        policy.unlisted = kept
 
 
 def ha_burst(ctx: Context, n: int, session: str = ARES, start: int = 0) -> list[dict]:
