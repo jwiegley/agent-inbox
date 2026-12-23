@@ -554,7 +554,7 @@ test("aRowsButtonsAndMenuWithoutTouch", async ({ page }, info) => {
   expect(await overTheAge(), "a button at the row's end stands where the age stands").toBe(true);
   await expect(age, "the age is not drawn under the row's buttons").toHaveCSS("visibility", "hidden");
   expect(await age.boundingBox(), "the age keeps its room").toEqual(ageAt);
-  expect(await menu.getByTestId("row-action").evaluateAll((all) => all.map((one) => one.getAttribute("data-action")))).toEqual(["answer:1", "answer:2", "read"]);
+  expect(await menu.getByTestId("row-action").evaluateAll((all) => all.map((one) => one.getAttribute("data-action")))).toEqual(["answer:1", "answer:2", "read", "flag"]);
   // More opens the row's menu.
   await menu.getByTestId("row-more").click();
   await expect(menu.getByTestId("row-menu")).toBeVisible();
@@ -598,10 +598,10 @@ test("copyIdOnARowsMenuSaysCopiedOnTheNotice", async ({ page, profile }, info) =
 // dot. I don't need open, because clicking on the item already opens it. So what I want you to do is change open to
 // read"). Under a pointer that hovers, the row of dev-prose's chat ends with its leave action, Done for now, drawn as Mark
 // read is, the look's check under its own name (in its words until the review of CC-227, which widened the row's end over
-// its title), then Chat and More: no Open, the row's own control opening it. A press on Done for now leaves the chat by the
+// its title), then Chat, Flag (J272) and More: no Open, the row's own control opening it. A press on Done for now leaves the chat by the
 // write of its menu's entry, one POST of `done`, under the hold and the strip's Undo, which brings the row back; and the
 // menu's own Done for now makes the same write. The device is the test's own, with a hold.
-test("aChatsRowEndsWithDoneForNowThenChatAndMoreAndItsPressIsTheMenusWrite", async ({ fresh }, info) => {
+test("aChatsRowEndsWithDoneForNowChatFlagAndMoreAndItsPressIsTheMenusWrite", async ({ fresh }, info) => {
   test.skip(info.project.name.endsWith("-phone"), "the desktop projects: a pointer that hovers");
   test.setTimeout(STILLNESS_TEST_MS);
   const { page, seen } = await ownDevice(fresh, HOLD_S);
@@ -634,7 +634,7 @@ test("aChatsRowEndsWithDoneForNowThenChatAndMoreAndItsPressIsTheMenusWrite", asy
   await prose.hover();
   await expect(prose.locator(".row-actions")).toHaveCSS("opacity", "1");
   expect(await atItsEnd(), "the row's end under the pointer").toEqual([["row-action", "done", "", "Done for now", "check"], ["row-action", "chat", "", "Chat", "chat"],
-    ["row-more", null, "", "More", "more"]]);
+    ["row-action", "flag", "", "Flag", "flag"], ["row-more", null, "", "More", "more"]]);
   await rowButton(prose, "done").click();
   await leftAndBack(1);
 
@@ -2862,8 +2862,8 @@ test("theListsHeadingAndItsFreshnessLineKeepToOneLineAndMoveNoRow", async ({ fre
 
 // hera's line for a host it cannot reach (C11), with its code, as a staged refusal carries them.
 const UNREACHABLE = { status: 503, code: "host_unreachable", reason: "hera unreachable: answer when it is back." };
-// The writes that a declared, routine poll's row offers by its own buttons, in their order: its two answers, Mark read and Chat.
-const POLLS_WRITES: readonly string[] = ["answer:A", "answer:B", "read", "chat"];
+// The writes that a declared, routine poll's row offers by its own buttons, in their order: its two answers, Mark read, Chat and Flag.
+const POLLS_WRITES: readonly string[] = ["answer:A", "answer:B", "read", "chat", "flag"];
 
 // Each of a row's own buttons as it is drawn now, in order: what `data-action` says of it, whether it is disabled, and what `aria-busy` says, null for no word.
 function ownButtons(row: Locator): Promise<[string | null, boolean, string | null][]> {
@@ -2873,11 +2873,11 @@ function ownButtons(row: Locator): Promise<[string | null, boolean, string | nul
 
 // Case 21 of the reviews' list (the screens' review, U4; `waits` and `#during` of src/core/stream/rowWrites.ts): a
 // row's controls that start a write wait from the press until that write has hera's answer, and a row starts no
-// second write meanwhile. A declared, routine poll's row offers its two answers, Mark read and Chat. Chat types
+// second write meanwhile. A declared, routine poll's row offers its two answers, Mark read, Chat and Flag. Chat types
 // nothing and marks nothing, so its row stays where it stands while hera is asked: with the call held back on its
-// way to hera, each of the row's four buttons that start a write is disabled and says that it is busy, its More is
+// way to hera, each of the row's five buttons that start a write is disabled and says that it is busy, its More is
 // not, and a press where the first answer stands sends nothing; once the call has landed the chat is pushed and the
-// four are the row's own again. An answer needs no such wait to be seen: its row leaves the list at the press, so
+// five are the row's own again. An answer needs no such wait to be seen: its row leaves the list at the press, so
 // nothing of it is left to press, and the strip reads the answer with its Undo while the call is still held back,
 // and gains the bar of its hold only once hera's 202 has landed. The poll's session then takes its one answer.
 test("aDelayedAnswerKeepsTheRowsButtonsBusyUntilItLands", async ({ page, profile }, info) => {

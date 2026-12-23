@@ -162,6 +162,8 @@ function withoutLine(lines: ReadonlyMap<string, string>, key: string): ReadonlyM
 //   answer that could be read.
 // - mayRead: whether the page may show Positron text now. No read begins
 //   while it says no.
+// - flagged: the sessions he has flagged as the stream and his own presses
+//   say (J272), by id: the snapshot says so up to 10 s later (C2.4).
 // - onFault: handed what a listener of `state` throws, so that no listener
 //   stops a read's keeping, the clock's move or a purge.
 export interface FleetDeps {
@@ -170,6 +172,7 @@ export interface FleetDeps {
   now: () => number;
   offlineLine: () => string;
   mayRead: () => boolean;
+  flagged?: () => ReadonlySet<string>;
   onFault?: (error: unknown) => void;
 }
 
@@ -311,7 +314,8 @@ export class FleetModel {
     const clock = this.clock(nowMs);
     if (clock === null) return null;
     const { reads, readsAt } = this.state.get();
-    return sessionRow({ session, host: this.host(session.host), read: reads.get(session.id) ?? null, readAt: readsAt.get(session.id) ?? null, clock, timeZone });
+    return sessionRow({ session, host: this.host(session.host), read: reads.get(session.id) ?? null, readAt: readsAt.get(session.id) ?? null, clock, timeZone,
+      flagged: this.#deps.flagged?.().has(session.id) });
   }
 
   // What is shown.

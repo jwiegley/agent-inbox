@@ -1075,7 +1075,7 @@ async function trailingButtons(row: Locator): Promise<void> {
 
 // What the pre-flight ruling D16 still owed a browser (S5.6, C3.4; `rowActions` of src/core/stream/rowActions.ts):
 // Done for now from a chat's row by a finger. A swipe from the trailing edge of dev-prose's chat's row, short of a
-// full one, sends nothing and leaves that edge's buttons, Done for now and Chat; a tap on Done for now is one POST
+// full one, sends nothing and leaves that edge's buttons, Done for now, Chat and Flag; a tap on Done for now is one POST
 // of `done`, held, under which the strip reads its line with Undo and the row leaves, and Undo brings the row
 // back. And a chat that asks nothing closes by a full swipe: dev-menu's own chat, which the session's question is
 // no item of, and which stands in the stream once John has written in it. The full swipe from its trailing edge
@@ -1118,7 +1118,7 @@ test("aSwipeOnAChatsRowIsDoneForNow", async ({ fresh }, info) => {
   // The trailing swipe, short of a full one, and a tap on the button it leaves.
   await waitedOut(page, LIST_SETTLE_MS);
   await trailingButtons(prose);
-  expect(await prose.getByTestId("swipe-action").evaluateAll((all) => all.map((one) => one.getAttribute("data-action"))), "the buttons at the trailing edge").toEqual(["done", "chat"]);
+  expect(await prose.getByTestId("swipe-action").evaluateAll((all) => all.map((one) => one.getAttribute("data-action"))), "the buttons at the trailing edge").toEqual(["done", "chat", "flag"]);
   expect(dones(seen), "the swipe itself sent nothing").toEqual([]);
   await prose.locator('[data-testid="swipe-action"][data-action="done"]').tap();
   await leftAndBack(proseId, PROSE, 1, [done(proseId)]);

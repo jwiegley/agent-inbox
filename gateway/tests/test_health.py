@@ -45,8 +45,8 @@ def test_snapshot_shape(tmp_path):
     ctx = make_ctx(tmp_path)
     snap = Health(ctx).snapshot(T0)
     assert set(snap) == {"at", "gateway", "scanner", "hosts", "sources", "unread_sessions", "writes", "router_copy",
-                         "notifier", "executors", "reconciliation", "auto_approve", "auto_approve_protected", "web",
-                         "proxy"}
+                         "notifier", "executors", "reconciliation", "auto_approve", "auto_approve_protected",
+                         "session_flags", "web", "proxy"}
     assert snap["notifier"]["state"] == "off" and snap["writes"]["kill_switch"] is False
 
 def test_report_command(tmp_path, capsys):
@@ -529,8 +529,9 @@ def test_the_snapshot_emits_every_key_of_c10_1_with_null_where_nothing_is_known_
     ctx = make_ctx(tmp_path)
     snap = Health(ctx).snapshot(T0)
     assert list(snap) == ["at", "gateway", "scanner", "hosts", "sources", "unread_sessions", "writes", "router_copy",
-                          "notifier", "executors", "reconciliation", "auto_approve", "auto_approve_protected", "web",
-                          "proxy"]
+                          "notifier", "executors", "reconciliation", "auto_approve", "auto_approve_protected",
+                          "session_flags", "web", "proxy"]
+    assert snap["session_flags"] is True                                                 # CC-248
     assert snap["unread_sessions"] == []                                                 # no reader, and so none
     assert list(snap) == list(json.loads(contract_blocks("10.1")[0]))                    # C10.1's keys, in its order
     assert snap["auto_approve"] == json.loads(contract_blocks("10.1")[0])["auto_approve"]   # off, and never set

@@ -549,7 +549,7 @@
    no press; a Pi session's whose goal reads Paused or Blocked has two links
    after its title, Resume and Why (J198, J199). */
 .glance {
-  padding: 0 var(--s-6) var(--s-8);
+  padding: 0 var(--s-7) var(--s-8) var(--s-6);
 }
 
 /* Beside a list, in the detail's pane: its own room at the top, as a screen
@@ -580,6 +580,7 @@
 }
 
 .glance-line {
+  position: relative;
   display: flex;
   align-items: baseline;
   gap: var(--s-3);
@@ -646,6 +647,24 @@
 
 .glance-host {
   margin-left: auto;
+}
+
+/* The flag of a session he has flagged (J272): last on its line, in the
+   summary's own margin beyond the hosts. It takes no room of the line, which
+   is often full on a phone, where a flag among its parts would cut the title
+   and move the two links under his finger as it came and went. The margin is
+   as wide as the head allows, whose counts stand whole beside Resume all on a
+   phone 375 px wide, and the flag is drawn smaller than the least type, to
+   stand clear of the glass's edge in it. */
+.glance-flag {
+  position: absolute;
+  inset-inline-start: calc(100% + var(--s-1));
+  top: 50%;
+  translate: 0 -50%;
+  scale: 0.85;
+  transform-origin: 0 50%;
+  font-size: var(--fs-meta);
+  line-height: 1;
 }
 
 /* A line's links (J198, J199): Resume and Why, after the title, each a

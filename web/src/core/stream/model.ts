@@ -179,7 +179,15 @@ function arrange(items: readonly Item[], counts: Counts | null, health: Health |
   // it comes before her answer. Once she has answered, the chat is a row where she lists it: at its session's reply,
   // and at a delivery that did not reach the session.
   const quiet = (item: Item): boolean => item.chat !== null && local.quiet.has(item.chat.session_id);
-  const rowOfTheInbox = (item: Item): boolean => !said(item) && !unverified(item) && !quiet(item)
+  // And of 2026-12-23 (J272), of a session he has flagged as one that needs him at the computer: "If any further
+  // notifications or messages come through for that one, they won't show up. I won't get notifications about them, and
+  // they won't show up in the inbox." hera stamps each item of such a session (C8.31), and until her word of a flag he
+  // has just set the page keeps out by itself what the session asks meanwhile (`local.flagging`); the items it had in
+  // the stream at his press are on their way with the write (`local.sending`), as any item is that he deals with. A
+  // stamp says nothing under a gateway that has no flag, one gone back to: it can clear none (health's `session_flags`).
+  const flagged = (item: Item): boolean => (item.asker.flagged === true && health?.session_flags === true)
+    || (item.asker.session_id !== null && !local.sending.has(item.id) && local.flagging?.has(item.asker.session_id) === true);
+  const rowOfTheInbox = (item: Item): boolean => !said(item) && !unverified(item) && !quiet(item) && !flagged(item)
     && (sectionOf(item) === "notices" || item.marks.needs_pane === null || item.marks.needs_pane === TYPED_ANSWER || underQuestion(item));
   const answerable = items.filter((item) => item.stream !== null && rowOfTheInbox(item));
   const unlisted = items.filter((item) => item.stream !== null && !rowOfTheInbox(item) && !local.sending.has(item.id)).sort(byNewestThenId);

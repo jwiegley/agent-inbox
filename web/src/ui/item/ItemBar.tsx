@@ -7,7 +7,7 @@
 // (S6.1's `< Inbox`); what it does is its screen's, the browser's own Back.
 // Pane is not drawn for an item no session asks, which has no pane.
 //
-// More opens the menu (S6.9): Mark read, Not a question, Copy id, Chat with
+// More opens the menu (S6.9): Mark read, Flag, Not a question, Copy id, Chat with
 // the session for any item that is no chat and that a session asks (S7.8),
 // and a steward question's Drop where the gateway enables it. Which of
 // them an item has is `itemMenu`'s to say, here;
@@ -32,7 +32,7 @@ import type { Busy } from "../look/Button";
 // One entry of the menu: which it is, its words, and whether it destroys
 // something, which its colour then says beside its words. Every entry can
 // be pressed: one that could not is no entry (`itemMenu`).
-export type MenuAct = "read" | "noise" | "copy" | "chat" | "drop";
+export type MenuAct = "read" | "flag" | "noise" | "copy" | "chat" | "drop";
 export interface MenuEntry { act: MenuAct; name: string; danger: boolean }
 
 // The menu of `item`, in order (S6.9): what can be done to it from here, and
@@ -47,6 +47,8 @@ export interface MenuEntry { act: MenuAct; name: string; danger: boolean }
 //   notice and a chat, as the row's menu has them (rowActions.ts): each only
 //   while the item is in the stream, where hera takes it. hera refuses every
 //   read of a chat, which leaves with Done for now (`use_done`).
+// - Flag, between the two, where the item's session can be flagged from it
+//   (`flags`, the screen's to say: core's `offersFlag`; J272).
 // - Copy id, always: so the menu of an item is never empty.
 // - Chat with the session, on anything but a chat that a session asks: the
 //   chat of that session, which hera opens or makes with nothing typed and
@@ -59,11 +61,12 @@ export interface MenuEntry { act: MenuAct; name: string; danger: boolean }
 //   since the chat then offered a composer whose message could not be
 //   delivered.)
 // - Drop, for a steward's question whose Drop the gateway enables, only while the item is in the stream.
-export function itemMenu(item: Item): MenuEntry[] {
+export function itemMenu(item: Item, flags: boolean = false): MenuEntry[] {
   const inStream = item.stream !== null;
   const entries: MenuEntry[] = [];
   const chat = isChatId(item.id);
   if (inStream && !chat) entries.push({ act: "read", name: L.markReadAction, danger: false });
+  if (flags) entries.push({ act: "flag", name: L.flagAction, danger: false });
   if (inStream && item.kind !== "notice" && !chat) entries.push({ act: "noise", name: L.notAQuestionAction, danger: false });
   entries.push({ act: "copy", name: L.copyIdAction, danger: false });
   if (!chat && paneSession(item) !== null) entries.push({ act: "chat", name: L.chatWithSession, danger: false });

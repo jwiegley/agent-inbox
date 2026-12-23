@@ -225,7 +225,8 @@ from agent_inbox.config import Config
 from agent_inbox.context import Context
 from agent_inbox.currency import GONE_AFTER_S, asks, johns_write
 from agent_inbox.executors.discussion import (NOT_SENT_LINE, SEND_REPLY_KEY, back_undelivered, delivery, event_of,
-                                              record_delivery, still_parked, stored_message, turn_key, write_event)
+                                              record_delivery, repark, still_parked, stored_message, turn_key,
+                                              write_event)
 from agent_inbox.executors.questionlock import deck_completed, dispatch
 from agent_inbox.executors.router import writable_copy
 from agent_inbox.ids import STEWARD, new_uuid
@@ -257,7 +258,7 @@ from agent_inbox.store import get_item, put_item, put_message, txn
 from agent_inbox.vocab import CHAT_UNDER_QUESTION, DELIVERY, REFUSALS, GatewayError, line as vocab_line
 # Rule 5's own, so that each has one copy: the chats that a reply brings back, and the reading of the newest request
 # that a read of the copy found in the session's transcript.
-from agent_inbox.withdrawal import _BROUGHT_BACK, _observed_request, settle_unapplied
+from agent_inbox.withdrawal import _BROUGHT_BACK, AWAITS_REPLY, _observed_request, settle_unapplied
 
 SEND_TIMEOUT_S = 90.0  # agent-deck's send types at once (`--no-wait`) and confirms its submission within this; a send
 #                        that runs past it is uncertain and never made again (§7.4)
@@ -1917,17 +1918,28 @@ def _ended(ctx: Context, send_id: str | None, attempt: _Send, state: str, code: 
 
 
 def _turn_of(db: sqlite3.Connection, chat_id: str) -> str:
-    """The chat's turn as its sends make it (C1.2): the agent's while a send to it waits for its reply, else John's.
-    The gateway's own `/goal-resume` waits for none, whatever agent-deck said: no reply is matched to a command. Nor
-    does a send into whose turn later words of his went that have their answer: it has that turn's end to come (CC-235).
-    """
+    """The chat's turn as its sends make it (C1.2): the agent's while a send to it waits for its reply, else John's. A
+    command waits for none, whatever agent-deck said (`withdrawal.AWAITS_REPLY`). Nor does a send into whose turn later
+    words of his went that have their answer: it has that turn's end to come (CC-235)."""
     waiting = db.execute(
-        "SELECT 1 FROM conductor_sends AS one WHERE chat_id = ? AND state = 'sent' AND NOT (op = ? AND prompt = ?) AND "
+        f"SELECT 1 FROM conductor_sends AS one WHERE chat_id = ? AND {AWAITS_REPLY} AND "
         "NOT EXISTS (SELECT 1 FROM conductor_sends AS later WHERE later.session_id = one.session_id AND later.rowid > "
         "one.rowid AND later.state = 'replied' AND json_extract(CASE WHEN json_valid(later.baseline) THEN "
         f"later.baseline END, '$.state.{_INTO}') IS NOT NULL) LIMIT 1",
-        (chat_id, SUGGESTED_OP, RESUME)).fetchone() is not None
+        (chat_id,)).fetchone() is not None
     return "agent" if waiting else "john"
+
+
+def _awaits_reply(db: sqlite3.Connection, send_id: str) -> bool:
+    """Whether the send waits for its reply: no command does (`withdrawal.AWAITS_REPLY`; CC-252)."""
+    return db.execute(f"SELECT 1 FROM conductor_sends WHERE send_id = ? AND {AWAITS_REPLY}",
+                      (send_id,)).fetchone() is not None
+
+
+def _asked_in(baseline: dict) -> bool:
+    """Whether the record had shown the send's prompt by the poll that kept `baseline` (`Reply.kept`)."""
+    state = baseline.get("state")
+    return isinstance(state, dict) and Reply.of(state.get(_REPLY)).asked
 
 
 def _turn_follows(ctx: Context, chat_id: str, now: float) -> None:
@@ -2932,6 +2944,9 @@ async def _match(ctx: Context, row: sqlite3.Row, result: dict, now: float) -> in
     copy held, or that answered out of form, ends it at once. A poll of the gateway's own way that found the turn
     ended in an error (`_own_poll`'s `errored`; CC-212) ends the row `held` too, at once (`_turn_erred`).
 
+    A command's hour ends in silence (CC-255): where the session's record, read since the send, shows no prompt of it,
+    no reply was to come, and its message is `replied`, with no line.
+
     Words that went into a Pi session's work (CC-235) have their hour from when they were taken. Not taken, by the
     poll or since the record gained nothing for QUEUED_MOST_S, they are held for good, as input that may have landed;
     and a message whose answer is a later one's (`followed`) is `replied`, with no line. With their first answer they
@@ -2950,6 +2965,10 @@ async def _match(ctx: Context, row: sqlite3.Row, result: dict, now: float) -> in
         return 0
     if outcome == "untaken" or (outcome == "pending" and waits and expired):
         _unmatched(ctx, row, now, event="conductor.untaken", state="held_uncertain", line=_UNCERTAIN_LINE)
+        return 0
+    if expired and (outcome == "pending" or failed) and not _awaits_reply(ctx.db, row["send_id"]) \
+            and (state.get(_REPLY) or {}).get("asked") is False:
+        _unmatched(ctx, row, now, event="conductor.command_over", state="replied", line=None)
         return 0
     if outcome == "completed" and isinstance(result.get("content"), str):
         made = None
@@ -2971,6 +2990,8 @@ async def _match(ctx: Context, row: sqlite3.Row, result: dict, now: float) -> in
             with txn(ctx.db):
                 ctx.db.execute("UPDATE conductor_sends SET baseline = ? WHERE send_id = ? AND state = 'sent'",
                                (json.dumps(kept, ensure_ascii=False), row["send_id"]))
+                if _asked_in(kept) and not _asked_in(baseline):  # a line that began as a command, and is a message (CC-252)
+                    _turn_follows(ctx, row["chat_id"], now)
                 if _waits(_state_of(row)) and not waits:  # taken: queued no more
                     chat = get_item(ctx.db, row["chat_id"])
                     _johns_delivery(ctx, row, "sent", DELIVERY[("sent", "conductor")], now,
@@ -3297,11 +3318,14 @@ def _unmatched(ctx: Context, row: sqlite3.Row, now: float, *, baseline: dict | N
     message, not yet taken for its end: those words stay, and they alone (`_carried`).
     A row whose turn ended in an error ends so too, with `line`, the line that says it, in that line's place, and
     what the log says of it besides in `logged` (`_match`; CC-212). So does one with another delivery `state` (CC-235):
-    `held_uncertain`, which brings back a chat that he had put away too, and `replied`, the row's own state then."""
+    `held_uncertain`, which brings back a chat that he had put away too, and `replied`, the row's own state then. Where
+    that is a command's, which nobody waited for, the chat's turn is no send's to set and there is no line to be seen:
+    the chat stays as it is, but that it is parked on the command no longer (CC-255)."""
     log_event(event, send=row["send_id"], **logged)
     with txn(ctx.db):
         if not _still_sent(ctx.db, row["send_id"]):
             return
+        silent = state == "replied" and not _awaits_reply(ctx.db, row["send_id"])
         if baseline is None:  # the one that the row has: without the words that its polls carried, as any is
             try:
                 baseline = json.loads(row["baseline"] or "null")
@@ -3322,10 +3346,13 @@ def _unmatched(ctx: Context, row: sqlite3.Row, now: float, *, baseline: dict | N
             # (a reply from a notification was dealt with as it was queued: its row is asked again for its one line)
             ctx.db.execute("UPDATE answers SET payload = json_remove(payload, '$.lined') WHERE device_id = ? AND "
                            "answer_id = ?", (HA_DEVICE, row["message_id"]))
-        _turn_follows(ctx, row["chat_id"], now)
-        chat = get_item(ctx.db, row["chat_id"])
-        if chat is not None and _left_as(chat, "moved_on") and _turn_of(ctx.db, row["chat_id"]) == "john":
-            put_item(ctx.db, reopen(chat), now, ctx.tag_key)  # so that the hold's line is seen on the page (C1.8)
+        if silent:
+            repark(ctx, row["chat_id"], now)
+        else:
+            _turn_follows(ctx, row["chat_id"], now)
+            chat = get_item(ctx.db, row["chat_id"])
+            if chat is not None and _left_as(chat, "moved_on") and _turn_of(ctx.db, row["chat_id"]) == "john":
+                put_item(ctx.db, reopen(chat), now, ctx.tag_key)  # so that the hold's line is seen on the page (C1.8)
     _POLL_FAILED.pop(row["send_id"], None)
 
 

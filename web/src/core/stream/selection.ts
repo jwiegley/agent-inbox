@@ -1,7 +1,7 @@
 // The selected row of the stream, and what a key does there (the design,
 // section 8): J and K move the selection, Return and O open the selected
 // row, a digit, Y and N answer it, E marks it read, or leaves a chat with
-// Done for now, and Z undoes. The selection is this client's own: the native
+// Done for now, S flags its session (J272), and Z undoes. The selection is this client's own: the native
 // stream opened a row at each J and K, and took no key for an answer.
 //
 // This file says what a key comes to and does none of it: the screen that
@@ -11,7 +11,7 @@
 // item, and on any other the row may not answer, the key opens the item,
 // where an answer is armed first (S6.7).
 //
-// And a key that writes, an answer's, Mark read's or Done for now's, writes
+// And a key that writes, an answer's, Mark read's, Done for now's or Flag's, writes
 // only what John is looking at: while the focus is inside the selected row
 // and that row is within the scroller's box. Tab moves the focus alone, and a wheel scrolls
 // the selected row away under a pointer that rests on another; a row under
@@ -38,6 +38,7 @@ import type { KeyAction } from "../app/keyMap";
 import { Cell } from "../observe";
 import { isChatId } from "../wire/item";
 import type { Item } from "../wire/item";
+import { offersFlag } from "./local";
 import type { LocalState } from "./local";
 import type { StreamKey } from "./model";
 import { rowKeyAnswer, rowKeyChoice, typesAnswer } from "./rowActions";
@@ -53,10 +54,11 @@ import { rowKeyAnswer, rowKeyChoice, typesAnswer } from "./rowActions";
 //   the form is sent whole with it, by the keyboard's path, and not opened (J255).
 // - read: the item `id` is marked read.
 // - done: the chat `id` is left with Done for now.
+// - flag: the session of the item `id` is flagged.
 // - undo: John's latest write is undone within its hold.
 // - reply: the item `id` is opened with the field of its typed answer ready.
 export type StreamKeyEffect = { type: "select"; id: string | null } | { type: "open"; id: string } | { type: "answer"; id: string; key: string }
-  | { type: "choose"; id: string; question: number; key: string; sends?: true } | { type: "read"; id: string } | { type: "done"; id: string } | { type: "undo" }
+  | { type: "choose"; id: string; question: number; key: string; sends?: true } | { type: "read"; id: string } | { type: "done"; id: string } | { type: "flag"; id: string } | { type: "undo" }
   | { type: "reply"; id: string } | null;
 
 // The rows the keys move through, in the order drawn: the list as it stands
@@ -202,13 +204,15 @@ export class StreamSelection {
   // - markReadOrDone: marks the selected notice or question read; and
   //   leaves the selected chat, an item that is a chat by its id, with Done
   //   for now, since hera refuses every read of one (C3.3, `use_done`).
+  // - flag: flags the session of the selected row, where the row offers it
+  //   (`offersFlag`).
   // - undo: undoes, whatever is selected.
   //
-  // An answer, a form's choice, a read and a Done for now are writes, or keep what he chose, and are given only
+  // An answer, a form's choice, a read, a Done for now and a flag are writes, or keep what he chose, and are given only
   // while the focus is inside the selected row and that row is within the
   // scroller's box (#seen); otherwise the key selects that row, and writes
   // nothing. And on a row just drawn anew for a changed version a digit, Y,
-  // N and E only select, whatever the row may answer, until its settle time
+  // N, E and S only select, whatever the row may answer, until its settle time
   // has passed.
   //
   // A key that acts on the selected row does nothing while none is selected,
@@ -244,6 +248,11 @@ export class StreamSelection {
         if (item === null) return null;
         if (p.changed(item.id) || !this.#seen(item.id, p)) return { type: "select", id: item.id };
         return { type: isChatId(item.id) ? "done" : "read", id: item.id };
+      }
+      case "flag": {
+        const item = this.#selectedItem(p);
+        if (item === null || !offersFlag(item, p.local)) return null;
+        return { type: p.changed(item.id) || !this.#seen(item.id, p) ? "select" : "flag", id: item.id };
       }
       case "undo":
         return { type: "undo" };

@@ -1862,7 +1862,7 @@ four, with the cases of the parity pass's Task 33 in them; and
 | `theFilterNamesWhatItHides` | stream | S5.5: the filter's bar says what it shows and how many rows it hides, and Clear brings them back | all four |
 | `aRowsButtonsAndMenuWithoutTouch` | stream | S5.6 without touch: a row's own buttons under a hover, its More, and the context menu; and while the row's buttons are shown its age, where they stand, is not drawn (`visibility: hidden`) and keeps its room, so that no icon of theirs is drawn over it | desktop |
 | `copyIdOnARowsMenuSaysCopiedOnTheNotice` | stream | John's J62 (the parity pass's Task 49): `Copy id` of `dev-menu`'s row's menu hands the test's own clipboard the row's id, the menu is gone, and the page's notice, recorded from before the press, said nothing, then `Copied` in the success tone, then nothing again; no item's screen opened and nothing was written to any item | desktop |
-| `aChatsRowEndsWithDoneForNowThenChatAndMoreAndItsPressIsTheMenusWrite` | stream | John's J253 (CC-227): under a pointer that hovers, `dev-prose`'s chat row ends with Done for now, the look's check under its name (in its words until the review of CC-227), Chat and More, and no Open; a press on Done for now is one POST of `done`, held, the strip's Undo bringing the row back; the menu's Done for now then makes the same write, the two bodies equal but for their own `write_id` | desktop |
+| `aChatsRowEndsWithDoneForNowChatFlagAndMoreAndItsPressIsTheMenusWrite` | stream | John's J253 (CC-227): under a pointer that hovers, `dev-prose`'s chat row ends with Done for now, the look's check under its name (in its words until the review of CC-227), Chat, Flag and More, and no Open; a press on Done for now is one POST of `done`, held, the strip's Undo bringing the row back; the menu's Done for now then makes the same write, the two bodies equal but for their own `write_id` | desktop |
 | `aSwipeAnswersARoutineRowAndOnlyThat` | stream | S5.6's guards: the label before the release, the hold, a risky row's Open alone, the screen's left edge | phone |
 | `theKeysOfTheStream` | stream | the design's section 8, the stream's keys: J, K, Return, a digit and Y on the selected row, and none while a field has the focus; the row whose answer is undone is back at the list's end (J117), and the keys walk the list as it then stands | desktop |
 | `aHeldDigitAnswersOnce` | stream | section 8: a key held down acts once | desktop |
@@ -1879,7 +1879,7 @@ four, with the cases of the parity pass's Task 33 in them; and
 | `aSwipeBegunInsideTheListsSettleTimeSendsNothing` | stream | the rulings Q8, Q8b and Q26, on dev-menu's question and a declared poll, the list filtered to the two, under the stopped clock: the first row answered by a full swipe; the same swipe at once on the row that came up, released inside the list's settle time, sends nothing; begun inside it and lifted once the row waits no more, it sends nothing either; neither shows a label; and a swipe begun after it answers the row once, by the path `swipe` | phone |
 | `aDigitWritesFromTheStreamOnlyWithTheFocusInTheSelectedRowAndTheRowInView` | stream | the ruling Q4, cases 6 and 7 of the reviews' list, on dev-menu's question and a declared poll, the list filtered to the two: J at once after the filter panel's Done gives the first row the focus, and the row keeps it; with the focus taken by Tab to the Filter's button a digit only selects; with the selected row wheeled out of the scroller's box the first digit sends nothing and brings it back, and the second answers it once, by the keyboard's path; and after Tab from the first row onto the second row's control the second is the selected one, a digit answers it, and nothing goes to the first | desktop |
 | `aRowUnderItsMenuTheFiltersPanelOrTheReviewTakesNoAnsweringKey` | stream | section 8, under what stands over the list, case 10 of the reviews' list, by the parity pass's Task 31, on a device of the test's own whose clock is the test's: a declared, routine poll's row is selected by J; under the review of the answers not sent, which holds `dev-menu`'s answer given more than ten minutes ago offline, under the filter's panel, with the focus where the panel put it and with the focus on the selected row, and under the row's own menu, a digit, Y and E write nothing to any item and open none; Escape shuts each; after the menu's Escape the focus is on the row's More again and the same digit answers the row, once, by the path `keyboard`, which its session takes; and the answer that waited is discarded under the review and never sent | desktop |
-| `aDelayedAnswerKeepsTheRowsButtonsBusyUntilItLands` | stream | the screens' review, U4, case 21 of the reviews' list, by the parity pass's Task 32, on a declared, routine poll of `dev-prose`'s, whose row offers its two answers, Mark read and Chat, under a hold of 5 s: with the row's Chat held back on its way to hera (`holdBack`) the row stands, each of those four buttons is disabled and says `aria-busy`, its More is not, and a press where the first answer stands sends nothing; once the call has landed the chat is pushed beside the list and the four are the row's own again. An answer's row needs no such wait to be seen, since it leaves the list at the press: with the answer held back no row of it stands, the strip reads `Answered A \u00B7 dev-prose` with Undo and its bar, which stands whole from the tap until hera's 202 names the hold; the session then takes its one answer | desktop |
+| `aDelayedAnswerKeepsTheRowsButtonsBusyUntilItLands` | stream | the screens' review, U4, case 21 of the reviews' list, by the parity pass's Task 32, on a declared, routine poll of `dev-prose`'s, whose row offers its two answers, Mark read, Chat and Flag, under a hold of 5 s: with the row's Chat held back on its way to hera (`holdBack`) the row stands, each of those five buttons is disabled and says `aria-busy`, its More is not, and a press where the first answer stands sends nothing; once the call has landed the chat is pushed beside the list and the five are the row's own again. An answer's row needs no such wait to be seen, since it leaves the list at the press: with the answer held back no row of it stands, the strip reads `Answered A \u00B7 dev-prose` with Undo and its bar, which stands whole from the tap until hera's 202 names the hold; the session then takes its one answer | desktop |
 | `aRowRefusedFromItsMenuComesBackWithNoMenuOpenAndTheFocusUnmoved` | stream | case 22 of the reviews' list, by the parity pass's Task 32: `dev-menu`'s question is answered from its row's menu, opened by More, and refused by the test in hera's own form (`refuse`, 503 `host_unreachable`): the answer went once, by the path `screen`, the strip reads hera's line, and the row is back with no menu open on it, its More not expanded and the focus nowhere; nothing reached the pane | desktop |
 | `theContextMenuOnARunsHeaderHoldsNoArrival` | stream | S5.7, case 23 of the reviews' list, its first half, by the parity pass's Task 32, as J91 leaves it: the secondary button comes down on a section's heading and is not let go, the engine asks for its own menu at that press, and the page hears no lift; the list holds nothing, and `dev-menu`'s question, asked then, is drawn at the list's end, under `NEW`, with no pill, no row that stood having moved | desktop |
 | `aBlurWithAPointerDownHoldsNoArrival` | stream | case 23, its second half, as J91 leaves it: the mouse comes down on a section's heading and stays down; the window is told that it lost the focus; the list holds nothing, and `dev-menu`'s question, asked then, is drawn at the list's end, under `NEW`, with no pill, the button still down, no row that stood having moved | desktop |
@@ -1990,7 +1990,8 @@ by running them:
   of `e2e/support/page.ts` press at `ROW_START`, `{ x: 20, y: 20 }`, and a
   spec that presses a row's control itself does the same. (Since J253 no
   Open stands at a row's end: a notice's end is Mark read, Chat and More,
-  and a chat's Done for now, the check under its name, Chat and More.)
+  and a chat's Done for now, the check under its name, Chat and More; and
+  since J272 Flag stands before More on each.)
 - **A session's question is found by its kind.** After a Chat on `dev-menu`
   or a No, then chat on `dev-permission`, the stream holds that session's
   chat too, under the same title and below its question, so the last row of
@@ -2099,7 +2100,7 @@ open decision 3; W7 takes them should one engine not be enough).
 | `theKeysOfAChat` | chat | the design's section 8, the Chat row: a digit and Y answer no pinned question; C puts the focus in the composer, where J is a letter, and Escape takes it out; Cmd-Return or Ctrl-Return sends one message; E is Done for now with its Undo and leaves the chat, and Z brings the chat's row back; Cmd-Shift-Return or Ctrl-Shift-Return sends and goes on once hera holds the message; each message sent by a key names the newest agent message in the document | desktop |
 | `anUndoOfAHeldChatReturnsToItsItem` | chat | S6.9: Chat about this on `dev-menu`'s question, held, pushes the session's chat over the item; Undo inside the hold brings the item's screen back, its question open, with hera's hold cancelled and the pane untouched | all four |
 | `eOnAChatsRowIsDoneForNowOnlyWithTheFocusInsideIt` | chat | the pre-flight ruling D16: on a chat's row selected by J, E with the focus on the Filter's button only selects, and sends nothing; with the focus inside the row it is one Done for now, held, after which the row leaves, and Undo brings the row back | desktop |
-| `aSwipeOnAChatsRowIsDoneForNow` | chat | the pre-flight ruling D16, its swipes, by the parity pass's Task 32, on a device of the test's own under a hold of 5 s: a swipe from the trailing edge of `dev-prose`'s chat's row, short of a full one, names nothing, sends nothing and leaves Done for now and Chat; a tap on Done for now is one POST of `done`, held, the strip reads `Done for now \u00B7 dev-prose` with Undo, the row leaves, and Undo brings it back; and the full swipe on `dev-menu`'s own chat, which asks nothing, names `Done for now` before the finger lifts and is one POST of `done` at the lift, taken back in the same way. A run of this test alone first writes one message in `dev-menu`'s chat, which hera holds unsent at the session's open menu, so that the chat stands in the stream | phone |
+| `aSwipeOnAChatsRowIsDoneForNow` | chat | the pre-flight ruling D16, its swipes, by the parity pass's Task 32, on a device of the test's own under a hold of 5 s: a swipe from the trailing edge of `dev-prose`'s chat's row, short of a full one, names nothing, sends nothing and leaves Done for now, Chat and Flag; a tap on Done for now is one POST of `done`, held, the strip reads `Done for now \u00B7 dev-prose` with Undo, the row leaves, and Undo brings it back; and the full swipe on `dev-menu`'s own chat, which asks nothing, names `Done for now` before the finger lifts and is one POST of `done` at the lift, taken back in the same way. A run of this test alone first writes one message in `dev-menu`'s chat, which hera holds unsent at the session's open menu, so that the chat stands in the stream | phone |
 | `chatFromARowWithHeraDelayedPushesNoChatOnceHeLeft` | chat | S6.9, case 38 of the reviews' list, by the parity pass's Task 32, on a device of the test's own: Chat is pressed on the row of `dev-prose`'s chat, by the row's own button or, on a phone, by the button that a swipe from the trailing edge leaves, its call held back on its way to hera (`holdBack`); with `dev-menu`'s question opened meanwhile, and then with Settings, hera's answer lands and no chat is pushed: the item, or Settings, stays, at the same address and with no entry more; with nothing opened meanwhile the same answer pushes the chat; three calls, and no other write to an item | all four |
 | `aHeldPressOnACollapsedPanelsOptionAnswersItWhileJohnWrites` | chat | the fix wave's W11 and W21, in `dev-menu`'s chat at its open menu: with the composer focused, the pinned question collapsed and the list at its end, the mouse is held down for 150 ms on option 1 where it stood; the panel is collapsed still between the down and the up, and the one press is one answer, by the path `screen`, which the session takes in its pane, once | desktop |
 | `aHeldPressOnAChipSendsItOnceWhileJohnWrites` | chat | the same for hera's chips, in `dev-prose`'s chat: a yes/no question of the session's brings the chips, and a poll declared after it is pinned over the composer; held so on `Yes`, the press is one message, which names the question and is typed once | desktop |
@@ -4078,8 +4079,8 @@ leave:
   stands at a row's end either, on any row, the row's own control opening
   it: the end is the item's own leave action, Mark read on a question or
   a notice and Done for now on a chat, then Chat where the row offers it,
-  then the menu's More (below, "A row's end and his own quick replies,
-  since J253").
+  then Flag since J272, then the menu's More (below, "A row's end and his
+  own quick replies, since J253").
 - **A question answered in its pane leaves by whichever of hera's rules sees
   the pane first** (above, "The W2 runbook rows"): the case of an item
   resolved while it is read takes `Answered in the pane` or `Question gone`
@@ -6132,8 +6133,8 @@ where a form's steps ended (J138's reading for a form).
 
 - **An act that closes the item shown takes the screen on at the press**
   (`#made` of `src/core/item/screenModel.ts`): an answer by a tap or a
-  key, a form's question among them (J223), Mark read, Not a question
-  and a confirmed Drop. The item that
+  key, a form's question among them (J223), Mark read, Not a question,
+  Flag (J272) and a confirmed Drop. The item that
   comes is shown in the drawing the press itself makes: the model holds
   it, read whole ahead of time (`ItemPager.slots`), and the screen makes no
   second model for it. That is where the flow took the press, a write of
@@ -6980,7 +6981,8 @@ own, held by `src/core/stream/stable.ts` (`StableStream`) and its tests,
 
 - **A row he has dealt with is gone at once, at his press.** An answer, a
   Mark read, a Not a question, a Drop or a Done for now of this device's
-  takes its row in the drawing that follows the press, before hera has
+  takes its row, and a Flag every row of its session (J272), in the drawing
+  that follows the press, before hera has
   said anything: the device's own mark of a write on its way takes the
   item out of the model's rows (`arrange` of `src/core/stream/model.ts`),
   and the list draws no row of an item whose answer waits in the outbox
@@ -7665,8 +7667,9 @@ own, held by `src/core/stream/stable.ts` (`StableStream`) and its tests,
   question's that answers nothing here: its kind, its session, its
   question and the mark `answer at the terminal`; no option's button and
   none listed, since it has none; at its end Open and Mark read (Mark
-  read alone since J253, CC-227: the row's own control opens it), and in
-  its menu those two, the terminal's view, Not a question and Copy id.
+  read without Open since J253, CC-227: the row's own control opens it;
+  and Flag since J272), and in its menu those, the terminal's view, Not a
+  question and Copy id.
   Each is a control he can use (J123, J141): Mark read and Not a question
   are writes hera takes of any question, and a question marked read
   comes back 30 minutes on while it still waits (J241; CC-205: four hours
@@ -7700,7 +7703,7 @@ own, held by `src/core/stream/stable.ts` (`StableStream`) and its tests,
 
   | Test | Holds |
   |---|---|
-  | `aTypedAnswerQuestionIsARowWithItsMarkAndEveryControlOfItIsOneHeCanUse` | the row among the questions, counted in their head and in the Inbox's, with its mark, no option's button and none listed; its controls, none disabled once the list has settled: its own, Mark read (and Open before it until J253, CC-227) and its menu, whose entries are Open, Mark read, the terminal's view, Not a question and Copy id; Mark read takes the row at his press, hera answers 202 and holds it, and his Undo brings the row back, which stands past the hold's end |
+  | `aTypedAnswerQuestionIsARowWithItsMarkAndEveryControlOfItIsOneHeCanUse` | the row among the questions, counted in their head and in the Inbox's, with its mark, no option's button and none listed; its controls, none disabled once the list has settled: its own, Mark read (and Open before it until J253, CC-227), Flag (J272) and its menu, whose entries are Open, Mark read, Flag, the terminal's view, Not a question and Copy id; Mark read takes the row at his press, hera answers 202 and holds it, and his Undo brings the row back, which stands past the hold's end |
   | `itsScreenSaysWhereItIsAnsweredAndTheTerminalsViewAndTheWayBackTakeHisPress` | from the row: the question as the heading, the bar `needsPane` with `Answer at the terminal` over hera's line, the Terminal view and Not a question, no option, Reply, Chat or field, and no control of the screen disabled but the pass's Previous or Next item at the walk's end; the context under its label, shut, opening in place; the Terminal view is dev-menu's pane with its menu, and its way back the item's screen; the step back is the list with the row, read; nothing was written to the item |
   | `theRowComesAtTheListsEndMovesNoRowAndLeavesWhenItsQuestionIsAnsweredAtTheTerminal` | the list shown, the menu not asked, a mouse at rest on the first row: the question asked, its row comes last, under NEW, no row that stood changed or moved, and the point under the mouse read the same and took his press in every frame; answered in its pane, the row leaves and no row over it moves |
 - **A question that only his words answer takes them in the Inbox**
@@ -9154,7 +9157,8 @@ was dropped."
 
 - **What it takes.** Each line of the summary that has a `Resume` of its own
   which takes a press, on every host, but a session's with a question open
-  that waits for him and one's that is at work (`InboxSession.resumable`;
+  that waits for him, one's that is at work and, since J272, one's that he
+  has flagged (`InboxSession.resumable`;
   `QuickSays.resumable` of `src/core/side/quickSays.ts`): no second rule says
   which goal stands stopped. A question of any kind counts
   (`InboxSession.asking`), a poll, a form, a held call or a goal draft, one
@@ -9701,7 +9705,8 @@ efficiency." (His speech-to-text wrote "red" for "read".)
 - **A row's end.** The buttons at a row's end, shown under a pointer that
   hovers and to the keyboard, are the item's own leave action, Mark read
   on a question or a notice and Done for now on a chat, then Chat where
-  the row offers it, then the menu's More; Reply stands first on the row
+  the row offers it, then Flag (since J272, below), then the menu's More;
+  Reply stands first on the row
   of a question that only his words answer (`rowButtons` of
   `src/core/stream/rowActions.ts`, which takes the trailing edge whole).
   Open is no button there, on any row: the row's own control opens the
@@ -9789,12 +9794,103 @@ group `a quick reply refused once he has left its chat (CC-236)` of
 `test/core/app/session.test.ts`, and
 `johnsOwnRepliesAreAGroupOfChipsThatIsAlwaysThereAndHoldsNothingWithNoReply`
 of `test/ui/chat.test.ts`; and in a browser by
-`aChatsRowEndsWithDoneForNowThenChatAndMoreAndItsPressIsTheMenusWrite` of
+`aChatsRowEndsWithDoneForNowChatFlagAndMoreAndItsPressIsTheMenusWrite` of
 `e2e/stream.spec.ts`, and `aQuickReplyThatReadsAsACommandGoesAtOnceAsOne`,
 `aStewardsControlInAQuickReplyIsAskedOfHimAndNothingGoesUntilHeConfirms`,
 `aCommandHeraReadsInAQuickReplyIsConfirmedAtOnceAndNeverDrawn` and
 `aQuickReplyRefusedOnceHeHasLeftItsChatIsSaidOnTheStripAndStandsInTheComposer`
 of `e2e/handover.spec.ts`.
+
+### A flag on a session, since J272
+
+John's J272 (2026-12-23; hera's half is CC-248, the page's CC-249): "I often
+find myself, when I'm looking at the message from an agent, really needing to
+follow up with this on the computer. I don't want to see any notifications
+about it again in Agent Inbox until I have dealt with it at the computer.
+[...] If I flag it or star it, it shows up with a tiny little flag emoji or
+star emoji in the list of active sessions. Even if it's paused or blocked, I
+know that I'm the one who marked it flagged [...]. If any further
+notifications or messages come through for that one, they won't show up. [...]
+The only way that the flag clears is if the session advances forward because
+of my interactions with it back at home."
+
+- **What it is.** A flag is a session's, never an item's, and hera's to keep
+  and to clear (C8.31). She stamps every item that a flagged session has in
+  the stream (`asker.flagged`) and names the session's flag on the fleet
+  (`flagged_at`). Such an item keeps its whole life and is a row nowhere, as
+  a conductor's is: one rule says so (`arrange` of
+  `src/core/stream/model.ts`), so that it is in none of the page's numbers.
+  The page itself clears no flag but by his press on the session's own
+  screen.
+- **Where he sets it.** On a row, the last act at its end under a pointer
+  that hovers and in the phone's swipe, before the menu's More, and in the
+  menu; on an item's screen, at the end of the head's first line, after
+  everything that line says, and in More's menu; on a chat's screen beside
+  Done for now, in the one row; by the key `S` on all three (no `F`: that is
+  the second press of `G F`, which would flag by accident once the `G` had
+  lapsed); and from the palette. One rule says where (`offersFlag` of
+  `src/core/stream/local.ts`): on an item in the stream that a session asks,
+  no conductor's and no steward's, and not flagged already.
+- **What a press does.** It is a held write as Mark read is, with the strip's
+  `Flagged \u00B7 {title} \u00B7 Undo` and no confirmation (J253). Every row of
+  the session leaves the list in the one drawing of the press, and the screen
+  goes on to the list's top row, which is none of that session's (J223). His
+  Undo gives them all back.
+- **Until hera's word.** The write marks the pressed item and every other
+  that its session has in the stream (`marksOf` of
+  `src/core/item/answerFlow.ts`) and names the session itself
+  (`FlowMarks.flagging`), so that what the session asks inside the hold is no
+  row either. Her frame of the hold's end comes before the frames of its
+  items, so the marks stand until each of them bears her stamp
+  (`#flagStands`), and for 5 s at the most (`FLAG_HEARD_MS`): in doubt a row
+  shows, since a question that stays hidden is hidden in silence.
+- **Where he sees it.** The mark, the flag's emoji, small: last on the name's
+  line in the Fleet's rows, whatever the session's state, and at the end of
+  its line in the summary under an empty Inbox; a screen reader hears
+  `Flagged`. It is there from his press on: the snapshot says it up to 10 s
+  later (`FleetDeps.flagged`). The session's own screen says `Flagged 14:02.
+  Kept out of the Inbox until you go on with it at the computer.`, and its
+  bar has the toggle, `Unflag` or `Flag`, which is not held: the toggle takes
+  itself back.
+- **Nothing moves by it.** A session's line in the Fleet keeps the mark's
+  room at its end always, and the mark takes none of its own (`.fleet-flag`
+  of `src/styles/side.css`): where a long name and its goal's mark fill the
+  line, as on a phone, it stands in that room. In the summary it stands in
+  the margin beyond the hosts, a little smaller (`.glance-flag` of
+  `src/styles/stream.css`), since a mark among the parts of a full line would
+  move its two links under his finger, as the first form of what a line says
+  did (above). That margin is 20 px for it, where it was 16: at 24 the head's
+  counts stood whole beside Resume all no longer on a phone 375 px wide
+  (found by `e2e/glance-links.spec.ts`). The head's Flag on an item's screen
+  gives its line none of its height.
+- **Notifications of the page's own.** A flagged session's item raises none,
+  since it is no row, and its card goes from the screen, whoever raised it.
+  Once the flag goes, what he knew of is no news, and what came under the
+  flag is (`#setAside` of `src/core/notifyHere.ts`). He knew of an item that
+  had been a row of the page before; and a page loaded while the flag stands,
+  as he comes to his desk, takes what it finds flagged as known too, since
+  nothing that a page finds at its load raises one.
+- **Resume all leaves the session out**, from his press on; its own Resume
+  and Why stay, which are his acts, and clear the flag.
+- **A gateway without the flag** says no `session_flags` in its health
+  (C10.1), as one gone back to does. The page then offers Flag nowhere, no
+  row, menu, screen, key, palette or key help, and a stamp left on an item
+  hides nothing: such a gateway could not take it off.
+- **A row of what was** that a flag set in another window took says `Flagged`
+  (`tookIt` of `src/core/stream/screen.ts`), and not that it waits no longer.
+- **Known limits.** Flag is not offered on an item that has left the stream,
+  as one opened from Read: the session's own screen has the toggle. `Unflag`
+  pressed there while the flag is still in its hold comes before the flag:
+  the button goes on saying `Unflag`, and a second press takes it off.
+
+Held by `test/core/app/sessionFlag.test.ts` and `test/ui/flag.test.ts`, by
+`aRowThatAFlagSetElsewhereTookSaysFlagged` of
+`test/core/stream/screen.test.ts` and
+`flagGoesOnPastEveryItemOfThatSessionAndItsUndoBringsThePassBack` of
+`test/core/item/screenModel.test.ts`; and in a browser, against the real
+gateway, by `e2e/flag.spec.ts` and
+`aFlaggedSessionRaisesNothingWhileAnotherDoesAndIsNewsAgainOnceItsFlagGoes`
+of `e2e/notify-here.spec.ts`.
 
 ## W3: what is built
 
@@ -9830,7 +9926,8 @@ rows, which follow its line feeds and, since 2026-11-30, the rows its text
 takes as it wraps, measured of the field (`composerFit.ts`), past which it
 scrolls in itself, with Send and one line under it for the last send or
 the connection;
-and Done for now or Next. A chat that takes no text shows hera's reason
+and Done for now, with Flag beside it (J272), or Next. A chat that takes no
+text shows hera's reason
 under `Answer in the pane`, with the Pane control. hera's two questions
 before a message goes, `Send as a command?` and a steward's control by what
 it does, are a confirmation over the chat (`over.ts`,
@@ -12164,7 +12261,8 @@ asked of hera or of a push service, and the gateway is unchanged
   `TrackedWrite.marks` and `marksOf` of `src/core/item/answerFlow.ts`): an
   answer (a tap, a swipe, a form's Submit, an answer in the outbox), a
   Reply and a No-then-chat on a question, Mark read, Not a question, a
-  batch's Mark read, Drop, and a chat's Done for now; an Undo lets the
+  batch's Mark read, Drop, a chat's Done for now, and a Flag, which marks
+  every item its session has in the stream (J272); an Undo lets the
   mark go in the update that gives the row back. A chat's own message
   marks nothing (`#trackMessage`), nor do More, Digest, Mark unread and
   `D-n undo`: the chat that is a row again at its session's reply was new

@@ -36,7 +36,7 @@
 import type { ComponentChildren, RefObject, VNode } from "preact";
 import { useEffect, useMemo, useRef } from "preact/hooks";
 import * as L from "../../core/lines";
-import { aboveOpenItems, detailDoing, detailHeading, detailRow, footLine, keyTargetOf, LastResponseDrawn, lastResponseView, shownLine } from "../../core/side/detailScreens";
+import { aboveOpenItems, detailDoing, detailHeading, detailRow, footLine, hasFlagToggle, keyTargetOf, LastResponseDrawn, lastResponseView, shownLine } from "../../core/side/detailScreens";
 import type { DetailDoing, LastResponseView } from "../../core/side/detailScreens";
 import { keyChat, keyPane } from "../../core/side/fleetScreen";
 import type { DetailPanel } from "../../core/side/panels";
@@ -45,6 +45,7 @@ import { openFleetChat, stateFor } from "../../core/side/screens";
 import type { FleetShown } from "../../core/side/shown";
 import { signalOf } from "../cells";
 import { waitDrawn } from "../keys";
+import { Button } from "../look/Button";
 import { Time } from "../look/Time";
 import { Markdown } from "../markdown/Markdown";
 import { DetailFoot, DetailLine, DetailSection, LastResponse, SideFrame, useArriving, useHeadingFocus, useShownNow, useSideKeys } from "./DetailParts";
@@ -57,7 +58,8 @@ import { flag, GoalLineDrawn, WordTag } from "./SessionRow";
 // them, less the title, which is the screen's heading, and the last line,
 // which stands under Doing. The word in the look's tag, none for a status
 // this build does not know, and hera's reason as it stands; the session's
-// goal, where hera serves one, its state whatever it is and since when; the
+// goal, where hera serves one, its state whatever it is and since when; that
+// he has flagged it, since when and what that does (J272); the
 // host, the role's mark and the age, as the look's time; and `as of` while
 // the row is grey.
 export function SessionHead({ row, timeZone }: { row: FleetRow; timeZone: string }): VNode {
@@ -68,6 +70,7 @@ export function SessionHead({ row, timeZone }: { row: FleetRow; timeZone: string
         <span data-testid="detail-reason">{row.reason}</span>
       </p>
       {row.goalLine !== null && <GoalLineDrawn line={row.goalLine} timeZone={timeZone} testid="detail-goal" />}
+      {row.flaggedLine !== null && <p data-testid="detail-flagged">{row.flaggedLine}</p>}
       <p class="side-marks row-mark">
         <span data-testid="detail-host">{row.host}</span>
         {row.roleMark !== null && <span data-testid="detail-mark">{row.roleMark}</span>}
@@ -101,6 +104,9 @@ export interface SessionDetailDrawnProps {
   // What Pane and Chat do, each given its press; null until the fleet has listed the session, and neither is drawn then.
   pane: ((event: MouseEvent) => void) | null;
   chat: ((event: MouseEvent) => void) | null;
+  // Flags the session, or takes its flag off, as `on` says, given its press (J272): the toggle at the bar's end. Null or left out where none can be
+  // set: a gateway without the flag, and a conductor's or a steward's session.
+  onFlag?: ((event: MouseEvent, on: boolean) => void) | null;
   // The line in their place meanwhile, as core says (footLine); null for a session that is listed.
   footLine: string | null;
   timeZone: string;
@@ -117,10 +123,15 @@ export interface SessionDetailDrawnProps {
 
 // The screen as it stands, of what core gave: a function of its props, which calls no hook.
 export function SessionDetailDrawn(props: SessionDetailDrawnProps): VNode {
-  const { row, doing, response } = props;
+  const { row, doing, response, onFlag = null } = props;
+  const flagged = row !== null && row.flagged;
+  // One control in one place, which says what its press does.
+  const toggle = row === null || onFlag === null ? undefined : (
+    <Button variants={["quiet"]} icon="flag" testid="detail-flag" busy={waitDrawn(props.busy, props.waits)} onClick={(event) => onFlag(event, !flagged)}>{flagged ? L.unflagAction : L.flagAction}</Button>
+  );
   return (
     <SideFrame testid="session-detail" sessionId={props.id} positron={row !== null && row.positron} title={props.title} heading={props.heading} onBack={props.onBack}
-      arriving={props.arriving} pinned={props.pinned} foot={<DetailFoot pane={props.pane} chat={props.chat} line={props.footLine} waits={waitDrawn(props.busy, props.waits)} />} sheet={props.sheet}>
+      arriving={props.arriving} act={toggle} pinned={props.pinned} foot={<DetailFoot pane={props.pane} chat={props.chat} line={props.footLine} waits={waitDrawn(props.busy, props.waits)} />} sheet={props.sheet}>
       {row !== null && <SessionHead row={row} timeZone={props.timeZone} />}
       <DetailLine line={props.line} testid="detail-line" />
       {doing !== null && (
@@ -189,6 +200,11 @@ export function SessionDetail(props: SessionDetailProps): VNode {
     if (open.panels.mayOpen(event.detail)) open.run(() => openFleetChat(session, chatOf, shownNow, props.push));
   };
 
+  // The flag's toggle (J272), a write of the detail's as a chat's opening is.
+  const onFlag = !hasFlagToggle(fleet.session(id), signalOf(session.local).value) ? null : (event: MouseEvent, on: boolean): void => {
+    if (open.panels.mayOpen(event.detail)) open.run(() => session.setFlag(id, on));
+  };
+
   useSideKeys(props.keys, open.over, {
     chat: () => {
       const of = keyChat(fleet, what);
@@ -210,7 +226,7 @@ export function SessionDetail(props: SessionDetailProps): VNode {
   const arriving = useArriving(now);
   return (
     <SessionDetailDrawn id={id} title={detailHeading(what, row)} row={row} line={line} doing={doing} response={response} markdown={markdown} panels={open.shown} waits={open.waits} busy={open.busy}
-      hands={open.hands} pane={pane} chat={chat} footLine={footLine(fleet, what)} timeZone={timeZone} origin={location.origin} onBack={props.onBack} heading={heading} pinned={props.pinned}
+      hands={open.hands} pane={pane} chat={chat} onFlag={onFlag} footLine={footLine(fleet, what)} timeZone={timeZone} origin={location.origin} onBack={props.onBack} heading={heading} pinned={props.pinned}
       sheet={open.sheet} arriving={arriving} />
   );
 }

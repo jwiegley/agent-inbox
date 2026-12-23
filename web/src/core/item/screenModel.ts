@@ -216,6 +216,7 @@ import { notDelivered } from "./notDelivered";
 import { Cell } from "../observe";
 import { SETTLE_MS } from "../settle";
 import type { TimingOutcome } from "../store/timing";
+import { offersFlag } from "../stream/local";
 import { position } from "../stream/pass";
 import type { Item } from "../wire/item";
 import { chosenOn } from "./answerBar";
@@ -1458,6 +1459,20 @@ export class ItemScreenModel {
     const stored = id === null ? null : this.#session.stored(id);
     if (this.#holds() || id === null || version === null || stored === null || stored.stream === null) return Promise.resolve(null);
     return this.#made(id, () => this.#session.flow.write(noise ? { type: "noise" } : { type: "read" }, version), "read", null, null);
+  }
+
+  // Flag (J272), on the item shown where its session can be flagged from it
+  // (`offersFlag`): that session is John's to deal with at the computer, and
+  // the pass goes on as after a Mark read, to the list's top row, which is
+  // none of that session's, since every one of them leaves the list at the
+  // press. Null where the item offers none, while the screen's controls wait,
+  // and while a screen pushed over the item covers it.
+  flag(): Promise<FlowResult | null> {
+    const id = this.#pager.current;
+    const version = id === null ? null : this.#copies.versionOf(id);
+    const stored = id === null ? null : this.#session.stored(id);
+    if (this.#holds() || id === null || version === null || stored === null || !offersFlag(stored, this.#session.local.get())) return Promise.resolve(null);
+    return this.#made(id, () => this.#session.flow.write({ type: "flag", item: version.item }, null), "left", null, null);
   }
 
   // A steward question's More (S6.4), where the bar on screen enables it,

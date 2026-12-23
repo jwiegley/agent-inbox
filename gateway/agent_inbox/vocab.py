@@ -88,6 +88,7 @@ REFUSALS: dict[str, tuple[int, str]] = {
     "secret_text": (422, "Not sent: the answer looks like it holds a secret; type it at the terminal"),
     "unseen_text": (422, "Not sent: the answer holds characters that cannot be shown; type it again"),
     "use_done": (422, "A chat leaves with Done for now."),
+    "not_flaggable": (422, "Only a session's own items can be flagged."),  # CC-248
     "notices_only": (422, "Only notices can be marked read together."),
     "chat_unavailable": (422, "Chat with this session at its terminal for now."),
     "resend_needs_pane": (422, "Not sent: the session is no longer listed."),

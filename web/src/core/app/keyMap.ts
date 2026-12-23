@@ -39,6 +39,7 @@ import type { ShownScreen } from "../item/itemScreen";
 // - confirm: answers with the option armed on a risky or protected item (S6.7).
 // - reply, chat, pane: the item's Reply, Chat and Pane.
 // - markReadOrDone: Mark read on a notice or a question, Done for now on a chat.
+// - flag: flags the item's session as John's to deal with at the computer (J272).
 // - pageDown, pageUp: pages the context.
 // - undo: undoes John's latest write within its hold (S6.6).
 // - send: sends what a sheet's field holds, or a chat's composer.
@@ -51,7 +52,7 @@ import type { ShownScreen } from "../item/itemScreen";
 // - showInbox, showRead, showFleet: the three lists: the stream, the read
 //   history and the Fleet.
 export type KeyAction = { type: "next" } | { type: "previous" } | { type: "open" } | { type: "choose"; index: number } | { type: "yes" } | { type: "no" }
-  | { type: "confirm" } | { type: "reply" } | { type: "chat" } | { type: "pane" } | { type: "markReadOrDone" } | { type: "pageDown" } | { type: "pageUp" }
+  | { type: "confirm" } | { type: "reply" } | { type: "chat" } | { type: "pane" } | { type: "markReadOrDone" } | { type: "flag" } | { type: "pageDown" } | { type: "pageUp" }
   | { type: "undo" } | { type: "send" } | { type: "sendAndNext" } | { type: "escape" } | { type: "inspector" }
   | { type: "palette" } | { type: "search" } | { type: "keyMap" } | { type: "showInbox" } | { type: "showRead" } | { type: "showFleet" };
 
@@ -127,6 +128,7 @@ function keyOf(press: KeyPress): string {
 //   order; `y` and `n`.
 // - `r`, `c` and `p` are an item's Reply, Chat and Pane.
 // - `e` is Mark read, or Done for now.
+// - `s` is Flag.
 // - Space pages an item's context down, and with Shift up.
 // - `z` undoes.
 // - `i` is the inspector's.
@@ -187,6 +189,8 @@ export function keyAction(press: KeyPress, context: KeyContext): KeyAction | nul
     case "c": return onItem ? { type: "chat" } : null;
     case "p": return onItem ? { type: "pane" } : null;
     case "e": return { type: "markReadOrDone" };
+    // Not F, the second press of G F: with the G's time gone by it would flag by accident (J272).
+    case "s": return { type: "flag" };
     case " ": return onItem ? { type: "pageDown" } : null;
     case "z": return { type: "undo" };
     case "i": return { type: "inspector" };
@@ -223,6 +227,7 @@ function commandKey(press: KeyPress): KeyAction | null {
 //   nothing here, so that one press never both scrolls and leaves the chat.
 // - `c` and `p` are the chat's Chat and Pane.
 // - `e` is Done for now.
+// - `s` is Flag.
 // - `z` undoes.
 // - `i` is the inspector's: a chat is an item, and the inspector is offered
 //   beside it as beside an item's screen. In the composer the letter is
@@ -238,6 +243,7 @@ function chatKey(key: string, listFocused: boolean): KeyAction | null {
     case "c": return { type: "chat" };
     case "p": return { type: "pane" };
     case "e": return { type: "markReadOrDone" };
+    case "s": return { type: "flag" };
     case "z": return { type: "undo" };
     case "i": return { type: "inspector" };
     default: return null;
@@ -414,7 +420,7 @@ function probe(key: string, held: { meta?: boolean; shift?: boolean } = {}): Key
 export const KEY_PROBES: readonly KeyPress[] = Object.freeze([
   probe("j"), probe("ArrowDown"), probe("k"), probe("ArrowUp"), probe("Enter"), probe("o"),
   ...["1", "2", "3", "4", "5", "6", "7", "8", "9"].map((digit) => probe(digit)),
-  probe("y"), probe("n"), probe("r"), probe("c"), probe("p"), probe("e"), probe(" "), probe(" ", { shift: true }), probe("z"), probe("Escape"),
+  probe("y"), probe("n"), probe("r"), probe("c"), probe("p"), probe("e"), probe("s"), probe(" "), probe(" ", { shift: true }), probe("z"), probe("Escape"),
   probe("Enter", { meta: true }), probe("Enter", { meta: true, shift: true }),
   probe("i"),
   probe("k", { meta: true }), probe("1", { meta: true }), probe("2", { meta: true }), probe("3", { meta: true }), probe("/"), probe("?"), probe("g"), probe("f"),

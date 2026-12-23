@@ -146,7 +146,7 @@ export const PALETTE_ACTIONS: readonly KeyAction[] = Object.freeze(([
   { type: "showInbox" }, { type: "showRead" }, { type: "showFleet" }, { type: "next" }, { type: "previous" }, { type: "open" }, { type: "escape" },
   { type: "search" }, { type: "inspector" }, { type: "keyMap" },
   ...Array.from({ length: 9 }, (_, index): KeyAction => ({ type: "choose", index })),
-  { type: "yes" }, { type: "no" }, { type: "confirm" }, { type: "reply" }, { type: "chat" }, { type: "pane" }, { type: "markReadOrDone" },
+  { type: "yes" }, { type: "no" }, { type: "confirm" }, { type: "reply" }, { type: "chat" }, { type: "pane" }, { type: "markReadOrDone" }, { type: "flag" },
   { type: "pageDown" }, { type: "pageUp" }, { type: "undo" }, { type: "send" }, { type: "sendAndNext" },
 ] satisfies KeyAction[]).map((action) => Object.freeze(action)));
 
@@ -166,6 +166,7 @@ export function actionTitle(action: KeyAction): string {
     case "chat": return L.chatAction;
     case "pane": return L.pane;
     case "markReadOrDone": return L.markReadOrDone;
+    case "flag": return L.flagAction;
     case "pageDown": return L.pageDown;
     case "pageUp": return L.pageUp;
     case "undo": return L.undo;

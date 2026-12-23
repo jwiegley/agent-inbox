@@ -62,9 +62,9 @@ test.beforeEach(() => {
 // head and in the Inbox's, with its kind, its session, its question and the
 // mark that it is answered at its terminal; no option's button and no option
 // listed, since it has none. What it offers is what he can use (J123, J141):
-// its own control, which opens it, Mark read at its end (with Open before
-// it until J253), and its menu, whose entries are Open and Mark read, the
-// terminal's view, Not a question
+// its own control, which opens it, Mark read and Flag at its end (with Open
+// before them until J253), and its menu, whose entries are Open, Mark read
+// and Flag, the terminal's view, Not a question
 // and Copy id; none is disabled once the list has settled, and there is no
 // answer, no Chat and no More options. Mark read is a write hera takes: the
 // row goes at his press, hera holds the mark, and his Undo brings the row
@@ -93,7 +93,7 @@ test("aTypedAnswerQuestionIsARowWithItsMarkAndEveryControlOfItIsOneHeCanUse", as
   // What the row offers, the list settled: nothing of it is disabled.
   await waitedOut(page, LIST_SETTLE_MS);
   await expect(row.locator('button[data-settling="true"]')).toHaveCount(0);
-  expect(await controlsOf(row), "the row's controls").toEqual([["row-open", null, false], ["row-action", "read", false], ["row-more", null, false]]);
+  expect(await controlsOf(row), "the row's controls").toEqual([["row-open", null, false], ["row-action", "read", false], ["row-action", "flag", false], ["row-more", null, false]]);
   // Its menu, by the button at the row's end under a mouse, and by the menu's own gesture on a phone.
   if (phone) await row.dispatchEvent("contextmenu");
   else {
@@ -102,7 +102,7 @@ test("aTypedAnswerQuestionIsARowWithItsMarkAndEveryControlOfItIsOneHeCanUse", as
   }
   const menu = page.getByTestId("row-menu");
   await expect(menu).toBeVisible();
-  expect((await controlsOf(menu)).map(([, action, off]) => [action, off]), "the menu's entries").toEqual([["open", false], ["read", false], ["pane", false], ["noise", false], ["copy", false]]);
+  expect((await controlsOf(menu)).map(([, action, off]) => [action, off]), "the menu's entries").toEqual([["open", false], ["read", false], ["flag", false], ["pane", false], ["noise", false], ["copy", false]]);
   await page.keyboard.press("Escape");
   await expect(menu).toHaveCount(0);
 
@@ -166,7 +166,7 @@ test("itsScreenSaysWhereItIsAnsweredAndTheTerminalsViewAndTheWayBackTakeHisPress
   await item.getByTestId("item-menu").click();
   await expect(page.getByTestId("menu-copy")).toBeVisible();
   expect(await page.locator('[data-testid^="menu-"]').evaluateAll((all) => all.map((one) => [one.getAttribute("data-testid"), (one as HTMLButtonElement).disabled])), "the menu's entries")
-    .toEqual([["menu-read", false], ["menu-noise", false], ["menu-copy", false], ["menu-chat", false]]);
+    .toEqual([["menu-read", false], ["menu-flag", false], ["menu-noise", false], ["menu-copy", false], ["menu-chat", false]]);
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("menu-copy")).toHaveCount(0);
   // The context is under its label, shut, and opens in place.

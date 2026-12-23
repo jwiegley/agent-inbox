@@ -109,7 +109,7 @@ describe("FleetWireContractTests.swift", () => {
     expect(s.sessions.map((x) => x.id)).toEqual([IDS.ares, IDS.positron, IDS.director, IDS.steward, IDS.andoria, IDS.clio]);
     expect(s.sessions[0]).toEqual({ id: IDS.ares, host: "hera", title: "ares-pipeline", tool: "claude", group: "my-sessions", positron: false,
       role: null, conductor: null, status: "needs_you", reason: { code: "waiting_on_you", text: "1 waiting on you" },
-      as_of: "2026-11-07T22:20:01.000Z", last_activity_at: "2026-11-07T22:08:10.000Z", open_items: ["qna:2b3b5c56de32"], chat_id: null, goal: null });
+      as_of: "2026-11-07T22:20:01.000Z", last_activity_at: "2026-11-07T22:08:10.000Z", open_items: ["qna:2b3b5c56de32"], chat_id: null, goal: null, flagged_at: null });
     expect(s.conductors[1]!.steward!.status).toEqual({ at: "2026-11-07T22:11:00.000Z", tick: 15, open: 6, active: 2, waiting_john: 1,
       last_post_at: "2026-11-07T22:00:12.000Z", doorbell: "ok" });
     expect(s.topics.map((t) => [t.channel, t.posts_7d, t.subscribers.length, t.steward])).toEqual([["fleet", 3, 0, null], ["nix-config", 12, 3, "nix-steward"]]);
@@ -130,7 +130,7 @@ describe("FleetWireContractTests.swift", () => {
     expect(s.sessions[3]).toEqual({ id: IDS.steward, host: "hera", title: "conductor-nix-steward", tool: "claude", group: "conductor",
       positron: false, role: "steward", conductor: "nix-steward", status: "needs_you", reason: { code: "waiting_on_you", text: "1 waiting on you" },
       as_of: "2026-11-07T22:20:01.000Z", last_activity_at: "2026-11-07T22:11:02.000Z", open_items: ["stq:nix-steward:nix-4"],
-      chat_id: "chat:" + IDS.steward, goal: null });
+      chat_id: "chat:" + IDS.steward, goal: null, flagged_at: null });
     expect([s.sessions[5]!.reason.text, s.sessions[5]!.as_of]).toEqual(["clio unreachable since 12:14", "2026-11-07T20:13:02.000Z"]);
     expect(s.conductors).toEqual([
       { name: "director", role: "director", session_id: IDS.director, title: "conductor-director", host: "hera", topic: null, text_version: null,
@@ -245,7 +245,7 @@ describe("FleetWireContractTests.swift", () => {
     expect(detail).toEqual({
       session: { id: IDS.ares, host: "hera", title: "ares-pipeline", tool: "claude", group: "my-sessions", positron: false, role: null,
         conductor: null, status: "needs_you", reason: { code: "waiting_on_you", text: "1 waiting on you" }, as_of: "2026-11-12T22:20:11.000Z",
-        last_activity_at: "2026-11-12T22:08:10.000Z", open_items: ["qna:2b3b5c56de32"], chat_id: null, goal: null },
+        last_activity_at: "2026-11-12T22:08:10.000Z", open_items: ["qna:2b3b5c56de32"], chat_id: null, goal: null, flagged_at: null },
       said: "I compared the two migration files. File (1) only renames columns; file (2) also rewrites the archive index.",
       said_at: "2026-11-12T22:08:09.000Z",
       doing: null,
@@ -431,6 +431,22 @@ describe("FleetWireContractTests.swift", () => {
     }
   });
 
+  // John's J272 (CC-248): since when a session is flagged, null while it is not and from a gateway before the flag. A value out of its form reads as
+  // none, and the session is kept.
+  it("sinceWhenASessionIsFlaggedIsReadAndCostsNoSessionItsRow", () => {
+    const withFlag = (flagged: JsonValue | undefined): FleetSession[] => decodeFleetSnapshot(fleetBody("fleet-full", (raw) => {
+      const first = (raw["sessions"] as JsonObject[])[0]!;
+      if (flagged === undefined) delete first["flagged_at"];
+      else first["flagged_at"] = flagged;
+    })).sessions;
+    expect(fleetFull().sessions.map((one) => one.flagged_at)).toEqual([null, null, null, null, null, null]);
+    expect(withFlag("2026-12-23T22:02:00.000Z")[0]!.flagged_at).toBe("2026-12-23T22:02:00.000Z");
+    for (const none of [undefined, null, "yesterday", true, 7]) {
+      const read = withFlag(none);
+      expect([read.length, read[0]!.id, read[0]!.flagged_at], String(none)).toEqual([6, IDS.ares, null]);
+    }
+  });
+
   it("aSessionsContentIsEveryFieldButItsTwoAges", () => {
     const a = fleetFull().sessions[0]!;
     expect(sameContent(a, { ...a, as_of: AT, last_activity_at: null })).toBe(true);
@@ -445,7 +461,7 @@ describe("FleetWireContractTests.swift", () => {
     const changes: Partial<FleetSession>[] = [
       { id: "x" }, { host: "clio" }, { title: null }, { tool: "pi" }, { group: null }, { positron: true }, { role: null }, { conductor: null },
       { status: "idle" }, { reason: { ...s.reason, text: "2 waiting on you" } }, { reason: { ...s.reason, code: "menu_open" } }, { open_items: [] },
-      { chat_id: null },
+      { chat_id: null }, { flagged_at: "2026-12-23T22:02:00.000Z" },
     ];
     changes.forEach((change, n) => expect(sameContent({ ...s, ...change }, s), "change " + n).toBe(false));
     // Every key a session has but the two ages is content, so that a key added later is not passed over; and the open items in their order.

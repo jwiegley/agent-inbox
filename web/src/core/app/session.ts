@@ -205,7 +205,7 @@ import { PeekedItems } from "./peeked";
 import type { HerePort } from "../notifyHere";
 import { GatewayError } from "../net/client";
 import type { GatewayClient } from "../net/client";
-import { postMessage, presence, readItem, readItemByTag, readItems } from "../net/endpoints";
+import { flagSession, postMessage, presence, readItem, readItemByTag, readItems } from "../net/endpoints";
 import type { Endpoint } from "../net/endpoints";
 import { PresenceVoice } from "../net/presence";
 import type { Connection, SyncChange, SyncState } from "../net/sync";
@@ -583,8 +583,8 @@ export class InboxSession {
   // as the list has them.
   readonly #pressing = new Map<string, number>();
   #quiet: ReadonlySet<string> = new Set();
-  // What `local` was last made from, so that it is made again only when one of the three has changed.
-  #localOf: { marks: FlowMarks; opened: ReadonlySet<string>; quiet: ReadonlySet<string> } | null = null;
+  // What `local` was last made from, so that it is made again only when one of the four has changed.
+  #localOf: { marks: FlowMarks; opened: ReadonlySet<string>; quiet: ReadonlySet<string>; flags: boolean } | null = null;
   // Whether the stream may be updated: not before a first sync has ended on an empty cache (7.4).
   #mayShow = false;
   // What the stream was last updated with: it is never given the same again.
@@ -688,6 +688,8 @@ export class InboxSession {
       onFault: this.#fault,
       // By the newest snapshot the session holds of the chat, in the stream or out of it.
       heldAsPositron: async (chatId) => this.stored(chatId)?.positron === true,
+      // What a session asks in the stream now: what a flag on it takes out of the list at his press (J272).
+      ofSession: (sessionId) => [...this.#inStream.values()].filter((item) => item.asker.session_id === sessionId),
       // The channel between the tabs: an Undo's text the flow put back here is told on it, and another tab's telling is the
       // flow's to hear, for the chat's open composer (W7's decision 9).
       channel: deps.channel,
@@ -699,6 +701,7 @@ export class InboxSession {
       offlineLine: () => this.offlineLine(),
       // While the page may show Positron text, so never once the session is closed.
       mayRead: () => this.#mayHoldText(),
+      flagged: () => this.#flagged(),
       onFault: this.#fault,
     });
     this.says = new QuickSays({
@@ -1263,6 +1266,24 @@ export class InboxSession {
   // (chat/sessionChat.ts).
   startChat(sessionId: string): Promise<SessionChatOpened> {
     return openSessionChat(this.flow, sessionId, () => this.offlineLine());
+  }
+
+  // Flags the session `sessionId` as John's to deal with at the computer, or
+  // takes its flag off, as `on` says: the toggle of the session's own screen
+  // (J272; C8.31). It is not held, since the toggle itself takes it back.
+  // Once hera has taken it the fleet is read again, so that the screen says
+  // what she has; her refusal, and a call that got no answer, is said on the
+  // page's passing line, and the toggle stands as she last said.
+  async setFlag(sessionId: string, on: boolean): Promise<void> {
+    const reply = await this.flow.call(() => flagSession(sessionId, on));
+    switch (reply.type) {
+      case "accepted":
+      case "unreadable": return this.fleet.refresh();
+      case "refused": return this.line.set(reply.refusal.error.reason);
+      case "lost": return this.line.set(this.offlineLine());
+      case "unsent": return this.line.set(unsentLine(reply, this.offlineLine()));
+      case "dropped": return;
+    }
   }
 
   // Sends the session `sessionId` the line `text` at one press, through its
@@ -2206,18 +2227,18 @@ export class InboxSession {
   // may not be shown yet or was last given the same.
   #refresh(): void {
     if (this.#closed) return;
-    const marks = this.flow.marks.get();
-    if (this.#localOf === null || this.#localOf.marks !== marks || this.#localOf.opened !== this.#opened || this.#localOf.quiet !== this.#quiet) {
-      this.#localOf = { marks, opened: this.#opened, quiet: this.#quiet };
+    const marks = this.flow.marks.get(), flags = this.#hasFlags;
+    if (this.#localOf === null || this.#localOf.marks !== marks || this.#localOf.opened !== this.#opened || this.#localOf.quiet !== this.#quiet || this.#localOf.flags !== flags) {
+      this.#localOf = { marks, opened: this.#opened, quiet: this.#quiet, flags };
       this.local.set({ sending: marks.sending, queued: marks.queued, notSent: marks.notSent, opened: this.#opened,
         sendingLines: marks.sendingLines, reviewLines: marks.reviewLines, returned: marks.returned, quiet: this.#quiet, forms: this.forms,
-        ...(marks.stepwise === undefined ? {} : { stepwise: marks.stepwise }) });
+        ...(marks.stepwise === undefined ? {} : { stepwise: marks.stepwise }), ...(marks.flagging === undefined ? {} : { flagging: marks.flagging }), ...(flags ? { flags } : {}) });
     }
     // The numbers at his press: an item a write of this device's has just
     // taken is out of them from now, and one given back is in them again.
     const heard = this.#countsHeard;
     this.#countsHeard = false;
-    this.#dealt.note(new Set([...marks.sending, ...marks.queued]), this.#inStream, heard);
+    this.#dealt.note(new Set([...marks.sending, ...marks.queued]), this.#counted(), heard);
     const counts = this.counts;
     this.shownCounts.set(counts);
     if (!this.#mayShow) return;
@@ -2231,6 +2252,32 @@ export class InboxSession {
     this.notify?.listed(this.#rowsToTell(), [...marks.sending, ...marks.queued]);
     this.#rowsChanged();
     this.#autoSubmit();
+  }
+
+  // The sessions he has flagged as his to deal with at the computer (J272), as far as his own presses and the stream say, by id: each a flag of his
+  // is on its way to, and each with an item in the stream that bears hera's stamp. The fleet's snapshot, which says it of every session, is read up to
+  // 10 s after her flag stands.
+  #flagged(): ReadonlySet<string> {
+    const flagged = new Set(this.flow.marks.get().flagging ?? []);
+    for (const item of this.#inStream.values()) if (this.#isStamped(item) && item.asker.session_id !== null) flagged.add(item.asker.session_id);
+    return flagged;
+  }
+
+  // Whether hera takes a flag on a session, by her health (C8.31; J272); and whether `item` bears her stamp of one under such a hera. A gateway gone
+  // back to one without the flag clears none, and a stamp left on an item says nothing there.
+  get #hasFlags(): boolean {
+    return this.#health?.session_flags === true;
+  }
+
+  #isStamped(item: Item): boolean {
+    return this.#hasFlags && item.asker.flagged === true;
+  }
+
+  // The items of the stream that hera's numbers count, by id (C2.6): all but those of a session he has flagged (C8.31), which leave the numbers as
+  // an item does that leaves the stream, and come into them again when the flag goes (stream/dealt.ts).
+  #counted(): ReadonlyMap<string, Item> {
+    const stamped = [...this.#inStream.values()].some((item) => this.#isStamped(item));
+    return stamped ? new Map([...this.#inStream].filter(([, item]) => !this.#isStamped(item))) : this.#inStream;
   }
 
   // The reviews this session submitted by itself, by id: the version hera served each as, and when.

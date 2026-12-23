@@ -45,8 +45,8 @@
 import type { QueryItem } from "../crypto/query";
 import { decodeMessagesPage } from "../wire/chat";
 import type { MessagesPage } from "../wire/chat";
-import { decodeFleetSnapshot, decodePane, decodeSessionDetail, decodeSessionsRead, decodeStewardDetail } from "../wire/fleet";
-import type { FleetSnapshot, PaneResponse, SessionDetail, SessionsRead, StewardDetail } from "../wire/fleet";
+import { decodeFleetSnapshot, decodePane, decodeSessionDetail, decodeSessionFlag, decodeSessionsRead, decodeStewardDetail } from "../wire/fleet";
+import type { FleetSnapshot, PaneResponse, SessionDetail, SessionFlag, SessionsRead, StewardDetail } from "../wire/fleet";
 import { decodeHistory } from "../wire/history";
 import type { HistoryResponse } from "../wire/history";
 import { isAgentMessageId, isCommit, isDecision, isItemId, isSessionId, isStewardName, isTag, isUuid, newUuid } from "../wire/ids";
@@ -501,6 +501,15 @@ export function markRead(itemId: string, read: boolean, reason: "read" | "noise"
   return heldWrite(itemId, "read", written({ read, reason, hold_ms: holdMs }, writeId), writeJournal(writeId));
 }
 
+// `POST /v1/items/{item_id}/flag` (C8.31; J272, CC-248): the flag on the
+// session that asks the item, whatever the item is, held as Mark read is,
+// under its own `writeId`. `givenAt` is when he pressed, by the device's
+// clock: hera flags the session from then, so that an answer of his whose
+// hold runs still at the press does not clear the flag.
+export function flagItem(itemId: string, givenAt: string, holdMs: number, writeId: string = newUuid()): Endpoint<HoldAccepted> {
+  return heldWrite(itemId, "flag", written({ given_at: givenAt, hold_ms: holdMs }, writeId), writeJournal(writeId));
+}
+
 // `POST /v1/items/read` (C3.3): at most 200 notices marked read under one
 // hold, with one undo, and under one `writeId` (C3.1).
 export function markReadBatch(ids: readonly string[], holdMs: number, writeId: string = newUuid()): Endpoint<HoldAccepted> {
@@ -735,6 +744,23 @@ export function sessionDetail(sessionId: string): Endpoint<SessionDetail> {
     signWith: "sig",
     journal: null,
     decode: (answer) => decodeSessionDetail(answer),
+  };
+}
+
+// `POST /v1/sessions/{session_id}/flag` (C8.31; J272, CC-248): the toggle of
+// the session's own screen, which sets its flag or takes it off. It is not
+// held, and the toggle itself takes it back; hera answers 200 with since when
+// the session is flagged, null once it is not. It goes under its own
+// `writeId` (C3.1).
+export function flagSession(sessionId: string, flagged: boolean, writeId: string = newUuid()): Endpoint<SessionFlag> {
+  return {
+    method: "POST",
+    path: "/v1/sessions/" + sessionIdOf(sessionId) + "/flag",
+    query: [],
+    body: written({ flagged }, writeId),
+    signWith: "sig",
+    journal: writeJournal(writeId),
+    decode: (answer) => decodeSessionFlag(answer),
   };
 }
 

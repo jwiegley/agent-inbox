@@ -49,7 +49,7 @@ from typing import TYPE_CHECKING
 
 from agent_inbox.clock import parse_ts
 from agent_inbox.health import Notices
-from agent_inbox.lifecycle import SAID_SQL, said
+from agent_inbox.lifecycle import FLAGGED_SQL, UNLISTED_SQL, flagged, unlisted
 from agent_inbox.model import group_of, summary_tag, tag_of
 from agent_inbox.notify import nonces
 from agent_inbox.notify.compose import carries_nonce, compose_summary, line_or_not_sent, replacement_text
@@ -159,8 +159,9 @@ def level_of(item: dict, unsent: tuple[str, ...] = (_HA_DOWN,)) -> str | None:
     that no carrier is on to carry (`Dispatcher.unsent`): an `ha-down` notice alone, unless given; and for whatever
     a conductor or a steward asks or says (`lifecycle.said`; John's word of 2026-12-03), a question, a chat or a
     notice, time-sensitive or not: it never arrives, so it takes no card, no place and no part in a summary, and
-    one that waited from before falls due as one that notifies no longer."""
-    if item["stream"] is None or said(item) or item["id"].startswith(unsent):
+    one that waited from before falls due as one that notifies no longer. So too every item of a session that he
+    flagged (`lifecycle.unlisted`; J272, CC-248), until the flag goes."""
+    if item["stream"] is None or unlisted(item) or item["id"].startswith(unsent):
         return None
     if item["time_sensitive"]["value"]:
         return "time-sensitive"
@@ -501,6 +502,8 @@ def fall_due(ctx: Context, sender: Dispatcher, now: float) -> None:
     over, held, due = [], [], []
     for row in db.execute("SELECT item_id, seen_at, held FROM ha_arrivals WHERE state = 'waiting'").fetchall():
         item = get_item(db, row["item_id"])
+        if item is not None and flagged(item):
+            continue  # it waits with its session's flag, and has its 20 s anew as that goes (`flags.unflag`; CC-248)
         level = None if item is None else level_of(item, sender.unsent())
         if level is None:
             over.append(row["item_id"])
@@ -672,7 +675,7 @@ def repage(ctx: Context, sender: Dispatcher, now: float, *, after: int = 0) -> N
         for item in turned:
             marked = bool(item["marks"]["still_open"])
             db.execute("UPDATE ha_arrivals SET still_open = ? WHERE item_id = ?", (int(marked), item["id"]))
-            if not marked or item["stream"] is None or said(item) or not _carded(db, item["tag"]):
+            if not marked or item["stream"] is None or unlisted(item) or not _carded(db, item["tag"]):
                 continue  # and nothing of a conductor's or a steward's is paged again, though its card stood before
             if not any(sender.follows(item)):  # Home Assistant's yes or no, and the devices: no carrier, no place
                 continue
@@ -706,7 +709,7 @@ def refresh_changed(ctx: Context, sender: Sender, now: float) -> None:
                       "AND ha_queue.what = 'item') AS queued "
                       "FROM notifications JOIN items ON items.id = notifications.item_id "
                       "WHERE notifications.result = 'sent' AND items.stream IS NOT NULL "
-                      f"AND NOT {SAID_SQL} "  # a card of a conductor's or a steward's from before stays as it is
+                      f"AND NOT {UNLISTED_SQL} "  # a card of a conductor's or a steward's from before stays as it is
                       "AND items.display_digest != notifications.display_digest "
                       "ORDER BY items.seq").fetchall()
     changed = [row for row in rows if (row["live"] or not row["queued"]) and carries_nonce(json.loads(row["buttons"]))]
@@ -746,8 +749,9 @@ def closed(item: dict) -> bool:
     """Whether `item` has closed, as C7.9 reads a close: it is out of the unread stream in one of CLOSES, or in
     `refused` with its question gone, which is `refused` out of the stream. `held`, `sending` and
     `awaiting_confirmation` are no closes, though their `stream` is null too, and neither is any state of an item
-    still in its run."""
-    return item["stream"] is None and (item["state"] in CLOSES or item["state"] == "refused")
+    still in its run. But an item of a flagged session (`lifecycle.flagged`; J272, CC-248) reads as closed: it is in
+    its run still, and its card is taken away as one that left, with no line, since it never failed (`failed`)."""
+    return (item["stream"] is None and (item["state"] in CLOSES or item["state"] == "refused")) or flagged(item)
 
 
 def failed(item: dict) -> bool:
@@ -760,7 +764,7 @@ def failed(item: dict) -> bool:
     its next push (`PushSender.withdraw`, `PushSender.payload`'s `stale`). An item that is no longer closed, back in
     its run as `uncertain` or `not_applied` or `open` again with `not_sent_restart`, failed no close, whatever its
     reason says, and a line of its earlier close waiting in a queue is said no more."""
-    return closed(item) and ((item["reason"] or {}).get("code") in FAILED or left_unsent(item))
+    return closed(item) and not flagged(item) and ((item["reason"] or {}).get("code") in FAILED or left_unsent(item))
 
 
 def left_unsent(item: dict) -> bool:
@@ -867,7 +871,7 @@ def note_returns(db: sqlite3.Connection) -> None:
     the unread stream has it set null, so that the item's next close is dealt with as its first was (C7.9). Nothing
     is written while there is none."""
     back = ("FROM ha_arrivals WHERE closed_at IS NOT NULL "
-            "AND item_id IN (SELECT id FROM items WHERE stream IS NOT NULL)")
+            f"AND item_id IN (SELECT id FROM items WHERE stream IS NOT NULL AND NOT {FLAGGED_SQL})")
     if db.execute(f"SELECT 1 {back}").fetchone() is not None:
         with txn(db):
             db.execute(f"UPDATE ha_arrivals SET closed_at = NULL WHERE item_id IN (SELECT item_id {back})")
@@ -902,7 +906,8 @@ def withdraw(ctx: Context, now: float) -> None:
     rows = db.execute("SELECT items.data, notifications.result FROM items "
                       "JOIN notifications ON notifications.item_id = items.id "
                       "JOIN ha_arrivals ON ha_arrivals.item_id = items.id "
-                      "WHERE items.stream IS NULL AND ha_arrivals.closed_at IS NULL ORDER BY items.seq").fetchall()
+                      f"WHERE (items.stream IS NULL OR {FLAGGED_SQL}) AND ha_arrivals.closed_at IS NULL "
+                      "ORDER BY items.seq").fetchall()
     ended = [(item, row["result"]) for row in rows if closed(item := json.loads(row["data"]))]
     if not ended:
         return
@@ -986,7 +991,7 @@ def summarized(db: sqlite3.Connection) -> list[sqlite3.Row]:
     return db.execute("SELECT items.host, items.positron, notifications.first_at AS joined_at FROM notifications "
                       "JOIN items ON items.id = notifications.item_id "
                       "WHERE notifications.result = 'summarized' AND items.stream IS NOT NULL "
-                      f"AND NOT {SAID_SQL}").fetchall()
+                      f"AND NOT {UNLISTED_SQL}").fetchall()
 
 
 def card_item(db: sqlite3.Connection, tag: str) -> dict | None:
@@ -996,7 +1001,7 @@ def card_item(db: sqlite3.Connection, tag: str) -> dict | None:
     row queued for an item that has left the stream, or that is theirs, is dropped unposted."""
     row = db.execute("SELECT data FROM items WHERE tag = ? AND stream IS NOT NULL", (tag,)).fetchone()
     item = None if row is None else json.loads(row["data"])
-    return None if item is None or said(item) else item
+    return None if item is None or unlisted(item) else item
 
 
 def _carded(db: sqlite3.Connection, tag: str) -> bool:

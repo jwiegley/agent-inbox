@@ -911,10 +911,11 @@ export function StreamScreen({ app, session, shownTag, link, place, now, timeZon
       case "choose":
         open(effect.id);
         return true;
-      // An answer, a Mark read and a chat's Done for now are made already, by the rows.
+      // An answer, a Mark read, a chat's Done for now and a Flag are made already, by the rows.
       case "answer":
       case "read":
       case "done":
+      case "flag":
         return true;
       case "undo":
         void session.flow.undo();

@@ -949,3 +949,52 @@ def test_what_is_kept_of_an_answer_is_ids_times_and_a_state_and_never_a_word(tmp
     answer(ctx, item, "2")
     raw = json.dumps(kept(ctx))
     assert raw != "[]" and "Postgres" not in raw and QUESTION not in raw
+
+
+# A session that he flagged (CC-248): no /goal-resume of the gateway's there while the flag stands. His answer from the
+# Inbox clears the flag (`flags`, A), and is then followed as any other answer is; an entry that stood as he flagged
+# the session is dropped at the press.
+
+def test_his_answer_from_the_inbox_clears_the_flag_and_is_followed_as_any_other(tmp_path):
+    from agent_inbox import flags
+    from agent_inbox.store import session_flags
+    ctx, deck, item = asked(tmp_path)
+    ctx.fleet = None                                                     # no Fleet over this scripted catalog
+    flags.flag(ctx, SID, at=ctx.clock.now() - 5, by=ctx.device, host="hera", now=ctx.clock.now())
+    assert get_item(ctx.db, item["id"])["asker"]["flagged"] is True
+    answer(ctx, item, "2")
+    assert waits(ctx) == [(item["id"], "", 0)]                           # kept, as the answer went, under the flag
+    tick(ctx, 60)
+    assert SID not in session_flags(ctx.db)                              # his answer cleared it
+    deck.goes_on(at(ctx, said_pi("Postgres it is.")))
+    tick(ctx, 5)
+    tick(ctx, 5)
+    assert deck.sent == [RESUME] and kept(ctx) == []
+
+
+def test_an_entry_that_stood_as_he_flagged_the_session_is_dropped_and_nothing_follows(tmp_path):
+    from agent_inbox import flags
+    ctx, deck, item = asked(tmp_path)
+    ctx.fleet = None
+    answer(ctx, item, "2")
+    assert waits(ctx) == [(item["id"], "", 0)]
+    flags.flag(ctx, SID, at=ctx.clock.now(), by=ctx.device, host="hera", now=ctx.clock.now())
+    assert kept(ctx) == []
+    deck.goes_on(at(ctx, said_pi("Postgres it is.")))
+    for _ in range(4):
+        tick(ctx, 10)
+    assert deck.sent == []
+
+
+def test_while_the_flag_stands_an_entry_kept_under_it_types_nothing(tmp_path):
+    from agent_inbox import flags
+    from agent_inbox.store import session_flags
+    ctx, deck, item = asked(tmp_path)
+    ctx.fleet = None
+    flags.flag(ctx, SID, at=ctx.clock.now() + 3600, by=ctx.device, host="hera", now=ctx.clock.now())   # an answer
+    answer(ctx, item, "2")                                               # given before the press clears nothing
+    assert waits(ctx) == [(item["id"], "", 0)]
+    deck.goes_on(at(ctx, said_pi("Postgres it is.")))
+    for _ in range(4):
+        tick(ctx, 10)
+    assert SID in session_flags(ctx.db) and deck.sent == [] and len(kept(ctx)) == 1

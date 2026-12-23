@@ -785,6 +785,46 @@ describe("RowContractTests.swift", () => {
   });
 });
 
+// John's J272 of 2026-12-23: "I want to be able to flag it or star it, or whatever you want to call this feature." The act on a row, where hera has the
+// flag (`LocalState.flags`): last at its end, which is the phone's swipe too, and in its menu after them.
+describe("Flag on a row (J272)", () => {
+  const FLAGS: LocalState = { ...NO_MARKS, flags: true }, FLAG: RowAction = { type: "flag" };
+  const of = (one: Item, local: LocalState = FLAGS, down = false): RowActions => rowActions(one, local, true, down);
+
+  it("standsLastAtTheRowsEndAndInItsMenuAfterTheOtherTwoOnEveryKindOfItem", () => {
+    for (const [name, trailing] of [["c17-poll", [READ, CHAT_ACTION, FLAG]], [CHAT, [DONE_FOR_NOW, CHAT_ACTION, FLAG]], ["clio-notice", [READ, FLAG]]] as [string, RowAction[]][]) {
+      const one = item(name), before = of(one, NO_MARKS), now = of(one);
+      expect(before.trailing, name).toEqual(trailing.filter((action) => action.type !== "flag" && before.trailing.some((had) => had.type === action.type)));
+      expect(now.trailing, name).toEqual([...before.trailing, FLAG]);
+      expect(rowButtons(now).actions.at(-1), name).toEqual(FLAG);
+      // The menu: the two swipes' acts, Flag the last of them, and then what the menu had after them.
+      const at = before.leading.length + before.trailing.length;
+      expect(now.menu, name).toEqual([...before.menu.slice(0, at), FLAG, ...before.menu.slice(at)]);
+      // Nothing else of the row is another, the full swipe that marks a notice read or leaves a chat among it.
+      expect({ ...now, trailing: [], menu: [] }, name).toEqual({ ...before, trailing: [], menu: [] });
+    }
+    // Whatever keeps an answer from the row: a session he cannot answer from here is the first he will want to flag.
+    for (const one of [item("d3-permission"), atRisk("c17-poll", "protected"), item(POSITRON), marked("c17-poll", { needs_pane: "x" })]) expect(of(one).trailing.at(-1), one.id).toEqual(FLAG);
+    expect(of(item("clio-menu"), FLAGS, true).trailing.at(-1), "on a host out of reach").toEqual(FLAG);
+  });
+
+  it("isAWriteUnderItsOwnNameThatTheRowsRulesHoldAsAnyOther", () => {
+    expect([rowActionName(FLAG), startsWrite(FLAG)]).toEqual(["Flag", true]);
+    expect(offeredWrites(of(poll()))).toContain("flag");
+  });
+
+  it("isOfferedOnlyForASessionsOwnItemInTheStreamThatIsNotFlaggedYetAndByAHeraThatHasIt", () => {
+    const asker = poll().asker;
+    const none: [string, Item, LocalState][] = [["an earlier gateway", poll(), NO_MARKS], ["no session", unasked("c17-poll"), FLAGS],
+      ["a steward's", poll({ asker: { ...asker, steward: "nix-steward" } }), FLAGS], ["a conductor's", poll({ asker: { ...asker, conductor: "director" } }), FLAGS],
+      ["flagged already", poll({ asker: { ...asker, flagged: true } }), FLAGS], ["out of the stream", poll({ stream: null, state: "answered" }), FLAGS]];
+    for (const [label, one, local] of none) {
+      const acts = of(one, local);
+      expect([...acts.trailing, ...acts.menu].some((action) => action.type === "flag"), label).toBe(false);
+    }
+  });
+});
+
 describe("EscapeActionContractTests.swift", () => {
   // A row offers Chat only where Chat types nothing into the session's form,
   // an unheld Chat or a chat's own: a held Chat types into a menu or a dialog,

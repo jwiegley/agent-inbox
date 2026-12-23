@@ -776,6 +776,13 @@ describe("GatewayClientContractTests.swift", () => {
       // J90 (C8.21): the two acts of the notice of an answer that was not delivered, unheld, on the notice's own id.
       [shape(redeliver("pipe:not-delivered:3", "redeliver", W)), 'POST /v1/items/pipe:not-delivered:3/redeliver {"write_id":"' + W + '"} sig journal write ' + W],
       [shape(redeliver("pipe:not-delivered:3", "reanswer", W)), 'POST /v1/items/pipe:not-delivered:3/reanswer {"write_id":"' + W + '"} sig journal write ' + W],
+      // J272 (CC-248): the held flag from an item, a chat among them, given at the press; and the session's own, unheld, both ways.
+      [shape(endpoints.flagItem(CHAT, "2026-12-23T22:02:00.000Z", 3000, W)),
+        'POST /v1/items/chat:48d63b54-1793914207/flag {"given_at":"2026-12-23T22:02:00.000Z","hold_ms":3000,"write_id":"' + W + '"} sig journal write ' + W],
+      [shape(endpoints.flagSession("48d63b54-1793914207", true, W)),
+        'POST /v1/sessions/48d63b54-1793914207/flag {"flagged":true,"write_id":"' + W + '"} sig journal write ' + W],
+      [shape(endpoints.flagSession("48d63b54-1793914207", false, W)),
+        'POST /v1/sessions/48d63b54-1793914207/flag {"flagged":false,"write_id":"' + W + '"} sig journal write ' + W],
       [shape(chatDone(CHAT, 3000, W)), 'POST /v1/chats/chat:48d63b54-1793914207/done {"hold_ms":3000,"write_id":"' + W + '"} sig journal write ' + W],
       [shape(startChat("6f7a8b9c-1794003700", W)), 'POST /v1/chats {"session":"6f7a8b9c-1794003700","write_id":"' + W + '"} sig journal write ' + W],
       [shape(chatMessages(CHAT, 1043, 200)), "GET /v1/chats/chat:48d63b54-1793914207/messages?before=1043&limit=200 sig"],
@@ -853,6 +860,8 @@ describe("the journal's id of every call (the design, 5.5; Review Focus 3)", () 
     gatewaySettings: () => endpoints.gatewaySettings(),
     setAutoApprove: () => endpoints.setAutoApprove(true),
     setAutoApproveProtected: () => endpoints.setAutoApproveProtected(true),
+    flagItem: () => endpoints.flagItem(POLL, "2026-12-23T22:02:00.000Z", 3000),
+    flagSession: () => endpoints.flagSession("48d63b54-1793914207", true),
   };
 
   // The id of its own a call names, and what it is journalled as (C0.5): an
@@ -905,6 +914,16 @@ describe("the journal's id of every call (the design, 5.5; Review Focus 3)", () 
     expect(() => endpoints.setAutoApproveProtected(true).decode({ auto_approve_protected: answer.auto_approve_protected })).toThrow(DecodeError);
   });
 
+  // The session's own flag (J272; CC-248): hera answers with the session and since when it is flagged, null once it is not; an id out of form reaches no call.
+  it("theSessionsOwnFlagAnswersSinceWhenAndTakesASessionsIdAlone", () => {
+    const set = endpoints.flagSession("48d63b54-1793914207", true);
+    expect(set.decode({ session_id: "48d63b54-1793914207", flagged_at: "2026-12-23T22:02:00.000Z" })).toEqual({ session_id: "48d63b54-1793914207", flagged_at: "2026-12-23T22:02:00.000Z" });
+    expect(set.decode({ session_id: "48d63b54-1793914207", flagged_at: null }).flagged_at).toBeNull();
+    for (const bad of [null, {}, { session_id: "48d63b54-1793914207", flagged_at: "soon" }] as JsonValue[]) expect(() => set.decode(bad)).toThrow(DecodeError);
+    for (const id of ["ares pipeline", CHAT, ""]) expect(() => endpoints.flagSession(id, true), id).toThrow(RangeError);
+    expect(() => endpoints.flagItem("ares pipeline", "2026-12-23T22:02:00.000Z", 0)).toThrow(RangeError);
+  });
+
   it("everyWriteThatCarriesAnIdNamesItForTheJournal", () => {
     const exported = Object.keys(endpoints).sort();
     // Every export is a call with its row, or one of the eight named: none goes unlisted, and no row outlives its export.
@@ -951,6 +970,9 @@ describe("the journal's id of every call (the design, 5.5; Review Focus 3)", () 
     // J90: Try again, of the notice of an answer that was not delivered; Answer differently is the same constructor's.
     redeliver: (id) => redeliver("pipe:not-delivered:3", "redeliver", id),
     startChat: (id) => startChat("6f7a8b9c-1794003700", id),
+    // J272 (CC-248): the flag on a session, from an item of it and by the session's own toggle.
+    flagItem: (id) => endpoints.flagItem(POLL, "2026-12-23T22:02:00.000Z", 3000, id),
+    flagSession: (id) => endpoints.flagSession("48d63b54-1793914207", false, id),
   };
 
   // The ids a call carries as its write's: its body's `write_id`, or for a DELETE, which sends no body, each `write_id` of its query.

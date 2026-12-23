@@ -1074,7 +1074,7 @@ describe("the chat's pinned bottom", () => {
     expect(screen).toContain('if (model !== null) leaveAndGoOn(model, "leave", goOn);');
     expect(screen).toContain('if (model !== null) leaveAndGoOn(model, "notAQuestion", goOn);');
     expect(screen).toContain('if (goesOn(page.current.state) === "back") page.current.onBack();\n    else page.current.onNext();');
-    expect(screen).toContain("onLeave={leave} onNext={goOn} onNotAQuestion={notAQuestion} onPane={props.onPane} />");
+    expect(screen).toContain("onLeave={leave} onNext={goOn} onNotAQuestion={notAQuestion} onFlag={flags ? flagIt : null} onPane={props.onPane} />");
     // The going on after Send and next follows hera's answer, some time after his press and by her word: the pass is told so, and where it ends there, in one
     // column, the list that comes holds its rows for the rest time, as one that came by itself (stream/stillness.ts, `cameUnasked`; the lead's ruling of
     // 2026-12-03). It is the one such way to a list: his Done for now, Not a question and Next keep `goOn`, in the turn of his press, and the way back, after an

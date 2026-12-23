@@ -35,7 +35,8 @@
 // A chat's Done for now is made on the chat as its row is drawn too, and
 // sends no digest: the chat's own item is no version John answers, and the
 // flow is handed the item itself, by which it words the strip's line and
-// withholds a Positron chat's title in it (C3.4; answerFlow.ts).
+// withholds a Positron chat's title in it (C3.4; answerFlow.ts). And so is
+// Flag, on any item, which is of its session and of no version (J272).
 //
 // Whether a press is taken: the list's stillness says (stillness.ts), asked
 // at the press whatever the drawing shows; and a row whose write is under
@@ -175,6 +176,9 @@ export class RowWrites {
       case "doneForNow":
         this.done(id, press);
         return true;
+      case "flag":
+        this.flag(id, press);
+        return true;
       default:
         return false;
     }
@@ -241,6 +245,13 @@ export class RowWrites {
     if (shown !== null && isChatId(shown.item.id)) this.#during(id, () => this.#flow.write({ type: "done", chat: shown.item }, null));
   }
 
+  // Flag on the row of the item `id` (J272): the session that asks it is
+  // flagged, under the hold, on the item as its row is drawn.
+  flag(id: string, press: RowPress): void {
+    const shown = this.#taken(id, press);
+    if (shown !== null) this.#during(id, () => this.#flow.write({ type: "flag", item: shown.item }, null));
+  }
+
   // Any other write the row of the item `id` starts, as Chat's opening of a
   // chat: `write` is run where `press` is taken, and the row's controls wait
   // until it has ended.
@@ -249,8 +260,8 @@ export class RowWrites {
   }
 
   // What `action` of the key map comes to on the stream (selection.ts), with
-  // the rows as last drawn: an answer, a Mark read and a chat's Done for now
-  // are done here, on the version drawn, and every effect is handed back, since selecting a row,
+  // the rows as last drawn: an answer, a Mark read, a chat's Done for now and
+  // a Flag are done here, on the version drawn, and every effect is handed back, since selecting a row,
   // opening an item and the undo are the screen's. `p` is what the screen
   // reads for the key: the model, the groups that are open, the device's
   // marks, and where the focus and the selected row are on the page. A row
@@ -276,6 +287,7 @@ export class RowWrites {
     else if (effect?.type === "choose") return this.choose(effect.id, effect.question, effect.key, { by: "key" }) ? effect : { type: "select", id: effect.id };
     else if (effect?.type === "read") this.write(effect.id, { type: "read" }, { by: "key" });
     else if (effect?.type === "done") this.done(effect.id, { by: "key" });
+    else if (effect?.type === "flag") this.flag(effect.id, { by: "key" });
     return effect;
   }
 

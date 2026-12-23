@@ -37,6 +37,7 @@ export function actionCode(action: RowAction): string {
     case "open": return "open";
     case "read": return "read";
     case "chat": return "chat";
+    case "flag": return "flag";
     case "openPane": return "pane";
     case "notAQuestion": return "noise";
     case "copyId": return "copy";
@@ -65,6 +66,7 @@ export function actionIcon(action: RowAction): IconName | undefined {
     // widened a chat row's end over its title).
     case "doneForNow": return "check";
     case "chat": return "chat";
+    case "flag": return "flag";
     case "openPane": return "pane";
     case "copyId": return "copy";
     default: return undefined;

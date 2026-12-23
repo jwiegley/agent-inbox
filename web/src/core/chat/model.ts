@@ -1234,6 +1234,16 @@ export class ChatModel {
     else await this.#deps.flow.write({ type: "read" }, rowVersion(chat));
   }
 
+  // Flags the chat's session as John's to deal with at the computer (J272),
+  // through the flow's held write, which takes the chat and everything else
+  // of that session out of the list. Whether the chat offers it is the
+  // screen's to ask (`offersFlag` of stream/local.ts). Nothing while the
+  // bottom's controls wait.
+  async flag(): Promise<void> {
+    if (this.#closed || this.still.waits()) return;
+    await this.#deps.flow.write({ type: "flag", item: this.#chat }, null);
+  }
+
   // Marks an item that is no chat by its id as no question, through the
   // flow's held write, on a version made at this tap. Nothing for a chat,
   // which hera takes no such mark for (C3.3), and while the bottom's

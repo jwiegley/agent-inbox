@@ -65,7 +65,7 @@ from agent_inbox.shape.risk import norm_label
 from agent_inbox.sources import Snapshot
 from agent_inbox.store import (IN_FLIGHT_STATES, due_returns, get_item, items_by_ids, open_items, put_item,
                                set_return_at, txn, written_at)
-from agent_inbox.suggested import RESUME, SEND_OP
+from agent_inbox.suggested import COMMANDS, SEND_OP
 from agent_inbox.vocab import VIA_WORDS
 
 if TYPE_CHECKING:  # the context's own module needs nothing of this one
@@ -954,12 +954,23 @@ def _waiting_since(item: dict, rows: dict[str, RouterRow] | None) -> float | Non
     return since if item["id"].startswith("page:") and _page_kind(item) == "question" else None
 
 
+# Which rows of `conductor_sends` wait for a reply (`send_in_flight`, and the chat's turn, `executors.conductor._turn_of`):
+# those that are `sent`, but for a command (CC-252). A reply is looked for after the send's own prompt in the session's
+# record (`conductor.Reply`), and a command that the session takes itself, `/goal-pause` say, writes none there; nor does
+# the gateway's own `/goal-resume`. Such a send is polled all the same, for its hour: a line that begins as a command and
+# goes as a message, as Pi takes a command that it does not know, waits from the poll on that finds its prompt. One whose
+# reply is looked for in another way, by the approved copy or in agent-deck's last output, waits whatever it says.
+_COMMAND = "substr(ltrim(prompt, char(9, 10, 13, 32)), 1, 1) IN ({})".format(", ".join(f"'{one}'" for one in COMMANDS))
+_BASELINE = "CASE WHEN json_valid(baseline) THEN baseline END"
+AWAITS_REPLY = (f"state = 'sent' AND NOT ({_COMMAND} AND (op = '{SEND_OP}' OR (json_type({_BASELINE}, '$.state.after') "
+                f"IS NOT NULL AND json_extract({_BASELINE}, '$.state.reply.asked') IS NOT 1)))")
+
+
 def send_in_flight(db: sqlite3.Connection, session_id: str) -> bool:
-    """Whether a send of the gateway's direct route to the session `session_id` is `sending` or `sent`, its reply not
-    yet matched (CC-9). The gateway's own `/goal-resume`, once sent, waits for none: no reply is matched to a command
-    (`executors.conductor._turn_of`)."""
-    return db.execute("SELECT 1 FROM conductor_sends WHERE session_id = ? AND (state = 'sending' OR (state = 'sent' "
-                      "AND NOT (op = ? AND prompt = ?))) LIMIT 1", (session_id, SEND_OP, RESUME)).fetchone() is not None
+    """Whether a send of the gateway's direct route to the session `session_id` is `sending`, or `sent` and its reply
+    not yet matched (CC-9; AWAITS_REPLY)."""
+    return db.execute(f"SELECT 1 FROM conductor_sends WHERE session_id = ? AND (state = 'sending' OR ({AWAITS_REPLY})) "
+                      "LIMIT 1", (session_id,)).fetchone() is not None
 
 
 def own_requests(db: sqlite3.Connection, session_id: str) -> set[str] | None:

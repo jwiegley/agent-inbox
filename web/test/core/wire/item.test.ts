@@ -193,6 +193,14 @@ function full(): Item {
 const NOT_READY = "Answer in the pane or on Discord: the steward has not read the app's label yet";
 
 describe("ItemTests.swift", () => {
+  // John's J272 (CC-248): hera stamps `asker.flagged` `true` on an item of a session that he has flagged, while the item is in the stream, and the
+  // key is absent otherwise. Any other value is no stamp, and costs the item nothing.
+  it("theFlagOfAnItemsSessionIsReadOnlyWhereHeraStampsIt", () => {
+    const askerWith = (flagged: JsonValue | undefined): Item["asker"] => decodeItem(changed(sample("c17-poll"), "asker.flagged", flagged)).asker;
+    expect(askerWith(true).flagged).toBe(true);
+    for (const other of [undefined, false, null, "true", 1]) expect("flagged" in askerWith(other), JSON.stringify(other)).toBe(false);
+  });
+
   it("decodesThePoll", () => {
     const i = decoded("c17-poll");
     expect([i.kind, i.source, i.stream, i.state]).toEqual(["poll", "menu", "blocking", "open"]);

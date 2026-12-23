@@ -178,6 +178,25 @@
   margin-block: calc(-1 * var(--s-1));
 }
 
+/* The flag of a session he has flagged (J272), after everything else on its
+   name's line: small, and the line no taller for it. A session's line keeps
+   the flag's room at its end, flagged or not, and the flag gives all of its
+   own back: it stands by the name, and where a long name and its goal's mark
+   fill the line, as on a phone, in that room. So nothing on the line moves
+   as it comes and goes (measured: the goal's mark, by 25 px). */
+.fleet-table tr[data-session] .fleet-name {
+  padding-inline-end: calc(var(--s-7) + var(--s-3));
+}
+
+.fleet-name > .fleet-flag {
+  flex: none;
+  width: var(--s-7);
+  margin-inline-end: calc(-1 * (var(--s-7) + var(--s-3)));
+  margin-block: calc(-1 * var(--s-1));
+  font-size: var(--fs-meta);
+  line-height: 1;
+}
+
 /* A word and the reason after it, which wraps under it where it must: a
    conductor's in the Fleet's table, and a row's in a detail's head. And a
    session's goal in its detail and in the inspector: `Goal: `, the state's

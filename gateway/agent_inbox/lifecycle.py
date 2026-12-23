@@ -52,6 +52,11 @@ SAID_SQL = ("(items.source IN (" + ", ".join(f"'{source}'" for source in SAID_SO
             "OR json_extract(items.data, '$.asker.conductor') IS NOT NULL "
             "OR json_extract(items.data, '$.asker.steward') IS NOT NULL)")
 
+# J272 (CC-248): an item of a session that he flagged, in the stream, which the store stamps (`store.put_item`), as
+# SQL over a row of the table `items`; and what is no row of the Inbox for either cause (`unlisted`).
+FLAGGED_SQL = "json_extract(items.data, '$.asker.flagged') IS NOT NULL"
+UNLISTED_SQL = f"({SAID_SQL} OR {FLAGGED_SQL})"
+
 # The arguments of a reason whose words may come from a session's or a steward's files (DECISIONS.md is read raw),
 # which close cleans before it copies them into the text, as every served string is (C0.4).
 _QUOTED = ("default", "key")
@@ -66,6 +71,20 @@ def said(item: dict) -> bool:
     row of the Inbox, less the source `conductor` (SAID_SOURCES)."""
     asker = item["asker"]
     return asker["conductor"] is not None or asker["steward"] is not None or item["source"] in SAID_SOURCES
+
+
+def flagged(item: dict) -> bool:
+    """Whether `item` is of a session that John flagged as his to deal with at the computer, while it is in the stream:
+    the store's stamp, `asker.flagged` (J272, CC-248). Read off the item alone, so that a dict of a query's own making
+    with no asker is none."""
+    return (item.get("asker") or {}).get("flagged") is True
+
+
+def unlisted(item: dict) -> bool:
+    """Whether `item`, whatever its stream, is no row of the Inbox, is counted nowhere and notifies nobody: a
+    conductor's or a steward's (`said`; John's word of 2026-12-03), or one of a flagged session (`flagged`; J272,
+    CC-248). It keeps its stream and its whole life; it is only not shown. Its SQL twin is UNLISTED_SQL."""
+    return said(item) or flagged(item)
 
 
 def stream_of(item: dict, *, question_open: bool = True) -> str | None:
@@ -178,7 +197,7 @@ def counts(items: Iterable[dict], unreachable: set[str]) -> dict:
     badge = check = 0
     away: dict[str, int] = {}
     for item in items:
-        if item["stream"] is None or said(item):
+        if item["stream"] is None or unlisted(item):
             continue
         runs[item["stream"]] += 1
         groups[_GROUPS.get(item["kind"], "notices")] += 1
@@ -205,6 +224,7 @@ def inbox_row(item: dict) -> bool:
       both None. This is the page's `said`, by the asker ALONE, and not `said` above, which also takes a source of
       SAID_SOURCES: the page reads no source, so an item of a steward's source that named no steward would be a
       row there, and is one here;
+    - its session is not flagged: it has no `asker.flagged` (`flagged`; J272, CC-248);
     - it is not the director's word that a Pi session's goal draft could not be verified (J148): a chat whose `ask`
       holds the director's fixed words (`shape.pages.LOCAL_ONLY`), found anywhere in it, as the page finds them;
     - and John can do something with it here (J123, J189, CC-170), which is any one of: it stands among the notices,
@@ -219,7 +239,7 @@ def inbox_row(item: dict) -> bool:
     if item["stream"] is None:
         return False
     asker, needs = item["asker"], item["marks"]["needs_pane"]
-    if asker["conductor"] is not None or asker["steward"] is not None:
+    if asker["conductor"] is not None or asker["steward"] is not None or flagged(item):
         return False
     if item["kind"] == "chat" and LOCAL_ONLY in (item["ask"] or ""):
         return False

@@ -21,6 +21,9 @@ function leaving(done: string[], waits: boolean): Leaving {
     notAQuestion: async () => {
       done.push("noise");
     },
+    flag: async () => {
+      done.push("flag");
+    },
   };
 }
 
@@ -63,12 +66,16 @@ describe("where a chat goes on to", () => {
     done.length = 0;
     expect(leaveAndGoOn(leaving(done, false), "notAQuestion", goOn)).toBe(true);
     expect(done).toEqual(["noise", "on"]);
+    // Flag, which leaves the chat with everything of its session (J272).
+    done.length = 0;
+    expect(leaveAndGoOn(leaving(done, false), "flag", goOn)).toBe(true);
+    expect(done).toEqual(["flag", "on"]);
   });
 
   // The model takes no leaving inside the wait (D4): a press there must not go on either, or the chat would be passed with nothing written.
   it("insideTheBottomsWaitALeavingWritesNothingAndGoesNowhere", () => {
     const done: string[] = [];
-    for (const how of ["leave", "notAQuestion"] as const)
+    for (const how of ["leave", "notAQuestion", "flag"] as const)
       expect(leaveAndGoOn(leaving(done, true), how, () => done.push("on")), how).toBe(false);
     expect(done).toEqual([]);
   });

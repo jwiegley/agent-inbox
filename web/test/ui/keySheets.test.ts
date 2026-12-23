@@ -38,7 +38,7 @@ const ids = (nodes: Node[]): string[] => all(nodes, (el) => typeof el.props["dat
 const given = (node: { props: unknown }): Record<string, unknown> => node.props as Record<string, unknown>;
 
 describe("the key map's sheet (section 8; the addendum, section 7)", () => {
-  const drawn = expand(KeyHelp({ groups: keyHelpScreen() })) as El[];
+  const drawn = expand(KeyHelp({ groups: keyHelpScreen(true) })) as El[];
 
   it("theHelpIsItsGroupsEachUnderItsNameInTheLabelStyle", () => {
     const [root] = drawn;
@@ -55,7 +55,7 @@ describe("the key map's sheet (section 8; the addendum, section 7)", () => {
 
   // It holds no list of its own (the addendum, section 7): every row is one of core's screen, in its order.
   it("everyRowIsOneOfTheMapsOwnWithOneKbdForEachPress", () => {
-    const screen = keyHelpScreen(), groups = withId(drawn, "key-group");
+    const screen = keyHelpScreen(true), groups = withId(drawn, "key-group");
     for (const [at, group] of screen.entries()) {
       const rows = withId(groups[at]!, "key-row");
       expect(rows.map((row) => [all(row.children, (el) => el.tag === "kbd").map((key) => textOf(key)), textOf(byTestId(row.children, "key-action"))]), group.group)
@@ -63,8 +63,8 @@ describe("the key map's sheet (section 8; the addendum, section 7)", () => {
       // A row's keys stand in `key-keys`, before what they do, and the row holds nothing else.
       for (const row of rows) expect(ids(row.children)).toEqual(["key-keys", "key-action"]);
     }
-    // Eighty since J189, which gave the stream R; seventy-nine until then.
-    expect(withId(drawn, "key-row")).toHaveLength(80);
+    // Eighty since J189, which gave the stream R; and S on the stream, an item and a chat since J272.
+    expect(withId(drawn, "key-row")).toHaveLength(83);
   });
 
   it("twoPressesAreJoinedByThenAndOnePressStandsAlone", () => {
@@ -82,14 +82,14 @@ describe("the key map's sheet (section 8; the addendum, section 7)", () => {
   it("theSheetIsTheLooksOneOfTheKindKeysTitledKeysAndItsCloseAsksTheRoot", () => {
     const done: string[] = [];
     const opener = { name: "Settings' button" } as unknown as HTMLElement;
-    const dialog = KeyMapSheet({ opener, onClose: () => done.push("close") });
+    const dialog = KeyMapSheet({ flags: true, opener, onClose: () => done.push("close") });
     expect([dialog.type === Sheet, given(dialog).kind, given(dialog).title, given(dialog).opener, given(dialog).focus, given(dialog).actions]).toEqual([true, "keys", "Keys", opener, undefined, undefined]);
     // Escape, the scrim and the close button close it.
     (given(dialog).onClose as () => void)();
     expect(done).toEqual(["close"]);
     // Its body is the map's own help.
     expect(expand(given(dialog).children)).toEqual(drawn);
-    expect(given(KeyMapSheet({ opener: null, onClose: () => undefined })).opener).toBeNull();
+    expect(given(KeyMapSheet({ flags: true, opener: null, onClose: () => undefined })).opener).toBeNull();
   });
 });
 
@@ -264,7 +264,7 @@ describe("the two sheets and the page's keys: their wiring", () => {
     // The two kinds are the sheet's own, beside the six it had.
     expect(readText("src/ui/item/Sheet.tsx")).toContain('export type SheetKind = "reply" | "no-then-chat" | "condition" | "more-options" | "drop" | "confirm" | "keys" | "palette";');
     // The key map's sheet holds no list and no hook: it draws core's screen.
-    expect(map).toContain("<KeyHelp groups={keyHelpScreen()} />");
+    expect(map).toContain("<KeyHelp groups={keyHelpScreen(flags)} />");
     expect(map).not.toMatch(/use[A-Z]\w*\(|await|async|keyHelp\(\)|keyCap\(|actionTitle\(/);
   });
 
@@ -309,7 +309,7 @@ describe("the two sheets and the page's keys: their wiring", () => {
     expect(shell).toContain("useEffect(() => () => over?.gone(), [over]);");
     // What stands is asked of core in the drawing, under the cover too, where it is let go of, and while a pairing screen stands in the frame's place.
     expect(shell).toContain("const standing = over === null ? null : over.drawn(covered.value || !framed);");
-    expect(shell).toContain('{standing?.sheet === "keys" && <KeyMapSheet opener={standing.opener} onClose={() => void over?.shut()} />}');
+    expect(shell).toContain('{standing?.sheet === "keys" && <KeyMapSheet flags={session?.local.get().flags === true} opener={standing.opener} onClose={() => void over?.shut()} />}');
     expect(shell).toMatch(/\{standing\?\.sheet === "palette" && session !== null && \(\n\s+<Palette session=\{session\} screen=\{inFrontNow\(\)\?\.screen \?\? null\} backGoes=\{backGoes\(route\.value\.name, entry\.value\)\} opener=\{standing\.opener\} now=\{now\} timeZone=\{timeZone\}\n\s+keys=\{paletteKeys\} onChoose=\{\(target\) => void over\?\.choose\(target\)\} onClose=\{\(\) => void over\?\.shut\(\)\} \/>\n\s+\)\}/);
     expect([shell.match(/<KeyMapSheet /g), shell.match(/<Palette /g), shell.match(/new AppOver</g)].map((matched) => matched?.length)).toEqual([1, 1, 1]);
   });

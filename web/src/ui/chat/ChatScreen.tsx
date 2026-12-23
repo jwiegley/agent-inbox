@@ -168,6 +168,7 @@ import { Writing } from "../../core/chat/writing";
 import type { ChatPart } from "../../core/chat/writing";
 import type { TypeSize } from "../../core/item/answerBar";
 import { ConditionSheet as Condition, TextSheet } from "../../core/item/sheets";
+import { offersFlag } from "../../core/stream/local";
 import { focusAtShut, focusGoesBack, openerComesIntoView } from "../../core/stream/over";
 import { navigationTitle } from "../../core/stream/row";
 import type { Item } from "../../core/wire/item";
@@ -642,6 +643,11 @@ export function ChatScreen(props: ChatScreenProps): VNode {
   const notAQuestion = (): void => {
     if (model !== null) leaveAndGoOn(model, "notAQuestion", goOn);
   };
+  // Flag beside it (J272), where the chat offers it: the chat and everything else of its session leave the list at the press.
+  const flags = offersFlag(chat, signalOf(session.local).value);
+  const flagIt = (): void => {
+    if (model !== null) leaveAndGoOn(model, "flag", goOn);
+  };
   // Send again under a message, with what the list had drawn at the tap.
   // The write is begun first: the list's move to its end begins the
   // controls' wait anew, which would refuse the write of the very tap that
@@ -785,6 +791,10 @@ export function ChatScreen(props: ChatScreenProps): VNode {
       return true;
     },
     leave,
+    flag: () => {
+      if (flags) flagIt();
+      return flags;
+    },
     undo: undoLatest,
     shut: () => over.shut(),
     sendSheet,
@@ -847,7 +857,7 @@ export function ChatScreen(props: ChatScreenProps): VNode {
             return model.view.get().draft;
           }}
           onFocus={toEnd} onBlur={(event) => writing.blurred(takerOf(event.relatedTarget))}
-          onLeave={leave} onNext={goOn} onNotAQuestion={notAQuestion} onPane={props.onPane} />
+          onLeave={leave} onNext={goOn} onNotAQuestion={notAQuestion} onFlag={flags ? flagIt : null} onPane={props.onPane} />
       )}
       {model !== null && view !== null && stood.prompt !== null && (
         <ConfirmDialog prompt={stood.prompt} waits={view.waits} onSend={() => void writes.run(() => thenIfStillShown(model.confirmPrompt(), shows, goOnLate))}

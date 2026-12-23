@@ -86,7 +86,8 @@ def test_a_dialog_that_is_not_whole_is_named_by_why():
     assert read(changed(many, questbox.HINT_MANY, [questbox.HINT_MANY[:-9] + "\u2026"])) == "hint"  # under tabs
     assert read(changed(one, questbox.HINT_ONE, [" \u2191\u2193 navigate \u2022 Enter select \u2022 q cancel"])) is None
     last = max(index for index, line in enumerate(one) if line == rule)
-    assert read([*one[:last], *one[last + 1:]]) == "foot"                      # no closing rule
+    assert read(one[:last]) == "foot"                                          # no closing rule, and no foot of Pi's
+    assert read([*one[:last], "", *one[last + 1:]]) == "foot"                  # nor the foot right under the keys
     assert read([*one, "a", "b", "c"]) == "foot"                               # more under it than Pi's foot
     assert read([*one[:last + 1], rule, *one[last + 1:]]) == "foot"            # another frame under it
     first = min(index for index, line in enumerate(one) if line == rule)

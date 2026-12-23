@@ -80,6 +80,8 @@ export interface SideFrameProps {
   onBack: () => void;
   // The screen has just come, and takes no press for its settle time (useArriving, below).
   arriving?: boolean;
+  // A control at the bar's end; nothing for a screen with none.
+  act?: ComponentChildren;
   // What the frame pins under the bar.
   pinned?: ComponentChildren;
   // What is pinned at the screen's foot; nothing for a screen with no control there.
@@ -90,8 +92,9 @@ export interface SideFrameProps {
   children?: ComponentChildren;
 }
 
-// A screen that is the detail's whole: its bar, with the way back and the
-// heading, which a script can give the focus; what the frame pins; the one
+// A screen that is the detail's whole: its bar, with the way back, the
+// heading, which a script can give the focus, and the screen's own control
+// at its end, where it has one; what the frame pins; the one
 // scroller; and the foot, pinned under it. The scroller is the screen's last
 // part where there is no foot, and takes the bottom inset then.
 //
@@ -109,6 +112,7 @@ export function SideFrame(props: SideFrameProps): VNode {
       <header class="bar">
         <Button variants={["icon", "quiet"]} icon="back" name={L.back} testid="detail-back" onClick={props.onBack} />
         <h1 class="bar-title" data-testid="detail-title" tabindex={-1} ref={props.heading}>{props.title}</h1>
+        {props.act}
       </header>
       {props.pinned}
       <div class={props.foot === undefined ? "scroll scroll--last side-scroll" : "scroll side-scroll"}>{props.children}</div>

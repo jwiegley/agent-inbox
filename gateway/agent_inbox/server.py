@@ -81,7 +81,7 @@ from pathlib import Path
 from aiohttp import web
 
 from agent_inbox import copycaps
-from agent_inbox.api import chats, dialog, ha, writes
+from agent_inbox.api import chats, dialog, flagging, ha, writes
 from agent_inbox.api.app import Listeners, build_app, check_bindable, start_listeners
 from agent_inbox.asksmodel import AsksReader
 from agent_inbox.audit import audit_head, verify_chain
@@ -121,7 +121,7 @@ from agent_inbox.vocab import RECEIPTS
 # plan's Reply in `dialog`): imported here, so that the startup's drop tells each op's `on_drop` of its holds, and no
 # due hold is dropped as having no applier, whether or not the app is built first (the coordinator's rulings on Tasks
 # 30c, 31 and 33).
-APPLIER_MODULES = (writes, chats, dialog)
+APPLIER_MODULES = (writes, chats, dialog, flagging)
 
 RESULTS_S = 60.0  # the pending devices are dropped this often
 MAINTENANCE_S = 3600.0  # the log is compacted and the store pruned this often

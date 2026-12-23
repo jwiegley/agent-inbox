@@ -142,6 +142,19 @@ describe("the plan's own cases", () => {
     expect(armedKey({ itemId: "qna:2b3b5c56de32", key: "1" }, on(item("c17-poll"), null))).toBeNull(); // a routine bar arms nothing
   });
 
+  // John's J272 (CC-249): S flags the session of the row, the item or the chat in front as his to deal with at the computer, and nothing anywhere else.
+  // F is no key for it: it is the second press of G F, and would flag by accident once the G has lapsed.
+  it("sFlagsOnTheStreamOnAnItemAndOnAChatAndNowhereElse", () => {
+    for (const screen of SCREENS) expect(keyAction(press("s"), ctx(screen)), screen).toEqual(["stream", "item", "chat"].includes(screen) ? { type: "flag" } : null);
+    for (const screen of ["stream", "item", "chat"] as const) {
+      for (const held of [{ repeat: true }, { shift: true }, { meta: true }, { ctrl: true }, { alt: true }, { composing: true }] as Partial<KeyPress>[])
+        expect(keyAction(press("s", held), ctx(screen)), screen + JSON.stringify(held)).toBeNull();
+      expect(keyAction(press("s"), ctx(screen, { fieldFocused: true })), screen + ", typed into a field").toBeNull();
+      expect(keyAction(press("s"), ctx(screen, { sheetOpen: true })), screen + ", under a sheet").toBeNull();
+      expect(keyHelp().find((group) => group.group === screen)?.rows.filter((row) => row.action.type === "flag").map((row) => row.presses.map((one) => one.key)), screen).toEqual([["s"]]);
+    }
+  });
+
   // The chat's row of the table (section 8), as the plan of W3 gives it, with
   // what its pre-flight rulings add: the two chords act with exactly one of
   // Cmd and Ctrl, and never during a composition; and while the chat's list
@@ -239,7 +252,7 @@ describe("the plan's own cases", () => {
     // The key help's chat group names it, last, as the probes have it.
     const rows = keyHelp().find((group) => group.group === "chat")?.rows ?? [];
     expect(rows.map((row) => [row.presses.map((one) => (one.meta ? "Cmd-" : "") + (one.shift ? "Shift-" : "") + one.key).join(" "), row.action.type])).toEqual([["j", "next"],
-      ["ArrowDown", "next"], ["c", "chat"], ["p", "pane"], ["e", "markReadOrDone"], ["Cmd-Enter", "send"], ["Cmd-Shift-Enter", "sendAndNext"], ["i", "inspector"]]);
+      ["ArrowDown", "next"], ["c", "chat"], ["p", "pane"], ["e", "markReadOrDone"], ["s", "flag"], ["Cmd-Enter", "send"], ["Cmd-Shift-Enter", "sendAndNext"], ["i", "inspector"]]);
   });
 
   // X4 of W4's fix wave (plan Task 22: the pane's box takes the focus so
@@ -1039,7 +1052,7 @@ describe("the key map, on what no Swift test holds", () => {
   // cases above.
   it("theProbesAreEveryPressTheTablesNameOnceEach", () => {
     const named = (probe: KeyPress): string => (probe.meta ? "Cmd-" : "") + (probe.shift ? "Shift-" : "") + probe.key;
-    expect(KEY_PROBES.map(named)).toEqual(["j", "ArrowDown", "k", "ArrowUp", "Enter", "o", "1", "2", "3", "4", "5", "6", "7", "8", "9", "y", "n", "r", "c", "p", "e", " ", "Shift- ",
+    expect(KEY_PROBES.map(named)).toEqual(["j", "ArrowDown", "k", "ArrowUp", "Enter", "o", "1", "2", "3", "4", "5", "6", "7", "8", "9", "y", "n", "r", "c", "p", "e", "s", " ", "Shift- ",
       "z", "Escape", "Cmd-Enter", "Cmd-Shift-Enter", "i", "Cmd-k", "Cmd-1", "Cmd-2", "Cmd-3", "/", "?", "g", "f"]);
     for (const probe of KEY_PROBES) expect([probe.repeat, probe.composing, probe.ctrl, probe.alt], named(probe)).toEqual([false, false, false, false]);
     expect(new Set(KEY_PROBES.map(named)).size).toBe(KEY_PROBES.length);
@@ -1058,10 +1071,10 @@ describe("the key map, on what no Swift test holds", () => {
     expect(help.map((group) => [group.group, group.rows.map(said)])).toEqual([
       ["anywhere", ["z: undo", "Escape: escape", "Cmd-k: palette", "Cmd-1: showInbox", "Cmd-2: showRead", "Cmd-3: showFleet", "/: search", "?: keyMap",
         "g then i: showInbox", "g then r: showRead", "g then f: showFleet"]],
-      ["stream", ["j: next", "ArrowDown: next", "k: previous", "ArrowUp: previous", "Enter: open", "o: open", ...digits, "y: yes", "n: no", "r: reply", "e: markReadOrDone", "i: inspector"]],
-      ["item", ["j: next", "ArrowDown: next", "k: previous", "ArrowUp: previous", "Enter: confirm", ...digits, "y: yes", "n: no", "r: reply", "c: chat", "p: pane", "e: markReadOrDone",
+      ["stream", ["j: next", "ArrowDown: next", "k: previous", "ArrowUp: previous", "Enter: open", "o: open", ...digits, "y: yes", "n: no", "r: reply", "e: markReadOrDone", "s: flag", "i: inspector"]],
+      ["item", ["j: next", "ArrowDown: next", "k: previous", "ArrowUp: previous", "Enter: confirm", ...digits, "y: yes", "n: no", "r: reply", "c: chat", "p: pane", "e: markReadOrDone", "s: flag",
         " : pageDown", "Shift- : pageUp", "i: inspector"]],
-      ["chat", ["j: next", "ArrowDown: next", "c: chat", "p: pane", "e: markReadOrDone", "Cmd-Enter: send", "Cmd-Shift-Enter: sendAndNext", "i: inspector"]],
+      ["chat", ["j: next", "ArrowDown: next", "c: chat", "p: pane", "e: markReadOrDone", "s: flag", "Cmd-Enter: send", "Cmd-Shift-Enter: sendAndNext", "i: inspector"]],
       ["fleet", ["j: next", "ArrowDown: next", "k: previous", "ArrowUp: previous", "Enter: open", "o: open", "c: chat", "p: pane", "i: inspector"]],
       ["pane", ["j: next", "ArrowDown: next", "k: previous", "ArrowUp: previous", "Enter: open", "o: open", "c: chat", "p: pane", "i: inspector"]],
     ]);
