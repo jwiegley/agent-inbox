@@ -11,9 +11,9 @@ import { settle } from "../../support/clock";
 
 const NONE: ReadonlySet<string> = new Set();
 // The summary's lines of `sessions`, each Pi's by its id: its goal's state, since when, and whether its row is as of an old listing.
-interface Of { goal: string | null; since?: string; status?: string; tool?: string; old?: boolean; role?: string }
+interface Of { goal: string | null; since?: string; status?: string; tool?: string; old?: boolean; role?: string; flagged?: boolean }
 function lines(sessions: Record<string, Of>): GlanceLine[] {
-  const rows = Object.entries(sessions).map(([id, of]) => ({ id, title: "title of " + id, status: of.status ?? "idle", word: "Idle", host: "hera", grey: of.old === true, roleMark: of.role ?? null,
+  const rows = Object.entries(sessions).map(([id, of]) => ({ id, title: "title of " + id, status: of.status ?? "idle", word: "Idle", host: "hera", grey: of.old === true, roleMark: of.role ?? null, flagged: of.flagged === true,
     goal: of.goal === null ? null : { state: of.goal, since: of.since ?? "2026-12-22T22:47:00.000Z", wait: null } }) as FleetRow);
   return glance(rows, new Map(Object.entries(sessions).map(([id, of]) => [id, of.tool ?? "pi"]))).lines;
 }
@@ -65,6 +65,13 @@ describe("Resume all (J266)", () => {
     expect(ready(at("working"))).toEqual(["c"]);
     for (const line of at("working")) expect(line.acts.map((act) => says.takes(line, act, nowMs)), line.id).toEqual([true, true]);
     expect(ready(at("idle"))).toEqual(["a", "b", "c"]);
+  });
+
+  // John's J272: a flagged session is his to deal with at the computer, and one press for all is no word on it; its own link is, and clears the flag.
+  it("aFlaggedSessionIsLeftOutAndItsOwnLinksTakeAPress", () => {
+    const all = lines({ a: { goal: "paused", flagged: true }, b: { goal: "blocked", flagged: true }, c: { goal: "blocked" } });
+    expect(ready(all)).toEqual(["c"]);
+    for (const line of all) expect(line.acts.map((act) => says.takes(line, act, nowMs)), line.id).toEqual([true, true]);
   });
 
   it("onePressSendsEachItsOwnResumeOnceInTheSameInstantAndASecondSendsNothing", async () => {

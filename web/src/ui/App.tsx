@@ -1101,7 +1101,7 @@ export function App({ app, theme, nav, notices, screen, now, timeZone, icon }: A
       {framed && <Frame notices={notices} layout={layout.value} route={route.value} freshness={freshness} failed={failed} strip={strip} stream={stream} beside={beside} streamTitle={streamTitle} history={historyList} health={healthDetail} review={reviewOver} settings={settingsDetail} item={item} side={side} fleet={fleet} fleetNav={fleetNav} inspector={inspector} inspectorToggle={inspectorToggle} navToggle={navToggle} />}
       {/* A pairing screen has no pane: it is a scroller of its own, which takes the whole of the root. */}
       {pairing && <PairScreen app={app} freshness={freshness} />}
-      {standing?.sheet === "keys" && <KeyMapSheet opener={standing.opener} onClose={() => void over?.shut()} />}
+      {standing?.sheet === "keys" && <KeyMapSheet flags={session?.local.get().flags === true} opener={standing.opener} onClose={() => void over?.shut()} />}
       {standing?.sheet === "palette" && session !== null && (
         <Palette session={session} screen={inFrontNow()?.screen ?? null} backGoes={backGoes(route.value.name, entry.value)} opener={standing.opener} now={now} timeZone={timeZone}
           keys={paletteKeys} onChoose={(target) => void over?.choose(target)} onClose={() => void over?.shut()} />

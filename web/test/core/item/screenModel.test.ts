@@ -1579,6 +1579,64 @@ describe("the item screen's model: this client's own", () => {
       [NOTICE, "left", null, null]]);
   });
 
+  // Flag (John's J272 of 2026-12-23): on to the next item as Mark read does, and that is none of the flagged session's, whose rows have all left
+  // the list at the press. Under a gateway that has no flag it is no act of the screen's, nor on the item of a session that is flagged already.
+  it("flagGoesOnPastEveryItemOfThatSessionAndItsUndoBringsThePassBack", async () => {
+    const poll = item("c17-poll", { context: null }), notice = item("notice-stall", { context: null, asker: poll.asker });
+    await synced([poll, notice, item("permission-r8", { context: null })]);
+    // The list stands the poll, the notice, the dialog.
+    session.listed = [POLL, NOTICE, PERMISSION];
+    const m = await opened(POLL), flags = decodeHealth(parseJson('{"session_flags":true}')), rows = session.stream.orderedIds;
+    expect([await m.flag(), posts(), m.view.get().id]).toEqual([null, [], POLL]);
+    await session.changed(change({ health: flags }));
+    f.on("POST", wholeOf(POLL) + "/flag", { status: 202, json: { ...ACCEPTED, op: "flag" } });
+    const going = m.flag();
+    // In the turn of the press: past the notice, the row under it.
+    expect([m.view.get().id, m.view.get().position, m.view.get().closedOut]).toEqual([PERMISSION, "1 of 1", false]);
+    expect(await going).toEqual({ type: "held", holdId: H });
+    expect(posts().map((one) => one.path)).toEqual([wholeOf(POLL) + "/flag"]);
+    f.on("DELETE", "/v1/holds/" + H, { status: 200, json: { hold_id: H, state: "cancelled", op: "flag", target: POLL } });
+    expect(await m.undo()).toEqual({ type: "undone" });
+    expect([m.view.get().id, m.view.get().screen!.bar.type, session.stream.orderedIds]).toEqual([POLL, "options", rows]);
+    // Its controls wait after it came back, Flag among them, as any other's; and what hera has stamped offers none.
+    expect([await m.flag(), posts()]).toEqual([null, posts().slice(0, 1)]);
+    await clock.advance(SETTLE_MS);
+    const stamped = mirrored({ ...poll, rev: poll.rev + 1, asker: { ...poll.asker, flagged: true } });
+    await session.changed(change({ items: [POLL], snapshots: [stamped] }));
+    m.refresh();
+    expect([await m.flag(), m.view.get().id, posts().length]).toEqual([null, POLL, 1]);
+    m.close();
+    await settle();
+    expect((await session.timing.records(0)).map((record) => [record.item_id, record.outcome])).toEqual([[POLL, "left"], [PERMISSION, "left"], [POLL, "left"]]);
+  });
+
+  // The last row of the list was the session's: the pass ends at his act, as after his answer to the last item.
+  it("aFlagThatLeavesNoRowEndsThePassAtHisAct", async () => {
+    const poll = item("c17-poll", { context: null });
+    await synced([poll, item("notice-stall", { context: null, asker: poll.asker })]);
+    await session.changed(change({ health: decodeHealth(parseJson('{"session_flags":true}')) }));
+    const m = await opened(POLL);
+    f.on("POST", wholeOf(POLL) + "/flag", { status: 202, json: { ...ACCEPTED, op: "flag" } });
+    const going = m.flag();
+    expect([m.view.get().id, m.view.get().closedOut, m.view.get().unasked]).toEqual([null, true, false]);
+    expect((await going)!.type).toBe("held");
+    m.close(); await settle();
+  });
+
+  // A flag set from the list, on another row of the session whose item the pane shows, takes that item out too: the pane goes on from it, as from an
+  // item answered from its own row.
+  it("aFlagFromTheRowOfAnotherItemOfTheSessionTakesTheScreenOn", async () => {
+    const poll = item("c17-poll", { context: null });
+    await synced([poll, item("notice-stall", { context: null, asker: poll.asker }), item("permission-r8", { context: null })]);
+    await session.changed(change({ health: decodeHealth(parseJson('{"session_flags":true}')) }));
+    const m = await opened(NOTICE);
+    f.on("POST", wholeOf(POLL) + "/flag", { status: 202, json: { ...ACCEPTED, op: "flag" } });
+    expect((await session.flow.write({ type: "flag", item: session.stored(POLL)! }, null)).type).toBe("held");
+    m.refresh();
+    expect([m.view.get().id, session.stream.orderedIds]).toEqual([PERMISSION, [PERMISSION]]);
+    m.close(); await settle();
+  });
+
   // A pass that ended at his act leaves the pane clear, and a question that arrives afterwards is a row of the list: it does not
   // take the pane by itself, its buttons where he last pressed (a browser, 2026-12-03: beside the list the pane of an ended pass
   // showed the next arrival's options at once). The item hera refuses and gives back is the one the pass comes to (the case above).

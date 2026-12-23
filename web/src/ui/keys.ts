@@ -643,6 +643,8 @@ export interface ItemHands {
   press: (control: "reply" | "chat" | "pane") => boolean;
   // Mark read.
   markRead: () => void;
+  // Flags the item's session (J272), and says whether it did: false where the item offers none. A screen that has no such act hands none.
+  flag?: () => boolean;
   // Scrolls the context by `pages` of its own height, back where `pages` is below zero.
   page: (pages: number) => void;
   // The strip's Undo.
@@ -674,6 +676,7 @@ const PAGE = 0.9;
 //   open, and nothing, the key not taken, where that control is absent or
 //   disabled.
 // - markReadOrDone: Mark read.
+// - flag: Flag, and nothing, the key not taken, where the item offers none.
 // - pageDown, pageUp: the context, by nine tenths of its height.
 // - undo: the strip's Undo.
 // - escape: the open sheet or menu is closed; with none open, an armed
@@ -709,6 +712,8 @@ export function itemKey(action: KeyAction, hands: ItemHands): boolean {
     case "markReadOrDone":
       hands.markRead();
       return true;
+    case "flag":
+      return hands.flag?.() === true;
     case "pageDown":
       hands.page(PAGE);
       return true;
@@ -773,7 +778,7 @@ export function takesItsKeys(state: ItemScreenState): boolean {
 // Otherwise the field of a typed answer is asked first, where the screen
 // hands one (`hands.field`), and the action goes to its hand (itemKey) where
 // the field takes none. While a write of the
-// screen's own is under way, a key that answers or marks read is still taken,
+// screen's own is under way, a key that answers, marks read or flags is still taken,
 // and is John's input, but no hand acts on it: the model is handed no second
 // write beside the one that is out.
 export function itemScreenKey(action: KeyAction, state: ItemScreenState, hands: ItemHands): boolean {
@@ -783,7 +788,7 @@ export function itemScreenKey(action: KeyAction, state: ItemScreenState, hands: 
     return true;
   }
   if (hands.field?.(action) === true) return true;
-  return itemKey(action, state.busy ? { ...hands, answer: () => undefined, markRead: () => undefined } : hands);
+  return itemKey(action, state.busy ? { ...hands, answer: () => undefined, markRead: () => undefined, flag: () => true } : hands);
 }
 
 // What the field of a typed answer does with the action `action` of the key map, before its item's screen is asked
@@ -892,6 +897,8 @@ export interface ChatHands {
   pane: () => boolean;
   // Done for now's own press, or Mark read's on an item that is no chat by its id.
   leave: () => void;
+  // Flag's own press beside it (J272), and says whether there is one: false where the chat offers none. A screen that has no such act hands none.
+  flag?: () => boolean;
   // The strip's Undo.
   undo: () => void;
   // Closes what stands over the chat, a pinned question's sheet, else the confirmation, else the bar's menu, and says whether anything stood.
@@ -935,6 +942,7 @@ export interface ChatScreenState {
 // - pane: the pane of the chat's session.
 // - markReadOrDone: Done for now's press, where the screen shows it: under
 //   an empty composer that offers it, and under a bar that needs the pane.
+// - flag: Flag's press, which stands beside it.
 // - undo: the strip's Undo.
 // - escape: the focus leaves the composer when it has it; else, back.
 //
@@ -974,6 +982,8 @@ export function chatKey(action: KeyAction, state: ChatScreenState, hands: ChatHa
       if (state.bottom !== "doneForNow" && state.bottom !== "needsPane") return false;
       hands.leave();
       return true;
+    case "flag":
+      return (state.bottom === "doneForNow" || state.bottom === "needsPane") && hands.flag?.() === true;
     case "undo":
       hands.undo();
       return true;

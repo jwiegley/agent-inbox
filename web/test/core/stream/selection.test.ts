@@ -234,6 +234,24 @@ describe("the stream's selection and its keys (section 8)", () => {
     expect(sel.effect({ type: "markReadOrDone" }, p)).toEqual({ type: "done", id: CHAT });                  // hera refuses every read of a chat: it leaves with Done for now
   });
 
+  // J272: S flags the session of the selected row, under E's rule; on a row that offers no Flag it is no key of the list's.
+  it("sFlagsTheSelectedRowsSessionWhereTheRowOffersIt", () => {
+    const stall = item("notice-stall"), nobodys = item("clio-notice", { asker: { ...item("clio-notice").asker, session_id: null } });
+    const { model, byId } = modelOf([item("c17-poll"), nobodys]);
+    const sel = new StreamSelection(), s: KeyAction = { type: "flag" };
+    const p = { model, openGroups: new Set<string>(), item: (id: string) => byId.get(id) ?? null, local: { ...NO_MARKS, flags: true as const }, unreachable: () => false, ...onTheRow(sel) };
+    expect(stall.asker.conductor !== null || stall.asker.session_id !== null).toBe(true);
+    expect(sel.effect(s, p), "nothing selected").toBeNull();
+    sel.selected.set(POLL);
+    expect(sel.effect(s, p)).toEqual({ type: "flag", id: POLL });
+    expect(sel.effect(s, { ...p, focused: () => null })).toEqual({ type: "select", id: POLL });
+    expect(sel.effect(s, { ...p, inView: () => false })).toEqual({ type: "select", id: POLL });
+    expect(sel.effect(s, { ...p, changed: () => true })).toEqual({ type: "select", id: POLL });
+    expect(sel.effect(s, { ...p, local: NO_MARKS }), "an earlier gateway").toBeNull();
+    sel.selected.set(nobodys.id);
+    expect(sel.effect(s, p), "an item no session asks").toBeNull();
+  });
+
   // The chat plan's Task 17 (row X6; the pre-flight's D16): E on a selected
   // chat's row is Done for now, a write as Mark read is, and so held to the
   // same rule: only with the focus inside the selected row, that row on

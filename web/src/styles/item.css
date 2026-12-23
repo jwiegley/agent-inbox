@@ -174,6 +174,21 @@
   margin-block: calc((var(--fs-meta) * var(--lh-ui) - var(--control-min)) / 2);
 }
 
+/* The line's end: the short id, and Flag after it where the session can be
+   flagged from the item (J272), which never stands alone on a line of its
+   own. The square is a control's, for a finger, and like the title's gives
+   the line none of its height; the icon stands by the words, its square's
+   room about it, and at the line's own size. */
+.item-head-end {
+  display: inline-flex;
+  align-items: center;
+}
+
+.item-head-end > .btn {
+  font-size: inherit;
+  margin-block: calc((var(--fs-meta) * var(--lh-ui) - var(--control-min)) / 2);
+}
+
 /* The item's place in the list, in its bar: a count, small and quiet, and
    no title. */
 .item > .bar > .bar-title {

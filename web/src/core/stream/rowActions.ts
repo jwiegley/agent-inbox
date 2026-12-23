@@ -22,6 +22,7 @@ import { chatAction } from "../item/escapeAction";
 import * as L from "../lines";
 import { isChatId } from "../wire/item";
 import type { Item, ItemOption } from "../wire/item";
+import { offersFlag } from "./local";
 import type { LocalState } from "./local";
 
 // One thing a row offers: on a swipe, in the menu and to a screen reader.
@@ -48,13 +49,15 @@ import type { LocalState } from "./local";
 //   the row's end (J253; rowButtons), where the row's own control opens it.
 // - read: marks a notice or a question read.
 // - doneForNow: a chat's Read: closes it until the agent writes again.
+// - flag: flags the item's session as John's to deal with at the computer
+//   (J272), after which nothing of that session is a row.
 // - chat, openPane, notAQuestion, copyId.
 // - reply: opens the item with the field of its typed answer ready, on a
 //   question that only his words answer (`takesWords`; J189, CC-166). It
 //   writes nothing: the words are typed and sent on the item's screen.
 export type RowAction = { type: "answer"; key: string; title: string; label: string; recommended: boolean; submit?: true; danger?: true; question?: number; whole?: true } | { type: "more" }
   | { type: "open" }
-  | { type: "read" } | { type: "doneForNow" } | { type: "chat" } | { type: "openPane" } | { type: "notAQuestion" } | { type: "copyId" } | { type: "reply" };
+  | { type: "read" } | { type: "doneForNow" } | { type: "chat" } | { type: "flag" } | { type: "openPane" } | { type: "notAQuestion" } | { type: "copyId" } | { type: "reply" };
 
 // The action's accessible name (S5.6): `Answer 1: File (2) only, recommended`, `Mark read`, `Copy id`. And of a form's
 // option, which answers nothing (J239): `Open the form with 1: Moss green chosen, recommended`; but an option of the
@@ -68,6 +71,7 @@ export function rowActionName(action: RowAction): string {
     case "read": return L.markReadAction;
     case "doneForNow": return L.doneForNowAction;
     case "chat": return L.chatAction;
+    case "flag": return L.flagAction;
     case "openPane": return L.openPaneAction;
     case "notAQuestion": return L.notAQuestionAction;
     case "copyId": return L.copyIdAction;
@@ -81,7 +85,7 @@ export function rowActionName(action: RowAction): string {
 // same: it keeps a choice of his, so its button waits as an answer's does,
 // and the list's stillness judges its press as it judges an answer's.
 export function startsWrite(action: RowAction): boolean {
-  return action.type === "answer" || action.type === "read" || action.type === "doneForNow" || action.type === "chat" || action.type === "notAQuestion";
+  return action.type === "answer" || action.type === "read" || action.type === "doneForNow" || action.type === "chat" || action.type === "flag" || action.type === "notAQuestion";
 }
 
 export interface RowActions {
@@ -89,8 +93,9 @@ export interface RowActions {
   leading: RowAction[];
   leadingFullSwipe: boolean;
   // The swipe from the trailing edge: Read (Done for now on a chat), then
-  // Chat where it opens a chat without a hold (`openChat`, `ownChat`). The
-  // buttons at the row's end are these too (rowButtons; J253).
+  // Chat where it opens a chat without a hold (`openChat`, `ownChat`), and
+  // last Flag, where the item's session can be flagged (`offersFlag`; J272).
+  // The buttons at the row's end are these too (rowButtons; J253).
   trailing: RowAction[];
   trailingFullSwipe: boolean;
   // The menu: both swipes' actions, then Open pane, Not a question and Copy
@@ -288,6 +293,8 @@ export function rowActions(item: Item, local: LocalState, fullSwipeEnabled: bool
   // form is shown whole (S6.7).
   const chat = chatAction(item);
   if (chat === "openChat" || chat === "ownChat") trailing.push({ type: "chat" });
+  // Flag, last of the three (J272): "Instead of just saying "done for now" or marking the entry as read, I want to be able to flag it".
+  if (offersFlag(item, local)) trailing.push({ type: "flag" });
   const closesOnFullSwipe = item.kind === "notice" || (chatItem && item.ask === null);
   const trailingFullSwipe = may && closesOnFullSwipe;
 

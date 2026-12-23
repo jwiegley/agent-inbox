@@ -73,8 +73,8 @@ const TEXT_WAIT_MS = 10_000;
 const POSITRON_TEST_MS = 240_000;
 // The pointer id of the finger that swipes.
 const SWIPE_FINGER = 33;
-// What a row's trailing edge offers a question, by `data-action`: Mark read, and Chat where the session takes one.
-const OTHER_EDGE: readonly string[] = ["read", "chat"];
+// What a row's trailing edge offers a question, by `data-action`: Mark read, Chat where the session takes one, and Flag.
+const OTHER_EDGE: readonly string[] = ["read", "chat", "flag"];
 // What the strip reads of a Mark read while hera holds it, beside its Undo (`markedRead` of src/core/lines.ts): with
 // the session's title while the device holds the item's text, and with `Positron item` in its place from the purge on.
 const MARKED_READ = "Marked read \u00B7 dev-positron";

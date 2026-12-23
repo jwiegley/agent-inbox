@@ -61,6 +61,30 @@ const SCAN = "2026-11-07T22:19:25.000Z";
 const SAID = 'said 14:08 "I compared the two migration files. File (1) only renames columns; file (2) also rewrites the archive index."';
 const STEWARD_LINE = "tick 15 \u00B7 open 6 \u00B7 active 2 \u00B7 last post 19m ago";
 
+// John's J272 of 2026-12-23: "it shows up with a tiny little flag emoji [...] in the list of active sessions. Even if it's paused or blocked, I know
+// that I'm the one who marked it flagged".
+describe("a flagged session on its row of the Fleet", () => {
+  const AT = "2026-11-07T22:02:00.000Z";
+
+  it("bearsTheMarkWhateverItsStateAndEverythingElseOfTheRowStandsAsItStood", () => {
+    for (const edit of [{}, { status: "idle", goal: { state: "paused", since: null, wait: null } }, { status: "working", goal: { state: "blocked", since: null, wait: null } }] as Partial<FleetSession>[]) {
+      const plain = rowOf(0, { edit }), marked = rowOf(0, { edit: { ...edit, flagged_at: AT } });
+      expect([plain.flagged, plain.flaggedLine, marked.flagged, marked.flaggedLine]).toEqual([false, null, true, "Flagged 14:02. Kept out of the Inbox until you go on with it at the computer."]);
+      expect({ ...marked, flagged: false, flaggedLine: null, accessibilityLabel: "" }).toEqual({ ...plain, accessibilityLabel: "" });
+      expect([plain.accessibilityLabel.includes("Flagged"), marked.accessibilityLabel.replace("Flagged, ", "")]).toEqual([false, plain.accessibilityLabel]);
+    }
+  });
+
+  // From his press the page knows it, and the snapshot up to 10 s later: the mark is there, and since when is not yet known.
+  it("bearsItBeforeTheSnapshotSaysSo", () => {
+    const session = fleet.sessions[0]!;
+    const early = sessionRow({ session, host: null, read: null, readAt: null, clock: now, timeZone: LA, flagged: true });
+    expect([early.flagged, early.flaggedLine, early.accessibilityLabel.includes("Flagged, ")]).toEqual([true, null, true]);
+    // Of another day, its day stands before the time, as a goal's does.
+    expect(rowOf(0, { edit: { flagged_at: "2026-11-05T22:02:00.000Z" } }).flaggedLine).toBe("Flagged 5 Nov 14:02. Kept out of the Inbox until you go on with it at the computer.");
+  });
+});
+
 // A session's goal on its row (John's word of 2026-12-06: "show a goal's Blocked or Paused state on the Fleet screen's rows too"): the row keeps
 // its status's own word, and where the goal decides how the session reads (side/goal.ts) carries the goal's word and tone as a mark, which its
 // control says after its word; and the goal's state for its detail, whatever it is, with since when.
@@ -129,7 +153,7 @@ describe("FleetPresentationTests.swift", () => {
   it("aRowShowsItsWordReasonAgeAndLastLine", () => {
     const s = fleetFull();
     expect(sessionRow({ session: s.sessions[0]!, host: s.hosts[0]!, read: read(IDS.ares), readAt: AT, clock: now, timeZone: LA })).toEqual({
-      id: IDS.ares, status: "needs_you", goal: null, goalMark: null, goalLine: null, word: "Needs you", dot: "waiting", title: "ares-pipeline", host: "hera", reason: "1 waiting on you", roleMark: null, last: SAID,
+      id: IDS.ares, status: "needs_you", goal: null, goalMark: null, goalLine: null, flagged: false, flaggedLine: null, word: "Needs you", dot: "waiting", title: "ares-pipeline", host: "hera", reason: "1 waiting on you", roleMark: null, last: SAID,
       lastGrey: false, lastAsOf: null, age: "11m", lastActivityAt: "2026-11-07T22:08:10.000Z", asOf: null, grey: false, positron: false,
       accessibilityLabel: "Needs you, ares-pipeline, on hera, 1 waiting on you, 11 minutes ago. " + SAID });
     const working = sessionRow({ session: s.sessions[4]!, host: s.hosts[1]!, read: read(IDS.andoria), readAt: AT, clock: now, timeZone: LA });

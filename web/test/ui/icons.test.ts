@@ -11,11 +11,11 @@ import type { El } from "../support/vnode";
 
 const NAMES = ["mark", "nav-inbox", "nav-history", "nav-fleet", "nav-health", "nav-settings", "kind-poll", "kind-yesno", "kind-chat", "kind-notice", "kind-survey",
   "reply", "chat", "pane", "undo", "copy", "filter", "search", "more", "back", "up", "down", "disclose", "send", "close", "add", "check", "clock", "offline",
-  "update", "alarm", "sort", "inspector", "window", "key", "sidebar"];
+  "update", "alarm", "sort", "inspector", "window", "key", "sidebar", "flag"];
 
 describe("the icons", () => {
   it("theTableHoldsExactlyTheAddendumsNames", () => {
-    expect(NAMES).toHaveLength(36);
+    expect(NAMES).toHaveLength(37);
     expect([...ICON_NAMES]).toEqual(NAMES);
     expect(Object.keys(ICONS).sort()).toEqual([...NAMES].sort());
   });

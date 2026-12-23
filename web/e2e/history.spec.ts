@@ -663,7 +663,7 @@ test("theMenuOfAnItemOpenedFromReadHoldsOnlyWhatCanBePressed", async ({ fresh },
     const notice = await open(page, noticeRow(page, reason), "notice");
     await more.click();
     // An entry that starts a write waits out the screen's settle time, as every such control does, and can then be pressed.
-    await expect.poll(held, "the menu of a notice in the Inbox").toEqual([["menu-read", true], ["menu-copy", true], ["menu-chat", true]]);
+    await expect.poll(held, "the menu of a notice in the Inbox").toEqual([["menu-read", true], ["menu-flag", true], ["menu-copy", true], ["menu-chat", true]]);
     await page.getByTestId("menu-read").click();
     await expect.poll(() => seen.responses("POST", "/v1/items/" + notice + "/read").map((answer) => answer.status), { message: "hera took the mark", timeout: WRITE_WAIT_MS })
       .toEqual([202]);

@@ -271,7 +271,7 @@ test("underMoreOptionsAndUnderDropsConfirmationADigitAndESendNothing", async ({ 
 // it, a press meant to open the row landed on an answer under a pointer that hovers, and in Chromium with touch the
 // row's start opened nothing. Such a row had the buttons of a row of three from then on. Since J82 no answer stands
 // at a row's end at all: a question's options are buttons under its lines, four at the most and then More options,
-// in its words, and the buttons at the row's end are the same on every row, Mark read and the menu's More. So the
+// in its words, and the buttons at the row's end are the same on every row, Mark read, Flag and the menu's More. So the
 // row of seven has, at its end, the buttons of the row of three still, and what Q27 protects is held as it was:
 // they begin no nearer the row's start, a press at the row's start opens it, and the options, which are many, stand
 // under the first line and inside the row's width.
@@ -287,9 +287,9 @@ test("aRowOfSevenOptionsHasTheButtonsOfARowOfThreeAndOpensAtItsStart", async ({ 
   await expect(narrow).toBeVisible({ timeout: ROW_WAIT_MS });
 
   // The seven options' row: its first four options and More options, in its words, under its lines; and at its
-  // end Mark read and the menu's More, as on the row of three, whose options are its three.
-  expect(await actionsOf(wide)).toEqual(["answer:1", "answer:2", "answer:3", "answer:4", "more", "read"]);
-  expect(await actionsOf(narrow)).toEqual(["answer:1", "answer:2", "answer:3", "read"]);
+  // end Mark read, Flag and the menu's More, as on the row of three, whose options are its three.
+  expect(await actionsOf(wide)).toEqual(["answer:1", "answer:2", "answer:3", "answer:4", "more", "read", "flag"]);
+  expect(await actionsOf(narrow)).toEqual(["answer:1", "answer:2", "answer:3", "read", "flag"]);
   const more = rowButton(wide, "more");
   await expect(more).toHaveAccessibleName("More options");
   await expect(more).toHaveText("More options");
@@ -784,7 +784,7 @@ test("anUnreachableHostsItemsGatherAndTakeNoAnswer", async ({ fresh }) => {
   await expect(menu).toBeVisible();
   await expect(menu.getByTestId("row-title")).toHaveText("clio-research");
   await expect(answersOf(menu)).toHaveCount(0);
-  expect(await actionsOf(menu)).toEqual(["read"]);
+  expect(await actionsOf(menu)).toEqual(["read", "flag"]);
 });
 
 // The item's own screen, of an item on a host hera cannot reach (the audit of 2026-12-04). Its row offers Open alone,

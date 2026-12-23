@@ -105,6 +105,8 @@ export interface ChatBottomProps {
   onLeave: () => void;
   onNext: () => void;
   onNotAQuestion: () => void;
+  // Flags the chat's session (J272); null or left out where the chat offers none. It stands beside the leaving, and is drawn, waits and is inert with it.
+  onFlag?: (() => void) | null;
   // Opens the pane of the chat's session; null for a chat with no pane session. Whether the bottom offers it is the view's.
   onPane: (() => void) | null;
 }
@@ -121,9 +123,14 @@ function Standing({ reason }: { reason: string | null }): VNode | null {
   return <p class="field-status chat-standing" role="status" id={STANDING_ID} data-tone="attention" data-testid="chat-standing">{reason}</p>;
 }
 
-// The leaving of the chat, named by the view, which says what it writes.
-function Leave({ view, onLeave }: { view: ChatView; onLeave: () => void }): VNode {
-  return <Button testid="done-for-now" data={{ leave: leaveWord(view.id) }} busy={view.waits && "settling"} onClick={onLeave}>{view.leaveTitle}</Button>;
+// The leaving of the chat, named by the view, which says what it writes; and beside it Flag, where the chat offers it (J272).
+function Leave({ view, onLeave, onFlag }: { view: ChatView; onLeave: () => void; onFlag: (() => void) | null }): VNode {
+  return (
+    <>
+      <Button testid="done-for-now" data={{ leave: leaveWord(view.id) }} busy={view.waits && "settling"} onClick={onLeave}>{view.leaveTitle}</Button>
+      {onFlag !== null && <Button variants={["quiet"]} icon="flag" testid="chat-flag" busy={view.waits && "settling"} onClick={onFlag}>{L.flagAction}</Button>}
+    </>
+  );
 }
 
 // A press that does nothing: the hand of a control that is drawn as it stood.
@@ -134,6 +141,7 @@ export function ChatBottom(props: ChatBottomProps): VNode {
   const { view } = props;
   const bottom = view.bottom;
   const inert = (key: string): boolean => props.inert?.has(key) === true;
+  const flag = props.onFlag ?? null;
   // The control under an empty composer, as handed, while the view has one of the two there; else the view's own.
   const under = (bottom.type === "next" || bottom.type === "doneForNow") && props.leave !== undefined && props.leave !== null ? props.leave : bottom.type;
   return (
@@ -152,7 +160,7 @@ export function ChatBottom(props: ChatBottomProps): VNode {
           <div class="chat-acts">
             {view.offersPane && props.onPane !== null && <Button variants={["primary"]} icon="pane" testid="chat-bottom-pane" onClick={props.onPane}>{L.pane}</Button>}
             {offersNotAQuestion(view) && <Button variants={["quiet"]} testid="chat-noise" busy={view.waits && "settling"} onClick={props.onNotAQuestion}>{L.notAQuestionAction}</Button>}
-            <Leave view={view} onLeave={props.onLeave} />
+            <Leave view={view} onLeave={props.onLeave} onFlag={flag} />
           </div>
         </section>
       ) : (
@@ -162,7 +170,7 @@ export function ChatBottom(props: ChatBottomProps): VNode {
           <Standing reason={view.standing} />
           <Line line={view.line} />
           <div class="chat-acts">
-            {under === "doneForNow" && <Leave view={view} onLeave={inert(LEAVE) ? NOTHING : props.onLeave} />}
+            {under === "doneForNow" && <Leave view={view} onLeave={inert(LEAVE) ? NOTHING : props.onLeave} onFlag={flag !== null && inert(LEAVE) ? NOTHING : flag} />}
             {under === "next" && <Button variants={["primary"]} testid="chat-next" busy={view.waits && "settling"} onClick={inert(LEAVE) ? NOTHING : props.onNext}>{L.next}</Button>}
           </div>
         </section>

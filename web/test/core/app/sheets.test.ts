@@ -34,32 +34,39 @@ describe("the key help (the addendum, section 7)", () => {
   it("eachGroupIsNamedByItsLineThePanesAmongThem", () => {
     expect([groupTitle("anywhere"), groupTitle("stream"), groupTitle("item"), groupTitle("chat"), groupTitle("fleet"), groupTitle("pane")])
       .toEqual(["Anywhere", "Stream", "Item", "Chat", "Fleet", "Terminal view"]);
-    expect(keyHelpScreen().map((group) => [group.group, group.title])).toEqual([["anywhere", "Anywhere"], ["stream", "Stream"], ["item", "Item"], ["chat", "Chat"], ["fleet", "Fleet"],
+    expect(keyHelpScreen(true).map((group) => [group.group, group.title])).toEqual([["anywhere", "Anywhere"], ["stream", "Stream"], ["item", "Item"], ["chat", "Chat"], ["fleet", "Fleet"],
       ["pane", "Terminal view"]]);
   });
 
   // There is no second list to drift: the screen is the map's own help, row for row, each press as its cap and each action under its name.
   it("theScreenIsTheMapsOwnHelpRowForRow", () => {
-    const help = keyHelp(), screen = keyHelpScreen();
+    const help = keyHelp(), screen = keyHelpScreen(true);
     expect(screen.map((group) => group.rows.length)).toEqual(help.map((group) => group.rows.length));
-    // The stream's twentieth row is R, its selected row's Reply, since J189.
-    expect(screen.map((group) => group.rows.length)).toEqual([11, 20, 23, 8, 9, 9]);
+    // The stream's twentieth row is R, its selected row's Reply, since J189; and its twenty-first, the item's and the chat's next, S, since J272.
+    expect(screen.map((group) => group.rows.length)).toEqual([11, 21, 24, 9, 9, 9]);
     for (const [at, group] of help.entries())
       for (const [place, row] of group.rows.entries())
         expect(screen[at]?.rows[place]?.caps, group.group + " " + String(place)).toEqual(row.presses.map((press) => L.keyCap(press.key, press)));
   });
 
+  // An earlier gateway has no flag (J272): no key of it is named.
+  it("whereHeraHasNoFlagItsKeyIsNotNamed", () => {
+    const flagged = (rows: readonly { action: string }[]): boolean => rows.some((row) => row.action === "Flag");
+    expect(keyHelpScreen(true).filter((group) => flagged(group.rows)).map((group) => group.group)).toEqual(["stream", "item", "chat"]);
+    expect(keyHelpScreen(false)).toEqual(keyHelpScreen(true).map((group) => ({ ...group, rows: group.rows.filter((row) => row.action !== "Flag") })));
+  });
+
   it("theKeysThatWorkOnEveryScreenAreTheFirstGroupWithGThenALetterAsTwoCaps", () => {
-    const [anywhere] = keyHelpScreen();
+    const [anywhere] = keyHelpScreen(true);
     expect(anywhere?.rows.map((row) => [row.caps, row.action])).toEqual([
       [["Z"], "Undo"], [["Esc"], "Back"], [["\u2318K"], "Command palette"], [["\u23181"], "Inbox"], [["\u23182"], "Read"], [["\u23183"], "Fleet"], [["/"], "Search"],
       [["?"], "Key map"], [["G", "I"], "Inbox"], [["G", "R"], "Read"], [["G", "F"], "Fleet"]]);
   });
 
   it("aScreensOwnGroupHoldsItsOwnKeysAsTheirCapsRead", () => {
-    const groups = keyHelpScreen();
+    const groups = keyHelpScreen(true);
     const of = (group: string): [string[], string][] => (groups.find((one) => one.group === group)?.rows ?? []).map((row) => [row.caps, row.action]);
-    expect(of("chat")).toEqual([[["J"], "Next item"], [["\u2193"], "Next item"], [["C"], "Chat"], [["P"], "Terminal view"], [["E"], "Mark read or Done for now"],
+    expect(of("chat")).toEqual([[["J"], "Next item"], [["\u2193"], "Next item"], [["C"], "Chat"], [["P"], "Terminal view"], [["E"], "Mark read or Done for now"], [["S"], "Flag"],
       [["\u2318Return"], "Send"], [["\u2318\u21E7Return"], "Send and next"], [["I"], "Inspector"]]);
     expect(of("pane")).toEqual([[["J"], "Next item"], [["\u2193"], "Next item"], [["K"], "Previous item"], [["\u2191"], "Previous item"], [["Return"], "Open"], [["O"], "Open"],
       [["C"], "Chat"], [["P"], "Terminal view"], [["I"], "Inspector"]]);
@@ -71,13 +78,13 @@ describe("the key help (the addendum, section 7)", () => {
 
   // Every row of a group reads apart from the others of its group, so that a list of them can be keyed by `id`.
   it("everyRowOfAGroupHasAnIdOfItsOwn", () => {
-    for (const group of keyHelpScreen()) expect(new Set(group.rows.map((row) => row.id)).size, group.group).toBe(group.rows.length);
+    for (const group of keyHelpScreen(true)) expect(new Set(group.rows.map((row) => row.id)).size, group.group).toBe(group.rows.length);
   });
 
   it("eachCallGivesAScreenOfItsOwn", () => {
-    const one = keyHelpScreen();
+    const one = keyHelpScreen(true);
     one[0]?.rows.splice(0);
-    expect(keyHelpScreen()[0]?.rows).toHaveLength(11);
+    expect(keyHelpScreen(true)[0]?.rows).toHaveLength(11);
   });
 });
 
@@ -87,6 +94,13 @@ const shown = (over: Partial<PaletteShown> = {}): PaletteShown => ({ query: "", 
 const idsOf = (entries: readonly PaletteEntry[], section: string): string[] => entries.filter((entry) => entry.section === section).map((entry) => entry.id);
 
 describe("what the palette finds (S11; section 8)", () => {
+  // J272: Flag is listed where S is a key of the screen in front, and with it only where hera has the flag.
+  it("flagIsAnActionOfThePaletteWhereHeraHasIt", () => {
+    const has = (over: Partial<PaletteShown>): boolean => paletteFound(shown(over)).some((entry) => entry.id === "action-Flag");
+    const flags = { ...NO_MARKS, flags: true as const };
+    expect((["stream", "item", "chat", "fleet"] as const).map((screen) => [has({ screen, local: flags }), has({ screen })])).toEqual([[true, false], [true, false], [true, false], [false, false]]);
+  });
+
   it("theConductorsAndTheSessionsAreTheSnapshotsAndTheItemsTheStreamsRows", () => {
     const found = paletteFound(shown());
     expect(idsOf(found, "conductors")).toEqual(["conductor-director", "conductor-nix-steward"]);
@@ -98,7 +112,7 @@ describe("what the palette finds (S11; section 8)", () => {
     expect(idsOf(found, "items")).toEqual(STREAM.map((item) => "item-" + item.id));
     // It is paletteEntries over those lists, and nothing of its own beside.
     expect(found).toEqual(paletteEntries({
-      query: "", offered: (action) => offeredOn(action, "stream", false), resumable: false,
+      query: "", offered: (action) => action.type !== "flag" && offeredOn(action, "stream", false), resumable: false,
       conductors: [{ name: "director", sessionId: IDS.director }, { name: "nix-steward", sessionId: IDS.steward }],
       sessions: fleetFull().sessions.map((session) => ({ id: session.id, title: session.title, host: session.host })),
       items: found.filter((entry) => entry.section === "items").map((entry) => ({ id: entry.id.slice("item-".length), title: entry.title })),

@@ -6,7 +6,8 @@
 // it stands; what the session does or last said; each `as of`; the host; and
 // the age, as the look's time; and, where the session's goal decides how it
 // reads, the goal's word as a mark after the title, the status's own word
-// standing as it stood. It is a function of its props and keeps nothing.
+// standing as it stood; and last on that line the flag of a session he has
+// flagged (J272). It is a function of its props and keeps nothing.
 //
 // The row's control is the cell that holds its title and its lines, a row
 // button of the look written out as a tag, since it says of itself that its
@@ -119,6 +120,8 @@ export function SessionRow({ row, selected, timeZone, onOpen, settling }: Sessio
                   with the goal, and what stood before it on the line stands where it stood, the title giving way; the line is as tall with it as
                   without (side.css). It is the row's words, in the row's one control, and a control of nothing itself. */}
               {row.goalMark !== null && <span class="tag fleet-goal" data-tone={row.goalMark.tone} data-testid="session-goal" data-goal={row.goalMark.state}>{row.goalMark.word}</span>}
+              {/* And last the flag he has set on the session (J272), whatever its state: a picture, which the row's name says in a word. */}
+              {row.flagged && <span class="fleet-flag" data-testid="session-flag" aria-hidden="true">{L.flagMark}</span>}
             </span>
             <span class="row-line" data-testid="session-reason">{row.reason}</span>
             {/* The room of the last line is the row's always, two lines of it, with the line or without: the line comes with the on-screen read's

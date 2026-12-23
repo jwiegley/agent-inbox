@@ -55,16 +55,18 @@ export function KeyHelp({ groups }: KeyHelpProps): VNode {
 }
 
 export interface KeyMapSheetProps {
+  // hera takes a flag on a session (J272): the help names its key.
+  flags: boolean;
   // The control that opened the sheet, which takes the focus back; null for a sheet a key opened, where the browser's own return stands.
   opener: HTMLElement | null;
   // Escape, the scrim and the close button: the sheet is to be closed.
   onClose: () => void;
 }
 
-export function KeyMapSheet({ opener, onClose }: KeyMapSheetProps): VNode {
+export function KeyMapSheet({ flags, opener, onClose }: KeyMapSheetProps): VNode {
   return (
     <Sheet kind="keys" title={L.keys} opener={opener} onClose={onClose}>
-      <KeyHelp groups={keyHelpScreen()} />
+      <KeyHelp groups={keyHelpScreen(flags)} />
     </Sheet>
   );
 }

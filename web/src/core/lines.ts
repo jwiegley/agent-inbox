@@ -450,6 +450,21 @@ export const markReadAction = "Mark read";
 // S5.6. A row's action that closes a chat until the agent writes again.
 export const doneForNowAction = "Done for now";
 
+// J272. The act that flags the session of an item as John's to deal with at the computer: a row's, an item's screen's, a chat's and the session's
+// own screen's; and there the act that takes the flag off again.
+export const flagAction = "Flag";
+export const unflagAction = "Unflag";
+
+// J272. The mark of a flagged session in the lists of sessions, the emoji he asked for ("a tiny little flag emoji"), and its word where a picture
+// says nothing: to a screen reader, and on a row of the Inbox that a flag set in another window took.
+export const flagMark = "\u{1F6A9}";
+export const flaggedWord = "Flagged";
+
+// J272. A flagged session's own screen: since when, by the clock, and what the flag does until he goes on with it there.
+export function flaggedSays(time: string): string {
+  return flaggedWord + " " + time + ". Kept out of the Inbox until you go on with it at the computer.";
+}
+
 // S5.6. A row's and a bar's action that opens the item's chat.
 export const chatAction = "Chat";
 
@@ -1005,6 +1020,11 @@ export function messageTo(title: string): string {
 // Lines.swift (`doneForNow`). A chat's Done for now, in its hold. The words alone are `doneForNowAction`.
 export function doneForNow(title: string): string {
   return "Done for now \u00B7 " + title + " \u00B7 Undo";
+}
+
+// J272. The flag on an item's session, in its hold. The word alone is `flagAction`.
+export function flagged(title: string): string {
+  return held(flaggedWord, title);
 }
 
 // The sheets (C11.7)
@@ -1565,9 +1585,10 @@ function spoken(parts: readonly (string | null)[], after: readonly (string | nul
   return [present(parts).join(", "), ...present(after)].join(". ");
 }
 
-// A session's row: its word, its goal's mark as the row draws it (`goalMarkWord`), title, host, reason, role mark and age, a part the row lacks left out, then each of `after`: the row's last line and the `as of` of what is grey. `age` is ageSpokenSeconds'.
-export function fleetRowSpoken(word: string | null, title: string, host: string, reason: string, role: string | null, age: string | null, after: readonly string[], goal: string | null = null): string {
-  return spoken([word, goal, title, "on " + host, reason, role, age], after);
+// A session's row: its word, its goal's mark as the row draws it (`goalMarkWord`), that he has flagged it, title, host, reason, role mark and age, a part the row lacks left out, then each of `after`: the row's last line and the `as of` of what is grey. `age` is ageSpokenSeconds'.
+export function fleetRowSpoken(word: string | null, title: string, host: string, reason: string, role: string | null, age: string | null, after: readonly string[], goal: string | null = null,
+  isFlagged: boolean = false): string {
+  return spoken([word, goal, isFlagged ? flaggedWord : null, title, "on " + host, reason, role, age], after);
 }
 
 // A conductor's row: its name, its topic as `plus` gives it, its word and its reason, a part the row lacks left out, then its line and, while the row is grey, its `asOf`.
