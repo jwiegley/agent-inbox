@@ -207,7 +207,7 @@ describe("what the box draws", () => {
 
   it("isNamedAsJohnNamedIt", () => {
     expect(L.autoApprove).toBe("Auto-approve");
-    expect(L.autoApproveSays).toBe("Approves a session's plain approve-or-not and authorize-or-not questions for you. Protected ones still come to you, and each approval is listed under Read.");
+    expect(L.autoApproveSays).toBe("Approves a session's plain approve-or-not and authorize-or-not questions for you, and sends the one reply that an agent asks for where it approves or says to go on. Protected ones still come to you, and each approval is listed under Read.");
   });
 });
 
@@ -308,7 +308,7 @@ describe("what the second box draws", () => {
 
   it("isNamedAsJohnNamedIt", () => {
     expect(L.autoApproveProtected).toBe("Auto-allow even for risky operations");
-    expect(L.autoApproveSaysBeside).toBe("Approves a session's plain approve-or-not and authorize-or-not questions for you. "
+    expect(L.autoApproveSaysBeside).toBe("Approves a session's plain approve-or-not and authorize-or-not questions for you, and sends the one reply that an agent asks for where it approves or says to go on. "
       + "Protected ones still come to you unless the box below is checked, and each approval is listed under Read.");
   });
 });

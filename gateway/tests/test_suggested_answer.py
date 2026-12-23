@@ -434,9 +434,9 @@ def test_auto_approve_takes_a_protected_reply_under_its_second_box_alone(tmp_pat
     assert deck.sent == ["Approve the push."]
 
 
-@pytest.mark.parametrize("asking", ["Please reply:\n\n> Done.", "Then reply `continue`.",
+@pytest.mark.parametrize("asking", ["Please reply:\n\n> Done.", "Please reply:\n\n> Switch.",
                                     'To approve, reply: "Approve it."\nTo decline, reply: "Do not."'])
-def test_auto_approve_leaves_a_reply_that_is_no_one_approval_to_him(tmp_path, asking):
+def test_auto_approve_leaves_a_reply_that_neither_approves_nor_says_to_go_on_to_him(tmp_path, asking):
     ctx, deck, item = made(tmp_path, [header(), user("Go on."), said_pi(asking)], auto=True)
     assert is_suggested(item) and item["state"] == "open" and deck.sent == []
 
@@ -459,9 +459,12 @@ def test_auto_approve_never_sends_the_reply_that_it_sent_last_into_the_session(t
 @pytest.mark.parametrize("reply, takes", [
     ("Approve updating the vendor hash.", True), ("I approve the edit to `ai.json`.", True), ("Yes", True),
     ("Yes, go ahead.", True), ("authorise the push", True), ("Allow it.", True), ("Permit the write.", True),
-    ("Proceed.", True), ("Yes, done", False), ("Done.", False), ("Applied.", False), ("Continue.", False),
-    ("Ready.", False), (RESUME, False), ("Is it fine?", False), ("I'll approve it.", False), ("Approved.", False)])
-def test_auto_approve_takes_a_reply_that_approves_and_no_other(reply, takes):
+    ("Proceed.", True), ("Yes, done", False), ("Done.", False), ("Applied.", False), ("Ready.", False),
+    ("Continue.", True), ("continue with the letter, and then stop at the list", True), ("Resume", True),
+    ("Yes, retry", True), ("restart the build", True), ("Go on.", True), ("keep going", True), (RESUME, True),
+    ("go", True), ("Go!", True), ("go away", False), ("switch", False), ("none", False), (J265_REPLY, False),
+    ("Is it fine?", False), ("I'll approve it.", False), ("Approved.", False)])
+def test_auto_approve_takes_a_reply_that_approves_or_says_to_go_on_and_no_other(reply, takes):
     item = {"options": [{"key": "1", "label": "Send: " + reply, "enabled": True},
                         {"key": "2", "label": STAY, "enabled": True}]}
     assert (only_reply(item) == "1") is takes
@@ -485,6 +488,79 @@ def test_auto_approve_takes_a_reply_that_he_last_sent_himself(tmp_path):
     settings.set_auto_approve(ctx.db, True, "7c1e2b9a40d3", ctx.clock.t)
     tick(ctx)
     assert deck.sent == [VENDOR_REPLY, VENDOR_REPLY]
+
+
+def asks_again(ctx, deck, text):
+    """The goal stops again, in a message that asks for its reply; the poll of it, a minute on."""
+    asking = said_pi(text)
+    deck.entries += [paused(), asking]
+    deck.save()
+    tick(ctx, 60)
+    return get_item(ctx.db, native_id(SID, REPLY_CALL + asking["id"]))
+
+
+STOPPED_AT = [header(), paused(), user("Go on."), said_pi(RESUME_ONLY)]
+
+
+def test_auto_approve_resumes_a_goal_once_and_the_next_time_running_it_is_his(tmp_path):
+    ctx, deck, item = made(tmp_path, STOPPED_AT, auto=True)
+    assert deck.sent == [RESUME] and get_item(ctx.db, item["id"])["state"] == "answered"
+    assert asks_again(ctx, deck, RESUME_ONLY)["state"] == "open" and deck.sent == [RESUME]
+
+
+def test_his_own_tap_between_lets_auto_approve_resume_the_goal_again(tmp_path):
+    ctx, deck, _ = made(tmp_path, STOPPED_AT, auto=True)
+    poll = asks_again(ctx, deck, RESUME_ONLY)
+    answer(ctx, poll, "1")
+    assert deck.sent == [RESUME] * 2
+    assert asks_again(ctx, deck, RESUME_ONLY)["state"] == "answered" and deck.sent == [RESUME] * 3
+    assert asks_again(ctx, deck, RESUME_ONLY)["state"] == "open" and deck.sent == [RESUME] * 3
+
+
+def test_his_message_into_the_session_breaks_the_row_and_his_stay_blocked_does_not(tmp_path):
+    ctx, deck, _ = made(tmp_path / "stay", STOPPED_AT, auto=True)
+    answer(ctx, asks_again(ctx, deck, RESUME_ONLY), "2")
+    assert asks_again(ctx, deck, RESUME_ONLY)["state"] == "open" and deck.sent == [RESUME]
+    ctx, deck, _ = made(tmp_path / "words", STOPPED_AT, auto=True)
+    held.reply(ctx, asks_again(ctx, deck, RESUME_ONLY), "Leave the list for now.")
+    tick(ctx, 60)  # and the goal resumed after his words, which is no reply that Auto-approve sent
+    sent = list(deck.sent)
+    assert asks_again(ctx, deck, RESUME_ONLY)["state"] == "answered" and deck.sent == [*sent, RESUME]
+
+
+def test_a_goal_resume_that_followed_an_approval_is_not_the_reply_that_was_last_sent(tmp_path):
+    ctx, deck, _ = made(tmp_path, VENDOR, auto=True)
+    tick(ctx, 60)
+    assert deck.sent == [VENDOR_REPLY, RESUME]
+    assert asks_again(ctx, deck, RESUME_ONLY)["state"] == "answered" and deck.sent == [VENDOR_REPLY, RESUME, RESUME]
+
+
+def test_auto_approves_goal_resume_waits_until_its_message_is_ten_seconds_old(tmp_path, monkeypatch):
+    asking = said_pi(RESUME_ONLY)
+    asking["timestamp"] = ts(LATER - 4)
+    ctx, deck, item = made(tmp_path, [*STOPPED_AT[:-1], asking])
+    settings.set_auto_approve(ctx.db, True, "7c1e2b9a40d3", ctx.clock.t)
+    sleep, waits = asyncio.sleep, []
+
+    async def slept(seconds):
+        if seconds > 1:
+            waits.append(round(seconds, 1))
+            ctx.clock.advance(seconds)
+            seconds = 0
+        await sleep(seconds)
+    monkeypatch.setattr(asyncio, "sleep", slept)
+    tick(ctx)
+    assert waits == [6.1] and deck.sent == [RESUME] and get_item(ctx.db, item["id"])["state"] == "answered"
+
+
+def test_a_claude_session_whose_own_goal_is_paused_takes_no_resume(tmp_path):
+    ctx, _, item = made(tmp_path, VENDOR)
+    goal = ctx.pinative.goals()[SID]
+    assert goal.state == "paused"
+    goalresume.keep(ctx, item["id"], dataclasses.replace(PI, tool="claude"), "Continue.", goal, LATER)
+    assert kept(ctx) == []
+    goalresume.keep(ctx, item["id"], PI, "Continue.", goal, LATER)
+    assert len(kept(ctx)) == 1
 
 
 def test_auto_approve_takes_the_reply_of_a_session_that_its_listing_shows_running(tmp_path):

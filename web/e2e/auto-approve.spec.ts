@@ -59,7 +59,7 @@ import type { Watched } from "./support/page";
 
 // The block's own words (src/core/lines.ts): its line as the development gateway has it, with the second box under it (CC-222).
 const LABEL = "Auto-approve", PROTECTED_LABEL = "Auto-allow even for risky operations";
-const SAYS = "Approves a session's plain approve-or-not and authorize-or-not questions for you. Protected ones still come to you unless the box below is checked, and each approval is listed under Read.";
+const SAYS = "Approves a session's plain approve-or-not and authorize-or-not questions for you, and sends the one reply that an agent asks for where it approves or says to go on. Protected ones still come to you unless the box below is checked, and each approval is listed under Read.";
 // The setting's two calls (C3.9), and the second box's own.
 const SET = "/v1/settings/auto-approve", SETTINGS = "/v1/settings", SET_PROTECTED = "/v1/settings/auto-approve-protected";
 // hera's line for a call out of form (the gateway's vocab.py), and the browser's own line in the console for that answer.
