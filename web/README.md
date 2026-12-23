@@ -6517,6 +6517,57 @@ C8.30, CC-187), and takes all the answers in one write. The page's side
   Its stored and listed form holds no question (`withheldForm` of
   `src/core/wire/item.ts` nulls `form.questions`), and the cache keeps no
   question's context of any item.
+- **A series through Pi's question bridge** is such a form too (CC-246;
+  John's J270 of 2026-12-23: "Each question should be its own card, and
+  if that question is a poll-type question, then the buttons for that
+  card should also appear in the inbox pane. As soon as I select one
+  answer, it should move the card to the next question and the inbox
+  entry to the next set of buttons. [...] There should only be one
+  approach here."). hera serves each bridged question that one tap does
+  not answer as a form at its first question (CC-245), and it is answered
+  by the very code that answers any other: its row, its screen, the list
+  of his answers, the last answer that sends, the Undo. Until then it had
+  no button on its row and, on its screen, the bridge's editor with every
+  question at once. What is the bridge's own:
+  - **Beside the options** stand the controls that a bridged question of
+    one has (CC-226): `Submit custom response`, `Skip this question` and
+    `Answer with a note`, by the flags of that one question. The item of
+    a question (`stepItem`) holds the bridge's block of that question
+    alone, off which `beyondTaps` of `src/core/item/bridgeAsks.ts` reads
+    them; and they stand after the boxes of a question of several too.
+    Each keeps its answer and the series goes on, and at the last
+    question it sends (`submitDirect` of `src/core/item/screenModel.ts`).
+    The button of the box of his words and of the note's editor says
+    `Next` where it only keeps, as under the boxes. Where he comes back
+    to a question, the control he answered it by is drawn pressed
+    (`given` of `answerBar.ts`), and the later click of a double click
+    on Skip is refused as one on an option is.
+  - **A question that only his words answer** has their box at once, with
+    no bar under it to cancel to, and the skip in Cancel's place where it
+    allows one. The box takes no focus by itself; R gives it.
+  - **An answer** may be his words of several lines, up to 4,000
+    characters, a note beside a choice, or a skip (`FormAnswer` and
+    `takes` of `src/core/item/wholeForm.ts`), judged as the bridge judges
+    it (`fitsDirect`). What he has typed and not given is kept by its
+    question (`entered`).
+  - **The one write** is the bridge's own, `{"v": 1, "opening",
+    "answers"}` (`directForm`), bound to the display digest, which covers
+    the bridge's whole block. The copy that a row holds lacks that block:
+    the write that his last press on the row makes reads the item whole
+    first, by the one path that a tap on a bridged question of one takes
+    (`#tapOf` and `#readBridge` of `src/core/item/answerFlow.ts`), and
+    answers that copy where it is the version the row drew and says the
+    same form (`sameForm`); any other is refused with `The question
+    changed: answer it again.` No refusal of hera's leaves a series to be
+    answered a step at a time.
+  - **A form of one question**, as hera serves a bridged question of
+    several choices or of his words alone, says no `Question 1 of 1`
+    (`stepSaid` of `src/core/lines.ts`), and on a chat's pinned panel
+    `Open the question to answer it.`
+  - **From a gateway before CC-245**, which says no `form` for one, a
+    series has the bridge's editor as it had (`DirectQuestions`). That
+    editor of several questions goes once no such gateway is left; for
+    one question it is what `Answer with a note` opens.
 - **Keys and risk** (S6.7). A digit chooses a question's answer whatever
   the question's risk, and arms nothing: nothing is sent. On the
   question whose answer sends the form, a digit, Y, N or the boxes'
@@ -6695,6 +6746,14 @@ choice drawn pressed, is held by the cases named for them in
 `wholeForm.test.ts`, `formScreen.test.ts`, `formRows.test.ts`,
 `test/ui/form.test.ts`, `test/ui/item.test.ts` and
 `test/ui/returnSends.test.ts`.
+A series through Pi's question bridge (CC-246) is held by the group `a
+series of Pi's question bridge` of `wholeForm.test.ts`, `a series of
+them` of `answerFlow.test.ts`, `test/core/item/seriesScreen.test.ts` and
+the bridge's group of `test/ui/form.test.ts`; and in a browser, against a
+real Pi whose call the fixture asks (`gateway/tests/question_fleet.py`),
+by `e2e/question-series.spec.ts` (`series`, three questions of one
+choice) and the first two cases of `e2e/question-broker.spec.ts` (`mixed`
+and `private`: boxes, a note, and a question that only his words answer).
 `e2e/form.spec.ts` keeps the form of the router's cards, which says no
 questions and is answered a step at a time.
 

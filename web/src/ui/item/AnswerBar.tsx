@@ -491,7 +491,7 @@ export function AnswerBar({ bar, itemId, offlineLine, armedKey, contextOffered, 
         return (
           <div class="item-bar" data-testid="bar" data-whole="true">
             <OfflineRoom line={null} />
-            <p class="quote" data-testid="bar-reason">{L.formOnItsScreen}</p>
+            <p class="quote" data-testid="bar-reason">{bar.one === true ? L.questionOnItsScreen : L.formOnItsScreen}</p>
             <Options buttons={bar.buttons} layout={bar.style} itemId={itemId} risky={false} armedKey={null} disabled busy={false} onAnswer={() => undefined} />
             <div class="item-escapes">
               {contextOffered && <Button variants={["quiet"]} testid="context-button" pressed={contextFront} onClick={actions.context}>{L.context}</Button>}

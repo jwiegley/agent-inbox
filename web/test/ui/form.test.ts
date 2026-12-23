@@ -8,8 +8,10 @@
 import { describe, expect, it } from "vitest";
 import { keyAction } from "../../src/core/app/keyMap";
 import type { KeyAction } from "../../src/core/app/keyMap";
+import { pinnedBar } from "../../src/core/chat/questions";
 import { answerBar, chosenOn } from "../../src/core/item/answerBar";
 import { Checks } from "../../src/core/item/checks";
+import { shownScreen } from "../../src/core/item/itemScreen";
 import { stepItem } from "../../src/core/item/wholeForm";
 import * as L from "../../src/core/lines";
 import { NO_MARKS } from "../../src/core/stream/local";
@@ -299,6 +301,21 @@ describe("a question of a series of Pi's question bridge", () => {
     expect(DirectContext({ direct: step.direct, ask: step.ask, step: true })).toBeNull();
     const drawn = expand(DirectContext({ direct: reviewed.direct, ask: reviewed.ask, step: true }));
     expect([textOf(byTestId(drawn, "direct-review")), all(drawn, (el) => el.tag === "h3")]).toEqual(["The draft", []]);
+  });
+
+  // A chat's pinned panel keeps no form: it draws the series' question in words, under the line that says where it is answered, as any form's, with
+  // none of the controls beside its options; and a form of one question, as hera serves a bridged question that one tap does not answer (CC-245),
+  // is not said to be one of several.
+  it("onAChatsPinnedPanelItIsWordsUnderTheLineThatSaysWhereItIsAnswered", () => {
+    const pinned = (of: ReturnType<typeof direct>): [string, string[], string[]] => {
+      const item = seriesItem(of), screen = shownScreen({ item, version: null, nowMs: 0, timeZone: "UTC", size: "standard", local: NO_MARKS, offline: false });
+      const drawn = expand(AnswerBar({ bar: pinnedBar({ screen }), itemId: item.id, offlineLine: null, armedKey: null, contextOffered: false, contextFront: false, busy: false, actions: NO_HANDS }));
+      return [textOf(byTestId(drawn, "bar-reason")), withId(drawn, "option").map((option) => textOf(option) + (option.props.disabled === true ? "" : " takes a press")), beside(drawn).map(([id]) => String(id))];
+    };
+    expect(pinned(SERIES)).toEqual([L.formOnItsScreen, ["1Red", "2Blue"], []]);
+    expect(pinned(direct("ask_user", [bridgeQuestion("Which?", ["A", "B"], { ...FLAGS, allowMultiple: true })]))).toEqual([L.questionOnItsScreen, ["1A", "2B"], []]);
+    expect(pinned(direct("ask_user", [bridgeQuestion("Say why", [], { allowFreeform: true })]))).toEqual([L.questionOnItsScreen, [], []]);
+    expect(L.questionOnItsScreen).toBe("Open the question to answer it.");
   });
 
   // The screen's wiring: it draws the question's own bar, whatever it takes, the box or the editor in the bar's place where the model says

@@ -84,7 +84,8 @@ export function typeSizeFor(rootFontPx: number): TypeSize {
 //   J221): the item's own screen asks the form's questions itself, one after
 //   another, in this bar's place, and no button of this bar answers: a
 //   screen that keeps no form draws its options as words, under the line
-//   that says where the form is answered.
+//   that says where the form is answered. `one` is set beside it for a form
+//   of one question (CC-246), whose line does not say that it is of several.
 //   `typedTaps` is set, and only then present, where a tap on an option is
 //   sent as his typed answer, that option's label (item/replyText.ts,
 //   `tapsAreTyped`; J237, CC-196): the buttons answer as ever, and the bar
@@ -141,7 +142,7 @@ export function typeSizeFor(rootFontPx: number): TypeSize {
 //   on its way and he would wait for nothing (the audit of 2026-12-04, 18).
 export type AnswerBar =
   | { type: "options"; buttons: OptionButton[]; moreSheet: OptionButton[] | null; reply: EscapeButton | null; chat: EscapeButton | null;
-      more: EscapeButton | null; style: PanelStyle; armed: boolean; submit?: true; words?: true; several?: true; whole?: true; typedTaps?: true;
+      more: EscapeButton | null; style: PanelStyle; armed: boolean; submit?: true; words?: true; several?: true; whole?: true; one?: true; typedTaps?: true;
       custom?: true; note?: true; skips?: true; given?: "custom" | "note" | "skip" }
   | { type: "stewardNotReady"; reason: string; buttons: OptionButton[]; more: EscapeButton | null; style: PanelStyle }
   | { type: "needsPane"; reason: string } | { type: "notice"; chat: EscapeButton | null; undelivered?: Undelivered }
@@ -379,7 +380,7 @@ export function answerBar(item: Item, shownVersion: Item | null, size: TypeSize,
   const custom = customReply(item);
   const answers: OptionsBar = { type: "options", buttons, moreSheet: options.length > 4 && !several ? options.map(barButton) : null, reply: custom ? null : reply, chat: chatShown,
     more, style: styleOf(buttons, size), armed: isRiskyOrProtected(item), ...(submits ? { submit: true as const } : {}), ...(words ? { words: true as const } : {}),
-    ...(several ? { several: true as const } : {}), ...(whole ? { whole: true as const } : {}),
+    ...(several ? { several: true as const } : {}), ...(whole ? { whole: true as const, ...(item.form?.steps === 2 ? { one: true as const } : {}) } : {}),
     // The box of the session's question stands at its empty editor: a tap is sent as the option's label, typed (J237, CC-196).
     ...(tapsAreTyped(item) && !several && !whole && !words ? { typedTaps: true as const } : {}),
     // A question of Pi's question bridge that one tap answers and that allows more than a tap gives: those, each behind a control (CC-226);

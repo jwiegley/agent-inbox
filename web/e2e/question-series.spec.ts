@@ -67,6 +67,11 @@ async function opened(page: Page, row: Locator, id: string): Promise<void> {
   await expect(page.getByTestId("item")).toHaveAttribute("data-bar", "options", { timeout: ROW_WAIT_MS });
 }
 
+// Where the list stands beside the item, its row follows the screen and the screen the row; in one pane the list is the way back.
+async function listOf(page: Page): Promise<void> {
+  if (!(await page.getByTestId("stream").isVisible())) await backToTheStream(page);
+}
+
 // The one write of the series: `answers`, one for each question, as the bridge takes them; and Pi's own words of what it heard.
 async function writtenOnce(seen: Seen, answers: unknown[], heard: readonly string[], writes = 1): Promise<void> {
   await expect.poll(() => answersTaken(seen), { timeout: WRITE_WAIT_MS }).toEqual(Array(writes).fill(202));
@@ -94,6 +99,9 @@ test("Pi series: it is answered wholly from its row, whose buttons change at eac
     for (const [number, key] of [[1, "2"], [2, "3"]] as const) {
       await waitedOut(page, LIST_SETTLE_MS);
       await press(button(row, key), phone);
+      // The press opens the series at its next question, as any form's does (J239): beside the list, or, in one pane, in its place.
+      await screenAsks(page, number === 1 ? 2 : 3);
+      await listOf(page);
       await rowReads(row, number === 1 ? 2 : 3);
       expect(await listedIds(page), "no row moved").toEqual(places);
     }
@@ -160,11 +168,6 @@ test("Pi series: its screen asks one question at a time, lists his answers and s
     fixture("stop");
   }
 });
-
-// Where the list stands beside the item, its row follows the screen and the screen the row; in one pane the list is the way back.
-async function listOf(page: Page): Promise<void> {
-  if (!(await page.getByTestId("stream").isVisible())) await backToTheStream(page);
-}
 
 test("Pi series: a question answered on the screen, the next on the row and the last on the screen again are one write", async ({ fresh, guard }, info) => {
   skipped();
