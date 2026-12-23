@@ -15,8 +15,8 @@ import { NO_MARKS } from "../../src/core/stream/local";
 import type { LocalState } from "../../src/core/stream/local";
 import { rowActions } from "../../src/core/stream/rowActions";
 import type { Item } from "../../src/core/wire/item";
-import { ChatBar } from "../../src/ui/chat/ChatBar";
 import { ChatBottom } from "../../src/ui/chat/ChatBottom";
+import { ChatRegion } from "../../src/ui/chat/ChatScreen";
 import { Context } from "../../src/ui/item/Context";
 import { ItemBar, itemMenu, menuFocus } from "../../src/ui/item/ItemBar";
 import { chatKey, itemKey, itemScreenKey } from "../../src/ui/keys";
@@ -117,8 +117,9 @@ describe("where he flags a session (J272)", () => {
   // He begins to answer, and sees that he has to do it at the computer: with his words in the composer the bottom has Send, and Flag is the menu's.
   it("andInTheChatsMenuWhateverStandsUnderTheComposer", () => {
     const done: string[] = [];
-    const menu = (over: Partial<Parameters<typeof ChatBar>[0]>): El[] => {
-      const nodes = expand(ChatBar({ title: "archive-migrate", tag: "e6f7a8b9e6f7a8b9", onBack: nothing, onPane: nothing, menuOpen: true, onMenu: nothing, onCopyId: () => void done.push("copy"), ...over }));
+    const menu = (over: Partial<Parameters<typeof ChatRegion>[0]>): El[] => {
+      const nodes = expand(ChatRegion({ id: "chat:e6f7a8b9-1794060000", listed: true, positron: false, bottom: "send", writing: false, title: "archive-migrate", tag: "e6f7a8b9e6f7a8b9", onBack: nothing, onPane: nothing,
+        menuOpen: true, onMenu: nothing, onCopyId: () => void done.push("copy"), onFocused: nothing, onPressed: nothing, onReleased: nothing, ...over }));
       return all(nodes, (el) => el.props.class === "menu")[0]!.children as El[];
     };
     const open = menu({ onFlag: () => void done.push("flag") });
