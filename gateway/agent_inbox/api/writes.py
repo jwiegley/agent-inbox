@@ -135,6 +135,7 @@ from agent_inbox.canonical import canonical_json, sha256_hex
 from agent_inbox.clock import is_timestamp, ts
 from agent_inbox.context import Context
 from agent_inbox.declared import standing, winner_of
+from agent_inbox.executors import goalresume
 from agent_inbox.executors.conductor import (apply_typed, conductor_session, new_chat, open_chat, own_way_carries,
                                              session_chat, steward_path_carried)
 from agent_inbox.executors.declared import send_declared_answer
@@ -153,6 +154,7 @@ from agent_inbox.receipts import holds_answer, line_receipt, new_receipt, record
 from agent_inbox.sanitize import outbound
 from agent_inbox.shape import escapes
 from agent_inbox.shape.steward import GATE_LINE
+from agent_inbox.shape.suggestedask import is_suggested
 from agent_inbox.store import (accepted_under, first_record_naming, get_item, items_by_ids, put_item, return_at,
                                set_return_at, txn)
 from agent_inbox.vocab import (ANSWER_IN_PANE, EDITOR_HOLDS, EDITOR_OPEN, FORM_LINES, HELD_UNTITLED, REASONS,
@@ -1395,6 +1397,8 @@ def _mark_read(ctx: Context, item: dict, device_id: str, now: float, *, noise: b
                                 reach=escapes.reach(db, ctx.catalog, item["asker"]["session_id"]))
     put_item(db, marked, now, ctx.tag_key)
     set_return_at(db, item["id"], back_at)
+    if is_suggested(item):  # he lets the session stand as it is: no goal of its is resumed (CC-234)
+        goalresume.drop(db, item["asker"]["session_id"])
     if noise:
         db.execute("INSERT INTO noise (item_id, dedupe_key, location, device_id, at) SELECT ?, ?, ?, ?, ? "
                    "WHERE NOT EXISTS (SELECT 1 FROM noise WHERE item_id = ?)",
