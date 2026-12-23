@@ -225,6 +225,19 @@ def test_a_goal_that_the_record_calls_active_is_not_followed(tmp_path):
     assert deck.sent == [RESUME] and kept(ctx) == []
 
 
+def test_a_reading_made_before_his_command_says_nothing_of_it(tmp_path):
+    """At the reader's last round the goal was at work; it was blocked since, and he resumes it at once."""
+    ctx, deck, _ = made(tmp_path, [header(), resumed(1), user("Go on."), said_pi("Working.")], taken=False)
+    deck.entries += [held.typed("How far are you?"), result(), said_pi("Blocked: the fixture is missing.")]
+    deck.save()
+    ctx.clock.t = ctx.sources.now = ctx.clock.t + 3
+    says(ctx)
+    run(ctx.engine.tick())  # before the reader's next round
+    assert len(kept(ctx)) == 1
+    tick(ctx, 31)
+    assert deck.sent == [RESUME] * 2
+
+
 def test_a_restart_and_a_failed_listing_of_its_host_lose_no_retry(tmp_path):
     ctx, deck, _ = made(tmp_path, BLOCKED, taken=False)
     says(ctx)

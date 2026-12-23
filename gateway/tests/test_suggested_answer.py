@@ -349,7 +349,7 @@ def test_a_goal_completed_or_resumed_in_the_replys_turn_takes_no_goal_resume(tmp
 @pytest.mark.parametrize("away", ["not listed yet", "unreachable", None])
 @pytest.mark.parametrize("session", [None, dataclasses.replace(PI, status="stopped"),
                                      dataclasses.replace(PI, archived=True)])
-def test_a_session_whose_host_is_away_waits_in_silence_and_one_gone_halted_or_archived_ends(tmp_path, session, away):
+def test_a_session_whose_host_is_away_waits_and_one_gone_halted_or_archived_ends_in_silence(tmp_path, session, away):
     ctx, deck, item = made(tmp_path, VENDOR)
     answer(ctx, item, "1")
     said = get_item(ctx.db, item["id"])["reason"]
@@ -358,9 +358,11 @@ def test_a_session_whose_host_is_away_waits_in_silence_and_one_gone_halted_or_ar
         name: dataclasses.replace(one, reachable=away is None) for name, one in ctx.catalog.hosts().items()}
     ctx.catalog.hosts = lambda: hosts
     tick(ctx)
-    assert deck.sent == [VENDOR_REPLY] and len(kept(ctx)) == (1 if session is None and away else 0)
+    waits = 1 if session is None and away else 0
+    assert deck.sent == [VENDOR_REPLY] and len(kept(ctx)) == waits
     tick(ctx, goalresume.LAST_S)
-    assert deck.sent == [VENDOR_REPLY] and kept(ctx) == [] and get_item(ctx.db, item["id"])["reason"] == said
+    assert deck.sent == [VENDOR_REPLY] and len(kept(ctx)) == waits
+    assert get_item(ctx.db, item["id"])["reason"] == said
 
 
 def restarted(ctx, root):
@@ -439,7 +441,6 @@ def test_what_he_wrote_in_the_replys_turn_is_his_taking_over_though_the_tail_has
 
 @pytest.mark.parametrize("turn", [
     [resumed(9), paused(), said_pi("Blocked again.")],  # by `/goal-resume` at the terminal
-    [resumed(9), *big(8)[:-1], result(updatedAt=ts(LATER + 20)), said_pi("Blocked again.")],  # before the tail
     [said_pi("Half", stop="aborted")]])
 def test_a_goal_that_went_on_and_stopped_anew_and_a_turn_he_broke_off_are_left_in_silence(tmp_path, turn):
     ctx, deck, item = made(tmp_path, VENDOR, turn=turn)
@@ -461,6 +462,71 @@ def test_the_paused_goals_own_tools_in_the_replys_turn_are_no_stopping_anew(tmp_
     deck.ends(said_pi("Updated."))
     tick(ctx, 5)
     assert deck.sent == [VENDOR_REPLY, RESUME, RESUME]
+
+
+def test_a_long_turn_in_which_the_paused_goals_own_tool_ran_is_followed_by_the_resume(tmp_path):
+    ctx, deck, item = made(tmp_path, VENDOR, turn=[], taken=False)
+    answer(ctx, item, "1")
+    deck.taken = True                                                # the first, into the turn, was lost
+    deck.ends(*big(8)[:-1], result(tool="set_goal_tasks", status="paused", updatedAt=ts(LATER + 20)),
+              said_pi("Updated."))
+    tick(ctx, 60)
+    assert ctx.pinative.readings()[SID][0].said is None and deck.sent == [VENDOR_REPLY, RESUME, RESUME]
+
+
+def test_a_listed_session_whose_host_was_away_all_night_is_resumed_once_it_is_back(tmp_path):
+    ctx, deck, item = made(tmp_path, VENDOR, turn=[], taken=False)
+    answer(ctx, item, "1")
+    said, hosts = get_item(ctx.db, item["id"])["reason"], ctx.catalog.hosts()
+    ctx.catalog.hosts = lambda: {name: dataclasses.replace(one, reachable=False) for name, one in hosts.items()}
+    tick(ctx, 60)
+    tick(ctx, goalresume.LAST_S)
+    assert deck.sent == [VENDOR_REPLY, RESUME] and len(kept(ctx)) == 1  # the first was lost; nothing is known, or said
+    ctx.catalog.hosts, deck.taken = lambda: hosts, True
+    deck.ends(said_pi("Updated the hash; the build passes."))
+    tick(ctx, 60)
+    assert deck.sent == [VENDOR_REPLY, RESUME, RESUME] and kept(ctx) == []
+    assert get_item(ctx.db, item["id"])["reason"] == said
+
+
+@pytest.mark.parametrize("text, over", [("Task list set and confirmed. 3 tasks.", True),
+                                        ("Task list kept unchanged.", False)])
+def test_a_task_list_that_he_confirmed_ends_the_replys_turn(tmp_path, text, over):
+    """Measured on a real Pi with pi-goal-x 0.39.4: confirmed on a paused goal, it is the turn's last message."""
+    done = hold.ran("t1", text=text, tool="set_goal_tasks")
+    done["message"]["details"] = {"goal": {"id": GOAL, "status": "paused"}}
+    turn = [hold.calls(hold.call("t1", "set_goal_tasks", tasks=[])), done]
+    ctx, deck, item = made(tmp_path, [header(), paused(), user("Go on."), said_pi(VENDOR_HASH)], turn=turn, taken=False)
+    answer(ctx, item, "1")
+    assert deck.sent == [VENDOR_REPLY, RESUME][:1 if over else 2]    # one goes at once, into a turn at work alone
+    tick(ctx, 60)
+    assert deck.sent == [VENDOR_REPLY, RESUME] and [one["tries"] for one in kept(ctx)] == [int(over)]
+
+
+@pytest.mark.parametrize("early", [False, True])                     # by a tick, and by the one that goes at once
+def test_a_try_whose_entry_he_dropped_while_it_waited_for_the_lock_types_nothing(tmp_path, monkeypatch, early):
+    ctx, deck, item = made(tmp_path, VENDOR, turn=[] if early else None)
+    read = goalresume.read_now
+
+    async def reads(*args):
+        goalresume.drop(ctx.db, SID)  # `/goal-pause`, say, whose send had the lock
+        return await read(*args)
+    if not early:
+        answer(ctx, item, "1")
+    monkeypatch.setattr(goalresume, "read_now", reads)
+    if early:
+        answer(ctx, item, "1")
+    tick(ctx, 30)
+    assert deck.sent == [VENDOR_REPLY] and kept(ctx) == []
+
+
+def test_a_try_is_counted_as_it_is_let_go_so_that_a_restart_finds_it(tmp_path):
+    ctx, deck, item = made(tmp_path, VENDOR)
+    answer(ctx, item, "1")
+    then = []
+    deck.on_send = lambda text: (then.extend((one["tries"], one["typed_at"]) for one in kept(ctx)), deck.typed(text))
+    tick(ctx, 30)
+    assert deck.sent == [VENDOR_REPLY, RESUME] and then == [(1, ctx.clock.t)]
 
 
 @pytest.mark.parametrize("act", ["2", "read", "noise", None])

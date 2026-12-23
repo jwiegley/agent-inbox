@@ -383,6 +383,11 @@ def test_the_answer_of_a_running_goal_is_the_end_of_his_own_turn_however_late_it
     work = queued(tmp_path / "stopped")                              # the goal's own stop ends it with no message more
     work.gain(ran("c1"), user(WORDS), *goal_call("The second page needs a word of yours."))
     assert work.tick() == 1 and work.agent() == ["The second page needs a word of yours."]
+    work, (asks, done) = queued(tmp_path / "tasks"), goal_call("Here are its three tasks.", "paused")
+    asks["message"]["content"][1]["name"] = done["message"]["toolName"] = "set_goal_tasks"
+    done["message"]["content"][0]["text"] = "Task list set and confirmed. 3 tasks."
+    work.gain(ran("c1"), user(WORDS), asks, done)                    # and so does a paused goal's task list, confirmed
+    assert work.tick() == 1 and work.agent() == ["Here are its three tasks."]
     work = queued(tmp_path / "wordless")                             # a turn that said nothing is no answer yet
     work.gain(ran("c1"), user(WORDS), says(""), *more)
     assert work.tick() == 1 and work.agent() == ["The next step is done."]

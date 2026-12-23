@@ -1087,8 +1087,9 @@ class Reply:
                 self.asked = same_words(_said(content), text, tool)
             elif not self.asked:
                 continue
-            elif result:  # (a goal's own stop ends the turn, with no message after it; CC-235)
-                self.over, self.error, self.status = tool == "pi" and pinative.goal_stops(message), False, None
+            elif result:  # (a goal's own stop ends the turn with no message after it, and so does its task list)
+                self.over, self.error, self.status = tool == "pi" and (
+                    pinative.goal_stops(message) or pinative.tasks_set(message)), False, None
             elif role == "assistant":
                 erred, status = _error_of(tool, entry, message)
                 # What Claude Code says of an error that it flags is the program's own, none of the session's words

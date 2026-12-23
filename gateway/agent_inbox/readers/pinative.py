@@ -459,6 +459,8 @@ class _Last:
             at = zoned_seconds(entry.get("timestamp")) or 0.0  # no time: long ago
             self.ended, self.aborted = at if end == "stop" else None, end == "aborted"
             self.stopped = at if end in ("aborted", "error", "length") or goal_stops(message) else None
+            if tasks_set(message):
+                self.ended = at
             if message.get("role") == "user":
                 self.said, self.said_id = wardenheld._text(message.get("content")), entry.get("id")
         elif entry.get("type") == "custom_message" and entry.get("customType") == goalstate.EVENT \
@@ -617,13 +619,28 @@ def _suggested(entry: dict, message: dict, ended: bool = False) -> suggested.Sug
     return suggested.suggestion(entry.get("id"), zoned_seconds(at) if isinstance(at, str) else None, said, "pi")
 
 
-def goal_stops(result: dict) -> bool:
-    """Whether `result`, a message of a Pi record, is the result of pi-goal-x's `update_goal` that left the goal
-    blocked or paused: it ends the turn by itself (`terminate`), with no message of the assistant's after it."""
+TASKS_SET = "Task list set and confirmed"  # what pi-goal-x's `set_goal_tasks` answers once its list was confirmed
+
+
+def _of_a_goal_at_rest(result: dict, tool: str) -> bool:
+    """Whether `result`, a message of a Pi record, is of pi-goal-x's `tool` and shows the goal blocked or paused."""
     details = result.get("details")
     goal = details.get("goal") if isinstance(details, dict) else None
-    return (result.get("role") == "toolResult" and result.get("toolName") == "update_goal" and isinstance(goal, dict)
+    return (result.get("role") == "toolResult" and result.get("toolName") == tool and isinstance(goal, dict)
             and goal.get("status") in suggested.RESUMABLE)
+
+
+def goal_stops(result: dict) -> bool:
+    """Whether `result`, a message of a Pi record, is of the `update_goal` that left the goal blocked or paused: it
+    ends the turn by itself (`terminate`), with no message of the assistant's after it."""
+    return _of_a_goal_at_rest(result, "update_goal")
+
+
+def tasks_set(result: dict) -> bool:
+    """Whether `result`, a message of a Pi record, is of a task list that John confirmed while the goal was not at
+    work: it ends the turn too, with no word after it (measured on a real Pi; CC-234)."""
+    return (_of_a_goal_at_rest(result, goaltasks.TASKS_TOOL)
+            and (wardenheld._text(result.get("content")) or "").startswith(TASKS_SET))
 
 
 def _goal_stopped(before: tuple[dict, dict] | None, result: dict) -> suggested.Suggested | None:
