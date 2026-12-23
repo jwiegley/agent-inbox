@@ -35,7 +35,7 @@ def turn(pane, gateway, text):
 
     async def go():
         ctx = gateway.ctx
-        await asyncio.gather(*flags.due(ctx, {}, ctx.sources.sessions, ctx.clock.now()))
+        await asyncio.gather(*flags.due(ctx, {}, ctx.sources.sessions, ctx.clock.now(), lambda *_: False))
     run(go())
     return SID in session_flags(gateway.ctx.db)
 
