@@ -274,6 +274,11 @@ class Reading:
     said: str | None = dataclasses.field(default=None, compare=False)
     ended: float | None = dataclasses.field(default=None, compare=False)
     event: str | None = dataclasses.field(default=None, compare=False)
+    # And for a `/goal-resume` of John's own there: the id of that message of the user's; and the time of the newest
+    # message where the turn is over with no such end, pi-goal-x's `update_goal` having left the goal paused or
+    # blocked, or the user having broken it off, None for any other.
+    said_id: str | None = dataclasses.field(default=None, compare=False)
+    stopped: float | None = dataclasses.field(default=None, compare=False)
 
 
 NONE = Reading("none")
@@ -430,7 +435,8 @@ def judge(lines: list[bytes] | list[str], *, whole: bool, earlier: Sequence[byte
     if _reviews(reading):
         reading = dataclasses.replace(reading, tasks=own.tasks())
     told = goal.told()
-    reading = dataclasses.replace(reading, said=last.said, ended=last.ended, event=last.event)
+    reading = dataclasses.replace(reading, said=last.said, ended=last.ended, event=last.event,
+                                  said_id=last.said_id, stopped=last.stopped)
     return reading if told is None else dataclasses.replace(reading, goal=told.goal, told=told)
 
 
@@ -443,15 +449,23 @@ class _Last:
         self.said: str | None = None
         self.ended: float | None = None
         self.event: str | None = None
+        self.said_id: str | None = None
+        self.stopped: float | None = None
 
     def note(self, entry: dict | None) -> None:
         message = entry.get("message") if entry is not None and entry.get("type") == "message" else None
         if entry is None:
-            self.said, self.ended = None, None
+            self.said, self.ended, self.said_id, self.stopped = None, None, None, None
         elif isinstance(message, dict) and message.get("role") in ("user", "assistant", "toolResult"):
             stop = message.get("role") == "assistant" and message.get("stopReason") == "stop"
             self.ended = (zoned_seconds(entry.get("timestamp")) or 0.0) if stop else None  # no time: long ago
-            self.said = wardenheld._text(message.get("content")) if message.get("role") == "user" else self.said
+            goal = (message["details"].get("goal") if isinstance(message.get("details"), dict) else None) or {}
+            over = message.get("stopReason") == "aborted" or (
+                message.get("toolName") == "update_goal" and isinstance(goal, dict)
+                and goal.get("status") in suggested.RESUMABLE)
+            self.stopped = (zoned_seconds(entry.get("timestamp")) or 0.0) if over else None
+            if message.get("role") == "user":
+                self.said, self.said_id = wardenheld._text(message.get("content")), entry.get("id")
         elif entry.get("type") == "custom_message" and entry.get("customType") == goalstate.EVENT \
                 and isinstance(entry.get("id"), str):
             self.event = entry["id"]
