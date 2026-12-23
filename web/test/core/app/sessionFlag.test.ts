@@ -232,22 +232,25 @@ describe("Flag on an item of a session (J272)", () => {
   });
 
   // The connection goes inside the hold and comes back a minute on: nothing of the session stands in the list meanwhile, and her sync says at once how
-  // it is, whether the hold's end was told before the connection went or by the sync. One served while the hold waits says nothing of it.
+  // it is, whether the hold's end was told before the connection went or by the sync. One served while the hold waits says nothing of it. His answer to
+  // another session, whose hold ended with it, is on its way until its receipt, as ever.
   it("aConnectionLostInsideTheHoldKeepsThemOutUntilHerSyncSaysHowTheyStand", async () => {
     const back60 = [back(poll(), 1_301), back(chat(), 1_302)], stamped60 = [stamped(poll(), 1_301), stamped(chat(), 1_302)];
-    const health = { ...HEALTH, session_flags: true }, ends = { holds: [hold(H, "flag", POLL, "applied")] };
+    const health = { ...HEALTH, session_flags: true }, ends = { holds: [hold(H, "flag", POLL, "applied"), hold(H2, "answer", MENU, "applied")] };
     for (const [items, stands, toldBefore] of [[stamped60, [], false], [back60, [POLL, CHAT], false], [back60, [POLL, CHAT], true]] as const) {
       const b = await following();
       b.f.on("POST", FLAG, accepted(H, "flag", POLL));
+      b.f.on("POST", "/v1/items/" + MENU + "/answer", accepted(H2, "answer", MENU));
+      await b.session.flow.answer(new ItemCopies().show(sample(MENU)), "1", null, "swipe");
       await flag(b);
       b.session.connectionChanged("syncing", CONNECTION);
       await b.session.changed(page([], { health, serverTime: formatWireTime(T0 + 1_000) }));
-      expect(await tickedAt(b, 1_100)).toEqual([[], [POLL, CHAT]]);
+      expect(await tickedAt(b, 1_100)).toEqual([[], [MENU, POLL, CHAT]]);
       if (toldBefore) await b.session.changed(change(ends));
-      expect(await tickedAt(b, 60_000, 1_000, "backoff")).toEqual([[], [POLL, CHAT]]);
+      expect(await tickedAt(b, 60_000, 1_000, "backoff")).toEqual([[], [MENU, POLL, CHAT]]);
       b.session.connectionChanged("syncing", CONNECTION);
       await b.session.changed(page([...items], { health, serverTime: formatWireTime(T0 + 60_000), ...(toldBefore ? {} : ends) }));
-      expect([own(b), sending(b)]).toEqual([stands, []]);
+      expect([own(b), sending(b)]).toEqual([stands, [MENU]]);
     }
   });
 
@@ -437,6 +440,14 @@ describe("the page's own notifications of a flagged session (J272)", () => {
         holds: [hold(H, "flag", POLL, "applied")], serverTime: formatWireTime(T0 + gone) }));
       expect([...own(b)].sort()).toEqual([CHAT, LATE, POLL].sort());
     }
+  });
+
+  // Both its items close inside the hold, and the session asks again: a session that asks nothing bears no stamp, and the hold waits still.
+  it("aHiddenPageTellsNothingOfASessionThatStoodEmptyInsideTheHold", async () => {
+    const { listed, peeked } = await hiddenInTheHold();
+    expect(await peeked(1_000, closed(poll(), 1_201), closed(chat(), 1_202))).toEqual([listed, [], []]);
+    expect(await peeked(2_000, late(1_203))).toEqual([listed, [], []]);
+    expect(await peeked(3_100, stamped(late(0), 1_204))).toEqual([listed, [], []]);
   });
 
   it("andWhereNoStampComesAHiddenPageCountsThemAgainAFewSecondsPastTheHold", async () => {
