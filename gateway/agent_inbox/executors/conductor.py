@@ -618,10 +618,11 @@ async def _own_way(ctx: Context, send_id: str, attempt: _Send, text: str, flight
     looks at Pi's editor nor waits for its dialogs. Pi queues the words and takes them at the end of the step at work.
     That they went is the record's to say: at once, or else the message is `Queued; the session is working` and
     is watched there (`watch_typed`) until his words show, or until the record shows that they were not taken. A
-    command writes no prompt there. A `/goal-resume` that a paused or blocked goal waits for is followed by the
-    goal's own event, and sent again where it was lost (`executors.goalresume`): John's own message reads `sent`
-    meanwhile (RESUMES), and the gateway's, after a reply, ends `uncertain` here for its caller. Any other `/goal`
-    command is known by the editor alone, and none is answered (`_over`).
+    command writes no prompt there, is known by the editor alone, and none is answered (`_over`). But a
+    `/goal-resume` that a paused or blocked goal waits for goes into no turn, John's own no more than the gateway's
+    after a reply: once Pi rests, followed by the goal's own event, and sent again where it was lost
+    (`executors.goalresume`). John's message reads `sent` from his press on (RESUMES), and the gateway's own send
+    ends `uncertain` here for its caller.
 
     Else a Pi session's pane is looked at before the send (`_idle_on`): its idle dialog standing already refuses
     the send, `menu`; and John's words go into the work all the same where Pi's editor says that it is at work. Where
@@ -639,17 +640,18 @@ async def _own_way(ctx: Context, send_id: str, attempt: _Send, text: str, flight
     # reading of the last response, as before.
     read = await _record_read(ctx, current)
     from agent_inbox.executors import goalresume  # which builds on this module
+    resumes = read is not None and text.strip() == RESUME and goalresume.awaited(ctx, current, read[0])
 
-    def followed(tries: int) -> bool:
-        """Whether the send is a `/goal-resume` of John's that `executors.goalresume` follows from here on: typed, as
-        the first of its `tries`; or, none made, to go once the turn at work is over."""
-        return (attempt.message_id is not None and read is not None and text.strip() == RESUME and goalresume.typed(
-            ctx, current, read[0], ctx.clock.now(), tries=tries,
-            message=(attempt.chat_id, attempt.device_id, attempt.message_id)))
+    def followed(tries: int) -> dict:
+        """A `/goal-resume` of John's that a goal waits for, `executors.goalresume`'s from here on: typed, as the first
+        of its `tries`; or, none made, to go once the turn at work is over."""
+        goalresume.typed(ctx, current, read[0], ctx.clock.now(), tries=tries,
+                         message=(attempt.chat_id, attempt.device_id, attempt.message_id))
+        return _settle(ctx, send_id, attempt, "uncertain", RESUMES, ctx.clock.now())
 
     def refused(code: str) -> dict:
-        if _works(current, read) and followed(0):
-            return _settle(ctx, send_id, attempt, "uncertain", RESUMES, ctx.clock.now())
+        if resumes and attempt.message_id is not None and (code == "working" or _works(current, read)):
+            return followed(0)
         return _settle(ctx, send_id, attempt, "refused", code, ctx.clock.now())
     into, kept_out = _goes_in(attempt.op, text, current, read)
     terminal, command = _pi_terminal(ctx, current), text.strip().startswith(COMMANDS)
@@ -703,7 +705,7 @@ async def _own_way(ctx: Context, send_id: str, attempt: _Send, text: str, flight
             return refused("menu")
         entered = False
         if into:
-            state, code = await _into_editor(ctx, terminal, text, flight, rests=attempt.op == SUGGESTED_OP)
+            state, code = await _into_editor(ctx, terminal, text, flight, rests=resumes)
             log_event("conductor.into_editor", send=send_id, op=attempt.op, state=state, code=code)
         else:
             flight.called_at = ctx.clock.monotonic()
@@ -715,9 +717,9 @@ async def _own_way(ctx: Context, send_id: str, attempt: _Send, text: str, flight
     if state == "refused" and into:
         return refused(code)
     if state != "refused" and attempt.message_id is not None:
-        if followed(1):  # a command writes no prompt: whether it was taken is the entry's to find out, and to try again
-            return _settle(ctx, send_id, attempt, "uncertain", RESUMES, ctx.clock.now(), idle_enter=entered)
-        goalresume.drop(ctx.db, current.id)  # he says something else there: `/goal-pause`, say
+        if resumes:  # a command writes no prompt: whether it was taken is the entry's to find out, and to try again
+            return followed(1)
+        goalresume.drop(ctx.db, current.id, words=not command)  # he says something else there: `/goal-pause`, say
     # a steward's line, his answer or one of its calls: delivered by its session's own record alone, where one is read
     answer = attempt.op == "answer" or attempt.op in STEWARD_OPS
     if into:
@@ -749,8 +751,8 @@ def _goes_in(op: str, text: str, session: Session, read: "tuple[Reading, list] |
     own editor by the gateway's hand (`_into_editor`), and whether it is refused as the session works.
 
     Into the editor go John's own words, his message and its Send again, while the session is at work: Pi queues a
-    line. So does a command of pi-goal-x's at any time, his own or, once Pi rests, the gateway's own resume of a goal,
-    since no prompt of the record ever shows one. They are refused while the record, which must have been read, shows a
+    line. So does a command of pi-goal-x's at any time, his own or the gateway's own resume of a goal, since no
+    prompt of the record ever shows one. They are refused while the record, which must have been read, shows a
     question of the session's own, or a call whose own words could not be read (`_mid_call`).
 
     Every other write is refused at work: any other command, since `/compact` and `/new` stop it, a steward's line, a
@@ -792,9 +794,9 @@ async def _into_editor(ctx: Context, terminal: "Terminal", text: str, flight: _F
     1. Before anything is typed the editor must take the keys and hold nothing, or the very text on one line, as an
        earlier try may have left it: that is entered as it stands. A dialog, a menu or a draft of John's refuses the
        write, `menu`; a pane that cannot be looked at, `working`. So does Pi at work by its editor for a write that
-       `rests` till then, the gateway's own `/goal-resume`: in a turn it would set the goal going over a question
-       with which the agent ends that turn, and while a hook at the turn's end still runs, pi-warden's judge, it is
-       taken and lost (both measured; `executors.goalresume`).
+       `rests` till then, a `/goal-resume` that a paused or blocked goal waits for: in a turn it would set the goal
+       going over a question with which the agent ends that turn, and while a hook at the turn's end still runs,
+       pi-warden's judge, it is taken and lost (both measured; `executors.goalresume`).
     2. The text is pasted whole and looked for, LOOKS_MOST times: the editor must hold exactly it. One not seen
        so is `uncertain`, never typed again.
     3. Enter goes in one command with the last question, whether the cursor stands where that look saw it

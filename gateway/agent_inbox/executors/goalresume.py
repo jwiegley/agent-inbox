@@ -55,9 +55,11 @@ typing, `said`, the id of the user's newest message then, `goal`, the time at wh
 on where both of the others lie before the reader's tail, drops it. A message that only suggests or asks for a reply
 holds it back no more than it held his own; and the turn may be over by the goal's own call or broken off as well as
 by `stop` or in an error or at its length. His message reads `sent` meanwhile and after; over, it says why, as one
-that did not go (`conductor.not_resumed`). His goes into a turn at work too, as at the terminal (CC-235); `goal` is
-then None, since the paused goal's own tools move that time in the turn; and where nothing could be typed there, a
-dialog standing, the entry has no try yet, and its first comes once the turn is over.
+that did not go (`conductor.not_resumed`). Pressed while a turn runs, or into a pane that cannot be looked at, it
+types nothing (CC-235): the entry has no try yet, and its first comes as the one after a reply does, once the turn is
+over and no question stands. `goal` is then None, and neither that nor `said` ends it, since the paused goal's own
+tools and words of his that Pi had queued change both in that turn. Nor do words that he sends there drop it, but any
+other command does.
 
 **Limits**, known and left: `/goal-resume` goes even where the agent ends the reply's turn with a question in its own
 prose, since J264 asks for it at once after the reply; and with two open goals and none focused it opens pi-goal-x's
@@ -129,25 +131,37 @@ def shown(ctx: Context, item_id: str, session: Session, now: float) -> None:
             _changed(ctx.db, entry, seen=now)
 
 
+def awaited(ctx: Context, session: Session, reading: pinative.Reading) -> bool:
+    """Whether a goal of the session's waits for a `/goal-resume`: pi-goal-x's, paused or blocked by the record that
+    was read as `reading`."""
+    return session.tool == "pi" and getattr(goal_of(ctx, session, reading), "state", None) in RESUMABLE
+
+
 def typed(ctx: Context, session: Session, reading: pinative.Reading, now: float, *,
           message: tuple[str, str, str] | None = None, tries: int = 1) -> bool:
     """The entry of a `/goal-resume` that John himself has just had typed into `session`, its first try (the module's
-    "His own"), and whether there is one: `reading` is the record read before the typing, whose goal must be paused
-    or blocked. `message` is his message as `conductor.not_resumed` names it, None for a press that names none. With
-    no `tries` nothing could be typed yet: it goes once the turn at work is over."""
-    goal = goal_of(ctx, session, reading)
-    if session.tool != "pi" or getattr(goal, "state", None) not in RESUMABLE:
+    "His own"), and whether there is one: `reading` is the record read before the typing, by which a goal must wait
+    for it (`awaited`). `message` is his message as `conductor.not_resumed` names it, None for a press that names
+    none. With no `tries` nothing is typed yet: it goes once the turn at work is over."""
+    if not awaited(ctx, session, reading):
         return False
-    at_rest = reading.ended is not None or reading.stopped is not None
+    since = goal_of(ctx, session, reading).since
     _put(ctx.db, session.id, {"item": None, "session": session.id, "host": session.host, "at": now, "tries": tries,
                               "typed_at": now if tries else None, "since": reading.event, "said": reading.said_id,
-                              "goal": (goal.since or now) if at_rest else None, "message": message})
+                              "goal": (since or now) if tries else None, "message": message})
     return True
 
 
-def drop(db, session_id: str | None) -> None:
-    """The session's entry gone, by an act of John's there (the module's "Kept")."""
-    _put(db, session_id, None)
+def drop(db, session_id: str | None, *, words: bool = False) -> None:
+    """The session's entry gone, by an act of John's there (the module's "Kept"); but not by `words` of his where he
+    pressed for the goal himself in a turn at work (its "His own")."""
+    if not (words and any(one["session"] == session_id and _in_turn(one) for one in _kept(db))):
+        _put(db, session_id, None)
+
+
+def _in_turn(entry: dict) -> bool:
+    """Whether the entry is of a `/goal-resume` that John pressed while a turn ran (the module's "His own")."""
+    return "since" in entry and entry["goal"] is None
 
 
 def _put(db, session_id: str | None, entry: dict | None) -> None:
@@ -205,11 +219,14 @@ def judged(entry: dict, session: Session, read: tuple[pinative.Reading | None, f
         return WAITS  # not read yet, or its host away, or read before the typing: nothing is known
     if getattr(goal, "state", None) not in RESUMABLE:
         return GOES
-    if "since" in entry and entry["goal"] is not None and (goal.since or 0.0) > entry["goal"]:
-        return GOES  # it went on, before the reader's tail, and was stopped anew
     if "since" in entry:  # his own
-        if reading.event not in (None, entry["since"]) or reading.said_id not in (None, entry["said"]):
-            return GOES  # proved, or he wrote something else
+        if reading.event not in (None, entry["since"]):
+            return GOES  # proved
+        if _in_turn(entry):
+            if reading.state != "none":
+                return WAITS  # a question that ended that turn, which he had not seen
+        elif (goal.since or 0.0) > entry["goal"] or reading.said_id not in (None, entry["said"]):
+            return GOES  # it went on, before the reader's tail, and was stopped anew; or he wrote something else
         # (a box of the session's own is a call with no result, under which no turn is over)
         over = reading.ended if reading.ended is not None else reading.stopped
         after = True

@@ -25,6 +25,7 @@ from tests.test_own_way import UNVERIFIED, pi_ctx, sends, typing
 from tests.test_piasks import SID
 from tests.test_pinative import ask, assistant, entry, user
 from tests.test_suggested import goal_call
+from tests.test_suggested_answer import paused
 from tests.test_warden_reading import call, calls, held, ran, says
 
 WORDS = "Please also check the second page."
@@ -505,15 +506,15 @@ def test_a_goal_command_that_opens_a_dialog_of_its_own_is_held(tmp_path):
     assert work.john("/goal-clear") == ("held_uncertain", HELD)
 
 
-def test_the_gateways_own_goal_resume_is_its_callers_to_judge_and_waits_for_the_editor_to_rest(tmp_path):
+def test_a_goal_resume_that_a_goal_waits_for_goes_only_while_pi_rests(tmp_path):
+    """The gateway's own after a reply, its caller's to judge; and John's (`test_own_goal_resume`)."""
     for n, (entries, status) in enumerate([
             ((ASKED, calls(call("c1"))), "running"), ((ASKED,), "waiting"),  # a turn, which may end with a question
             ((ASKED, says("Blocked.")), "waiting")]):                # and one that is over, its judge at work: lost
-        work = Work(tmp_path / str(n), *entries, status=status)
+        work = Work(tmp_path / str(n), paused(), *entries, status=status)
         assert work.send(RESUME, SUGGESTED_OP) == ("refused", "working") and work.pane.did == ["look"], entries
-        assert work.send(RESUME) == ("sent", None)                   # John's own goes, and is followed where it matters
     work.pane.working = False
-    assert work.send(RESUME, SUGGESTED_OP) == ("uncertain", None) and work.pane.entered == [RESUME] * 2
+    assert work.send(RESUME, SUGGESTED_OP) == ("uncertain", None) and work.pane.entered == [RESUME]
 
 
 # A session of another host.

@@ -20,6 +20,7 @@ from agent_inbox.readers.forward import FORWARD_MOST, Chunk
 from agent_inbox.readers.pinative import TAIL_BYTES, remote_argv
 from agent_inbox.readers.run import RunResult
 from tests.helpers import run
+from tests.pipanes import PiEditor
 from tests.test_claudenative import CLAUDE_ID, asst, prompt, text as said_block
 from tests.test_claudenative import write as write_transcript
 from tests.test_conductor_route import NOW, SENT, messages, rows
@@ -205,9 +206,11 @@ def test_the_same_words_as_a_prompt_that_then_left_the_tail_are_seen_as_typed(tm
     kept = lambda *more: record(again, *more)
     kept()
     typing(ctx, kept, UNVERIFIED, *[ran() for _ in range(6)], again)   # the earlier one now out of the tail
+    ctx.run_text = PiEditor().local                                  # cut off there, and at rest by its editor
     got = run(send(ctx, session, "Go on, then.", chat_id=CHAT, op="message"))
     assert got["state"] == "sent"                                    # it was `uncertain`: one before, one after
     typing(ctx, kept, UNVERIFIED, *[ran() for _ in range(6)])        # and with none typed: no word of it since the send
+    ctx.run_text = PiEditor().local
     assert run(send(ctx, session, "Go on, then.", chat_id=CHAT, op="message"))["state"] == "uncertain"
 
 

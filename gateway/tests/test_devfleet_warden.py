@@ -429,13 +429,12 @@ def test_his_words_go_into_the_fleets_session_at_work_and_wait_there_for_the_tur
     assert send("Clean it, please.")["state"] == "sent"             # at rest: by agent-deck's stand-in, and its turn
     ctx.catalog.listed[session.id] = dataclasses.replace(session, status="running")
     words = "Then tidy its index,\nand say \"done\"."
-    assert (send(words)["code"], send(wardenpanes.RESUME)["code"]) == ("queued", None)
+    assert send(words)["code"] == "queued"
     assert suggested_kinds(cfg) == [("user", "Clean it, please.")]
     states = lambda: [row["state"] for row in ctx.db.execute("SELECT state FROM conductor_sends ORDER BY rowid")]
-    rounds(ctx, lambda: states() == ["replied"] * 3)
-    assert suggested_kinds(cfg) == [
-        ("user", "Clean it, please."), ("assistant", wardenpanes.TURN_DONE), ("user", words),
-        ("assistant", wardenpanes.TURN_DONE), ("resumed", "active")]
+    rounds(ctx, lambda: states() == ["replied"] * 2)
+    assert suggested_kinds(cfg) == [("user", "Clean it, please."), ("assistant", wardenpanes.TURN_DONE),
+                                    ("user", words), ("assistant", wardenpanes.TURN_DONE)]
 
 
 def test_the_development_gateway_sends_the_reply_and_then_goal_resume_after_its_turn(fleet_up, tmp_path,
