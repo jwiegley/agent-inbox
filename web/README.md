@@ -2591,16 +2591,14 @@ gateway's fixture `dev-warden` in its third form (`wardenSuggests` of
 `e2e/support/fleet.ts`; `dev-fleet warden --suggest`), whose pane runs a turn
 of three seconds for what is typed and takes `/goal-resume` as pi-goal-x does;
 the record's own order is read by `suggestedKinds` of `e2e/support/warden.ts`.
-The first three cases were run alone in each of the suite's four projects and
-in the Firefox of `e2e/flicker/flicker.config.ts`; the fourth in
-`chromium-desktop` and `webkit-phone`.
+Run alone in each of the suite's four projects and in the Firefox of
+`e2e/flicker/flicker.config.ts`.
 
 | Test | Holds |
 |---|---|
 | `aRequestForAReplyIsAPollWhoseRowSendsTheReplyAtOneTapAndGoalResumeFollowsItsTurn` | the request is the session's one row, a risky poll under its `!`, whose line is its question and whose buttons are `Send: <the reply>` and `Stay blocked`; one press on the first is `Answered Send: ...` and then `\u2713 Recorded`, one answer written; the session's record then holds the reply as the user's message, the turn's end, and the goal resumed, in that order and nothing early, and ten seconds later still each once |
 | `stayBlockedOnTheRowSendsNothingAtAll` | `Stay blocked` on the row is `Answered Stay blocked` and then `\u2713 Nothing sent`; the poll's row goes, the record gains nothing in ten seconds, and no row of the session comes back |
 | `hisOwnWordsSitBehindSubmitCustomResponseWhoseCancelSendsNothingAndWhoseSendGoesThenGoalResume` | the screen asks `Send the reply that the agent asks for?` with the two answers and no line under them, no Reply, and `Submit custom response`; it opens the sheet of his words, whose Cancel closes it with nothing sent, and whose Send sends his words, after whose turn `/goal-resume` follows |
-| `hisOwnWordsMayHaveTwoLinesWhichGoWholeInOneReply` | the sheet's hint is `At most 4,000 characters`; Shift-Return makes a line break in the field, which stays, and Return sends (on a phone the two lines are put into the field and Send sends); the sheet closes and hera is sent both lines in one `/reply`. What the session's record then holds is not looked at: the fixture's pane takes a line feed as Enter, where Pi's editor takes it as a new line (`ctrl+j newline` in the gateway's captures) |
 
 **pi-warden's approval dialog, in the browser** (`e2e/warden-dialog.spec.ts`;
 the same word of John's). In its confirm mode, the Positron hosts',
