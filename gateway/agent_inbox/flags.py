@@ -15,7 +15,8 @@ its answer and its whole life. Auto-approve takes nothing there and the gateway 
 (`executors.ownsubmit.approving`, `take`); no `/goal-resume` of the gateway's is sent there (`executors.goalresume`).
 
 **Setting and clearing** (`flag`, `unflag`) put the session's items in the stream again, so that their stamp is
-written and every page hears it at once.
+written and every page hears it at once; what waits for its notification waits with the flag
+(`notify.policy.fall_due`) and has its 20 s anew as it goes.
 
 **It clears by itself** (`due`, each tick of the engine) when HE moved the session on after `at`, as soon as one of
 these is seen, and never by the agent, a goal going on by itself, a doorbell, a task's notice, a schedule, another
@@ -24,20 +25,24 @@ with one press, while one that stays too long hides a question in silence:
 
 - A. an answer, a message, a Send again or a chat of his from the app into the session (`_from_the_app`): any
   device's but the gateway's own, given after `at`, past its hold, and not one that came to nothing nor Stay blocked;
-- B. a message that he typed at its terminal (`_typed`): the session's record read forward from `place`
-  (`readers.forward`), so that no line is lost behind a long turn, each line whose prompt is his (`his_prompt`);
+- B. an act of his at its terminal (`_typed`): the session's record read forward from `place` (`readers.forward`),
+  so that no line is lost behind a long turn, or from its beginning by the lines' own times where no place was kept,
+  each line that is his (`his_prompt`);
 - C. a dialog answered there (`_answered_there`): an item of the session that stood as a dialog on its screen
   (`stood_as_a_dialog`) closed since `at` as it left the screen, `answered_in_pane` or `question_gone`; a question in
-  prose, a chat, a steward's, a message's suggested replies and a hold of pi-warden's are none (B judges those);
-- D. a goal resumed there (`_resumed`): paused or blocked at the press, going on since, and no `/goal-resume` of the
-  gateway's sent there since `at`.
+  prose, a chat, a steward's, a message's suggested replies and a hold of pi-warden's are none (B judges those), but
+  in a session whose record B cannot read (Codex) a chat is;
+- D. a goal resumed there (`_resumed`): going on now in a state begun after `at`, and not going at the press or seen
+  still since (`_stopped_since`), and no `/goal-resume` of the gateway's sent there since `at`.
 
-An entry of a session that its host's listing, got, lists no more goes. A record that cannot be read forward (Codex,
-or a session whose record the reader has not found) leaves A, C, D and his own hand.
+An entry of a session that the listings lack goes as rule 9 judges it gone (`currency.Currency._session_gone`). A
+record that cannot be read forward (Codex, or a session whose record the reader has not found) leaves A, C, D and his
+own hand.
 """
 import asyncio
 import json
 import re
+from collections.abc import Callable
 
 from agent_inbox.audit import append_audit, audit_body
 from agent_inbox.context import Context
@@ -52,14 +57,16 @@ _HIS_OPS = ("answer", "reply", "message", "resend", "chat")
 _NOTHING = ("cancelled", "dropped", "refused", "undelivered", "held_unsent", "session_stopped")
 _ON_ITS_WAY = ("in_hold", "held", "sending", "retrying")
 _GOING = ("active",)  # D: a goal going on
-_STOPPED = ("paused", "blocked", "budget_limited")  # D: a goal stopped, at the press
-SENT_WITHIN_S = 600.0  # B: a line that the gateway typed there this long before is its own, not his
+_STOPPED = ("paused", "blocked", "budget_limited")  # D: a goal seen stopped, at the press or since
+SENT_WITHIN_S = 600.0  # B: a line written up to this long after the gateway typed its text there is its own
 # B: the heads of what a program types into a session (agent-deck's own, agent-mail's ring, a teammate's)
 _HEADS = ("[agent-deck from:", "[agent-deck msg]", "[INBOX", "[HEARTBEAT]", "[ORDER ",
           "agent-mail: peer mail is waiting", "<teammate-message", "<task-notification>", "<command-name>",
           "<local-command-", "[Request interrupted", "<system-reminder>")
 _PASTED = re.compile(r"\A\s*<pasted_content[^>]*>\s*")
-_LOOP = "Automated recurring loop turn"  # pi-loop's own words, at the end of the turn it types
+_LOOP = "Automated recurring loop turn"  # pi-loop's own words, in the turn that it types where it adds them
+_LOOPS: dict[str, tuple[str, ...]] = {}  # B: by session id, the prompts of pi-loop's tasks there, as last seen
+_OUTPUT = ("<bash-", "<local-command-")  # B: what a `!` command or a local command of his gave, in a Claude record
 
 
 def flagged_at(db, session_id: object) -> float | None:
@@ -96,6 +103,10 @@ def unflag(ctx: Context, session_id: str, now: float) -> bool:
             return False
         set_session_flags(db, flags)
         _restamp(ctx, session_id, now)
+        # what still waits for its notification (`notify.policy.fall_due` passes over it under the flag): 20 s anew
+        db.execute("UPDATE ha_arrivals SET seen_at = ? WHERE state = 'waiting' AND item_id IN "
+                   "(SELECT id FROM items WHERE session_id = ?)", (now, session_id))
+    _LOOPS.pop(session_id, None)
     return True
 
 
@@ -107,10 +118,12 @@ def _restamp(ctx: Context, session_id: str, now: float) -> None:
         put_item(ctx.db, json.loads(row["data"]), now, ctx.tag_key)
 
 
-def due(ctx: Context, native: dict, sessions: dict, now: float) -> list[asyncio.Task]:
+def due(ctx: Context, native: dict, sessions: dict, now: float,
+        gone: Callable[[str, object], bool]) -> list[asyncio.Task]:
     """Each tick (`engine._tick`): each flag judged by A, C and D at once, and by B through a read of its record
-    forward, a task of its own for a session whose record the reader has read further since `place`. The flags of
-    sessions that a listing got lists no more go. The tasks begun are returned."""
+    forward, a task of its own for a session whose record the reader has read further since `place`. The flag of a
+    session that the listings lack goes once `gone`, given its id and host, says that it is gone: rule 9's judgment
+    (`currency.Currency._session_gone`), the one that the session's items have. The tasks begun are returned."""
     tasks = []
     for session_id, entry in session_flags(ctx.db).items():
         at = entry.get("at")
@@ -119,10 +132,12 @@ def due(ctx: Context, native: dict, sessions: dict, now: float) -> list[asyncio.
             continue
         session = sessions.get(session_id)
         if session is None:
-            if ctx.catalog is not None and not _away(ctx, entry.get("host")):
+            if gone(session_id, entry.get("host")):
                 clear(ctx, session_id, "unlisted", now)
             continue
-        why = (_from_the_app(ctx.db, session_id, at) or _answered_there(ctx.db, session_id, at)
+        entry = _stopped_since(ctx, session_id, entry)
+        why = (_from_the_app(ctx.db, session_id, at)
+               or _answered_there(ctx.db, session_id, at, chats=session.tool not in ("pi", "claude"))
                or _resumed(ctx, session_id, entry, at))
         if why is not None:
             clear(ctx, session_id, why, now)
@@ -143,12 +158,6 @@ def clear(ctx: Context, session_id: str, why: str, now: float) -> None:
     if ctx.fleet is not None:
         ctx.fleet.refresh(now)
     ctx.bus.notify()
-
-
-def _away(ctx: Context, host: object) -> bool:
-    """Whether `host`'s listing says nothing of a session that it lacks: none was got yet, or the last failed."""
-    state = ctx.catalog.hosts().get(host)
-    return state is None or not state.reachable
 
 
 def _from_the_app(db, session_id: str, at: float) -> str | None:
@@ -184,30 +193,56 @@ def stood_as_a_dialog(item: dict) -> bool:
     return item["source"] in _DIALOG_SOURCES and not is_suggested(item) and not is_hold(item)
 
 
-def _answered_there(db, session_id: str, at: float) -> str | None:
+def _answered_there(db, session_id: str, at: float, *, chats: bool) -> str | None:
     """C: "dialog" where an item of the session that stood as a dialog on its screen (`stood_as_a_dialog`) closed
-    since `at` as it left the screen, answered there or found gone (_LEFT_THE_SCREEN)."""
+    since `at` as it left the screen, answered there or found gone (_LEFT_THE_SCREEN); and, with `chats`, for a
+    session whose record B cannot read for his words (a Codex session's), a chat that closed so too."""
     for row in db.execute("SELECT data FROM items WHERE session_id = ? AND stream IS NULL AND closed_at >= ? "
                           "AND json_extract(data, '$.reason.code') IN (SELECT value FROM json_each(?))",
                           (session_id, at, json.dumps(_LEFT_THE_SCREEN))):
-        if stood_as_a_dialog(json.loads(row["data"])):
+        item = json.loads(row["data"])
+        if stood_as_a_dialog(item) or (chats and item["id"].startswith("chat:")):
             return "dialog"
     return None
 
 
-def _resumed(ctx: Context, session_id: str, entry: dict, at: float) -> str | None:
-    """D: "goal" where the session's goal was stopped at the press and goes on now, in a state begun after `at`,
-    and no `/goal-resume` of the gateway's went there since `at`."""
-    from agent_inbox.suggested import RESUME
+def _goal(ctx: Context, session_id: str):
+    """The session's goal as the reader last read it; None for none, or no reader of goals."""
     reader = ctx.pinative
-    goal = None if reader is None or not hasattr(reader, "goals") else reader.goals().get(session_id)
-    if entry.get("goal") not in _STOPPED or goal is None or goal.state not in _GOING:
+    return None if reader is None or not hasattr(reader, "goals") else reader.goals().get(session_id)
+
+
+def _stopped_since(ctx: Context, session_id: str, entry: dict) -> dict:
+    """D's "before": the flag's entry with the newest state in which the reader has seen the goal stand still since
+    the press kept on it, so that a goal that stopped only under the flag is judged as one stopped at the press. The
+    entry as it now stands."""
+    goal = _goal(ctx, session_id)
+    if goal is None or goal.state in _GOING or goal.state == entry.get("goal"):
+        return entry
+    with txn(ctx.db):
+        kept = session_flags(ctx.db)
+        if session_id in kept:
+            entry = kept[session_id] = {**kept[session_id], "goal": goal.state}
+            set_session_flags(ctx.db, kept)
+    return entry
+
+
+def _resumed(ctx: Context, session_id: str, entry: dict, at: float) -> str | None:
+    """D: "goal" where the session's goal goes on now, in a state begun after `at`, and was not going at the press
+    (none, complete, or not read then: `goal` None or not in _GOING) or was seen not going since (`_stopped_since`);
+    where it was not seen stopped, its state's time must be known; and no `/goal-resume` of the gateway's went there
+    since `at`, whoever's it was."""
+    from agent_inbox.suggested import RESUME
+    goal, before = _goal(ctx, session_id), entry.get("goal")
+    if goal is None or goal.state not in _GOING or before in _GOING:
+        return None
+    if goal.since is None and before not in _STOPPED:
         return None
     if goal.since is not None and goal.since < at:
         return None
-    if ctx.db.execute("SELECT 1 FROM conductor_sends WHERE session_id = ? AND device_id = ? AND prompt = ? "
-                      "AND created_at >= ? LIMIT 1", (session_id, GATEWAY_DEVICE, RESUME, at)).fetchone():
-        return None
+    if ctx.db.execute("SELECT 1 FROM conductor_sends WHERE session_id = ? AND prompt = ? AND created_at >= ? LIMIT 1",
+                      (session_id, RESUME, at)).fetchone():
+        return None  # the gateway typed it: its own, or his from the app, which A judges by when he gave it
     return "goal"
 
 
@@ -228,23 +263,29 @@ def _further(ctx: Context, session_id: str, kept: object) -> bool:
 
 
 async def _typed(ctx: Context, session, entry: dict) -> None:
-    """B, by a task: the session's record read forward from the kept place; where a line is his prompt, the flag
-    clears; else the place after what was read is kept. A record that is another file now is read from its
-    beginning, and a kept place that is none from where the record ends now."""
+    """B, by a task: the session's record read forward from the kept place; where a line is his act, the flag
+    clears; else the place after what was read is kept. A record that is another file now, and one of which no place
+    was kept at the press (its host away, the session stopped), is read from its beginning, by the lines' own times:
+    a line with none counts there for nothing."""
     from agent_inbox.readers import forward
     session_id, kept = session.id, entry.get("place")
     try:
-        chunk = await forward.read(ctx, session, kept if isinstance(kept, dict) else None)
-        if chunk is None and isinstance(kept, dict):  # another file: from its beginning
+        chunk = await forward.read(ctx, session, kept) if isinstance(kept, dict) else None
+        timed = chunk is None
+        if chunk is None:  # from its beginning
             end = await forward.read(ctx, session, None)
             chunk = None if end is None else await forward.read(ctx, session, {"file": end.file, "at": 0})
         if chunk is None:
             return
-        sent = [row["prompt"] for row in ctx.db.execute(
-            "SELECT prompt FROM conductor_sends WHERE session_id = ? AND created_at >= ? ORDER BY created_at",
-            (session_id, entry["at"] - SENT_WITHIN_S))]
-        if any(his_prompt(session.tool, line, entry["at"], sent) for line in chunk.lines):
-            clear(ctx, session_id, "typed", ctx.clock.now())
+        sent = [(row["created_at"], row["prompt"]) for row in ctx.db.execute(
+            "SELECT created_at, prompt FROM conductor_sends WHERE session_id = ? AND created_at >= ? "
+            "ORDER BY created_at", (session_id, entry["at"] - SENT_WITHIN_S))]
+        pi = session.tool == "pi"
+        loops, ours = (_loops(session_id, chunk.lines), _ours(ctx.db, session_id)) if pi else ((), ())
+        if any(his_prompt(session.tool, line, entry["at"], sent, loops, timed=timed, ours=ours)
+               for line in chunk.lines):
+            if flagged_at(ctx.db, session_id) == entry["at"]:  # not a flag set again while the record was read
+                clear(ctx, session_id, "typed", ctx.clock.now())
             return
         with txn(ctx.db):
             flags = session_flags(ctx.db)
@@ -255,23 +296,74 @@ async def _typed(ctx: Context, session, entry: dict) -> None:
         log_event("flags.read_failed", session=session_id, error=type(error).__name__.lower())
 
 
-def his_prompt(tool: str | None, line: object, at: float, sent: list[str]) -> bool:
-    """Whether `line`, one of a session's record, is a prompt of his given after `at` (B): by the tool's own word of
-    whose a line is (`_pi`, `_claude`), and then by its words, which are no program's (`_his_words`). A line that the
-    gateway typed there is matched by `sent`, its texts, each taken once."""
+def his_prompt(tool: str | None, line: object, at: float, sent: list[tuple[float, str]], loops: tuple = (), *,
+               timed: bool = False, ours: object = ()) -> bool:
+    """Whether `line`, one of a session's record, is an act of his after `at` (B): a question of pi-ask-user's that
+    he answered in its dialog (`_answered_in_its_pane`), and not one of `ours`; or a prompt of his, by the tool's own word of whose a line
+    is (`_pi`, `_claude`), the output of a `!` command or a local command of his among them (_OUTPUT), and then by
+    its words, which are no program's: not a turn of pi-loop's (`loops`, the prompts of its tasks) nor
+    `_his_words`'. A line that the gateway typed there is matched by `sent`, its sends' times and texts, each taken
+    once. With `timed`, a line with no time of its own is none."""
     try:
         entry = json.loads(line)
     except (ValueError, TypeError, RecursionError):
         return False
     if not isinstance(entry, dict):
         return False
+    if tool == "pi" and _answered_in_its_pane(entry, at):
+        return entry["message"].get("toolCallId") not in ours
     found = _pi(entry) if tool == "pi" else _claude(entry) if tool == "claude" else None
     if found is None:
         return False
     text, when = found
-    if when is not None and when < at:
+    if (when is None and timed) or (when is not None and when < at):
         return False
-    return _his_words(text, sent)
+    if tool == "claude" and entry.get("turnOrigin") == "human" and text.lstrip().startswith(_OUTPUT):
+        return True
+    if any(text.strip().startswith(one) for one in loops):
+        return False
+    return _his_words(text, sent, when)
+
+
+def _loops(session_id: str, lines: list) -> tuple[str, ...]:
+    """The prompts of pi-loop's tasks in the session, by the newest of its own entries `loop-task` among `lines`
+    (`data.tasks[].spec.prompt`), which it writes as it types a turn; where `lines` hold none, the last seen."""
+    for line in reversed(lines):
+        if b"loop-task" not in (line if isinstance(line, bytes) else str(line).encode())[:400]:
+            continue
+        try:
+            entry = json.loads(line)
+            if entry.get("customType") == "loop-task":
+                _LOOPS[session_id] = tuple(prompt for task in entry["data"]["tasks"]
+                                           if (prompt := task["spec"].get("prompt", "").strip()))
+                break
+        except (ValueError, TypeError, KeyError, AttributeError, RecursionError):
+            continue
+    return _LOOPS.get(session_id, ())
+
+
+def _ours(db, session_id: str) -> set:
+    """The calls of the session's questions that the app answered, whatever its answer's time: the gateway types
+    such an answer into pi-ask-user's dialog where its bridge is off, and the result then carries no `inbox`. An
+    answer that came to nothing typed nothing."""
+    return {row[0] for row in db.execute(
+        "SELECT json_extract(i.data, '$.native.tool_use_id') FROM answers AS a JOIN items AS i ON i.id = a.target "
+        "WHERE i.session_id = ? AND a.state NOT IN (SELECT value FROM json_each(?))",
+        (session_id, json.dumps(_NOTHING))) if row[0] is not None}
+
+
+def _answered_in_its_pane(entry: dict, at: float) -> bool:
+    """Whether a Pi record's line is the result of a question of pi-ask-user's answered after `at` in its dialog at
+    the terminal: not cancelled, as one whose own time ran out is, nor answered through its bridge, from the app,
+    whose result carries `inbox`. So a dialog that he answers before any round of the reader saw it counts too."""
+    message = entry.get("message")
+    if entry.get("type") != "message" or not isinstance(message, dict) or message.get("role") != "toolResult" \
+            or message.get("toolName") != "ask_user":
+        return False
+    details, stamp = message.get("details"), message.get("timestamp")
+    when = stamp / 1000 if isinstance(stamp, (int, float)) and not isinstance(stamp, bool) else _when(entry)
+    return (isinstance(details, dict) and details.get("cancelled") is False and details.get("inbox") is None
+            and when is not None and when >= at)
 
 
 def _pi(entry: dict) -> tuple[str, float | None] | None:
@@ -288,12 +380,13 @@ def _pi(entry: dict) -> tuple[str, float | None] | None:
 
 def _claude(entry: dict) -> tuple[str, float | None] | None:
     """A Claude transcript's prompt of his, its text and its time: a `user` line of no sidechain, no meta, no
-    summary and no tool's result, whose `origin.kind` is `human` and whose `promptSource`, where it has one, is
-    `typed`; or an `attachment` of the type `queued_command`, a line typed in mid-turn, with `humanTurn` true and
-    `commandMode` `prompt`. A Claude Code that marks whose a line is (`_marks`) writes those marks on his lines and
-    none on another's, a teammate's, an agent's message or a line of the team's inbox, so a line of its with no mark
-    is no prompt of his (seen on 2.1.354's own record, 2026-12-23: 30 such lines in its last 40 MB, none his). A
-    line of an older version, which writes no marks, is judged by its words alone (`_his_words`)."""
+    summary and no tool's result, whose `origin.kind` or `turnOrigin` is `human`, whatever its `promptSource` (typed,
+    queued, a suggestion accepted); or an `attachment` of the type `queued_command`, a line typed in mid-turn, with
+    `humanTurn` true and `commandMode` `prompt`. A Claude Code that marks whose a line is (`_marks`) writes those
+    marks on his lines and none on another's, a teammate's, an agent's message or a line of the team's inbox, so a
+    line of its with no mark is no prompt of his (seen on 2.1.354's own record, 2026-12-23: 30 such lines in its
+    last 40 MB, none his). A line of an older version, which writes no marks, is his where its `promptSource`, if
+    any, is `typed`, and then by its words alone (`_his_words`)."""
     if entry.get("isSidechain") is True or entry.get("isMeta") is True or entry.get("isCompactSummary") is True:
         return None
     marks = _marks(entry.get("version"))
@@ -313,9 +406,9 @@ def _claude(entry: dict) -> tuple[str, float | None] | None:
     origin = entry.get("origin")
     if isinstance(origin, dict) and origin.get("kind") != "human":
         return None
-    if marks and not isinstance(origin, dict):
-        return None
-    if "promptSource" in entry and entry.get("promptSource") != "typed":
+    if isinstance(origin, dict) or entry.get("turnOrigin") == "human":
+        return _text(content), _when(entry)
+    if marks or ("promptSource" in entry and entry.get("promptSource") != "typed"):
         return None
     return _text(content), _when(entry)
 
@@ -345,15 +438,17 @@ def _when(entry: dict) -> float | None:
     return zoned_seconds(entry.get("timestamp"))
 
 
-def _his_words(text: str, sent: list[str]) -> bool:
-    """Whether `text` is his, by its words: a leading `<pasted_content>` taken off, none of the heads of what a
-    program types (_HEADS), not pi-loop's turn, and not a text that the gateway typed there (`sent`, each taken
-    once). An empty text is none."""
+def _his_words(text: str, sent: list[tuple[float, str]], when: float | None) -> bool:
+    """Whether `text`, of a line of the time `when`, is his, by its words: a leading `<pasted_content>` taken off,
+    none of the heads of what a program types (_HEADS), no turn of pi-loop's with its own words (_LOOP, wherever
+    they stand), and not a text that the gateway typed there near that time (`sent`: from 5 s before its send to
+    SENT_WITHIN_S after, each taken once). An empty text is none."""
     words = _PASTED.sub("", text).strip()
-    if not words or words.startswith(_HEADS) or _LOOP in words[-200:]:
+    if not words or words.startswith(_HEADS) or _LOOP in words:
         return False
-    for number, one in enumerate(sent):
-        if one.strip() and words.startswith(one.strip()):
+    for number, (given, one) in enumerate(sent):
+        near = when is None or given - 5 <= when <= given + SENT_WITHIN_S
+        if near and one.strip() and words.startswith(one.strip()):
             del sent[number]
             return False
     return True

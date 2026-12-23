@@ -221,6 +221,7 @@ def routes(ctx: Context) -> list[web.RouteDef]:
             # A chat that this device is just putting away is put away now: the message is into a chat done for now,
             # and not refused by his own Done (CC-242)
             await ctx.holds.at_once("done", chat_id, device_id, ctx.clock.now())
+            await ctx.holds.at_once("flag", chat_id, device_id, ctx.clock.now())  # nor by his own flag (CC-248)
             accepted = _message(ctx, request, device_id, chat_id, body, noted)
         return json_response(accepted, 202)
 

@@ -35,7 +35,7 @@ def turn(pane, gateway, text):
 
     async def go():
         ctx = gateway.ctx
-        await asyncio.gather(*flags.due(ctx, {}, ctx.sources.sessions, ctx.clock.now()))
+        await asyncio.gather(*flags.due(ctx, {}, ctx.sources.sessions, ctx.clock.now(), lambda *_: False))
     run(go())
     return SID in session_flags(gateway.ctx.db)
 
@@ -52,7 +52,7 @@ def test_a_real_pis_record_read_forward_clears_the_flag_by_his_line_alone(live):
     with txn(ctx.db):
         ctx.db.execute("INSERT INTO conductor_sends (send_id, session_id, chat_id, op, prompt, state, device_id, "
                        "created_at) VALUES ('s1', ?, ?, 'message', ?, 'sent', '7c1e2b9a40d3', ?)",
-                       (SID, "chat:" + SID, "Carry on as planned.", ctx.clock.now()))
+                       (SID, "chat:" + SID, "Carry on as planned.", time.time()))   # by the clock that Pi's lines have
     assert turn(pane, gateway, "Carry on as planned.")                  # the gateway's own words there
     later = session_flags(ctx.db)[SID]["place"]
     assert later["file"] == kept["file"] and later["at"] > kept["at"]   # each line read once, the place kept
