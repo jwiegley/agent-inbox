@@ -667,13 +667,13 @@ def _check_item(ctx: Context, item: dict | None, given: dict, row: RouterRow | N
     The path (8): a risky
     or protected item refuses `swipe` (`risky_path`) and an answer from the outbox (`risky_outbox`).
 
-    A question of Pi's question bridge (`direct`) is answered here where one tap answers it, by one of the options
-    that it then carries (CC-222; John's J245), after the bridge's own checks (`_check_bridge`) and then every check
-    above; one that carries none is answered whole by the bridge's editor (`_check_form`), and an option for it is
-    `page_outdated`."""
+    A question of Pi's question bridge (`direct`) is answered here where one tap answers it, by one of its options
+    (CC-222; John's J245), after the bridge's own checks (`_check_bridge`) and then every check above; any other is a
+    form that is answered whole (`_check_form`; CC-245), and an option for it is `page_outdated`."""
     _check_open(ctx, item, row, files, now)
     if item.get("direct"):
-        if not item["options"]:
+        from agent_inbox import questionbridge
+        if not questionbridge.one_tap(item["direct"]["spec"]):
             raise GatewayError("page_outdated")
         _check_bridge(ctx, item, given)
     mark = item["marks"]["needs_pane"]
@@ -786,7 +786,7 @@ def _check_form(ctx: Context, item: dict | None, given: dict, row: RouterRow | N
             questionbridge.resolve(direct["spec"], whole["answers"])
         except ValueError:
             raise GatewayError("malformed") from None
-        return whole, item["risk"]["level"]
+        return whole, _riskiest([item["risk"]["level"], *(one["risk"] for one in form.get("questions") or ())])
     questions = form.get("questions")
     if questions is None or form.get("review") is not False:
         raise GatewayError("malformed")
@@ -800,9 +800,12 @@ def _check_form(ctx: Context, item: dict | None, given: dict, row: RouterRow | N
         raise GatewayError("malformed")
     answers = [_fitting(ctx, item, question, answer, number)
                for number, (question, answer) in enumerate(zip(asked, whole["answers"]), whole["from"])]
-    level = max((question["risk"] for question in asked),
-                key=lambda one: _LEVELS.index(one) if one in _LEVELS else len(_LEVELS))
-    return {**whole, "answers": answers}, level
+    return {**whole, "answers": answers}, _riskiest([question["risk"] for question in asked])
+
+
+def _riskiest(levels: list[str]) -> str:
+    """The highest of the risk `levels` that a write answers, one that this build does not know above them all."""
+    return max(levels, key=lambda one: _LEVELS.index(one) if one in _LEVELS else len(_LEVELS))
 
 
 def _fitting(ctx: Context, item: dict, question: dict, answer: dict, number: int) -> dict:
