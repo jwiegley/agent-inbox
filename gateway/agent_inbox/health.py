@@ -587,7 +587,8 @@ class Health:
         context has none; the executors' writes in hand; the latest reconciliation,
         null before the first; Auto-approve as the store holds it (`settings.auto_approve`; C8.22), and its second
         box (`settings.auto_approve_protected`; CC-222), each one read by the store's key, so that every page hears a
-        change of either by its next health frame; and, last, the web
+        change of either by its next health frame; `session_flags`, true, that this gateway has the flag on a
+        session (CC-248); and, last, the web
         mode's two, `web`, the bundle served and its origin (`_web`), and
         `proxy`, whether every request came with its forwarded address (`_proxy`).
         It is read for every sync and every round of each stream, so what it reads of the store is index-backed
@@ -621,6 +622,7 @@ class Health:
             "reconciliation": self._reconciliation,
             "auto_approve": settings.auto_approve(db),
             "auto_approve_protected": settings.auto_approve_protected(db),
+            "session_flags": True,  # this gateway flags sessions (C8.31; CC-248): a page hides no row by a flag without it
             "web": _web(self.ctx),
             "proxy": _proxy(self.ctx),
         }

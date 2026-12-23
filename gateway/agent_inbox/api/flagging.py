@@ -109,22 +109,23 @@ def _flag(ctx: Context, request: web.Request, device_id: str, item_id: str, body
 
 
 async def _apply_flag(ctx: Context, hold: dict) -> None:
-    """`HOLD_APPLIERS[FLAG_OP]`: the flag, once its hold falls due, in one transaction and with nothing awaited: the
-    item given back as it was where the flag holds it still (`held`, as `Holds._release` gives back an item of a
-    write that took no effect), and its session flagged from `given_at`, the hold's note. An item that left `held`
-    meanwhile, one that the engine closed, is left as it is; its session is flagged all the same."""
+    """`HOLD_APPLIERS[FLAG_OP]`: the flag, once its hold falls due, in one transaction and with nothing awaited: its
+    session flagged from `given_at`, the hold's note, and then the item given back as it was where the flag holds it
+    still (`held`, as `Holds._release` gives back an item of a write that took no effect), so that the store stamps
+    it in the one write that gives it back, and no page sees it come back for a moment as a row of its own. An item
+    that left `held` meanwhile, one that the engine closed, is left as it is; its session is flagged all the same."""
     db, now = ctx.db, ctx.clock.now()
     with txn(db):
         item = get_item(db, hold["target"])
         if item is None:
             log_event("flag.no_item", target=hold["target"])
             return None
+        flags.flag(ctx, item["asker"]["session_id"], at=parse_ts(hold["note"]), by=hold["device_id"],
+                   host=item["asker"]["host"], now=now)
         had = (hold.get("prior_state") or {}).get(item["id"])
         if item["state"] == "held" and had is not None:
             back = _as_it_was(item, had) if had["state"] != "open" else reopen(item, returned=item["marks"]["returned"])
             put_item(db, back, now, ctx.tag_key)
-        flags.flag(ctx, item["asker"]["session_id"], at=parse_ts(hold["note"]), by=hold["device_id"],
-                   host=item["asker"]["host"], now=now)
     _heard(ctx, now)
     return None
 

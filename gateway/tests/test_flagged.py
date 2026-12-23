@@ -589,3 +589,23 @@ def test_a_question_that_auto_approve_takes_waits_under_the_flag_and_is_taken_at
     tick(ctx)
     item = get_item(ctx.db, ID)
     assert (item["state"], item["answer"]["by"]) == ("answered", "policy") and pane.keys == ["Down", "Up", "Enter"]
+
+
+def test_as_the_flag_falls_due_its_item_comes_back_in_one_event_that_is_stamped(tmp_path):
+    # Flagged first and given back after, in one transaction: the store stamps the item in the write that gives it
+    # back, so that no other page sees it come back for a moment as a row of its own, nor raises a notice of it.
+    ctx, _ = ha_ctx(tmp_path)
+    item = poll(ctx)
+    assert pressed(ctx, item)[0] == 202
+    last = ctx.db.execute("SELECT MAX(seq) FROM events").fetchone()[0]
+    due(ctx)
+    events = [json.loads(row["data"]) for row in ctx.db.execute(
+        "SELECT data FROM events WHERE type = 'item' AND target = ? AND seq > ? ORDER BY seq", (item["id"], last))]
+    assert [(one["state"], one["stream"], one["asker"].get("flagged")) for one in events] == [
+        ("open", "blocking", True)]
+
+
+def test_health_says_that_this_gateway_has_the_flag(tmp_path):
+    from agent_inbox.health import Health
+    ctx, _ = ha_ctx(tmp_path)
+    assert Health(ctx).snapshot(ctx.clock.now())["session_flags"] is True
