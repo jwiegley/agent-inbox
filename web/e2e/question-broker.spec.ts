@@ -519,6 +519,7 @@ test("Pi broker: a tap on a Pi poll's row while the page arrives waits and is se
     await page.reload({ waitUntil: "domcontentloaded" });
     const beta = page.locator('[data-testid="row"][data-item="' + id + '"]').getByTestId("row-options").locator('[data-action="answer:2"]');
     await expect(beta).toBeEnabled({ timeout: ROW_WAIT_MS });
+    await waitedOut(page, LIST_SETTLE_MS); // a list that has just been drawn takes no press (Firefox was quick enough to meet it)
     await press(beta, phone);
     await expect(page.getByTestId("strip-line")).toHaveText(/^Waiting for hera \u00B7 Beta \u00B7 /);
     expect(answersSent(seen), "nothing goes while the page is on its way").toHaveLength(0);
