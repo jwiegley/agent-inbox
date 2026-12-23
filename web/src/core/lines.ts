@@ -2053,13 +2053,16 @@ export const autoApprove = "Auto-approve";
 
 // Under that checkbox: what it does, in his terms, and where what it did is read. By his choice of the same evening it never answers a protected question.
 // Since his word of 2026-12-08 (J193) it answers "not just questions of 'approve or not' but also those that ask 'authorize or not'", under the one name.
-export const autoApproveSays = "Approves a session's plain approve-or-not and authorize-or-not questions for you. "
+// And since his J264 and J267 of 2026-12-22 (CC-234) a message's one suggested reply, where it approves or only says to go on.
+export const autoApproveSays = "Approves a session's plain approve-or-not and authorize-or-not questions for you, "
+  + "and sends the one reply that an agent asks for where it approves or says to go on. "
   + "Protected ones still come to you, and each approval is listed under Read.";
 
 // John's J247 of 2026-12-20 (CC-222): a second checkbox under Auto-approve, named so, with which hera approves a
 // protected question too while Auto-approve is on. Where it is drawn, Auto-approve's line says so in its place.
 export const autoApproveProtected = "Auto-allow even for risky operations";
-export const autoApproveSaysBeside = "Approves a session's plain approve-or-not and authorize-or-not questions for you. "
+export const autoApproveSaysBeside = "Approves a session's plain approve-or-not and authorize-or-not questions for you, "
+  + "and sends the one reply that an agent asks for where it approves or says to go on. "
   + "Protected ones still come to you unless the box below is checked, and each approval is listed under Read.";
 
 // The design, 10.2. In the place of the setting's choice of web push where push needs the installed app.

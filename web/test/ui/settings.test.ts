@@ -606,7 +606,7 @@ describe("hera's Auto-approve, in Settings", () => {
     const label = all(nodes, (el) => el.tag === "label")[0]!;
     expect([label.props.class, textOf(label), box(nodes).props.type, box(nodes).props.class]).toEqual(["settings-check", "Auto-approve", "checkbox", "check"]);
     expect(textOf(byTestId(nodes, "auto-approve-says")))
-      .toBe("Approves a session's plain approve-or-not and authorize-or-not questions for you. Protected ones still come to you, and each approval is listed under Read.");
+      .toBe("Approves a session's plain approve-or-not and authorize-or-not questions for you, and sends the one reply that an agent asks for where it approves or says to go on. Protected ones still come to you, and each approval is listed under Read.");
     // The box is described by both lines under it: what it does, and why it cannot be pressed or what hera said.
     const said = all(nodes, (el) => el.props.class === "settings-said")[0]!;
     expect(box(nodes).props["aria-describedby"]).toBe(String(byTestId(nodes, "auto-approve-says").props.id) + " " + String(said.props.id));
@@ -704,7 +704,7 @@ describe("Auto-approve's second box, in Settings", () => {
     expect([textOf(label), second(nodes).props.type, second(nodes).props.class]).toEqual(["Auto-allow even for risky operations", "checkbox", "check"]);
     // Where it stands, Auto-approve's line says that a protected question comes to him unless it is checked.
     expect(textOf(byTestId(nodes, "auto-approve-says")))
-      .toBe("Approves a session's plain approve-or-not and authorize-or-not questions for you. Protected ones still come to you unless the box below is checked, and each approval is listed under Read.");
+      .toBe("Approves a session's plain approve-or-not and authorize-or-not questions for you, and sends the one reply that an agent asks for where it approves or says to go on. Protected ones still come to you unless the box below is checked, and each approval is listed under Read.");
     // The box is described by the line under it, whose room is there whatever it holds.
     const rooms = all(nodes, (el) => el.props.class === "settings-said");
     expect([rooms.length, second(nodes).props["aria-describedby"], rooms[1]!.props.role, rooms[1]!.children]).toEqual([2, String(rooms[1]!.props.id), "status", []]);
@@ -739,7 +739,7 @@ describe("Auto-approve's second box, in Settings", () => {
     for (const below of [null, undefined]) {
       const nodes = expand(AutoApproveBlock({ drawn, onSet: () => undefined, below, onSetBelow: () => undefined })) as El[];
       expect([withId(nodes, "auto-approve-protected-toggle"), all(nodes, (el) => el.props.class === "settings-said").length, textOf(byTestId(nodes, "auto-approve-says"))])
-        .toEqual([[], 1, "Approves a session's plain approve-or-not and authorize-or-not questions for you. Protected ones still come to you, and each approval is listed under Read."]);
+        .toEqual([[], 1, "Approves a session's plain approve-or-not and authorize-or-not questions for you, and sends the one reply that an agent asks for where it approves or says to go on. Protected ones still come to you, and each approval is listed under Read."]);
     }
   });
 });

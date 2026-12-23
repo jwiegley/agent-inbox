@@ -126,12 +126,15 @@ exact is shown as it comes (`shape.selectdialog.confirms`).
 And the poll of a message's suggested replies (CC-234; John's J264 of 2026-12-22: "if I have auto-approve turned
 on, it will get auto-approved as well"; J265), by all of the above but the option lists: its one reply's option
 (`shape.suggestedask.only_reply`), where the message offers exactly one reply, `Stay blocked` after it, and that
-reply approves (it begins, past a `Yes,` or an `I`, with approve, authorize, authorise, allow, permit, proceed, go
-ahead or yes; never `done`, `applied`, `continue`, `ready` or `/goal-resume`, which say that he did something or
-are his to time), at the item's own level, which the replies and the agent's message grade, a protected one under
-the second box alone. And two more of its own, which `take` asks (`_suggested_now`): the message is at most
-FRESH_S old when the gateway takes it, and the reply is not the text that Auto-approve last sent into that session,
-which would be a loop. Two replies or three are his choice, and his own words are never automatic.
+reply approves or only tells the agent to go on (John's J267 of 2026-12-22: "Also replies that only tell the agent
+to go on, such as continue, resume or retry"): it begins, past a `Yes,` or an `I`, with approve, authorize,
+authorise, allow, permit, proceed, go ahead, yes, continue, resume, retry, restart, go on, keep going or
+`/goal-resume`, or is `go`; never `done`, `applied` or `switch`, which say that he did or chose something. It is
+taken at the item's own level, which the replies and the agent's message grade, a protected one under the second box
+alone. And two more of its own, which `take` asks (`_suggested_now`): the message is at most FRESH_S old when the
+gateway takes it, and the reply is not the one that Auto-approve last sent into that session, unless he himself
+answered or wrote there since. Two replies or three are his choice, and his own words are never automatic. A
+`/goal-resume` waits for its message to be old enough before it goes (`_settled`).
 
 The labels are read here and nowhere kept: no record, no log line and no error of this module names a word of
 one, a Positron item's or any other's. The option lists are short on purpose. A question of two that this rule
@@ -157,7 +160,7 @@ from agent_inbox.audit import append_audit, audit_body
 from agent_inbox.canonical import canonical_json, sha256_hex
 from agent_inbox.clock import parse_ts, ts
 from agent_inbox.context import Context
-from agent_inbox.executors import native
+from agent_inbox.executors import goalresume, native
 from agent_inbox.ids import new_uuid
 from agent_inbox.lifecycle import said, stream_of
 from agent_inbox.logrule import log_event
@@ -214,6 +217,8 @@ CONFIRM = "Confirm"
 TASKS_SPEC = frozenset({"owner", "review", "questions"})
 TASKS_ASK = "Review task list"
 TASKS = ("Confirm task list", "Keep current tasks")
+# The states of an answer or a message of his that put nothing into its session, or have not yet (`_suggested_now`)
+_NOT_HIS = ("held", "cancelled", "dropped", "refused", "retrying", "undelivered", "held_unsent")
 FRESH_S = 3600.0  # the age of a message at the most when Auto-approve takes its suggested reply (CC-234)
 
 
@@ -365,14 +370,36 @@ def _reading(item: dict) -> str:
 def _suggested_now(db: sqlite3.Connection, item: dict, now: float) -> bool:
     """Whether Auto-approve takes `item` now, where it is a message's suggested replies that `approve_only` names (the
     module's "Which question"): the message no older than FRESH_S, and its reply not the one that Auto-approve last
-    sent into that session, by one look at the session's newest send of SUGGESTED_OP that typed, the goal's resume
-    apart (`executors.goalresume`)."""
+    sent into that session, by the session's newest send of SUGGESTED_OP that typed: a `/goal-resume` among them only
+    where it was its item's own reply, not where it followed another (`executors.goalresume`). An act of his in the
+    session since, an answer or words of any device's that were not refused, lets the same text go again; Stay
+    blocked, which refuses it, does not."""
     if now - parse_ts(item["since"]) > FRESH_S:
         return False
-    last = db.execute("SELECT prompt FROM conductor_sends WHERE session_id = ? AND op = ? AND device_id = ? AND "
-                      "prompt != ? AND state != 'refused' ORDER BY created_at DESC, rowid DESC LIMIT 1",
-                      (item["asker"]["session_id"], SUGGESTED_OP, GATEWAY_DEVICE, RESUME)).fetchone()
-    return last is None or last["prompt"] != suggestedask.reply_of(item, suggestedask.only_reply(item))
+    session_id = item["asker"]["session_id"]
+    last = db.execute(
+        "SELECT s.prompt, s.created_at FROM conductor_sends AS s LEFT JOIN items AS i ON i.id = s.item_id "
+        "WHERE s.session_id = ? AND s.op = ? AND s.device_id = ? AND s.state != 'refused' AND (s.prompt != ? OR "
+        "(json_extract(i.data, '$.options[0].label') = ? AND json_extract(i.data, '$.answer.by') = ?)) "
+        "ORDER BY s.created_at DESC, s.rowid DESC LIMIT 1",
+        (session_id, SUGGESTED_OP, GATEWAY_DEVICE, RESUME, suggestedask.SEND + RESUME, OWN_BY)).fetchone()
+    if last is None or last["prompt"] != suggestedask.reply_of(item, suggestedask.only_reply(item)):
+        return True
+    return db.execute(
+        "SELECT 1 FROM answers AS a JOIN items AS i ON i.id = a.target WHERE i.session_id = ? AND a.created_at > ? "
+        "AND a.device_id != ? AND a.op IN ('answer', 'reply', 'message', 'resend', 'chat') AND a.state NOT IN "
+        "(SELECT value FROM json_each(?)) AND json_extract(a.receipt, '$.code') IS NOT 'stayed' LIMIT 1",
+        (session_id, last["created_at"], GATEWAY_DEVICE, json.dumps(_NOT_HIS))).fetchone() is not None
+
+
+async def _settled(ctx: Context, item_id: str) -> None:
+    """Wait until the message of a taken `/goal-resume` is `goalresume.SETTLE_S` old, before which Pi loses the command
+    and its executor sends nothing: the gateway's own answer has one try, and would come to nothing."""
+    item = get_item(ctx.db, item_id)
+    if item is not None and suggestedask.is_suggested(item) and suggestedask.reply_of(item, "1") == RESUME:
+        left = goalresume.SETTLE_S - (ctx.clock.now() - parse_ts(item["since"]))
+        if left > 0:
+            await asyncio.sleep(min(left, goalresume.SETTLE_S) + 0.1)
 
 
 def _writable(ctx: Context, item: dict, now: float) -> bool:
@@ -461,6 +488,7 @@ async def _carry(ctx: Context, item_id: str, write: dict) -> None:
     nothing: the next start does."""
     answer_id = write["answer_id"]
     try:
+        await _settled(ctx, item_id)
         item = get_item(ctx.db, item_id)
         if item is None or item["state"] != "sending" or not holds_answer(item, GATEWAY_DEVICE, answer_id):
             log_event("ownsubmit.not_sent", target=item_id, answer=answer_id)
