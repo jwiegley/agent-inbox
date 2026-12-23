@@ -110,9 +110,10 @@ for (const mode of ["mixed", "private"]) {
       await expect(step).toHaveText("Question 2 of 2");
       await expect(box.getByRole("button")).toHaveText(["Skip this question", "Send to Pi"]);
       expect(await answersListed(page)).toEqual([["1. " + (mode === "private" ? "Pick a sample private-probe-prompt" : "Pick a sample"), "Alpha", true]]);
-      // It takes no focus by itself; R gives it, as at any question that only his words answer, and Escape takes it away and stays on the item.
+      // The question that came has the focus, as any form's, and not the box; R gives it, as at any question that only his words answer, and
+      // Escape takes it away and stays on the item.
       const field = box.getByLabel(/Your answer/), id = String(await item.getAttribute("data-item"));
-      await expect(field).not.toBeFocused();
+      await expect(page.getByTestId("panel-question")).toBeFocused();
       await page.keyboard.press("r");
       await expect(field).toBeFocused();
       await page.keyboard.press("Escape");
