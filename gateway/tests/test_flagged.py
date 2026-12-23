@@ -435,12 +435,26 @@ def test_his_whose_prompt_a_line_is_by_each_tools_own_word():
     assert not his("claude", claude(isMeta=True), at, []) and not his("claude", claude(isSidechain=True), at, [])
     assert not his("claude", claude(isCompactSummary=True), at, [])
     assert his("claude", claude(origin=None, source=None), at, [])          # an older version: by its words
+    # Claude Code 2.1.354 marks his lines and no other's, as its own record showed on 2026-12-23 (the shapes here
+    # are that record's, the words made up): a line of the team's inbox, `rowSource` `recorded`, has no origin
+    marked = {"version": "2.1.354", "promptId": "p1", "rowSource": "recorded", "heldToConnectors": True,
+              "turnPosition": {"promptIndex": 255, "turnIndex": 4688}}
+    assert not his("claude", claude(origin=None, source=None, **marked), at, [])
+    assert his("claude", claude(**{**marked, "turnOrigin": "human"}), at, [])
+    assert his("claude", claude(source=None, **marked), at, [])            # origin human, no promptSource
+    assert flags._marks("2.1.280") and flags._marks("3.0.0") and not flags._marks("2.1.279")
+    assert not flags._marks("2.1") and not flags._marks(None)
     tool = json.dumps({"type": "user", "timestamp": later, "message": {"role": "user", "content": [
         {"type": "tool_result", "tool_use_id": "t", "content": "ok"}, {"type": "text", "text": "And then?"}]}})
     assert not his("claude", tool, at, [])
     queued = {"type": "attachment", "timestamp": later, "attachment": {
         "type": "queued_command", "prompt": "And the docs.", "humanTurn": True, "commandMode": "prompt"}}
     assert his("claude", json.dumps(queued), at, [])
+    assert his("claude", json.dumps({**queued, "version": "2.1.354"}), at, [])
+    unmarked = {**queued, "version": "2.1.354", "attachment": {
+        key: value for key, value in queued["attachment"].items() if key != "humanTurn"}}
+    assert not his("claude", json.dumps(unmarked), at, [])                 # an agent's message queued so
+    assert his("claude", json.dumps({**unmarked, "version": "2.1.200"}), at, [])
     assert not his("claude", json.dumps({**queued, "attachment": {**queued["attachment"], "humanTurn": False}}), at, [])
     assert not his("claude", json.dumps({**queued, "attachment": {**queued["attachment"], "commandMode": "bash"}}),
                    at, [])

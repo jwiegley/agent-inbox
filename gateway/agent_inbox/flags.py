@@ -271,16 +271,20 @@ def _pi(entry: dict) -> tuple[str, float | None] | None:
 
 def _claude(entry: dict) -> tuple[str, float | None] | None:
     """A Claude transcript's prompt of his, its text and its time: a `user` line of no sidechain, no meta, no
-    summary and no tool's result, whose `origin.kind` is `human` where it has an origin, whose `promptSource` is
-    `typed` where it has one; or an `attachment` of the type `queued_command`, a line typed in mid-turn, with
-    `humanTurn` true where it says. A line with neither field, as an older Claude Code writes, is judged by its words
-    alone (`_his_words`)."""
+    summary and no tool's result, whose `origin.kind` is `human` and whose `promptSource`, where it has one, is
+    `typed`; or an `attachment` of the type `queued_command`, a line typed in mid-turn, with `humanTurn` true and
+    `commandMode` `prompt`. A Claude Code that marks whose a line is (`_marks`) writes those marks on his lines and
+    none on another's, a teammate's, an agent's message or a line of the team's inbox, so a line of its with no mark
+    is no prompt of his (seen on 2.1.354's own record, 2026-12-23: 30 such lines in its last 40 MB, none his). A
+    line of an older version, which writes no marks, is judged by its words alone (`_his_words`)."""
     if entry.get("isSidechain") is True or entry.get("isMeta") is True or entry.get("isCompactSummary") is True:
         return None
+    marks = _marks(entry.get("version"))
     if entry.get("type") == "attachment":
         queued = entry.get("attachment")
         if not isinstance(queued, dict) or queued.get("type") != "queued_command" or queued.get("humanTurn") is False \
-                or queued.get("commandMode", "prompt") != "prompt" or not isinstance(queued.get("prompt"), str):
+                or queued.get("commandMode", "prompt") != "prompt" or not isinstance(queued.get("prompt"), str) \
+                or (marks and queued.get("humanTurn") is not True):
             return None
         return queued["prompt"], _when(entry)
     message = entry.get("message")
@@ -292,9 +296,23 @@ def _claude(entry: dict) -> tuple[str, float | None] | None:
     origin = entry.get("origin")
     if isinstance(origin, dict) and origin.get("kind") != "human":
         return None
+    if marks and not isinstance(origin, dict):
+        return None
     if "promptSource" in entry and entry.get("promptSource") != "typed":
         return None
     return _text(content), _when(entry)
+
+
+# The first Claude Code that marks whose a line of its transcript is (`origin`, `promptSource`, a queued line's
+# `humanTurn`): agent-deck's fixtures of 2.1.280 have them.
+MARKS_SINCE = (2, 1, 280)
+
+
+def _marks(version: object) -> bool:
+    """Whether a transcript line of the Claude Code `version` marks whose it is (MARKS_SINCE); false for a line with
+    no version in a form that can be read."""
+    found = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", version) if isinstance(version, str) else None
+    return found is not None and tuple(int(part) for part in found.groups()) >= MARKS_SINCE
 
 
 def _text(content: object) -> str:
