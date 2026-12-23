@@ -288,6 +288,18 @@ def test_a_request_beside_the_goals_own_call_that_ended_the_turn_is_read(status)
     assert suggestedsend.followed(lines, "pi", asking["id"]) == VENDOR_REPLY  # its call's result is none of his
 
 
+def test_the_system_prompt_that_pi_writes_again_before_the_reply_is_no_message_that_followed():
+    # Pi 1.11.0 writes a `message` of role `system`, its `sections`, right before the user's, wherever its system
+    # prompt has changed since the last request: in 211 of the turns that began by a message, in a week of hera's records
+    asking = said_pi(VENDOR_HASH)
+    again = pi.entry({"role": "system", "sections": [{"id": "s1", "text": "The date."}], "timestamp": 1796419011940})
+    lines = pi.lines(pi.header(), asking, again, pi.user(VENDOR_REPLY))
+    assert suggestedsend.followed(lines, "pi", asking["id"]) == VENDOR_REPLY
+    assert suggestedsend.followed(lines[:3], "pi", asking["id"]) is None  # the reply may still come
+    own = pi.lines(pi.header(), asking, again, said_pi("I go on."), pi.user(VENDOR_REPLY))
+    assert suggestedsend.followed(own, "pi", asking["id"]) == ""  # the agent went on by itself
+
+
 def test_a_goal_call_that_left_the_goal_active_or_had_another_beside_it_ends_no_turn():
     assert pi.judged(pi.header(), *goal_call(VENDOR_HASH, "active")).state == "none"
     other = {"type": "toolCall", "id": "c2", "name": "bash", "arguments": {"command": "ls"}}

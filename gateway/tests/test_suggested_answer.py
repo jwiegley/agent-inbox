@@ -585,6 +585,22 @@ def test_a_reply_that_an_extension_lengthened_in_the_record_is_delivered_and_fol
     assert deck.sent == [VENDOR_REPLY, RESUME]
 
 
+def test_a_reply_before_which_pi_wrote_its_system_prompt_again_is_delivered_and_followed(tmp_path):
+    # CC-250: each of the first three replies that went live was `Uncertain: check the session` for this alone
+    ctx, deck, item = made(tmp_path, VENDOR)
+    typed = deck.on_send
+
+    def again(text):
+        deck.entries.append(held.entry({"role": "system", "sections": [{"id": "s1", "text": "The date."}]}))
+        typed(text)
+    deck.on_send = again
+    answer(ctx, item, "1")
+    assert receipt(ctx)["state"] == "recorded" and get_item(ctx.db, item["id"])["state"] == "answered"
+    deck.on_send = typed
+    tick(ctx)
+    assert deck.sent == [VENDOR_REPLY, RESUME]
+
+
 @pytest.mark.parametrize("words", ["/goal-resume", "!git push"])
 def test_his_own_words_that_read_as_a_command_are_refused(tmp_path, words):
     ctx, deck, item = made(tmp_path, VENDOR)
