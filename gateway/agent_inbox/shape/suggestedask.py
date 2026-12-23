@@ -42,7 +42,7 @@ STAY = "Stay blocked"
 # that he did or chose something, and are none.
 _LETS_GO_ON = re.compile(r"(?:approve|authori[sz]e|allow|permit|proceed|go\s+ahead|yes|continue|resume|retry|restart|"
                          r"go\s+on|keep\s+going|/goal-resume)\b|go[.!]?\Z", re.IGNORECASE)
-_PAST = re.compile(r"(?:yes,|i\b)\s*", re.IGNORECASE)
+_PAST = re.compile(r"(?:yes,\s*)?(?:i\b\s*)?", re.IGNORECASE)
 
 
 def is_suggested(item: dict) -> bool:
