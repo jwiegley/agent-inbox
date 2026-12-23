@@ -5,7 +5,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { QuickSays } from "../../../src/core/side/quickSays";
 import { glance, GLANCE_SAID_MS } from "../../../src/core/stream/glance";
-import type { GlanceLine } from "../../../src/core/stream/glance";
+import type { GlanceAct, GlanceLine } from "../../../src/core/stream/glance";
 import type { FleetRow } from "../../../src/core/side/rows";
 import { settle } from "../../support/clock";
 
@@ -91,29 +91,31 @@ describe("Resume all (J266)", () => {
   });
 
   it("aLinksOwnPressCountsAndIsJudgedAsBefore", async () => {
-    const all = lines({ a: { goal: "paused" }, b: { goal: "blocked" } }), a = all.find((line) => line.id === "a")!, [resume, why] = a.acts;
-    void says.say(a, resume!);
-    expect([ready(all), says.takes(a, "resume", nowMs), says.takes(a, "why", nowMs)]).toEqual([["b"], false, false]);
+    const all = lines({ a: { goal: "paused" }, b: { goal: "blocked" } }), a = all.find((line) => line.id === "a")!, [resume, why] = a.acts as [GlanceAct, GlanceAct];
+    void says.say(a, resume);
+    expect([ready(all), says.takes(a, resume, nowMs), says.takes(a, why, nowMs)]).toEqual([["b"], false, false]);
     await answer(null);
     // Taken: the same link takes none while the line says so, and the other does.
-    expect([says.takes(a, "resume", nowMs), says.takes(a, "why", nowMs)]).toEqual([false, true]);
-    void says.say(a, why!);
+    expect([says.takes(a, resume, nowMs), says.takes(a, why, nowMs)]).toEqual([false, true]);
+    void says.say(a, why);
     await answer(null);
+    // The question that he has written anew in Settings since is another line than the one just sent (J200).
+    expect([says.takes(a, why, nowMs), says.takes(a, { ...why, text: "What stops you?" }, nowMs)]).toEqual([false, true]);
     // Asked why since, it is one just resumed all the same: its own link takes a press, and Resume all leaves it, until that time is over.
-    expect([says.wordOf("a", nowMs), says.takes(a, "resume", nowMs), ready(all)]).toEqual(["Sent", true, ["b"]]);
-    expect(sent).toEqual([["a", "/goal-resume", true], ["a", why!.text, false]]);
+    expect([says.wordOf("a", nowMs), says.takes(a, resume, nowMs), ready(all)]).toEqual(["Sent", true, ["b"]]);
+    expect(sent).toEqual([["a", "/goal-resume", true], ["a", why.text, false]]);
     nowMs += GLANCE_SAID_MS + 1;
     expect(ready(all)).toEqual(["a", "b"]);
     // One that he has only asked why is no goal resumed.
-    void says.say(a, why!);
+    void says.say(a, why);
     await answer(null);
     expect(ready(all)).toEqual(["a", "b"]);
     // hera's reason, or no answer at all, stands on the line, and a new press is taken at once.
-    void says.say(a, resume!);
+    void says.say(a, resume);
     await answer("A question is open in the session: answer it first.");
-    expect([says.wordOf("a", nowMs), says.takes(a, "resume", nowMs), notSent]).toEqual(["A question is open in the session: answer it first.", true, []]);
+    expect([says.wordOf("a", nowMs), says.takes(a, resume, nowMs), notSent]).toEqual(["A question is open in the session: answer it first.", true, []]);
     lost.add("a");
-    expect(await says.say(a, resume!)).toBe("Offline");
+    expect(await says.say(a, resume)).toBe("Offline");
     expect([says.wordOf("a", nowMs), ready(all)]).toEqual(["Offline", ["a", "b"]]);
   });
 

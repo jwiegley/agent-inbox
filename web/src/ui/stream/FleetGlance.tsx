@@ -88,7 +88,7 @@ export function FleetGlance({ session, now, timeZone }: FleetGlanceProps): VNode
   return (
     <GlanceDrawn seen={seen} offered={offered} wordOf={(id) => says.wordOf(id, nowMs)}
       onPress={(line, act) => {
-        if (still(places.current.get(line.id)?.since) && says.takes(line, act.kind, now())) void says.say(line, act);
+        if (still(places.current.get(line.id)?.since) && says.takes(line, act, now())) void says.say(line, act);
       }}
       onResumeAll={() => {
         if (still(offeredAt.current)) says.resumeEach(session.resumable());

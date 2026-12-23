@@ -9031,10 +9031,12 @@ needed and how can I help you to continue?`"
   nothing, and after that a press sends to the session of the line that
   is pressed. No press is taken while a word of the line is on its way,
   and the same link takes none while the line says `Sent`, but where its
-  goal has moved since (J266); the other link does. What the line says of a press stands in the room of its own
-  word and host, which are not drawn meanwhile and keep their room
-  (`.glance-end`, `.glance-said` of `src/styles/stream.css`): its coming
-  and going change no width on the line. In the first form it stood
+  goal has moved since (J266) or its question was written anew in
+  Settings; the other link does. What the line says of a press stands in
+  the room of its own word and host, which are not drawn meanwhile and
+  keep their room (`.glance-end`, `.glance-said` of
+  `src/styles/stream.css`): its coming and going change no width on the
+  line. In the first form it stood
   between the links and the word, a title cut by its ellipsis gave it
   its room, and the links moved left by as much (9 px in the pane
   beside a list at 1,440 wide, measured), so that a second tap at one

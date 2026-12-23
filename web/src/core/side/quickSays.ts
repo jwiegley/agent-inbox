@@ -14,9 +14,9 @@ import { Cell } from "../observe";
 import { GLANCE_SAID_MS, GLANCE_SENDING, GLANCE_SENT } from "../stream/glance";
 import type { GlanceAct, GlanceLine } from "../stream/glance";
 
-// What a session's line says of the last press on one of its links, `kind`: on its way (`line` null, `done` false), taken (`done`), or why it did not
-// go; when it was pressed; and what the goal said then and since when (`GlanceLine.goal`).
-export interface Said { kind: GlanceAct["kind"]; done: boolean; line: string | null; at: number; goal: string }
+// What a session's line says of the last press on one of its links, which sent `text`: on its way (`line` null, `done` false), taken (`done`), or why
+// it did not go; when it was pressed; and what the goal said then and since when (`GlanceLine.goal`).
+export interface Said { text: string; done: boolean; line: string | null; at: number; goal: string }
 
 // What the last Resume all that no line of the summary speaks for came to: when it was pressed, to how many sessions it went, and how many of them
 // hera took, null until each has been answered.
@@ -52,18 +52,19 @@ export class QuickSays {
     return one === null ? null : one.line ?? (one.done ? GLANCE_SENT : GLANCE_SENDING);
   }
 
-  // Whether the link `kind` of `line` takes a press at `nowMs`. None is taken while a word of the line is on its way; and the link whose word hera
-  // took takes none while the line says so, but where the goal has moved since: what it says now is another stop, and a new Resume its own.
-  takes(line: GlanceLine, kind: GlanceAct["kind"], nowMs: number): boolean {
+  // Whether the link `act` of `line` takes a press at `nowMs`. None is taken while a word of the line is on its way; and the link whose word hera took
+  // takes none while the line says so, but where the goal has moved since, which is another stop, or where the link says something else by now, as Why
+  // does once he has written its question anew in Settings (J200).
+  takes(line: GlanceLine, act: GlanceAct, nowMs: number): boolean {
     const one = this.#standing(line.id, nowMs);
     if (one === null || one.line !== null) return true;
-    return one.done && (one.kind !== kind || one.goal !== line.goal);
+    return one.done && (one.text !== act.text || one.goal !== line.goal);
   }
 
   // Sends the session of `line` what its link `act` says, at once: null once hera took it, else why it did not go. The line says it either way.
   async say(line: GlanceLine, act: GlanceAct): Promise<string | null> {
     const at = this.#deps.now();
-    const put = (done: boolean, why: string | null): void => this.said.set(new Map(this.said.get()).set(line.id, { kind: act.kind, done, line: why, at, goal: line.goal }));
+    const put = (done: boolean, why: string | null): void => this.said.set(new Map(this.said.get()).set(line.id, { text: act.text, done, line: why, at, goal: line.goal }));
     put(false, null);
     const why = await this.#deps.say(line.id, act.text, act.asCommand).catch(() => this.#deps.lost());
     if (why === null && act.kind === "resume") this.#resumed.set(line.id, { at, goal: line.goal });
@@ -78,7 +79,10 @@ export class QuickSays {
       const last = this.#resumed.get(id);
       return last !== undefined && last.goal === goal && nowMs - last.at <= GLANCE_SAID_MS;
     };
-    return lines.filter((line) => resumeOf(line) !== undefined && !asking.has(line.id) && this.takes(line, "resume", nowMs) && !justResumed(line));
+    return lines.filter((line) => {
+      const act = resumeOf(line);
+      return act !== undefined && !asking.has(line.id) && this.takes(line, act, nowMs) && !justResumed(line);
+    });
   }
 
   // Resume all, pressed where the lines stand: each of `lines` is sent its own Resume, all in this turn, and says itself what came of it.
