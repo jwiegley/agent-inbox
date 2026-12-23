@@ -23,7 +23,7 @@ from agent_inbox.copycaps import Capabilities
 from agent_inbox.engine import Engine
 from agent_inbox.executors import conductor, discussion
 from agent_inbox.logrule import log_event
-from agent_inbox.store import get_item, put_item, txn
+from agent_inbox.store import get_item, get_messages, put_item, txn
 from tests.helpers import discussion_store_of, make_ctx, run, set_capabilities
 from tests.test_engine_withdraw import DISCUSSION, T0, chat_sources, slot_after, turn
 from tests.test_handover import (CHAT, DISCORD_EVENT, HANDOVER, MESSAGES, OTHER, bound_chat, events, named, payload,
@@ -190,6 +190,17 @@ def test_a_tick_during_a_direct_replys_send_leaves_it_as_its_executor_wrote_it(t
     ctx.run = watching
     calls(ctx, d, (MESSAGES, named(page)), tick=NOW + 4)
     assert seen == [(0, "sending")] and message(ctx, MID)["delivery"]["state"] == "sent"
+
+@pytest.mark.parametrize("names, kind, route", [("the run's newest", "not_directors", "conductor"),
+                                                ("one left out", "not_newest", "discussion")])
+def test_a_reply_that_names_a_page_of_a_run_is_taken_and_bound_as_before(tmp_path, names, kind, route):
+    """CC-257: an older open page shows, and names, what a read of the chat now leaves out."""
+    ctx, d, opening, older = paged(tmp_path, "prose:0123456789ab")
+    newest = said(ctx, "prose:0123456789ab:1", NOW - 30, binding=None)
+    assert [one["message_id"] for one in get_messages(ctx.db, CHAT, None, 10)[0]] == [newest, opening]
+    ((status, _),) = calls(ctx, d, (MESSAGES, named(newest if names == "the run's newest" else older)))
+    got = payload(ctx, MID)
+    assert (status, got["route"], got["shown"], got["shown_kind"]) == (202, route, "other", kind)
 
 # Send again (J-2; J1 stands, and a Send again is judged at its own tap).
 

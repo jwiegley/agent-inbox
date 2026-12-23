@@ -577,6 +577,9 @@ def plain_lines(db: sqlite3.Connection, chat_id: str, now: float) -> int:
     return changed
 
 
+PAGED_AGAIN_S = 120.0  # a scanner's page this long at the most before the same one after it is that one (CC-257)
+
+
 def get_messages(db: sqlite3.Connection, chat_id: str, before: int | None, limit: int) -> tuple[list[dict], bool]:
     """A page of a chat's messages, whole, newest first (CC-21), and whether older ones remain. A message's place is
     its `at`, when it was written, ties by `seq`: a change to a message takes a new seq, and an order by seq would move
@@ -584,17 +587,41 @@ def get_messages(db: sqlite3.Connection, chat_id: str, before: int | None, limit
     page is the newest `limit` of all when `before` is None. Else `before` is a seq of a message of the chat, as a
     device read it, and the page holds the newest `limit` of those placed before that message: it is found by the seq
     it has, or by the event that carried it under that seq when it has changed since, which kept its `at`. A seq that
-    names no message of the chat has none before it."""
-    at = None
+    names no message of the chat has none before it.
+
+    A page of the scanner's that the store holds again and again is served once, by the newest of each run (CC-257;
+    the store took one at every pass until CC-254): left out is each that the very next message repeats, by the page's
+    key, within PAGED_AGAIN_S. The next message is the chat's own, whatever `before` names, so that a read goes on in
+    the middle of a run as if it had begun above it."""
+    at, newer = None, None
     if before is not None:
         at = _message_at(db, chat_id, before)
         if at is None:
             return [], False
-    rows = db.execute("SELECT data FROM messages WHERE chat_id = :chat "
-                      "AND (:at IS NULL OR at < :at OR (at = :at AND seq < :before)) "
-                      "ORDER BY at DESC, seq DESC LIMIT :n",
-                      {"chat": chat_id, "at": at, "before": before, "n": limit + 1}).fetchall()
-    return [json.loads(row["data"]) for row in rows[:limit]], len(rows) > limit
+        newer = db.execute("SELECT at, source_key FROM messages WHERE chat_id = ? AND (at, seq) >= (?, ?) "
+                           "ORDER BY at, seq LIMIT 1", (chat_id, at, before)).fetchone()
+    kept = []
+    # The keys alone, and the texts of what is served after: a run may be thousands long
+    for row in db.execute("SELECT rowid, at, source_key FROM messages WHERE chat_id = :chat "
+                          "AND (:at IS NULL OR (at, seq) < (:at, :before)) ORDER BY at DESC, seq DESC",
+                          {"chat": chat_id, "at": at, "before": before}):
+        if newer is None or not _paged_again(row, newer):
+            kept.append(row["rowid"])
+            if len(kept) > limit:
+                break
+        newer = row
+    served = {row["rowid"]: row["data"] for row in db.execute(
+        "SELECT rowid, data FROM messages WHERE rowid IN (SELECT value FROM json_each(?))",
+        (json.dumps(kept[:limit]),))}
+    return [json.loads(served[rowid]) for rowid in kept[:limit]], len(kept) > limit
+
+
+def _paged_again(row: sqlite3.Row, newer: sqlite3.Row) -> bool:
+    """Whether the message `row` is a page of the scanner's (`shape.pages.prose_message`) that `newer`, the next one of
+    its chat, is once more: `prose:<the page's key>`, with `:<n>` after it for a later asking."""
+    head, key, *_ = (row["source_key"] or "").split(":") + [""]
+    return (head == "prose" and (newer["source_key"] or "").split(":")[:2] == [head, key]
+            and parse_ts(newer["at"]) - parse_ts(row["at"]) <= PAGED_AGAIN_S)
 
 
 def holds_message(db: sqlite3.Connection, source_key: str) -> bool:

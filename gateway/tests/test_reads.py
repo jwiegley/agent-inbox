@@ -778,6 +778,39 @@ def test_the_history_is_read_in_a_thread_on_a_read_only_connection_while_the_loo
     run(go())
     assert seen == [(False, False)]
 
+def test_a_chats_messages_are_read_in_a_thread_and_the_loop_answers_others_meanwhile(tmp_path, monkeypatch):
+    ctx = make_ctx(tmp_path); d = enrol(ctx)
+    kept = put_message(ctx.db, said("agent", None, "Hello.", "2026-11-07T22:01:00.000Z"), NOW, "disc:1", False)
+    seen, answered, real = [], threading.Event(), reads.get_messages
+    def gated(db, *args):
+        seen.append((db is ctx.db, threading.current_thread() is threading.main_thread()))
+        assert answered.wait(5), "the loop answered nothing while the chat was read"
+        return real(db, *args)
+    monkeypatch.setattr(reads, "get_messages", gated)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            reading = asyncio.create_task(get(c, d, f"/v1/chats/{CHAT}/messages"))
+            while not seen:
+                await asyncio.sleep(0.01)
+            assert (await asyncio.wait_for(get(c, d, "/v1/items", "state=open"), 5)).status == 200
+            answered.set()
+            assert await (await reading).json() == {"messages": [kept], "more": False}
+    run(go())
+    assert seen == [(False, False)]
+
+def test_the_newest_message_that_a_page_heard_of_is_the_newest_that_it_then_reads(tmp_path):
+    """CC-257: of a run it is the newest that is served, at every length of the run."""
+    ctx = make_ctx(tmp_path); d = enrol(ctx)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            for n in range(4):
+                put_message(ctx.db, said("agent", None, "Shall I go on?", f"2026-11-07T22:01:{10 * n:02d}.000Z"), NOW,
+                            "prose:0123456789ab" + (f":{n}" if n else ""), False)
+                heard = [e["data"] for e in events_after(ctx.db, 0, 100) if e["type"] == "message"][-1]
+                body = await (await get(c, d, f"/v1/chats/{CHAT}/messages")).json()
+                assert body == {"messages": [heard], "more": False}
+    run(go())
+
 def test_the_history_is_paced_at_10_pages_a_minute_for_each_device_and_a_malformed_page_spends_nothing(tmp_path):
     ctx = make_ctx(tmp_path); d = enrol(ctx)
     e = enrol(ctx, 4)  # active: the first device approves it (Task 31)

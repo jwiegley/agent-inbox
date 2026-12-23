@@ -311,6 +311,53 @@ def test_get_messages_pages_newest_first_by_at_then_seq(store):  # one `at` for 
     assert get_messages(store, CHAT, 4, 10) == ([reply, john], False)
 
 
+def paged(store, *asks):
+    """The scanner's pages `asks`, each its page's key and its time in seconds after T0, with a word more for a message that
+    is no page; as they are stored, oldest first."""
+    kept = []
+    for n, (key, at, *words) in enumerate(asks):
+        message = {**said("agent", None, f"The page {key}."), "at": ts(T0 + at)}
+        kept.append(put_message(store, message, T0 + at, f"disc:{n}" if words else f"prose:{key}:{n}", False))
+    return kept
+
+
+def read_back(store, limit, before=None):
+    """The chat read back to its start as the page reads it: the messages of each read."""
+    reads, more = [], True
+    while more:
+        got, more = get_messages(store, CHAT, before, limit)
+        assert got and len(reads) < 50 and (len(got) == limit or not more)
+        reads.append(got)
+        before = got[-1]["seq"]
+    return reads
+
+
+def test_a_page_stored_again_within_two_minutes_is_served_once_by_its_newest(store):  # CC-257
+    kept = paged(store, ("a", 0), ("a", 60), ("a", 180), ("b", 185), ("a", 190), ("a", 311), ("a", 400, "words"), ("a", 405))
+    a1, a2, a3, b, a4, a5, words, a6 = kept
+    # up to 120 s from the next one, and nothing but the same page between
+    assert get_messages(store, CHAT, None, 10) == ([a6, words, a5, a4, b, a3], False)
+    assert store.execute("SELECT count(*) FROM messages").fetchone()[0] == 8  # and nothing is deleted
+    assert get_messages(store, CHAT, a3["seq"], 10) == ([], False)  # the run's older ones, not even behind its newest
+    assert get_messages(store, CHAT, a2["seq"], 10) == ([], False)  # nor behind one of them, as an older page holds it
+
+
+def test_messages_that_are_no_page_are_served_each_though_their_keys_begin_alike(store):
+    kept = [put_message(store, {**said("agent", None, "Hello."), "at": ts(T0 + n)}, T0, f"shown:d1e2f3:{n}", False)
+            for n in (1, 2)]
+    assert get_messages(store, CHAT, None, 10) == (kept[::-1], False)
+
+
+@pytest.mark.parametrize("limit", [1, 2, 3, 4, 7])
+def test_reading_back_crosses_a_run_at_a_reads_edge_without_a_gap_or_a_repeat(store, limit):
+    kept = paged(store, ("a", 0), *(("b", 10 + n) for n in range(6)), ("c", 20), *(("d", 30 + n) for n in range(5)), ("e", 40))
+    served = [kept[13], kept[12], kept[7], kept[6], kept[0]]
+    reads = read_back(store, limit)
+    assert [one for read in reads for one in read] == served
+    for left_out in kept[8:12]:  # from a message of the run that the read leaves out, which an older page holds
+        assert [one for read in read_back(store, limit, left_out["seq"]) for one in read] == served[2:]
+
+
 def test_a_positron_message_event_is_withheld_and_the_store_keeps_the_text(store):
     put_message(store, said("agent", None, "I rotated the key. Ship it?", ask="Ship it?"), T0, "reply:778", True)
     data = events_after(store, 0, 1)[0]["data"]

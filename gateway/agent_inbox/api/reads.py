@@ -176,10 +176,12 @@ def routes(ctx: Context) -> list[web.RouteDef]:
 
     async def messages(request: web.Request) -> web.Response:
         """C3.2 (CC-21): a page of a chat's messages, newest first (`store.get_messages`), each with its text, a
-        Positron chat's included (C1.6). `before` is a message's seq; `limit` is 1 to 200, 100 when not given."""
+        Positron chat's included (C1.6). `before` is a message's seq; `limit` is 1 to 200, 100 when not given. The
+        store is read in a thread (`_messages`): the longest chat takes up to a quarter of a second."""
         before = None if _one(request, "before") is None else _count(request, "before", low=1)
         limit = _count(request, "limit", default=MESSAGES_PAGE, low=1, high=MESSAGES_MOST)
-        page, more = get_messages(ctx.db, request.match_info["chat_id"], before, limit)
+        chat_id = request.match_info["chat_id"]
+        page, more = await asyncio.to_thread(_messages, ctx.cfg.store_path, chat_id, before, limit)
         return json_response({"messages": page, "more": more})
 
     async def pane(request: web.Request) -> web.Response:
@@ -477,6 +479,13 @@ def _history(path: Path, since: float, q: str | None, limit: int,
         db.execute("BEGIN")
         page, next_cursor = history_page(db, since, q, limit, cursor)
         return page, next_cursor, head_seq(db)
+
+
+def _messages(path: Path, chat_id: str, before: int | None, limit: int) -> tuple[list[dict], bool]:
+    """`get_messages` of the store at `path`, by a read-only connection of its own as `_history` has one."""
+    with closing(open_ro(path)) as db:
+        db.execute("BEGIN")
+        return get_messages(db, chat_id, before, limit)
 
 
 def _since(request: web.Request) -> float:

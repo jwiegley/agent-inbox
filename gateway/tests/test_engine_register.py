@@ -1724,7 +1724,10 @@ def prose_page_of(fleet, question=PROSE_PAGE):
     return next(p for p in fleet.sources([question]).state.pass_result.pages if p.where == question["where"])
 
 def agent_messages(ctx, chat_id):
-    return [m for m in get_messages(ctx.db, chat_id, None, 100)[0] if m["from"] == "agent"]
+    """The agent's messages that the store holds of the chat, newest first: all of them, where a read of the chat leaves out a
+    page that the next one repeats (CC-257)."""
+    rows = ctx.db.execute("SELECT data FROM messages WHERE chat_id = ? ORDER BY at DESC, seq DESC", (chat_id,))
+    return [m for m in (json.loads(row["data"]) for row in rows) if m["from"] == "agent"]
 
 def test_a_prose_page_of_a_listed_session_joins_its_chat(tmp_path):
     fleet = ProseFleet(tmp_path)
