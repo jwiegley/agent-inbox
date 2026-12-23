@@ -40,6 +40,9 @@ export interface Health {
   // `auto_approve_protected`, C3.9; CC-222), heard as `auto_approve` is;
   // null from a gateway before it.
   auto_approve_protected: AutoApprove | null;
+  // Whether hera takes a flag on a session (C10.1 `session_flags`, C8.31; J272, CC-248): by it the Inbox's rows know whether to offer Flag, the
+  // fleet's snapshot being read only while a view of the Fleet stands. False from a gateway before the flag, which sends no such key.
+  session_flags: boolean;
   // The bundle the gateway serves and the origin it serves it at; null from a
   // gateway that serves no web client (C10.1 `web`, CC-81; the design's 5.6, row 11).
   web: WebInfo | null;
@@ -318,6 +321,7 @@ export function decodeHealth(raw: JsonValue, path: string = ""): Health {
     reconciliation: partOrNull(health, "reconciliation", path, decodeReconciliation),
     auto_approve: partOrNull(health, "auto_approve", path, decodeAutoApprove),
     auto_approve_protected: partOrNull(health, "auto_approve_protected", path, decodeAutoApprove),
+    session_flags: health["session_flags"] === true,
     web: partOrNull(health, "web", path, decodeWeb),
     proxy: strOrNull(health, "proxy", path),
   };

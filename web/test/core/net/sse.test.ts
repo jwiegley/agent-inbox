@@ -188,8 +188,11 @@ describe("LiveContractTests.swift: the frames", () => {
     expect(counts).toEqual({ kind: "counts", counts: read });
 
     const none: Health = { at: null, gateway: null, scanner: null, hosts: null, sources: null, unread_sessions: null, writes: null, router_copy: null,
-      notifier: null, executors: null, reconciliation: null, web: null, proxy: null, auto_approve: null, auto_approve_protected: null };
+      notifier: null, executors: null, reconciliation: null, web: null, proxy: null, auto_approve: null, auto_approve_protected: null, session_flags: false };
     expect(decodeFrame({ id: null, event: "health", data: "{}" })).toEqual({ kind: "health", health: none });
+    // hera's word that she takes a flag on a session (J272; CC-248): true alone says so, and an earlier gateway sends no such key.
+    for (const [sent, says] of [["true", true], ["false", false], ["null", false], ['"yes"', false]] as const)
+      expect(decodeFrame({ id: null, event: "health", data: '{"session_flags": ' + sent + "}" }), sent).toEqual({ kind: "health", health: { ...none, session_flags: says } });
 
     const snapshot = decodeFrame({ id: null, event: "health", data: '{"at": "2026-11-07T22:20:05.000Z", "scanner": {"last_pass_at": null, "last_pass_ok": true, "silent_s": 40, "hosts_ok": ["hera"], "hosts_failed": ["clio"]}, "sources": {"router_store": "ok"}}' });
     if (snapshot.kind !== "health") throw new Error("no health");

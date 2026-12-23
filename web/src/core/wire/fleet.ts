@@ -104,6 +104,15 @@ export interface FleetSession {
   // session that has none. One out of its form reads as none, and the
   // session is kept.
   goal: SessionGoal | null;
+  // Since when John has flagged the session as his to deal with at the computer (C8.31; J272, CC-248); null while it is not flagged, from a
+  // gateway before the flag, and for a value out of its form.
+  flagged_at: string | null;
+}
+
+// The answer to the session's own flag (C8.31): since when it is flagged, null once it is not.
+export interface SessionFlag {
+  session_id: string;
+  flagged_at: string | null;
 }
 
 // A session's goal (John's word of 2026-12-04 on a session that read Working
@@ -389,6 +398,7 @@ const decodeSession: Read<FleetSession> = (raw, at) => ({
   open_items: strArr(raw, "open_items", at),
   chat_id: strOrNull(raw, "chat_id", at),
   goal: orNone(() => partOrNull(raw, "goal", at, decodeGoal)),
+  flagged_at: orNone(() => timeOrNull(raw, "flagged_at", at)),
 });
 
 const decodeStewardStatus: Read<StewardStatus> = (raw, at) => ({
@@ -549,6 +559,12 @@ export function decodePane(raw: JsonValue, path: string = ""): PaneResponse {
   };
 }
 
+// The answer to a session's own flag that `raw` spells.
+export function decodeSessionFlag(raw: JsonValue): SessionFlag {
+  const answer = asObject(raw, "");
+  return { session_id: formed(answer, "session_id", "", isSessionId), flagged_at: timeOrNull(answer, "flagged_at", "") };
+}
+
 // Whether two rows of a session differ in nothing but their ages: every field
 // but `as_of` and `last_activity_at`, which move with every listing and
 // change nothing a detail shows (C3.7), the open items in their order.
@@ -558,5 +574,6 @@ export function sameContent(a: FleetSession, b: FleetSession): boolean {
     && a.reason.text === b.reason.text && a.chat_id === b.chat_id && a.open_items.length === b.open_items.length
     && a.open_items.every((id, index) => id === b.open_items[index])
     && (a.goal?.state ?? null) === (b.goal?.state ?? null) && (a.goal?.since ?? null) === (b.goal?.since ?? null)
-    && (a.goal?.wait?.until ?? null) === (b.goal?.wait?.until ?? null) && (a.goal?.wait?.next_check ?? null) === (b.goal?.wait?.next_check ?? null);
+    && (a.goal?.wait?.until ?? null) === (b.goal?.wait?.until ?? null) && (a.goal?.wait?.next_check ?? null) === (b.goal?.wait?.next_check ?? null)
+    && a.flagged_at === b.flagged_at;
 }

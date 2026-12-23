@@ -111,6 +111,9 @@ export interface Asker {
   steward: string | null;
   // That steward's channel without its +.
   topic: string | null;
+  // Set, and only then present: the item is in the stream and John has flagged its session as his to deal with at the computer (C8.31; J272,
+  // CC-248), so that it is no row of the Inbox, no number counts it and nothing notifies of it.
+  flagged?: true;
 }
 
 // One option of a poll or a yes/no item (C1.2). The escapes ("Type
@@ -345,6 +348,7 @@ const decodeAsker: Read<Asker> = (raw, at) => ({
   conductor: strOrNull(raw, "conductor", at),
   steward: strOrNull(raw, "steward", at),
   topic: strOrNull(raw, "topic", at),
+  ...(raw["flagged"] === true ? { flagged: true as const } : {}),
 });
 
 const decodeOption: Read<ItemOption> = (raw, at) => ({
