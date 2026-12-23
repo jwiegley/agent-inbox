@@ -424,7 +424,7 @@ def test_a_goal_command_that_opens_a_dialog_of_its_own_is_held(tmp_path):
 def test_the_gateways_own_goal_resume_is_its_callers_to_judge_and_waits_for_the_editor_to_rest(tmp_path):
     work = Work(tmp_path, ASKED, calls(call("c1")))
     assert work.send(RESUME, SUGGESTED_OP) == ("uncertain", None) and work.pane.entered == [RESUME]
-    work = Work(tmp_path / "ends", ASKED, says("Blocked."), status="waiting")  # pi-warden's judge runs: it would be lost
+    work = Work(tmp_path / "ends", ASKED, says("Blocked."), status="waiting")  # its judge runs: it would be lost
     assert work.send(RESUME, SUGGESTED_OP) == ("refused", "working") and work.pane.did == ["look"]
     assert work.send(RESUME) == ("sent", None)                       # John's own goes, and is followed where it matters
 
