@@ -261,8 +261,8 @@ class Reading:
     where: str | None = dataclasses.field(default=None, compare=False)
     # A Pi record's alone (`_Last`), for the step that resumes a goal after a reply (`executors.goalresume`): the
     # text of the newest message of the user's among the lines read, None where they hold none; the time of the
-    # newest message of all where it is the assistant's that ended its turn by itself (`stop`), else None; and the
-    # id of the newest continuation event of pi-goal-x's (`readers.goalstate.EVENT`), the one proof that a
+    # newest message of all where it is the assistant's that ended its turn by itself (`stop`) and the goal did not go
+    # on after it, else None; and the id of the newest continuation event of pi-goal-x's (`readers.goalstate.EVENT`), the one proof that a
     # `/goal-resume` was taken. No part of what a reading is compared by.
     said: str | None = dataclasses.field(default=None, compare=False)
     ended: float | None = dataclasses.field(default=None, compare=False)
@@ -480,7 +480,7 @@ class _Last:
                 self.said, self.said_id = wardenheld._text(message.get("content")), entry.get("id")
         elif entry.get("type") == "custom_message" and entry.get("customType") == goalstate.EVENT \
                 and isinstance(entry.get("id"), str):
-            self.event = entry["id"]
+            self.event, self.ended = entry["id"], None  # the goal goes on: another turn begins
 
 
 def _reviews(reading: Reading) -> bool:

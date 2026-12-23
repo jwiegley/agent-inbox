@@ -13,9 +13,9 @@ seen to show `after`, and nothing else, so that a gateway rolled back ignores it
 message's poll was typed (`executors.suggestedsend`), or once the record showed an Approve or his own words of a call
 that pi-warden held (`executors.wardensteer`), where the record said, as it was typed, that the session's goal was
 paused or blocked. A later one of the same session takes the entry's place. Stay blocked, Mark read and Not a question
-on a poll of the session, and any other message of his that is typed into it, drop it (`drop`). But words of his that
-Pi queued in that turn (CC-235) take the place of `after`, not yet seen, `queued` true (`follow`), and the entry waits
-for their turn, which may begin long after that one's end, a slow hook or a compaction between them.
+on a poll of the session, and any command of his that is typed into it, drop it (`drop`). But words of his, which Pi
+queued in that turn or that came after it, take the place of `after`, not yet seen, `queued` true (`follow`; CC-235),
+and the entry waits for their turn, which may begin long after that one's end, a slow hook or a compaction between them.
 
 **At each tick** (`due`), by what the reader keeps of the session, in this order: a session listed as halted or
 archived, or missing from a listing of its host that was got, the entry goes; one not read since this process began,
@@ -24,7 +24,7 @@ or since the typing, or whose host is not listed yet or is away, says nothing of
 does one whose goal went on since and was stopped anew, as a newer continuation event says. (That its state began
 later says nothing here: a paused goal's own tools, `set_goal_tasks` among them, move its `updatedAt`.) Once `after`
 was seen, another newest message of the user's is his taking over, and a turn that he broke off is his too: the entry
-goes, in mid-turn as well. The goal's own `update_goal` ends nothing here: pi-goal-x refuses it for a goal that is not
+goes, in mid-turn as well, and a press of his own that typed nothing yet says so on its message (`_tell`). The goal's own `update_goal` ends nothing here: pi-goal-x refuses it for a goal that is not
 active, and the turn goes on. A question that stands, a turn not ended (the newest message the assistant's, ended
 `stop`, or a task list that he confirmed, with which pi-goal-x ends the turn; one that ended in `error` or `length` is
 none, as Pi tries again by itself), one that ended under SETTLE_S ago, and `after` not yet seen: not now. A turn that
@@ -94,7 +94,7 @@ CONFIRM_S = 30.0  # how long the record is read for the goal's continuation afte
 AGAIN_S = 30.0  # and how long after a try the next may go
 EVERY_S = 1.0
 LAST_S = 6 * 3600.0  # how long an entry is kept at the most
-GOES, WAITS = "goes", "waits"
+GOES, WAITS, BROKEN = "goes", "waits", "broken"
 _TASKS: dict[str, asyncio.Task] = {}
 
 
@@ -214,8 +214,8 @@ def _away(ctx: Context, host: str | None) -> bool:
 
 def judged(entry: dict, session: Session, read: tuple[pinative.Reading | None, float], goal: object,
            now: float) -> str | None:
-    """GOES, WAITS, or None where `/goal-resume` may go now (the module's "At each tick"). `read` is a reading of the
-    session and its time, and `goal` its goal by it."""
+    """GOES, or BROKEN where he broke the turn off, WAITS, or None where `/goal-resume` may go now (the module's "At
+    each tick"). `read` is a reading of the session and its time, and `goal` its goal by it."""
     reading, at = read
     if halted(session) or session.archived:
         return GOES
@@ -236,8 +236,10 @@ def judged(entry: dict, session: Session, read: tuple[pinative.Reading | None, f
         if reading.event not in (None, entry["event"]):
             return GOES  # it went on since, and was stopped anew
         broken = reading.aborted and (seen is not None or (reading.stopped or 0.0) > entry["at"])
-        if broken or (seen is not None and reading.said is not None and not after):
-            return GOES  # he broke the turn off, or wrote something else
+        if broken:
+            return BROKEN
+        if seen is not None and reading.said is not None and not after:
+            return GOES  # he wrote something else
         after = after or (reading.said is None and seen is not None)
         # (a turn that ends by asking for the very command that is to go holds nothing back; CC-244)
         asks = reading.state != "none" and getattr(reading.asked, "replies", None) != (RESUME,)
@@ -271,23 +273,31 @@ def due(ctx: Context, native: dict, sessions: dict, now: float) -> list[asyncio.
         known = reading is not None and reading.state != "unknown"
         if why == WAITS and (not known or reading.state == "pending") and now - entry["at"] >= LAST_S:
             _changed(ctx.db, entry, at=now)  # his question stands, or nothing is known of the session: the entry waits
-        elif why == GOES:
+        elif why in (GOES, BROKEN):
             _changed(ctx.db, entry)
+            if why == BROKEN and not entry["tries"]:
+                _tell(ctx, entry, why, now)
         elif now - entry["at"] >= LAST_S or (entry["tries"] >= TRIES and now - entry["typed_at"] >= AGAIN_S
                                              and known and at > entry["typed_at"]):
             _changed(ctx.db, entry)
             why = "tries" if entry["tries"] >= TRIES else "expired"
             if entry["item"] is not None:
                 not_done(ctx, entry["item"], why, now)
-            elif entry["message"] is not None:
-                conductor.not_resumed(ctx, *entry["message"], line(REASONS["not_done"][0], ctx.cfg.tz,
-                                                                   reason=RESUME_NOT_DONE[why]), now)
+            else:
+                _tell(ctx, entry, why, now)
         elif why is None and entry["tries"] < TRIES and (entry["typed_at"] is None
                                                          or now - entry["typed_at"] >= AGAIN_S):
             task = _TASKS[session_id] = ctx.drain.carry(_try(ctx, entry))
             task.add_done_callback(lambda _done, one=session_id: _TASKS.pop(one, None))
             tasks.append(task)
     return tasks
+
+
+def _tell(ctx: Context, entry: dict, why: str, now: float) -> None:
+    """RESUME_NOT_DONE's `why`, said on his own message that the entry is of; nothing for an entry of none."""
+    if entry.get("message") is not None:
+        conductor.not_resumed(ctx, *entry["message"], line(REASONS["not_done"][0], ctx.cfg.tz,
+                                                           reason=RESUME_NOT_DONE[why]), now)
 
 
 async def _try(ctx: Context, entry: dict) -> None:
