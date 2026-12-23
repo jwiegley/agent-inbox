@@ -87,7 +87,7 @@ from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from agent_inbox import copycaps, route, stewardlines
+from agent_inbox import copycaps, flags, route, stewardlines
 from agent_inbox.executors import goalresume, ownsubmit
 from agent_inbox.clock import parse_ts
 from agent_inbox.context import Context
@@ -429,6 +429,10 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
             goalresume.due(self.ctx, self._native, snap.sessions, snap.now)  # a goal resumed after its reply (CC-234)
         except Exception as error:  # its failure stops nothing of the tick
             log_event("engine.goalresume_failed", error=type(error).__name__.lower())
+        try:
+            flags.due(self.ctx, self._native, snap.sessions, snap.now)  # a flag that he cleared by his act (CC-248)
+        except Exception as error:  # its failure stops nothing of the tick
+            log_event("engine.flags_failed", error=type(error).__name__.lower())
         await self._settle_messages()
         await self._withdraw(snap)
         self._reroute(snap.now)

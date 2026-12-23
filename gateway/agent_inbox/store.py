@@ -329,6 +329,29 @@ def meta_set(db: sqlite3.Connection, key: str, value: str) -> None:
                (key, value))
 
 
+# John's J272 (CC-248): the sessions that he flagged as his to deal with at the computer, one entry a session, `{at,
+# by, host, place, goal}` (`flags`). Kept here, beside the meta that holds them, since `put_item` stamps each item of
+# such a session by them and this module can import nothing that imports it.
+SESSION_FLAGS = "session_flags"
+
+
+def session_flags(db: sqlite3.Connection) -> dict[str, dict]:
+    """The flagged sessions as the store holds them, by session id; none where it holds none, or a value out of
+    its form."""
+    try:
+        kept = json.loads(meta_get(db, SESSION_FLAGS) or "{}")
+    except ValueError:
+        return {}
+    if not isinstance(kept, dict):
+        return {}
+    return {session: entry for session, entry in kept.items() if isinstance(session, str) and isinstance(entry, dict)}
+
+
+def set_session_flags(db: sqlite3.Connection, flags: dict[str, dict]) -> None:
+    """Keep `flags` as the flagged sessions, in the caller's transaction."""
+    meta_set(db, SESSION_FLAGS, json.dumps(flags, separators=(",", ":"), sort_keys=True))
+
+
 def audit_kept(db: sqlite3.Connection) -> dict[int, str]:
     """The audit records that prune left below the chain's base, by seq, each with its `body_sha256`, as prune names
     them in `meta.audit_kept` (`_prune_audit`): those that `audit.verify_chain` requires the records below the base to
@@ -420,10 +443,14 @@ def put_item(db: sqlite3.Connection, item: dict, now: float, tag_key: bytes) -> 
     But an item that is out of the stream, and stays out, is stored with no event where its snapshot is the same
     (C2.1; the coordinator's ruling of 2026-12-04): what changed is nothing that an event carries, its context,
     or for a Positron item its words, and an event of it would be a frame to every open page for a row that
-    shows none of it. The item keeps its `seq` and its `rev`, and the store holds what was given."""
-    item = {**item, "select": select_of(item), "display_digest": display_digest(item),
-            "tag": tag_of(item["id"], tag_key)}
+    shows none of it. The item keeps its `seq` and its `rev`, and the store holds what was given.
+
+    An item in the stream whose session is flagged (`session_flags`; J272, CC-248) is stamped `asker.flagged`
+    `true`, and every other item has no such key, whatever it was given with: the stamp is the store's alone, so
+    that every writer, a new item's too, is covered, and the flag's setting and clearing change only it."""
     with txn(db):
+        item = {**item, "asker": _stamped(db, item), "select": select_of(item), "display_digest": display_digest(item),
+                "tag": tag_of(item["id"], tag_key)}
         row = db.execute("SELECT rev, closed_at, data FROM items WHERE id = ?", (item["id"],)).fetchone()
         if row is not None:
             stored = json.loads(row["data"])
@@ -450,6 +477,15 @@ def put_item(db: sqlite3.Connection, item: dict, now: float, tag_key: bytes) -> 
             "session_id": item["asker"]["session_id"], "positron": int(item["positron"]), "tag": item["tag"],
             "display_digest": item["display_digest"], "closed_at": closed_at, "data": data})
     return json.loads(data)
+
+
+def _stamped(db: sqlite3.Connection, item: dict) -> dict:
+    """`item`'s asker, with `flagged` `true` where the item is in the stream and its session is flagged, and with no
+    such key otherwise (`put_item`)."""
+    asker = {key: value for key, value in item["asker"].items() if key != "flagged"}
+    if item["stream"] is not None and asker.get("session_id") in session_flags(db):
+        asker["flagged"] = True
+    return asker
 
 
 def get_item(db: sqlite3.Connection, item_id: str) -> dict | None:

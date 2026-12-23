@@ -173,7 +173,7 @@ _HELD_CHATS = ("router-chat", "no-then-chat")  # C1.2: the vias of a Chat that t
 _IN_FLIGHT = ("held", "sending")  # an item, a chat too, whose hold or send is its pending write: no other takes it
 # The writes of John's that are no answer and whose holds hold their items `held` (`Applier.holds_target`): a 409 for
 # an item one of them holds names it as the winner (`_write_holding`).
-_HOLDING_WRITES = ("read", "read-batch", "done")
+_HOLDING_WRITES = ("read", "read-batch", "done", "flag")
 # C1.4's states in which an answer the item holds is under way, or has decided it: that answer is the winner.
 _OWN_ANSWER = ("held", "sending", "answered", "awaiting_confirmation", "uncertain", "delivering", "undelivered")
 # C1.4's states of an item that another than its own answer decided, whom its source names: a card's router row, or a

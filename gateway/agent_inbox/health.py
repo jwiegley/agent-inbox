@@ -52,7 +52,7 @@ from agent_inbox.clock import parse_ts, ts
 from agent_inbox.gitrepo import GitFailed, resolve_commit
 from agent_inbox.holds import restate_held
 from agent_inbox.ids import COMMIT, ITEM_ID
-from agent_inbox.lifecycle import SAID_SQL, close, stream_of
+from agent_inbox.lifecycle import UNLISTED_SQL, close, stream_of
 from agent_inbox.limits import PAUSE_CAUSE
 from agent_inbox.logrule import log_event
 from agent_inbox.model import CLOSED_STATES
@@ -433,7 +433,7 @@ def _open_by_host(db: sqlite3.Connection) -> dict[str, tuple[int, int]]:
     """For each host with any, the rows of the unread stream and those of its blocking run (C2.6's run counts),
     which count nothing that a conductor or a steward asks or says (`lifecycle.said`)."""
     rows = db.execute("SELECT host, COUNT(*) AS rows, SUM(stream = 'blocking') AS blocking FROM items "
-                      f"WHERE stream IS NOT NULL AND NOT {SAID_SQL} GROUP BY host")
+                      f"WHERE stream IS NOT NULL AND NOT {UNLISTED_SQL} GROUP BY host")
     return {row["host"]: (row["rows"], row["blocking"]) for row in rows}
 
 
@@ -587,7 +587,8 @@ class Health:
         context has none; the executors' writes in hand; the latest reconciliation,
         null before the first; Auto-approve as the store holds it (`settings.auto_approve`; C8.22), and its second
         box (`settings.auto_approve_protected`; CC-222), each one read by the store's key, so that every page hears a
-        change of either by its next health frame; and, last, the web
+        change of either by its next health frame; `session_flags`, true, that this gateway has the flag on a
+        session (CC-248); and, last, the web
         mode's two, `web`, the bundle served and its origin (`_web`), and
         `proxy`, whether every request came with its forwarded address (`_proxy`).
         It is read for every sync and every round of each stream, so what it reads of the store is index-backed
@@ -621,6 +622,7 @@ class Health:
             "reconciliation": self._reconciliation,
             "auto_approve": settings.auto_approve(db),
             "auto_approve_protected": settings.auto_approve_protected(db),
+            "session_flags": True,  # this gateway flags sessions (C8.31; CC-248): a page hides no row by a flag without it
             "web": _web(self.ctx),
             "proxy": _proxy(self.ctx),
         }

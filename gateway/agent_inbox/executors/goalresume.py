@@ -33,7 +33,10 @@ hours, and nothing else, so that a gateway rolled back ignores it. It is kept as
 message's poll was typed (`executors.suggestedsend`), or once the record showed an Approve or his own words of a call
 that pi-warden held, or any other of the answers above, where the record said, as it went, that the session's goal was
 paused or blocked. A later one of the same session takes the entry's place. Stay blocked, Mark read and Not a question
-on a poll of the session, and any other message of his that is typed into it, drop it (`drop`).
+on a poll of the session, and any other message of his that is typed into it, drop it (`drop`); and so does his flag
+on the session (`flags.flag`; CC-248). While the flag stands an entry of the session, one kept by his answer under it
+among them, is neither judged nor tried (`due`); his answer from the Inbox clears the flag, and the entry goes on then
+as any other.
 
 **At each tick** (`due`), by what the reader keeps of the session, in this order: a session listed as halted or
 archived, or missing from a listing of its host that was got, the entry goes; one not read since this process began,
@@ -112,7 +115,7 @@ from agent_inbox.readers.scanstate import HERA
 from agent_inbox.receipts import GATEWAY_DEVICE
 from agent_inbox.shape import escapes, goalask, selectdialog, suggestedask, wardenhold
 from agent_inbox.shape.fleet import halted
-from agent_inbox.store import IN_FLIGHT_STATES, get_item, meta_get, meta_set, put_item, txn
+from agent_inbox.store import IN_FLIGHT_STATES, get_item, meta_get, meta_set, put_item, session_flags, txn
 from agent_inbox.suggested import RESUMABLE, RESUME, SEND_OP
 from agent_inbox.vocab import REASONS, RESUME_NOT_DONE, line
 
@@ -346,9 +349,10 @@ def due(ctx: Context, native: dict, sessions: dict, now: float) -> list[asyncio.
     """Each tick (`engine._tick`): each entry judged by the reader's reading of its session (`judged`), dropped,
     ended as over, left, or tried by a task of its own (`_try`). The tasks begun are returned."""
     tasks = []
+    flagged = session_flags(ctx.db)
     for entry in _kept(ctx.db):
         session_id = entry["session"]
-        if session_id in _TASKS:
+        if session_id in _TASKS or session_id in flagged:  # a flagged session's is neither judged nor ended (CC-248)
             continue
         session, (reading, at) = sessions.get(session_id), native.get(session_id, (None, 0.0))
         if entry.get("after") and entry.get("seen") is None and reading is not None and at >= entry["at"] \
