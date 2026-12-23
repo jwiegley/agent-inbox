@@ -233,19 +233,19 @@ def test_his_words_go_into_the_work_at_once_and_the_first_words_after_them_answe
 @pytest.mark.parametrize("seen_by", ["the listing", "the record", "the editor"])
 def test_every_other_write_is_refused_while_the_session_works(tmp_path, op, text, seen_by):
     """The editor alone says it of a turn that has just begun: typed then, `/compact` breaks that turn off. But the
-    words of a suggested reply go: its record says that the turn is over, whose last hooks run still, and Pi takes words
-    then, as measured on a real one, though it loses a command."""
+    words of a suggested reply go, and the answer to a hold: its own look has just read that the turn is over, whose
+    last hooks run still, and Pi takes words then, as measured on a real one, though it loses a command."""
     editor = seen_by == "the editor"
     work = Work(tmp_path, ASKED, says("Done.") if editor else calls(call("c1")),
                 status="running" if seen_by == "the listing" else "waiting")
-    goes = editor and (op, text) == (SUGGESTED_OP, WORDS)
+    goes = editor and op in (SUGGESTED_OP, WARDEN_OP) and text == WORDS
     assert goes or work.send(text, op) == ("refused", "working")
     assert not goes or (work.send(text, op)[0] != "refused" and work.pane.entered == [])
     assert [stdin for _, stdin in sends(work.ctx)] == ([WORDS] if goes else [])
     assert goes or work.pane.did == (["look"] if editor else [])
 
 
-@pytest.mark.parametrize("op", [WARDEN_OP, "answer", "more", "message"])
+@pytest.mark.parametrize("op", ["answer", "more", "message"])
 def test_no_record_outranks_a_listing_that_shows_the_session_at_work(tmp_path, op):
     work = Work(tmp_path, ASKED, says("Done."), working=False)
     assert work.send("/compact" if op == "message" else WORDS, op) == ("refused", "working")

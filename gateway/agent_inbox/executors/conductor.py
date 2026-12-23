@@ -331,6 +331,7 @@ _OWN_WRITE_MARK = {True: {_OWN_WRITE: True}, False: {}}
 # is read by agent-deck's `session output`; how long and how often a session's own record is read for John's text
 # after a send that agent-deck could not confirm; and how often the reply of a remote's session is looked for.
 _OWN_WAY_OPS = ("message", "resend")
+_TURN_READ = (WARDEN_OP, SUGGESTED_OP)  # and the sends whose own look, under the session's lock, reads its turn over
 # A steward's own lines that the app types for John (C8.6; the steward text's section 9, "What John types"):
 # `<q-id> more`, `<q-id> drop`, `digest` and `D-<n> undo`. Each is a line of its own there, which a bare typed line
 # carries, so the gateway's own way types them too while no copy allows the path (the coordinator's ruling of
@@ -573,7 +574,7 @@ def own_way_carries(op: str, item_id: str | None, device_id: str | None) -> bool
 
     This is what the own way carries WHILE NO COPY ALLOWS THE PATH. Where one allows it, every write into a Pi
     session goes by the own way, whatever its op (`_locked`; CC-138)."""
-    if op in _OWN_WAY_OPS or op in STEWARD_OPS or op in (WARDEN_OP, SUGGESTED_OP):
+    if op in _OWN_WAY_OPS or op in STEWARD_OPS or op in _TURN_READ:
         return True
     return (op == "answer" and isinstance(item_id, str) and item_id.startswith(_STEWARD_QUESTION)
             and device_id != HA_DEVICE)
@@ -588,7 +589,7 @@ async def _own_way(ctx: Context, send_id: str, attempt: _Send, text: str, flight
     In this order, each a refusal with nothing typed: the session's own question is open, by the reading that the
     gateway keeps of a Pi or a Claude session (`menu`: text typed then would go into the question's box; but not
     for a call that pi-warden held, `readers.wardenheld`, which opens no box and waits for a message); a Pi
-    session is working (`working`), as its listing says, unless the send is of SUGGESTED_OP, whose own look under
+    session is working (`working`), as its listing says, unless the send is one of _TURN_READ, whose own look under
     the lock read the turn over (CC-234); a writer of the discussion route stands before the send (`_other_writer`); a
     Pi session is in the middle of a call by its own record, read afresh here under the session's lock
     (`working`; `_mid_call`), whatever agent-deck lists it as and whatever the reader last kept of it; the
@@ -615,7 +616,7 @@ async def _own_way(ctx: Context, send_id: str, attempt: _Send, text: str, flight
 
     A Pi session's pane is looked at before the send (`_idle_on`): its idle dialog standing already refuses
     the send, `menu`, and so does any text in Pi's editor, behind which agent-deck would type; and an editor that says
-    that Pi works refuses it, `working`, whatever the listing says still, but for the words of a suggested reply
+    that Pi works refuses it, `working`, whatever the listing says still, but for the words of one of _TURN_READ
     (CC-235). Where that look showed none of them and the send is left `uncertain`, the dialog that then stands is this
     send's, and takes one Enter (`_idle_enter`), unless gateway.toml's `pi_idle_send` is `hold`; the record is then read
     as above.
@@ -634,11 +635,11 @@ async def _own_way(ctx: Context, send_id: str, attempt: _Send, text: str, flight
     pi, command = current.tool == "pi", text.strip().startswith(COMMANDS)
     words = pi and attempt.op in _OWN_WAY_OPS and not command
     resume = pi and attempt.message_id is not None and text.strip() == RESUME
-    works = pi and current.status == "running" and attempt.op != SUGGESTED_OP
+    works = pi and current.status == "running" and attempt.op not in _TURN_READ
     if works and not (words or resume):
-        # but not an answer to a message's suggested replies, nor the goal's resume after one (CC-234): their own
-        # look has just read under this lock that the turn is over, which a listing may say later, and `_mid_call`
-        # still guards below
+        # but not an answer to a message's suggested replies or to a hold, nor the goal's resume after one (CC-234):
+        # their own look has just read under this lock that the turn is over, which a listing may say later, and
+        # `_mid_call` still guards below
         return _settle(ctx, send_id, attempt, "refused", "working", ctx.clock.now())
     writer = await _other_writer(ctx, attempt.session_id)
     if writer is not None:
@@ -685,12 +686,12 @@ async def _own_way(ctx: Context, send_id: str, attempt: _Send, text: str, flight
     if terminal is not None and not into:
         # A Pi session's pane, looked at before a key: its idle dialog standing already takes letters as its own
         # keys, so nothing is typed into it, nor behind a text that stands in its editor, nor into work that only the
-        # editor shows; and a look that shows no dialog makes one that shows after the send this send's own. (The words
-        # of a suggested reply find the turn over by the record, though its last hooks run still, in which Pi takes
-        # words and loses a command.)
+        # editor shows; and a look that shows no dialog makes one that shows after the send this send's own. (A turn
+        # that such a look of its own read as over may run its last hooks still: Pi takes words then, and loses a
+        # command.)
         screen = await terminal.look()
         idle, editor = _idle_on(screen), native.pi_composer(screen)
-        works = editor is not None and editor.working and (command or attempt.op != SUGGESTED_OP)
+        works = editor is not None and editor.working and (command or attempt.op not in _TURN_READ)
         draft = editor is not None and editor.text != ""
         if works and resumes(True):
             return _settle(ctx, send_id, attempt, "uncertain", RESUMES, ctx.clock.now())
