@@ -2,7 +2,7 @@ import type { VNode } from "preact";
 import type { Shown } from "../../core/item/copies";
 import type { Item } from "../../core/wire/item";
 import type { Direct, DirectAnswer } from "../../core/wire/direct";
-import { DIRECT_BODY_MAX, directBytes, fitsDirect } from "../../core/item/wholeForm";
+import { DIRECT_BODY_MAX, directBytes, fitsDirect, trimmedAnswers } from "../../core/item/wholeForm";
 import { cancel, direct as L, reviewQuestion } from "../../core/lines";
 import { Button } from "../look/Button";
 import { returnStep } from "./returnSends";
@@ -39,22 +39,24 @@ export function DirectContext({ direct, ask }: { direct: Direct; ask: string | n
 // as he typed them, which the screen's model keeps and gives (`entered`;
 // CC-236), and `valid` whether the question takes them. Return in the field
 // sends, as in the Reply's sheet (returnSends.ts; John's J115), and
-// Shift-Return makes a line break; on a risky question no key sends (S6.7),
-// Return does nothing and the phone's key does not say Send (CC-236). A
-// function of its props that calls no hook.
+// Shift-Return makes a line break. It sends whatever the question's risk, as
+// that sheet's does, whose words he has just written (John's choice of
+// 2026-12-22, "Return sends everywhere"; CC-236): S6.7's rule that no key
+// sends a risky answer is of the keys that choose an option. A function of
+// its props that calls no hook.
 export function DirectText({ text, limit, valid, busy, risk, onInput, onSend, onCancel }: {
   text: string; limit: number; valid: boolean; busy: Busy; risk: string;
   onInput: (text: string) => void; onSend: () => void; onCancel: () => void;
 }): VNode {
   const keyed = (event: KeyboardEvent): void => {
-    const step = returnStep(event, valid && busy === false && risk === "routine");
+    const step = returnStep(event, valid && busy === false);
     if (step === "leave") return;
     event.preventDefault();
     if (step === "send") onSend();
   };
   return <section class="item-context direct-questions" data-testid="direct-text">
     <label class="direct-field">{L.answer}
-      <textarea value={text} rows={4} autoComplete="off" spellcheck={false} disabled={busy !== false} enterkeyhint={risk === "routine" ? "send" : undefined} onKeyDown={keyed}
+      <textarea value={text} rows={4} autoComplete="off" spellcheck={false} disabled={busy !== false} enterkeyhint="send" onKeyDown={keyed}
         onInput={event => onInput(event.currentTarget.value.replace(/\r\n?/g, "\n"))} />
       <small>{L.count(text, limit)}</small>
     </label>
@@ -71,7 +73,9 @@ export function DirectText({ text, limit, valid, busy, risk, onInput, onSend, on
 // gives (`entered`), and each change of his is handed to `onAnswers` whole,
 // his Clear as null. It holds nothing itself, so that it stands as he left it
 // when the screen draws it again, after an Undo, a step to another item or a
-// host lost for a moment (CC-236). A function of its props that calls no hook.
+// host lost for a moment; and what Send judges and sends is what he entered
+// with his words trimmed (`trimmedAnswers`; CC-236). A function of its props
+// that calls no hook.
 // Never journal drafts. Send binds the answers to the version shown at
 // the press (`shown`), and sends them at once, under the hold and its Undo:
 // there is no review step (CC-226; John's J255 of 2026-12-21: "I don't
@@ -88,9 +92,9 @@ export function DirectQuestions({ direct, shown, answers: entered, busy, risk, s
   submit: (shown: Shown<Item>, answers: DirectAnswer[]) => void; onAnswers: (answers: DirectAnswer[] | null) => void; onCancel?: () => void;
 }): VNode {
   const { questions, heading } = direct.spec;
-  const answers = questions.map((_, i): DirectAnswer => entered?.[i] ?? {});
-  const bytes = directBytes({ v: 1, opening: direct.opening, answers }, holdMs);
-  const valid = fitsDirect(direct, answers) && bytes <= DIRECT_BODY_MAX;
+  const answers = questions.map((_, i): DirectAnswer => entered?.[i] ?? {}), sent = trimmedAnswers(answers);
+  const bytes = directBytes({ v: 1, opening: direct.opening, answers: sent }, holdMs);
+  const valid = fitsDirect(direct, sent) && bytes <= DIRECT_BODY_MAX;
   const change = (i: number, answer: DirectAnswer): void => onAnswers(answers.map((a, n) => n === i ? answer : a));
   return <section class="item-context direct-questions" data-testid="direct-questions">
     {heading && <h3>{heading}</h3>}
@@ -146,7 +150,7 @@ export function DirectQuestions({ direct, shown, answers: entered, busy, risk, s
       {onCancel !== undefined && <Button key="cancel" busy={busy} variants={["quiet"]} testid="cancel-direct" onClick={onCancel}>{cancel}</Button>}
       <Button busy={busy} variants={["quiet"]} onClick={() => onAnswers(null)}>{L.clear}</Button>
       <Button key="send" busy={busy} variants={[risk === "routine" ? "primary" : "danger"]} disabled={!valid}
-        testid="send-direct" onClick={() => submit(shown, answers)}>{L.send}</Button>
+        testid="send-direct" onClick={() => submit(shown, sent)}>{L.send}</Button>
     </div>
   </section>;
 }

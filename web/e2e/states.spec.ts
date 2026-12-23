@@ -995,6 +995,38 @@ test("theBridgesEditorKeepsWhatHeEnteredThroughAStepAwayAndTheUndoOfItsSend", as
   expect(guard.violations).toEqual([]);
 });
 
+// CC-236 (John's choice of 2026-12-22, "Return sends everywhere"). Return in the box of `Submit custom response` sends his words on a protected question
+// too, as every question is that speaks of a push, a merge or a delete, and so does the send key: no risk holds either back, as none holds back Return in
+// the Reply's sheet. Each sends his words once, under the hold with its Undo, which brings the question back; and the phone's key says Send.
+test("returnAndTheSendKeySendTheBoxOfAProtectedQuestion", async ({ fresh, guard }) => {
+  const page = await paired(fresh, "box-protected");
+  const asked = sample("c17-poll", { ask: "Which branch may I push to main?", risk: { level: "protected", rule: "push", context_word: null }, options: plainOptions(2),
+    direct: { v: 1, opening: "b".repeat(64), textLimit: 4000, commentLimit: 500, spec: { owner: "ask_user", questions: [{ question: "Which branch may I push to main?",
+      options: [{ title: "Lane 1" }, { title: "Lane 2" }], allowMultiple: false, allowFreeform: true, allowComment: false, allowSkip: false }] } } });
+  await join(page, [await digested(asked)]);
+  const given = await takesAnswers(page);
+  await openStream(page);
+  await open(page, rowOf(page, POLL), "options");
+  const here = page.locator('[data-testid="item"][data-item="' + POLL + '"]'), field = here.getByTestId("direct-text").locator("textarea");
+  const cases = [["Enter", "Neither: wait for my word"], ["ControlOrMeta+Enter", "Only the release branch"]] as const;
+  for (const [index, [key, words]] of cases.entries()) {
+    await expect(here).toHaveCount(1);
+    await page.waitForTimeout(HAND_MS);
+    await here.getByTestId("custom-response").click();
+    await expect(field).toBeFocused();
+    await expect(field).toHaveAttribute("enterkeyhint", "send");
+    await field.fill(words);
+    await page.keyboard.press(key);
+    await expect.poll(() => given.map((body) => objectOf(body["form"])["answers"]), key).toEqual(cases.slice(0, index + 1).map(([, said]) => [{ text: said }]));
+    await expect(here, "the screen went on at the press").toHaveCount(0);
+    await page.getByTestId("strip-undo").click();
+    // The question is back, and the box with his words is there at its press: the next words take their place.
+  }
+  await expect(here).toHaveCount(1);
+  expect(given).toHaveLength(2);
+  expect(guard.violations).toEqual([]);
+});
+
 // An answer that settled uncertain or not applied, on an item that is in the stream still (the audit of 2026-12-04).
 // Its screen's bar was the one line, hera's reason, with no control: nothing told him what he could do about it.
 // Under the line it now has the two things he can do, for an item a session asks: that session's Terminal view,

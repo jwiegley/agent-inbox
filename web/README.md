@@ -5509,9 +5509,17 @@ for hera's refusal that closes its item, as where the question was answered
 at its terminal meanwhile (CC-236): a receipt's line gives way to a newer
 write's live Undo, and that item has no row to say it, so that it was said
 nowhere. It waits for the strip now, as `{label} \u00B7 {title} \u00B7 {hera's
-line}` (`answerRefused`), with no control (`#settle`, `showStopped`;
+line}` (`answerRefused`), with no control (`#settle`, `showItsClose`;
 `aRefusalThatClosedItsQuestionIsSaidOnceANewerAnswersUndoHasLetTheStripGo`
-of `e2e/states.spec.ts`). Not
+of `e2e/states.spec.ts`), a Reply's and a held Chat's under `Reply` and
+`Chat`. So does the line of an answer that she dropped from its hold as its
+question went, was superseded or its session ended, `Not sent \u00B7
+{label} \u00B7 {title} \u00B7 {the item's reason}`: the hold's end names no reason,
+and where it comes first the answer waits for its item, which says it
+(`#droppedBehind`, `ofItsClose`;
+`anAnswerDroppedAsItsQuestionEndedIsSaidOnceANewerUndoHasLetTheStripGo`).
+One whose question he answered at the terminal is his own act, and nothing
+is said of it (J261). Not
 changed: a refusal at the tap, where
 the screen stays on the item and the strip's line is of what he looks at;
 the refusal of a Mark read or a Not a question; and the flow's results,
