@@ -26,8 +26,9 @@ with one press, while one that stays too long hides a question in silence:
   device's but the gateway's own, given after `at`, past its hold, and not one that came to nothing nor Stay blocked;
 - B. a message that he typed at its terminal (`_typed`): the session's record read forward from `place`
   (`readers.forward`), so that no line is lost behind a long turn, each line whose prompt is his (`his_prompt`);
-- C. a dialog answered there (`_answered_there`): an item of the session closed `answered_in_pane` since `at`, but a
-  message's suggested replies and a hold of pi-warden's, which have no dialog (B judges those);
+- C. a dialog answered there (`_answered_there`): an item of the session that stood as a dialog on its screen
+  (`stood_as_a_dialog`) closed since `at` as it left the screen, `answered_in_pane` or `question_gone`; a question in
+  prose, a chat, a steward's, a message's suggested replies and a hold of pi-warden's are none (B judges those);
 - D. a goal resumed there (`_resumed`): paused or blocked at the press, going on since, and no `/goal-resume` of the
   gateway's sent there since `at`.
 
@@ -165,15 +166,31 @@ def _from_the_app(db, session_id: str, at: float) -> str | None:
     return None
 
 
-def _answered_there(db, session_id: str, at: float) -> str | None:
-    """C: "dialog" where an item of the session closed `answered_in_pane` since `at`, but a message's suggested
-    replies and a hold of pi-warden's, which have no dialog."""
+# C: the sources of a question that stands as a dialog on its session's screen (C1.3): a menu, a session's own call
+# among them, a permission dialog, a review and a goal draft. A question in prose, a chat, a steward's, a declared
+# question and a notice are none; and the closes of such a dialog that its leaving the screen makes, answered there or
+# found gone by a pass that read its place clean (C1.8's rules 3 and 13).
+_DIALOG_SOURCES = ("menu", "permission", "review", "goal-draft")
+_LEFT_THE_SCREEN = ("answered_in_pane", "question_gone")
+
+
+def stood_as_a_dialog(item: dict) -> bool:
+    """Whether `item` is a question that stood as a dialog on its session's screen, which only an act at the
+    terminal takes away: an item of a dialog's source (_DIALOG_SOURCES), and not one of the two items of a session's
+    own call that the shaper makes of no dialog at all, whose answer is a message: a message's suggested replies and a
+    hold of pi-warden's."""
     from agent_inbox.shape.suggestedask import is_suggested
     from agent_inbox.shape.wardenhold import is_hold
+    return item["source"] in _DIALOG_SOURCES and not is_suggested(item) and not is_hold(item)
+
+
+def _answered_there(db, session_id: str, at: float) -> str | None:
+    """C: "dialog" where an item of the session that stood as a dialog on its screen (`stood_as_a_dialog`) closed
+    since `at` as it left the screen, answered there or found gone (_LEFT_THE_SCREEN)."""
     for row in db.execute("SELECT data FROM items WHERE session_id = ? AND stream IS NULL AND closed_at >= ? "
-                          "AND json_extract(data, '$.reason.code') = 'answered_in_pane'", (session_id, at)):
-        item = json.loads(row["data"])
-        if not is_suggested(item) and not is_hold(item):
+                          "AND json_extract(data, '$.reason.code') IN (SELECT value FROM json_each(?))",
+                          (session_id, at, json.dumps(_LEFT_THE_SCREEN))):
+        if stood_as_a_dialog(json.loads(row["data"])):
             return "dialog"
     return None
 

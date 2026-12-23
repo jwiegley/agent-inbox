@@ -609,3 +609,28 @@ def test_health_says_that_this_gateway_has_the_flag(tmp_path):
     from agent_inbox.health import Health
     ctx, _ = ha_ctx(tmp_path)
     assert Health(ctx).snapshot(ctx.clock.now())["session_flags"] is True
+
+
+def test_a_dialog_that_left_its_screen_clears_it_by_either_close_and_no_question_that_was_no_dialog_does(tmp_path):
+    # CC-248's C as cc236-page's browser case found it: a dialog answered at its terminal may close `question_gone`
+    # (C1.8's rule 3, a pass that finds its place clean) as well as `answered_in_pane`. What was no dialog on the
+    # session's screen, a question in prose, a chat, a steward's, goes when the agent moves on by itself.
+    ctx, _ = ha_ctx(tmp_path)
+    mine = poll(ctx)["asker"]
+    cases = [
+        ({"id": "page:00000000000a", "kind": "yesno", "source": "permission"}, "question_gone", True),
+        ({"id": "menu:" + ARES, "kind": "poll", "source": "menu"}, "question_gone", True),
+        ({"id": "qna:00000000000c", "kind": "yesno", "source": "review"}, "answered_in_pane", True),
+        ({"id": "qna:00000000000d", "kind": "yesno", "source": "goal-draft"}, "question_gone", True),
+        ({"id": "qna:00000000000b", "kind": "yesno", "source": "prose-yesno"}, "question_gone", False),
+        ({"id": "chat:" + ARES, "kind": "chat", "source": "conductor"}, "answered_in_pane", False),
+        ({"id": "stq:nix-steward:nix-9", "kind": "poll", "source": "steward"}, "question_gone", False)]
+    for fields, code, clears in cases:
+        flag(ctx)
+        ctx.clock.t += 1
+        item = poll(ctx, asker=mine, **fields)
+        closed_there(ctx, item, code=code)
+        judged(ctx)
+        assert (ARES not in session_flags(ctx.db)) == clears, (fields, code)
+        flags.unflag(ctx, ARES, ctx.clock.now())
+        ctx.clock.t += 1
