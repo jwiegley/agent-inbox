@@ -118,8 +118,9 @@ class SelectAsked:
     when the waiting call's message was written; `tool`, the waiting call's tool; the dialog's question, its
     context's lines, its options, each a title and a description or None, and its recommended row from 1, as the
     screen showed them (`selectbox.Box`); `own`, whether a row of his own answer follows them; `toggles`, whether
-    the dialog toggles pi-goal-x's completion auditor. And of the look that read it, no part of what the question
-    is: `pointer`, the row that the pointer was on, and `auditor`, what the auditor's line said."""
+    the dialog toggles pi-goal-x's completion auditor; `cut`, whether its context may be shortened.
+    And of the look that read it, no part of what the question is: `pointer`, the row that the pointer was on, and
+    `auditor`, what the auditor's line said."""
     call_id: str
     asked_at: float | None
     tool: str
@@ -129,6 +130,7 @@ class SelectAsked:
     recommended: int | None
     own: bool
     toggles: bool
+    cut: bool = False
     pointer: int | None = field(default=None, compare=False)
     auditor: bool | None = field(default=None, compare=False)
 
@@ -167,7 +169,7 @@ def _words(box: selectbox.Box) -> str:
 def digest_of(box: selectbox.Box) -> str:
     """The digest of what the dialog `box` asks, as its question's id holds it (the module's "The question's id")."""
     words = json.dumps([_words(box), [list(one) for one in box.options], box.recommended, box.own,
-                        box.auditor is not None], ensure_ascii=True)
+                        box.toggles], ensure_ascii=True)
     return hashlib.sha256(words.encode()).hexdigest()[:12]
 
 
@@ -192,7 +194,7 @@ def asked_on(call_id: str, tool: str, at: float | None, box: selectbox.Box, seq:
     """The question that the dialog `box` asks under the waiting call `call_id` of `tool`, written at `at`, at the
     sequence `seq`."""
     return SelectAsked(select_call(call_id, box, seq), at, tool, box.question, box.context, box.options,
-                       box.recommended, box.own, box.auditor is not None, box.pointer, box.auditor)
+                       box.recommended, box.own, box.toggles, box.cut, box.pointer, box.auditor)
 
 
 def waiting_call(reading: "Reading") -> tuple[str, str] | None:

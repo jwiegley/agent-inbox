@@ -106,7 +106,7 @@ def changed(drawn: list[str], old: str, new: str) -> list[str]:
     ("hint", changed(dialog(), " \u2022 a toggle auditor", "")),
     ("hint", changed(dialog(), "a toggle auditor", "a togg\u2026")),  # cut by a narrow pane
     ("hint", [*dialog()[:-2], HINT, *dialog()[-2:]]),  # twice
-    ("foot", dialog()[:-1]),  # no closing rule
+    ("foot", [*dialog()[:-1], "Some", "words", "said"]),  # no closing rule, and more under it than Pi's foot
     ("foot", [*dialog(), RULE * 120, ""]),  # an editor under it: this is no dialog at the foot of the pane
     ("head", changed(dialog(), "Confirm Goal Draft", "Confirm Goal Plan")),  # another header
     ("head", changed(dialog(), " Confirm Goal Draft", "Confirm Goal Draft")),  # not as drawn
@@ -124,6 +124,37 @@ def test_the_foot_is_pi_s_own_few_lines():
     assert goalbox.read(screen(dialog(), foot=("a", "b", "c", "d", "e"))) == "foot"
     assert goalbox.read(screen(dialog(), foot=("a", "", "b", "", "c", "", "d", ""))) == Box("goal", 1, True)
     assert goalbox.read(screen(dialog(), foot=())) == Box("goal", 1, True)
+
+
+def test_a_draft_taller_than_its_pane_has_no_closing_rule_and_no_auditor_line():
+    """CC-258 (J273): pi-goal-x 0.39.4 in Pi 1.11.0 shortens such a dialog; Pi's foot stands right under the keys."""
+    for kind in ("goal", "sisyphus"):
+        for pointer in (1, 2, 3):
+            cut = dialog(kind, pointer, None, middle=("\u2502   Its words, cut",))
+            cut = [line for at, line in enumerate(cut[:-1]) if line or at > 5]  # as drawn: no blank line over the rows
+            assert goalbox.read(screen(cut)) == Box(kind, pointer, None), (kind, pointer)
+    assert goalbox.read(screen(dialog()[:-1])) == Box("goal", 1, True)
+
+
+def test_with_no_closing_rule_the_foot_holds_the_dialog_to_the_end_of_the_pane():
+    cut = dialog()[:-1]
+    assert goalbox.read(screen(cut, foot=())) == "foot"  # nothing under it: the pane's own end may have cut it
+    assert goalbox.read(screen(cut, foot=("a", "b", "c", "d", "e"))) == "foot"
+    assert goalbox.read([*cut, "", *goalboxes.composer()]) == "foot"  # words that a session printed, the editor under them
+
+
+def test_a_dialog_that_pi_cut_above_its_keys_line_is_read_by_its_rows_over_pis_foot():
+    """CC-258: seen of a tweak at 108x87 under the goal's panel, and of a draft under four lines of an extension's."""
+    whole = dialog(auditor=None, pointer=2)[:-1]
+    assert whole[-1] == HINT and whole[-2] == ""
+    for cut in (whole[:-1], whole[:-2]):  # the blank line over the keys' line, or not even that
+        assert goalbox.read(screen(cut)) == Box("goal", 2, None)
+        assert goalbox.read(screen(cut, foot=("~/proj",))) == Box("goal", 2, None)
+        assert goalbox.read(screen(cut, foot=())) == "hint"  # nothing under it
+        assert goalbox.read(screen(cut, foot=("a", "b", "c", "d", "e"))) == "foot"
+        assert goalbox.read([*cut, *goalboxes.composer()]) in ("hint", "foot")  # printed words, the editor under them
+        assert goalbox.read(screen([*cut, " j/k navigate \u2022 Enter select"])) == "hint"  # other keys
+    assert goalbox.read(screen(whole[:-3])) == "hint"  # the last row cut off as well
 
 
 def test_a_short_rule_is_no_rule():

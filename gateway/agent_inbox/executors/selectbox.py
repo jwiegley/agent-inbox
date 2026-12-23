@@ -17,26 +17,34 @@ after DASH, a description; a blank line; the line of the keys, HINT, with AUDITO
 line is drawn; and a closing rule of the same width. A dialog cut to a short pane has no blank line in it and
 fewer of its context's lines; its rows are the same.
 
+**A dialog taller than its pane** (CC-258; seen of pi-goal-x 0.39.4 in Pi 1.11.0). pi-goal-x takes out the blank lines
+between the question and the rows, then the auditor's line, though the keys' line still names its key, and then the
+context's lines, from the last (`goal-dialog-fit.ts`, `fitOptionsInFrame`); of a proposal with tasks it takes out
+all of the context but the tasks (TASKS_HEADS). Nothing on the screen says so: `Box.cut` does, wherever the context
+may not be whole, and the item says it (`shape.selectdialog`). And Pi cuts such a dialog from the bottom where
+something of its own stands over it: the closing rule goes, and Pi's foot stands right under the keys' line.
+
 **What is refused.** `read` gives the box only where the screen shows the frame whole: the keys' line once, reading
-the default keys; under it the closing rule, and under that nothing but Pi's foot; above it, the nearest rule, of
-the same width, with nothing but the dialog between; the question's line under that rule; the rows numbered from 1
-on as many lines, two to ROWS_MOST of them, since a pointer that has nowhere to go cannot be seen to take a key
-(`executors.nativeselect`), the pointer on exactly one and the star on one at the most, never on the row of his own
-answer (OWN), which is the last where the question takes one; at most one blank line between
-the rows and the keys, and at most GAP_MOST between the auditor's line and the rows; and the auditor's line where
-the keys' line names its key, and nowhere else. A line over the rows that reads as a row makes them none that can
-be told apart. Anything else that shows the keys' line, or the head of it that a narrow pane cut, is named by why
-it is not whole: `hint`, `foot`, `frame`, `tabs`, `rows`, `pointer`, `auditor`. A screen with no such line shows
-none, None: a call of several questions, the editor of his own answer and pi-goal-x's task list each draw other
-keys, and are none of this reader's.
+the default keys; under it the closing rule, and under that nothing but Pi's foot, or that foot right under the keys
+(`questbox.footed`); above it, the nearest rule, of the same width, with nothing but the dialog between; the
+question's line under that rule; the rows numbered from 1 on as many lines, two to ROWS_MOST of them, since a
+pointer that has nowhere to go cannot be seen to take a key (`executors.nativeselect`), the pointer on exactly one
+and the star on one at the most, never on the row of his own answer (OWN), which is the last where the question
+takes one; at most one blank line between the rows and the keys, and at most GAP_MOST between the auditor's line and
+the rows; and the auditor's line where the keys' line names its key, but in a dialog with no blank line left, and
+nowhere else. A line over the rows that reads as a row makes them none that can be told apart. Anything else that
+shows the keys' line, or the head of it that a narrow pane cut, is named by why it is not whole: `hint`, `foot`,
+`frame`, `tabs`, `rows`, `pointer`, `auditor`. A screen with no such line shows none, None: a call of several
+questions, the editor of his own answer and pi-goal-x's task list each draw other keys, and are none of this
+reader's.
 
 **Where a part stands** (`at_foot`). pi-goal-x cuts the keys' line to the pane's width (`render.ts`, `add`), and
 with the auditor's key it is 59 columns, so a narrower pane never shows the frame whole; nor does one that wraps a
-row's label. Such a part still stands where a dialog stands: its keys' line, whole or cut, directly over a rule,
-and under that nothing but Pi's foot. A line that a session's work printed never stands so, since Pi's editor and
-its two rules stand under it. Every part that `read` names after its foot's check, `frame` to `auditor`, stands
-so. `question_at_foot` gives the question's line of what stands there, a part's too, by which a part of another
-dialog is told from one of the question that stood (`readers.selectscreen`).
+row's label. Such a part still stands where a dialog stands: its keys' line, whole or cut, directly over a rule with
+nothing under that but Pi's foot, or directly over that foot. A line that a session's work printed never stands so,
+since Pi's editor and its two rules stand under it. Every part that `read` names after its foot's check, `frame` to
+`auditor`, stands so. `question_at_foot` gives the question's line of what stands there, a part's too, by which a
+part of another dialog is told from one of the question that stood (`readers.selectscreen`).
 
 **Whose question it is** is never this reader's to say: what it reads is what the dialog shows, the words of its
 question, its context and its rows, and where the pointer and the auditor stand (`readers.selectscreen`).
@@ -60,7 +68,8 @@ DASH = " \u2014 "  # between a label's title and its description
 OWN = questbox.OWN  # the row of his own answer, which opens the dialog's editor and chooses nothing
 ROWS_MOST = 9  # the rows of a dialog that is read: a key of the item's is one digit
 GAP_MOST = 2  # the blank lines between the auditor's line and the rows, at the most
-FOOT_MOST = 4  # the lines of Pi's own under the closing rule, at the most
+# What the context of a proposal begins with where pi-goal-x kept its tasks alone: whole, it begins with the budget
+TASKS_HEADS = ("Tasks proposed for confirmation:", "\u250c\u2500 TASKS \u2500")
 
 
 @dataclass(frozen=True)
@@ -78,6 +87,13 @@ class Box:
     own: bool
     pointer: int
     auditor: bool | None
+    cut: bool = False  # the context may be shortened (the module's "A dialog taller than its pane")
+    unshown: bool = False  # the keys toggle the auditor and its line was taken out: what it says is not known
+
+    @property
+    def toggles(self) -> bool:
+        """Whether the dialog toggles the auditor, its line shown or not."""
+        return self.auditor is not None or self.unshown
 
     @property
     def rows(self) -> int:
@@ -88,18 +104,11 @@ class Box:
     def frame(self) -> tuple:
         """What the dialog is, wherever its pointer stands and whatever its auditor says: its words, its rows,
         its star, and whether it toggles the auditor at all."""
-        return self.question, self.context, self.options, self.recommended, self.own, self.auditor is not None
+        return self.question, self.context, self.options, self.recommended, self.own, self.toggles
 
 
 def _rule(line: str) -> bool:
     return len(line) >= RULE_LEAST and set(line) == {RULE}
-
-
-def _foot(lines: list[str]) -> bool:
-    """Whether `lines`, those under a closing rule, are Pi's foot: FOOT_MOST that are not blank at the most, and
-    no rule among them, as Pi's editor has."""
-    foot = [line for line in lines if line]
-    return len(foot) <= FOOT_MOST and not any(map(_rule, foot))
 
 
 def _titled(label: str) -> tuple[str, str | None]:
@@ -121,10 +130,10 @@ def read(lines: list[str]) -> Box | str | None:
     hint = hints[0]
     toggles = lines[hint] != HINT
     close = hint + 1
-    if close >= len(lines) or not _rule(lines[close]) or not _foot(lines[close + 1:]):
+    if not questbox.footed(lines, close):
         return "foot"
     top = next((at for at in range(hint - 1, -1, -1) if _rule(lines[at])), None)
-    if top is None or len(lines[top]) != len(lines[close]):
+    if top is None or (_rule(lines[close]) and len(lines[top]) != len(lines[close])):
         return "frame"
     if questbox.TABS.fullmatch(lines[top + 1]):
         return "tabs"
@@ -151,36 +160,40 @@ def read(lines: list[str]) -> Box | str | None:
     if above <= top or not lines[top + 1].startswith(" ") or not lines[top + 1].strip():
         return "frame"  # no question's line under the rule
     auditor = AUDITOR.get(lines[above])
-    if toggles != (auditor is not None) or (toggles and (above == top + 1 or first - 1 - above > GAP_MOST)):
+    tight = "" not in lines[top + 1:first]  # no blank line left between the question and the rows
+    unshown = toggles and auditor is None and tight
+    if toggles != (auditor is not None or unshown) \
+            or (auditor is not None and (above == top + 1 or first - 1 - above > GAP_MOST)):
         return "auditor"
     if len(pointed) != 1:
         return "pointer"
-    context = lines[top + 2:above] if toggles else lines[top + 2:above + 1]
+    context = lines[top + 2:above] if auditor is not None else lines[top + 2:above + 1]
+    cut = unshown or (tight and not toggles) or (toggles and bool(context) and context[0].startswith(TASKS_HEADS))
     return Box(lines[top + 1][1:], tuple(context), options, starred[0] if starred else None, own, pointed[0],
-               auditor)
+               auditor, cut, unshown)
 
 
 def _keys_at_foot(lines: list[str]) -> int | None:
     """Where in `lines`, each stripped on the right, the keys' line stands as a dialog's does (`at_foot`); None
     where it stands so nowhere."""
     return next((at for at, line in enumerate(lines[:-1])
-                 if line.startswith(HINT_HEAD) and _rule(lines[at + 1]) and _foot(lines[at + 2:])), None)
+                 if line.startswith(HINT_HEAD) and questbox.footed(lines, at + 1)), None)
 
 
 def at_foot(lines: list[str]) -> bool:
     """Whether `lines`, a screen's, show the keys' line, whole or cut by a narrow pane, where a dialog's stands:
-    directly over a rule, with nothing under that but Pi's foot (the module's "Where a part stands")."""
+    directly over a rule or Pi's foot, with nothing under it but that foot (the module's "Where a part stands")."""
     return _keys_at_foot([line.rstrip() for line in lines]) is not None
 
 
 def question_at_foot(lines: list[str]) -> str | None:
     """The question's line of the dialog that stands at the foot of `lines`, a screen's (`at_foot`), whole or a part
-    of one: the line under the nearest rule over its keys' line, as wide as the rule under them, its words after
-    one space; None where no dialog stands there, or no such line shows."""
+    of one: the line under the nearest rule over its keys' line, as wide as the rule under them where there is one,
+    its words after one space; None where no dialog stands there, or no such line shows."""
     lines = [line.rstrip() for line in lines]
     keys = _keys_at_foot(lines)
     top = None if keys is None else next((at for at in range(keys - 1, -1, -1) if _rule(lines[at])), None)
-    if top is None or len(lines[top]) != len(lines[keys + 1]) or top + 1 >= keys:
+    if top is None or (_rule(lines[keys + 1]) and len(lines[top]) != len(lines[keys + 1])) or top + 1 >= keys:
         return None
     line = lines[top + 1]
     return line[1:] if line.startswith(" ") and line.strip() else None
