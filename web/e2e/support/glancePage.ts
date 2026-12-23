@@ -104,8 +104,9 @@ export const glanceOf = (page: Page): Locator => page.getByTestId("fleet-glance"
 
 // What a case stands in of a session on the page's read of the fleet, by the title hera serves it under: its
 // tool, its status, its goal's state with or without a wait scheduled, null for no goal, since when the goal reads
-// so, one moment for all unless the case says another, and its title. A member left out is hera's own.
-export interface StoodIn { tool?: string; status?: string; goal?: string | null; since?: string; waits?: boolean; title?: string }
+// so, one moment for all unless the case says another, its title, and since when he has it flagged, null for not.
+// A member left out is hera's own.
+export interface StoodIn { tool?: string; status?: string; goal?: string | null; since?: string; waits?: boolean; title?: string; flagged?: string | null }
 
 // The stand-ins of a page, which a case changes while the page stands; and the id of each session hera served, by its own title.
 export interface Standing { of: Map<string, StoodIn>; ids: Map<string, string>; end: () => Promise<void> }
@@ -129,7 +130,8 @@ export async function standIn(page: Page, of: Map<string, StoodIn> = new Map(), 
       if (stood === undefined) return session;
       const goal = stood.goal === undefined ? {} : { goal: stood.goal === null ? null : { state: stood.goal, since: stood.since ?? "2026-12-04T19:27:00.000Z",
         wait: stood.waits === true ? { until: new Date(Date.now() + 2 * 3_600_000).toISOString(), next_check: null } : null } };
-      return { ...session, ...(stood.tool === undefined ? {} : { tool: stood.tool }), ...(stood.status === undefined ? {} : { status: stood.status }), ...(stood.title === undefined ? {} : { title: stood.title }), ...goal };
+      return { ...session, ...(stood.tool === undefined ? {} : { tool: stood.tool }), ...(stood.status === undefined ? {} : { status: stood.status }), ...(stood.title === undefined ? {} : { title: stood.title }),
+        ...(stood.flagged === undefined ? {} : { flagged_at: stood.flagged }), ...goal };
     }) };
   });
   return { of, ids, end };
