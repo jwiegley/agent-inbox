@@ -153,7 +153,8 @@ and its item an ordinary question; and so is a protected one whose second box wa
 An answer to a question of Pi's question bridge is asked the settings once more by the bridge's executor, at the last
 moment before its attempt is reserved, with no wait between (`executors.direct.send`; CC-222's second round): the
 bridge's executor awaits the session's record and the owner's description first, and a box turned off meanwhile
-leaves the answer `Not sent` there. Any other answer already with the executor goes on to its end.
+leaves the answer `Not sent` there. The executors of a goal draft's dialog and of a script's ask them once more too,
+under the session's lock, before the first key (CC-260). Any other answer already with the executor goes on to its end.
 """
 import asyncio
 import copy

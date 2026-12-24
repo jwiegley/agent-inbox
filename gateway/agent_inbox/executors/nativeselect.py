@@ -50,14 +50,16 @@ outcome's record counts the arrows, and the auditor's key as `toggles`.
 import asyncio
 
 from agent_inbox.context import Context
-from agent_inbox.executors import native, nativechecks, selectbox
+from agent_inbox.executors import native, nativechecks, ownsubmit, selectbox
 from agent_inbox.executors.native import _ANSWERED, _GONE, _NOT_SENT, _UNCERTAIN, Terminal, _Stop, read_now, unseen
 from agent_inbox.logrule import log_event
 from agent_inbox.readers import pinative, selectscreen
 from agent_inbox.readers.catalog import Session
 from agent_inbox.readers.selectscreen import SelectAsked
+from agent_inbox.receipts import GATEWAY_DEVICE
 from agent_inbox.shape.piask import native_id
 from agent_inbox.shape.selectdialog import shape_select_dialog
+from agent_inbox.store import get_item
 
 ARROWS_MOST = selectbox.ROWS_MOST - 1  # the arrows of one answer at the most: from the first row to the last
 DONE = "dialog_closed"  # the receipt's code of an answer whose dialog was seen gone (`vocab.RECEIPTS`, `sent`)
@@ -265,6 +267,8 @@ async def send_choice(ctx: Context, item: dict, answer: dict, session: Session, 
             if not native._unsettled(ctx.db, item_id, answer):
                 log_event("native.settled_elsewhere", target=item_id, answer=answer["answer_id"])
                 return native._kept(ctx.db, answer["device_id"], answer["answer_id"])
+            if answer["device_id"] == GATEWAY_DEVICE and not ownsubmit.approving(ctx.db, get_item(ctx.db, item_id)):
+                raise _Stop(_NOT_SENT, "unbegun")  # the setting turned off, or the session flagged, while it waited
             if not native._calling(ctx, item_id, answer):
                 raise _Stop(_NOT_SENT, "unbegun")
             called, stood = True, first.pointer

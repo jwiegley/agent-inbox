@@ -4,12 +4,13 @@ setting is on, the gateway answers the dialog itself, by its row titled exactly 
 first, through the dialog's own executor and audited as every approval is; and it takes no other dialog read from a
 screen, whatever its labels, nor one whose titles are not exact. The terminal is scripted, drawn as pi-goal-x draws
 the frame (`tests.selectpanes`); no word of a real session's is in this file."""
+import asyncio
 import dataclasses
 import json
 
 import pytest
 
-from agent_inbox import settings
+from agent_inbox import flags, settings
 from agent_inbox.api.reads import current_counts
 from agent_inbox.audit import verify_chain
 from agent_inbox.engine import Engine
@@ -106,6 +107,28 @@ def test_confirm_is_never_sent_while_the_auditor_reads_disabled(tmp_path):
     assert item["answer"]["receipt"]["code"] == "not_sent" and "auditor" in item["answer"]["receipt"]["text"]
     assert [(one["status"], one.get("reason")) for one in records(ctx)] == [("calling", None),
                                                                              ("not_sent", "auditor_off")]
+
+
+@pytest.mark.parametrize("what", ["off", "flag"])
+def test_the_gateways_confirm_that_waited_for_the_session_is_stopped_by_the_setting_and_by_a_flag(tmp_path, what):
+    ctx, pane, item = made(tmp_path, on=False)
+    now, by = ctx.clock.now(), "7c1e2b9a40d3"
+    settings.set_auto_approve(ctx.db, True, by, now)
+
+    async def go():
+        async with ctx.locks.lock(SID):                              # another send into the session holds it
+            await ctx.engine.tick()
+            for _ in range(20):
+                await asyncio.sleep(0)
+            assert ctx.ha_tasks and pane.keys == []
+            if what == "off":
+                settings.set_auto_approve(ctx.db, False, by, now)
+            else:
+                flags.flag(ctx, SID, at=now, by=by, host="hera", now=now)
+        await until(lambda: not ctx.ha_tasks, timeout=30)
+    run(go())
+    item = get_item(ctx.db, item["id"])
+    assert pane.keys == [] and item["state"] == "open" and item["answer"]["receipt"]["code"] == "not_sent"
 
 
 def test_while_it_is_off_the_dialog_comes_to_him_as_a_poll(tmp_path):

@@ -588,6 +588,7 @@ class Terminal:
         # the call's box with a comment's row that its window hides (`pibox.UNSEEN`), whose state must be seen
         # before an Enter; SEEN_OFF once a look showed the row unticked.
         self.comment: str | None = None
+        self.auditor_off = False  # whether a look of this answer's showed a goal draft's auditor disabled (CC-260)
         self.last: list[str] | None = None  # the last look's lines, None for none yet and for one that failed
 
     def _seen(self, screen: list[str] | None) -> list[str] | None:

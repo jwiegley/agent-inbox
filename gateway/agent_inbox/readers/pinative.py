@@ -777,7 +777,7 @@ def _goal_call(call_id: str, asked_at: float | None, draft: Draft, arguments: ob
     `token_budget`, a whole number above zero, anything else reading as none; and `auto_continue`, on unless it
     is false, as the tool reads it. None for a call with no objective, which the tool refuses before any dialog.
     `block_completion` is not read. `plain` is false where any text among the arguments, at any depth, holds
-    the words that end a result's summary (`SUMMARY_END`)."""
+    the words that end a result's summary (`_SUMMARY_END`)."""
     args = arguments if isinstance(arguments, dict) else {}
     objective = _text(args.get("objective"))
     if objective is None:
@@ -790,7 +790,7 @@ def _goal_call(call_id: str, asked_at: float | None, draft: Draft, arguments: ob
     budget = args.get("token_budget")
     return GoalAsked(call_id, asked_at, draft.mode, objective.strip(), tuple(tasks),
                      budget if type(budget) is int and budget > 0 else None, "token_budget" in args,
-                     args.get("auto_continue") is not False, plain=not _holds(args, SUMMARY_END),
+                     args.get("auto_continue") is not False, plain=not _holds(args, _SUMMARY_END),
                      whole=len(tasks) == len(given), audited=draft.audited)
 
 
@@ -877,9 +877,9 @@ def result_of(lines: Sequence[bytes] | Sequence[str], call_id: str) -> dict | No
 
 # What came of a goal draft's dialog (C8.23), as pi-goal-x's `propose_goal_draft` writes it. A result that the
 # dialog's choice made begins with a summary of the proposal, which ends in these two lines, one after the other,
-# the second beginning with SUMMARY_END; then a blank line; then one fixed line, by which the result is read.
+# the second beginning with _SUMMARY_END; then a blank line; then one fixed line, by which the result is read.
 _CONTINUATION = "Automatic continuation: "
-SUMMARY_END = "Independent auditor: "
+_SUMMARY_END = "Independent auditor: "
 _SWITCH = ("enabled", "disabled")
 GOAL_CREATED, GOAL_TWEAKED, GOAL_CONTINUED, GOAL_CANCELLED = "created", "tweaked", "continued", "cancelled"
 GOAL_UNKNOWN = "unknown"
@@ -930,7 +930,7 @@ def goal_result_of(lines: Sequence[bytes] | Sequence[str], call_id: str, *, plai
     said = text.split("\n")
     for at in range(1, len(said) - 2):
         if said[at - 1] in [_CONTINUATION + word for word in _SWITCH] \
-                and said[at] in [SUMMARY_END + word for word in _SWITCH]:
+                and said[at] in [_SUMMARY_END + word for word in _SWITCH]:
             if said[at + 1] != "":
                 return GOAL_UNKNOWN
             line = said[at + 2]

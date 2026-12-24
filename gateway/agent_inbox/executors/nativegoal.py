@@ -17,8 +17,9 @@ Under the session's lock, which every executor shares:
    of them, the line of the default keys, and Pi's foot under it. Anything else gets no key: no dialog there,
    rows that a short pane cut off, a line of keys that a narrow pane cut or that names other keys, other labels,
    another layout or version. And the draft with what the screen says of the auditor must be the question that
-   the item shows, word for word, as its shaper shapes it now; but a Confirm goes though the auditor that the item
-   says is off is on by now, as after a try that stopped behind it.
+   the item shows, word for word, as its shaper shapes it now; but a Confirm, which turns the auditor on in any
+   case, goes though the item says off and the dialog on, as after a try that stopped behind it, and though the
+   item was made with no line seen and the dialog draws it by now.
 3. **The pointer is moved by what is seen.** Before each key the pointed row is the one that the last look
    showed; one arrow is sent toward the row that John chose, the screen is looked at again, and the pointer must
    be seen on ANOTHER row than before, in a dialog that is whole still: so the dialog is known to take keys.
@@ -43,15 +44,17 @@ import asyncio
 import dataclasses
 
 from agent_inbox.context import Context
-from agent_inbox.executors import goalbox, native
+from agent_inbox.executors import goalbox, native, ownsubmit
 from agent_inbox.executors.native import (_ANSWERED, _GONE, _NOT_DONE, _NOT_SENT, _UNCERTAIN, Terminal, _Stop,
                                           read_now, unseen)
 from agent_inbox.logrule import log_event
 from agent_inbox.readers import pinative
 from agent_inbox.readers.catalog import Session
 from agent_inbox.readers.pinative import GoalAsked
+from agent_inbox.receipts import GATEWAY_DEVICE
 from agent_inbox.shape.goaldraft import shape_goal_draft
 from agent_inbox.shape.piask import native_id
+from agent_inbox.store import get_item
 
 ARROWS_MOST = 6  # the arrows of one answer at the most (the coordinator's ruling of 2026-12-04)
 # What the record says came of each row, where it is that row's own outcome, and the receipt's code for it
@@ -104,13 +107,14 @@ def _read(lines: list[str], asked: GoalAsked) -> str:
 def _shown(ctx: Context, item: dict, session: Session, asked: GoalAsked, box: goalbox.Box, row: int) -> bool:
     """Whether the draft `asked`, with what `box` says of the auditor, is the question that `item` shows, with
     the row `row` among its options: its ask, its context and its options' labels are what its shaper makes of
-    the draft now, and a tap answers it."""
-    def shaped(auditor: bool | None) -> dict:
-        return shape_goal_draft(session, dataclasses.replace(asked, auditor=auditor),
-                                positron_hosts=ctx.cfg.positron_hosts, first_seen=ctx.clock.now())
-    fresh = shaped(box.auditor)
-    if row == goalbox.CONFIRM and box.auditor and item["context"] != fresh["context"]:
-        fresh = shaped(False)  # shown as off, and on by now: Confirm turns it on in any case
+    the draft now, and a tap answers it. For Confirm, which turns the auditor on in any case, the item may also have
+    been made with no line of it seen, where the dialog draws one now, or with it off, where it is on now."""
+    says = [box.auditor]
+    if row == goalbox.CONFIRM and box.auditor is not None:
+        says += [None, False]
+    ways = [shape_goal_draft(session, dataclasses.replace(asked, auditor=one),
+                             positron_hosts=ctx.cfg.positron_hosts, first_seen=ctx.clock.now()) for one in says]
+    fresh = next((one for one in ways if one["context"] == item["context"]), ways[0])
     labels = [(one["key"], one["label"]) for one in item["options"] or ()]
     return (fresh["marks"]["needs_pane"] is None and 1 <= row <= len(goalbox.LABELS)
             and (item["ask"], item["context"]) == (fresh["ask"], fresh["context"])
@@ -137,6 +141,7 @@ async def _arrow(terminal: Terminal, asked: GoalAsked, key: str, was: int) -> in
             whole = False
             continue
         whole, terminal.pointer = True, box.pointer
+        terminal.auditor_off |= box.auditor is False
         if box.pointer != was:
             return box.pointer
     raise _Stop(_NOT_SENT, "arrow_stuck" if whole else "arrow_sent")
@@ -152,14 +157,14 @@ async def _walk(terminal: Terminal, asked: GoalAsked, wanted: int, stood: int) -
         at = await _arrow(terminal, asked, "Down" if at < wanted else "Up", at)
 
 
-async def _auditor_on(terminal: Terminal, asked: GoalAsked, off: bool) -> None:
+async def _auditor_on(terminal: Terminal, asked: GoalAsked) -> None:
     """With the pointer on Confirm (the module's step 3): turn the auditor on where the last look's line says
     disabled, its key once, and see the same dialog with the pointer where it was and the line saying enabled,
     within `native.LOOKS_MOST` looks `native.SETTLE_S` apart; or stop `not_sent`, `auditor_off`. So too, with no
-    key, where the line said disabled before the arrows, `off`, and is not drawn any more. A dialog that never drew
-    it goes on."""
+    key, where the line said disabled at any look before (`Terminal.auditor_off`) and is not drawn any more. A dialog
+    that never drew it goes on."""
     box = _whole(terminal.last, asked)
-    if box.auditor is None and off:
+    if box.auditor is None and terminal.auditor_off:
         raise _Stop(_NOT_SENT, "auditor_off")
     if box.auditor is not False:
         return
@@ -215,12 +220,14 @@ async def send_choice(ctx: Context, item: dict, answer: dict, session: Session, 
             if not native._unsettled(ctx.db, item_id, answer):
                 log_event("native.settled_elsewhere", target=item_id, answer=answer["answer_id"])
                 return native._kept(ctx.db, answer["device_id"], answer["answer_id"])
+            if answer["device_id"] == GATEWAY_DEVICE and not ownsubmit.approving(ctx.db, get_item(ctx.db, item_id)):
+                raise _Stop(_NOT_SENT, "unbegun")  # the setting turned off, or the session flagged, while it waited
             if not native._calling(ctx, item_id, answer):
                 raise _Stop(_NOT_SENT, "unbegun")
-            called, stood = True, box.pointer
+            called, stood, terminal.auditor_off = True, box.pointer, box.auditor is False
             await _walk(terminal, asked, wanted, stood)
             if wanted == goalbox.CONFIRM:
-                await _auditor_on(terminal, asked, box.auditor is False)
+                await _auditor_on(terminal, asked)
             # The screen cannot tell this call's dialog from the same draft proposed again: the record can.
             try:
                 await _gate(ctx, item, session, destination)

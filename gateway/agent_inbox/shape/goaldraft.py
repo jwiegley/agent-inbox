@@ -23,8 +23,8 @@ run, its id made of the call's, its session's own Chat. What is its own:
 
 **Auto-approve** takes it by its first row, Confirm (`confirms`; C8.22, John's J254; CC-260), and its executor turns
 the auditor on before the row. Not where the item says AUDITOR_UNSEEN, since an auditor that is not seen cannot be seen
-turned on; nor TASKS_MISSING; nor where the draft's own words hold those that end its result's summary, after which
-what came of it could not be read.
+turned on; nor TASKS_MISSING; nor RESULT_UNREAD, which the item says where any words of the call, shown or not, could
+pass for those that end its result's summary (`GoalAsked.plain`).
 
 The rule that the floor records is also how the item is known for a goal draft's wherever it is stored
 (`is_goal`): no other shaper writes it, and no word of a session can.
@@ -34,7 +34,7 @@ session is (C1.6).
 """
 from agent_inbox.executors.goalbox import CONFIRM, HEADERS, LABELS, kind_of
 from agent_inbox.readers.catalog import Session
-from agent_inbox.readers.pinative import SUMMARY_END, GoalAsked
+from agent_inbox.readers.pinative import GoalAsked
 from agent_inbox.shape.piask import no_terminal, served, shape_native
 
 GOAL_RULE = "goal-draft"  # C1.2's rule of the risk that stands on this item's own floor
@@ -44,6 +44,7 @@ AUDITOR_ON, AUDITOR_OFF = "Auditor on", "Auditor off"
 AUDITOR_UNSEEN = "Auditor off as the draft began; the dialog does not show it"  # its line did not fit the pane (CC-260)
 TASKS = "**Tasks**"
 TASKS_MISSING = "**Some of its tasks are not shown here**"
+RESULT_UNREAD = "**What comes of it cannot be read here: its words read like the end of pi-goal-x's result**"
 
 
 def is_goal(item: dict) -> bool:
@@ -60,7 +61,7 @@ def confirms(item: dict) -> str | None:
     if [(one["key"], one["label"], one["enabled"]) for one in item["options"] or ()] != rows:
         return None
     words = item["context"] or ""
-    return None if any(one in words for one in (AUDITOR_UNSEEN, TASKS_MISSING, SUMMARY_END)) else str(CONFIRM)
+    return None if any(one in words for one in (AUDITOR_UNSEEN, TASKS_MISSING, RESULT_UNREAD)) else str(CONFIRM)
 
 
 def _context(asked: GoalAsked) -> str | None:
@@ -80,7 +81,7 @@ def _context(asked: GoalAsked) -> str | None:
         facts.append(AUDITOR_UNSEEN)
     parts = [f"**{CHANGES_GOAL}**" if tweak else None, served(asked.objective),
              *((TASKS, listed) if listed else ()), None if asked.whole else TASKS_MISSING,
-             "\n".join(f"- {fact}" for fact in facts)]
+             None if asked.plain else RESULT_UNREAD, "\n".join(f"- {fact}" for fact in facts)]
     return "\n\n".join(part for part in parts if part) or None
 
 

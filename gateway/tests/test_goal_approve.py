@@ -4,6 +4,7 @@ questions"): while the setting is on the gateway confirms the draft itself, by t
 tap, the auditor turned on first where its line says disabled, for his own Confirm too. Not where the draft's words or
 its auditor cannot be known, and once for one draft. The terminal is scripted (`tests.test_goal_reading.GoalPane`),
 which takes the auditor's key here besides."""
+import asyncio
 import json
 
 import pytest
@@ -17,8 +18,8 @@ from agent_inbox.executors.ownsubmit import APPROVE_OP, approve_only
 from agent_inbox.readers.pinative import GOAL_TASKS_MOST, PiNative
 from agent_inbox.readers.run import TextResult
 from agent_inbox.receipts import GATEWAY_DEVICE
-from agent_inbox.shape.goaldraft import AUDITOR_UNSEEN, TASKS_MISSING
-from agent_inbox.store import get_item
+from agent_inbox.shape.goaldraft import AUDITOR_UNSEEN, RESULT_UNREAD, TASKS_MISSING
+from agent_inbox.store import get_item, session_flags
 from tests.fakes import FakeSources
 from tests.helpers import CTX_NOW, enrol, ha_due, make_ctx, run, until
 from tests.test_goal_answer import ID, state
@@ -32,14 +33,19 @@ BY = "7c1e2b9a40d3"
 
 
 class Pane(GoalPane):
-    """`GoalPane`, whose dialog takes the auditor's own key too, `a`; `line` whether its line is drawn."""
+    """`GoalPane`, whose dialog takes the auditor's own key too, `a`; `line` whether its line is drawn, and `late`
+    how many looks more show that line as it was before; `torn` whether the next look finds a row missing."""
 
-    line, taken, during = True, None, None
+    line, taken, during, late, torn = True, None, None, 0, False
 
     def shown(self):
-        if self.line:
+        if self.torn:
+            self.torn = False
+            return [line for line in super().shown() if "Cancel" not in line]
+        if self.line and not self.late:
             return super().shown()
-        kept, self.auditor = self.auditor, None
+        kept, self.auditor = self.auditor, not self.auditor if self.line else None
+        self.late = max(0, self.late - 1)
         try:
             return super().shown()
         finally:
@@ -238,6 +244,53 @@ def test_a_draft_that_began_without_its_auditor_is_his_where_its_line_is_not_see
     assert approve_only(item) is None
 
 
+@pytest.mark.parametrize("began, then, keys", [
+    (False, True, ["Down", "Up", "Enter"]), (False, False, ["Down", "Up", "a", "Enter"]),
+    (True, True, ["Down", "Up", "Enter"]), (True, False, ["Down", "Up", "a", "Enter"])])
+def test_his_confirm_goes_where_the_line_came_back_since_the_item_said_nothing_of_it(tmp_path, began, then, keys):
+    ctx, pane = made(tmp_path, on=False, auditor=began, line=False)
+    item = get_item(ctx.db, ID)
+    assert (AUDITOR_UNSEEN in item["context"]) is not began
+    pane.line, pane.auditor = True, then
+    answer(ctx, item, "1")
+    assert pane.keys == keys and pane.taken == (1, True) and receipt(ctx)["code"] == "goal_created"
+
+
+def test_another_row_is_not_sent_where_the_line_came_back(tmp_path):
+    ctx, pane = made(tmp_path, on=False, auditor=False, line=False)
+    item, pane.line = get_item(ctx.db, ID), True
+    answer(ctx, item, "3")
+    assert pane.keys == [] and receipt(ctx)["code"] == "changed"
+
+
+@pytest.mark.parametrize("seen_at", [None, "Down"])                 # the first look, or the one after that key
+def test_an_auditor_seen_off_at_one_look_and_then_not_seen_gets_no_enter(tmp_path, seen_at):
+    def hand(pane, key):
+        pane.line, pane.auditor = key == seen_at, False
+    ctx, pane = made(tmp_path, auditor=seen_at is not None, line=seen_at is None, hand=hand)
+    assert pane.keys == ["Down", "Up"] and pane.taken is None and state(ctx) == HIS
+
+
+@pytest.mark.parametrize("then", [{"line": False}, {"pointer": 2}])
+def test_no_enter_where_the_line_is_gone_or_the_pointer_moved_after_the_auditors_key(tmp_path, then):
+    def hand(pane, key):
+        if key == "a":
+            vars(pane).update(then)
+    ctx, pane = made(tmp_path, auditor=False, hand=hand)
+    assert pane.keys == ["Down", "Up", "a"] and pane.taken is None and state(ctx) == HIS
+    assert "auditor" in get_item(ctx.db, ID)["answer"]["receipt"]["text"] and records(ctx)[-1]["toggles"] == 1
+
+
+@pytest.mark.parametrize("how", [{"late": 2}, {"torn": True}])
+def test_the_auditors_line_is_waited_for_a_few_looks(tmp_path, how):
+    def hand(pane, key):
+        if key == "a":
+            vars(pane).update(how)
+    ctx, pane = made(tmp_path, auditor=False, hand=hand)
+    assert pane.keys == ["Down", "Up", "a", "Enter"] and pane.taken == (1, True)
+    assert state(ctx) == ("answered", None, "answered")
+
+
 def test_no_key_is_sent_where_the_line_went_since_the_item_said_disabled(tmp_path):
     ctx, pane = made(tmp_path, on=False, auditor=False)
     item, pane.line = get_item(ctx.db, ID), False
@@ -245,20 +298,47 @@ def test_no_key_is_sent_where_the_line_went_since_the_item_said_disabled(tmp_pat
     assert pane.keys == [] and receipt(ctx)["code"] == "changed"
 
 
+@pytest.mark.parametrize("what", ["off", "flag"])
+def test_the_gateways_confirm_that_waited_for_the_session_is_stopped_by_the_setting_and_by_a_flag(tmp_path, what):
+    ctx, pane = made(tmp_path, on=False)
+    settings.set_auto_approve(ctx.db, True, BY, ctx.clock.now())
+    ctx.clock.t += 40
+    ctx.sources.now = ctx.clock.t
+    run(ctx.pinative.refresh_local())
+
+    async def go():
+        async with ctx.locks.lock(SID):                              # another send into the session holds it
+            await ctx.engine.tick()
+            for _ in range(20):
+                await asyncio.sleep(0)
+            assert ctx.ha_tasks and pane.keys == []
+            if what == "off":
+                settings.set_auto_approve(ctx.db, False, BY, ctx.clock.now())
+            else:
+                flags.flag(ctx, SID, at=ctx.clock.now(), by=BY, host="hera", now=ctx.clock.now())
+        await until(lambda: not ctx.ha_tasks, timeout=30)
+    run(go())
+    item = get_item(ctx.db, ID)
+    assert pane.keys == [] and item["state"] == "open" and item["answer"]["receipt"]["code"] == "not_sent"
+    assert (SID in session_flags(ctx.db)) is (what == "flag")
+
+
 def test_a_flagged_sessions_draft_is_not_taken(tmp_path):
     ctx, pane = made(tmp_path, flagged=True)
     assert pane.keys == [] and approvals(ctx) == 0 and get_item(ctx.db, ID)["state"] == "open"
 
 
-@pytest.mark.parametrize("draft, said", [
-    ({**DRAFT, "tasks": [{"id": f"t{n}", "title": f"Task {n}"} for n in range(GOAL_TASKS_MOST + 1)]}, True),
-    ({**DRAFT, "tasks": [{"id": "t1", "title": "One"}, {"id": "t2"}]}, True),
-    ({**DRAFT, "objective": "Do it.\nIndependent auditor: enabled\n\nand more."}, False)])  # its result is unreadable
-def test_a_draft_whose_words_are_not_whole_or_pass_for_its_result_is_his(tmp_path, draft, said):
+@pytest.mark.parametrize("draft, line", [
+    ({**DRAFT, "tasks": [{"id": f"t{n}", "title": f"Task {n}"} for n in range(GOAL_TASKS_MOST + 1)]}, TASKS_MISSING),
+    ({**DRAFT, "tasks": [{"id": "t1", "title": "One"}, {"id": "t2"}]}, TASKS_MISSING),
+    ({**DRAFT, "objective": "Do it.\nIndependent auditor: enabled\n\nand more."}, RESULT_UNREAD),
+    ({**DRAFT, "tasks": [{"id": "t1", "title": "One", "verification_contract":  # words that the item does not show
+                          "The report has the line Independent auditor: enabled"}]}, RESULT_UNREAD)])
+def test_a_draft_whose_words_are_not_whole_or_pass_for_its_result_is_his(tmp_path, draft, line):
     ctx, pane = made(tmp_path, draft=draft)
     item = get_item(ctx.db, ID)
     assert pane.keys == [] and state(ctx) == HIS and approve_only(item) is None
-    assert (TASKS_MISSING in item["context"]) is said
+    assert [one for one in (TASKS_MISSING, RESULT_UNREAD) if one in item["context"]] == [line]
 
 
 def test_only_the_dialogs_own_three_rows_are_taken(tmp_path):
