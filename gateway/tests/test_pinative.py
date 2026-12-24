@@ -1134,3 +1134,21 @@ def test_the_reading_says_whether_the_newest_turn_has_ended():
     assert judged(header(), user(), assistant(stop="stop")).rests
     assert not judged(header(), user(), assistant()).rests                 # a call at work
     assert not judged(header(), assistant(stop="stop"), user()).rests
+
+
+
+def test_the_reading_says_when_the_newest_turn_began():
+    from agent_inbox.readers import goalstate
+    # CC-261: a prompt of the user's, the result of an `ask_user` call, the goal's continuation; another tool's result
+    # is none; and a turn broken off is over
+    from agent_inbox.clock import zoned_seconds
+    later, last = "2026-11-30T02:11:00.000Z", "2026-11-30T02:12:00.000Z"
+    assert judged(header(), user()).begun_at == zoned_seconds(AT)
+    assert judged(header(), user(), entry(result()["message"], later)).begun_at == zoned_seconds(later)
+    bash = entry({"role": "toolResult", "toolCallId": "c", "toolName": "bash", "content": []}, last)
+    assert judged(header(), user(), bash).begun_at == zoned_seconds(AT)
+    event = {"type": "custom_message", "id": "e1", "parentId": None, "customType": goalstate.EVENT, "timestamp": last,
+             "content": "go on", "display": False}
+    assert judged(header(), user(), event).begun_at == zoned_seconds(last)
+    assert judged(header(), user(), entry({"role": "assistant", "content": [{"type": "text", "text": "Hal"}],
+                                           "stopReason": "aborted"}, later)).rests

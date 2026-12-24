@@ -257,17 +257,28 @@ def roots_of(cfg: "Config") -> tuple[Path, ...]:
 
 # The reading of a transcript's lines.
 
+INTERRUPTED = "[Request interrupted"  # the line that Claude Code writes as the user's when he breaks a turn off
+
+
 def judge(lines: list[bytes] | list[str], *, whole: bool) -> Reading:
     """`_judge`'s reading of a transcript's lines, with what a flag asks of them (J275, CC-261), read from the newest
-    line back: the time of the agent's newest message (`Reading.agent_at`), an assistant's line of no sidechain that
-    says something, a text or a call, and is no notice of an API error, the newest such line that has a time, where
-    the walk stops; and whether the newest turn has ended (`Reading.rests`): the newest assistant's line of no
-    sidechain ended it by itself, `end_turn`, and no prompt of the user's came after it (a local command's line, a
-    note of the program's or a tool's result is none). A local command of his writes no assistant's line."""
-    agent_at, rests, prompted = None, None, False
+    line back until all three are known:
+
+    - the time of the agent's newest message (`Reading.agent_at`): an assistant's line of no sidechain that says
+      something, a text or a call, and is no notice of an API error, the newest such line that has a time;
+    - whether the newest turn is over (`Reading.rests`): the newest assistant's line ended it by itself, `end_turn`,
+      or he broke it off (`[Request interrupted by user]`), and no prompt of the user's came after;
+    - the time of the newest line that begins a turn (`Reading.begun_at`): a prompt of the user's, whoever typed it,
+      or the result of an `AskUserQuestion` call (its `toolUseResult` holds the answers); a local command's line, a
+      note of the program's, another tool's result and the line of a turn broken off are none.
+
+    A local command of his writes no assistant's line."""
+    agent_at, rests, begun_at, after = None, None, None, "none"  # after: what stands after the newest assistant line
     for line in reversed(lines):
+        if agent_at is not None and rests is not None and begun_at is not None:
+            break
         raw = line if isinstance(line, bytes) else line.encode()
-        if b'"assistant"' not in raw and (rests is not None or b'"user"' not in raw):
+        if b'"assistant"' not in raw and b'"user"' not in raw:
             continue
         entry = _entry_of(line, LINE_MOST)
         message = None if entry is None else entry.get("message")
@@ -275,21 +286,39 @@ def judge(lines: list[bytes] | list[str], *, whole: bool) -> Reading:
             continue
         content = message.get("content")
         if entry.get("type") == "user":
-            prompted = prompted or (rests is None and not _programs(entry, content) and not (
-                isinstance(content, list) and any(isinstance(block, dict) and block.get("type") == "tool_result"
-                                                  for block in content)))
+            kind = _user_kind(entry, content)
+            if kind in ("prompt", "answer") and begun_at is None:
+                begun_at = zoned_seconds(entry.get("timestamp"))
+            if rests is None and after == "none" and kind in ("prompt", "broken"):
+                after = kind
             continue
         if entry.get("type") != "assistant" or entry.get("isApiErrorMessage") is True:
             continue
         if rests is None:
-            rests = message.get("stop_reason") == "end_turn" and not prompted
-        if isinstance(content, list) and any(isinstance(block, dict) and (
+            rests = after == "broken" or (after == "none" and message.get("stop_reason") == "end_turn")
+        if agent_at is None and isinstance(content, list) and any(isinstance(block, dict) and (
                 block.get("type") == "tool_use" or (block.get("type") == "text" and str(block.get("text") or "").strip()))
                 for block in content):
             agent_at = zoned_seconds(entry.get("timestamp"))
-            if agent_at is not None:
-                break
-    return dataclasses.replace(_judge(lines, whole=whole), agent_at=agent_at, rests=bool(rests))
+    return dataclasses.replace(_judge(lines, whole=whole), agent_at=agent_at, rests=bool(rests), begun_at=begun_at)
+
+
+def _user_kind(entry: dict, content: object) -> str | None:
+    """What a `user` line is to a flag: `prompt`, a line of the user's that begins a turn; `answer`, the result of
+    an `AskUserQuestion` call; `broken`, the line of a turn he broke off; None for the program's own, a local
+    command's and another tool's result."""
+    if isinstance(content, list) and any(isinstance(block, dict) and block.get("type") == "tool_result"
+                                         for block in content):
+        result = entry.get("toolUseResult")
+        return "answer" if isinstance(result, dict) and "answers" in result else None
+    if _programs(entry, content):
+        return None
+    text = content if isinstance(content, str) else next(
+        (block.get("text") for block in content if isinstance(block, dict) and block.get("type") == "text"), None) \
+        if isinstance(content, list) else None
+    if not isinstance(text, str):
+        return None
+    return "broken" if text.lstrip().startswith(INTERRUPTED) else "prompt"
 
 
 def _judge(lines: list[bytes] | list[str], *, whole: bool) -> Reading:
