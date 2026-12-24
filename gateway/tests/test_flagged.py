@@ -591,6 +591,36 @@ def test_a_goal_that_he_resumed_there_clears_it_and_one_that_went_on_by_the_gate
     assert ARES in session_flags(ctx.db)
 
 
+@pytest.mark.parametrize("text, written, state, into, asked, clears", [
+    ("Go on with the page.", "Go on with the page.", "sent", 0, False, False),   # still in Pi's queue by its row
+    ("Go on with the page.", "Go on with the page.", "replied", 3000, True, False),    # taken, and its row knows it
+    ("Go on with the page. #high", "Go on with the page.", "sent", 0, False, False),   # as Pi's extensions leave it
+    ("Go on with the page.", "Go on with the page.", "replied", 1000, True, True),     # the same words long after: his
+    ("Go on with the page.", "Go on with the page.", "held", 0, False, True),    # given back, and entered there by him
+    ("Go on with the page.", "Go on with the page.", "sent", None, False, True)])      # one that went to it at rest
+def test_a_word_of_the_app_that_pi_queued_before_the_flag_and_takes_an_hour_later_does_not_clear_it(
+        tmp_path, text, written, state, into, asked, clears):
+    """CC-235: his words into a session's work wait for the end of its step, however long that is."""
+    from tests.test_pinative import entry
+    from tests.test_warden_dialog import Reader
+    reader = Reader(tmp_path, held=[])
+    ctx, sent_at = reader.ctx, reader.ctx.clock.now()
+    reader.round()
+    kept = {"state": {"after": "m", **({} if into is None else {"into": sent_at + into}), "reply": {"asked": asked}}}
+    with txn(ctx.db):
+        ctx.db.execute("INSERT INTO conductor_sends (send_id, session_id, chat_id, op, prompt, state, created_at, baseline) "
+                       "VALUES ('s1', ?, ?, 'message', ?, ?, ?, ?)", (
+                           reader.session.id, f"chat:{reader.session.id}", text, state, sent_at, json.dumps(kept)))
+    ctx.clock.t += 60
+    flags.flag(ctx, reader.session.id, at=ctx.clock.now(), by="7c1e2b9a40d3", host="hera", now=ctx.clock.now())
+    ctx.clock.t += 2940
+    reader.pane.entries.append({**entry({"role": "user", "content": written}), "timestamp": ts(ctx.clock.now())})
+    reader.pane.save()
+    reader.round()
+    judged(ctx)
+    assert (reader.session.id not in session_flags(ctx.db)) is clears
+
+
 def test_a_flag_outlives_a_restart_and_a_message_typed_meanwhile_still_clears_it(tmp_path):
     from agent_inbox.engine import Engine
     from agent_inbox.readers.pinative import PiNative

@@ -41,6 +41,7 @@ own hand.
 """
 import asyncio
 import json
+import math
 import re
 from collections.abc import Callable
 
@@ -58,6 +59,7 @@ _NOTHING = ("cancelled", "dropped", "refused", "undelivered", "held_unsent", "se
 _ON_ITS_WAY = ("in_hold", "held", "sending", "retrying")
 _GOING = ("active",)  # D: a goal going on
 _STOPPED = ("paused", "blocked", "budget_limited")  # D: a goal seen stopped, at the press or since
+LATE_REPLY_S = 86400.0  # B: no send older than this at the press is looked at
 SENT_WITHIN_S = 600.0  # B: a line written up to this long after the gateway typed its text there is its own
 # B: the heads of what a program types into a session (agent-deck's own, agent-mail's ring, a teammate's)
 _HEADS = ("[agent-deck from:", "[agent-deck msg]", "[INBOX", "[HEARTBEAT]", "[ORDER ",
@@ -306,9 +308,7 @@ async def _typed(ctx: Context, session, entry: dict) -> None:
             chunk = None if end is None else await forward.read(ctx, session, {"file": end.file, "at": 0})
         if chunk is None:
             return
-        sent = [(row["created_at"], row["prompt"]) for row in ctx.db.execute(
-            "SELECT created_at, prompt FROM conductor_sends WHERE session_id = ? AND created_at >= ? "
-            "ORDER BY created_at", (session_id, entry["at"] - SENT_WITHIN_S))]
+        sent = _sent(ctx.db, session_id, entry["at"])
         pi = session.tool == "pi"
         loops, ours = (_loops(session_id, chunk.lines), _ours(ctx.db, session_id)) if pi else ((), ())
         his = [line for line in chunk.lines
@@ -327,7 +327,25 @@ async def _typed(ctx: Context, session, entry: dict) -> None:
         log_event("flags.read_failed", session=session_id, error=type(error).__name__.lower())
 
 
-def his_prompt(tool: str | None, line: object, at: float, sent: list[tuple[float, str]], loops: tuple = (), *,
+def _sent(db, session_id: str, at: float) -> list[tuple]:
+    """The gateway's sends that a line written after `at` may be of, each `(time, text)`; and of his words that went
+    into a Pi session's work, which Pi writes once it takes them, hours later maybe (CC-235), the time too until which
+    they may be written: any while Pi has them queued, else SENT_WITHIN_S after they were taken."""
+    from agent_inbox.executors import conductor
+    out = []
+    for row in db.execute("SELECT created_at, prompt, state, baseline FROM conductor_sends WHERE session_id = ? AND "
+                          "created_at >= ? ORDER BY created_at", (session_id, at - LATE_REPLY_S)):
+        state = conductor._state_of(row)
+        if conductor._INTO in state and row["state"] != "held":
+            waits = row["state"] == "sent" and conductor._waits(state)
+            out.append((row["created_at"], row["prompt"],
+                        math.inf if waits else state[conductor._INTO] + SENT_WITHIN_S))
+        elif row["created_at"] >= at - SENT_WITHIN_S:
+            out.append((row["created_at"], row["prompt"]))
+    return out
+
+
+def his_prompt(tool: str | None, line: object, at: float, sent: list[tuple], loops: tuple = (), *,
                timed: bool = False, ours: object = ()) -> bool:
     """Whether `line`, one of a session's record, is an act of his after `at` (B): a question of pi-ask-user's that
     he answered in its dialog (`_answered_in_its_pane`), and not one of `ours`; or a prompt of his, by the tool's own word of whose a line
@@ -483,17 +501,19 @@ def _when(entry: dict) -> float | None:
     return zoned_seconds(entry.get("timestamp"))
 
 
-def _his_words(text: str, sent: list[tuple[float, str]], when: float | None) -> bool:
+def _his_words(text: str, sent: list[tuple], when: float | None) -> bool:
     """Whether `text`, of a line of the time `when`, is his, by its words: a leading `<pasted_content>` taken off,
     none of the heads of what a program types (_HEADS), no turn of pi-loop's with its own words (_LOOP, wherever
     they stand), and not a text that the gateway typed there near that time (`sent`: from 5 s before its send to
-    SENT_WITHIN_S after, each taken once). An empty text is none."""
+    SENT_WITHIN_S after, or to the time that it gives, each taken once), as a Pi session writes it at the least
+    (`conductor.same_words`). An empty text is none."""
+    from agent_inbox.executors.conductor import same_words
     words = _PASTED.sub("", text).strip()
     if not words or words.startswith(_HEADS) or _LOOP in words:
         return False
-    for number, (given, one) in enumerate(sent):
-        near = when is None or given - 5 <= when <= given + SENT_WITHIN_S
-        if near and one.strip() and words.startswith(one.strip()):
+    for number, (given, one, *until) in enumerate(sent):
+        near = when is None or given - 5 <= when <= (until[0] if until else given + SENT_WITHIN_S)
+        if near and one.strip() and (words.startswith(one.strip()) or same_words(words, one, "pi")):
             del sent[number]
             return False
     return True
