@@ -647,7 +647,10 @@ test("aFlaggedSessionRaisesNothingWhileAnotherDoesAndIsNewsAgainOnceItsFlagGoes"
     await expect(rowOf(page, under)).toBeVisible({ timeout: ROW_WAIT_MS });
     await expect(chatRow(page, PROSE)).toBeVisible();
     await page.waitForTimeout(2_000);
-    expect((await notes.cards(page)).map((card) => card.title), "and nothing more is").toEqual([FIXED_TITLE, PROSE]);
+    // The spy lists the oldest first, where a second raise of the Positron card would move it to the end; Firefox lists by a number of its own
+    // (support/notifyHere.ts, `cards`), so there the two are compared in the order of their titles.
+    const titles = (await notes.cards(page)).map((card) => card.title);
+    expect(browserName === "firefox" ? titles.sort() : titles, "and nothing more is").toEqual([FIXED_TITLE, PROSE]);
 
     // He is back, and answers both: neither notification stands.
     await lookAway(page, false);

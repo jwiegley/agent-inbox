@@ -30,7 +30,8 @@ export interface RaisedCard { title: string; body: string; tag: string; data: un
 
 // What a test reads of a context's notifications, and says of its permission.
 export interface Notifications {
-  // The notifications that stand now, oldest first.
+  // The notifications that stand now: the spy's oldest first; Firefox's own in no order of their raising, since it keys each by a hash of
+  // the profile, the origin and the tag, a number, and lists them by it: the same two may stand the other way round in another run.
   cards(page: Page): Promise<RaisedCard[]>;
   // How often a page asked for the permission; null where the browser's own prompt is not the test's to count.
   prompts(): number | null;
