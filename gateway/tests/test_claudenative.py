@@ -1088,4 +1088,15 @@ def test_the_agents_newest_message_is_found_from_the_end_with_no_second_parse_of
     walked = len(parsed)
     parsed.clear()
     claudenative._judge(many, whole=True)
-    assert reading.agent_at == zoned_seconds(AT) and walked - len(parsed) == 1
+    assert reading.agent_at == zoned_seconds(AT) and walked - len(parsed) == 2   # the prompt after it, and it
+
+
+def test_the_reading_says_whether_the_newest_turn_has_ended():
+    # CC-261: a session whose turn has ended is at rest for a flag whatever its listing says (`flags._at_work`)
+    assert judged(asst(text("Done."), stop="end_turn")).rests
+    assert not judged(asst(text("Working."))).rests                       # no end of its own yet
+    assert not judged(asst(text("Done."), stop="end_turn"), prompt()).rests   # he wrote after it: a turn runs
+    assert judged(asst(text("Done."), stop="end_turn"), prompt("<local-command-stdout>x</local-command-stdout>")).rests
+    assert judged(asst(text("Done."), stop="end_turn"),
+                  asst(text("A teammate's."), mid="msg_2", sidechain=True)).rests
+    assert not judged(asst(text("Done."), stop="end_turn"), asst(tool(), mid="msg_2")).rests

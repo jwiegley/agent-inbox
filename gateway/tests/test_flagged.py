@@ -543,19 +543,20 @@ def test_nothing_of_the_session_notifies_while_the_flags_undo_waits(tmp_path):
 class Said:
     """The reader's readings, each session's newest message of the agent's at `agent_at`."""
 
-    def __init__(self, **agent_at):
-        self.at = agent_at
+    def __init__(self, state="none", rests=False, **agent_at):
+        self.at, self.state, self.rests = agent_at, state, rests
 
     def readings(self):
         from agent_inbox.readers.pinative import NONE
         import dataclasses
-        return {ARES: (dataclasses.replace(NONE, agent_at=self.at.get("ares")), CTX_NOW)}
+        return {ARES: (dataclasses.replace(NONE, state=self.state, agent_at=self.at.get("ares"), rests=self.rests),
+                       CTX_NOW)}
 
 
-def listed_as(ctx, status, tool="claude"):
+def listed_as(ctx, status, tool="claude", **more):
     """The context's listing of ARES with `status` and `tool`, as the catalog and the clearing step see it."""
     import dataclasses
-    session = dataclasses.replace(ctx.catalog.session(ARES), status=status, tool=tool)
+    session = dataclasses.replace(ctx.catalog.session(ARES), status=status, tool=tool, **more)
     ctx.catalog.session = lambda one, real=ctx.catalog.session: session if one == ARES else real(one)
     return {ARES: session}
 
@@ -695,3 +696,88 @@ def test_a_session_of_a_read_tool_whose_record_the_reader_holds_no_reading_of_cl
     assert ARES in session_flags(ctx.db)
     judged(ctx, listed_as(ctx, "running"))
     assert ARES not in session_flags(ctx.db) and cleared_by(ctx) == ["output"]
+
+
+# After the review of 5760eb0a: "at work" is the gateway's own Busy (`shape.fleet.busy`) or `starting`, and a session
+# whose reading waits on him (`pending`) or whose record's newest turn has ended (`rests`) is at rest whatever the
+# listing says.
+
+DOORBELL = {"substate": "background-work", "substate_detail": "bash Ring the mail doorbell", "background": None}
+
+
+def test_a_session_at_its_prompt_with_a_background_shell_is_at_rest_and_its_flag_clears_by_output(tmp_path):
+    from agent_inbox.shape.fleet import busy
+    ctx, _ = ha_ctx(tmp_path)
+    ctx.fleet = None
+    sessions = listed_as(ctx, "running", **DOORBELL)
+    assert not busy(sessions[ARES])
+    ctx.pinative = Said(ares=CTX_NOW - 30)
+    flag(ctx)
+    assert session_flags(ctx.db)[ARES]["from"] == CTX_NOW
+    ctx.clock.t += 3600
+    ctx.pinative = Said(ares=ctx.clock.now() - 5)
+    judged(ctx, sessions)
+    assert ARES not in session_flags(ctx.db) and cleared_by(ctx) == ["output"]
+
+
+def test_a_reading_that_waits_on_him_or_a_turn_that_has_ended_is_rest_whatever_the_listing_says(tmp_path):
+    # a remote's listing up to 60 s old says `running` at the press, and a background agent keeps a session Busy
+    for reading in (Said(state="pending", ares=CTX_NOW - 10), Said(rests=True, ares=CTX_NOW - 10)):
+        ctx, _ = ha_ctx(tmp_path / str(id(reading)))
+        ctx.fleet = None
+        stale = listed_as(ctx, "running", substate="running")
+        ctx.pinative = reading
+        flag(ctx)
+        assert session_flags(ctx.db)[ARES]["from"] == CTX_NOW
+        ctx.clock.t += 70
+        ctx.pinative = Said(state="pending", ares=ctx.clock.now() - 30)    # it asked again after his answer
+        judged(ctx, stale)
+        assert ARES not in session_flags(ctx.db) and cleared_by(ctx) == ["output"]
+    ctx, _ = ha_ctx(tmp_path / "running")
+    ctx.fleet = None
+    ctx.pinative = Said(ares=CTX_NOW - 10)                                 # neither: at work
+    listed_as(ctx, "running", substate="running")
+    flag(ctx)
+    assert session_flags(ctx.db)[ARES]["from"] is None
+
+
+def test_one_listing_of_rest_in_the_middle_of_a_running_turn_sets_no_from(tmp_path):
+    ctx, _ = ha_ctx(tmp_path)
+    ctx.fleet = None
+    ctx.pinative = Said(ares=CTX_NOW - 5)
+    listed_as(ctx, "running", substate="running")
+    flag(ctx)
+    ctx.clock.t += 5
+    judged(ctx, listed_as(ctx, "waiting", substate="running"))            # its substate says the turn runs
+    assert session_flags(ctx.db)[ARES]["from"] is None
+    ctx.pinative = Said(ares=ctx.clock.now() - 1)
+    judged(ctx, listed_as(ctx, "running", substate="running"))
+    assert ARES in session_flags(ctx.db)
+
+
+def test_a_claude_transcript_that_cannot_be_read_is_judged_by_the_listing(tmp_path):
+    ctx, _ = ha_ctx(tmp_path)
+    ctx.fleet = None
+    ctx.pinative = Said(state="unknown")
+    listed_as(ctx, "waiting", substate="idle")
+    flag(ctx)
+    ctx.clock.t += 60
+    judged(ctx, listed_as(ctx, "waiting", substate="idle"))
+    assert ARES in session_flags(ctx.db)
+    judged(ctx, listed_as(ctx, "running", substate="running"))
+    assert ARES not in session_flags(ctx.db) and cleared_by(ctx) == ["output"]
+
+
+def test_a_message_of_his_to_another_session_clears_no_flag(tmp_path):
+    ctx, _ = ha_ctx(tmp_path)
+    ctx.fleet = None
+    sessions = listed_as(ctx, "waiting")
+    ctx.pinative = Said()
+    other = blocking_chat(ctx, asker={"session_id": OTHER, "conductor": None})
+    with txn(ctx.db):
+        ctx.db.execute("UPDATE items SET session_id = ? WHERE id = ?", (OTHER, other["id"]))
+    flag(ctx)
+    ctx.clock.t += 10
+    answered(ctx, other, op="message", state="sent")
+    judged(ctx, sessions)
+    assert ARES in session_flags(ctx.db)

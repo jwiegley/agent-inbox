@@ -258,27 +258,38 @@ def roots_of(cfg: "Config") -> tuple[Path, ...]:
 # The reading of a transcript's lines.
 
 def judge(lines: list[bytes] | list[str], *, whole: bool) -> Reading:
-    """`_judge`'s reading of a transcript's lines, with the time of the agent's newest message among them
-    (`Reading.agent_at`; J275, CC-261): an assistant's line of no sidechain that says something, a text or a call,
-    and is no notice of an API error, the newest such line that has a time: read from the newest line back, it stops
-    at the first. A local command of his writes no assistant's line."""
-    agent_at = None
+    """`_judge`'s reading of a transcript's lines, with what a flag asks of them (J275, CC-261), read from the newest
+    line back: the time of the agent's newest message (`Reading.agent_at`), an assistant's line of no sidechain that
+    says something, a text or a call, and is no notice of an API error, the newest such line that has a time, where
+    the walk stops; and whether the newest turn has ended (`Reading.rests`): the newest assistant's line of no
+    sidechain ended it by itself, `end_turn`, and no prompt of the user's came after it (a local command's line, a
+    note of the program's or a tool's result is none). A local command of his writes no assistant's line."""
+    agent_at, rests, prompted = None, None, False
     for line in reversed(lines):
-        if b'"assistant"' not in (line if isinstance(line, bytes) else line.encode()):
+        raw = line if isinstance(line, bytes) else line.encode()
+        if b'"assistant"' not in raw and (rests is not None or b'"user"' not in raw):
             continue
         entry = _entry_of(line, LINE_MOST)
         message = None if entry is None else entry.get("message")
-        if entry is None or entry.get("type") != "assistant" or entry.get("isSidechain") is True \
-                or entry.get("isApiErrorMessage") is True or not isinstance(message, dict):
+        if entry is None or entry.get("isSidechain") is True or not isinstance(message, dict):
             continue
         content = message.get("content")
+        if entry.get("type") == "user":
+            prompted = prompted or (rests is None and not _programs(entry, content) and not (
+                isinstance(content, list) and any(isinstance(block, dict) and block.get("type") == "tool_result"
+                                                  for block in content)))
+            continue
+        if entry.get("type") != "assistant" or entry.get("isApiErrorMessage") is True:
+            continue
+        if rests is None:
+            rests = message.get("stop_reason") == "end_turn" and not prompted
         if isinstance(content, list) and any(isinstance(block, dict) and (
                 block.get("type") == "tool_use" or (block.get("type") == "text" and str(block.get("text") or "").strip()))
                 for block in content):
             agent_at = zoned_seconds(entry.get("timestamp"))
             if agent_at is not None:
                 break
-    return dataclasses.replace(_judge(lines, whole=whole), agent_at=agent_at)
+    return dataclasses.replace(_judge(lines, whole=whole), agent_at=agent_at, rests=bool(rests))
 
 
 def _judge(lines: list[bytes] | list[str], *, whole: bool) -> Reading:

@@ -46,7 +46,6 @@ CLEARED_OP = "session-flag-cleared"  # the audit's record of a flag that cleared
 # A: the ops of his chat, and the states of one that he took back or that never left its hold
 _HIS_OPS = ("message", "resend")
 _NOT_PAST = ("in_hold", "held", "cancelled", "dropped")
-_AT_WORK = ("running", "starting")  # the listing's word of a session whose turn runs
 _READ = ("pi", "claude")  # the tools whose records the reader reads for the agent's output
 
 
@@ -66,7 +65,7 @@ def flag(ctx: Context, session_id: str, *, at: float, by: str | None, host: str 
     from agent_inbox.executors import goalresume  # which imports the executors that import this module
     db = ctx.db
     session = None if ctx.catalog is None else ctx.catalog.session(session_id)
-    rest = session is not None and session.status not in _AT_WORK
+    rest = session is not None and not _at_work(ctx, session)
     with txn(db):
         flags = session_flags(db)
         flags[session_id] = {"at": at, "by": by, "host": host, "from": now if rest else None}
@@ -120,7 +119,7 @@ def due(ctx: Context, native: dict, sessions: dict, now: float, gone: Callable[[
             continue
         since = entry.get("from")
         if not isinstance(since, (int, float)) or isinstance(since, bool):
-            if session.status not in _AT_WORK:  # the turn that ran as he pressed is over: its words are behind
+            if not _at_work(ctx, session):  # the turn that ran as he pressed is over: its words are behind
                 _kept_from(ctx, session_id, at, now)
             continue
         if _spoke(ctx, session, since):
@@ -139,13 +138,31 @@ def _kept_from(ctx: Context, session_id: str, at: float, now: float) -> None:
 def _spoke(ctx: Context, session, since: float) -> bool:
     """Whether the agent of `session` has said something since `since`: by the newest message of the agent's in its
     record as the reader last read it, for a tool whose record it reads; else, and for a session of such a tool of
-    which the reader holds no reading (its record not found, or listed with no path), by the listing, at work now."""
+    which the reader holds no reading (its record not found, or listed with no path) or one that could not be read
+    and holds no message of the agent's, by the listing, at work now (`_at_work`)."""
+    reading = _reading(ctx, session) if session.tool in _READ else None
+    if reading is None or (reading.state == "unknown" and reading.agent_at is None):
+        return _at_work(ctx, session)
+    return reading.agent_at is not None and reading.agent_at > since
+
+
+def _reading(ctx: Context, session):
+    """The reader's last reading of `session`; None for none, or no reader."""
     reader = ctx.pinative
-    found = None if reader is None or session.tool not in _READ else reader.readings().get(session.id)
-    if found is None:
-        return session.status in _AT_WORK
-    agent_at = found[0].agent_at
-    return agent_at is not None and agent_at > since
+    found = None if reader is None else reader.readings().get(session.id)
+    return None if found is None else found[0]
+
+
+def _at_work(ctx: Context, session) -> bool:
+    """Whether `session`'s turn runs: the gateway's own Busy (`shape.fleet.busy`: a turn in the pane, a background
+    workflow, agent or tool, but not a shell, a monitor or a watcher at its prompt) or `starting`, and not where its
+    reading waits on him (`pending`) or says that its record's newest turn has ended (`rests`), whatever the listing,
+    which may be a remote's of up to a minute ago, says."""
+    from agent_inbox.shape.fleet import busy
+    if not (busy(session) or session.status == "starting"):
+        return False
+    reading = _reading(ctx, session)
+    return reading is None or not (reading.state == "pending" or getattr(reading, "rests", False))
 
 
 def clear(ctx: Context, session_id: str, why: str, now: float) -> None:

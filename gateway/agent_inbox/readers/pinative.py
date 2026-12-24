@@ -302,6 +302,10 @@ class Reading:
     # tool call alone among them but not an empty one that ended in an error or was broken off; None where they hold
     # none. What clears a flag (`flags._spoke`; J275, CC-261). No part of what a reading is compared by.
     agent_at: float | None = dataclasses.field(default=None, compare=False)
+    # And whether the newest turn among them has ended: a Pi record's newest message the agent's that ended its turn
+    # (`ended`), a Claude transcript's newest turn that ended by itself with no prompt after it. A session whose
+    # turn has ended is at rest for a flag whatever its listing says (`flags._at_work`). Not compared either.
+    rests: bool = dataclasses.field(default=False, compare=False)
 
     def went_on_from(self, since: float) -> bool:
         """Whether the record shows that the session went on by itself from the question that it asked at `since`, in its
@@ -472,7 +476,7 @@ def judge(lines: list[bytes] | list[str], *, whole: bool, earlier: Sequence[byte
     reading = dataclasses.replace(reading, said=last.said, ended=last.ended, event=last.event,
                                   said_id=last.said_id, said_at=last.said_at, event_at=last.event_at,
                                   stopped=last.stopped, aborted=last.aborted, holding=last.holding,
-                                  agent_at=last.agent_at)
+                                  agent_at=last.agent_at, rests=last.ended is not None)
     return reading if told is None else dataclasses.replace(reading, goal=told.goal, told=told)
 
 

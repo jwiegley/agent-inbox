@@ -1127,3 +1127,10 @@ def test_the_reading_carries_the_time_of_the_agents_newest_message_that_says_som
     cut = entry({"role": "assistant", "content": [{"type": "toolCall", "id": "d", "name": "bash", "arguments": {}}],
                  "stopReason": "aborted"}, last)
     assert judged(header(), called, cut).agent_at == zoned_seconds(last)         # a call alone, broken off: output
+
+
+def test_the_reading_says_whether_the_newest_turn_has_ended():
+    # CC-261: `rests`, from the newest message's own end (`ended`)
+    assert judged(header(), user(), assistant(stop="stop")).rests
+    assert not judged(header(), user(), assistant()).rests                 # a call at work
+    assert not judged(header(), assistant(stop="stop"), user()).rests
