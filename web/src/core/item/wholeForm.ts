@@ -189,7 +189,7 @@ export function oneTap(spec: Direct["spec"]): boolean {
 // (stream/rowActions.ts), and its screen is any question's, its answer bar and all, with what the bridge's editor
 // shows over its choices read alone (ui/item/DirectQuestions.tsx, DirectContext). A tap on an option is the
 // answer of one option that any item takes (`AnswerFlow.answer`), and hera delivers it through the bridge. Every
-// other bridge question, and one from a gateway that gives none its options, is answered whole by the editor.
+// other bridge question is asked as a form (`wholeQuestions`); one question that comes as none, from a gateway before CC-245, by the editor.
 export function tapsDirect(item: Item): boolean {
   return item.direct !== undefined && (item.options ?? []).length > 0 && oneTap(item.direct.spec);
 }

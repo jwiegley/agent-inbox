@@ -6579,10 +6579,11 @@ C8.30, CC-187), and takes all the answers in one write. The page's side
     several choices or of his words alone, says no `Question 1 of 1`
     (`stepSaid` of `src/core/lines.ts`), and on a chat's pinned panel
     `Open the question to answer it.`
-  - **From a gateway before CC-245**, which says no `form` for one, a
-    series has the bridge's editor as it had (`DirectQuestions`). That
-    editor of several questions goes once no such gateway is left; for
-    one question it is what `Answer with a note` opens.
+  - **The bridge's editor** (`DirectQuestions`) is of one question: it is
+    what `Answer with a note` opens. The editor of every question at once,
+    which a series from a gateway before CC-245 had, is gone since every
+    series is a form. A series that comes with none, or whose form does not
+    say the bridge's own block, says `Answer at the terminal`.
 - **Keys and risk** (S6.7). A digit chooses a question's answer whatever
   the question's risk, and arms nothing: nothing is sent. On the
   question whose answer sends the form, a digit, Y, N or the boxes'

@@ -1114,8 +1114,7 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   // The panel, pinned under what scrolls or, where the item is one page, the last part of it. The context behind or in
   // front of its button has the pane's own layout, and no page.
   const paged = flow.value && !offered;
-  // A question of Pi's question bridge is answered whole by the bridge's editor (DirectQuestions), its choices, its
-  // words and its Review; but one that one tap answers (`tapsDirect`; CC-222, John's J245) has the screen of any
+  // A question of Pi's question bridge that one tap answers (`tapsDirect`; CC-222, John's J245) has the screen of any
   // question, its answer bar of the question's own options and its context, with what the editor shows over its
   // choices read alone (DirectContext). Since CC-226 (J252) that is a question of one choice whatever else it allows.
   // Where it allows his typed words, the bar's `Submit custom response` puts the box of them in the bar's place, under

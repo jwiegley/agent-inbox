@@ -957,14 +957,14 @@ test("aRefusalThatClosedItsQuestionIsSaidOnceANewerAnswersUndoHasLetTheStripGo",
   expect(guard.violations).toEqual([]);
 });
 
-// CC-236. The bridge's editor, of a question that asks several things, keeps what he entered: through a step to another
+// CC-236. The bridge's editor, of a question that takes several of its options and a note, keeps what he entered: through a step to another
 // item and back, and through the Undo of its Send, which brings the question back. Until CC-236 it began blank each time.
 // Clear is his own way to empty it.
 test("theBridgesEditorKeepsWhatHeEnteredThroughAStepAwayAndTheUndoOfItsSend", async ({ fresh, guard }) => {
   const page = await paired(fresh, "editor-keeps");
   const none = { allowMultiple: false, allowFreeform: false, allowComment: false, allowSkip: false };
   const several = sample("c17-poll", { options: [], direct: { v: 1, opening: "a".repeat(64), textLimit: 4000, commentLimit: 500,
-    spec: { owner: "ask_user", questions: [{ question: "Pick a sample", options: [{ title: "Alpha" }, { title: "Beta" }], ...none }, { question: "Say why", options: [], ...none, allowFreeform: true }] } } });
+    spec: { owner: "ask_user", questions: [{ question: "Pick a sample", options: [{ title: "Alpha" }, { title: "Beta" }], ...none, allowMultiple: true, allowComment: true }] } } });
   await join(page, [await digested(several)]);
   const given = await takesAnswers(page);
   await openStream(page);
@@ -985,12 +985,12 @@ test("theBridgesEditorKeepsWhatHeEnteredThroughAStepAwayAndTheUndoOfItsSend", as
   await stands("after a step to the item before it and back");
   await send.click();
   await expect(here, "the screen went on at the press").toHaveCount(0);
-  await expect.poll(() => given.map((body) => objectOf(body["form"])["answers"])).toEqual([[{ choices: ["2"] }, { text: words }]]);
+  await expect.poll(() => given.map((body) => objectOf(body["form"])["answers"])).toEqual([[{ choices: ["2"], comment: words }]]);
   await page.getByTestId("strip-undo").click();
   await stands("after the Undo of its Send");
   await editor.getByRole("button", { name: "Clear answers" }).click();
   await expect(beta).toHaveAttribute("aria-pressed", "false");
-  await expect(field).toHaveValue("");
+  await expect(field, "a note goes with its choice").toHaveCount(0);
   await expect(send).toBeDisabled();
   expect(guard.violations).toEqual([]);
 });

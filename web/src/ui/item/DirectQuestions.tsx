@@ -3,7 +3,7 @@ import type { Shown } from "../../core/item/copies";
 import type { Item } from "../../core/wire/item";
 import type { Direct, DirectAnswer } from "../../core/wire/direct";
 import { DIRECT_BODY_MAX, directBytes, fitsDirect, trimmedAnswers } from "../../core/item/wholeForm";
-import { cancel, direct as L, next, reviewQuestion } from "../../core/lines";
+import { cancel, direct as L, next } from "../../core/lines";
 import { Button } from "../look/Button";
 import { returnStep } from "./returnSends";
 import type { Busy } from "../look/Button";
@@ -85,89 +85,86 @@ export function DirectText({ text, limit, valid, busy, risk, step = false, skipp
   </section>;
 }
 
-// The bridge's editor, of the questions of `direct`: `answers` is what he has
-// entered of them, null for nothing yet, which the screen's model keeps and
-// gives (`entered`), and each change of his is handed to `onAnswers` whole,
-// his Clear as null. It holds nothing itself, so that it stands as he left it
-// when the screen draws it again, after an Undo, a step to another item or a
-// host lost for a moment; and what Send judges and sends is what he entered
-// with his words trimmed (`trimmedAnswers`; CC-236). A function of its props
-// that calls no hook.
-// Never journal drafts. Send binds the answers to the version shown at
-// the press (`shown`), and sends them at once, under the hold and its Undo:
-// there is no review step (CC-226; John's J255 of 2026-12-21: "I don't
-// even want a "Review" button on any of these multi-question forms. Click
-// Send should send, never ask me whether I want to submit the questions I
-// just selected."). A version that hera serves under another digest is the
-// bar's `changed`, under which the editor is not drawn; and what he had
-// entered is his again on the new one under the same opening at the same
-// level of risk alone (`entered`). Where the editor stands in the answer
-// bar's place for a choice and its note (`Answer with a note`), `onCancel`
-// is given, and its Cancel brings the bar back and sends nothing; on a
-// question of a series that the screen asks itself (CC-246) it is that
+// The bridge's editor, of the one question of `direct`: its options, his
+// words beside them and his note, each where the question takes it. It
+// stands in the answer bar's place for a choice and its note (`Answer with a
+// note`), and then `onCancel` is given, and its Cancel brings the bar back
+// and sends nothing; and it is the screen of a question that no one tap
+// answers and that hera serves as no form, as a gateway before CC-245 did. On
+// a question of a series that the screen asks itself (CC-246) it is that
 // question's alone, its skip is the bar's, and its button says Next where it
-// only keeps his answer (`step`).
+// only keeps his answer (`step`). A series is never asked here: the editor of
+// every question at once went once hera made a form of each (CC-245; John's
+// J270).
 //
-// The editor of several questions at once is what a series had until CC-245
-// (John's J270), and is drawn only for the item of a gateway before it,
-// which says no `form` for one.
+// `answers` is what he has entered, one answer for the one question, null for
+// nothing yet, which the screen's model keeps and gives (`entered`), and each
+// change of his is handed to `onAnswers` whole, his Clear as null. It holds
+// nothing itself, so that it stands as he left it when the screen draws it
+// again, after an Undo, a step to another item or a host lost for a moment;
+// and what Send judges and sends is what he entered with his words trimmed
+// (`trimmedAnswers`; CC-236). A function of its props that calls no hook.
+// Never journal drafts. Send binds the answer to the version shown at the
+// press (`shown`), and sends it at once, under the hold and its Undo: there
+// is no review step (CC-226; John's J255 of 2026-12-21: "I don't even want a
+// "Review" button on any of these multi-question forms. Click Send should
+// send, never ask me whether I want to submit the questions I just
+// selected."). A version that hera serves under another digest is the bar's
+// `changed`, under which the editor is not drawn; and what he had entered is
+// his again on the new one under the same opening at the same level of risk
+// alone (`entered`).
 export function DirectQuestions({ direct, shown, answers: entered, busy, risk, step = false, submit, holdMs, onAnswers, onCancel }: {
   direct: Direct; shown: Shown<Item>; answers: readonly DirectAnswer[] | null; holdMs: number; busy: Busy; risk: string; step?: boolean;
   submit: (shown: Shown<Item>, answers: DirectAnswer[], clicks: number) => void; onAnswers: (answers: DirectAnswer[] | null) => void; onCancel?: () => void;
-}): VNode {
-  const { questions, heading } = direct.spec;
-  const answers = questions.map((_, i): DirectAnswer => entered?.[i] ?? {}), sent = trimmedAnswers(answers);
+}): VNode | null {
+  const { questions: [q], heading } = direct.spec;
+  if (q === undefined) return null;
+  const answer: DirectAnswer = entered?.[0] ?? {}, sent = trimmedAnswers([answer]);
   const bytes = directBytes({ v: 1, opening: direct.opening, answers: sent }, holdMs);
   const valid = fitsDirect(direct, sent) && bytes <= DIRECT_BODY_MAX;
-  const change = (i: number, answer: DirectAnswer): void => onAnswers(answers.map((a, n) => n === i ? answer : a));
+  const keys = answer.choices ?? [];
+  const toggle = (key: string): void => {
+    if (!q.allowMultiple) {
+      onAnswers([keys.includes(key) ? {} : { choices: [key] }]);
+      return;
+    }
+    const picks = new Set(keys);
+    if (!picks.delete(key)) picks.add(key);
+    const selections = q.options.map((_, n) => String(n + 1)).filter(k => picks.has(k));
+    onAnswers([{ ...(selections.length ? { choices: selections } : {}),
+      ...(answer.text ? { text: answer.text } : {}), ...(selections.length && answer.comment ? { comment: answer.comment } : {}) }]);
+  };
+  const field = (kind: "text" | "comment"): VNode => {
+    const value = answer[kind] ?? "", limit = kind === "text" ? direct.textLimit : direct.commentLimit;
+    const label = kind === "comment" ? L.comment : keys.length && q.allowMultiple ? L.additional : L.answer;
+    return <label class="direct-field">{label}
+      <textarea value={value} rows={kind === "comment" ? 2 : 4} autoComplete="off" spellcheck={false}
+        onInput={event => {
+          const text = event.currentTarget.value.replace(/\r\n?/g, "\n");
+          const updated = kind === "text" && !q.allowMultiple ? {} as DirectAnswer : { ...answer };
+          if (text) updated[kind] = text;
+          else delete updated[kind];
+          onAnswers([updated]);
+        }} />
+      <small>{L.count(value, limit)}</small>
+    </label>;
+  };
   return <section class="item-context direct-questions" data-testid="direct-questions">
     {heading && <h3>{heading}</h3>}
     {direct.spec.review && <p class="direct-description" dir="ltr">{direct.spec.review}</p>}
-    {questions.map((q, i) => {
-      const answer = answers[i] ?? {};
-      const keys = answer.choices ?? [];
-      const toggle = (key: string): void => {
-        if (!q.allowMultiple) {
-          change(i, keys.includes(key) ? {} : { choices: [key] });
-          return;
-        }
-        const picks = new Set(keys);
-        if (!picks.delete(key)) picks.add(key);
-        const selections = q.options.map((_, n) => String(n + 1)).filter(k => picks.has(k));
-        change(i, { ...(selections.length ? { choices: selections } : {}),
-          ...(answer.text ? { text: answer.text } : {}), ...(selections.length && answer.comment ? { comment: answer.comment } : {}) });
-      };
-      const field = (kind: "text" | "comment"): VNode => {
-        const value = answer[kind] ?? "", limit = kind === "text" ? direct.textLimit : direct.commentLimit;
-        const label = kind === "comment" ? L.comment : keys.length && q.allowMultiple ? L.additional : L.answer;
-        return <label class="direct-field">{label}
-          <textarea value={value} rows={kind === "comment" ? 2 : 4} autoComplete="off" spellcheck={false}
-            onInput={event => {
-              const text = event.currentTarget.value.replace(/\r\n?/g, "\n");
-              const updated = kind === "text" && !q.allowMultiple ? {} as DirectAnswer : { ...answer };
-              if (text) updated[kind] = text;
-              else delete updated[kind];
-              change(i, updated);
-            }} />
-          <small>{L.count(value, limit)}</small>
-        </label>;
-      };
-      return <fieldset key={i} disabled={busy !== false}>
-        <legend data-testid={i === 0 ? "panel-question" : undefined}>{questions.length > 1 ? reviewQuestion(i + 1, q.question) : q.question}</legend>
-        {q.context && <p>{q.context}</p>}
-        {q.allowMultiple && q.options.length > 0 && <p>{L.many}</p>}
-        {!answer.skip && q.options.map((o, n) => {
-          const key = String(n + 1);
-          return <Button key={key} busy={busy} pressed={keys.includes(key)} onClick={() => toggle(key)}>
-            <strong>{o.title}</strong>{o.description && <span class="direct-description">{o.description}</span>}
-          </Button>;
-        })}
-        {q.allowFreeform && !answer.skip && field("text")}
-        {q.allowComment && keys.length > 0 && field("comment")}
-        {q.allowSkip && questions.length > 1 && <Button variants={["quiet"]} busy={busy} pressed={!!answer.skip}
-          onClick={() => change(i, answer.skip ? {} : { skip: true })}>{answer.skip ? L.instead : L.skip}</Button>}
-      </fieldset>;
-    })}
+    <fieldset disabled={busy !== false}>
+      <legend data-testid="panel-question">{q.question}</legend>
+      {q.context && <p>{q.context}</p>}
+      {q.allowMultiple && q.options.length > 0 && <p>{L.many}</p>}
+      {q.options.map((o, n) => {
+        const key = String(n + 1);
+        return <Button key={key} busy={busy} pressed={keys.includes(key)} onClick={() => toggle(key)}>
+          <strong>{o.title}</strong>{o.description && <span class="direct-description">{o.description}</span>}
+        </Button>;
+      })}
+      {q.allowFreeform && field("text")}
+      {q.allowComment && keys.length > 0 && field("comment")}
+    </fieldset>
     <small>{L.size(bytes)}</small>
     {risk !== "routine" && <p role="alert"><strong>{L.risk(risk)}</strong></p>}
     <div class="direct-actions">
