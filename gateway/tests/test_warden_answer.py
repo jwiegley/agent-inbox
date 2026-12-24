@@ -4,6 +4,7 @@ record, read afresh under the session's lock, still shows the hold that the item
 showing that message after the hold; and no key to any dialog, since none is open. The session's file is a real
 file of the test's, begun as the captured record of `fixtures/warden_steer_hold.json`; agent-deck is scripted, and
 writes the user's message to the file as Pi does."""
+import asyncio
 import dataclasses
 import json
 
@@ -451,3 +452,21 @@ def test_a_message_of_johns_is_not_refused_as_a_menu_while_a_hold_stands_and_is_
     assert item is None                                              # the box's own item, not a hold's
     got = run(conductor.send(ctx, PI, "Leave it.", chat_id=f"chat:{SID}", op="message"))
     assert (got["state"], got["code"]) == ("refused", "menu") and deck.sent == []
+
+
+@pytest.mark.parametrize("late_s, state_", [(16, "recorded"), (40, "recorded"), (90, "uncertain")])
+def test_an_answer_that_pi_takes_only_after_the_turns_last_hooks_is_looked_for_a_minute(
+        tmp_path, monkeypatch, late_s, state_):
+    """CC-235: it stands in Pi's queue while they run. The seconds are scaled to hundredths."""
+    monkeypatch.setattr(native, "CONFIRM_S", 0.1)
+    monkeypatch.setattr(native, "HOOKS_S", 0.6)
+    monkeypatch.setattr(native, "CONFIRM_READS_MOST", 20)
+    monkeypatch.setattr(native, "CONFIRM_EVERY_S", 0.005)
+    ctx, deck, item = made(tmp_path)
+
+    def lands(text):
+        deck.entries.append(typed(text))
+        deck.save()
+    deck.on_send = lambda text: asyncio.get_running_loop().call_later(late_s / 100, lands, text)
+    answer(ctx, item, "1")
+    assert receipt(ctx)["state"] == state_ and len(deck.sent) == 1

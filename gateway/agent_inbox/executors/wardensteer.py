@@ -33,11 +33,12 @@ answer of his that could not be delivered (C8.21).
 **The record confirms it.** After a send that typed, the session's record is read until it shows the message
 that followed the hold (`readers.wardenheld.reply_to`): the user's, beginning with the text that was sent
 (`executors.goalresume.delivered`), is `recorded`, the item `answered`; any other message there, or none within
-`native.CONFIRM_S`, is `uncertain`, never a success. What pi-warden then makes of the reply is the session's to
-say, in its chat: an approval releases one held call when the agent retries it. After any answer that the record
-showed, a Decline too since John's J271 (CC-247), a goal of the session's that the record said was paused or blocked
-is resumed once that turn has ended (`executors.goalresume.keep`; CC-234). The reply to the answer is the agent's
-turn as any other is, a row only where it asks (`currency.johns_write`).
+`native.HOOKS_S`, since Pi takes it only once the turn's last hooks have run, is `uncertain`, never a success. What
+pi-warden then makes of the reply is the session's to say, in its chat: an approval releases one held call when the
+agent retries it. After any answer that the record showed, a Decline too since John's J271 (CC-247), a goal of the
+session's that the record said was paused or blocked is resumed once that turn has ended
+(`executors.goalresume.keep`; CC-234). The reply to the answer is the agent's turn as any other is, a row only where
+it asks (`currency.johns_write`).
 
 | What happened | Receipt | Item |
 |---|---|---|
@@ -111,13 +112,13 @@ def _stands(ctx: Context, item: dict, session: Session, reading: pinative.Readin
 
 async def _delivered(ctx: Context, session: Session, destination: str | None, call_id: str, text: str) -> bool:
     """After a send that typed: whether the session's record shows, as the message that followed the hold
-    `call_id`, the user's with the text `text`, within `native.CONFIRM_S`, read every `native.CONFIRM_EVERY_S`,
-    `native.CONFIRM_READS_MOST` times at the most and twice at the least. Any other message there is no."""
+    `call_id`, the user's with the text `text`, within `native.HOOKS_S`, read every `native.CONFIRM_EVERY_S`,
+    six times `native.CONFIRM_READS_MOST` at the most and twice at the least. Any other message there is no."""
     loop = asyncio.get_running_loop()
     began = loop.time()
-    for read in range(native.CONFIRM_READS_MOST):
+    for read in range(native.CONFIRM_READS_MOST * 6):
         if read:
-            if read > 1 and loop.time() - began >= native.CONFIRM_S:
+            if read > 1 and loop.time() - began >= native.HOOKS_S:
                 break
             await asyncio.sleep(native.CONFIRM_EVERY_S)
         _, lines = await read_now(ctx, session, destination)

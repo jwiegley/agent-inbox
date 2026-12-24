@@ -182,6 +182,7 @@ LOOKS_MOST = 5  # the looks, SETTLE_S apart, in which the pointer must be seen o
 CONFIRM_S = 10.0  # how long the call's result is waited for in the session's record after Enter
 CONFIRM_EVERY_S = 0.5  # and how often the record is read meanwhile
 CONFIRM_READS_MOST = 20
+HOOKS_S = 60.0  # how long at the most a Pi session's last hooks are waited for, once its turn is over (CC-235)
 SCREEN_MOST = 512 * 1024  # the bytes taken of what a remote's look prints
 SENDING_BOUND_S = 180.0  # how long an executor of this process may hold an answer before a settle takes it
 DIGITS = "123456789"  # the options that a digit reaches (the module's step 3)
