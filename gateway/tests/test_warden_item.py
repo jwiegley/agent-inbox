@@ -6,8 +6,10 @@ import dataclasses
 import json
 from pathlib import Path
 
+import pytest
+
 from agent_inbox import settings
-from agent_inbox.clock import ts
+from agent_inbox.clock import parse_ts, ts
 from agent_inbox.executors import ownsubmit
 from agent_inbox.model import snapshot
 from agent_inbox.piasks import is_native
@@ -22,8 +24,8 @@ from agent_inbox.shape.wardenhold import (APPROVES, CLIP, DECLINES, ONE_EACH, TO
 from agent_inbox.store import get_item, open_items
 from agent_inbox.vocab import NO_TERMINAL, TYPED_ANSWER
 from agent_inbox.withdrawal import asks as holds_place
-from tests.test_piasks import PI, SID, T0, WORK, engine_of, state_of, tick
-from tests.test_warden_reading import ASKS, CALL, HELD, REFUSED, RELEASED, SECOND, WHY, record
+from tests.test_piasks import PI, SID, T0, WORK, engine_of, pending, state_of, tick
+from tests.test_warden_reading import ASKS, CALL, HELD, REFUSED, RELEASED, SECOND, WHY, goes_on, record, says
 
 ONE = HeldCall(CALL, "bash", "git clean -fd", None, WHY)
 ASKED = WardenHeld(HOLD_CALL + CALL, T0 - 30, (ONE,), ASKS)
@@ -240,6 +242,57 @@ def test_a_session_that_went_on_by_itself_takes_its_hold_out(tmp_path):
     tick(ctx, engine, T0, judge(record(HELD), whole=True))
     tick(ctx, engine, T0 + 10, NONE)
     assert state_of(ctx, ID) == ("resolved_elsewhere", None, "answered_in_pane")
+
+
+def typed(text, at):
+    return {"type": "message", "id": "u0000099", "parentId": None, "timestamp": at,
+            "message": {"role": "user", "content": [{"type": "text", "text": text}]}}
+
+
+GOES_ON = goes_on(at="2099-01-01T00:00:00.000Z")
+
+
+@pytest.mark.parametrize("after, whole, code", [
+    ([GOES_ON], True, "moved_on"),
+    ([GOES_ON], False, "moved_on"),                                  # though the tail shows no message of his at all
+    ([says("I went another way.", at="2099-01-01T00:00:00.000Z")], True, "moved_on"),  # with no event of a goal's
+    ([typed("Yes.", "2099-01-01T00:00:00.000Z")], True, "answered_in_pane"),
+    ([typed("Yes.", "2099-01-01T00:00:00.000Z"), GOES_ON], True, "answered_in_pane")])
+def test_a_hold_that_nobody_answered_closes_as_moved_on(tmp_path, after, whole, code):
+    """CC-256: `Answered at the terminal` only where the record does not show that the session went on by itself."""
+    ctx, engine = engine_of(tmp_path)
+    now = parse_ts(HELD[-1]["timestamp"]) + 5                        # the capture's own day: the hold is 5 s old
+    tick(ctx, engine, now, judge(record(HELD), whole=True))
+    entries = [*HELD, *after]
+    if not whole:
+        entries = [one for one in entries if (one.get("message") or {}).get("role") != "user"]
+    tick(ctx, engine, now + 10, judge(record(entries), whole=whole))
+    assert state_of(ctx, ID) == ("resolved_elsewhere", None, code)
+    assert get_item(ctx.db, ID)["reason"]["text"] == (
+        "Session moved on" if code == "moved_on" else "Answered at the terminal")
+
+
+def test_what_the_record_does_not_show_is_not_said_to_be_nobodys():
+    """After a line that told of a goal and could not be read, nothing of the conversation is known; and an event from
+    before the question tells nothing of after it."""
+    asked_at = parse_ts(HELD[-1]["timestamp"])
+    assert judge(record([*HELD, GOES_ON]), whole=True).went_on_from(asked_at)
+    unread = judge([*record(HELD), b'{"customType":"pi-goal-event", not json', *record([GOES_ON])], whole=True)
+    older = Reading("none", event="ev1", event_at=asked_at - 60)
+    assert not unread.went_on_from(asked_at) and not older.went_on_from(asked_at)
+
+
+def test_his_answer_in_a_sessions_own_dialog_writes_no_message_and_reads_as_before(tmp_path):
+    ctx, engine = engine_of(tmp_path)
+    tick(ctx, engine, T0, pending())
+    tick(ctx, engine, T0 + 10, Reading("none", said_id="u1", said_at=T0 - 600))  # its call has its result
+    assert state_of(ctx) == ("resolved_elsewhere", None, "answered_in_pane")
+
+
+def test_a_hold_whose_goal_went_on_at_once_is_no_item(tmp_path):
+    ctx, engine = engine_of(tmp_path)
+    tick(ctx, engine, T0, judge(record([*HELD, GOES_ON]), whole=True))
+    assert get_item(ctx.db, ID) is None
 
 
 def test_no_word_of_a_hold_is_in_the_log(tmp_path, caplog):

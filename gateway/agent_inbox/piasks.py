@@ -131,7 +131,7 @@ from agent_inbox.shape.piask import NATIVE_TEXT, native_id, shape_pi_ask
 from agent_inbox.shape.selectdialog import shape_select_dialog
 from agent_inbox.shape.suggestedask import is_suggested, shape_suggested
 from agent_inbox.shape.wardendialog import shape_warden_dialog
-from agent_inbox.shape.wardenhold import shape_warden_hold
+from agent_inbox.shape.wardenhold import is_hold, shape_warden_hold
 from agent_inbox.sources import Snapshot
 from agent_inbox.store import IN_FLIGHT_STATES, get_item, meta_get, meta_set, open_items, txn
 from agent_inbox.suggested import RESUME, RESUMABLE, Suggested
@@ -766,7 +766,8 @@ class NativeAsks:
     def _native_evidence(self, snap: Snapshot) -> None:
         """Rule 13: each call's item that is `open` in the stream, or whose answer is kept for another try or
         was not delivered (`delivering`, `undelivered`; C8.21), closed `Answered at the terminal`, with the pane as
-        its winner, once this tick's reading of its session shows its call pending no more; closed `superseded`
+        its winner, once this tick's reading of its session shows its call pending no more, or `Session moved on`, with
+        none, for a call that pi-warden held where the record shows that nobody answered; closed `superseded`
         while its call is pending and a router card is the row of its session's box (`_card_is_row`); and closed
         `Session ended`, whatever
         the reading, once its session was seen halted (`_note_halted`). A reading of `unknown`, and none, say
@@ -790,6 +791,9 @@ class NativeAsks:
                 if reading is None or reading.state == "unknown":
                     continue
                 if reading.state != "pending" or native_id(session_id, reading.asked.call_id) != item["id"]:
+                    if is_hold(item) and reading.went_on_from(parse_ts(item["since"])):  # nobody answered it (CC-256)
+                        self._close(item, "resolved_elsewhere", "moved_on", snap.now, None)
+                        continue
                     self._close(item, "resolved_elsewhere", "answered_in_pane", snap.now,
                                 pane_winner(snap.now))
                 elif self._suggestion(session_id, reading) == INERT:  # a question that the agent declared stands

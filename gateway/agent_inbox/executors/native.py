@@ -1621,7 +1621,7 @@ def _kept_for_another_try(outcome: str, why: str | None) -> bool:
 
 def _moved(item: dict, outcome: str, answer: dict, now: float, tz: str, reach: dict, why: str | None = None) -> dict:
     """`item`, `sending`, as `outcome` leaves it, as a copy (the module's table); `why` is the class of a goal
-    draft's Confirm that was refused (C8.23), whose item leaves with that class's line."""
+    draft's Confirm that was refused (C8.23), whose item leaves with that class's line, or `moved_on`."""
     if outcome == _NOT_DONE:  # its call has its result: no dialog is left for the item to be answered in
         return close(item, "resolved_elsewhere", "not_done", now, tz, reach=reach,
                      reason=GOAL_NOT_DONE[why].removeprefix("Not done: "))
@@ -1637,6 +1637,8 @@ def _moved(item: dict, outcome: str, answer: dict, now: float, tz: str, reach: d
         if answers_whole(item):  # a form answered whole names no key (C8.30): its line says so in words
             return close(item, "answered", "answered", now, tz, variant=3, secs=secs, reach=reach)
         return close(item, "answered", "answered", now, tz, key=answer_key(answer), secs=secs, reach=reach)
+    if outcome == _GONE and why == "moved_on":  # the session went on by itself, and nobody answered (CC-256)
+        return close(item, "resolved_elsewhere", "moved_on", now, tz, reach=reach)
     if outcome in (_GONE, _FINISHED):
         return close(item, "resolved_elsewhere", "answered_in_pane", now, tz, reach=reach)
     if outcome == _STOPPED:

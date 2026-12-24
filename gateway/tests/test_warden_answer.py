@@ -22,7 +22,6 @@ from agent_inbox.readers.wardenheld import HOLD_CALL, SEND_OP, reply_to
 from agent_inbox.shape.piask import native_id
 from agent_inbox.shape.wardenhold import is_hold
 from agent_inbox.store import get_item
-from agent_inbox.vocab import NATIVE_NOT_SENT
 from tests.fakes import FakeSources
 from tests.helpers import CTX_NOW, client_for, enrol, kept_as, make_ctx, run, settled, signed
 from tests.pipanes import PiEditor
@@ -377,14 +376,16 @@ def test_an_answer_goes_while_the_last_hooks_of_the_turn_run(tmp_path):
 
 
 @pytest.mark.parametrize("status", ["running", "waiting"])
-def test_a_session_whose_goal_went_on_after_the_hold_takes_no_message_and_the_answer_is_kept(tmp_path, status):
-    ctx, deck, item = made(tmp_path, session=dataclasses.replace(PI, status=status))
+def test_a_session_whose_goal_went_on_after_the_hold_takes_no_message_and_the_item_says_so(tmp_path, status):
+    """CC-256: no later try could find the hold, which the goal ended."""
+    before = json.loads(json.dumps(HELD).replace("2026-12-04T21", "2026-11-04T21"))  # older than this gateway's clock
+    ctx, deck, item = made(tmp_path, session=dataclasses.replace(PI, status=status), entries=before)
     deck.entries.append({"type": "custom_message", "customType": "pi-goal-event", "id": "ev000001", "content": "Go on.",
                          "timestamp": deck.entries[-1]["timestamp"], "details": {"goalId": GOAL, "status": "active"}})
     deck.save()
     answer(ctx, item, "1")
-    stopped(ctx, deck, "working")
-    assert NATIVE_NOT_SENT["working"] == "Not sent: the session is working"
+    assert deck.sent == [] and (receipt(ctx)["state"], receipt(ctx)["code"]) == ("refused", "changed")
+    assert state(ctx) == ("resolved_elsewhere", None, "moved_on") and records(ctx) == []
 
 
 def test_an_idle_dialog_that_stands_in_the_pane_takes_no_message(tmp_path):
