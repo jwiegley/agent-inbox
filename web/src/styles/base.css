@@ -2351,6 +2351,15 @@ time {
   transition: none;
 }
 
+/* A press on the row is the row's to its end. It gives the row the focus,
+   which shows the buttons under the finger: Chromium then found one of them
+   as the finger was lifted, and the row did not open (CC-249: with Flag they
+   reach the middle of a phone's row). So they take no pointer while the
+   row's own control is pressed, whichever rule shows them. */
+.row:has(> .btn--row:active) .row-actions {
+  pointer-events: none;
+}
+
 /* While a row's own buttons are shown they stand where its age stands, at
    the end of its first line, and since J82 they are icons with no ground of
    their own: the age is not drawn under them, and is back when they go. It
