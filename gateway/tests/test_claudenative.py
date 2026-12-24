@@ -1071,3 +1071,21 @@ def test_the_reading_carries_the_time_of_the_agents_newest_message_that_says_som
                  asst(text("  "), mid="msg_4", at=last),
                  prompt("<bash-input>ls</bash-input>", timestamp=last)):
         assert judged(asst(text()), asst(tool(), mid="msg_2", at=later), none).agent_at == zoned_seconds(later), none
+
+
+def test_the_agents_newest_message_is_found_from_the_end_with_no_second_parse_of_the_older_lines(monkeypatch):
+    # CC-261's read: the walk for `agent_at` stops at the newest line that says something
+    from agent_inbox.readers import claudenative
+    from agent_inbox.clock import zoned_seconds
+    many = lines(*[asst(text(f"Step {n}."), mid=f"msg_{n}") for n in range(50)], prompt())
+    real, parsed = claudenative._entry_of, []
+
+    def counting(line, most):
+        parsed.append(line)
+        return real(line, most)
+    monkeypatch.setattr(claudenative, "_entry_of", counting)
+    reading = claudenative.judge(many, whole=True)
+    walked = len(parsed)
+    parsed.clear()
+    claudenative._judge(many, whole=True)
+    assert reading.agent_at == zoned_seconds(AT) and walked - len(parsed) == 1

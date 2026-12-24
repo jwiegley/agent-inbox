@@ -260,9 +260,10 @@ def roots_of(cfg: "Config") -> tuple[Path, ...]:
 def judge(lines: list[bytes] | list[str], *, whole: bool) -> Reading:
     """`_judge`'s reading of a transcript's lines, with the time of the agent's newest message among them
     (`Reading.agent_at`; J275, CC-261): an assistant's line of no sidechain that says something, a text or a call,
-    and is no notice of an API error. A local command of his writes no assistant's line."""
+    and is no notice of an API error, the newest such line that has a time: read from the newest line back, it stops
+    at the first. A local command of his writes no assistant's line."""
     agent_at = None
-    for line in lines:
+    for line in reversed(lines):
         if b'"assistant"' not in (line if isinstance(line, bytes) else line.encode()):
             continue
         entry = _entry_of(line, LINE_MOST)
@@ -274,7 +275,9 @@ def judge(lines: list[bytes] | list[str], *, whole: bool) -> Reading:
         if isinstance(content, list) and any(isinstance(block, dict) and (
                 block.get("type") == "tool_use" or (block.get("type") == "text" and str(block.get("text") or "").strip()))
                 for block in content):
-            agent_at = zoned_seconds(entry.get("timestamp")) or agent_at
+            agent_at = zoned_seconds(entry.get("timestamp"))
+            if agent_at is not None:
+                break
     return dataclasses.replace(_judge(lines, whole=whole), agent_at=agent_at)
 
 
