@@ -308,6 +308,23 @@ def _shape_direct(session: Session, asked: Asked, *, positron_hosts: tuple[str, 
     return item
 
 
+def asks_its_call(item: dict) -> bool:
+    """Whether `item` asks what its call does, as the page judges it (CC-259; web/src/core/item/wholeForm.ts,
+    `saysTheBlock`): true of every item but one of Pi's question bridge that no one tap answers, and of that one where
+    its form says each question of the bridge's block, its words, its options in order and what it takes. The page
+    asks no other: it says `Answer at the terminal`. `_shape_direct` makes the form of the block, so that false is a
+    fault of the gateway's own."""
+    if not item.get("direct") or one_tap(item["direct"]["spec"]):
+        return True
+    said, asked = (item["form"] or {}).get("questions") or [], item["direct"]["spec"]["questions"]
+    return len(said) == len(asked) and all(
+        one["ask"] == own["question"] and one["typed"] == own["allowFreeform"]
+        and (one["select"] == SELECT_MANY) == own["allowMultiple"]
+        and [(o["key"], o["label"]) for o in one["options"]]
+        == [(str(n), o["title"]) for n, o in enumerate(own["options"], 1)]
+        for one, own in zip(said, asked))
+
+
 # A call of several questions, answered a question at a time (C8.18).
 
 ALL_QUESTIONS = "**All {n} questions**"  # the line over the list of a form's questions, in its context

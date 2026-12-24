@@ -2195,8 +2195,8 @@ describe("the undo strip (S6.5, S6.6; 4.11)", () => {
 // A question of Pi's question bridge (CC-222; John's J245 of 2026-12-20: "I don't want to have to select "Allow once"
 // and then "Review" and then "Submit to Pi"."). One that one tap answers has the screen of any question: the answer
 // bar of its own options, each answering at one press, armed for a protected one as for any; its context; and what
-// the bridge's editor shows over its choices, read alone (DirectContext). A question of any other shape keeps the
-// editor (DirectQuestions), its choices, its words and its Send, which sends at once (J255), and no answer bar. The
+// the bridge's editor shows over its choices, read alone (DirectContext). One question of any other shape that comes as
+// no form keeps the editor (DirectQuestions), its choices, its words and its Send, which sends at once (J255), and no answer bar. The
 // screen itself is not mounted here: its choice is core's (`tapsDirect`, held in wholeForm's cases, and the model's
 // `opened`, held in its own) and its wiring is read from its text.
 describe("a question of Pi's question bridge", () => {
@@ -2368,42 +2368,47 @@ describe("a question of Pi's question bridge", () => {
     expect(readText("src/ui/item/DirectQuestions.tsx")).not.toMatch(/useState|useSignal/);
   });
 
-  // CC-236. The bridge's editor draws the answers it is given and keeps none itself: each change of his is handed on whole, one answer for each
-  // question, and his Clear hands on none. So it stands as he left it when the screen draws it again.
-  it("theEditorDrawsTheAnswersItIsGivenAndHandsOnEachChange", () => {
-    const TWO = direct("ask_user", [bridgeQuestion("Pick a sample", ["Alpha", "Beta"], { allowComment: true }), bridgeQuestion("Say why", [], { allowFreeform: true })]);
-    const handed: (DirectAnswer[] | null)[] = [], sent: DirectAnswer[][] = [];
-    const shown = new ItemCopies().show(bridgeItem(TWO));
-    const drawn = (answers: readonly DirectAnswer[] | null): Node[] => expand(DirectQuestions({ direct: TWO, shown, answers, holdMs: 3000, busy: false, risk: "routine",
-      onAnswers: (now) => void handed.push(now), submit: (_, now) => void sent.push(now) }));
+  // CC-236. The bridge's editor draws the answer it is given and keeps none itself: each change of his is handed on whole, and his Clear hands on none.
+  // So it stands as he left it when the screen draws it again.
+  it("theEditorDrawsTheAnswerItIsGivenAndHandsOnEachChange", () => {
+    const editor = (flags: Partial<DirectQuestion>) => {
+      const of = direct("ask_user", [bridgeQuestion("Pick a sample", ["Alpha", "Beta"], flags)]), shown = new ItemCopies().show(bridgeItem(of));
+      const handed: (DirectAnswer[] | null)[] = [], sent: DirectAnswer[][] = [];
+      return { handed, sent, drawn: (answer: DirectAnswer | null): Node[] => expand(DirectQuestions({ direct: of, shown, answers: answer === null ? null : [answer], holdMs: 3000, busy: false, risk: "routine",
+        onAnswers: (now) => void handed.push(now), submit: (_, now) => void sent.push(now) })) };
+    };
     const options = (of: Node[]): [string, unknown][] => all(of, (el) => el.tag === "button" && ["Alpha", "Beta"].includes(textOf(el))).map((el) => [textOf(el), el.props["aria-pressed"]]);
     const fields = (of: Node[]): unknown[] => all(of, (el) => el.tag === "textarea").map((el) => el.props.value);
     const typed = (el: El, value: string): void => (el.props.onInput as (event: unknown) => void)({ currentTarget: { value } });
-    const blank = drawn(null);
-    expect([options(blank), fields(blank), byTestId(blank, "send-direct").props.disabled]).toEqual([[["Alpha", "false"], ["Beta", "false"]], [""], true]);
-    press(all(blank, (el) => el.tag === "button" && textOf(el) === "Beta")[0]!);
-    typed(all(blank, (el) => el.tag === "textarea")[0]!, "As I said");
-    expect(handed).toEqual([[{ choices: ["2"] }, {}], [{}, { text: "As I said" }]]);
-    // Given what he had entered, it draws that, may be sent, and a change of one answer hands on the other as it stands.
-    const kept: DirectAnswer[] = [{ choices: ["2"] }, { text: "As I said" }], again = drawn(kept);
-    expect([options(again), fields(again), byTestId(again, "send-direct").props.disabled]).toEqual([[["Alpha", "false"], ["Beta", "true"]], ["", "As I said"], undefined]);
-    typed(all(again, (el) => el.tag === "textarea")[0]!, "Only once");
-    expect(handed.at(-1)).toEqual([{ choices: ["2"], comment: "Only once" }, { text: "As I said" }]);
-    press(byTestId(again, "send-direct"));
-    expect(sent).toEqual([kept]);
-    press(all(again, (el) => el.tag === "button" && textOf(el) === L.direct.clear)[0]!);
-    expect(handed.at(-1)).toBeNull();
+    const option = (of: Node[], name: string): El => all(of, (el) => el.tag === "button" && textOf(el) === name)[0]!, field = (of: Node[], at: number): El => all(of, (el) => el.tag === "textarea")[at]!;
+    // A choice and its note: another option takes the place of the first with no note, and the one chosen, pressed again, is let go.
+    const one = editor({ allowComment: true }), blank = one.drawn(null);
+    expect([options(blank), fields(blank), byTestId(blank, "send-direct").props.disabled, textOf(byTestId(blank, "panel-question"))]).toEqual([[["Alpha", "false"], ["Beta", "false"]], [], true, "Pick a sample"]);
+    press(option(blank, "Beta"));
+    const chosen = one.drawn({ choices: ["2"], comment: "Only once" });
+    expect([options(chosen), fields(chosen), byTestId(chosen, "send-direct").props.disabled]).toEqual([[["Alpha", "false"], ["Beta", "true"]], ["Only once"], undefined]);
+    press(option(chosen, "Alpha"));
+    press(option(chosen, "Beta"));
+    typed(field(chosen, 0), "");
+    expect(one.handed).toEqual([[{ choices: ["2"] }], [{ choices: ["1"] }], [{}], [{ choices: ["2"] }]]);
+    press(byTestId(chosen, "send-direct"));
+    press(option(chosen, L.direct.clear));
+    expect([one.sent, one.handed.at(-1)]).toEqual([[[{ choices: ["2"], comment: "Only once" }]], null]);
+    // Several of its options, his words beside them and a note: each change keeps the rest, the options in their order.
+    const many = editor({ allowMultiple: true, allowFreeform: true, allowComment: true }), kept: DirectAnswer = { choices: ["2"], text: "Gamma", comment: "Both" }, stands = many.drawn(kept);
+    expect(fields(stands)).toEqual(["Gamma", "Both"]);
+    press(option(stands, "Alpha"));
+    press(option(stands, "Beta"));
+    typed(field(stands, 0), "Delta");
+    expect(many.handed).toEqual([[{ ...kept, choices: ["1", "2"] }], [{ text: "Gamma" }], [{ ...kept, text: "Delta" }]]);
     // An iPhone's keyboard puts a space after a word by itself, and a question takes none that ends in one: what may be sent and what is sent are his
-    // words trimmed, and a note or an addition that is white space alone is none. The fields draw them as he typed them.
-    const spaced = drawn([{ choices: ["2"], comment: "Only once " }, { text: "As I said\n" }]);
-    expect([fields(spaced), byTestId(spaced, "send-direct").props.disabled]).toEqual([["Only once ", "As I said\n"], undefined]);
+    // words trimmed, and a note that is white space alone is none. The fields draw them as he typed them.
+    const spaced = many.drawn({ choices: ["2"], text: "Gamma\n", comment: "  " });
+    expect([fields(spaced), byTestId(spaced, "send-direct").props.disabled]).toEqual([["Gamma\n", "  "], undefined]);
     press(byTestId(spaced, "send-direct"));
-    const noted = drawn([{ choices: ["2"], comment: "  " }, { text: "As I said" }]);
-    expect([fields(noted), byTestId(noted, "send-direct").props.disabled]).toEqual([["  ", "As I said"], undefined]);
-    press(byTestId(noted, "send-direct"));
-    expect(sent.slice(1)).toEqual([[{ choices: ["2"], comment: "Only once" }, { text: "As I said" }], [{ choices: ["2"] }, { text: "As I said" }]]);
+    expect(many.sent).toEqual([[{ choices: ["2"], text: "Gamma" }]]);
     // White space alone answers nothing where words are asked for.
-    expect(byTestId(drawn([{ choices: ["2"] }, { text: "  " }]), "send-direct").props.disabled).toBe(true);
+    expect(byTestId(many.drawn({ text: "  " }), "send-direct").props.disabled).toBe(true);
   });
 
   it("drawsTheReviewAndTheWordsThatTheAskIsNotAndNothingWhereThereIsNone", () => {

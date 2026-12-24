@@ -374,15 +374,19 @@ describe("a series of Pi's question bridge on its screen", () => {
     boxes.close(); await settle();
   });
 
-  // A gateway from before CC-245 serves a series with no form: its screen is the bridge's editor, as it was, and its row has no button.
-  it("aSeriesWithNoFormIsTheEditorsAsBefore", async () => {
-    const s = await staged(bridgeItem(SERIES)), m = await opened(s);
-    expect([shows(m), m.view.get().whole, labels(m), beside(m)]).toEqual([[BRIDGE_ID, null, "Three things to settle", null], null, [], [undefined, undefined, undefined, undefined]]);
-    expect(rowActions(s.row, s.b.session.local.get(), true, false).options).toEqual([]);
-    s.b.f.on("POST", ANSWER, held(s));
-    expect(await m.submitDirect(m.view.get().shown!, [{ choices: ["1"] }, { skip: true }, { text: "Friday" }])).toEqual({ type: "held", holdId: H });
-    expect(writes(s)).toEqual([{ v: 1, opening: SERIES.opening, answers: [{ choices: ["1"] }, { skip: true }, { text: "Friday" }] }]);
-    m.close(); await settle();
+  // hera makes a form of every series since CC-245, whose questions are the block's own. One with no form, or whose form says another question, is asked
+  // by no screen of the page: it says where to answer it, and nothing can be sent. The row of one with no form has no button; the other's copy lacks the
+  // block, and what is pressed there is judged once the item has been read whole (`answerForm`).
+  it("aSeriesThatCannotBeAskedAQuestionAtATimeSaysWhereToAnswerIt", async () => {
+    const form = seriesItem(SERIES).form!, other = { ...form, questions: form.questions!.map((one, at) => (at === 1 ? { ...one, ask: "Which other size?" } : one)) };
+    for (const of of [bridgeItem(SERIES), seriesItem(SERIES, "routine", { form: other })]) {
+      const s = await staged(of), m = await opened(s);
+      expect(m.view.get().screen!.bar).toEqual({ type: "needsPane", reason: "Answer at the terminal." });
+      if (s.whole.form === null) expect(rowActions(s.row, s.b.session.local.get(), true, false).options).toEqual([]);
+      expect(await m.submitDirect(m.view.get().shown!, [{ choices: ["1"] }, { skip: true }, { text: "Friday" }])).toBeNull();
+      expect(writes(s)).toEqual([]);
+      m.close(); await settle();
+    }
   });
 });
 

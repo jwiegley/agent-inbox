@@ -307,9 +307,6 @@ describe("a question of a series of Pi's question bridge", () => {
     let clicks = -1;
     (byTestId(drawn({ submit: (_shown, _answers, count) => void (clicks = count) }), "send-direct").props.onClick as (event: unknown) => void)({ detail: 2 });
     expect(clicks).toBe(2);
-    // The editor of a series with no form, from a gateway before CC-245, has each question's own, as before.
-    const old = expand(DirectQuestions({ direct: SERIES, shown: new ItemCopies().show(step), answers: null, holdMs: 3000, busy: false, risk: "routine", onAnswers: () => undefined, submit: () => undefined }));
-    expect(all(old, (el) => el.tag === "button" && textOf(el) === L.direct.skip)).toHaveLength(3);
   });
 
   // The heading of the call stands in each question's own context (CC-245), and is not said twice; a review is said over any question.

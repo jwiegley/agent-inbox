@@ -3860,9 +3860,9 @@ describe("the item screen's model: a question of the bridge of one choice that a
       await standThrough(m, [{ text: "Gamma, please " }], async () => (m.view.get().opened === null && m.openCustom(), m.sendCustom("Gamma, please")));
     });
 
-    it("hisAnswersInTheEditorOfSeveralQuestionsStandThroughThemToo", async () => {
-      await syncedWith({}, bridgeItem(QUESTIONS));
-      const m = await opened(BRIDGE_ID), words: DirectAnswer[] = [{ choices: ["2"] }, { text: "As I said in the plan" }];
+    it("hisAnswerInTheEditorOfAQuestionThatNoTapAnswersStandsThroughThemToo", async () => {
+      await syncedWith({}, bridgeItem(direct("ask_user", [bridgeQuestion("Pick a sample", ["Alpha", "Beta"], { allowMultiple: true, allowComment: true })])));
+      const m = await opened(BRIDGE_ID), words: DirectAnswer[] = [{ choices: ["1", "2"], comment: "As I said in the plan" }];
       await standThrough(m, words, () => m.submitDirect(m.view.get().shown!, words));
     });
 

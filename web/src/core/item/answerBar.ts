@@ -16,7 +16,7 @@ import { chatAction, replyAction } from "./escapeAction";
 import { walkEndedOf } from "./goalReview";
 import { isTypedAnswer, takesWords, tapsAreTyped } from "./replyText";
 import { answerKey, takesSeveral } from "./several";
-import { beyondTaps } from "./bridgeAsks";
+import { askedQuestion, beyondTaps } from "./bridgeAsks";
 import { customReply } from "./suggested";
 import { answersWhole, isBridged, readsBridgeFirst, tapsDirect } from "./wholeForm";
 import type { FormAnswer } from "./wholeForm";
@@ -354,6 +354,9 @@ export function answerBar(item: Item, shownVersion: Item | null, size: TypeSize,
     const undelivered = undeliveredOf(item, about);
     return { type: "notice", chat: chatButton(item), ...(undelivered === null ? {} : { undelivered }) };
   }
+  // A series of Pi's question bridge that the page cannot ask a question at a time: one with no form, as a gateway before CC-245 serves it, or whose
+  // form does not say the bridge's own block (`wholeQuestions`). He is told where to answer it, for no screen of the page asks it.
+  if (item.direct !== undefined && askedQuestion(item.direct.spec) === null && !answersWhole(item, local.stepwise)) return { type: "needsPane", reason: L.answerInThePane };
 
   const options = item.options ?? [];
   const isSteward = item.source === "steward";
