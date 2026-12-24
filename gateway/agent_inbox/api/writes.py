@@ -150,13 +150,13 @@ from agent_inbox.model import SELECT_MANY, answer_key, broker_owned, form_digest
 from agent_inbox.readers.catalog import Session
 from agent_inbox.readers.routerstore import RouterRow
 from agent_inbox.readers.stewards import StewardFiles, ready
-from agent_inbox.receipts import holds_answer, line_receipt, new_receipt, record_receipt
+from agent_inbox.receipts import HA_DEVICE, holds_answer, line_receipt, new_receipt, record_receipt
 from agent_inbox.sanitize import outbound
 from agent_inbox.shape import escapes
 from agent_inbox.shape.steward import GATE_LINE
 from agent_inbox.shape.suggestedask import is_suggested
 from agent_inbox.store import (accepted_under, first_record_naming, get_item, items_by_ids, put_item, return_at,
-                               set_return_at, txn)
+                               session_flags, set_return_at, txn)
 from agent_inbox.vocab import (ANSWER_IN_PANE, EDITOR_HOLDS, EDITOR_OPEN, FORM_LINES, HELD_UNTITLED, REASONS,
                                RECEIPTS, GatewayError, error_body, line, not_answerable)
 from agent_inbox.withdrawal import OPEN_ROWS, steward_outcome
@@ -583,6 +583,9 @@ def _replay(ctx: Context, request: web.Request, bound: sqlite3.Row, binding: str
                      replayed=True)
 
 
+_FLAG_REFUSES = ("answer", "reply", "chat")  # the writes that a flagged session refuses from every device (CC-261)
+
+
 def bind_write(db: sqlite3.Connection, device_id: str, write_id: str, op: str, target: str, binding: str,
                hold_id: str | None, receipt: dict, payload: dict, sig: dict | None, now: float) -> None:
     """In the caller's transaction: the id `write_id` of `device_id`'s write `op` to `target`, an answer's or a
@@ -590,7 +593,14 @@ def bind_write(db: sqlite3.Connection, device_id: str, write_id: str, op: str, t
     message call alike: its binding tuple's hash, its hold, its state, which is its
     `receipt`'s, what its applier carries (`payload`) and the request's signature, which a replay finds
     (`replay_bound`). A write of the pseudo device `ha`, from a notification, is not held and no device signed it
-    (C7.7): its `hold_id` and its `sig` are None, each kept as SQL NULL; an app's write gives both."""
+    (C7.7): its `hold_id` and its `sig` are None, each kept as SQL NULL; an app's write gives both. A flagged
+    session takes no answer (J274, CC-261): an answer, a reply or a held chat to it, and Home Assistant's reply into
+    its chat, are `needs_pane`, by the store's `session_flags`; his message in its chat goes, the one way in."""
+    if op in _FLAG_REFUSES or (op == "message" and device_id == HA_DEVICE):
+        row = db.execute("SELECT session_id FROM items WHERE id = ?", (target,)).fetchone()
+        session_id = row["session_id"] if row is not None else target.removeprefix("chat:")  # a chat's id names it
+        if session_id in session_flags(db):
+            raise GatewayError("needs_pane")
     db.execute("INSERT INTO answers (device_id, answer_id, op, target, binding_sha256, hold_id, state, receipt, "
                "payload, signature, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                (device_id, write_id, op, target, binding, hold_id, receipt["state"], _json(receipt), _json(payload),
