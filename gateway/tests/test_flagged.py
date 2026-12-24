@@ -422,7 +422,7 @@ def test_a_question_that_auto_approve_takes_waits_under_the_flag_and_is_taken_at
     settings.set_auto_approve(ctx.db, True, "7c1e2b9a40d3", ctx.clock.now())
     settings.set_auto_approve_protected(ctx.db, True, "7c1e2b9a40d3", ctx.clock.now())
     asked_at = ctx.pinative.now[SID][0].agent_at                         # the agent's question: before the press
-    flags.flag(ctx, SID, at=asked_at + 60, by="7c1e2b9a40d3", host="hera", now=ctx.clock.now())
+    flags.flag(ctx, SID, at=asked_at + 60, by="7c1e2b9a40d3", host="hera", now=asked_at + 60)
     for _ in range(3):
         tick(ctx)
         item = get_item(ctx.db, ID)
@@ -505,7 +505,7 @@ def test_the_engine_judges_a_flagged_session_that_its_listing_lacks_as_it_judges
     ctx.fleet = None
     reader.round()
     said = ctx.pinative.readings()[reader.session.id][0].agent_at       # the agent's words: before the press
-    flags.flag(ctx, reader.session.id, at=said + 60, by="7c1e2b9a40d3", host="hera", now=ctx.clock.now())
+    flags.flag(ctx, reader.session.id, at=said + 60, by="7c1e2b9a40d3", host="hera", now=said + 60)
     listed = dict(ctx.sources.sessions)
 
     def round_(later, sessions):
@@ -566,7 +566,7 @@ def test_new_output_of_the_agents_clears_it_and_what_came_before_the_press_does_
     sessions = listed_as(ctx, "waiting")
     ctx.pinative = Said(ares=CTX_NOW - 30)                                # its question, before the press
     flag(ctx)
-    assert session_flags(ctx.db)[ARES]["from"] == CTX_NOW                 # at rest: from the press
+    assert session_flags(ctx.db)[ARES]["from"] == CTX_NOW                 # at rest: from its setting
     ctx.clock.t += 60
     judged(ctx, sessions)
     assert ARES in session_flags(ctx.db)
@@ -656,3 +656,21 @@ def test_an_entry_of_the_gateway_before_carries_on_as_one_pressed_while_its_sess
     ctx.pinative = Said(ares=ctx.clock.now() - 5)
     judged(ctx, sessions)
     assert ARES not in session_flags(ctx.db)
+
+
+def test_a_turn_that_ends_inside_the_flags_undo_ends_under_the_flag(tmp_path):
+    # at work at the press, its last message 3 s on, the hold due at 5 s: output counts from when the flag was set
+    ctx, _ = ha_ctx(tmp_path)
+    ctx.fleet = None
+    resting = listed_as(ctx, "waiting")                                  # at rest by the time the hold falls due
+    pressed_at = ctx.clock.now()
+    ctx.clock.t += 5
+    ctx.pinative = Said(ares=pressed_at + 3)                              # the running turn's last words
+    flags.flag(ctx, ARES, at=pressed_at, by="7c1e2b9a40d3", host="hera", now=ctx.clock.now())
+    assert session_flags(ctx.db)[ARES]["from"] == ctx.clock.now() and flags.flagged_at(ctx.db, ARES) == pressed_at
+    ctx.clock.t += 10
+    judged(ctx, resting)
+    assert ARES in session_flags(ctx.db)
+    ctx.pinative = Said(ares=ctx.clock.now() - 2)
+    judged(ctx, resting)
+    assert ARES not in session_flags(ctx.db) and cleared_by(ctx) == ["output"]

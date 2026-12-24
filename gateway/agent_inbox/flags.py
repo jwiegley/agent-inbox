@@ -5,8 +5,8 @@ session."
 
 **Kept**: one entry a session in meta's `store.SESSION_FLAGS`, `{at, by, host, from}`: `at` the moment from which it
 stands (the time that he gave the press, so that a message of his still in its hold then does not clear it), `by` the
-device, `host` the session's host, and `from` the moment from which the agent's output counts: the press where the
-session was at rest then (a dialog or a question that waits on him is rest), else None until a look sees the running
+device, `host` the session's host, and `from` the moment from which the agent's output counts: the flag's setting,
+as its Undo ends, where the session was at rest then (a dialog or a question that waits on him is rest), else None until a look sees the running
 turn over (`due`), so that what a turn running as he pressed still says clears nothing. An entry of an earlier
 gateway, which has no `from`, is as one pressed while running. No text. A gateway rolled back passes over the key.
 
@@ -58,7 +58,8 @@ def flagged_at(db, session_id: object) -> float | None:
 
 def flag(ctx: Context, session_id: str, *, at: float, by: str | None, host: str | None, now: float) -> float:
     """Flag the session from `at`, in one transaction: its entry, which takes the place of one that stood, its output
-    counted from `at` where the listing has the session at rest, else from the first look that sees its turn over,
+    counted from `now`, as its hold's Undo ends, where the listing has the session at rest (a turn that ended inside the
+    Undo ends under the flag), else from the first look that sees its turn over,
     the gateway's own `/goal-resume` there dropped, and its items in the stream stamped. The moment returned is
     `at`."""
     from agent_inbox.executors import goalresume  # which imports the executors that import this module
@@ -67,7 +68,7 @@ def flag(ctx: Context, session_id: str, *, at: float, by: str | None, host: str 
     rest = session is not None and session.status not in _AT_WORK
     with txn(db):
         flags = session_flags(db)
-        flags[session_id] = {"at": at, "by": by, "host": host, "from": at if rest else None}
+        flags[session_id] = {"at": at, "by": by, "host": host, "from": now if rest else None}
         set_session_flags(db, flags)
         goalresume.drop(db, session_id)
         _restamp(ctx, session_id, now)

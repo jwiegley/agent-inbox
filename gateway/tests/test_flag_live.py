@@ -41,8 +41,8 @@ def test_a_real_pis_new_output_clears_the_flag_and_a_command_of_his_does_not(liv
     time.sleep(1.0)
     gateway.read()
     pressed = time.time()                                                 # by the clock that Pi's lines have
-    flags.flag(ctx, SID, at=pressed, by=ctx.device, host="hera", now=ctx.clock.now())
-    assert session_flags(ctx.db)[SID]["from"] == pressed                 # at rest: from the press
+    flags.flag(ctx, SID, at=pressed, by=ctx.device, host="hera", now=pressed)   # the hold of 0: set at the press
+    assert session_flags(ctx.db)[SID]["from"] == pressed                 # at rest: from then
     assert judged(gateway)                                                # what it said before the press
     before = len(lines())
     pane.say("!echo from-the-terminal")
