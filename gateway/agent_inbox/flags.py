@@ -33,7 +33,11 @@ written and every page hears it at once; what waits for its notification waits w
   listing: at work once after `from`.
 
 "At work" (`_at_work`) is the gateway's own Busy (`shape.fleet.busy`) or `starting`, and not where the reading waits
-on him (`pending`) or says that the record's newest turn has ended (`Reading.rests`), whatever the listing says.
+on him (`pending`) or says that the record's newest turn has ended (`Reading.rests`), whatever the listing says. Where
+the record says that a turn began after the press (`Reading.begun_at`: a prompt of the user's, a question's result,
+pi-goal-x's continuation) before any look saw the rest, `from` is that beginning. A question read from the screen whose
+line the transcript does not hold yet counts as output once it came after `from`; in the listing's stead, a background
+agent is no work.
 
 An entry of a session that the listings lack goes as rule 9 judges it gone (`currency.Currency._session_gone`).
 """
@@ -122,21 +126,25 @@ def due(ctx: Context, native: dict, sessions: dict, now: float, gone: Callable[[
             clear(ctx, session_id, "app", now)
             continue
         since = entry.get("from")
-        if not isinstance(since, (int, float)) or isinstance(since, bool):
-            if not _at_work(ctx, session):  # the turn that ran as he pressed is over: its words are behind
-                _kept_from(ctx, session_id, at, now)
-            continue
-        if _spoke(ctx, session, since):
+        since = since if isinstance(since, (int, float)) and not isinstance(since, bool) else None
+        begun = getattr(_reading(ctx, session), "begun_at", None)
+        if begun is not None and begun > at and (since is None or begun < since):
+            # the record says a turn began after the press, before any look that saw the rest: its output counts
+            since = _kept_from(ctx, session_id, at, begun)
+        elif since is None and not _at_work(ctx, session):  # the turn that ran as he pressed is over
+            since = _kept_from(ctx, session_id, at, now)
+        if since is not None and _spoke(ctx, session, since):
             clear(ctx, session_id, "output", now)
 
 
-def _kept_from(ctx: Context, session_id: str, at: float, now: float) -> None:
-    """`from` kept as `now` on the session's entry, where the entry is still the flag of `at`."""
+def _kept_from(ctx: Context, session_id: str, at: float, now: float) -> float:
+    """`from` kept as `now` on the session's entry, where the entry is still the flag of `at`; `now` returned."""
     with txn(ctx.db):
         flags = session_flags(ctx.db)
         if flags.get(session_id, {}).get("at") == at:
             flags[session_id] = {**flags[session_id], "from": now}
             set_session_flags(ctx.db, flags)
+    return now
 
 
 def _spoke(ctx: Context, session, since: float) -> bool:
@@ -146,7 +154,11 @@ def _spoke(ctx: Context, session, since: float) -> bool:
     and holds no message of the agent's, by the listing, at work now (`_at_work`)."""
     reading = _reading(ctx, session) if session.tool in _READ else None
     if reading is None or (reading.state == "unknown" and reading.agent_at is None):
-        return _at_work(ctx, session)
+        # in the listing's stead a background agent is no work: one failed read must not clear a flag
+        return _at_work(ctx, session) and session.substate != "background-work"
+    asked = reading.asked if reading.state == "pending" else None
+    if getattr(asked, "screen", False) is True and (getattr(asked, "asked_at", None) or 0) > since:
+        return True  # a question read from the screen, whose line the transcript does not hold yet (CC-178)
     return reading.agent_at is not None and reading.agent_at > since
 
 
