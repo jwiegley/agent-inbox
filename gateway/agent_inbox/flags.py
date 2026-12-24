@@ -59,6 +59,7 @@ _ON_ITS_WAY = ("in_hold", "held", "sending", "retrying")
 _GOING = ("active",)  # D: a goal going on
 _STOPPED = ("paused", "blocked", "budget_limited")  # D: a goal seen stopped, at the press or since
 SENT_WITHIN_S = 600.0  # B: a line written up to this long after the gateway typed its text there is its own
+QUEUED_WITHIN_S = 6 * 3600.0  # ... and one of words of his that went into Pi's own queue (`conductor.QUEUED_MOST_S`)
 # B: the heads of what a program types into a session (agent-deck's own, agent-mail's ring, a teammate's)
 _HEADS = ("[agent-deck from:", "[agent-deck msg]", "[INBOX", "[HEARTBEAT]", "[ORDER ",
           "agent-mail: peer mail is waiting", "<teammate-message", "<task-notification>", "<command-name>",
@@ -306,9 +307,11 @@ async def _typed(ctx: Context, session, entry: dict) -> None:
             chunk = None if end is None else await forward.read(ctx, session, {"file": end.file, "at": 0})
         if chunk is None:
             return
-        sent = [(row["created_at"], row["prompt"]) for row in ctx.db.execute(
-            "SELECT created_at, prompt FROM conductor_sends WHERE session_id = ? AND created_at >= ? "
-            "ORDER BY created_at", (session_id, entry["at"] - SENT_WITHIN_S))]
+        sent = [(row["created_at"], row["prompt"], row["most"]) for row in ctx.db.execute(
+            "SELECT * FROM (SELECT created_at, prompt, CASE WHEN json_extract(CASE WHEN json_valid(baseline) THEN "
+            "baseline END, '$.state.into') IS NULL THEN ? ELSE ? END AS most FROM conductor_sends WHERE session_id = ?) "
+            "WHERE created_at >= ? - most ORDER BY created_at",
+            (SENT_WITHIN_S, QUEUED_WITHIN_S, session_id, entry["at"]))]
         pi = session.tool == "pi"
         loops, ours = (_loops(session_id, chunk.lines), _ours(ctx.db, session_id)) if pi else ((), ())
         his = [line for line in chunk.lines
@@ -327,7 +330,7 @@ async def _typed(ctx: Context, session, entry: dict) -> None:
         log_event("flags.read_failed", session=session_id, error=type(error).__name__.lower())
 
 
-def his_prompt(tool: str | None, line: object, at: float, sent: list[tuple[float, str]], loops: tuple = (), *,
+def his_prompt(tool: str | None, line: object, at: float, sent: list[tuple], loops: tuple = (), *,
                timed: bool = False, ours: object = ()) -> bool:
     """Whether `line`, one of a session's record, is an act of his after `at` (B): a question of pi-ask-user's that
     he answered in its dialog (`_answered_in_its_pane`), and not one of `ours`; or a prompt of his, by the tool's own word of whose a line
@@ -483,16 +486,16 @@ def _when(entry: dict) -> float | None:
     return zoned_seconds(entry.get("timestamp"))
 
 
-def _his_words(text: str, sent: list[tuple[float, str]], when: float | None) -> bool:
+def _his_words(text: str, sent: list[tuple], when: float | None) -> bool:
     """Whether `text`, of a line of the time `when`, is his, by its words: a leading `<pasted_content>` taken off,
     none of the heads of what a program types (_HEADS), no turn of pi-loop's with its own words (_LOOP, wherever
     they stand), and not a text that the gateway typed there near that time (`sent`: from 5 s before its send to
-    SENT_WITHIN_S after, each taken once). An empty text is none."""
+    SENT_WITHIN_S after, or as long as it says itself, each taken once). An empty text is none."""
     words = _PASTED.sub("", text).strip()
     if not words or words.startswith(_HEADS) or _LOOP in words:
         return False
-    for number, (given, one) in enumerate(sent):
-        near = when is None or given - 5 <= when <= given + SENT_WITHIN_S
+    for number, (given, one, *most) in enumerate(sent):
+        near = when is None or given - 5 <= when <= given + (most[0] if most else SENT_WITHIN_S)
         if near and one.strip() and words.startswith(one.strip()):
             del sent[number]
             return False

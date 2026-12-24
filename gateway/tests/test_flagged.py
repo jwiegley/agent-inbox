@@ -591,6 +591,32 @@ def test_a_goal_that_he_resumed_there_clears_it_and_one_that_went_on_by_the_gate
     assert ARES in session_flags(ctx.db)
 
 
+@pytest.mark.parametrize("into, waited, stands", [
+    (True, 3000, True), (True, 6 * 3600 + 60, False), (False, 3000, False)])  # one that went to it at rest: ten minutes
+def test_a_word_of_the_app_that_pi_had_queued_before_the_flag_does_not_clear_it(tmp_path, into, waited, stands):
+    """CC-235: his words into a session's work wait for the end of its step, however long that is."""
+    from tests.test_pinative import entry
+    from tests.test_warden_dialog import Reader
+    reader = Reader(tmp_path, held=[])
+    ctx, words = reader.ctx, "Go on with the page."
+    reader.round()
+    with txn(ctx.db):
+        kept = json.dumps({"state": {"after": "m", **({"into": 1.0} if into else {})}})
+        for n, baseline in enumerate((kept, None, "{")):
+            ctx.db.execute("INSERT INTO conductor_sends (send_id, session_id, chat_id, op, prompt, state, created_at, "
+                           "baseline) VALUES (?, ?, ?, 'message', ?, 'sent', ?, ?)", (
+                               f"s{n}", reader.session.id, f"chat:{reader.session.id}", "Another." if n else words,
+                               ctx.clock.now(), baseline))
+    ctx.clock.t += 60
+    flags.flag(ctx, reader.session.id, at=ctx.clock.now(), by="7c1e2b9a40d3", host="hera", now=ctx.clock.now())
+    ctx.clock.t += waited - 60
+    reader.pane.entries.append({**entry({"role": "user", "content": words}), "timestamp": ts(ctx.clock.now())})
+    reader.pane.save()
+    reader.round()
+    judged(ctx)
+    assert (reader.session.id in session_flags(ctx.db)) is stands
+
+
 def test_a_flag_outlives_a_restart_and_a_message_typed_meanwhile_still_clears_it(tmp_path):
     from agent_inbox.engine import Engine
     from agent_inbox.readers.pinative import PiNative
