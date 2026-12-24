@@ -1100,3 +1100,21 @@ def test_the_reading_says_whether_the_newest_turn_has_ended():
     assert judged(asst(text("Done."), stop="end_turn"),
                   asst(text("A teammate's."), mid="msg_2", sidechain=True)).rests
     assert not judged(asst(text("Done."), stop="end_turn"), asst(tool(), mid="msg_2")).rests
+
+
+
+def test_the_reading_says_when_the_newest_turn_began():
+    # CC-261: a prompt of the user's or an `AskUserQuestion` result begins a turn; another tool's result, the line of
+    # a turn broken off and a local command's line do not; a turn broken off is over
+    from agent_inbox.clock import zoned_seconds
+    later, last = "2026-11-30T02:11:00.000Z", "2026-11-30T02:12:00.000Z"
+    assert judged(prompt(), asst(tool())).begun_at == zoned_seconds(AT)
+    assert judged(prompt(), asst(ask(), mid="m2"), result(timestamp=later)).begun_at == zoned_seconds(later)
+    bash = result("toolu_a", timestamp=later, toolUseResult={"stdout": "x"})
+    assert judged(prompt(), asst(tool(), mid="m2"), bash).begun_at == zoned_seconds(AT)
+    broken = prompt("[Request interrupted by user]", timestamp=last)
+    assert judged(prompt(), asst(tool(), mid="m2"), broken).begun_at == zoned_seconds(AT)
+    assert judged(prompt(), asst(tool(), mid="m2"), broken).rests
+    assert not judged(prompt(), asst(tool(), mid="m2")).rests
+    local = prompt("<local-command-stdout>x</local-command-stdout>", timestamp=last)
+    assert judged(prompt(), asst(tool(), mid="m2"), local).begun_at == zoned_seconds(AT)

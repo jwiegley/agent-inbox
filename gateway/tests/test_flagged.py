@@ -543,14 +543,14 @@ def test_nothing_of_the_session_notifies_while_the_flags_undo_waits(tmp_path):
 class Said:
     """The reader's readings, each session's newest message of the agent's at `agent_at`."""
 
-    def __init__(self, state="none", rests=False, **agent_at):
-        self.at, self.state, self.rests = agent_at, state, rests
+    def __init__(self, state="none", rests=False, begun_at=None, asked=None, **agent_at):
+        self.at, self.state, self.rests, self.begun_at, self.asked = agent_at, state, rests, begun_at, asked
 
     def readings(self):
         from agent_inbox.readers.pinative import NONE
         import dataclasses
-        return {ARES: (dataclasses.replace(NONE, state=self.state, agent_at=self.at.get("ares"), rests=self.rests),
-                       CTX_NOW)}
+        return {ARES: (dataclasses.replace(NONE, state=self.state, agent_at=self.at.get("ares"), rests=self.rests,
+                                           begun_at=self.begun_at, asked=self.asked), CTX_NOW)}
 
 
 def listed_as(ctx, status, tool="claude", **more):
@@ -859,5 +859,42 @@ def test_an_unreadable_record_that_still_shows_the_agents_words_is_judged_by_the
     flag(ctx)
     ctx.clock.t += 30
     ctx.pinative = Said(state="unknown", ares=ctx.clock.now() - 5)        # a line it could not read, after his words
+    judged(ctx, resting)
+    assert ARES not in session_flags(ctx.db) and cleared_by(ctx) == ["output"]
+
+
+
+def test_a_turn_that_the_record_shows_begun_before_the_look_that_saw_the_rest_counts_from_its_beginning(tmp_path):
+    # the reader lags the listing: the look that sees rest sets `from`, then the record shows a turn begun between the
+    # press and that look, and its output: that is new output, and clears
+    ctx, _ = ha_ctx(tmp_path)
+    ctx.fleet = None
+    listed_as(ctx, "running", substate="running")
+    ctx.pinative = Said(ares=CTX_NOW - 30, begun_at=CTX_NOW - 60)
+    flag(ctx)
+    ctx.clock.t += 40
+    resting = listed_as(ctx, "waiting", substate="idle")
+    judged(ctx, resting)                                                  # the reader has not read the new turn yet
+    assert session_flags(ctx.db)[ARES]["from"] == ctx.clock.now() and ARES in session_flags(ctx.db)
+    ctx.clock.t += 10
+    ctx.pinative = Said(begun_at=CTX_NOW + 20, ares=CTX_NOW + 25)         # begun at 20 and answered at 25
+    judged(ctx, resting)
+    assert ARES not in session_flags(ctx.db) and cleared_by(ctx) == ["output"]
+
+
+def test_a_question_read_from_the_screen_counts_only_when_it_came_after_from(tmp_path):
+    from types import SimpleNamespace
+    ctx, _ = ha_ctx(tmp_path)
+    ctx.fleet = None
+    resting = listed_as(ctx, "waiting", substate="idle")
+    ctx.pinative = Said(ares=CTX_NOW - 600)
+    flag(ctx)
+    ctx.clock.t += 30
+    for asked in (SimpleNamespace(screen=True, asked_at=CTX_NOW - 5),      # stood before the flag
+                  SimpleNamespace(screen=False, asked_at=CTX_NOW + 5)):    # the record's own: by its agent_at
+        ctx.pinative = Said(state="pending", asked=asked, ares=CTX_NOW - 600)
+        judged(ctx, resting)
+        assert ARES in session_flags(ctx.db), asked
+    ctx.pinative = Said(state="pending", asked=SimpleNamespace(screen=True, asked_at=CTX_NOW + 5), ares=CTX_NOW - 600)
     judged(ctx, resting)
     assert ARES not in session_flags(ctx.db) and cleared_by(ctx) == ["output"]

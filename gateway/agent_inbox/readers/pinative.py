@@ -306,6 +306,11 @@ class Reading:
     # (`ended`), a Claude transcript's newest turn that ended by itself with no prompt after it. A session whose
     # turn has ended is at rest for a flag whatever its listing says (`flags._at_work`). Not compared either.
     rests: bool = dataclasses.field(default=False, compare=False)
+    # And the time of the newest line that begins a turn (`flags.due`, while no look has seen the session at rest): a
+    # prompt of the user's, whoever typed it, the result of a question's call (Pi's `ask_user`, a Claude
+    # `AskUserQuestion`), and pi-goal-x's continuation event; not Claude's `[Request interrupted by user]`. Not
+    # compared either.
+    begun_at: float | None = dataclasses.field(default=None, compare=False)
 
     def went_on_from(self, since: float) -> bool:
         """Whether the record shows that the session went on by itself from the question that it asked at `since`, in its
@@ -476,7 +481,7 @@ def judge(lines: list[bytes] | list[str], *, whole: bool, earlier: Sequence[byte
     reading = dataclasses.replace(reading, said=last.said, ended=last.ended, event=last.event,
                                   said_id=last.said_id, said_at=last.said_at, event_at=last.event_at,
                                   stopped=last.stopped, aborted=last.aborted, holding=last.holding,
-                                  agent_at=last.agent_at, rests=last.ended is not None)
+                                  agent_at=last.agent_at, rests=last.rests, begun_at=last.begun_at)
     return reading if told is None else dataclasses.replace(reading, goal=told.goal, told=told)
 
 
@@ -498,6 +503,8 @@ class _Last:
         self.event_at: float | None = None
         self.stopped: float | None = None
         self.agent_at: float | None = None
+        self.begun_at: float | None = None
+        self.rests = False
         self.aborted = self.holding = False
 
     def note(self, entry: dict | None) -> None:
@@ -518,6 +525,9 @@ class _Last:
                 message.get("toolName") == "update_goal" and isinstance(goal, dict)
                 and goal.get("status") in suggested.RESUMABLE)
             self.stopped = at if over else None
+            self.rests = message["role"] == "assistant" and (end == "stop" or over)  # its turn over, at an end
+            if message["role"] == "user" or (message["role"] == "toolResult" and message.get("toolName") == "ask_user"):
+                self.begun_at = at
             if message.get("toolName") == goaltasks.TASKS_TOOL and isinstance(goal, dict) \
                     and goal.get("status") in suggested.RESUMABLE \
                     and (wardenheld._text(message.get("content")) or "").startswith(TASKS_SET):
@@ -529,6 +539,7 @@ class _Last:
                 and isinstance(entry.get("id"), str):
             self.event, self.event_at = entry["id"], zoned_seconds(entry.get("timestamp"))
             self.ended = None  # the goal goes on: another turn begins
+            self.rests, self.begun_at = False, self.event_at or self.begun_at
         elif entry.get("type") == "custom" and entry.get("customType") == GOAL_ENTRY:
             self.drafting = _draft(entry.get("data")) is not None
 
@@ -536,11 +547,12 @@ class _Last:
 def carried(shown: "Reading", record: "Reading") -> "Reading":
     """`shown`, a reading made for what a look at the pane found in place of `record`, the record's own, with the
     record's word for a flag kept on it: the time of the agent's newest message and whether its turn has ended
-    (`Reading.agent_at`, `Reading.rests`; CC-261). Else the very question that should clear a flag stays hidden while
-    its dialog stands. `shown` itself where it says the same, or is `record`."""
-    if shown is record or (shown.agent_at, shown.rests) == (record.agent_at, record.rests):
+    (`Reading.agent_at`, `Reading.rests`, `Reading.begun_at`; CC-261). Else the very question that should clear a flag
+    stays hidden while its dialog stands. `shown` itself where it says the same, or is `record`."""
+    said = (record.agent_at, record.rests, record.begun_at)
+    if shown is record or (shown.agent_at, shown.rests, shown.begun_at) == said:
         return shown
-    return dataclasses.replace(shown, agent_at=record.agent_at, rests=record.rests)
+    return dataclasses.replace(shown, agent_at=record.agent_at, rests=record.rests, begun_at=record.begun_at)
 
 
 def _said(content: object) -> bool:
