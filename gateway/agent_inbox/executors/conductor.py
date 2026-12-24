@@ -1053,11 +1053,12 @@ class Reply:
     at all, a Positron session's (C1.6): none is read from the record and none that was kept is taken up, so
     none is ever carried.
 
-    **In a Pi session** (CC-235) a goal's continuation event ends the turn too, once something was said. The text began
-    its turn, `own`, or went `into` the work of one that ran: then its reply is the first message with words after it,
-    the `opening`, though the turn goes on, and once that is `given`, `said` is what the turn says besides. But Pi may
-    take such a text only once that turn has ended (`stop`), and it begins the next. `behind` counts the prompts of the
-    same words that are earlier messages', and `passed` the assistant's messages in a row before the prompt is found.
+    **In a Pi session** (CC-235) a goal's continuation event ends the turn too, once something was said; but not after
+    an error, from which pi-goal-x recovers by that very event. The text began its turn, `own`, or went `into` the
+    work of one that ran: then its reply is the first message with words after it, the `opening`, though the turn
+    goes on, and once that is `given`, `said` is what the turn says besides. But Pi may take such a text only once
+    that turn has ended (`stop`), and it begins the next. `behind` counts the prompts of the same words that are
+    earlier messages', and `passed` the assistant's messages in a row before the prompt is found.
 
     `later`, given to `feed`, are the gateway's later sends to the session: the text of each, and its id where it went
     into work. The prompt of one that comes into this text's own turn, `since`, does not end it: of the messages with
@@ -1131,8 +1132,11 @@ class Reply:
             if self.asked and tool == "claude" and kind == "system" and entry.get("subtype") == "turn_duration":
                 self.over = True
                 continue
-            if tool == "pi" and entry.get("customType") == EVENT and (self.said or self.since or self.given):
-                self.over = self.done = True
+            if tool == "pi" and entry.get("customType") == EVENT:
+                if not self.asked:
+                    self.own = not self.into  # the goal's next step: words that come behind this went into its work
+                elif not self.error and (self.said or self.since or self.given):  # (after an error it is asked again)
+                    self.over = self.done = True
             if tool == "claude" and kind == "attachment":
                 # A line given to a turn in progress is that turn's prompt from there on: what the turn says
                 # after it answers it. One that comes after the prompt is found begins no turn, and ends none.
@@ -1149,7 +1153,7 @@ class Reply:
                 if self.asked:
                     his = [went for one, went in later or () if same_words(_said(content), one, tool)]
                     goes_on = self.over is False or self.error  # (Pi asks again after an error, with what was queued)
-                    if later is not None and not self.error and not his and (
+                    if later is not None and (not self.error or self.since or self.into) and not his and (
                             self.said is None or self.since or self.into if goes_on else
                             self.said is None and not self.since and not self.given):
                         continue
@@ -1554,11 +1558,14 @@ async def _own_poll(ctx: Context, row: sqlite3.Row) -> dict:
         # is found however much the session wrote after John's prompt. By the tail, as before, where the record
         # cannot be read from that place: it is another file now, or the place was never had.
         got = await forward.read(ctx, session, state[_FROM]) if isinstance(state.get(_FROM), dict) else None
-        later = None if session.tool != "pi" or row["state"] == "held" else [
+        later = None if session.tool != "pi" else [
             (one["prompt"], _went_into(one)) for one in ctx.db.execute(
                 "SELECT send_id, prompt, baseline FROM conductor_sends WHERE session_id = ? AND state IN ('sending', "
                 "'sent', 'replied') AND rowid > (SELECT rowid FROM conductor_sends WHERE send_id = ?)",
                 (row["session_id"], row["send_id"]))]
+        held = row["state"] == "held"
+        if held and not any(went for _, went in later or ()):
+            later = None
         if got is not None:
             reply = Reply.of(state.get(_REPLY), plain, into)
             await asyncio.to_thread(reply.feed, got.lines, session.tool, row["prompt"], later)
@@ -1582,6 +1589,8 @@ async def _own_poll(ctx: Context, row: sqlite3.Row) -> dict:
                 # audit 55c's F4). What else the row kept of the place's read is as it was, and a row still
                 # `sent` keeps its words, as at any poll.
                 state = _wordless({"state": state})["state"]
+        if held and reply.since:  # past its hour, and words that he added to its turn since bring that turn's end
+            return {"outcome": "followed"}
         gained = got is not None and bool(got.lines)
         rests = rests and not gained  # (it wrote on since that was asked)
         if waits:
@@ -1594,7 +1603,9 @@ async def _own_poll(ctx: Context, row: sqlite3.Row) -> dict:
         if later is not None and reply.said is None and not reply.error and (
                 reply.done or ((reply.since or reply.given) and (reply.over or rests))):
             return {"outcome": "followed"}
-        if into and reply.said is None and not reply.error and (reply.passed >= PASSED_MOST or rests):
+        # (not by the tail alone of words that an earlier poll saw taken: it may not reach back to them)
+        if into and (waits or got is not None) and reply.said is None and not reply.error and (
+                reply.passed >= PASSED_MOST or rests):
             return {"outcome": "untaken"}
         if reply.heard > 1 and _still_sent(ctx.db, reply.since):  # what was said to that one goes first
             return {"outcome": "pending", "state": {**state, "seen": None}}
@@ -2892,7 +2903,8 @@ def _poll_due(ctx: Context, row: sqlite3.Row) -> bool:
         polled = _LATE_POLLED.get(row["send_id"])
         return polled is None or ctx.clock.monotonic() - polled >= LATE_POLL_S
     failed = _POLL_FAILED.get(row["send_id"])
-    if failed is not None and ctx.clock.monotonic() - failed < POLL_RETRY_S:
+    if failed is not None and ctx.clock.monotonic() - failed < POLL_RETRY_S and not (
+            host is not None and host.reachable and session.remote is not None and _marked(row, _OWN_WAY)):
         return False
     own = ctx.polls.own.get(row["session_id"])
     if own is None or not _marked(row, _OWN_WAY):
@@ -3278,6 +3290,10 @@ def _replied(ctx: Context, row: sqlite3.Row, text: str, now: float, *, made: dic
                 # One row for one question (C1.8): a card or a Pi call's item of the session stands, so the chat
                 # stays out, noted, and comes back by the tick's rules when the question has gone.
                 bring_back = False
+            kept = (baseline.get("state") or {}).get(_REPLY) or {}  # words from before an answer that the chat has
+            if kept.get("heard") == 1 and sanitize(kept.get("said") or "") == text \
+                    and not _still_sent(db, kept["since"]):
+                reply = None  # its question stands
             back = put_item(db, _with_reply(chat, reply, turn, bring_back=bring_back), now, ctx.tag_key)
             if (chat["stream"] is None and back["stream"] is not None and level_of(back) is not None
                     and johns_write(row["op"], row["message_id"])):

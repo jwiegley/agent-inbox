@@ -6,6 +6,7 @@ the pane is `tests.pipanes`, and agent-deck, which types blind, is counted."""
 import asyncio
 import dataclasses
 import json
+import os
 import uuid
 
 import pytest
@@ -1472,3 +1473,216 @@ def test_a_pi_sessions_prompt_is_his_text_by_its_whole_lines(tmp_path):
                        ("Good, now write the notes.", "Go")):
         assert not conductor.same_words(said, text, "pi"), said
     assert not conductor.same_words("Fix it.\nAnd more.", "Fix it.", "claude")  # of which nothing of the kind is known
+
+
+# What its last reading found (round 4).
+
+NETWORK = [FAILED] * 4                                               # Pi's own tries, before pi-goal-x's event
+LINE = user("A line at the terminal.")
+
+
+def job(tmp_path, start=START, **more):
+    """A job of his at rest that has said `start`, and a word that he added to it, queued."""
+    work = at_rest(tmp_path, JOB, **more)
+    seconds = 31 if more.get("far") else 5
+    work.gain(goes_on(start, "c1"))
+    work.tick(seconds)
+    assert work.john(park=True)[1].startswith(QUEUED)
+    return work
+
+
+def ask_of(work):
+    return get_item(work.ctx.db, CHAT)["ask"]
+
+
+def test_a_goal_that_recovers_after_an_error_brings_the_report_all_the_same(tmp_path):
+    work = at_rest(tmp_path / "job", JOB)
+    work.gain(goes_on(START, "c1"))
+    work.tick(status="running")
+    added = queued(tmp_path / "added")
+    added.gain(ran("c1"), user(WORDS), goes_on(FIRST, "c2"))
+    added.tick()
+    for one, call_id in ((work, "c1"), (added, "c2")):
+        one.gain(ran(call_id), *NETWORK)
+        one.tick(status="running")
+        one.gain(RESUMED, goes_on("On with it.", "c3"))
+        one.tick(status="running")
+        one.gain(ran("c3"), says(REPORT))
+        for _ in range(5):
+            one.tick(400)
+    assert work.agent() == [REPORT] and added.agent() == [FIRST, REPORT]
+
+
+def test_a_line_at_the_terminal_between_an_error_and_the_next_try_ends_neither_turn(tmp_path):
+    word = queued(tmp_path / "word", park=True)
+    word.gain(ran("c1"), user(WORDS), FAILED)
+    word.tick()
+    word.gain(LINE, goes_on(FIRST, "c2"))
+    word.tick(status="running")
+    word.gain(ran("c2"), says(REPORT))
+    work = job(tmp_path / "job")
+    work.gain(ran("c1"), user(WORDS), goes_on(FIRST, "c2"))
+    work.tick(); work.tick()
+    work.gain(ran("c2"), FAILED)
+    work.tick()
+    work.gain(LINE, goes_on("Noted.", "c3"), ran("c3"), says(REPORT))
+    for one in (word, work):
+        for _ in range(4):
+            one.tick(400)
+        assert one.agent() == [FIRST, REPORT]
+
+
+def test_words_right_behind_the_goals_event_went_into_its_next_step(tmp_path):
+    work = queued(tmp_path, park=True)
+    work.gain(ran("c1"), says("Step one is done."), RESUMED, user(WORDS), goes_on(FIRST, "c2"))
+    work.tick()
+    assert work.agent() == [FIRST] and work.said() == ("replied", None)
+
+
+@pytest.mark.parametrize("ends", ["the goal's stop", "Escape", "the goal completed"])
+def test_older_words_that_come_after_the_added_ones_answer_leave_its_question_in_the_row(tmp_path, ends):
+    work = job(tmp_path)
+    if ends == "the goal's stop":
+        work.gain(ran("c1"), user(WORDS), *STOPS)
+    elif ends == "Escape":
+        work.gain(ran("c1"), user(WORDS), goes_on(TITLE, "c2"))
+        work.tick()
+        work.gain(ran("c2", text="Command aborted"), ABORTED)
+    else:
+        work.gain(ran("c1"), user(WORDS), calls({"type": "text", "text": REPORT}, call("g1", "update_goal",
+                                                                                      status="complete")), COMPLETED)
+    work.tick()
+    asked = ask_of(work)
+    assert asked is not None
+    work.rests()
+    assert work.agent()[-1] == START and ask_of(work) == asked and work.chat()[1:] == (True, "john")
+
+
+def test_the_report_that_comes_a_round_after_the_added_ones_answer_asks_its_question(tmp_path):
+    work = job(tmp_path)
+    work.gain(ran("c1"), user(WORDS), goes_on(FIRST, "c2"))
+    work.tick()
+    work.gain(ran("c2"), says(REPORT))
+    work.tick()
+    work.rests()
+    assert work.agent() == [FIRST, REPORT] and ask_of(work) == "Shall I commit?"
+
+
+def short_tail(work, keep):
+    """Another host's `tail` as its script gives it, the end of the record alone: its last `keep` lines."""
+    was = work.ctx.run
+
+    async def far(argv, *, stdin=None, **more):
+        got = await was(argv, stdin=stdin, **more)
+        if stdin == pinative.REMOTE_SCRIPT and isinstance(got.data, dict) and "tail" in (got.data.get(SID) or {}):
+            got.data[SID]["tail"] = [*got.data[SID]["tail"][:-1][-keep:], ""]
+        return got
+    work.ctx.run = far
+
+
+@pytest.mark.parametrize("ended, keep", [(False, 8), (True, 8), (True, 1)])
+def test_one_failed_read_from_its_place_does_not_hold_words_that_were_taken(tmp_path, ended, keep):
+    """The tail does not reach back to his words, of which an earlier poll knows."""
+    work = queued(tmp_path, far=True, park=True)
+    work.tick(31)
+    work.gain(ran("c1"), user(WORDS), *[one for n in range(2, 12) for one in (calls(call(f"c{n}")), ran(f"c{n}"))])
+    work.tick(31)
+    if ended:
+        work.gain(says(REPORT))
+        work.pane.working = False
+        work.tick(12, status="waiting")
+    short_tail(work, keep)
+    work.unread = ("on",)
+    work.tick(31)
+    assert work.said()[0] != "held_uncertain"
+    work.unread = ()
+    if not ended:
+        work.gain(says(REPORT))
+    for _ in range(4):
+        work.tick(31)
+    assert work.agent() == [REPORT] and work.said() == ("replied", None)
+
+
+@pytest.mark.parametrize("taken", [False, True])
+def test_words_whose_session_went_on_to_another_record_are_held(tmp_path, taken):
+    """`/new` at the terminal: at once where Pi had not taken them; else at their hour, for want of a reply."""
+    work = queued(tmp_path, park=True)
+    work.tick(12)
+    if taken:
+        work.gain(ran("c1"), user(WORDS))
+        work.tick(12)
+    folder = work.ctx.pinative.roots[0] / SID
+    old = next(folder.iterdir())
+    new = folder / ("2099" + old.name[4:])
+    new.write_text(old.read_text().splitlines()[0] + "\n")
+    os.utime(new, (4e9, 4e9))
+    work.rests()
+    if taken:
+        assert work.said() == ("sent", TAKEN)
+        work.tick(3700)
+        assert work.said() == ("held_no_reply", "Held: no reply yet; check the session")
+    else:
+        assert work.said()[0] == "held_uncertain" and work.chat()[1]
+
+
+@pytest.mark.parametrize("off", [0, 5, 20, 25, 40, 55])
+def test_the_report_comes_once_after_its_host_was_off_the_network(tmp_path, off):
+    work = job(tmp_path, far=True)
+    work.tick(31)
+    work.away, before = True, work.reads
+    for _ in range(60 + off // 5):
+        work.tick(5)
+    assert work.reads - before <= 14                                 # while it is away no poll is made any sooner
+    work.gain(ran("c1"), user(WORDS), goes_on(FIRST, "c2"), ran("c2"), says(REPORT))
+    work.away = False
+    for _ in range(60):
+        work.tick(5)
+    assert work.agent() == [FIRST, REPORT]
+
+
+@pytest.mark.parametrize("wait", [0, 60, 200])
+def test_a_word_added_to_a_job_past_its_hour_brings_the_end_and_no_older_line_comes_after_it(tmp_path, wait):
+    work = at_rest(tmp_path, JOB)
+    work.gain(goes_on(START, "c1"))
+    work.tick()
+    work.tick(3700)
+    assert work.said(JOB)[0] == "held_no_reply"
+    for _ in range(wait // 5):
+        work.tick(5)
+    work.gain(ran("c1"), goes_on("I am at page nine of twenty.", "c2"))
+    assert work.john()[1] == QUEUED
+    work.gain(ran("c2"), user(WORDS), goes_on(FIRST, "c3"))
+    work.tick(5)
+    work.gain(ran("c3"), says(REPORT))
+    for _ in range(100):
+        work.tick(5)
+    assert work.agent() == [FIRST, REPORT] and ask_of(work) == "Shall I commit?"
+
+
+def test_a_job_past_its_hour_that_reported_before_his_word_went_into_another_turn_still_reports(tmp_path):
+    work = at_rest(tmp_path, JOB)
+    work.gain(goes_on(START, "c1"))
+    work.tick()
+    work.tick(3700)
+    work.tick(5)
+    work.gain(ran("c1"), says(REPORT), LINE, calls(call("c2")))
+    work.tick(5, status="running")
+    assert work.john()[1] == QUEUED
+    work.gain(ran("c2"), user(WORDS), goes_on(FIRST, "c3"), ran("c3"), says("End of the other."))
+    for _ in range(100):
+        work.tick(5)
+    assert sorted(work.agent()) == sorted([REPORT, FIRST, "End of the other."])
+
+
+@pytest.mark.parametrize("off", [5, 20])
+def test_both_are_read_in_one_round(tmp_path, off):
+    """All of one session's rows on another host, whenever each was sent: else the later one's answer comes alone."""
+    work = at_rest(tmp_path, JOB, far=True)
+    work.gain(goes_on(START, "c1"))
+    work.tick(31)
+    work.tick(off)
+    assert work.john(park=True)[1].startswith(QUEUED)
+    work.gain(ran("c1"), user(WORDS), goes_on(FIRST, "c2"), ran("c2"), says(REPORT))
+    for _ in range(60):
+        work.tick(5)
+    assert work.agent() == [FIRST, REPORT]
