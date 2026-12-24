@@ -500,10 +500,14 @@ def fall_due(ctx: Context, sender: Dispatcher, now: float) -> None:
     its `notified` changed."""
     db = ctx.db
     over, held, due = [], [], []
+    flagging = {row[0] for row in db.execute("SELECT items.session_id FROM holds JOIN items ON items.id = holds.target "
+                                             "WHERE holds.state = 'held' AND holds.op = 'flag'")}
     for row in db.execute("SELECT item_id, seen_at, held FROM ha_arrivals WHERE state = 'waiting'").fetchall():
         item = get_item(db, row["item_id"])
         if item is not None and flagged(item):
             continue  # it waits with its session's flag, and has its 20 s anew as that goes (`flags.unflag`; CC-248)
+        if item is not None and item["asker"]["session_id"] in flagging:
+            continue  # his flag is in its Undo: judged as that ends, either way
         level = None if item is None else level_of(item, sender.unsent())
         if level is None:
             over.append(row["item_id"])

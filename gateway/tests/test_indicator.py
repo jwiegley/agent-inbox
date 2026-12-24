@@ -238,8 +238,9 @@ def test_the_pages_number_of_its_rows_stands_as_the_badge_was_made_from_it():
     assert "    return itemsOf(inOrder(this.#latest.sections));\n" in model
     assert "    return this.unfiltered.filter((item) => !waiting.has(item.id));\n" in model
     session = (WEB / "app" / "session.ts").read_text(encoding="utf-8")
-    assert ("    this.hiddenListed.set(this.#peeked.size === 0 || this.counts === null ? null : rows.length);\n"
-            in session)
+    assert ("    const items = this.#peeked.size === 0 ? null : this.#peeked.over(this.#inStream, "
+            "(id) => this.stored(id));\n") in session
+    assert "    this.hiddenListed.set(items === null || this.counts === null ? null : rows.length);\n" in session
     app = (WEB.parent / "ui" / "App.tsx").read_text(encoding="utf-8")
     assert "  const streamListed = session === null ? null : signalOf(session.stream.view).value.listed;\n" in app
     assert ("  const { title, icon: iconCount } = carried(session !== null, counts, listedCarried(hiddenListed, "

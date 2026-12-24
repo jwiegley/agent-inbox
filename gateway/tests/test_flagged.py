@@ -6,8 +6,11 @@ and as the flag goes it is all a row again, what came under the flag notifying a
 import json
 from functools import partial
 
+import pytest
+
 from agent_inbox import flags, health
 from agent_inbox.api.reads import current_counts
+from agent_inbox.clock import ts
 from agent_inbox.lifecycle import FLAGGED_SQL, UNLISTED_SQL, counts, flagged, inbox_badge, inbox_row, unlisted
 from agent_inbox.notify.policy import card_item, closed, failed, level_of, summarized
 from agent_inbox.store import get_item, notification, open_items, put_item, session_flags, txn
@@ -1114,3 +1117,48 @@ def test_a_chat_that_stands_for_a_message_of_his_that_did_not_go_stays_as_the_fl
     ctx.pinative.goal = Goal("active", ctx.clock.now() - 30)
     judged(ctx)
     assert ARES not in session_flags(ctx.db) and get_item(ctx.db, chat["id"])["state"] == "open"
+
+
+@pytest.mark.parametrize("said, asks", [
+    ("<bash-input>git status</bash-input>", True),
+    ("<bash-stdout>clean</bash-stdout><bash-stderr></bash-stderr>", True),
+    ("<local-command-stdout>Total cost: $1</local-command-stdout>", True), ("Take the second one.", False)])
+def test_a_command_of_his_clears_the_flag_and_answers_no_question(tmp_path, monkeypatch, said, asks):
+    """He looks around with `!` before he answers: the flag goes, and what the agent asked is a row again. No pass of
+    the scanner's would bring such a chat back, once closed, while the agent waits."""
+    from types import SimpleNamespace
+    from agent_inbox.readers import forward
+    ctx, _ = ha_ctx(tmp_path)
+    ctx.fleet = None
+    chat = blocking_chat(ctx)
+    with txn(ctx.db):
+        put_item(ctx.db, {**chat, "chat": {**chat["chat"], "last_agent_at": ts(CTX_NOW - 30)}}, CTX_NOW, ctx.tag_key)
+    flag(ctx)
+    ctx.clock.t += 600
+    line = json.dumps({"type": "user", "version": "2.1.354", "turnOrigin": "human", "timestamp": ts(ctx.clock.now() - 5),
+                       "message": {"role": "user", "content": said}}).encode()
+
+    async def read(*_):
+        return SimpleNamespace(lines=[line], file="f", end=9)
+    monkeypatch.setattr(forward, "read", read)
+    run(flags._typed(ctx, SimpleNamespace(id=ARES, tool="claude"),
+                     {**session_flags(ctx.db)[ARES], "place": {"file": "f", "at": 0}}))
+    left = get_item(ctx.db, chat["id"])
+    assert ARES not in session_flags(ctx.db) and (left["state"] == "open" and left["stream"] is not None) is asks
+
+
+def test_nothing_of_the_session_notifies_while_the_flags_undo_waits(tmp_path):
+    """A time-sensitive question, which his being at the app holds back no moment: flagged before its 20 s are over."""
+    ctx, posts = ha_ctx(tmp_path)
+    step = partial(ha_step, ctx)
+    kind = poll(ctx)["time_sensitive"]
+    item = poll(ctx, time_sensitive={**kind, "value": True})
+    step()
+    step(16)
+    hold = pressed(ctx, item, hold_ms=5000)[1]
+    step(4)
+    assert posts == [] and not session_flags(ctx.db)
+    device = ctx.db.execute("SELECT device_id FROM holds WHERE hold_id = ?", (hold["hold_id"],)).fetchone()[0]
+    ctx.holds.cancel(hold["hold_id"], device, ctx.clock.now())
+    step(1)
+    assert [post["op"] for post in posts] == ["notify"]  # taken back: told as it would have been
