@@ -79,7 +79,7 @@ export class QuickSays {
 
   // The lines of `lines` that Resume all takes at `nowMs`: each that has a Resume of its own which takes a press, but these.
   // - A session in `asking`, which has a question open that waits for him.
-  // - One he has flagged as his to deal with at the computer (J272): nothing goes there but by his own press on its own link.
+  // - One he has flagged as his to deal with at the computer (J272): it has no link of its own either (J276).
   // - One at work: as often as not on the answer he has just given, at the end of which hera resumes its goal (CC-234). A Resume sent into that work
   //   she refuses (`Not sent: the session is working`), and the refusal would be a row of his Inbox.
   // - One just resumed, for RESUMED_MS while its goal has not moved: a second Resume to a goal that goes on already is a row too.

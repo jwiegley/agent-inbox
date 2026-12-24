@@ -66,14 +66,14 @@ describe("the fleet at a glance (J158)", () => {
     expect(glance([paused], new Map([["1", "claude"]])).lines[0]?.acts).toEqual([]);
   });
 
-  // John's J272: the flag stands beside the session's name "even if it's paused or blocked", and its own Resume and Why stay, which are his acts.
-  it("aFlaggedSessionsLineSaysSoWhateverItsStateAndKeepsItsPlaceItsWordAndItsLinks", () => {
+  // John's J272: the flag stands beside the session's name "even if it's paused or blocked", and J276: "it should not have "Resume" or "Why" buttons next to it".
+  it("aFlaggedSessionsLineSaysSoWhateverItsStateKeepsItsPlaceAndItsWordAndHasNoLinks", () => {
     const goal = { state: "blocked", since: "2026-12-04T19:27:00.000Z", wait: null }, tools = new Map([["1", "pi"], ["2", "pi"]]);
     const rows = (flagged: boolean): FleetRow[] => [{ ...row("1", "atlas", "idle"), goal, flagged }, { ...row("2", "borealis", "working"), flagged: false }] as FleetRow[];
     const plain = glance(rows(false), tools), marked = glance(rows(true), tools);
     expect(marked.lines.map((line) => [line.id, line.flagged])).toEqual([["1", true], ["2", false]]);
-    expect({ ...marked, lines: marked.lines.map((line) => ({ ...line, flagged: false })) }).toEqual(plain);
-    expect(marked.lines[0]?.acts.map((act) => act.kind)).toEqual(["resume", "why"]);
+    expect(plain.lines[0]?.acts.map((act) => act.kind)).toEqual(["resume", "why"]);
+    expect(marked).toEqual({ ...plain, lines: plain.lines.map((line) => (line.id === "1" ? { ...line, flagged: true, acts: [] } : line)) });
   });
 
   // J200: "This is the text for the "why" question, although it should be customizable in the Settings".
