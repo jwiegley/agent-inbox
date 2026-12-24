@@ -315,7 +315,13 @@ export class FleetModel {
     if (clock === null) return null;
     const { reads, readsAt } = this.state.get();
     return sessionRow({ session, host: this.host(session.host), read: reads.get(session.id) ?? null, readAt: readsAt.get(session.id) ?? null, clock, timeZone,
-      flagged: this.#deps.flagged?.().has(session.id) });
+      flagged: this.isFlagged(session.id) });
+  }
+
+  // Whether he has flagged the session `id`, as his own press or the stream says before the snapshot does (`FleetDeps.flagged`; J272): for its row of
+  // the list and for its own screen alike.
+  isFlagged(id: string): boolean {
+    return this.#deps.flagged?.().has(id) === true;
   }
 
   // What is shown.

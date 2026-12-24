@@ -44,8 +44,9 @@
 // last event the writer has taken. The epoch is a random id that says which
 // cache this is. It is new each time the cache is replaced whole (a resync),
 // and gone each time the store is emptied (a pairing's commit, a
-// revocation's wipe, the seven days, a record that cannot be read), after
-// which the next writer to take a stand gives the cache a new one. A write
+// revocation's wipe, the seven days, the cache of a build before the flag, a
+// record that cannot be read), after which the next writer to take a stand
+// gives the cache a new one. A write
 // reads the epoch and the cursor in its own transaction and is made only
 // where the epoch is the writer's and the cursor is not behind the writer:
 // it moves the cursor forward, never back, and never writes into a cache
@@ -208,6 +209,15 @@ function countsOf(kept: unknown): Counts | null {
 
 function healthOf(kept: unknown): Health | null {
   return kept === undefined ? null : decodeHealth(jsonOf(kept), HEALTH);
+}
+
+// Whether the health a cache keeps was written by a build before the flag on
+// a session (J272; CC-249): one that this build decoded says of every gateway
+// whether it has the flag (`session_flags`). Such a build kept each item of a
+// flagged session without hera's stamp (`asker.flagged`), and no later event
+// brings an item again that does not change. No health says nothing of it.
+function knewNoFlag(kept: unknown): boolean {
+  return typeof kept === "object" && kept !== null && !("session_flags" in kept);
 }
 
 function rosterOf(kept: unknown): Device[] | null {
@@ -618,10 +628,14 @@ export class Cache {
   // is left and the next sync builds the cache again, and it resolves true.
   // Else it resolves false, and nothing is changed. A time that cannot be
   // read confirms nothing, and counts as none.
+  //
+  // The cache of a build that knew of no flag on a session (J272) is given
+  // up in the same way, whatever its age (`knewNoFlag`): once, since this
+  // build keeps the word by which it is known.
   pruneStale(now: number): Promise<boolean> {
-    return this.#change((store) => [store.get(SYNCED_AT), store.get(STARTED_AT)], (store, [syncedAt, startedAt]) => {
+    return this.#change((store) => [store.get(SYNCED_AT), store.get(STARTED_AT), store.get(HEALTH)], (store, [syncedAt, startedAt, health]) => {
       const since = syncedAt === undefined ? startedAt : syncedAt;
-      if (isMoment(since) && now - since <= CACHE_MAX_AGE_MS) return false;
+      if (isMoment(since) && now - since <= CACHE_MAX_AGE_MS && !knewNoFlag(health)) return false;
       store.clear();
       return true;
     });

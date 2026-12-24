@@ -315,7 +315,8 @@ async def _typed(ctx: Context, session, entry: dict) -> None:
                if his_prompt(session.tool, line, entry["at"], sent, loops, timed=timed, ours=ours)]
         if his:
             if flagged_at(ctx.db, session_id) == entry["at"]:  # not a flag set again while the record was read
-                clear(ctx, session_id, "typed", ctx.clock.now(), said_at=_said_at(session.tool, his[-1]))
+                said = [at for line in his if (at := _said_at(session.tool, line)) is not None]
+                clear(ctx, session_id, "typed", ctx.clock.now(), said_at=said[-1] if said else None)
             return
         with txn(ctx.db):
             flags = session_flags(ctx.db)
@@ -356,14 +357,17 @@ def his_prompt(tool: str | None, line: object, at: float, sent: list[tuple[float
 
 
 def _said_at(tool: str | None, line: object) -> float | None:
-    """When a line that is his act (`his_prompt`) was written, by its own time; None where it has none."""
+    """When a line that is his act (`his_prompt`) was written, by its own time; None where it has none, and for what a
+    command of his gave (_OUTPUT), which is no word to the agent and answers nothing."""
     entry = json.loads(line)
     message = entry.get("message") if isinstance(entry.get("message"), dict) else {}
     if tool == "pi" and message.get("role") == "toolResult":
         stamp = message.get("timestamp")
         return stamp / 1000 if isinstance(stamp, (int, float)) and not isinstance(stamp, bool) else _when(entry)
     found = _pi(entry) if tool == "pi" else _claude(entry)
-    return None if found is None else found[1]
+    if found is None or (tool == "claude" and found[0].lstrip().startswith(_OUTPUT)):
+        return None
+    return found[1]
 
 
 def _loops(session_id: str, lines: list) -> tuple[str, ...]:

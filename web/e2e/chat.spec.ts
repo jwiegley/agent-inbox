@@ -1405,10 +1405,11 @@ test("aHeldPressOnAMessagesUndoUndoesItWhileJohnWrites", async ({ fresh }, info)
   expect(posted(seen), "one message, undone").toHaveLength(1);
 });
 
-// The chat's bar's More (the parity pass's Task 24): it opens the chat's menu, which holds Copy id and no Not a
-// question, with the focus on its entry; a press elsewhere shuts it, and so does Escape, which hands the focus back
-// to More; Copy id shuts it and hands the clipboard the chat's own id. Nothing of it writes to hera. What the page
-// writes to the clipboard is kept by the test, and goes nowhere else.
+// The chat's bar's More (the parity pass's Task 24): it opens the chat's menu, which holds Flag (J272), Copy id and no
+// Not a question, with the focus on Copy id, which writes nothing; a press elsewhere shuts it, and so does Escape,
+// which hands the focus back to More; Copy id shuts it and hands the clipboard the chat's own id. Nothing of it writes
+// to hera; what Flag there does is e2e/flag.spec.ts's. What the page writes to the clipboard is kept by the test, and
+// goes nowhere else.
 test("theChatsBarsMoreOpensItsMenuAndCopyIdCopiesTheChatsId", async ({ fresh }, info) => {
   const { page, seen } = await ownDevice(fresh, 0);
   await page.evaluate(() => {
@@ -1432,11 +1433,11 @@ test("theChatsBarsMoreOpensItsMenuAndCopyIdCopiesTheChatsId", async ({ fresh }, 
   await expect(more).toHaveAttribute("aria-expanded", "false");
   await expect(menu).toHaveCount(0);
 
-  // More opens the menu: its one entry, in view and with the focus, and nothing that marks the chat as no question.
+  // More opens the menu: its entries, Copy id in view and with the focus, and nothing that marks the chat as no question.
   await more.click();
   await expect(more).toHaveAttribute("aria-expanded", "true");
   // Its entries are a menu's items to a reader of the page (the polish wave's audit 2, row 9).
-  await expect(menu.getByRole("menuitem")).toHaveText(["Copy id"]);
+  await expect(menu.getByRole("menuitem")).toHaveText(["Flag", "Copy id"]);
   await expect(copy).toBeInViewport({ ratio: 1 });
   await expect(copy).toBeFocused();
   await expect(menu).not.toContainText("Not a question");
