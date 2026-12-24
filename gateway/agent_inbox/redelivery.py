@@ -61,7 +61,7 @@ from agent_inbox.receipts import forget_words, holds_answer, new_receipt, record
 from agent_inbox.shape import escapes
 from agent_inbox.model import answer_key, answers_whole, broker_owned
 from agent_inbox.shape.pages import shape_pipe
-from agent_inbox.store import get_item, meta_get, meta_set, put_item, txn
+from agent_inbox.store import get_item, meta_get, meta_set, put_item, session_flags, txn
 from agent_inbox.vocab import (FORM_KEY, FORM_LINES, NOT_DELIVERED, NOT_DELIVERED_FINAL, NOT_DELIVERED_PLAIN,
                                NOT_DELIVERED_UNTITLED, NOTICE_ASKS, RECEIPTS, TEXT_KEY, GatewayError, line)
 
@@ -318,9 +318,11 @@ def _of_notice(ctx: "Context", notice_id: str) -> tuple[str, dict, dict]:
 def redeliver(ctx: "Context", notice_id: str, sig: dict, now: float) -> dict:
     """The notice's first act (the module's docstring), for the request whose record keeps `sig`: the answer
     kept again, its first try due at once and its window begun anew, the notice cleared.
-    `{"item_id", "state": "delivering"}`."""
+    `{"item_id", "state": "delivering"}`. A question of a flagged session takes it no more (`needs_pane`; J274)."""
     with txn(ctx.db):
         item_id, wait, item = _of_notice(ctx, notice_id)
+        if item["asker"]["session_id"] in session_flags(ctx.db):
+            raise GatewayError("needs_pane")
         if broker_owned(item):
             raise GatewayError("item_changed")
         device_id, answer_id = wait["device_id"], wait["answer_id"]

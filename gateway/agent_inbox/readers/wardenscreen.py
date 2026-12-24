@@ -152,7 +152,8 @@ async def _again(reader: "PiNative", session: Session, ids: tuple[str, ...]) -> 
         if not mine():
             return
         reader._scripted[session.id] = reading
-        reader._keep(session.id, _kept(reader, listed, reading, ids, found, cause))
+        from agent_inbox.readers.pinative import carried  # which imports this module
+        reader._keep(session.id, carried(_kept(reader, listed, reading, ids, found, cause), reading))
         reader._at[session.id] = reader._ctx.clock.now()
     except Exception as error:  # a timer that fails is the next round's to make good
         log_event("pinative.soon_failed", session=session.id, error=type(error).__name__.lower())

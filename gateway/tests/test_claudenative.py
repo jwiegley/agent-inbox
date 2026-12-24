@@ -1056,3 +1056,47 @@ def test_a_dispatch_is_read_from_a_tail_and_never_from_code_too_long_to_hold():
     assert judged(repl(), dispatched(), poll(), whole=False).dispatch.call_id == "toolu_r"
     long = CODE + " " * CODE_MOST
     assert judged(prompt(), repl(code=long), dispatched(code=long)).dispatch is None
+
+
+def test_the_reading_carries_the_time_of_the_agents_newest_message_that_says_something():
+    # CC-261, J275: what clears a flag (`flags._spoke`); a tool call alone is output, an API error's notice, a
+    # sidechain's line and an empty message are none, and his `!` command writes no assistant's line
+    from agent_inbox.clock import zoned_seconds
+    later, last = "2026-11-30T02:11:00.000Z", "2026-11-30T02:12:00.000Z"
+    assert judged(prompt()).agent_at is None
+    assert judged(asst(text()), prompt()).agent_at == zoned_seconds(AT)
+    assert judged(asst(text()), asst(tool(), mid="msg_2", at=later)).agent_at == zoned_seconds(later)
+    for none in (asst(text("API Error: 529"), mid="msg_2", at=last, isApiErrorMessage=True),
+                 asst(text("A teammate's."), mid="msg_3", at=last, sidechain=True),
+                 asst(text("  "), mid="msg_4", at=last),
+                 prompt("<bash-input>ls</bash-input>", timestamp=last)):
+        assert judged(asst(text()), asst(tool(), mid="msg_2", at=later), none).agent_at == zoned_seconds(later), none
+
+
+def test_the_agents_newest_message_is_found_from_the_end_with_no_second_parse_of_the_older_lines(monkeypatch):
+    # CC-261's read: the walk for `agent_at` stops at the newest line that says something
+    from agent_inbox.readers import claudenative
+    from agent_inbox.clock import zoned_seconds
+    many = lines(*[asst(text(f"Step {n}."), mid=f"msg_{n}") for n in range(50)], prompt())
+    real, parsed = claudenative._entry_of, []
+
+    def counting(line, most):
+        parsed.append(line)
+        return real(line, most)
+    monkeypatch.setattr(claudenative, "_entry_of", counting)
+    reading = claudenative.judge(many, whole=True)
+    walked = len(parsed)
+    parsed.clear()
+    claudenative._judge(many, whole=True)
+    assert reading.agent_at == zoned_seconds(AT) and walked - len(parsed) == 2   # the prompt after it, and it
+
+
+def test_the_reading_says_whether_the_newest_turn_has_ended():
+    # CC-261: a session whose turn has ended is at rest for a flag whatever its listing says (`flags._at_work`)
+    assert judged(asst(text("Done."), stop="end_turn")).rests
+    assert not judged(asst(text("Working."))).rests                       # no end of its own yet
+    assert not judged(asst(text("Done."), stop="end_turn"), prompt()).rests   # he wrote after it: a turn runs
+    assert judged(asst(text("Done."), stop="end_turn"), prompt("<local-command-stdout>x</local-command-stdout>")).rests
+    assert judged(asst(text("Done."), stop="end_turn"),
+                  asst(text("A teammate's."), mid="msg_2", sidechain=True)).rests
+    assert not judged(asst(text("Done."), stop="end_turn"), asst(tool(), mid="msg_2")).rests

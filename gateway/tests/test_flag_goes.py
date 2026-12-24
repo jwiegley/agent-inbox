@@ -1,8 +1,8 @@
-"""CC-248's C after its review (cle4): a chat's close counts only where B cannot judge his words. A chat's question
-leaves as its session goes on, by whomever: in a Pi or a Claude session the record says whose line took it on (B), so
-the close says nothing; in a Codex session no record is read, and the close is all there is (in doubt it clears). The
-reviewer's two cases over the real engine and the real declared and prose questions (review-a-test_goes.py), each
-with its Codex twin."""
+"""What he answered at the terminal under the flag does not stand as a row for good (CC-261): the chat of a declared
+question and a question in prose leave by the engine's own rules, within a pass, as the session goes on, while the
+flag stands; when the flag then goes (the agent's output, `flags`), they stay where they went. No close clears a flag
+any more (CC-248's rule C is gone), whatever the tool. Over the real engine and the real declared and prose
+questions, a Claude session and a Codex one."""
 import dataclasses
 import json
 
@@ -20,8 +20,8 @@ def reasons(ctx):
         "SELECT body FROM audit WHERE op = 'session-flag-cleared' ORDER BY seq")]
 
 
-@pytest.mark.parametrize("tool, clears", [("claude", False), ("codex", True)])
-def test_a_declared_question_on_the_chat_whose_session_goes_on_by_itself(tmp_path, tool, clears):
+@pytest.mark.parametrize("tool", ["claude", "codex"])
+def test_a_declared_question_on_the_chat_whose_session_goes_on_by_itself(tmp_path, tool):
     """He flags the session from its chat, on which a declared question stands. A mail, a task's notice, another
     session's line or the goal itself then starts a turn: `question` names a new request, and the newest human request
     is still the old one. He did nothing."""
@@ -39,12 +39,15 @@ def test_a_declared_question_on_the_chat_whose_session_goes_on_by_itself(tmp_pat
     for later in (30, 45, 60):
         tick_at(ctx, engine, sources, CTX_NOW + later)
     assert get_item(ctx.db, CHAT)["stream"] is None
-    assert (ARES not in session_flags(ctx.db)) == clears, reasons(ctx)
-    assert reasons(ctx) == (["dialog"] if clears else [])
+    assert ARES in session_flags(ctx.db) and reasons(ctx) == []            # a close clears nothing
+    ctx.fleet = None
+    flags.clear(ctx, ARES, "output", ctx.clock.now())
+    tick_at(ctx, engine, sources, CTX_NOW + 75)
+    assert get_item(ctx.db, CHAT)["stream"] is None                         # and it is no row once the flag goes
 
 
-@pytest.mark.parametrize("tool, clears", [("claude", False), ("codex", True)])
-def test_a_prose_question_on_the_chat_that_leaves_its_pane_as_the_session_goes_on_by_itself(tmp_path, tool, clears):
+@pytest.mark.parametrize("tool", ["claude", "codex"])
+def test_a_prose_question_on_the_chat_that_leaves_its_pane_as_the_session_goes_on_by_itself(tmp_path, tool):
     """The director's pass pages a prose question into the session's chat; he flags the session. A task's notice
     takes the session on, and the next clean pass finds no question at its place. He did nothing."""
     from agent_inbox.engine import Engine
@@ -70,5 +73,11 @@ def test_a_prose_question_on_the_chat_that_leaves_its_pane_as_the_session_goes_o
         ctx.clock.t = T0 + later
         engine.sources = snap([], "2026-11-07T14:21:00", T0 + later)
         run(engine.tick())
+    assert get_item(ctx.db, PROSE_CHAT)["stream"] is None                    # the pass's rule 3, under the flag
+    assert PROSE_SESSION in session_flags(ctx.db) and reasons(ctx) == []
+    ctx.fleet = None
+    flags.clear(ctx, PROSE_SESSION, "output", ctx.clock.now())
+    ctx.clock.t = T0 + 110
+    engine.sources = snap([], "2026-11-07T14:21:00", T0 + 110)
+    run(engine.tick())
     assert get_item(ctx.db, PROSE_CHAT)["stream"] is None
-    assert (PROSE_SESSION not in session_flags(ctx.db)) == clears, reasons(ctx)
