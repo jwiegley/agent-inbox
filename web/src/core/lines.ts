@@ -466,7 +466,7 @@ export function flaggedSays(time: string): string {
 }
 
 // J274. In the place of the answers to a question whose session he has flagged: no button of the page sends such a session anything.
-export const flaggedNoAnswer = "Flagged: deal with it at the computer. A message in its chat takes the flag off.";
+export const flaggedNoAnswer = "Flagged: deal with it at the computer.";
 
 // S5.6. A row's and a bar's action that opens the item's chat.
 export const chatAction = "Chat";

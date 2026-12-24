@@ -184,8 +184,8 @@ describe("the plan's own cases", () => {
   });
 
   // John's J274: "no buttons pressed in the UI should send anything" to a session he has flagged.
-  it("anOpenQuestionOfAFlaggedSessionOffersNoAnswerAndSaysWhatTakesTheFlagOff", () => {
-    const FLAGS: LocalState = { ...NO_MARKS, flags: true }, SAYS = { type: "needsPane", reason: "Flagged: deal with it at the computer. A message in its chat takes the flag off." };
+  it("anOpenQuestionOfAFlaggedSessionOffersNoAnswerAndSaysWhereItIsDealtWith", () => {
+    const FLAGS: LocalState = { ...NO_MARKS, flags: true }, SAYS = { type: "needsPane", reason: "Flagged: deal with it at the computer." };
     const flagged = (one: Item, over: Partial<Item> = {}): Item => ({ ...one, ...over, asker: { ...one.asker, flagged: true } });
     const bar = (one: Item, local: LocalState = FLAGS, hostDown = false): AnswerBar => answerBar(one, null, "standard", local, null, hostDown);
     for (const name of ["c17-poll", "prose-yesno", "permission-r8"]) {

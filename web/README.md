@@ -9832,8 +9832,7 @@ is new output from it or I send it input from a chat session."
   output of the session's.
 - **No button sends a flagged session anything** (J274). Its question draws
   the bar of a question that is answered at the terminal, `Flagged: deal with
-  it at the computer. A message in its chat takes the flag off.`, with
-  Terminal view and Not a question, on its own screen, on the session's and
+  it at the computer.`, with Terminal view and Not a question, on its own screen, on the session's and
   over its chat (`answerBar`); a row he still sees has no answer on a button,
   a swipe or a key (`rowActions`); and its line in the summary has no Resume
   and no Why (J276; `glance`). One rule says so of an item (`isFlagged` of

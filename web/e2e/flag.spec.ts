@@ -20,8 +20,12 @@
 //   bar and by S. The words stay there.
 // - The session's own screen knows of the flag from his press on, inside the
 //   hold, and `Unflag` there takes it back.
-// - He answers the session's question at its terminal: the flag goes by
-//   itself, and the session's next question is a row.
+// - He answers the session's question at its terminal, or a session at rest
+//   goes on by itself: the flag goes by what the agent then says (J275), and
+//   the session's next question is a row. dev-prose and dev-menu keep their
+//   flag as they ask, since hera reads no record of theirs and no listing
+//   shows them at work then: what they ask under it stands for what a turn
+//   that ran at the press asks yet.
 // - No button of the page sends a flagged session anything (J274): its
 //   question offers no answer, on its own screen, over its chat and in a
 //   window that had it open; hera refuses a page that has not heard of the
@@ -431,6 +435,38 @@ test("answeredAtItsTerminalTheFlagGoesByItselfAndTheSessionsNextQuestionIsARow",
     await toTheStream(page);
     await expect(question(page, OWN), "what the session asks next is a row").toBeVisible({ timeout: ROW_WAIT_MS });
     expect(await question(page, OWN).getAttribute("data-item")).not.toBe(id);
+  } finally {
+    if (standing) await unflagged(page, OWN);
+    endOwnCall();
+  }
+});
+
+// J275: "a flagged session become unflagged once there is new output from it". It stands at rest as he flags it, and then asks by itself, as a goal, a
+// doorbell or a schedule sets it going: he does nothing, here or there, and what it asks is a row.
+test("whatAFlaggedSessionAtRestSaysNextTakesTheFlagOffAndItsQuestionIsARow", async ({ fresh }) => {
+  test.setTimeout(FLAG_TEST_MS);
+  const seen = watch(fresh);
+  endOwnCall();
+  ownCall();
+  let standing = false;
+  const { page } = await pairIn(fresh, uniqueName("flagsays"));
+  try {
+    await openStream(page);
+    await expect(question(page, OWN)).toBeVisible({ timeout: ROW_WAIT_MS });
+    paneKeys(OWN, ["Enter"]);
+    await expect(question(page, OWN), "it is answered, and the session at rest").toHaveCount(0, { timeout: ROW_WAIT_MS });
+    await openFleet(page);
+    const session = await openSession(page, OWN);
+    await toggle(page).click();
+    standing = true;
+    await expect(page.getByTestId("detail-flagged")).toBeVisible({ timeout: WRITE_WAIT_MS });
+    await expect(toggle(page)).toHaveText(L.unflagAction);
+    ownCall();
+    await expect(toggle(page), "the flag goes by what it says").toHaveText(L.flagAction, { timeout: NEXT_READ_MS });
+    standing = false;
+    await toTheStream(page);
+    await expect(question(page, OWN), "and what it asks is a row").toBeVisible({ timeout: ROW_WAIT_MS });
+    expect(seen.bodies("POST", "/v1/sessions/" + session + "/flag"), "his one press").toEqual([{ flagged: true, write_id: expect.stringMatching(WRITE_ID) }]);
   } finally {
     if (standing) await unflagged(page, OWN);
     endOwnCall();

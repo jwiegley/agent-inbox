@@ -386,7 +386,7 @@ const constants: [string, string][] = [
   ["unflagAction", "Unflag"],
   ["flagMark", "\u{1F6A9}"],
   ["flaggedWord", "Flagged"],
-  ["flaggedNoAnswer", "Flagged: deal with it at the computer. A message in its chat takes the flag off."],
+  ["flaggedNoAnswer", "Flagged: deal with it at the computer."],
 ];
 
 describe("the lines this client composes", () => {
