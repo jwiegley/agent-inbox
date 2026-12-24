@@ -246,7 +246,7 @@ def hold(state: Path, title: str) -> None:
                 escape = not (char.isalpha() or char == "~")
             elif char == "\x1b":
                 escape = True
-            elif char in ("\r", "\n"):
+            elif char == "\r":
                 if draft.strip():
                     said = replied(state, row, record, draft)
                 draft = ""
@@ -254,7 +254,7 @@ def hold(state: Path, title: str) -> None:
                 draft = draft[:-1]
             elif char == "\x15":
                 draft = ""
-            elif char.isprintable():
+            elif char == "\n" or char.isprintable():  # (a line feed is a new line of Pi's editor)
                 draft += char
 
 
@@ -299,7 +299,7 @@ def suggest(state: Path, title: str) -> None:
                 escape = not (char.isalpha() or char == "~")
             elif char == "\x1b":
                 escape = True
-            elif char in ("\r", "\n"):
+            elif char == "\r":
                 text, draft = draft.strip(), ""
                 if not text:
                     continue
@@ -317,7 +317,7 @@ def suggest(state: Path, title: str) -> None:
                 draft = draft[:-1]
             elif char == "\x15":
                 draft = ""
-            elif char.isprintable():
+            elif char == "\n" or char.isprintable():  # (a line feed is a new line of Pi's editor)
                 draft += char
 
 

@@ -88,11 +88,12 @@ def test_a_write_that_only_a_copy_carries_goes_into_a_pi_session_by_the_own_way_
 
 
 def test_the_records_check_holds_every_such_send_back_from_a_session_in_the_middle_of_a_call(tmp_path):
-    # pi-warden's dialog standing, before the reader has kept it: with the copy approved too, nothing is typed
-    for at, (op, item_id) in enumerate((("message", None), ("answer", "ask:d-1"))):
+    # pi-warden's dialog standing, before the reader has kept it: with the copy approved too, nothing is typed, not
+    # even his own words, which go into a session's work where its editor takes the keys (CC-235)
+    for at, (op, item_id, code) in enumerate((("message", None, "menu"), ("answer", "ask:d-1", "working"))):
         ctx, session, pane, sent = dialog_standing(tmp_path / str(at), 1, paused=False)
         got = run(send(ctx, session, WORDS, chat_id=CHAT, op=op, item_id=item_id))
-        assert (got["state"], got["code"]) == ("refused", "working"), op
+        assert (got["state"], got["code"]) == ("refused", code), op
         assert sent == [] and pane.keys == [] and pane.open
 
 

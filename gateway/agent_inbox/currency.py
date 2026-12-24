@@ -205,11 +205,12 @@ def answers_john(db: sqlite3.Connection, chat: dict, key: str | None = None, *, 
       `app:ha:<iphone|watch>:<message id>` (C8.4): the reply that the discussion's worker matched to a turn which
       the app submitted. A turn whose event is a Discord message's id was written on Discord, and its reply is no
       reply to a message from the app;
-    - `reply:send:<send id>` (`executors.discussion.SEND_REPLY_KEY`) of a send of the direct route's that typed a
-      write of John's (`johns_write`): his message, a Send again, More, Digest, an answer or a drop typed to a
-      steward, a declared poll's label, and the text of a No, then chat. The reply to a continuation that typed
-      nothing of his, a Chat on a menu's, answers no message of his, nor does the reply to his answer to an ask of
-      the agent's own words, a suggested reply's or a held call's (CC-234), nor a send that the store lacks;
+    - `reply:send:<send id>` (`executors.discussion.SEND_REPLY_KEY`; `...:end` for a second one, CC-235) of a send
+      of the direct route's that typed a write of John's (`johns_write`): his message, a Send again, More, Digest,
+      an answer or a drop typed to a steward, a declared poll's label, and the text of a No, then chat. The reply to
+      a continuation that typed nothing of his, a Chat on a menu's, answers no message of his, nor does the reply to
+      his answer to an ask of the agent's own words, a suggested reply's or a held call's (CC-234), nor a send that
+      the store lacks;
     - `shown:<discussion>:<digest>`, a message that the director showed after a hold (C8.3), where it is the
       recovery post of a turn of his from the app that ended held: the late answer to his own message, which the
       worker could match to no turn. The director names such a row by `shape.chats.shown_digest` of the turn's
@@ -240,7 +241,7 @@ def answers_john(db: sqlite3.Connection, chat: dict, key: str | None = None, *, 
         key, text = paged
     if key.startswith(_SEND_REPLY):
         row = db.execute("SELECT op, message_id FROM conductor_sends WHERE send_id = ?",
-                         (key.removeprefix(_SEND_REPLY),)).fetchone()
+                         (key.removeprefix(_SEND_REPLY).partition(":")[0],)).fetchone()  # (`...:end`; CC-235)
         return row is not None and johns_write(row["op"], row["message_id"])
     if key.startswith(_SHOWN):
         return _shown_for_his_hold(db, chat, key, words, discussions, text)

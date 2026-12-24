@@ -265,9 +265,9 @@ class Reading:
     drafting: bool | None = dataclasses.field(default=None, compare=False)
     # A Pi record's alone (`_Last`), for the step that resumes a goal after a reply (`executors.goalresume`): the
     # text of the newest message of the user's among the lines read, None where they hold none; the time of the
-    # newest message of all where it is the assistant's that ended its turn by itself (`stop`), else None; and the
-    # id of the newest continuation event of pi-goal-x's (`readers.goalstate.EVENT`), the one proof that a
-    # `/goal-resume` was taken. No part of what a reading is compared by.
+    # newest message of all where it is the assistant's that ended its turn by itself (`stop`), and no goal went on
+    # after it, else None; and the id of the newest continuation event of pi-goal-x's (`readers.goalstate.EVENT`),
+    # the one proof that a `/goal-resume` was taken. No part of what a reading is compared by.
     said: str | None = dataclasses.field(default=None, compare=False)
     ended: float | None = dataclasses.field(default=None, compare=False)
     event: str | None = dataclasses.field(default=None, compare=False)
@@ -281,6 +281,9 @@ class Reading:
     stopped: float | None = dataclasses.field(default=None, compare=False)
     # And whether the newest message is of a turn that the user broke off.
     aborted: bool = dataclasses.field(default=False, compare=False)
+    # And whether pi-warden held a call of the newest step (`readers.wardenheld`), of which the agent has said nothing
+    # yet: words of the user's that came now would pass for the answer to its question (`conductor._own_way`; CC-235).
+    holding: bool = dataclasses.field(default=False, compare=False)
 
 
 NONE = Reading("none")
@@ -441,7 +444,7 @@ def judge(lines: list[bytes] | list[str], *, whole: bool, earlier: Sequence[byte
     told = goal.told()
     reading = dataclasses.replace(reading, said=last.said, ended=last.ended, event=last.event,
                                   said_id=last.said_id, said_at=last.said_at, event_at=last.event_at,
-                                  stopped=last.stopped, aborted=last.aborted)
+                                  stopped=last.stopped, aborted=last.aborted, holding=last.holding)
     return reading if told is None else dataclasses.replace(reading, goal=told.goal, told=told)
 
 
@@ -462,7 +465,7 @@ class _Last:
         self.said_at: float | None = None
         self.event_at: float | None = None
         self.stopped: float | None = None
-        self.aborted = False
+        self.aborted = self.holding = False
 
     def note(self, entry: dict | None) -> None:
         message = entry.get("message") if entry is not None and entry.get("type") == "message" else None
@@ -473,6 +476,8 @@ class _Last:
             end = message.get("stopReason") if message.get("role") == "assistant" else None
             at = zoned_seconds(entry.get("timestamp")) or 0.0  # no time: long ago
             self.ended, self.aborted = at if end == "stop" else None, end == "aborted"
+            self.holding = message["role"] == "toolResult" and (
+                self.holding or wardenheld.HEAD.match(wardenheld._text(message.get("content"))) is not None)
             goal = (message["details"].get("goal") if isinstance(message.get("details"), dict) else None) or {}
             over = end in ("aborted", "error", "length") or (
                 message.get("toolName") == "update_goal" and isinstance(goal, dict)
@@ -488,6 +493,7 @@ class _Last:
         elif entry.get("type") == "custom_message" and entry.get("customType") == goalstate.EVENT \
                 and isinstance(entry.get("id"), str):
             self.event, self.event_at = entry["id"], zoned_seconds(entry.get("timestamp"))
+            self.ended = None  # the goal goes on: another turn begins
         elif entry.get("type") == "custom" and entry.get("customType") == GOAL_ENTRY:
             self.drafting = _draft(entry.get("data")) is not None
 

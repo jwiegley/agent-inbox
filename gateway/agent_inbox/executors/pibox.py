@@ -52,14 +52,14 @@ and held to real captures (`tests/fixtures/pi_tall_box.json` among them):
   alone and cut there, with nothing to mark it (`fits`).
 
 A multi-select list has no `Filter: ` line, and is not read. The editor of a typed answer has none either, and
-is read by itself (`read_editor`; C8.19).
+is read by itself (`read_editor`; C8.19). Pi's own editor, which is no box, is read here too (`composer`; CC-235).
 
 Every comparison of words is made with all white space taken out of both sides, since the box wraps what it shows
 at the width it has (`squeezed`).
 """
 import re
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from agent_inbox.readers.pinative import Asked
 
@@ -613,6 +613,71 @@ def idle_prompt(screen: list[str]) -> bool:
         return False
     below = [line for line in lines[found[0] + 2:] if line]
     return len(below) <= IDLE_BELOW_MOST and not any(line[0] in (TOP[0], LEFT[0], BOTTOM) for line in below)
+
+
+# Pi's own editor (CC-235). Pi draws its text between two EDGES, lines of a rule as wide as the pane (real captures of
+# Pi 1.10.0 and 1.11.0, `tests/fixtures/pi_editor.json`). The upper one carries Pi's spinner and its word while Pi
+# works, and `<n> more` after an arrow where the text has lines above those that are shown. Whether the editor takes the
+# keys is told by the terminal's CURSOR, hidden or not: at the end of the text, on the line over the lower edge. No
+# frame tells it: a dialog drawn over the transcript leaves the empty editor on the screen, and the cursor where the
+# last line drawn ended, at the pane's last column maybe.
+_EDGE = re.compile(r"\u2500\u2500.{16,}\u2500\u2500")
+_HIDDEN = re.compile(r" \u2191 \d+ more ")
+# What Pi shows in place of a long paste, more than ten lines or 1,000 characters of it (`Editor.handlePaste`)
+_MARK = re.compile(r"\s*\[paste #\d+ \+?(\d+) (lines|chars)\]")
+_TONES = re.compile("[\U0001f3fb-\U0001f3ff]")  # an emoji's skin tone, which is drawn in the emoji's own cells
+MARGIN_MOST = 3  # the columns that Pi leaves free at the editor's side, at the most (its `editorPaddingX`)
+
+
+@dataclass(frozen=True)
+class Composer:
+    """Pi's own editor on a screen: `text`, the lines that it shows, as one text, empty for an editor that holds
+    nothing; `cut`, whether the text has lines above them that it does not show; and `working`, whether Pi is at work
+    by the editor's upper edge, which then carries its spinner and a word."""
+    text: str
+    cut: bool
+    working: bool = field(default=False, compare=False)
+
+
+def composer(screen: list[str], column: int, row: int) -> Composer | None:
+    """Pi's own editor on `screen`, a pane's lines top to bottom without their trailing spaces, where it takes the
+    keys: the last two edges, with the terminal's cursor, at `column` and `row`, each from 0, on the line over the
+    lower one at the end of what stands there; else None. An empty line does not show Pi's margin, nor a line the space
+    that it ends in, so the cursor may be that far past the characters that are seen; and one cell more for each that a
+    selector makes an emoji, which `cells` counts as one."""
+    edges = [index for index, line in enumerate(screen) if _EDGE.fullmatch(line)]
+    if len(edges) < 2 or not edges[-2] < row == edges[-1] - 1:
+        return None
+    past = column - cells(_TONES.sub("", screen[row]))
+    if not 0 <= past <= MARGIN_MOST + screen[row].count("\ufe0f"):
+        return None
+    above = _HIDDEN.sub("", screen[edges[-2]])
+    return Composer("\n".join(screen[edges[-2] + 1:edges[-1]]), above != screen[edges[-2]], above.strip("\u2500") != "")
+
+
+def drafted(screen: list[str]) -> bool:
+    """Whether something stands between the last two edges on `screen`: a line that is half written, wherever the cursor
+    is in it, or a dialog in the editor's place. What is typed then goes behind it, or into it."""
+    edges = [index for index, line in enumerate(screen) if _EDGE.fullmatch(line)]
+    return len(edges) > 1 and any(screen[edges[-2] + 1:edges[-1]])
+
+
+def pasted(text: str) -> str:
+    """`text` as it is pasted into Pi's editor: without the white space at its ends, which Pi takes off as it is
+    entered; and with a space after a last backslash, since Enter right after one breaks the line and sends nothing."""
+    text = text.strip()
+    return text + " " if text.endswith("\\") else text
+
+
+def holds(editor: Composer, text: str) -> bool:
+    """Whether `editor` shows `text`, pasted into it while it was empty, and nothing else, white space apart: all of
+    it; its end, where the editor hides the lines above; or Pi's mark of a long paste with the text's own count, of
+    its lines or of its characters, which Pi counts as JavaScript does and with four spaces for a tab."""
+    shown, wanted, mark = squeezed(editor.text), squeezed(text), _MARK.fullmatch(editor.text)
+    if mark is not None and shown != wanted:
+        units = text.replace("\t", "    ").encode("utf-16-le", "surrogatepass")
+        return int(mark[1]) == (text.count("\n") + 1 if mark[2] == "lines" else len(units) // 2)
+    return shown == wanted or (editor.cut and shown != "" and wanted.endswith(shown))
 
 
 UNSEEN = "unseen"  # `fits`: the call's box, with a comment's row that its window does not show

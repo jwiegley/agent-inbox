@@ -41,6 +41,9 @@ class SendPolls:
     # seen, the time of the last listing counted, and how many were (`executors.conductor._session_gone`).
     absent: dict[str, tuple[float, float | None, int]] = field(default_factory=dict)
     failing: set[str] = field(default_factory=set)  # the sends whose last poll failed, each logged once for it
+    # By the session's id, the monotonic time at which its sends of the gateway's own way were last polled: those to one
+    # session in one round, so that what each of them finds is written in its order (`_poll_due`; CC-235).
+    own: dict[str, float] = field(default_factory=dict)
     started: float | None = None  # the monotonic time of the process's first reading of the replies
     at_start: frozenset[str] | None = None  # the sends that it found still read; None until it has looked for them
     let_go_at_start: int = 0  # how many of those were let go since

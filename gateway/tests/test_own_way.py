@@ -319,12 +319,8 @@ def test_the_same_words_sent_before_confirm_nothing(tmp_path):
     assert run(send(ctx, session, "Go on, then.", chat_id=f"chat:{PI_SID}", op="message"))["state"] == "sent"
 
 
-def test_a_pi_session_at_work_takes_no_send_and_one_at_its_own_question_takes_none(tmp_path):
-    ctx, session, record = pi_ctx(tmp_path, status="running")
-    typing(ctx, record, UNVERIFIED)
-    got = run(send(ctx, session, "Go on, then.", chat_id=f"chat:{PI_SID}", op="message"))
-    assert (got["state"], got["code"]) == ("refused", "working") and ctx.calls == []
-    ctx, session, record = pi_ctx(tmp_path / "asking")
+def test_a_pi_session_at_its_own_question_takes_no_send(tmp_path):   # (one at work: tests/test_into_work.py)
+    ctx, session, record = pi_ctx(tmp_path)
     ctx.pinative.now = {PI_SID: (Reading("pending", pinative.Asked("c", None, "Which?", None, ())), float(NOW))}
     typing(ctx, record, UNVERIFIED)
     got = run(send(ctx, session, "Go on, then.", chat_id=f"chat:{PI_SID}", op="message"))

@@ -16,9 +16,10 @@ from tests.livebuilds import PI_SETTINGS, pi_agent_dir
 TESTS = Path(__file__).resolve().parent
 NAME = "PI_CODING_AGENT" + "_DIR"  # the variable that names a Pi's agent directory, spelt so that this file holds none
 GIVEN = re.compile(re.escape(f'"{NAME}": pi_agent_dir('))
-# The four panes, the recorder, and the browser and SSH broker fixtures start a real Pi.
+# The four panes, the two recorders, and the browser and SSH broker fixtures start a real Pi.
 STARTERS = {"test_held_live.py", "test_warden_live.py", "test_goal_live.py", "test_goal_dialogs_live.py",
-            "fixtures/record_pi_tall_box.py", "fixtures/question_ssh.py", "question_fleet.py"}
+            "fixtures/record_pi_tall_box.py", "fixtures/record_pi_editor.py", "fixtures/question_ssh.py",
+            "question_fleet.py"}
 
 
 def test_the_settings_say_that_the_intro_was_shown():

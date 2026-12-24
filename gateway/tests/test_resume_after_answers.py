@@ -15,7 +15,7 @@ import pytest
 from agent_inbox import settings
 from agent_inbox.clock import ts
 from agent_inbox.engine import Engine
-from agent_inbox.executors import conductor, direct, goalresume, native, nativeselect, questionlock
+from agent_inbox.executors import conductor, direct, goalresume, native, nativeselect, pibox, questionlock
 from agent_inbox.executors.discussion import app_event, stored_message, turn_key
 from agent_inbox.lifecycle import close
 from agent_inbox.readers.catalog import HostState
@@ -329,7 +329,7 @@ FOOT = ["/Users/dev/scratch/proj (master)", "0.0%/200k (auto)"]
     (["a rule of its own", RULE, "text", RULE, "", RULE], False), (["no editor at all"], False),
     ([RULE, " a pane that is cut off"], False)])
 def test_a_line_that_he_has_half_written_is_read_of_pis_editor(lines, his):
-    assert goalresume.drafted(["0 0 %7", " Noted.", *lines, *FOOT]) is his
+    assert pibox.drafted([" Noted.", *lines, *FOOT]) is his
 
 
 def test_a_line_that_he_has_half_written_at_the_terminal_is_not_sent_with_the_command(tmp_path):
@@ -350,7 +350,7 @@ def test_what_he_drops_while_the_pane_is_looked_at_is_not_typed(tmp_path, monkey
     ctx, deck, item = asked(tmp_path)
     answer(ctx, item, "1")
     deck.goes_on(said_pi("SQLite it is."))
-    monkeypatch.setattr(goalresume, "drafted", lambda _screen: goalresume.drop(ctx.db, SID))
+    monkeypatch.setattr(pibox, "drafted", lambda _screen: goalresume.drop(ctx.db, SID))
     tick(ctx, 60)
     assert deck.sent == [] and kept(ctx) == []
 
@@ -359,7 +359,6 @@ def test_a_look_that_fails_holds_the_command_back_no_more_than_before(tmp_path):
     ctx, deck, item = asked(tmp_path)
     answer(ctx, item, "1")
     deck.goes_on(said_pi("SQLite it is."))
-    assert not goalresume.drafted(None)
     looks = ctx.run_text
 
     async def fails(argv, **more):

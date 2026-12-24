@@ -30,6 +30,7 @@ from tests import test_warden_answer as held
 from tests import test_warden_reading as hold
 from tests.fakes import FakeSources
 from tests.helpers import enrol, kept_as, make_ctx, run, session_item
+from tests.pipanes import PiEditor
 from tests.test_goal_state import GOAL, live, result
 from tests.test_native_answer import Catalog, answer, receipt
 from tests.test_piasks import PI, SID
@@ -656,6 +657,18 @@ def test_a_reply_that_the_record_shows_only_later_is_uncertain_and_its_goal_resu
     assert deck.sent == [VENDOR_REPLY, RESUME] and kept(ctx) == []
 
 
+def test_a_reply_that_the_record_never_shows_resumes_nothing_once_he_wrote_something_else(tmp_path):
+    ctx, deck, item = made(tmp_path, VENDOR)
+    deck.on_send = lambda text: None
+    answer(ctx, item, "1")
+    tick(ctx, 5)
+    assert len(kept(ctx)) == 1                                       # the message asks still
+    deck.entries += [held.typed("Leave it."), said_pi("All right.")]
+    deck.save()
+    tick(ctx, 5)
+    assert deck.sent == [VENDOR_REPLY] and kept(ctx) == []
+
+
 # The goal's resume that is never taken, and one that waits too long.
 
 def test_a_goal_resume_that_is_never_taken_goes_three_times_and_is_then_said_once(tmp_path):
@@ -868,6 +881,23 @@ def test_auto_approve_takes_nothing_of_a_message_that_he_wrote_after_or_is_writi
     assert again(ctx, deck) is takes
 
 
+def test_auto_approve_takes_nothing_while_words_of_his_wait_in_the_sessions_queue(tmp_path):
+    """Entered into the work before the agent's message, and not in the record yet (CC-235): he goes first."""
+    at_work = dataclasses.replace(PI, status="running")
+    ctx, deck, _ = made(tmp_path, [header(), user("Go on."), hold.calls(hold.call("b1"))], session=at_work)
+    ctx.run_text = PiEditor(held.PANE, working=True).local
+    got = run(conductor.send(ctx, at_work, "Not that way.", chat_id=f"chat:{SID}", op="message"))
+    assert (got["state"], got["code"]) == ("sent", "queued") and deck.sent == []
+    ctx.run_text = deck.local
+    ctx.clock.advance(5)
+    deck.entries.append(hold.ran("b1"))
+    assert not again(ctx, deck) and deck.sent == []
+    deck.entries += [held.typed("Not that way."), said_pi("Understood.")]
+    deck.save()
+    tick(ctx, 5)
+    assert again(ctx, deck) and deck.sent == [VENDOR_REPLY]
+
+
 @pytest.mark.parametrize("state, op, takes", [
     ("sent", "message", True), ("cancelled", "answer", False), ("session_stopped", "message", False),
     ("applied", "read", False), ("applied", "done", False)])
@@ -911,6 +941,25 @@ def test_auto_approves_goal_resume_waits_until_its_message_is_ten_seconds_old(tm
     monkeypatch.setattr(asyncio, "sleep", slept)
     tick(ctx)
     assert waits == [6.1] and deck.sent == [RESUME] and get_item(ctx.db, item["id"])["state"] == "answered"
+
+
+@pytest.mark.parametrize("hooks", [25, 3600])
+def test_auto_approves_goal_resume_waits_for_the_turns_last_hooks_a_minute_at_the_most(tmp_path, monkeypatch, hooks):
+    """All that time Pi's editor says that it works, and Pi loses a command."""
+    ctx, deck, item = made(tmp_path, STOPPED_AT)
+    pane, began, sleep = PiEditor(held.PANE, working=True), ctx.clock.t, asyncio.sleep
+    ctx.run_text = pane.local
+
+    async def slept(seconds):
+        ctx.clock.advance(seconds)
+        pane.working = ctx.clock.t - began < hooks
+        await sleep(0)
+    monkeypatch.setattr(asyncio, "sleep", slept)
+    settings.set_auto_approve(ctx.db, True, "7c1e2b9a40d3", ctx.clock.t)
+    tick(ctx)
+    took = hooks == 25
+    assert deck.sent == [RESUME] * took and get_item(ctx.db, item["id"])["state"] == ("answered" if took else "open")
+    assert took or 60 <= ctx.clock.t - began < 90
 
 
 def test_a_claude_session_whose_own_goal_is_paused_takes_no_resume(tmp_path):

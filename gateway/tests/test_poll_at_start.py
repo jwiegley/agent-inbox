@@ -67,7 +67,7 @@ needs_venv = pytest.mark.skipif(not (Path(__file__).resolve().parents[1] / ".ven
 @pytest.fixture(autouse=True)
 def nothing_kept(monkeypatch):
     """What the route keeps of its polls for the life of a process is a test's own, and gone after it."""
-    for kept in ("_POLL_FAILED", "_LATE_POLLED", "_OWN_POLLED"):
+    for kept in ("_POLL_FAILED", "_LATE_POLLED"):
         monkeypatch.setattr(conductor, kept, {})
     monkeypatch.setattr(conductor, "OWN_CONFIRM_EVERY_S", 0)
     monkeypatch.setattr(conductor, "OWN_IDLE_EVERY_S", 0)
@@ -94,7 +94,7 @@ def begun(cfg, clock):
     """A process of the gateway begun over the fixture fleet at `clock`, as `server.serve` begins one before its
     loops: its context, the start's recovery and hera's listing. Nothing is kept from a process before it. The
     context, and the calls that its runner is given from here on (`carrying`)."""
-    for kept in (conductor._POLL_FAILED, conductor._LATE_POLLED, conductor._OWN_POLLED):
+    for kept in (conductor._POLL_FAILED, conductor._LATE_POLLED):
         kept.clear()
     ctx = build_context(cfg, clock)
 
@@ -256,7 +256,7 @@ def unread(ctx, listed=LISTED):
         raise KeyError(words)
 
     ctx.catalog, ctx.polls = Catalog(ctx.cfg, ctx.clock, run=runner), SendPolls()
-    for kept in (conductor._POLL_FAILED, conductor._LATE_POLLED, conductor._OWN_POLLED):
+    for kept in (conductor._POLL_FAILED, conductor._LATE_POLLED):
         kept.clear()
     return listing
 
