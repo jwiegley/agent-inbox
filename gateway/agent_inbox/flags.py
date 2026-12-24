@@ -28,7 +28,8 @@ written and every page hears it at once; what waits for its notification waits w
 - `output`: new output of the agent's (`_spoke`): the newest message of the agent's in the session's record, as the
   reader read it (`readers.pinative.Reading.agent_at`), newer than `from`; any assistant's message, a tool call alone
   too, but not an empty one that ended in an error or was broken off. A `!` or a local command of his is none. For a
-  session whose record is not read (Codex), the listing: at work once after `from`.
+  session whose record is not read (Codex, or one of which the reader holds no reading), the listing: at work once
+  after `from`.
 
 An entry of a session that the listings lack goes as rule 9 judges it gone (`currency.Currency._session_gone`).
 """
@@ -137,12 +138,13 @@ def _kept_from(ctx: Context, session_id: str, at: float, now: float) -> None:
 
 def _spoke(ctx: Context, session, since: float) -> bool:
     """Whether the agent of `session` has said something since `since`: by the newest message of the agent's in its
-    record as the reader last read it, for a tool whose record it reads; else by the listing, at work now."""
-    if session.tool not in _READ:
-        return session.status in _AT_WORK
+    record as the reader last read it, for a tool whose record it reads; else, and for a session of such a tool of
+    which the reader holds no reading (its record not found, or listed with no path), by the listing, at work now."""
     reader = ctx.pinative
-    found = None if reader is None else reader.readings().get(session.id)
-    agent_at = None if found is None else found[0].agent_at
+    found = None if reader is None or session.tool not in _READ else reader.readings().get(session.id)
+    if found is None:
+        return session.status in _AT_WORK
+    agent_at = found[0].agent_at
     return agent_at is not None and agent_at > since
 
 

@@ -674,3 +674,24 @@ def test_a_turn_that_ends_inside_the_flags_undo_ends_under_the_flag(tmp_path):
     ctx.pinative = Said(ares=ctx.clock.now() - 2)
     judged(ctx, resting)
     assert ARES not in session_flags(ctx.db) and cleared_by(ctx) == ["output"]
+
+
+def test_a_session_of_a_read_tool_whose_record_the_reader_holds_no_reading_of_clears_by_the_listing(tmp_path):
+    # cc236-page's case: a Claude session listed with no path, or whose file is not found, has no reading at all;
+    # it is judged as a record that is not read is, by the listing at work after `from`, or its flag stays in silence
+    ctx, _ = ha_ctx(tmp_path)
+    ctx.fleet = None
+    ctx.pinative = Said()                                                 # read, but nothing said yet
+    flag(ctx)
+    ctx.clock.t += 30
+    judged(ctx, listed_as(ctx, "running"))                                # a reading with no message: not the listing
+    assert ARES in session_flags(ctx.db)
+
+    class NoReading:
+        def readings(self):
+            return {}
+    ctx.pinative = NoReading()
+    judged(ctx, listed_as(ctx, "waiting"))
+    assert ARES in session_flags(ctx.db)
+    judged(ctx, listed_as(ctx, "running"))
+    assert ARES not in session_flags(ctx.db) and cleared_by(ctx) == ["output"]
