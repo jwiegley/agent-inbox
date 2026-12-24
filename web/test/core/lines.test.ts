@@ -386,6 +386,7 @@ const constants: [string, string][] = [
   ["unflagAction", "Unflag"],
   ["flagMark", "\u{1F6A9}"],
   ["flaggedWord", "Flagged"],
+  ["flaggedNoAnswer", "Flagged: deal with it at the computer. A message in its chat takes the flag off."],
 ];
 
 describe("the lines this client composes", () => {
@@ -605,7 +606,7 @@ describe("the lines this client composes", () => {
     expect(L.anotherSessionSentAMessage).toBe("Another session sent a message");
     expect(L.confirmControl("pause ingest-steward: it stops nudging and offering")).toBe("Confirm: pause ingest-steward: it stops nudging and offering.");
     expect(L.flagged("archive-migrate")).toBe("Flagged \u00B7 archive-migrate \u00B7 Undo");
-    expect(L.flaggedSays("14:02")).toBe("Flagged 14:02. Kept out of the Inbox until you go on with it at the computer.");
+    expect(L.flaggedSays("14:02")).toBe("Flagged 14:02. Kept out of the Inbox until it goes on, or you write to it in its chat.");
     expect([L.messageTo("archive-migrate"), L.doneForNow("archive-migrate")]).toEqual(["Message to archive-migrate \u00B7 Undo", "Done for now \u00B7 archive-migrate \u00B7 Undo"]);
     expect([L.afterOtherInput, L.message, L.showMore, L.sendAgain, L.openInNewWindow]).toEqual(["after other input", "Message", "Show more", "Send again", "Open in New Window"]);
     expect(L.textTooLong).toBe("Too long: at most 4000 characters.");

@@ -527,7 +527,7 @@ describe("the toggle on the session's own screen (J272)", () => {
       return [drawn.flagged, drawn.flaggedLine];
     };
     expect(row()).toEqual([false, null]);
-    for (const [on, line] of [[true, "Flagged 22:20. Kept out of the Inbox until you go on with it at the computer."], [false, null]] as const) {
+    for (const [on, line] of [[true, "Flagged 22:20. Kept out of the Inbox until it goes on, or you write to it in its chat."], [false, null]] as const) {
       const at = on ? AT : null, before = fleet.reads();
       b.f.on("POST", TOGGLE, () => {
         fleet.flagged = at;

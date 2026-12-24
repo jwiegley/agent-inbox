@@ -460,10 +460,13 @@ export const unflagAction = "Unflag";
 export const flagMark = "\u{1F6A9}";
 export const flaggedWord = "Flagged";
 
-// J272. A flagged session's own screen: since when, by the clock, and what the flag does until he goes on with it there.
+// J272. A flagged session's own screen: since when, by the clock, and what the flag does until the session says something new or he writes to it.
 export function flaggedSays(time: string): string {
-  return flaggedWord + " " + time + ". Kept out of the Inbox until you go on with it at the computer.";
+  return flaggedWord + " " + time + ". Kept out of the Inbox until it goes on, or you write to it in its chat.";
 }
+
+// J274. In the place of the answers to a question whose session he has flagged: no button of the page sends such a session anything.
+export const flaggedNoAnswer = "Flagged: deal with it at the computer. A message in its chat takes the flag off.";
 
 // S5.6. A row's and a bar's action that opens the item's chat.
 export const chatAction = "Chat";

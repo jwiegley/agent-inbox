@@ -520,7 +520,7 @@ describe("the last answer sends the form, one write (points 5 and 10; J255)", ()
 
   it("hisAnswersAreLetGoWhereHeraSaysTheItemChangedIsGoneIsAnsweredOrTakesNoSuchAnswerAndKeptOtherwise", async () => {
     const outcomes: [number, string, boolean][] = [[409, "item_changed", false], [404, "not_found", false], [409, "already_answered", false], [409, "not_answerable", false],
-      [503, "session_working", true], [429, "rate_limited", true], [422, "secret_text", true]];
+      [503, "session_working", true], [429, "rate_limited", true], [422, "secret_text", true], [422, "needs_pane", true]];
     for (const [status, code, kept] of outcomes) {
       const s = await staged(), m = await opened(s);
       await answeredTwo(s, m);

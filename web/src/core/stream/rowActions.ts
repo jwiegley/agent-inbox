@@ -22,7 +22,7 @@ import { chatAction } from "../item/escapeAction";
 import * as L from "../lines";
 import { isChatId } from "../wire/item";
 import type { Item, ItemOption } from "../wire/item";
-import { offersFlag } from "./local";
+import { isFlagged, offersFlag } from "./local";
 import type { LocalState } from "./local";
 
 // One thing a row offers: on a swipe, in the menu and to a screen reader.
@@ -149,10 +149,10 @@ function mayAct(item: Item, local: LocalState, hostUnreachable: boolean): boolea
 // Whether the row's own buttons may answer the item: as mayAct, whatever the item's risk. A button is a deliberate
 // tap on the option's own words, as on the item's screen. A question of Pi's question bridge that one tap answers is
 // one the device may act on from its row though the row's copy lacks the bridge's block (`readsBridgeFirst`;
-// CC-222): its answer reads the item whole first.
+// CC-222): its answer reads the item whole first. None answers a question whose session he has flagged (`isFlagged`; J274).
 function buttonsMayAct(item: Item, local: LocalState, hostUnreachable: boolean): boolean {
   const onItsWay = local.sending.has(item.id) || local.queued.has(item.id);
-  return (deviceCanAct(item) || readsBridgeFirst(item)) && !onItsWay && !hostUnreachable;
+  return (deviceCanAct(item) || readsBridgeFirst(item)) && !isFlagged(item, local) && !onItsWay && !hostUnreachable;
 }
 
 // Whether the item is a question a row could answer, apart from what the

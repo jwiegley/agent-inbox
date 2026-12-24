@@ -9815,6 +9815,12 @@ notifications or messages come through for that one, they won't show up. [...]
 The only way that the flag clears is if the session advances forward because
 of my interactions with it back at home."
 
+And his J274 and J275 (2026-12-24; hera's half is CC-261, the page's CC-262):
+"Flagged means "This is flagged as needing interaction at the terminal, no
+buttons pressed in the UI should send anything unless I specifically ask to
+chat with the [session]"", and "a flagged session become unflagged once there
+is new output from it or I send it input from a chat session."
+
 - **What it is.** A flag is a session's, never an item's, and hera's to keep
   and to clear (C8.31). She stamps every item that a flagged session has in
   the stream (`asker.flagged`) and names the session's flag on the fleet
@@ -9822,7 +9828,22 @@ of my interactions with it back at home."
   a conductor's is: one rule says so (`arrange` of
   `src/core/stream/model.ts`), so that it is in none of the page's numbers.
   The page itself clears no flag but by his press on the session's own
-  screen.
+  screen; hera clears one at what he sends in the session's chat, and at new
+  output of the session's.
+- **No button sends a flagged session anything** (J274). Its question draws
+  the bar of a question that is answered at the terminal, `Flagged: deal with
+  it at the computer. A message in its chat takes the flag off.`, with
+  Terminal view and Not a question, on its own screen, on the session's and
+  over its chat (`answerBar`); a row he still sees has no answer on a button,
+  a swipe or a key (`rowActions`); and its line in the summary has no Resume
+  and no Why (J276; `glance`). One rule says so of an item (`isFlagged` of
+  `src/core/stream/local.ts`). Where another window sets the flag while he has
+  the question open, the answers he saw stay where they stand, dead, and the
+  line is laid over the screen's head. What became of an answer given before
+  the flag keeps its own line: on its way, queued, uncertain, not applied. A
+  page that has not heard of the flag has its buttons live, and hera refuses
+  their press (`needs_pane`), which keeps his answers of a form. The chat's
+  composer, its chips and Send again are as ever: that is his way in.
 - **Where he sets it.** On a row, the last act at its end under a pointer
   that hovers and in the phone's swipe, before the menu's More, and in the
   menu; on an item's screen, at the end of the head's first line, after
@@ -9867,8 +9888,8 @@ of my interactions with it back at home."
   its line in the summary under an empty Inbox; a screen reader hears
   `Flagged`. It is there from his press on: the snapshot says it up to 10 s
   later (`FleetDeps.flagged`). The session's own screen says `Flagged 14:02.
-  Kept out of the Inbox until you go on with it at the computer.`, and its
-  bar has the toggle, `Unflag` or `Flag`, from his press on as the Fleet's
+  Kept out of the Inbox until it goes on, or you write to it in its chat.`, and
+  its bar has the toggle, `Unflag` or `Flag`, from his press on as the Fleet's
   row has its mark (`FleetModel.isFlagged`). It is not held: the toggle takes
   itself back. `Unflag` inside the hold of a flag he pressed elsewhere takes
   that hold back first (`undoFlag`), whatever the strip offers to undo, since
@@ -9891,8 +9912,8 @@ of my interactions with it back at home."
   had been a row of the page before; and a page loaded while the flag stands,
   as he comes to his desk, takes what it finds flagged as known too, since
   nothing that a page finds at its load raises one.
-- **Resume all leaves the session out**, from his press on; its own Resume
-  and Why stay, which are his acts, and clear the flag.
+- **Resume all leaves the session out**, from his press on, since its line has
+  no Resume.
 - **A gateway without the flag** says no `session_flags` in its health
   (C10.1), as one gone back to does. The page then offers Flag nowhere, no
   row, menu, screen, key, palette or key help, and a stamp left on an item

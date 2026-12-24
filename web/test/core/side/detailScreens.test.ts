@@ -707,7 +707,7 @@ describe("the plan's own cases", () => {
 
     // And the line that says he has flagged it (J272), which goes by itself once he has gone on with the session: its coming, another flag's time and
     // its going, over a goal's line or none.
-    const says = (time: string): string => "Flagged " + time + ". Kept out of the Inbox until you go on with it at the computer.";
+    const says = (time: string): string => "Flagged " + time + ". Kept out of the Inbox until it goes on, or you write to it in its chat.";
     const withFlag = (flaggedLine: string | null, goalLine: typeof row.goalLine = null): string => aboveOpenItems({ ...base, row: { ...row, goalLine, flaggedLine } });
     expect([withFlag(null), withFlag(null, blocked)]).toEqual([key, goalKeys[0]]);
     const flagKeys = [withFlag(says("14:02")), withFlag(says("14:03")), withFlag(says("14:02"), blocked)];

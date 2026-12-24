@@ -96,6 +96,16 @@ export function offersFlag(item: Item, local: LocalState): boolean {
   return local.flags === true && item.stream !== null && asker.session_id !== null && asker.conductor === null && asker.steward === null && asker.flagged !== true;
 }
 
+// Whether no button of the page answers `item`, his to deal with at the
+// computer (J274: "no buttons pressed in the UI should send anything"): its
+// session is flagged, by hera's stamp, under a hera that has the flag. One
+// gone back to before it could not take the flag off, and a stamp left there
+// hides nothing. The one rule for it, of the answer bar and of a row's
+// buttons, swipes and keys; hera refuses what a page sends all the same.
+export function isFlagged(item: Item, local: LocalState): boolean {
+  return local.flags === true && item.asker.flagged === true;
+}
+
 // The section the item shows in, by its `kind` as hera counts it for the
 // sections' headers (C2.6): `poll` and `yesno` are questions, `chat` is a
 // chat, and every other kind stands with the notices, a kind this build does

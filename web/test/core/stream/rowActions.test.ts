@@ -808,6 +808,24 @@ describe("Flag on a row (J272)", () => {
     expect(of(item("clio-menu"), FLAGS, true).trailing.at(-1), "on a host out of reach").toEqual(FLAG);
   });
 
+  // J274: a row he sees still, as one a flag set in another window took, answers nothing by a button, a swipe or a key; hers of a question of Pi's
+  // bridge among them, which is read whole at the press. What sends the session nothing stays.
+  it("onceItsSessionIsFlaggedARowAnswersNothing", () => {
+    const flagged = (one: Item): Item => ({ ...one, asker: { ...one.asker, flagged: true } }), YES: RowKey = { type: "yes" }, ONE: RowKey = { type: "choose", index: 0 };
+    const bridged = { ...bridgeItem(direct("ask_user", [bridgeQuestion("Pick a sample", ["Alpha", "Beta"])])) };
+    delete (bridged as { direct?: unknown }).direct;
+    expect([deviceCanAct(bridged), readsBridgeFirst(bridged)]).toEqual([false, true]);
+    for (const [one, key] of [[poll(), ONE], [item(YESNO), YES], [bridged, ONE]] as const) {
+      const before = of(one), now = of(flagged(one));
+      expect([before.options.length > 0, now.options, now.leading, now.leadingFullSwipe], one.id).toEqual([true, [], [OPEN], false]);
+      expect(rowKeyAnswer(flagged(one), FLAGS, false, key), one.id).toBeNull();
+      expect(now.trailing, one.id).toEqual(before.trailing.filter((action) => action.type !== "flag"));
+      // A stamp that an earlier gateway left behind hides nothing.
+      expect(of(flagged(one), NO_MARKS), one.id).toEqual(of(one, NO_MARKS));
+    }
+    expect(rowKeyAnswer(poll(), FLAGS, false, ONE)).toBe("1");
+  });
+
   it("isAWriteUnderItsOwnNameThatTheRowsRulesHoldAsAnyOther", () => {
     expect([rowActionName(FLAG), startsWrite(FLAG)]).toEqual(["Flag", true]);
     expect(offeredWrites(of(poll()))).toContain("flag");

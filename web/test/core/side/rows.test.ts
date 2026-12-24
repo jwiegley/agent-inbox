@@ -69,7 +69,7 @@ describe("a flagged session on its row of the Fleet", () => {
   it("bearsTheMarkWhateverItsStateAndEverythingElseOfTheRowStandsAsItStood", () => {
     for (const edit of [{}, { status: "idle", goal: { state: "paused", since: null, wait: null } }, { status: "working", goal: { state: "blocked", since: null, wait: null } }] as Partial<FleetSession>[]) {
       const plain = rowOf(0, { edit }), marked = rowOf(0, { edit: { ...edit, flagged_at: AT } });
-      expect([plain.flagged, plain.flaggedLine, marked.flagged, marked.flaggedLine]).toEqual([false, null, true, "Flagged 14:02. Kept out of the Inbox until you go on with it at the computer."]);
+      expect([plain.flagged, plain.flaggedLine, marked.flagged, marked.flaggedLine]).toEqual([false, null, true, "Flagged 14:02. Kept out of the Inbox until it goes on, or you write to it in its chat."]);
       expect({ ...marked, flagged: false, flaggedLine: null, accessibilityLabel: "" }).toEqual({ ...plain, accessibilityLabel: "" });
       expect([plain.accessibilityLabel.includes("Flagged"), marked.accessibilityLabel.replace("Flagged, ", "")]).toEqual([false, plain.accessibilityLabel]);
     }
@@ -81,7 +81,7 @@ describe("a flagged session on its row of the Fleet", () => {
     const early = sessionRow({ session, host: null, read: null, readAt: null, clock: now, timeZone: LA, flagged: true });
     expect([early.flagged, early.flaggedLine, early.accessibilityLabel.includes("Flagged, ")]).toEqual([true, null, true]);
     // Of another day, its day stands before the time, as a goal's does.
-    expect(rowOf(0, { edit: { flagged_at: "2026-11-05T22:02:00.000Z" } }).flaggedLine).toBe("Flagged 5 Nov 14:02. Kept out of the Inbox until you go on with it at the computer.");
+    expect(rowOf(0, { edit: { flagged_at: "2026-11-05T22:02:00.000Z" } }).flaggedLine).toBe("Flagged 5 Nov 14:02. Kept out of the Inbox until it goes on, or you write to it in its chat.");
   });
 });
 

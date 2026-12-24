@@ -183,6 +183,30 @@ describe("the plan's own cases", () => {
     expect(answerBar(item("notice-stall"), null, "standard", NO_MARKS)).toEqual({ type: "notice", chat: null });
   });
 
+  // John's J274: "no buttons pressed in the UI should send anything" to a session he has flagged.
+  it("anOpenQuestionOfAFlaggedSessionOffersNoAnswerAndSaysWhatTakesTheFlagOff", () => {
+    const FLAGS: LocalState = { ...NO_MARKS, flags: true }, SAYS = { type: "needsPane", reason: "Flagged: deal with it at the computer. A message in its chat takes the flag off." };
+    const flagged = (one: Item, over: Partial<Item> = {}): Item => ({ ...one, ...over, asker: { ...one.asker, flagged: true } });
+    const bar = (one: Item, local: LocalState = FLAGS, hostDown = false): AnswerBar => answerBar(one, null, "standard", local, null, hostDown);
+    for (const name of ["c17-poll", "prose-yesno", "permission-r8"]) {
+      expect(bar(item(name)).type, name).toBe("options");
+      expect(bar(flagged(item(name))), name).toEqual(SAYS);
+    }
+    // Its host out of reach too: no answer waits there for the host to come back.
+    expect([bar(item("c17-poll"), FLAGS, true).type, bar(flagged(item("c17-poll")), FLAGS, true)]).toEqual(["unreachable", SAYS]);
+    // What became of an answer he gave keeps its own words: one that settled uncertain or not applied, one being read again, one that waits in the outbox.
+    const poll = item("c17-poll");
+    for (const over of [{ state: "uncertain" }, { state: "not_applied" }, { marks: { ...poll.marks, rereading: true } }]) {
+      expect(bar(flagged(poll, over)), JSON.stringify(over)).toEqual(bar({ ...poll, ...over }));
+      expect(bar(flagged(poll, over)).type).toBe("settled");
+    }
+    expect(bar(flagged(poll), { ...FLAGS, queued: new Set([poll.id]) })).toEqual({ type: "settled", line: "Queued: sends when hera answers" });
+    // The terminal's own mark says more than the flag; and a notice asks nothing.
+    for (const one of [item("d3-permission"), item("notice-stall")]) expect(bar(flagged(one)), one.id).toEqual(bar(one));
+    // A gateway gone back to one without the flag could not take it off: a stamp left on an item hides no answer.
+    expect(bar(flagged(poll), NO_MARKS)).toEqual(bar(poll, NO_MARKS));
+  });
+
   it("manyOptions", () => {
     const six = ["1", "2", "3", "4", "5", "6"].map((key) => ({ key, label: "Option " + key, description: null, recommended: key === "5", enabled: true, disabled_reason: null }));
     const bar = options(answerBar(item("c17-poll", { options: six }), null, "standard", NO_MARKS));

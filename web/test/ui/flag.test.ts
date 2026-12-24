@@ -188,7 +188,7 @@ describe("where he sees it (J272)", () => {
   const MARK = "\u{1F6A9}";
   const ROW = { id: "0a1b2c3d-1794000000", status: "idle", goal: { state: "blocked", since: null, wait: null }, goalMark: { state: "blocked", word: "Goal blocked", tone: "danger" }, goalLine: null, word: "Idle",
     dot: "idle", title: "ares-pipeline", host: "hera", reason: "at its prompt", roleMark: null, last: null, lastGrey: false, lastAsOf: null, age: null, lastActivityAt: null, asOf: null, grey: false, positron: false,
-    accessibilityLabel: "Idle, Goal blocked, Flagged, ares-pipeline", flagged: true, flaggedLine: "Flagged 14:02. Kept out of the Inbox until you go on with it at the computer." } as unknown as FleetRow;
+    accessibilityLabel: "Idle, Goal blocked, Flagged, ares-pipeline", flagged: true, flaggedLine: "Flagged 14:02. Kept out of the Inbox until it goes on, or you write to it in its chat." } as unknown as FleetRow;
   const unflagged: FleetRow = { ...ROW, flagged: false, flaggedLine: null };
 
   it("inTheFleetTheMarkIsTheLastPartOfTheNamesLineAndSaysNothingToAReader", () => {

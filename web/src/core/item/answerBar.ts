@@ -7,6 +7,7 @@
 import { sameServedDigest } from "../digest";
 import { answerSaid } from "../history/days";
 import * as L from "../lines";
+import { isFlagged } from "../stream/local";
 import type { LocalState } from "../stream/local";
 import { firstLine } from "../stream/row";
 import { hasUnknownValues } from "../wire/item";
@@ -311,7 +312,9 @@ function settledLine(item: Item): string {
 //    `local.queued` is `settled` on `Queued: sends when hera answers`, and
 //    one whose answer waits under the review line on its line there,
 //    `local.reviewLines`. The row offers no answer, and a second answer would
-//    be refused.
+//    be refused. Then a question whose session he has flagged (`isFlagged`;
+//    J274): it needs the pane, on the flag's own line, and none of its
+//    answers is offered, whatever its host.
 // 8. Otherwise `options`. Past four options the buttons are the first three,
 //    then the first recommended option when it is not among them, else the
 //    fourth, and the sheet lists them all. A risky or protected yes/no puts
@@ -368,6 +371,7 @@ export function answerBar(item: Item, shownVersion: Item | null, size: TypeSize,
   if (isSteward && first !== undefined && options.every((option) => !option.enabled))
     return { type: "stewardNotReady", reason: first.disabled_reason ?? L.answerInThePane, buttons, more, style: styleOf(buttons, size) };
   if (local.queued.has(item.id)) return { type: "settled", line: local.reviewLines.get(item.id) ?? L.queued };
+  if (isFlagged(item, local)) return { type: "needsPane", reason: L.flaggedNoAnswer };
   const submits = item.form !== null && item.form.review && options.length === 1;
   // Where a typed answer's Reply is live (C8.19), a Chat that is disabled is left out: the one live control stands alone.
   const reply = replyButton(item), chat = chatButton(item);

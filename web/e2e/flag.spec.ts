@@ -20,8 +20,12 @@
 //   bar and by S. The words stay there.
 // - The session's own screen knows of the flag from his press on, inside the
 //   hold, and `Unflag` there takes it back.
-// - He answers the session's question, on its own screen or at its terminal:
-//   the flag goes by itself, and the session's next question is a row.
+// - He answers the session's question at its terminal: the flag goes by
+//   itself, and the session's next question is a row.
+// - No button of the page sends a flagged session anything (J274): its
+//   question offers no answer, on its own screen, over its chat and in a
+//   window that had it open; hera refuses a page that has not heard of the
+//   flag; and what he writes in the chat goes, and takes the flag off.
 // - The mark's coming and going moves nothing in the Fleet's list nor in the
 //   summary under an empty Inbox. The fleet's `flagged_at` is stood in there,
 //   so that the marks come and go where the test points.
@@ -37,12 +41,12 @@
 // serve every file after it.
 import type { BrowserContext, Locator, Page } from "@playwright/test";
 import * as L from "../src/core/lines";
-import { expect, isPhone, LIVE_WAIT_MS, pairIn, test } from "./fixtures";
+import { expect, isPhone, LIVE_WAIT_MS, pairIn, takeLines, test } from "./fixtures";
 import { declaredPoll, PROSE, toTheStream } from "./support/appPage";
 import { proseAsItBegan } from "./support/began";
-import { box, chatRow, openChat } from "./support/chat";
+import { answered, box, chatRow, openChat, pinnedOf, say } from "./support/chat";
 import { readEnv } from "./support/env";
-import { answerMenuInThePane, later, openForm, paneHolds, scan, STRICT_TAKEN } from "./support/fleet";
+import { answerMenuInThePane, later, MENU_OPEN, openForm, paneText, scan } from "./support/fleet";
 import { openFleet, openSession, sessionRow } from "./support/fleetPage";
 import { uniqueName } from "./support/gateway";
 import { boxes, glanceOf, lineOf, ownList, standIn } from "./support/glancePage";
@@ -55,6 +59,8 @@ test.beforeEach(() => {
 });
 
 const MENU = "dev-menu";
+// The browser's own line in the console for an answer of hera's that refuses with 422.
+const UNPROCESSABLE_LINE = "Failed to load resource: the server responded with a status of 422 (Unprocessable Content)";
 // How long a case may take: a row's coming, a hold's end, and two reads of the fleet by the page, 30 s apart at the most.
 const FLAG_TEST_MS = 300_000;
 // How long hera's next answer to the page's read of the fleet may take to come and be drawn.
@@ -169,7 +175,7 @@ test("aFlagOnARowTakesEveryRowOfItsSessionAtOnceAndWhatItAsksNextUntilHeTakesItO
     expect(await sessionRow(page, PROSE).getByTestId("row-open").getAttribute("aria-label"), "the row's one control says it").toContain(", Flagged, " + PROSE + ",");
     // And the session's own screen, which says since when and what it does, and takes it off by one press.
     expect(await openSession(page, PROSE)).toBe(session);
-    await expect(page.getByTestId("detail-flagged")).toHaveText(/^Flagged \d\d:\d\d\. Kept out of the Inbox until you go on with it at the computer\.$/);
+    await expect(page.getByTestId("detail-flagged")).toHaveText(/^Flagged \d\d:\d\d\. Kept out of the Inbox until it goes on, or you write to it in its chat\.$/);
     await expect(toggle(page)).toHaveText("Unflag");
     await toggle(page).click();
     await expect(toggle(page)).toHaveText("Flag", { timeout: WRITE_WAIT_MS });
@@ -426,47 +432,111 @@ test("answeredAtItsTerminalTheFlagGoesByItselfAndTheSessionsNextQuestionIsARow",
   }
 });
 
-test("hisAnswerOnTheSessionsOwnScreenTakesTheFlagOffAndItsNextQuestionIsARow", async ({ fresh }, info) => {
+// John's J274 of 2026-12-24: "no buttons pressed in the UI should send anything unless I specifically ask to chat with the [session]". The question
+// that waits offers no answer on the session's own screen nor over its chat; what he writes in the chat goes, and takes the flag off.
+test("noButtonAnswersAFlaggedSessionAndHisMessageInItsChatTakesTheFlagOff", async ({ fresh }, info) => {
   test.setTimeout(FLAG_TEST_MS);
-  const phone = isPhone(info), seen = watch(fresh);
-  openForm(MENU);
+  const phone = isPhone(info), seen = watch(fresh), WORDS = "The first bench for " + info.project.name + ".";
   const { page } = await pairIn(fresh, uniqueName("flagback"));
   await openStream(page, 0);
-  const asked = question(page, MENU);
-  await expect(asked).toBeVisible({ timeout: ROW_WAIT_MS });
-  const id = (await asked.getAttribute("data-item")) ?? "";
+  await proseAsItBegan(page);
+  const poll = declaredPoll("Which bench stays for " + info.project.name + "?"), chat = chatRow(page, PROSE);
+  for (const one of [rowOf(page, poll), chat]) await expect(one).toBeVisible({ timeout: ROW_WAIT_MS });
+  const chatId = (await chat.getAttribute("data-item")) ?? "";
   let standing = false;
   try {
-    await flagOnRow(page, asked, phone);
+    await flagOnRow(page, rowOf(page, poll), phone);
     standing = true;
-    await expect(rowOf(page, id)).toHaveCount(0);
-    await flagTaken(page, seen, id);
+    await expect(rowOf(page, poll)).toHaveCount(0);
+    await flagTaken(page, seen, poll);
     await openFleet(page);
-    await expect(markOf(page, MENU)).toBeVisible({ timeout: NEXT_READ_MS });
-    await openSession(page, MENU);
-    await expect(page.getByTestId("detail-flagged")).toBeVisible();
-    // The question stands on the session's own screen with its answers, flagged or not, and his answer there moves the session on.
-    const first = page.getByTestId("session-detail").getByTestId("option").first();
-    await expect(first).toBeEnabled({ timeout: LIVE_WAIT_MS });
+    await expect(markOf(page, PROSE)).toBeVisible({ timeout: NEXT_READ_MS });
+    await openSession(page, PROSE);
+    // What the bar of the question `on` the screen says and offers: the flag's line, and nothing that answers.
+    const dead = async (on: Locator): Promise<void> => {
+      await expect(on.getByTestId("bar-reason")).toHaveText(L.flaggedNoAnswer, { timeout: LIVE_WAIT_MS });
+      await expect(on.locator('[data-testid="option"], [data-testid^="escape-"]')).toHaveCount(0);
+    };
+    await dead(page.locator('[data-testid="detail-panel"][data-item="' + poll + '"]'));
     await waitedOut(page, SETTLE_MS);
-    await first.click();
-    await paneHolds(MENU, STRICT_TAKEN);
+    await page.getByTestId("detail-chat").click();
+    const screen = page.locator('[data-testid="chat"][data-item="' + chatId + '"]'), composer = page.getByTestId("composer");
+    await expect(screen).toBeVisible({ timeout: WRITE_WAIT_MS });
+    await dead(pinnedOf(page, poll));
+    // Nothing has been sent it so far, and the flag stands though its chat is open.
+    const sent = (): string[] => seen.paths("POST").filter((path) => /\/(?:answer|reply|chat|messages|resend)$/.test(path));
+    expect(sent()).toEqual([]);
+    await expect(composer).toBeVisible();
+    await waitedOut(page, SETTLE_MS);
+    await say(page, WORDS);
+    await expect.poll(() => answered(seen), { message: "hera took his message", timeout: WRITE_WAIT_MS }).toEqual([202]);
+    await openFleet(page);
+    await openSession(page, PROSE);
     await expect(toggle(page), "the flag goes with no press of its toggle").toHaveText(L.flagAction, { timeout: NEXT_READ_MS });
     await expect(page.getByTestId("detail-flagged")).toHaveCount(0);
     standing = false;
     expect(seen.paths("POST").filter((path) => path.startsWith("/v1/sessions/") && path.endsWith("/flag"))).toEqual([]);
-    openForm(MENU);
+    // What the session says to it is a row, its chat. (His words closed the question it had declared, as they do with no flag.)
     await toTheStream(page);
-    await expect(question(page, MENU), "what the session asks next is a row").toBeVisible({ timeout: ROW_WAIT_MS });
-    expect(await question(page, MENU).getAttribute("data-item")).not.toBe(id);
+    await expect(rowOf(page, chatId)).toBeVisible({ timeout: ROW_WAIT_MS });
   } finally {
+    if (standing) await unflagged(page, PROSE);
+  }
+});
+
+// He has the question open in a second window as he flags its session from the list of the first: the answers he sees there go dead where they stand, and
+// the flag's line says why. And a page that has not heard of the flag has them live: hera refuses its press, the pane is typed nothing, and the flag stands.
+test("aSecondWindowsAnswersGoDeadAsTheFlagIsSetAndAPageThatHasNotHeardOfItIsRefused", async ({ fresh, guard }, info) => {
+  test.setTimeout(FLAG_TEST_MS);
+  const phone = isPhone(info), seen = watch(fresh);
+  openForm(MENU);
+  const { page } = await pairIn(fresh, uniqueName("flagtwo"));
+  await openStream(page, 0);
+  const asked = question(page, MENU);
+  await expect(asked).toBeVisible({ timeout: ROW_WAIT_MS });
+  const id = (await asked.getAttribute("data-item")) ?? "";
+  const second = await fresh.newPage(), unheard = await fresh.newPage();
+  await withoutTheFlag(unheard);
+  let standing = false;
+  try {
+    for (const one of [second, unheard]) {
+      await openStream(one);
+      expect(await openItem(one, MENU)).toBe(id);
+      await expect(one.getByTestId("option").first()).toBeEnabled({ timeout: LIVE_WAIT_MS });
+    }
+    await page.bringToFront();
+    await flagOnRow(page, asked, phone);
+    standing = true;
+    await flagTaken(page, seen, id);
+    await expect(second.getByTestId("item-was").getByTestId("bar-reason")).toHaveText(L.flaggedNoAnswer, { timeout: ROW_WAIT_MS });
+    await second.bringToFront();
+    await waitedOut(second, SETTLE_MS);
+    // A press where the first answer stands, and its key.
+    const at = await middleOf(second.getByTestId("option").first());
+    await (phone ? second.touchscreen.tap(at.x, at.y) : second.mouse.click(at.x, at.y));
+    if (!phone) await second.keyboard.press("1");
+    await second.waitForTimeout(1_000);
+    expect(seen.paths("POST").filter((path) => path.endsWith("/answer")), "nothing was sent from it").toEqual([]);
+
+    await unheard.bringToFront();
+    await waitedOut(unheard, SETTLE_MS);
+    await unheard.getByTestId("option").first().click();
+    await expect.poll(() => seen.responses("POST", "/v1/items/" + id + "/answer"), { message: "hera refuses it", timeout: WRITE_WAIT_MS })
+      .toMatchObject([{ status: 422, json: { error: { code: "needs_pane" } } }]);
+    expect(paneText(MENU), "its menu stands as it stood").toContain(MENU_OPEN);
+    await page.bringToFront();
+    await openFleet(page);
+    await expect(markOf(page, MENU), "and the flag with it").toBeVisible({ timeout: NEXT_READ_MS });
+    expect(takeLines(guard, UNPROCESSABLE_LINE), "the browser's line for her refusal").toBe(1);
+  } finally {
+    for (const one of [second, unheard]) await one.close();
     if (standing) await unflagged(page, MENU);
   }
 });
 
-// Every page of `context` from now on hears a gateway that has no flag: the word that says she has it is taken out of her health, in the answers to the
+// Every page of `context`, or the one page it is, from now on hears a gateway that has no flag: the word that says she has it is taken out of her health, in the answers to the
 // page's syncs and in the frames of its stream, which are read by the page's own `fetch`, wrapped before the client takes it.
-async function withoutTheFlag(context: BrowserContext): Promise<void> {
+async function withoutTheFlag(context: Pick<BrowserContext, "route"> & { addInitScript: Page["addInitScript"] }): Promise<void> {
   await context.route("**/v1/sync*", async (route) => {
     const response = await route.fetch();
     return route.fulfill({ response, body: (await response.text()).replace(/"session_flags": ?true, ?/g, "") });
