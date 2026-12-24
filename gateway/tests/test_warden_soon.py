@@ -228,3 +228,13 @@ def test_the_readers_end_ends_its_timers(tmp_path):
         return timer
     timer = run(go())
     assert timer.cancelled() and ctx.pinative._warden_soon == {} and looks(pane) == 0
+
+
+def test_the_timers_look_keeps_the_records_word_for_a_flag(tmp_path):
+    # CC-261: the reading that pi-warden's timer keeps for the dialog carries the record's `agent_at`
+    ctx, pane = made(tmp_path)
+    rounds_then(ctx, wait=0)
+    record = kept(ctx)
+    ctx, pane = made(tmp_path / "soon")
+    rounds_then(ctx)
+    assert kept(ctx).state == "pending" and kept(ctx).agent_at == record.agent_at is not None

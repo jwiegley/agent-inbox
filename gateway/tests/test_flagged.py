@@ -840,3 +840,24 @@ def test_a_goal_draft_read_from_the_screen_keeps_the_records_agent_at(tmp_path, 
         run(ctx.pinative.refresh_remotes() if far else ctx.pinative.refresh_local())
         return ctx.pinative.readings()[SID][0]
     shows_and_clears(ctx, SID, read)
+
+
+def test_a_session_listed_starting_at_the_press_is_at_work(tmp_path):
+    ctx, _ = ha_ctx(tmp_path)
+    ctx.fleet = None
+    ctx.pinative = Said(ares=CTX_NOW - 5)
+    listed_as(ctx, "starting", substate="idle")
+    flag(ctx)
+    assert session_flags(ctx.db)[ARES]["from"] is None
+
+
+def test_an_unreadable_record_that_still_shows_the_agents_words_is_judged_by_them(tmp_path):
+    ctx, _ = ha_ctx(tmp_path)
+    ctx.fleet = None
+    resting = listed_as(ctx, "waiting", substate="idle")
+    ctx.pinative = Said(ares=CTX_NOW - 5)
+    flag(ctx)
+    ctx.clock.t += 30
+    ctx.pinative = Said(state="unknown", ares=ctx.clock.now() - 5)        # a line it could not read, after his words
+    judged(ctx, resting)
+    assert ARES not in session_flags(ctx.db) and cleared_by(ctx) == ["output"]

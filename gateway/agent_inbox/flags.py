@@ -27,9 +27,13 @@ written and every page hears it at once; what waits for its notification waits w
   whatever came of it (`_from_the_app`);
 - `output`: new output of the agent's (`_spoke`): the newest message of the agent's in the session's record, as the
   reader read it (`readers.pinative.Reading.agent_at`), newer than `from`; any assistant's message, a tool call alone
-  too, but not an empty one that ended in an error or was broken off. A `!` or a local command of his is none. For a
-  session whose record is not read (Codex, or one of which the reader holds no reading), the listing: at work once
-  after `from`.
+  too, but not an empty one that ended in an error or was broken off, and a reading read from the screen keeps the
+  record's (`readers.pinative.carried`). A `!` or a local command of his is none. For a session whose record is not
+  read (Codex, or one of which the reader holds no reading, or one that could not be read and holds no message), the
+  listing: at work once after `from`.
+
+"At work" (`_at_work`) is the gateway's own Busy (`shape.fleet.busy`) or `starting`, and not where the reading waits
+on him (`pending`) or says that the record's newest turn has ended (`Reading.rests`), whatever the listing says.
 
 An entry of a session that the listings lack goes as rule 9 judges it gone (`currency.Currency._session_gone`).
 """

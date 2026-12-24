@@ -185,7 +185,8 @@ def keep(ctx: "Context", item: dict, answer: dict, cause: str, now: float, *, n:
         # A session's own call comes back by itself while its record holds it pending, and closes where the
         # record shows it over (CC-167): either is the engine's next tick's, so its notice waits for that, whatever
         # the reader reads at this moment, and is raised only where the question is `undelivered` still (`tick`)
-        late = own_call(item)
+        # and so does the notice of a question whose session he flagged (J274, CC-261): raised once the flag is gone
+        late = own_call(item) or item["asker"]["session_id"] in session_flags(db)
         wait.update(next_at=None, notice=None if late else _raise(ctx, item, key, reason, now),
                     notice_at=now + NOTICE_AFTER_S if late else None)
     else:
@@ -399,7 +400,8 @@ class Redelivery:
                     if not known or known.listed_at is None:
                         continue
                 if item["state"] == "undelivered" and wait.get("notice") is None \
-                        and wait.get("notice_at") is not None and now >= wait["notice_at"]:
+                        and wait.get("notice_at") is not None and now >= wait["notice_at"] \
+                        and item["asker"]["session_id"] not in session_flags(db):  # not while it is flagged
                     _notice_late(self.ctx, item_id, item, now)  # its question did not come back (CC-167)
                     continue
                 if first and item["state"] == "delivering" and wait["next_at"] is not None \
