@@ -46,7 +46,7 @@ import { declaredPoll, PROSE, toTheStream } from "./support/appPage";
 import { proseAsItBegan } from "./support/began";
 import { answered, box, chatRow, openChat, pinnedOf, say } from "./support/chat";
 import { readEnv } from "./support/env";
-import { answerMenuInThePane, later, MENU_OPEN, openForm, paneText, scan } from "./support/fleet";
+import { endOwnCall, later, MENU_OPEN, openForm, ownCall, paneKeys, paneText, scan } from "./support/fleet";
 import { openFleet, openSession, sessionRow } from "./support/fleetPage";
 import { uniqueName } from "./support/gateway";
 import { boxes, glanceOf, lineOf, ownList, standIn } from "./support/glancePage";
@@ -58,7 +58,7 @@ test.beforeEach(() => {
   test.skip(!readEnv().fleet, "the run has no fixture fleet (INBOX_E2E_NO_FLEET=1)");
 });
 
-const MENU = "dev-menu";
+const MENU = "dev-menu", OWN = "dev-approve";
 // The browser's own line in the console for an answer of hera's that refuses with 422.
 const UNPROCESSABLE_LINE = "Failed to load resource: the server responded with a status of 422 (Unprocessable Content)";
 // How long a case may take: a row's coming, a hold's end, and two reads of the fleet by the page, 30 s apart at the most.
@@ -401,34 +401,39 @@ test("theSessionsOwnScreenKnowsTheFlagInsideItsHoldAndUnflagThereTakesItBack", a
   }
 });
 
-// He is at the computer, and answers the menu where it stands.
+// He is at the computer, and answers the question where it stands: what the agent then says takes the flag off (J275). dev-approve's record is one that
+// hera reads herself, as a real session's; dev-menu's lies where she looks for none, and what that session says there she hears nothing of.
 test("answeredAtItsTerminalTheFlagGoesByItselfAndTheSessionsNextQuestionIsARow", async ({ fresh }, info) => {
   test.setTimeout(FLAG_TEST_MS);
   const phone = isPhone(info), seen = watch(fresh);
-  openForm(MENU);
-  const { page } = await pairIn(fresh, uniqueName("flagpane"));
-  await openStream(page, 0);
-  const asked = question(page, MENU);
-  await expect(asked).toBeVisible({ timeout: ROW_WAIT_MS });
-  const id = (await asked.getAttribute("data-item")) ?? "";
+  endOwnCall();
+  ownCall();
   let standing = false;
+  const { page } = await pairIn(fresh, uniqueName("flagpane"));
   try {
+    await openStream(page, 0);
+    const asked = question(page, OWN);
+    await expect(asked).toBeVisible({ timeout: ROW_WAIT_MS });
+    const id = (await asked.getAttribute("data-item")) ?? "";
     await flagOnRow(page, asked, phone);
     standing = true;
     await expect(rowOf(page, id)).toHaveCount(0);
     await flagTaken(page, seen, id);
     await openFleet(page);
-    await expect(markOf(page, MENU)).toBeVisible({ timeout: NEXT_READ_MS });
-    await answerMenuInThePane();
-    await expect(markOf(page, MENU), "the flag goes with no press on the page").toHaveCount(0, { timeout: NEXT_READ_MS });
+    await expect(markOf(page, OWN)).toBeVisible({ timeout: NEXT_READ_MS });
+    expect(paneText(OWN)).toContain(MENU_OPEN);
+    paneKeys(OWN, ["Enter"]);
+    await expect.poll(() => paneText(OWN), "its pane has left the question").not.toContain(MENU_OPEN);
+    await expect(markOf(page, OWN), "the flag goes with no press on the page").toHaveCount(0, { timeout: NEXT_READ_MS });
     standing = false;
     expect(seen.paths("POST").filter((path) => path.startsWith("/v1/sessions/"))).toEqual([]);
-    openForm(MENU);
+    ownCall();
     await toTheStream(page);
-    await expect(question(page, MENU), "what the session asks next is a row").toBeVisible({ timeout: ROW_WAIT_MS });
-    expect(await question(page, MENU).getAttribute("data-item")).not.toBe(id);
+    await expect(question(page, OWN), "what the session asks next is a row").toBeVisible({ timeout: ROW_WAIT_MS });
+    expect(await question(page, OWN).getAttribute("data-item")).not.toBe(id);
   } finally {
-    if (standing) await unflagged(page, MENU);
+    if (standing) await unflagged(page, OWN);
+    endOwnCall();
   }
 });
 
