@@ -41,6 +41,7 @@ POINTER, UNPOINTED = "> ", "  "
 HINT = " \u2191\u2193 navigate \u2022 Enter select \u2022 Esc cancel \u2022 a toggle auditor"  # the default keys' line
 AUDITOR = {" \u25cf Auditor enabled  (press 'a' to toggle)": True,
            " \u25cb Auditor disabled  (press 'a' to toggle)": False}
+AUDITOR_KEY = "a"  # toggles the auditor
 GAP_MOST = 2  # the blank lines between the rows and what stands above them, at the most
 FOOT_MOST = 4  # the lines of Pi's own under the closing rule, at the most
 

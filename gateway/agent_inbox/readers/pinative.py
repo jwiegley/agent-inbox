@@ -199,7 +199,9 @@ class GoalAsked:
     tool takes them: `budget` is a count of tokens or None, and `budget_given` says whether the call named one at
     all, since a tweak that names none keeps its goal's. `plain` is false for a draft whose own words could pass
     for a line of its result (`goal_result_of`). `auditor` is not the record's: the screen says it at each
-    reading (`PiNative`), None where it says nothing."""
+    reading (`PiNative`), None where it says nothing. `whole` is false where a task that the call names is not among
+    `tasks`, and `audited` is what the draft's own entry said of the auditor as the call was made, with which the
+    dialog opens, None where it said nothing (CC-260)."""
     call_id: str
     asked_at: float | None
     mode: str
@@ -210,6 +212,18 @@ class GoalAsked:
     auto_continue: bool = True
     plain: bool = True
     auditor: bool | None = None
+    whole: bool = True
+    audited: bool | None = dataclasses.field(default=None, compare=False)
+
+
+@dataclass(frozen=True)
+class Draft:
+    """An open goal draft as its entry in the record names it: its mode, its beginning and, for a tweak, the goal
+    that it changes, by which one is told from another; and whether its auditor is on, which a dialog may change."""
+    mode: str
+    started: str
+    target: str | None
+    audited: bool | None = dataclasses.field(default=None, compare=False)
 
 
 @dataclass(frozen=True)
@@ -523,7 +537,7 @@ def _tell(told: tuple, line: bytes | str, entry: dict | None) -> None:
             one.note(entry)
 
 
-def _judged(lines: list[bytes] | list[str], whole: bool, told: tuple, draft: tuple | None = None,
+def _judged(lines: list[bytes] | list[str], whole: bool, told: tuple, draft: Draft | None = None,
             drafted: bool = False) -> Reading:
     """The reading of a session file's lines, oldest first; `whole` says that they are all of the file's entries,
     and not only its tail's. Each of `told` is told each line's object (`_tell`). `draft` is the newest entry of
@@ -574,7 +588,7 @@ def _judged(lines: list[bytes] | list[str], whole: bool, told: tuple, draft: tup
     pending: dict[str, Asked | GoalAsked] = {}
     turn = wardenheld.Turn()  # what the entries say of a call that pi-warden held
     known, cause = whole, "no-message"
-    drafts: dict[str, tuple] = {}  # by the id of a pending goal call: the draft that was open when it was made
+    drafts: dict[str, Draft] = {}  # by the id of a pending goal call: the draft that was open when it was made
     undrafted: set[str] = set()  # the ids of the pending goal calls that were made with no entry of a draft read
     newest: tuple[dict, dict] | None = None  # the newest `message` entry read, and its message
     before: tuple[dict, dict] | None = None  # and the one before it
@@ -641,7 +655,7 @@ def _judged(lines: list[bytes] | list[str], whole: bool, told: tuple, draft: tup
     return Reading("none", short=True) if not whole and turn.orphaned() else NONE
 
 
-_ANY_DRAFT = ("goal", "", None)  # a draft that stands for one not read, to ask which calls would open a dialog
+_ANY_DRAFT = Draft("goal", "", None)  # a draft that stands for one not read, to ask which calls would open a dialog
 
 
 def _suggested(entry: dict, message: dict, ended: bool = False) -> suggested.Suggested | None:
@@ -674,10 +688,10 @@ def _goal_stopped(before: tuple[dict, dict] | None, result: dict) -> suggested.S
     return _suggested(*before, ended=True) if calls == [result.get("toolCallId")] else None
 
 
-def _draft(data: object) -> tuple | None:
-    """The open draft that the `data` of a `pi-goal-draft` entry names, as its mode, its beginning and, for a
-    tweak, the goal that it changes; None for one that is cleared, and for one out of the form that was captured:
-    another `version`, a `mode` that is none of GOAL_MODES, no `startedAt`, a tweak that names no goal."""
+def _draft(data: object) -> Draft | None:
+    """The open draft that the `data` of a `pi-goal-draft` entry names; None for one that is cleared, and for one
+    out of the form that was captured: another `version`, a `mode` that is none of GOAL_MODES, no `startedAt`, a
+    tweak that names no goal."""
     if not isinstance(data, dict) or data.get("version") != GOAL_ENTRY_VERSION or isinstance(data["version"], bool):
         return None
     mode, started, target = data.get("mode"), data.get("startedAt"), data.get("targetGoalId")
@@ -685,7 +699,8 @@ def _draft(data: object) -> tuple | None:
         return None
     if mode == "tweak" and _text(target) is None:
         return None
-    return mode, started, target if mode == "tweak" else None
+    audited = data.get("auditorEnabled")
+    return Draft(mode, started, target if mode == "tweak" else None, audited if isinstance(audited, bool) else None)
 
 
 def _entry(line: bytes | str) -> dict | None:
@@ -733,7 +748,7 @@ def _entry_of(line: bytes | str, most: int) -> dict | None:
     return entry if isinstance(entry, dict) else None
 
 
-def _asked(entry: dict, message: dict, draft: tuple | None = None) -> dict[str, Asked | GoalAsked]:
+def _asked(entry: dict, message: dict, draft: Draft | None = None) -> dict[str, Asked | GoalAsked]:
     """The `ask_user` calls of an assistant's message whose turn ended to use its tools, by their ids, in order;
     and among them its `propose_goal_draft` calls, each as the call of `draft`, the goal draft that the record
     says is open, where there is one and the call is one that opens a dialog (`_goal_call`)."""
@@ -750,32 +765,33 @@ def _asked(entry: dict, message: dict, draft: tuple | None = None) -> dict[str, 
         if block.get("name") == ASK_TOOL:
             found.setdefault(block["id"], _call(block["id"], asked_at, block.get("arguments")))
         elif block.get("name") == GOAL_TOOL and draft is not None and block["id"] not in found:
-            goal = _goal_call(block["id"], asked_at, draft[0], block.get("arguments"))
+            goal = _goal_call(block["id"], asked_at, draft, block.get("arguments"))
             if goal is not None:
                 found[block["id"]] = goal
     return found
 
 
-def _goal_call(call_id: str, asked_at: float | None, mode: str, arguments: object) -> GoalAsked | None:
+def _goal_call(call_id: str, asked_at: float | None, draft: Draft, arguments: object) -> GoalAsked | None:
     """The call as its arguments give it (pi-goal-x's `propose_goal_draft`): `objective`, the whole goal;
     `tasks`, each an object with a `title` and, where it is text, an `id`, GOAL_TASKS_MOST of them at most;
     `token_budget`, a whole number above zero, anything else reading as none; and `auto_continue`, on unless it
     is false, as the tool reads it. None for a call with no objective, which the tool refuses before any dialog.
     `block_completion` is not read. `plain` is false where any text among the arguments, at any depth, holds
-    the words that end a result's summary (`_SUMMARY_END`)."""
+    the words that end a result's summary (`SUMMARY_END`)."""
     args = arguments if isinstance(arguments, dict) else {}
     objective = _text(args.get("objective"))
     if objective is None:
         return None
-    tasks = []
-    for one in args.get("tasks") if isinstance(args.get("tasks"), list) else ():
+    tasks, given = [], args.get("tasks") if isinstance(args.get("tasks"), list) else ()
+    for one in given:
         title = _text(one.get("title")) if isinstance(one, dict) else None
         if title is not None and len(tasks) < GOAL_TASKS_MOST:
             tasks.append((_text(one.get("id")), title.strip()))
     budget = args.get("token_budget")
-    return GoalAsked(call_id, asked_at, mode, objective.strip(), tuple(tasks),
+    return GoalAsked(call_id, asked_at, draft.mode, objective.strip(), tuple(tasks),
                      budget if type(budget) is int and budget > 0 else None, "token_budget" in args,
-                     args.get("auto_continue") is not False, plain=not _holds(args, _SUMMARY_END))
+                     args.get("auto_continue") is not False, plain=not _holds(args, SUMMARY_END),
+                     whole=len(tasks) == len(given), audited=draft.audited)
 
 
 def _holds(value: object, words: str) -> bool:
@@ -861,9 +877,9 @@ def result_of(lines: Sequence[bytes] | Sequence[str], call_id: str) -> dict | No
 
 # What came of a goal draft's dialog (C8.23), as pi-goal-x's `propose_goal_draft` writes it. A result that the
 # dialog's choice made begins with a summary of the proposal, which ends in these two lines, one after the other,
-# the second beginning with _SUMMARY_END; then a blank line; then one fixed line, by which the result is read.
+# the second beginning with SUMMARY_END; then a blank line; then one fixed line, by which the result is read.
 _CONTINUATION = "Automatic continuation: "
-_SUMMARY_END = "Independent auditor: "
+SUMMARY_END = "Independent auditor: "
 _SWITCH = ("enabled", "disabled")
 GOAL_CREATED, GOAL_TWEAKED, GOAL_CONTINUED, GOAL_CANCELLED = "created", "tweaked", "continued", "cancelled"
 GOAL_UNKNOWN = "unknown"
@@ -914,7 +930,7 @@ def goal_result_of(lines: Sequence[bytes] | Sequence[str], call_id: str, *, plai
     said = text.split("\n")
     for at in range(1, len(said) - 2):
         if said[at - 1] in [_CONTINUATION + word for word in _SWITCH] \
-                and said[at] in [_SUMMARY_END + word for word in _SWITCH]:
+                and said[at] in [SUMMARY_END + word for word in _SWITCH]:
             if said[at + 1] != "":
                 return GOAL_UNKNOWN
             line = said[at + 2]

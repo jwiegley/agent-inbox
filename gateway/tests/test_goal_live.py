@@ -158,7 +158,7 @@ class Gateway:
         if argv[2] == "display-message":
             step.update(does="look", screen=None if result.text is None else result.text.split("\n")[:-1])
         else:
-            assert argv[2] == "send-keys" and argv[-1] in ("Down", "Up", "Enter"), argv   # and no other key, ever
+            assert argv[2] == "send-keys" and argv[-1] in ("Down", "Up", "Enter", "a"), argv   # no other key, ever
             step.update(does="key", key=argv[-1])
         self.seen.append(step)
         return result

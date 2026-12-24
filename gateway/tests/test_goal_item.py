@@ -149,16 +149,16 @@ def test_only_the_item_of_a_goal_draft_is_one():
     assert not is_goal({**shaped(), "risk": {"level": "protected", "rule": "vocab:push", "context_word": None}})
 
 
-# Auto-approve never takes it (C8.22): its rule approves a question of two options, and this one has three.
+# Auto-approve takes it by its Confirm (C8.22; J254, CC-260), and by no rule of two options.
 
 @pytest.mark.parametrize("mode", ["goal", "tweak", "sisyphus"])
 @pytest.mark.parametrize("level", ["risky", "routine"])
-def test_auto_approve_never_takes_a_goal_draft(mode, level):
+def test_auto_approve_takes_a_goal_draft_by_its_three_rows_alone(mode, level):
     item = {**of(mode=mode), "state": "open", "stream": "blocking"}
-    item["risk"] = {**item["risk"], "level": level}                   # were it routine even
-    assert ownsubmit.approve_only(item) is None
+    item["risk"] = {**item["risk"], "level": level}
+    assert ownsubmit.approve_only(item) == "1"
     assert len(item["options"]) == 3 and all(one["enabled"] for one in item["options"])
-    two = copy.deepcopy(item)                                         # the rule looks at two options, keyed 1 and 2
+    two = copy.deepcopy(item)
     del two["options"][1]
     assert [one["key"] for one in two["options"]] == ["1", "3"] and ownsubmit.approve_only(two) is None
 

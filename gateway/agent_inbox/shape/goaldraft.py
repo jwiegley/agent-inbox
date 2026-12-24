@@ -14,11 +14,17 @@ run, its id made of the call's, its session's own Chat. What is its own:
   dialog itself shows of the rest: the budget and whether the goal continues by itself, and, as the screen's
   own line said it at the reading, whether the auditor is on. A tweak that names no budget keeps its goal's,
   which the record does not hold, so none is said; and nothing is said of the auditor where the screen said
-  nothing.
+  nothing, but where the record says that the draft began with it off (AUDITOR_UNSEEN). Tasks that the reader left
+  out are said to be missing (TASKS_MISSING).
 - **Its risk** is `risky` by a floor of its own (GOAL_RULE), never `routine`: Confirm starts a goal that then
   goes on by itself and spends tokens, or changes one that runs. It is assessed on the fixed ask and the fixed
   labels alone, which hold no word of the vocabulary; the draft's words are context, where a word of the
   vocabulary is a mark and no more, since an objective names pushes and deploys as a matter of course.
+
+**Auto-approve** takes it by its first row, Confirm (`confirms`; C8.22, John's J254; CC-260), and its executor turns
+the auditor on before the row. Not where the item says AUDITOR_UNSEEN, since an auditor that is not seen cannot be seen
+turned on; nor TASKS_MISSING; nor where the draft's own words hold those that end its result's summary, after which
+what came of it could not be read.
 
 The rule that the floor records is also how the item is known for a goal draft's wherever it is stored
 (`is_goal`): no other shaper writes it, and no word of a session can.
@@ -26,16 +32,18 @@ The rule that the floor records is also how the item is known for a goal draft's
 Every word of the draft is the session's, so each is cleaned as pane text is, and the item is Positron's as its
 session is (C1.6).
 """
-from agent_inbox.executors.goalbox import HEADERS, LABELS, kind_of
+from agent_inbox.executors.goalbox import CONFIRM, HEADERS, LABELS, kind_of
 from agent_inbox.readers.catalog import Session
-from agent_inbox.readers.pinative import GoalAsked
+from agent_inbox.readers.pinative import SUMMARY_END, GoalAsked
 from agent_inbox.shape.piask import no_terminal, served, shape_native
 
 GOAL_RULE = "goal-draft"  # C1.2's rule of the risk that stands on this item's own floor
 ASKS = {kind: header.strip() for header, kind in HEADERS.items()}  # the ask, by the header's kind
 CHANGES_GOAL = "Changes the running goal"  # said first of a tweak
 AUDITOR_ON, AUDITOR_OFF = "Auditor on", "Auditor off"
+AUDITOR_UNSEEN = "Auditor off as the draft began; the dialog does not show it"  # its line did not fit the pane (CC-260)
 TASKS = "**Tasks**"
+TASKS_MISSING = "**Some of its tasks are not shown here**"
 
 
 def is_goal(item: dict) -> bool:
@@ -43,6 +51,16 @@ def is_goal(item: dict) -> bool:
     stands on this shaper's floor."""
     return (item["id"].startswith("page:") and item["native"].get("tool_use_id") is not None
             and item["risk"]["rule"] == GOAL_RULE)
+
+
+def confirms(item: dict) -> str | None:
+    """The key of the row that Auto-approve takes of a goal draft's `item` (the module's "Auto-approve"): Confirm, where
+    its options are the dialog's three rows, each enabled; None for any other."""
+    rows = [(str(number), label, True) for number, label in enumerate(LABELS, 1)]
+    if [(one["key"], one["label"], one["enabled"]) for one in item["options"] or ()] != rows:
+        return None
+    words = item["context"] or ""
+    return None if any(one in words for one in (AUDITOR_UNSEEN, TASKS_MISSING, SUMMARY_END)) else str(CONFIRM)
 
 
 def _context(asked: GoalAsked) -> str | None:
@@ -58,8 +76,11 @@ def _context(asked: GoalAsked) -> str | None:
         facts.append("Auto-continue: yes" if asked.auto_continue else "Auto-continue: no")
     if asked.auditor is not None:
         facts.append(AUDITOR_ON if asked.auditor else AUDITOR_OFF)
+    elif asked.audited is False:
+        facts.append(AUDITOR_UNSEEN)
     parts = [f"**{CHANGES_GOAL}**" if tweak else None, served(asked.objective),
-             *((TASKS, listed) if listed else ()), "\n".join(f"- {fact}" for fact in facts)]
+             *((TASKS, listed) if listed else ()), None if asked.whole else TASKS_MISSING,
+             "\n".join(f"- {fact}" for fact in facts)]
     return "\n\n".join(part for part in parts if part) or None
 
 

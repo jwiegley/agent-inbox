@@ -3,8 +3,9 @@ session's pending `propose_goal_draft` call, given in pi-goal-x's own dialog by 
 session's own question is answered in its box and a Claude session's in its dialog (`executors.native`).
 
 **What it types.** Down, Up and Enter, each by tmux's name of it, at the pane that the first look named, and
-nothing else, ever: no Escape, which cancels the draft; no `a`, which toggles the auditor, so the gateway never
-changes it; no digit and no text. ARROWS_MOST arrows are the most of one answer.
+nothing else, ever, but the auditor's own key, `a`, once before a Confirm where its line says disabled (John's J254,
+"that should always be enabled"; CC-260): no Escape, which cancels the draft; no digit and no text. ARROWS_MOST arrows
+are the most of one answer.
 
 Under the session's lock, which every executor shares:
 
@@ -16,15 +17,18 @@ Under the session's lock, which every executor shares:
    of them, the line of the default keys, and Pi's foot under it. Anything else gets no key: no dialog there,
    rows that a short pane cut off, a line of keys that a narrow pane cut or that names other keys, other labels,
    another layout or version. And the draft with what the screen says of the auditor must be the question that
-   the item shows, word for word, as its shaper shapes it now.
+   the item shows, word for word, as its shaper shapes it now; but a Confirm goes though the auditor that the item
+   says is off is on by now, as after a try that stopped behind it.
 3. **The pointer is moved by what is seen.** Before each key the pointed row is the one that the last look
    showed; one arrow is sent toward the row that John chose, the screen is looked at again, and the pointer must
    be seen on ANOTHER row than before, in a dialog that is whole still: so the dialog is known to take keys.
    Where it lands is where the next step starts from, whatever row that is. Where the pointer stands on the
    chosen row already, one arrow away from it is sent first, Down, or Up from the last row, so that it is seen to
-   leave and come back. A look that shows anything else stops the answer before the next key.
+   leave and come back. A look that shows anything else stops the answer before the next key. Then, for Confirm, the
+   auditor (`_auditor_on`), once the arrows have shown that the dialog takes keys: a letter would stay in an editor.
 4. **Before Enter** the record is read again, the same call pending still by its id, and the screen is looked at
-   once more: the dialog whole, the same header, the pointer on the chosen row. Then Enter.
+   once more: the dialog whole, the same header, the pointer on the chosen row, and for Confirm no auditor's line
+   that says disabled. Then Enter.
 5. **The record says what came of it** (`readers.pinative.goal_result_of`), read from the call's result by its
    one fixed line: the row's own outcome, `recorded` under the code of what was done (DONE), the item `answered`;
    a Confirm that pi-goal-x then refused, by the fixed head of its result, `refused` as `not_done` with that
@@ -101,8 +105,12 @@ def _shown(ctx: Context, item: dict, session: Session, asked: GoalAsked, box: go
     """Whether the draft `asked`, with what `box` says of the auditor, is the question that `item` shows, with
     the row `row` among its options: its ask, its context and its options' labels are what its shaper makes of
     the draft now, and a tap answers it."""
-    fresh = shape_goal_draft(session, dataclasses.replace(asked, auditor=box.auditor),
-                             positron_hosts=ctx.cfg.positron_hosts, first_seen=ctx.clock.now())
+    def shaped(auditor: bool | None) -> dict:
+        return shape_goal_draft(session, dataclasses.replace(asked, auditor=auditor),
+                                positron_hosts=ctx.cfg.positron_hosts, first_seen=ctx.clock.now())
+    fresh = shaped(box.auditor)
+    if row == goalbox.CONFIRM and box.auditor and item["context"] != fresh["context"]:
+        fresh = shaped(False)  # shown as off, and on by now: Confirm turns it on in any case
     labels = [(one["key"], one["label"]) for one in item["options"] or ()]
     return (fresh["marks"]["needs_pane"] is None and 1 <= row <= len(goalbox.LABELS)
             and (item["ask"], item["context"]) == (fresh["ask"], fresh["context"])
@@ -144,6 +152,31 @@ async def _walk(terminal: Terminal, asked: GoalAsked, wanted: int, stood: int) -
         at = await _arrow(terminal, asked, "Down" if at < wanted else "Up", at)
 
 
+async def _auditor_on(terminal: Terminal, asked: GoalAsked, off: bool) -> None:
+    """With the pointer on Confirm (the module's step 3): turn the auditor on where the last look's line says
+    disabled, its key once, and see the same dialog with the pointer where it was and the line saying enabled,
+    within `native.LOOKS_MOST` looks `native.SETTLE_S` apart; or stop `not_sent`, `auditor_off`. So too, with no
+    key, where the line said disabled before the arrows, `off`, and is not drawn any more. A dialog that never drew
+    it goes on."""
+    box = _whole(terminal.last, asked)
+    if box.auditor is None and off:
+        raise _Stop(_NOT_SENT, "auditor_off")
+    if box.auditor is not False:
+        return
+    screen = await terminal.type(goalbox.AUDITOR_KEY)
+    for look in range(native.LOOKS_MOST):
+        if look:
+            await asyncio.sleep(native.SETTLE_S)
+            screen = await terminal.look()
+        try:
+            seen = _whole(screen, asked)
+        except _Stop:
+            continue
+        if seen.auditor is True and seen.pointer == box.pointer:
+            return
+    raise _Stop(_NOT_SENT, "auditor_off")
+
+
 async def _came(ctx: Context, session: Session, destination: str | None, asked: GoalAsked) -> str | None:
     """After Enter: what the session's record says came of the call (`pinative.goal_result_of`), once it holds
     the call's result; None for none within `native.CONFIRM_S`, read every `native.CONFIRM_EVERY_S`,
@@ -164,8 +197,8 @@ async def _came(ctx: Context, session: Session, destination: str | None, asked: 
 
 async def send_choice(ctx: Context, item: dict, answer: dict, session: Session, terminal: Terminal,
                       destination: str | None) -> dict:
-    """Carry `answer`, John's choice of a row of the goal draft's item `item`, to the dialog of the Pi session
-    `session` (the module's docstring), and return the receipt that the answer then has."""
+    """Carry `answer`, John's choice of a row of the goal draft's item `item` or Auto-approve's, to the dialog of the Pi
+    session `session` (the module's docstring), and return the receipt that the answer then has."""
     item_id = item["id"]
     called, stood, why, done, asked = False, None, None, None, None
     try:
@@ -186,6 +219,8 @@ async def send_choice(ctx: Context, item: dict, answer: dict, session: Session, 
                 raise _Stop(_NOT_SENT, "unbegun")
             called, stood = True, box.pointer
             await _walk(terminal, asked, wanted, stood)
+            if wanted == goalbox.CONFIRM:
+                await _auditor_on(terminal, asked, box.auditor is False)
             # The screen cannot tell this call's dialog from the same draft proposed again: the record can.
             try:
                 await _gate(ctx, item, session, destination)
@@ -196,6 +231,8 @@ async def send_choice(ctx: Context, item: dict, answer: dict, session: Session, 
             except _Stop:
                 raise _Stop(_NOT_SENT, "arrow_sent") from None
             terminal.pointer = last.pointer
+            if wanted == goalbox.CONFIRM and last.auditor is False:  # turned off at the terminal meanwhile
+                raise _Stop(_NOT_SENT, "dialog_moved")
             if last.pointer != wanted:
                 raise _Stop(_NOT_SENT, "arrow_stuck")
             await terminal.enter()
@@ -213,9 +250,10 @@ async def send_choice(ctx: Context, item: dict, answer: dict, session: Session, 
         if terminal.arrows and stop.outcome == _NOT_SENT and terminal.pointer not in (None, stood):
             why, pointer = "arrow_moved", terminal.pointer
         log_event("native.stopped", target=item_id, answer=answer["answer_id"], outcome=stop.outcome, cause=why,
-                  arrows=terminal.arrows, blind=stop.blind,
+                  arrows=terminal.arrows, toggles=terminal.typed, blind=stop.blind,
                   **native.looked(terminal, None if asked is None else lambda lines: _read(lines, asked)))
         return native._write(ctx, item_id, answer, stop.outcome, ctx.clock.now(), why=why, pointer=pointer,
-                             digits=terminal.digits if called else None, arrows=terminal.arrows)
+                             digits=terminal.digits if called else None, arrows=terminal.arrows,
+                             more={"toggles": terminal.typed})
     return native._write(ctx, item_id, answer, outcome, ctx.clock.now(), why=why, digits=terminal.digits,
-                         arrows=terminal.arrows, done=done)
+                         arrows=terminal.arrows, done=done, more={"toggles": terminal.typed})

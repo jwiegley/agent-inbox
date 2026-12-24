@@ -123,6 +123,12 @@ these types of questions", as CC-226 takes the bridge's), whose executor turns t
 (`executors.nativeselect`). No other dialog read so is taken, whatever its labels, and one whose titles are not
 exact is shown as it comes (`shape.selectdialog.confirms`).
 
+And pi-goal-x's own dialog of a goal draft (C8.23), by the same word of J254 (CC-260), by all of the above but the
+option lists: by its three rows exactly as the dialog has them, its Confirm (`shape.goaldraft.confirms`), whose
+executor turns on first an auditor that the dialog says is off (`executors.nativegoal`). Its words are the record's,
+and one whose words or whose auditor the item cannot tell whole is his. One draft is tried once: the answer that came
+to nothing stands on its item, though that comes to read otherwise, or closes and comes back.
+
 And the poll of a message's suggested replies (CC-234; John's J264 of 2026-12-22: "if I have auto-approve turned
 on, it will get auto-approved as well"; J265), by all of the above but the option lists: its one reply's option
 (`shape.suggestedask.only_reply`), where the message offers exactly one reply, `Stay blocked` after it, and that
@@ -167,7 +173,7 @@ from agent_inbox.logrule import log_event
 from agent_inbox.model import SELECT_MANY, broker_owned, display_digest, display_doc
 from agent_inbox.readers import claudenative, codexnative, goaldialogs
 from agent_inbox.receipts import GATEWAY_DEVICE, OWN_BY, as_write, holds_answer, new_receipt
-from agent_inbox.shape import selectdialog, suggestedask
+from agent_inbox.shape import goaldraft, selectdialog, suggestedask
 from agent_inbox.store import get_item, meta_get, meta_set, session_flags, txn
 from agent_inbox.suggested import RESUME, SEND_OP as SUGGESTED_OP
 from agent_inbox.vocab import RECEIPTS, SUBMIT_ANSWERS, GatewayError, line
@@ -321,6 +327,8 @@ def approve_only(item: dict, *, protected: bool = False) -> str | None:
         return None
     if selectdialog.is_select(item):  # a script's select dialog, read from its screen (CC-231): J254's Confirm alone
         return selectdialog.confirms(item)
+    if goaldraft.is_goal(item):  # pi-goal-x's own dialog of a goal draft (CC-260): J254's Confirm alone
+        return goaldraft.confirms(item)
     if suggestedask.is_suggested(item):  # a message's suggested replies (CC-234): its one reply alone, never his words
         return suggestedask.only_reply(item)
     options = item["options"] or []
