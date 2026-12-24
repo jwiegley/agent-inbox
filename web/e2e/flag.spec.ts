@@ -604,7 +604,7 @@ test("theMarkMovesNothingAsItComesAndGoesInTheFleetAndInTheSummary", async ({ fr
   await expect(page.getByTestId("session-flag")).toHaveCount(0, { timeout: NEXT_READ_MS });
   expect(moved(plain, await page.evaluate(placesInPage)), "what stands elsewhere in the Fleet once they have gone").toEqual([]);
 
-  // The summary's lines: every part of every line to a hundredth of a pixel; but a flagged line has no Resume and no Why (J276), whose room its title has.
+  // The summary's lines: every part of every line to a hundredth of a pixel; but a flagged line has no Resume and no Why (J276), whose room its title and its word have.
   await toTheStream(page);
   await expect(glanceOf(page)).toBeVisible({ timeout: LIVE_WAIT_MS });
   await expect(lineOf(page, LONG)).toBeVisible({ timeout: NEXT_READ_MS });
@@ -613,7 +613,7 @@ test("theMarkMovesNothingAsItComesAndGoesInTheFleetAndInTheSummary", async ({ fr
   flag(true);
   await expect(marks).toHaveCount(shownAs.length, { timeout: NEXT_READ_MS });
   const kept = (all: typeof lines): unknown => Object.fromEntries(Object.entries(all).map(([title, parts]) =>
-    [title, shownAs.includes(title) ? Object.fromEntries(Object.entries(parts).filter(([part]) => !["resume", "why", "title"].includes(part))) : parts]));
+    [title, shownAs.includes(title) ? Object.fromEntries(Object.entries(parts).filter(([part]) => !["resume", "why", "title", "word"].includes(part))) : parts]));
   const flagged = await boxes(page);
   expect(kept(flagged), "the summary with the marks").toEqual(kept(lines));
   for (const title of shownAs) expect(Object.keys(flagged[title] ?? {}), title + ": no link").not.toEqual(expect.arrayContaining([expect.stringMatching(/^(?:resume|why)$/)]));
