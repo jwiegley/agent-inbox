@@ -1104,3 +1104,26 @@ def test_a_call_says_whether_its_box_has_the_typed_answers_row():
     assert judged(assistant(ask(question="Go?", options=["a", "b"]))).asked.freeform is True   # the default
     assert judged(assistant(ask(question="Go?", options=["a", "b"], allowFreeform=False))).asked.freeform is False
     assert judged(assistant(ask(question="Go?", options=["a", "b"], allowFreeform="no"))).asked.freeform is True
+
+
+def test_the_reading_carries_the_time_of_the_agents_newest_message_that_says_something():
+    # CC-261, J275: what clears a flag (`flags._spoke`); a tool call alone is output, but not an empty message that
+    # ended in an error or was broken off, nor a result, nor his `!` command's entry
+    from agent_inbox.clock import zoned_seconds
+    later, last = "2026-11-30T02:11:00.000Z", "2026-11-30T02:12:00.000Z"
+    called = entry({"role": "assistant", "content": [{"type": "toolCall", "id": "c", "name": "bash", "arguments": {}}],
+                    "stopReason": "toolUse"}, later)
+    assert judged(header(), user()).agent_at is None
+    assert judged(header(), user(), assistant(stop="stop")).agent_at == zoned_seconds(AT)
+    assert judged(header(), assistant(stop="stop"), called).agent_at == zoned_seconds(later)
+    for none in (entry({"role": "assistant", "content": [], "stopReason": "error"}, last),
+                 entry({"role": "assistant", "content": [{"type": "text", "text": ""}], "stopReason": "aborted"}, last),
+                 entry({"role": "toolResult", "toolCallId": "c", "toolName": "bash", "content": []}, last),
+                 {"type": "message", "id": "b1", "parentId": None, "timestamp": last,
+                  "message": {"role": "bashExecution", "command": "ls", "output": "x"}}):
+        assert judged(header(), assistant(stop="stop"), called, none).agent_at == zoned_seconds(later), none
+    said = entry({"role": "assistant", "content": [{"type": "text", "text": "Partly."}], "stopReason": "aborted"}, last)
+    assert judged(header(), called, said).agent_at == zoned_seconds(last)       # broken off, but it said something
+    cut = entry({"role": "assistant", "content": [{"type": "toolCall", "id": "d", "name": "bash", "arguments": {}}],
+                 "stopReason": "aborted"}, last)
+    assert judged(header(), called, cut).agent_at == zoned_seconds(last)         # a call alone, broken off: output

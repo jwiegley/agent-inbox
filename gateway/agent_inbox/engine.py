@@ -431,7 +431,7 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
         except Exception as error:  # its failure stops nothing of the tick
             log_event("engine.goalresume_failed", error=type(error).__name__.lower())
         try:
-            flags.due(self.ctx, self._native, snap.sessions, snap.now,  # a flag that he cleared by his act (CC-248)
+            flags.due(self.ctx, self._native, snap.sessions, snap.now,  # a flag cleared by output or his chat (CC-261)
                       lambda session_id, host: self._session_gone({"asker": {"session_id": session_id, "host": host}},
                                                                   snap))
         except Exception as error:  # its failure stops nothing of the tick

@@ -1056,3 +1056,18 @@ def test_a_dispatch_is_read_from_a_tail_and_never_from_code_too_long_to_hold():
     assert judged(repl(), dispatched(), poll(), whole=False).dispatch.call_id == "toolu_r"
     long = CODE + " " * CODE_MOST
     assert judged(prompt(), repl(code=long), dispatched(code=long)).dispatch is None
+
+
+def test_the_reading_carries_the_time_of_the_agents_newest_message_that_says_something():
+    # CC-261, J275: what clears a flag (`flags._spoke`); a tool call alone is output, an API error's notice, a
+    # sidechain's line and an empty message are none, and his `!` command writes no assistant's line
+    from agent_inbox.clock import zoned_seconds
+    later, last = "2026-11-30T02:11:00.000Z", "2026-11-30T02:12:00.000Z"
+    assert judged(prompt()).agent_at is None
+    assert judged(asst(text()), prompt()).agent_at == zoned_seconds(AT)
+    assert judged(asst(text()), asst(tool(), mid="msg_2", at=later)).agent_at == zoned_seconds(later)
+    for none in (asst(text("API Error: 529"), mid="msg_2", at=last, isApiErrorMessage=True),
+                 asst(text("A teammate's."), mid="msg_3", at=last, sidechain=True),
+                 asst(text("  "), mid="msg_4", at=last),
+                 prompt("<bash-input>ls</bash-input>", timestamp=last)):
+        assert judged(asst(text()), asst(tool(), mid="msg_2", at=later), none).agent_at == zoned_seconds(later), none

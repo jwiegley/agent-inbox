@@ -298,6 +298,10 @@ class Reading:
     # And whether pi-warden held a call of the newest step (`readers.wardenheld`), of which the agent has said nothing
     # yet: words of the user's that came now would pass for the answer to its question (`conductor._own_way`; CC-235).
     holding: bool = dataclasses.field(default=False, compare=False)
+    # A Pi record's and a Claude transcript's: the time of the newest message of the agent's among the lines read, a
+    # tool call alone among them but not an empty one that ended in an error or was broken off; None where they hold
+    # none. What clears a flag (`flags._spoke`; J275, CC-261). No part of what a reading is compared by.
+    agent_at: float | None = dataclasses.field(default=None, compare=False)
 
     def went_on_from(self, since: float) -> bool:
         """Whether the record shows that the session went on by itself from the question that it asked at `since`, in its
@@ -467,7 +471,8 @@ def judge(lines: list[bytes] | list[str], *, whole: bool, earlier: Sequence[byte
     told = goal.told()
     reading = dataclasses.replace(reading, said=last.said, ended=last.ended, event=last.event,
                                   said_id=last.said_id, said_at=last.said_at, event_at=last.event_at,
-                                  stopped=last.stopped, aborted=last.aborted, holding=last.holding)
+                                  stopped=last.stopped, aborted=last.aborted, holding=last.holding,
+                                  agent_at=last.agent_at)
     return reading if told is None else dataclasses.replace(reading, goal=told.goal, told=told)
 
 
@@ -488,6 +493,7 @@ class _Last:
         self.said_at: float | None = None
         self.event_at: float | None = None
         self.stopped: float | None = None
+        self.agent_at: float | None = None
         self.aborted = self.holding = False
 
     def note(self, entry: dict | None) -> None:
@@ -499,6 +505,8 @@ class _Last:
             end = message.get("stopReason") if message.get("role") == "assistant" else None
             at = zoned_seconds(entry.get("timestamp")) or 0.0  # no time: long ago
             self.ended, self.aborted = at if end == "stop" else None, end == "aborted"
+            if message["role"] == "assistant" and (end not in ("error", "aborted") or _said(message.get("content"))):
+                self.agent_at = at
             self.holding = message["role"] == "toolResult" and (
                 self.holding or wardenheld.HEAD.match(wardenheld._text(message.get("content"))) is not None)
             goal = (message["details"].get("goal") if isinstance(message.get("details"), dict) else None) or {}
@@ -519,6 +527,14 @@ class _Last:
             self.ended = None  # the goal goes on: another turn begins
         elif entry.get("type") == "custom" and entry.get("customType") == GOAL_ENTRY:
             self.drafting = _draft(entry.get("data")) is not None
+
+
+def _said(content: object) -> bool:
+    """Whether an agent's message says anything: a block of text that is not blank, or a tool call."""
+    return isinstance(content, list) and any(
+        isinstance(block, dict) and (block.get("type") == "toolCall"
+                                     or (block.get("type") == "text" and str(block.get("text") or "").strip()))
+        for block in content)
 
 
 def _reviews(reading: Reading) -> bool:
@@ -1875,18 +1891,6 @@ class PiNative:
         now = self._ctx.clock.monotonic()
         self._early_until[session.host] = now + EARLY_FOR_S
         self._early[session.host] = min(self._early.get(session.host, now + EARLY_PERIOD_S), now + EARLY_PERIOD_S)
-
-    def record_place(self, session_id: str) -> dict | None:
-        """Where the session's record was last read up to, in `readers.forward`'s form `{"file", "at"}`: on hera the
-        file's device and inode and its size, on another host its name and size; None where none was read (J272,
-        CC-248: a flag's place at its press)."""
-        if session_id in self._local:
-            dev, ino, size = self._local[session_id][:3]
-            return {"file": f"{dev}:{ino}", "at": size}
-        if session_id in self._far:
-            name, size, _ = self._far[session_id]
-            return {"file": name, "at": size}
-        return None
 
     def goals(self) -> dict[str, "goalstate.Goal"]:
         """The state of each Pi session's goal, by session id, as its record last said it: the newest word that

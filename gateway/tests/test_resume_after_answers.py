@@ -955,18 +955,33 @@ def test_what_is_kept_of_an_answer_is_ids_times_and_a_state_and_never_a_word(tmp
 # Inbox clears the flag (`flags`, A), and is then followed as any other answer is; an entry that stood as he flagged
 # the session is dropped at the press.
 
-def test_his_answer_from_the_inbox_clears_the_flag_and_is_followed_as_any_other(tmp_path):
+def in_its_hold_at_the_press(ctx, item):
+    """His answer `2` given in a hold of 3 s, the session flagged then, and the hold fallen due under the flag."""
     from agent_inbox import flags
+    from tests.test_native_answer import settled
+    assert answer(ctx, item, "2", hold_ms=3000, settle=False)[0] == 202
+    flags.flag(ctx, SID, at=ctx.clock.now(), by=ctx.device, host="hera", now=ctx.clock.now())
+    ctx.clock.advance(4)
+
+    async def go():
+        await ctx.holds.tick(ctx.clock.now())
+        await settled(ctx, ctx.device, ctx.answer_id)
+    run(go())
+
+
+def test_his_answer_before_the_press_goes_on_the_agents_reply_clears_the_flag_and_the_resume_follows(tmp_path):
+    # CC-261: an answer of his given before the flag goes on as it does (J274's rule 6), and clears nothing; the
+    # agent's reply to it is new output, which clears the flag (J275), and the resume then follows as any other
     from agent_inbox.store import session_flags
     ctx, deck, item = asked(tmp_path)
-    ctx.fleet = None                                                     # no Fleet over this scripted catalog
-    flags.flag(ctx, SID, at=ctx.clock.now() - 5, by=ctx.device, host="hera", now=ctx.clock.now())
-    assert get_item(ctx.db, item["id"])["asker"]["flagged"] is True
-    answer(ctx, item, "2")
-    assert waits(ctx) == [(item["id"], "", 0)]                           # kept, as the answer went, under the flag
+    ctx.fleet = None
+    in_its_hold_at_the_press(ctx, item)
+    assert waits(ctx) == [(item["id"], "", 0)] and SID in session_flags(ctx.db)
     tick(ctx, 60)
-    assert SID not in session_flags(ctx.db)                              # his answer cleared it
+    assert SID in session_flags(ctx.db)                                  # his answer clears nothing
     deck.goes_on(at(ctx, said_pi("Postgres it is.")))
+    tick(ctx, 5)
+    assert SID not in session_flags(ctx.db)                              # the agent's output did
     tick(ctx, 5)
     tick(ctx, 5)
     assert deck.sent == [RESUME] and kept(ctx) == []
@@ -987,14 +1002,11 @@ def test_an_entry_that_stood_as_he_flagged_the_session_is_dropped_and_nothing_fo
 
 
 def test_while_the_flag_stands_an_entry_kept_under_it_types_nothing(tmp_path):
-    from agent_inbox import flags
     from agent_inbox.store import session_flags
     ctx, deck, item = asked(tmp_path)
     ctx.fleet = None
-    flags.flag(ctx, SID, at=ctx.clock.now() + 3600, by=ctx.device, host="hera", now=ctx.clock.now())   # an answer
-    answer(ctx, item, "2")                                               # given before the press clears nothing
+    in_its_hold_at_the_press(ctx, item)                                  # kept under the flag
     assert waits(ctx) == [(item["id"], "", 0)]
-    deck.goes_on(at(ctx, said_pi("Postgres it is.")))
     for _ in range(4):
         tick(ctx, 10)
     assert SID in session_flags(ctx.db) and deck.sent == [] and len(kept(ctx)) == 1

@@ -56,6 +56,7 @@ directories in all are looked at. A session on another host is read by the Pi re
 host (`readers.pinative`), which takes a path for each Claude session; `remote_path_ok` says which paths may be
 given to it, and its script refuses every other whatever it is given.
 """
+import dataclasses
 import hashlib
 import json
 import os
@@ -257,6 +258,27 @@ def roots_of(cfg: "Config") -> tuple[Path, ...]:
 # The reading of a transcript's lines.
 
 def judge(lines: list[bytes] | list[str], *, whole: bool) -> Reading:
+    """`_judge`'s reading of a transcript's lines, with the time of the agent's newest message among them
+    (`Reading.agent_at`; J275, CC-261): an assistant's line of no sidechain that says something, a text or a call,
+    and is no notice of an API error. A local command of his writes no assistant's line."""
+    agent_at = None
+    for line in lines:
+        if b'"assistant"' not in (line if isinstance(line, bytes) else line.encode()):
+            continue
+        entry = _entry_of(line, LINE_MOST)
+        message = None if entry is None else entry.get("message")
+        if entry is None or entry.get("type") != "assistant" or entry.get("isSidechain") is True \
+                or entry.get("isApiErrorMessage") is True or not isinstance(message, dict):
+            continue
+        content = message.get("content")
+        if isinstance(content, list) and any(isinstance(block, dict) and (
+                block.get("type") == "tool_use" or (block.get("type") == "text" and str(block.get("text") or "").strip()))
+                for block in content):
+            agent_at = zoned_seconds(entry.get("timestamp")) or agent_at
+    return dataclasses.replace(_judge(lines, whole=whole), agent_at=agent_at)
+
+
+def _judge(lines: list[bytes] | list[str], *, whole: bool) -> Reading:
     """The reading of a transcript's lines, oldest first; `whole` says that they are all of the file's, and not
     only its tail's (the module's three rules).
 
