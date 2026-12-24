@@ -437,11 +437,11 @@ describe("base.css", () => {
       [".btn--danger" + PRESS, HOVER, { "background-color": "color-mix(in srgb, var(--danger) 22%, var(--raised))", "box-shadow": "inset 0 0 0 2px var(--danger)" }],
       [".foot-band > .strip:active", null, { "min-width": "0" }],
       [".foot-band > .notice:active", null, { "min-width": "0" }],
-      [PRESSED_ROW, null, { "pointer-events": "none" }],
       // The recommended option of an item's panel, which is drawn on the soft fill and not on the accent's (the Agenda look's stage 5): any button's press.
       [".panel-options .btn--primary" + PRESS, HOVER, { "background-color": "var(--accent-soft)", "box-shadow": "inset 0 0 0 2px var(--line-strong)" }],
       // And of the sheet of every option, whose options are drawn as the panel's are.
       [".item-sheet-options .btn--primary" + PRESS, HOVER, { "background-color": "var(--accent-soft)", "box-shadow": "inset 0 0 0 2px var(--line-strong)" }],
+      [PRESSED_ROW, null, { "pointer-events": "none" }],
       [".row:has(> .btn--row:active:not(:disabled))", HOVER, { "background-color": "var(--row-selected)", "box-shadow": "inset 3px 0 0 var(--accent)" }],
       [".row > .btn--row:active", HOVER, { "background-color": "transparent", "box-shadow": "none" }],
       [".pill" + PRESS, HOVER, { "background-color": "var(--accent)", "box-shadow": "inset 0 0 0 2px var(--on-accent), var(--shadow-pop)" }],
@@ -483,9 +483,9 @@ describe("base.css", () => {
     expect(disabled.map((rule) => [rule.selector, rule.media])).toEqual([[".btn:disabled", null], ['.btn[data-settling="true"]:disabled', null], [BUSY, null]]);
     expect(Object.keys(all.find((rule) => rule.selector === '.btn[data-settling="true"]:disabled')?.decls ?? {})).toEqual(["opacity"]);
     // Every rule of a press leaves the disabled out, but the one that takes the fill and the ring from a row's own control, which gives none, and
-    // the foot band's two lines', which are no controls and draw no press (above).
+    // the two of the foot band's lines, which are no controls, and of a pressed row's buttons, which draw no press (above).
     expect(all.filter((rule) => rule.selector.includes(":active") && !rule.selector.includes(":not(:disabled)")).map((rule) => rule.selector))
-      .toEqual([".foot-band > .strip:active", ".foot-band > .notice:active", ".row > .btn--row:active"]);
+      .toEqual([".foot-band > .strip:active", ".foot-band > .notice:active", PRESSED_ROW, ".row > .btn--row:active"]);
     for (const property of ["background", "background-color", "color", "border-color"]) expect(decl(base, ".btn:disabled", property), property).toBeNull();
 
     // Each dot but the idle one is solid: no other rule takes the fill from a dot.
