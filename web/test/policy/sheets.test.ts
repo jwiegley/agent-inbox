@@ -76,6 +76,9 @@ function smallFields(css: string): string[] {
   return faults;
 }
 
+// A row whose own control is pressed: its buttons at the end take no pointer then (CC-249).
+const PRESSED_ROW = ".row:has(> .btn--row:active) .row-actions";
+
 describe("the readers of this file, on planted text", () => {
   it("anAnimationOrALongTransitionUnderReducedMotionIsAFault", () => {
     const block = (body: string): string => ".a { transition: transform var(--t-2) var(--ease); }\n@media " + REDUCED + " {\n" + body + "\n}\n";
@@ -424,8 +427,8 @@ describe("base.css", () => {
     // Pressed down, where the device hovers and nowhere else (audit 1, row 2): the fill the button has under the pointer and a ring inside its edge,
     // in the colour of its own boundary, so no fill is a new one. A disabled button shows no press, and under a finger none is drawn: there a
     // press is not told from the start of a scroll or a swipe until the finger has moved. A row takes the selection's fill for the press, whole,
-    // and its control no fill and no ring; the pill keeps its fill and its shadow. Two rules for a pressed state stand outside that query, the
-    // foot band's two lines', and draw no press: each says again what the line's first rule says, so that a finger's touch on the line is the
+    // and its control no fill and no ring; the pill keeps its fill and its shadow. Three rules for a pressed state stand outside that query and draw
+    // no press: a row's, which keeps its press from its own buttons (PRESSED_ROW), and the foot band's two lines', each of which says again what the line's first rule says, so that a finger's touch on the line is the
     // line's own in Chromium (theFootBandIsOneRoomOfOneHeightOnEveryScreen, below).
     const PRESS = ":active:where(:not(:disabled))";
     expect(all.filter((rule) => rule.selector.includes(":active")).map((rule) => [rule.selector, rule.media, rule.decls])).toEqual([
@@ -434,6 +437,7 @@ describe("base.css", () => {
       [".btn--danger" + PRESS, HOVER, { "background-color": "color-mix(in srgb, var(--danger) 22%, var(--raised))", "box-shadow": "inset 0 0 0 2px var(--danger)" }],
       [".foot-band > .strip:active", null, { "min-width": "0" }],
       [".foot-band > .notice:active", null, { "min-width": "0" }],
+      [PRESSED_ROW, null, { "pointer-events": "none" }],
       // The recommended option of an item's panel, which is drawn on the soft fill and not on the accent's (the Agenda look's stage 5): any button's press.
       [".panel-options .btn--primary" + PRESS, HOVER, { "background-color": "var(--accent-soft)", "box-shadow": "inset 0 0 0 2px var(--line-strong)" }],
       // And of the sheet of every option, whose options are drawn as the panel's are.
@@ -659,7 +663,8 @@ describe("base.css", () => {
     expect(all.filter((rule) => rule.selector === ".btn:disabled").map((rule) => [rule.media, rule.decls])).toEqual([[null, { "opacity": "0.5" }]]);
     const buttons = all.filter((rule) => rule.selector.includes(".btn"));
     expect(buttons.map((rule) => rule.selector)).toEqual(expect.arrayContaining([".btn", ".btn:disabled", ".btn:hover"]));
-    for (const rule of buttons) expect(rule.decls["pointer-events"], rule.selector + " { pointer-events }").toBeUndefined();
+    // A row pressed keeps its press from its own buttons (rowsTablesMessagesAndThePane); that rule is of them, and of no button.
+    for (const rule of buttons) if (rule.selector !== PRESSED_ROW) expect(rule.decls["pointer-events"], rule.selector + " { pointer-events }").toBeUndefined();
   });
 
   // A label wraps and is never cut (4.1): nothing holds a button, or its label, to one line or hides what does not fit.
@@ -1642,10 +1647,12 @@ describe("base.css", () => {
     expect(all.filter((one) => /^\.row\b/.test(one.selector) && one.selector.includes(":hover") && "background-color" in one.decls).map((rule) => [rule.selector, rule.decls["background-color"]]))
       .toEqual([[".row > .btn--row:hover", "transparent"]]);
     // The rules of the row's own buttons are those whose selector ends with them: the three, and none hides them
-    // by anything but their opacity.
+    // by anything but their opacity; and a fourth, stronger than those that show them, by which a press on the row
+    // does not end on them (CC-249).
     const ofTheButtons = all.filter((one) => one.selector.endsWith(".row-actions"));
     expect(ofTheButtons.map((rule) => [rule.selector, rule.media, rule.decls["opacity"], rule.decls["pointer-events"]])).toEqual([
-      [".row-actions", null, "0", "none"], [".row:focus-within .row-actions", null, "1", "auto"], [".row:hover .row-actions", HOVER, "1", "auto"]]);
+      [".row-actions", null, "0", "none"], [".row:focus-within .row-actions", null, "1", "auto"], [PRESSED_ROW, null, undefined, "none"],
+      [".row:hover .row-actions", HOVER, "1", "auto"]]);
     for (const rule of ofTheButtons) {
       expect(rule.decls["display"], rule.selector + " { display }").not.toBe("none");
       expect(rule.decls["visibility"], rule.selector + " { visibility }").toBeUndefined();
