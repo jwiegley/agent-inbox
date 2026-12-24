@@ -92,3 +92,51 @@ def test_try_again_on_the_notice_of_an_undelivered_answer_is_refused_while_its_s
     assert (status, body["error"]["code"]) == (422, "needs_pane")
     assert state(ctx)[0] == "undelivered" and len(notices(ctx)) == 1
     assert act(ctx, notice["id"], "reanswer")[0] == 200                       # Answer differently sends nothing
+
+
+def test_the_notice_of_an_undelivered_answer_waits_for_its_sessions_flag_to_go(tmp_path):
+    # the review of 5760eb0a: a notice is a row with no session of its own, so it showed and notified while its
+    # question's session was flagged; it is raised once the flag has gone
+    from tests.test_claude_answer import made, state
+    from tests.test_native_answer import SID, answer
+    from tests.test_redelivery import notices, turn, wait
+    ctx, pane, item = made(tmp_path)
+    pane.mode = "1"
+    answer(ctx, item, "2")
+    flag(ctx, SID)
+    while state(ctx)[0] == "delivering":
+        turn(ctx, wait(ctx)["next_at"] - ctx.clock.now())
+    turn(ctx, 15)
+    turn(ctx, 3600)
+    assert notices(ctx) == []
+    flags.unflag(ctx, SID, ctx.clock.now())
+    turn(ctx, 1)
+    turn(ctx, 1)
+    assert len(notices(ctx)) == 1
+
+
+def test_an_answer_whose_tries_end_under_the_flag_raises_its_notice_later(tmp_path):
+    # a question that is no session's own call raises its notice as its tries end; under the flag it waits for the
+    # tick's next look after the flag has gone, as an own call's does
+    from agent_inbox import redelivery
+    from tests.helpers import ha_answer
+    ctx, _ = ha_ctx(tmp_path)
+    item = poll(ctx, answer=ha_answer("sending"))
+    flag(ctx)
+    with txn(ctx.db):
+        redelivery.keep(ctx, item, {"device_id": "7c1e2b9a40d3", "answer_id": str(uuid.uuid4())}, "at_terminal",
+                        ctx.clock.now())
+    kept = redelivery.read_waits(ctx.db)[item["id"]]
+    assert kept["notice"] is None and kept["notice_at"] is not None
+    assert not [one for one in redelivery_notices(ctx)]
+    flags.unflag(ctx, ARES, ctx.clock.now())
+    with txn(ctx.db):
+        other = poll(ctx, item_id="qna:00000000000b", answer=ha_answer("sending"))
+        redelivery.keep(ctx, other, {"device_id": "7c1e2b9a40d3", "answer_id": str(uuid.uuid4())}, "at_terminal",
+                        ctx.clock.now())
+    assert len(redelivery_notices(ctx)) == 1                              # with no flag: at once, as before
+
+
+def redelivery_notices(ctx):
+    from agent_inbox.store import open_items
+    return [one for one in open_items(ctx.db) if one["id"].startswith("pipe:not-delivered:")]
