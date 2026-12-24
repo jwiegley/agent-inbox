@@ -327,7 +327,7 @@ def approve_only(item: dict, *, protected: bool = False) -> str | None:
         return None
     if selectdialog.is_select(item):  # a script's select dialog, read from its screen (CC-231): J254's Confirm alone
         return selectdialog.confirms(item)
-    if goaldraft.is_goal(item):  # pi-goal-x's own dialog of a goal draft (CC-260): J254's Confirm alone
+    if direct is None and goaldraft.is_goal(item):  # pi-goal-x's own dialog of a goal draft (CC-260): Confirm alone
         return goaldraft.confirms(item)
     if suggestedask.is_suggested(item):  # a message's suggested replies (CC-234): its one reply alone, never his words
         return suggestedask.only_reply(item)
