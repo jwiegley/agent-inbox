@@ -6,16 +6,17 @@ Its write is the bridge's as before, one answer a question under its `opening` (
 session is test_bridge_tap's. Every word here is made up."""
 import copy
 import json
+import logging
 
 import pytest
 
-from agent_inbox import questionbridge as bridge
+from agent_inbox import piasks, questionbridge as bridge
 from agent_inbox.executors import ownsubmit
 from agent_inbox.model import blank_item, contextless, snapshot
 from agent_inbox.readers.run import RunResult
-from agent_inbox.shape.piask import TYPED_ANSWER
+from agent_inbox.shape.piask import TYPED_ANSWER, asks_its_call
 from agent_inbox.store import get_item, put_item, txn
-from tests.helpers import CTX_NOW, run
+from tests.helpers import CTX_NOW, events, run
 from tests.test_bridge_tap import (GOAL_DRAFT, TASK_LIST, made, native_records, question, reply, shaped, spec_of, tap,
                                    whole)
 
@@ -240,6 +241,45 @@ def test_a_series_stored_before_becomes_a_form_at_the_next_round_and_stays_the_s
     run(ctx.engine.tick())
     after = get_item(ctx.db, item["id"])
     assert after["form"] == item["form"] and after["state"] == "open" and after["since"] == item["since"]
+
+
+def test_a_form_that_does_not_ask_its_call_is_logged_once_by_its_id_alone(tmp_path, monkeypatch, caplog):
+    # CC-259: the page asks no such series and says `Answer at the terminal`, so the log says it too
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    faults = lambda: [one for one in events(caplog) if one["event"] == "piasks.form_fault"]  # noqa: E731
+    ctx, _, item = made(tmp_path / "right", spec=series())
+    assert item["form"] and faults() == []
+    real = piasks._shaped
+
+    def wrong(*args, **more):
+        item = real(*args, **more)
+        item["form"]["questions"][1]["ask"] = "Which other size?"
+        return item
+    monkeypatch.setattr(piasks, "_shaped", wrong)
+    ctx, _, item = made(tmp_path / "wrong", spec=series())
+    run(ctx.engine.tick())
+    assert [{key: one[key] for key in one if key != "at"} for one in faults()] == [
+        {"event": "piasks.form_fault", "item": item["id"]}]
+
+
+@pytest.mark.parametrize("change", [
+    lambda item: item.update(form=None),
+    lambda item: item["form"]["questions"].pop(),
+    lambda item: item["form"]["questions"][0].update(ask="Which other colour?"),
+    lambda item: item["form"]["questions"][0].update(typed=False),
+    lambda item: item["form"]["questions"][0].update(select="many"),
+    lambda item: item["form"]["questions"][0]["options"].reverse(),
+    lambda item: item["form"]["questions"][0]["options"][0].update(label="Green")])
+def test_a_form_asks_its_call_only_to_the_letter(change):
+    item = copy.deepcopy(shaped(series()))
+    assert asks_its_call(item)
+    change(item)
+    assert not asks_its_call(item)
+
+
+def test_an_item_that_one_tap_answers_and_one_of_no_bridge_have_no_form_to_ask():
+    assert asks_its_call(shaped(spec_of("ask_user", question()))) and asks_its_call(shaped(GOAL_DRAFT))
+    assert asks_its_call(blank_item("page:x", "poll", "menu", "hera"))
 
 
 def test_every_answer_that_the_bridge_takes_of_a_question_is_one_that_its_form_offers():

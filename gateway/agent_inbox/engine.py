@@ -118,6 +118,7 @@ from agent_inbox.shape.chats import (RETENTION_S, around_ask, prose_parts, quick
 from agent_inbox.shape.declared import overlay
 from agent_inbox.shape.pages import (form_of, local_only_page, missed_menus, page_form, prose_message,
                                      recorded_session, shape_missed_menu, shape_page, steward_of)
+from agent_inbox.shape.piask import asks_its_call
 from agent_inbox.shape.risk import assess
 from agent_inbox.shape.steward import shape_steward_question, steward_line_and_detail
 from agent_inbox.sources import Snapshot, Sources
@@ -614,6 +615,8 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
             self._report["created"] += 1
         elif written["rev"] != stored["rev"]:
             self._report["updated"] += 1
+        if (stored is None or written["rev"] != stored["rev"]) and not asks_its_call(written):
+            log_event("piasks.form_fault", item=written["id"])  # the page sends him to the terminal (CC-259)
         return written
 
     def _reroute(self, now: float) -> None:
