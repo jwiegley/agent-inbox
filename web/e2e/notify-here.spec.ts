@@ -122,10 +122,18 @@ async function turnedOn(page: Page): Promise<void> {
 // The notifications that stand, awaited until they are `count`. They are read each by its title and its body, so
 // that a count that is never reached says which stood: a Positron item's is its two fixed lines and no word of it.
 // (Until 2026-12-18 the number alone was read, and a run that found one too many said nothing of whose it was:
-// the long order of that day, once, in webkit-desktop, one standing where none was to stand after both answers.)
+// the long order of that day, once, in webkit-desktop, one standing where none was to stand after both answers. On
+// 2026-12-23 the words said it in chromium-desktop: dev-prose's chat, back with the session's next question; `gone`.)
 async function standing(notes: Notifications, page: Page, count: number): Promise<RaisedCard[]> {
   await expect.poll(async () => (await notes.cards(page)).map((card) => card.title + " | " + card.body), { message: "the notifications that stand", timeout: CARD_WAIT_MS }).toHaveLength(count);
   return notes.cards(page);
+}
+
+// None of `cards` stands any more, awaited: each by its tag, whatever else stands. dev-prose asks its next question about 3 s after an answer
+// to it, and while he looks away its chat, a row again, raises a notification of its own, as any row that comes: a slow run finds that one here.
+async function gone(notes: Notifications, page: Page, cards: readonly RaisedCard[], message: string): Promise<void> {
+  const tags = cards.map((card) => card.tag);
+  await expect.poll(async () => (await notes.cards(page)).filter((card) => tags.includes(card.tag)).map((card) => card.title + " | " + card.body), { message, timeout: CARD_WAIT_MS }).toEqual([]);
 }
 
 test("theSwitchIsOffUntilHePressesItAsksFromThePressAndIsKeptForTheBrowser", async ({ fresh, guard, browserName }) => {
@@ -284,7 +292,7 @@ test("aRowThatComesWhileHeIsAwayRaisesOneNotificationWhichGoesWhenItsItemIsOpene
     await expect(row).toHaveCount(0, { timeout: WRITE_WAIT_MS });
   }
   await expect.poll(() => seen.responses("POST", answerPath(positron)).map((answer) => answer.status), { timeout: WRITE_WAIT_MS }).toEqual([202]);
-  expect(await standing(notes, page, 0), "the notifications once the Positron item is a row no more").toEqual([]);
+  await gone(notes, page, both, "the notifications of the two questions once the Positron item is a row no more");
   await typedOnce("dev-positron", typedPositron, KEPT);
 
   // Nothing of a notification is kept by the page: the switch alone.
