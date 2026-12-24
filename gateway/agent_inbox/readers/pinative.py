@@ -285,6 +285,15 @@ class Reading:
     # yet: words of the user's that came now would pass for the answer to its question (`conductor._own_way`; CC-235).
     holding: bool = dataclasses.field(default=False, compare=False)
 
+    def went_on_from(self, since: float) -> bool:
+        """Whether the record shows that the session went on by itself from the question that it asked at `since`, in its
+        own words, which only a message of the user's answers (CC-256): no such message is newer; or the lines read hold
+        none at all, and the goal went on since. False where that is not known; but a message of his too long to be read
+        (LINE_MOST) is not seen here."""
+        if self.said_at is None:
+            return self.event_at is not None and self.event_at >= since
+        return self.said_id is not None and self.said_at <= since
+
 
 NONE = Reading("none")
 
@@ -585,6 +594,7 @@ def _judged(lines: list[bytes] | list[str], whole: bool, told: tuple, draft: tup
         if entry.get("type") == "custom_message" and entry.get("customType") == goalstate.EVENT \
                 and (entry.get("details") or {}).get("status") == "active":
             before = newest = None  # the goal goes on by itself: whatever its newest message asked, nobody is asked
+            turn.goes_on()  # nor about a call that pi-warden held (CC-256)
         if entry.get("type") != "message":
             continue
         message = entry.get("message")

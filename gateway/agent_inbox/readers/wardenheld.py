@@ -20,7 +20,8 @@ message. Read as pi-warden 2.6.1 writes it in a Pi 1.8.0 session, from a real ca
 So a hold whose turn still runs is none yet; one that the agent went round, by another call after it, is none; one
 that the user answered at the terminal, whatever the answer, is none; and a tool's own output that begins with the
 same words is none, since a tool that ran says how long it took. A line that proves nothing ends whatever stood
-before it: it may have been the user's message.
+before it: it may have been the user's message. And a goal that goes on by itself ends it (CC-256): pi-goal-x has told
+the agent to go on, and nobody is asked.
 
 `Turn` is fed each `message` entry of a record's tail in its order, by `readers.pinative.judge`, and says at the end
 whether such a hold stands (`Turn.held`). The reading is `pending` with it, as with a session's own question, and
@@ -160,6 +161,11 @@ class Turn:
                 self.reset()
             else:
                 self._results.append(message)
+
+    def goes_on(self) -> None:
+        """Take pi-goal-x's continuation event: it ends a turn that is over, and says nothing of a call at work."""
+        if self._said is not None:
+            self.reset()
 
     def held(self) -> WardenHeld | None:
         """The hold that waits on the user, where the entries end in one."""

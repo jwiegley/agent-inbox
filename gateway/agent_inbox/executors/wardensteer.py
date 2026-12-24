@@ -14,8 +14,8 @@ sent:
 2. **The session's own record is read afresh** (`executors.native.read_now`), never from what the background
    reader keeps. The hold must stand there still, the same one by its id: a record that shows it no more, the
    user having answered at the terminal or the session having gone on, ends the answer as `changed`, the item
-   `Answered at the terminal`; a record that cannot be read sends nothing, and one whose goal went on after the
-   question, `working`, nothing yet.
+   `Answered at the terminal`, or `Session moved on` where nobody answered, as after a goal that went on by
+   itself (CC-256); a record that cannot be read sends nothing.
 3. **The hold is the question that the item shows**, as its shaper shapes it now, its ask, its command, its
    context and its options word for word: he approved what he read.
 4. **The message is one that may be typed**: what the option that he chose says it sends, which must be the
@@ -43,7 +43,7 @@ it asks (`currency.johns_write`).
 | What happened | Receipt | Item |
 |---|---|---|
 | the record shows the message after the hold | `recorded` | `answered` |
-| the hold stood no more, nothing sent | `refused`, `changed` | `resolved_elsewhere`, `Answered at the terminal` |
+| the hold stood no more, nothing sent | `refused`, `changed` | `resolved_elsewhere`, `Answered at the terminal` or `Session moved on` |
 | nothing was sent | `refused`, `not_sent`, and why | kept for another try (C8.21) |
 | the message was typed and the record does not confirm it | `uncertain` | `uncertain` |
 
@@ -52,6 +52,7 @@ send's row, its record and its reply are the direct route's.
 """
 import asyncio
 
+from agent_inbox.clock import parse_ts
 from agent_inbox.context import Context
 from agent_inbox.executors import goalresume, native
 from agent_inbox.executors.conductor import send
@@ -66,6 +67,7 @@ from agent_inbox.vocab import NATIVE_NOT_SENT
 
 COMMANDS = ("!", "/")  # what begins a line that Pi's composer takes for a command, and that is never typed
 _GONE_CODE = "gone"  # `before`'s code for a hold that stands no more
+_MOVED_CODE = "moved_on"  # and for one that nobody answered, its session having gone on by itself (CC-256)
 _SETTLED = "settled"  # and for an answer that something else settled while it waited
 
 
@@ -100,9 +102,7 @@ def _stands(ctx: Context, item: dict, session: Session, reading: pinative.Readin
     asked = reading.asked
     if reading.state != "pending" or not isinstance(asked, WardenHeld) \
             or native_id(session.id, asked.call_id) != item["id"]:
-        return _GONE_CODE
-    if reading.ended is None:  # the session's goal went on after the question (CC-235)
-        return "working"
+        return _MOVED_CODE if reading.went_on_from(parse_ts(item["since"])) else _GONE_CODE
     if not _shown(ctx, item, session, asked):
         return "changed"
     if answer.get("text") is None and text != text_of(asked, int(answer["choice"])):
@@ -183,7 +183,7 @@ def _stopped(ctx: Context, item_id: str, answer: dict, code: str | None, *, call
     """The outcome of an answer that sent nothing, by the code that stopped it, `before`'s or the direct route's:
     the hold gone, `changed`; else `not_sent` under that code where the answers' lines know it, and as stopped
     before any key where they do not."""
-    outcome = _GONE if code == _GONE_CODE else _NOT_SENT
-    why = None if outcome == _GONE else code if code in NATIVE_NOT_SENT else "unbegun"
+    outcome = _GONE if code in (_GONE_CODE, _MOVED_CODE) else _NOT_SENT
+    why = (None if code == _GONE_CODE else code) if outcome == _GONE else code if code in NATIVE_NOT_SENT else "unbegun"
     log_event("native.stopped", target=item_id, answer=answer["answer_id"], outcome=outcome, cause=why, arrows=0)
     return native._write(ctx, item_id, answer, outcome, ctx.clock.now(), why=why, digits=0 if called else None)

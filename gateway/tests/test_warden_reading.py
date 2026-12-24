@@ -221,6 +221,22 @@ def test_an_entry_that_is_no_message_changes_nothing_and_a_line_that_proves_noth
     assert judge(cut, whole=True).state == "unknown"
 
 
+def goes_on(status="active", at="2026-11-30T02:10:06.000Z"):
+    """pi-goal-x's continuation event: the goal goes on by itself."""
+    return {"type": "custom_message", "customType": "pi-goal-event", "id": "ev000001", "parentId": None,
+            "timestamp": at, "content": "Continue.", "display": False, "details": {"goalId": "g1", "status": status}}
+
+
+def test_a_goal_that_goes_on_by_itself_ends_the_hold():
+    """CC-256: the agent is told to go on, and nobody is asked, as after a suggested reply."""
+    asked = (header(), user(), calls(call()), held(), says())
+    assert judged(*asked, goes_on()).state == "none"
+    assert judged(*asked, goes_on("paused")).state == "pending"      # an event of a goal that stands sets nothing going
+    assert judged(*asked, goes_on(), calls(call("c2")), held("c2"), says()).asked.call_id == HOLD_CALL + "c2"
+    waits = judged(header(), user(), calls(call()), goes_on())       # but a call that runs is none the less at work
+    assert [one[0] for one in waits.waiting] == ["c1"]
+
+
 def test_a_tail_that_does_not_hold_the_call_shows_no_hold():
     assert judged(held(), says(), whole=False) == NONE
     assert judged(calls(call()), held(), says(), whole=False).state == "pending"
