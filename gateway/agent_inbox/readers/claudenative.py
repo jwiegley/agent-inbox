@@ -306,7 +306,10 @@ def judge(lines: list[bytes] | list[str], *, whole: bool) -> Reading:
 def _user_kind(entry: dict, content: object) -> str | None:
     """What a `user` line is to a flag: `prompt`, a line of the user's that begins a turn; `answer`, the result of
     an `AskUserQuestion` call; `broken`, the line of a turn he broke off; None for the program's own, a local
-    command's and another tool's result."""
+    command's, a compaction's summary (`isCompactSummary`, which Claude Code writes under the user's name, mid-turn
+    too; CC-263) and another tool's result."""
+    if entry.get("isCompactSummary") is True:
+        return None
     if isinstance(content, list) and any(isinstance(block, dict) and block.get("type") == "tool_result"
                                          for block in content):
         result = entry.get("toolUseResult")

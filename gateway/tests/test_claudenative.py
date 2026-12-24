@@ -1118,3 +1118,15 @@ def test_the_reading_says_when_the_newest_turn_began():
     assert not judged(prompt(), asst(tool(), mid="m2")).rests
     local = prompt("<local-command-stdout>x</local-command-stdout>", timestamp=last)
     assert judged(prompt(), asst(tool(), mid="m2"), local).begun_at == zoned_seconds(AT)
+
+
+def test_a_compaction_summary_begins_no_turn_and_breaks_none_off():
+    # CC-263: Claude Code writes its compaction summary as a user's line flagged `isCompactSummary` (and
+    # `isVisibleInTranscriptOnly`), mid-turn among them; it is no prompt of his, and moves no flag's `begun_at`
+    from agent_inbox.clock import zoned_seconds
+    later = "2026-11-30T02:11:00.000Z"
+    summary = prompt("This session is being continued from a previous conversation.", isCompactSummary=True,
+                     isVisibleInTranscriptOnly=True, timestamp=later)
+    reading = judged(prompt(), asst(tool(), mid="m2"), summary)
+    assert reading.begun_at == zoned_seconds(AT) and not reading.rests
+    assert judged(prompt(), asst(text("Done."), mid="m2", stop="end_turn"), summary).rests   # nor ends a rest
