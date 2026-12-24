@@ -67,11 +67,11 @@ describe("Resume all (J266)", () => {
     expect(ready(at("idle"))).toEqual(["a", "b", "c"]);
   });
 
-  // John's J272: a flagged session is his to deal with at the computer, and one press for all is no word on it; its own link is, and clears the flag.
-  it("aFlaggedSessionIsLeftOutAndItsOwnLinksTakeAPress", () => {
+  // John's J274 and J276: a flagged session is his to deal with at the computer: one press for all leaves it, and its line has no link of its own.
+  it("aFlaggedSessionIsLeftOutAndHasNoLinkOfItsOwn", () => {
     const all = lines({ a: { goal: "paused", flagged: true }, b: { goal: "blocked", flagged: true }, c: { goal: "blocked" } });
     expect(ready(all)).toEqual(["c"]);
-    for (const line of all) expect(line.acts.map((act) => says.takes(line, act, nowMs)), line.id).toEqual([true, true]);
+    expect(Object.fromEntries(all.map((line) => [line.id, line.acts.length]))).toEqual({ a: 0, b: 0, c: 2 });
   });
 
   it("onePressSendsEachItsOwnResumeOnceInTheSameInstantAndASecondSendsNothing", async () => {

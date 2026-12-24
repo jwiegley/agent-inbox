@@ -170,11 +170,13 @@ export interface Glance {
 //
 // `tools` is each session's tool by its id, as the fleet serves it: a line
 // has its links (`glanceActs`) only for a session it names, and a row as
-// of an old listing has none, since its word may be no longer so.
+// of an old listing has none, since its word may be no longer so. Nor has
+// one he has flagged (J276 of 2026-12-24: "it should not have "Resume" or
+// "Why" buttons next to it in the session list either").
 export function glance(rows: readonly FleetRow[], tools: ReadonlyMap<string, string | null> = new Map(), why: string = WHY_TEXT): Glance {
   const lines = rows.filter((row) => row.roleMark === null).map((row): GlanceLine => ({
     id: row.id, colour: glanceColour(row), title: row.title, word: glanceWord(row), host: row.host, old: row.grey,
-    acts: row.grey ? [] : glanceActs(row, tools.get(row.id) ?? null, why), goal: row.goal === null ? "" : row.goal.state + " " + (row.goal.since ?? ""),
+    acts: row.grey || row.flagged ? [] : glanceActs(row, tools.get(row.id) ?? null, why), goal: row.goal === null ? "" : row.goal.state + " " + (row.goal.since ?? ""),
     working: row.status === "working", flagged: row.flagged,
   }));
   lines.sort((a, b) => ORDER.indexOf(a.colour) - ORDER.indexOf(b.colour) || a.title.localeCompare(b.title) || a.id.localeCompare(b.id));

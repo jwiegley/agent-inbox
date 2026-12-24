@@ -212,10 +212,11 @@ describe("where he sees it (J272)", () => {
     const marked = line(ROW), plain = line(unflagged);
     const last = (marked.children as El[]).at(-1)!;
     expect([last.props["data-testid"], last.props.role, last.props["aria-label"], textOf(last)]).toEqual(["fleet-glance-flag", "img", "Flagged", MARK]);
-    // Everything before it is the line as it was, its two links among it; a press apart, which is each drawing's own.
-    const drawnAs = (nodes: Node[]): string => JSON.stringify(nodes);
-    expect(drawnAs((marked.children as El[]).slice(0, -1))).toBe(drawnAs(plain.children));
-    expect(withId([marked], "fleet-glance-link")).toHaveLength(2);
+    // Before it: the dot, the title, and the end with its word and its host, as they were; and no Resume and no Why (J276).
+    expect([withId([plain], "fleet-glance-link").length, withId([marked], "fleet-glance-link").length]).toEqual([2, 0]);
+    const parts = (one: El): string[] => (one.children as El[]).filter((el) => /^glance-(dot|title|end)$/.test(String(el.props.class))).map((el) => el.props.class + " " + textOf(el));
+    expect(parts(marked)).toEqual(parts(plain));
+    expect(marked.children).toHaveLength(parts(marked).length + 1);
   });
 
   function detail(row: FleetRow | null, over: Partial<SessionDetailDrawnProps> = {}): { nodes: Node[]; asked: boolean[] } {
