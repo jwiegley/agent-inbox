@@ -533,6 +533,16 @@ class _Last:
             self.drafting = _draft(entry.get("data")) is not None
 
 
+def carried(shown: "Reading", record: "Reading") -> "Reading":
+    """`shown`, a reading made for what a look at the pane found in place of `record`, the record's own, with the
+    record's word for a flag kept on it: the time of the agent's newest message and whether its turn has ended
+    (`Reading.agent_at`, `Reading.rests`; CC-261). Else the very question that should clear a flag stays hidden while
+    its dialog stands. `shown` itself where it says the same, or is `record`."""
+    if shown is record or (shown.agent_at, shown.rests) == (record.agent_at, record.rests):
+        return shown
+    return dataclasses.replace(shown, agent_at=record.agent_at, rests=record.rests)
+
+
 def _said(content: object) -> bool:
     """Whether an agent's message says anything: a block of text that is not blank, or a tool call."""
     return isinstance(content, list) and any(
@@ -2529,6 +2539,10 @@ class PiNative:
     # A Code Mode session's question, read from its terminal's screen (C8.20).
 
     async def _screened(self, session: Session, reading: Reading) -> Reading:
+        """`_screened_by_kind`'s reading, with what `reading`, the record's own, says for a flag (`carried`)."""
+        return carried(await self._screened_by_kind(session, reading), reading)
+
+    async def _screened_by_kind(self, session: Session, reading: Reading) -> Reading:
         """The reading to keep for `session` in place of `reading`, its transcript's own: `reading` itself, but
         for a Claude session whose transcript shows a script that asks, unfinished, and no call of its own
         pending (`readers.claudenative.Dispatch`). Its dialog's `AskUserQuestion` line is written only after

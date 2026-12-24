@@ -781,3 +781,62 @@ def test_a_message_of_his_to_another_session_clears_no_flag(tmp_path):
     answered(ctx, other, op="message", state="sent")
     judged(ctx, sessions)
     assert ARES in session_flags(ctx.db)
+
+
+# A reading made for a dialog read from the screen keeps the record's `agent_at` and `rests` (the review of
+# 5760eb0a): else the very question that should clear the flag stays hidden while it stands.
+
+def flagged_long_before(ctx, session_id):
+    ctx.fleet = None
+    flags.flag(ctx, session_id, at=1.0, by=None, host="hera", now=1.0)
+    if session_flags(ctx.db)[session_id]["from"] is None:
+        flags._kept_from(ctx, session_id, 1.0, 1.0)
+
+
+def shows_and_clears(ctx, session_id, read):
+    """Rounds of the reader and the engine while the dialog stands: each reading keeps the record's word of the
+    agent's newest message, and the flag goes."""
+    for _ in range(3):
+        ctx.clock.t += 10
+        got = read()
+        assert got.agent_at is not None, got
+        run(ctx.engine.tick())
+    assert session_id not in session_flags(ctx.db) and cleared_by(ctx) == ["output"]
+
+
+def test_pi_wardens_dialog_keeps_the_records_agent_at(tmp_path):
+    from tests.test_piasks import SID
+    from tests.test_warden_dialog import Reader
+    reader = Reader(tmp_path)
+    ctx = reader.ctx
+    run(ctx.pinative.refresh_local())
+    first = ctx.pinative.readings()[SID][0]
+    flagged_long_before(ctx, SID)
+
+    def read():
+        reader.round()
+        return ctx.pinative.readings()[SID][0]
+    got = read()
+    assert got.state == "pending" and got.agent_at == first.agent_at
+    shows_and_clears(ctx, SID, read)
+
+
+@pytest.mark.parametrize("far", [False, True])
+def test_a_code_mode_question_read_from_the_screen_keeps_the_records_agent_at(tmp_path, far):
+    import tests.test_code_mode as M
+    ctx, pane = M.made(tmp_path, looks=0, far=far)
+    flagged_long_before(ctx, M.SID)
+    shows_and_clears(ctx, M.SID, lambda: M.read(ctx, far))
+
+
+@pytest.mark.parametrize("far", [False, True])
+def test_a_goal_draft_read_from_the_screen_keeps_the_records_agent_at(tmp_path, far):
+    import tests.test_goal_answer as G
+    from tests.test_piasks import SID
+    ctx = G.made(tmp_path, far=far)[0]
+    flagged_long_before(ctx, SID)
+
+    def read():
+        run(ctx.pinative.refresh_remotes() if far else ctx.pinative.refresh_local())
+        return ctx.pinative.readings()[SID][0]
+    shows_and_clears(ctx, SID, read)
