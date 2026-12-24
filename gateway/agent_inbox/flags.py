@@ -490,13 +490,15 @@ def _his_words(text: str, sent: list[tuple], when: float | None) -> bool:
     """Whether `text`, of a line of the time `when`, is his, by its words: a leading `<pasted_content>` taken off,
     none of the heads of what a program types (_HEADS), no turn of pi-loop's with its own words (_LOOP, wherever
     they stand), and not a text that the gateway typed there near that time (`sent`: from 5 s before its send to
-    SENT_WITHIN_S after, or as long as it says itself, each taken once). An empty text is none."""
+    SENT_WITHIN_S after, or as long as it says itself, each taken once), or what a Pi session makes of one, a last
+    `#high` taken off, say. An empty text is none."""
+    from agent_inbox.executors.conductor import same_words
     words = _PASTED.sub("", text).strip()
     if not words or words.startswith(_HEADS) or _LOOP in words:
         return False
     for number, (given, one, *most) in enumerate(sent):
         near = when is None or given - 5 <= when <= given + (most[0] if most else SENT_WITHIN_S)
-        if near and one.strip() and words.startswith(one.strip()):
+        if near and one.strip() and (words.startswith(one.strip()) or same_words(words, one, "pi")):
             del sent[number]
             return False
     return True
