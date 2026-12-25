@@ -223,7 +223,7 @@ from agent_inbox.audit import append_audit, audit_body
 from agent_inbox.clock import parse_ts, ts
 from agent_inbox.config import Config
 from agent_inbox.context import Context
-from agent_inbox.currency import GONE_AFTER_S, asks, johns_write
+from agent_inbox.currency import GONE_AFTER_S, QUESTION, asks, johns_write
 from agent_inbox.executors.discussion import (NOT_SENT_LINE, SEND_REPLY_KEY, back_undelivered, delivery, event_of,
                                               record_delivery, repark, still_parked, stored_message, turn_key,
                                               write_event)
@@ -254,7 +254,7 @@ from agent_inbox.shape.risk import assess
 from agent_inbox.shape.suggestedask import is_suggested
 from agent_inbox.shape.wardenhold import is_hold
 from agent_inbox.sources import read_output
-from agent_inbox.store import get_item, put_item, put_message, txn
+from agent_inbox.store import IN_FLIGHT_STATES, get_item, put_item, put_message, txn
 from agent_inbox.vocab import CHAT_UNDER_QUESTION, DELIVERY, REFUSALS, GatewayError, line as vocab_line
 # Rule 5's own, so that each has one copy: the chats that a reply brings back, and the reading of the newest request
 # that a read of the copy found in the session's transcript.
@@ -905,6 +905,7 @@ _AFTER = "after"  # the key of an own way's baseline state that holds the record
 # read (CC-158; `readers.forward`); and of what the polls have made of the reply so far (`Reply.kept`).
 _FROM, _REPLY = "from", "reply"
 _INTO = "into"  # and of words entered into work, when the record last gained a line up to and with them (CC-235)
+_ASKS = "asks"  # and when a question of the session was last seen standing since it took the words (`_hour_from`)
 # The most of the session's words that a baseline carries between two polls, in bytes of UTF-8, the newest kept:
 # the reply's own stored form, a chat's message, has no bound, so this is the coordinator's (2026-12-06). They are
 # carried only while the row is `sent`, and leave the baseline when it settles, whatever its end (`_wordless`):
@@ -2963,13 +2964,15 @@ async def _match(ctx: Context, row: sqlite3.Row, result: dict, now: float) -> in
     poll or since the record gained nothing for QUEUED_MOST_S, they are held for good, as input that may have landed;
     and a message whose answer is a later one's (`followed`) is `replied`, with no line. With their first answer they
     are `replied` too, so that nothing waits for them, and their row is read on (`_read_on`): for the turn's end also
-    from the hour on of a message that began the turn, which is `followed` by them then."""
+    from the hour on of a message that began the turn, which is `followed` by them then.
+
+    While a question of the session stands, the hour of a message that it took does not run out (`_hour_from`)."""
     if row["state"] != "sent":
         return await _late(ctx, row, result, now)
     baseline = json.loads(row["baseline"])
     outcome, failed = result.get("outcome"), _poll_failed(ctx, row["send_id"], result)
     state = result["state"] if isinstance(result.get("state"), dict) else _state_of(row)
-    waits, since = _waits(state), max(row["sent_at"] or 0, state.get(_INTO) or 0)
+    waits, since = _waits(state), max(row["sent_at"] or 0, _hour_from(ctx, row, state, now))
     expired = row["sent_at"] is not None and now - since > (QUEUED_MOST_S if waits else NO_REPLY_S)
     if outcome == "followed" or (
             expired and (outcome == "pending" or failed) and (state.get(_REPLY) or {}).get("since")):
@@ -3082,7 +3085,7 @@ async def _late(ctx: Context, row: sqlite3.Row, result: dict, now: float) -> int
 
     And what it makes of a row that is read on after its first answer (`_read_on`; CC-235): the turn's last words are a
     second message of the agent's (`_replied`); any other end of the turn, and QUEUED_MOST_S after the first answer,
-    end the polls and say nothing."""
+    or after a question that stood since (`_hour_from`), end the polls and say nothing."""
     _LATE_POLLED[row["send_id"]] = ctx.clock.monotonic()
     baseline = json.loads(row["baseline"])
     outcome, failed, more = result.get("outcome"), _poll_failed(ctx, row["send_id"], result), row["state"] == "replied"
@@ -3100,7 +3103,7 @@ async def _late(ctx: Context, row: sqlite3.Row, result: dict, now: float) -> int
         await _turn_erred(ctx, row, result, baseline, now)
         return 0
     if outcome == "pending" and isinstance(result.get("state"), dict) \
-            and not (more and now - result["state"][_INTO] > QUEUED_MOST_S):
+            and not (more and now - _hour_from(ctx, row, result["state"], now) > QUEUED_MOST_S):
         kept = {**_learned(baseline, result), "state": result["state"]}
         with txn(ctx.db):
             ctx.db.execute("UPDATE conductor_sends SET baseline = ? WHERE send_id = ? AND state = ?",
@@ -3115,6 +3118,21 @@ async def _late(ctx: Context, row: sqlite3.Row, result: dict, now: float) -> int
                        f"'$.state.{_REPLY}.said') WHERE send_id = ? AND state = ?", (row["send_id"], row["state"]))
     _LATE_POLLED.pop(row["send_id"], None)
     return 0
+
+
+def _hour_from(ctx: Context, row: sqlite3.Row, state: dict, now: float) -> float:
+    """From when the row's words wait for their reply, by its baseline's `state`, 0 where only the send's own time says
+    it: when they went into the session's work (`_INTO`), or when a question of the session was last seen standing
+    after the record had shown them, which is the agent's answer to them so far (CC-265). A poll that finds one notes
+    it in `state` (_ASKS), so that the hour begins anew once the question is gone. One stands where the reader shows a
+    call's dialog (`asking`), though John put its item down, or where its item does (`currency.QUESTION`), though the
+    reader has read nothing yet, after a restart or its host's return."""
+    if (state.get(_REPLY) or {}).get("asked") and (
+            asking_of(ctx, row["session_id"]) or ctx.db.execute(
+                f"SELECT 1 FROM items WHERE session_id = ? AND {QUESTION} LIMIT 1",
+                (row["session_id"], json.dumps(IN_FLIGHT_STATES))).fetchone()):
+        state[_ASKS] = now
+    return max(state.get(_INTO) or 0, state.get(_ASKS) or 0)
 
 
 def _read_on(baseline: dict, result: dict) -> dict:

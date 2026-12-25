@@ -64,8 +64,8 @@ def goes_on(text, call_id):
 class Work:
     """A Pi session whose record ends with `entries`, its pane an editor (`pane`), listed as `status`."""
 
-    def __init__(self, tmp_path, *entries, status="running", working=True, far=False):
-        self.ctx, self.session, self.record = pi_ctx(tmp_path, status=status)
+    def __init__(self, tmp_path, *entries, status="running", working=True, far=False, tool="pi"):
+        self.ctx, self.session, self.record = pi_ctx(tmp_path, tool=tool, status=status)
         self.entries, self.pane, self.listed_at = list(entries), PiEditor(working=working), float(NOW)
         self.reads, self.away = 0, False
         self.unread = ()  # the readings of another host's record that fail: its `tail`, its `end`, or `on` from a place

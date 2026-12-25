@@ -121,6 +121,10 @@ READING_BACK_S = 3600.0  # rule 11: a chat stored closed while the model's readi
 # a reading made after a card went is in hand by then.
 QUESTION_QUIET_S = 30.0
 UNDER_QUESTION = "chats_under_question"  # meta's key: the ids of the chats that a question of their session took out
+# A row of `items` that is a question of its session standing (`Currency._note_questions`), its one parameter
+# IN_FLIGHT_STATES as JSON
+QUESTION = ("(stream IS NOT NULL OR state IN (SELECT value FROM json_each(?))) AND ((id >= 'qna:' AND id < 'qna;') OR "
+            "(id >= 'page:' AND id < 'page;' AND json_extract(data, '$.native.tool_use_id') IS NOT NULL))")
 
 
 def in_flight(db: sqlite3.Connection, item: dict) -> bool:
@@ -486,10 +490,8 @@ class Currency:
         """Note, once a tick and before the chats are registered, the sessions that have a question standing: a
         router card or the item of a Pi session's own `ask_user` call (C8.13), in the stream or with its answer on
         its way. One query, whatever the number of chats."""
-        rows = self.ctx.db.execute(
-            "SELECT DISTINCT session_id FROM items WHERE session_id IS NOT NULL AND (stream IS NOT NULL OR state IN "
-            "(SELECT value FROM json_each(?))) AND ((id >= 'qna:' AND id < 'qna;') OR (id >= 'page:' AND id < 'page;' "
-            "AND json_extract(data, '$.native.tool_use_id') IS NOT NULL))", (json.dumps(IN_FLIGHT_STATES),))
+        rows = self.ctx.db.execute(f"SELECT DISTINCT session_id FROM items WHERE session_id IS NOT NULL AND {QUESTION}",
+                                   (json.dumps(IN_FLIGHT_STATES),))
         self._questions_now = frozenset(row["session_id"] for row in rows)
         if self._questions_since is None:
             self._questions_since = snap.now
