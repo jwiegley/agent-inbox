@@ -464,94 +464,37 @@ test("anAnswerHeraCouldNotDeliverLeavesNoRowAndLandsByHerasOwnTry", async ({ fre
 // question that a session asks by its own call comes back with the answer on
 // it instead (CC-167; not-delivered.spec.ts). The development fleet ends
 // dev-prose's answers undelivered at once (`dev-fleet set dev-prose
-// undelivered=at_terminal`), and delivers again once that is lifted. A device of the test's own, with no hold.
-//
-// The notice's row, opened; and what its screen reads of the question whose row read `asked`.
-async function openNotDelivered(page: Page, id: string, asked: string): Promise<string> {
-  const notices = page.locator('[data-testid="row"][data-item^="pipe:not-delivered:"]');
-  await expect(notices, "one notice of the answer that was not delivered").toHaveCount(1, { timeout: RECORDED_WAIT_MS });
-  await expect(rowOf(page, id), "the question is not given back to be answered again").toHaveCount(0);
-  expect((await drawn(page)).at(-1), "the notice is an arrival: the list's last row, under NEW").toEqual({ id: await notices.getAttribute("data-item"), section: "new" });
-  await expect(notices.getByTestId("row-line")).toHaveText(/^Your answer A to dev-prose was not delivered: /);
-  await waitedOut(page, LIST_SETTLE_MS);
-  const notice = await open(page, notices, "notice");
-  await expect(page.getByTestId("bar-undelivered-question"), "the question's own words, read from the item the notice names").toHaveText(asked, { timeout: ACT_WAIT_MS });
-  await expect(page.getByTestId("bar-undelivered-answer")).toHaveText(/^Your answer: A \u00B7 Keep$/);
-  await expect(page.getByTestId("bar-redeliver")).toHaveText(L.tryAgain);
-  await expect(page.getByTestId("bar-reanswer")).toHaveText(L.answerDifferently);
-  await expect(page.getByTestId("bar-redeliver")).toBeEnabled({ timeout: ACT_WAIT_MS });
-  return notice;
-}
-
-// A question of dev-prose's, on a device of the test's own with no hold, answered `A` from its row while the fleet ends
-// its answers undelivered: the page, the question's id, its row's words and what dev-prose's pane was typed until then.
-async function answeredUndelivered(fresh: Parameters<typeof ownDevice>[0], asked: string): Promise<{ page: Page; id: string; typed: string[] }> {
-  const typed = typedIn("dev-prose");
+// undelivered=at_terminal`). A device of the test's own, with no hold. What
+// the two acts do is the gateway's tests' to hold and the unit cases'.
+test("anAnswerNotDeliveredArrivesAsOneNoticeWithItsQuestionAndItsTwoActs", async ({ fresh }) => {
+  test.setTimeout(STABLE_TEST_MS);
+  const asked = "Keep the lane whose answer is not delivered?", typed = typedIn("dev-prose");
   const id = "ask:" + declare("dev-prose", ["--ask", asked, "--option", "A|Keep", "--option", "B|Let go", "--blocking"]);
   scan();
   const set = fleet(["set", "dev-prose", "undelivered=at_terminal"]);
   expect(set.status, set.stderr).toBe(0);
-  const { page } = await ownDevice(fresh, 0);
-  const row = rowOf(page, id);
-  await expect(row).toBeVisible({ timeout: ROW_WAIT_MS });
-  await page.waitForTimeout(SECOND_WORD_MS);
-  await waitedOut(page, LIST_SETTLE_MS);
-  await row.hover();
-  await rowButton(row, "answer:A").click();
-  await gone(page, id, WRITE_WAIT_MS);
-  return { page, id, typed };
-}
-
-test("tryAgainOnTheNoticeOfAnAnswerNotDeliveredDeliversTheSameAnswer", async ({ fresh }, info) => {
-  test.setTimeout(STABLE_TEST_MS);
-  const asked = "Keep the lane that was tried again?";
   try {
-    const { page, id, typed } = await answeredUndelivered(fresh, asked);
-    const notice = await openNotDelivered(page, id, asked);
-    expect(typedIn("dev-prose"), "nothing was typed").toEqual(typed);
-    // The cause is lifted, and Try again has hera deliver the same answer: nothing is held, the band says so, and the
-    // screen goes on from the notice once hera has taken the act, as after any act of his that closes an item (J104).
-    expect(fleet(["set", "dev-prose", "undelivered=none"]).status).toBe(0);
-    await page.getByTestId("bar-redeliver").click();
-    await expect(page.getByTestId("stream-line")).toHaveText(L.tryingAgain, { timeout: ACT_WAIT_MS });
-    await expect(page.getByTestId("strip-undo"), "an act of the notice is not held").toHaveCount(0);
-    await expect(page.locator('[data-testid="item"][data-item="' + notice + '"]'), "the screen went on from the notice").toHaveCount(0, { timeout: ACT_WAIT_MS });
-    await expect(page.getByTestId("bar-redeliver")).toHaveCount(0);
-    await typedOnce("dev-prose", typed, "> Keep");
-    // The notice left the list, and the question never came back as a row to answer.
-    if (info.project.name.endsWith("-phone") && (await page.getByTestId("item").or(page.getByTestId("chat")).count()) > 0) await backToTheStream(page);
-    await expect(rowOf(page, notice)).toHaveCount(0, { timeout: RECORDED_WAIT_MS });
-    await expect(rowOf(page, id)).toHaveCount(0);
-  } finally {
-    fleet(["set", "dev-prose", "undelivered=none"]);
-  }
-});
-
-test("answerDifferentlyOnTheNoticeOpensTheQuestionAgainAsAnArrival", async ({ fresh }, info) => {
-  test.setTimeout(STABLE_TEST_MS);
-  const asked = "Keep the lane that is answered twice?";
-  try {
-    const { page, id, typed } = await answeredUndelivered(fresh, asked);
-    const notice = await openNotDelivered(page, id, asked);
-    // Answer differently: the question is open again by his act, and the screen goes on from the notice once hera has
-    // taken the act, as after any act of his that closes an item (J104), to the list's top row at that moment (J223).
-    await page.getByTestId("bar-reanswer").click();
-    await expect(page.getByTestId("stream-line")).toHaveText(L.openAgain, { timeout: ACT_WAIT_MS });
-    await expect(page.locator('[data-testid="item"][data-item="' + notice + '"]'), "the screen went on from the notice").toHaveCount(0, { timeout: ACT_WAIT_MS });
-    expect(typedIn("dev-prose"), "nothing was typed").toEqual(typed);
-    // The question is a row again: beside the item an arrival at the list's end, and not put back where it stood; in one pane, in the list he comes back to.
-    const phone = info.project.name.endsWith("-phone");
-    if (phone && (await page.getByTestId("item").or(page.getByTestId("chat")).count()) > 0) await backToTheStream(page);
-    const again = rowOf(page, id);
-    await expect(again).toBeVisible({ timeout: ROW_WAIT_MS });
-    await expect(again, "one row of the question").toHaveCount(1);
-    if (!phone) expect((await drawn(page)).at(-1), "the question opened again is the list's last row, under NEW").toEqual({ id, section: "new" });
-    // Answered differently, with the cause lifted: this answer is delivered.
-    expect(fleet(["set", "dev-prose", "undelivered=none"]).status).toBe(0);
+    const { page } = await ownDevice(fresh, 0);
+    const row = rowOf(page, id);
+    await expect(row).toBeVisible({ timeout: ROW_WAIT_MS });
+    await page.waitForTimeout(SECOND_WORD_MS);
     await waitedOut(page, LIST_SETTLE_MS);
-    await again.hover();
-    await rowButton(again, "answer:B").click();
-    await typedOnce("dev-prose", typed, "> Let go");
+    await row.hover();
+    await rowButton(row, "answer:A").click();
+    await gone(page, id, WRITE_WAIT_MS);
+    const notices = page.locator('[data-testid="row"][data-item^="pipe:not-delivered:"]');
+    await expect(notices, "one notice of the answer that was not delivered").toHaveCount(1, { timeout: RECORDED_WAIT_MS });
+    await expect(rowOf(page, id), "the question is not given back to be answered again").toHaveCount(0);
+    expect((await drawn(page)).at(-1), "the notice is an arrival: the list's last row, under NEW").toEqual({ id: await notices.getAttribute("data-item"), section: "new" });
+    await expect(notices.getByTestId("row-line")).toHaveText(/^Your answer A to dev-prose was not delivered: /);
+    await waitedOut(page, LIST_SETTLE_MS);
+    await open(page, notices, "notice");
+    await expect(page.getByTestId("bar-undelivered-question"), "the question's own words, read from the item the notice names").toHaveText(asked, { timeout: ACT_WAIT_MS });
+    await expect(page.getByTestId("bar-undelivered-answer")).toHaveText(/^Your answer: A \u00B7 Keep$/);
+    await expect(page.getByTestId("bar-redeliver")).toHaveText(L.tryAgain);
+    await expect(page.getByTestId("bar-reanswer")).toHaveText(L.answerDifferently);
+    for (const act of ["bar-redeliver", "bar-reanswer"]) await expect(page.getByTestId(act)).toBeEnabled({ timeout: ACT_WAIT_MS });
+    expect(typedIn("dev-prose"), "nothing was typed").toEqual(typed);
   } finally {
     fleet(["set", "dev-prose", "undelivered=none"]);
   }
