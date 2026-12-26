@@ -30,7 +30,7 @@ from agent_inbox.receipts import new_receipt
 from agent_inbox.store import events_after, get_item, get_messages, open_items, put_item, put_message, txn
 from tests import test_discussion_chat as bound
 from tests.fakes import FakeSources
-from tests.helpers import CTX_NOW, client_for, enrol, fake_runner, run, signed
+from tests.helpers import CTX_NOW, client_for, enrol, run, signed
 from tests.helpers import scripted_polls  # noqa: F401  (autouse: this file scripts what a poll answers)
 from tests.test_currency import read_of
 from tests.test_declared_accept import (ARES, ARGV, ASK, BODY, SESSIONS, declare, failures, moved, page_pass, said,
@@ -245,6 +245,7 @@ def test_a_bound_chat_back_for_a_turn_held_unsent_stays_though_its_newest_agent_
     async def go():
         async with client_for(build_app(ctx)) as c:
             assert (await bound.message(c, d, hold_ms=1000, park=True)).status == 202
+            bound.as_a_turn(ctx, d)
             await ctx.holds.tick(NOW + 4)
     run(go())
     left = []
@@ -280,6 +281,7 @@ def test_a_held_turn_whose_bringing_back_fails_is_stored_with_it_or_not_at_all_a
     async def go():
         async with client_for(build_app(ctx)) as c:
             assert (await bound.message(c, d, hold_ms=1000, park=True)).status == 202
+            bound.as_a_turn(ctx, d)
             await ctx.holds.tick(NOW + 4)
     run(go())
     real, failing = engine_module.back_undelivered, []
@@ -304,20 +306,20 @@ def test_a_held_turn_whose_bringing_back_fails_is_stored_with_it_or_not_at_all_a
 # under a request the chat knows "went on" (rule 10), which a held turn's wait excuses and a refused one's did not.
 
 @pytest.mark.parametrize("parked", [True, False])
-def test_a_bound_chat_back_for_a_turn_that_r2_refused_stays_though_its_session_reads_at_work_again(tmp_path, parked):
+def test_a_bound_chat_back_for_a_refused_message_stays_though_its_session_reads_at_work_again(tmp_path, parked):
     ctx, d = bound.setup(tmp_path)
     at_work = read_of("pending", "r1", human="r1")  # under the discussion's own request, which the chat knows
-    fake = FakeSources(now=float(NOW), router_rows=[], stewards={}, sessions={bound.SID: bound.remote_session()},
-                       discussions=([bound.discussion()], []), hosts=listed_at(float(NOW)), question=at_work)
+    fake = FakeSources(now=float(NOW), router_rows=[], stewards={}, sessions={bound.SID: ctx.catalog.session(bound.SID)},
+                       discussions=([bound.discussion("local")], []), hosts=listed_at(float(NOW)), question=at_work)
     engine = Engine(ctx, fake)
     run(engine.tick())
-    ctx.run = fake_runner({"discussion-submit": bound.saved_reply(d, status="refused", reason="discussion_inactive")},
-                          ctx.calls)
+    bound.refuse_at_the_call(ctx)
     async def go():
         async with client_for(build_app(ctx)) as c:
             assert (await bound.message(c, d, hold_ms=1000, park=parked)).status == 202
             await ctx.holds.tick(NOW + 4)
     run(go())
+    ctx.cfg.kill_switch_path.unlink()
     chat = get_item(ctx.db, bound.CHAT)
     assert johns(ctx, bound.CHAT)["state"] == "refused" and (chat["state"], chat["stream"]) == ("open", "rest")
     left = None
@@ -340,17 +342,17 @@ def test_a_bound_chat_back_for_a_turn_that_r2_refused_stays_though_its_session_r
 ])
 def test_rule_5_takes_such_a_bound_chat_out_only_for_a_request_typed_at_the_terminal(tmp_path, read, leaves):
     ctx, d = bound.setup(tmp_path)
-    fake = FakeSources(now=float(NOW), router_rows=[], stewards={}, sessions={bound.SID: bound.remote_session()},
-                       discussions=([bound.discussion()], []), hosts=listed_at(float(NOW)), question=read)
+    fake = FakeSources(now=float(NOW), router_rows=[], stewards={}, sessions={bound.SID: ctx.catalog.session(bound.SID)},
+                       discussions=([bound.discussion("local")], []), hosts=listed_at(float(NOW)), question=read)
     engine = Engine(ctx, fake)
     run(engine.tick())
-    ctx.run = fake_runner({"discussion-submit": bound.saved_reply(d, status="refused", reason="discussion_inactive")},
-                          ctx.calls)
+    bound.refuse_at_the_call(ctx)
     async def go():
         async with client_for(build_app(ctx)) as c:
             assert (await bound.message(c, d, hold_ms=1000, park=True)).status == 202
             await ctx.holds.tick(NOW + 4)
     run(go())
+    ctx.cfg.kill_switch_path.unlink()
     assert get_item(ctx.db, bound.CHAT)["stream"] == "rest"
     left = None
     for step in range(1, int(MINUTES * 60 / EVERY_S) + 1):

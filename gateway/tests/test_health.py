@@ -540,7 +540,7 @@ def test_the_snapshot_emits_every_key_of_c10_1_with_null_where_nothing_is_known_
     assert Health(ctx).snapshot(T0)["router_copy"]["capabilities"] == {"r1": False, "r2": False, "r6": False,
                                                                         "r8": False, "no_then_chat": False,
                                                                         "handover": False}
-    assert snap["executors"] == {"router": 0, "discussion": 0, "conductor": 0}
+    assert snap["executors"] == {"router": 0, "conductor": 0}
     assert floats(snap) == []
     assert (snap["web"], snap["proxy"]) == ({"bundle": None, "origin": WEB_ORIGIN}, "ok")   # before the app is built
 
@@ -666,16 +666,15 @@ def test_the_snapshot_reports_the_switches_and_the_executors(tmp_path):
     make_kill_switch(ctx.cfg)
     ctx.switches.pause_path("conductor", "router_drift", T0)
     stored(ctx, "qna:" + "a" * 12, state="sending")
-    for text in ("by the discussion", "by the conductor route"):
-        message = {**blank_message(CHAT, None, "john", ts(T0)), "text": text, "delivery": {"state": "sending"}}
-        kept = put_message(ctx.db, message, T0, f"turn:{text}", False)
+    message = {**blank_message(CHAT, None, "john", ts(T0)), "text": "Go on.", "delivery": {"state": "sending"}}
+    kept = put_message(ctx.db, message, T0, "turn:go-on", False)
     ctx.db.execute("INSERT INTO conductor_sends (send_id, session_id, chat_id, message_id, op, prompt, state) "
                    "VALUES ('s1', '48d63b54-1793914207', ?, ?, 'message', 'x', 'sending')", (CHAT, kept["message_id"]))
     got = Health(ctx).snapshot(T0)
     assert got["writes"] == {"enabled": False, "kill_switch": True, "breaker": UNTRIPPED,
                              "paused": [{"path": "conductor", "cause": "router_drift", "since": ts(T0)}],
                              "maintenance": False, "maintenance_id": None}
-    assert got["executors"] == {"router": 1, "discussion": 1, "conductor": 1}
+    assert got["executors"] == {"router": 1, "conductor": 1}
 
 
 def test_health_reports_maintenance_marker(tmp_path):
@@ -898,7 +897,7 @@ def test_a_notice_cleared_under_a_pending_mark_read_is_cleared_and_an_undo_leave
 
 # Task 40c, the snapshot's cost (the coordinator's ruling on Task 36): what the snapshot reads of the store at every
 # sync and every stream round reads an index, the audit's by its op, or is served from the engine's last tick: the
-# executors' writes, the messages' scan among them, and the hosts' rows of the stream.
+# executors' writes and the hosts' rows of the stream.
 
 def test_the_snapshot_serves_the_executors_and_the_hosts_rows_from_the_last_tick(tmp_path):
     ctx = make_ctx(tmp_path, with_fixture_fleet=True)
@@ -910,14 +909,12 @@ def test_the_snapshot_serves_the_executors_and_the_hosts_rows_from_the_last_tick
     check(h, T0)
     stored(ctx, "qna:" + "b" * 12, state="sending")
     stored(ctx, "qna:" + "c" * 12, host="clio")
-    message = {**blank_message(CHAT, None, "john", ts(T0)), "text": "Go on.", "delivery": {"state": "sending"}}
-    put_message(ctx.db, message, T0, "turn:go-on", False)
     between = h.snapshot(T0 + 1)
-    assert between["executors"] == {"router": 1, "discussion": 0, "conductor": 0}  # the last tick's
+    assert between["executors"] == {"router": 1, "conductor": 0}  # the last tick's
     assert between["hosts"][0]["open_items"] == 0
     check(h, T0 + 5)
     after = h.snapshot(T0 + 5)
-    assert after["executors"] == {"router": 2, "discussion": 1, "conductor": 0}
+    assert after["executors"] == {"router": 2, "conductor": 0}
     assert after["hosts"][0]["open_items"] == 1
 
 

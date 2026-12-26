@@ -42,9 +42,6 @@ Registration is slice 1's rows of §4.3, as this module decides them; withdrawal
 - A declared poll's answer left `sending` with no executor of this process at work on it, its executor cut off, is
   settled from its send's row once the replies' own settle of the cut-off sends has run
   (`executors.declared.settle_cut_off`; C8.12), `Not sent` or `Uncertain`, so that none waits for the next start.
-- A message of John's that the discussion route carries, left `sending` with no executor of this process at work on
-  it, is settled from its turn's row once R2's bound has passed since its call began, and at once when no call began
-  (`executors.discussion.settle_left`), so that none waits for the next start.
 - The gateway's health checks (`health.Health.evaluate`, §8.1, §12.10), when the context has them, run last, over the
   tick's snapshot, once the tick's items are registered.
 - A declared question (C8.12) is judged once the cards are registered (`declared.Declared`): each record of the
@@ -97,7 +94,7 @@ from agent_inbox.executors.conductor import (REPLY_KEY, _turn_of, _with_reply, a
                                              following, made_chat, match_replies, readings_of, sent_again,
                                              session_of_conductor)
 from agent_inbox.executors.declared import settle_cut_off as settle_declared_cut_off
-from agent_inbox.executors.discussion import back_undelivered, note_held, settle_left
+from agent_inbox.executors.discussion import back_undelivered
 from agent_inbox.executors.native import settle_cut_off as settle_native_cut_off
 from agent_inbox.executors.router import EXPIRED
 from agent_inbox.executors.steward import answer_in_call, answer_typed, sent_answer, settle, settle_cut_off
@@ -374,7 +371,7 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
         (`_match_replies`), and the steward answers that they and the stewards' files, read again after them, settle
         (`_settle_steward_answers`); then the declared polls' answers whose executor was cut off
         (`_settle_declared_answers`), and those to the Pi sessions' own questions (`_settle_native_answers`, C8.15);
-        then John's discussion messages left `sending` (`_settle_messages`); then the
+        then the
         rules of withdrawal and the timers, in their order (`Withdrawal._withdraw`); then each question in the stream
         written as its route offers it now (`_reroute`; C1.9); then the sweep of the held Chats
         that rule 1, or an applier, closed answered without opening their chats (`_sweep_held_chats`); then the
@@ -440,7 +437,6 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
                                                                   snap))
         except Exception as error:  # its failure stops nothing of the tick
             log_event("engine.flags_failed", error=type(error).__name__.lower())
-        await self._settle_messages()
         await self._withdraw(snap)
         self._reroute(snap.now)
         await self._sweep_held_chats(snap.now)
@@ -488,8 +484,8 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
 
     async def _check_health(self, snap: Snapshot) -> None:
         """The gateway's health checks over the tick's snapshot (`health.Health.evaluate`, Task 36), when the context
-        has them (`Context.attach_health`), once registration and withdrawal are written. A failure, which the checks keep to one check where they can, is
-        logged, and the tick ends as it would."""
+        has them (`Context.attach_health`), once registration and withdrawal are written. A failure, which the checks
+        keep to one check where they can, is logged, and the tick ends as it would."""
         if self.ctx.health_checks is None:
             return
         try:
@@ -573,16 +569,6 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
             await match_replies(self.ctx, now)
         except Exception as error:
             log_event("engine.replies_failed", error=type(error).__name__.lower())
-
-    async def _settle_messages(self) -> None:
-        """John's messages that the discussion route carries, left `sending` with no executor of this process at work
-        on them, settled from their turns' rows once R2's bound has passed since their calls began
-        (`executors.discussion.settle_left`, which keeps one message's failure to that message); a failure of the
-        whole is logged as `engine.messages_failed`, and the tick goes on to its withdrawal."""
-        try:
-            await settle_left(self.ctx)
-        except Exception as error:
-            log_event("engine.messages_failed", error=type(error).__name__.lower())
 
     def _named_rows(self) -> list[str]:
         """The router rows that open `qna:` items name, read whatever their age: each item's own and its current step's
@@ -1305,9 +1291,7 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
         clock while a turn of John's is `received`, whose delivery line counts its age (C11.4) or says that its session
         stopped (§7.6). A turn held before its send offers Send again by its row alone, so a message of John's that
         a Send again names, accepted and neither undone nor dropped (`executors.conductor.sent_again`), is stored
-        offering none, however often it is shaped (C3.4). A message of John's that the director holds before its
-        send, `held_unsent`, is noted for the log where its turn was handed over with what the chat showed, once for
-        a message however often it is shaped (`executors.discussion.note_held`; C8.4). The chat is shaped with the
+        offering none, however often it is shaped (C3.4). The chat is shaped with the
         approved copy's marker `handover` (C8.9), which shows the discussions' later messages and the messages shown
         after a hold (C8.3), and again when the marker is gained or lost; a row gained and a receipt that moved stand
         on the discussions themselves, and a message that the store took under the marker stays when it is lost.
@@ -1377,8 +1361,6 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
             except Exception as error:  # one message the store refuses is not the chat's others
                 log_event("message.failed", item=written["id"], error=type(error).__name__.lower())
                 continue
-            if kept["from"] == "john" and (kept["delivery"] or {}).get("state") == "held_unsent":
-                note_held(self.ctx.db, written["id"], kept)  # logged once, by the write's own row (C8.4)
             if (kept["from"] == "john" and kept["seq"] > head and _left_as_moved_on(stored)
                     and str((kept["delivery"] or {}).get("state")).startswith("held_")):
                 # His turn ended held in this tick, with no reply to come: the chat that left while its session

@@ -412,15 +412,14 @@ def binds(discussion: Discussion) -> bool:
     """Whether `discussion` binds its session's chat (C1.2): it is `opening` or `active`, the states that R2's
     submit accepts; or it is `new` because the director is moving it from the main channel to a thread
     (`Discussion.moving`; C8.3, "A discussion moved to a thread"). Such a discussion may hold turns that are not
-    settled, and is `new` only until its thread's creation is claimed: its chat stays bound, so that a reply
-    written meanwhile is the discussion's, which R2 refuses as `discussion_inactive` and which reads Not sent, and
-    is never typed by the direct route beside the director's own writer (C8.6). Any other discussion that is `new`
+    settled, and is `new` only until its thread's creation is claimed: its chat stays bound, so that a send
+    of the direct route's still waits for the director's own writer (C8.6). Any other discussion that is `new`
     was never published, and binds nothing."""
     return discussion.state in BINDABLE or discussion.moving
 
 
 def newest_binding(discussions: list[Discussion]) -> Discussion | None:
-    """The discussion that John's text goes to, C1.2's `chat.binding`: the newest of `discussions` that binds the
+    """The discussion that the chat shows as its own, C1.2's `chat.binding`: the newest of `discussions` that binds the
     chat (`binds`), by creation and then by id: one in state `opening` or `active`, the states that R2's submit
     accepts, or one that is `new` while the director moves it to a thread; any other that is `new` is never bound.
     None for none."""

@@ -8,16 +8,13 @@ The stores below are written with the statements of the director's own code at 6
 `publish`'s flip, its claim, its thread and its opening, `post`'s key for an output made again in another channel,
 `post_later_messages` and `show_current`. Nothing of the director is run, and no file of it is read."""
 import itertools
-import json
 import sqlite3
 from contextlib import closing
 
 import pytest
 
-from agent_inbox.clock import ts
 from agent_inbox.copycaps import Capabilities
 from agent_inbox.engine import Engine
-from agent_inbox.executors.discussion import SHOWN, name_of
 from agent_inbox.readers.catalog import Session
 from agent_inbox.readers.discussions import Row, read_discussions
 from agent_inbox.readers.routerstore import table_columns
@@ -29,7 +26,7 @@ from agent_inbox.store import get_item, newest_message
 from tests import test_session_chats as chats
 from tests.helpers import discussion_store_of, set_capabilities
 from tests.test_director_line import (ANSWERED, DISCUSSION, LINE_STORE, NOW, OPENING, SESSION, TZ, app_event,
-                                      line_holds, line_takes, read, turns_of)
+                                      read)
 
 # Test helpers
 PARENT = "100"                        # the main channel, where the discussion lived
@@ -221,14 +218,10 @@ def test_a_part_posted_again_counts_with_the_other_parts_of_the_thread_alone(tmp
 
 def test_a_moved_message_is_one_message_under_the_name_that_the_director_keeps_for_it(tmp_path):
     # The pin of question 1: the receipt's key changes with the move and the row's name does not, so the chat holds
-    # the message once, and what is handed over for it is the director's own name, with no part and no destination.
+    # the message once, with no part and no destination in its key.
     store = moved(main_channel_store(tmp_path, later=[(D16, "conv:req-2", LATER, NOW - 300)]))
     later_posted(store)
-    keys = keys_of(store)
-    assert keys == [f"disc:{DISCUSSION}", f"turn:{REPLIED}", f"reply:{REPLIED}", f"later:{DISCUSSION}:{D16}"]
-    names = [name_of(key) for key in keys if not key.startswith("turn:")]
-    assert names == [f"opening:{DISCUSSION}", f"answer:{REPLIED}", f"later:{DISCUSSION}:{D16}"]
-    assert all(SHOWN.fullmatch(name) for name in names)
+    assert keys_of(store) == [f"disc:{DISCUSSION}", f"turn:{REPLIED}", f"reply:{REPLIED}", f"later:{DISCUSSION}:{D16}"]
 
 
 # Question 1, the shaper: a message shown in the thread and the message of the old channel that it repeats
@@ -236,8 +229,8 @@ def test_a_moved_message_is_one_message_under_the_name_that_the_director_keeps_f
 
 @pytest.mark.parametrize("repeats", ["a reply made in Discord", "a reply from the inbox", "the opening"])
 def test_a_message_shown_in_the_thread_joins_the_chat_though_it_repeats_one_of_the_old_channel(tmp_path, repeats):
-    # The director counts a question by its post in the discussion's present channel, so a reply written under the
-    # old channel's message is held, and the message then shown in the thread must be one that Send again can name.
+    # The director counts a question by its post in the discussion's present channel, so the
+    # message shown in the thread after a hold is one of its own.
     if repeats == "the opening":
         store = main_channel_store(tmp_path, discord=False)
         flip(store), claim(store), thread_made(store)              # the thread's opening is not posted yet
@@ -265,8 +258,7 @@ def test_a_message_shown_in_the_thread_joins_the_chat_while_discord_does_not_hol
         opening_posted(store)
         post(store, f"outcome:{app_event(0)}:0", THREAD, state)
         shown_after_hold(store, F16, "conv:req-2", REPEATED, NOW - 30)
-    last = keys_of(store)[-1]
-    assert last == name_of(last) == f"shown:{DISCUSSION}:{F16}" and SHOWN.fullmatch(last)
+    assert keys_of(store)[-1] == f"shown:{DISCUSSION}:{F16}"
 
 
 @pytest.mark.parametrize("repeats", ["a reply made in the thread", "a reply answered in the thread", "the opening"])
@@ -328,33 +320,12 @@ def test_a_discussion_that_was_never_published_binds_nothing_while_it_is_new(tmp
 
 def inbox(tmp_path, **rows):
     """`tests.test_session_chats`' context, whose catalog lists SESSION and whose copy carries the handover, over
-    `main_channel_store`'s store; its launcher answers `discussion-submit` alone, as the director's `submit` does on
-    that store (C8.4): `discussion_inactive` while the discussion is neither `active` nor `opening`, else the turn
-    inserted `received` with what was handed over. Any other program is the test's failure, the direct route's
-    among them. The context, the device, the store, and an engine that has read it once."""
+    `main_channel_store`'s store, and an engine that has read it once: the context, the device, the store, the engine."""
     ctx, d = chats.setup(tmp_path)
     set_capabilities(ctx, HANDOVER)
     store = discussion_store_of(ctx.cfg, tmp_path)
     store.unlink()
     main_channel_store(tmp_path, path=store, **rows)
-
-    async def r2(argv, *, stdin=None, timeout, env=None):
-        ctx.calls.append((list(argv), stdin))
-        if argv[-1] != "discussion-submit":
-            raise KeyError(tuple(argv))
-        asked = json.loads(stdin)
-        answer = {"event_id": asked["event_id"], "discussion_id": asked["discussion_id"]}
-        with closing(sqlite3.connect(store)) as db, db:
-            state, = db.execute("SELECT state FROM discussions WHERE id=?", (asked["discussion_id"],)).fetchone()
-            if state not in ("active", "opening"):
-                return chats.result({"status": "refused", "reason": "discussion_inactive", "state": None, **answer})
-            db.execute("INSERT INTO turns (event, discussion, body, prompt, state, baseline, send, created, result) "
-                       "VALUES (?,?,?,NULL,'received',NULL,NULL,?,NULL)",
-                       (asked["event_id"], asked["discussion_id"], asked["body"], ctx.clock.now()))
-            if "shown" in asked:
-                db.execute("INSERT INTO turn_shown (event, shown) VALUES (?, ?)", (asked["event_id"], asked["shown"]))
-        return chats.result({"status": "saved", "reason": None, "state": "received", **answer})
-    ctx.run = r2
     engine = Engine(ctx, None)
     read(ctx, engine, store, NOW)
     return ctx, d, store, engine
@@ -370,8 +341,7 @@ def chat_reads(ctx):
     return chat["state"], chat["chat"]["route"], chat["chat"]["binding"], chat["ask"]
 
 
-FIRST, SECOND = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d", "2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e"
-AGAIN = "7d1e2f3a-4b5c-4d6e-8f7a-9b0c1d2e3f4a"
+FIRST = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
 # An answer that ends in a question for his own words: a chat is in the stream only where its newest turn asks one
 # (C1.8's rule 11; J93), and ANSWERED ends in a yes or no.
 ASKED = "Append speed it is. Where should the index be rebuilt?"
@@ -385,17 +355,10 @@ def test_a_main_channel_discussion_moved_while_its_chat_is_open(tmp_path):
     open_bound = ("open", "discussion", DISCUSSION, "Where should the index be rebuilt?")
     assert stored_keys(ctx) == history and chat_reads(ctx) == open_bound
 
-    # The flip: `new`, no thread. The chat stays, bound, with all it held, and takes no reply by the direct route:
-    # one sent now is the discussion's, which the director refuses, and reads Not sent.
+    # The flip: `new`, no thread. The chat stays, bound, with all it held.
     flip(store)
     read(ctx, engine, store, NOW + 5)
     assert stored_keys(ctx) == history and chat_reads(ctx) == open_bound and engine._bound(SESSION)
-    ((status, _),) = chats.calls(ctx, d, (MESSAGES, chats.msg("Rebuild it now.", FIRST, 0)), tick=NOW + 6)
-    refused = chats.message(ctx, FIRST)["delivery"]
-    assert status == 202 and (refused["state"], refused["line"]) == ("refused", "Not sent")
-    assert chats.submits(ctx) == [{"discussion_id": DISCUSSION, "body": "Rebuild it now.",
-                                   "event_id": f"app:{d}:{FIRST}", "shown": f"answer:{REPLIED}"}]
-    assert len(turns_of(store)) == 1 and chats.direct_sends(ctx) == 0
 
     # The claim, the thread, its opening and the later message posted again: nothing is lost and nothing is twice.
     for at, step in enumerate((claim, thread_made, opening_posted, later_posted)):
@@ -405,30 +368,15 @@ def test_a_main_channel_discussion_moved_while_its_chat_is_open(tmp_path):
         assert [key for key in stored_keys(ctx) if not key.startswith("turn:")] == [
             key for key in history if not key.startswith("turn:")]
 
-    # A reply under the chat's last message, which stands in the main channel and which the director counts no
-    # more: it is handed over by its name, and the director holds it and shows the session's current message in
-    # the thread, the same words again. That message joins the chat, and Send again names it.
-    chats.calls(ctx, d, (MESSAGES, chats.msg("Rebuild it now.", SECOND, 0)), tick=NOW + 12)
-    assert chats.submits(ctx)[-1] == {"discussion_id": DISCUSSION, "body": "Rebuild it now.",
-                                      "event_id": f"app:{d}:{SECOND}", "shown": f"answer:{REPLIED}"}
-    line_holds(store, f"app:{d}:{SECOND}", NOW + 13, NOT_THIS_DISCUSSION)
+    # A reply is typed into the session, whichever channel the chat's last message stands in.
+    chats.calls(ctx, d, (MESSAGES, chats.msg("Rebuild it now.", FIRST)), tick=NOW + 14)
+    assert [stdin for _, stdin in chats.agent_deck_sends(ctx)] == ["Rebuild it now."]
+    assert chats.message(ctx, FIRST)["delivery"]["state"] == "sent"
+
+    # The session's current message, shown again in the thread after a hold, joins the chat.
     shown_after_hold(store, F16, "conv:req-2", ASKED, NOW + 14)
     read(ctx, engine, store, NOW + 16)
-    held = chats.message(ctx, SECOND)["delivery"]
-    assert (held["state"], held["line"], held["resend"]) == ("held_unsent", "Held: nothing sent", True)
     assert newest_message(ctx.db, CHAT_ID, "agent")[0] == f"shown:{DISCUSSION}:{F16}"
-    assert get_item(ctx.db, CHAT_ID)["since"] == ts(NOW + 14)
-    # Send again names it by the app's own word, `shown_message_id`: a body without the key never names a message
-    # shown after a hold, whatever the chat ends with (C3.4), and is handed over as `other`.
-    shown = newest_message(ctx.db, CHAT_ID, "agent")[1]["message_id"]
-    chats.calls(ctx, d, (chats.resend_path(CHAT_ID, SECOND), {"resend_id": AGAIN, "hold_ms": 0,
-                                                             "shown_message_id": shown}), tick=NOW + 18)
-    assert chats.submits(ctx)[-1] == {"discussion_id": DISCUSSION, "body": "Rebuild it now.",
-                                      "event_id": f"app:{d}:{AGAIN}", "shown": f"shown:{DISCUSSION}:{F16}"}
-    line_takes(store, f"app:{d}:{AGAIN}", NOW + 19, "Rebuilding the index now.")
-    read(ctx, engine, store, NOW + 26)
-    assert chats.message(ctx, AGAIN)["delivery"]["state"] == "replied"
-    assert stored_keys(ctx)[-1] == f"reply:app:{d}:{AGAIN}" and chats.direct_sends(ctx) == 0
 
 
 # Question 3: the scanner's pass under the setting (C8.10).

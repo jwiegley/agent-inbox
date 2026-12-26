@@ -13,17 +13,16 @@ import sqlite3
 
 import pytest
 
-from agent_inbox import copycaps, limits, server
-from agent_inbox.api import chats, ha, writes
+from agent_inbox import limits, server
+from agent_inbox.api import ha, writes
 from agent_inbox.api.app import build_app
 from agent_inbox.audit import CALLING, append_audit, audit_body
 from agent_inbox.clock import parse_ts, ts
-from agent_inbox.copycaps import Capabilities
 from agent_inbox.engine import Engine
-from agent_inbox.executors import conductor, discussion, router, steward
+from agent_inbox.executors import conductor, router, steward
 from agent_inbox.executors.conductor import follow_catalog, match_replies, send, send_message
-from agent_inbox.executors.discussion import (CUT_OFF_BOUND_S, app_event, delivery, event_of, ha_event,
-                                              settle_left, stored_message, submit_turn, turn_key, write_event)
+from agent_inbox.executors.discussion import (app_event, delivery, event_of, ha_event,
+                                              stored_message, turn_key, write_event)
 from agent_inbox.executors.router import send_router_answer, settle_cut_off
 from agent_inbox.executors.steward import answer_in_call, send_steward_answer, sent_answer
 from agent_inbox.lifecycle import close, said, stream_of
@@ -41,7 +40,7 @@ from agent_inbox.vocab import ANSWER_IN_PANE, GatewayError
 from agent_inbox.withdrawal import _credited, steward_outcome
 from tests.fakes import FakeSources
 from tests.helpers import (ARES, NIX, blocking_chat, client_for, fake_runner, ha_answer_row, ha_ctx, ha_due,
-                           ha_due_as_before, ha_reply_row, ha_step, poll, router_row, run, set_capabilities, until,
+                           ha_due_as_before, ha_reply_row, ha_step, poll, router_row, run, until,
                            records)
 from tests.helpers import scripted_polls  # noqa: F401  (autouse: this file scripts what a poll answers)
 from tests.test_conductor_route import IDENTITY, answering
@@ -389,7 +388,7 @@ def test_a_cards_answer_whose_executor_was_cut_off_is_settled_from_the_pseudo_de
         ("ha", answer_id, "refused", "cut_off")]
 
 
-# A reply from a card, by each of the two routes.
+# A reply from a card.
 
 def reply(ctx, route, session=ARES, binding=None):
     """A blocking chat of `session` by `route`, and a reply from its card left `sending`, as the intake leaves one:
@@ -420,65 +419,6 @@ def test_a_messages_event_is_its_writers(tmp_path):
     assert event_of(ctx.db, message) == f"app:ha:iphone:{mid}"              # a row that is gone names no Watch
     apps = {"via": "app", "device_id": "7c1e2b9a40d3", "message_id": "m"}
     assert event_of(ctx.db, apps) == app_event("7c1e2b9a40d3", "m") == write_event(ctx.db, "7c1e2b9a40d3", "m")
-
-
-def test_a_reply_by_the_discussion_route_is_submitted_as_app_ha_under_the_pseudo_device(tmp_path):
-    ctx, _ = ha_ctx(tmp_path)
-    chat, message = reply(ctx, "discussion", binding=DISC)
-    mid = message["message_id"]
-    event, calls, at_work = f"app:ha:iphone:{mid}", [], []
-    r2 = fake_runner({"discussion-submit": {"status": "saved", "reason": None, "state": "received",
-                                            "event_id": event, "discussion_id": DISC}}, calls)
-
-    async def submitting(argv, **kw):
-        at_work.append(set(discussion._SUBMITTING))                         # what the tick's settle passes over
-        return await r2(argv, **kw)
-
-    ctx.run = submitting
-    given = run(submit_turn(ctx, chat, message))
-    assert (given["state"], given["line"]) == ("saved", "Saved") == delivered(ctx, mid)
-    assert json.loads(calls[0][1]) == {"discussion_id": DISC, "body": "do the second one", "event_id": event}
-    assert at_work == [{(HA_DEVICE, mid)}] and discussion._SUBMITTING == set()
-    assert answers_row(ctx, mid)["state"] == "saved"
-    assert [(r["device_id"], r["message_id"], r["status"]) for r in records(ctx, "discussion-call")] == [
-        ("ha", mid, "calling"), ("ha", mid, "saved")]
-
-
-def test_a_reply_whose_row_keeps_a_capture_is_submitted_with_it_while_the_copy_carries_the_marker(tmp_path):
-    ctx, _ = ha_ctx(tmp_path)
-    set_capabilities(ctx, Capabilities(r1=True, r2=True, handover=True))
-    chat, message = reply(ctx, "discussion", binding=DISC)
-    mid = message["message_id"]
-    with txn(ctx.db):                                                        # as the intake's acceptance captured it
-        ctx.db.execute("UPDATE answers SET payload = json_set(payload, '$.shown', ?, '$.shown_kind', 'own_discussion') "
-                       "WHERE answer_id = ?", (f"opening:{DISC}", mid))
-    event, calls = f"app:ha:iphone:{mid}", []
-    ctx.run = fake_runner({"discussion-submit": {"status": "saved", "reason": None, "state": "received",
-                                                 "event_id": event, "discussion_id": DISC}}, calls)
-    run(submit_turn(ctx, chat, message))
-    assert json.loads(calls[0][1]) == {"discussion_id": DISC, "body": "do the second one", "event_id": event,
-                                       "shown": f"opening:{DISC}"}
-    assert answers_row(ctx, mid)["payload"]["handed_over"] is True          # `answers_row` gives the payload decoded
-
-
-def test_a_reply_left_sending_on_the_discussion_route_is_settled_by_the_tick_from_its_own_records(tmp_path):
-    ctx, _ = ha_ctx(tmp_path)
-    chat, message = reply(ctx, "discussion", binding=DISC)
-    mid, began, asked = message["message_id"], ctx.clock.now(), []
-    append_audit(ctx.db, audit_body("discussion-call", began, device_id=HA_DEVICE, message_id=mid, target=chat["id"],
-                                    discussion_id=DISC, status=CALLING, reason=None), began)
-    ctx.find_turn = lambda event: asked.append(event) or {"event": event}
-    assert run(settle_left(ctx)) == 0 and delivered(ctx, mid)[0] == "sending"   # within R2's bound of its call
-    ctx.clock.t += CUT_OFF_BOUND_S
-    discussion._SUBMITTING.add((HA_DEVICE, mid))                            # an executor of this process holds it
-    try:
-        assert run(settle_left(ctx)) == 0
-    finally:
-        discussion._SUBMITTING.discard((HA_DEVICE, mid))
-    assert run(settle_left(ctx)) == 1 and asked == [f"app:ha:iphone:{mid}"]
-    assert delivered(ctx, mid) == ("saved", "Saved") and answers_row(ctx, mid)["state"] == "saved"
-    assert [(r["device_id"], r["status"], r["reason"]) for r in records(ctx, "discussion-call")] == [
-        ("ha", "calling", None), ("ha", "error", "cut_off")]
 
 
 def test_a_reply_by_the_direct_route_is_the_pseudo_devices_send_and_takes_its_reply(tmp_path):
@@ -517,18 +457,19 @@ def test_a_fresh_context_divider_stands_before_a_reply_from_a_card(tmp_path):
     assert (divider["divider"], parse_ts(divider["at"])) == ("fresh-context", parse_ts(message["at"]) - 0.001)
 
 
-def test_the_start_settles_a_reply_left_sending_by_its_routes_record(tmp_path):
-    ctx, _ = ha_ctx(tmp_path)
+def test_the_start_settles_a_reply_left_sending_that_no_send_carries(tmp_path):
+    ctx, _ = ha_ctx(tmp_path)                                               # the second's route is from before CC-271
     (_, by_send), (_, by_turn) = reply(ctx, "conductor"), reply(ctx, "discussion", session=NIX, binding=DISC)
     mids = [by_send["message_id"], by_turn["message_id"]]
     assert [(row["message_id"], row["op"], json.loads(row["payload"])["route"])
             for row in server._sending_messages(ctx)] == [(mids[0], "message", "conductor"),
                                                           (mids[1], "message", "discussion")]
-    run(server._settle_messages(ctx, ctx.clock.now()))                      # neither has a send's row or a call
+    server._settle_messages(ctx, ctx.clock.now())                           # neither has a send's row
     assert [delivered(ctx, mid) for mid in mids] == [("refused", "Not sent")] * 2
     assert [answers_row(ctx, mid)["state"] for mid in mids] == ["refused"] * 2
     assert [(r["device_id"], r["message_id"], r["send_op"], r["state"], r["code"])
-            for r in records(ctx, "conductor-send")] == [("ha", mids[0], "message", "refused", "cut_off")]
+            for r in records(ctx, "conductor-send")] == [
+        ("ha", mid, "message", "refused", "cut_off") for mid in mids]
     assert server._sending_messages(ctx) == []
 
 
@@ -1379,41 +1320,6 @@ def test_a_reply_is_johns_message_in_the_chat_by_the_direct_route(tmp_path):
     assert nonce not in "\n".join(ctx.db.iterdump())                        # the nonce itself is kept nowhere
 
 
-def test_a_reply_by_the_discussion_route_submits_app_ha_as_its_event(tmp_path):
-    ctx, posts, chat, buttons = chat_card(tmp_path, route="discussion", binding=DISC)
-    submitted = submitting(ctx)
-    async def go():
-        async with client_for(build_app(ctx)) as c:
-            return await replied(c, buttons["reply"], ctx=ctx)
-    answer_id = run(go())
-    assert submitted == [{"discussion_id": DISC, "body": REPLY, "event_id": f"app:ha:iphone:{answer_id}"}]
-    message = stored_message(ctx.db, turn_key(f"app:ha:iphone:{answer_id}"))
-    assert (message["from"], message["via"], message["device_id"], message["binding"], message["text"]) == (
-        "john", "ha", None, DISC, REPLY)
-    assert delivered(ctx, answer_id) == ("saved", "Saved")
-    row = answers_row(ctx, answer_id)
-    assert (row["state"], row["payload"]["route"], row["payload"]["via"]) == ("saved", "discussion", "iphone")
-    assert [(r["device_id"], r["message_id"], r["status"]) for r in records(ctx, "discussion-call")] == [
-        ("ha", answer_id, "calling"), ("ha", answer_id, "saved")]
-    assert discussion._SUBMITTING == set()
-
-
-def submitting(ctx):
-    """Make the context's runner R2 as a copy that saves every turn it is given, and return the list of what it was
-    given, each call's stdin decoded (C8.4)."""
-    submitted = []
-
-    async def r2(argv, *, stdin=None, timeout, env=None):
-        sent = json.loads(stdin)
-        submitted.append(sent)
-        saved = {"status": "saved", "reason": None, "state": "received", "event_id": sent["event_id"],
-                 "discussion_id": sent["discussion_id"]}
-        return await fake_runner({"discussion-submit": saved}, [])(argv, stdin=stdin, timeout=timeout, env=env)
-
-    ctx.run = r2
-    return submitted
-
-
 ASK = "Which of the two shall I take?"  # the ask of `blocking_chat`'s item, which the card's notification showed
 PAGE = "prose:" + "a" * 64  # a prose question's page, as a declared question's response is: none of the director's
 
@@ -1427,36 +1333,13 @@ def chat_says(ctx, chat, key, binding, ask):
         put_message(ctx.db, stored, at, key, False)
 
 
-@pytest.mark.parametrize("key,binding,ask,shown,kind", [
-    (f"disc:{DISC}", DISC, ASK, f"opening:{DISC}", "own_discussion"),
-    (PAGE, None, ASK, "other", "not_directors"),                             # the page that the notification showed
-    (PAGE, None, "Shall I also rebuild the index?", "other", "not_newest"),  # a page whose ask the item does not carry
-])
-def test_a_reply_from_a_notification_captures_the_gateways_own_newest_agent_message(tmp_path, key, binding, ask, shown,
-                                                                                    kind):
-    # Ruling 3 (C7.3): a notification names no message, so the acceptance captures the chat's own newest agent message.
-    # Of a message that the director does not hold it keeps the direct route's kind only where the item's ask, to
-    # which the nonce is bound, is that message's (S7 of phase 2E's whole-branch review).
+@pytest.mark.parametrize("key,binding", [(f"disc:{DISC}", DISC), (PAGE, None), (None, None)])
+def test_a_reply_from_a_notification_in_a_bound_chat_goes_by_the_direct_route(tmp_path, key, binding):
+    # Whatever the chat's newest message is, the director's own, a page that he does not hold or none, John's words are
+    # typed at the session's prompt, under the pseudo device, and nothing is submitted (CC-271).
     ctx, posts, chat, buttons = chat_card(tmp_path, route="discussion", binding=DISC)
-    submitted = submitting(ctx)
-    chat_says(ctx, chat, key, binding, ask)
-    async def go():
-        async with client_for(build_app(ctx)) as c:
-            return await replied(c, buttons["reply"], ctx=ctx)
-    answer_id = run(go())
-    got = answers_row(ctx, answer_id)["payload"]
-    assert (got["route"], got["shown"], got["shown_kind"]) == ("discussion", shown, kind)
-    assert "handed_over" not in got                                          # the copy here carries no marker: kept, unsent
-    assert submitted == [{"discussion_id": DISC, "body": REPLY, "event_id": f"app:ha:iphone:{answer_id}"}]
-
-
-def test_a_reply_from_a_notification_under_a_message_the_director_does_not_hold_goes_by_the_direct_route(tmp_path):
-    # John's decision of 2026-11-15 (C7.3, C3.4): judged at its own acceptance as the app's message is. The chat's
-    # newest agent message is a page that the director does not hold, and its ask is the one that the notification
-    # showed: John's words are typed at the session's prompt, under the pseudo device, and nothing is submitted.
-    ctx, posts, chat, buttons = chat_card(tmp_path, route="discussion", binding=DISC)
-    set_capabilities(ctx, Capabilities(r1=True, r2=True, handover=True))
-    chat_says(ctx, chat, PAGE, None, ASK)
+    if key is not None:
+        chat_says(ctx, chat, key, binding, ASK)
     calls = []
     ctx.run = answering(calls, identity={**IDENTITY, "session": ARES})
     ctx.sources = FakeSources(now=ctx.clock.now(), discussions=([], []))    # the director's store: no turn unsettled
@@ -1465,45 +1348,12 @@ def test_a_reply_from_a_notification_under_a_message_the_director_does_not_hold_
             return await replied(c, buttons["reply"], ctx=ctx)
     answer_id = run(go())
     got = answers_row(ctx, answer_id)["payload"]
-    assert (got["route"], got["shown"], got["shown_kind"]) == ("conductor", "other", "not_directors")
+    assert got["route"] == "conductor" and not {"shown", "shown_kind"} & set(got)
     message = stored_message(ctx.db, turn_key(f"app:ha:iphone:{answer_id}"))
     assert (message["via"], message["binding"], message["text"]) == ("ha", None, REPLY)
     assert sends(calls) == [REPLY] and delivered(ctx, answer_id) == ("sent", "Sent; no reply matched yet")
-    assert records(ctx, "discussion-call") == []
     (sent,) = ctx.db.execute("SELECT device_id, message_id, op, state FROM conductor_sends").fetchall()
     assert tuple(sent) == ("ha", answer_id, "message", "sent")
-
-
-@pytest.mark.parametrize("key,binding,ask,shown,kind", [
-    (PAGE, None, "Shall I also rebuild the index?", "other", "not_newest"),  # not what the notification showed
-    (f"later:{DISC}:0123", DISC, ASK, "other", "unnamed"),                   # a director's key out of form
-    (None, None, None, "other", "none"),                                     # a chat that holds no agent message
-    (PAGE, None, None, "other", "not_newest"),                               # neither it nor the item asks anything
-])
-def test_a_reply_from_a_notification_that_is_no_positive_match_is_handed_over_as_other(tmp_path, key, binding, ask,
-                                                                                       shown, kind):
-    # ... and everything else that is `other` keeps the built path: submitted with `other`, for the director to hold.
-    ctx, posts, chat, buttons = chat_card(tmp_path, route="discussion", binding=DISC)
-    set_capabilities(ctx, Capabilities(r1=True, r2=True, handover=True))
-    submitted = submitting(ctx)
-    if key is not None:
-        chat_says(ctx, chat, key, binding, ask)
-    if key is not None and ask is None:
-        # R5 of the fix wave's return: two asks that are both null are no match, since nothing then says that the
-        # notification showed that message. The composer gives a chat that asks nothing no Reply button (C7.2), so
-        # the case is reached here by taking the item's ask from under its card, whose digest is left standing.
-        with txn(ctx.db):
-            ctx.db.execute("UPDATE items SET data = json_set(data, '$.ask', json('null')) WHERE id = ?", (chat["id"],))
-        assert get_item(ctx.db, chat["id"])["ask"] is None
-    async def go():
-        async with client_for(build_app(ctx)) as c:
-            return await replied(c, buttons["reply"], ctx=ctx)
-    answer_id = run(go())
-    got = answers_row(ctx, answer_id)["payload"]
-    assert (got["route"], got["shown"], got["shown_kind"], got["handed_over"]) == ("discussion", shown, kind, True)
-    assert submitted == [{"discussion_id": DISC, "body": REPLY, "event_id": f"app:ha:iphone:{answer_id}",
-                          "shown": "other"}]
-    assert stored_message(ctx.db, turn_key(f"app:ha:iphone:{answer_id}"))["binding"] == DISC
 
 
 def not_sent(tmp_path, session, text, refusal, fault=None, line="Not sent"):
@@ -1544,19 +1394,20 @@ def test_a_reply_in_a_stewards_grammar_is_never_sent_from_a_notification(tmp_pat
 
 
 # Beyond the brief: the Watch's via in the turn's event and its source key; the chat's other checks, each with its
-# line, the iPhone's rate last; an item that is no chat; and a route's failure, after which the message is settled
-# within the run, by the direct route's own settle at once and by the tick's for the discussion route.
+# line, the iPhone's rate last; an item that is no chat; and the send's failure, after which the message is settled
+# within the run.
 
-def test_a_reply_from_the_watch_is_stored_and_submitted_under_its_via(tmp_path):
-    ctx, posts, chat, buttons = chat_card(tmp_path, route="discussion", binding=DISC)
-    submitted = submitting(ctx)
+def test_a_reply_from_the_watch_is_stored_and_sent_under_its_via(tmp_path):
+    ctx, posts, chat, buttons = chat_card(tmp_path)
+    calls = []
+    ctx.run = answering(calls, identity={**IDENTITY, "session": ARES})
     async def go():
         async with client_for(build_app(ctx)) as c:
             return await replied(c, buttons["reply"], ctx=ctx, source_device_id="dev-watch")
     answer_id = run(go())
-    assert [turn["event_id"] for turn in submitted] == [f"app:ha:watch:{answer_id}"]
+    assert sends(calls) == [REPLY]
     message = stored_message(ctx.db, turn_key(f"app:ha:watch:{answer_id}"))   # the one copy, under its turn's key
-    assert (message["via"], message["device_id"], message["delivery"]["state"]) == ("ha", None, "saved")
+    assert (message["via"], message["device_id"], message["delivery"]["state"]) == ("ha", None, "sent")
     assert event_of(ctx.db, message) == f"app:ha:watch:{answer_id}"         # read again from what its row keeps
     assert len(get_messages(ctx.db, chat["id"], None, 10)[0]) == 1
     assert answers_row(ctx, answer_id)["payload"]["via"] == "watch"
@@ -1593,10 +1444,6 @@ def test_each_refusal_of_a_replys_checks_is_notified_true_with_its_line(tmp_path
     not_sent(tmp_path, ARES, REPLY, refusal, fault, line)
 
 
-def _no_r2(ctx):
-    set_capabilities(ctx, dataclasses.replace(copycaps.of(ctx.db), r2=False))
-
-
 def _session_gone(ctx):
     """The chat's session gone from the catalog, and its chat with no text path, as a chat made without its session
     is (`shape.chats.chat_route`): nothing of what its card shows moves."""
@@ -1604,12 +1451,11 @@ def _session_gone(ctx):
     rewritten(ctx, get_item(ctx.db, f"chat:{ARES}"), chat={**get_item(ctx.db, f"chat:{ARES}")["chat"], "route": "pane"})
 
 
-@pytest.mark.parametrize("route, binding, fault", [("discussion", DISC, _no_r2), ("conductor", None, _session_gone)])
-def test_a_reply_to_a_chat_with_no_text_path_needs_the_pane(tmp_path, route, binding, fault):
-    # C7.3's `reply`: `needs_pane` for a discussion's chat while the approved copy lacks R2, and for a `pane` route
-    ctx, posts, chat, buttons = chat_card(tmp_path, route=route, binding=binding)
-    submitted = submitting(ctx)
-    fault(ctx)
+def test_a_reply_to_a_chat_with_no_text_path_needs_the_pane(tmp_path):
+    ctx, posts, chat, buttons = chat_card(tmp_path)
+    calls = []
+    ctx.run = answering(calls)
+    _session_gone(ctx)
     assert get_item(ctx.db, chat["id"])["display_digest"] == chat["display_digest"]   # the card still shows the chat
     async def go():
         async with client_for(build_app(ctx)) as c:
@@ -1617,7 +1463,7 @@ def test_a_reply_to_a_chat_with_no_text_path_needs_the_pane(tmp_path, route, bin
             await ctx.notifier.step()
     run(go())
     assert [(p["tag"], p["body"], p["buttons"]) for p in posts[1:]] == [(chat["tag"], "Not sent", [])]
-    assert submitted == [] and ctx.ha_tasks == {}
+    assert calls == [] and ctx.ha_tasks == {}
     assert get_messages(ctx.db, chat["id"], None, 10)[0] == []
     assert ctx.db.execute("SELECT COUNT(*) FROM answers").fetchone()[0] == 0
     assert ctx.cfg.ha.iphone not in ctx.switches._typed                     # a refused reply spends no token
@@ -1643,7 +1489,7 @@ def test_a_direct_routes_failure_is_logged_by_its_class_and_the_reply_is_settled
     async def failing(ctx, chat, message):
         raise ConnectionError(f"lost while sending {message['text']}")
 
-    monkeypatch.setitem(chats._ROUTES, "conductor", failing)
+    monkeypatch.setattr(conductor, "send_message", failing)
     async def go():
         async with client_for(build_app(ctx)) as c:
             return await replied(c, buttons["reply"], ctx=ctx)
@@ -1675,7 +1521,7 @@ def test_a_reply_whose_settle_fails_too_is_settled_at_the_next_look(tmp_path, mo
             raise sqlite3.OperationalError("database is locked")
         return settle(ctx, chat_id, message, now)
 
-    monkeypatch.setitem(chats._ROUTES, "conductor", failing)
+    monkeypatch.setattr(conductor, "send_message", failing)
     monkeypatch.setattr(conductor, "settle_cut_off_message", locked_once)
     async def go():
         async with client_for(build_app(ctx)) as c:
@@ -1695,19 +1541,3 @@ def test_a_reply_whose_settle_fails_too_is_settled_at_the_next_look(tmp_path, mo
     assert run(ha.settle_left(ctx)) == 0 and len(tries) == 2
 
 
-def test_a_discussion_routes_failure_is_left_to_the_ticks_settle_of_its_messages(tmp_path, monkeypatch, caplog):
-    ctx, posts, chat, buttons = chat_card(tmp_path, route="discussion", binding=DISC)
-
-    async def failing(ctx, chat, message):
-        raise ConnectionError("lost")
-
-    monkeypatch.setitem(chats._ROUTES, "discussion", failing)
-    async def go():
-        async with client_for(build_app(ctx)) as c:
-            answer_id = await replied(c, buttons["reply"], ctx=ctx)
-            assert await ha.settle_left(ctx) == 0                           # not the intake's: its route's own
-            assert delivered(ctx, answer_id) == ("sending", "Sending")
-            assert await settle_left(ctx) == 1                              # as the engine's tick runs it: no call
-            return answer_id
-    answer_id = run(go())
-    assert delivered(ctx, answer_id) == ("refused", "Not sent") and answers_row(ctx, answer_id)["state"] == "refused"

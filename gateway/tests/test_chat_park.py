@@ -217,8 +217,7 @@ def test_a_command_is_parked_as_any_message_and_typed_as_it_is(tmp_path):
 
 
 def test_a_parked_message_of_a_discussions_chat_keeps_it_out_until_its_turns_reply(tmp_path):
-    # The discussion route, whose replies the engine's ticks read (withdrawal's rule 5): as the case of Done for
-    # now with his turn unfinished, `test_a_parked_chat_comes_back_unread_with_its_turns_reply`, with the one call.
+    # A turn of the discussion's, as the store may keep one from before CC-271, whose reply the engine's ticks read.
     ctx, d = bound.setup(tmp_path)
     fake = FakeSources(now=float(NOW), router_rows=[], stewards={}, sessions={bound.SID: bound.remote_session()},
                        discussions=([bound.discussion()], []))
@@ -229,11 +228,12 @@ def test_a_parked_message_of_a_discussions_chat_keeps_it_out_until_its_turns_rep
         async with client_for(build_app(ctx)) as c:
             assert (await bound.message(c, d, hold_ms=1000, park=True)).status == 202
             parked = get_item(ctx.db, bound.CHAT)
+            bound.as_a_turn(ctx, d)
             await ctx.holds.tick(NOW + 4)
             return parked
     parked = run(go())
     assert (parked["state"], parked["stream"], parked["chat"]["parked"]) == ("done_for_now", None, True)
-    assert len(bound.launcher_calls(ctx)) == 1  # his turn, handed to the director
+    assert bound.sends(ctx) == []
     fake.now, fake.discussion_rows = float(NOW + 6), ([bound.discussion()], [bound.turn(d, "waiting",
                                                                                     sent_at=NOW + 5.0)])
     run(engine.tick())  # his turn sent and no agent message yet: out still
@@ -491,35 +491,39 @@ def test_an_undelivered_parked_message_leaves_a_chat_that_is_a_row_already_or_he
     assert streams_of(ctx, seq) in ([], [before["stream"]])  # at most its turn's own rewrite, in the same place
 
 
-# The discussion route: R2's refusal of the submit, and the director's row of the turn as the engine reads it.
+# A chat that a discussion binds: a send that was refused, and the director's row of a turn as the engine reads it.
 
-def bound_engine(tmp_path):
-    """A context whose bound chat stands in the stream on its opening question, with its engine and its sources."""
+def bound_engine(tmp_path, *, remote=True):
+    """A context whose bound chat stands in the stream on its opening question, with its engine and its sources, its
+    session on andoria-08 when `remote`, else on hera."""
     ctx, d = bound.setup(tmp_path)
-    fake = FakeSources(now=float(NOW), router_rows=[], stewards={}, sessions={bound.SID: bound.remote_session()},
-                       discussions=([bound.discussion()], []))
+    session, host = (bound.remote_session(), "andoria-08") if remote else (ctx.catalog.session(bound.SID), "local")
+    fake = FakeSources(now=float(NOW), router_rows=[], stewards={}, sessions={bound.SID: session},
+                       discussions=([bound.discussion(host)], []))
     engine = Engine(ctx, fake)
     run(engine.tick())
     assert get_item(ctx.db, bound.CHAT)["stream"] is not None
     return ctx, d, engine, fake
 
 
-def bound_parked(ctx, d):
-    """John's parked message accepted for the bound chat and its hold applied: the chat as that leaves it."""
+def bound_parked(ctx, d, *, turned=True):
+    """John's parked message accepted for the bound chat, made a turn of its discussion's when `turned`
+    (`bound.as_a_turn`), and its hold applied: the chat as that leaves it."""
     async def go():
         async with client_for(build_app(ctx)) as c:
             assert (await bound.message(c, d, hold_ms=1000, park=True)).status == 202
+            if turned:
+                bound.as_a_turn(ctx, d)
             await ctx.holds.tick(NOW + 4)
     run(go())
     chat = get_item(ctx.db, bound.CHAT)
     return chat["state"], chat["stream"], chat["chat"]["parked"]
 
 
-def test_a_parked_message_that_r2_refuses_brings_the_chat_back(tmp_path):
-    ctx, d, _, _ = bound_engine(tmp_path)
-    ctx.run = fake_runner({"discussion-submit": bound.saved_reply(d, status="refused", reason="discussion_inactive")},
-                          ctx.calls)
-    assert bound_parked(ctx, d) == ("open", "rest", False)
+def test_a_parked_message_refused_at_its_send_brings_a_bound_chat_back(tmp_path):
+    ctx, d, _, _ = bound_engine(tmp_path, remote=False)
+    bound.refuse_at_the_call(ctx)
+    assert bound_parked(ctx, d, turned=False) == ("open", "rest", False)
     assert johns(ctx, bound.CHAT)["state"] == "refused"
 
 

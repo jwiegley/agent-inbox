@@ -69,7 +69,7 @@ serves (`run`, `settle_left`), and at the next start (`settle_unsent`, beside th
 A reply (`_reply`) takes the checks of a message to the item's chat (C3.4), with no `as_command` and no `confirm`,
 which a notification can give neither, and the iPhone's rate last. Accepted, it is John's message in the chat, `via`
 `ha` with no device, its `message_id` the `answer_id`, `sending` at once, and a task of this module's (`_carry`)
-hands it to the chat's route, R2's submit or the direct route, as the applier of an app's message does once its hold
+hands it to the direct route, as the applier of an app's message does once its hold
 has fallen due (`chats._apply_message`). A reply closes nothing either, and voids no nonce.
 
 A report (`_report`, C7.4) takes the intake's first checks, H0 to H2, and then its own body's shape; its refusals
@@ -98,7 +98,7 @@ from agent_inbox.clock import ts
 from agent_inbox.config import LISTEN
 from agent_inbox.context import Context
 from agent_inbox.executors import conductor, declared, router
-from agent_inbox.executors.discussion import NOT_DIRECTORS, SENDING_LINE, delivery, ha_event, turn_key
+from agent_inbox.executors.discussion import SENDING_LINE, delivery, ha_event, turn_key
 from agent_inbox.ids import TAG, new_uuid
 from agent_inbox.lifecycle import close, reopen, stream_of
 from agent_inbox.logrule import log_event
@@ -106,7 +106,7 @@ from agent_inbox.model import blank_message
 from agent_inbox.notify import nonces
 from agent_inbox.notify.policy import NO_LINE
 from agent_inbox.receipts import HA_DEVICE, holds_answer, line_receipt, new_receipt, record_receipt, with_receipt
-from agent_inbox.store import get_item, newest_message, notification, put_item, put_message, set_notified, txn
+from agent_inbox.store import get_item, notification, put_item, put_message, set_notified, txn
 from agent_inbox.vocab import GatewayError, not_answerable
 
 SECRET_HEADER = "X-Agent-Inbox-Secret"  # C7.3: the header that carries Home Assistant's secret
@@ -638,16 +638,14 @@ def _refuse_unsent_reply(ctx: Context, chat_id: str, message: dict) -> bool:
 
 
 def _settle_unsent_replies(ctx: Context) -> int:
-    """Each reply from a notification by the direct route still `sending` with no task of this process at work on it
+    """Each reply from a notification still `sending` with no task of this process at work on it
     (`_at_work`), its task failed or cancelled: refused `Not sent` when no send's row names it
-    (`_refuse_unsent_reply`); and how many were. A reply by the discussion route is the engine's tick's to settle
-    (`discussion.settle_left`). A row whose data is not JSON is passed over."""
+    (`_refuse_unsent_reply`); and how many were. A row whose data is not JSON is passed over."""
     rows = ctx.db.execute(
         "SELECT m.chat_id, m.data FROM messages AS m JOIN answers AS a ON a.device_id = ? AND a.op = 'message' "
         "AND a.answer_id = m.message_id "
         "WHERE CASE WHEN json_valid(m.data) THEN json_extract(m.data, '$.via') END = 'ha' "
         "AND CASE WHEN json_valid(m.data) THEN json_extract(m.data, '$.delivery.state') END = 'sending' "
-        "AND CASE WHEN json_valid(a.payload) THEN json_extract(a.payload, '$.route') END = 'conductor' "
         "ORDER BY m.seq", (HA_DEVICE,)).fetchall()
     settled = 0
     for row in rows:
@@ -660,10 +658,10 @@ def _settle_unsent_replies(ctx: Context) -> int:
 async def settle_left(ctx: Context) -> int:
     """The intake's look at what its tasks left, at the clock's time, and how many answers and replies it settled:
     each answer whose task failed and whose settle failed too, settled again and kept while that fails
-    (`_settle_or_keep`); each answer still `accepted` with no task at work (`settle_unsent`); and each reply by the
-    direct route still `sending` with no task at work and no send's row (`_settle_unsent_replies`). The event
+    (`_settle_or_keep`); each answer still `accepted` with no task at work (`settle_unsent`); and each reply
+    still `sending` with no task at work and no send's row (`_settle_unsent_replies`). The event
     streams are woken when anything was settled. What an owner settles itself while the gateway serves is left to
-    it: a steward's answer and a discussion's reply to the engine's tick, a send's row to the conductor route, and
+    it: a steward's answer to the engine's tick, a send's row to the conductor route, and
     a card whose row has yet to say anything to rule 1."""
     settled = 0
     for answer_id, item_id in list(ctx.ha_unsettled.items()):
@@ -715,51 +713,39 @@ async def _reply(ctx: Context, item: dict, nonce: sqlite3.Row, given: dict) -> s
     idempotency, in C7.3's order, and then its acceptance. Nothing is awaited, so that the checks and the write see
     one state of the store.
 
-    The item is read as the chat it is (`chats._chat`), None for an item that is no chat, and the reply's route is
-    settled as the app's message's is (`chats.route_of`, by `_reply_captured`): the chat's own, or the direct route
-    in a chat that a discussion binds where the chat's newest agent message is one that the director does not hold,
-    the item has an ask and that message's ask is the item's (C7.3; John's decision of 2026-11-15); then the
-    switches, the kill switch, the breaker and the pause of that route's path (`chats._check_switches`); the chat
-    and the text, as the app's
-    message takes them on that route (`chats._check_chat`), with `as_command` false and `confirm` null, which a
+    The item is read as the chat it is (`chats._chat`), None for an item that is no chat; then the
+    switches, the kill switch and the breaker (`Switches.check_writes`); the chat and the text, as the app's
+    message takes them (`chats._check_chat`), with `as_command` false and `confirm` null, which a
     notification can give neither, and no text read as empty: `not_found` for no chat, `already_answered` for one
     held or being sent and while a held Chat on an item of its session is under way, `needs_pane` for one with no
     text path (but not for a chat that only stands under a question of its session, CC-170: a card shows no such
     mark, so the reply is kept and its send refuses it, with Send again in the chat),
-    `host_unreachable` on the direct route, `empty_text`, `text_too_long`, `confirm_command` for a line that a
+    `host_unreachable`, `empty_text`, `text_too_long`, `confirm_command` for a line that a
     composer takes as a command, and to a steward `use_answer_bar` and `confirm_control`, so that what the app would
     have John confirm is never sent from a notification; and last the rate of the iPhone, whose buckets the pseudo
     device spends (C7.7), so that a refused tap spends no token.
 
     Accepted, in one transaction (C7.3, C7.7): John's message, `from` `john`, `via` `ha` with no device, its
-    `message_id` the new `answer_id` and its text as it will be typed, bound to the chat's discussion, where it goes
-    (C1.2), or to none where the direct route carries it, and `sending` from the start, since nothing holds it,
-    stored under the source key of its turn, `turn:app:ha:<via>:<answer_id>`, so that the engine's reading of the
-    turn takes it over, its event withheld for a Positron chat (C1.6); its row of `answers` under the pseudo device (`writes.bind_write`), op `message` on the
-    chat, bound to the nonce, with no hold and no signature, its receipt `accepted`, and in its payload the route
-    that carries it, the via, by which its turn's event is read again (`discussion.event_of`), the nonce's hash and
-    the user id, and in a chat that a discussion binds what the chat showed, `shown` and `shown_kind`, read before
-    the checks and kept here and never after, as the gateway's own newest agent message of the chat, since a
-    notification names no message of it, and as `other` where that message is one shown after a hold
-    (`_reply_captured`; C3.4, C7.3); and the accepted `ha-answer` record. No
-    nonce is voided, and the chat stays where it is: a reply closes nothing (C7.9). The event streams are told, and the message is handed to a task of
-    its own (`_carry`), which the context keeps until it ends (`_spawn`)."""
+    `message_id` the new `answer_id` and its text as it will be typed, with no binding (C1.2), and `sending` from the
+    start, since nothing holds it, stored under the source key of its turn, `turn:app:ha:<via>:<answer_id>`, so that the
+    engine's reading of the turn takes it over, its event withheld for a Positron chat (C1.6); its row of `answers`
+    under the pseudo device (`writes.bind_write`), op `message` on the chat, bound to the nonce, with no hold and no
+    signature, its receipt `accepted`, and in its payload the direct route, the via, by which its turn's event is read
+    again (`discussion.event_of`), the nonce's hash and the user id; and the accepted `ha-answer` record. No nonce is
+    voided, and the chat stays where it is: a reply closes nothing (C7.9). The event streams are told, and the message
+    is handed to a task of its own (`_carry`), which the context keeps until it ends (`_spawn`)."""
     db, now = ctx.db, ctx.clock.now()
     chat = chats._chat(ctx, item["id"])
-    captured = _reply_captured(db, chat)
-    route = chats.route_of(db, chat, captured)
-    chats._check_switches(ctx, route, now, own_way=False)
+    ctx.switches.check_writes(now)
     # `told` false: the card showed no mark of a question open in the session (CC-170), and a refusal here would
     # drop his words; the message is kept, and where the dialog still stands its send says so and offers Send again
     text = chats._check_chat(ctx, chat, {"text": given["reply_text"] or "", "as_command": False, "confirm": None}, now,
-                             route, told=False)
+                             told=False)
     ctx.switches.take_typed(given["iphone"], False, now)
     answer_id, via, chat_id = new_uuid(), given["via"], chat["id"]
     message = blank_message(chat_id, answer_id, "john", ts(now))
-    message.update(via="ha", text=text, binding=chat["chat"]["binding"] if route == "discussion" else None,
-                   delivery=delivery("sending", SENDING_LINE))
-    payload = {"route": route, "via": via, "nonce_sha256": nonce["hash"], "ha_user_id": given["user_id"],
-               **(captured or {})}
+    message.update(via="ha", text=text, delivery=delivery("sending", SENDING_LINE))
+    payload = {"route": chats._ROUTE, "via": via, "nonce_sha256": nonce["hash"], "ha_user_id": given["user_id"]}
     with txn(db):
         message = put_message(db, message, now, turn_key(ha_event(via, answer_id)), chat["positron"])
         writes.bind_write(db, HA_DEVICE, answer_id, "message", chat_id,
@@ -767,47 +753,24 @@ async def _reply(ctx: Context, item: dict, nonce: sqlite3.Row, given: dict) -> s
                           new_receipt("accepted", None, None, now), payload, None, now)
         _record_taken(ctx, nonce, given, answer_id, now)
     ctx.bus.notify()
-    _spawn(ctx, answer_id, _carry(ctx, route, chat, message))
+    _spawn(ctx, answer_id, _carry(ctx, chat, message))
     return answer_id
 
 
-def _reply_captured(db: sqlite3.Connection, chat: dict | None) -> dict | None:
-    """What a notification's reply to `chat` captures of what the chat showed (C7.3, C3.4): a notification names no
-    message of the chat, so it is the capture of the chat's own newest agent message, as for a body without
-    `shown_message_id` (`chats.captured_of`); None for no chat and for one that binds no discussion. As for such
-    a body, a message shown after a hold is never named so (`discussion.capture`): the reply may have been typed
-    under the notification before that message was shown, so it is `other`, of the kind `none`, and held. The
-    notification showed the item's ask, to which its nonce is bound by the display digest (C5.1), and nothing says
-    that it showed the chat's newest message where the two differ, or where the item asks nothing, two asks that
-    are both null being no match: a capture of the direct route's kind, `not_directors`, then becomes `not_newest`,
-    which is handed over as `other` and held, so that John's words are typed at the session's prompt only under
-    the message whose ask the notification carried."""
-    captured = chats.captured_of(db, chat, (False, None))
-    if captured is None or captured["shown_kind"] != NOT_DIRECTORS:
-        return captured
-    newest = newest_message(db, chat["id"], "agent")
-    shown = chat["ask"] is not None and newest is not None and newest[1]["ask"] == chat["ask"]
-    return captured if shown else {**captured, "shown_kind": "not_newest"}
-
-
-async def _carry(ctx: Context, route: str, chat: dict, message: dict) -> None:
+async def _carry(ctx: Context, chat: dict, message: dict) -> None:
     """The task of an accepted reply: John's `message`, `sending` as its acceptance stored it, carried into `chat` by
-    the executor of `route`, the route it was accepted for (`chats._ROUTES`), R2's submit or agent-deck's send, which
-    writes the outcome on the message and on its row of `answers`. An executor's failure is logged as
-    `ha.dispatch_failed` by its error's class alone, since what it says may quote a session or John's text, and the
-    message, left `sending`, is settled within the run as one whose executor was cut off is: by the direct route,
-    at once, `Not sent` when no send's row names it (`_refuse_unsent_reply`), and else with its send's row, which
-    the conductor route settles at the engine's next tick; by the discussion route, at a tick of the engine, from
-    its turn's row, at once when R2 was never called for it and else once R2's bound has passed
-    (`discussion.settle_left`). A task that a stop cancels settles nothing: the next start does
-    (`server._settle_messages`). The event streams are woken when the task ends."""
+    the direct route (`executors.conductor.send_message`), which writes the outcome on the message and on its row of
+    `answers`. An executor's failure is logged as `ha.dispatch_failed` by its error's class alone, since what it says
+    may quote a session or John's text, and the message, left `sending`, is settled within the run as one whose executor
+    was cut off is: at once, `Not sent` when no send's row names it (`_refuse_unsent_reply`), and else with its send's
+    row, which the conductor route settles at the engine's next tick. A task that a stop cancels settles nothing: the
+    next start does (`server._settle_messages`). The event streams are woken when the task ends."""
     try:
-        await chats._ROUTES[route](ctx, chat, message)
+        await conductor.send_message(ctx, chat, message)
     except Exception as error:
         log_event("ha.dispatch_failed", target=chat["id"], answer=message["message_id"],
                   error=type(error).__name__.lower())
-        if route == "conductor":
-            _refuse_unsent_reply(ctx, chat["id"], message)
+        _refuse_unsent_reply(ctx, chat["id"], message)
     finally:
         ctx.bus.notify()
 

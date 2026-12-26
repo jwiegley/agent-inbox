@@ -1,5 +1,5 @@
 # gateway/tests/test_e2e.py
-import asyncio, json, subprocess
+import json, subprocess
 from contextlib import closing
 from pathlib import Path
 import pytest
@@ -7,12 +7,10 @@ from agent_inbox.routercopy import vendor, COPY_FILES, current
 from agent_inbox.server import build_context, startup
 from agent_inbox.devfleet import fleet
 from agent_inbox.api.app import build_app
-from agent_inbox.store import get_item, get_messages, open_store
+from agent_inbox.store import get_item, open_store
 from agent_inbox.readers.routerstore import read_row
-from agent_inbox.readers.discussions import find_turn
 from agent_inbox.launch import data_dir
 from agent_inbox.clock import ts
-from agent_inbox.devfleet.talkback import scripted_reply
 from tests.helpers import REQUIRED_KEYS, run, client_for, signed, enrol, dev_config, nothing_posted, settled
 from tests.helpers import DIALOG_COMMIT_ENV, copy_imports_outside_it
 # The live checks' own, below the brief's three tests
@@ -49,29 +47,7 @@ async def begun(ctx):
     await startup(ctx)
     await ctx.engine.tick()
 
-WORKED_WITHIN_S = 60.0  # the worker's passes until a turn is done, each a launcher's run
 TURN_ENDED = ("ready", "done", "notice", "held")  # the copy's states of a turn that the worker has finished with
-
-
-async def worked(cfg, ctx, turn_key, chat_id):
-    """The discussion worker's stand-in run (`fleet.tick`, the copy's own `direct_threads.tick()`) until the turn
-    `turn_key` is ended, which must be with its reply, then the catalog read and the engine ticked until the chat's
-    last message of John's is `replied`: what the fleet's loop and the serving gateway's do between them for a chat
-    bound to a discussion (C8.7's dev-tick)."""
-    store = data_dir(cfg) / "direct-threads.sqlite3"
-    async with asyncio.timeout(WORKED_WITHIN_S):
-        while find_turn(store, turn_key).state not in TURN_ENDED:
-            await asyncio.to_thread(fleet.tick, cfg)
-            await asyncio.sleep(0.2)
-    assert find_turn(store, turn_key).state in ("ready", "done"), find_turn(store, turn_key)
-    async with asyncio.timeout(30):
-        while True:
-            await ctx.catalog.refresh_local()
-            await ctx.engine.tick()
-            johns = [m for m in get_messages(ctx.db, chat_id, None, 20)[0] if m["from"] == "john"]
-            if johns[0]["delivery"]["state"] == "replied":
-                return
-            await asyncio.sleep(0.2)
 
 
 def skip_unless_r1r2(cfg):
@@ -154,41 +130,6 @@ def test_answer_through_the_copy_types_into_the_fixture_pane(tmp_path):
         fleet.down(cfg)
         if ctx is not None:
             ctx.db.close()  # the store build_context opened, which the collector would close under a warning
-
-@pytest.mark.needs_r1r2
-def test_chat_turn_through_r2_submit(tmp_path):
-    cfg = dev_config(tmp_path)
-    skip_unless_r1r2(cfg)
-    ctx = None
-    try:
-        fleet.up(cfg)
-        fleet.bind_discussion(cfg, "dev-prose")
-        ctx = build_context(cfg); run(begun(ctx))
-        device = enrol(ctx)
-        chat_id = "chat:" + fleet.session_id(cfg, "dev-prose")
-        body = {"message_id": MESSAGE_ID, "text": "Append speed most.", "as_command": False, "confirm": None, "hold_ms": 0}
-        async def go():
-            async with client_for(build_app(ctx)) as c:
-                r = await signed(c, "POST", f"/v1/chats/{chat_id}/messages", body=json.dumps(body).encode(),
-                                 keyid=device + ".sig", scalar=1, created=int(ctx.clock.now()))
-                assert r.status == 202
-                await settled(ctx, device, MESSAGE_ID, timeout_s=30)  # its own tick: 40d's ruling on Task 40
-        run(go())
-        turn = find_turn(data_dir(cfg) / "direct-threads.sqlite3", f"app:{device}:{MESSAGE_ID}")
-        assert (turn.state, turn.body) == ("received", "Append speed most.")
-        john = [m for m in get_messages(ctx.db, chat_id, None, 20)[0] if m["from"] == "john"]
-        assert john[0]["delivery"]["state"] == "saved"
-        # the worker's stand-in then delivers the turn, and the gateway's tick takes its reply for the chat
-        run(worked(cfg, ctx, f"app:{device}:{MESSAGE_ID}", chat_id))
-        chat = get_messages(ctx.db, chat_id, None, 20)[0]
-        assert [m["delivery"]["state"] for m in chat if m["from"] == "john"] == ["replied"]
-        assert [m["text"] for m in chat if m["from"] == "agent"][0] == scripted_reply("dev-prose", 0)
-        nothing_posted(cfg)
-    finally:
-        fleet.down(cfg)
-        if ctx is not None:
-            ctx.db.close()  # the store build_context opened, which the collector would close under a warning
-
 
 # Beyond the brief's three tests: the live checks that the coordinator's rulings carry to Task 40 (progress.md, the
 # rulings on Tasks 32 and 34 and the entry that carries them here). The first runs the agent-deck that hera has

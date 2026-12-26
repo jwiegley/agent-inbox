@@ -465,11 +465,11 @@ def test_fake_runner_keys_the_launcher_by_subcommand_and_agent_deck_by_its_longe
 
 # F1's runtime diagnostics (the residual round's ruling on the final fix wave's re-review of slice D): a copy approved
 # before R2 landed has no `direct_threads.submit_main`, and `discussion-submit` ends with its own exit, COPY_LACKS_R2,
-# which the discussion executor names, reading nothing of its stdin and printing nothing; one apart from a crash's 1,
+# reading nothing of its stdin and printing nothing; one apart from a crash's 1,
 # argparse's 2 and the development refusal's 3.
 
 def test_discussion_submit_from_a_copy_without_submit_main_exits_with_its_own_code(tmp_path):
-    from agent_inbox.executors.discussion import COPY_LACKS_R2
+    COPY_LACKS_R2 = 4  # the launcher's own
     stubs = {**R_STUBS, "direct_threads.py": R_STUBS["direct_threads.py"].replace("def submit_main():",
                                                                                   "def not_r2():")}
     code, data = code_and_data(tmp_path, stubs)

@@ -69,7 +69,6 @@ from agent_inbox.ids import new_token
 from agent_inbox.logrule import setup_logging
 from agent_inbox.model import blank_message
 from agent_inbox.readers.catalog import Catalog
-from agent_inbox.readers.discussions import Turn, find_turn
 from agent_inbox.readers.routerstore import RouterUnavailable, read_row
 from agent_inbox.receipts import line_receipt
 from agent_inbox.routercopy import CopyGuard
@@ -280,61 +279,31 @@ def johns_sending(ctx, message_id, route, hold_id=None):
     ctx.db.execute("INSERT INTO answers VALUES (?, ?, 'message', ?, ?, ?, 'sending', ?, ?, NULL, ?)",
                    (DEVICE, message_id, CHAT, "0" * 64, hold_id, json.dumps(sending), json.dumps({"route": route}), T0))
 
-def test_messages_left_sending_are_settled_from_their_routes_records(tmp_path):
+def test_messages_left_sending_are_settled_from_their_sends_rows(tmp_path):
     ctx = make_ctx(tmp_path); chat(ctx); ctx.run = refusing()
-    saved, unsaved, cut, unsent = ("4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d", "5d3e0b2f-9c4e-4a7b-8d2f-3e4f5a6b7c8d",
-                                   "6e4f1c3a-ad5f-4b8c-9e3a-4f5a6b7c8d9e", "7f5a2d4b-be6a-4c9d-8f4b-5a6b7c8d9e0f")
+    old, cut, unsent = ("4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d", "6e4f1c3a-ad5f-4b8c-9e3a-4f5a6b7c8d9e",
+                        "7f5a2d4b-be6a-4c9d-8f4b-5a6b7c8d9e0f")
     unsent_hold = "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e"
-    johns_sending(ctx, saved, "discussion"); johns_sending(ctx, unsaved, "discussion")
-    for mid in (saved, unsaved):  # amended for the coordinator's ruling on Task 40c: R2 called for each, cut off
-        calling(ctx, op="discussion-call", message_id=mid, target=CHAT, discussion_id=DISC)
+    johns_sending(ctx, old, "discussion")  # a row whose route is from before CC-271: no send carries it either
     johns_sending(ctx, cut, "conductor"); johns_sending(ctx, unsent, "conductor", hold_id=unsent_hold)
     ctx.db.execute("INSERT INTO conductor_sends (send_id, session_id, chat_id, message_id, item_id, op, prompt, "
                    "baseline, sent_at, state, reply_message_id, hold_id, device_id) VALUES (?, ?, ?, ?, NULL, "
                    "'message', ?, '{}', NULL, 'sending', NULL, NULL, ?)",
                    ("0c4f7d2e-8a1b-4e3c-9f5d-6b7a8c9d0e1f", "c3d4e5f6-1794010000", CHAT, cut, "Append speed most.",
                     DEVICE))  # its baseline kept: the text may have landed
-    turns = {app_event(DEVICE, saved): Turn(app_event(DEVICE, saved), "9a8b7c6d5e4f3a2b1c0d9e8f", "Append speed most.",
-                                            "received", T0, None, None, None, None, None, None)}
-    ctx.find_turn = turns.get  # R2 saved one turn of the two; the other it never inserted
-    # Amended for the coordinator's ruling on Task 38 (in 40c): the start comes once R2's bound has passed since the
-    # messages went `sending`, so that a turn not inserted by then never will be.
-    ctx.clock.advance(discussion.CUT_OFF_BOUND_S)
-    assert run(startup(ctx))["sends_settled"] == 4
+    assert run(startup(ctx))["sends_settled"] == 3
     states = {m["message_id"]: (m["delivery"]["state"], m["delivery"]["line"])
               for m in get_messages(ctx.db, CHAT, None, 10)[0]}
-    assert states == {saved: ("saved", "Saved"), unsaved: ("refused", "Not sent"),
+    assert states == {old: ("refused", "Not sent"),
                       cut: ("held_uncertain", "Held: input may have landed; check the session"),
                       unsent: ("refused", "Not sent")}
-    assert [receipt_of(ctx, mid)["state"] for mid in (saved, unsaved, cut, unsent)] == [
-        "saved", "refused", "held_uncertain", "refused"]
-    # §12.9: each route's record of what the stop cut off, so that no message's trail ends at its hold-apply.
-    assert sorted((r["message_id"], r["discussion_id"], r["status"], r["reason"])
-                  for r in records(ctx, "discussion-call") if r["status"] != "calling") == sorted(
-        [(saved, DISC, "error", "cut_off"), (unsaved, DISC, "error", "cut_off")])
+    assert [receipt_of(ctx, mid)["state"] for mid in (old, cut, unsent)] == ["refused", "held_uncertain", "refused"]
+    # §12.9: the route's record of what the stop cut off, so that no message's trail ends at its hold-apply.
     sent = {r["message_id"]: (r["send_id"], r["hold_id"], r["send_op"], r["state"], r["code"])
             for r in records(ctx, "conductor-send")}
-    assert sent == {cut: ("0c4f7d2e-8a1b-4e3c-9f5d-6b7a8c9d0e1f", None, "message", "uncertain", "cut_off"),
+    assert sent == {old: (None, None, "message", "refused", "cut_off"),
+                    cut: ("0c4f7d2e-8a1b-4e3c-9f5d-6b7a8c9d0e1f", None, "message", "uncertain", "cut_off"),
                     unsent: (None, unsent_hold, "message", "refused", "cut_off")}  # no send was made for it
-
-def test_a_discussion_message_whose_store_cannot_be_read_stays_sending(tmp_path):
-    ctx = make_ctx(tmp_path); chat(ctx)
-    mid = "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d"
-    johns_sending(ctx, mid, "discussion")  # make_ctx's discussion store is not there
-    # amended for the coordinator's ruling on Task 40c: R2 called for it, and cut off
-    calling(ctx, op="discussion-call", message_id=mid, target=CHAT, discussion_id=DISC)
-    assert run(startup(ctx))["sends_settled"] == 0
-    (message,) = get_messages(ctx.db, CHAT, None, 10)[0]
-    assert message["delivery"]["state"] == "sending"  # R2 may have saved it: no Not sent is told
-    run(startup(ctx))  # a later start that still cannot read the store makes no second record of the one submit
-    event = app_event(DEVICE, mid)
-    ctx.find_turn = {event: Turn(event, DISC, "Append speed most.", "received", T0, None, None, None, None, None,
-                                 None)}.get
-    run(startup(ctx))  # nor one that can, and settles it
-    (message,) = get_messages(ctx.db, CHAT, None, 10)[0]
-    assert (message["delivery"]["state"], receipt_of(ctx, mid)["state"]) == ("saved", "saved")
-    (began, record) = records(ctx, "discussion-call")
-    assert (record["message_id"], record["status"], record["reason"], record["at"]) == (mid, "error", "cut_off", ts(T0))
 
 def test_a_held_item_that_no_pending_hold_names_is_uncertain_and_one_a_hold_names_is_dropped(tmp_path):
     # An applied hold whose applier the stop cut off before it moved its item out of `held` (the ruling carried to Task
@@ -486,7 +455,6 @@ def test_build_context_makes_one_context_whose_parts_share_the_engines_sources_a
         assert ctx.tag_key == (tmp_path / "tag.key").read_bytes() and len(ctx.tag_key) == 32  # the development key
         director = tmp_path / "fleet/director"  # the development fleet's stores, never the live conductor's
         assert (ctx.read_row.func, ctx.read_row.args) == (read_row, (director / "discord-qna.sqlite3",))
-        assert (ctx.find_turn.func, ctx.find_turn.args) == (find_turn, (director / "direct-threads.sqlite3",))
         held = ctx.holds.place(DEVICE, "read", CARD, 3000, T0)
         for listener in ctx.engine.listeners:  # the holds hear the engine: an item it closes drops its holds
             listener(CARD, None)
@@ -1133,7 +1101,6 @@ def test_the_plist_has_task_38s_values_and_nothing_else():
 
 import fcntl, functools
 from agent_inbox.audit import append_audit, audit_body
-from agent_inbox.executors import discussion
 from agent_inbox.store import txn
 from agent_inbox.readers.transcripts import LAUNCHER_FAILED, Transcripts
 from agent_inbox.routercopy import COPY_KEY
@@ -1245,24 +1212,17 @@ def test_a_message_row_that_is_not_json_keeps_no_other_from_its_settle_and_is_lo
 
 
 def test_a_cut_off_call_that_has_its_own_record_takes_no_second(tmp_path):
-    # The executor's own record of a call heard to fail (R1's exit, R2's timeout) left its card and its message
-    # `sending`; the startup that settles them makes no second record of the one call (§4.7, §12.9). Amended for the
+    # The executor's own record of a call heard to fail (R1's exit) left its card
+    # `sending`; the startup that settles it makes no second record of the one call (§4.7, §12.9). Amended for the
     # coordinator's ruling on Task 40c: each outcome follows its call's `calling` record.
-    ctx = make_ctx(tmp_path); card(ctx); chat(ctx); ctx.run = refusing()
-    mid = "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d"
-    johns_sending(ctx, mid, "discussion")
-    calling(ctx); calling(ctx, op="discussion-call", message_id=mid, target=CHAT, discussion_id=DISC)
+    ctx = make_ctx(tmp_path); card(ctx); ctx.run = refusing()
+    calling(ctx)
     append_audit(ctx.db, audit_body("router-call", T0, device_id=DEVICE, answer_id=ANSWER_ID, target=CARD,
                                     question_id=ROW, status="error", reason="exit", replayed=False), T0)
-    append_audit(ctx.db, audit_body("discussion-call", T0, device_id=DEVICE, message_id=mid, target=CHAT,
-                                    discussion_id=DISC, status="error", reason="timeout"), T0)
     ctx.read_row = lambda qid: RouterRow(**router_row(id=qid, status="recorded", reply=OWN, choice=1))
-    ctx.clock.advance(60)  # the message past R2's bound
     run(startup(ctx))
     assert get_item(ctx.db, CARD)["state"] == "answered"
     assert [(r["status"], r["reason"]) for r in records(ctx, "router-call")] == [("calling", None), ("error", "exit")]
-    assert [(r["status"], r["reason"]) for r in records(ctx, "discussion-call")] == [("calling", None),
-                                                                                    ("error", "timeout")]
 
 
 def test_the_wind_down_runs_though_the_runners_cleanup_fails(tmp_path, monkeypatch):
@@ -1373,39 +1333,6 @@ def test_before_the_first_approval_a_transcript_read_is_held_and_runs_no_launche
     transcripts = Transcripts(ctx.cfg, functools.partial(server._approved_copy_dir, ctx), run=fake_runner({}, calls))
     assert run(transcripts.question({"tmux_session": "s", "tool": "claude"}, "claude")) == LAUNCHER_FAILED
     assert calls == []
-
-
-# Task 40c, the discussion settle's bound (the coordinator's ruling on Task 38, option B): outside launchd a stopped
-# gateway's R2 may outlive it, so a message whose turn is absent at the start is Not sent only once R2's bound has
-# passed since its call began; a younger one stays `sending` until then, and a turn R2 inserts meantime saves it.
-# Amended for M21, M28 and M43 of the whole-branch review: the engine's tick settles it then (`settle_left`), in the
-# place of the one-shot settle of the serving, whose test raced the fake clock and goes with it.
-
-def deliveries(ctx):
-    return {m["message_id"]: (m["delivery"]["state"], m["delivery"]["line"]) for m in get_messages(ctx.db, CHAT, None, 10)[0]}
-
-
-def test_a_discussion_message_younger_than_r2s_bound_stays_sending_until_the_bound_passes(tmp_path):
-    ctx = make_ctx(tmp_path); chat(ctx); ctx.run = refusing()
-    young, late = "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d", "5d3e0b2f-9c4e-4a7b-8d2f-3e4f5a6b7c8d"
-    johns_sending(ctx, young, "discussion"); johns_sending(ctx, late, "discussion")  # both went `sending` at T0
-    for mid in (young, late):  # amended for the coordinator's ruling on Task 40c: R2 called for each at T0
-        calling(ctx, op="discussion-call", message_id=mid, target=CHAT, discussion_id=DISC)
-    turns = {}
-    ctx.find_turn = turns.get  # neither turn in the discussion store yet
-    ctx.clock.advance(5)
-    run(startup(ctx))
-    assert deliveries(ctx) == {young: ("sending", SENDING_LINE), late: ("sending", SENDING_LINE)}  # 5 s old
-    event = app_event(DEVICE, late)
-    turns[event] = Turn(event, DISC, "Append speed most.", "received", T0 + 6, None, None, None, None, None, None)
-    run(discussion.settle_left(ctx))
-    assert deliveries(ctx)[young] == ("sending", SENDING_LINE)  # the engine's tick waits out the bound too
-    ctx.clock.advance(discussion.CUT_OFF_BOUND_S - 5)  # the bound passes
-    run(discussion.settle_left(ctx))
-    assert deliveries(ctx) == {young: ("refused", "Not sent"), late: ("saved", "Saved")}
-    assert sorted((r["message_id"], r["status"], r["reason"]) for r in records(ctx, "discussion-call")
-                  if r["status"] != "calling") == sorted(
-        [(young, "error", "cut_off"), (late, "error", "cut_off")])  # one record of each submit cut off
 
 
 # Task 40c: the coordinator's ruling on Task 38's log and stop. Every logger's warnings, aiohttp's and asyncio's among
@@ -1562,8 +1489,8 @@ def test_the_runner_gives_a_request_still_at_work_its_shutdown_timeout_and_then_
 def test_a_stop_fits_the_launch_agents_exit_timeout():
     # aiohttp waits SHUTDOWN_TIMEOUT_S for a request still at work, then as long again for it to end once cancelled;
     # the streams are ended before, within STREAMS_END_S, and the loops wound down after, within WIND_DOWN_S. Amended
-    # for M40 of the whole-branch review: the loops are given 35 s, so that an owner's call at work at the stop, a
-    # discussion submit's 25 s among them, ends rather than being cut off mid-type, and the 47 s in all leave a margin
+    # for M40 of the whole-branch review: the loops are given 35 s, so that an owner's call at work at the stop
+    # ends rather than being cut off mid-type, and the 47 s in all leave a margin
     # within ExitTimeOut for a thread's git command, GIT_TIMEOUT_S, before launchd kills the gateway.
     exit_timeout = plistlib.loads(PLIST.read_bytes())["ExitTimeOut"]
     assert (app_module.SHUTDOWN_TIMEOUT_S, server.WIND_DOWN_S, exit_timeout) == (5.0, 35.0, 60)
@@ -1646,34 +1573,6 @@ def test_a_card_with_no_call_in_flight_at_the_stop_is_not_sent_exactly_and_takes
         not_sent = {"state": "refused", "code": "not_sent", "text": "Not sent", "at": ts(T0)}
         assert (item["state"], item["answer"]["receipt"], receipt_of(ctx)) == (state, not_sent, not_sent)
     assert records(ctx, "router-call") == before  # no call was cut off, so none is recorded as one
-
-
-def test_a_discussion_message_that_no_calling_record_names_is_not_sent_at_once(tmp_path):
-    ctx = make_ctx(tmp_path); chat(ctx); ctx.run = refusing()
-    young = "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d"
-    johns_sending(ctx, young, "discussion")  # its applier was stopped before its submit began, 5 s ago
-    looked = []
-    ctx.find_turn = lambda event: looked.append(event)
-    ctx.clock.advance(5)
-    run(startup(ctx))
-    assert (deliveries(ctx)[young], receipt_of(ctx, young)["state"]) == (("refused", "Not sent"), "refused")
-    assert (looked, records(ctx, "discussion-call")) == ([], [])  # R2 was never called: nothing to read or record
-
-
-def test_r2s_bound_counts_from_the_calls_calling_record_not_from_the_messages_entry_into_sending(tmp_path):
-    ctx = make_ctx(tmp_path); chat(ctx); ctx.run = refusing()
-    mid = "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d"
-    johns_sending(ctx, mid, "discussion")  # `sending` at T0, its submit begun 200 s on, after a router call's lock
-    calling(ctx, at=T0 + 200, op="discussion-call", message_id=mid, target=CHAT, discussion_id=DISC)
-    ctx.find_turn = {}.get
-    ctx.clock.advance(210)
-    run(startup(ctx))
-    assert deliveries(ctx)[mid] == ("sending", SENDING_LINE)  # 10 s since R2 was called: it may insert the turn yet
-    ctx.clock.advance(discussion.CUT_OFF_BOUND_S - 10)
-    run(startup(ctx))
-    assert deliveries(ctx)[mid] == ("refused", "Not sent")
-    assert [(r["status"], r["reason"]) for r in records(ctx, "discussion-call")] == [("calling", None),
-                                                                                    ("error", "cut_off")]
 
 
 # The notifier in the context, the startup and the loops (C7.6, C7.8; the notifier plan's Task 7). All three use

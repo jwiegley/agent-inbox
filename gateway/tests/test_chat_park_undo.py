@@ -143,7 +143,7 @@ def test_a_bound_chat_that_his_undo_brought_back_stays_through_the_ticks_as_one_
                 assert (await bound.undo(c, d, hold_id)).status == 200
                 await ctx.holds.tick(NOW + 5)
         run(go())
-        assert whole(get_item(ctx.db, bound.CHAT)) == whole(before) and bound.launcher_calls(ctx) == []
+        assert whole(get_item(ctx.db, bound.CHAT)) == whole(before) and bound.sends(ctx) == []
     for step in range(1, int(MINUTES * 60 / EVERY_S) + 1):
         fake.now = NOW + step * EVERY_S
         fake.hosts = listed_at(fake.now)

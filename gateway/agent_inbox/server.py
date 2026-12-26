@@ -22,7 +22,7 @@ from its owner's record and never by a new call (§4.7, UX-16), in this order:
    executor was cut off from its send's row alone (`executors.declared.settle_cut_off`); each answer to a Pi
    session's own question whose executor was cut off, from the audit's records of it
    (`executors.native.settle_cut_off`; C8.15); each message of John's still
-   `sending` from its route's record (`_settle_messages`); and last each answer from a notification that was accepted
+   `sending` that no send carries (`_settle_messages`); and last each answer from a notification that was accepted
    and never handed to its executor, its row of `answers` still `accepted`, which no owner's record names, refused
    `Not sent`, its item back in its run where it is still `sending` (`api.ha.settle_unsent`; the coordinator's ruling
    on the notifier's Task 11b). A thing that cannot be settled is logged and keeps no other from its settle; one
@@ -41,7 +41,7 @@ from its owner's record and never by a new call (§4.7, UX-16), in this order:
    stop left (`Notifier.at_start`, C7.9). Each part is tried whatever came of the others, and a failure of one is
    logged as `startup.notifier_failed` by its name, `part`; the start goes on.
 Each settle of steps 2 and 3 is its owner's own, written as the owner writes its outcome, with the audit record of what
-the stop cut off in the same transaction (§12.9): `router-call` and `discussion-call` with the reason `cut_off`, made
+the stop cut off in the same transaction (§12.9): `router-call` with the reason `cut_off`, made
 only for a call in flight at the stop, its `calling` record with no outcome after it (`audit.last_call`; an answer or
 a message with no call in flight is settled exactly and takes no record), `conductor-send` and `steward-answer` with
 the code `cut_off`, and `hold-drop` with the code `restart`, so that no trail of an answer, a message or a hold ends at
@@ -54,7 +54,7 @@ reads with one read budget for each device, on 127.0.0.1 alone, in plain HTTP (C
 again every LISTEN_RETRY_S where it could not be bound, and failing at once, before the recovery, when it cannot be
 at the start (`api.app.start_listeners`, `api.app.check_bindable`), and runs the loops: the engine's tick every 5 s,
 which checks the copy's stores, matches the
-conductor route's replies, settles the steward answers and John's discussion messages left `sending`, the one
+conductor route's replies, settles the steward answers left `sending`, the one
 scheduler of each (ruling F-10); the catalog's three cadences; the fleet collector's two reads of agent-mail; the
 holds; the reader of the Pi and the Claude sessions' own files (`readers.pinative.PiNative.run`, C8.13, C8.14); the
 notifier's step, where there is a notifier; the answer intake's look at what its tasks left (`api.ha.run`),
@@ -89,7 +89,7 @@ from agent_inbox.clock import Clock
 from agent_inbox.config import Config, StatePaths, ensure_state_dir, load_tag_key, load_vapid_key, load_webhook
 from agent_inbox.context import Context
 from agent_inbox.engine import Engine
-from agent_inbox.executors import conductor, declared, discussion, native, router, steward
+from agent_inbox.executors import conductor, declared, native, router, steward
 from agent_inbox.executors.discussion import delivery
 from agent_inbox.fleet import FleetCollector
 from agent_inbox.health import Health, Notices
@@ -108,7 +108,6 @@ from agent_inbox.readers.codexnative import CodexRecords
 from agent_inbox.readers.catalog import Catalog
 from agent_inbox.readers.piheld import HeldRecords
 from agent_inbox.readers.pinative import PiNative, remember_in, remembered, roots_of
-from agent_inbox.readers.discussions import find_turn
 from agent_inbox.readers.routerstore import read_row
 from agent_inbox.readers.run import log_counts
 from agent_inbox.readers.transcripts import Transcripts
@@ -129,9 +128,8 @@ MAINTENANCE_S = 3600.0  # the log is compacted and the store pruned this often
 LISTEN_RETRY_S = 30.0  # the listener, where its address could not be bound, is tried again this often (M25 and M69)
 STREAMS_END_S = 2.0  # at shutdown, an event stream that the bus does not end within this is cancelled
 # At a stop, the loops are given this long to end before what is left is cut off, within ExitTimeOut's 60 s beside the
-# listeners' 12 s (M40 of the whole-branch review): a discussion submit, whose R2 is given 25 s, ends within it, and so
-# does a call of R1 or of agent-deck that finishes within it, though each is given 90 s; one still at work then is cut
-# off, and the next start settles it.
+# listeners' 12 s (M40 of the whole-branch review). A call of R1 or of agent-deck is given 90 s, so that one that
+# finishes within these is let end; one still at work then is cut off, and the next start settles it.
 WIND_DOWN_S = 35.0
 STOP_SIGNALS = (signal.SIGTERM, signal.SIGINT)  # launchd's stop, and Ctrl-C at a terminal
 SERVE_LOCK = "serve.lock"  # in the state directory: held by the one `serve` of that directory while it serves
@@ -210,7 +208,6 @@ def build_context(cfg: Config, clock: Clock | None = None) -> Context:
     ctx.catalog = Catalog(cfg, clock)
     director = data_dir(cfg)
     ctx.read_row = functools.partial(read_row, director / STORES["router"])
-    ctx.find_turn = functools.partial(find_turn, director / STORES["discussion"])
     ctx.sources = LiveSources(cfg, ctx.catalog, Transcripts(cfg, functools.partial(_approved_copy_dir, ctx)))
     ctx.fleet = FleetCollector(ctx)
     ctx.engine = Engine(ctx, ctx.sources)
@@ -248,10 +245,9 @@ async def startup(ctx: Context) -> dict:
     """What a stop left in flight, settled from each owner's record and never by a new call, then the store's
     upkeep and its checks, and last the notifier's queue, in the module docstring's order; `{"holds_dropped",
     "sends_settled", "pending_expired"}`.
-    Everything is read and written at the clock's time when the start began, but the discussion executor's settle of a
-    message, which reads the discussion store off the event loop and stamps what it writes at the clock's time taken
-    before it reads it (`executors.discussion.settle_cut_off`). A failure of the upkeep, the checks or the notifier's
-    start is logged, and the start goes on: the paths the copy's checks hold stay paused as the store keeps them."""
+    Everything is read and written at the clock's time when the start began. A failure of the upkeep, the checks or the
+    notifier's start is logged, and the start goes on: the paths the copy's checks hold stay paused as the store keeps
+    them."""
     now = ctx.clock.now()
     holds_dropped = ctx.holds.drop_pending_at_start(now)
     _log_unreadable(ctx)
@@ -262,7 +258,7 @@ async def startup(ctx: Context) -> dict:
     await _settle_steward_answers(ctx, now)
     _settle_declared_answers(ctx, now)
     _settle_native_answers(ctx, now)
-    await _settle_messages(ctx, now)
+    _settle_messages(ctx, now)
     _settle_unsent(ctx, now)
     sends_settled = len(in_flight - _in_flight(ctx))
     held = _settle_held(ctx, now)
@@ -422,27 +418,18 @@ def _settle_native_answers(ctx: Context, now: float) -> None:
             log_event("startup.settle_failed", item=item["id"], error=type(error).__name__.lower())
 
 
-async def _settle_messages(ctx: Context, now: float) -> None:
-    """Each message of John's still `sending`, settled by the route that its row of `answers` names, from that route's
-    record: a discussion's from its turn's row in the discussion store (`executors.discussion.settle_cut_off`, C8.4),
-    and a conductor's that no send of the conductor route names, which agent-deck was therefore never called for, as
-    the route settles a send cut off before its baseline (`executors.conductor.settle_cut_off_message`), and so is a No,
-    then chat's, whose row of `answers` is the held Chat's (op `chat`) and names no route, since its text goes only by
-    the direct route (C3.3); the conductor
-    route's settle gave each message that a send carried its delivery already. A discussion's message whose call began
-    less than R2's bound ago, whose turn the stopped gateway's R2 may insert yet, stays `sending` until the engine's
-    tick settles it once the bound has passed (`executors.discussion.settle_left`). One that cannot be settled, its
-    row's data and its route read among it, is logged, and keeps no other from its settle."""
+def _settle_messages(ctx: Context, now: float) -> None:
+    """Each message of John's still `sending` that no send of the conductor route names, so that agent-deck was never
+    called for it: settled as the route settles a send cut off before its baseline
+    (`executors.conductor.settle_cut_off_message`), a No, then chat's text among them, whose row of `answers` is the
+    held Chat's (op `chat`; C3.3). The conductor route's settle gave each message that a send carried its delivery
+    already. One with no row of `answers`, and one that cannot be settled, its row's data among it, is logged, and
+    keeps no other from its settle."""
     for row in _sending_messages(ctx):
         chat_id = row["chat_id"]
         try:
             message = json.loads(row["data"])
-            route = None if row["payload"] is None else json.loads(row["payload"]).get("route")
-            if row["op"] == "chat":
-                conductor.settle_cut_off_message(ctx, chat_id, message, now)
-            elif route == "discussion":
-                await discussion.settle_cut_off(ctx, chat_id, message)
-            elif route == "conductor":
+            if row["op"] is not None:
                 conductor.settle_cut_off_message(ctx, chat_id, message, now)
             else:
                 log_event("startup.message_unrouted", chat=chat_id, message=row["message_id"])
@@ -682,8 +669,7 @@ async def first_listing(ctx: Context) -> None:
 
 
 def _loops(ctx: Context, stop: asyncio.Event, listeners: Listeners) -> dict[str, Coroutine]:
-    """The loops, by name, each running until `stop` is set: the engine's tick every 5 s, which settles the discussion
-    messages that a start left `sending` once R2's bound has passed (`executors.discussion.settle_left`); the
+    """The loops, by name, each running until `stop` is set: the engine's tick every 5 s; the
     catalog's three cadences, hera's sessions every 10 s, each remote's every 60 s and the conductors every 30 s
     (§10.7); the fleet collector's, agent-mail's `channels` every 60 s and its `doctor` every 300 s, the said reads
     still running closed at its end (C3.7; `fleet.FleetCollector.run`); the holds, each applied at its due time; the

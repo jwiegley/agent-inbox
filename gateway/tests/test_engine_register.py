@@ -1422,13 +1422,10 @@ def test_a_stewards_files_read_that_fails_settles_nothing_that_tick_and_the_tick
     engine.sources.stewards = unreadable
     settles(monkeypatch)
     went_on = []
-    async def settle_left(ctx):
-        went_on.append("messages")
-        return 0
-    monkeypatch.setattr(engine_module, "settle_left", settle_left)
+    monkeypatch.setattr(engine_module.idlewait, "due", lambda *args: went_on.append("later steps"))
     report = run(engine.tick())
     assert steward_lines(caplog) == [("steward.read_failed", None, "oserror")]
-    assert (get_item(ctx.db, first)["state"], heard, went_on, report.closed) == ("sending", [], ["messages"], 0)
+    assert (get_item(ctx.db, first)["state"], heard, went_on, report.closed) == ("sending", [], ["later steps"], 0)
     async def readable():
         return {"nix-steward": "its files"}
     engine.sources.stewards = readable  # the files readable again, at the next tick

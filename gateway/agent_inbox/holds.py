@@ -6,10 +6,7 @@ A hold moves from `held` to `applied`, `cancelled` or `dropped`, each time by on
 (`WHERE hold_id = ? AND state = 'held'`), so that a cancel, a drop and the loop that applies holds as they fall due
 never both win. One move leaves `applied`, made the same way: a hold whose applier sent nothing, and says so
 (`appliers.NotSent`), is dropped after it, `not_sent`, as a drop leaves its items and its answer (`_unsent`; the
-coordinator's ruling on Tasks 30c and 31, in 35c), so that a write that took no effect never reads applied. A write
-whose outcome is unknown stays applied: a chat message whose submit told nothing while the discussion store could not
-be read stays `sending`, since R2 may have saved the turn, and no drop follows (the coordinator's ruling on Task 33, in
-35c). Each move is one `hold` event (C2.1) and one audit record (`hold-place`, `hold-apply`, `hold-cancel` or
+coordinator's ruling on Tasks 30c and 31, in 35c), so that a write that took no effect never reads applied. Each move is one `hold` event (C2.1) and one audit record (`hold-place`, `hold-apply`, `hold-cancel` or
 `hold-drop`), written in the transaction that makes it (§12.9). A record holds ids and codes, never text, and the record
 of a move that a request made keeps the request's signature.
 

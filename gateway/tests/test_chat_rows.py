@@ -15,7 +15,7 @@ from agent_inbox.clock import ts
 from agent_inbox.copycaps import Capabilities
 from agent_inbox.engine import Engine
 from agent_inbox.executors.conductor import _with_reply
-from agent_inbox.executors.discussion import capture, routed_direct, stored_message
+from agent_inbox.executors.discussion import stored_message
 from agent_inbox.lifecycle import close
 from agent_inbox.model import blank_message
 from agent_inbox.notify import policy
@@ -603,7 +603,7 @@ def test_known_gap_r3_a_turns_reply_joins_the_chat_before_a_direct_reply_that_th
     # A turn's reply stands at its turn's send, and a reply of the direct route at the time its poll stored it. So
     # a turn typed after the session wrote that reply and before the gateway polled it has its own reply, the
     # session's latest words, listed BEFORE the direct route's. The chat then reads from the older message, a tap
-    # under it names that message, the capture is of the direct route's kind, and the bare word is typed at a
+    # under it means that message, and the bare word is typed at a
     # session whose latest message is the turn's reply. Nothing at the send checks that the session still stands
     # at the named message: the send's row keeps no name of it, and a prose question's page keeps no request.
     ctx, store, engine = rows_ctx(tmp_path)
@@ -628,8 +628,6 @@ def test_known_gap_r3_a_turns_reply_joins_the_chat_before_a_direct_reply_that_th
     # is the older one, a yes or no of no send that the store knows: the gap keeps the answer to his own turn out.
     assert get_item(ctx.db, CHAT_ID)["state"] == "done_for_now"
     assert reads_from(ctx) == (PROSE_ASK, ["Yes", "No"], ts(NOW + 50), ts(NOW + 50))        # under the older question
-    captured = capture(ctx.db, CHAT_ID, DISCUSSION, True, stored_message(ctx.db, other)["message_id"])
-    assert captured == {"shown": "other", "shown_kind": "not_directors"} and routed_direct(ctx.db, captured)
 
 
 @pytest.mark.parametrize("source", ["prose", "send"])

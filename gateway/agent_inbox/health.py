@@ -345,14 +345,10 @@ def _fleet_sources(fleet: FleetCollector | None, now: float) -> dict[str, str]:
 
 
 def _executors(db: sqlite3.Connection) -> dict:
-    """C10.1's `executors`, the writes each executor carries now: the router's, cards `sending`; the discussion's,
-    John's messages `sending` that no conductor send carries; the conductor route's, its sends still `sending`."""
+    """C10.1's `executors`, the writes each executor carries now: the router's, cards `sending`; the conductor route's, its sends still `sending`."""
     (router,) = _in_range(db, "SELECT COUNT(*) FROM items WHERE {ids} AND state = 'sending'", "qna:")[0]
-    (discussion,) = db.execute(
-        "SELECT COUNT(*) FROM messages WHERE json_extract(data, '$.delivery.state') = 'sending' "
-        "AND message_id NOT IN (SELECT message_id FROM conductor_sends WHERE message_id IS NOT NULL)").fetchone()
     (conductor,) = db.execute("SELECT COUNT(*) FROM conductor_sends WHERE state = 'sending'").fetchone()
-    return {"router": router, "discussion": discussion, "conductor": conductor}
+    return {"router": router, "conductor": conductor}
 
 
 def _web(ctx: Context) -> dict:

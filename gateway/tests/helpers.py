@@ -62,7 +62,6 @@ from agent_inbox.notify.webpush import Vapid, unb64u
 from agent_inbox.pairing import begin_pairing, confirm_pairing, issue_pair_code
 from agent_inbox.pairing import roster as roster_of
 from agent_inbox.readers.catalog import Catalog, HostState
-from agent_inbox.readers.discussions import find_turn
 from agent_inbox.readers.routerstore import read_row
 from agent_inbox.readers.run import RunResult, TextResult, run_json
 from agent_inbox.readers.scanstate import StateView
@@ -468,7 +467,7 @@ def router_store_of(cfg: Config, tmp_path: Path) -> Path:
 
 
 def discussion_store_of(cfg: Config, tmp_path: Path) -> Path:
-    """The discussion store that `make_ctx`'s `find_turn` reads (Task 33): beside `router_store_of`'s router store, by
+    """The discussion store that a test's sources read: beside `router_store_of`'s router store, by
     the same rule, so that no test reads the live conductor's either."""
     return _test_director(cfg, tmp_path) / STORES["discussion"]
 
@@ -488,8 +487,7 @@ def make_ctx(tmp_path: Path, env: str = "prod", *, with_fixture_fleet: bool = Fa
     the store (`approve_copy`) and guarded by `ApprovedCopy`, and `read_row`, which reads a router store under
     `tmp_path`, never the live conductor's (`router_store_of`): the fixture fleet's under `with_fixture_fleet`, else one
     that is not there, so that a read fails closed (`missing`) on every host, and a test that leads the executor to
-    read a row gives `ctx.read_row` its own rows, or makes that store; and `find_turn` likewise, which reads
-    the discussion store beside that router store (`discussion_store_of`). The store is closed when the context is
+    read a row gives `ctx.read_row` its own rows, or makes that store. The store is closed when the context is
     collected, at the latest when the interpreter exits, and always in the thread that opened it (`_close_store`), so a
     test that drops the context leaves no connection for the garbage collector to warn about under `-W error`, as the
     `store` fixture leaves none; a test keeps the context, not only its `db`, for as long as it uses the store.
@@ -527,7 +525,6 @@ def make_ctx(tmp_path: Path, env: str = "prod", *, with_fixture_fleet: bool = Fa
     approve_copy(ctx)
     ctx.copy = ApprovedCopy()
     ctx.read_row = functools.partial(read_row, router_store_of(cfg, tmp_path))
-    ctx.find_turn = functools.partial(find_turn, discussion_store_of(cfg, tmp_path))
     if with_fixture_fleet:
         ctx.catalog = fixture_catalog(cfg, ctx.clock)
         ctx.sources = fixture_sources(ctx)

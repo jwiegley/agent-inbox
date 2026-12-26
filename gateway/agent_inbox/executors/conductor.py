@@ -28,15 +28,13 @@ caller reads it in that transaction (the steward executor's answer still `sendin
 withdrawal while the send waited for the lock: else `not_sent`, nothing typed; the review of Task 35c). A send whose
 baseline cannot be had is not made (`session_changed`), since no reply to it could be matched. For a session
 that a discussion binds, one writer at a time (`_other_writer`; C8.6): the director's store is read now, and nothing
-is typed while a turn of the session's discussions is `received`, `submitting` or `waiting`, or while a message of
-John's that the gateway carries to one of them is in its hold, `sending` or `saved` and that store does not show
-its turn yet, nor while the store cannot be read: the send ends refused, `turn_unsettled`, its baseline never kept,
-and John's message is held with Send again, `Held: nothing sent`. The chat then takes a
-`fresh-context` divider when the session's `claude_session_id`, as the catalog names it, is not the one of the last
-send to the session (§7.7, UX-9). The divider stands just
-before John's message that the send carries, with his message's time to the millisecond before it, since the send that
-met the new conversation is that message's (the coordinator's ruling on Task 34); a send that carries none draws it at
-the send. The text goes on stdin, and no log holds it or agent-deck's echo of it (`message`).
+is typed while a turn of the session's discussions is `received`, `submitting` or `waiting`, nor while the store cannot
+be read: the send ends refused, `turn_unsettled`, its baseline never kept, and John's message is held with Send again,
+`Held: nothing sent`. The chat then takes a `fresh-context` divider when the session's `claude_session_id`, as the
+catalog names it, is not the one of the last send to the session (§7.7, UX-9). The divider stands just before John's
+message that the send carries, with his message's time to the millisecond before it, since the send that met the new
+conversation is that message's (the coordinator's ruling on Task 34); a send that carries none draws it at the send. The
+text goes on stdin, and no log holds it or agent-deck's echo of it (`message`).
 
 The text is typed now, `--no-wait`, as the director's worker sends, and only while an input prompt shows before each of
 its batches, `--require-input-prompt`: without `--no-wait`, agent-deck 1.16.38 queues a `--json` send for a worker of
@@ -308,7 +306,6 @@ _ONE_WRITER = "turn_unsettled"
 _HELD_UNSENT = ("session_changed", "working", "menu", _ONE_WRITER)
 _HELD_UNSENT_LINES = ("working", "menu")
 _UNSETTLED_TURNS = ("received", "submitting", "waiting")  # C8.3: a turn that the worker has yet to send or to settle
-_ON_ITS_WAY = ("in_hold", "sending", "saved")  # a discussion message of John's that the director's store may not show
 _CONTINUATION = ""  # a continuation's prompt (`add_continuation`): no text of the gateway's, polled for none
 _NO_REPLY_LINE = DELIVERY[("held_no_reply", None)]  # "Held: no reply yet; check the session"
 # The baseline's mark of a send that follows the gateway's own write into the session, a No, then chat's (C3.3): its
@@ -1654,22 +1651,16 @@ async def _other_writer(ctx: Context, session_id: str) -> str | None:
     of 2026-11-15 as the coordinator's ruling 22 builds it; S2 of phase 2E's whole-branch review): the director reads
     bare words typed while a turn of the session waits as that turn's own send, and holds a turn that is waiting
     for its reply when another line reaches the transcript, so the direct route types nothing into a session that a
-    discussion binds while
-
-    - any turn of the session's discussions is `received`, `submitting` or `waiting` in the director's store, a
-      Discord turn's as much as the inbox's (`turn`); or
-    - a message of John's that the gateway carries to one of them is in its hold, `sending` or `saved` and the
-      director's store does not show its turn yet (`own`).
+    discussion binds while any turn of the session's discussions is `received`, `submitting` or `waiting` in the
+    director's store (`turn`).
 
     The session is one that a discussion binds where the chat that the store holds for it names a binding, as the
     engine keeps it from the director's store: a chat that binds none is read nothing for, and its sends go as they
     always did. The copy's marker `handover` is not read: the rule holds with it and without, since a declared
     poll's label, a steward call and a No, then chat's text are typed into a bound session too, and
     the director's reading of bare words is older than the handover. The director's store is read now, in one
-    read off the event loop (`Sources.discussions`), under the session's lock, which the discussion route's submit
-    takes too, and the gateway's own messages after it with nothing awaited between that and the call of agent-deck
-    but the transaction that keeps the baseline. A store that cannot be read, and a context with no sources, says
-    nothing of the turns: the send is held (`unread`), which is the safe side."""
+    read off the event loop (`Sources.discussions`), under the session's lock. A store that cannot be read, and a
+    context with no sources, says nothing of the turns: the send is held (`unread`), which is the safe side."""
     chat = get_item(ctx.db, f"chat:{session_id}")
     if chat is None or chat["chat"] is None or chat["chat"]["binding"] is None:
         return None
@@ -1678,14 +1669,7 @@ async def _other_writer(ctx: Context, session_id: str) -> str | None:
         return "unread"
     discussions, turns = read
     mine = {found.id for found in discussions if found.identity.get("session") == session_id}
-    theirs = {turn.event: turn.state for turn in turns if turn.discussion in mine}
-    if any(state in _UNSETTLED_TURNS for state in theirs.values()):
-        return "turn"
-    carried = ctx.db.execute(
-        "SELECT source_key FROM messages WHERE chat_id = ? AND json_extract(data, '$.from') = 'john' "
-        "AND json_type(data, '$.binding') = 'text' AND json_extract(data, '$.delivery.state') IN "
-        "(SELECT value FROM json_each(?))", (chat["id"], json.dumps(_ON_ITS_WAY))).fetchall()
-    return "own" if any(row["source_key"].removeprefix("turn:") not in theirs for row in carried) else None
+    return "turn" if any(turn.discussion in mine and turn.state in _UNSETTLED_TURNS for turn in turns) else None
 
 
 def _still_its(current: Session | None, attempt: _Send) -> str | None:
@@ -1941,15 +1925,11 @@ async def send_message(ctx: Context, chat: dict, message: dict, *, own_write: bo
 
 
 async def send_again(ctx: Context, chat: dict, message: dict) -> dict | None:
-    """Send again of a message that the direct route held (C3.4, CC-20, §7.7): John's new `message`, stored under
-    its `resend_id` with the text of the message that it sends again and `sending` as its applier left it, sent by
-    the direct route to the session's current conversation, with a fresh baseline, as any send
-    takes them (`send`), its row and its record op `resend`; and the message's delivery as the send left it, the
-    direct route's (C2.2), None for a message no longer stored. A Send again that its acceptance settled for its
-    discussion never comes here: it is sent again as a turn of that discussion, by R2 (`api.chats._sender`; John's
-    decision of 2026-11-14); one of a discussion's turn whose chat ends, at the tap, with a message that the
-    director does not hold comes here as a first send does (`api.chats._resend_route`; John's decision of
-    2026-11-15)."""
+    """Send again (C3.4, CC-20, §7.7), of a message that this route held or of a turn that the discussion did: John's
+    new `message`, stored under its `resend_id` with the text of the message that it sends again and `sending` as its
+    applier left it, sent by the direct route to the session's current conversation, with a fresh baseline, as any send
+    takes them (`send`), its row and its record op `resend`; and the message's delivery as the send left it, the direct
+    route's (C2.2), None for a message no longer stored."""
     return await _send_johns(ctx, chat, message, "resend")
 
 
@@ -1975,7 +1955,7 @@ def sent_again(db: sqlite3.Connection, chat_id: str, message_id: str | None) -> 
     chat names the message as its `resend_of`, and its hold was neither undone nor dropped, which marks the row
     (`give_back`). While one stands, held, sent or ended any other way, the original offers no Send again, whoever
     writes the message: the call that would accept a second (`api.chats._resend`), and the engine, which shapes a
-    discussion turn's message again from R2's row, where a turn held before its send always offers it
+    discussion turn's message again from its row, where a turn held before its send always offers it
     (`engine._register_chat`). The row outlives its month for as long as the chat stores the message that it names
     (`store.prune`), so that a Send again stands for as long as its original can be shaped. Never for no message
     id."""
