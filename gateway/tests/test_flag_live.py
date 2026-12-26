@@ -24,7 +24,7 @@ def judged(gateway):
     time.sleep(0.5)
     gateway.read()
     ctx = gateway.ctx
-    flags.due(ctx, {}, ctx.sources.sessions, ctx.clock.now(), lambda *_: False)
+    flags.due(ctx, ctx.pinative.readings(), ctx.sources.sessions, ctx.clock.now(), lambda *_: False)
     return SID in session_flags(ctx.db)
 
 

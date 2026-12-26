@@ -375,7 +375,9 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
         (`_settle_steward_answers`); then the declared polls' answers whose executor was cut off
         (`_settle_declared_answers`), and those to the Pi sessions' own questions (`_settle_native_answers`, C8.15);
         then John's discussion messages left `sending` (`_settle_messages`); then the
-        rules of withdrawal and the timers, in their order (`Withdrawal._withdraw`); then each question in the stream
+        rules of withdrawal and the timers, in their order (`Withdrawal._withdraw`); then the flags that clear by
+        themselves (`flags.due`), after the withdrawal, so that a question answered at the terminal has left before
+        its session's flag goes, and the gateway does not take it (CC-269); then each question in the stream
         written as its route offers it now (`_reroute`; C1.9); then the sweep of the held Chats
         that rule 1, or an applier, closed answered without opening their chats (`_sweep_held_chats`); then the
         gateway's health checks (`_check_health`); and last the snapshot fed to the fleet collector (`_feed_fleet`),
@@ -434,14 +436,14 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
             idlewait.due(self.ctx, snap.sessions, snap.now)  # Pi's idle dialog that has stood five minutes (CC-266)
         except Exception as error:  # its failure stops nothing of the tick
             log_event("engine.idlewait_failed", error=type(error).__name__.lower())
+        await self._settle_messages()
+        await self._withdraw(snap)
         try:
             flags.due(self.ctx, self._native, snap.sessions, snap.now,  # a flag cleared by output or his chat (CC-261)
                       lambda session_id, host: self._session_gone({"asker": {"session_id": session_id, "host": host}},
                                                                   snap))
         except Exception as error:  # its failure stops nothing of the tick
             log_event("engine.flags_failed", error=type(error).__name__.lower())
-        await self._settle_messages()
-        await self._withdraw(snap)
         self._reroute(snap.now)
         await self._sweep_held_chats(snap.now)
         await self._check_health(snap)

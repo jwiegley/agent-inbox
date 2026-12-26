@@ -74,7 +74,8 @@ def flag(ctx: Context, session_id: str, *, at: float, by: str | None, host: str 
     from agent_inbox.executors import goalresume  # which imports the executors that import this module
     db = ctx.db
     session = None if ctx.catalog is None else ctx.catalog.session(session_id)
-    rest = session is not None and not _at_work(ctx, session)
+    native = {} if ctx.pinative is None else ctx.pinative.readings()
+    rest = session is not None and not _at_work(session, native)
     with txn(db):
         flags = session_flags(db)
         flags[session_id] = {"at": at, "by": by, "host": host, "from": now if rest else None}
@@ -116,10 +117,13 @@ def _restamp(ctx: Context, session_id: str, now: float) -> None:
 
 
 def due(ctx: Context, native: dict, sessions: dict, now: float, gone: Callable[[str, object], bool]) -> None:
-    """Each tick (`engine._tick`): each flag judged by `app` and `output` (the module's rules), `from` kept at the
-    first look that sees the session at rest where it ran at the press. The flag of a session that the listings lack
-    goes once `gone`, given its id and host, says that it is gone: rule 9's judgment (`currency.Currency._session_gone`),
-    the one that the session's items have."""
+    """Each tick (`engine._tick`), after its rules of withdrawal: each flag judged by `app` and `output` (the module's
+    rules), `from` kept at the first look that sees the session at rest where it ran at the press. `native` is the
+    tick's own readings, those that the withdrawal judged the session's questions by, and never a newer look at the
+    reader: the output that clears a flag may come with his answer at the terminal, and the question that he answered
+    has then left before the flag goes, so that `_restamp` does not take it (CC-269). The flag of a session that the
+    listings lack goes once `gone`, given its id and host, says that it is gone: rule 9's judgment
+    (`currency.Currency._session_gone`), the one that the session's items have."""
     for session_id, entry in session_flags(ctx.db).items():
         at = entry.get("at")
         if not isinstance(at, (int, float)) or isinstance(at, bool):
@@ -135,13 +139,13 @@ def due(ctx: Context, native: dict, sessions: dict, now: float, gone: Callable[[
             continue
         since = entry.get("from")
         since = since if isinstance(since, (int, float)) and not isinstance(since, bool) else None
-        begun = getattr(_reading(ctx, session), "begun_at", None)
+        begun = getattr(_reading(session, native), "begun_at", None)
         if begun is not None and begun > at and (since is None or begun < since):
             # the record says a turn began after the press, before any look that saw the rest: its output counts
             since = _kept_from(ctx, session_id, at, begun)
-        elif since is None and not _at_work(ctx, session):  # the turn that ran as he pressed is over
+        elif since is None and not _at_work(session, native):  # the turn that ran as he pressed is over
             since = _kept_from(ctx, session_id, at, now)
-        if since is not None and _spoke(ctx, session, since):
+        if since is not None and _spoke(session, native, since):
             clear(ctx, session_id, "output", now)
 
 
@@ -155,29 +159,28 @@ def _kept_from(ctx: Context, session_id: str, at: float, now: float) -> float:
     return now
 
 
-def _spoke(ctx: Context, session, since: float) -> bool:
+def _spoke(session, native: dict, since: float) -> bool:
     """Whether the agent of `session` has said something since `since`: by the newest message of the agent's in its
     record as the reader last read it, for a tool whose record it reads; else, and for a session of such a tool of
     which the reader holds no reading (its record not found, or listed with no path) or one that could not be read
     and holds no message of the agent's, by the listing, at work now (`_at_work`)."""
-    reading = _reading(ctx, session) if session.tool in _READ else None
+    reading = _reading(session, native) if session.tool in _READ else None
     if reading is None or (reading.state == "unknown" and reading.agent_at is None):
         # in the listing's stead a background agent is no work: one failed read must not clear a flag
-        return _at_work(ctx, session) and session.substate != "background-work"
+        return _at_work(session, native) and session.substate != "background-work"
     asked = reading.asked if reading.state == "pending" else None
     if getattr(asked, "screen", False) is True and (getattr(asked, "asked_at", None) or 0) > since:
         return True  # a question read from the screen, whose line the transcript does not hold yet (CC-178)
     return reading.agent_at is not None and reading.agent_at > since
 
 
-def _reading(ctx: Context, session):
-    """The reader's last reading of `session`; None for none, or no reader."""
-    reader = ctx.pinative
-    found = None if reader is None else reader.readings().get(session.id)
+def _reading(session, native: dict):
+    """The reading of `session` in `native`, the reader's readings; None for none."""
+    found = native.get(session.id)
     return None if found is None else found[0]
 
 
-def _at_work(ctx: Context, session) -> bool:
+def _at_work(session, native: dict) -> bool:
     """Whether `session`'s turn runs: the gateway's own Busy (`shape.fleet.busy`: a turn in the pane, a background
     workflow, agent or tool, but not a shell, a monitor or a watcher at its prompt) or `starting`, and not where its
     reading waits on him (`pending`) or says that its record's newest turn has ended (`rests`), whatever the listing,
@@ -185,7 +188,7 @@ def _at_work(ctx: Context, session) -> bool:
     from agent_inbox.shape.fleet import busy
     if not (busy(session) or session.status == "starting"):
         return False
-    reading = _reading(ctx, session)
+    reading = _reading(session, native)
     return reading is None or not (reading.state == "pending" or getattr(reading, "rests", False))
 
 
