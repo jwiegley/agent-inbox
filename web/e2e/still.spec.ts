@@ -530,13 +530,16 @@ async function tappedUnderARowHeraTook(page: Page): Promise<Tapped> {
   await longStream(page, 12);
   await atTheListWithoutTheMenu(page);
   const menu = await menuComes(page);
-  const first = await pollComes(page, "dev-prose", "Is this the poll he answers by his tap, under the row hera takes?");
-  const second = await pollComes(page, "dev-positron", "Is this the poll that stands under his finger then?");
+  // He answers dev-positron's, which has no chat in the list: dev-prose's chat stands over the polls, and leaves the
+  // list for as long as its session works on an answer (rule 10), whose moment would fall anywhere in this case.
+  const first = await pollComes(page, "dev-positron", "Is this the poll he answers by his tap, under the row hera takes?");
+  const second = await pollComes(page, "dev-prose", "Is this the poll that stands under his finger then?");
   await saidTwice(page, [menu, first, second]);
-  // Both polls on his screen, each with its answers: the second is a Positron item's, whose text the page reads once its row is there.
+  // Both polls on his screen, each with its answers: the first is a Positron item's, whose text the page reads once its row is there.
+  await rowOf(page, first).scrollIntoViewIfNeeded();
+  await expect(rowButton(rowOf(page, first), "answer:A")).toBeVisible({ timeout: ROW_WAIT_MS });
   await rowButton(rowOf(page, first), "answer:A").scrollIntoViewIfNeeded();
   await rowOf(page, second).scrollIntoViewIfNeeded();
-  await expect(rowButton(rowOf(page, second), "answer:A")).toBeVisible({ timeout: ROW_WAIT_MS });
   await rowButton(rowOf(page, second), "answer:A").scrollIntoViewIfNeeded();
   await expect(rowButton(rowOf(page, first), "answer:A"), "the first poll's answer, on his screen").toBeInViewport();
   await expect(rowButton(rowOf(page, second), "answer:A"), "the second poll's answer, on his screen").toBeInViewport();
