@@ -52,8 +52,8 @@ import { expect, LIVE_WAIT_MS, NOT_FOUND_LINE, paced, pairIn, takeLines, test, U
 import { CONFLICT_LINE, digestOf, objectOf, underTheTitle } from "./support/digest";
 import { readEnv } from "./support/env";
 import {
-  answerDialogInThePane, answerMenuInThePane, declare, fleet, MENU_OPEN, openForm, paneHolds, paneKeys, paneText, scan, STEWARD_QUESTION, STRICT, STRICT_TAKEN,
-  typedIn, typedOnce,
+  answerDialogInThePane, answerMenuInThePane, declare, fleet, later, MENU_OPEN, openForm, paneHolds, paneKeys, paneText, scan, STEWARD_QUESTION, STRICT,
+  STRICT_TAKEN, typedIn, typedOnce,
 } from "./support/fleet";
 import { SESSION_ID, TOO_MANY_LINE } from "./support/fleetPage";
 import { OUTCOME_MS } from "../src/core/item/strip";
@@ -727,6 +727,9 @@ test("aSwipeAnswersARoutineRowAndOnlyThat", async ({ page, profile }, info) => {
   await lift();
   await expect(menu).toBeVisible();
   expect(seen.bodies("POST", "/answer")).toHaveLength(1);
+  // The session goes on without an answer, so that its question stands beside no menu of the cases after this one.
+  later("dev-menu", "Never mind.", { unposted: true });
+  scan();
 });
 
 // J82: a question is answered by a tap from the list. Its row shows its options as buttons under their own words,
