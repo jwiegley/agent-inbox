@@ -28,7 +28,7 @@ replies are offered only where the cleaning changes none of them (`suggested`), 
 from agent_inbox.readers.catalog import Session
 from agent_inbox.shape.piask import SEND, no_terminal, served, shape_native
 from agent_inbox.shape.risk import assess
-from agent_inbox.suggested import REPLY_CALL, Suggested, lets_go_on
+from agent_inbox.suggested import REPLY_CALL, Suggested, holds_code, lets_go_on
 
 RULE = "suggested-reply"  # C1.2's rule of the risk that stands on this item's own floor
 ONE = "Send the reply that the agent asks for?"
@@ -55,7 +55,8 @@ def only_reply(item: dict) -> str | None:
     """The key of the one reply that `item` offers, where it offers exactly one, enabled, and Stay blocked after it,
     and that reply approves or only tells the agent to go on (`suggested.lets_go_on`; John's J267). The option that
     Auto-approve takes (`executors.ownsubmit.approve_only`; J265: "Auto-approve sends a suggested reply ONLY when the
-    message offers exactly ONE"). None for an item of two replies or three, which is his choice, for any other
+    message offers exactly ONE"). None for an item of two replies or three, which is his choice, for one with
+    a code that may be pi-warden's, whose held call only he releases (`suggested.holds_code`; CC-274), for any other
     reply, and for an item out of that form."""
     options = item["options"] or []
     if len(options) != 2 or [one["key"] for one in options] != ["1", "2"]:
@@ -65,7 +66,7 @@ def only_reply(item: dict) -> str | None:
             and len(reply["label"]) > len(SEND) and stay["label"] == STAY):
         return None
     text = reply["label"][len(SEND):].strip()
-    return reply["key"] if lets_go_on(text) else None
+    return reply["key"] if lets_go_on(text) and not holds_code(text) else None
 
 
 def stays(item: dict, choice: object) -> bool:

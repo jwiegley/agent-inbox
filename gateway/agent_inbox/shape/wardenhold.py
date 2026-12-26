@@ -43,7 +43,7 @@ import re
 
 from agent_inbox import suggested
 from agent_inbox.readers.catalog import Session
-from agent_inbox.readers.wardenheld import HOLD_CALL, HeldCall, WardenHeld
+from agent_inbox.readers.wardenheld import DECLINED, HOLD_CALL, HeldCall, WardenHeld
 from agent_inbox.shape.piask import no_terminal, served, shape_native
 
 WARDEN_RULE = "warden-hold"  # C1.2's rule of the risk that stands on this item's own floor
@@ -97,7 +97,7 @@ def approve_text(asked: WardenHeld) -> str:
 
 def decline_text(asked: WardenHeld) -> str:
     """The one message that Decline sends."""
-    return "No. Leave that call unrun." if len(asked.calls) == 1 else "No. Leave those calls unrun."
+    return DECLINED[len(asked.calls) != 1]
 
 
 def text_of(asked: WardenHeld, choice: int) -> str | None:

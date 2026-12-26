@@ -6,22 +6,26 @@ at a turn's end: an assistant's message that ended by itself (`stopReason` `stop
 message, pi-goal-x's `update_goal`, that left the goal paused or blocked. It is one of two:
 
 - **A call that pi-warden held** (`readers.wardenheld`), where the agent's last step held one, or where the agent's
-  closing words, or the reason that it gave the goal, name the codes of tickets that stand: one phrase `confirm C1 C2`
-  with every ticket of the last step in it and none that does not stand. A ticket stands from its hold until its call
-  has run, for at most TICKET_PROMPTS messages of the user's, since pi-warden lets one go as the fourth comes (its
+  closing words, or the reason that it gave the goal, name the codes of tickets that stand: one phrase `confirm C1 C2`,
+  or a reply that they ask for with the codes in it, whatever its verb, with every ticket of the last step and none that
+  does not stand; not a phrase that is only offered or denied. Nor is a ticket named whose code his newest message
+  holds, or that the gateway's Decline refused, till its call is held again. A ticket stands from its hold until its
+  call has run, for at most TICKET_PROMPTS messages of the user's, since pi-warden lets one go as the fourth comes (its
   `taint.js`): so John's own is at most the third. The last step is the newest calls but those of BOOKKEEPING.
 - **The replies that the agent told the user to send** (`agent_inbox.suggested`), read of the message's text, then of
   the call's own `suggested_action` and then of its `reason`. Not `confirm C` where the lines show that ticket used or
   expired. They are the request in a hold's place where the agent told several, one of them with the hold's own codes,
-  each a button then, or where that one has a code besides of which the lines show no hold.
+  each a button then, or where that one has a code besides of which the lines show no hold. Replies with no code that
+  come while a ticket's hold stands do not release it: they have its `confirm C` beside them, as one more button.
 
 **It stands** until the user's next message, a box of `ask_user` that he answered, a newer request, the goal complete
-or, for a hold, every call of it run; and one without a ticket, until the agent has made more than GOES_ON calls since:
-the work goes on without the reply. A request for `/goal-resume` alone, which writes no message, ends as the goal goes
-on. What begins a turn by itself, a checkpoint of the goal's, a mail, a background
+or, for a hold, every call of it run, whatever else the agent does meanwhile. An answer in a box releases no ticket, and
+ends its hold only where it refuses (_REFUSES). A request for `/goal-resume` alone, which writes no message, ends as the
+goal goes on. What begins a turn by itself, a checkpoint of the goal's, a mail, a background
 command's end, writes a `custom_message`, and a turn that it began is no answer: about half of the requests of a week
 had one after them before John wrote. A hold that such a turn asks about again, the same codes, or with no step since,
-is the one that stands, with its own id and its own words; replies told again are a newer request.
+is the one that stands, with its own id and its own words; and so are the same replies told again, but for
+`/goal-resume` alone, which each stop of the goal asks for anew.
 """
 import dataclasses
 import json
@@ -29,24 +33,32 @@ import re
 
 from agent_inbox import suggested
 from agent_inbox.clock import zoned_seconds
-from agent_inbox.readers.wardenheld import CALLS_MOST, HOLD_CALL, HeldCall, WardenHeld, held_calls
+from agent_inbox.readers.wardenheld import CALLS_MOST, DECLINED, HOLD_CALL, HeldCall, WardenHeld, held_calls
 from agent_inbox.readers.wardenheld import _calls as calls_of
 from agent_inbox.readers.wardenheld import _text as text_of
 
-GOES_ON = 10  # the agent's calls after which a request without a ticket is over
 TICKET_PROMPTS = 2  # the messages of the user's since a hold with which its ticket is still offered
 GOAL_END = "update_goal"  # pi-goal-x's call that ends the turn where it leaves the goal paused or blocked
 ASK = "ask_user"
 BOOKKEEPING = (GOAL_END, "get_goal", ASK)  # the calls that are no step of the work
-_PHRASE = re.compile(r"\bconfirm((?:[\s,`*\"'\u201c\u201d]+(?:and[\s`*]+)?[0-9a-f]{6}\b)+)", re.IGNORECASE)
+_PHRASE = re.compile(r"\b(?:confirm|approve|commit)((?:[\s,`*\"'\u201c\u201d]+(?:and[\s`*]+)?[0-9a-f]{6}\b)+)",
+                     re.IGNORECASE)
 _CODE = re.compile(r"\b[0-9a-f]{6}\b")
+# What an answer in a box begins with where he does not want the held call: it is then his word to that too
+_REFUSES = re.compile(r"(?:User answered:)?\s*(?:no\b|not\b|don['\u2019]t|do not|cancel|stop|drop|skip|abandon|leave|"
+                      r"decline|pause|hold|wait)\b", re.IGNORECASE)
+# How a goal's own words say what he is to do: `John sends in chat: "..."`
+_HE = re.compile(r"\b(?:John|the[ \t]+(?:user|operator))[ \t]+(?:either[ \t]+)?(?:types?|sends?|repl(?:y|ies))\b",
+                 re.IGNORECASE)
 
 Request = WardenHeld | suggested.Suggested
 
 
 def confirmed(said: str) -> list[tuple[str, ...]]:
-    """The codes of each phrase `confirm C1 C2 ...` of the text `said`, in its order."""
-    return [tuple(dict.fromkeys(_CODE.findall(found[1].lower()))) for found in _PHRASE.finditer(said)]
+    """The codes of each phrase `confirm C1 C2 ...` of the text `said`, or `approve` or `commit` with them, in its
+    order, but one that its sentence only offers or denies (`suggested.asked_at`)."""
+    return [tuple(dict.fromkeys(_CODE.findall(found[1].lower()))) for found in _PHRASE.finditer(said)
+            if suggested.asked_at(said, found.start())]
 
 
 def stopped_goal(message: dict) -> bool:
@@ -86,11 +98,12 @@ class Requests:
     def reset(self) -> None:
         self.request: Request | None = None
         self.newest = False
-        self._since = 0  # the agent's calls since the request, those of BOOKKEEPING apart
+        self._left: set[str] = set()  # the keys of the request's held calls that have not run
         self._asking: tuple[dict, dict] | None = None  # the newest assistant's message that used tools, and its entry
         self._step: list[HeldCall] = []  # what pi-warden held of the last step
-        # By code: the call, its key, and how many messages of the user's have come since
-        self._tickets: dict[str, tuple[HeldCall, str, int]] = {}
+        # By code: the call, and how many messages of the user's have come since
+        self._tickets: dict[str, tuple[HeldCall, int]] = {}
+        self._answered: set[str] = set()  # the codes that his newest message holds or declines, till held again
         self._codes: set[str] = set()  # every code that the lines gave
         self._said = ""  # the user's newest message
 
@@ -100,14 +113,13 @@ class Requests:
         if role == "user":
             self.request, self.newest, self._asking, self._step = None, False, None, []
             self._said = text_of(message.get("content"))
-            self._tickets = {code: (call, key, prompts + 1) for code, (call, key, prompts) in self._tickets.items()}
+            self._answered = set(self._tickets) if self._said.strip() in DECLINED \
+                else set(_CODE.findall(self._said.lower()))
+            self._tickets = {code: (call, prompts + 1) for code, (call, prompts) in self._tickets.items()}
         elif role == "assistant" and message.get("stopReason") == "toolUse":
             self._asking = (entry, message)
-            work = sum(call.get("name") not in BOOKKEEPING for call in calls_of(message).values())
-            if work:
-                self._step, self._since = [], self._since + work
-                if self._since > GOES_ON and not _codes_of(self.request):
-                    self.request, self.newest = None, False
+            if any(call.get("name") not in BOOKKEEPING for call in calls_of(message).values()):
+                self._step = []
         elif role == "assistant":
             self._asking = None
             if message.get("stopReason") == "stop":
@@ -120,7 +132,12 @@ class Requests:
         call = None if asking is None else calls_of(asking[1]).get(message.get("toolCallId"))
         details = message.get("details") if isinstance(message.get("details"), dict) else {}
         if message.get("toolName") == ASK and details.get("cancelled") is False:
-            self.request, self.newest, self._step = None, False, []  # he answered a box: that was his word
+            # He answered a box: that was his word, but no answer in one releases a ticket, unless it refuses
+            said = text_of(message.get("content"))
+            refuses = _REFUSES.match(said) is not None or suggested.TELLS in said  # (or its words are on their way)
+            self._step = [] if refuses else [one for one in self._step if one.ticket is not None]
+            if refuses or not _codes_of(self.request) & self._offered():
+                self.request, self.newest = None, False
         elif _goal_status(message) == "complete":
             self.request, self.newest = None, False
         elif stopped_goal(message) and call is not None and len(calls_of(asking[1])) == 1:
@@ -140,25 +157,29 @@ class Requests:
         nested = nested.get("calls") if isinstance(nested, dict) else None
         made = {one.get("id"): one for one in nested if isinstance(one, dict)} if isinstance(nested, list) else {}
         made[call["id"]] = call
+        held_now = []
         for one in held:
             source = made.get(one.call_id, {})
-            stands = None if one.ticket is None else self._tickets.get(one.ticket)
+            one = dataclasses.replace(one, key=_key(source.get("name"), source.get("arguments")))
             if one.ticket is not None:
+                stands = self._tickets.get(one.ticket)
                 self._codes.add(one.ticket)
+                self._answered.discard(one.ticket)
                 if re.search(rf"\b{one.ticket}\b", self._said, re.IGNORECASE):
                     one = dataclasses.replace(one, again=True)
                 # Held again, a ticket that stands is not renewed
-                prompts = stands[2] if stands is not None and stands[2] <= TICKET_PROMPTS + 1 else 0
-                self._tickets[one.ticket] = (one, _key(source.get("name"), source.get("arguments")), prompts)
+                prompts = stands[1] if stands is not None and stands[1] <= TICKET_PROMPTS + 1 else 0
+                self._tickets[one.ticket] = (one, prompts)
+            held_now.append(one)
             if len(self._step) < CALLS_MOST and all(one.call_id != other.call_id for other in self._step):
                 self._step.append(one)
         ran = {_key(one.get("name"), one.get("arguments")) for call_id, one in made.items()
                if call_id not in {one.call_id for one in held}}
-        for code in [code for code, (_, key, _) in self._tickets.items() if key in ran]:
-            del self._tickets[code]
-        codes = _codes_of(self.request)
-        if codes and not codes & self._tickets.keys():
-            self.request, self.newest = None, False  # each of its calls has run
+        self._tickets = {code: kept for code, kept in self._tickets.items() if kept[0].key not in ran}
+        if isinstance(self.request, WardenHeld):
+            self._left = self._left - ran | {one.key for one in self.request.calls} & {one.key for one in held_now}
+            if not self._left:
+                self.request, self.newest = None, False  # each of its calls has run
 
     def _ended(self, entry: dict, said: str, texts: list[str], both: str = "") -> None:
         """A turn ended with the entry `entry`: what it asks for, `texts` being what is read for it, the agent's own
@@ -166,32 +187,52 @@ class Requests:
         is shown with."""
         at = entry.get("timestamp")
         at = zoned_seconds(at) if isinstance(at, str) else None
-        calls = self._named(texts)
         found: Request | None = self._told(entry, at, texts, both)
-        if calls and not (found is not None and self._tells_more(found, {call.ticket for call in calls} - {None})):
+        calls = self._named(texts, found)
+        codes = {call.ticket for call in calls} - {None}
+        if calls and not (found is not None and self._tells_more(found, codes)):
             found = WardenHeld(HOLD_CALL + calls[0].call_id, at, tuple(calls), said)
-        if found is None:
-            self.newest = False
-            return
-        self.newest, self._since = True, 0
-        if not self._again(found):
+        elif found is not None:
+            found = self._beside_the_ticket(found)
+        self.newest = found is not None
+        if found is not None and not self._again(found):
             self.request = found
+            self._left = {call.key for call in found.calls} if isinstance(found, WardenHeld) else set()
 
     def _told(self, entry: dict, at: float | None, texts: list[str], both: str) -> suggested.Suggested | None:
         """The replies that the first of `texts` which tells any tells the user to send (`_ended`)."""
         for place, text in enumerate(texts):
-            found = suggested.suggestion(entry.get("id"), at, text, "pi")
-            if found is None or any(set(codes) & (self._codes - self._offered())
-                                    for reply in found.replies for codes in confirmed(reply)):
-                continue  # (a ticket that was used, or that a fourth message ends)
+            found = suggested.suggestion(entry.get("id"), at, _HE.sub("please reply", text) if place else text, "pi")
+            if found is None or any(self._codes_in(reply) & (self._codes - self._offered()) for reply in found.replies):
+                continue  # (a ticket that was used, or answered, or that a fourth message ends)
             return dataclasses.replace(found, said=both) if place else found
         return None
+
+    def _codes_in(self, reply: str) -> set[str]:
+        """The codes of `reply`: those of its phrase, and any of a ticket that the lines gave, which release its call
+        wherever they stand in a message."""
+        return {code for one in confirmed(reply) for code in one} | (set(_CODE.findall(reply.lower())) & self._codes)
 
     def _tells_more(self, found: suggested.Suggested, codes: set[str]) -> bool:
         """Whether the replies `found` have the codes `codes` of a hold and more: another reply, or a code of which the
         lines show no hold."""
-        named = [set(one) for reply in found.replies for one in confirmed(reply) if codes <= set(one)]
+        named = [one for one in map(self._codes_in, found.replies) if codes <= one]
         return bool(codes) and any(len(found.replies) > 1 or one - self._codes for one in named)
+
+    def _beside_the_ticket(self, found: suggested.Suggested) -> Request:
+        """`found`, replies that name no code: while the hold of a ticket stands, which they cannot release, with its
+        `confirm` as one more button, or that hold itself where all that they ask for is the goal's going on."""
+        stood = self.request
+        held = [call.ticket for call in stood.calls if call.ticket in self._offered()] \
+            if isinstance(stood, WardenHeld) else []
+        if isinstance(stood, suggested.Suggested):  # one that took such a hold's place
+            held = [code for reply in stood.replies for code in sorted(self._codes_in(reply) & self._offered())]
+        if not held or any(map(self._codes_in, found.replies)):
+            return found
+        if found.replies == (suggested.RESUME,):
+            return stood
+        more = " ".join(["confirm", *dict.fromkeys(held)])
+        return dataclasses.replace(found, replies=(*found.replies[:suggested.REPLIES_MOST - 1], more))
 
     def goes_on(self) -> None:
         """Take pi-goal-x's continuation event of an active goal: what alone was asked for, `/goal-resume`, is done."""
@@ -199,13 +240,20 @@ class Requests:
             self.request, self.newest = None, False
 
     def _again(self, found: Request) -> bool:
-        """Whether `found` is the request that stands, made again: a hold of the same codes, or of ones that the replies
-        which took its place have; then that one stays, but for a hold whose agent had said nothing with it, or told no
-        reply that `found` tells."""
+        """Whether `found` is the request that stands, made again: the same replies, or the one that the agent's words
+        with the hold told already, but for `/goal-resume` alone, which each stop of the goal asks for anew; a hold of
+        the same codes, or of ones that the replies which took its place have. Then that one stays, but for a hold whose
+        agent had said nothing with it, or told no reply that `found` tells."""
         stood = self.request
-        if isinstance(stood, suggested.Suggested) and isinstance(found, WardenHeld):
+        if found is stood:
+            return True
+        if isinstance(found, suggested.Suggested):
+            told = stood.replies if isinstance(stood, suggested.Suggested) else \
+                suggested.replies(stood.said) if isinstance(stood, WardenHeld) and not _codes_of(stood) else None
+            return found.replies == told != (suggested.RESUME,)
+        if isinstance(stood, suggested.Suggested):
             return self._tells_more(stood, _codes_of(found))
-        if not (isinstance(stood, WardenHeld) and isinstance(found, WardenHeld)):
+        if stood is None:
             return False
         codes = _codes_of(found)
         if codes != _codes_of(stood) or (not codes and found.call_id != stood.call_id):
@@ -217,14 +265,16 @@ class Requests:
 
     def _offered(self) -> set[str]:
         """The codes of the tickets that John's next message may still use."""
-        return {code for code, (_, _, prompts) in self._tickets.items() if prompts <= TICKET_PROMPTS}
+        return {code for code, (_, prompts) in self._tickets.items() if prompts <= TICKET_PROMPTS} - self._answered
 
-    def _named(self, texts: list[str]) -> list[HeldCall]:
+    def _named(self, texts: list[str], told: suggested.Suggested | None) -> list[HeldCall]:
         """The held calls that a turn's end asks about: those of its last step, and, where one phrase of its `texts`
-        names codes that all stand, those of the last step among them, these codes' calls."""
+        or one reply `told` of them names codes that all stand, those of the last step among them, these codes'
+        calls."""
         own = {call.ticket for call in self._step if call.ticket is not None}
-        named = {frozenset(codes) for text in texts for codes in confirmed(text)
-                 if own <= set(codes) <= self._offered() | own}
+        phrases = [set(codes) for text in texts for codes in confirmed(text)]
+        phrases += [] if told is None else map(self._codes_in, told.replies)
+        named = {frozenset(codes) for codes in phrases if codes and own <= codes <= self._offered() | own}
         if len(named) != 1:
             return self._step
         return [*self._step, *(self._tickets[code][0] for code in self._tickets if code in next(iter(named)) - own)]

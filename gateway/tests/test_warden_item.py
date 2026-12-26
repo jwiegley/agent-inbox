@@ -275,7 +275,9 @@ def typed(text, at):
 
 
 GOES_ON = goes_on(at="2099-01-01T00:00:00.000Z")
-ELSE = [one for n in range(11) for one in (calls(call(f"g{n}", command="ls")), ran(f"g{n}"))]  # it went another way
+MADE = next(one["arguments"] for entry in HELD for one in (entry.get("message") or {}).get("content") or ()
+            if isinstance(one, dict) and one.get("id") == CALL)
+ELSE = [calls(call("g1", **MADE)), ran("g1")]                        # the held call ran with no word of his
 
 
 @pytest.mark.parametrize("after, whole, code", [

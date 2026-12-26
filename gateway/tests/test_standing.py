@@ -6,8 +6,8 @@ import dataclasses
 import pytest
 
 from agent_inbox import suggested
-from agent_inbox.readers.standing import GOES_ON, confirmed
-from agent_inbox.readers.wardenheld import HOLD_CALL
+from agent_inbox.readers.standing import confirmed
+from agent_inbox.readers.wardenheld import HOLD_CALL, WardenHeld
 from agent_inbox.shape.wardenhold import approve_text
 from tests.test_pinative import ask as ask_user
 from tests.test_pinative import assistant, entry, header, user
@@ -43,10 +43,11 @@ def goal(text="", status="paused", *, call_id="g1", error=False, **arguments):
                    "details": {"goal": {"id": "goal1", "status": status}}}))
 
 
-def boxed(cancelled):
-    """A box of `ask_user` that he answered, or cancelled."""
+def boxed(cancelled, answer="x"):
+    """A box of `ask_user` that he answered with `answer`, or cancelled."""
     return [assistant(ask_user()), entry({"role": "toolResult", "toolCallId": "call_1", "toolName": "ask_user",
-                                          "isError": False, "content": [{"type": "text", "text": "User answered: x"}],
+                                          "isError": False,
+                                          "content": [{"type": "text", "text": f"User answered: {answer}"}],
                                           "details": {"cancelled": cancelled}})]
 
 
@@ -87,10 +88,19 @@ def test_a_checkpoint_and_a_call_with_no_text_leave_the_request_as_it_was():
     assert reading.asked == read(*asked).asked and not reading.stood
 
 
-def test_a_request_without_a_ticket_ends_with_the_eleventh_call_and_one_with_a_ticket_does_not():
-    for asked, stands in (([says(ASK)], False), ([calls(call()), held(), says()], False), ([*push(1, A), says()], True)):
-        assert read(*asked, *worked(GOES_ON), says("Done so far.")).state == "pending"
-        assert (read(*asked, *worked(GOES_ON + 1), says("Done so far.")).state == "pending") is stands
+@pytest.mark.parametrize("asked", [[says(ASK)], [calls(call()), held(), says()], [*push(1, A), says()]])
+def test_the_agents_other_work_ends_no_request(asked):
+    """A record of 2026-12-26: `still awaits typed approval`, after more than ten calls of other work."""
+    assert read(*asked, *worked(40), says("The rest is done.")).asked == read(*asked).asked
+
+
+def test_a_held_call_that_ran_ends_its_hold_and_one_of_two_does_not():
+    two = [calls(call("c1", command="rm a"), call("c2", command="rm b")), held("c1"), held("c2"), says()]
+    first, second = ([calls(call(f"d{one}", command=f"rm {one}")), ran(f"d{one}")] for one in "ab")
+    assert read(*two, by_itself(), *first, says("One went.")).asked == read(*two).asked
+    assert read(*two, by_itself(), *first, *second, says("Both went.")).state == "none"
+    again = [calls(call("e", command="rm a")), held("e")]
+    assert read(*two, by_itself(), *first, *again, *second, says("Held again.")).state == "pending"
 
 
 def test_the_goals_own_calls_and_a_box_are_no_work_of_the_agents():
@@ -101,10 +111,21 @@ def test_the_goals_own_calls_and_a_box_are_no_work_of_the_agents():
 @pytest.mark.parametrize("asked", [[says(ASK)], [*push(1, A), says()]])
 def test_his_own_word_ends_it(asked):
     assert read(*asked, user("Not now."), says("Understood.")).state == "none"
-    assert read(*asked, *boxed(False), says("Understood.")).state == "none"  # his answer in a box
+    assert read(*asked, *boxed(False, "No, leave it."), says("Understood.")).state == "none"  # his answer in a box
     assert read(*asked, *boxed(True), says("The box was cancelled.")).asked == read(*asked).asked
     standing = read(*asked, assistant(ask_user()))
     assert (standing.asked.call_id, standing.standing) == ("call_1", read(*asked).asked)  # the box goes first
+
+
+def test_an_answer_in_a_box_ends_every_request_but_a_ticket_which_none_releases():
+    for asked, stands in (([says(ASK)], False), ([calls(call()), held(), says()], False),
+                          ([*push(1, A), says()], True)):
+        assert (read(*asked, *boxed(False, "Type it in the chat"), says("Waiting.")).state == "pending") is stands
+    # asked in the hold's own turn, before that turn's end
+    reading = read(*push(1, A), *boxed(False, "I'll type it in the chat"), says("Waiting for it."))
+    assert offers(reading) == [f"confirm {A}"]
+    assert read(*push(1, A), *boxed(False, "Cancel the push"), says("Left unrun.")).state == "none"
+    assert read(*push(1, A), *boxed(False, suggested.TELLS), says("Waiting.")).state == "none"  # words are on their way
 
 
 def test_a_completed_goal_ends_it_and_a_refused_update_does_not():
@@ -115,6 +136,17 @@ def test_a_completed_goal_ends_it_and_a_refused_update_does_not():
 def test_a_newer_request_takes_its_place():
     reading = read(says(ASK), by_itself(), says("Please reply `approve the other push`."))
     assert offers(reading) == ["approve the other push"] and not reading.stood
+
+
+def test_the_same_replies_told_again_are_the_same_request_but_for_the_goals_resume():
+    """Else each mail's turn would close the poll, bring another and undo his Stay blocked."""
+    first, again = {**says(ASK), "id": "a0000001"}, {**says(f"Still waiting. {ASK}"), "id": "a0000002"}
+    told = read(first, by_itself(), again)
+    assert told.asked == read(first).asked and not told.stood
+    hold = [calls(call()), held(), says(ASK)]  # a hold of no ticket, whose Approve is those words
+    assert read(*hold, by_itself(), again).asked == read(*hold).asked
+    resume = {**says("Please reply `/goal-resume`."), "id": "a0000003"}
+    assert read(resume, by_itself(), {**resume, "id": "a0000004"}).asked.call_id.endswith("4")
 
 
 def test_a_turn_that_ended_in_an_error_is_not_over_and_one_that_he_broke_off_is():
@@ -175,6 +207,45 @@ def test_a_ticket_that_stands_is_not_renewed_by_its_calls_being_held_again():
     assert offers(read(*anew)) == [f"confirm {B} {A}"]  # it had gone, and holds anew
 
 
+@pytest.mark.parametrize("verb", ["approve", "commit", "I approve the made-up push,"])
+def test_a_reply_with_a_tickets_code_names_the_ticket_whatever_its_verb(verb):
+    asks = says(f"Please reply `{verb} {A}`.")
+    for work in (worked(1), [says(), by_itself()]):
+        reading = read(*push(1, A), *work, asks)
+        assert isinstance(reading.asked, WardenHeld) and offers(reading) == [f"confirm {A}"]
+    used = [*push(1, A), says(), user(f"confirm {A}"), calls(call("c2", command=f"git push r{A}")), ran("c2")]
+    assert read(*used, asks).state == "none"
+
+
+def test_a_reply_without_the_code_stands_beside_the_tickets_and_never_alone():
+    """pi-warden's `tryConsumeRuling`: no other approval releases the call."""
+    asked = [*push(1, A), says(f"Reply confirm {A}."), by_itself(), *worked(1)]
+    asks = says(ASK)
+    both = read(*asked, asks)
+    assert offers(both) == [WORDS, f"confirm {A}"]
+    assert offers(read(*asked, asks, by_itself(), says("Reply `approve the other push`."))) == [
+        "approve the other push", f"confirm {A}"]
+    assert read(*asked, asks, by_itself(), says(ASK)).asked == both.asked
+    assert offers(read(*asked, says("Then send `/goal-resume`."))) == [f"confirm {A}"]
+
+
+@pytest.mark.parametrize("his, said", [
+    ("No. Leave that call unrun.", f"Understood, it stays held. If you change your mind, reply `confirm {A}`."),
+    ("No. Leave that call unrun.", f"Left unrun. It still needs `confirm {A}` to go."),
+    (f"confirm {A}", f"Received `confirm {A}`. The push runs once the goal resumes."),
+    ("What is it?", f"I will not wait for confirm {A} any longer."),
+    ("What is it?", f"A push. If you want it, reply confirm {A}.")])
+def test_a_ticket_that_he_declined_or_used_or_that_is_only_told_of_is_not_offered_again(his, said):
+    assert read(*push(1, A), says(), user(his), says(said)).state == "none"
+
+
+def test_a_ticket_that_he_asked_about_or_whose_call_was_held_again_is_offered():
+    asks = says(f"It pushes one commit. Waiting for `confirm {A}`.")
+    assert offers(read(*push(1, A), says(), user("What is it?"), asks)) == [f"confirm {A}"]
+    again = [user(f"confirm {A}"), *push(2, A), *worked(1), asks]
+    assert offers(read(*push(1, A), says(), *again)) == [f"confirm {A}"]
+
+
 def test_a_call_that_ran_inside_another_ends_its_ticket():
     made = ("bash", {"command": "git push"}, release(A))
     done = ("bash", {"command": "git push"}, None)
@@ -213,6 +284,10 @@ def test_the_goals_own_words_are_read_where_the_message_beside_them_tells_no_rep
     reading = read(*goal(suggested_action=told, reason="The push waits."))
     assert offers(reading) == [WORDS] and reading.asked.said == f"{told}\n\nThe push waits."
     assert offers(read(*goal("Paused.", reason=told))) == [WORDS]
+    for action in ('John either types a chat reply such as "approve the made-up push", or stops it.',
+                   'John sends in chat: "approve the made-up push"'):
+        assert offers(read(*goal(suggested_action=action))) == [WORDS]
+        assert read(says(action)).state == "none"  # in a message it may tell what he did
     own = read(*goal("Please reply `approve this one`.", suggested_action=told))
     assert offers(own) == ["approve this one"] and own.asked.said == "Please reply `approve this one`."
     for nothing in (goal(), goal("Paused.", suggested_action="", reason=" "), goal(reason=7),

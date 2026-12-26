@@ -43,7 +43,7 @@ the reader looks at the session's pane for the dialog whole and for which of the
 `executors.wardenbox`). `WardenAsked` is the call that such a dialog asks about.
 """
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from agent_inbox.clock import zoned_seconds
 
@@ -54,6 +54,7 @@ TICKET = re.compile(r'Release: reply \\?"confirm ([0-9a-f]{6})\\?" to allow this
 AFTER = ". Do not retry it unchanged"  # the fixed words that follow the reasons (pi-warden's `steerReason`)
 HOLD_CALL = "pi-warden-hold:"  # the head of a hold's own id, before the id of its first held call
 CONFIRM_CALL = "pi-warden-confirm:"  # the head of the id of a call that a dialog asks about, before the call's own id
+DECLINED = ("No. Leave that call unrun.", "No. Leave those calls unrun.")  # what Decline sends: one call, several
 SEND_OP = "warden"  # the op of the direct route's send that carries the answer to a hold (`executors.wardensteer`)
 # The tools whose input carries a command, and where (pi-warden's `commandOf`): the others are said by their path,
 # where they name one.
@@ -69,7 +70,8 @@ class HeldCall:
     """One call that pi-warden held: its id, its tool, as pi-warden names it, the command that it would run or the path
     that it would write, each as the call's own arguments give it and None where they give none, pi-warden's reasons,
     as its result's text says them, and the code that alone releases it, None where any approval does; and `again`,
-    whether the user's newest message held that code already: it had expired, or did not count."""
+    whether the user's newest message held that code already: it had expired, or did not count. `key` is what the same
+    call made again is known by (`readers.standing`)."""
     call_id: str
     tool: str
     command: str | None
@@ -77,6 +79,7 @@ class HeldCall:
     reasons: str
     ticket: str | None = None
     again: bool = False
+    key: str = field(default="", compare=False)
 
 
 @dataclass(frozen=True)

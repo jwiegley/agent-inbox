@@ -959,6 +959,9 @@ def test_a_reply_of_auto_approves_that_never_went_is_not_its_last(tmp_path):
     assert not again(ctx, deck) and held.sends(ctx)[-1]["state"] == "refused"
     deck.fail.clear()
     ctx.clock.advance(60)
+    assert not again(ctx, deck) and deck.sent == []  # told again, it is the same request, which has had its one try
+    deck.entries += [held.typed("Go on, please."), said_pi("Working.")]
+    ctx.clock.advance(60)
     assert again(ctx, deck) and deck.sent == [VENDOR_REPLY]
 
 
