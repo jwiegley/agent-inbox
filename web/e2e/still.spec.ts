@@ -530,10 +530,12 @@ async function tappedUnderARowHeraTook(page: Page): Promise<Tapped> {
   await longStream(page, 12);
   await atTheListWithoutTheMenu(page);
   const menu = await menuComes(page);
-  const first = await pollComes(page, "dev-prose", "Is this the poll he answers by his tap, under the row hera takes?");
-  const second = await pollComes(page, "dev-positron", "Is this the poll that stands under his finger then?");
+  // The poll he answers is asked by a session with no chat: hera types his answer into its session, and a chat of that
+  // session's would leave the list then, after which the page takes no tap for a moment (LIST_SETTLE_MS).
+  const first = await pollComes(page, "dev-positron", "Is this the poll he answers by his tap, under the row hera takes?");
+  const second = await pollComes(page, "dev-prose", "Is this the poll that stands under his finger then?");
   await saidTwice(page, [menu, first, second]);
-  // Both polls on his screen, each with its answers: the second is a Positron item's, whose text the page reads once its row is there.
+  // Both polls on his screen, each with its answers: the first is a Positron item's, whose text the page reads once its row is there.
   await rowButton(rowOf(page, first), "answer:A").scrollIntoViewIfNeeded();
   await rowOf(page, second).scrollIntoViewIfNeeded();
   await expect(rowButton(rowOf(page, second), "answer:A")).toBeVisible({ timeout: ROW_WAIT_MS });

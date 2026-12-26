@@ -110,8 +110,8 @@ const QUEUED_LINE = "Queued; the session is working";
 const NOT_SENT_AT_A_MENU = "Not sent: a menu or a draft is open in the session";
 const SENT_NO_REPLY = "Sent; no reply matched yet";
 // hera's line under a message to a session that the fleet only lists: the stand-in for agent-deck has no pane to
-// type into and refuses the send, and hera holds the message with nothing sent.
-const HELD_UNSENT = "Held: nothing sent";
+// type into and refuses the send in words that do not say so, and hera holds the message as one that may have landed.
+const HELD_UNCERTAIN = "Held: input may have landed; check the session";
 // The browser's own line in the console for hera's 422, which a message that needs a confirmation is answered with.
 const UNPROCESSABLE_LINE = "Failed to load resource: the server responded with a status of 422 (Unprocessable Content)";
 
@@ -264,8 +264,8 @@ function openNotice(page: Page, reason: string): Promise<string> {
 
 // A message sent in dev-limited's chat, which is on screen, pushed over the notice `notice`, and the chat then left
 // out of the stream, so that the next test finds it so: the message's id. The fleet only lists the session, so
-// nothing is typed anywhere, the session never replies, and the message reads hera's line for one that it holds
-// unsent.
+// nothing is typed anywhere, the session never replies, and the message reads hera's line for a send whose outcome
+// agent-deck's stand-in leaves open.
 //
 // A chat that hera had made empty comes into the stream as its first message is sent (C3.4), and is then left by
 // Done for now. After a send the bottom offers Next until the composer changes (S7.2), so the composer is written
@@ -275,7 +275,7 @@ function openNotice(page: Page, reason: string): Promise<string> {
 // now must come.
 async function saidAndLeft(page: Page, seen: Watched, notice: string, made: boolean): Promise<string> {
   const id = await said(page, seen, EMPTY_TEXT);
-  await expect(message(page, id).getByTestId("delivery-line")).toHaveText(HELD_UNSENT, { timeout: RECORDED_WAIT_MS });
+  await expect(message(page, id).getByTestId("delivery-line")).toHaveText(HELD_UNCERTAIN, { timeout: RECORDED_WAIT_MS });
   const chat = page.getByTestId("chat"), composer = page.getByTestId("composer");
   await composer.fill("x");
   await expect(chat).toHaveAttribute("data-bottom", "send");

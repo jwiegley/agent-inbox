@@ -922,14 +922,14 @@ test("theRowsThatComeAndGoInHealthMoveNoButtonOfIt", async ({ page }) => {
   try {
     // A scanner that names no host: its section has neither row.
     await syncedAnew();
-    await expect.poll(scannerRows, { timeout: LIVE_WAIT_MS }).toEqual(["last_pass", "ok", "silent"]);
+    await expect.poll(scannerRows, { timeout: LIVE_WAIT_MS }).toEqual(["last_pass", "ok", "silent", "missed_menus"]);
     const bare = await standsAtRest(page, BUTTONS), bareTops = await tops();
     expect(Object.keys(bare.boxes), "Review router is one of Health's buttons, of " + JSON.stringify(bare.boxes)).toContain("review-open");
 
     // A host in each list: both rows come, every section under the scanner's stands lower by them, and no button moved.
     hosts = { hosts_ok: ["hera"], hosts_failed: ["dev-remote"] };
     await syncedAnew();
-    await expect.poll(scannerRows, { timeout: LIVE_WAIT_MS }).toEqual(["last_pass", "ok", "silent", "reached", "failed"]);
+    await expect.poll(scannerRows, { timeout: LIVE_WAIT_MS }).toEqual(["last_pass", "ok", "silent", "reached", "failed", "missed_menus"]);
     const full = await standsAtRest(page, BUTTONS), fullTops = await tops();
     expect((fullTops["router"] ?? Number.NaN) - (bareTops["router"] ?? Number.NaN), "how much lower the router copy's section stands under the two rows, from " + JSON.stringify(bareTops)).toBeGreaterThan(40);
     expect(movedSince(bare, full), "the buttons that moved as the scanner's rows came, from " + JSON.stringify(bare.boxes)).toEqual([]);
@@ -937,7 +937,7 @@ test("theRowsThatComeAndGoInHealthMoveNoButtonOfIt", async ({ page }) => {
     // Both lists empty again: the rows go, the sections are where they stood, and no button moved.
     hosts = { hosts_ok: [], hosts_failed: [] };
     await syncedAnew();
-    await expect.poll(scannerRows, { timeout: LIVE_WAIT_MS }).toEqual(["last_pass", "ok", "silent"]);
+    await expect.poll(scannerRows, { timeout: LIVE_WAIT_MS }).toEqual(["last_pass", "ok", "silent", "missed_menus"]);
     expect(movedSince(full, await standsAtRest(page, BUTTONS)), "the buttons that moved as the scanner's rows went, from " + JSON.stringify(full.boxes)).toEqual([]);
     expect(await tops(), "the sections, with the rows gone").toEqual(bareTops);
     // Every button of Health stands over every section: nothing of hera's snapshot is drawn above one.
