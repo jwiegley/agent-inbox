@@ -5,7 +5,7 @@ import pytest
 from agent_inbox.readers import routerstore
 from agent_inbox.readers.routerstore import (read_rows, read_row, winner_of, connect_ro, table_columns,
                                              RouterUnavailable, RouterRow)
-from agent_inbox.readers.discussions import read_discussions, find_turn, ACTIVE, Discussion, Turn
+from agent_inbox.readers.discussions import read_discussions, ACTIVE, Discussion, Turn
 from tests.helpers import make_router_db, router_row, make_discussion_db
 
 def test_rows_parse_and_filter(tmp_path):
@@ -50,7 +50,7 @@ def test_discussions_with_and_without_r2_columns(tmp_path):
     (disc,), (turn,) = read_discussions(old)
     assert disc.state == "active" and turn.wait is None and turn.hold is None
     new = make_discussion_db(tmp_path / "b.sqlite3", [d], [{**t, "wait": "queue-source", "wait_at": 1794089160.0}], r2=True)
-    assert find_turn(new, t["event"]).wait == "queue-source" and find_turn(new, "nope") is None
+    assert [turn.wait for turn in read_discussions(new)[1]] == ["queue-source"]
 
 # Beyond the brief's nine: the helper, the join, the causes, the retry's cadence, the path, the requests, the schema.
 
@@ -79,8 +79,7 @@ def test_a_row_reads_back_as_the_row_stored(tmp_path):
     assert read_rows(db, 1794089290.0) == [] and read_rows(db, 1794089290.0, ids=["cccccccccccc"]) == []
 
 def test_a_store_that_cannot_be_read_names_its_cause(tmp_path):
-    reads = (lambda p: read_rows(p, 0.0), lambda p: read_row(p, "2b3b5c56de32"), table_columns, read_discussions,
-             lambda p: find_turn(p, "1435990000000000000"))
+    reads = (lambda p: read_rows(p, 0.0), lambda p: read_row(p, "2b3b5c56de32"), table_columns, read_discussions)
     gone = tmp_path / "gone.sqlite3"
     junk, barred = tmp_path / "junk.sqlite3", tmp_path / "barred.sqlite3"
     for path in (junk, barred):
@@ -109,7 +108,7 @@ def test_a_row_the_router_never_writes_makes_the_store_unreadable(tmp_path, colu
 def test_a_store_without_the_tables_is_unreadable(tmp_path):
     empty = tmp_path / "empty.sqlite3"
     sqlite3.connect(empty).close()  # a database file that holds no table
-    for read in (lambda: read_rows(empty, 0.0), lambda: read_discussions(empty), lambda: find_turn(empty, "1")):
+    for read in (lambda: read_rows(empty, 0.0), lambda: read_discussions(empty)):
         with pytest.raises(RouterUnavailable) as e:
             read()
         assert e.value.cause == "unreadable"
@@ -166,12 +165,12 @@ def test_requests_join_once_and_a_part_migrated_store_reads(tmp_path):
                      Turn(event=second["event"], discussion=d["id"], body="Size least.", state="received",
                           created=1794089200.0, result=None, wait=None, wait_at=None, sent_at=None, hold=None,
                           request=None)]  # oldest first, each turn once
-    assert find_turn(db, second["event"]) == turns[1] and ACTIVE == ("new", "opening", "active")
+    assert ACTIVE == ("new", "opening", "active")
     with closing(sqlite3.connect(db)) as writer, writer:  # R2's migration seen half done: wait and sent_at only
         writer.execute("ALTER TABLE turns ADD COLUMN wait TEXT")
         writer.execute("ALTER TABLE turns ADD COLUMN sent_at REAL")
         writer.execute("UPDATE turns SET wait='queue-prior', sent_at=1794089300")
-    turn = find_turn(db, first["event"])
+    turn = read_discussions(db)[1][0]
     assert (turn.wait, turn.sent_at, turn.wait_at, turn.hold) == ("queue-prior", 1794089300.0, None, None)
 
 def test_table_columns_names_each_table_and_its_columns_in_order(tmp_path):

@@ -18,7 +18,7 @@ import pytest
 from agent_inbox.clock import ts
 from agent_inbox.engine import Engine
 from agent_inbox.executors.discussion import stored_message
-from agent_inbox.readers.discussions import find_turn, read_discussions
+from agent_inbox.readers.discussions import read_discussions
 from agent_inbox.sanitize import sanitize
 from agent_inbox.shape.chats import shape_discussion_chat
 from agent_inbox.store import get_item, get_messages
@@ -251,11 +251,12 @@ def test_a_column_that_the_line_adds_to_turns_changes_nothing_that_the_gateway_r
         shown=[("0123456789abcdef", "The index is rebuilt. Anything else?")])
     with closing(sqlite3.connect(path)) as db:
         assert "held_at" not in [name for _, name, *_ in db.execute("PRAGMA table_info(turns)")]
-    read, made, found = read_discussions(path), shaped(path), find_turn(path, app_event(1))
+    read, made = read_discussions(path), shaped(path)
     with closing(sqlite3.connect(path)) as db, db:
         db.execute("ALTER TABLE turns ADD COLUMN held_at REAL")
         db.execute("UPDATE turns SET held_at = created + 1 WHERE state = 'held'")
-    assert (read_discussions(path), shaped(path), find_turn(path, app_event(1))) == (read, made, found)
+    assert (read_discussions(path), shaped(path)) == (read, made)
+    found = next(turn for turn in read[1] if turn.event == app_event(1))
     assert (found.state, found.hold) == ("held", "uncertain") and not hasattr(found, "held_at")
 
 
