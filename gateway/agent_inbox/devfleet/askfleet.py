@@ -85,10 +85,7 @@ def ask(cfg: Config, *, options: bool = False, stands: str = "list") -> None:
                          "dev-fleet pi-ask --end")
     if not listed:
         shutil.rmtree(file.parent, ignore_errors=True)  # what an ended session left, where its end was cut short
-    for made in reversed([parent for parent in file.parents
-                          if parent != cfg.state_dir / "fleet" and (cfg.state_dir / "fleet") in parent.parents]):
-        made.mkdir(mode=0o700, exist_ok=True)
-        made.chmod(0o700)
+    fleet._private(cfg, file.parent)
     now = time.time()
     if not file.exists():
         fleet._write(file, json.dumps({"type": "session", "version": 3, "id": fleet._uuid(fixture, "thread"),

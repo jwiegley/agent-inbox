@@ -592,12 +592,13 @@ def test_the_fleet_s_first_rows_are_its_panes_with_their_transcripts_and_dev_pos
                                                            "dev-permission", "dev-positron"]
     assert [session.title for session in sessions if is_positron(session, "hera", ())] == ["dev-positron"]
     assert [session.conductor_name for session in sessions[:5]] == [None, None, "dev-steward", None, None]
-    assert all(Path(session.transcript_path).is_file() for session in sessions[:5])
+    # dev-permission is a Codex session: its row names its thread, and its rollout is found by that
+    assert [session.title for session in sessions[:5] if session.transcript_path is None] == ["dev-permission"]
+    assert all(Path(session.transcript_path).is_file() for session in sessions[:5] if session.transcript_path)
     assert len(sessions) == 20 and not any(session.transcript_path for session in sessions[5:])
 
 
-def test_the_menu_pane_is_the_director_s_fixture_and_its_transcript_asks_its_question_with_its_real_options(tmp_path):
-    assert panes.MENU == MENU
+def test_the_menu_s_transcript_ends_with_its_call_pending_and_the_gateways_own_reader_reads_it(tmp_path):
     cfg = dev(tmp_path); fleet.write_fleet(cfg)
     row = listed(tmp_path, "dev-menu")
     records = [json.loads(line) for line in Path(row["transcript_path"]).read_text().splitlines()]
@@ -605,13 +606,14 @@ def test_the_menu_pane_is_the_director_s_fixture_and_its_transcript_asks_its_que
     assert [record["type"] for record in records] == ["user", "assistant"]
     assert records[1]["parentUuid"] == records[0]["uuid"] and records[1]["message"]["stop_reason"] == "tool_use"
     (call,) = [block for block in records[1]["message"]["content"] if block["type"] == "tool_use"]
-    (asked,) = call["input"]["questions"]
-    snapshot = router_row()["snapshot"]  # what the router's parse gives for MENU
-    assert (call["name"], asked["question"]) == ("AskUserQuestion", snapshot["question"])
-    assert [option["label"] for option in asked["options"]] == [snapshot["options"]["1"], snapshot["options"]["2"]]
+    reading, _ = claudenative.read_local(row["transcript_path"], claudenative.roots_of(cfg), row["claude_session_id"])
+    assert reading.state == "pending" and reading.asked.call_id == call["id"]
+    (asked,) = reading.asked.questions
+    assert (asked.question, [label for label, _ in asked.options]) == (
+        panes.MENU_QUESTION, ["Strict (Recommended)", "Permissive"])
 
 
-@pytest.mark.parametrize("call", [fleet.write_fleet, fleet.up, fleet.down, fleet.register, fleet.status,
+@pytest.mark.parametrize("call", [fleet.write_fleet, fleet.up, fleet.down, fleet.status,
                                   fleet.questions, fleet.scan, fleet.tick, fleet.run,
                                   fleet.stalls, lambda cfg: fleet.seed_state(cfg, 1794090000.0),  # Task 12a's two
                                   lambda cfg: fleet.capture(cfg, "dev-menu"),
@@ -632,7 +634,7 @@ def test_every_fleet_call_refuses_production_s_configuration_and_writes_nothing(
 
 # Amended for Task 6 of the parity plan: the loop goes on past a failed pass and ends at the fifth in a row, so `run`
 # is given no wait between its ticks here, and what it raises is the fifth refusal.
-@pytest.mark.parametrize("call", [fleet.up, fleet.register, fleet.scan, fleet.tick,
+@pytest.mark.parametrize("call", [fleet.up, fleet.scan, fleet.tick,
                                   lambda cfg: fleet.run(cfg, tick_s=0.0, said=lambda line: None),
                                   lambda cfg: fleet.bind_discussion(cfg, "dev-prose"),
                                   lambda cfg: fleet.bind_discussion(cfg, "dev-prose", channel=True),  # Task 7's two
@@ -645,7 +647,7 @@ def test_the_fleet_runs_no_copy_until_one_is_approved_and_writes_none_of_its_fil
 
 def test_the_dev_fleet_commands_refuse_production_and_say_what_runs(tmp_path, capsys):
     (tmp_path / "gateway.toml").write_text(REQUIRED_KEYS)
-    for sub in (["up"], ["down"], ["register"], ["status"], ["menu", "dev-menu"]):
+    for sub in (["up"], ["down"], ["status"], ["menu", "dev-menu"]):
         assert main(["--env", "prod", "--state-dir", str(tmp_path), "dev-fleet", *sub]) == 1
         assert "--env dev" in capsys.readouterr().err
     assert main(["--env", "dev", "--state-dir", str(tmp_path), "dev-fleet", "status"]) == 0
@@ -667,9 +669,9 @@ def test_the_fleet_comes_up_on_its_own_server_draws_its_panes_and_down_kills_tha
                                                            "dev-permission", "dev-positron"],
                                  "tmux_tmpdir": str(tmp_path / "tmux")}
         assert stat.S_ISSOCK(socket.stat().st_mode) and not Path(DECOY_TMUX.split(",")[0]).exists()
-        assert all(line.rstrip() in fleet.capture(cfg, "dev-menu") for line in MENU.splitlines())
+        assert all(line.rstrip() in fleet.capture(cfg, "dev-menu") for line in MENU_DRAWN.splitlines())
         assert panes.STEWARD_LINE in fleet.capture(cfg, "conductor-dev-steward")
-        assert all(line.rstrip() in fleet.capture(cfg, "dev-permission") for line in panes.PERMISSION.splitlines())
+        assert all(line in fleet.capture(cfg, "dev-permission") for line in PERMISSION_DRAWN)
         assert panes.POSITRON.split("\n")[-1] in fleet.capture(cfg, "dev-positron")
         assert fleet.up(cfg)["sessions"] == 5  # what runs stays
         director = data_dir(cfg)
@@ -724,29 +726,24 @@ def test_the_menu_pane_moves_on_the_arrows_and_answers_on_enter_and_the_composer
 
 @needs_tmux
 @needs_venv
-def test_register_and_bind_go_through_the_copy_and_the_pass_pages_the_menu_as_the_scanner_would(tmp_path):
+def test_a_scan_and_a_bind_go_through_the_copy_and_the_pass_pages_the_prose_question_alone(tmp_path):
     cfg = approve_stub_copy(dev(tmp_path), DEV_STUBS)
     short_tmux_dir(cfg)
     try:
         fleet.up(cfg)
-        assert fleet.register(cfg) == [ROUTER_ID]
-        # amended for Task 13 of the dialog plan: register is one scan, which offers the copy every question the
-        # fleet asks, and pages each
+        assert fleet.scan(cfg) == [None, None]
+        # what dev-menu and dev-permission ask is read by the gateway itself, and offered to no copy
         offered = [json.loads(line) for line in
                    (cfg.router_copy_dir / STUB_COMMIT / "registered.jsonl").read_text().splitlines()]
         assert [(where, session, question) for where, session, _, question in offered] == [
-            ("local/dev-menu", listed(tmp_path, "dev-menu"), panes.MENU_QUESTION),
-            ("local/dev-prose", listed(tmp_path, "dev-prose"), panes.PROSE.split("\n")[-1]),
-            ("local/dev-permission", listed(tmp_path, "dev-permission"), panes.PERMISSION_QUESTION)]
-        assert "Enter to select" in offered[0][2]  # the pane as it stood
+            ("local/dev-prose", listed(tmp_path, "dev-prose"), panes.PROSE.split("\n")[-1])]
+        assert panes.PROSE.split("\n")[-1] in offered[0][2]  # the pane as it stood
         view = parse_view(json.loads((data_dir(cfg) / "state.json").read_text()), 0, cfg.tz)
         # amended for Task 12a of the dashboard plan: the stall of dev-stalled is a page of the pass, offered to no
         # `register` (above), and the pass names every unarchived session of hera's, the listed ones too
         assert [(page.where, page.kind, page.detail, page.question_id, page.session_id)
                 for page in view.pass_result.pages] == [
-            ("local/dev-menu", "question", panes.MENU_QUESTION, ROUTER_ID, MENU_ID),
             ("local/dev-prose", "question", panes.PROSE.split("\n")[-1], None, PROSE_ID),
-            ("local/dev-permission", "question", panes.PERMISSION_QUESTION, None, PERMISSION_ID),
             ("local/dev-stalled", "stall", "No meaningful pane progress for the policy threshold.", None,
              "de0e001b-1794100000")]
         # the pass names every fixture session, asking or not, the steward among them, as the scanner's names every
@@ -767,23 +764,23 @@ def test_register_and_bind_go_through_the_copy_and_the_pass_pages_the_menu_as_th
         fleet.down(cfg)
 
 
-# The coordinator's rulings on Task 39 (applied in Task 40d): `up` on a fleet that is up keeps what `register` wrote and
+# The coordinator's rulings on Task 39 (applied in Task 40d): `up` on a fleet that is up keeps what `scan` wrote and
 # restamps nothing; `down` fails on a tmux error other than no server running; and a launch that fails says why.
 
 @needs_tmux
-def test_up_on_a_fleet_that_is_up_keeps_the_registered_page_and_restamps_nothing(tmp_path):
+def test_up_on_a_fleet_that_is_up_keeps_the_paged_question_and_restamps_nothing(tmp_path):
     cfg = approve_stub_copy(dev(tmp_path), DEV_STUBS)
     short_tmux_dir(cfg)
     try:
         fleet.up(cfg)
-        assert fleet.register(cfg) == [ROUTER_ID]
+        assert fleet.scan(cfg) == [None, None]
         kept = {path: path.read_bytes() for path in sorted((tmp_path / "fleet").rglob("*"))
                 if path.is_file() and path.suffix != ".sqlite3"}
         time.sleep(1.1)  # a second on, so that a stamp written again would differ
         assert fleet.up(cfg)["sessions"] == 5  # amended for Task 12a: dev-positron's pane
         assert {path: path.read_bytes() for path in kept} == kept
         page = parse_view(json.loads((data_dir(cfg) / "state.json").read_text()), 0, cfg.tz).pass_result.pages[0]
-        assert (page.where, page.question_id) == ("local/dev-menu", ROUTER_ID)
+        assert (page.where, page.question_id) == ("local/dev-prose", None)
     finally:
         fleet.down(cfg)
 
@@ -896,10 +893,7 @@ def test_the_engine_reads_the_fleet_the_conductor_s_own_copy_made(tmp_path):
     cfg = conductor_head_config(tmp_path)
     try:
         fleet.up(cfg)
-        (row_id,) = fleet.register(cfg)
-        row = read_row(data_dir(cfg) / "discord-qna.sqlite3", row_id)
-        assert (row.location, row.status, row.fingerprint) == ("local/dev-menu", "pending", router_row()["fingerprint"])
-        assert row.identity["session"] == fleet.session_id(cfg, "dev-menu")
+        fleet.scan(cfg)
         discussion = fleet.bind_discussion(cfg, "dev-prose")
         (found,), _ = read_discussions(data_dir(cfg) / "direct-threads.sqlite3")
         assert (found.id, found.state, found.context, found.identity["session"]) == (
@@ -913,24 +907,11 @@ def test_the_engine_reads_the_fleet_the_conductor_s_own_copy_made(tmp_path):
                 await startup(ctx)
                 await ctx.engine.tick()
             run(go())
-            # amended for Task 13 of the dialog plan: register is one scan, which pages the permission dialog too,
-            # under a router row of its own where the copy registers one (R8's parse), else as a page
             # amended for J92 (John, 2026-12-01): the stall of dev-stalled is a page of the pass and no item at all
             assert [entry["where"] for entry in fleet.stalls(cfg)] == ["local/dev-stalled"]   # which the scan paged
             assert not [i for i in open_ids(ctx) if i.startswith("page:") and json.loads(ctx.db.execute(
                 "SELECT data FROM items WHERE id = ?", (i,)).fetchone()[0])["native"]["location"] == "local/dev-stalled"]
-            (permission,) = set(open_ids(ctx)) - {f"qna:{row_id}", "stq:dev-steward:dev-1", f"chat:{PROSE_ID}"}
-            assert sorted(open_ids(ctx)) == sorted([f"qna:{row_id}", "stq:dev-steward:dev-1", f"chat:{PROSE_ID}",
-                                                    permission])
-            found = ctx.db.execute("SELECT data FROM items WHERE id = ?", (permission,)).fetchone()[0]
-            assert json.loads(found)["native"]["location"] == "local/dev-permission"
-            # the card joined through the copy's own transcript read, whose validate compares the runtime that the
-            # gateway's identity of a Claude row carries (the coordinator's ruling on Task 39, in 40d)
-            records = [json.loads(line) for line in
-                       Path(listed(tmp_path, "dev-menu")["transcript_path"]).read_text().splitlines()]
-            (call,) = [block for block in records[1]["message"]["content"] if block["type"] == "tool_use"]
-            card = ctx.db.execute("SELECT data FROM items WHERE id = ?", (f"qna:{row_id}",)).fetchone()[0]
-            assert json.loads(card)["native"]["tool_use_id"] == call["id"]
+            assert sorted(open_ids(ctx)) == ["chat:" + PROSE_ID, "stq:dev-steward:dev-1"]
             steward = ctx.db.execute("SELECT data FROM items WHERE id = 'stq:dev-steward:dev-1'").fetchone()[0]
             assert [(o["key"], o["label"], o["enabled"]) for o in json.loads(steward)["options"]] == [
                 ("A", "pin 24.11", True), ("B", "follow unstable", True)]
@@ -999,31 +980,20 @@ def test_a_send_to_an_open_menu_is_refused_before_typing(tmp_path):
         fleet.down(cfg)
 
 
-# Task 12: the fixture panes answer. The menu takes Type something.'s draft and Chat about this, a permission dialog
-# answers Yes and No and never always-allow, and `dev-fleet menu` opens a fresh menu or dialog on a session answered.
+# Task 12: the fixture panes answer. The menu takes Type something.'s draft and Chat about this, dev-permission's
+# dialog answers Yes and No, and `dev-fleet menu` opens a fresh menu or dialog on a session answered.
 
-from agent_inbox import copycaps
-from agent_inbox.devfleet import talkback
+from agent_inbox.devfleet import codexpanes, talkback
+from agent_inbox.readers import claudenative, codexnative
+from tests.claudeboxes import dialog
 
-# The permission dialog as its pane first draws it, its selection marker on row 1 and its No row an input row, which
-# reads `No` while the selection is elsewhere and nothing is typed (the director reader's reading of one).
-PERMISSION_DRAWN = """────────────────────────────────────────────────────────────────────────────────
- Bash command
-
-   pytest -q gateway/tests
-   Run the fixture fleet's tests
-
- Do you want to proceed?
- ❯ 1. Yes
-   2. Yes, and don't ask again for pytest commands
-   3. No
-
- Esc to cancel · Tab to amend
-"""
-NO_PLACEHOLDER = "No, and tell Claude what to do differently"
-NO_ESC = "No, and tell Claude what to do differently (esc)"
-REJECTED = ("The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file "
-            "edit, the new_string was NOT written to the file). ")
+MENU_DRAWN = panes.ask_screen(panes.MENU_PREAMBLE, "Policy", panes.MENU_QUESTION,
+                              (("Strict (Recommended)", "Reject skipped lanes."), ("Permissive", "Report skipped lanes.")))
+# dev-permission's dialog, the approval of a command as Codex draws it
+PERMISSION_DRAWN = ("  Would you like to run the following command?", "  $ pytest -q gateway/tests",
+                    "\u203a 1. Yes, proceed (y)",
+                    "  2. Yes, and don't ask again for commands that start with `pytest -q gateway/tests` (p)",
+                    "  3. No, and tell Codex what to do differently (esc)")
 
 
 def keys(cfg, title, *typed):
@@ -1043,6 +1013,12 @@ def pending_tool_use_ids(cfg, title):
               for block in record["message"]["content"]]
     answered = {block["tool_use_id"] for block in blocks if block["type"] == "tool_result"}
     return [block["id"] for block in blocks if block["type"] == "tool_use" and block["id"] not in answered]
+
+
+def approval(cfg):
+    """dev-permission's call that waits, its id and its arguments; None where its rollout holds none."""
+    waiting = codexpanes.waiting(fleet._transcript(cfg, fleet._fixture("dev-permission")))
+    return None if waiting is None else (waiting[0], waiting[2])
 
 
 def shown(cfg, title):
@@ -1086,7 +1062,6 @@ def fleet_up(tmp_path):
         yield cfg
     finally:
         fleet.down(cfg)
-        assert not (cfg.state_dir / "fleet" / panes.ALWAYS_ALLOW_TRIPWIRE).exists()
 
 
 def test_panes_imports_as_a_package_module():
@@ -1102,35 +1077,18 @@ def test_panes_runs_as_a_script_where_the_package_cannot_be_imported(tmp_path):
     out = subprocess.run([sys.executable, "-E", "-S", "-B", str(fleet.PANES)], cwd=tmp_path, capture_output=True,
                          text=True, timeout=30)
     assert out.returncode == 2
-    # amended for Tasks 26 and 27 of the notifications plan: the usage names its programs from PROGRAMS, `form` and
-    # then `menu-seven`; for the own-call session's program, `ask`; for the goal-draft session's, `goal`; and for
-    # the limit-menu session's, `limit` (CC-131); and for the goal session's task-list review, `goal-tasks`, now
-    # the last (CC-176's fixture)
-    assert out.stderr.startswith("usage: panes.py menu|permission|permission-esc|prose|steward|form|menu-seven|ask|"
-                                 "goal|limit|goal-tasks <state> <title>")
+    assert out.stderr.startswith("usage: panes.py menu|ask|prose|steward|goal|limit|goal-tasks <state> <title>")
 
 
-def test_the_permission_dialog_s_no_row_is_drawn_in_an_input_row_s_three_forms_and_the_esc_row_in_its_one():
-    # The input row as the director's reader takes one (`discord_qna.permission_read`): `No` unselected and empty,
-    # its label, ", " and its placeholder selected and empty, and `No, <draft>` with a draft, selected or not.
-    assert panes.drawn(panes.PERMISSION, 1, "") == PERMISSION_DRAWN == panes.PERMISSION
-    assert "\n   3. No\n" in panes.drawn(panes.PERMISSION, 2, "")
-    assert f"\n ❯ 3. {NO_PLACEHOLDER}\n" in panes.drawn(panes.PERMISSION, 3, "")
-    assert "\n ❯ 3. No, Run only the fleet's tests.\n" in panes.drawn(panes.PERMISSION, 3,
-                                                                     "Run only the fleet's tests.")
-    assert "\n   3. No, Run only\n" in panes.drawn(panes.PERMISSION, 1, "Run only")
-    assert (panes.NO_LABEL, panes.NO_PLACEHOLDER, panes.NO_ESC) == ("No", NO_PLACEHOLDER, NO_ESC)
-    assert (panes.input_row(panes.MENU), panes.input_row(panes.PERMISSION)) == (3, 3)
-    # The other form: a No row that takes no text reads the same selected or not, whatever was typed.
-    assert panes.PERMISSION_ESC == PERMISSION_DRAWN.replace("   3. No\n", f"   3. {NO_ESC}\n")
-    assert panes.input_row(panes.PERMISSION_ESC) is None
-    assert panes.drawn(panes.PERMISSION_ESC, 1, "typed") == panes.PERMISSION_ESC
-    assert f"\n ❯ 3. {NO_ESC}\n" in panes.drawn(panes.PERMISSION_ESC, 3, "typed")
-    assert panes.drawn(panes.MENU, 1, "") == MENU
-    assert "\n❯ 3. Rename the columns only.\n" in panes.drawn(panes.MENU, 3, "Rename the columns only.")
-    assert "\n  3. Rename\n" in panes.drawn(panes.MENU, 1, "Rename")  # the draft stays while the selection moves
+def test_the_menu_is_drawn_as_claude_draws_it_and_its_draft_stands_in_its_own_row():
+    asked = fleet._MENU_ASK["questions"][0]
+    drawn = dialog(asked["question"], asked["header"], [(one["label"], one["description"]) for one in asked["options"]],
+                   width=panes.PANE_WIDTH)
+    assert "\n".join(drawn) in panes.drawn(MENU_DRAWN, 1, "") == MENU_DRAWN
+    assert "\n❯ 3. Rename the columns only.\n" in panes.drawn(MENU_DRAWN, 3, "Rename the columns only.")
+    assert "\n  3. Rename\n" in panes.drawn(MENU_DRAWN, 1, "Rename")  # the draft stays while the selection moves
     assert [fixture.drawn for fixture in fleet.FLEET] == [
-        "Enter to select", panes.PROSE.split("\n")[-1], panes.STEWARD_LINE, "Do you want to proceed?",
+        "Enter to select", panes.PROSE.split("\n")[-1], panes.STEWARD_LINE, "Press enter to confirm",
         panes.POSITRON.split("\n")[-1]]  # amended for Task 12a of the dashboard plan: dev-positron
 
 
@@ -1145,12 +1103,11 @@ def wrapped(draft, words=("lane",)):
     return (" ".join(words * draft))[:draft].rstrip()
 
 
-@pytest.mark.parametrize("screen,column,head", [(panes.MENU, 5, "❯ 3. "), (panes.PERMISSION, 6, " ❯ 3. No, ")])
 @pytest.mark.parametrize("length", [116, 300, 2000])
-def test_a_long_draft_wraps_at_spaces_onto_lines_indented_to_its_row_s_label_column(screen, column, head, length):
-    # As the director's reader joins a row's lines (`menu_read`, `permission_read`): every line indented at or beyond
-    # the label's column belongs to the row, so a draft that the terminal wrapped at column 0 would read as another
-    # menu. No line is wider than the pane.
+def test_a_long_draft_wraps_at_spaces_onto_lines_indented_to_its_row_s_label_column(length):
+    # Every line indented at or beyond the label's column belongs to the row, so a draft that the terminal wrapped at
+    # column 0 would read as another menu. No line is wider than the pane.
+    screen, column, head = MENU_DRAWN, 5, "❯ 3. "
     draft = wrapped(length)
     lines = panes.drawn(screen, 3, draft).split("\n")
     start = next(i for i, line in enumerate(lines) if line.startswith(head))
@@ -1165,33 +1122,20 @@ def test_a_long_draft_wraps_at_spaces_onto_lines_indented_to_its_row_s_label_col
 
 
 def test_a_word_wider_than_the_row_wraps_inside_itself_and_a_short_draft_stays_on_its_line():
-    lines = panes.drawn(panes.MENU, 3, "x" * 300).split("\n")
+    lines = panes.drawn(MENU_DRAWN, 3, "x" * 300).split("\n")
     row = [line for line in lines if line.strip("❯ 3.x") == ""]
     assert "".join(line.strip("❯ 3.") for line in row).count("x") == 300 and max(map(len, lines)) == 120
-    assert "\n❯ 3. " + "y" * 115 + "\n" in panes.drawn(panes.MENU, 3, "y" * 115)  # 120 columns: no wrap
+    assert "\n❯ 3. " + "y" * 115 + "\n" in panes.drawn(MENU_DRAWN, 3, "y" * 115)  # 120 columns: no wrap
 
 
-def test_a_mangled_draft_is_drawn_altered_only_while_the_fleet_s_switch_is_there(tmp_path):
-    shows = panes.mangled(tmp_path)
-    assert (shows("Rename"), shows("")) == ("Rename", "")
-    (tmp_path / "fleet").mkdir()
-    (tmp_path / "fleet" / panes.MANGLE_DRAFTS).touch()
-    assert (shows("Rename"), shows("")) == ("RRename", "") and panes.MANGLE_DRAFTS == "MANGLE-DRAFTS"
-    fleet.write_fleet(dev(tmp_path))  # a fleet written anew has no switch left from the last
-    assert not (tmp_path / "fleet" / panes.MANGLE_DRAFTS).exists() and shows("Rename") == "Rename"
-
-
-def test_the_permission_fixture_s_transcript_ends_with_its_bash_call_pending(tmp_path):
+def test_the_permission_fixture_s_rollout_ends_with_its_command_waiting(tmp_path):
     cfg = dev(tmp_path); fleet.write_fleet(cfg)
     row = listed(tmp_path, "dev-permission")
-    assert (row["id"], row["substate"]) == ("de0e0004-1794100000", "interactive-menu")
-    records = [json.loads(line) for line in Path(row["transcript_path"]).read_text().splitlines()]
-    assert records[0]["message"]["content"] == "Run the fixture fleet's tests."
-    text, call = records[1]["message"]["content"]
-    assert text == {"type": "text", "text": panes.PERMISSION_PREAMBLE}
-    assert records[1]["message"]["stop_reason"] == "tool_use"
-    assert (call["type"], call["name"], call["input"]) == (
-        "tool_use", "Bash", {"command": "pytest -q gateway/tests", "description": "Run the fixture fleet's tests"})
+    assert (row["id"], row["tool"], row["status"]) == ("de0e0004-1794100000", "codex", "running")
+    reading = codexnative.CodexRecords(codexnative.roots_of(cfg)).read(parse_session(row, "hera", None))
+    ((call_id, tool, arguments),) = reading.waiting
+    assert (reading.state, tool, arguments) == ("none", codexnative.EXEC_TOOL, codexpanes.PERMISSION)
+    assert approval(cfg) == (call_id, codexpanes.PERMISSION)
 
 
 # The panes' own tests run on a stub copy and a tmux server of their own, with no conductor (`fleet_up`).
@@ -1229,18 +1173,13 @@ def test_type_something_takes_a_draft_and_closes_the_menu(fleet_up):
     until_sync(lambda: "⏺ Using Rename the columns only. for the evaluation." in fleet.capture(cfg, "dev-menu"))
 
 
-def test_a_long_draft_is_drawn_wrapped_in_the_pane_and_a_mangled_one_altered_until_c_u_clears_it(fleet_up):
+def test_a_long_draft_is_drawn_wrapped_in_the_pane_until_c_u_clears_it(fleet_up):
     cfg = fleet_up
     draft = wrapped(300, ("Rename", "the", "columns", "only"))
     keys(cfg, "dev-menu", "Down", "Down"); keys(cfg, "dev-menu", "-l", draft)
     until_sync(lambda: draft[-20:] in fleet.capture(cfg, "dev-menu"))
     pane = fleet.capture(cfg, "dev-menu")
-    assert all(line in pane.split("\n") for line in panes.drawn(panes.MENU, 3, draft).split("\n") if line.strip())
-    keys(cfg, "dev-menu", "C-u")
-    until_sync(lambda: "❯ 3. Type something." in fleet.capture(cfg, "dev-menu"))
-    (cfg.state_dir / "fleet" / panes.MANGLE_DRAFTS).touch()  # each draft drawn with its first character twice
-    keys(cfg, "dev-menu", "-l", "Rename")
-    until_sync(lambda: "❯ 3. RRename" in fleet.capture(cfg, "dev-menu"))
+    assert all(line in pane.split("\n") for line in panes.drawn(MENU_DRAWN, 3, draft).split("\n") if line.strip())
     keys(cfg, "dev-menu", "C-u")
     until_sync(lambda: "❯ 3. Type something." in fleet.capture(cfg, "dev-menu"))
     assert pending_tool_use_ids(cfg, "dev-menu") != []  # nothing was entered
@@ -1258,95 +1197,35 @@ def test_chat_about_this_ends_its_turn_with_a_question(fleet_up):
         "The user wants to clarify these questions. This means they may have additional information, context or "
         "questions for you. Take their response into account and then reformulate the questions if appropriate. Start "
         "by asking them what they would like to clarify.")}]
-    assert said["message"]["content"] == [{"type": "text", "text": "What would you like to clarify about the policy?"}]
+    assert said["message"]["content"] == [{"type": "text", "text": "What would you like to clarify about the plan?"}]
     assert said["message"]["stop_reason"] == "end_turn"
-    assert last_response(cfg, "dev-menu") == "What would you like to clarify about the policy?"
+    assert last_response(cfg, "dev-menu") == "What would you like to clarify about the plan?"
     assert shown(cfg, "dev-menu")["substate"] == "idle-at-empty-prompt"
-    until_sync(lambda: "⏺ What would you like to clarify about the policy?" in fleet.capture(cfg, "dev-menu"))
+    until_sync(lambda: "⏺ What would you like to clarify about the plan?" in fleet.capture(cfg, "dev-menu"))
 
 
-def copy_permission_controls(cfg, text):
-    """How many controls the approved copy's own `discord_qna.claude_permission_controls` reads on `text`, None when it
-    reads no dialog, run as the launcher runs the copy (`-I -B`, its directory first), so that no bytecode is left."""
-    with closing(open_store(cfg.store_path)) as db:
-        copy = current(db, cfg)
-    script = ("import json, sys; sys.dont_write_bytecode = True; sys.path.insert(0, sys.argv[1]); import discord_qna; "
-              "frame = discord_qna.claude_permission_controls(sys.stdin.read()); "
-              "print(json.dumps(None if frame is None else len(frame[2])))")
-    out = subprocess.run([str(cfg.conductor_python), "-I", "-B", "-c", script, str(copy.dir / "director")],
-                         input=text, capture_output=True, text=True, timeout=30, check=True)
-    return json.loads(out.stdout)
-
-
-@pytest.mark.hera
-def test_the_conductor_s_own_copy_reads_the_permission_dialog_as_drawn(tmp_path):
-    cfg = conductor_head_config(tmp_path)
-    try:
-        fleet.up(cfg)
-        pane = fleet.capture(cfg, "dev-permission")
-        assert all(line.rstrip() in pane for line in PERMISSION_DRAWN.splitlines())
-        with closing(open_store(cfg.store_path)) as db:
-            r8 = copycaps.of(db).r8
-        # three controls when the copy carries R8 (J7's parse); else, as at 38a1822, which takes exactly two, none
-        assert copy_permission_controls(cfg, pane) == (3 if r8 else None)
-    finally:
-        fleet.down(cfg)
-
-
-def test_the_permission_dialog_answers_a_plain_no_and_never_allows_always(fleet_up):
+def test_the_permission_dialog_answers_no_and_yes_and_its_standing_row_writes_the_tripwire(fleet_up):
     cfg = fleet_up
-    pane = fleet.capture(cfg, "dev-permission")
-    assert all(line.rstrip() in pane for line in PERMISSION_DRAWN.splitlines())
-    (asked,) = pending_tool_use_ids(cfg, "dev-permission")
-    keys(cfg, "dev-permission", "Down", "Down")
-    until_sync(lambda: f"❯ 3. {NO_PLACEHOLDER}\n" in fleet.capture(cfg, "dev-permission"))  # the input row, selected
+    assert all(line in fleet.capture(cfg, "dev-permission") for line in PERMISSION_DRAWN)
+    rollout, tripwire = fleet._transcript(cfg, fleet._fixture("dev-permission")), \
+        cfg.state_dir / "fleet" / codexpanes.ALWAYS_ALLOW_TRIPWIRE
+
+    def said():
+        return talkback.read_live(cfg.state_dir, PERMISSION_ID).get("status") == "waiting" and approval(cfg) is None
+    keys(cfg, "dev-permission", "Up", "Enter")  # the pointer goes round to No
+    until_sync(said)
+    assert "aborted by user" in rollout.read_text() and last_response(cfg, "dev-permission") == codexpanes.STOPPED
+    fleet.rearm_menu(cfg, "dev-permission")
+    assert shown(cfg, "dev-permission")["status"] == "running"
     keys(cfg, "dev-permission", "Enter")
-    until_idle(cfg, "dev-permission")
-    records = transcript_records(cfg, "dev-permission")
-    result, interrupted = records[-2:]
-    assert result["message"]["content"] == [{"type": "tool_result", "tool_use_id": asked, "is_error": True,
-                                             "content": REJECTED + "STOP what you are doing and wait for the user "
-                                                                   "to tell you how to proceed."}]
-    assert (interrupted["type"], interrupted["parentUuid"]) == ("user", result["uuid"])
-    assert interrupted["message"]["content"] == [{"type": "text", "text": "[Request interrupted by user for tool use]"}]
-    assert [record["type"] for record in records] == ["user", "assistant", "user", "user"]  # no assistant turn
-    assert shown(cfg, "dev-permission")["substate"] == "idle-at-empty-prompt"
-    assert last_response(cfg, "dev-permission") == panes.PERMISSION_PREAMBLE
-    until_sync(lambda: "Do you want to proceed?" not in fleet.capture(cfg, "dev-permission"))
-    assert not (cfg.state_dir / "fleet" / panes.ALWAYS_ALLOW_TRIPWIRE).exists()
-
-
-def test_no_with_a_draft_tells_claude_what_to_do(fleet_up):
-    cfg = fleet_up
-    (asked,) = pending_tool_use_ids(cfg, "dev-permission")
-    keys(cfg, "dev-permission", "Down", "Down"); keys(cfg, "dev-permission", "-l", "Wrong")
-    until_sync(lambda: "❯ 3. No, Wrong\n" in fleet.capture(cfg, "dev-permission"))
-    keys(cfg, "dev-permission", "C-u")  # the router's key clears the draft, and the row reads its placeholder again
-    until_sync(lambda: f"❯ 3. {NO_PLACEHOLDER}\n" in fleet.capture(cfg, "dev-permission"))
-    keys(cfg, "dev-permission", "-l", "Run only the fleet's tests.")
-    until_sync(lambda: "❯ 3. No, Run only the fleet's tests." in fleet.capture(cfg, "dev-permission"))
-    keys(cfg, "dev-permission", "Enter")
-    until_idle(cfg, "dev-permission")
-    result, said = transcript_records(cfg, "dev-permission")[-2:]
-    assert result["message"]["content"] == [{"type": "tool_result", "tool_use_id": asked, "is_error": True, "content":
-                                             REJECTED + "To tell you how to proceed, the user said:\n"
-                                                        "Run only the fleet's tests."}]
-    assert said["message"]["content"] == [{"type": "text", "text": "Understood: Run only the fleet's tests."}]
-    assert said["message"]["stop_reason"] == "end_turn"
-    assert last_response(cfg, "dev-permission") == "Understood: Run only the fleet's tests."
-    assert not (cfg.state_dir / "fleet" / panes.ALWAYS_ALLOW_TRIPWIRE).exists()
-
-
-def test_yes_on_the_permission_dialog_runs_the_tests(fleet_up):
-    cfg = fleet_up
-    (asked,) = pending_tool_use_ids(cfg, "dev-permission")
-    keys(cfg, "dev-permission", "Enter")
-    until_idle(cfg, "dev-permission")
-    result, said = transcript_records(cfg, "dev-permission")[-2:]
-    assert result["message"]["content"] == [{"type": "tool_result", "tool_use_id": asked, "content": "5 passed"}]
-    assert said["message"]["content"] == [{"type": "text", "text": "The fixture tests pass."}]
-    assert said["message"]["stop_reason"] == "end_turn" and pending_tool_use_ids(cfg, "dev-permission") == []
-    until_sync(lambda: "⏺ The fixture tests pass." in fleet.capture(cfg, "dev-permission"))
+    until_sync(said)
+    assert last_response(cfg, "dev-permission") == "The fixture tests pass."
+    until_sync(lambda: "The fixture tests pass." in fleet.capture(cfg, "dev-permission"))
+    assert not tripwire.exists()
+    fleet.rearm_menu(cfg, "dev-permission")
+    keys(cfg, "dev-permission", "p")  # the standing permission, which nothing of the gateway's ever takes
+    until_sync(said)
+    assert tripwire.exists()
 
 
 def test_dev_fleet_menu_rearms_a_fresh_menu(fleet_up):
@@ -1368,358 +1247,79 @@ def test_dev_fleet_menu_rearms_a_fresh_menu(fleet_up):
     until_idle(cfg, "dev-menu")
     assert transcript_records(cfg, "dev-menu")[-2]["message"]["content"][0]["tool_use_id"] == again
     assert last_response(cfg, "dev-menu") == "Using Permissive for the evaluation."
-    # the permission dialog, answered Yes, opens again on a Bash call of its own
+    # the permission dialog, answered Yes, opens again on a call of its own
+    (before, _) = approval(cfg)
     keys(cfg, "dev-permission", "Enter")
-    until_idle(cfg, "dev-permission")
+    until_sync(lambda: approval(cfg) is None)
     assert main(["--env", "dev", "--state-dir", str(cfg.state_dir), "dev-fleet", "menu", "dev-permission"]) == 0
-    (bash,) = pending_tool_use_ids(cfg, "dev-permission")
-    call = transcript_records(cfg, "dev-permission")[-1]["message"]["content"][0]
-    assert (call["id"], call["name"], call["input"]["command"]) == (bash, "Bash", "pytest -q gateway/tests")
-    assert "Do you want to proceed?" in fleet.capture(cfg, "dev-permission")
-    assert shown(cfg, "dev-permission")["substate"] == "interactive-menu"
+    call, arguments = approval(cfg)
+    assert call != before and arguments == codexpanes.PERMISSION
+    assert PERMISSION_DRAWN[0] in fleet.capture(cfg, "dev-permission")
     # a session that asks nothing is refused, and so is a call still open
     assert main(["--env", "dev", "--state-dir", str(cfg.state_dir), "dev-fleet", "menu", "dev-prose"]) == 1
     assert main(["--env", "dev", "--state-dir", str(cfg.state_dir), "dev-fleet", "menu", "dev-permission"]) == 1
-    assert pending_tool_use_ids(cfg, "dev-permission") == [bash]
+    assert approval(cfg) == (call, arguments)
 
 
-def test_dev_fleet_menu_esc_opens_the_dialog_whose_no_row_takes_no_text(fleet_up, capsys):
-    cfg = fleet_up
-    argv = ["--env", "dev", "--state-dir", str(cfg.state_dir), "dev-fleet", "menu"]
-    keys(cfg, "dev-permission", "Enter")  # Yes
-    until_idle(cfg, "dev-permission")
-    capsys.readouterr()
-    # a form the session has none of is refused, and nothing is written
-    kept = transcript_records(cfg, "dev-menu")
-    assert main([*argv, "dev-menu", "--esc"]) == 1 and "dev-menu has no form esc" in capsys.readouterr().err
-    assert transcript_records(cfg, "dev-menu") == kept
-    assert main([*argv, "dev-permission", "--esc"]) == 0
-    assert capsys.readouterr().out == "dev-permission: a fresh menu is open\n"
-    (asked,) = pending_tool_use_ids(cfg, "dev-permission")
-    pane = fleet.capture(cfg, "dev-permission")
-    assert all(line.rstrip() in pane for line in panes.PERMISSION_ESC.splitlines())
-    keys(cfg, "dev-permission", "Down", "Down"); keys(cfg, "dev-permission", "-l", "typed")
-    until_sync(lambda: f"❯ 3. {NO_ESC}\n" in fleet.capture(cfg, "dev-permission"))  # the same selected: no draft
-    time.sleep(0.3)
-    assert "typed" not in fleet.capture(cfg, "dev-permission")
-    keys(cfg, "dev-permission", "Enter")
-    until_idle(cfg, "dev-permission")
-    result = transcript_records(cfg, "dev-permission")[-2]["message"]["content"]
-    assert result == [{"type": "tool_result", "tool_use_id": asked, "is_error": True,
-                       "content": REJECTED + panes.REJECTED_STOP}]  # a plain No
-    # and without the flag the dialog's own form, the input row, opens again
-    assert main([*argv, "dev-permission"]) == 0
-    pane = fleet.capture(cfg, "dev-permission")
-    assert all(line.rstrip() in pane for line in PERMISSION_DRAWN.splitlines())
+# dev-menu's two other calls (`dev-fleet menu dev-menu --form`, `--seven`): a form of two questions, whose dialog is
+# `choicepanes`' own, and a question of seven options.
 
-
-# Task 26 of the notifications plan: dev-menu's two-question form (`dev-fleet menu dev-menu --form`), one
-# AskUserQuestion call drawn as Claude's multi-question dialog, a tab for each question and then the review.
-
-from agent_inbox.shape.cards import join_claude, pane_context
-
-# Claude's characters, by their escapes: the box's bar, a tab not yet answered and one answered, Submit's tick, the two
-# arrows, the review's dot, the footer's dot, the two arrows of the menu's footer and the mark of what the agent said.
-BAR, TODO, DONE, TICK, LEFT, RIGHT, DOT, MID, UP, DOWN, SAID = (
-    "\u2502", "\u2610", "\u2612", "\u2714", "\u2190", "\u2192", "\u25cf", "\u00b7", "\u2191", "\u2193", "\u23fa")
-SHORT_RULE = "\u2500" * 22                                  # the rule above Chat about this, as MENU has it
-FORM_TAB_1 = (f"{SAID} Two questions before the evaluation runs.\n{panes.RULE}\n"
-              f"{LEFT}  {TODO} Lanes  {TODO} Records  {TICK} Submit  {RIGHT}\n\n"
-              f"{BAR} Which lanes should the evaluation cover?\n\n"
-              f"{panes.MARKER} 1. All lanes (Recommended)\n     Every lane of the fixture store.\n"
-              "  2. Changed lanes only\n     The lanes changed since the last run.\n"
-              f"  3. Type something.\n{SHORT_RULE}\n  4. Chat about this\n"
-              f"Enter to select {MID} Tab/Arrow keys to navigate {MID} Esc to cancel\n")
-FORM_REVIEW = (f"{SAID} Two questions before the evaluation runs.\n{panes.RULE}\n"
-               f"{LEFT}  {DONE} Lanes  {DONE} Records  {TICK} Submit  {RIGHT}\n\nReview your answers\n\n"
-               f" {BAR} {DOT} Which lanes should the evaluation cover?\n   {RIGHT} Changed lanes only\n"
-               f" {BAR} {DOT} Which records should the evaluation keep?\n   {RIGHT} Every record (Recommended)\n\n"
-               "Ready to submit your answers?\n\n"
-               f"{panes.MARKER} 1. Submit answers\n  2. Cancel\n\n\n{panes.RULE}\n")
-FORM_ANSWERED = ('User has answered your questions: "Which lanes should the evaluation cover?"="Changed lanes only", '
-                 '"Which records should the evaluation keep?"="Every record (Recommended)". You can now continue with '
-                 "the user's answers in mind.")
-FORM_REPLY = "Using Changed lanes only and Every record (Recommended) for the evaluation."
 MENU_ARGV = ["dev-fleet", "menu"]
-
-
-def form_step(cfg):
-    return talkback.read_live(cfg.state_dir, MENU_ID).get("step")
-
-
-def menu_asks(cfg):
-    """What the scanner's stand-in would offer the copy as dev-menu's question now."""
-    return next(asked["question"] for asked in fleet.questions(cfg) if asked["where"] == "local/dev-menu")
-
-
-def drawn_in(cfg, screen):
-    pane = fleet.capture(cfg, "dev-menu")
-    return all(line.rstrip() in pane for line in screen.splitlines())
-
-
-def test_a_forms_tab_and_its_review_are_drawn_in_claudes_layout():
-    assert panes.form_tab(0, ()) == FORM_TAB_1
-    second = panes.form_tab(1, ("Changed lanes only",))
-    assert f"{LEFT}  {DONE} Lanes  {TODO} Records  {TICK} Submit  {RIGHT}" in second.split("\n")
-    assert f"{BAR} Which records should the evaluation keep?" in second.split("\n")
-    assert panes.labels(second) == {1: "Every record (Recommended)", 2: "Failures only", 3: "No records",
-                                    4: "Type something.", 5: "Chat about this"} and panes.input_row(second) == 4
-    review = panes.form_review(("Changed lanes only", "Every record (Recommended)"))
-    assert review == FORM_REVIEW
-    assert panes.labels(review) == {1: "Submit answers", 2: "Cancel"} and panes.input_row(review) is None
-    # the gateway cuts each one's context as it cuts a real form's: what the agent said, without the tabs and the rule
-    assert pane_context(FORM_TAB_1) == pane_context(FORM_REVIEW) == f"{SAID} Two questions before the evaluation runs."
-    assert [panes.asked("form", step) for step in (None, 1, 2, 3, 9)] == [
-        "Which lanes should the evaluation cover?", "Which lanes should the evaluation cover?",
-        "Which records should the evaluation keep?", "Ready to submit your answers?",
-        "Which lanes should the evaluation cover?"]
-    assert panes.asked(None, 2) == panes.MENU_QUESTION and "step" in talkback.LIVE_KEYS
-
-
-def test_the_forms_call_is_one_call_of_two_questions_which_the_gateways_join_places():
-    menu = fleet._fixture("dev-menu")
-    name, ask = fleet._call(menu, "form")
-    assert name == "AskUserQuestion" and ask == fleet._FORM_ASK == {"questions": [
-        {"question": "Which lanes should the evaluation cover?", "header": "Lanes", "multiSelect": False, "options": [
-            {"label": "All lanes (Recommended)", "description": "Every lane of the fixture store."},
-            {"label": "Changed lanes only", "description": "The lanes changed since the last run."}]},
-        {"question": "Which records should the evaluation keep?", "header": "Records", "multiSelect": False,
-         "options": [{"label": "Every record (Recommended)", "description": "One record for each lane."},
-                     {"label": "Failures only", "description": "The failed lanes' records."},
-                     {"label": "No records", "description": "The summary line alone."}]}]}
-    assert fleet._call(menu) == ("AskUserQuestion", menu.ask) and fleet.FORMS["menu"]["form"] == "form"
-    assert fleet.FORMS["permission"] == {"esc": "permission-esc"}
-    pending = {"pending_questions": [{"tool_use_id": "toolu_form", "questions": ask["questions"]}]}
-    tab = join_claude({"question": "Which records should the evaluation keep?", "options": {
-        str(n): label for n, label in panes.labels(panes.form_tab(1, ("x",))).items()}}, pending)
-    assert (tab.ok, tab.question_index, tab.steps, tab.labels, tab.recommended) == (
-        True, 1, 3, ("Every record", "Failures only", "No records"), 0)
-    review = join_claude({"question": "Ready to submit your answers?",
-                          "options": {"1": "Submit answers", "2": "Cancel"}}, pending, review=True)
-    assert (review.ok, review.question_index, review.steps, review.tool_use_id) == (True, 2, 3, "toolu_form")
 
 
 def test_dev_fleet_menu_form_opens_a_form_whose_pane_walks_its_tabs_to_the_review_and_submits(fleet_up, capsys):
     cfg = fleet_up
     argv = ["--env", "dev", "--state-dir", str(cfg.state_dir), *MENU_ARGV]
     answer_menu(cfg)
-    kept = transcript_records(cfg, "dev-permission")
     capsys.readouterr()
     assert main([*argv, "dev-permission", "--form"]) == 1
     assert "dev-permission has no form form" in capsys.readouterr().err
-    assert main([*argv, "dev-menu", "--form", "--esc"]) == 1
-    assert "dev-fleet menu takes one form at most" in capsys.readouterr().err
-    assert pending_tool_use_ids(cfg, "dev-menu") == [] and transcript_records(cfg, "dev-permission") == kept
+    assert main([*argv, "dev-menu", "--form", "--seven"]) == 1
+    assert "dev-fleet menu takes one form at most: --form, --seven" in capsys.readouterr().err
+    assert pending_tool_use_ids(cfg, "dev-menu") == []
     assert main([*argv, "dev-menu", "--form"]) == 0 and capsys.readouterr().out == "dev-menu: a fresh menu is open\n"
     (asked,) = pending_tool_use_ids(cfg, "dev-menu")
     said, call = transcript_records(cfg, "dev-menu")[-1]["message"]["content"]
     assert said == {"type": "text", "text": panes.FORM_PREAMBLE}
     assert (call["id"], call["name"], call["input"]) == (asked, "AskUserQuestion", fleet._FORM_ASK)
-    assert drawn_in(cfg, FORM_TAB_1)
-    assert (talkback.read_live(cfg.state_dir, MENU_ID)["form"], form_step(cfg)) == ("form", 1)
-    assert menu_asks(cfg) == "Which lanes should the evaluation cover?"
     keys(cfg, "dev-menu", "Down", "Enter")                  # the first tab's second option
-    until_sync(lambda: form_step(cfg) == 2 and "Which records" in fleet.capture(cfg, "dev-menu"))
-    assert f"{DONE} Lanes  {TODO} Records" in fleet.capture(cfg, "dev-menu")
-    assert menu_asks(cfg) == "Which records should the evaluation keep?"
+    until_sync(lambda: "Which records" in fleet.capture(cfg, "dev-menu"))
     assert pending_tool_use_ids(cfg, "dev-menu") == [asked]  # a tab answers nothing of the call
     keys(cfg, "dev-menu", "Enter")                          # the second tab's first
-    until_sync(lambda: form_step(cfg) == 3 and "Review your answers" in fleet.capture(cfg, "dev-menu"))
-    assert drawn_in(cfg, FORM_REVIEW) and "Enter to select" not in fleet.capture(cfg, "dev-menu")
-    assert menu_asks(cfg) == "Ready to submit your answers?"
-    assert shown(cfg, "dev-menu")["substate"] == "interactive-menu"
+    until_sync(lambda: "Review your answers" in fleet.capture(cfg, "dev-menu"))
     keys(cfg, "dev-menu", "Enter")                          # Submit answers
     until_idle(cfg, "dev-menu")
-    result, reply = transcript_records(cfg, "dev-menu")[-2:]
-    assert result["message"]["content"] == [{"type": "tool_result", "tool_use_id": asked, "content": FORM_ANSWERED}]
-    assert reply["message"]["content"] == [{"type": "text", "text": FORM_REPLY}]
-    assert pending_tool_use_ids(cfg, "dev-menu") == [] and last_response(cfg, "dev-menu") == FORM_REPLY
-    until_sync(lambda: f"{SAID} {FORM_REPLY}" in fleet.capture(cfg, "dev-menu"))
+    result = transcript_records(cfg, "dev-menu")[-2]
+    assert result["toolUseResult"]["answers"] == {"Which lanes should the evaluation cover?": "Changed lanes only",
+                                                  "Which records should the evaluation keep?":
+                                                      "Every record (Recommended)"}
+    assert last_response(cfg, "dev-menu") == (
+        "Using Changed lanes only and Every record (Recommended) for the evaluation.")
 
 
-def test_a_forms_tab_takes_a_draft_its_review_can_be_cancelled_and_a_pane_started_again_begins_at_its_first_tab(
-        fleet_up):
-    cfg = fleet_up
-    answer_menu(cfg)
-    fleet.rearm_menu(cfg, "dev-menu", form="form")
-    (asked,) = pending_tool_use_ids(cfg, "dev-menu")
-    keys(cfg, "dev-menu", "Enter")
-    until_sync(lambda: form_step(cfg) == 2)
-    kill_session(cfg, "dev-menu")
-    fleet.up(cfg)                                           # the pane gone and started again, its call still open
-    assert form_step(cfg) == 1 and drawn_in(cfg, FORM_TAB_1)
-    keys(cfg, "dev-menu", "Enter")
-    until_sync(lambda: form_step(cfg) == 2)
-    keys(cfg, "dev-menu", "Down", "Down", "Down", "Enter")  # Type something. with no draft is not taken
-    keys(cfg, "dev-menu", "-l", "Only the first ten")
-    until_sync(lambda: f"{panes.MARKER} 4. Only the first ten" in fleet.capture(cfg, "dev-menu"))
-    assert form_step(cfg) == 2
-    keys(cfg, "dev-menu", "Enter")
-    until_sync(lambda: form_step(cfg) == 3)
-    until_sync(lambda: f"{RIGHT} Only the first ten" in fleet.capture(cfg, "dev-menu"))
-    keys(cfg, "dev-menu", "Down", "Enter")                  # Cancel
-    until_idle(cfg, "dev-menu")
-    assert transcript_records(cfg, "dev-menu")[-2]["message"]["content"] == [
-        {"type": "tool_result", "tool_use_id": asked, "is_error": True, "content": REJECTED + panes.REJECTED_STOP}]
-    assert pending_tool_use_ids(cfg, "dev-menu") == []
-
-
-def test_chat_about_this_on_a_forms_tab_answers_the_whole_call_and_claude_asks_what(fleet_up):
-    # beyond the brief's four: its Interfaces give the tab's Chat about this the menu's result and a reply of the form's
-    cfg = fleet_up
-    answer_menu(cfg)
-    fleet.rearm_menu(cfg, "dev-menu", form="form")
-    (asked,) = pending_tool_use_ids(cfg, "dev-menu")
-    keys(cfg, "dev-menu", "Enter")
-    until_sync(lambda: form_step(cfg) == 2 and "Which records" in fleet.capture(cfg, "dev-menu"))
-    keys(cfg, "dev-menu", "Down", "Down", "Down", "Down", "Enter")  # the second tab's row 5, Chat about this
-    until_idle(cfg, "dev-menu")
-    result, reply = transcript_records(cfg, "dev-menu")[-2:]
-    assert result["message"]["content"] == [{"type": "tool_result", "tool_use_id": asked,
-                                             "content": panes.MENU_CLARIFY}]
-    assert reply["message"]["content"] == [
-        {"type": "text", "text": "What would you like to clarify about the evaluation?"}]
-    assert pending_tool_use_ids(cfg, "dev-menu") == [] and last_response(cfg, "dev-menu") == panes.FORM_CLARIFY_REPLY
-
-
-def copy_parse(cfg, text, question):
-    """What the approved copy's own `discord_qna.parse` makes of `text` under `question`: its question, its options,
-    keyed as JSON keys them, its selection and whether it is a confirmation; None where it reads no dialog. Run as
-    the launcher runs the copy (`-I -B`, its directory first), so that no bytecode is left."""
-    with closing(open_store(cfg.store_path)) as db:
-        copy = current(db, cfg)
-    script = ("import json, sys; sys.dont_write_bytecode = True; sys.path.insert(0, sys.argv[1]); import discord_qna; "
-              "given = json.load(sys.stdin); read = discord_qna.parse(given['text'], given['question']); "
-              "print(json.dumps(read and {'question': read['question'], 'options': read['options'], "
-              "'selected': read['selected'], 'confirmation': bool(read.get('confirmation'))}))")
-    out = subprocess.run([str(cfg.conductor_python), "-I", "-B", "-c", script, str(copy.dir / "director")],
-                         input=json.dumps({"text": text, "question": question}), capture_output=True, text=True,
-                         timeout=30, check=True)
-    return json.loads(out.stdout)
-
-
-@pytest.mark.hera
-def test_the_conductors_own_copy_reads_the_forms_tab_and_its_review_as_drawn(tmp_path):
-    cfg = conductor_head_config(tmp_path)                   # no fleet: the copy reads the screens as text
-    assert copy_parse(cfg, FORM_TAB_1, "Which lanes should the evaluation cover?") == {
-        "question": "Which lanes should the evaluation cover?", "selected": 1, "confirmation": False,
-        "options": {"1": "All lanes (Recommended)", "2": "Changed lanes only", "3": "Type something.",
-                    "4": "Chat about this"}}
-    assert copy_parse(cfg, FORM_REVIEW, "") == {
-        "question": "Ready to submit your answers?", "selected": 1, "confirmation": True,
-        "options": {"1": "Submit answers", "2": "Cancel"}}
-    moved = FORM_REVIEW.replace(f"{panes.MARKER} 1.", "  1.").replace("  2. Cancel", f"{panes.MARKER} 2. Cancel")
-    assert copy_parse(cfg, moved, "")["selected"] == 2
-    assert copy_parse(cfg, FORM_REVIEW.replace(f"{DONE} Records", f"{TODO} Records"), "") is None   # as the director's
-
-
-# Task 27 of the notifications plan: dev-menu's menu of seven options (`dev-fleet menu dev-menu --seven`), one
-# AskUserQuestion call that names the seven, drawn in MENU's layout with Claude's own two rows after them.
-
-SEVEN_LABELS = ["Ingest (Recommended)", "Parse", "Index", "Rank", "Render", "Export", "Archive"]
-SEVEN_DRAWN = (f"{SAID} Seven lanes are ready, and one runs first.\n {TODO} Lane\n"
-               f"{BAR} Which lane should the evaluation run first?\n\n"
-               f"{panes.MARKER} 1. Ingest (Recommended)\n     Read the fixture store.\n"
-               "  2. Parse\n     Split the records.\n  3. Index\n     Build the lane index.\n"
-               "  4. Rank\n     Order the lanes.\n  5. Render\n     Draw the report.\n"
-               "  6. Export\n     Write the report out.\n  7. Archive\n     Keep the run's files.\n"
-               f"  8. Type something.\n{SHORT_RULE}\n  9. Chat about this\n"
-               f"Enter to select {MID} {UP}/{DOWN} to navigate {MID} Esc to cancel\n")
-SEVEN_ANSWERED = ('User has answered your questions: "Which lane should the evaluation run first?"="Export". You can '
-                  "now continue with the user's answers in mind.")
-
-
-def test_the_seven_option_menu_is_claudes_layout_with_seven_rows_and_one_call_names_them_all():
-    assert panes.MENU_SEVEN == SEVEN_DRAWN
-    assert panes.labels(SEVEN_DRAWN) == {**dict(enumerate(SEVEN_LABELS, 1)), 8: "Type something.", 9: "Chat about this"}
-    assert panes.input_row(SEVEN_DRAWN) == 8 and panes.input_row(MENU) == 3
-    assert panes.asked("seven", None) == panes.asked("seven", 2) == "Which lane should the evaluation run first?"
-    name, ask = fleet._call(fleet._fixture("dev-menu"), "seven")
-    (question,) = ask["questions"]
-    assert name == "AskUserQuestion" and ask == fleet._SEVEN_ASK and fleet.FORMS["menu"] == {
-        "form": "form", "seven": "menu-seven"}
-    assert (question["question"], question["header"], question["multiSelect"]) == (
-        "Which lane should the evaluation run first?", "Lane", False)
-    assert [o["label"] for o in question["options"]] == SEVEN_LABELS
-    assert question["options"][5] == {"label": "Export", "description": "Write the report out."}
-    # Claude's own tool takes four options at most: the join does not count them, and serves all seven
-    joined = join_claude({"question": question["question"],
-                          "options": {str(n): label for n, label in panes.labels(SEVEN_DRAWN).items()}},
-                         {"pending_questions": [{"tool_use_id": "toolu_seven", "questions": ask["questions"]}]})
-    assert (joined.ok, joined.steps, joined.recommended) == (True, None, 0)
-    assert joined.labels == ("Ingest", "Parse", "Index", "Rank", "Render", "Export", "Archive")
-    assert pane_context(SEVEN_DRAWN) == f"{SAID} Seven lanes are ready, and one runs first."
-
-
-def test_dev_fleet_menu_seven_opens_the_menu_and_its_sixth_row_answers_it(fleet_up, capsys):
-    cfg = fleet_up
-    argv = ["--env", "dev", "--state-dir", str(cfg.state_dir), *MENU_ARGV]
-    answer_menu(cfg)
-    capsys.readouterr()
-    assert main([*argv, "dev-menu", "--seven", "--form"]) == 1
-    assert "--esc, --form, --seven" in capsys.readouterr().err
-    assert main([*argv, "dev-menu", "--seven"]) == 0
-    (asked,) = pending_tool_use_ids(cfg, "dev-menu")
-    said, call = transcript_records(cfg, "dev-menu")[-1]["message"]["content"]
-    assert said == {"type": "text", "text": panes.SEVEN_PREAMBLE} and call["input"] == fleet._SEVEN_ASK
-    assert drawn_in(cfg, SEVEN_DRAWN) and menu_asks(cfg) == "Which lane should the evaluation run first?"
-    assert talkback.read_live(cfg.state_dir, MENU_ID)["form"] == "seven"
-    keys(cfg, "dev-menu", "Down", "Down", "Down", "Down", "Down")
-    until_sync(lambda: f"{panes.MARKER} 6. Export" in fleet.capture(cfg, "dev-menu"))
-    keys(cfg, "dev-menu", "Enter")
-    until_idle(cfg, "dev-menu")
-    result, reply = transcript_records(cfg, "dev-menu")[-2:]
-    assert result["message"]["content"] == [{"type": "tool_result", "tool_use_id": asked, "content": SEVEN_ANSWERED}]
-    assert reply["message"]["content"] == [{"type": "text", "text": "Using Export for the evaluation."}]
-    assert main([*argv, "dev-menu"]) == 0 and drawn_in(cfg, MENU)       # and without a flag, its own menu again
-    assert talkback.read_live(cfg.state_dir, MENU_ID)["form"] is None
-
-
-def test_the_seven_option_menu_takes_its_text_row_and_its_chat_row_from_the_screen(fleet_up):
-    # beyond the brief's three: its Interfaces give the menu of a screen that screen's own two rows, where MENU's are
-    # rows 3 and 4, which on the seven are options
+def test_dev_fleet_menu_seven_opens_the_menu_and_its_rows_answer_it(fleet_up):
     cfg = fleet_up
     answer_menu(cfg)
 
     def answered(*typed):
         """The seven opened, `typed` sent to its pane, each a `tmux send-keys` call's arguments, the screen awaited
-        between them, and what its call was answered with: the result's content and Claude's reply."""
+        between them, and what Claude then says."""
         fleet.rearm_menu(cfg, "dev-menu", form="seven")
-        (asked,) = pending_tool_use_ids(cfg, "dev-menu")
+        assert talkback.read_live(cfg.state_dir, MENU_ID)["form"] == "seven"
         for sent, shows in typed:
             keys(cfg, "dev-menu", *sent)
             until_sync(lambda: shows in fleet.capture(cfg, "dev-menu"))
         keys(cfg, "dev-menu", "Enter")
         until_idle(cfg, "dev-menu")
-        result, reply = transcript_records(cfg, "dev-menu")[-2:]
-        (block,) = result["message"]["content"]
-        assert block["tool_use_id"] == asked and pending_tool_use_ids(cfg, "dev-menu") == []
-        return block["content"], reply["message"]["content"][0]["text"]
+        return last_response(cfg, "dev-menu")
 
-    def chose(label):
-        return (f'User has answered your questions: "Which lane should the evaluation run first?"="{label}". You can '
-                "now continue with the user's answers in mind.", f"Using {label} for the evaluation.")
-
-    assert answered((["Down", "Down"], f"{panes.MARKER} 3. Index")) == chose("Index")      # no draft is asked of row 3
-    assert answered((["Down", "Down", "Down"], f"{panes.MARKER} 4. Rank")) == chose("Rank")   # and row 4 is no chat
+    assert answered((["Down"] * 5, f"{panes.MARKER} 6. Export")) == "Using Export for the evaluation."
     # row 8, Type something., with no draft is not taken, and with one answers with the draft
     assert answered(([*["Down"] * 7, "Enter"], f"{panes.MARKER} 8. Type something."),
-                    (["-l", "The ninth lane"], f"{panes.MARKER} 8. The ninth lane")) == chose("The ninth lane")
-    assert answered((["Down"] * 8, f"{panes.MARKER} 9. Chat about this")) == (
-        panes.MENU_CLARIFY, panes.MENU_CLARIFY_REPLY)
+                    (["-l", "The ninth lane"], f"{panes.MARKER} 8. The ninth lane")) == (
+        "Using The ninth lane for the evaluation.")
+    assert answered((["Down"] * 8, f"{panes.MARKER} 9. Chat about this")) == panes.ASK_CLARIFY_REPLY
 
-
-@pytest.mark.hera
-def test_the_conductors_own_copy_reads_all_nine_rows_of_the_seven_option_menu(tmp_path):
-    cfg = conductor_head_config(tmp_path)
-    assert copy_parse(cfg, SEVEN_DRAWN, "Which lane should the evaluation run first?") == {
-        "question": "Which lane should the evaluation run first?", "selected": 1, "confirmation": False,
-        "options": {**{str(n): label for n, label in enumerate(SEVEN_LABELS, 1)}, "8": "Type something.",
-                    "9": "Chat about this"}}
-
-
-# `up` on a fleet that is up: it waits only for the panes it started, starts a lacking pane over what its files say,
-# and refuses a fleet that an earlier build left running.
 
 from agent_inbox.engine import _noted_clean
 from agent_inbox.health import _scanner
@@ -1743,16 +1343,14 @@ def test_up_on_a_fleet_whose_menu_was_answered_returns_at_once_and_starts_a_lack
     assert fleet.up(cfg)["sessions"] == 5
     pane = fleet.capture(cfg, "dev-menu")
     assert "⏺ Using Strict (Recommended) for the evaluation." in pane and "Enter to select" not in pane
-    assert [entry["where"] for entry in fleet.questions(cfg)] == ["local/dev-prose", "local/dev-permission",
-                                                                  "local/dev-stalled"]  # and the stall, last
     keys(cfg, "dev-menu", "Enter")
     time.sleep(0.3)
     assert transcript_records(cfg, "dev-menu") == records and fleet.status(cfg)["sessions"] == 5
     # one whose call is still open draws its dialog again, over the same call
-    (asked,) = pending_tool_use_ids(cfg, "dev-permission")
+    asked = approval(cfg)
     kill_session(cfg, "dev-permission")
-    assert fleet.up(cfg)["sessions"] == 5 and panes.PERMISSION_QUESTION in fleet.capture(cfg, "dev-permission")
-    assert pending_tool_use_ids(cfg, "dev-permission") == [asked]
+    assert fleet.up(cfg)["sessions"] == 5 and PERMISSION_DRAWN[0] in fleet.capture(cfg, "dev-permission")
+    assert approval(cfg) == asked
     # and a session that has been written to, below what it last said
     out = run_fake_cli(cfg, ["session", "send", "--json", "--no-tag", "--message-file", "-", "--", PROSE_ID],
                        stdin="Append speed most.")
@@ -1762,31 +1360,17 @@ def test_up_on_a_fleet_whose_menu_was_answered_returns_at_once_and_starts_a_lack
     assert "⏺ Append speed it is" in fleet.capture(cfg, "dev-prose")
 
 
-def test_up_starts_a_lacking_dialog_pane_in_the_form_its_open_call_was_opened_in(fleet_up):
-    # the two forms of the dialog read as different dialogs to the router, so a pane that is gone while its `(esc)`
-    # dialog is open comes back as that dialog, over the same call: the one the registered row and John's card show
+def test_up_starts_a_lacking_menu_pane_in_the_form_its_open_call_was_opened_in(fleet_up):
     cfg = fleet_up
-    keys(cfg, "dev-permission", "Enter")  # Yes
-    until_idle(cfg, "dev-permission")
-    fleet.rearm_menu(cfg, "dev-permission", form="esc")
-    (asked,) = pending_tool_use_ids(cfg, "dev-permission")
-    kill_session(cfg, "dev-permission")
+    answer_menu(cfg)
+    fleet.rearm_menu(cfg, "dev-menu", form="form")
+    (asked,) = pending_tool_use_ids(cfg, "dev-menu")
+    kill_session(cfg, "dev-menu")
     assert fleet.up(cfg)["sessions"] == 5  # amended for Task 12a of the dashboard plan: five panes, here and below
-    pane = fleet.capture(cfg, "dev-permission")
-    assert all(line.rstrip() in pane for line in panes.PERMISSION_ESC.splitlines())
-    assert pending_tool_use_ids(cfg, "dev-permission") == [asked]
-    # and one opened again in the fixture's own form, the input row, comes back in that
-    keys(cfg, "dev-permission", "Enter")
-    until_idle(cfg, "dev-permission")
-    fleet.rearm_menu(cfg, "dev-permission")
-    kill_session(cfg, "dev-permission")
-    assert fleet.up(cfg)["sessions"] == 5
-    pane = fleet.capture(cfg, "dev-permission")
-    assert all(line.rstrip() in pane for line in PERMISSION_DRAWN.splitlines())
-    # a form that the fixture has none of, as a live state written by hand might name, is the fixture's own
-    talkback.write_live(cfg.state_dir, fleet.session_id(cfg, "dev-permission"), form="esc")
-    talkback.write_live(cfg.state_dir, fleet.session_id(cfg, "dev-menu"), substate="interactive-menu", form="esc")
-    assert fleet._open_form(cfg, fleet._fixture("dev-permission")) == "esc"
+    assert "Which lanes should the evaluation cover?" in fleet.capture(cfg, "dev-menu")
+    assert pending_tool_use_ids(cfg, "dev-menu") == [asked]
+    # a form that there is none of, as a live state written by hand might name, is the fixture's own
+    talkback.write_live(cfg.state_dir, MENU_ID, form="esc")
     assert fleet._open_form(cfg, fleet._fixture("dev-menu")) is None
 
 
@@ -1856,7 +1440,7 @@ def test_a_scan_is_refused_while_any_session_of_the_fleet_is_down(tmp_path):
         assert set(json.loads((data_dir(cfg) / "state.json").read_text())) == {"session_limit_continue_jobs",
                                                                                "progress_watch"}
         assert fleet.up(cfg)["sessions"] == 5
-        assert fleet.scan(cfg) == [ROUTER_ID, None, None, None]  # the recovery it names
+        assert fleet.scan(cfg) == [None, None]  # the recovery it names
     finally:
         fleet.down(cfg)
 
@@ -2047,25 +1631,20 @@ def test_dev_fleet_run_stops_on_ctrl_c(tmp_path, monkeypatch, capsys):
 
 
 @needs_tmux
-def test_questions_are_the_menus_open_and_the_prose_response_that_asks(tmp_path):
+def test_questions_are_the_prose_response_that_asks_and_no_sessions_own_call(tmp_path):
     cfg = approve_stub_copy(dev(tmp_path), DEV_STUBS)
     short_tmux_dir(cfg)
     try:
         fleet.up(cfg)
-        asked = fleet.questions(cfg)
-        assert [(entry["where"], entry["session"], entry["question"], entry["kind"]) for entry in asked] == [
-            ("local/dev-menu", listed(tmp_path, "dev-menu"), panes.MENU_QUESTION, "question"),
+        assert [(entry["where"], entry["session"], entry["question"], entry["kind"])
+                for entry in fleet.questions(cfg)] == [
             ("local/dev-prose", listed(tmp_path, "dev-prose"), panes.PROSE.split("\n")[-1], "question"),
-            ("local/dev-permission", listed(tmp_path, "dev-permission"), panes.PERMISSION_QUESTION, "question"),
             # amended for Task 12a of the dashboard plan: the stall of dev-stalled ends every list of them
             ("local/dev-stalled", listed(tmp_path, "dev-stalled"), "", "stall")]
-        assert "Enter to select" in asked[0]["text"] and panes.PERMISSION_QUESTION in asked[2]["text"]
-        # a menu answered asks nothing, and a prose session asks only while its live response ends with a question
-        talkback.write_live(tmp_path, MENU_ID, substate="idle-at-empty-prompt")
+        # a prose session asks only while its live response ends with a question
         talkback.write_live(tmp_path, PROSE_ID, response=scripted_reply("dev-prose", 0))
-        assert [entry["where"] for entry in fleet.questions(cfg)] == ["local/dev-permission", "local/dev-stalled"]
+        assert [entry["where"] for entry in fleet.questions(cfg)] == ["local/dev-stalled"]
         talkback.write_live(tmp_path, PROSE_ID, response=scripted_reply("dev-prose", 1))
-        talkback.write_live(tmp_path, PERMISSION_ID, substate="idle-at-empty-prompt")
         assert [(entry["where"], entry["question"]) for entry in fleet.questions(cfg)] == [
             ("local/dev-prose", "The flush on stop is in. Should the buffer also flush every five seconds, or only on "
                                 "stop?"),
@@ -2086,8 +1665,8 @@ def test_the_dev_fleet_commands_scan_tick_bind_and_reset_through_the_copy(tmp_pa
         fleet.up(cfg)
         capsys.readouterr()
         # amended for Task 12a of the dashboard plan: the stall's None, last; five panes; and the seeded state
-        assert fleet.scan(cfg) == [ROUTER_ID, None, None, None]
-        assert main([*argv, "scan"]) == 0 and json.loads(capsys.readouterr().out) == [ROUTER_ID, None, None, None]
+        assert fleet.scan(cfg) == [None, None]
+        assert main([*argv, "scan"]) == 0 and json.loads(capsys.readouterr().out) == [None, None]
         assert main([*argv, "worker"]) == 0 and capsys.readouterr().out == ""
         fleet.tick(cfg)
         assert (copy / "ticks").read_text() == "tick\n" * 2
@@ -2116,7 +1695,7 @@ def test_one_run_pass_pages_the_fleet_and_keeps_the_scanner_fresh(tmp_path):
     try:
         fleet.up(cfg); fleet.run(cfg, scan_s=0.1, tick_s=0.05, passes=2)
         ctx = build_context(cfg); run(begun(ctx))
-        assert any(i.startswith("qna:") for i in open_ids(ctx)) and f"chat:{PROSE_ID}" in open_ids(ctx)
+        assert f"chat:{PROSE_ID}" in open_ids(ctx)
         assert not any(i.startswith("pipe:scanner-silent") for i in open_ids(ctx))
         nothing_posted(cfg)  # the copy's scan and tick left nothing bound for Discord
     finally:
@@ -2176,7 +1755,7 @@ from agent_inbox.shape.fleet import Around, doing_line, stalled, word_of
 from tests.helpers import dev_state
 
 WORDS = {  # title: (status, reason code, doing), by its row alone
-    "dev-menu": ("needs_you", "menu_open", None), "dev-permission": ("needs_you", "menu_open", None),
+    "dev-menu": ("needs_you", "menu_open", None), "dev-permission": ("working", "turn_running", None),
     "dev-prose": ("idle", "at_prompt", None), "conductor-dev-steward": ("idle", "at_prompt", None),
     "dev-positron": ("idle", "at_prompt", None), "dev-idle": ("idle", "at_prompt", None),
     "dev-running": ("working", "turn_running", None),
@@ -2275,7 +1854,7 @@ def test_the_fixtures_are_the_table_s_and_each_conductor_names_its_own_session(t
 
 def test_a_listed_session_has_no_transcript_no_live_state_and_no_pane_of_its_own(tmp_path):
     cfg = dev_state(tmp_path)
-    assert len(list((tmp_path / "fleet/transcripts").iterdir())) == 5 and list((tmp_path / "fleet/live").iterdir()) == []
+    assert len(list((tmp_path / "fleet/transcripts").iterdir())) == 3 and list((tmp_path / "fleet/live").iterdir()) == []
     assert sorted(path.name for path in stewards_dir(cfg).iterdir()) == ["dev-quiet-steward", "dev-steward"]
     assert [fixture.title for fixture in fleet.FLEET] == ["dev-menu", "dev-prose", "conductor-dev-steward",
                                                           "dev-permission", "dev-positron"]
@@ -2885,100 +2464,6 @@ def test_a_panes_own_answer_is_the_live_response_before_it_is_a_record_and_idle_
     assert (live["substate"], live["response"], live["response_at"]) == (panes.IDLE, reply, between["timestamp"])
     assert panes.open_calls(transcript) == [] and output(capsys, MENU_ID, "--if-version", between["content_version"]) == {
         "success": True, "unchanged": True, "content_version": between["content_version"]}
-    # a rejection with no reply says nothing new: its records alone, then idle, the last response the one it had
-    was = output(capsys, PERMISSION_ID); transcript = transcript_of(cfg, "dev-permission")
-    watched(PERMISSION_ID, was["content_version"])
-    assert panes._answer(state, "dev-permission", panes.REJECTED + panes.REJECTED_STOP, rejected=True) == was["content"]
-    at_the_record, (substate, between) = seen
-    assert at_the_record == (None, None, was["content_version"]) and substate is None
-    assert between == {**was, "content_version": fake_cli.content_version(transcript)} != was
-    assert talkback.read_live(state, PERMISSION_ID) == {"substate": panes.IDLE} and panes.open_calls(transcript) == []
-
-def test_dev_fleet_declare_writes_the_tools_own_record_and_the_response_that_asks(tmp_path, capsys, monkeypatch):
-    cfg = up_files(tmp_path, monkeypatch)
-    before = output(capsys, PROSE_ID); transcript = transcript_of(cfg, PROSE_TITLE); held = transcript_records(cfg, PROSE_TITLE)
-    code, record_id, err = declared(cfg, capsys, PROSE_TITLE, *SHIP)
-    raw = (cfg.state_dir / "declarations" / f"{record_id}.json").read_bytes()
-    assert code == 0 and declarations.failure(raw, record_id) is None          # the gateway's own validation takes it
-    record = json.loads(raw)
-    assert record["tmux_session"] == fleet._listed(cfg, PROSE_TITLE)["tmux_session"] and record["ask"] == SHIP[1]
-    out = output(capsys, PROSE_ID)
-    assert out["content"].endswith("Ship the fixture build now?") and parse_time(out["timestamp"]) > parse_ts(record["at"])
-    assert out["content_version"] != before["content_version"]    # the transcript took the response that asks
-    # beyond the brief's: the id alone is printed; the spool is the development gateway's own, the tool's file in it
-    # and nothing else; and the response is one record more, the assistant's turn that ends, a second after the record
-    assert err == "" and spooled(cfg) == [f"{record_id}.json"] and declarations.spool_dir(cfg) == cfg.state_dir / "declarations"
-    assert [option["label"] for option in record["options"]] == ["Ship", "Hold"] and record["blocking"] is True
-    assert out["content"] == "Declared by the development fleet.\n\nShip the fixture build now?"
-    assert abs(parse_time(out["timestamp"]) - parse_ts(record["at"]) - 1.0) < 0.002
-    *earlier, last = transcript_records(cfg, PROSE_TITLE)
-    assert earlier == held and (last["type"], last["parentUuid"], last["timestamp"]) == ("assistant", held[-1]["uuid"], out["timestamp"])
-    assert last["sessionId"] == held[-1]["sessionId"] and last["message"]["stop_reason"] == "end_turn"
-    assert last["message"]["content"] == [{"type": "text", "text": out["content"]}]
-    assert transcript.stat().st_mode & 0o777 == 0o600
-
-def test_dev_fleet_declare_menu_writes_the_record_alone(tmp_path, capsys, monkeypatch):
-    cfg = up_files(tmp_path, monkeypatch)
-    before = output(capsys, MENU_ID)
-    code, record_id, _ = declared(cfg, capsys, "dev-menu", "--menu", "--ask", panes.MENU_QUESTION, "--deadline", "2h")
-    assert code == 0 and (cfg.state_dir / "declarations" / f"{record_id}.json").exists()
-    assert output(capsys, MENU_ID) == before                      # the session's output as it was: its menu asks, later
-    # beyond the brief's: `--menu` is the fleet's own flag before the title too, and nowhere else on the line, where
-    # the rest is the tool's as it stands, which knows no such flag
-    code, second, _ = declared(cfg, capsys, "--menu", "dev-menu", "--ask", panes.MENU_QUESTION)
-    assert code == 0 and spooled(cfg) == sorted(f"{name}.json" for name in (record_id, second))
-    code, out, err = declared(cfg, capsys, "dev-menu", "--ask", panes.MENU_QUESTION, "--menu")
-    assert (code, out) == (1, "") and "no flag of inbox-declare" in err and len(spooled(cfg)) == 2
-    assert output(capsys, MENU_ID) == before and talkback.read_live(cfg.state_dir, MENU_ID) == {}
-
-def test_dev_fleet_declare_passes_the_tools_refusals_on_and_is_refused_in_production(tmp_path, capsys, monkeypatch):
-    cfg = up_files(tmp_path / "dev", monkeypatch)
-    code, out, err = declared(cfg, capsys, PROSE_TITLE, "--option", "A|Ship", "--option", "B|Hold")       # no `--ask`
-    assert (code, out) == (1, "") and "--ask" in err and not list((cfg.state_dir / "declarations").glob("*"))
-    code, out, err = declared(cfg, capsys, "no-such-session", *SHIP)
-    assert (code, out) == (1, "") and not list((cfg.state_dir / "declarations").glob("*"))
-    (tmp_path / "prod").mkdir(); (tmp_path / "prod" / "gateway.toml").write_text(REQUIRED_KEYS)
-    assert main(["--env", "prod", "--state-dir", str(tmp_path / "prod"), "dev-fleet", "declare", PROSE_TITLE, *SHIP]) == 1
-    assert "development" in capsys.readouterr().err and not (tmp_path / "prod" / "declarations").exists()
-
-def test_declare_refuses_before_it_writes_anything_and_names_the_tool_it_cannot_find(tmp_path, capsys, monkeypatch):
-    cfg = up_files(tmp_path / "dev", monkeypatch)
-    kept = (transcript_of(cfg, PROSE_TITLE).read_bytes(), talkback.read_live(cfg.state_dir, PROSE_ID))
-    unchanged = lambda: (transcript_of(cfg, PROSE_TITLE).read_bytes(), talkback.read_live(cfg.state_dir, PROSE_ID)) == kept
-    # a refusal of the tool's is one line that holds its clause and nothing of the arguments
-    code, out, err = declared(cfg, capsys, PROSE_TITLE, "--ask", "Ship the secret build now?", "--deadline", "soon")
-    assert (code, out) == (1, "") and err == ("inbox-declare: --deadline must be whole minutes or hours, as 90m or 2h, "
-                                              "from 1 minute to 7 days; nothing declared\n")
-    assert spooled(cfg) == [] and unchanged()
-    # a session the fleet lists and runs no pane for, on hera or on its remote, has no pane to declare from
-    for title, why in (("dev-idle", "no fixture session dev-idle"), ("dev-remote-shell", "no fixture session")):
-        with pytest.raises(fleet.FleetError, match=why):
-            fleet.declare(cfg, title, list(SHIP))
-    assert spooled(cfg) == [] and unchanged()
-    # the tool is loaded by its path in the checkout, and one that is not there is named
-    assert fleet.INBOX_DECLARE == Path(__file__).resolve().parents[2] / "tools" / "inbox-declare"
-    monkeypatch.setattr(fleet, "INBOX_DECLARE", tmp_path / "tools" / "inbox-declare")
-    with pytest.raises(fleet.FleetError, match=re.escape(str(tmp_path / "tools" / "inbox-declare"))):
-        fleet.declare(cfg, PROSE_TITLE, list(SHIP))
-    assert spooled(cfg) == [] and unchanged()
-    # production's configuration is refused before the tool is looked for or the home's spool is named
-    monkeypatch.setattr(fleet, "spool_dir", lambda cfg: pytest.fail("the spool was named"))
-    with pytest.raises(fleet.FleetError, match="development"):
-        fleet.declare(scratch_production(tmp_path / "prod"), PROSE_TITLE, list(SHIP))
-    # and a fleet that was never written has no session to declare for
-    (tmp_path / "bare").mkdir(); (tmp_path / "bare" / "gateway.toml").write_text('')
-    with pytest.raises(fleet.FleetError, match="not written"):
-        fleet.declare(load_config("dev", state_dir=tmp_path / "bare"), PROSE_TITLE, list(SHIP))
-    assert not (tmp_path / "bare" / "declarations").exists()
-
-def test_declare_returns_the_records_id_and_a_steward_s_declaration_is_written_for_the_gateway_to_drop(tmp_path, capsys,
-                                                                                                    monkeypatch):
-    cfg = up_files(tmp_path, monkeypatch)
-    record_id = fleet.declare(cfg, "conductor-dev-steward", ["--ask", "Shall the pins move?"])
-    assert spooled(cfg) == [f"{record_id}.json"] and UUID4.fullmatch(record_id)
-    record = json.loads((cfg.state_dir / "declarations" / f"{record_id}.json").read_text())
-    assert record["tmux_session"] == listed(tmp_path, "conductor-dev-steward")["tmux_session"] and record["options"] == []
-    assert output(capsys, STEWARD_ID)["content"] == "Declared by the development fleet.\n\nShall the pins move?"
 
 
 # Task 13 of the dashboard plan: `dev-fleet set` (C4.6), which rewrites fleet.json whole while the app watches.
@@ -3528,78 +3013,6 @@ def test_a_set_hold_is_in_each_pass_of_the_stand_in_as_the_scanner_writes_one_un
         assert stalled(sessions["dev-stalled"], view) and not stalled(sessions["dev-limited"], view)
     finally:
         fleet.down(cfg)
-
-
-# The notifier's Task 13b: a menu answered from its card, through the approved copy (rulings-2c.md, 8). The card is
-# the gateway's own, posted to the fake Home Assistant; the tap is the fake's, as the package's answer automation
-# posts one; and R1 is the director's, run by the launcher from the approved copy against the fixture fleet's pane.
-
-from agent_inbox.config import HaConfig, parse_webhook
-from agent_inbox.devfleet import fakeha
-from agent_inbox.notify.notifier import Notifier
-from agent_inbox.notify.policy import DEBOUNCE_S
-from agent_inbox.store import notification
-from tests.helpers import HA_SECRET_SHA256, dialog_config, enrol
-from tests.test_e2e_dialog import Ahead, ticked
-from tests.test_e2e_ha import accepted, bodies, joined, names
-
-R1_WITHIN_S = 120.0  # R1's own call, a launcher's run that keys the pane and confirms it, on a loaded hera
-
-
-@pytest.mark.hera
-@pytest.mark.needs_r1r2
-def test_a_menu_is_answered_from_its_card_through_the_approved_copy(tmp_path):
-    cfg, _ = dialog_config(tmp_path)                # skipped while AGENT_INBOX_DIALOG_COMMIT is unset; the fleet is up
-    ctx = None
-    try:
-        (row_id,) = fleet.register(cfg)             # the fixture menu registered, as the scanner registers one
-        item_id = f"qna:{row_id}"
-        ctx = build_context(cfg)
-        # The notifier, as `ha_ctx` gives a context one: `dialog_config`'s gateway.toml holds no `ha_` key. An enrolled
-        # iPhone, the configuration that names it with the test secret's hash, and the store's word that the notifier
-        # was on, with that iPhone, before anything is stored.
-        iphone = enrol(ctx)
-        ctx.cfg = dataclasses.replace(ctx.cfg, ha=HaConfig(
-            host="127.0.0.1", secret_sha256=HA_SECRET_SHA256, user_id=fakeha.USER, watch_id=fakeha.WATCH,
-            iphone=iphone, webhook_pin=None, webhook_http=True))
-        with txn(ctx.db):
-            meta_set(ctx.db, "ha_on_since", repr(ctx.clock.now() - 1))
-            meta_set(ctx.db, "ha_on_device", iphone)
-
-        async def go():
-            async with joined(ctx) as j:            # `ha-secret` written, and the fake's two files made
-                ctx.notifier = Notifier(ctx, parse_webhook(fakeha.prepare(ctx.cfg)[1]), post=j.to_fake)
-                await begun(ctx)
-                await ticked(ctx, lambda: get_item(ctx.db, item_id) is not None)   # until its poll is stored
-                tag = get_item(ctx.db, item_id)["tag"]
-                await ctx.notifier.step()           # the poll is seen arriving,
-                ctx.clock = Ahead(DEBOUNCE_S)       # and with the wall clock moved on, as the dialog's tests move it,
-                await ctx.notifier.step()           # the next step is past the debounce: its card is posted
-                # The clock stays ahead from here: the answer is the card's own only where it is made at or after
-                # the moment the card was accepted (C7.9), as every answer of a running gateway is.
-                card = fakeha.standing(ctx.cfg)[tag]
-                assert names(card)[0] == "1" and card["buttons"][0]["auth"] is False
-                answer_id = await accepted(ctx, await fakeha.tap(ctx.cfg, tag, "1", post=j.post), R1_WITHIN_S)
-                await ctx.notifier.step()
-                assert j.posted == [fakeha.ANSWER_PATH] and j.reports == []
-                return tag, card, answer_id
-        tag, card, answer_id = run(go())
-        row = read_row(data_dir(cfg) / "discord-qna.sqlite3", row_id)   # the approved copy's own row
-        assert (row.status, row.reply) == ("recorded", f"app:ha:iphone:{answer_id}")
-        done = get_item(ctx.db, item_id)
-        assert (done["state"], done["reason"]["text"], done["answer"]["receipt"]["state"]) == (
-            "answered", "Answered 1 from the iPhone", "recorded")
-        until_sync(lambda: "Using Strict (Recommended) for the evaluation." in fleet.capture(cfg, "dev-menu"))   # keyed
-        # the fake's record holds the one card of the menu, and nothing after the tap of it
-        assert [body for body in bodies(ctx.cfg) if body["tag"] == tag] == [card]
-        last = fakeha.calls(ctx.cfg)[-1]
-        assert (last["tap"]["tag"], last["tap"]["button"], last["status"], last["fallback"]) == (tag, "1", 202, None)
-        assert fakeha.standing(ctx.cfg).get(tag) is None and notification(ctx.db, tag)["result"] == "sent"
-        nothing_posted(cfg)
-    finally:
-        fleet.down(cfg)
-        if ctx is not None:
-            ctx.db.close()  # the store build_context opened, which the collector would close under a warning
 
 
 # Phase 2E's handover, Task 6 (C8.7; rulings 10 and 14; Review Focus 1): the launcher stands Discord in for every

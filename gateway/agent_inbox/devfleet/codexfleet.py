@@ -9,7 +9,6 @@ that asks whether a command may run (C8.28), its record holding that command's c
 The session is there only between `ask` and `end`; a fleet written again lists none, and `ask` clears what an
 ended one left. No Codex is run, and no model is called."""
 import json
-import shutil
 import sys
 import time
 import uuid
@@ -21,19 +20,14 @@ from agent_inbox.devfleet.fleet import Fixture, FleetError
 
 PANES = Path(codexpanes.__file__).resolve()
 CODEX = Fixture("dev-codex", "de0e000a-1794100000", "question", "", "dev-fleet", None, codexpanes.REQUEST,
-                codexpanes.DONE, None)
+                codexpanes.DONE, None, tool="codex")
 # What the pane shows once its program has drawn: the question's keys' line, or with `approval` the approval's
 DRAWN = {False: "enter to submit answer", True: "Press enter to confirm"}
 
 
-def home(cfg: Config) -> Path:
-    """The development gateway's Codex home, under its state directory."""
-    return cfg.state_dir / codexpanes.CODEX
-
-
 def record(cfg: Config) -> Path:
-    """The session's own rollout, as Codex names one: a day's directory, a stamp and the thread's id."""
-    return home(cfg) / "sessions" / "2026" / "12" / "06" / f"rollout-2026-12-06T00-00-00-{thread(cfg)}.jsonl"
+    """The session's own rollout (`fleet._transcript`)."""
+    return fleet._transcript(cfg, CODEX)
 
 
 def thread(cfg: Config) -> str:
@@ -80,17 +74,11 @@ def ask(cfg: Config, *, approval: bool = False, patch_lines: int | None = None) 
         raise FleetError(f"{fixture.title} has a question still open: answer it first, or end it with "
                          "dev-fleet codex --end")
     if not listed:
-        shutil.rmtree(home(cfg), ignore_errors=True)  # what an ended session left, where its end was cut short
-    for made in reversed([parent for parent in file.parents
-                          if parent != cfg.state_dir / "fleet" and (cfg.state_dir / "fleet") in parent.parents]):
-        made.mkdir(mode=0o700, exist_ok=True)
-        made.chmod(0o700)
+        file.unlink(missing_ok=True)  # what an ended session left, where its end was cut short
+    fleet._private(cfg, file.parent)
     now = time.time()
     if not file.exists():
-        meta = codexpanes.line("session_meta", {"id": thread(cfg), "session_id": thread(cfg),
-                                                "cwd": str(cfg.state_dir / "fleet"), "originator": "codex-tui",
-                                                "cli_version": "0.172.0", "source": "cli"}, now)
-        fleet._write(file, json.dumps(meta) + "\n")
+        fleet._write(file, json.dumps(fleet._codex_meta(cfg, CODEX, now)) + "\n")
     call_id, turn = f"call_{uuid.uuid4().hex[:24]}", str(uuid.uuid4())
     talkback.append(file, codexpanes.approving(call_id, turn, now, patch_lines) if approval
                     else codexpanes.asking(call_id, turn, now))
@@ -133,4 +121,4 @@ def end(cfg: Config) -> None:
         doc.get("outputs", {}).pop(CODEX.id, None)
         fleet._write_doc(cfg, doc)
     (cfg.state_dir / talkback.LIVE / f"{CODEX.id}.json").unlink(missing_ok=True)
-    shutil.rmtree(home(cfg), ignore_errors=True)
+    record(cfg).unlink(missing_ok=True)

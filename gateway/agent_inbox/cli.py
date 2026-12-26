@@ -993,45 +993,22 @@ def dev_fleet_down(args: argparse.Namespace, cfg: Config) -> int:
     return _dev_fleet(down)
 
 
-@command("dev-fleet register", "register the fixture menu through the approved router copy, as the scanner would, and "
-         "page it")
-def dev_fleet_register(args: argparse.Namespace, cfg: Config) -> int:
-    """Register the fixture menu through the router copy's own `discord_qna.register` and write the pass result that
-    pages it (`devfleet.fleet.register`). Print the router rows the copy gave as one line of JSON, a list, and return
-    0; when it gave none, which leaves the page standing alone, say so on stderr and return 1, as when the fleet
-    refuses."""
-    def register() -> int:
-        rows = fleet.register(cfg)
-        print(json.dumps(rows))
-        if not rows:
-            print("the router copy registered no row for dev-menu: its page stands alone", file=sys.stderr)
-            return 1
-        return 0
-    return _dev_fleet(register)
-
-
-MENU_FORMS = ("esc", "form", "seven")  # `dev-fleet menu`'s flags, each the form of its name (`devfleet.fleet.FORMS`)
-
-
 @command("dev-fleet menu", "open a fresh menu or permission dialog on a fixture session that has answered its own",
          (("title",), {"help": "the fixture session: dev-menu or dev-permission"}),
-         (("--esc",), {"action": "store_true", "help": "dev-permission's dialog with a No row that takes no text, its "
-                                                       "label ending (esc), where its own is an input row"}),
          (("--form",), {"action": "store_true", "help": "dev-menu's two-question form in place of its menu, a tab for "
                                                         "each question and then the review"}),
          (("--seven",), {"action": "store_true", "help": "dev-menu's menu of seven options in place of its menu, "
                                                          "which stands in for the tools that ask more than four"}))
 def dev_fleet_menu(args: argparse.Namespace, cfg: Config) -> int:
     """Open a fresh menu on the fixture session `title` (`devfleet.fleet.rearm_menu`): a new call in its transcript and
-    its pane started again, with `--esc` in the form whose No row takes no text, with `--form` as a two-question form
-    and with `--seven` as a menu of seven options. Print `<title>: a fresh menu is open` and return 0, or say why not
-    on stderr and return 1; two of the flags together are refused so, `dev-fleet menu takes one form at most: --esc,
-    --form, --seven`, before anything is written."""
+    its pane started again, with `--form` as a two-question form and with `--seven` as a menu of seven options. Print
+    `<title>: a fresh menu is open` and return 0, or say why not on stderr and return 1; the two flags together are
+    refused so, `dev-fleet menu takes one form at most: --form, --seven`, before anything is written."""
     def rearm() -> int:
-        forms = [form for form in MENU_FORMS if getattr(args, form)]
+        forms = [form for form in fleet.FORMS if getattr(args, form)]
         if len(forms) > 1:
             raise fleet.FleetError("dev-fleet menu takes one form at most: "
-                                   + ", ".join(f"--{form}" for form in MENU_FORMS))
+                                   + ", ".join(f"--{form}" for form in fleet.FORMS))
         fleet.rearm_menu(cfg, args.title, form=forms[0] if forms else None)
         print(f"{args.title}: a fresh menu is open")
         return 0

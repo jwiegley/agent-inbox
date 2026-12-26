@@ -23,8 +23,8 @@ passes it:
   session whose live substate is `interactive-menu`, as agent-deck 1.16.38 refuses a send to an open menu, `delivery`
   `menu_open`, exit 1, before anything is read or typed; otherwise the text on stdin typed into its pane with `tmux
   send-keys -l`, then Enter, at once, as `--no-wait` types, into a pane whose prompt it does not read; then the text,
-  exactly, appended to the session's transcript as a human prompt, and the session's reply after it as the
-  assistant's turn that ends, the fixture steward's (`fixture_steward.respond`) or a scripted one
+  exactly, appended to the session's transcript, or a Codex session's rollout, as a human prompt, and the session's
+  reply after it as the assistant's turn that ends, the fixture steward's (`fixture_steward.respond`) or a scripted one
   (`talkback.scripted_reply`), and made its live `response`; and answered as agent-deck 1.16.38 answers a submitted
   send, `delivery` `submitted`, `submitted` true, untagged. A send to a Pi session, the fleet's dev-warden at a
   hold (`wardenfleet`), is typed the same and answered as agent-deck 1.16.40 answers one, whose composer it cannot
@@ -76,9 +76,10 @@ import os
 import subprocess
 import sys
 import time
+import uuid
 from pathlib import Path
 
-from agent_inbox.devfleet import fixture_steward, talkback
+from agent_inbox.devfleet import codexpanes, fixture_steward, talkback
 
 STATE_ENV = "AGENT_INBOX_STATE"
 FLEET_FILE = Path("fleet") / "fleet.json"  # under the state directory
@@ -377,9 +378,13 @@ def _talk_back(state: Path, row: dict, text: str) -> None:
     `response`: the steward's from its files (`fixture_steward`), any other's the next of its scripted ones, counted
     from the last time the session said its first response (`talkback.replies_given`). The
     reply is the live response before it is a record, so that no `session output` finds the transcript's new
-    version over the response it had before (`_output`)."""
-    transcript = Path(row["transcript_path"])
+    version over the response it had before (`_output`). A Codex session's go to its rollout, in Codex's lines."""
     now = time.time()
+    if row.get("tool") == "codex":
+        reply = talkback.scripted_reply(row["title"], 0)
+        talkback.write_live(state, row["id"], response=reply)
+        return talkback.append(codexpanes.record_of(state, row), codexpanes.talked(str(uuid.uuid4()), text, reply, now))
+    transcript = Path(row["transcript_path"])
     if row.get("conductor_name"):
         reply = fixture_steward.respond(state / STEWARDS / row["conductor_name"], text, now)
     else:

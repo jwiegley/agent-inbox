@@ -117,7 +117,7 @@ def until_idle(cfg):
 def test_the_session_is_no_part_of_the_fleet_until_it_is_asked_for(fleet_up):
     cfg = fleet_up
     assert row_of(cfg) is None and fleet.OWN_CALL not in fleet.FLEET and fleet.status(cfg)["sessions"] == 5
-    assert not (cfg.state_dir / "fleet" / "claude").exists()
+    assert not fleet._transcript(cfg, fleet.OWN_CALL).exists()
     with pytest.raises(fleet.FleetError, match="dev-fleet own-call"):
         fleet.rearm_menu(cfg, TITLE)                                 # it is opened by its own command
 

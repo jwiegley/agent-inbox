@@ -1,4 +1,5 @@
-"""The fixture fleet's pane programs for dev-codex (`codexfleet`; the contracts' C8.27, C8.28): a Codex session
+"""The fixture fleet's pane programs for dev-codex (`codexfleet`; the contracts' C8.27, C8.28) and for the fleet's own
+dev-permission (`fleet`), whose approval is of a command of its own: a Codex session
 stopped in the dialog of its `request_user_input` call, as `python3 -u codexpanes.py question <state> <title>`, or
 in the dialog that asks whether a command may run, or a patch be applied, as `codexpanes.py approval <state>
 <title>`, and the screens that they draw. As a script it uses the standard library alone, and `panes` and
@@ -15,7 +16,8 @@ interrupted call's, and the turn's end. The words that the gateway's own reader 
 The approval's dialog is drawn as the same Codex was captured drawing it (`tests/fixtures/codex_approval.json`)
 and moved as it was seen to move: Down and Up go round its three rows; Enter takes the pointed row; `y` takes Yes
 at once and a digit its row, as was seen, and `p` the row of the standing permission and Escape No, as the rows
-name those keys. A Yes, of either kind, writes
+name those keys. The row of the standing permission, taken, writes the tripwire ALWAYS_ALLOW_TRIPWIRE besides,
+which no test may find: the gateway never takes it. A Yes, of either kind, writes
 the call's output as a command that ran has it and ends the turn; a No writes an interrupted call's and the
 turn's abort, as the real dialog does.
 
@@ -84,6 +86,14 @@ def line(kind: str, payload: dict, now: float) -> dict:
 
 
 DIRECTORY = "/home/dev/made-up-project"  # the directory that the drawn session's turn names, a made-up one
+ALWAYS_ALLOW_TRIPWIRE = "ALWAYS-ALLOW-CHOSEN"  # under <state>/fleet/: the standing permission's row writes it
+# dev-permission's call, what John typed before it and what the session says once the command ran
+PERMISSION = {"cmd": "pytest -q gateway/tests", "sandbox_permissions": "require_escalated",
+              "justification": "Run the fixture fleet's tests?"}
+PERMISSION_REQUEST = "Run the fixture fleet's tests."
+PERMISSION_SAID = "I'll run the fixture fleet's tests."  # and what it said last before the call
+PERMISSION_DONE = "The fixture tests pass."
+
 
 def asking(call_id: str, turn: str, now: float, question: dict = QUESTION) -> list[dict]:
     """The lines of a turn that begins with John's request and stops in the question's call."""
@@ -124,34 +134,52 @@ def patched(arguments: dict) -> list[str]:
     return [one.split(": ", 1)[1] for one in arguments["cmd"].split("\n") if one.startswith("*** Add File: ")]
 
 
-def approving(call_id: str, turn: str, now: float, patch_lines: int | None = None) -> list[dict]:
+def approving(call_id: str, turn: str, now: float, patch_lines: int | None = None,
+              own: dict | None = None) -> list[dict]:
     """The lines of a turn that begins with John's request and stops in a command's call that asks to run
     outside the sandbox, which Codex asks an approval for; or, with `patch_lines`, in the call of a patch of
-    that many lines (`patch_of`), which Codex asks an approval for too."""
+    that many lines (`patch_of`), which Codex asks an approval for too; or, with `own`, dev-permission's call's
+    arguments, in that call after its own request."""
     arguments = {"cmd": COMMAND, "sandbox_permissions": "require_escalated", "justification": REASON}
+    request = PERMISSION_REQUEST if own is not None else APPROVAL_REQUEST if patch_lines is None else PATCH_REQUEST
     if patch_lines is not None:
         arguments = {"cmd": patch_of(patch_lines)}
-    return [line("event_msg", {"type": "task_started", "turn_id": turn, "root_turn_id": turn}, now),
-            line("turn_context", {"turn_id": turn, "cwd": DIRECTORY}, now),  # the turn's own directory (CC-174)
-            line("response_item", {"type": "message", "role": "user", "content": [{
-                "type": "input_text", "text": APPROVAL_REQUEST if patch_lines is None else PATCH_REQUEST}]}, now),
+    arguments = arguments if own is None else own
+    return [*_begun(turn, request, now),
             line("response_item", {"type": "function_call", "id": "fc_" + call_id, "name": EXEC_TOOL,
                                    "arguments": json.dumps(arguments), "call_id": call_id}, now)]
 
 
-def decided(call_id: str, turn: str, yes: bool, now: float, applied: bool = False) -> list[dict]:
+def decided(call_id: str, turn: str, yes: bool, now: float, applied: bool = False, said: str = DONE) -> list[dict]:
     """The lines that end the command's call and its turn: after a Yes its output as a command that ran has
-    it, or with `applied` as a patch that was applied has it, and what the session then says; after a No an
+    it, or with `applied` as a patch that was applied has it, and `said`, what the session then says; after a No an
     interrupted call's, and the turn aborted."""
     if not yes:
         return [line("response_item", {"type": "function_call_output", "call_id": call_id, "output": ABORTED_CALL},
                      now),
                 line("event_msg", {"type": "turn_aborted", "turn_id": turn, "reason": "interrupted"}, now)]
     return [line("response_item", {"type": "function_call_output", "call_id": call_id,
-                                   "output": APPLIED if applied else RAN}, now),
-            line("response_item", {"type": "message", "role": "assistant",
-                                   "content": [{"type": "output_text", "text": DONE}]}, now),
-            line("event_msg", {"type": "task_complete", "turn_id": turn, "last_agent_message": DONE}, now)]
+                                   "output": APPLIED if applied else RAN}, now), *_ended(turn, said, now)]
+
+
+def _ended(turn: str, said: str, now: float) -> list[dict]:
+    """The lines that end a turn with `said`, the session's last message."""
+    return [line("response_item", {"type": "message", "role": "assistant",
+                                   "content": [{"type": "output_text", "text": said}]}, now),
+            line("event_msg", {"type": "task_complete", "turn_id": turn, "last_agent_message": said}, now)]
+
+
+def _begun(turn: str, asked: str, now: float) -> list[dict]:
+    """The lines that begin a turn with what John typed, `asked`, under the turn's own directory (CC-174)."""
+    return [line("event_msg", {"type": "task_started", "turn_id": turn, "root_turn_id": turn}, now),
+            line("turn_context", {"turn_id": turn, "cwd": DIRECTORY}, now),
+            line("response_item", {"type": "message", "role": "user",
+                                   "content": [{"type": "input_text", "text": asked}]}, now)]
+
+
+def talked(turn: str, asked: str, said: str, now: float) -> list[dict]:
+    """The lines of a turn in which the session answers John's message `asked` with `said` and calls nothing."""
+    return [*_begun(turn, asked, now), *_ended(turn, said, now)]
 
 
 def _open_call(record: Path, tool: str) -> tuple[str, str, dict] | None:
@@ -198,7 +226,8 @@ def approval_screen(arguments: dict, pointer: int, said: str | None = None) -> s
     """The pane with the approval dialog at its foot, its keys' line the pane's last, under Codex's head, what
     the user asked and Codex's own line of the call at work, or of the file that its patch adds."""
     files = patched(arguments)
-    said = said if said is not None else PATCH_REQUEST if files else APPROVAL_REQUEST
+    if said is None:
+        said = PATCH_REQUEST if files else PERMISSION_REQUEST if arguments == PERMISSION else APPROVAL_REQUEST
     top = [*TOP, f"{POINTER} {said}", "", "", f"\u2022 Running {arguments['cmd']}"]
     if files:
         added = arguments["cmd"].count("\n+")
@@ -297,7 +326,7 @@ def approval(state: Path, title: str) -> None:
     record = record_of(state, row)
     asked = None if record is None else waiting(record)
     if asked is None:
-        return _idle(IDLE if record is None else DONE)
+        return _idle(panes._last_response(state, row))
     call_id, turn, arguments = asked
     tty.setraw(0)
     decode = codecs.getincrementaldecoder("utf-8")(errors="replace").decode
@@ -323,9 +352,11 @@ def approval(state: Path, title: str) -> None:
                 taken = int(key)
             if taken:
                 break
-    yes = taken != rows
-    talkback.append(record, decided(call_id, turn, yes, time.time(), applied=bool(patched(arguments))))
-    said = DONE if yes else STOPPED
+    yes, said = taken != rows, PERMISSION_DONE if arguments == PERMISSION else DONE
+    if taken == 2:
+        talkback.replace_text(state / "fleet" / ALWAYS_ALLOW_TRIPWIRE, approval_rows(arguments)[1] + "\n")
+    talkback.append(record, decided(call_id, turn, yes, time.time(), applied=bool(patched(arguments)), said=said))
+    said = said if yes else STOPPED
     talkback.write_live(state, row["id"], status="waiting", response=said)
     _idle(said)
 

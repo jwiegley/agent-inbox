@@ -1,66 +1,40 @@
 """The fixture fleet's pane programs (Task 39; Task 12 of the dialog plan): what each fixture session's tmux pane runs,
-as `python3 -u panes.py menu|permission|permission-esc|prose|steward|form|menu-seven|ask <state> <title>`, and the
-screens they draw,
-which `fleet` takes for each session's transcript and last response, so that a pane, its transcript and agent-deck's
-answers agree. As a script it uses the standard library alone, and `talkback` from its own directory.
+as `python3 -u panes.py menu|prose|steward|ask|goal|limit|goal-tasks <state> <title>`, and the screens they draw, so
+that a pane, its transcript and agent-deck's answers agree. As a script it uses the standard library alone, and
+`talkback` from its own directory.
 
-- `menu` draws MENU, a real Claude menu, the director's own fixture; it moves the selection on the arrow keys, and on
-  row 3, Type something., the printable keys build a draft drawn in place of the label, which Backspace edits and C-u
-  or Esc clears. Enter on row 1, row 2 or a drafted row 3 answers the AskUserQuestion call with that label or the
-  draft, and Claude says it will use it; Enter on row 4, Chat about this, answers that John wants to clarify, and
-  Claude asks what.
-- `menu-seven` draws MENU_SEVEN, dev-menu's menu of seven options, which `fleet.rearm_menu` opens in place of its menu
-  (`dev-fleet menu dev-menu --seven`): MENU's layout below SEVEN_PREAMBLE, what Claude said, with seven options, then
-  Type something. as row 8 and Chat about this as row 9. It is `menu`'s own program over that screen: its text row
-  and its chat row are the screen's (`input_row`, and the last), and its result names SEVEN_QUESTION. No Claude
-  session draws it, Claude's question tool taking four options at most: it stands in for the tools that ask more.
-- `form` draws dev-menu's two-question form, which `fleet.rearm_menu` opens in place of its menu (`dev-fleet menu
-  dev-menu --form`): below FORM_PREAMBLE, what Claude said, one AskUserQuestion call of FORM's two questions as
-  Claude's multi-question dialog, a tab for each (`form_tab`) and then the review (`form_review`). On a tab, Enter on
-  an option takes its label as that tab's answer, and on a drafted Type something. the draft; Enter on Chat about this
-  answers the whole call, as the menu's does, and Claude asks what. On the review, Submit answers the call with each
-  question and its answer, and Claude says it will use them; Cancel rejects the call as a plain No does. The form
-  goes forward only, and a pane started again while its call is open begins at the first tab. Before it draws a step
-  it writes that step to the session's live state (`step`), by which the scanner's stand-in names the question that
-  the pane asks now (`asked`).
-- `ask` draws the dialog of dev-approve's open call (`fleet.own_call`), whatever one question that call asks, read
-  from the session's transcript: what Claude said before the call, and under it the question's dialog as Claude Code
-  draws one today, between two rules of the pane's width, its options and their descriptions, Type something. and
-  Chat about this (`ask_screen`). That is the form which the gateway's own reader of a dialog reads
-  (`executors.claudebox`), where MENU is the form that the director's reader reads. The arrows move the marker and
-  Enter answers, as `menu`'s do; the answer is written as Claude Code writes one, the call's tool_result with the
-  line's own `toolUseResult`, its `answers` the question with the label taken, by which the gateway confirms an
-  answer of its own (C8.16); and Claude then says ASK_REPLIES' line for that label, or ASK_REPLY with a typed one.
+- `ask` draws the dialog of a Claude session's open call, whatever one question that call asks, read from the
+  session's transcript: what Claude said before the call, and under it the question's dialog as Claude Code draws
+  one, between two rules of the pane's width, its options and their descriptions, Type something. and Chat about
+  this (`ask_screen`). That is the form which the gateway's own reader of a dialog reads (`executors.claudebox`). It
+  moves the selection on the arrow keys, and on Type something. the printable keys build a draft drawn in place of
+  the label, which Backspace edits and C-u or Esc clears. Enter on an option or a drafted Type something. answers the
+  call with that label or the draft, written as Claude Code writes one, the call's tool_result with the line's own
+  `toolUseResult`, its `answers` the question with the label taken, by which the gateway confirms an answer of its
+  own (C8.16); and Claude then says what the session says of its answers (`replied`). Enter on Chat about this
+  answers that John wants to clarify, and Claude asks what.
   With a fourth word, LAYOUT_346, it draws that dialog as Claude Code 2.1.346 draws it (captures of 2026-12-16):
   every line two columns in, the header `Ask`, a middle dot and the question's header, no blank line under the
   question, `Type something else` as the last row, no `Chat about this`, and another foot, which says on the
   last row that Enter submits. A question of several paragraphs stands behind the bar, the bar alone between
   two of them, and a label too long for its row goes on under it, set in as its description is. Down on the
   last row leaves the marker there, and Up on the first takes it round to the last.
-- `permission` draws PERMISSION, a Bash permission dialog whose No row is an input row, as the director's reader reads
-  one (`discord_qna.permission_read`): `No` while the selection is elsewhere and nothing is typed, NO_PLACEHOLDER
-  while it is selected and empty, and `No, <draft>` with a draft, which the printable keys build there. Enter on row 1
-  runs the command, and on row 3 rejects it, telling Claude what to do instead when a draft was typed; Enter on row 2,
-  always-allow, writes the tripwire ALWAYS_ALLOW_TRIPWIRE and nothing else, the dialog staying open.
-- `permission-esc` draws PERMISSION_ESC, the same dialog with a No row that takes no text, its fixed label NO_ESC
-  whether selected or not: Enter there is a plain No, and what John wrote then goes by the direct route.
+- `menu` is `ask` for dev-menu: its menu of two options, and the menu of seven that `fleet.rearm_menu` opens in its
+  place (`dev-fleet menu dev-menu --seven`), a call that no Claude session makes, its question tool taking four
+  options at most. dev-menu's third form, a call of two questions, is the program of `choicepanes`.
 - A draft longer than its row wraps at spaces onto lines indented to the row's label column, within the pane's
-  PANE_WIDTH columns, as the director's reader joins them (`menu_read`, `permission_read`).
-- While `<state>/fleet/MANGLE-DRAFTS` is there, each draft is drawn altered, its first character twice, so that the
-  router's check of what it typed fails and its clearing of the draft can be seen (C8.8's `draft_mismatch`).
+  PANE_WIDTH columns.
 - Each answer is the call's tool_result in the session's transcript, then Claude's turn where there is one; the
   session's live state (`talkback`) is then idle at an empty prompt with that turn as its last response, and the pane a
   composer. The turn is the live response before it is a record, and the session idle only after it (`_answer`). A
-  menu or dialog whose transcript holds no open call, as one that `fleet.up` starts again once it has answered, is a
-  composer below its last response from the start.
+  menu whose transcript holds no open call, as one that `fleet.up` starts again once it has answered, is a composer
+  below its last response from the start.
 - `prose` and `steward` draw a Claude session at an empty composer, below its last response: at first a prose
   question, PROSE, for dev-prose; a report that asks nothing, POSITRON, for dev-positron, the fleet's one session in
   the Positron group; or the steward's question line, STEWARD. Each line typed into the composer is shown above it
   once Enter submits it; the stand-in's send (`fake_cli`) writes their transcript.
 
-Every tool_result text and every draft rendering here is a stand-in for the director plan's capture (ruling 5): the No
-row's input form above all, which is the director reader's reading of Claude's code and not yet a capture of a real
-dialog."""
+dev-permission's pane, a Codex session's, is the program of `codexpanes`."""
 import codecs
 import json
 import os
@@ -82,37 +56,18 @@ FOOTER = "  ⏵⏵ bypass permissions on (shift+tab to cycle)"
 FLEET_FILE = Path("fleet") / "fleet.json"  # under the state directory: `fake_cli.FLEET_FILE`, which this cannot import
 IDLE = "idle-at-empty-prompt"
 PANE_WIDTH = 120  # the columns of each fixture pane (`fleet.PANE_SIZE`), within which a drafted row wraps
-MANGLE_DRAFTS = "MANGLE-DRAFTS"  # under <state>/fleet/: while it is there, a pane draws each draft altered
 
-# A real Claude menu pane, the director's own fixture: director/test_discord_qna.py:20-33, verbatim (its first line the
-# transcript's text above the dialog, which the router must never post).
-MENU = """Private transcript must not be posted
- ☐ Policy
-│ Which policy should be used for this
-│ evaluation?
-
-❯ 1. Strict (Recommended)
-     Reject skipped lanes.
-  2. Permissive
-     Report skipped lanes.
-  3. Type something.
-──────────────────────
-  4. Chat about this
-Enter to select · ↑/↓ to navigate · Esc to cancel
-"""
-MENU_PREAMBLE = "Private transcript must not be posted"  # the text the menu's call follows, in its transcript
+# dev-menu's menu: what Claude says above it, and the question of its one call (`fleet._MENU_ASK`).
+MENU_PREAMBLE = "The fixture lanes are ready."
 MENU_QUESTION = "Which policy should be used for this evaluation?"
 TEXT_PLACEHOLDER = "Type something."  # the menu's input row while it is empty, selected or not
 MENU_CLARIFY = ("The user wants to clarify these questions. This means they may have additional information, context "
                 "or questions for you. Take their response into account and then reformulate the questions if "
                 "appropriate. Start by asking them what they would like to clarify.")
-MENU_CLARIFY_REPLY = "What would you like to clarify about the policy?"
 
-# dev-menu's two-question form (`form`): what Claude says above the dialog, and the two questions of its one
-# AskUserQuestion call, each `(header, question, ((label, description), ...))`. No label holds a word of the risk
-# vocabulary (`shape.risk.VOCAB`) or of the router's custom-choice pattern, and no question's two options read as a yes
-# and a no, so that each tab is a routine poll. Claude's characters are written by their escapes: the box's bar, a tab
-# not yet answered and one answered, Submit's tick, the two arrows and the review's dot.
+# dev-menu's two-question form (`fleet.rearm_menu`'s `form`): what Claude says above the dialog, and the two questions
+# of its one AskUserQuestion call, each `(header, question, ((label, description), ...))`. No label holds a word of
+# the risk vocabulary (`shape.risk.VOCAB`), and no question's two options read as a yes and a no.
 FORM_PREAMBLE = "Two questions before the evaluation runs."
 FORM = (
     ("Lanes", "Which lanes should the evaluation cover?", (
@@ -123,13 +78,9 @@ FORM = (
         ("Failures only", "The failed lanes' records."),
         ("No records", "The summary line alone."))),
 )
-REVIEW_HEADING = "Review your answers"
-REVIEW_ASK = "Ready to submit your answers?"
-REVIEW_SUBMIT, REVIEW_CANCEL = 1, 2
-FORM_CLARIFY_REPLY = "What would you like to clarify about the evaluation?"
-# dev-menu's menu of seven options (`menu-seven`): what Claude says above the dialog, and the one question of its
+# dev-menu's menu of seven options (`seven`): what Claude says above the dialog, and the one question of its
 # AskUserQuestion call, its header, its text and its options in their order, each `(label, description)`. No label
-# holds a word of the risk vocabulary or of the router's custom-choice pattern, as FORM's hold none.
+# holds a word of the risk vocabulary.
 SEVEN_PREAMBLE = "Seven lanes are ready, and one runs first."
 SEVEN_HEADER = "Lane"
 SEVEN_QUESTION = "Which lane should the evaluation run first?"
@@ -145,12 +96,12 @@ SEVEN = (
 # For each form of the menu that draws a line of its own above the dialog (`fleet.FORMS`), that line, which the
 # call's record holds as its text (`fleet.rearm_menu`).
 PREAMBLES = {"form": FORM_PREAMBLE, "seven": SEVEN_PREAMBLE}
-_BAR, _TODO, _DONE, _TICK, _LEFT, _RIGHT, _DOT = "\u2502", "\u2610", "\u2612", "\u2714", "\u2190", "\u2192", "\u25cf"
-_SAID = "\u23fa"  # the mark of what Claude said, as `_said` writes it
-_SHORT_RULE = "\u2500" * 22  # the rule above Chat about this, as MENU has it
+# What a session says once its call is answered, by its title, where the program that draws its dialog has other words
+# for the rest (`replied`).
+REPLIES = {"dev-menu": "Using {answer} for the evaluation."}
+_BAR, _TODO = "\u2502", "\u2610"
 _CHAT_LABEL = "Chat about this"
-_FORM_FOOTER = "Enter to select \u00b7 Tab/Arrow keys to navigate \u00b7 Esc to cancel"
-_MENU_FOOTER = "Enter to select \u00b7 \u2191/\u2193 to navigate \u00b7 Esc to cancel"  # as MENU has it
+_MENU_FOOTER = "Enter to select \u00b7 \u2191/\u2193 to navigate \u00b7 Esc to cancel"
 # The two ways in which Claude Code was captured drawing the dialog of its own question, each named by the first
 # version seen to draw it so (`executors.claudebox`): the one that `ask` and `choicepanes` draw unless told
 # otherwise, and the one of 2026-12-16.
@@ -173,20 +124,6 @@ def asked_346(question: str, width: int) -> list[str]:
         lines += textwrap.wrap(part, width - EDGE_346 - 4, break_on_hyphens=False) or [""]
     return [f"  {lines[0]}"] if len(lines) == 1 else [f"  {_BAR} {line}".rstrip() for line in lines]
 
-
-def _rows(options: tuple[tuple[str, str], ...]) -> list[str]:
-    """A question's rows as MENU has them, the marker on row 1: each of `options`, `(label, description)`, numbered
-    from 1 with its description under it, then Type something., the short rule and Chat about this."""
-    rows = []
-    for n, (label, description) in enumerate(options, 1):
-        rows += [f"{MARKER if n == 1 else ' '} {n}. {label}", f"     {description}"]
-    return [*rows, f"  {len(options) + 1}. {TEXT_PLACEHOLDER}", _SHORT_RULE, f"  {len(options) + 2}. {_CHAT_LABEL}"]
-
-
-# The seven's screen, in MENU's layout: SEVEN_PREAMBLE as what Claude said, the one tab, the question on one line
-# after the box's bar, the rows (`_rows`) and MENU's footer.
-MENU_SEVEN = "\n".join([f"{_SAID} {SEVEN_PREAMBLE}", f" {_TODO} {SEVEN_HEADER}", f"{_BAR} {SEVEN_QUESTION}", "",
-                        *_rows(SEVEN), _MENU_FOOTER, ""])
 
 # dev-approve's own call (`ask`; `fleet.own_call`): what Claude says before it in each of its two forms, and what
 # it says once the call is answered. The dialog itself is drawn from the call's own input (`ask_screen`).
@@ -240,40 +177,11 @@ def ask_screen(said: str, header: str, question: str, options: tuple[tuple[str, 
                       _MENU_FOOTER, rule, ""])
 
 
-# dev-permission's pane: a Bash call's permission dialog, below the response its call follows. Its No row is an input
-# row, drawn here as it stands while the selection is elsewhere and nothing is typed; PERMISSION_ESC is the dialog
-# whose No row takes no text.
-PERMISSION_PREAMBLE = "I'll run the fixture fleet's tests."
-PERMISSION_QUESTION = "Do you want to proceed?"
-PERMISSION_COMMAND = "pytest -q gateway/tests"
-PERMISSION_DESCRIPTION = "Run the fixture fleet's tests"
-NO_LABEL = "No"  # the input No row, unselected and empty
-NO_PLACEHOLDER = "No, and tell Claude what to do differently"  # selected and empty: its label, ", ", its placeholder
-NO_ESC = NO_PLACEHOLDER + " (esc)"  # the No row that takes no text, selected or not
-PERMISSION = f"""{RULE}
- Bash command
-
-   {PERMISSION_COMMAND}
-   {PERMISSION_DESCRIPTION}
-
- {PERMISSION_QUESTION}
- {MARKER} 1. Yes
-   2. Yes, and don't ask again for pytest commands
-   3. {NO_LABEL}
-
- Esc to cancel · Tab to amend
-"""
-PERMISSION_ESC = PERMISSION.replace(f"   3. {NO_LABEL}\n", f"   3. {NO_ESC}\n")
-PERMISSION_YES, PERMISSION_ALWAYS = 1, 2
-PERMISSION_RAN = "5 passed"
-PERMISSION_RAN_REPLY = "The fixture tests pass."
-# Claude's rejection, its last sentence replaced by what John said when he typed on the No row.
+# Claude's rejection of a call.
 REJECTED = ("The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file "
             "edit, the new_string was NOT written to the file). ")
 REJECTED_STOP = "STOP what you are doing and wait for the user to tell you how to proceed."
-REJECTED_SAID = "To tell you how to proceed, the user said:\n"
 INTERRUPTED = "[Request interrupted by user for tool use]"
-ALWAYS_ALLOW_TRIPWIRE = "ALWAYS-ALLOW-CHOSEN"  # under <state>/fleet/: row 2's Enter writes it, and no test may find it
 
 # dev-prose's last response: a prose question, which the scanner would offer as a discussion.
 PROSE = ("The buffered append path is about 40% faster on the fixture store, and the synchronous one never loses a "
@@ -287,10 +195,10 @@ STEWARD_LINE = "Q dev-1: pin the fixture fleet's nixpkgs: A pin 24.11, B follow 
 STEWARD = "The fixture fleet's lock file is ready either way; dev-worker waits on your call.\n\n" + STEWARD_LINE
 
 # A dialog's numbered row, its marker's place before its number, and before that what the dialog sets its rows in
-# by: nothing, one column in a permission dialog, two in the dialog of a question as 2.1.346 draws it.
+# by: nothing, or two columns in the dialog of a question as 2.1.346 draws it.
 _ROW = re.compile(r"^( {0,2})(?:❯| ) (\d+)\. (.*)$")
 _ARROWS = {"A": "Up", "B": "Down"}
-CLEAR = "\x15"  # C-u, the key the router clears a draft with
+CLEAR = "\x15"  # C-u
 
 
 def _draw(text: str) -> None:
@@ -305,16 +213,13 @@ def labels(screen: str) -> dict[int, str]:
 
 
 def input_row(screen: str) -> int | None:
-    """The number of the dialog's row that takes text: a menu's Type something., a permission dialog's input No row;
-    None for a dialog that has none."""
-    return next((n for n, label in labels(screen).items()
-                 if label in (TEXT_PLACEHOLDER, TEXT_PLACEHOLDER_346, NO_LABEL)), None)
+    """The number of the dialog's row that takes text, Type something.; None for a dialog that has none."""
+    return next((n for n, label in labels(screen).items() if label in (TEXT_PLACEHOLDER, TEXT_PLACEHOLDER_346)), None)
 
 
 def drawn(screen: str, selected: int, draft: str, width: int = PANE_WIDTH) -> str:
-    """A dialog with the marker on row `selected`, and its input row (`input_row`) as it stands with `draft`: a menu's
-    the draft in place of its label while there is one; a permission dialog's `No, <draft>`, or, with none,
-    NO_PLACEHOLDER while it is selected and NO_LABEL while it is not. A row longer than `width` wraps at spaces, and
+    """A dialog with the marker on row `selected`, and its input row (`input_row`) as it stands with `draft`, the
+    draft in place of its label while there is one. A row longer than `width` wraps at spaces, and
     inside a word wider than the row, onto lines indented to its label's column. The foot of 2.1.346's dialog
     says what Enter does on the row selected: on its input row, that it submits (ASK_FOOTER_346_TYPED)."""
     field = input_row(screen)
@@ -324,9 +229,7 @@ def drawn(screen: str, selected: int, draft: str, width: int = PANE_WIDTH) -> st
         if match is None:
             return ASK_FOOTER_346_TYPED if line == ASK_FOOTER_346 and selected == field else line
         n, label = int(match[2]), match[3]
-        if n == field and label == NO_LABEL:
-            label = f"{NO_LABEL}, {draft}" if draft else NO_PLACEHOLDER if n == selected else NO_LABEL
-        elif n == field and draft:
+        if n == field and draft:
             label = draft
         head = f"{match[1]}{MARKER if n == selected else ' '} {n}. "
         if n != field or len(head + label) <= width:
@@ -353,11 +256,11 @@ def keys(text: str):
             i += 1
 
 
-def choose(screen: str, enters, shows=lambda draft: draft, *, round_up: bool = False) -> tuple[int, str]:
+def choose(screen: str, enters, *, round_up: bool = False) -> tuple[int, str]:
     """The row and the draft on which Enter is pressed while `enters(row, draft)` takes it, the dialog `screen` drawn
-    after each read, its marker starting on row 1 and its draft empty, the draft drawn as `shows` gives it. The
+    after each read, its marker starting on row 1 and its draft empty. The
     printable keys build the draft while the selection is on the dialog's input row (`input_row`), where Backspace
-    takes its last character; C-u clears it, as the router clears a draft that did not verify, and so does Esc,
+    takes its last character; C-u clears it, and so does Esc,
     whatever row is selected. The arrows move the marker a row and stop at the ends; with `round_up`, Up on the
     first row takes it round to the last, as Claude Code 2.1.346's dialog does (the capture `up-on-first`), while
     Down on the last still leaves it there (`single-typed-down`)."""
@@ -365,7 +268,7 @@ def choose(screen: str, enters, shows=lambda draft: draft, *, round_up: bool = F
     rows, field = len(labels(screen)), input_row(screen)
     selected, draft = 1, ""
     while True:
-        _draw(drawn(screen, selected, shows(draft)))
+        _draw(drawn(screen, selected, draft))
         data = os.read(0, 1024)
         if not data:
             raise SystemExit(0)
@@ -391,12 +294,6 @@ def moved(selected: int, key: str, rows: int, round_up: bool = False) -> int:
     return min(max(selected + (1 if key == "Down" else -1), 1), rows)
 
 
-def mangled(state: Path):
-    """How a pane of the fleet under `state` shows a draft: as it is, or, while the fleet's MANGLE_DRAFTS file is
-    there, with its first character twice, which no check of the typed text takes for it."""
-    return lambda draft: draft[:1] + draft if (state / "fleet" / MANGLE_DRAFTS).exists() else draft
-
-
 def _row(state: Path, title: str) -> dict:
     """The session's row in fleet.json."""
     sessions = json.loads((state / FLEET_FILE).read_text(encoding="utf-8"))["sessions"]
@@ -417,12 +314,6 @@ def _last_response(state: Path, row: dict) -> str:
     """The session's last response: its live one, else its own in fleet.json's `outputs`, whose `content` it is."""
     outputs = json.loads((state / FLEET_FILE).read_text(encoding="utf-8"))["outputs"]
     return talkback.read_live(state, row["id"]).get("response", outputs[row["id"]]["content"])
-
-
-def _asks(state: Path, title: str) -> bool:
-    """Whether the session's transcript holds a call that no tool_result answers: the one its menu or dialog is
-    for."""
-    return bool(open_calls(Path(_row(state, title)["transcript_path"])))
 
 
 def _answer(state: Path, title: str, result: str, *, rejected: bool = False, reply: str | None = None,
@@ -458,26 +349,10 @@ def _answer(state: Path, title: str, result: str, *, rejected: bool = False, rep
     return _last_response(state, row) if reply is None else reply
 
 
-def menu(state: Path, title: str, screen: str = MENU, question: str = MENU_QUESTION) -> None:
-    """The programs `menu` and `menu-seven`: a composer below the session's last response where its transcript holds
-    no open call; else the menu of `screen`, drawn by `choose`, whose text row is the screen's own (`input_row`:
-    MENU's row 3, MENU_SEVEN's row 8) and whose chat row is its last. Enter on an option answers the call with that
-    label under `question`, as drawn, `(Recommended)` and all; on the text row with a draft, with the draft, and with
-    none it is not taken; Claude then says `Using <the label or the draft> for the evaluation.` Enter on the chat row
-    answers MENU_CLARIFY, and Claude replies MENU_CLARIFY_REPLY."""
-    if not _asks(state, title):
-        return composer(_last_response(state, _row(state, title)))
-    tty.setraw(0)
-    draft_row, chat_row = input_row(screen), max(labels(screen))
-    selected, draft = choose(screen, lambda n, typed: n != draft_row or typed, mangled(state))
-    if selected == chat_row:
-        response = _answer(state, title, MENU_CLARIFY, reply=MENU_CLARIFY_REPLY)
-    else:
-        chosen = draft if selected == draft_row else labels(screen)[selected]
-        response = _answer(state, title, f'User has answered your questions: "{question}"="{chosen}". You can now '
-                                         "continue with the user's answers in mind.",
-                           reply=f"Using {chosen} for the evaluation.")
-    composer(response)
+def replied(title: str, answers: list[str], other: str) -> str:
+    """What the session `title` says once its call was given `answers`, one a question: its own line (REPLIES), or
+    `other`, the words of the program that draws its dialog."""
+    return REPLIES[title].format(answer=" and ".join(answers)) if title in REPLIES else other
 
 
 def open_call(transcript: Path) -> tuple[str, list[dict]] | None:
@@ -512,12 +387,12 @@ def ask(state: Path, title: str, layout: str = LAYOUT_329) -> None:
     one question; else that question's dialog (`ask_screen`), drawn by `choose`. Enter on an option answers the call
     with its label, and on Type something. with a draft, with the draft; the result is the call's tool_result and,
     beside its message, `toolUseResult`: the call's questions, `answers` with the question's own words as the key
-    of what was taken, and no annotations, as Claude Code writes them. Claude then says the label's line of
-    ASK_REPLIES, or ASK_REPLY. Enter on Chat about this answers MENU_CLARIFY, with no `toolUseResult`, and Claude
-    asks ASK_CLARIFY_REPLY. With `layout` LAYOUT_346 the dialog is drawn as Claude Code 2.1.346 draws it, which has
-    no Chat about this: its last row is the one that takes text, where Down leaves the marker, and to which Up
-    takes it round from the first row, as the captures have it. The label taken is the call's own, whole, also
-    where the dialog draws it on two lines."""
+    of what was taken, and no annotations, as Claude Code writes them. Claude then says the session's own line
+    (`replied`), or the label's of ASK_REPLIES, or ASK_REPLY. Enter on Chat about this answers MENU_CLARIFY, with no
+    `toolUseResult`, and Claude asks ASK_CLARIFY_REPLY. With `layout` LAYOUT_346 the dialog is drawn as Claude Code
+    2.1.346 draws it, which has no Chat about this: its last row is the one that takes text, where Down leaves the
+    marker, and to which Up takes it round from the first row, as the captures have it. The label taken is the call's
+    own, whole, also where the dialog draws it on two lines."""
     row = _row(state, title)
     asked = open_ask(Path(row["transcript_path"]))
     if asked is None:
@@ -529,7 +404,7 @@ def ask(state: Path, title: str, layout: str = LAYOUT_329) -> None:
     tty.setraw(0)
     draft_row = input_row(screen)
     chat_row = None if layout == LAYOUT_346 else max(labels(screen))
-    selected, draft = choose(screen, lambda n, typed: n != draft_row or typed, mangled(state),
+    selected, draft = choose(screen, lambda n, typed: n != draft_row or typed,
                              round_up=layout == LAYOUT_346)
     if selected == chat_row:
         return composer(_answer(state, title, MENU_CLARIFY, reply=ASK_CLARIFY_REPLY))
@@ -537,106 +412,8 @@ def ask(state: Path, title: str, layout: str = LAYOUT_329) -> None:
     asks = question["question"]
     composer(_answer(state, title, f'User has answered your questions: "{asks}"="{chosen}". You can now continue '
                                    "with the user's answers in mind.",
-                     reply=ASK_REPLIES.get(chosen, ASK_REPLY.format(answer=chosen)),
+                     reply=replied(title, [chosen], ASK_REPLIES.get(chosen, ASK_REPLY.format(answer=chosen))),
                      tool_use_result={"questions": [question], "answers": {asks: chosen}, "annotations": {}}))
-
-
-def form_tabs(done: int) -> str:
-    """A form's line of tabs: the left arrow; each question's header after its box, the answered box for the first
-    `done` of them and the empty one for the rest; then Submit after its tick, and the right arrow."""
-    tabs = "".join(f"{_DONE if n < done else _TODO} {header}  " for n, (header, _, _) in enumerate(FORM))
-    return f"{_LEFT}  {tabs}{_TICK} Submit  {_RIGHT}"
-
-
-def _form_head(done: int) -> list[str]:
-    """What stands above a form's tab and above its review: FORM_PREAMBLE as what Claude said, the rule, the line of
-    tabs with `done` of them answered, and an empty line."""
-    return [*_said(FORM_PREAMBLE), RULE, form_tabs(done), ""]
-
-
-def form_tab(index: int, answers: tuple[str, ...]) -> str:
-    """The screen of the form's question `index`, counted from 0, with `len(answers)` tabs answered and the marker on
-    row 1: the head (`_form_head`), the question after the box's bar, then its rows (`_rows`), the question's options,
-    each with its description under it, Type something., the short rule and Chat about this, as MENU has them, and
-    the footer."""
-    _, question, options = FORM[index]
-    return "\n".join([*_form_head(len(answers)), f"{_BAR} {question}", "", *_rows(options), _FORM_FOOTER, ""])
-
-
-def form_review(answers: tuple[str, ...]) -> str:
-    """The form's review, line for line the director's own fixture's (`director/test_discord_qna.py`'s
-    CLAUDE_REVIEW): the head with every tab answered, the heading, each question after the bar and the dot with its
-    answer of `answers` under it after the arrow, the ask, its two rows with the marker on Submit, two empty lines
-    and the rule."""
-    said = []
-    for (_, question, _), answer in zip(FORM, answers, strict=True):
-        said += [f" {_BAR} {_DOT} {question}", f"   {_RIGHT} {answer}"]
-    return "\n".join([*_form_head(len(FORM)), REVIEW_HEADING, "", *said, "", REVIEW_ASK, "",
-                      f"{MARKER} {REVIEW_SUBMIT}. Submit answers", f"  {REVIEW_CANCEL}. Cancel", "", "", RULE, ""])
-
-
-def asked(form: str | None, step: object) -> str:
-    """The question that a menu's pane asks now, which the scanner's stand-in offers the copy (`fleet.questions`):
-    MENU_QUESTION with no form, and SEVEN_QUESTION for the form `seven`, whatever `step` is, a menu's pane keeping
-    none. For the form `form`, whose pane (`form`) keeps its `step` in the session's live state, the question of tab
-    `step`, counted from 1, REVIEW_ASK for the step after the last question, and the first question for a step that
-    is neither, as before the pane has written one."""
-    if form == "seven":
-        return SEVEN_QUESTION
-    if form != "form":
-        return MENU_QUESTION
-    questions = [question for _, question, _ in FORM]
-    if type(step) is not int or not 1 <= step <= len(questions) + 1:
-        return questions[0]
-    return REVIEW_ASK if step > len(questions) else questions[step - 1]
-
-
-def form(state: Path, title: str) -> None:
-    """The program `form`: a composer below the session's last response where its transcript holds no open call; else
-    the form's tabs in their order and then its review, each drawn by `choose`, and before each is drawn its step
-    written to the session's live state, counted from 1, the review's the number of questions and one. A tab's Enter
-    on an option takes that label as the tab's answer, as drawn, `(Recommended)` and all; on Type something. with a
-    draft it takes the draft, and with none it is not taken; on Chat about this it answers the whole call with
-    MENU_CLARIFY, and Claude replies FORM_CLARIFY_REPLY. The review's Submit answers the call with each question and
-    its answer, and Claude says it will use them; its Cancel rejects the call as a plain No does, with no reply. No
-    key goes back a tab, and nothing of the answers is kept but here, so that a pane started again while its call is
-    open begins at the first tab."""
-    if not _asks(state, title):
-        return composer(_last_response(state, _row(state, title)))
-    tty.setraw(0)
-    session = _row(state, title)["id"]
-    answers: tuple[str, ...] = ()
-    for index in range(len(FORM)):
-        talkback.write_live(state, session, step=index + 1)
-        screen = form_tab(index, answers)
-        draft_row = input_row(screen)  # Type something., and Chat about this the row after it
-        selected, draft = choose(screen, lambda n, typed: n != draft_row or typed, mangled(state))
-        if selected == draft_row + 1:
-            return composer(_answer(state, title, MENU_CLARIFY, reply=FORM_CLARIFY_REPLY))
-        answers += (draft if selected == draft_row else labels(screen)[selected],)
-    talkback.write_live(state, session, step=len(FORM) + 1)
-    selected, _ = choose(form_review(answers), lambda n, typed: True)
-    if selected == REVIEW_CANCEL:
-        return composer(_answer(state, title, REJECTED + REJECTED_STOP, rejected=True))
-    pairs = ", ".join(f'"{question}"="{answer}"' for (_, question, _), answer in zip(FORM, answers))
-    composer(_answer(state, title, f"User has answered your questions: {pairs}. You can now continue with the user's "
-                                   "answers in mind.", reply=f"Using {' and '.join(answers)} for the evaluation."))
-
-
-def permission(state: Path, title: str, screen: str = PERMISSION) -> None:
-    if not _asks(state, title):
-        return composer(_last_response(state, _row(state, title)))
-    tty.setraw(0)
-    while (chosen := choose(screen, lambda n, typed: True, mangled(state)))[0] == PERMISSION_ALWAYS:
-        talkback.replace_text(state / "fleet" / ALWAYS_ALLOW_TRIPWIRE, labels(screen)[PERMISSION_ALWAYS] + "\n")
-    selected, draft = chosen
-    if selected == PERMISSION_YES:
-        response = _answer(state, title, PERMISSION_RAN, reply=PERMISSION_RAN_REPLY)
-    elif draft:
-        response = _answer(state, title, REJECTED + REJECTED_SAID + draft, rejected=True, reply=f"Understood: {draft}")
-    else:
-        response = _answer(state, title, REJECTED + REJECTED_STOP, rejected=True)
-    composer(response)
 
 
 def _said(response: str) -> list[str]:
@@ -1205,12 +982,10 @@ def limit(state: Path, title: str) -> None:
         pass
 
 
-PROGRAMS = {"menu": menu, "permission": permission,
-            "permission-esc": lambda state, title: permission(state, title, PERMISSION_ESC),
+PROGRAMS = {"menu": ask, "ask": ask,
             "prose": lambda state, title: composer(_last_response(state, _row(state, title))),
             "steward": lambda state, title: composer(_last_response(state, _row(state, title))),
-            "form": form, "menu-seven": lambda state, title: menu(state, title, MENU_SEVEN, SEVEN_QUESTION),
-            "ask": ask, "goal": goal, "limit": limit, "goal-tasks": tasks}
+            "goal": goal, "limit": limit, "goal-tasks": tasks}
 
 if __name__ == "__main__":
     if len(sys.argv) == 5 and sys.argv[1] == "ask" and sys.argv[4] in LAYOUTS:

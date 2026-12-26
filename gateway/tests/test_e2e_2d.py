@@ -12,27 +12,21 @@ import pytest
 
 from agent_inbox.api.app import build_app
 from agent_inbox.config import HaConfig, parse_webhook
-from agent_inbox.devfleet import fakeha, fleet, panes, talkback
-from agent_inbox.devfleet.panes import IDLE
-from agent_inbox.launch import data_dir, development_env
+from agent_inbox.devfleet import fakeha, fleet
+from agent_inbox.launch import development_env
 from agent_inbox.notify.notifier import Notifier
 from agent_inbox.notify.policy import DEBOUNCE_S
-from agent_inbox.readers.routerstore import read_row
 from agent_inbox.sources import stewards_dir
 from agent_inbox.store import get_item
 from tests.helpers import HA_SECRET_SHA256, client_for, open_ids, run, settled, until_sync
-from tests.test_e2e_dialog import (MENU_ID, PROSE_ID, STQ, Ahead, answer_body, begin, by, dialog, message_body, new_id,
-                                   pane_keys, post, sends, ticked)
+from tests.test_e2e_dialog import (MENU_ID, PERMISSION_ID, PROSE_ID, STQ, Ahead, answer_body, asked_by, begin,
+                                   by, dialog, message_body, new_id, pane_keys, post, sends, ticked)
 from tests.test_e2e_ha import accepted, bodies, joined         # the gateway and the fake Home Assistant, joined
 
 pytestmark = pytest.mark.hera
 
 
 # Test helpers
-def router_status(cfg, row_id):
-    """The row's `status` as the fixture fleet's router store holds it now."""
-    return read_row(data_dir(cfg) / "discord-qna.sqlite3", row_id).status
-
 def state_of(d, item_id):
     item = get_item(d.ctx.db, item_id)
     return None if item is None else item["state"]
@@ -40,17 +34,15 @@ def state_of(d, item_id):
 
 def test_a_menu_answered_in_its_pane_closes_itself(tmp_path):
     with dialog(tmp_path) as d:
-        begin(d)                                               # dev-menu's card registered by the one scan and one tick
-        card_id = f"qna:{d.rows['dev-menu']}"
-        assert state_of(d, card_id) == "open"
-        pane_keys(d.cfg, "dev-menu", "Enter")                  # its first option, chosen in the pane
+        begin(d)
 
         async def go():
-            await ticked(d.ctx, lambda: state_of(d, card_id) == "resolved_elsewhere", timeout_s=60)
+            asked = await asked_by(d, MENU_ID)
+            pane_keys(d.cfg, "dev-menu", "Enter")              # its first option, chosen in the pane
+            await ticked(d.ctx, lambda: state_of(d, asked) == "resolved_elsewhere", timeout_s=60)
+            return asked
 
-        run(go())
-        assert get_item(d.ctx.db, card_id)["reason"]["text"] == "Answered at the terminal"
-        assert router_status(d.cfg, d.rows["dev-menu"]) in ("pending", "publishing")   # no scan ran since: the watch, not rule 1
+        assert get_item(d.ctx.db, run(go()))["reason"]["text"] == "Answered at the terminal"
 
 
 def test_the_fixture_stewards_record_shapes_its_question(tmp_path):
@@ -129,23 +121,6 @@ def test_a_declared_prose_poll_is_accepted_and_answered_from_the_app(tmp_path):
         assert spool_files(d) == []
 
 
-def test_a_declaration_before_the_fixture_menu_decorates_its_card(tmp_path):
-    with dialog(tmp_path) as d:                               # its one scan registered dev-menu's first menu, before any record
-        begin(d)
-        pane_keys(d.cfg, "dev-menu", "Enter")                  # that menu answered at its pane; then declare, open it again, scan
-        until_sync(lambda: talkback.read_live(d.cfg.state_dir, MENU_ID).get("substate") == IDLE)
-        fleet.declare(d.cfg, "dev-menu", ["--ask", panes.MENU_QUESTION, "--deadline", "2h", "--blocking"], menu=True)
-        fleet.rearm_menu(d.cfg, "dev-menu")
-        row_id = dict((asked["session"]["title"], question_id) for asked, question_id in fleet._scan(d.cfg))["dev-menu"]
-
-        async def go():
-            await ticked(d.ctx, lambda: (get_item(d.ctx.db, f"qna:{row_id}") or {}).get("shape") == "declared", timeout_s=60)
-
-        run(go())
-        card = get_item(d.ctx.db, f"qna:{row_id}")
-        assert card["deadline"] is not None and card["source"] == "menu" and open_asks(d) == [] and spool_files(d) == []
-
-
 def test_a_declared_poll_leaves_when_the_fixture_session_is_typed_into(tmp_path):
     with dialog(tmp_path) as d:
         begin(d)
@@ -176,6 +151,8 @@ def test_a_declared_chat_carries_reply_and_done_for_now_to_the_fake_home_assista
         chat_id = f"chat:{PROSE_ID}"
 
         async def go():
+            for session_id in (MENU_ID, PERMISSION_ID):
+                await asked_by(d, session_id)           # what the fleet asks stands before the turning on
             async with joined(d.ctx) as j:
                 await d.ctx.notifier.step()             # a turning on: what the stream held already never falls due
                 fleet.declare(d.cfg, "dev-prose", ["--ask", "Which host takes the canary?", "--blocking"])
