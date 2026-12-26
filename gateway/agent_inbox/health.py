@@ -368,19 +368,6 @@ def _proxy(ctx: Context) -> str:
 
 # The checks (§8.1).
 
-# What John answers at the terminal while a path is paused for want of an approved copy, by the path, in C10.1's
-# order: the `router-drift` notice's `{what}` (`_at_the_terminal`). His chat messages and his answers to a steward's
-# question go by the gateway's own way meanwhile (C8.17), so they are not named.
-_PAUSED_WHAT = {"router": "cards", "conductor": "declared polls", "discussion": "replies to a discussion"}
-
-
-def _at_the_terminal(paths: list[str]) -> str:
-    """The things answered at the terminal while `paths` are paused, as the notice's line lists them: `cards`,
-    `cards and declared polls`, `cards, declared polls and replies to a discussion`."""
-    named = [_PAUSED_WHAT[path] for path in _PAUSED_WHAT if path in paths] or [_PAUSED_WHAT["router"]]
-    return named[0] if len(named) == 1 else ", ".join(named[:-1]) + " and " + named[-1]
-
-
 class Health:
     """The gateway's health checks, its notices (`notices`) and C10.1's snapshot. `Context.attach_health` makes one the
     context's: the engine then runs `evaluate` at each tick, sync and the streams serve `snapshot`, and the steward
@@ -551,14 +538,14 @@ class Health:
             self.notices.open(check, now, host=host, time=ts(since))
 
     def _router_copy(self, snap: Snapshot, now: float) -> None:
-        """`router-drift` while the router copy's guard reports drift or a write path is paused for it, which holds
-        every path before the first approval, the paths named in C10.1's order; and `router-changed`, which is not
+        """`router-drift` while the router copy's guard reports drift or its router path is paused for it, as before
+        the first approval: a card alone needs the copy (CC-271); and `router-changed`, which is not
         time-sensitive, while the director has committed changes to the copy's files since the approved commit, with
         its `review-router` action (§12.1)."""
         status = dict(NO_COPY) if self.ctx.copy is None else self.ctx.copy.status()
-        paths = [entry["path"] for entry in self.ctx.switches.paused() if entry["cause"] == PAUSE_CAUSE]
-        if status["drift"] or paths:
-            self.notices.open("router-drift", now, what=_at_the_terminal(paths))
+        paused = any(e["path"] == "router" and e["cause"] == PAUSE_CAUSE for e in self.ctx.switches.paused())
+        if status["drift"] or paused:
+            self.notices.open("router-drift", now)
         else:
             self.notices.clear("router-drift", now)
         if status["commits_since"] > 0:

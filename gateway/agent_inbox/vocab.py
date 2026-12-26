@@ -504,9 +504,8 @@ VIA_WORDS: dict[str, str] = {"iphone": "iPhone", "watch": "Watch"}
 NOTICE_ASKS: dict[str, str] = {
     "scanner-silent": "Scanner has not completed a pass for 5 min",
     "host": "{host} unreachable 15 min with {n} open items",
-    # What it is and what to do (John's J99). `{what}` names what is answered at the terminal meanwhile, by the
-    # paths paused.
-    "router-drift": ("The director's router copy on hera is not approved, so {what} are answered at the terminal. "
+    # What it is and what to do (John's J99).
+    "router-drift": ("The director's router copy on hera is not approved, so cards are answered at the terminal. "
                      "To approve it, at hera's terminal: agent-inbox approve-router"),
     "router-changed": "Router changed: {n} files, {m} commits · Review",
     "answer-unsigned": "An answer was recorded in your {name}'s name that it did not send",

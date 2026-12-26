@@ -398,12 +398,12 @@ def test_what_he_answered_at_the_terminal_under_the_flag_is_not_taken_as_its_out
     if read == "before the tick":
         ctx.pinative.now = {SID: (after, CTX_NOW)}
     else:                                                            # the reader's own loop, between two of its steps
-        settle = ctx.engine._settle_messages
+        withdraw = ctx.engine._withdraw
 
-        async def meanwhile():
+        async def meanwhile(snap):
             ctx.pinative.now = {SID: (after, CTX_NOW)}
-            await settle()
-        monkeypatch.setattr(ctx.engine, "_settle_messages", meanwhile)
+            await withdraw(snap)
+        monkeypatch.setattr(ctx.engine, "_withdraw", meanwhile)
         tick(ctx)
     tick(ctx)
     item = get_item(ctx.db, ID)
