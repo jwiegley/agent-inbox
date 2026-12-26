@@ -100,8 +100,9 @@ that the agent ends its turn, and once the record has proved that, the words are
 `before`, the user's newest message then. They are typed once, at the prompt of the first turn that ends, whoever began
 it, SAY_S after its end, and never into a turn that runs, where pi-warden may not count them. The record that shows them
 makes the entry the one of any reply, and `/goal-resume` follows where the goal was paused or blocked. The entry goes in
-silence where he writes something else, breaks the turn off or flags the session; and with `RESUME_NOT_DONE`'s `words` on
-the box's item after SAY_FOR_S, or where they were typed and are not in the record a minute later.
+silence where he writes something else, answers another box, which may say no, breaks the turn off or flags the session;
+and with `RESUME_NOT_DONE`'s `words` on the box's item after SAY_FOR_S, or where they were typed and are not in the
+record a minute later.
 
 **Limits**, known and left: `/goal-resume` goes even where the agent ends the turn with a question in its own prose,
 after a suggested reply, an approval or a label, since J264 asks for it at once, and after any other answer where that
@@ -185,16 +186,19 @@ def answered(ctx: Context, item: dict, session: Session, was: dict | None, answe
     answer to a draft or a questionnaire of pi-goal-x's own, by the bridge, in its dialog or under a script's call (a
     draft's own dialog stands only while the record says that the draft is open, `resumable`); nor after one whose
     executor keeps an entry itself, or none (`executors.wardensteer`, `executors.suggestedsend`). But an `answer` that is
-    a tap on words for the chat makes the entry of those (`say`), whatever the goal; and while such an entry waits,
-    another answer in that turn takes nothing from it."""
+    a tap on words for the chat makes the entry of those (`say`), whatever the goal; and any other answer there while
+    such an entry waits, which may be to go no further, ends it."""
     direct, choice = item.get("direct"), (answer or {}).get("choice")
     words = questionbridge.words_of(direct, choice) if direct and choice is not None else None
     if words is not None:
         read = ctx.pinative.readings().get(session.id) if was is None else None  # (no goal: nothing was kept of it)
         before = was["wrote"] if was is not None else None if read is None else read[0].said_id
         return say(ctx, item["id"], session, words, before, answer.get("given_at"))
-    if saying(ctx.db, session.id) is not None:
-        return
+    waits = next((one for one in _kept(ctx.db) if one["session"] == session.id and one.get("words")), None)
+    if waits is not None:
+        if waits["item"] == item["id"]:
+            return
+        _changed(ctx.db, waits)
     owner = ((item.get("direct") or {}).get("spec") or {}).get("owner")
     if was is None or owner in ("propose_goal_draft", "goal_questionnaire") or goalask.is_quest(item) \
             or item["risk"]["rule"] == selectdialog.GOAL_RULE or wardenhold.is_hold(item) \
@@ -224,14 +228,15 @@ def saying(db, session_id: object) -> str | None:
 
 
 def _to_say(entry: dict, session: Session, read: tuple[pinative.Reading | None, float], now: float) -> str | None:
-    """`judged` of an entry of words from a box: GOES where he wrote something else, broke the turn off or the session
-    is over; None at the prompt, once SAY_S have passed since the turn's end."""
+    """`judged` of an entry of words from a box: GOES where he wrote something else, answered a later box, broke the
+    turn off or the session is over; None at the prompt, once SAY_S have passed since the turn's end."""
     reading, at = read
     if halted(session) or session.archived:
         return GOES
     if reading is None or reading.state == "unknown" or at < entry["at"]:
         return WAITS
     if _newer(entry, entry["before"], reading.said_id, reading.said_at) \
+            or (reading.boxed is not None and questionbridge.TELLS not in reading.boxed) \
             or (reading.aborted and (reading.stopped or 0.0) > entry["at"]):
         return GOES
     over = reading.stopped if reading.ended is None else reading.ended

@@ -684,10 +684,27 @@ def test_words_that_do_not_arrive_are_never_typed_twice_and_the_question_says_so
         "Not done: the words were not sent; look at the session")
 
 
-def test_another_answer_in_that_turn_takes_nothing_from_them(tmp_path, monkeypatch):
+@pytest.mark.parametrize("terminal", [False, True])
+def test_a_later_box_that_he_answers_takes_them_back(tmp_path, monkeypatch, terminal):
+    """`Continue, or cancel the push?`, answered `Cancel`: no approval goes after that."""
     ctx, pane, item = told(tmp_path, monkeypatch)
-    was = {"state": "paused", "since": 1.0, "event": None, "wrote": None, "at": ctx.clock.now()}
-    goalresume.answered(ctx, {**item, "id": "page:another", "direct": None}, PI, was, {"choice": "1"})
+    if terminal:
+        pane.add(at(ctx, assistant(ask_user("call_2"))))
+        pane.add(at(ctx, hold.entry({"role": "toolResult", "toolCallId": "call_2", "toolName": "ask_user",
+                                "isError": False, "content": [{"type": "text", "text": "User answered: Cancel"}],
+                                "details": {"cancelled": False}})))
+    else:
+        was = {"state": "paused", "since": 1.0, "event": None, "wrote": None, "at": ctx.clock.now()}
+        goalresume.answered(ctx, {**item, "id": "page:another", "direct": None}, PI, was, {"choice": "1"})
+    ends(ctx, pane, "The push is cancelled.")
+    turn(ctx, 5)
+    turn(ctx, 5)
+    assert tap.WORDS not in pane.sent and not any(one.get("words") for one in kept(ctx))
+
+
+def test_the_late_proof_of_their_own_box_takes_nothing_from_them(tmp_path, monkeypatch):
+    ctx, pane, item = told(tmp_path, monkeypatch)
+    goalresume.answered(ctx, item, PI, None, {"choice": "1"})
     ends(ctx, pane)
     turn(ctx, 5)
     assert pane.sent == [tap.WORDS]

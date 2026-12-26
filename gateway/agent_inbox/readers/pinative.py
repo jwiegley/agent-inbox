@@ -319,6 +319,9 @@ class Reading:
     # And of a reading that is pending with such a request, whether the newest turn that ended is another's than the one
     # which made it: the record's newest words are none of its.
     stood: bool = dataclasses.field(default=False, compare=False)
+    # A Pi record's: what the user answered in the newest box of `ask_user` that he answered, by its result's text; None
+    # for none among the lines read.
+    boxed: str | None = dataclasses.field(default=None, compare=False)
 
     def went_on_from(self, since: float) -> bool:
         """Whether the record shows that the session went on by itself from the question that it asked at `since`, in its
@@ -495,7 +498,7 @@ def judge(lines: list[bytes] | list[str], *, whole: bool, earlier: Sequence[byte
     reading = dataclasses.replace(reading, said=last.said, ended=last.ended, event=last.event,
                                   said_id=last.said_id, said_at=last.said_at, event_at=last.event_at,
                                   stopped=last.stopped, aborted=last.aborted, holding=last.holding,
-                                  agent_at=last.agent_at, rests=last.rests, begun_at=last.begun_at)
+                                  agent_at=last.agent_at, rests=last.rests, begun_at=last.begun_at, boxed=last.boxed)
     return reading if told is None else dataclasses.replace(reading, goal=told.goal, told=told)
 
 
@@ -523,6 +526,7 @@ class _Last:
         self.agent_at: float | None = None
         self.begun_at: float | None = None
         self.rests = self.over = False
+        self.boxed: str | None = None
         self.aborted = self.holding = False
 
     def note(self, entry: dict | None) -> None:
@@ -552,6 +556,8 @@ class _Last:
                 self.ended = at  # confirmed on a goal that is not at work, it ends the turn with no word after it
             # At its prompt until something new comes; not after an error, from which Pi may be trying again
             self.over = self.ended is not None or (self.stopped is not None and end != "error")
+            if message.get("toolName") == "ask_user" and (message.get("details") or {}).get("cancelled") is False:
+                self.boxed = wardenheld._text(message.get("content"))
             if message.get("role") == "user":
                 self.said, self.said_id = wardenheld._text(message.get("content")), entry.get("id")
                 self.said_at = at
@@ -570,12 +576,14 @@ class _Last:
 def carried(shown: "Reading", record: "Reading") -> "Reading":
     """`shown`, a reading made for what a look at the pane found in place of `record`, the record's own, with the
     record's word for a flag kept on it: the time of the agent's newest message and whether its turn has ended
-    (`Reading.agent_at`, `Reading.rests`, `Reading.begun_at`; CC-261). Else the very question that should clear a flag
-    stays hidden while its dialog stands. `shown` itself where it says the same, or is `record`."""
-    said = (record.agent_at, record.rests, record.begun_at)
-    if shown is record or (shown.agent_at, shown.rests, shown.begun_at) == said:
+    (`Reading.agent_at`, `Reading.rests`, `Reading.begun_at`; CC-261), and the request that stands (`Reading.standing`).
+    Else the very question that should clear a flag stays hidden while its dialog stands. `shown` itself where it says
+    the same, or is `record`."""
+    said = (record.agent_at, record.rests, record.begun_at, record.standing)
+    if shown is record or (shown.agent_at, shown.rests, shown.begun_at, shown.standing) == said:
         return shown
-    return dataclasses.replace(shown, agent_at=record.agent_at, rests=record.rests, begun_at=record.begun_at)
+    return dataclasses.replace(shown, agent_at=record.agent_at, rests=record.rests, begun_at=record.begun_at,
+                               standing=record.standing)
 
 
 def _said(content: object) -> bool:
