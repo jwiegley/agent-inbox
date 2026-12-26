@@ -15,8 +15,8 @@ FOOT = ["~/made-up (main)", "2.4%/200k (auto)" + " " * 78 + "faux-1"]
 class PiEditor:
     """`draft` is what stands in the editor and `dialog` the lines of whatever takes the keys instead, None for
     nothing; `entered` the texts that an Enter sent, each told to `on_enter`; `did` the name of each command: `look`,
-    `paste`, `enter`, `moved` for an Enter that found the cursor elsewhere, or `key` for the plain one, which `on_key`
-    is told. `before` is called with that name before the command does anything, so that a test may change the pane
+    `paste`, `enter`, `moved` for an Enter that found the cursor elsewhere, or `key` for one that
+    goes into the dialog, which `on_key` is told. `before` is called with that name before the command does anything, so that a test may change the pane
     between two of them. `fail` names commands that fail, `unheard` those that are done and whose answer is lost, and
     `lost` says that a paste shows nothing."""
 
@@ -51,6 +51,10 @@ class PiEditor:
         if at != self.cursor() or self.mode != "0 0":
             self.did[-1] = "moved"
             return False
+        if self.dialog is not None:
+            self.did[-1] = "key"
+            self.on_key()
+            return True
         text, self.draft = self.draft, ""
         self.entered.append(text)
         self.on_enter(text)

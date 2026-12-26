@@ -620,8 +620,9 @@ async def _own_way(ctx: Context, send_id: str, attempt: _Send, text: str, flight
     stays `uncertain`, as for a session of any other tool.
 
     A Pi session's pane is looked at before the send (`_idle_on`): its idle dialog standing already refuses
-    the send, `menu`, and so does any text in Pi's editor, behind which agent-deck would type, or a dialog in its place
-    (`pibox.drafted`); and an editor that says that Pi works refuses it, `working`, whatever the listing says still, but
+    the send, `menu`, as does any line that begins as that dialog's first where no editor of Pi's is seen (CC-266), and
+    so does any text in Pi's editor, behind which agent-deck would type, or a dialog in its place (`pibox.drafted`);
+    and an editor that says that Pi works refuses it, `working`, whatever the listing says still, but
     for the words of one of _TURN_READ (CC-235). Where that look showed none of them and the send is left `uncertain`,
     the dialog that then stands is this send's, and takes one Enter (`_idle_enter`), unless gateway.toml's
     `pi_idle_send` is `hold`; the record is then read as above.
@@ -701,7 +702,10 @@ async def _own_way(ctx: Context, send_id: str, attempt: _Send, text: str, flight
         if works and resumes(True):
             return _settle(ctx, send_id, attempt, "uncertain", RESUMES, ctx.clock.now())
         into = words and (works or draft)
-        if idle or (not into and (works or draft)):
+        # (a dialog in a form that is not known may stand where a line begins as its first does and no editor is seen)
+        stands = idle or (editor is None and screen is not None
+                          and any(line.startswith(pibox.IDLE_BEGINS) for line in screen[1:]))
+        if stands or (not into and (works or draft)):
             return _settle(ctx, send_id, attempt, "refused", "working" if works else "menu", ctx.clock.now())
     if into and (terminal is None or _FROM not in stood):
         return _settle(ctx, send_id, attempt, "refused", "working", ctx.clock.now())
@@ -889,12 +893,18 @@ async def _idle_enter(terminal: "Terminal", send_id: str) -> bool:
     """One Enter, the idle dialog's plain send, into the pane that the look before the send named, where a look
     now shows that dialog, within OWN_IDLE_LOOKS looks OWN_IDLE_EVERY_S apart; whether it was sent. The dialog
     was not there before this send's text was typed, and the session's lock is held, so the line that it holds
-    back is this send's (the coordinator's ruling of 2026-11-30, `pi_idle_send`). Any other screen: no key."""
+    back is this send's (the coordinator's ruling of 2026-11-30, `pi_idle_send`). It goes only while the cursor stands
+    where that look saw it (`Terminal.enter`; CC-266). Any other screen: no key."""
+    from agent_inbox.executors import native  # which imports this module
     for look in range(OWN_IDLE_LOOKS):
         if look:
             await asyncio.sleep(OWN_IDLE_EVERY_S)
-        if _idle_on(await terminal.look()):
-            sent = await terminal.enter()
+        screen = await terminal.look()
+        if _idle_on(screen):
+            at = native.cursor_of(screen)
+            if at is None:
+                return False
+            sent = await terminal.enter(at)
             log_event("conductor.idle_enter", send=send_id, sent=sent)
             return sent
     return False

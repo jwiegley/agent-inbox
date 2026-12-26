@@ -83,11 +83,15 @@ _COMMENT = re.compile(r"\[( |\u2713)\] (\S.*)")  # the comment row's tick and th
 _WINDOW = re.compile(r" {2}\((\d+)/(\d+)\)")
 _WHITE = re.compile(r"\s+")
 # The dialog that an extension of John's Pi puts in the composer's place when a line is entered into a session that
-# has sat idle (seen on hera, 2026-11-30; `tests/fixtures/pi_idle.json`): its two lines, and how many lines of Pi's
-# own foot may stand under them. Enter there sends the line as it is.
-IDLE = re.compile(r"Session idle for (?:\d+[dhms])+; \d+(?:\.\d+)?% context exceeds \d+(?:\.\d+)?%")
+# has sat idle (seen on hera, 2026-11-30; `tests/fixtures/pi_idle.json`): its two lines, each cut
+# off where the pane is narrower, the second at IDLE_KEYS_LEAST characters at the least; and how many lines of Pi's own
+# foot and of other extensions' may stand under them. Enter there sends the line as it is; `c` compacts the session, and
+# `C` opens a new one. IDLE_BEGINS is what any such line begins with (`executors.conductor._own_way`).
+IDLE_BEGINS = "Session idle for "
+IDLE = re.compile(IDLE_BEGINS + r"(?:\d+[dhms])+; \S+ context\b.*")
 IDLE_KEYS = "Enter send \u00b7 c compact + send \u00b7 C new session + send \u00b7 Esc cancel"
-IDLE_BELOW_MOST = 4
+IDLE_KEYS_LEAST = len("Enter send \u00b7 c compact + send")
+IDLE_BELOW_MOST = 12
 
 
 def squeezed(text: str) -> str:
@@ -600,19 +604,28 @@ def reviewed(batch: Batch, questions: tuple, typed: tuple = ()) -> tuple[str, ..
     return tuple(answers)
 
 
-def idle_prompt(screen: list[str]) -> bool:
-    """Whether `screen`, a pane's lines top to bottom, shows Pi's idle dialog as what takes the next key: the
-    line that says how long the session sat idle and the line of its keys right under it, once on the screen,
-    and under them nothing but blank lines and Pi's own foot, IDLE_BELOW_MOST lines at the most, none of them a
-    frame's. The line that was entered is not on the screen while the dialog stands, so the screen cannot say
-    whose it is: the caller knows that by having looked before it typed (`executors.conductor._own_way`)."""
+def idle_line(screen: list[str]) -> str | None:
+    """The first line of Pi's idle dialog where `screen`, a pane's lines top to bottom, shows it as what takes the next
+    key, else None: the line that says how long the session sat idle and the line of its keys right under it, the last
+    such pair on the screen, since a transcript may quote one above, and under them nothing but blank lines, Pi's own
+    foot and what extensions draw there, IDLE_BELOW_MOST lines at the most, none of them a frame's or an edge of Pi's
+    editor (_EDGE). The line is the same as long as one dialog stands. The words that were entered are not on the
+    screen meanwhile, so it cannot say whose they are: a caller knows that by having looked before it typed
+    (`executors.conductor._own_way`), or does not need to (`executors.idlewait`)."""
     lines = [line.rstrip() for line in screen]
-    found = [index for index in range(len(lines) - 1)
-             if IDLE.fullmatch(lines[index]) and lines[index + 1] == IDLE_KEYS]
-    if len(found) != 1:
-        return False
-    below = [line for line in lines[found[0] + 2:] if line]
-    return len(below) <= IDLE_BELOW_MOST and not any(line[0] in (TOP[0], LEFT[0], BOTTOM) for line in below)
+    found = [index for index in range(len(lines) - 1) if IDLE.fullmatch(lines[index])
+             and len(lines[index + 1]) >= IDLE_KEYS_LEAST and IDLE_KEYS.startswith(lines[index + 1])]
+    below = [line for line in lines[found[-1] + 2:] if line] if found else []
+    if not found or len(below) > IDLE_BELOW_MOST \
+            or any(line[0] in (TOP[0], LEFT[0], BOTTOM) or _EDGE.fullmatch(line) for line in below):
+        return None
+    return lines[found[-1]]
+
+
+def idle_prompt(screen: list[str]) -> bool:
+    """Whether `screen` shows Pi's idle dialog (`idle_line`): False, and not None, where it shows none, since
+    `executors.native.box_on` takes None for a screen that says nothing."""
+    return idle_line(screen) is not None
 
 
 # Pi's own editor (CC-235). Pi draws its text between two EDGES, lines of a rule as wide as the pane (real captures of

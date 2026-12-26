@@ -252,6 +252,7 @@ class Pane:
 
     def __init__(self, screen=AT_REST):
         self.screen, self.keys, self.looks, self.on_enter, self.fail = list(screen), [], 0, None, set()
+        self.cursor = "0.45"                                         # the dialog's second line, as on a real Pi
 
     async def run_text(self, argv, *, timeout, env=None, quiet=False):
         assert argv[:2] == ["tmux", "-u"]
@@ -260,9 +261,9 @@ class Pane:
             assert argv == native.look_argv(native.target_of(PI.tmux_session) if self.looks == 1 else PANE)
             if "look" in self.fail:
                 return TextResult(1, "", False)
-            return TextResult(0, "\n".join([f"0 0 {PANE}", *self.screen]) + "\n", False)
-        assert argv == native.key_argv(PANE, "Enter")                # the one key ever sent, to the pane's own id
-        self.keys.append(argv[-1])
+            return TextResult(0, "\n".join([f"0 0 {PANE} {self.cursor}".rstrip(), *self.screen]) + "\n", False)
+        assert argv == native.enter_argv(PANE, "0.45")               # the one key ever sent, to the pane's own id and
+        self.keys.append("Enter")                                    # only while the cursor stands where the look saw it
         if self.on_enter is not None:
             self.on_enter()
         return TextResult(0, "", False)
@@ -459,11 +460,70 @@ def test_the_idle_dialog_is_read_only_in_its_own_two_lines_as_the_last_thing_on_
             [*IDLE_SCREEN[:at], " " + IDLE_SCREEN[at], *IDLE_SCREEN[at + 1:]],
             [*IDLE_SCREEN[:at + 1], "Enter send \u00b7 Esc cancel", *IDLE_SCREEN[at + 2:]],
             [*IDLE_SCREEN[:at + 1], "", *IDLE_SCREEN[at + 1:]],            # the two lines apart
-            [*IDLE_SCREEN[:at + 2], *IDLE_SCREEN[at:]],                      # the dialog twice
-            [*IDLE_SCREEN, "a", "b"],                                        # more under it than Pi's foot
+            [*IDLE_SCREEN[:at + 1], IDLE_SCREEN[at + 1][:28], *IDLE_SCREEN[at + 2:]],  # cut before its second key
+            [*IDLE_SCREEN, *["a"] * 10],                                     # more under it than Pi and its widgets draw
             [*IDLE_SCREEN[:at + 2], "\u2502 a frame's line \u2502"],
+            [*IDLE_SCREEN[:at + 2], "\u256d\u2500 ask_user"], [*IDLE_SCREEN[:at + 2], "\u2570\u2500"],
+            [*IDLE_SCREEN[:at + 2], "", "\u2500" * 60, "", "\u2500" * 60, *IDLE_SCREEN[at + 2:]],  # quoted over an editor
+            [f" {line}" if line else "" for line in IDLE_SCREEN],            # quoted with Pi's margin
             IDLE_SCREEN[:at + 1], [], [""]):
         assert pibox.idle_prompt(odd) is False
+
+
+def cut_to(width, screen=IDLE_SCREEN):
+    return [line[:width].rstrip() for line in screen]
+
+
+WIDGETS = [*IDLE_SCREEN[:46], *(f"agent {n}: at work" for n in range(4)), *IDLE_SCREEN[46:]]
+QUOTED = [*IDLE_SCREEN[44:46], "", *IDLE_SCREEN[3:]]                 # above, in the transcript, and the dialog below
+
+
+@pytest.mark.parametrize("screen", [
+    *(cut_to(width) for width in (120, 65, 60, 50, 40)), WIDGETS, QUOTED, cut_to(40, WIDGETS),
+    [line.replace("10.1% context exceeds 10%", "20% context meets 20%") for line in IDLE_SCREEN]])
+def test_the_idle_dialog_is_read_in_a_narrow_pane_over_widgets_and_under_a_quote_of_it(screen):
+    assert pibox.idle_prompt(screen) is True and pibox.idle_line(screen).startswith("Session idle for 38m46s; ")
+
+
+def test_of_pis_real_screens_the_idle_dialogs_own_alone_is_read_as_it():
+    shown = json.loads((FIX / "pi_editor.json").read_text())["runs"]
+    read = {(run, name): pibox.idle_prompt(one["look"][1:]) for run, screens in shown.items()
+            for name, one in screens.items() if isinstance(one, dict) and "look" in one}
+    assert len(read) > 10 and {name for (_, name), idle in read.items() if idle} == {"idle"}
+
+
+@pytest.mark.parametrize("screen", [
+    cut_to(60), WIDGETS,
+    [*IDLE_SCREEN[:45], "Enter send", *IDLE_SCREEN[46:]],            # too narrow to be sure of: refused all the same
+    [*IDLE_SCREEN, *["a"] * 10]])
+def test_nothing_is_typed_into_a_standing_idle_dialog_whatever_its_form(tmp_path, screen):
+    """Its letters are its keys: `c` compacts the session, and `C` opens a new one."""
+    ctx, session, record = pi_ctx(tmp_path)
+    typing(ctx, record, UNVERIFIED, pane=Pane(screen))
+    got = run(send(ctx, session, "Continue with it, please", chat_id=f"chat:{PI_SID}", op="message"))
+    assert (got["state"], got["code"]) == ("refused", "menu") and sends(ctx) == [] and ctx.pane.keys == []
+
+
+def test_words_of_the_dialog_in_the_transcript_over_pis_own_editor_refuse_nothing(tmp_path):
+    ctx, session, record = pi_ctx(tmp_path)
+    pane = Pane([*IDLE_SCREEN[44:46], "", "\u2500" * 100, "", "\u2500" * 100, *IDLE_SCREEN[47:]])
+    pane.cursor = "1.4"
+    typing(ctx, record, UNVERIFIED, PROMPT, pane=pane)
+    assert run(send(ctx, session, "Go on, then.", chat_id=f"chat:{PI_SID}", op="message"))["state"] == "sent"
+
+
+def test_a_send_that_brings_the_dialog_up_in_a_narrow_pane_has_its_enter(tmp_path, monkeypatch):
+    monkeypatch.setitem(globals(), "IDLE_SCREEN", cut_to(50))        # what `typing` draws after the send
+    ctx, session = idle_send(tmp_path)
+    assert run(send(ctx, session, "Go on, then.", chat_id=f"chat:{PI_SID}", op="message"))["state"] == "sent"
+    assert ctx.pane.keys == ["Enter"]
+
+
+def test_a_look_that_does_not_say_where_the_cursor_stands_allows_no_enter(tmp_path):
+    ctx, session = idle_send(tmp_path)
+    ctx.pane.cursor = ""
+    assert run(send(ctx, session, "Go on, then.", chat_id=f"chat:{PI_SID}", op="message"))["state"] == "uncertain"
+    assert ctx.pane.keys == [] and "idle_enter" not in records(ctx, "conductor-send")[0]
 
 
 def test_pi_idle_send_is_send_unless_gateway_toml_says_hold(tmp_path):
