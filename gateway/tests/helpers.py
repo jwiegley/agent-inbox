@@ -356,6 +356,8 @@ def scripted_polls(monkeypatch: pytest.MonkeyPatch) -> None:
     """Every poll of the file that imports this answered by its runner's script (`scripted_poll`), but for a send whose
     reply is read from a real record of the test's, and one whose runner scripts no poll: those polls are made."""
     made = conductor._own_poll
+    for kept in (conductor._POLL_FAILED, conductor._LATE_POLLED):  # kept by the process, by ids that other files use too
+        kept.clear()
 
     async def poll(ctx: Context, row: sqlite3.Row) -> dict:
         if conductor._AFTER in json.loads(row["baseline"])["state"]:
