@@ -4,6 +4,7 @@
 # indicator's loop (`indicator.Indicator`). No test here runs John's script or reaches his clock: each command is a
 # fake runner's, but for one that runs this Python as its program, to see that no shell stands between.
 import asyncio
+import hashlib
 import itertools
 import json
 import logging
@@ -795,8 +796,7 @@ def test_the_command_is_run_as_written_with_no_shell_through_the_real_runner(tmp
     assert json.loads(out.read_text()) == [str(out), "fail"]
     said_ = [{k: v for k, v in e.items() if k != "at"} for e in events(caplog)]
     assert [(e["event"], e.get("argv0"), e.get("code")) for e in said_ if e["event"].startswith("run.")] == [
-        ("run.done", {"len": len(sys.executable), "sha256": said_[0]["argv0"]["sha256"]}, 0),
-        ("run.done", {"len": len(sys.executable), "sha256": said_[0]["argv0"]["sha256"]}, 1)]
+        ("run.done", {"len": len(sys.executable), "sha256": hashlib.sha256(sys.executable.encode()).hexdigest()}, 1)]
     assert [e for e in said_ if e["event"].startswith("indicator.")] == [
         {"event": "indicator.set", "state": "on", "why": "start"},
         {"event": "indicator.failed", "state": "off", "code": 1, "timed_out": False, "retry_s": 30}]

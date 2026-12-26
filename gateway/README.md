@@ -449,9 +449,9 @@ A command has failed when it exits other than 0, runs past 10 s, or cannot be st
 
 A reading that cannot be taken, the store's read failing, runs no command and leaves the light as it was; the next reading is tried 5 s on, as ever. Its lines are spaced by the same waits: the first failure is written, then one line 30 s later while the readings still fail, then 1, 2, 4 and 8 minutes after each further line and every 10 minutes from then on, and one line when a reading is taken again.
 
-**In `gateway.log`**, with no word of any item and nothing of the command but its program, which the runner logs by its length and SHA-256 (`run.done`, `run.timeout`, `run.unstarted`):
+**In `gateway.log`**, with no word of any item and nothing of the command but its program: the runner logs a run that failed, the program by its length and SHA-256 (`run.done` with a `code` other than 0, `run.timeout`, `run.unstarted`), and counts every run by the program's file name in the hour's one line (`run.hour`):
 
-- `indicator.set`, a command that exited 0, with `state`, `on` or `off`, and `why`: `start`, `change` or `retry`. A 15-minute re-send that exits 0 writes no line but the runner's.
+- `indicator.set`, a command that exited 0, with `state`, `on` or `off`, and `why`: `start`, `change` or `retry`. A 15-minute re-send that exits 0 writes no line.
 - `indicator.failed`, with `state`, the exit `code` (null for a timeout, for a program not started and for a runner that raised), `timed_out`, and `retry_s`, the seconds until the next try; and `error`, the error's class, only where the runner raised.
 - `indicator.step_failed`, a reading that could not be taken, with `error`, the error's class, `failures`, the readings that have failed in a row, and `quiet_s`, the seconds for which no further line of them is written. The loop goes on, and reads every 5 s.
 - `indicator.step_recovered`, the first reading taken after those, with `failures`, how many failed before it.

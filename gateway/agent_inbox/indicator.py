@@ -39,11 +39,12 @@ ends only at the stop, since a loop that ends before it ends the serving (`serve
   the run is over.
 
 **The log** names no item and no word of one, and nothing of the command but its program (`readers.run`, which
-logs each call as `run.done`, `run.timeout` or `run.unstarted` with `argv[0]`):
+logs a call that failed as `run.done`, `run.timeout` or `run.unstarted` with `argv[0]`, and counts every call in
+the hour's `run.hour` by its program's file name):
 
 - `indicator.set`, a command that exited 0, with `state`, `on` or `off`, and `why`: `start`, the first command of
   this process; `change`, what is wanted changed; `retry`, the try that came due after a command failed. A re-send
-  that exits 0 writes no line of its own: it changed nothing.
+  that exits 0 writes no line: it changed nothing.
 - `indicator.failed`, with `state`, the exit `code` (null where there is none), `timed_out`, and `retry_s`, how
   long until the next try; and where the runner raised, `error`, the error's class, never its text.
 - `indicator.step_failed`, a step that raised, with `error`, the error's class, never its text; `failures`, the

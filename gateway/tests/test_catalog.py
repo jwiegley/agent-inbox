@@ -284,20 +284,66 @@ def test_run_json_logs_the_program_the_code_and_the_output_hash_and_nothing_else
     caplog.set_level(logging.INFO, logger="agent_inbox")
     stand_in(tmp_path / "agent-deck", "import json, sys\n"
              "said = {'token': 'sk-ant-api03-LEAKLEAKLEAKLEAKLEAK', 'said': 'caf\\u00e9'}\n"
-             "sys.stdout.buffer.write(json.dumps(said, ensure_ascii=False).encode('utf-8'))\n")
+             "sys.stdout.buffer.write(json.dumps(said, ensure_ascii=False).encode('utf-8'))\nraise SystemExit(3)\n")
     result = run(run_json(["agent-deck", "session", "send", "--message", "SECRET WORDS"], stdin="secret stdin",
                           timeout=5, env={"PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}"}))
     said = {"token": "sk-ant-api03-LEAKLEAKLEAKLEAKLEAK", "said": "caf\u00e9"}
     printed = json.dumps(said, ensure_ascii=False).encode("utf-8")
-    assert (result.code, result.data) == (0, said)
+    assert (result.code, result.data) == (3, said)
     assert (result.stdout_len, result.stdout_sha256) == (len(printed), hashlib.sha256(printed).hexdigest())
     (record,) = caplog.records
     line = json.loads(record.getMessage())
     assert set(line) == {"at", "event", "argv0", "code", "stdout"}
-    assert (line["event"], line["argv0"], line["code"]) == ("run.done", "agent-deck", 0)
+    assert (line["event"], line["argv0"], line["code"]) == ("run.done", "agent-deck", 3)
     assert line["stdout"] == {"len": len(printed), "sha256": hashlib.sha256(printed).hexdigest()}  # bytes, hashed once
     for private in ("LEAK", "SECRET", "secret", "session", "send", "token"):
         assert private not in record.getMessage()
+
+
+def logged(caplog):
+    lines = [json.loads(record.getMessage()) for record in caplog.records]
+    return [{name: value for name, value in line.items() if name != "at"} for line in lines]
+
+
+def test_a_command_that_ends_with_code_0_writes_no_line_and_each_hour_has_one_line_of_counts(
+        tmp_path, monkeypatch, caplog):
+    # CC-267: the lines of the commands that went well were 99% of the log, which so held two days
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    now = [1_000 * 3600.0 + 3_500]
+    monkeypatch.setattr(run_module, "time", types.SimpleNamespace(time=lambda: now[0]))
+    for name, code in (("agent-deck", 0), ("ssh", 0), ("bad", 7), ("No Code", 0)):
+        stand_in(tmp_path / name, f"print('{{}}')\nraise SystemExit({code})\n")
+    good, far, bad, odd = (str(tmp_path / name) for name in ("agent-deck", "ssh", "bad", "No Code"))
+    assert run(run_json([good, "list"], timeout=60)).code == 0
+    assert run(run_json([good, "list"], timeout=60, max_stdout=1000)).code == 0      # a bounded call's likewise
+    assert run(run_text([far, "andoria"], timeout=60)).code == 0
+    assert run(run_text([odd], timeout=60)).code == 0
+    assert run(run_text([good], timeout=60, quiet=True)).code == 0                   # a quiet call is not counted
+    assert caplog.records == []
+    assert run(run_json([bad], timeout=60)).code == 7                                 # one that failed: at once
+    assert run(run_text([str(tmp_path / "none")], timeout=60)).code is None
+    assert [(line["event"], line.get("code")) for line in logged(caplog)] == [("run.done", 7), ("run.unstarted", None)]
+    caplog.clear()
+    now[0] += 100                                                                     # the next hour's first command
+    run(run_json([good, "list"], timeout=60))
+    assert logged(caplog) == [{"event": "run.hour", "ran": 6, "ran.agent-deck": 2, "ran.bad": 1, "ran.none": 1,
+                               "ran.other": 1, "ran.ssh": 1}]
+    assert "No Code" not in caplog.text and str(tmp_path) not in caplog.text          # a name that is no code is not said
+    caplog.clear()
+    run(run_json([good, "list"], timeout=60))
+    assert caplog.records == []
+    run_module.log_counts()                                                           # and at the gateway's stop
+    run_module.log_counts()                                                           # nothing ran since: no line
+    assert logged(caplog) == [{"event": "run.hour", "ran": 2, "ran.agent-deck": 2}]
+
+
+def test_each_of_a_run_of_like_failures_is_logged(tmp_path, caplog):
+    # A host out of reach gives two lines a minute, half a megabyte a day: 60 MiB of log hold a hundred days of it
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    stand_in(tmp_path / "agent-deck", "raise SystemExit(255)\n")
+    for _ in range(3):
+        run(run_json([str(tmp_path / "agent-deck")], timeout=60))
+    assert [(line["event"], line["code"]) for line in logged(caplog)] == [("run.done", 255)] * 3
 
 
 def test_run_json_logs_a_timeout_by_program_alone(caplog):
@@ -757,7 +803,8 @@ print(json.dumps(reply))
     assert seen[:2] == [[argv, str(tmp_path / "tmux"), ""] for argv in (["list", "--json"], ["remote", "list", "--json"])]
     assert sorted(seen[2:4]) == sorted([argv, str(tmp_path / "tmux"), ""] for argv in listed)  # the two run together
     assert seen[4:] == [[["conductor", "status", "--json"], str(tmp_path / "tmux"), ""]]
-    assert [json.loads(r.getMessage())["event"] for r in caplog.records] == ["run.done"] * 5
+    # five commands, of which four end with code 0 and write no line, and this fleet refuses the far host's own list
+    assert [(line["event"], line["code"]) for line in logged(caplog)] == [("run.done", 2)]
     assert "sk-ant" not in caplog.text and "SECRET" not in caplog.text and "ANTHROPIC" not in caplog.text
 
 

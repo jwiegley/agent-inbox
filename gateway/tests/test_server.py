@@ -1009,6 +1009,9 @@ def test_the_development_gateway_serves_from_its_own_state_until_sigterm(tmp_pat
         await server.serve(dataclasses.replace(cfg, port=0))
         probing.result()
     run(main())
+    # CC-267: the commands of the hour that the stop cuts short are counted in the log before the stop's last line
+    counted, stopped = logged(tmp_path)[-2:]
+    assert (counted["event"], stopped["event"]) == ("run.hour", "server.stopped") and counted["ran"] > 0
     served = [(line["event"], line.get("listener")) for line in logged(tmp_path) if line["event"].startswith("server.")]
     assert served == [("server.recovered", None), ("server.listening", "loopback"), ("server.started", None),
                       ("server.stopped", None)]

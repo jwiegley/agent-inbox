@@ -1,4 +1,6 @@
 """Fixtures the test modules share. Each is added by the task that first needs it and reused, never redefined."""
+import collections
+
 import pytest
 
 from agent_inbox.store import open_store
@@ -70,3 +72,11 @@ def settled_at_once(request, monkeypatch):
     from agent_inbox import piasks
     for bound in ("SETTLE_LOCAL_S", "SETTLE_REMOTE_S", "SETTLE_PASS_S"):
         monkeypatch.setattr(piasks, bound, 0.0)
+
+
+@pytest.fixture(autouse=True)
+def no_commands_counted(monkeypatch):
+    """No command of another test is in the runner's count of the hour (`readers.run._ran`): the first command after
+    the hour turns would else log that count (`run.hour`) in whichever test runs then."""
+    from agent_inbox.readers import run
+    monkeypatch.setattr(run, "_ran", collections.Counter())

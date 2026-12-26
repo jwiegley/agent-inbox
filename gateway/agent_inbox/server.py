@@ -110,6 +110,7 @@ from agent_inbox.readers.piheld import HeldRecords
 from agent_inbox.readers.pinative import PiNative, remember_in, remembered, roots_of
 from agent_inbox.readers.discussions import find_turn
 from agent_inbox.readers.routerstore import read_row
+from agent_inbox.readers.run import log_counts
 from agent_inbox.readers.transcripts import Transcripts
 from agent_inbox.receipts import writer_sql
 from agent_inbox.routercopy import STORES, CopyGuard, current
@@ -657,6 +658,7 @@ async def serve_context(ctx: Context) -> None:
         state = ctx.drain.state()
         log_event("drain.stopped", pid=os.getpid(), marker_id=ctx.drain.marker_id(), admission_closed=state.closed,
                   admitted=state.admitted, pending=state.pending, interrupted=state.interrupted)
+        log_counts()
         log_event("server.stopped")
     finally:
         for signum in STOP_SIGNALS:
