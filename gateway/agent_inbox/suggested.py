@@ -18,7 +18,8 @@ every real ask stood in the last 1,900 characters of its message. A suggested re
    and the quote is linking words (`with`, `here`, `exactly`, `something like`, `one of these`, `this message`; _LINK)
    or a few plain words and a colon (_JOINS). Bold on the ask is taken off (`**Reply:** "x"` reads `Reply: "x"`;
    `_unbolded`). A bare `type:`, `send:`, `write:` or `answer:` that a list's item opens, with words after it, is a
-   field's label and no ask (`- Type: **positive integer**`); one whose sentence begins in another place (`In the
+   field's label and no ask (`- Type: **positive integer**`), but for `Send:` and an approval in double quotes
+   (`2. Send: "Yes, delete it"`; CC-274); one whose sentence begins in another place (`In the
    titan session, say ...`, `On titan, type: ...`; _AWAY) asks for words that go there, and none is taken. Nor is
    one that stands in a quotation (an odd number of backticks or double quotes before it in its sentence), that is
    denied (`don't just say "yes"`; _NOT), or that tells what an agent did (`I verified it by sending "x"`; _TOLD).
@@ -36,11 +37,16 @@ every real ask stood in the last 1,900 characters of its message. A suggested re
    of no info string or of text, one line of two words or more; a line that is one quote alone; or a list whose items
    each begin with a quote, the first of each item taken (`then reply with one of these:` over `- **"Approve all"**:
    both`). Quotes below joined by a line `or` are replies too.
+   Words with no quote at all, after the colon to the end of the line, or as the one paragraph below it, are the reply
+   where they are one sentence that begins as an approval does (`_approves`; `Please send this as a separate message:`
+   over `I approve ...`; CC-274).
 4. **An offer is no ask**: a message all of whose asks stand in sentences that only offer something (`If you want it
    undone, say ...`, `To roll it back, reply ...`; _OFFER), more work after a finished job among it (`I can also file
    it; just say "go"`), suggests nothing. `To continue, reply ...`, `To approve, ...` and the like are asks.
 5. **`/goal-resume`**: before or after another reply it is dropped, since the gateway resumes the goal itself; alone it
-   is the reply; `/goal-resume <words>` is its words. Any other reply that begins with `/` or `!`, a command of the
+   is the reply; `/goal-resume <words>` is its words, and where these approve, or are `confirm` and a code of
+   pi-warden's, no ask need stand before it: the words of its line, a fenced block's too, or of its sentence (_WITH;
+   CC-274). Any other reply that begins with `/` or `!`, a command of the
    composer's, makes the message none, and so does one that a composer takes as its own (`exit`; _LEAVE), and one
    that ends in a backslash, after which Pi's Enter breaks the line and sends nothing (measured on a real Pi).
 6. **What is offered**: the replies in their order, each once, REPLIES_MOST at the most: a message that suggests more
@@ -119,8 +125,17 @@ _BOLD = re.compile(r"\*\*([^*\n]+)\*\*")
 _BLOCK = re.compile(r"^ {0,3}(?:[-*+][ \t]|\d{1,2}[.)][ \t]|#|```|~~~|>|\||---|\*\*)")  # a block that a paragraph is not
 _SENTENCE = re.compile(r"(?<=[.!?:])[ \t]+")
 _WHOLE = re.compile(r"(?<=[.!?])[ \t]+")  # what ends a sentence with its colons in it
-_BELOW = re.compile(r"(?:[ \t]+[^\s.!?]+){0,8}[ \t]*:(?:\*\*)?[ \t]*")  # what may follow an ask that ends its line
+_BELOW = re.compile(r"(?:[ \t]+[^\s.!?]+){0,12}[ \t]*:(?:\*\*)?[ \t]*")  # what may follow an ask that ends its line
+# What an approval begins with, past a `Yes,` or an `I`: it approves, or it only tells the agent to go on, `go` alone as
+# the whole reply. `done`, `applied`, `switch` and the like say that he did or chose something, and are none.
+_LETS_GO_ON = re.compile(r"(?:approve|authori[sz]e|allow|permit|proceed|go\s+ahead|yes|continue|resume|retry|restart|"
+                         r"go\s+on|keep\s+going|/goal-resume)\b|go[.!]?\Z", re.IGNORECASE)
+_PAST = re.compile(r"(?:yes,\s*)?(?:i\b\s*)?", re.IGNORECASE)
+_CONFIRMS = re.compile(r"confirm(?:[ \t]+[0-9a-f]{6})+[.!]?\Z", re.IGNORECASE)
+_WITH = re.compile(r"(?<![\w`/.])/goal-resume[ \t]+(?P<words>[^\s`].*)")
+_SENDS = re.compile(r"[ \t]*(?:\*\*)?(?:\"(?P<a>[^\"\n]+)\"|\u201c(?P<b>[^\u201d\n]+)\u201d)")
 _OR_LINE = re.compile(r"(?:\*\*)?or(?:,?[ \t]+[\w ]{0,40})?[:,]?(?:\*\*)?", re.IGNORECASE)
+_COLON = re.compile(rf"(?:{_LINK}|(?:[ \t]+[A-Za-z\u2019']+){{0,6}})[ \t]*:[ \t]+", re.IGNORECASE)
 _THEN = re.compile(r"[ \t]*,?[ \t]*(?:and[ \t]+)?then[ \t]+")
 
 
@@ -163,6 +178,53 @@ def replies(said: str) -> tuple[str, ...] | None:
     return tuple(out)
 
 
+def lets_go_on(text: str) -> bool:
+    """Whether the reply `text` begins as one that approves or only tells the agent to go on (_LETS_GO_ON)."""
+    return _LETS_GO_ON.match(_PAST.sub("", text, count=1)) is not None
+
+
+def _approves(text: str) -> bool:
+    """Whether `text` begins as an approval does: `lets_go_on`, or with a `yes` to whatever was asked."""
+    return lets_go_on(text) or text[:3].lower() == "yes" and not text[3:4].isalnum()
+
+
+def _approves_in_quotes(line: str, at: int) -> bool:
+    """Whether what stands at `at` in `line` is, in double quotes, words that begin as an approval does."""
+    found = _SENDS.match(line, at)
+    return found is not None and _approves((found["a"] or found["b"]).strip())
+
+
+def _unquoted(words: str) -> str | None:
+    """The reply that `words` are with no quote around them: one sentence that begins as an approval does."""
+    words = words.strip()
+    return words if words and len(_WHOLE.split(words)) == 1 and not words.endswith((":", "?")) \
+        and _approves(words) else None
+
+
+def _paragraph(lines: list[str], number: int) -> str | None:
+    """`_unquoted` of the one plain paragraph that stands from the line `number` on, blank lines passed over."""
+    while number < len(lines) and not lines[number].strip():
+        number += 1
+    said = []
+    while number < len(lines) and lines[number].strip():
+        if _BLOCK.match(lines[number]):
+            return None
+        said.append(lines[number].strip())
+        number += 1
+    return _unquoted(" ".join(said))
+
+
+def _resumes_with(line: str) -> str | None:
+    """The words after `/goal-resume` in `line` where they are a reply (the module's 5): all of a line that it begins,
+    else its sentence's."""
+    found = _WITH.search(line)
+    if found is None:
+        return None
+    words = found["words"].strip()
+    words = words if not line[:found.start()].strip() else _WHOLE.split(words)[0]
+    return words if _approves(words) or _CONFIRMS.match(words) else None
+
+
 def _unfinished(text: str) -> bool:
     """Whether `text`, a reply, has a blank for John to fill in, outside code (_BLANK)."""
     return _BLANK.search(re.sub(r"`[^`]*`", "", text)) is not None
@@ -189,6 +251,9 @@ def _asked(said: str) -> dict[str, bool]:
     fence = _open_fence(said[:-TAIL]) if len(said) > TAIL else None
     for number, raw in enumerate(lines):
         shut = _FENCE.match(raw)
+        words = None if _QUOTED.match(raw) else _resumes_with(raw)
+        if words is not None and (fence is None or raw.lstrip().startswith(RESUME)):
+            found[words] = False
         if fence is not None:  # inside a block of code, which only its own fence closes
             if shut and shut[1][0] == fence[0] and len(shut[1]) >= len(fence) and not shut[2]:
                 fence = None
@@ -209,7 +274,8 @@ def _asked(said: str) -> dict[str, bool]:
                     or _NOT.search(head) or (ask[0][:2].lower() in ("by", "wi") and _TOLD.match(own)):
                 continue  # a quotation of an ask, one denied, or a report
             if ask[0].lower() in _BARE and line[ask.end():ask.end() + 1] == ":" and _LABEL.fullmatch(head) \
-                    and line[ask.end() + 1:].strip():
+                    and line[ask.end() + 1:].strip() \
+                    and not (ask[0].lower() == "send" and _approves_in_quotes(line, ask.end() + 1)):
                 continue  # a field's label
             sentence = _SENTENCE.split(before)[-1]
             if _AWAY.match(sentence):
@@ -229,6 +295,15 @@ def _asked(said: str) -> dict[str, bool]:
             if several and len(below) == 1:
                 return {}
             for text in below:
+                found[text] = found.get(text, True) and offer
+            if not below and not got and not several:
+                text = _paragraph(lines, number + 1)
+                if text is not None:
+                    found[text] = found.get(text, True) and offer
+        elif asked is not None and not got and not several:
+            colon = _COLON.match(line, asked)
+            text = None if colon is None else _unquoted(line[colon.end():])
+            if text is not None:
                 found[text] = found.get(text, True) and offer
     return found
 

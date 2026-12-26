@@ -259,6 +259,39 @@ def goal_event(status="active"):
             "details": {"goalId": "g1", "status": status}}
 
 
+@pytest.mark.parametrize("said, found", [
+    # A: more words before the colon that a quote stands under
+    ("Send this as a normal chat message, and then run `/goal-resume` again:\n\n> I approve the made-up push",
+     ("I approve the made-up push",)),
+    # B: a list's `Send:` over an approval in double quotes is no field's label
+    ('To continue:\n1. Run `/goal-resume`.\n2. Send: **"Yes, delete the made-up folder"**',
+     ("Yes, delete the made-up folder",)),
+    ('- Send: "I approve the made-up push."', ("I approve the made-up push.",)),
+    ('- Send: "the made-up header"', None), ('- Type: "yes, a string"', None),
+    # C: words with no quote at all
+    ("Please send this as a separate chat message:\n\nI approve the made-up push from `0a1b2c` to main.",
+     ("I approve the made-up push from `0a1b2c` to main.",)),
+    ("Please reply: I approve the made-up push.", ("I approve the made-up push.",)),
+    ("Please reply here:\nYes, delete\nthe made-up folder.", ("Yes, delete the made-up folder.",)),
+    ("Please reply: I approve the push. I then go on.", None), ("Please reply: the name of the folder.", None),
+    ("Please send this file:\n\nThe report of the week, in two parts.", None),
+    ("Please reply:\n\nI approve the push. It is made up.", None), ("Please reply:\n\n## Approve", None),
+    ("Please reply: approve which of the two?", None),
+    ("To undo it, reply: I approve the made-up revert.", None),
+    # D: the goal's command with an approval after it
+    ("Recheck first. Resume with /goal-resume I approve the made-up push. Then recheck.",
+     ("I approve the made-up push.",)),
+    ("Enter this command:\n\n```text\n/goal-resume I authorize you to go on. Stop at the list.\n```",
+     ("I authorize you to go on. Stop at the list.",)),
+    ("/goal-resume confirm 0a1b2c", ("confirm 0a1b2c",)),
+    ("Then run /goal-resume. I approve nothing.", None), ("Run /goal-resume when the key is there.", None),
+    ("Run /goal-resume confirm it", None), ("```sh\necho /goal-resume yes\n```", None),
+    ("The help says `/goal-resume approve` is refused.", None), ("> /goal-resume I approve it", None),
+])
+def test_the_shapes_of_cc_274_and_what_stands_nearest_to_each(said, found):
+    assert replies(said) == found
+
+
 def test_a_pi_goal_that_goes_on_by_itself_after_the_message_leaves_the_request_standing():
     """CC-274, John's J281; but one for the goal's going on is done with that."""
     asking = said_pi(VENDOR_HASH)
