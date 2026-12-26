@@ -12,7 +12,7 @@ python3 -m venv .venv
 .venv/bin/python -m pytest
 ```
 
-Nothing else is installed, and the package is not installed either: pytest's `pythonpath = ["."]` finds `agent_inbox`. jinja2 and PyYAML are for `dev-fleet ha` and the tests that render the Home Assistant package (contracts C4.6), and production imports neither. Tests marked `hera` need tmux and the conductor venv on hera; those marked `needs_r1r2` need R1 and R2 in the approved router copy, and those marked `needs_r6r8` one of R6, R8's one-time answers and R8's No, then chat, each test naming its own. `-m "not hera"` leaves the hera tests out; run them with `env -u TMUX`, so that the fixture fleet's tmux is its own. Two of them, in `tests/test_e2e.py`, run the agent-deck that hera has installed: one in a profile of the test's own, with no session in it, and one that reads hera's own listing and the stewards' `meta.json`, writing nothing.
+Nothing else is installed, and the package is not installed either: pytest's `pythonpath = ["."]` finds `agent_inbox`. jinja2 and PyYAML are for `dev-fleet ha` and the tests that render the Home Assistant package (contracts C4.6), and production imports neither. Tests marked `hera` need tmux and the conductor venv on hera; those marked `needs_r6r8` one of R6, R8's one-time answers and R8's No, then chat, each test naming its own. `-m "not hera"` leaves the hera tests out; run them with `env -u TMUX`, so that the fixture fleet's tmux is its own. Two of them, in `tests/test_e2e.py`, run the agent-deck that hera has installed: one in a profile of the test's own, with no session in it, and one that reads hera's own listing and the stewards' `meta.json`, writing nothing.
 
 | What | Run |
 |---|---|

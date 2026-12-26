@@ -17,6 +17,5 @@ testpaths = ["tests"]
 filterwarnings = ["error"]
 markers = [
     "hera: needs tmux and the conductor venv on hera",
-    "needs_r1r2: needs R1 and R2 in the approved router copy",
     "needs_r6r8: needs R6 and R8 in the approved router copy",
 ]

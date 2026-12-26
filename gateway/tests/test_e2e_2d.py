@@ -189,6 +189,8 @@ def test_a_declared_chat_carries_reply_and_done_for_now_to_the_fake_home_assista
                 tapped = await fakeha.tap(j.cfg, declared["tag"], "reply", text="clio", unlocked=True, post=j.post)
                 await accepted(d.ctx, tapped)
                 await ticked(d.ctx, lambda: get_item(d.ctx.db, chat_id)["shape"] == "derived", timeout_s=60)
+                # the chat is out while the session works on it, and back with its reply (C1.8's rule 10)
+                await ticked(d.ctx, lambda: by(d.ctx, chat_id, "john")[-1]["delivery"]["state"] == "replied", timeout_s=60)
                 assert j.posted == [fakeha.ANSWER_PATH] and j.reports == []
                 return declared, standing_card
 
