@@ -1553,7 +1553,7 @@ def _write(ctx: Context, item_id: str, answer: dict, outcome: str, now: float, *
     if outcome == _ANSWERED and was is not None and stored is not None:
         try:
             from agent_inbox.executors import goalresume  # which builds on this module
-            goalresume.answered(ctx, stored, *was)
+            goalresume.answered(ctx, stored, *was, answer=answer)
         except Exception as error:
             log_event("native.resume_unkept", target=item_id, error=type(error).__name__.lower())
     ctx.bus.notify()

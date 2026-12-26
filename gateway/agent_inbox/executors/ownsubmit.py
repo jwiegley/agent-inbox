@@ -330,6 +330,8 @@ def approve_only(item: dict, *, protected: bool = False) -> str | None:
     if suggestedask.is_suggested(item):  # a message's suggested replies (CC-234): its one reply alone, never his words
         return suggestedask.only_reply(item)
     options = item["options"] or []
+    if direct is not None and questionbridge.one_tap(direct["spec"]):  # not the words for the chat after them (CC-274)
+        options = options[:len(questionbridge.shown(direct["spec"])[0]["options"])]
     if confirm is not None:  # the item's options are the shown question's, as the shaper keys them (J254, J263)
         key, title = confirm
         chosen = [one for one in options if one["key"] == key]

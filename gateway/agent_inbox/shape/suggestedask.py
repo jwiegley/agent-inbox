@@ -26,14 +26,13 @@ Every word of it is the session's, cleaned as pane text is, and the item is Posi
 replies are offered only where the cleaning changes none of them (`suggested`), so that what is typed is what he read.
 """
 from agent_inbox.readers.catalog import Session
-from agent_inbox.shape.piask import no_terminal, served, shape_native
+from agent_inbox.shape.piask import SEND, no_terminal, served, shape_native
 from agent_inbox.shape.risk import assess
 from agent_inbox.suggested import REPLY_CALL, Suggested, lets_go_on
 
 RULE = "suggested-reply"  # C1.2's rule of the risk that stands on this item's own floor
 ONE = "Send the reply that the agent asks for?"
 SEVERAL = "Send one of the replies that the agent suggests?"
-SEND = "Send: "  # the head of each reply's label, before the reply itself
 STAY = "Stay blocked"
 
 

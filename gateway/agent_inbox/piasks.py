@@ -485,7 +485,8 @@ class NativeAsks:
         among those): the message's ask is over, no poll comes back for it, Mark read's return neither
         (`_native_held`), and no chat row (`_acted_on`). LATER where a message that asks for `/goal-resume` alone comes
         while the gateway is about to send that by itself, after his reply or his own (`executors.goalresume`; CC-244):
-        no poll and no chat row while that is so, and its poll once it has failed. STANDS otherwise. None for any
+        no poll and no chat row while that is so, and its poll once it has failed; and where one comes that asks for the
+        words which he has just had sent from a box (`goalresume.say`; CC-274). STANDS otherwise. None for any
         other reading. A newer message makes its own."""
         if not isinstance(reading.asked, Suggested):
             return None
@@ -497,9 +498,10 @@ class NativeAsks:
             return ACTED  # first of all: it holds though the session was halted since
         if self._over(item_id) or (resume_only and getattr(goal, "state", None) not in RESUMABLE):
             return INERT
-        if resume_only and stored is None:
+        if stored is None:
             from agent_inbox.executors import goalresume  # which builds on this module
-            if goalresume.on_its_way(self.ctx.db, session_id):
+            if goalresume.on_its_way(self.ctx.db, session_id) if resume_only \
+                    else goalresume.saying(self.ctx.db, session_id) in reading.asked.replies:
                 return LATER
         db, now, asked = self.ctx.db, self.ctx.clock.now(), reading.asked.asked_at
         if db.execute("SELECT 1 FROM items WHERE session_id = ? AND id >= 'ask:' AND id < 'ask;' AND (stream IS NOT "
