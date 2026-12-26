@@ -178,9 +178,7 @@ def one_tap(spec: dict) -> bool:
     return len(asked) == 1 and bool(asked[0]['options']) and not asked[0]['allowMultiple']
 
 
-# What a tap on one of `chat_words` answers the box with, so that the agent ends its turn: while a box stands, whatever
-# is typed goes into it, and words sent in the box's own turn may not count for pi-warden (CC-274)
-TELLS = 'I will send it as a chat message. Please end this turn and wait for it.'
+TELLS = suggested.TELLS  # what a tap on one of `chat_words` answers the box with (CC-274)
 
 
 def chat_words(spec: dict) -> tuple[str, ...]:

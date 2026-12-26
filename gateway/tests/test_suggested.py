@@ -287,6 +287,37 @@ def goal_event(status="active"):
     ("Then run /goal-resume. I approve nothing.", None), ("Run /goal-resume when the key is there.", None),
     ("Run /goal-resume confirm it", None), ("```sh\necho /goal-resume yes\n```", None),
     ("The help says `/goal-resume approve` is refused.", None), ("> /goal-resume I approve it", None),
+    # and every other one beside it, since one missed would let Auto-approve make the choice
+    ('1. Send: "Approve the deletion"\n2. Send: "Keep the file"', ("Approve the deletion", "Keep the file")),
+    ('1. Send: "Approve the deletion"\n2. Send: keep it', None),
+    ("/goal-resume I approve the push\n/goal-resume keep it local", ("I approve the push", "keep it local")),
+    ("1. `/goal-resume I approve it`\n2. `/goal-resume keep it local`", ("I approve it", "keep it local")),
+    # narration is no reply
+    ("Once you run /goal-resume I continue with the push.", None), ("After /goal-resume approve nothing.", None),
+    ("After /goal-resume continue with the build.", None),
+    ("Run /goal-resume approve or decline is up to you.", None),
+    ("When ready, resume with /goal-resume I approve the push. Then go.", ("I approve the push.",)),
+    # E: words of his own in code, after the verbs that elsewhere lead to a command
+    ("Please type `I approve the made-up push`.", ("I approve the made-up push",)),
+    ("Please send `I approve the made-up push` as a chat message.", ("I approve the made-up push",)),
+    ("Please type `confirm 0a1b2c 00ff00` in chat.", ("confirm 0a1b2c 00ff00",)),
+    ("To continue, type `commit 0a1b2c`.", ("commit 0a1b2c",)),
+    ("Send `/goal-resume I approve the made-up push`.", ("I approve the made-up push",)),
+    ("Run `/goal-resume I approve the made-up push` to go on.", ("I approve the made-up push",)),
+    ("Do not run `/goal-resume I approve it`.", None), ("Type `npm run x`.", None), ("Type `yes | head`.", None),
+    ("Type `commit the files`.", None), ("Type `restart nginx`.", None),
+    # F: a code with no quote, and one that a line says is missing
+    ("Please reply commit 0a1b2c.", ("commit 0a1b2c",)), ("Please type: approve 0a1b2c", ("approve 0a1b2c",)),
+    ("The push still needs `confirm 0a1b2c` in chat.", ("confirm 0a1b2c",)),
+    ("The push no longer needs `confirm 0a1b2c`.", None), ("If you want it, it needs `confirm 0a1b2c`.", None),
+    ("The push of `commit 0a1b2c` went.", None),
+    # G: `confirm` over a quote, and a typed reply that is needed
+    ('Please confirm explicitly: **"Publish the made-up page"**', ("Publish the made-up page",)),
+    ("Please confirm:\n\n> Publish the made-up page.", ("Publish the made-up page.",)),
+    ('Please confirm: "main" is the branch?', None), ('- Confirm: "yes, a string"', None),
+    ("The suite needs a typed chat reply because it is guarded:\n\n`I approve the made-up suite`",
+     ("I approve the made-up suite",)),
+    ("The suite needs a typed reply:\n\n`make the suite`", None),
 ])
 def test_the_shapes_of_cc_274_and_what_stands_nearest_to_each(said, found):
     assert replies(said) == found
