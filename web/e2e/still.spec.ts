@@ -2000,7 +2000,8 @@ test("aFormsStepWhoseNextOneDoesNotComeShowsTheListsTopRowAtHisPressAndNoListCom
     });
     await openStream(page);
     // A poll of another session's, asked after the form: the newest of the questions, which is the list's top row once the list is opened anew.
-    const poll = "ask:" + declare("dev-prose", ["--ask", "Is this the item that stands where he pressed on the form's step?", ...KEEP_OR_NOT]);
+    // Its session has no chat in the list, so that his answer to it moves none in the next case.
+    const poll = "ask:" + declare("dev-positron", ["--ask", "Is this the item that stands where he pressed on the form's step?", ...KEEP_OR_NOT]);
     scan();
     await expect(rowOf(page, poll)).toBeVisible({ timeout: ROW_WAIT_MS });
     await question(page, "dev-menu").waitFor({ timeout: ROW_WAIT_MS });
