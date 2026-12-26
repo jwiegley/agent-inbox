@@ -268,23 +268,11 @@ def inbox_badge(items: Iterable[dict]) -> int:
       it in no number, and hera, who has not been given the answer, holds the item open in the stream. That lasts
       for as long as that page cannot reach her, as when Clio is off hera's network, and ends when the outbox is
       delivered or emptied;
-    - a row that the list keeps off until a Positron item's text is in hand (`keepsOff`; CC-217), 1.5 to 3 s;
-    - a review whose one button is Submit answers, which the page submits for him and does not list
-      (web/src/core/stream/submits.ts, `submitOnly`). It is left out on purpose, and no rule here stands in for
-      it: hera takes such a review herself in the write that would have stored it open, so that it is never in the
-      stream at all (`executors.ownsubmit`), and one that IS in the stream is one that her own submit did not take
-      or could not deliver: its answer came to nothing, it was tried already as it reads, or the switches refuse
-      an answer. The page lists that one too, by the answer on it (`cameBack`) or once its own submit is refused
-      (`unsubmitted`), which is the page's own memory and no field of the item; until then the page's number is
-      one under this one. On a page that is shown and hears hera that is 3.5 s at the most, before its own try.
-      A page that is NOT shown, a tab in the background, does not try at all (web/src/core/app/session.ts,
-      `#autoSubmit`, which returns where the page is not visible), and neither lists nor counts the review until
-      it is shown again, however long that is.
+    - a row that the list keeps off until a Positron item's text is in hand (`keepsOff`; CC-217), 1.5 to 3 s.
 
-    Each of the four errs towards a light that is lit over a page that carries no number, which is the side to
+    Each of the three errs towards a light that is lit over a page that carries no number, which is the side to
     err on while a question may wait. So this number and one page's can differ for the seconds of a press or of a
-    drawing, for as long as an answer waits in that page's outbox, and for as long as a tab in the background
-    holds such a review; whether either is above 0 differs only while the one row left is in one of these. And
+    drawing, and for as long as an answer waits in that page's outbox; whether either is above 0 differs only while the one row left is in one of these. And
     the indicator itself follows this number late, both ways: by the hold of two readings
     (`indicator.HOLD_STEPS`) it is lit 5 to 10 s after the first row is stored and dark 5 to 10 s after the last
     has left, and its command's own time comes after that."""

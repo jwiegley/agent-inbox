@@ -609,9 +609,9 @@ test("aTypedAnswerGoesFromTheReplySheetAsOneLine", async ({ fresh, guard }) => {
 // offers the one button that submits, filled, under the word `Review`, and under the button lists every question
 // with its answer under it, plainly (J124, John's word of 2026-12-03: "Title, Metadata, Buttons, Description"; the
 // answers stood over the button until then). Since his word of the same day, "I never want to see an Inbox entry
-// whose only button is "Submit answers"" (3aa75d6e), the session submits such a review for him and lists no row of
-// it; one whose submit hera refuses is listed after all, with its button, and that is the review read here: hera
-// holds no such item and answers the session's one submit with 404. Nothing is pressed.
+// whose only button is "Submit answers"", hera submits such a review for him as it comes, and only one that she could
+// not submit is in the stream: a row with its button, which is the review read here. Nothing is pressed, and the page
+// sends nothing for it by itself (CC-269).
 test("aFormsReviewListsTheAnswersUnderOneSubmit", async ({ fresh, guard }) => {
   const seen = watch(fresh);
   const page = await paired(fresh, "review");
@@ -645,12 +645,7 @@ test("aFormsReviewListsTheAnswersUnderOneSubmit", async ({ fresh, guard }) => {
     const scroller = root.querySelector(".item-scroll")?.getBoundingClientRect(), last = root.querySelector('[data-testid="item-context"]')?.getBoundingClientRect();
     return scroller !== undefined && last !== undefined && last.bottom <= scroller.bottom;
   }), "the answers are in view under the button").toBe(true);
-  // The session's own submit, once, which hera refused; and nothing of his. The browser's own line for hera's 404 is the test's doing.
-  expect(seen.responses("POST", "/answer").map((answer) => answer.status), "the session's one submit of the review, refused").toEqual([404]);
-  expect(seen.bodies("POST", "/answer").map((body) => member(body, "choice"))).toEqual(["1"]);
-  const refused = guard.console.filter((written) => /status of 404/.test(written)).length;
-  expect(refused).toBeLessThanOrEqual(1);
-  guard.console.splice(0, guard.console.length, ...guard.console.filter((written) => !/status of 404/.test(written)));
+  expect(seen.bodies("POST", "/answer"), "the page submits no review by itself").toEqual([]);
 });
 
 // C8.16's previews (John's word of 2026-11-30): a question whose options have previews serves them in its context,

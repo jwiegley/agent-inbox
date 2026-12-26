@@ -3986,7 +3986,7 @@ for each project.
 | `hostileTextInAnAskALabelATitleAndACommandIsDrawnAsText` | hostile | P1: markup as `dev-menu`'s question, its first option's label and its session's title, and as the command of `dev-permission`'s dialog, is drawn as its characters; the page's title stays the Inbox's; and a tap on that version is refused 409 `item_changed` by hera, which holds other words | all four |
 | `aFormShowsItsStep` | states | S6.11: the sample `c17-poll` as the first of three steps reads `Question 1 of 2` over its options | all four |
 | `aTypedAnswerGoesFromTheReplySheetAsOneLine` | states | C8.19's typed answer: the sample served with Reply enabled via `native-text`, hera's answers to its Reply the test's own, in hera's words: Reply opens the one-line sheet, whose hint reads `One line, at most 500 characters`; two lines, and 501 characters, are each refused at Send with the device's line, the text kept and nothing sent; one line that hera refuses with 422 `secret_text` keeps the sheet open on the text with hera's line; sent again it goes under the same message id, the Reply's own body, and is held with its Undo | all four |
-| `aFormsReviewListsTheAnswersUnderOneSubmit` | states | C8.18's review: the sample as the last of three steps, asking `Submit these answers?` with one option and the answers as its context: the row's first mark reads `Review`; the screen says the question, under it offers the one button, filled, under `Review`, and under the button lists each question with its answer, in view (J124: title, metadata, buttons, description; the answers stood over the button until then); nothing is pressed. The session submits such a review for him and lists no row of it (3aa75d6e, John's word of 2026-12-03); hera holds no such item and refuses that one submit with 404, so the review is listed after all, with its button, which is the row and the screen read here: one `POST` of the answer, the session's, refused | all four |
+| `aFormsReviewListsTheAnswersUnderOneSubmit` | states | C8.18's review: the sample as the last of three steps, asking `Submit these answers?` with one option and the answers as its context: the row's first mark reads `Review`; the screen says the question, under it offers the one button, filled, under `Review`, and under the button lists each question with its answer, in view (J124: title, metadata, buttons, description; the answers stood over the button until then); nothing is pressed. Hera submits such a review for him, so one in the stream is one that she could not submit, a row with its button (CC-269); the page sends no `POST` of an answer for it | all four |
 | `aLongItemReadsAsOnePageFromItsQuestionToItsOptions` | states | an item that does not fit, come to as the next of a pass with the undo strip standing, at 390 by 664: a question of six lines over three options of long descriptions is one page, `data-flow`, the panel in what scrolls with no scroll of its own; the whole question and the header under it (J124) read from the top, over the options; the strip stands at the pane's foot and takes no room over the item; at the page's end the last option, Reply and Chat are clear of the strip, and the options take a press; before it, the poll of three short options is pinned at 844 tall and becomes a page as the window shrinks to 664 | the phones |
 | `anOptionsPreviewsScrollInThemselvesAndLeaveTheOptionsInReach` | states | C8.16's previews: the sample with a context of two fenced previews, the first of 60 wide lines, at 390 by 664: neither the page nor what scrolls is wider than the window, the preview keeps its lines and scrolls sideways in itself, and both options stand whole on the screen and take a press, with the context scrolled to its end too | the phones |
 | `pastFourOptionsTheBarShowsFourAndTheSheetAll` | states | S6.4: `c17-poll` with six options, the fifth recommended: the bar shows 1, 2, 3 and 5, and More options the sheet of all six; and on a protected copy of the item the key 6 arms its option, which then stands fifth on the bar, and Escape lets it go | all four; the key in the desktop projects |
@@ -6203,15 +6203,14 @@ where a form's steps ended (J138's reading for a form).
   submitted for him, and 15 s with no next question (`STEP_WAIT_MS`),
   which is asked before any taking and whose timer goes with the wait
   and with the screen. No wait is set at the form's last question: what
-  comes next is its review, which the session submits where it has
+  comes next is its review, which hera submits where it has
   Submit answers alone, and which costs him one press on its row where
-  it has another button (the lead's decision of 2026-12-14); and a
-  review whose text has not come takes no pane. Beside a list the page keeps the item's
-  route for as long (`onAwaits`; `App.tsx`), where it gives the pane of
+  it has another button (the lead's decision of 2026-12-14). Beside a
+  list the page keeps the item's route for as long (`onAwaits`; `App.tsx`), where it gives the pane of
   an ended pass to the stream at once (J206), so the fleet's summary
   (J201) comes that much later in this one case. In one pane the screen
   gave way to the list at his press, and the next question is a row
-  there: nothing navigates by itself. Held by eight cases of `a form's
+  there: nothing navigates by itself. Held by the cases of `a form's
   steps` in `test/core/item/screenModel.test.ts` and, in the browser, by
   `aLoneFormsNextQuestionTakesThePaneItsAnswerClearedAndInOnePaneIsARow`
   of `e2e/form.spec.ts`.
@@ -6267,9 +6266,8 @@ where a form's steps ended (J138's reading for a form).
   itself when hera served it, 4 to 6 s later. Now the list's top row
   shows at the press, the write goes in the background, and the form's
   next question is a row of the list when hera serves it. The review
-  whose one button is Submit answers is still submitted by the session
-  (`src/core/stream/submits.ts`), and the Undo of that submit moves no
-  pane: the review is then a row, with its button. Held by the cases of
+  whose one button is Submit answers is hera's to submit (C8.18), and is
+  a row, with its button, only where she could not. Held by the cases of
   `a form's steps` in `test/core/item/screenModel.test.ts`. Since J221
   (below) that is the rule for a form that says no questions; a form
   that says them all is asked by its own screen, and goes on at its
@@ -7213,10 +7211,10 @@ own, held by `src/core/stream/stable.ts` (`StableStream`) and its tests,
   item's `source`, since `conductor` is the wire's name for the gateway's
   direct route, which every session's chat carries. The same day: "I
   never want to see an Inbox entry whose only button is "Submit
-  answers"": a form's review with that one option is no row, and the
-  session submits it for him (`src/core/stream/submits.ts`); it is a row
-  after all where that submit was refused or undone. J126: "If the inbox
-  is empty, there should be no content on the right and no badge": the
+  answers"": hera submits a form's review with that one option as it
+  comes, so that it is never in the stream, and one that she could not
+  submit is a row (the session submitted it too until CC-269). J126: "If
+  the inbox is empty, there should be no content on the right and no badge": the
   title, each section's number, the Inbox's badge and the page's title
   count the items the Inbox lists (`StreamView.listed`), where they were
   the gateway's counts (C2.6); the title still names each unreachable

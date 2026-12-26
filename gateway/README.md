@@ -430,9 +430,6 @@ The number is counted from the store, so it leaves out what only a page knows, a
 | a press whose calls are out: the row leaves the page's list at the press | the seconds of the press, until hera has taken the write or the row is back |
 | an answer waiting in that page's outbox, which the page counts as answered | for as long as that page cannot reach hera, Clio off hera's network: hours, if it is hours. hera has no answer, so the item is open and the light is lit |
 | a row kept off until a Positron item's text is in hand | 1.5 to 3 s |
-| a review whose only button is Submit answers, which a page submits by itself and does not list | on a page that is shown, 3.5 s at the most, until its own submit; on a tab in the background, which does not submit (`#autoSubmit` of `web/src/core/app/session.ts` returns where the page is not visible), until that tab is shown again |
-
-The gateway submits such a review itself before it is ever in the stream ("A call of several questions, answered a question at a time"), so one that is in the stream is one that her own submit did not take, and it is counted.
 
 And the light follows the store late, both ways: a change is taken once two readings 5 s apart agree on it (the table below), so the light comes on 5 to 10 s after the first row is stored and goes out 5 to 10 s after the last has left, and the command's own time, 5 s at the most for John's script, comes after that. Until CC-221 this section said that each difference lasted the moment of a press (audit-61's F4).
 

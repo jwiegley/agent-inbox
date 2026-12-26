@@ -24,7 +24,6 @@ import { Cell } from "../observe";
 import type { Health } from "../wire/health";
 import { underQuestion } from "../chat/underQuestion";
 import type { Item } from "../wire/item";
-import { cameBack, submitOnly } from "./submits";
 import type { Counts } from "../wire/sync";
 import { filterLabel, filterMatches } from "./filter";
 import type { StreamFilter } from "./filter";
@@ -103,8 +102,6 @@ interface Arranged {
   counts: Counts | null;
   // The ids of the items whose `stream` is not null, the ones being sent among them.
   members: ReadonlySet<string>;
-  // The items the Inbox does not list because the session submits them by itself (submits.ts).
-  submits: Item[];
   // The items in the stream that are no rows by John's rule of what the Inbox lists (J123, J125), newest first, the ones being sent left out.
   unlisted: Item[];
   // The ids of the items whose answer waits in the outbox: the list draws no row of one (J100; stable.ts), and no number counts one.
@@ -116,7 +113,7 @@ function emptySections(): Record<Section, StreamRow[]> {
   return { questions: [], chats: [], notices: [] };
 }
 
-const NOTHING: Arranged = { sections: emptySections(), counts: null, members: new Set<string>(), submits: [], unlisted: [], waiting: new Set<string>() };
+const NOTHING: Arranged = { sections: emptySections(), counts: null, members: new Set<string>(), unlisted: [], waiting: new Set<string>() };
 
 // Newest `since` first, then by id (J82, and again J94 of 2026-12-01, which
 // turned back J91's oldest first): what was asked last stands first in its
@@ -139,7 +136,7 @@ const TYPED_ANSWER = "A typed answer: answer at the terminal";
 // gather in one row for each host at its end, hosts by name, and the
 // questions are headed by the row of the answers not sent, where there are
 // any, those of both runs as one.
-function arrange(items: readonly Item[], counts: Counts | null, health: Health | null, local: LocalState, unsubmitted: ReadonlySet<string>,
+function arrange(items: readonly Item[], counts: Counts | null, health: Health | null, local: LocalState,
   whole: (item: Item) => Item): Arranged {
   const down = (health?.hosts ?? []).filter((host) => !host.reachable);
   const downHosts = [...new Set(down.map((host) => host.host))].sort(L.byCodeUnit);
@@ -189,13 +186,10 @@ function arrange(items: readonly Item[], counts: Counts | null, health: Health |
     || (item.asker.session_id !== null && !local.sending.has(item.id) && local.flagging?.has(item.asker.session_id) === true);
   const rowOfTheInbox = (item: Item): boolean => !said(item) && !unverified(item) && !quiet(item) && !flagged(item)
     && (sectionOf(item) === "notices" || item.marks.needs_pane === null || item.marks.needs_pane === TYPED_ANSWER || underQuestion(item));
-  const answerable = items.filter((item) => item.stream !== null && rowOfTheInbox(item));
+  const inStream = items.filter((item) => item.stream !== null && rowOfTheInbox(item));
   const unlisted = items.filter((item) => item.stream !== null && !rowOfTheInbox(item) && !local.sending.has(item.id)).sort(byNewestThenId);
-  // A review whose one button is Submit answers is submitted for him and is no row (submits.ts), unless that failed
-  // or was undone, here or on another device. A Positron review is held without its options, so whether it has the
-  // one button is read off the copy the session has read of it (`whole`): until that has come it is a row like any.
-  const submits = answerable.filter((item) => submitOnly(whole(item)) !== null && !unsubmitted.has(item.id) && !cameBack(item));
-  const inStream = answerable.filter((item) => !submits.includes(item));
+  // A form's review whose one button is Submit answers is never in the stream (J135): hera submits it as it comes
+  // (the gateway's executors/ownsubmit.py). One that is there is one that she could not submit, a row with its button.
   const listed = inStream.filter((item) => !local.sending.has(item.id)).sort(byNewestThenId);
   const notSent = local.notSent;
 
@@ -211,7 +205,7 @@ function arrange(items: readonly Item[], counts: Counts | null, health: Health |
     return rows;
   };
 
-  return { sections: { questions: rowsOf("questions"), chats: rowsOf("chats"), notices: rowsOf("notices") }, counts, members: new Set(inStream.map((item) => item.id)), submits, unlisted,
+  return { sections: { questions: rowsOf("questions"), chats: rowsOf("chats"), notices: rowsOf("notices") }, counts, members: new Set(inStream.map((item) => item.id)), unlisted,
     waiting: local.queued };
 }
 
@@ -273,19 +267,10 @@ export class StreamModel {
   // The ids of the items whose rows the list on screen keeps off its drawing (`keepsOff`); none while no list says so.
   #keptOff: ReadonlySet<string> = new Set<string>();
 
-  // The ids of the reviews the session could not submit by itself, or whose submit he undid: they are rows, with their button (submits.ts).
-  readonly unsubmitted = new Set<string>();
-
   // The copy the session holds of `item` with its text, where it has one of that version; the item itself otherwise.
   // The session sets it (app/session.ts): a Positron item is kept without its options, and only its read copy says
-  // whether a review has Submit answers alone, and whether a question lists no option, which the filter by kind
-  // tells from a poll (filter.ts, `filterKind`; CC-210).
+  // whether a question lists no option, which the filter by kind tells from a poll (filter.ts, `filterKind`; CC-210).
   whole: (item: Item) => Item = (item) => item;
-
-  // The items of the newest update that are no rows because the session submits them by itself.
-  get submits(): Item[] {
-    return this.#latest.submits;
-  }
 
   // `now` is the clock, in milliseconds, which the filter's idle time is read by.
   constructor(now: () => number) {
@@ -298,7 +283,7 @@ export class StreamModel {
   // drawn.
   update(items: readonly Item[], counts: Counts | null, health: Health | null, local: LocalState): void {
     const wasShown = this.orderedIds;
-    const latest = arrange(items, counts, health, local, this.unsubmitted, this.whole);
+    const latest = arrange(items, counts, health, local, this.whole);
     this.#latest = latest;
     this.#generation += 1;
     for (const [id, left] of this.#departures)
@@ -403,8 +388,7 @@ export class StreamModel {
   // conductor's own screen"), so a chat's screen still pins those of its
   // asker over its composer (chat/questions.ts), where a steward's question
   // is answered now that it is no row. Newest first; the items being sent are
-  // not among them, as in `rows`, and neither is a review the session
-  // submits by itself.
+  // not among them, as in `rows`.
   get unlisted(): Item[] {
     return this.#latest.unlisted;
   }

@@ -95,9 +95,8 @@
 // under a line that it changed (`refresh`). From
 // his choice of 2026-12-03 ("Stay on the box") until J223 the step stood on
 // screen for those seconds, and the pane stayed clear where the form's last
-// question was answered and its review submitted by hera or by the session
-// (stream/submits.ts); both rules went with his word of 2026-12-14, when a
-// pane stood blank over four rows.
+// question was answered and its review submitted; both rules went with his
+// word of 2026-12-14, when a pane stood blank over four rows.
 //
 // A form answered whole (C8.30; J221, his choice of 2026-12-14: "The page
 // gets all of a form's questions up front: you tap through them with no
@@ -604,17 +603,13 @@ export class ItemScreenModel {
     // over with any item shown, with his own move among them, and once no next question is to come (`#stepOver`).
     //
     // Whether the wait is over is asked first, its time among it: a page that was frozen and is heard again, the stream
-    // before the timer, takes no pane long after his press. And a review whose text has not come is not taken: whether
-    // it has Submit answers alone, which the session then submits for him and no screen draws (stream/submits.ts), is
-    // known only once it is read, and until then it is a row like any; taken, it stood in the pane for the moment
-    // before the session submitted it (John, 2026-12-03: "I never want to see an Inbox entry whose only button is
-    // "Submit answers""). The wait goes on for it, and ends as the session takes it or with its time.
+    // before the timer, takes no pane long after his press.
     const step = this.#stepCleared;
     if (step !== null && (this.#pager.current !== null || !this.#closedOut)) this.#endStepWait();
     else if (step !== null) {
       const held = this.#session.stored(step.id);
       if (this.#stepOver(step, held)) this.#endStepWait();
-      else if (held !== null && held.form !== null && !(held.withheld && held.form.review) && walk.order.includes(step.id)) {
+      else if (held !== null && held.form !== null && walk.order.includes(step.id)) {
         this.#endStepWait();
         this.#pager.show(step.id);
         this.#cameBack = { id: step.id, at: this.#deps.now() };
@@ -937,13 +932,12 @@ export class ItemScreenModel {
 
   // Whether no next question is to come of the form `step`, whose question
   // he answered as the Inbox's one row, `held` being what the session holds
-  // of it: the session submits its review for him, or has (stream/submits.ts),
-  // hera submitted it herself as she took his answer (an answer by `policy`,
-  // executors/ownsubmit.py), or STEP_WAIT_MS have passed since his press.
+  // of it: hera submitted its review herself as she took his answer (an
+  // answer by `policy`, the gateway's executors/ownsubmit.py), or
+  // STEP_WAIT_MS have passed since his press.
   // The pane's wait for it ends then, and the page has the pane again.
   #stepOver(step: { id: string; at: number }, held: Item | null): boolean {
     if (this.#deps.now() - step.at >= STEP_WAIT_MS) return true;
-    if (this.#session.autoSubmits(step.id) || this.#session.stream.submits.some((item) => item.id === step.id)) return true;
     return held !== null && held.stream === null && held.answer?.by === "policy";
   }
 
@@ -1652,11 +1646,8 @@ export class ItemScreenModel {
     if (this.#closed || target === null || (outcome.type !== "undone" && outcome.type !== "waiting")) return outcome;
     // The item whose held chat is undone is on screen to be answered again: it is timed again.
     if (target === this.#answered) this.#answered = null;
-    // Whether this screen went on from the item of the write: the pass comes back to no other. Nor to a form whose
-    // review the session submitted by itself (`#submittedForHim`): the write undone is then that submit, of a review
-    // he never saw on this screen, and the review is a row of the list from now, with its button. Until
-    // 2026-12-03's browser run the pane came back to the form's last question, long answered, under `Changed`.
-    const mine = (target === this.#written || this.#left.has(target)) && !this.#submittedForHim(target);
+    // Whether this screen went on from the item of the write: the pass comes back to no other.
+    const mine = target === this.#written || this.#left.has(target);
     // The walk takes an item he went on from again as the stream gives it.
     if (this.#left.delete(target)) this.#pager.settled(target);
     // And the item he acted on is his to answer again where it stands: from the drawing in which it is, and not from this one. hera's cancelling of the hold
@@ -1667,20 +1658,6 @@ export class ItemScreenModel {
     if (mine && item !== null && item.kind !== "chat") this.#pager.returnTo(target);
     this.refresh();
     return outcome;
-  }
-
-  // Whether the write of the form `id` that an Undo takes is the submit the
-  // session made of its review by itself (stream/submits.ts), and not a write
-  // of his on this screen. The session says that it submitted the review of
-  // that form lately, and remembers so for a minute; within that time he may
-  // open the review, which came back as a row, and submit it himself, and
-  // the Undo of that is his own write's, which brings him back to it (S6.6;
-  // the review of J223's change, F4). The two are told apart by what this
-  // screen last showed of the form: the session submits a review this
-  // screen never showed, so the version kept is a question of the form's, or
-  // none; where it is the review itself, he pressed its button here.
-  #submittedForHim(id: string): boolean {
-    return this.#session.autoSubmits(id) && this.#copies.versionOf(id)?.item.form?.review !== true;
   }
 
   // An Undo took a write to `target`, pressed where the model's own `undo`
@@ -1694,7 +1671,7 @@ export class ItemScreenModel {
     if (this.#closed || this.#undoing || (target !== this.#written && !this.#left.has(target))) return;
     if (this.#left.delete(target)) this.#pager.settled(target);
     const item = this.#session.stored(target);
-    if (item !== null && item.kind !== "chat" && !this.#submittedForHim(target)) this.#pager.returnTo(target);
+    if (item !== null && item.kind !== "chat") this.#pager.returnTo(target);
     this.refresh();
   }
 
@@ -1942,7 +1919,7 @@ export class ItemScreenModel {
     if (shown === null) return Promise.resolve(null);
     this.#armed = null;
     // The pane waits for a form's next question only where one is to come: after its last question comes the review,
-    // which the session submits for him where it has Submit answers alone, so that the wait would keep the pane blank
+    // which hera submits for him where it has Submit answers alone, so that the wait would keep the pane blank
     // and the fleet's summary late for nothing (the lead's decision of 2026-12-14). A review that is a row costs him
     // one press on it. `steps` counts the questions and the review (C1.2's Form).
     const form = shown.item.form;

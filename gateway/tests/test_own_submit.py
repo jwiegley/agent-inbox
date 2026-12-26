@@ -1,11 +1,10 @@
 """A form's review whose one option submits it is submitted by the gateway itself, as soon as it shapes it (John's
 word of 2026-12-03: "I never want to see an Inbox entry whose only button is \"Submit answers\". This should
 always be automatically submitted whenever it occurs"; the contracts' C8.18, "The review is the gateway's own").
-The page does the same while it is open and shown (web/src/core/stream/submits.ts); here it holds with no page at
-all. The answer goes by the native executor, as a device's does, under the gateway's own pseudo device, with no
-hold; the item is never stored `open` at such a review, so it is in no run, no count and no notification; and where
-the delivery fails it is an ordinary question, with its button, that the gateway does not try again. The terminals
-are `test_form_answer`'s scripted ones, and the records real files of the test's."""
+No page submits one since CC-269. The answer goes by the native executor, as a device's does, under the gateway's own
+pseudo device, with no hold; the item is never stored `open` at such a review, so it is in no run, no count and no
+notification; and where the delivery fails it is an ordinary question, with its button, that the gateway does not try
+again. The terminals are `test_form_answer`'s scripted ones, and the records real files of the test's."""
 import dataclasses
 import json
 import uuid

@@ -73,10 +73,9 @@ const counts = { unread: 11, blocking: 7, rest: 4, badge: 6, check: 0, unreachab
 const down = decodeHealth(parseJson('{"hosts":[{"host":"clio","reachable":false,"since":"2026-11-07T21:02:00.000Z","open_items":2,"blocking_items":1}]}'));
 
 // The rows of the screen over `items`, the sections' in order, as a list just opened draws them: with the device's marks `local`, the groups `open`, and
-// the session's full-swipe rule `fullSwipe`; `unsubmitted` are the reviews the session could not submit by itself (stream/submits.ts).
-function rowsOf(items: Item[], local: LocalState = NO_MARKS, open: string[] = [], fullSwipe = true, unsubmitted: string[] = []): ScreenRow[] {
+// the session's full-swipe rule `fullSwipe`.
+function rowsOf(items: Item[], local: LocalState = NO_MARKS, open: string[] = [], fullSwipe = true): ScreenRow[] {
   const model = new StreamModel(() => T0), list = new StableStream();
-  for (const id of unsubmitted) model.unsubmitted.add(id);
   model.update(items, counts, down, local);
   const screen = streamScreen({ view: model.view.get(), list, local, rowCopies: new Map(), openGroups: new Set(open), synced: true, lastSyncedMs: T0, nowMs: T0, timeZone: LA,
     fullSwipe });
@@ -84,8 +83,8 @@ function rowsOf(items: Item[], local: LocalState = NO_MARKS, open: string[] = []
 }
 
 // The one row of `items` that is the item `id`'s.
-function itemRow(items: Item[], id: string, local: LocalState = NO_MARKS, unsubmitted: string[] = []): Extract<ScreenRow, { type: "item" }> {
-  const found = rowsOf(items, local, [], true, unsubmitted).find((row) => row.type === "item" && row.itemId === id);
+function itemRow(items: Item[], id: string, local: LocalState = NO_MARKS): Extract<ScreenRow, { type: "item" }> {
+  const found = rowsOf(items, local).find((row) => row.type === "item" && row.itemId === id);
   if (found === undefined || found.type !== "item") throw new Error("no row of " + id);
   return found;
 }
@@ -402,12 +401,10 @@ describe("a row's own buttons, its menu and its checkbox (S5.6)", () => {
     expect(holder.children.map((child) => (child as El).props["data-testid"])).toEqual(["row-action", "row-more"]);
     expect(buttons(li).map((button) => button.props["data-action"])).toEqual(["answer:1", "answer:2", "answer:3", "read"]);
     // The one option of a form's review, which submits, is the look's primary button too, as on the item's own screen, with no word of a recommendation.
-    // Such a review is no row while the session submits it for him (John, 2026-12-03: "I never want to see an Inbox entry whose only button is
-    // "Submit answers""); it is one, with its button, where that submit was refused or undone (stream/submits.ts).
+    // Such a review is in the stream only where hera could not submit it for him (C8.18; CC-269).
     const review = item("c17-poll", { form: { step: 3, steps: 3, review: true, questions: null },
       options: [{ key: "1", label: "Submit answers", description: null, recommended: false, enabled: true, disabled_reason: null }] });
-    expect(rowsOf([review])).toEqual([]);
-    const [submits] = expand(Row({ ...PLAIN, row: itemRow([review], POLL, NO_MARKS, [POLL]), controls: controlsOf(review) })) as [El];
+    const [submits] = expand(Row({ ...PLAIN, row: itemRow([review], POLL), controls: controlsOf(review) })) as [El];
     expect(buttons(submits).slice(0, 1).map((button) => [button.props.class, textOf(button), button.props["aria-label"]])).toEqual([["btn btn--primary", "Submit answers", "Answer 1: Submit answers"]]);
     // An option is a real button under its option's words, named whole, its words in its name; the recommended one is the look's primary button.
     expect(buttons(li).slice(0, 3).map((button) => [button.tag, button.props.type, button.props.class, textOf(button), button.props["aria-label"]])).toEqual([

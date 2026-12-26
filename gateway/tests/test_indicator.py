@@ -180,7 +180,7 @@ def test_the_pages_rule_and_its_fixed_words_stand_as_this_copy_was_made_from_the
             in model)
     assert ('  const unverified = (item: Item): boolean => item.kind === "chat" && (whole(item).ask ?? "")'
             ".includes(LOCAL_ONLY);\n") in model
-    assert "  const answerable = items.filter((item) => item.stream !== null && rowOfTheInbox(item));\n" in model
+    assert "  const inStream = items.filter((item) => item.stream !== null && rowOfTheInbox(item));\n" in model
     assert f"const TYPED_ANSWER = {json.dumps(TYPED_ANSWER)};\n" in model
     assert f"const LOCAL_ONLY = {json.dumps(LOCAL_ONLY)};\n" in model
     under = (WEB / "chat" / "underQuestion.ts").read_text(encoding="utf-8")
@@ -200,10 +200,9 @@ def test_the_pages_number_of_its_rows_stands_as_the_badge_was_made_from_it():
     # has moved: read it again, move `inbox_badge` and its account of what the number leaves out with it
     # (`lifecycle.inbox_badge`, the README's "What lights it"), and then these lines.
     model = (WEB / "stream" / "model.ts").read_text(encoding="utf-8")
-    # Which rows there are: every item the rule passes but a review that the page submits by itself and an item
-    # with a write of this page's in flight, both of them the page's own to know (`inbox_badge`'s docstring).
-    assert ("  const inStream = answerable.filter((item) => !submits.includes(item));\n"
-            "  const listed = inStream.filter((item) => !local.sending.has(item.id)).sort(byNewestThenId);\n") in model
+    # Which rows there are: every item the rule passes but one with a write of this page's in flight, the page's own
+    # to know (`inbox_badge`'s docstring).
+    assert "  const listed = inStream.filter((item) => !local.sending.has(item.id)).sort(byNewestThenId);\n" in model
     # Each of them is in one row of its section, a row of its own or its unreachable host's, and the three
     # sections are all there are: none is dropped for its section or for its host.
     assert "    const inSection = listed.filter((item) => sectionOf(item) === section);\n" in model

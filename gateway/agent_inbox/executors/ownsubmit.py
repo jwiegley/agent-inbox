@@ -3,11 +3,10 @@ John's word of 2026-12-03: "I never want to see an Inbox entry whose only button
 always be automatically submitted whenever it occurs, so that I don't have to click that in the Inbox.").
 
 A session's own call of several questions is one item, answered a question at a time (`executors.nativeform`), and
-its last step, the review, asks one thing: to submit what the steps chose. The page submits such a review by itself
-while it is open and shown (web/src/core/stream/submits.ts). This module does it with no page at all: wherever the
-gateway is about to store such an item `open`, it stores it `sending` instead, with an answer of its own, and hands
-that answer to the native executor, the one path that a device's answer to the same item takes into the session's
-pane. So the review is never in a run of the stream, never counted and never notified of.
+its last step, the review, asks one thing: to submit what the steps chose. This module submits it, with no page open,
+and is the one that does (CC-269: until then an open page did too): wherever the gateway is about to store such an
+item `open`, it stores it `sending` instead, with an answer of its own, and hands that answer to the native executor,
+the one path that a device's answer to the same item takes into the session's pane. So the review is never in a run of the stream, never counted and never notified of.
 
 **Which item** (`submit_only`). Exactly this, and nothing near it:
 
@@ -24,8 +23,7 @@ pane. So the review is never in a run of the stream, never counted and never not
   own screens and answered there;
 - and not one whose own answer came to nothing (CAME_TO_NOTHING): an answer on the item, his or the gateway's,
   whose receipt is `cancelled`, `dropped`, `refused`, `uncertain`, `not_applied`, `unconfirmed` or `undelivered`.
-  Such a review is no one's to submit by itself, and the page reads the same off the item
-  (web/src/core/stream/submits.ts, `cameBack`): he took a submit back, or it was not delivered, or a step found
+  Such a review is not the gateway's to submit: he took a submit back, or it was not delivered, or a step found
   the dialog at its review and the item was put there with the dialog's own answers (`nativeform`'s `other_step`,
   whose receipt is `refused`), which are not the ones he chose in the Inbox. It is an ordinary question with its
   button, for his eye. So the gateway's own look that finds the review showing other answers is its last: the
@@ -54,7 +52,7 @@ last question in the Inbox again. The hash is of the gateway's own making and na
 
 **Where the delivery fails** the item is an ordinary question, `open` in its run with its button: the gateway's
 answer is not kept for another try (C8.21 is for an answer of John's; `native._write`), the receipt on the item says
-why, and the page, or he, answers it as any other. An Enter that is never confirmed is `uncertain`, as his own is.
+why, and he answers it as any other. An Enter that is never confirmed is `uncertain`, as his own is.
 A task that a stop cuts off is settled by the next start, or the next tick, as any native answer cut off is
 (`native.settle_cut_off`): `Not sent` where no key was sent, `uncertain` where one may have been.
 
@@ -184,8 +182,7 @@ TRIED = "own_submits"  # meta's key: by item id, `{"reading": <the review's hash
 TRIED_MOST = 200  # and no more of them than this: the oldest are dropped
 TRIES_MOST = 3  # the tries of one call at the most, however often its review comes to read otherwise
 _KINDS = ("poll", "yesno")
-# C1.2's receipt states of an answer that came to nothing, as the page reads them (`cameBack`): a review that
-# carries such an answer is left for John.
+# C1.2's receipt states of an answer that came to nothing: a review that carries one is left for John.
 CAME_TO_NOTHING = ("cancelled", "dropped", "refused", "uncertain", "not_applied", "unconfirmed", "undelivered")
 _SUBMIT_KEY = "1"  # the review's one option, as its shaper keys it
 
