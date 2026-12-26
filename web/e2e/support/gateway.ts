@@ -25,6 +25,8 @@ export const webRoot: string = resolve(import.meta.dirname, "../..");
 export const repoRoot: string = resolve(webRoot, "..");
 
 const AGENT_INBOX = join(repoRoot, "gateway/bin/agent-inbox");
+// How `serve` is started: with an owner for the fleet's cards, which the gateway itself answers none of (support/cards.py says why).
+const CARDS: readonly string[] = [join(repoRoot, "gateway/.venv/bin/python"), "-P", join(webRoot, "e2e/support/cards.py")];
 const SERVE_OUTPUT = "e2e-serve.out";      // what serve prints, beside its gateway.log
 const FLEET_OUTPUT = "e2e-fleet-run.out";  // what the fleet's loop prints
 const PUSH_OUTPUT = "e2e-fleet-push.out";  // what the fake push service prints
@@ -103,12 +105,15 @@ export function freePort(): Promise<number> {
 const running: { serve: ChildProcess | null; fleetLoop: ChildProcess | null; push: ChildProcess | null } = { serve: null, fleetLoop: null, push: null };
 
 // A command left running, with no standard input and its output in a file of the state directory.
-function leftRunning(stateDir: string, args: readonly string[], output: string): ChildProcess {
+function leftRunning(stateDir: string, args: readonly string[], output: string, by: readonly string[] = [AGENT_INBOX]): ChildProcess {
   const file = openSync(join(stateDir, output), "a", 0o600);
   try {
-    const child = spawn(AGENT_INBOX, inboxArgs(stateDir, args), { env: childEnv(), stdio: ["ignore", file, file] });
+    const [program = AGENT_INBOX, ...first] = by;
+    const child = spawn(program, [...first, ...inboxArgs(stateDir, args)], {
+      env: { ...childEnv(), PYTHONPATH: join(repoRoot, "gateway") }, stdio: ["ignore", file, file],
+    });
     child.on("error", () => undefined);  // a start that failed shows as no pid, below
-    if (child.pid === undefined) throw new Error("could not start " + AGENT_INBOX + " " + args.join(" "));
+    if (child.pid === undefined) throw new Error("could not start " + program + " " + args.join(" "));
     return child;
   } finally {
     closeSync(file);
@@ -153,7 +158,7 @@ export function sleep(ms: number): Promise<void> {
 // again by a file writes the id there then (startServing of restart.ts), as
 // startLoop does the loop's, since the wait that follows may be cut.
 export async function startServe(stateDir: string, origin: string, bundle: string, spawned?: (pid: number) => void): Promise<number> {
-  const serve = leftRunning(stateDir, ["serve"], SERVE_OUTPUT);
+  const serve = leftRunning(stateDir, ["serve"], SERVE_OUTPUT, CARDS);
   running.serve = serve;
   if (serve.pid !== undefined) spawned?.(serve.pid);
   const until = Date.now() + SERVE_WAIT_MS;

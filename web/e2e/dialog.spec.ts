@@ -1,7 +1,7 @@
 // The runbook's dialog run, its rows that concern items (the native app's
 // runbook (tag native-final): "Phase 2A's dialog run", rows 2 to 6, 12 and
-// 13), against the fixture fleet, in both engines: a Reply on the menu's card, sent and undone; Chat
-// about this; the permission dialog's Yes, and its No, then chat; the same
+// 13), against the fixture fleet, in both engines: a Reply on the menu's card, sent and undone (row 4, Chat about
+// this, went with its route, CC-271); the permission dialog's Yes, and its No, then chat; the same
 // paths with hera unreachable; the keys; a protected poll, which a digit
 // arms and only Return sends; and Return, which confirms the armed answer
 // and no other, wherever the focus is. web/README.md, "The W2 runbook rows",
@@ -107,19 +107,6 @@ test("row3ReplyUndoneInsideItsHold", async ({ page }) => {
   // Nothing of it reaches the pane: its menu stands as it stood.
   await page.waitForTimeout(AFTER_UNDO_MS);
   expect(paneText("dev-menu")).toBe(before);
-});
-
-test("row4ChatAboutThis", async ({ page }) => {
-  openForm("dev-menu");
-  await openStream(page);
-  await openItem(page, "dev-menu");
-  await page.getByTestId("escape-chat").click();
-  await expect(page.getByTestId("strip-line")).toHaveText("Chat \u00B7 dev-menu");
-  await expect(page.getByTestId("strip-undo")).toBeVisible();
-  // The session's chat opens on the chat's own screen, an item of its own, once hera has taken the held Chat.
-  await expect(page.getByTestId("chat")).toHaveAttribute("data-item", /^chat:[0-9a-f]{8}-\d+$/, { timeout: WRITE_WAIT_MS });
-  // After the hold the menu takes its own Chat about this, and the session asks what to clarify.
-  await paneHolds("dev-menu", "What would you like to clarify about the policy?");
 });
 
 test("row5ThePermissionDialogsYes", async ({ page }) => {

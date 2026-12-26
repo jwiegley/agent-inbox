@@ -1003,26 +1003,6 @@ test("theKeysOfAChat", async ({ fresh }, info) => {
   expect(itemWrites(seen), "nothing was written to an item").toEqual([]);
 });
 
-test("anUndoOfAHeldChatReturnsToItsItem", async ({ fresh }) => {
-  openForm(MENU);
-  const { page, seen } = await ownDevice(fresh, HOLD_S);
-  const pane = menusPane();
-  const id = await openItem(page, MENU);
-  // Chat about this is held, and the session's chat is pushed over the item once hera has taken it.
-  await page.getByTestId("escape-chat").click();
-  await expect(page.getByTestId("strip-line")).toHaveText("Chat \u00B7 " + MENU);
-  await expect(page.getByTestId("chat")).toHaveAttribute("data-item", /^chat:[0-9a-f]{8}-\d+$/, { timeout: WRITE_WAIT_MS });
-  const hold = await holdOf(seen, "/chat", 1);
-  // Undo inside the hold: the item's screen is back, its question open, and the pane as it was.
-  await page.getByTestId("strip-undo").click();
-  await expect(page.getByTestId("chat")).toHaveCount(0, { timeout: WRITE_WAIT_MS });
-  await expect(page.getByTestId("item")).toHaveAttribute("data-item", id);
-  await expect(page.getByTestId("item")).toHaveAttribute("data-bar", "options");
-  await cancelled(seen, hold);
-  await page.waitForTimeout(AFTER_UNDO_MS);
-  expect(paneText(MENU), "nothing was typed into dev-menu's pane: its menu stands as it stood").toBe(pane);
-});
-
 // The pre-flight ruling D16: Done for now from the stream is a row's write, which E makes only with the focus
 // inside the selected row and the row in view; with the focus elsewhere E selects, and writes nothing.
 test("eOnAChatsRowIsDoneForNowOnlyWithTheFocusInsideIt", async ({ fresh }, info) => {

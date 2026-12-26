@@ -382,7 +382,7 @@ interface OpenPane { screen: PaneScreenModel; screens: number }
 //
 // The other states that hera serves out of the stream (the gateway's lifecycle.py, `stream_of`: every state but open, uncertain,
 // not_applied and a refused one whose question is open, which keep the item in its run, where nothing here lets anything go):
-// awaiting_confirmation is a router card's answer alone (executors/router.py), and a router card says no questions of a form; answered,
+// awaiting_confirmation was a router card's answer alone, which hera takes no more (CC-271), and a router card says no questions of a form; answered,
 // policy, defaulted, resolved_elsewhere, answered_on_discord, cleared and done_for_now close the item; marked_read is his own putting
 // away of the question, which comes back 30 minutes on (J241) and is then answered from its first question.
 const OWN_WRITE_OUT: ReadonlySet<string> = new Set(["held", "sending", "delivering", "undelivered"]);
