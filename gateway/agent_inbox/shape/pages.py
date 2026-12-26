@@ -42,10 +42,9 @@ UNVERIFIED = ("The complete command and live Yes/No controls could not be verifi
 
 # The director's fixed words for a Pi session's goal draft that it could not verify (its `monitor_sessions.py`: a
 # goal draft pending, and no question id): `<question>: local interaction required; the complete pending draft
-# and live controls could not be verified for Discord Q&A.` The web client knows the notice by the same words
-# (web/src/core/stream/model.ts, LOCAL_ONLY). They end the text: after them come, at the most, ` for ` and the
-# name of the place that could not carry the draft, forty characters at the most and no sentence's end among them,
-# and a full stop.
+# and live controls could not be verified for Discord Q&A.` They end the text: after them come, at the most, ` for `
+# and the name of the place that could not carry the draft, forty characters at the most and no sentence's end among
+# them, and a full stop.
 LOCAL_ONLY = ": local interaction required; the complete pending draft and live controls could not be verified"
 _LOCAL_ONLY_END = re.compile(re.escape(" ".join(LOCAL_ONLY.split())) + r"(?: for [^.?!]{1,40})?\.?")
 

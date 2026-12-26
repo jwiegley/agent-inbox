@@ -172,17 +172,14 @@ def test_the_pages_rule_and_its_fixed_words_stand_as_this_copy_was_made_from_the
     # The gateway's rule is a copy of the page's. Where this fails the page's rule has moved: read it again, move
     # `lifecycle.inbox_row` and `page_says` with it, and then these lines.
     model = (WEB / "stream" / "model.ts").read_text(encoding="utf-8")
-    assert ("  const rowOfTheInbox = (item: Item): boolean => !said(item) && !unverified(item) && !quiet(item) && !flagged(item)\n"
+    assert ("  const rowOfTheInbox = (item: Item): boolean => !said(item) && !quiet(item) && !flagged(item)\n"
             '    && (sectionOf(item) === "notices" || item.marks.needs_pane === null || item.marks.needs_pane === '
             "TYPED_ANSWER || underQuestion(item));\n") in model
     assert "  const flagged = (item: Item): boolean => (item.asker.flagged === true && health?.session_flags === true)\n" in model
     assert ("  const said = (item: Item): boolean => item.asker.conductor !== null || item.asker.steward !== null;\n"
             in model)
-    assert ('  const unverified = (item: Item): boolean => item.kind === "chat" && (whole(item).ask ?? "")'
-            ".includes(LOCAL_ONLY);\n") in model
     assert "  const inStream = items.filter((item) => item.stream !== null && rowOfTheInbox(item));\n" in model
     assert f"const TYPED_ANSWER = {json.dumps(TYPED_ANSWER)};\n" in model
-    assert f"const LOCAL_ONLY = {json.dumps(LOCAL_ONLY)};\n" in model
     under = (WEB / "chat" / "underQuestion.ts").read_text(encoding="utf-8")
     assert f"export const CHAT_UNDER_QUESTION = {json.dumps(CHAT_UNDER_QUESTION)};\n" in under
     assert '  return item.kind === "chat" && item.marks.needs_pane === CHAT_UNDER_QUESTION;\n' in under
