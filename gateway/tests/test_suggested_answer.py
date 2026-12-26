@@ -23,7 +23,7 @@ from agent_inbox.readers.wardenheld import SEND_OP as WARDEN_OP
 from agent_inbox.shape.piask import native_id
 from agent_inbox.shape.suggestedask import RULE, STAY, is_suggested, only_reply
 from agent_inbox.shape.wardenhold import is_hold, sent_by
-from agent_inbox.store import get_item, meta_get
+from agent_inbox.store import open_items, get_item, meta_get
 from agent_inbox.suggested import REPLY_CALL, RESUME, SEND_OP, Suggested
 from tests import test_piasks as asks
 from tests import test_warden_answer as held
@@ -95,7 +95,7 @@ class Session(held.Held):
         return self.sent.count(RESUME)
 
 
-def made(tmp_path, entries, *, session=PI, auto=False, protected=False, **kept):
+def made(tmp_path, entries, *, session=PI, auto=False, protected=False, asks=None, **kept):
     """`(ctx, deck, item)`: the poll that the engine made at LATER of the record `entries`, whose last is the asking
     message, None for none; the direct route's path paused, as with no approved copy, so that its own way carries
     the sends. With `auto`, Auto-approve on before the first tick, and its second box with `protected`."""
@@ -114,7 +114,7 @@ def made(tmp_path, entries, *, session=PI, auto=False, protected=False, **kept):
     tick(ctx)
     ctx.device = enrol(ctx)
     deck.calls.clear()
-    return ctx, deck, get_item(ctx.db, native_id(SID, REPLY_CALL + entries[-1]["id"]))
+    return ctx, deck, get_item(ctx.db, native_id(SID, REPLY_CALL + (asks or entries[-1])["id"]))
 
 
 def tick(ctx, dt=0.0):
@@ -637,6 +637,41 @@ def test_a_reply_pressed_while_a_mails_turn_runs_goes_once_at_its_end_and_then_t
     assert deck.sent == [VENDOR_REPLY] and receipt(ctx)["state"] == "recorded"
     tick(ctx, 60)
     assert deck.sent == [VENDOR_REPLY, RESUME] and get_item(ctx.db, item["id"])["state"] == "answered"
+
+
+def test_a_reply_pressed_in_a_long_turn_waits_for_its_end_and_he_presses_once(tmp_path):
+    """Such a turn ran for more than an hour in a record of 2026-12-26; the ten minutes of other answers are too few."""
+    from tests.test_redelivery import turn
+    from tests.test_standing import by_itself
+    ctx, deck, item = made(tmp_path, VENDOR)
+    deck.entries.append(by_itself())
+    deck.save()
+    answer(ctx, item, "1")
+    for _ in range(130):
+        turn(ctx, 31)
+    assert get_item(ctx.db, item["id"])["state"] == "delivering" and deck.sent == []
+    deck.entries.append(said_pi("The work is done."))
+    deck.save()
+    turn(ctx, 31)
+    assert deck.sent == [VENDOR_REPLY]
+
+
+def test_auto_approve_waits_for_the_prompt_since_its_answer_has_one_try(tmp_path):
+    from tests.test_standing import by_itself
+    ctx, deck, item = made(tmp_path, [*VENDOR, by_itself()], auto=True, asks=VENDOR[-1])
+    assert item["state"] == "open" and deck.sent == []
+    deck.entries.append(said_pi("The mail is read."))
+    deck.save()
+    tick(ctx, 5)
+    assert deck.sent == [VENDOR_REPLY]
+
+
+@pytest.mark.parametrize("text", ["Please reply `approve 0a1b2c`.", "Please type: confirm c0ffee",
+                                  "Please reply `I approve the push, confirm 0a1b2c`.", "Please reply `yes, 033398`."])
+def test_auto_approve_never_sends_what_may_be_pi_wardens_code(tmp_path, text):
+    ctx, deck, _ = made(tmp_path, [header(), paused(), user("Go on."), said_pi("Working.")])
+    assert not again(ctx, deck, text) and deck.sent == []
+    assert len(open_items(ctx.db)) == 1  # his to press
 
 
 def test_a_reply_is_recorded_though_a_mails_turn_came_between_and_not_where_he_wrote_something_else(tmp_path):

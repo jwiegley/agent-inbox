@@ -382,7 +382,7 @@ def _reading(item: dict) -> str:
     return sha256_hex(canonical_json({"display": display_doc(item), "context": item["context"]}))
 
 
-def _suggested_now(db: sqlite3.Connection, item: dict, now: float) -> bool:
+def _suggested_now(ctx: Context, item: dict, now: float) -> bool:
     """Whether Auto-approve takes `item` now, where it is a message's suggested replies that `approve_only` names (the
     module's "Which question"): the message no older than FRESH_S; nothing of his written into the session since it, an
     answer or words of any device's, unless it came to nothing, and nothing of his on its way there, in the session's
@@ -391,7 +391,10 @@ def _suggested_now(db: sqlite3.Connection, item: dict, now: float) -> bool:
     that typed: a `/goal-resume` among them only where it was its item's own reply, not where it followed another
     (`executors.goalresume`). An act of his in the session between the two, an answer or words that had their effect,
     lets the same text go again; Stay blocked, which refuses it, does not."""
-    since, session_id = parse_ts(item["since"]), item["asker"]["session_id"]
+    db, since, session_id = ctx.db, parse_ts(item["since"]), item["asker"]["session_id"]
+    reading, _ = ctx.pinative.readings().get(session_id, (None, 0.0)) if ctx.pinative is not None else (None, 0.0)
+    if reading is not None and reading.standing is not None:
+        return False  # a turn runs, into which nothing goes, and its answer has one try: at the prompt (CC-274)
     his = ("SELECT 1 FROM answers AS a JOIN items AS i ON i.id = a.target WHERE i.session_id = ? AND a.device_id != ? "
            "AND a.op IN ('answer', 'reply', 'message', 'resend', 'chat') "
            "AND a.state NOT IN (SELECT value FROM json_each(?)) AND ")
@@ -460,7 +463,7 @@ def take(ctx: Context, item: dict, now: float) -> dict | None:
         key, op = approve_only(item, protected=True), APPROVE_OP
         if key is None or not approving(ctx.db, item):
             return None
-        if suggestedask.is_suggested(item) and not _suggested_now(ctx.db, item, now):
+        if suggestedask.is_suggested(item) and not _suggested_now(ctx, item, now):
             return None
     try:
         asyncio.get_running_loop()

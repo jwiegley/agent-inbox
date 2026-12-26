@@ -317,11 +317,15 @@ def test_his_answer_in_a_sessions_own_dialog_writes_no_message_and_reads_as_befo
     assert state_of(ctx) == ("resolved_elsewhere", None, "answered_in_pane")
 
 
-def test_a_hold_whose_goal_went_on_at_once_is_an_item_once_that_turn_is_over(tmp_path):
-    """CC-274, John's J281: about half of the requests of a week had such a turn after them before he wrote."""
+def test_a_hold_whose_goal_went_on_at_once_is_an_item_while_that_turn_runs_and_after_it(tmp_path):
+    """CC-274, John's J281: about half of the requests of a week had such a turn after them before he wrote, which may
+    run for an hour, and a remote is read every 30 seconds."""
     ctx, engine = engine_of(tmp_path)
     tick(ctx, engine, T0, judge(record([*HELD, GOES_ON]), whole=True))
-    assert get_item(ctx.db, ID) is None
+    assert state_of(ctx, ID) == ("open", "blocking", None)
+    first = get_item(ctx.db, ID)
+    tick(ctx, engine, T0 + 5, judge(record([*HELD, GOES_ON, calls(call("g1", command="make"))]), whole=True))
+    assert get_item(ctx.db, ID)["rev"] == first["rev"]
     tick(ctx, engine, T0 + 10, judge(record([*HELD, GOES_ON, says("Nothing to do.")]), whole=True))
     assert state_of(ctx, ID) == ("open", "blocking", None)
 
@@ -335,6 +339,17 @@ def test_a_box_of_the_sessions_own_takes_the_place_of_a_standing_hold_until_it_i
     assert state_of(ctx, ID) == ("resolved_elsewhere", None, "superseded")
     tick(ctx, engine, T0 + 20, judge(record([*HELD, asks, cancelled, says("It was cancelled.")]), whole=True))
     assert state_of(ctx, ID) == ("open", "blocking", None)
+
+
+def test_a_card_of_a_turn_that_runs_is_shown_beside_the_request_that_stands(tmp_path):
+    """No copy of the request, as one at the prompt is: the turn has opened a dialog of its own."""
+    from tests.test_piasks import card
+    ctx, engine = engine_of(tmp_path)
+    running = judge(record([*HELD, GOES_ON, calls(call("g1", command="make"))]), whole=True)
+    tick(ctx, engine, T0, running)
+    card(ctx)
+    tick(ctx, engine, T0 + 5, running)
+    assert state_of(ctx, "qna:00000000aaaa")[1] is not None and state_of(ctx, ID) == ("open", "blocking", None)
 
 
 def test_turns_that_begin_by_themselves_neither_close_nor_change_the_item(tmp_path):
