@@ -12,7 +12,7 @@ import uuid
 
 import pytest
 
-from agent_inbox import redelivery
+from agent_inbox import flags, redelivery
 from agent_inbox.api.app import build_app
 from agent_inbox.api.reads import current_counts
 from agent_inbox.audit import verify_chain
@@ -315,9 +315,11 @@ def test_while_answers_are_switched_off_nothing_is_typed_and_the_review_goes_onc
     assert pane.keys == [] and pane.open and records(ctx, AUDIT_OP) == []
     assert (item["state"], item["options"][0]["enabled"]) == ("open", False)   # not offered, and not answered
     ctx.cfg.kill_switch_path.unlink()
+    before = len(versions(ctx))
     tick(ctx)
     assert pane.keys == ["Down", "Up", "Enter"] and not pane.open
     assert shape(ctx)[0] == "answered" and len(records(ctx, AUDIT_OP)) == 1
+    assert all(stream is None for _, stream, _ in versions(ctx)[before:])      # never a row with its button (CC-269)
 
 
 def test_answers_switched_off_while_his_last_tap_is_carried_leave_the_review_untyped(tmp_path):
@@ -339,6 +341,30 @@ def test_answers_switched_off_while_his_last_tap_is_carried_leave_the_review_unt
     ctx.cfg.kill_switch_path.unlink()
     tick(ctx)
     assert not pane.open and shape(ctx)[0] == "answered" and len(records(ctx, AUDIT_OP)) == 1
+
+
+@pytest.mark.parametrize("how", ["his toggle", "by itself"])
+def test_a_review_of_a_flagged_session_goes_once_the_flag_is_cleared(tmp_path, monkeypatch, how):
+    # CC-269: the page submits no review any more, so the one that the flag kept back is the gateway's to take up.
+    ctx, pane = standing(tmp_path, monkeypatch)
+    pressed = max(ctx.clock.now(), ctx.pinative.now[SID][0].agent_at + 60)   # after the agent's question
+    flags.flag(ctx, SID, at=pressed, by=ctx.device, host="hera", now=pressed)
+    tick(ctx); tick(ctx)
+    assert pane.keys == [] and shape(ctx) == OPEN_REVIEW and records(ctx, AUDIT_OP) == []
+    assert get_item(ctx.db, ID)["asker"]["flagged"] is True and current_counts(ctx)["unread"] == 0
+
+    ctx.fleet = None                                                 # no Fleet over this scripted catalog
+
+    async def cleared():
+        if how == "his toggle":
+            assert flags.unflag(ctx, SID, ctx.clock.now())
+        else:
+            flags.clear(ctx, SID, "output", ctx.clock.now())
+        await ctx.engine.tick()
+        await until(lambda: not ctx.ha_tasks, timeout=30)
+    run(cleared())
+    assert pane.keys == ["Down", "Up", "Enter"] and not pane.open
+    assert shape(ctx)[0] == "answered" and len(records(ctx, AUDIT_OP)) == 1
 
 
 def test_a_review_that_stands_open_is_submitted_at_the_next_tick(tmp_path, monkeypatch):
