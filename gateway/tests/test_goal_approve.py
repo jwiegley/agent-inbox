@@ -110,8 +110,9 @@ def made(tmp_path, *, on=True, far=False, auditor=True, line=True, flagged=False
     scripted.posts, scripted.during = notifying(ctx), ctx.notifier.step
     if on:
         settings.set_auto_approve(ctx.db, True, BY, ctx.clock.now())
-    if flagged:
-        flags.flag(ctx, SID, at=ctx.clock.now(), by=BY, host="hera", now=ctx.clock.now())
+    if flagged:  # pressed after the draft came, whose record is dated weeks on: what was said before clears no flag
+        pressed = ctx.clock.now() + 60 * 86400
+        flags.flag(ctx, SID, at=pressed, by=BY, host="hera", now=pressed)
     again(ctx, far)
     return ctx, scripted
 
@@ -325,6 +326,7 @@ def test_the_gateways_confirm_that_waited_for_the_session_is_stopped_by_the_sett
 
 def test_a_flagged_sessions_draft_is_not_taken(tmp_path):
     ctx, pane = made(tmp_path, flagged=True)
+    assert SID in session_flags(ctx.db)
     assert pane.keys == [] and approvals(ctx) == 0 and get_item(ctx.db, ID)["state"] == "open"
 
 
