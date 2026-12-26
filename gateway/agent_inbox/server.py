@@ -15,9 +15,7 @@ from its owner's record and never by a new call (§4.7, UX-16), in this order:
    John's still `in_hold`, its hold no longer `held`, was never sent, and is refused `Not sent: gateway restarted`,
    its text back in the composer, its hold dropped if its applier was cut off (`_settle_in_hold`).
 2. Each send of the conductor route cut off is settled from its row (`executors.conductor.settle_cut_off`), John's
-   message that it carried with it; then each card left `sending` from its router row
-   (`executors.router.settle_cut_off`), and each held Chat that closed its card answered, now or before the stop, with
-   its chat still to open on the question (`api.dialog.sweep_recorded`); each steward answer whose executor was cut off
+   message that it carried with it; each steward answer whose executor was cut off
    from DECISIONS.md and then its send's row (`executors.steward.settle_cut_off`); each declared poll's answer whose
    executor was cut off from its send's row alone (`executors.declared.settle_cut_off`); each answer to a Pi
    session's own question whose executor was cut off, from the audit's records of it
@@ -41,7 +39,7 @@ from its owner's record and never by a new call (§4.7, UX-16), in this order:
    stop left (`Notifier.at_start`, C7.9). Each part is tried whatever came of the others, and a failure of one is
    logged as `startup.notifier_failed` by its name, `part`; the start goes on.
 Each settle of steps 2 and 3 is its owner's own, written as the owner writes its outcome, with the audit record of what
-the stop cut off in the same transaction (§12.9): `router-call` with the reason `cut_off`, made
+the stop cut off in the same transaction (§12.9): a native answer's with the reason `cut_off`, made
 only for a call in flight at the stop, its `calling` record with no outcome after it (`audit.last_call`; an answer or
 a message with no call in flight is settled exactly and takes no record), `conductor-send` and `steward-answer` with
 the code `cut_off`, and `hold-drop` with the code `restart`, so that no trail of an answer, a message or a hold ends at
@@ -89,7 +87,7 @@ from agent_inbox.clock import Clock
 from agent_inbox.config import Config, StatePaths, ensure_state_dir, load_tag_key, load_vapid_key, load_webhook
 from agent_inbox.context import Context
 from agent_inbox.engine import Engine
-from agent_inbox.executors import conductor, declared, native, router, steward
+from agent_inbox.executors import conductor, declared, native, steward
 from agent_inbox.executors.discussion import delivery
 from agent_inbox.fleet import FleetCollector
 from agent_inbox.health import Health, Notices
@@ -254,7 +252,6 @@ async def startup(ctx: Context) -> dict:
     in_hold = _settle_in_hold(ctx, now)
     in_flight = _in_flight(ctx)
     cut_off = conductor.settle_cut_off(ctx, now)
-    await _settle_cards(ctx, now)
     await _settle_steward_answers(ctx, now)
     _settle_declared_answers(ctx, now)
     _settle_native_answers(ctx, now)
@@ -343,26 +340,6 @@ def _sending(ctx: Context, prefix: str) -> list[dict]:
         "SELECT data FROM items WHERE state = 'sending' AND id LIKE ? ORDER BY seq", (prefix + "%",))]
 
 
-async def _settle_cards(ctx: Context, now: float) -> None:
-    """Each card left `sending`, settled from its router row by the router executor's settle of a call cut off
-    (`executors.router.settle_cut_off`), which reads the row off the event loop and writes the answer's receipt, the
-    item's state and the call's record in one transaction. One that cannot be settled is logged, and keeps no other
-    from its settle. Then the sweep of the held Chats (`dialog.sweep_recorded`, C3.3): each that a settle here has
-    just closed `answered` from its row, and each that an earlier run closed so and stopped or failed before the
-    chat's write, opens its session's chat on the question, with the baseline that its applier kept with the write,
-    if it took one, and for a No, then chat the row's word on whether R8 typed John's text, else unknown, which
-    holds John's message uncertain (the coordinator's ruling on Task 8)."""
-    for item in _sending(ctx, "qna:"):
-        try:
-            await router.settle_cut_off(ctx, item, now)
-        except Exception as error:
-            log_event("startup.settle_failed", item=item["id"], error=type(error).__name__.lower())
-    try:
-        await dialog.sweep_recorded(ctx, now)
-    except Exception as error:
-        log_event("startup.settle_failed", work="held_chats", error=type(error).__name__.lower())
-
-
 async def _settle_steward_answers(ctx: Context, now: float) -> None:
     """Each steward answer still `sending` whose executor the stop cut off, settled by its steward's DECISIONS.md and
     then by its send's row, which the conductor route's settle has settled first (`executors.steward.settle_cut_off`;
@@ -421,10 +398,9 @@ def _settle_native_answers(ctx: Context, now: float) -> None:
 def _settle_messages(ctx: Context, now: float) -> None:
     """Each message of John's still `sending` that no send of the conductor route names, so that agent-deck was never
     called for it: settled as the route settles a send cut off before its baseline
-    (`executors.conductor.settle_cut_off_message`), a No, then chat's text among them, whose row of `answers` is the
-    held Chat's (op `chat`; C3.3). The conductor route's settle gave each message that a send carried its delivery
-    already. One with no row of `answers`, and one that cannot be settled, its row's data among it, is logged, and
-    keeps no other from its settle."""
+    (`executors.conductor.settle_cut_off_message`). The conductor route's settle gave each message that a send carried
+    its delivery already. One with no row of `answers`, and one that cannot be settled, its row's data among it, is
+    logged, and keeps no other from its settle."""
     for row in _sending_messages(ctx):
         chat_id = row["chat_id"]
         try:
@@ -443,8 +419,7 @@ def _settle_unsent(ctx: Context, now: float) -> None:
     `answers` still `accepted`: its task was cut off before its first write, so nothing was typed, and no owner's
     record names it. Each is refused `Not sent`, its item, where that is still `sending` with it, back in its run,
     where it takes an answer again (`api.ha.settle_unsent`; the coordinator's ruling on the notifier's Task 11b),
-    after the owners' own settles, so that a card whose router row has gone on without the answer has followed that
-    row first (`_settle_cards`). The notifier's first step then says the line under the tag. A settle that fails
+    after the owners' own settles. The notifier's first step then says the line under the tag. A settle that fails
     whole is logged, and the start goes on."""
     try:
         ha.settle_unsent(ctx, now)
@@ -454,16 +429,15 @@ def _settle_unsent(ctx: Context, now: float) -> None:
 
 def _sending_messages(ctx: Context) -> list[sqlite3.Row]:
     """The row of each message of John's still `sending`, in the order of their last change: its chat, its id, its
-    data, and the op and the payload of its row of `answers`, a message's or a Send again's, which names its route (a
-    Send again's the route that held its original, C3.4), or the held Chat's whose No, then chat wrote it, which
-    names none, each None when it has none; a row whose data is not JSON passed over (`_json_at`). The row of `answers` is the one that the
-    store keeps under the message's writer, the pseudo device for a reply from a notification, which serves no device
+    data, and the op and the payload of its row of `answers`, a message's or a Send again's, each None when it has none;
+    a row whose data is not JSON passed over (`_json_at`). The row of `answers` is the one that the store keeps under
+    the message's writer, the pseudo device for a reply from a notification, which serves no device
     (`receipts.writer_sql`, C7.7)."""
     return ctx.db.execute(
         "SELECT m.chat_id, m.message_id, m.data, a.op, a.payload FROM messages AS m LEFT JOIN answers AS a "
         f"ON a.device_id = CASE WHEN json_valid(m.data) THEN {writer_sql('m.data')} END "
         "AND a.answer_id = m.message_id "
-        "AND a.op IN ('message', 'resend', 'chat') "
+        "AND a.op IN ('message', 'resend') "
         f"WHERE {_json_at('m.data', '$.delivery.state')} = 'sending' ORDER BY m.seq").fetchall()
 
 

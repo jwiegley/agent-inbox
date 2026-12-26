@@ -9,12 +9,10 @@ import json
 
 import pytest
 
-from agent_inbox import piasks
 from agent_inbox.engine import Engine
 from agent_inbox.executors import native, nativetext
 from agent_inbox.executors.native import (REMOTE_STEP, REMOTE_TYPE, REMOTE_TYPE_END, remote_step_argv, type_argv,
                                           wipe_argv)
-from agent_inbox.model import option
 from agent_inbox.readers import pinative
 from agent_inbox.readers.pinative import Asked, judge
 from agent_inbox.readers.run import TextResult
@@ -188,18 +186,6 @@ def test_a_call_with_options_is_shaped_as_it_was():
     assert item["escapes"]["reply"] == ONLY_TEXT and item["marks"]["needs_pane"] is None
     closed = shaped(options=options, freeform=False)
     assert closed["escapes"]["reply"] == {"enabled": False, "via": None, "reason": TYPED_ANSWER}
-
-
-def test_an_item_that_his_words_answer_keeps_its_boxs_row_from_a_card():
-    card = {"state": "open", "stream": "blocking", "marks": {"needs_pane": None},
-            "options": [option("1", "Index", None, enabled=True, disabled_reason=None)]}
-    assert piasks._card_is_row(shaped(), [card]) is False
-    assert piasks._card_is_row(shaped(question=None), [card]) is True   # one that nothing here answers gives way
-    # and a card is one that a tap answers, as it was: not one with a Reply of the router's alone, nor one marked
-    words = {**card, "options": [], "escapes": {"reply": {"enabled": True, "via": "router-text", "reason": None}}}
-    marked = {**card, "marks": {"needs_pane": "Answer at the terminal"}}
-    assert piasks._card_is_row(shaped(question=None), [words]) is False
-    assert piasks._card_is_row(shaped(question=None), [marked]) is False
 
 
 # The answer, typed.

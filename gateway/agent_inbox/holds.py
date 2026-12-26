@@ -6,9 +6,10 @@ A hold moves from `held` to `applied`, `cancelled` or `dropped`, each time by on
 (`WHERE hold_id = ? AND state = 'held'`), so that a cancel, a drop and the loop that applies holds as they fall due
 never both win. One move leaves `applied`, made the same way: a hold whose applier sent nothing, and says so
 (`appliers.NotSent`), is dropped after it, `not_sent`, as a drop leaves its items and its answer (`_unsent`; the
-coordinator's ruling on Tasks 30c and 31, in 35c), so that a write that took no effect never reads applied. Each move is one `hold` event (C2.1) and one audit record (`hold-place`, `hold-apply`, `hold-cancel` or
-`hold-drop`), written in the transaction that makes it (§12.9). A record holds ids and codes, never text, and the record
-of a move that a request made keeps the request's signature.
+coordinator's ruling on Tasks 30c and 31, in 35c), so that a write that took no effect never reads applied. Each move is
+one `hold` event (C2.1) and one audit record (`hold-place`, `hold-apply`, `hold-cancel` or `hold-drop`), written in the
+transaction that makes it (§12.9). A record holds ids and codes, never text, and the record of a move that a request
+made keeps the request's signature.
 
 - `tick` applies each hold due, in due order, by its deadline on the monotonic clock, which `place` keeps in memory, so
   that a step of the wall clock neither delays a hold nor brings it forward; its persisted due time stays for C2.3's
@@ -280,7 +281,7 @@ class Holds:
     async def run(self, stop: asyncio.Event) -> None:
         """Apply the holds as they fall due, looking every POLL_S until `stop` is set, then wait for the appliers still
         at work. Each look is a tick of its own, which the next look does not wait for: an owner that takes its time
-        over one write (a router call may take 90 s, a discussion submit 25 s) holds up no other hold, which takes
+        over one write (a call of agent-deck may take 90 s) holds up no other hold, which takes
         effect at its due time and can no longer be undone after it (§6.6), while each session's writes keep their
         order by the executors' locks (§12.2 item 5). A tick that fails is logged, and the next look tries again. The
         appliers that the calls began for holds of 0 are waited for too. Once `stop` is set, no hold is begun, by a
@@ -375,8 +376,7 @@ class Holds:
     def _void(self, row: sqlite3.Row, now: float) -> str | None:
         """Why the hold in `row` may not take effect at `now`, as its drop's code, or None when it may: `revoked` for a
         device that the roster no longer holds active; `not_sent` while the kill switch or the breaker stands, since
-        each refuses every write (§13.10), the path that an op's applier takes being the applier's own to check, as the
-        router executor checks the router's; and `not_sent` for an op that no applier takes, logged as
+        each refuses every write (§13.10); and `not_sent` for an op that no applier takes, logged as
         `holds.no_applier`, since it can take no effect (the coordinator's ruling on Task 29)."""
         refusal = self.write_refusal(row["device_id"], now)
         if refusal:

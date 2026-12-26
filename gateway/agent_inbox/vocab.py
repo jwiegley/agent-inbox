@@ -492,24 +492,18 @@ def without_status(line: object) -> object:
     return line
 
 
-# C11.0: a Reply's and a held Chat's `sending` receipt has no key to name, and reads C11.4's `Sending`.
+# C11.0: a Reply's `sending` receipt has no key to name, and reads C11.4's `Sending`.
 SENDING_LINE = DELIVERY[("sending", None)]
 
 # C1.5's words for the source of an answer from a notification, by the `via` of its `app:ha:<via>:<answer_id>` reply
-# (C8.2): the history's `Answered {key} from the {via}`, and the device that the gateway's `answer-unsigned` notice
-# names for such a reply.
+# (C8.2): the history's `Answered {key} from the {via}`.
 VIA_WORDS: dict[str, str] = {"iphone": "iPhone", "watch": "Watch"}
 
 # C11.8, the `ask` of each gateway notice, keyed by its check, with `host-<host>` as `host`.
 NOTICE_ASKS: dict[str, str] = {
     "scanner-silent": "Scanner has not completed a pass for 5 min",
     "host": "{host} unreachable 15 min with {n} open items",
-    # What it is and what to do (John's J99). `{what}` names what is answered at the terminal meanwhile, by the
-    # paths paused.
-    "router-drift": ("The director's router copy on hera is not approved, so {what} are answered at the terminal. "
-                     "To approve it, at hera's terminal: agent-inbox approve-router"),
     "router-changed": "Router changed: {n} files, {m} commits · Review",
-    "answer-unsigned": "An answer was recorded in your {name}'s name that it did not send",
     "not-applied": "Default applied after your answer: {q_id}, your {key} was not applied",
     "not-delivered": "Your answer {key} to {title} was not delivered: {reason}",  # C8.21 (J90)
     "breaker": "Answers paused: the breaker tripped ({cause})",

@@ -115,9 +115,9 @@ CLOSES = frozenset({"answered", "resolved_elsewhere", "answered_on_discord", "de
 # sends its line (`failed`); he needs to know of each, and of no outcome that went well.
 FAILED = frozenset({"refused", "not_done", "uncertain", "not_applied", "not_sent_restart", "not_delivered"})
 # C11.2's receipts that a close may leave his own answer in and that say it was not sent, or may not have been:
-# `refused`, as the executor's `expired` row leaves it (`executors.router._EXPIRED`) and the withdrawal's row `expired`,
-# and `uncertain`, as a row resolved elsewhere leaves one still on its way (CC-232 round 2). A close that leaves his
-# answer so failed, whatever its reason (`left_unsent`).
+# `refused`, as an executor that found the question gone leaves it (`executors.native._GONE`), and `uncertain`, as the
+# withdrawal leaves an answer already typed whose question closed under it (`Withdrawal._refused_in_sending`; CC-232
+# round 2). A close that leaves his answer so failed, whatever its reason (`left_unsent`).
 UNSENT = frozenset({"refused", "uncertain"})
 # CC-237: the closes in which his answer dropped from its hold as its question ended (`dropped`, `resolved`) was
 # taken with it, the question gone, superseded or its session ended; never one that he or another answer settled
@@ -773,15 +773,13 @@ def failed(item: dict) -> bool:
 
 def left_unsent(item: dict) -> bool:
     """Whether the close of `item` left his own answer unsent, or perhaps unsent: the answer's receipt is one of UNSENT
-    and was stamped at the close's own moment, its reason's `at`, as the executor and the withdrawal settle an answer
-    in the write that closes its item (`executors.router._write`; `withdrawal`'s row `expired` and its rows resolved
-    elsewhere), and the router's executor keeps such a receipt where its own write comes after that close, unless R1
-    recorded the answer. An answer refused before, from which the item came back to be answered at the terminal or
-    elsewhere, was stamped at an earlier moment and is not this close's, so that it makes no later close a failure; nor
-    does a refusal that says his act was done another way, by him (`done_otherwise`), nor an answer that the gateway
-    gave by itself (`writer_of`, GATEWAY_DEVICE), which is no answer of his (CC-237). And his answer dropped from its
-    hold as its question ended (`dropped`, `resolved`), stamped when the drop was told, at or after the moment at
-    which the close's read began, where the close is one of DROPPED_WITH (CC-237)."""
+    and was stamped at the close's own moment, its reason's `at`, as an executor and the withdrawal settle an answer
+    in the write that closes its item. An answer refused before, from which the item came back to be answered at the
+    terminal or elsewhere, was stamped at an earlier moment and is not this close's, so that it makes no later close a
+    failure; nor does a refusal that says his act was done another way, by him (`done_otherwise`), nor an answer that
+    the gateway gave by itself (`writer_of`, GATEWAY_DEVICE), which is no answer of his (CC-237). And his answer dropped
+    from its hold as its question ended (`dropped`, `resolved`), stamped when the drop was told, at or after the moment
+    at which the close's read began, where the close is one of DROPPED_WITH (CC-237)."""
     receipt = (item["answer"] or {}).get("receipt") or {}
     at, reason = receipt.get("at"), item["reason"] or {}
     if at is None or writer_of(item["answer"] or {}) == GATEWAY_DEVICE:

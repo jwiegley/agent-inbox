@@ -40,6 +40,7 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from yarl import URL
 
 from agent_inbox import copycaps, routercopy
+from agent_inbox.api import writes
 from agent_inbox.api.writes import binding_sha256
 from agent_inbox.clock import Clock, FakeClock, parse_ts, ts
 from agent_inbox.config import Config, HaConfig, load_config, new_vapid_key_text, parse_webhook, vapid_key_of
@@ -52,7 +53,7 @@ from agent_inbox.gitrepo import run_git
 from agent_inbox.holds import Holds
 from agent_inbox.ids import new_token, new_uuid
 from agent_inbox.launch import LAUNCHER, data_dir
-from agent_inbox.lifecycle import stream_of
+from agent_inbox.lifecycle import close, stream_of
 from agent_inbox.limits import AddressLimiter, Switches
 from agent_inbox.model import blank_item, blank_message
 from agent_inbox.notify import push
@@ -66,7 +67,8 @@ from agent_inbox.readers.routerstore import read_row
 from agent_inbox.readers.run import RunResult, TextResult, run_json
 from agent_inbox.readers.scanstate import StateView
 from agent_inbox.readers.transcripts import LAUNCHER_FAILED, Transcripts
-from agent_inbox.receipts import HA_DEVICE, new_receipt
+from agent_inbox.receipts import (HA_DEVICE, holds_answer, line_receipt, new_receipt, record_receipt,
+                                  with_receipt)
 from agent_inbox.routercopy import COPY_FILES, COPY_KEY, STORES, CopyInfo, approve, current
 from agent_inbox.server import build_context
 from agent_inbox.shape.chats import shape_session_chat
@@ -365,6 +367,44 @@ def scripted_polls(monkeypatch: pytest.MonkeyPatch) -> None:
         except (KeyError, AssertionError):
             return await made(ctx, row)
     monkeypatch.setattr(conductor, "_own_poll", poll)
+
+
+async def card_owner(ctx: Context, item: dict, answer: dict) -> None:
+    """A stand-in for an owner of `qna:` items (`cards_have_an_owner`): the answer handed to `ctx.run` as the program
+    `router`, one JSON object on its stdin, and by the `status` that it answers with the item closed `answered`, its
+    receipt `recorded`, for `recorded`, else back in its run, `refused`, `Not sent`."""
+    label = next(option["label"] for option in item["options"] if option["key"] == answer["choice"])
+    done = await ctx.run([sys.executable, str(LAUNCHER), "router"], stdin=json.dumps({
+        "question_id": item["native"]["router_id"], "text": answer["choice"], "expected_label": label,
+        "message": f"app:{answer['device_id']}:{answer['path']}:{answer['answer_id']}",
+        "signature": answer["signature"]}), timeout=90.0)
+    now, took = ctx.clock.now(), isinstance(done.data, dict) and done.data.get("status") == "recorded"
+    receipt = line_receipt("recorded", None, now, ctx.cfg.tz) if took else line_receipt("refused", "not_sent", now,
+                                                                                       ctx.cfg.tz)
+    device_id, answer_id = answer["device_id"], answer["answer_id"]
+    with txn(ctx.db):
+        stored = get_item(ctx.db, item["id"])
+        if stored["state"] == "sending" and holds_answer(stored, device_id, answer_id):
+            given = {"key": answer["choice"]}
+            if took and device_id == HA_DEVICE:
+                stored = close(stored, "answered", "answered", now, ctx.cfg.tz, variant=1, **given,
+                               via={"iphone": "iPhone", "watch": "Watch"}[answer["path"]])
+            elif took:
+                stored = close(stored, "answered", "answered", now, ctx.cfg.tz, **given,
+                               secs=max(0, round(now - parse_ts(answer["given_at"]))))
+            else:
+                stored = close(stored, "refused", "refused", now, ctx.cfg.tz)
+            put_item(ctx.db, with_receipt(stored, device_id, answer_id, receipt), now, ctx.tag_key)
+        record_receipt(ctx.db, device_id, answer_id, receipt)
+    ctx.bus.notify()
+
+
+@pytest.fixture
+def cards_have_an_owner(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`qna:` items given an owner of the test's (`card_owner`) for the tests of what every answer goes through, its
+    checks, its hold, its replay and its outcome's line, which take one as any item that a tap answers. The gateway's
+    own code answers no card since CC-271, and shapes none that a tap answers."""
+    monkeypatch.setitem(writes._EXECUTORS, "qna", card_owner)
 
 
 def fake_text_runner(replies: dict[str, str | TextResult], calls: list) -> Callable[..., Awaitable[TextResult]]:

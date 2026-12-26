@@ -1,17 +1,10 @@
 # gateway/tests/test_e2e.py
 import json, subprocess
-from contextlib import closing
 from pathlib import Path
 import pytest
-from agent_inbox.routercopy import vendor, COPY_FILES, current
-from agent_inbox.server import build_context, startup
-from agent_inbox.devfleet import fleet
-from agent_inbox.api.app import build_app
-from agent_inbox.store import get_item, open_store
-from agent_inbox.readers.routerstore import read_row
-from agent_inbox.launch import data_dir
-from agent_inbox.clock import ts
-from tests.helpers import REQUIRED_KEYS, run, client_for, signed, enrol, dev_config, nothing_posted, settled
+from agent_inbox.routercopy import vendor, COPY_FILES
+from agent_inbox.server import startup
+from tests.helpers import REQUIRED_KEYS, run
 from tests.helpers import DIALOG_COMMIT_ENV, copy_imports_outside_it
 # The live checks' own, below the brief's three tests
 import os, shutil
@@ -24,8 +17,6 @@ from agent_inbox.readers.catalog import Catalog, parse_session
 from agent_inbox.readers.run import run_json
 from agent_inbox.readers.stewards import StewardReader
 
-ANSWER_ID = "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10"
-MESSAGE_ID = "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d"
 
 CONDUCTOR = Path.home() / ".local/share/agent-deck/conductor"
 LAUNCHER = Path(__file__).parents[1] / "launcher.py"
@@ -49,15 +40,6 @@ async def begun(ctx):
 
 TURN_ENDED = ("ready", "done", "notice", "held")  # the copy's states of a turn that the worker has finished with
 
-
-def skip_unless_r1r2(cfg):
-    with closing(open_store(cfg.store_path)) as db:  # a store left to the collector fails the run under -W error
-        copy = current(db, cfg)
-    assert copy is not None
-    director = copy.dir / "director"
-    if "principal" not in (director / "discord_qna.py").read_text() or \
-            "def submit_main" not in (director / "direct_threads.py").read_text():
-        pytest.skip("R1 and R2 are not yet in the approved router copy")
 
 def test_the_copy_holds_every_director_module_its_files_import():
     """At the commits these tests take the copy from, the conductor's HEAD and the dialog paths' commit when
@@ -92,44 +74,6 @@ def test_copy_and_live_tree_share_one_store(tmp_path):
                          text=True, timeout=SUBPROCESS_TIMEOUT_S)
     probe = json.loads(out.stdout)
     assert probe["router_db"] == str(live / "discord-qna.sqlite3") and probe["question_ids"] == ["0123456789ab"]
-
-@pytest.mark.needs_r1r2
-def test_answer_through_the_copy_types_into_the_fixture_pane(tmp_path):
-    cfg = dev_config(tmp_path)
-    skip_unless_r1r2(cfg)
-    ctx = None
-    try:
-        fleet.up(cfg)
-        (row_id,) = fleet.register(cfg)
-        ctx = build_context(cfg); run(begun(ctx))
-        device = enrol(ctx)
-        item = get_item(ctx.db, f"qna:{row_id}")
-        # amended for the coordinator's ruling on Task 40 (in 40d): the menu's second option, not its default, so that
-        # what R1 keys is seen in the pane; and the receipt waited for, since the hold of 0 applies on its own tick
-        body = {"answer_id": ANSWER_ID, "choice": "2", "condition": None, "display_digest": item["display_digest"],
-                "given_at": ts(ctx.clock.now()), "hold_ms": 0, "outbox": False, "path": "screen"}
-        async def go():
-            async with client_for(build_app(ctx)) as c:
-                r = await signed(c, "POST", f"/v1/items/qna:{row_id}/answer", body=json.dumps(body).encode(),
-                                 keyid=device + ".sig", scalar=1, created=int(ctx.clock.now()))
-                assert r.status == 202
-                receipt = await settled(ctx, device, ANSWER_ID, timeout_s=30)
-                # The coordinator's ruling on M32 and M60 of the whole-branch review: `settled` returns the first
-                # receipt past the hold and `sending`, and no engine tick runs here to move `awaiting_confirmation` on
-                # (withdrawal's rule 1), so R1 itself must confirm the fixture menu, within its own call.
-                assert receipt["state"] == "recorded", (
-                    f"R1 must answer `recorded` for the fixture menu within its own call, not {receipt['state']}")
-        run(go())
-        # amended for Task 12 of the dialog plan: the menu answered on its second row becomes a composer
-        assert "Using Permissive for the evaluation." in fleet.capture(cfg, "dev-menu")
-        row = read_row(data_dir(cfg) / "discord-qna.sqlite3", row_id)
-        assert (row.status, row.reply) == ("recorded", f"app:{device}:screen:{ANSWER_ID}")
-        assert get_item(ctx.db, f"qna:{row_id}")["answer"]["receipt"]["state"] == "recorded"
-        nothing_posted(cfg)
-    finally:
-        fleet.down(cfg)
-        if ctx is not None:
-            ctx.db.close()  # the store build_context opened, which the collector would close under a warning
 
 # Beyond the brief's three tests: the live checks that the coordinator's rulings carry to Task 40 (progress.md, the
 # rulings on Tasks 32 and 34 and the entry that carries them here). The first runs the agent-deck that hera has

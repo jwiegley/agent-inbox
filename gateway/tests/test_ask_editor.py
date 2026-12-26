@@ -229,23 +229,6 @@ def test_a_far_look_whose_reading_fails_is_kept_for_its_two_minutes_like_any_oth
     assert run(ctx.pinative._screened(CLIO, reading)).asked.editor == "empty" and len(pane.calls) == 2
 
 
-def test_where_the_box_stands_never_changes_which_of_the_calls_item_and_a_card_is_the_row():
-    from agent_inbox import piasks
-    from agent_inbox.model import option
-    card = {"state": "open", "stream": "blocking", "marks": {"needs_pane": None},
-            "options": [option("1", "SQLite", None, enabled=True, disabled_reason=None)]}
-    for editor in (None, "empty", "words"):
-        assert piasks._card_is_row(shaped(editor=editor), [card]) is False, editor
-    assert piasks._card_is_row(shaped(multiple=True), [card]) is True           # what the inbox does not answer
-    for reason in (EDITOR_OPEN, EDITOR_HOLDS):                       # by either of the look's lines, and no other
-        item = shaped(editor="words")
-        item["options"] = [{**one, "disabled_reason": reason} for one in item["options"]]
-        assert piasks._answers(item) is True and piasks._card_is_row(item, [card]) is False
-    item["options"] = [{**one, "disabled_reason": TYPED_ANSWER} for one in item["options"]]
-    assert piasks._answers(item) is False and piasks._card_is_row(item, [card]) is True
-    assert piasks._answers({**shaped(editor="words"), "options": None}) is False
-
-
 # What the item says.
 
 def shaped(**call):

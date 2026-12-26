@@ -1023,7 +1023,7 @@ def test_a_holds_decline_is_followed_too(tmp_path):
 # The reply to an answer of the agent's own ask is the agent's turn as any other: a report makes no row of its own.
 
 def test_an_answer_to_the_agents_own_ask_is_no_write_of_his(tmp_path):
-    assert not johns_write(SEND_OP, None) and not johns_write(WARDEN_OP, None) and johns_write("message", "m1")
+    assert not johns_write(SEND_OP) and not johns_write(WARDEN_OP) and johns_write("message")
     ctx, deck, item = made(tmp_path, VENDOR)
     answer(ctx, item, "1")
     (row,) = held.sends(ctx)

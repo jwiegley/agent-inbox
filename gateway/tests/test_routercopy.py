@@ -6,7 +6,7 @@ import threading
 import pytest
 from agent_inbox.config import load_config
 from agent_inbox.routercopy import COPY_FILES, vendor, verify, schema_drift, router_status, approve
-from agent_inbox.vocab import RECEIPTS, GatewayError, error_body
+from agent_inbox.vocab import GatewayError
 
 T0 = 1794090000.0
 
@@ -573,7 +573,7 @@ def test_a_copy_of_the_corrected_line_approved_before_the_directors_reload_is_dr
         tmp_path, store, before, drift, held):
     # The landing's order (C8.4). The copy of the corrected line is approved while the live stores are still as the
     # director that runs has made them: the copy expects `turns.held_at`, the store has no such column, and the
-    # path is paused, so that every answer through it is refused by C11.1's `router_drift` line. No second approval
+    # path is paused. No second approval
     # clears it. It clears by itself at the first check of the stores after the reloaded director has opened them,
     # its connect adding the column and giving each held turn its moment.
     db, cfg, a, b = setup(tmp_path, store)
@@ -582,13 +582,7 @@ def test_a_copy_of_the_corrected_line_approved_before_the_directors_reload_is_dr
     copy, switches = guard(db, cfg, CORRECTED)
     assert run(copy.check_stores(T0)) == drift and paused(switches) == held
     assert copy.status()["drift"] is True and router_status(db, cfg)["drift"] == {"files": False, "stores": True}
-    for path in held:
-        with pytest.raises(GatewayError) as refused:
-            switches.check_writes(T0, path)
-        assert error_body(refused.value, cfg.tz) == (503, {"error": {
-            "code": "router_drift", "reason": "This cannot be sent from the inbox: the director's router is not approved on hera. Use the session's terminal.",
-            "args": {"path": path}, "retry_after_s": None}})
-    assert RECEIPTS[("refused", "router_drift")] == "This cannot be sent from the inbox: the director's router is not approved on hera. Use the session's terminal"
+    switches.check_writes(T0)                                                # which refuses no write (CC-271)
     assert run(copy.check_stores(T0 + 1)) == drift and paused(switches) == held   # and it stays so, check after check
     opened_by(cfg, CORRECTED)                                               # the reload: the line's own connect
     for path in routercopy.STORES:                                          # the stores are now the line's own
@@ -596,8 +590,6 @@ def test_a_copy_of_the_corrected_line_approved_before_the_directors_reload_is_dr
         assert schema_drift(json.loads(json.dumps(live_schema(cfg)[path])), CORRECTED[path]) == []
     assert held_moment(cfg) == T0
     assert run(copy.check_stores(T0 + 5)) == [] and switches.paused() == []
-    for path in held:
-        switches.check_writes(T0 + 5, path)                                 # refused no more
     assert copy.status()["drift"] is False
 
 
@@ -1009,17 +1001,14 @@ def test_the_review_and_an_approval_over_http(tmp_path, store):
 
 def test_a_phone_approval_holds_the_store_paths_while_its_own_check_runs(tmp_path, store):
     # While the handler awaits the launcher's run for the new copy, other requests run; the earlier copy's clean
-    # reading must not let their writes through the new one (Task 18 review, I-3).
+    # reading must not clear the new one's paths (Task 18 review, I-3).
     ctx, a, b = app_ctx(tmp_path, store)
     d = enrol(ctx)
     approve(ctx.db, ctx.cfg, a, "terminal", NOW, listed_only=False)
     assert run(ctx.copy.check_stores(NOW)) == [] and ctx.switches.paused() == []  # a's reading: clear
     met = []
     def a_write_meanwhile(commit):
-        for path in ("router", "discussion"):
-            with pytest.raises(GatewayError) as e:
-                ctx.switches.check_writes(NOW, path)
-            met.append((commit, path, e.value.code))
+        met.extend((commit, held["path"], held["cause"]) for held in ctx.switches.paused())
     (tmp_path / "b").mkdir()
     calls = []
     ctx.copy = CopyGuard(ctx.db, ctx.cfg, ctx.switches,
@@ -1050,23 +1039,21 @@ def test_approve_router_at_the_terminal(tmp_path, store, monkeypatch, capsys):
     out = capsys.readouterr()
     # amended for F15 of the whole-branch review: the first approval shows the commit it approves, its committer time
     # and its subject, and the six files with their SHA-256 at it, before it asks; and for the residual round's ruling
-    # on the re-review of slice D: both questions and the whole output are pinned, the warning of a commit that lacks
-    # R1 and R2 (F14) between the files and the approval
-    assert prompts == [f"Approve {a}? [y/N] ", f"Approve {a} without R1 and R2? [y/N] "]
+    # on the re-review of slice D: the question and the whole output are pinned
+    assert prompts == [f"Approve {a}? [y/N] "]
     at = ts(float(git(cfg.conductor_dir, "log", "-1", "--format=%ct", a)))
     files = [f"  director/{name} {hashlib.sha256(f'# {name} at A\n'.encode()).hexdigest()}" for name in COPY_FILES]
     assert out.out == "\n".join(["No router copy is approved yet.", f"Commit {a}: {at} A", f"Files at {a[:12]}:",
-                                 *files, lacking_warning(a, "R1", "R2"), f"approved {a}"]) + "\n"
+                                 *files, f"approved {a}"]) + "\n"
     assert out.err == ""
     answer("n")
     assert approve_router() == 1
     out = capsys.readouterr()
     assert prompts[-1] == f"Approve {b}? [y/N] " and out.err == f"not approved: {b}\n"
     approved_at, at = current_record(db)["approved_at"], router_status(db, cfg)["commits"][0]["at"]
-    # amended for F14 of the whole-branch review: the stub's commits carry neither R1 nor R2, which the review warns of
     assert out.out.splitlines() == [f"Approved: {a}, {approved_at} by terminal", f"Commits since, up to {b}: 1",
                                     f"  {b[:12]} {at} fix(discord): route prose", "Files changed: 1",
-                                    "  director/direct_threads.py", lacking_warning(b, "R1", "R2")]
+                                    "  director/direct_threads.py"]
     answer(None)
     assert approve_router() == 1 and capsys.readouterr().err == f"not approved: {b}\n"
     assert current(db, cfg).commit == a
@@ -1087,8 +1074,7 @@ def test_approve_router_at_the_terminal(tmp_path, store, monkeypatch, capsys):
     assert approve_router(c[:9]) == 1  # what changes up to C, not up to HEAD
     at = router_status(db, cfg, upto=c)["commits"][0]["at"]
     assert capsys.readouterr().out.splitlines()[1:] == [
-        f"Commits since, up to {c}: 1", f"  {c[:12]} {at} C", "Files changed: 1", "  director/notify_discord.py",
-        lacking_warning(c, "R1", "R2")]  # amended for F14 of the whole-branch review, as above
+        f"Commits since, up to {c}: 1", f"  {c[:12]} {at} C", "Files changed: 1", "  director/notify_discord.py"]
 
 
 
@@ -1186,62 +1172,15 @@ def test_a_diff_too_long_to_read_whole_is_altered_and_one_that_is_no_utf8_too(tm
     assert latin.altered is True and "\ufffd" in latin.text
 
 
-# F14 of the whole-branch review, with the coordinator's ruling: approve-router warns, and asks again, when the commit's
-# director files lack R1's marker (`"principal"` in director/discord_qna.py) or R2's (`def submit_main` in
-# director/direct_threads.py), since through such a copy John's answers to cards, or his messages to discussions, are
-# never sent; a commit that carries both is asked once.
-R1_LINE = 'event = {"principal": "app"}  # R1\n'
-R2_LINE = "def submit_main():  # R2\n    return 0\n"
-WHAT = {"R1": ("'\"principal\"' in director/discord_qna.py", "answers to cards"),
-        "R2": ("'def submit_main' in director/direct_threads.py", "messages to discussions")}
-
-
-def lacking_warning(commit, *lacking):
-    """The line that approve-router gives of `commit` lacking the R1 or R2 of `lacking`, in that order."""
-    marks = " and ".join(f"{name} ({WHAT[name][0]})" for name in lacking)
-    sent = " and ".join(WHAT[name][1] for name in lacking)
-    return (f"Warning: {commit} lacks {marks}: through this copy, {sent} are not sent, until a commit that carries "
-            f"{' and '.join(lacking)} is approved")
-
-
-@pytest.mark.parametrize("carries,lacking", [((), ("R1", "R2")), (("R1",), ("R2",)), (("R2",), ("R1",)),
-                                             (("R1", "R2"), ())])
-@pytest.mark.parametrize("second", ["y", "n"])
-def test_approve_router_warns_and_asks_again_of_a_commit_that_lacks_r1_or_r2(tmp_path, store, monkeypatch, capsys,
-                                                                            carries, lacking, second):
-    db, cfg, a, b = setup(tmp_path, store)
-    if "R1" in carries:
-        commit_file(cfg.conductor_dir, "discord_qna.py", "# discord_qna.py\n" + R1_LINE, "feat(discord): R1")
-    if "R2" in carries:
-        commit_file(cfg.conductor_dir, "direct_threads.py", "# direct_threads.py\n" + R2_LINE, "feat(discord): R2")
-    head = git(cfg.conductor_dir, "rev-parse", "HEAD")
-    prompts, replies = [], iter(["y", second])
-    monkeypatch.setattr(builtins, "input", lambda prompt: (prompts.append(prompt), next(replies))[1])
-    status = main(["--env", "prod", "--state-dir", str(tmp_path), "approve-router"])
-    out = capsys.readouterr()
-    if not lacking:
-        assert (status, prompts, current(db, cfg).commit) == (0, [f"Approve {head}? [y/N] "], head)
-        assert "Warning" not in out.out
-        return
-    assert out.out.splitlines()[-2 if second == "y" else -1] == lacking_warning(head, *lacking)
-    assert prompts == [f"Approve {head}? [y/N] ", f"Approve {head} without {' and '.join(lacking)}? [y/N] "]
-    if second == "y":
-        assert (status, current(db, cfg).commit) == (0, head)
-    else:
-        assert (status, out.err, current(db, cfg)) == (1, f"not approved: {head}\n", None)
-        assert approvals(db, "router-approve") == []
-
-
 def test_approve_router_warns_of_an_altered_diff_before_it_asks(tmp_path, store, monkeypatch, capsys):
     db, cfg, b = an_approved_copy(tmp_path, store)
     c = commit_file(cfg.conductor_dir, "discord_qna.py", HIDDEN_HUNK, "a hidden hunk")
     monkeypatch.setattr(builtins, "input", lambda prompt: "n")
     assert main(["--env", "prod", "--state-dir", str(tmp_path), "approve-router"]) == 1
     out = capsys.readouterr().out.splitlines()
-    # amended for F14 of the whole-branch review: the warning of a commit that lacks R1 and R2 follows the review's
-    assert out[-2:] == [f"Warning: the diff of director/discord_qna.py holds masked or invisible content, which the "
+    assert out[-1:] == [f"Warning: the diff of director/discord_qna.py holds masked or invisible content, which the "
                         f"phone cannot approve: read it whole with git -C {cfg.conductor_dir} diff --no-ext-diff "
-                        f"--no-textconv {b} {c} -- director/discord_qna.py", lacking_warning(c, "R1", "R2")]
+                        f"--no-textconv {b} {c} -- director/discord_qna.py"]
     commit_file(cfg.conductor_dir, "notify_discord.py", "# notify_discord.py at D\n", "D")
     assert main(["--env", "prod", "--state-dir", str(tmp_path), "approve-router"]) == 1
     assert "Warning" in capsys.readouterr().out  # the diff from the copy to HEAD still holds it
@@ -1645,9 +1584,9 @@ def test_approve_router_names_the_command_that_shows_a_file_the_record_lacks_who
     out = capsys.readouterr().out.splitlines()
     warning = ("Warning: the diff of {path} holds masked or invisible content, which the phone cannot approve: read "
                f"it whole with git -C {cfg.conductor_dir} diff --no-ext-diff --no-textconv {{since}} {c} -- {{path}}")
-    assert out[-6:] == ["Files changed: 2", "  director/discord_qna.py", f"  {WAKE_PATH}",
+    assert out[-5:] == ["Files changed: 2", "  director/discord_qna.py", f"  {WAKE_PATH}",
                         warning.format(path="director/discord_qna.py", since=commit),
-                        warning.format(path=WAKE_PATH, since=empty), lacking_warning(c, "R1", "R2")]
+                        warning.format(path=WAKE_PATH, since=empty)]
     # and the command shows the file whole, though no commit since the approved one changed it
     shown = git(cfg.conductor_dir, "diff", "--no-ext-diff", "--no-textconv", empty, c, "--", WAKE_PATH)
     assert shown.endswith(as_added(WAKE + HIDDEN_HUNK).rstrip("\n"))

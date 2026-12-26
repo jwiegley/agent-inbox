@@ -96,7 +96,6 @@ from agent_inbox.executors.conductor import (REPLY_KEY, _turn_of, _with_reply, a
 from agent_inbox.executors.declared import settle_cut_off as settle_declared_cut_off
 from agent_inbox.executors.discussion import back_undelivered
 from agent_inbox.executors.native import settle_cut_off as settle_native_cut_off
-from agent_inbox.executors.router import EXPIRED
 from agent_inbox.executors.steward import answer_in_call, answer_typed, sent_answer, settle, settle_cut_off
 from agent_inbox.ids import STEWARD
 from agent_inbox.lifecycle import ESCAPES_KEPT, close, reopen, stream_of
@@ -121,7 +120,7 @@ from agent_inbox.shape.steward import shape_steward_question, steward_line_and_d
 from agent_inbox.sources import Snapshot, Sources
 from agent_inbox.store import (get_item, head_seq, holds_message, items_by_ids, meta_get, meta_set, newest_message,
                                open_items, put_item, put_message, txn)
-from agent_inbox.withdrawal import (_BROUGHT_BACK, OPEN_ROWS, Withdrawal, _as_served, _session_of, asked_again,
+from agent_inbox.withdrawal import (_BROUGHT_BACK, EXPIRED, OPEN_ROWS, Withdrawal, _as_served, _session_of, asked_again,
                                     asked_sessions, is_open, send_in_flight)
 
 TICK_S = 5.0  # the stores' cadence (§12.2): the router's, the discussions' and state.json's
@@ -277,7 +276,6 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
         self._first_rows: dict | None = None
         self._first_waiting_at: float | None = None
         self._report: Counter = Counter()
-        self._caps = copycaps.NONE  # the approved copy's capabilities, read once a tick (C8.9)
         self._routes: route.Routes | None = None  # the routes of an answer, read once a tick (C1.9); None before one
         self._began_at: float | None = None  # the engine's first tick
         # When the approved copy's capabilities, recorded unread, were last read again, on the monotonic clock (C8.9).
@@ -373,8 +371,7 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
         (`_settle_declared_answers`), and those to the Pi sessions' own questions (`_settle_native_answers`, C8.15);
         then the
         rules of withdrawal and the timers, in their order (`Withdrawal._withdraw`); then each question in the stream
-        written as its route offers it now (`_reroute`; C1.9); then the sweep of the held Chats
-        that rule 1, or an applier, closed answered without opening their chats (`_sweep_held_chats`); then the
+        written as its route offers it now (`_reroute`; C1.9); then the
         gateway's health checks (`_check_health`); and last the snapshot fed to the fleet collector (`_feed_fleet`),
         once every item of the tick is written. Every write of the tick, a matched reply's, a settle's and a
         notice's included, moves the head, so `tick` wakes the streams for it."""
@@ -382,8 +379,7 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
         await self._check_stores(self.ctx.clock.now())
         await self._read_capabilities()
         snap = await self.sources.snapshot(self.ctx.clock.now(), self._named_rows())
-        self._caps = copycaps.of(self.ctx.db)
-        self._routes = route.read(self.ctx, self._caps)
+        self._routes = route.read(self.ctx)
         self._read_reach(snap)
         if self._began_at is None:
             self._began_at = snap.now
@@ -439,7 +435,6 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
             log_event("engine.flags_failed", error=type(error).__name__.lower())
         await self._withdraw(snap)
         self._reroute(snap.now)
-        await self._sweep_held_chats(snap.now)
         await self._check_health(snap)
         self._feed_fleet(snap)
         return TickReport(self._report["created"], self._report["updated"], self._report["closed"])
@@ -470,17 +465,6 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
                     self._store(out, chat, snap.now)
             except Exception as error:
                 log_event("shape.failed", item=row["id"], error=type(error).__name__.lower())
-
-    async def _sweep_held_chats(self, now: float) -> None:
-        """The held Chats that closed their items answered and whose chats have yet to open on the question, opened
-        (`api.dialog.sweep_recorded`, C3.3): one whose chat write failed after the router's record, and one that rule
-        1 closed while its applier's call was still out. A failure, which the sweep keeps to one write where it can,
-        is logged, and the tick goes on."""
-        from agent_inbox.api.dialog import sweep_recorded  # the web layer's, which imports withdrawal's module
-        try:
-            await sweep_recorded(self.ctx, now)
-        except Exception as error:
-            log_event("engine.sweep_failed", error=type(error).__name__.lower())
 
     async def _check_health(self, snap: Snapshot) -> None:
         """The gateway's health checks over the tick's snapshot (`health.Health.evaluate`, Task 36), when the context
@@ -548,7 +532,7 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
         """The approved copy's capabilities read again while their record is marked unread (`copycaps.pending`,
         C8.9): a read that failed at a start or at an approval recorded none, and is made again here, at the first
         tick and then no more often than every `copycaps.RETRY_S` on the monotonic clock, until one succeeds, so
-        that a launcher's passing failure does not leave every router card needing the pane until the next start.
+        that a launcher's passing failure does not hide a chat's later messages until the next start.
         A failure of the reading itself is logged, and the tick goes on."""
         try:
             if not copycaps.pending(self.ctx):
@@ -669,7 +653,7 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
     def _register_policy(self, row: RouterRow, snap: Snapshot) -> None:
         """A card that the standing policy answered, straight into the history, never into the stream (§4.3 row 6)."""
         item = shape_card(row, join=None, session=_session_of(row, snap), positron_hosts=self.ctx.cfg.positron_hosts,
-                          caps=self._caps, bound=self._bound(row.identity.get("session")))
+                          caps=copycaps.NONE, bound=self._bound(row.identity.get("session")))
         self._store(close(item, "policy", "policy", snap.now, self.ctx.cfg.tz, reach=self._reach(item)), None,
                     snap.now)
 
@@ -725,7 +709,7 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
         item = shape_card(row, join=join, session=session, positron_hosts=self.ctx.cfg.positron_hosts,
                           first_id=None if first is None else first["id"].removeprefix("qna:"),
                           first_created=None if first is None else parse_ts(first["since"]), capture=pane,
-                          caps=self._caps, bound=self._bound(row.identity.get("session")))
+                          caps=copycaps.NONE, bound=self._bound(row.identity.get("session")))
         if (stored is not None and stored["form"] is not None and stored["native"]["router_id"] == row.id
                 and (join is None or not join.ok)):
             # A form's current step re-read to no join, a later step's (`stored` is then `first`) or the first tab's,

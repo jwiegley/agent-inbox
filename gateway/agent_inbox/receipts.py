@@ -1,6 +1,6 @@
 """An answer's receipt (contracts C1.2, C3.1, C11.2; design §6.5): made, and given to the answer where the gateway keeps
-it, by the one set of helpers that every writer of a receipt uses, the holds (`holds.Holds`), the router executor
-(`executors.router`) and the engine's withdrawal (`withdrawal`: rule 1, and a steward question that rule 4 or its q-id
+it, by the one set of helpers that every writer of a receipt uses, the holds (`holds.Holds`), the executors
+and the engine's withdrawal (`withdrawal`: rule 1, and a steward question that rule 4 or its q-id
 asked again closes, each through `Withdrawal._close`), so that the answers row and the item never take it in two ways.
 A receipt goes on the answer's row of `answers`, which the answer call's replay returns (C3.1), and on the `answer` of
 the item while the item still holds that answer, the one its device gave under its id (a form's next tab may hold a
@@ -76,9 +76,8 @@ def writer_sql(data: str) -> str:
 def as_write(answer: dict) -> dict:
     """An item's own `answer` as the executors take a write, whose `device_id` and `path` name its row of `answers`
     and its reply: for an answer from a notification, `by` `ha`, a copy with the pseudo device as its `device_id` and
-    its `via`, `iphone` or `watch`, as its `path`, so that `executors.router.reply_of` of the three is C8.2's
-    `app:ha:<via>:<answer_id>`; for the gateway's own, `by` `policy`, a copy with its pseudo device as its
-    `device_id` (GATEWAY_DEVICE); any other answer as it is. The item's own answer is left as it is served."""
+    its `via`, `iphone` or `watch`, as its `path`; for the gateway's own, `by` `policy`, a copy with its pseudo device
+    as its `device_id` (GATEWAY_DEVICE); any other answer as it is. The item's own answer is left as it is served."""
     if answer.get("by") == OWN_BY:
         return {**answer, "device_id": GATEWAY_DEVICE}
     if answer.get("by") != "ha":

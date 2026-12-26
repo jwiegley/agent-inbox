@@ -21,6 +21,7 @@ from agent_inbox.shape.cards import pending_calls
 from agent_inbox.store import get_item, put_item
 from agent_inbox.withdrawal import WATCH_READS, WATCH_S, pane_winner
 from tests.fakes import FakeSources
+from tests.helpers import cards_have_an_owner  # noqa: F401  (a fixture that tests here name)
 from tests.helpers import (client_for, enrol, fake_runner, ha_ctx, ha_due, ha_step, make_ctx, make_router_db, router_row, run,
                            signed, events)
 
@@ -345,10 +346,14 @@ def test_a_held_and_a_refused_card_in_its_run_are_watched(tmp_path, case):
     item = get_item(ctx.db, CARD)
     assert (item["state"], item["reason"]["code"], question_calls(sources)) == ("resolved_elsewhere", "answered_in_pane", 1)
 
+@pytest.mark.usefixtures("cards_have_an_owner")
 def test_a_hold_on_the_card_is_dropped_with_the_panes_line(tmp_path):
     ctx, engine, sources = watch(tmp_path, substate="interactive-menu", fleet=True)
     ctx.holds.attach(engine)
     answer_id = "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10"
+    item = get_item(ctx.db, CARD)                          # as an item that a tap answers, which no card is (CC-271)
+    put_item(ctx.db, {**item, "marks": {**item["marks"], "needs_pane": None}, "options": [
+        {**option, "enabled": True, "disabled_reason": None} for option in item["options"]]}, T0, ctx.tag_key)
     status, _ = answer_call(ctx, CARD, "1", hold_ms=10000, answer_id=answer_id)          # placed, its hold still waiting
     assert status == 202 and get_item(ctx.db, CARD)["state"] == "held"
     at(ctx, sources, T0 + 5, substate="waiting", transcript=ANSWERED); run(engine.tick())  # John answered in the pane meanwhile

@@ -3,9 +3,8 @@ one that undoes a hold. Each held op's effect, and its `on_drop` hook, is its en
 the calls fill, so that the hold manager imports nothing of the web layer.
 
 `POST /v1/items/{item_id}/answer` (C3.3) takes John's answer to a poll or a yes/no through §12.7's checks 3 to 8, the
-first failure its refusal, in this order: the body's shape; the switches, the kill switch, the breaker, the router copy
-on the `router` path for a card, the
-session's pause after the router refused it and the host's reach; idempotency (CC-18); the item, held, being
+first failure its refusal, in this order: the body's shape; the switches, the kill switch, the breaker, the
+session's pause and the host's reach; idempotency (CC-18); the item, held, being
 sent or decided already, its kind, the pane it needs and a steward that has not read S2 and S3; the display digest; the
 choice, and a steward's condition; the path; and last the device's rate, so that a refused request spends no token.
 An accepted answer binds its id for its replay (C3.1): in one transaction, its row of `answers`, keyed by device and
@@ -19,7 +18,7 @@ check that reads the store to the write, so that those checks and the write see 
 
 The answer's applier (`HOLD_APPLIERS["answer"]`) takes effect when the hold falls due: the item set `sending`, with
 C11.2's `Sending {key}` receipt, before anything is awaited, and the answer handed to its owner's executor, which writes
-the outcome: R1 through the router copy for a card (`executors.router.send_router_answer`); for a steward question
+the outcome: for a steward question
 the conductor route into the steward's session, once a last look at its files finds the question still open
 (`executors.steward.send_steward_answer`), the engine settling the answer from the steward's reply and its files after
 (`executors.steward.settle`), or from its send's row when the executor was cut off (`executors.steward.settle_cut_off`);
@@ -70,12 +69,11 @@ brings it back; but an `ask:` item on which no declaration stands, its session a
 not brought back: its unread is `item_changed` at the call, and one held when the declaration ends leaves the item
 marked read when the hold falls due (C3.3). Each keeps `marks.returned`, as the holds do, so that an item comes back
 after Mark read once. A Reply
-(`POST /v1/items/{item_id}/reply`) is `api.dialog`'s, which this module's handler hands it to, and so is the held
-Chat, Chat on an item (`POST /v1/items/{item_id}/chat`) whose body names a `message_id` (`dialog.accept_held_chat`).
-Chat on an item via `conductor` or `discussion` types nothing, so it is no hold (C3.3, CC-46): it
+(`POST /v1/items/{item_id}/reply`) is `api.dialog`'s, which this module's handler hands it to.
+Chat on an item (`POST /v1/items/{item_id}/chat`) types nothing, so it is no hold (C3.3, CC-46): it
 takes `{"write_id"}` alone, the id of its own that its record names (`signed_write`), an item whose `escapes.chat` is
-null or disabled is `chat_unavailable`, and one whose via is now
-`router-chat` or `no-then-chat` is `item_changed`, so that the app reads it again; then a steward question opens its
+null or disabled is `chat_unavailable`, and one of any via but `conductor` and
+`discussion` is `item_changed`, so that the app reads it again; then a steward question opens its
 steward's conductor chat, made when absent, a `chat:` item returns its own id, and any other item opens its session's
 chat, as `POST /v1/chats` opens it (`executors.conductor.session_chat`). Every one of these calls is recorded under its
 op, accepted or refused, with the request's signature.
@@ -139,7 +137,6 @@ from agent_inbox.executors import goalresume
 from agent_inbox.executors.conductor import (apply_typed, conductor_session, new_chat, open_chat, session_chat)
 from agent_inbox.executors.declared import send_declared_answer
 from agent_inbox.executors.nativetext import send_tap
-from agent_inbox.executors.router import read_router_row, row_winner, send_router_answer, writable_copy
 from agent_inbox.executors.steward import send_steward_answer
 from agent_inbox.holds import HOLD_MS_MOST
 from agent_inbox.lifecycle import mark_read, reopen, stream_of
@@ -157,8 +154,8 @@ from agent_inbox.shape.suggestedask import is_suggested
 from agent_inbox.store import (accepted_under, first_record_naming, get_item, items_by_ids, put_item, return_at,
                                session_flags, set_return_at, txn)
 from agent_inbox.vocab import (ANSWER_IN_PANE, EDITOR_HOLDS, EDITOR_OPEN, FORM_LINES, HELD_UNTITLED, REASONS,
-                               RECEIPTS, GatewayError, error_body, line, not_answerable)
-from agent_inbox.withdrawal import OPEN_ROWS, steward_outcome
+                               RECEIPTS, GatewayError, line, not_answerable)
+from agent_inbox.withdrawal import OPEN_ROWS, read_router_row, row_winner, steward_outcome
 
 ANSWER_PATHS = ("screen", "swipe", "keyboard")  # C3.3: where on the device the answer was given
 FORM_PATHS = ("screen", "keyboard")  # C8.30: and the answer of a whole form, which no swipe gives
@@ -168,7 +165,7 @@ READ_REASONS = ("read", "noise")  # C3.3: Mark read, and Not a question (§6.10)
 READ_BATCH_MOST = 200  # C3.3: the most notices that one batch marks read
 _ANSWERABLE = ("poll", "yesno")  # C3.3: the kinds that the answer call answers
 _DIGEST = re.compile(r"[0-9a-f]{64}")  # C5.1's display digest
-_HELD_CHATS = ("router-chat", "no-then-chat")  # C1.2: the vias of a Chat that types into a menu or a dialog, held
+_CHAT_VIAS = ("conductor", "discussion")  # C1.2: the vias of a Chat that opens its session's chat
 _IN_FLIGHT = ("held", "sending")  # an item, a chat too, whose hold or send is its pending write: no other takes it
 # The writes of John's that are no answer and whose holds hold their items `held` (`Applier.holds_target`): a 409 for
 # an item one of them holds names it as the winner (`_write_holding`).
@@ -266,7 +263,7 @@ def routes(ctx: Context) -> list[web.RouteDef]:
         return json_response(accepted, 202)
 
     async def reply(request: web.Request) -> web.Response:
-        """C3.3: John's one line as his answer to a menu, typed into its "Type something." row by R6, held for
+        """C3.3: John's one line as his answer to a session's own question, typed into its box, held for
         `hold_ms`: 202 with C3.1's body, its `message_id` and the Reply's receipt, a replay's included, or the first
         refusal of C3.3's checks (`dialog.accept_reply`). Each refusal is recorded as `reply`, with the device, the
         message id and the item, each where the request names one in its form, and the hash of the binding tuple it
@@ -282,24 +279,15 @@ def routes(ctx: Context) -> list[web.RouteDef]:
         return json_response(accepted, 202)
 
     async def chat(request: web.Request) -> web.Response:
-        """C3.3: Chat on the item, by the form of its body. The held body, which names a `message_id`, is the held
-        Chat on a menu or a dialog (`dialog.accept_held_chat`): 202 with C3.1's body, its `message_id`, its receipt and
-        its `chat_id`, a replay's included. `{"write_id"}` opens the chat that the item opens, unheld, 200 with
+        """C3.3: Chat on the item: `{"write_id"}` opens the chat that the item opens, unheld, 200 with
         `{"chat_id", "created"}` (`_open_chat`); it types nothing and is not held, and it names an id of its own as
         any write does that is no answer and no message (`signed_write`): a body without one in its form, or with
         one that is spent, is `malformed`, and so is any other body. Each refusal is recorded as `chat`, with the
-        device, the item and the message id or the write's id, each where the request names one in its form, and the
-        held form's with the hash of the binding tuple it refused."""
-        from agent_inbox.api import dialog  # imported here, so that `dialog`, which imports this module, meets it whole
+        device, the item and the write's id, each where the request names one in its form."""
         device_id, item_id = request[DEVICE]["device_id"], request.match_info["item_id"]
         named = {"device_id": device_id, "target": _named_item(item_id)}
         with _refusal_recorded(ctx, request, "chat", **named):
             body = json_body(request)
-        if "message_id" in body:
-            named["message_id"] = named_write(body["message_id"])
-            with _refusal_recorded(ctx, request, "chat", **named) as noted:
-                accepted = await dialog.accept_held_chat(ctx, request, device_id, item_id, body, noted)
-            return json_response(accepted, 202)
         named["write_id"] = named_write(body.get("write_id"))
         with _refusal_recorded(ctx, request, "chat", **named):
             sig = signed_write(ctx, request, body.get("write_id"))
@@ -542,16 +530,12 @@ async def _evidence(ctx: Context, item_id: str) -> tuple[RouterRow | None, Stewa
 
 def _check_switches(ctx: Context, item_id: str, item: dict | None, now: float) -> None:
     """§12.7 check 3's switches, in their order: `writes_disabled` and `breaker_tripped` (`Switches.check_writes`);
-    for a card, whose answer R1 carries through the approved copy, the check of that copy and of the `router` path
-    (`router.writable_copy`): `router_drift` with that path while no copy is approved or its files do not match their
-    hashes, which the check itself settles into the paused paths, or while that path is paused; and
+    and
     for an item the store holds, `target_paused` while answers to its session are paused after the router refused them
     (§13.9), and `host_unreachable` while the catalog's last listing of its host failed (C10.1's `reachable` false), a
-    host it has not tried being no host known to be down. A steward question's answer and a declared poll's label need
-    no copy, given in the app or from a notification: the gateway types them itself (C8.17; CC-271)."""
+    host it has not tried being no host known to be down. No answer needs a router copy: the gateway types each itself
+    (C8.17; CC-271)."""
     ctx.switches.check_writes(now)
-    if item_id.startswith("qna:"):
-        writable_copy(ctx, now, "router")
     if item is None:
         return
     session_id, host = item["asker"]["session_id"], item["asker"]["host"]
@@ -824,7 +808,7 @@ def _fitting(ctx: Context, item: dict, question: dict, answer: dict, number: int
             if question["typed"] is not True:
                 raise not_answerable(item)
             sent = dialog._own_line(value)
-            dialog._check_steward(ctx, item, None, sent)
+            dialog._check_steward(ctx, item, sent)
             return {"text": sent}
         many = question["select"] == SELECT_MANY
         if kind == "choices" and not many:
@@ -1065,9 +1049,9 @@ def _held(item: dict, device_id: str, given: dict, hold: dict, receipt: dict) ->
     return out
 
 
-# The executor that carries an answer to its owner, by the kind of the item's id: R1 for a card, and the conductor
+# The executor that carries an answer to its owner, by the kind of the item's id: the conductor
 # route for a steward question, in the steward's grammar, and for a declared poll, as its option's label.
-_EXECUTORS = {"qna": send_router_answer, "stq": send_steward_answer, "ask": send_declared_answer}
+_EXECUTORS = {"stq": send_steward_answer, "ask": send_declared_answer}
 # And for an answer from the app alone, whose hold can be undone: a Pi session's own question, a `page:` item, which
 # the gateway itself types into its box (`executors.native.send_native_answer`; C8.15); where the item says that its box
 # stands at its editor of a typed answer, after the one look that says whether the tap is typed there as its option's
@@ -1081,13 +1065,12 @@ async def _apply_answer(ctx: Context, hold: dict, *, state: str = "held") -> Not
     §12.4 B step 3). Before anything is awaited, in one transaction, the item that still holds the answer in its hold
     is set `sending`, with C11.2's `Sending {key}` receipt on the item and on the answer's row, `Sending {key}, given
     {time} offline` for an answer from the outbox, and the event streams are woken; then its executor is awaited with
-    the answer, its hold and the request's signature, and writes the outcome; a `sending` receipt that the router's
-    returns says only that the router's row has yet to settle the answer, and a `sent` one that the steward's returns
+    the answer, its hold and the request's signature, and writes the outcome; a `sent` one that the steward's returns
     that the engine settles it from the steward's reply and its files. An answer whose item no longer holds it in its
     hold, as when the engine closed the item before a hold of 0 took effect, or whose item no executor carries, is sent
     nothing, which the applier returns (`NOT_SENT`): the hold manager drops its hold `not_sent`, the answer's receipt
     `dropped`, `Not sent`, and an item it still holds in its hold back in its run (`Holds._unsent`). An answer to a
-    session whose answers were paused after the router refused them while the hold waited (§13.9) is sent nothing too,
+    session whose answers were paused while the hold waited (§13.9) is sent nothing too,
     and is kept for another try (`redelivery.keep`; C8.21), its cause `target_paused`. So is, on the development gateway
     alone, an answer to a fixture session that its fleet holds answers back from, for the cause the fleet names
     (`_fixture_cause`; C4.6).
@@ -1164,14 +1147,6 @@ def _again(apply):
             return
         await apply(ctx, wait, state="delivering")
     return again
-
-
-def _paused_line(ctx: Context, item: dict, session_id: str) -> str:
-    """C11.1's `target_paused` line for `item`'s session, as the answer call refuses with it, a Positron item's title
-    withheld (`vocab.error_body`), without its closing period, as the drop's line of an answer that its pause stopped
-    when its hold fell due."""
-    paused = GatewayError("target_paused", title=item["asker"]["title"] or session_id, positron=item["positron"])
-    return error_body(paused, ctx.cfg.tz)[1]["error"]["reason"].removesuffix(".")
 
 
 def _sending_receipt(given: dict, now: float, tz: str) -> dict:
@@ -1413,14 +1388,14 @@ async def _open_chat(ctx: Context, sig: dict, device_id: str, item_id: str) -> d
     """The chat that `item_id` opens without a hold (C3.3), `{"chat_id", "created"}`, for the request whose record
     keeps `sig`, its signature with the device and the write's id (`signed_write`), its checks in their order:
     `not_found` for an item the store lacks; `chat_unavailable` for an `escapes.chat` that is null or disabled;
-    `item_changed` for one whose via is now `router-chat` or `no-then-chat`, a held Chat's, so that the app reads the
-    item again. Then a steward question opens its steward's conductor chat, `chat:<session>` of the conductor the
-    catalog names after the steward its id names, made by `shape_conductor_chat` when the store holds none, with the
-    steward's files read off the event loop for its topic, `since` now and its stream the one `open` puts it in (C1.1,
-    C1.4), `chat_unavailable` while the catalog names none; a `chat:` item returns its own id; and any other item opens
-    its session's chat, the stored one, else made empty, its route by C1.2's rule, as `POST /v1/chats` makes it
-    (`executors.conductor.session_chat`), `chat_unavailable` while the catalog does not list the session. It is made
-    and recorded as `chat`, with the chat and whether it was made, by the direct route's one block for it
+    `item_changed` for one of another via, as a stored item may keep one of a held Chat's from before CC-271, so
+    that the app reads the item again. Then a steward question opens its steward's conductor chat, `chat:<session>` of
+    the conductor the catalog names after the steward its id names, made by `shape_conductor_chat` when the store holds
+    none, with the steward's files read off the event loop for its topic, `since` now and its stream the one `open` puts
+    it in (C1.1, C1.4), `chat_unavailable` while the catalog names none; a `chat:` item returns its own id; and any
+    other item opens its session's chat, the stored one, else made empty, its route by C1.2's rule, as `POST /v1/chats`
+    makes it (`executors.conductor.session_chat`), `chat_unavailable` while the catalog does not list the session. It is
+    made and recorded as `chat`, with the chat and whether it was made, by the direct route's one block for it
     (`executors.conductor.open_chat`)."""
     item = get_item(ctx.db, item_id)
     if item is None:
@@ -1428,7 +1403,7 @@ async def _open_chat(ctx: Context, sig: dict, device_id: str, item_id: str) -> d
     escape = item["escapes"]["chat"]
     if escape is None or not escape["enabled"]:
         raise GatewayError("chat_unavailable")
-    if escape["via"] in _HELD_CHATS:
+    if escape["via"] not in _CHAT_VIAS:
         raise GatewayError("item_changed")
     now = ctx.clock.now()
     if item_id.startswith("stq:"):
@@ -1462,8 +1437,8 @@ async def _steward_files(ctx: Context, name: str) -> StewardFiles | None:
 
 async def _more(ctx: Context, request: web.Request, device_id: str, item_id: str, body: dict) -> dict:
     """The checks of More on `item_id`, in their order, and its acceptance: the write's id (`signed_write`), then
-    `hold_ms` (`_hold_ms`); the steward's files, read off the event loop (`_evidence`); the kill switch and the breaker; the
-    question (`_steward_question`), whatever its steward's state, since `more` answers nothing (C3.3); the steward's
+    `hold_ms` (`_hold_ms`); the steward's files, read off the event loop (`_evidence`); the kill switch and the breaker;
+    the question (`_steward_question`), whatever its steward's state, since `more` answers nothing (C3.3); the steward's
     conductor session, `chat_unavailable` when the catalog names none; and last the device's rate, a typed operation.
     Accepted, the hold that types `<q-id> more` once it falls due (`place_typed`). C3.1's 202 body."""
     sig = signed_write(ctx, request, body.get("write_id"))

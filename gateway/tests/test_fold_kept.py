@@ -26,6 +26,7 @@ from agent_inbox.store import events_after, get_item, put_message
 from tests import test_currency as C
 from tests import test_engine_register as R
 from tests.helpers import make_ctx, set_capabilities
+from tests.helpers import scripted_polls  # noqa: F401  (autouse: this file scripts what a poll answers)
 from tests.test_chats_ask import CHAT, REPORTS, YES_NO, lifecycle, line
 
 EVERY = pytest.mark.parametrize("handover", [False, True], ids=["as-shaped", "handover"])

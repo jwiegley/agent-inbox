@@ -10,7 +10,7 @@ from agent_inbox.readers.pinative import NONE, UNREAD_AFTER_S, unknown
 from agent_inbox.readers.routerstore import RouterRow
 from agent_inbox.store import events_after, get_item, open_items
 from tests.helpers import router_row
-from tests.test_piasks import (ASKED, ID, PI, SID, T0, card, engine_of, head, kept, paged, pending, rowed, state_of,
+from tests.test_piasks import (ASKED, ID, PI, SID, T0, card, engine_of, kept, paged, pending, state_of,
                                tick)
 
 WAITS = True  # this module's subject: the waits are as the gateway has them (`conftest.settled_at_once`)
@@ -120,52 +120,20 @@ def tick_no_reader(ctx, engine, at, **more):
     run(engine.tick())
 
 
-def test_a_card_that_is_shown_and_can_be_answered_keeps_the_row_when_the_call_is_read_later(tmp_path):
-    ctx, engine = engine_of(tmp_path)
-    rowed(ctx)                                                       # shown first, and a tap answers it
-    since = head(ctx)
-    for dt in (0, 5, 10):
-        tick(ctx, engine, T0 + dt, pending())                        # the call's own item would be answerable too
-    assert state_of(ctx, "qna:00000000aaaa") == ("open", "blocking", None)
-    assert get_item(ctx.db, ID) is None and shown(ctx, since) == []  # no second row, and nothing that replaces the first
-
-
 def test_a_card_that_is_shown_and_cannot_be_answered_still_gives_way_to_a_call_that_can(tmp_path):
     ctx, engine = engine_of(tmp_path)
-    card(ctx)                                                        # no router is approved: nothing answers it
+    card(ctx)                                                        # nothing answers a card (CC-271)
     tick(ctx, engine, T0, pending())
     assert state_of(ctx) == ("open", "blocking", None)
     assert state_of(ctx, "qna:00000000aaaa") == ("resolved_elsewhere", None, "superseded")
 
 
-def test_a_call_that_no_tap_answers_waits_for_the_scanners_next_pass_and_is_shown_if_no_card_takes_the_box(tmp_path):
+def test_a_call_that_no_tap_answers_is_the_row_at_once_too_and_a_card_that_comes_takes_nothing_from_it(tmp_path):
     ctx, engine = engine_of(tmp_path)
     tick(ctx, engine, T0, kept())                                    # several choices: answered at the terminal
-    tick(ctx, engine, T0 + 5, kept())
-    assert get_item(ctx.db, ID) is None and open_items(ctx.db) == []
-    tick(ctx, engine, T0 + 100, kept(), state=paged(1), state_changed=True)  # a pass begun after the call was first read
     assert state_of(ctx) == ("open", "blocking", None) and shown(ctx) == [ID]
-
-
-def test_a_call_that_no_tap_answers_is_never_shown_where_a_card_that_one_does_takes_the_box(tmp_path):
-    ctx, engine = engine_of(tmp_path)
-    tick(ctx, engine, T0, kept())
-    assert get_item(ctx.db, ID) is None
-    rowed(ctx, since_now := "qna:00000000aaaa")
-    tick(ctx, engine, T0 + 5, kept())
-    tick(ctx, engine, T0 + 100, kept(), state=paged(1), state_changed=True)
-    assert get_item(ctx.db, ID) is None and state_of(ctx, since_now) == ("open", "blocking", None)
-
-
-def test_a_call_that_no_tap_answers_is_shown_after_its_bound_though_no_pass_comes(tmp_path):
-    ctx, engine = engine_of(tmp_path)
-    at = T0
-    while at < T0 + piasks.SETTLE_PASS_S:
-        tick(ctx, engine, at, kept())
-        assert get_item(ctx.db, ID) is None, at
-        at += 15
-    tick(ctx, engine, at, kept())
-    assert state_of(ctx) == ("open", "blocking", None)
+    tick(ctx, engine, T0 + 5, kept(), router_rows=[row()])           # no tap answers a card (CC-271): it wins nothing
+    assert state_of(ctx) == ("open", "blocking", None) and shown(ctx) == [ID]
 
 
 def test_a_call_that_a_tap_answers_is_the_row_at_once(tmp_path):

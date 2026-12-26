@@ -23,7 +23,7 @@ from agent_inbox.clock import parse_ts, ts
 from agent_inbox.store import AUDIT_ID_COLUMNS, audit_kept, audit_record_whole, left_by_prune, meta_get, txn
 
 ZERO_HASH = "0" * 64  # C4.5's hash_0, 32 zero bytes, in hex
-CALLING = "calling"  # the status of the record each call of R1 writes before it begins (§12.9; `last_call`)
+CALLING = "calling"  # the status of the record each such call writes before it begins (§12.9; `last_call`)
 # What a body keeps of a request from the app (§12.9): the key id that signed it, and its `Signature`,
 # `Signature-Input` and `Content-Digest` headers whole, as received.
 SIG_FIELDS = ("keyid", "signature", "signature_input", "content_digest")
@@ -152,7 +152,7 @@ def write_named(db: sqlite3.Connection, device_id: str, write_id: str) -> bool:
 
 @dataclass(frozen=True)
 class Call:
-    """The newest call of R1 that the audit records for an answer or a message (§12.9): when it began, the time
+    """The newest call of an executor that the audit records for an answer or a message (§12.9): when it began, the time
     of its `calling` record, and its outcome's record, the first record of the call's op for the answer or the message
     after that one, or None while none follows it: the call in flight, or cut off before it was heard."""
     began_at: float
@@ -161,11 +161,11 @@ class Call:
 
 def last_call(db: sqlite3.Connection, op: str, device_id: str | None, *, answer_id: str | None = None,
               message_id: str | None = None) -> Call | None:
-    """The newest call of `op`, `router-call`, for `device_id`'s answer `answer_id`, or its
+    """The newest call of `op`, `native-answer` say, for `device_id`'s answer `answer_id`, or its
     message `message_id`, by the records' columns and their seq: each call writes its `calling` record (CALLING) in a
     transaction of its own before it begins, and its outcome's record once it is heard, the executor's own or, for a
     call that a stop cut off before it was heard, the one with the reason `cut_off` that a settle makes
-    (`executors.router.settle_cut_off`) while the newest `calling` record has
+    while the newest `calling` record has
     no outcome after it. So a call that never began has no `calling` record, a stop during a wait between calls finds
     the newest `calling` record's outcome after it, and a stop during a call finds none (the coordinator's ruling on
     Task 40c). None when no `calling` record names the answer or the message, or neither id is given. It reads the

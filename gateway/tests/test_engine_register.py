@@ -142,7 +142,7 @@ def test_a_tick_after_17_00z_keeps_the_steward_deadline(tmp_path):
 # What follows goes beyond the brief's eight: the rulings carried to this task and the rest of what it decides.
 
 RAW = json.loads((FIX / "state_pass.json").read_text())["last_full_monitor_pass"]
-LABELS_DIFFER = "Labels differ: answer at the terminal"
+AT_THE_TERMINAL = "Answer at the terminal: ares-pipeline on hera"  # no tap answers a card (CC-271), joined or not
 NIX = "5e6f7a8b-1794003600"  # conductor-nix-steward's session
 ARES = "0a1b2c3d-1794000000"  # ares-pipeline's
 LINE = "Q nix-4: pin nixpkgs to 24.11: A pin, B follow unstable?"
@@ -167,7 +167,7 @@ def test_a_transcript_is_read_once_a_fingerprint_and_a_held_read_again_a_minute_
                                      stewards={}, question=HELD))
     run(engine.tick())
     item = get_item(ctx.db, "qna:2b3b5c56de32")
-    assert item["marks"]["needs_pane"] == LABELS_DIFFER and not any(o["enabled"] for o in item["options"])
+    assert item["marks"]["needs_pane"] == AT_THE_TERMINAL and not any(o["enabled"] for o in item["options"])
     held = engine.sources
     held.now = T0 + 59
     run(engine.tick())
@@ -176,7 +176,7 @@ def test_a_transcript_is_read_once_a_fingerprint_and_a_held_read_again_a_minute_
                                         stewards={}, question=TRANSCRIPT)
     run(engine.tick())
     item = get_item(ctx.db, "qna:2b3b5c56de32")
-    assert item["marks"]["needs_pane"] is None and [o["label"] for o in item["options"]] == ["Strict", "Permissive"]
+    assert [o["label"] for o in item["options"]] == ["Strict", "Permissive"]
     good.now = T0 + 600
     run(engine.tick())
     assert len(calls(good, "question")) == 1
@@ -193,7 +193,7 @@ def test_a_read_that_answered_is_kept_whatever_it_said(tmp_path):
     engine.sources.now = T0 + 3600
     run(engine.tick())
     assert len(calls(engine.sources, "question")) == 1
-    assert get_item(ctx.db, "qna:2b3b5c56de32")["marks"]["needs_pane"] == LABELS_DIFFER
+    assert get_item(ctx.db, "qna:2b3b5c56de32")["marks"]["needs_pane"] == AT_THE_TERMINAL
 
 def test_pi_and_codex_cards_read_no_transcript(tmp_path):
     ctx = make_ctx(tmp_path)
@@ -212,7 +212,7 @@ def test_a_review_step_is_joined_as_a_review(tmp_path):
                                 question=FORM)).tick())
     item = get_item(ctx.db, "qna:2b3b5c56de32")
     assert (item["source"], item["form"], item["marks"]["needs_pane"]) == (
-        "review", {"step": 3, "steps": 3, "review": True, "questions": None}, None)
+        "review", {"step": 3, "steps": 3, "review": True, "questions": None}, AT_THE_TERMINAL)
 
 def test_a_body_that_moves_under_one_fingerprint_changes_nothing(tmp_path):
     ctx = make_ctx(tmp_path)
@@ -224,7 +224,7 @@ def test_a_body_that_moves_under_one_fingerprint_changes_nothing(tmp_path):
     run(engine.tick())
     item = get_item(ctx.db, "qna:2b3b5c56de32")
     assert (item["command"]["text"], item["marks"]["needs_pane"], item["risk"]["level"]) == (" Bash command\n\n   ls",
-                                                                                            ANSWER_IN_PANE, "risky")
+                                                                                            AT_THE_TERMINAL, "risky")
     seq = head_seq(ctx.db)
     counting = {**perm, "snapshot": {**perm["snapshot"], "body": " Bash command\n\n   ls\n\n Esc to cancel 9s\n\n"
                                                                  " Do you want to proceed?"}}
@@ -389,7 +389,7 @@ def test_a_multi_select_tab_keeps_its_place_in_its_form(tmp_path):
                                  question=multi)
     run(engine.tick())
     item = get_item(ctx.db, "qna:2b3b5c56de32")
-    assert (item["kind"], item["form"]["step"], item["marks"]["needs_pane"]) == ("poll", 2, ANSWER_IN_PANE)
+    assert (item["kind"], item["form"]["step"], item["marks"]["needs_pane"]) == ("poll", 2, AT_THE_TERMINAL)
 
 def test_a_tab_the_form_has_passed_is_no_item_while_its_row_stays_pending(tmp_path):
     ctx = make_ctx(tmp_path)
@@ -421,12 +421,12 @@ def test_a_held_read_of_the_forms_current_step_keeps_the_step_in_its_form(tmp_pa
     held = get_item(ctx.db, "qna:2b3b5c56de32")
     assert (report.created, get_item(ctx.db, "qna:2b3b5c56de33")) == (0, None)
     assert (held["native"]["router_id"], held["fingerprint"], held["marks"]["needs_pane"]) == (
-        "2b3b5c56de33", "9" * 64, LABELS_DIFFER)
+        "2b3b5c56de33", "9" * 64, AT_THE_TERMINAL)
     engine.sources = form_sources([answered, moved], T0 + 70)  # the read made again a minute on
     run(engine.tick())
     step = get_item(ctx.db, "qna:2b3b5c56de32")
     assert (step["form"], step["since"], step["marks"]["needs_pane"], [o["label"] for o in step["options"]]) == (
-        {"step": 2, "steps": 3, "review": False, "questions": None}, held["since"], None, ["Fast", "Slow"])
+        {"step": 2, "steps": 3, "review": False, "questions": None}, held["since"], AT_THE_TERMINAL, ["Fast", "Slow"])
     assert [item["id"] for item in open_items(ctx.db)] == ["qna:2b3b5c56de32"]
 
 # Steward questions (§4.3 row 11, §12.4 B).
@@ -1021,7 +1021,7 @@ def test_a_steps_re_read_that_joins_nothing_keeps_its_place_so_the_review_finds_
     held = get_item(ctx.db, "qna:2b3b5c56de32")
     assert (held["form"], held["native"]["question_index"], held["native"]["tool_use_id"]) == (
         {"step": 2, "steps": 3, "review": False, "questions": None}, 1, "toolu_01FormFormFormFormFormFo")
-    assert held["marks"]["needs_pane"] == LABELS_DIFFER  # it joined nothing: the pane meanwhile
+    assert held["marks"]["needs_pane"] == AT_THE_TERMINAL  # it joined nothing: the pane meanwhile
     engine.sources = form_sources([answered, {**moved, "status": "resolved_elsewhere"}, REVIEW], T0 + 15)
     run(engine.tick())
     review = get_item(ctx.db, "qna:2b3b5c56de32")
@@ -1064,7 +1064,7 @@ def test_a_held_re_read_of_the_first_tab_keeps_its_place_so_tab_2_finds_its_form
     held = get_item(ctx.db, "qna:2b3b5c56de32")
     assert (held["fingerprint"], held["form"], held["native"]["question_index"], held["native"]["tool_use_id"]) == (
         "9" * 64, {"step": 1, "steps": 3, "review": False, "questions": None}, 0, "toolu_01FormFormFormFormFormFo")
-    assert held["marks"]["needs_pane"] == LABELS_DIFFER  # it joined nothing: the pane meanwhile
+    assert held["marks"]["needs_pane"] == AT_THE_TERMINAL  # it joined nothing: the pane meanwhile
     engine.sources = form_sources([{**moved, "status": "recorded", "reply": "1"}, TAB2], T0 + 10)
     run(engine.tick())
     form = get_item(ctx.db, "qna:2b3b5c56de32")
@@ -1573,29 +1573,6 @@ PROSE = router_row(id="5b5b5b5b5b5b", snapshot={
     "body": "Should I run the tests?\n\n1. Yes\n2. No", "question": "Should I run the tests?",
     "options": {"1": "Yes", "2": "No"}, "selected": 1, "tool": "claude", "reply_mode": "text", "fingerprint": "b" * 64})
 
-def test_the_engine_shapes_escapes_from_the_copys_capabilities_read_each_tick(tmp_path):
-    ctx = make_ctx(tmp_path)
-    engine = Engine(ctx, sources([MARKED]))
-    run(engine.tick())
-    assert get_item(ctx.db, "qna:2b3b5c56de32")["escapes"]["reply"]["via"] is None  # the slice-1 copy: no R6
-    set_capabilities(ctx, R6)
-    run(engine.tick())
-    assert get_item(ctx.db, "qna:2b3b5c56de32")["escapes"] == ROUTED
-
-@pytest.mark.parametrize("status", ["submitting", "publishing"])
-def test_a_held_card_keeps_its_escapes_while_its_row_is_submitting(tmp_path, status):
-    ctx = make_ctx(tmp_path)
-    set_capabilities(ctx, R6)
-    engine = Engine(ctx, sources([MARKED]))
-    run(engine.tick())
-    before = get_item(ctx.db, "qna:2b3b5c56de32")
-    assert before["escapes"] == ROUTED
-    for state in ("held", "sending", "awaiting_confirmation"):
-        put_item(ctx.db, {**get_item(ctx.db, "qna:2b3b5c56de32"), "state": state, "stream": None}, T0, ctx.tag_key)
-        engine.sources = sources([{**MARKED, "status": status, "reply": APP_REPLY}])
-        run(engine.tick())
-        assert get_item(ctx.db, "qna:2b3b5c56de32")["escapes"] == before["escapes"], state
-
 def test_a_closed_card_keeps_the_escapes_its_close_gave_it_while_its_row_stays_pending(tmp_path):
     ctx = make_ctx(tmp_path)
     set_capabilities(ctx, R6)
@@ -1671,6 +1648,7 @@ def test_a_missed_menu_detected_again_takes_its_shaped_escapes(tmp_path):
 # record names is a message of its session's chat, never a `page:` item.
 
 from agent_inbox.shape.pages import shape_page as shape_a_page
+from agent_inbox.executors import conductor
 from agent_inbox.executors.conductor import empty
 from agent_inbox.shape.chats import shape_session_chat
 from tests.helpers import open_ids, session_item
@@ -2042,6 +2020,7 @@ REPLY_PAGE = {"where": "local/dev-prose", "status": "waiting",
 def johns_answer_sent(fleet, transcript):
     """A send of the gateway's direct route to dev-prose, John's answer, `sent` and awaiting its reply, which every
     poll of its transcript gives as `transcript`."""
+    conductor._POLL_FAILED.clear()  # kept by the process, by a send's id that other tests use too
     fleet.ctx.run = fake_runner({"transcript": transcript}, [])
     baseline = {"identity": {"session": PROSE_SESSION, "tool": "claude"}, "state": {"cursor": 1}}
     with txn(fleet.ctx.db):

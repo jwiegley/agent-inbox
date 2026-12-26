@@ -1,13 +1,13 @@
 """The gateway's health (design §8.1, §12.9, §12.10, §16.1; contracts C0.5, C10.1, C11.8): its own notices, the checks
-that raise and clear them at each engine tick, C10.1's health snapshot, which sync, the event streams and the freshness line take (C10.2), and the measurements
-that `agent-inbox report` prints.
+that raise and clear them at each engine tick, C10.1's health snapshot, which sync, the event streams and the freshness
+line take (C10.2), and the measurements that `agent-inbox report` prints.
 
 A notice is an item, `pipe:<check>:<episode>` (C0.5), shaped by `shape.pages.shape_pipe`, whose ask is C11.8's line
 for its check (`vocab.NOTICE_ASKS`), and which leaves the stream through `lifecycle.close` as every item does.
 `Notices` keeps each check's episodes in the store's `checks` table, never in the process, so that every instance of it
 agrees and a restart keeps them. Most checks watch a condition: its notice is raised once when the condition arises, its
 ask kept up to date while it lasts, and it is cleared, `Running again`, once the condition has gone (§8.3); the next
-time it arises is the next episode. Two watch events, `not-applied` and `answer-unsigned`: each event is an episode
+time it arises is the next episode. One watches events, `not-applied`: each event is an episode
 of its own, which ends as it begins, so that a second event never rewrites the first one's notice (`Notices.once`).
 Every health notice is time-sensitive but `router-changed` and
 `pi-unread-<host>` (§8.1, C8.13; `shape_pipe`).
@@ -19,8 +19,8 @@ which send a health frame only when it differs from the last one but for its `at
 27), so it changes only when something it reports does: the scanner's silence is given in whole minutes, as the
 freshness line shows it.
 
-The scanner may miss a menu that stands in a pane (§4.3 row 19); how many it missed today is in the snapshot's `scanner`,
-and the report counts those of its days.
+The scanner may miss a menu that stands in a pane (§4.3 row 19); how many it missed today is in the snapshot's
+`scanner`, and the report counts those of its days.
 
 Nothing here serves a session's words but through `shape_pipe`, which sanitizes each ask, and the measurements report
 counts and times, never an item's text or a session's title (C1.6)."""
@@ -37,28 +37,24 @@ from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
 
 from agent_inbox import settings, stewardlines
-from agent_inbox.audit import CALLING
 from agent_inbox.clock import parse_ts, ts
 from agent_inbox.gitrepo import GitFailed, resolve_commit
 from agent_inbox.holds import restate_held
 from agent_inbox.ids import COMMIT, ITEM_ID
 from agent_inbox.lifecycle import UNLISTED_SQL, close, stream_of
-from agent_inbox.limits import PAUSE_CAUSE
 from agent_inbox.logrule import log_event
 from agent_inbox.model import CLOSED_STATES
 from agent_inbox.readers.catalog import HostState
 from agent_inbox.readers.pinative import DIALOG_UNREAD, UNREAD_AFTER_S
-from agent_inbox.readers.routerstore import winner_of
 from agent_inbox.readers.scanstate import StateView, host_of
 from agent_inbox.readers.stewards import StewardFiles
-from agent_inbox.receipts import HA_DEVICE
 from agent_inbox.routercopy import NO_COPY
 from agent_inbox.shape import escapes
 from agent_inbox.shape.pages import PI_UNREAD, shape_pipe
 from agent_inbox.shape.risk import percent
-from agent_inbox.sources import ROUTER_WINDOW_S, Snapshot
-from agent_inbox.store import DAY, IN_FLIGHT_STATES, get_item, meta_get, meta_set, put_item, txn
-from agent_inbox.vocab import FLEET_SOURCES, NOTICE_ASKS, NOTICE_ASKS_ONE, VIA_WORDS, line
+from agent_inbox.sources import Snapshot
+from agent_inbox.store import DAY, IN_FLIGHT_STATES, get_item, put_item, txn
+from agent_inbox.vocab import FLEET_SOURCES, NOTICE_ASKS, NOTICE_ASKS_ONE, line
 
 if TYPE_CHECKING:  # the context names this module's Health, so it is imported only for the annotations
     from agent_inbox.context import Context
@@ -72,19 +68,6 @@ PUSH_OFF = {"state": "off", "devices": 0}
 # Its `device` is null, Home Assistant's path naming none while it is off, and its `push` a copy of PUSH_OFF.
 NOTIFIER_OFF = {"state": "off", "since": None, "sent_today": 0, "limit": 500, "mode": "normal", "device": None,
                 "push": dict(PUSH_OFF)}
-CHECKED_KEY = "unsigned_checked"  # meta: the router rows' `app:` replies checked, as `[row, reply]` pairs
-_UNDONE_OPS = ("hold-cancel", "hold-drop")  # the records that end an answer's hold untaken (`_judged`)
-# The records of an answer kept for another try, or whose tries ended, with nothing sent (`redelivery`; C8.21)
-_KEPT_OPS = ("answer-wait", "answer-undelivered")
-# The records of an answer that the gateway applied (`_judged`): its hold's `hold-apply`, and its call of R1 begun,
-# `router-call` with the status `calling`, which only an applied hold's applier makes; and, of the call, its outcome's
-# record, `router-call` with R1's status and `replayed`.
-_APPLIED_OPS = ("hold-apply", "router-call")
-# The record that signs a reply of each of C8.1's paths, and the write's op in `answers` (`_judged`): an answer's
-# `answer` record for the three ways of answering a card, a Reply's `reply` for R6's `text`, and a held Chat's `chat`
-# for R6's and R8's `chat` (C8.8). A path is signed by its own op alone, so that an answer's id under a Reply's path,
-# or a Reply's under a held Chat's, signs nothing.
-_SIGNED_BY = {"screen": "answer", "swipe": "answer", "keyboard": "answer", "text": "reply", "chat": "chat"}
 _NOT_READ = "unreadable"  # C10.1's state of a source that no snapshot has read yet
 _GATEWAY_DIR = Path(__file__).resolve().parents[1]  # the gateway's code, whose commit the snapshot names
 # The environment variable by which an install that is no git checkout, a packaged gateway's, names the commit it was
@@ -161,7 +144,7 @@ class Notices:
         return written
 
     def once(self, check: str, now: float, **args: object) -> dict:
-        """The notice of one event of `check` (`not-applied`, `answer-unsigned`), as stored: a new
+        """The notice of one event of `check` (`not-applied`), as stored: a new
         episode, raised at `now`, which ends as it begins, so that the next event of the check is a notice of its own
         and never rewrites this one, which stays in the stream until John reads it, for a day at most unless it is a
         security notice (`currency.Currency._expired`; C1.8's rule 12). Refused as `open` refuses."""
@@ -242,23 +225,6 @@ def _in_range(db: sqlite3.Connection, query: str, prefix: str, *params: object) 
     """`query`'s rows for the items whose id has `prefix`, `qna:` say, its `{ids}` the id's range, which reads the
     primary key's index rather than every item."""
     return db.execute(query.format(ids=f"id >= '{prefix}' AND id < '{prefix[:-1]};'"), params).fetchall()
-
-
-def _qna_ids(db: sqlite3.Connection, since: float) -> dict[str, str]:
-    """The router rows the `qna:` items stand for, by row id: each card's own, its form's current step, and every step
-    that an event of the item since `since` showed as current, so that a form's middle tab, which the item names no
-    more, still counts as the form's (§4.3 row 12)."""
-    ids: dict[str, str] = {}
-    for row in _in_range(db, "SELECT id, json_extract(data, '$.native.router_id') AS step FROM items WHERE {ids}",
-                         "qna:"):
-        ids[row["id"].removeprefix("qna:")] = row["id"]
-        if row["step"]:
-            ids.setdefault(row["step"], row["id"])
-    for row in db.execute("SELECT DISTINCT target, json_extract(data, '$.native.router_id') AS step FROM events "
-                          "WHERE type = 'item' AND target >= 'qna:' AND target < 'qna;' AND at >= ?", (ts(since),)):
-        if row["step"]:
-            ids.setdefault(row["step"], row["target"])
-    return ids
 
 
 def _day_began(now: float, tz: str) -> float:
@@ -345,10 +311,9 @@ def _fleet_sources(fleet: FleetCollector | None, now: float) -> dict[str, str]:
 
 
 def _executors(db: sqlite3.Connection) -> dict:
-    """C10.1's `executors`, the writes each executor carries now: the router's, cards `sending`; the conductor route's, its sends still `sending`."""
-    (router,) = _in_range(db, "SELECT COUNT(*) FROM items WHERE {ids} AND state = 'sending'", "qna:")[0]
+    """C10.1's `executors`, the writes each executor carries now: the conductor route's, its sends still `sending`."""
     (conductor,) = db.execute("SELECT COUNT(*) FROM conductor_sends WHERE state = 'sending'").fetchone()
-    return {"router": router, "conductor": conductor}
+    return {"conductor": conductor}
 
 
 def _web(ctx: Context) -> dict:
@@ -367,19 +332,6 @@ def _proxy(ctx: Context) -> str:
 
 
 # The checks (§8.1).
-
-# What John answers at the terminal while a path is paused for want of an approved copy, by the path, in C10.1's
-# order: the `router-drift` notice's `{what}` (`_at_the_terminal`). His chat messages and his answers to a steward's
-# question go by the gateway's own way meanwhile (C8.17), so they are not named.
-_PAUSED_WHAT = {"router": "cards", "conductor": "declared polls", "discussion": "replies to a discussion"}
-
-
-def _at_the_terminal(paths: list[str]) -> str:
-    """The things answered at the terminal while `paths` are paused, as the notice's line lists them: `cards`,
-    `cards and declared polls`, `cards, declared polls and replies to a discussion`."""
-    named = [_PAUSED_WHAT[path] for path in _PAUSED_WHAT if path in paths] or [_PAUSED_WHAT["router"]]
-    return named[0] if len(named) == 1 else ", ".join(named[:-1]) + " and " + named[-1]
-
 
 class Health:
     """The gateway's health checks, its notices (`notices`) and C10.1's snapshot. `Context.attach_health` makes one the
@@ -413,7 +365,7 @@ class Health:
         for name, check in (("snapshot", self._read_for_snapshot), ("scanner-silent", self._scanner_silent),
                             ("host", self._unreachable_hosts), ("pi-unread", self._pi_unread),
                             ("router", self._router_copy), ("breaker", self._breaker),
-                            ("answer-unsigned", self._unsigned_answers), ("roster-unseen", self._unseen_devices)):
+                            ("roster-unseen", self._unseen_devices)):
             try:
                 check(snapshot, now)
             except Exception as error:
@@ -440,16 +392,15 @@ class Health:
         the Pi sessions whose own record cannot be read (`_unread_sessions`), from the reader's memory; each host's
         state, the catalog's as it stands, and its rows of the stream; the write switches; the router copy as its
         guard reports it (`CopyGuard.status`); the notifier as it reports itself (`Notifier.health`), off where the
-        context has none; the executors' writes in hand; Auto-approve as the store holds it (`settings.auto_approve`; C8.22), and its second
-        box (`settings.auto_approve_protected`; CC-222), each one read by the store's key, so that every page hears a
-        change of either by its next health frame; `session_flags`, true, that this gateway has the flag on a
-        session (CC-248); and, last, the web
-        mode's two, `web`, the bundle served and its origin (`_web`), and
-        `proxy`, whether every request came with its forwarded address (`_proxy`).
-        It is read for every sync and every round of each stream, so what it reads of the store is index-backed
-        or served from the engine's last tick: the hosts' rows, the missed menus and
-        the executors' writes, the messages' scan among them, as the last check read them (`_read_for_snapshot`), and
-        read here only before the first (the coordinator's ruling on Task 36, in 40c)."""
+        context has none; the executors' writes in hand; Auto-approve as the store holds it (`settings.auto_approve`;
+        C8.22), and its second box (`settings.auto_approve_protected`; CC-222), each one read by the store's key, so
+        that every page hears a change of either by its next health frame; `session_flags`, true, that this gateway has
+        the flag on a session (CC-248); and, last, the web mode's two, `web`, the bundle served and its origin (`_web`),
+        and `proxy`, whether every request came with its forwarded address (`_proxy`). It is read for every sync and
+        every round of each stream, so what it reads of the store is index-backed or served from the engine's last tick:
+        the hosts' rows, the missed menus and the executors' writes, the messages' scan among them, as the last check
+        read them (`_read_for_snapshot`), and read here only before the first (the coordinator's ruling on Task 36, in
+        40c)."""
         db, switches = self.ctx.db, self.ctx.switches
         catalog = self.ctx.catalog
         read = self._sources or {}
@@ -551,16 +502,12 @@ class Health:
             self.notices.open(check, now, host=host, time=ts(since))
 
     def _router_copy(self, snap: Snapshot, now: float) -> None:
-        """`router-drift` while the router copy's guard reports drift or a write path is paused for it, which holds
-        every path before the first approval, the paths named in C10.1's order; and `router-changed`, which is not
-        time-sensitive, while the director has committed changes to the copy's files since the approved commit, with
-        its `review-router` action (§12.1)."""
+        """`router-changed`, which is not time-sensitive, while the director has committed changes to the copy's files
+        since the approved commit, with its `review-router` action (§12.1). That the copy has drifted, or that none is
+        approved, is no notice since CC-271, no answer of John's going through it: the snapshot's `router_copy` says
+        so, and a `router-drift` notice from before is cleared."""
         status = dict(NO_COPY) if self.ctx.copy is None else self.ctx.copy.status()
-        paths = [entry["path"] for entry in self.ctx.switches.paused() if entry["cause"] == PAUSE_CAUSE]
-        if status["drift"] or paths:
-            self.notices.open("router-drift", now, what=_at_the_terminal(paths))
-        else:
-            self.notices.clear("router-drift", now)
+        self.notices.clear("router-drift", now)
         if status["commits_since"] > 0:
             self.notices.open("router-changed", now, notice_action="review-router", n=status["files_changed"],
                               m=status["commits_since"])
@@ -574,54 +521,6 @@ class Health:
             self.notices.open("breaker", now, cause=breaker["cause"])
         else:
             self.notices.clear("breaker", now)
-
-    def _unsigned_answers(self, snap: Snapshot, now: float) -> None:
-        """An `answer-unsigned` notice for each router row whose reply names the app (§12.9, SEC-8) and that no answer
-        of the app's accounts for: `app:<device>:<path>:<answer_id>` that no answer of that device and id signs for
-        that row (`_judged`); `app:ha:<via>:<answer_id>`, an answer from a notification, where the store holds no
-        answer of the pseudo device `ha` and that id to that row's question (C7.7; `_from_cards`); and an `app:`
-        reply of neither form. Each row is checked once for each reply, the rows the engine has read at this tick, and
-        the pairs checked are kept in `meta.unsigned_checked` (CHECKED_KEY), each with the notice it raised in one
-        transaction, so that a restart raises nothing twice (the coordinator's ruling on Task 36, in 40c); a pair is
-        forgotten once its row leaves the rows the engine reads, those created in the last 7 days
-        (`sources.ROUTER_WINDOW_S`) and those an open item names. A pair that nothing yet refuses, while its row has
-        keyed no option or its answer's call of R1 has no outcome recorded, is judged again at the next tick and not
-        kept (the residual round's ruling on F6's extras). A store that could not be read is checked at the next tick,
-        and a tick that finds nothing new writes nothing."""
-        if snap.router_rows is None:
-            return
-        db = self.ctx.db
-        rows = {(row.id, row.reply): row.choice for row in snap.router_rows
-                if row.reply and row.reply.startswith("app:")}
-        present = set(rows)
-        value = meta_get(db, CHECKED_KEY)
-        checked = set() if value is None else {(row_id, reply) for row_id, reply in json.loads(value)}
-        kept = checked & present
-        fresh = sorted(present - kept)
-        if not fresh and kept == checked:
-            return
-        with txn(db):
-            signed, unjudged = _judged(db, {key: rows[key] for key in fresh}, now)
-            for key in fresh:
-                if key in unjudged:
-                    continue
-                if key not in signed:
-                    self.notices.once("answer-unsigned", now, name=self._named(winner_of(key[1])))
-                kept.add(key)
-            if kept != checked:
-                meta_set(db, CHECKED_KEY, json.dumps(sorted([row_id, reply] for row_id, reply in kept),
-                                                     separators=(",", ":")))
-
-    def _named(self, who: dict) -> str:
-        """The device an unsigned answer was recorded in the name of: an app device by its name in the roster, else by
-        its id; a notification's by the iPhone or the Watch it names; and the app itself for a reply out of C8.2's
-        form."""
-        if who["by"] == "app":
-            row = self.ctx.db.execute("SELECT name FROM devices WHERE device_id = ?", (who["device_id"],)).fetchone()
-            return f"device {who['device_id']}" if row is None else row["name"]
-        if who["by"] == "ha":
-            return VIA_WORDS.get(who["via"], who["via"])
-        return "app"
 
     def _unseen_devices(self, snap: Snapshot, now: float) -> None:
         """`roster-unseen` while an active device has no `pair-confirm` record, the terminal's confirmation that every
@@ -642,126 +541,6 @@ class Health:
             self.notices.open("roster-unseen", now, name=", ".join(unseen))
         else:
             self.notices.clear("roster-unseen", now)
-
-
-def _judged(db: sqlite3.Connection, keys: dict[tuple[str, str], int | None],
-            now: float) -> tuple[set[tuple[str, str]], set[tuple[str, str]]]:
-    """Of `keys`, the router rows' `(row, reply)` pairs, each with the option the router keyed for its row
-    (`RouterRow.choice`, from `submissions`) or None, those whose `app:<device>:<path>:<answer_id>` reply an answer of
-    the app's signs, with those whose `app:ha:<via>:<answer_id>` reply is an answer from a notification that the
-    store holds (`_from_cards`, C7.7), and those that are judged again later; every other is unsigned.
-
-    An answer signs (the coordinator's ruling on Task 36, in 40c, and the residual round's on F6's extras): an `answer`
-    record of that device and id, or for a reply by the path `text` the Reply's `reply` record and by the path `chat`
-    the held Chat's `chat` record, each named by its `message_id` (`_SIGNED_BY`; C3.3, C8.8), so that the gateway's
-    own R6 and R8 writes are signed as its answers are, and a path is signed by no other op's record;
-    whose verdict is `accepted` and whose target is that row's item, `qna:<row>`, or the
-    form's item that showed the row as its current step over the router rows' window (`_qna_ids`), so that a reply
-    copied onto another row is signed by nothing; that the gateway applied after the first such record, a `hold-apply`
-    or `calling` record of the answer following it (`_APPLIED_OPS`), since R1 is called for an answer only once its
-    hold is applied, so that a reply seen while the answer is still held is one that no call of the gateway's wrote,
-    and is unsigned at once, no premature signature kept (the whole-branch review's F6); which the audit does not show
-    undone after that first record; whose calls of R1 none was a replay, `replayed` true on its outcome's record, since
-    the gateway calls R1 a second time only after a `publishing` refusal, which writes no reply, so that a replay is a
-    reply that another process wrote first in the answer's name; and whose own choice, the option its row of `answers`
-    carries, is the one that the router keyed for the row, which a reply that another process wrote with another
-    option is not; a Reply's or a held Chat's is the number of the row that the snapshot marked when the write was
-    accepted, compared wherever its row of `answers` holds one. The audit names an undone answer by the record that
-    ended its hold untaken, whose `device_id` and
-    `answer_id` are the answer's (`_UNDONE_OPS`): `hold-cancel`, John's Undo (C3.3), and `hold-drop`, the gateway's
-    Not sent, after which R1 was never called for it, an applied hold's included. Once undone an answer stays so, a
-    replay's record after the undo included, since a replay places no hold again.
-
-    An answer that was kept for another try with nothing sent (C8.21), an `answer-wait` or `answer-undelivered`
-    record of it with no call of R1 begun after it, signs nothing either: the gateway wrote no reply in its name.
-
-    A pair that none of these refuses is judged again later, and not signed yet, while its row has keyed no option, as
-    while R1 is at work, or once it failed before it keyed one, or while its answer's newest call of R1 has no outcome
-    recorded, or no call was made: what keys the row, and the call's `replayed`, may yet refuse it."""
-    whose = {key: winner_of(key[1]) for key in keys}
-    named = {key: who for key, who in whose.items() if who["by"] == "app"}
-    cards = {key: who["answer_id"] for key, who in whose.items() if who["by"] == "ha"}
-    if not named and not cards:
-        return set(), set()
-    steps = _qna_ids(db, now - ROUTER_WINDOW_S)
-    signed, unjudged = _from_cards(db, cards, steps), set()
-    answers = {key: (who["device_id"], who["answer_id"]) for key, who in named.items()}
-    if not answers:
-        return signed, unjudged
-    ids = json.dumps(sorted({answer_id for _, answer_id in answers.values()}))
-    accepted: dict[tuple[str, str, str], list[tuple[int, object]]] = {}  # by device, id and the record's op
-    for row in db.execute("SELECT seq, op, device_id, COALESCE(answer_id, message_id) AS answer_id, body FROM audit "
-                          "WHERE (op = 'answer' AND answer_id IN (SELECT value FROM json_each(?1))) OR "
-                          "(op IN ('reply', 'chat') AND message_id IN (SELECT value FROM json_each(?1))) ORDER BY seq",
-                          (ids,)):
-        body = json.loads(row["body"])
-        if body.get("verdict") == "accepted":
-            accepted.setdefault((row["device_id"], row["answer_id"], row["op"]), []).append(
-                (row["seq"], body.get("target")))
-    undone = {(row["device_id"], row["answer_id"]): row["seq"] for row in db.execute(
-        "SELECT device_id, answer_id, MAX(seq) AS seq FROM audit WHERE op IN (SELECT value FROM json_each(?)) "
-        "AND answer_id IN (SELECT value FROM json_each(?)) GROUP BY device_id, answer_id",
-        (json.dumps(_UNDONE_OPS), ids))}
-    # An answer that was kept for another try with nothing sent (C8.21): the seq of its newest such record. While no
-    # call of R1 was begun after it, no call of the gateway's wrote a reply in its name, as after a `hold-drop`.
-    kept = {(row["device_id"], row["answer_id"]): row["seq"] for row in db.execute(
-        "SELECT device_id, answer_id, MAX(seq) AS seq FROM audit WHERE op IN (SELECT value FROM json_each(?)) "
-        "AND answer_id IN (SELECT value FROM json_each(?)) GROUP BY device_id, answer_id",
-        (json.dumps(_KEPT_OPS), ids))}
-    called: dict[tuple[str, str], int] = {}  # the seq of the answer's newest call of R1 begun
-    applied: dict[tuple[str, str], int] = {}
-    replayed: set[tuple[str, str]] = set()
-    heard: dict[tuple[str, str], bool] = {}  # whether the answer's newest call of R1 has its outcome recorded
-    for row in db.execute("SELECT seq, op, device_id, answer_id, json_extract(body, '$.status') AS status, "
-                          "json_extract(body, '$.replayed') AS replayed FROM audit "
-                          "WHERE op IN (SELECT value FROM json_each(?)) "
-                          "AND answer_id IN (SELECT value FROM json_each(?)) ORDER BY seq",
-                          (json.dumps(_APPLIED_OPS), ids)):
-        answer = (row["device_id"], row["answer_id"])
-        if row["op"] == "hold-apply" or row["status"] == CALLING:
-            applied[answer] = max(row["seq"], applied.get(answer, 0))
-        if row["op"] == "router-call":
-            heard[answer] = row["status"] != CALLING
-            if row["status"] == CALLING:
-                called[answer] = row["seq"]
-            if row["replayed"] == 1:
-                replayed.add(answer)
-    chosen = {(row["device_id"], row["answer_id"], row["op"]): row["choice"] for row in db.execute(
-        "SELECT device_id, answer_id, op, json_extract(payload, '$.choice') AS choice FROM answers "
-        "WHERE op IN ('answer', 'reply', 'chat') AND answer_id IN (SELECT value FROM json_each(?))", (ids,))}
-    for key, answer in answers.items():
-        targets = {"qna:" + key[0], steps.get(key[0])}
-        op = _SIGNED_BY[named[key]["path"]]
-        records = [seq for seq, target in accepted.get((*answer, op), ()) if target in targets]
-        keyed, own = keys[key], chosen.get((*answer, op))
-        other_row = keyed is not None and own != str(keyed) and not (op != "answer" and own is None)
-        if (not records or not undone.get(answer, 0) < min(records) < applied.get(answer, 0)
-                or answer in replayed or other_row or kept.get(answer, 0) > called.get(answer, 0)):
-            continue
-        if keyed is None or not heard.get(answer, False):
-            unjudged.add(key)
-        else:
-            signed.add(key)
-    return signed, unjudged
-
-
-def _from_cards(db: sqlite3.Connection, cards: dict[tuple[str, str], str],
-                steps: dict[str, str]) -> set[tuple[str, str]]:
-    """Of `cards`, the router rows' `(row, reply)` pairs whose reply is `app:ha:<via>:<answer_id>`, each with that
-    `answer_id`, those that are the gateway's own (C7.7): the store holds the answer (`ha`, `<answer_id>`), op
-    `answer`, which the intake keeps for each tap of an answer button that it accepted and for nothing else
-    (`api.ha`), and that answer's target is the row's item, `qna:<row>`, or the form's item that showed the row as
-    its current step (`steps`, `_qna_ids`), as an app's answer is judged, so that a reply copied onto another row is
-    signed by nothing. An answer from a notification has no hold and no device's signature, so nothing of the audit
-    is read for it, and none waits to be judged again: the gateway makes the `answer_id` and binds it in `answers`
-    before it calls R1, which alone writes the reply."""
-    if not cards:
-        return set()
-    held = {row["answer_id"]: row["target"] for row in db.execute(
-        "SELECT answer_id, target FROM answers WHERE device_id = ? AND op = 'answer' "
-        "AND answer_id IN (SELECT value FROM json_each(?))", (HA_DEVICE, json.dumps(sorted(set(cards.values())))))}
-    return {key for key, answer_id in cards.items()
-            if answer_id in held and held[answer_id] in ("qna:" + key[0], steps.get(key[0]))}
 
 
 # The measurements (§16.1, "Measurement from the first day").
@@ -836,8 +615,8 @@ def measurements(db: sqlite3.Connection, now: float, days: int) -> dict:
     seconds from `since` to `reason.at`; `prose_waits`, the waits of the idle prose questions that began waiting in
     it and wait no more, with how many still wait (`_prose_waits`); `noise`, the Not a question reports made in it;
     `missed_menus`, the menus the scanner missed that began in it; `risk`, the items that began in it and ask something
-    (all but notices), with each level's count, the protected share and the rules that fired, the most frequent first; and
-    `steward_lines`, the decision-89 signal's counts of the stewards' lines first read in it (`stewardlines.report`,
+    (all but notices), with each level's count, the protected share and the rules that fired, the most frequent first;
+    and `steward_lines`, the decision-89 signal's counts of the stewards' lines first read in it (`stewardlines.report`,
     C8.11). Counts and times only: no item's text and no session's title."""
     start = now - days * DAY
     closed = db.execute("SELECT source, since, json_extract(data, '$.reason.at') AS left_at FROM items "

@@ -24,6 +24,7 @@ from agent_inbox.notify.webhook import NotAccepted
 from agent_inbox.pairing import phone, phone_id, phones, revoke_device
 from agent_inbox.store import get_item, meta_get, notification, open_store, txn
 from agent_inbox.vocab import PHONE_REVOKED
+from tests.helpers import cards_have_an_owner  # noqa: F401  (a fixture that tests here name)
 from tests.helpers import (CTX_NOW, HA_SECRET_SHA256, client_for, enrol_web, ha_ctx, ha_due, ha_step, poll,
                            push_ctx, pushes, run, until)
 from tests.test_ha_dispatch import YES_NO, launcher, press
@@ -183,6 +184,7 @@ def test_an_id_names_its_device_as_it_did_whatever_names_the_roster_holds(tmp_pa
 
 # Ruling 3: one resolution, read at each use by the notifier, the intake, health and the revocation.
 
+@pytest.mark.usefixtures("cards_have_an_owner")
 def test_the_intake_takes_a_tap_for_the_newest_device_of_the_name_and_refuses_ha_device_with_none(tmp_path):
     ctx, posts, older = named(tmp_path)
     launched = launcher(ctx)

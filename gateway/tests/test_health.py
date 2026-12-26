@@ -1,11 +1,10 @@
 # gateway/tests/test_health.py
 import json
 from agent_inbox.health import Notices, Health
-from agent_inbox.readers.routerstore import RouterRow
 from agent_inbox.store import get_item
 from agent_inbox.cli import main
 from tests.fakes import FakeSources
-from tests.helpers import REQUIRED_KEYS, run, make_ctx, router_row, open_ids, events
+from tests.helpers import REQUIRED_KEYS, run, make_ctx, open_ids, events
 
 T0 = 1794090010.0
 
@@ -21,14 +20,6 @@ def test_episodes_open_update_and_clear(tmp_path):
     assert n.open("scanner-silent", T0 + 600)["id"] == "pipe:scanner-silent:2"
     host = n.open("host-clio", T0, host="clio", n=11)
     assert (host["id"], host["ask"]) == ("pipe:host-clio:1", "clio unreachable 15 min with 11 open items")
-
-def test_unsigned_app_answer_raises_a_notice(tmp_path):
-    ctx = make_ctx(tmp_path)
-    ghost = router_row(id="eeeeeeeeeeee", status="recorded", reply="app:7c1e2b9a40d3:screen:0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10")
-    h = Health(ctx)
-    run(h.evaluate(FakeSources(now=T0, router_rows=[RouterRow(**ghost)], stewards={}).snapshot_now(), T0))
-    (item,) = [i for i in open_ids(ctx) if i.startswith("pipe:answer-unsigned:")]
-    assert get_item(ctx.db, item)["ask"].startswith("An answer was recorded in your")
 
 def test_snapshot_shape(tmp_path):
     ctx = make_ctx(tmp_path)
@@ -59,6 +50,7 @@ from types import SimpleNamespace
 import pytest
 
 from agent_inbox.api.app import build_app
+from agent_inbox import health as health_module
 from agent_inbox.audit import append_audit, audit_body
 from agent_inbox.bus import Bus
 from agent_inbox.clock import ts
@@ -70,7 +62,7 @@ from agent_inbox.model import blank_item, blank_message
 from agent_inbox.readers.catalog import HostState
 from agent_inbox.readers.scanstate import StateView, parse_pass
 from agent_inbox.routercopy import COPY_KEY, NO_COPY, CopyGuard
-from agent_inbox.store import meta_get, meta_set, prune, put_item, put_message, txn
+from agent_inbox.store import meta_set, prune, put_item, put_message, txn
 from tests.fakes import FIXTURES
 from tests.helpers import (BUNDLE_ID, WEB_ORIGIN, ApprovedCopy, contract_blocks, enrol,
                            fake_runner)
@@ -313,8 +305,7 @@ def test_a_host_whose_check_makes_no_c0_5_id_is_logged_and_has_no_notice(tmp_pat
         {"event": "health.host_unnamed", "host": {"len": 8, "sha256": hashlib.sha256(b"Clio.lan").hexdigest()}}]
 
 
-def test_router_drift_while_the_guard_reports_drift_or_a_path_is_paused_and_router_changed_while_commits_since(
-        tmp_path):
+def test_router_changed_stands_while_commits_since_the_approval_do_and_a_drift_raises_nothing(tmp_path):
     ctx = make_ctx(tmp_path)
     ctx.copy = Copy(commits_since=3, files_changed=2)
     h = Health(ctx)
@@ -322,42 +313,23 @@ def test_router_drift_while_the_guard_reports_drift_or_a_path_is_paused_and_rout
     assert notices(ctx) == {"pipe:router-changed:1": "Router changed: 2 files, 3 commits · Review"}
     changed = get_item(ctx.db, "pipe:router-changed:1")
     assert (changed["notice_action"], changed["time_sensitive"]) == ("review-router", {"value": False, "how": None})
-    for path in ("discussion", "router"):
-        ctx.switches.pause_path(path, "router_drift", T0)
+    ctx.switches.pause_path("router", "router_drift", T0)
+    ctx.copy.state.update(drift=True, commits_since=0, files_changed=0)
     check(h, T0 + 5)
-    # amended for the coordinator's ruling of 2026-12-02 (J99): the notice says what it is and what to do, where it
-    # read `Router store changed: answers paused on router, discussion until you approve the refresh`
-    assert notices(ctx)["pipe:router-drift:1"] == (
-        "The director's router copy on hera is not approved, so cards and replies to a discussion are answered at "
-        "the terminal. To approve it, at hera's terminal: agent-inbox approve-router")
-    ctx.switches.resume_path("router")
-    ctx.switches.resume_path("discussion")
-    ctx.copy.state.update(drift=True)  # a reading of drift whose pause the guard has not settled yet
-    check(h, T0 + 10)
-    assert notices(ctx)["pipe:router-drift:1"] == (
-        "The director's router copy on hera is not approved, so cards are answered at the terminal. "
-        "To approve it, at hera's terminal: agent-inbox approve-router")
-    ctx.copy.state.update(drift=False, commits_since=0, files_changed=0)
-    check(h, T0 + 15)
-    assert notices(ctx) == {}
-    assert [get_item(ctx.db, i)["state"] for i in ("pipe:router-changed:1", "pipe:router-drift:1")] == ["cleared"] * 2
+    assert notices(ctx) == {} and get_item(ctx.db, "pipe:router-changed:1")["state"] == "cleared"
 
 
-def test_before_the_first_approval_the_drift_notice_names_every_path_paused_though_drift_is_false(tmp_path):
+def test_a_copy_not_approved_carries_no_capability(tmp_path):
     ctx = make_ctx(tmp_path)
     with txn(ctx.db):
         ctx.db.execute("DELETE FROM meta WHERE key = ?", (COPY_KEY,))
     ctx.copy = CopyGuard(ctx.db, ctx.cfg, ctx.switches, run=fake_runner({}, []))
     assert ctx.copy.check_files(T0) is False
     assert (ctx.copy.status()["commit"], ctx.copy.status()["drift"]) == (None, False)
-    # Task 2 of the dialog plan: no copy carries no capability (C8.9, C10.1)
+    # Task 2 of the dialog plan (C8.9, C10.1)
     assert Health(ctx).snapshot(T0)["router_copy"]["capabilities"] == {"r1": False, "r2": False, "r6": False,
                                                                         "r8": False, "no_then_chat": False,
                                                                         "handover": False}
-    check(Health(ctx), T0)
-    assert notices(ctx) == {"pipe:router-drift:1": (
-        "The director's router copy on hera is not approved, so cards, declared polls and replies to a discussion "
-        "are answered at the terminal. To approve it, at hera's terminal: agent-inbox approve-router")}
 
 
 def test_the_breaker_notice_is_raised_at_the_trip_and_cleared_once_the_breaker_is_reset(tmp_path):
@@ -394,37 +366,6 @@ def test_a_trip_rolled_back_with_its_request_leaves_no_notice_and_one_that_canno
     assert ctx.switches.breaker()["tripped"] and open_ids(ctx) == []
     assert [{key: e[key] for key in ("event", "check", "error")} for e in events(caplog)] == [
         {"event": "health.notice_failed", "check": "breaker", "error": "operationalerror"}]
-
-
-def test_an_app_answer_that_the_audit_accepted_is_signed_and_every_other_app_row_raises_a_notice_once(tmp_path):
-    ctx = make_ctx(tmp_path)
-    device = enrol(ctx)  # the iPhone
-    accepted, refused = "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", UUID
-    # Amended for the coordinator's ruling on Task 36 (in 40c): an answer signs only the reply on its own row's item,
-    # so each record names the row its reply is on.
-    for answer_id, verdict, extra, row_id in ((accepted, "accepted", {"replayed": False}, "aaaaaaaaaaaa"),
-                                              (refused, "refused", {}, "bbbbbbbbbbbb")):
-        append_audit(ctx.db, audit_body("answer", T0, device_id=device, answer_id=answer_id,
-                                        target="qna:" + row_id, path="screen", verdict=verdict, **extra), T0)
-    # amended for F6 of the whole-branch review: the gateway applied the accepted answer's hold, as R1's call needs
-    append_audit(ctx.db, audit_body("hold-apply", T0, device_id=device, hold_id=UUID, hold_op="answer",
-                                    target="qna:aaaaaaaaaaaa", targets=None, answer_id=accepted), T0)
-    rows = [RouterRow(**router_row(id=row_id, status="recorded", reply=reply)) for row_id, reply in (
-        ("aaaaaaaaaaaa", f"app:{device}:screen:{accepted}"), ("bbbbbbbbbbbb", f"app:{device}:swipe:{refused}"),
-        ("cccccccccccc", f"app:ha:watch:{UUID}"), ("dddddddddddd", "app:not-c8-2"),
-        ("eeeeeeeeeeee", "1435990000000000000"), ("ffffffffffff", None))]
-    h = Health(ctx)
-    check(h, T0, router_rows=rows)
-    assert notices(ctx) == {
-        "pipe:answer-unsigned:1": "An answer was recorded in your iPhone's name that it did not send",
-        "pipe:answer-unsigned:2": "An answer was recorded in your Watch's name that it did not send",
-        "pipe:answer-unsigned:3": "An answer was recorded in your app's name that it did not send"}
-    check(h, T0 + 5, router_rows=rows)  # each row once
-    check(h, T0 + 10, router_rows=None)  # a store that could not be read
-    later = RouterRow(**router_row(id="999999999999", status="recorded", reply=f"app:7c1e2b9a40d3:screen:{UUID}"))
-    check(h, T0 + 15, router_rows=[*rows, later])
-    assert len(notices(ctx)) == 4 and notices(ctx)["pipe:answer-unsigned:4"] == (
-        "An answer was recorded in your device 7c1e2b9a40d3's name that it did not send")
 
 
 def test_an_active_device_with_no_pair_confirm_record_is_unseen_until_it_is_revoked(tmp_path):
@@ -493,15 +434,15 @@ def test_the_context_takes_its_snapshot_and_its_notices_from_attach_health(tmp_p
 def test_the_engine_runs_the_checks_at_each_tick_once_the_context_has_them(tmp_path, caplog, monkeypatch):
     caplog.set_level(logging.INFO, logger="agent_inbox")
     ctx = make_ctx(tmp_path)
-    ghost = router_row(id="eeeeeeeeeeee", status="recorded", reply=f"app:7c1e2b9a40d3:screen:{UUID}")
-    engine = Engine(ctx, FakeSources(now=T0, router_rows=[RouterRow(**ghost)], stewards={}))
+    ctx.copy = Copy(commits_since=1, files_changed=1)
+    engine = Engine(ctx, FakeSources(now=T0, router_rows=[], stewards={}))
     run(engine.tick())
     assert open_ids(ctx) == []
     h = Health(ctx)
     ctx.attach_health(h)
     ctx.bus = CountingBus()
     run(engine.tick())
-    assert open_ids(ctx) == ["pipe:answer-unsigned:1"] and ctx.bus.words >= 1
+    assert open_ids(ctx) == ["pipe:router-changed:1"] and ctx.bus.words >= 1
 
     async def broken(snap, now):
         raise RuntimeError("no")
@@ -540,7 +481,7 @@ def test_the_snapshot_emits_every_key_of_c10_1_with_null_where_nothing_is_known_
     assert Health(ctx).snapshot(T0)["router_copy"]["capabilities"] == {"r1": False, "r2": False, "r6": False,
                                                                         "r8": False, "no_then_chat": False,
                                                                         "handover": False}
-    assert snap["executors"] == {"router": 0, "conductor": 0}
+    assert snap["executors"] == {"conductor": 0}
     assert floats(snap) == []
     assert (snap["web"], snap["proxy"]) == ({"bundle": None, "origin": WEB_ORIGIN}, "ok")   # before the app is built
 
@@ -665,7 +606,6 @@ def test_the_snapshot_reports_the_switches_and_the_executors(tmp_path):
     ctx = make_ctx(tmp_path)
     make_kill_switch(ctx.cfg)
     ctx.switches.pause_path("conductor", "router_drift", T0)
-    stored(ctx, "qna:" + "a" * 12, state="sending")
     message = {**blank_message(CHAT, None, "john", ts(T0)), "text": "Go on.", "delivery": {"state": "sending"}}
     kept = put_message(ctx.db, message, T0, "turn:go-on", False)
     ctx.db.execute("INSERT INTO conductor_sends (send_id, session_id, chat_id, message_id, op, prompt, state) "
@@ -674,7 +614,7 @@ def test_the_snapshot_reports_the_switches_and_the_executors(tmp_path):
     assert got["writes"] == {"enabled": False, "kill_switch": True, "breaker": UNTRIPPED,
                              "paused": [{"path": "conductor", "cause": "router_drift", "since": ts(T0)}],
                              "maintenance": False, "maintenance_id": None}
-    assert got["executors"] == {"router": 1, "conductor": 1}
+    assert got["executors"] == {"conductor": 1}
 
 
 def test_health_reports_maintenance_marker(tmp_path):
@@ -784,71 +724,6 @@ def test_the_report_says_when_the_store_cannot_be_read_and_makes_none(tmp_path, 
     assert exit_.value.code == 2
 
 
-# Task 40c: the coordinator's rulings on Task 36. An `app:` reply is signed only by an answer accepted for its own
-# row's item and not undone since; and the replies checked are kept in `meta`, so that a restart raises nothing twice.
-
-from agent_inbox import health as health_module
-from agent_inbox.health import CHECKED_KEY
-
-COPIED, CANCELLED, DROPPED, STEP = ("0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e",
-                                    "2c3d4e5f-6a7b-4c8d-9e0f-1a2b3c4d5e6f", "3d4e5f6a-7b8c-4d9e-8f1a-2b3c4d5e6f7a")
-
-
-def answered(ctx, device, answer_id, target):
-    """The `answer` record of an answer the app's call accepted for `target`, as `api.writes._accept` writes it."""
-    append_audit(ctx.db, audit_body("answer", T0, device_id=device, answer_id=answer_id, target=target, path="screen",
-                                    verdict="accepted", replayed=False), T0)
-
-
-def hold_ended(ctx, op, device, answer_id, target, **fields):
-    """The record of the answer's hold ended untaken, `hold-cancel` or `hold-drop`, as `Holds._record` writes it."""
-    append_audit(ctx.db, audit_body(op, T0, device_id=device, hold_id=UUID, hold_op="answer", target=target,
-                                    targets=None, answer_id=answer_id, **fields), T0)
-
-
-def unsigned(ctx):
-    return sorted(item_id for item_id in notices(ctx) if item_id.startswith("pipe:answer-unsigned:"))
-
-
-def test_an_app_reply_is_signed_only_by_an_answer_accepted_for_its_rows_item_and_not_undone_since(tmp_path):
-    ctx = make_ctx(tmp_path)
-    device = enrol(ctx)
-    # Amended for F6 of the whole-branch review: each answer that signs was applied after its accepted record.
-    answered(ctx, device, COPIED, "qna:aaaaaaaaaaaa")
-    applied(ctx, device, COPIED, "qna:aaaaaaaaaaaa")
-    answered(ctx, device, CANCELLED, "qna:bbbbbbbbbbbb")
-    hold_ended(ctx, "hold-cancel", device, CANCELLED, "qna:bbbbbbbbbbbb", verdict="accepted", replayed=False)
-    answered(ctx, device, CANCELLED, "qna:bbbbbbbbbbbb")  # its replay after the undo signs nothing again
-    answered(ctx, device, DROPPED, "qna:cccccccccccc")
-    hold_ended(ctx, "hold-drop", device, DROPPED, "qna:cccccccccccc", code="restart")
-    form = stored(ctx, "qna:dddddddddddd", native={**blank_item("qna:x", "poll", "menu")["native"],
-                                                   "router_id": "dddddddddddd"})
-    put_item(ctx.db, {**form, "native": {**form["native"], "router_id": "eeeeeeeeeeee"}}, T0, ctx.tag_key)
-    answered(ctx, device, STEP, "qna:dddddddddddd")  # the form's answer, typed at its current step's row
-    applied(ctx, device, STEP, "qna:dddddddddddd", "router-call")
-    rows = [RouterRow(**router_row(id=row_id, status="recorded", reply=f"app:{device}:screen:{answer_id}"))
-            for row_id, answer_id in (("aaaaaaaaaaaa", COPIED), ("ffffffffffff", COPIED), ("bbbbbbbbbbbb", CANCELLED),
-                                      ("cccccccccccc", DROPPED), ("eeeeeeeeeeee", STEP))]
-    check(Health(ctx), T0, router_rows=rows)
-    # the reply copied onto another row, the one whose answer John undid, and the one the gateway dropped unsent
-    assert unsigned(ctx) == ["pipe:answer-unsigned:1", "pipe:answer-unsigned:2", "pipe:answer-unsigned:3"]
-    assert set(notices(ctx).values()) == {"An answer was recorded in your iPhone's name that it did not send"}
-
-
-def test_a_restart_raises_nothing_twice_for_a_reply_already_checked_and_the_pairs_kept_follow_the_rows(tmp_path):
-    ctx = make_ctx(tmp_path)
-    ghost = RouterRow(**router_row(id="eeeeeeeeeeee", status="recorded", reply=f"app:7c1e2b9a40d3:screen:{UUID}"))
-    other = RouterRow(**router_row(id="ffffffffffff", status="recorded", reply=f"app:7c1e2b9a40d3:swipe:{UUID}"))
-    check(Health(ctx), T0, router_rows=[ghost, other])
-    assert unsigned(ctx) == ["pipe:answer-unsigned:1", "pipe:answer-unsigned:2"]
-    check(Health(ctx), T0 + 5, router_rows=[ghost, other])  # a restart: the pairs checked are the store's
-    assert unsigned(ctx) == ["pipe:answer-unsigned:1", "pipe:answer-unsigned:2"]
-    check(Health(ctx), T0 + 10, router_rows=[ghost])  # a row that left the rows read is forgotten
-    assert json.loads(meta_get(ctx.db, CHECKED_KEY)) == [["eeeeeeeeeeee", ghost.reply]]
-    check(Health(ctx), T0 + 15, router_rows=None)  # a store that could not be read changes nothing
-    assert json.loads(meta_get(ctx.db, CHECKED_KEY)) == [["eeeeeeeeeeee", ghost.reply]]
-
-
 # Task 40c, the notices: a host's notice clears once its rows leave the stream; a host that makes no id is logged once
 # a process; a notice cleared under a pending Mark read is given back cleared by an Undo; and the steward Q-line pages
 # that the app holds as `stq:` items count in the day's `app_only` (§12.10).
@@ -895,26 +770,34 @@ def test_a_notice_cleared_under_a_pending_mark_read_is_cleared_and_an_undo_leave
     assert (get_item(ctx.db, item["id"])["state"], notices(ctx)) == ("cleared", {})
 
 
+def sending(ctx, n):
+    """A message of a chat whose send is in hand."""
+    message = {**blank_message(CHAT, None, "john", ts(T0 + n)), "text": "Go on.", "delivery": {"state": "sending"}}
+    kept = put_message(ctx.db, message, T0 + n, f"turn:go-on-{n}", False)
+    ctx.db.execute("INSERT INTO conductor_sends (send_id, session_id, chat_id, message_id, op, prompt, state) "
+                   "VALUES (?, '48d63b54-1793914207', ?, ?, 'message', 'x', 'sending')",
+                   (f"s{n}", CHAT, kept["message_id"]))
+
+
 # Task 40c, the snapshot's cost (the coordinator's ruling on Task 36): what the snapshot reads of the store at every
 # sync and every stream round reads an index, the audit's by its op, or is served from the engine's last tick: the
 # executors' writes and the hosts' rows of the stream.
-
 def test_the_snapshot_serves_the_executors_and_the_hosts_rows_from_the_last_tick(tmp_path):
     ctx = make_ctx(tmp_path, with_fixture_fleet=True)
     ctx.catalog.set_hosts({"clio": HostState(False, T0 - 60, None)})
     h = Health(ctx)
-    stored(ctx, "qna:" + "a" * 12, state="sending")
+    sending(ctx, 1)
     first = h.snapshot(T0)  # before any tick, read for itself
-    assert (first["executors"]["router"], first["hosts"][0]["open_items"]) == (1, 0)
+    assert (first["executors"], first["hosts"][0]["open_items"]) == ({"conductor": 1}, 0)
     check(h, T0)
-    stored(ctx, "qna:" + "b" * 12, state="sending")
+    sending(ctx, 2)
     stored(ctx, "qna:" + "c" * 12, host="clio")
     between = h.snapshot(T0 + 1)
-    assert between["executors"] == {"router": 1, "conductor": 0}  # the last tick's
+    assert between["executors"] == {"conductor": 1}  # the last tick's
     assert between["hosts"][0]["open_items"] == 0
     check(h, T0 + 5)
     after = h.snapshot(T0 + 5)
-    assert after["executors"] == {"router": 2, "conductor": 0}
+    assert after["executors"] == {"conductor": 2}
     assert after["hosts"][0]["open_items"] == 1
 
 
@@ -932,136 +815,6 @@ def test_the_reports_days_are_one_to_3650_and_any_other_is_a_usage_error(tmp_pat
         assert exit_.value.code == 2 and "Traceback" not in err
         assert [line for line in err.splitlines() if "error:" in line] == [
             f"agent-inbox report: error: argument --days: must be 1 to 3650, not {days}"]
-
-
-# F6 of the whole-branch review (standing.md's F7 at health.py:720; the coordinator's ruling, with the verifier's
-# amended fix): an `app:` reply is signed only when, after the first accepted `answer` record of its device and id, the
-# gateway applied that answer, a `hold-apply` or `calling` record of it following, and no `hold-cancel` or `hold-drop`
-# came after that record. No call of R1 comes before the apply, so a reply seen while its answer is still held is one
-# that no call of the gateway's wrote: it is unsigned at once, and no premature signature is kept.
-
-def applied(ctx, device, answer_id, target, op="hold-apply"):
-    """The record of the answer's hold applied, `hold-apply` as `Holds._record` writes it, or its call of R1 begun,
-    `router-call` with the status `calling` as the router executor writes it."""
-    fields = ({"hold_id": UUID, "hold_op": "answer", "targets": None} if op == "hold-apply"
-              else {"question_id": target.removeprefix("qna:"), "status": "calling", "reason": None})
-    append_audit(ctx.db, audit_body(op, T0, device_id=device, answer_id=answer_id, target=target, **fields), T0)
-
-
-def test_a_forged_reply_naming_an_answer_still_held_is_unsigned_at_once_and_its_undo_raises_no_second(tmp_path):
-    ctx = make_ctx(tmp_path)
-    device = enrol(ctx)
-    answered(ctx, device, COPIED, "qna:aaaaaaaaaaaa")  # John's answer, its hold still pending: nothing applied yet
-    rows = [RouterRow(**router_row(id="aaaaaaaaaaaa", status="recorded", reply=f"app:{device}:screen:{COPIED}"))]
-    h = Health(ctx)
-    check(h, T0, router_rows=rows)
-    assert unsigned(ctx) == ["pipe:answer-unsigned:1"]
-    hold_ended(ctx, "hold-cancel", device, COPIED, "qna:aaaaaaaaaaaa", verdict="accepted", replayed=False)  # his Undo
-    check(h, T0 + 5, router_rows=rows)
-    assert unsigned(ctx) == ["pipe:answer-unsigned:1"]  # one notice of the one forgery
-
-
-@pytest.mark.parametrize("op", ["hold-apply", "router-call"])
-def test_an_answer_the_gateway_applied_signs_its_reply_and_one_applied_then_dropped_signs_none(tmp_path, op):
-    ctx = make_ctx(tmp_path)
-    device = enrol(ctx)
-    answered(ctx, device, COPIED, "qna:aaaaaaaaaaaa")
-    applied(ctx, device, COPIED, "qna:aaaaaaaaaaaa", op)  # the apply, or the call of R1 that follows it
-    answered(ctx, device, DROPPED, "qna:bbbbbbbbbbbb")
-    applied(ctx, device, DROPPED, "qna:bbbbbbbbbbbb")
-    hold_ended(ctx, "hold-drop", device, DROPPED, "qna:bbbbbbbbbbbb", code="not_sent")  # its applier sent nothing
-    rows = [RouterRow(**router_row(id=row_id, status="recorded", reply=f"app:{device}:screen:{answer_id}"))
-            for row_id, answer_id in (("aaaaaaaaaaaa", COPIED), ("bbbbbbbbbbbb", DROPPED))]
-    check(Health(ctx), T0, router_rows=rows)
-    assert unsigned(ctx) == ["pipe:answer-unsigned:1"]  # the dropped one's alone
-
-
-# F6's extras (the residual round's ruling on the final fix wave's re-review of slice B, with standing F7's verifier):
-# a reply is signed only when the option that the router keyed for its row is the answer's own choice, and never by an
-# answer whose call of R1 was a replay, since the gateway calls R1 a second time only after a `publishing` refusal,
-# which writes no reply; and a pair is judged again later, not kept, while its row has keyed no option yet or its
-# answer's newest call of R1 has no outcome recorded.
-
-def given(ctx, device, answer_id, target, choice="1"):
-    """The answer's row of `answers`, the option it chose in its payload, as `api.writes._accept` writes it."""
-    ctx.db.execute("INSERT INTO answers (device_id, answer_id, op, target, binding_sha256, hold_id, state, receipt, "
-                   "payload, signature, created_at) VALUES (?, ?, 'answer', ?, ?, NULL, 'held', '{}', ?, NULL, ?)",
-                   (device, answer_id, target, "0" * 64, json.dumps({"choice": choice}), T0))
-
-
-def heard(ctx, device, answer_id, target, *, replayed=False, status="recorded"):
-    """The outcome's record of the answer's call of R1, as the router executor writes it once R1 has answered."""
-    append_audit(ctx.db, audit_body("router-call", T0, device_id=device, answer_id=answer_id, target=target,
-                                    question_id=target.removeprefix("qna:"), status=status, reason=None,
-                                    replayed=replayed), T0)
-
-
-def applied_and_called(ctx, device, answer_id, target, choice="1", **outcome):
-    """An answer accepted, its hold applied and R1 called for it, as a legitimate answer leaves the audit; with
-    `outcome`, R1's reply heard (`heard`), else the call still at work."""
-    answered(ctx, device, answer_id, target)
-    given(ctx, device, answer_id, target, choice)
-    applied(ctx, device, answer_id, target)
-    applied(ctx, device, answer_id, target, "router-call")
-    if outcome:
-        heard(ctx, device, answer_id, target, **outcome)
-
-
-def recorded_row(device, answer_id, choice, row_id="aaaaaaaaaaaa"):
-    """The router's row `row_id` recorded under the app's reply of `device`'s answer, `choice` the option it keyed."""
-    return RouterRow(**router_row(id=row_id, status="recorded", reply=f"app:{device}:screen:{answer_id}",
-                                  choice=choice))
-
-
-def kept_pairs(ctx):
-    value = meta_get(ctx.db, CHECKED_KEY)
-    return [] if value is None else json.loads(value)
-
-
-@pytest.mark.parametrize("keyed,replayed,raised", [(1, False, False), (2, False, True), (1, True, True),
-                                                   (2, True, True)])
-def test_a_reply_is_signed_only_by_its_answers_own_choice_and_never_by_a_replay(tmp_path, keyed, replayed, raised):
-    ctx = make_ctx(tmp_path)
-    device = enrol(ctx)
-    applied_and_called(ctx, device, COPIED, "qna:aaaaaaaaaaaa", choice="1", replayed=replayed)
-    row = recorded_row(device, COPIED, keyed)
-    check(Health(ctx), T0, router_rows=[row])
-    assert unsigned(ctx) == (["pipe:answer-unsigned:1"] if raised else [])
-    assert kept_pairs(ctx) == [[row.id, row.reply]]  # judged once and for all, signed or not
-
-
-def test_a_pair_is_judged_again_while_its_row_keyed_no_option_or_its_call_has_no_outcome(tmp_path):
-    ctx = make_ctx(tmp_path)
-    device = enrol(ctx)
-    applied_and_called(ctx, device, COPIED, "qna:aaaaaaaaaaaa", choice="1")  # R1 at work, the row claimed
-    h = Health(ctx)
-    check(h, T0, router_rows=[recorded_row(device, COPIED, None)])  # no option keyed yet
-    check(h, T0 + 5, router_rows=[recorded_row(device, COPIED, 1)])  # the option keyed, the call still at work
-    assert (unsigned(ctx), kept_pairs(ctx)) == ([], [])
-    heard(ctx, device, COPIED, "qna:aaaaaaaaaaaa", replayed=True)  # R1 replayed it: another process wrote it first
-    check(h, T0 + 10, router_rows=[recorded_row(device, COPIED, 1)])
-    assert unsigned(ctx) == ["pipe:answer-unsigned:1"]
-    assert kept_pairs(ctx) == [["aaaaaaaaaaaa", f"app:{device}:screen:{COPIED}"]]
-
-
-def test_a_reply_whose_keyed_option_is_not_the_answers_is_unsigned_while_its_call_is_still_at_work(tmp_path):
-    ctx = make_ctx(tmp_path)
-    device = enrol(ctx)
-    applied_and_called(ctx, device, COPIED, "qna:aaaaaaaaaaaa", choice="1")
-    check(Health(ctx), T0, router_rows=[recorded_row(device, COPIED, 2)])  # a forger's 2 in John's name
-    assert unsigned(ctx) == ["pipe:answer-unsigned:1"] and len(kept_pairs(ctx)) == 1
-
-
-def test_a_reply_keyed_by_r1_for_an_answer_that_left_no_option_and_no_outcome_is_never_raised(tmp_path):
-    # R1 claimed the row and failed before it keyed an option, `unconfirmed`: no submission, so the row keys none, and
-    # the pair is judged at each check and never raised, nor kept.
-    ctx = make_ctx(tmp_path)
-    device = enrol(ctx)
-    applied_and_called(ctx, device, COPIED, "qna:aaaaaaaaaaaa", choice="1", status="unconfirmed")
-    h = Health(ctx)
-    for at in (T0, T0 + 5, T0 + 10):
-        check(h, at, router_rows=[recorded_row(device, COPIED, None)])
-    assert (unsigned(ctx), kept_pairs(ctx)) == ([], [])
 
 
 # The notifier's own health (C10.1's `notifier`; the notifier plan's Task 7).
@@ -1085,9 +838,3 @@ def test_the_snapshots_notifier_is_the_notifiers_own(tmp_path):
     plain.attach_health(Health(plain))
     assert plain.health()["notifier"] == {"state": "off", "since": None, "sent_today": 0, "limit": 500,
                                           "mode": "normal", "device": None, "push": {"state": "off", "devices": 0}}
-
-
-# Phase 2D, Task 1: a held page's receipt (C8.10).
-
-# Phase 2D, Task 8: the page that a declared question's `ask:` item took (C8.12, "One wait, one row"; C10.1).
-

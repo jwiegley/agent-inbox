@@ -88,8 +88,7 @@ def test_kill_switch_paths_and_targets(tmp_path, store):
     assert refused(s.check_writes, T0) == "writes_disabled"
     assert main(["--env", "dev", "--state-dir", str(tmp_path), "enable"]) == 0
     s.pause_path("router", "router_drift", T0)
-    assert refused(s.check_writes, T0, "router") == "router_drift"
-    s.check_writes(T0, "conductor")
+    s.check_writes(T0)  # a paused path refuses no write (CC-271)
     for t in (T0, T0 + 60, T0 + 120):
         s.note_refusal("48d63b54-1793914207", t)
     assert s.target_paused("48d63b54-1793914207", T0 + 121)
@@ -601,16 +600,14 @@ def test_a_gateway_started_after_a_reset_follows_none(tmp_path, store):
 
 def test_the_switches_refuse_in_their_order(tmp_path, store):
     s, cfg = make(tmp_path, store)
-    s.check_writes(T0, "router")
-    s.pause_path("router", "router_drift", T0)
+    s.check_writes(T0)
     trip_by_digest(s)
     cfg.kill_switch_path.write_text("")
-    assert refused(s.check_writes, T0 + 3, "router") == "writes_disabled"
+    assert refused(s.check_writes, T0 + 3) == "writes_disabled"
     cfg.kill_switch_path.unlink()
-    assert refused(s.check_writes, T0 + 3, "router") == "breaker_tripped"
+    assert refused(s.check_writes, T0 + 3) == "breaker_tripped"
     s.reset_breaker(T0 + 3, by=BY)
-    assert refused(s.check_writes, T0 + 3, "router") == "router_drift"
-    s.check_writes(T0 + 3)  # a write on none of the paths is not held by a paused one
+    s.check_writes(T0 + 3)
 
 
 def test_each_refusal_takes_its_line(tmp_path, store):
@@ -627,8 +624,6 @@ def test_each_refusal_takes_its_line(tmp_path, store):
     for _ in range(30):
         s.take_typed("7c1e2b9a40d3", False, T0)
     line_of(s.take_typed, "7c1e2b9a40d3", False, T0)
-    s.pause_path("discussion", "router_drift", T0)
-    line_of(s.check_writes, T0, "discussion")
     trip_by_digest(s)
     line_of(s.check_writes, T0 + 3)
     cfg.kill_switch_path.write_text("")
@@ -636,7 +631,6 @@ def test_each_refusal_takes_its_line(tmp_path, store):
     assert lines == [
         (409, "breaker_not_tripped", "The breaker is not tripped.", {}),
         (429, "device_rate", "Too many answers in a minute: wait a moment.", {}),
-        (503, "router_drift", "This cannot be sent from the inbox: the director's router is not approved on hera. Use the session's terminal.", {"path": "discussion"}),
         (503, "breaker_tripped", "Answers paused: too many in a short time. Reset it at hera's terminal: agent-inbox "
                                  "breaker reset.", {}),
         (503, "writes_disabled", "Answers are switched off on hera. Switch them on at hera's terminal: agent-inbox enable.", {})]
@@ -656,15 +650,13 @@ def test_paused_paths_take_c10_1s_shape_and_order_and_hold_across_a_restart(tmp_
         assert Switches(db, cfg).paused() == s.paused()
     s.resume_path("router"); s.resume_path("discussion")  # one not paused stays as it is
     assert s.paused() == [{"path": "conductor", "cause": "router_drift", "since": ts(T0)}]
-    s.check_writes(T0 + 3, "router")
-    assert refused(s.check_writes, T0 + 3, "conductor") == "router_drift"
+    s.check_writes(T0 + 3)
 
 
 @pytest.mark.parametrize("call", [
     lambda s: s.pause_path("routers", "router_drift", T0),
     lambda s: s.pause_path("router", "drift", T0),
     lambda s: s.resume_path("Router"),
-    lambda s: s.check_writes(T0, "chat"),
 ])
 def test_a_path_or_a_cause_c10_1_does_not_name_is_a_value_error(tmp_path, store, call):
     s, _ = make(tmp_path, store)

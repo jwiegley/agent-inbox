@@ -22,11 +22,9 @@ from agent_inbox.clock import ts
 from agent_inbox.config import Config
 from agent_inbox.context import Context
 from agent_inbox.devfleet import fleet, panes, talkback
-from agent_inbox.devfleet.panes import ALWAYS_ALLOW_TRIPWIRE, IDLE, MENU_CLARIFY_REPLY
+from agent_inbox.devfleet.panes import IDLE
 from agent_inbox.devfleet.talkback import scripted_reply
-from agent_inbox.executors.router import body_typed_of_row
-from agent_inbox.launch import data_dir, development_env
-from agent_inbox.readers.routerstore import read_row
+from agent_inbox.launch import development_env
 from agent_inbox.routercopy import current
 from agent_inbox.server import build_context
 from agent_inbox.shape.pages import MISSED_MENU_AFTER_S
@@ -52,15 +50,11 @@ class Dialog:
 
 
 @contextmanager
-def dialog(tmp_path: Path, needs: str | None = None, *, form: str | None = None, again: bool = False,
-           menu: str | None = None):
+def dialog(tmp_path: Path, needs: str | None = None, *, menu: str | None = None):
     """The fixture fleet up on the director's commit (`dialog_config`), skipped while its capabilities lack `needs`,
-    scanned once, and the development gateway's context over it; with `form`, dev-permission's dialog answered Yes at
-    its pane first and opened again in that form (`fleet.rearm_menu`), so that the one scan registers that dialog
-    alone; with `again`, dev-menu's menu answered at its pane first (its first option) and opened again, as `dev-fleet
-    menu` opens it for a second look; with `menu`, dev-menu's menu answered at its pane first (its first option) and
-    opened again in that form of it (`fleet.rearm_menu`; `dev-fleet menu dev-menu --form`), before the one scan, as
-    `again` does for the menu's own form. One pass is enough for a permission dialog's card: the stand-in's
+    scanned once, and the development gateway's context over it; with `menu`, dev-menu's menu answered at its pane
+    first (its first option) and opened again in that form of it (`fleet.rearm_menu`; `dev-fleet menu dev-menu
+    --form`), before the one scan. One pass is enough for a permission dialog's card: the stand-in's
     pass completes after the row it
     registered, as the scanner's does (C8.7's dev-scan; §4.3 rows 6 to 8). After a test that passed, the fleet's
     stores hold nothing bound for Discord (`nothing_posted`); the fleet is brought down after the test, pass, fail or
@@ -70,14 +64,6 @@ def dialog(tmp_path: Path, needs: str | None = None, *, form: str | None = None,
     try:
         if needs is not None and not getattr(caps, needs):
             pytest.skip(f"the approved router copy lacks {needs} (C8.9)")
-        if form is not None:
-            pane_keys(cfg, "dev-permission", "Enter")
-            until_sync(lambda: talkback.read_live(cfg.state_dir, PERMISSION_ID).get("substate") == IDLE)
-            fleet.rearm_menu(cfg, "dev-permission", form=form)
-        if again:
-            pane_keys(cfg, "dev-menu", "Enter")
-            until_sync(lambda: talkback.read_live(cfg.state_dir, MENU_ID).get("substate") == IDLE)
-            fleet.rearm_menu(cfg, "dev-menu")
         if menu is not None:
             pane_keys(cfg, "dev-menu", "Enter")
             until_sync(lambda: talkback.read_live(cfg.state_dir, MENU_ID).get("substate") == IDLE)
@@ -238,16 +224,12 @@ def spaceless(text: str) -> str:
     return text.replace(" ", "")
 
 
-async def answer_menu(c, d: Dialog, device: str, choice: str = "1") -> None:
-    """The menu's card answered by `choice` through R1, its receipt `recorded`, and the menu's answer written by its
-    pane, which leaves the session idle at its prompt (`panes`)."""
-    item_id = f"qna:{d.rows['dev-menu']}"
-    answer_id = new_id()
-    await post(c, d, device, f"/v1/items/{item_id}/answer",
-               answer_body(d.ctx, get_item(d.ctx.db, item_id), choice, answer_id))
-    receipt = await settled(d.ctx, device, answer_id)
-    assert receipt["state"] == "recorded", receipt
+async def answer_menu(d: Dialog) -> None:
+    """The menu answered in its pane, its first option, which leaves the session idle at its prompt (`panes`), and its
+    card closed by the engine's ticks: no tap answers a card (CC-271)."""
+    pane_keys(d.cfg, "dev-menu", "Enter")
     await until(lambda: talkback.read_live(d.cfg.state_dir, MENU_ID).get("substate") == IDLE, timeout=10)
+    await ticked(d.ctx, lambda: get_item(d.ctx.db, f"qna:{d.rows['dev-menu']}")["state"] != "open")
 
 
 def test_chat_with_a_session_john_opened(tmp_path):  # the direct route, no R6 needed
@@ -309,7 +291,7 @@ def test_send_again_after_a_menu_refused_the_message(tmp_path):
                 assert (refused["state"], john["delivery"]["state"], john["delivery"]["line"],
                         john["delivery"]["resend"]) == (
                     "held_unsent", "held_unsent", "Not sent: a menu or a draft is open in the session", True)
-                await answer_menu(c, d, device, "1")
+                await answer_menu(d)
                 await d.ctx.catalog.refresh_local()
                 await post(c, d, device, f"/v1/chats/{chat_id}/messages/{first}/resend",
                            {"resend_id": again, "hold_ms": 0})
@@ -364,7 +346,7 @@ def test_no_missed_menu_until_three_minutes_after_the_menu_s_card_was_last_open(
     # session's entering its menu. The session's substate is held at `interactive-menu` across the answer, as a real
     # session's can lag one, so that only the timer keeps the `menu:` item away, and then lets it through.
     with dialog(tmp_path) as d:
-        device = begin(d)  # the first tick: dev-menu in its menu, its card open
+        begin(d)  # the first tick: dev-menu in its menu, its card open
         wall = d.ctx.clock
 
         def menus() -> list[str]:
@@ -375,12 +357,11 @@ def test_no_missed_menu_until_three_minutes_after_the_menu_s_card_was_last_open(
             await one_tick(d.ctx)  # the card still open: the last tick that sees it asking
             assert menus() == []
             d.ctx.clock = wall
-            async with client_for(build_app(d.ctx)) as c:
-                await answer_menu(c, d, device, "1")
+            await answer_menu(d)
             talkback.write_live(d.cfg.state_dir, MENU_ID, substate="interactive-menu")
             d.ctx.clock = Ahead(MISSED_MENU_AFTER_S + 20.0)
             await one_tick(d.ctx)  # no card now, and the session still reads in its menu
-            assert get_item(d.ctx.db, f"qna:{d.rows['dev-menu']}")["state"] == "answered" and menus() == []
+            assert get_item(d.ctx.db, f"qna:{d.rows['dev-menu']}")["state"] == "resolved_elsewhere" and menus() == []
             d.ctx.clock = Ahead(MISSED_MENU_AFTER_S + 20.0 + 120.0)
             await one_tick(d.ctx)
             assert menus() == []  # two minutes after the card was last seen: not yet
@@ -390,27 +371,6 @@ def test_no_missed_menu_until_three_minutes_after_the_menu_s_card_was_last_open(
         run(go())
         assert menus() == [f"menu:{MENU_ID}"]  # three minutes after it: a menu the scanner missed
         assert get_item(d.ctx.db, f"menu:{MENU_ID}")["asker"]["session_id"] == MENU_ID
-
-
-@pytest.mark.needs_r6r8
-def test_reply_on_the_menu_types_into_its_field(tmp_path):
-    with dialog(tmp_path, "r6") as d:
-        device = begin(d)
-        menu_item = f"qna:{d.rows['dev-menu']}"
-        message_id = new_id()
-
-        async def go():
-            async with client_for(build_app(d.ctx)) as c:
-                item = get_item(d.ctx.db, menu_item)
-                await post(c, d, device, f"/v1/items/{menu_item}/reply",
-                           {"message_id": message_id, "text": "Rename the columns only.",
-                            "display_digest": item["display_digest"], "hold_ms": 0})
-                receipt = await settled(d.ctx, device, message_id)
-                assert receipt["state"] == "recorded", receipt
-
-        run(go())
-        assert get_item(d.ctx.db, menu_item)["reason"]["text"] == "Answered (text)"
-        assert '="Rename the columns only."' in transcript_text(d.cfg, "dev-menu")
 
 
 LONG_REPLY = ("Rename the columns only, and keep every lane's own name as it stands in the fixture store: the "
@@ -431,154 +391,6 @@ def test_the_copy_reads_a_draft_of_any_length_in_the_menu_s_field_as_the_pane_dr
             assert spaceless(read["draft"]) == spaceless(body), length
         empty = copy_read(d.cfg, panes.MENU, panes.MENU_QUESTION, panes.drawn(panes.MENU, 3, ""))
         assert (empty["same"], empty["draft"]) == (True, "")  # as C-u leaves it: the placeholder again
-
-
-@pytest.mark.needs_r6r8
-def test_a_long_reply_wraps_in_the_menu_s_field_and_is_entered(tmp_path):
-    assert 280 < len(LONG_REPLY) < 320  # well past the pane's 120 columns
-    with dialog(tmp_path, "r6") as d:
-        device = begin(d)
-        menu_item = f"qna:{d.rows['dev-menu']}"
-        message_id = new_id()
-
-        async def go():
-            async with client_for(build_app(d.ctx)) as c:
-                item = get_item(d.ctx.db, menu_item)
-                await post(c, d, device, f"/v1/items/{menu_item}/reply",
-                           {"message_id": message_id, "text": LONG_REPLY, "display_digest": item["display_digest"],
-                            "hold_ms": 0})
-                receipt = await settled(d.ctx, device, message_id)
-                assert receipt["state"] == "recorded", receipt
-                await until(lambda: talkback.read_live(d.cfg.state_dir, MENU_ID).get("substate") == IDLE, timeout=10)
-
-        run(go())
-        assert get_item(d.ctx.db, menu_item)["state"] == "answered"
-        assert tool_results(d.cfg, "dev-menu") == [
-            f'User has answered your questions: "{panes.MENU_QUESTION}"="{LONG_REPLY}". You can now continue with the '
-            "user's answers in mind."]
-
-
-@pytest.mark.needs_r6r8
-def test_a_reply_whose_draft_does_not_verify_is_cleared_and_the_card_can_still_be_answered(tmp_path):
-    # C8.8's `draft_mismatch`: the pane draws what is typed altered (`panes.MANGLE_DRAFTS`), so the router's check of
-    # its draft fails; it clears the field with C-u, presses no Enter, and puts its row back to pending. The reply is
-    # kept as John's and never typed again unseen (C8.21; J90): its tries end at once, the item `undelivered` and out
-    # of the stream, with one notice, whose `reanswer` opens the question again by his own act.
-    with dialog(tmp_path, "r6") as d:
-        device = begin(d)
-        row_id = d.rows["dev-menu"]
-        menu_item = f"qna:{row_id}"
-        first, again = new_id(), new_id()
-        switch = d.cfg.state_dir / "fleet" / panes.MANGLE_DRAFTS
-        store = data_dir(d.cfg) / "discord-qna.sqlite3"
-
-        async def reply(c, message_id: str) -> dict:
-            item = get_item(d.ctx.db, menu_item)
-            await post(c, d, device, f"/v1/items/{menu_item}/reply",
-                       {"message_id": message_id, "text": "Rename the columns only.",
-                        "display_digest": item["display_digest"], "hold_ms": 0})
-            return await settled(d.ctx, device, message_id)
-
-        async def go():
-            async with client_for(build_app(d.ctx)) as c:
-                switch.touch()
-                kept = await reply(c, first)
-                assert (kept["state"], kept["code"], kept["text"]) == (
-                    "undelivered", "draft_mismatch",
-                    "Not delivered: the typed text did not match; nothing was entered")
-                row = read_row(store, row_id)
-                assert (row.status, row.reply, row.result) == ("pending", None, None)
-                item = get_item(d.ctx.db, menu_item)
-                assert (item["state"], item["stream"], item["reason"]["code"]) == (
-                    "undelivered", None, "not_delivered")
-                assert tool_results(d.cfg, "dev-menu") == []  # nothing was entered
-                assert "3. Type something." in fleet.capture(d.cfg, "dev-menu")  # and the field was cleared
-                assert "substate" not in talkback.read_live(d.cfg.state_dir, MENU_ID)  # its menu still open
-                (notice_id,) = [i for i in open_ids(d.ctx) if i.startswith("pipe:not-delivered:")]
-                notice = get_item(d.ctx.db, notice_id)
-                assert (notice["notice_action"], notice["about"]) == (
-                    "undelivered", {"item_id": menu_item, "key": "(text)"})
-                switch.unlink()
-                opened = await post(c, d, device, f"/v1/items/{notice_id}/reanswer", {"write_id": new_id()}, 200)
-                assert opened == {"item_id": menu_item, "state": "open"}
-                item = get_item(d.ctx.db, menu_item)
-                assert (item["state"], item["answer"]["receipt"]["state"]) == ("open", "undelivered")
-                assert get_item(d.ctx.db, notice_id)["state"] == "cleared"
-                recorded = await reply(c, again)
-                assert recorded["state"] == "recorded", recorded
-
-        run(go())
-        assert get_item(d.ctx.db, menu_item)["reason"]["text"] == "Answered (text)"
-        assert len(tool_results(d.cfg, "dev-menu")) == 1 and '="Rename the columns only."' in tool_results(
-            d.cfg, "dev-menu")[0]
-
-
-@pytest.mark.needs_r6r8
-@pytest.mark.parametrize("again", [False, True])
-def test_chat_on_the_menu_continues_in_the_sessions_chat(tmp_path, again):
-    # `again`: the menu that `dev-fleet menu` opened after the first was answered is a turn of its own, with its own
-    # request, so the copy's continuation finds where the follow-up begins
-    with dialog(tmp_path, "r6", again=again) as d:
-        device = begin(d)
-        menu_item = f"qna:{d.rows['dev-menu']}"
-        chat_id = f"chat:{MENU_ID}"
-        message_id = new_id()
-
-        async def go():
-            async with client_for(build_app(d.ctx)) as c:
-                item = get_item(d.ctx.db, menu_item)
-                accepted = await post(c, d, device, f"/v1/items/{menu_item}/chat",
-                                      {"message_id": message_id, "display_digest": item["display_digest"],
-                                       "text": None, "as_command": False, "hold_ms": 0})
-                assert accepted["chat_id"] == chat_id
-                receipt = await settled(d.ctx, device, message_id)
-                assert receipt["state"] == "recorded", receipt
-                await ticked(d.ctx, lambda: len(by(d.ctx, chat_id, "agent")) >= 2)
-                return item
-
-        item = run(go())
-        assert get_item(d.ctx.db, menu_item)["reason"]["text"] == "Continued in the chat"
-        asked, followed = by(d.ctx, chat_id, "agent")
-        assert asked["text"] == item["ask"]
-        # the follow-up turn alone: what the session said after the write, and none of what its turn held before the
-        # menu (`panes.MENU_PREAMBLE`), which the copy's continuation poll returns ahead of it
-        assert followed["text"] == MENU_CLARIFY_REPLY and panes.MENU_PREAMBLE not in followed["text"]
-        assert tool_results(d.cfg, "dev-menu")[-1] == panes.MENU_CLARIFY
-        assert len(tool_results(d.cfg, "dev-menu")) == (2 if again else 1)
-
-
-@pytest.mark.needs_r6r8
-@pytest.mark.parametrize("choice", ["1", "3"])
-def test_permission_yes_and_no(tmp_path, choice):
-    with dialog(tmp_path, "r8") as d:
-        device = begin(d)
-        item_id = f"qna:{d.rows['dev-permission']}"
-        answer_id = new_id()
-
-        async def go():
-            async with client_for(build_app(d.ctx)) as c:
-                await post(c, d, device, f"/v1/items/{item_id}/answer",
-                           answer_body(d.ctx, get_item(d.ctx.db, item_id), choice, answer_id))
-                receipt = await settled(d.ctx, device, answer_id)
-                assert receipt["state"] == "recorded", receipt
-
-                # the pane writes its records, then its live state: the transcript is whole once it is idle
-                await until(lambda: talkback.read_live(d.cfg.state_dir, PERMISSION_ID).get("substate") == IDLE,
-                            timeout=10)
-
-        run(go())
-        item = get_item(d.ctx.db, item_id)
-        assert item["state"] == "answered" and item["reason"]["text"].startswith(f"Answered {choice} ·")
-        # the row that reached the dialog, by what its pane wrote: the command run, or rejected, and never the other
-        said = transcript_text(d.cfg, "dev-permission")
-        if choice == "1":
-            assert tool_results(d.cfg, "dev-permission") == [panes.PERMISSION_RAN]
-            assert panes.PERMISSION_RAN_REPLY in said and panes.REJECTED not in said and panes.INTERRUPTED not in said
-        else:
-            assert tool_results(d.cfg, "dev-permission") == [panes.REJECTED + panes.REJECTED_STOP]
-            assert panes.INTERRUPTED in said
-            assert panes.PERMISSION_RAN not in said and panes.PERMISSION_RAN_REPLY not in said
-        assert not (d.cfg.state_dir / "fleet" / ALWAYS_ALLOW_TRIPWIRE).exists()
 
 
 @pytest.mark.needs_r6r8
@@ -605,137 +417,3 @@ def test_the_copy_reads_the_no_row_in_each_form_the_pane_draws_it(tmp_path):
         chosen = read(panes.PERMISSION_ESC, 3, unfocused=fixed["no_row"])
         assert (chosen["same"], chosen["no_row"], chosen["takes_text"], chosen["draft"]) == (
             True, panes.NO_ESC, False, None)
-
-
-@pytest.mark.needs_r6r8
-@pytest.mark.parametrize("form", [None, "esc"])
-def test_no_then_chat_reaches_the_agent(tmp_path, form):
-    """On the dialog's own form, whose No row is an input row, R8 types John's words into the row; on the `esc` form,
-    whose No row takes no text, R8 answers a plain No and the gateway sends them by the direct route. Either way the
-    words reach the session once, and the chat takes the reply of that path alone."""
-    with dialog(tmp_path, "no_then_chat", form=form) as d:
-        device = begin(d)
-        item_id = f"qna:{d.rows['dev-permission']}"
-        chat_id = f"chat:{PERMISSION_ID}"
-        message_id = new_id()
-        text = "Run only the fast tests."
-
-        async def go():
-            async with client_for(build_app(d.ctx)) as c:
-                item = get_item(d.ctx.db, item_id)
-                await post(c, d, device, f"/v1/items/{item_id}/chat",
-                           {"message_id": message_id, "display_digest": item["display_digest"], "text": text,
-                            "as_command": False, "hold_ms": 0})
-                receipt = await settled(d.ctx, device, message_id)
-                assert receipt["state"] == "recorded", receipt
-                await ticked(d.ctx, lambda: len(by(d.ctx, chat_id, "agent")) >= 2)
-
-        run(go())
-        assert get_item(d.ctx.db, item_id)["reason"]["text"] == "Answered 3, then chat"
-        asked, john, replied = messages(d.ctx, chat_id)
-        assert (asked["from"], john["from"], replied["from"]) == ("agent", "john", "agent")
-        assert (john["message_id"], john["text"], john["delivery"]["state"]) == (message_id, text, "replied")
-        row = read_row(data_dir(d.cfg) / "discord-qna.sqlite3", d.rows["dev-permission"])
-        assert row.status == "recorded"
-        if form is None:
-            # typed into the No row by R8, and never sent by the gateway itself: the dialog's rejection carries the
-            # words, no prompt of the session's does, and the reply is the session's after the write alone, without
-            # what its turn held before the dialog (`panes.PERMISSION_PREAMBLE`)
-            assert body_typed_of_row(row) is True and sends(d.ctx, text) == 0
-            assert tool_results(d.cfg, "dev-permission") == [panes.REJECTED + panes.REJECTED_SAID + text]
-            assert text not in prompts(d.cfg, "dev-permission")
-            assert replied["text"] == f"Understood: {text}"
-        else:
-            # a plain No on the row that takes no text, then the words by the direct route, typed into the session's
-            # composer once
-            assert body_typed_of_row(row) is None and sends(d.ctx, text) == 1
-            assert tool_results(d.cfg, "dev-permission") == [panes.PERMISSION_RAN, panes.REJECTED + panes.REJECTED_STOP]
-            assert prompts(d.cfg, "dev-permission").count(text) == 1
-            assert replied["text"] == scripted_reply("dev-permission", 0)
-        assert transcript_text(d.cfg, "dev-permission").count(text) == (2 if form is None else 1)
-        assert not (d.cfg.state_dir / "fleet" / ALWAYS_ALLOW_TRIPWIRE).exists()
-
-
-FORM_ANSWERED = ('User has answered your questions: "Which lanes should the evaluation cover?"="Changed lanes only", '
-                 '"Which records should the evaluation keep?"="Every record (Recommended)". You can now continue with '
-                 "the user's answers in mind.")
-
-
-def test_a_two_question_form_is_answered_step_by_step_through_the_approved_copy(tmp_path):
-    with dialog(tmp_path, menu="form") as d:
-        device = begin(d)
-        item_id = f"qna:{d.rows['dev-menu']}"
-
-        def at(step):
-            item = get_item(d.ctx.db, item_id)
-            return item is not None and item["state"] == "open" and (item["form"] or {}).get("step") == step
-
-        async def go():
-            seen = []
-            async with client_for(build_app(d.ctx)) as c:
-                for step, choice in ((1, "2"), (2, "1"), (3, "1")):
-                    await ticked(d.ctx, lambda: at(step))
-                    item = get_item(d.ctx.db, item_id)
-                    if step == 2:                           # the first step's digest answers nothing of the second
-                        late = answer_body(d.ctx, seen[0], choice, new_id())
-                        refused = await post(c, d, device, f"/v1/items/{item_id}/answer", late, 409)
-                        assert refused["error"]["code"] == "item_changed"
-                    seen.append(item)
-                    answer_id = new_id()
-                    await post(c, d, device, f"/v1/items/{item_id}/answer",
-                               answer_body(d.ctx, item, choice, answer_id))
-                    receipt = await settled(d.ctx, device, answer_id)
-                    assert receipt["state"] == "recorded", receipt
-                    if step < 3:                            # the loop's next pass registers the tab the pane shows now
-                        await asyncio.to_thread(fleet.scan, d.cfg)
-            return seen
-
-        first, second, review = run(go())
-        assert [(i["ask"], [o["label"] for o in i["options"]], i["form"], i["kind"])
-                for i in (first, second, review)] == [
-            ("Which lanes should the evaluation cover?", ["All lanes", "Changed lanes only"],
-             {"step": 1, "steps": 3, "review": False, "questions": None}, "poll"),
-            ("Which records should the evaluation keep?", ["Every record", "Failures only", "No records"],
-             {"step": 2, "steps": 3, "review": False, "questions": None}, "poll"),
-            ("Ready to submit your answers?", ["Submit answers", "Cancel"],
-             {"step": 3, "steps": 3, "review": True, "questions": None}, "yesno")]
-        assert [o["recommended"] for o in first["options"]] == [True, False]
-        assert [i["native"]["question_index"] for i in (first, second, review)] == [0, 1, 2]
-        rows = [i["native"]["router_id"] for i in (first, second, review)]
-        assert rows[0] == d.rows["dev-menu"] and len(set(rows)) == 3      # a row for each step, one item for them all
-        assert len({i["native"]["tool_use_id"] for i in (first, second, review)}) == 1
-        assert len({i["display_digest"] for i in (first, second, review)}) == 3
-        assert [read_row(data_dir(d.cfg) / "discord-qna.sqlite3", row).status for row in rows] == ["recorded"] * 3
-        until_sync(lambda: talkback.read_live(d.cfg.state_dir, MENU_ID).get("substate") == IDLE)
-        assert tool_results(d.cfg, "dev-menu")[-1] == FORM_ANSWERED       # typed tab by tab, and submitted, by R1
-        done = get_item(d.ctx.db, item_id)
-        assert (done["state"], done["answer"]["receipt"]["state"]) == ("answered", "recorded")
-        until_sync(lambda: "Using Changed lanes only and Every record (Recommended) for the evaluation."
-                   in fleet.capture(d.cfg, "dev-menu"))
-
-
-def test_the_sixth_of_seven_options_is_answered_through_the_approved_copy(tmp_path):
-    with dialog(tmp_path, menu="seven") as d:
-        device = begin(d)
-        item_id = f"qna:{d.rows['dev-menu']}"
-        item = get_item(d.ctx.db, item_id)
-        assert (item["ask"], item["kind"], item["form"]) == ("Which lane should the evaluation run first?", "poll", None)
-        assert [(o["key"], o["label"], o["enabled"]) for o in item["options"]] == [
-            ("1", "Ingest", True), ("2", "Parse", True), ("3", "Index", True), ("4", "Rank", True),
-            ("5", "Render", True), ("6", "Export", True), ("7", "Archive", True)]
-        assert [o["recommended"] for o in item["options"]] == [True] + [False] * 6
-        assert item["options"][5]["description"] == "Write the report out." and item["risk"]["level"] == "routine"
-
-        async def go():
-            async with client_for(build_app(d.ctx)) as c:
-                answer_id = new_id()
-                await post(c, d, device, f"/v1/items/{item_id}/answer", answer_body(d.ctx, item, "6", answer_id))
-                return await settled(d.ctx, device, answer_id)
-
-        assert run(go())["state"] == "recorded"
-        until_sync(lambda: talkback.read_live(d.cfg.state_dir, MENU_ID).get("substate") == IDLE)
-        assert tool_results(d.cfg, "dev-menu")[-1] == (
-            'User has answered your questions: "Which lane should the evaluation run first?"="Export". You can now '
-            "continue with the user's answers in mind.")
-        until_sync(lambda: "Using Export for the evaluation." in fleet.capture(d.cfg, "dev-menu"))
-        assert read_row(data_dir(d.cfg) / "discord-qna.sqlite3", d.rows["dev-menu"]).status == "recorded"

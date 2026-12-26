@@ -116,10 +116,10 @@ def test_the_reply_is_the_sessions_next_response_once_its_turn_is_over(tmp_path)
     assert launched(ctx, "transcript") == []                         # no poll of the copy's
 
 
-def test_with_no_copy_approved_at_all_only_the_own_ways_sends_are_read(tmp_path, monkeypatch):
+def test_with_no_copy_approved_at_all_the_replies_are_read(tmp_path):
     ctx, d = ready(tmp_path)
+    ctx.db.execute("DELETE FROM meta WHERE key = 'router_copy'")
     sent_message(ctx, d)
-    monkeypatch.setattr(conductor.routercopy, "current", lambda db, cfg: None)
     own_way(ctx, LATER)
     listed_at(ctx, NOW + 1, status="waiting")
     ctx.clock.t = NOW + 5

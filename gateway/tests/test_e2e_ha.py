@@ -14,9 +14,9 @@ secret and on the address by the fake's two files: `ha-secret` holds the test se
 and the notifier posts to the path of the address in `ha-webhook-url`.
 
 Each test asserts what stands on the phone, read from the fake's record (`fakeha.standing`), and what the store
-holds. Time is the context's clock; the router's launcher is `fake_runner`'s and the direct route's agent-deck
-`answering`'s, so nothing is typed anywhere. A test here that fails names a defect in the module that owns the code
-it runs."""
+holds. Time is the context's clock; the card's owner is the tests' stand-in (`helpers.card_owner`) and the direct
+route's agent-deck `answering`'s, so nothing is typed anywhere. A test here that fails names a defect in the module that
+owns the code it runs."""
 import functools
 import json
 import tomllib
@@ -40,6 +40,7 @@ from agent_inbox.notify.webhook import NotAccepted
 from agent_inbox.readers.routerstore import RouterRow
 from agent_inbox.store import get_item, notification, put_item, txn
 from agent_inbox.vocab import ANSWER_IN_PANE
+from tests.helpers import cards_have_an_owner  # noqa: F401  (this file's card has an owner of the test's)
 from tests.helpers import (ARES, CTX_NOW, NIX, blocking_chat, client_for, fake_runner, ha_ctx, poll, router_row, run,
                            until)
 from tests.test_conductor_route import IDENTITY, answering
@@ -53,6 +54,7 @@ RATE_LIMIT = "Rate limit exceeded sending notification to Dev iPhone"  # the com
 REPLY = "Take the second."  # what John types under a card's Reply button
 REFUSED = "Not sent: hera refused the answer"  # the answer automation's own line for a refusal before H5 (C7.3)
 UNKNOWN = "0" * 16  # a tag of C0.5's form that no item has
+pytestmark = pytest.mark.usefixtures("cards_have_an_owner")
 
 
 @dataclass
@@ -159,8 +161,8 @@ def answers_rows(ctx: Context) -> list[tuple[str, str, str]]:
 
 
 def launcher(ctx: Context) -> list:
-    """Make the context's runner the router's launcher, `fake_runner` answering R1 `recorded`: the list of its
-    calls, each `(argv, stdin)`."""
+    """Make the context's runner `fake_runner`, answering the card's owner (`helpers.card_owner`) `recorded`: the list
+    of its calls, each `(argv, stdin)`."""
     launched: list = []
     ctx.run = fake_runner({"router": RECORDED}, launched)
     return launched
@@ -199,8 +201,8 @@ def test_a_routine_answer_end_to_end(tmp_path):
             assert ctx.notifier.health(ctx.clock.now())["sent_today"] == 1  # the one body counts against the day's 500
             return answer_id
     answer_id = run(go())
-    (r1,) = launched                                                        # R1, called once,
-    assert json.loads(r1[1])["message"] == f"app:ha:iphone:{answer_id}"     # with the notification's own reply
+    (call,) = launched                                                      # its owner, called once,
+    assert json.loads(call[1])["message"] == f"app:ha:iphone:{answer_id}"     # with the notification's own reply
     done = get_item(ctx.db, item["id"])
     assert (done["state"], done["stream"], done["reason"]["text"]) == ("answered", None, "Answered 1 from the iPhone")
     assert (done["answer"]["answer_id"], done["answer"]["by"], done["answer"]["device_id"], done["answer"]["via"],
@@ -235,8 +237,8 @@ def test_a_routine_answer_from_the_watch_end_to_end(tmp_path):
             assert j.posted == [fakeha.ANSWER_PATH] and j.reports == []
             return answer_id
     answer_id = run(go())
-    (r1,) = launched
-    assert json.loads(r1[1])["message"] == f"app:ha:watch:{answer_id}"      # R1's reply names the Watch,
+    (call,) = launched
+    assert json.loads(call[1])["message"] == f"app:ha:watch:{answer_id}"    # the reply names the Watch,
     done = get_item(ctx.db, item["id"])
     assert (done["state"], done["reason"]["text"]) == ("answered", "Answered 1 from the Watch")   # as the reason does
     assert (done["answer"]["answer_id"], done["answer"]["by"], done["answer"]["via"]) == (answer_id, "ha", "watch")
@@ -273,8 +275,8 @@ def test_a_risky_answers_two_steps_and_its_auth(tmp_path):
             assert j.posted == [fakeha.ANSWER_PATH] and j.reports == []
             return answer_id
     answer_id = run(go())
-    (r1,) = launched                                                        # R1 called once
-    sent = json.loads(r1[1])
+    (call,) = launched                                                      # its owner called once
+    sent = json.loads(call[1])
     assert (sent["text"], sent["expected_label"], sent["message"]) == ("1", "Yes", f"app:ha:iphone:{answer_id}")
     done = get_item(ctx.db, item["id"])
     assert (done["state"], done["reason"]["text"]) == ("answered", "Answered 1 from the iPhone")
@@ -600,8 +602,8 @@ def test_a_late_tap_of_an_old_card_while_a_fresh_one_stands(tmp_path):
             assert fakeha.standing(j.cfg) == {} and len(bodies(j.cfg)) == 4 and j.reports == []
             return answer_id
     answer_id = run(go())
-    (r1,) = launched
-    assert json.loads(r1[1])["message"] == f"app:ha:iphone:{answer_id}"
+    (call,) = launched
+    assert json.loads(call[1])["message"] == f"app:ha:iphone:{answer_id}"
     assert get_item(ctx.db, item["id"])["state"] == "answered"
     assert [(record["verdict"], record["answer_id"]) for record in ha_answers(ctx)] == [
         ("nonce_invalid", None), ("accepted", answer_id)]

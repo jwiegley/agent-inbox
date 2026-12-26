@@ -260,10 +260,10 @@ def test_a_call_whose_session_was_seen_stopped_is_over_though_its_transcript_sti
     assert state_of(ctx, native_id(SID, "toolu_r")) == ("open", "blocking", None)
 
 
-def test_while_a_card_that_a_tap_answers_stands_the_call_has_no_item_and_takes_one_when_the_card_goes(tmp_path):
+def test_while_a_card_whose_answer_is_unsettled_stands_the_call_has_no_item_and_takes_one_when_the_card_goes(tmp_path):
     ctx, engine = engine_of(tmp_path)
-    rowed(ctx)                                                       # the router is approved: a tap answers the card
-    step(ctx, engine, T0, kept())                                    # and none answers the call's own item
+    rowed(ctx)
+    step(ctx, engine, T0, kept())
     step(ctx, engine, T0 + 5, kept())
     assert state_of(ctx, ID) is None and [item["id"] for item in open_items(ctx.db)] == ["qna:00000000aaaa"]
     close_card(ctx, T0 + 7)
@@ -271,16 +271,6 @@ def test_while_a_card_that_a_tap_answers_stands_the_call_has_no_item_and_takes_o
     assert state_of(ctx, ID) is None
     step(ctx, engine, T0 + 20, kept(), read_at=T0 + 12)
     assert state_of(ctx, ID) == ("open", "blocking", None)
-
-
-def test_a_card_that_was_shown_first_and_that_a_tap_answers_keeps_the_row_from_a_call_that_one_answers_too(tmp_path):
-    # Until 2026-12-01 the call's item took the row from any card. A row that is shown is not replaced by another
-    # that does no more (J91): the card stays, and the call has no item beside it.
-    ctx, engine = engine_of(tmp_path)
-    rowed(ctx)
-    step(ctx, engine, T0, pending())
-    assert state_of(ctx, ID) is None
-    assert state_of(ctx, "qna:00000000aaaa") == ("open", "blocking", None)
 
 
 def test_a_card_that_cannot_be_answered_gives_way_to_the_calls_item_which_says_the_whole_question(tmp_path):

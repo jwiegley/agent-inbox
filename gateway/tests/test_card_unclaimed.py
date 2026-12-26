@@ -76,17 +76,12 @@ def test_a_session_that_no_reader_reads_says_so(tmp_path, logged):
     assert state_of(ctx, CARD)[:2] == ("open", "blocking") and why(logged) == said("not_read")
 
 
-def test_a_card_that_is_the_row_before_a_pending_calls_item_says_so_and_one_that_a_call_claims_says_nothing(
-        tmp_path, logged):
-    ctx, engine = engine_of(tmp_path / "row")
-    tick(ctx, engine, T0, kept())                                    # a call that the inbox does not answer
-    tick(ctx, engine, T0 + 5, kept(), router_rows=[ROW])             # and a card that a tap does: the card is the row
-    assert state_of(ctx, CARD)[:2] == ("open", "blocking") and why(logged) == said("pending_card_is_row")
-    logged.clear()
-    ctx, engine = engine_of(tmp_path / "claimed")
-    tick(ctx, engine, T0, pending())
-    tick(ctx, engine, T0 + 5, pending(), router_rows=[ROW])          # the call's item is the row: never in the stream
-    assert state_of(ctx, CARD)[2] == "superseded" and why(logged) == []
+def test_a_card_that_a_pending_call_claims_says_nothing(tmp_path, logged):
+    for name, reading in (("a-tap-answers", pending()), ("none-does", kept())):
+        ctx, engine = engine_of(tmp_path / name)
+        tick(ctx, engine, T0, reading)
+        tick(ctx, engine, T0 + 5, reading, router_rows=[ROW])        # the call's item is the row: never in the stream
+        assert state_of(ctx, CARD)[2] == "superseded" and why(logged) == [], name
 
 
 def test_a_reading_older_than_the_card_and_a_call_that_is_over_have_codes_of_their_own(tmp_path):

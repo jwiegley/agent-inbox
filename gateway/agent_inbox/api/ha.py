@@ -97,7 +97,7 @@ from agent_inbox.audit import append_audit, audit_body
 from agent_inbox.clock import ts
 from agent_inbox.config import LISTEN
 from agent_inbox.context import Context
-from agent_inbox.executors import conductor, declared, router
+from agent_inbox.executors import conductor, declared
 from agent_inbox.executors.discussion import SENDING_LINE, delivery, ha_event, turn_key
 from agent_inbox.ids import TAG, new_uuid
 from agent_inbox.lifecycle import close, reopen, stream_of
@@ -404,7 +404,7 @@ async def _answer_option(ctx: Context, item: dict, nonce: sqlite3.Row, given: di
     nothing is awaited, so that the checks and the write see one state of the store. The item is read again, since
     it may have changed while a steward's files were read: one whose display digest is no longer the one the nonce
     was issued for is `item_changed`, as at H6 and counting nothing toward the breaker, or the answer would be typed
-    for words John never saw. Then the switches, the kill switch, the breaker, for a card the copy's pause of its path,
+    for words John never saw. Then the switches, the kill switch, the breaker,
     its session's pause and its host's reach (`writes._check_switches`); the item, held, claimed or decided
     `already_answered` with the winner, its kind, its needs-pane mark, its steward's readiness and the choice, an
     enabled option (`writes._check_item`), and `not_answerable` for one that no executor carries; the rule for a
@@ -543,12 +543,6 @@ async def _settle_failed(ctx: Context, item_id: str, answer_id: str) -> bool:
 
     - Its row of `answers` still `accepted`: the task failed at its first write, nothing was handed to an executor,
       and it is `Not sent`, the item back in its run (`_refuse_unsent`).
-    - A card's, its row `sending`: the router executor's settle of a call cut off (`router.settle_cut_off`), by the
-      newest call of R1 that the audit records for the answer and by the router's row. No call recorded, no key was
-      pressed: `Not sent`, the item back in its run while its row is still open, else following the row. A call
-      begun and never heard: `Uncertain` while the row is still open or cannot be read, since whether a key was
-      pressed cannot be known. A call heard: what the executor makes of its reply. While the row says nothing yet
-      of the answer, the item stays `sending` for the engine's rule 1, which reads the same row.
     - A steward's, its row `sending`: nothing here. The engine's tick settles it from its steward's lines and its
       send's row, `Not sent` where no send was made (`steward.settle_cut_off`), its executor no longer at work.
     - A declared poll's, its row `sending`: the declared executor's settle of an answer cut off
@@ -564,9 +558,7 @@ async def _settle_failed(ctx: Context, item_id: str, answer_id: str) -> bool:
         return False
     if item_id.startswith("ask:"):
         return declared.settle_cut_off(ctx, item, now) is not None
-    if not item_id.startswith("qna:"):
-        return False
-    return await router.settle_cut_off(ctx, item, now)
+    return False
 
 
 def _refuse_unsent(ctx: Context, item_id: str, answer_id: str, now: float) -> bool:
@@ -717,7 +709,7 @@ async def _reply(ctx: Context, item: dict, nonce: sqlite3.Row, given: dict) -> s
     switches, the kill switch and the breaker (`Switches.check_writes`); the chat and the text, as the app's
     message takes them (`chats._check_chat`), with `as_command` false and `confirm` null, which a
     notification can give neither, and no text read as empty: `not_found` for no chat, `already_answered` for one
-    held or being sent and while a held Chat on an item of its session is under way, `needs_pane` for one with no
+    held or being sent, `needs_pane` for one with no
     text path (but not for a chat that only stands under a question of its session, CC-170: a card shows no such
     mark, so the reply is kept and its send refuses it, with Send again in the chat),
     `host_unreachable`, `empty_text`, `text_too_long`, `confirm_command` for a line that a

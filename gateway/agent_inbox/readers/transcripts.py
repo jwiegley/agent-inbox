@@ -80,8 +80,8 @@ class Transcripts:
 
     async def identity(self, session: Session) -> dict | None:
         """The session's identity (`identity_for`) from the copy that `copy_dir()` names when the read is made; None,
-        with no launcher run, while it names none. It is a read: it asks nothing of the write paths' check
-        (`executors.router.writable_copy`), since it has no write path to pause, as no transcript read has one."""
+        with no launcher run, while it names none. It is a read, and takes no
+        write path."""
         copy_dir = self._copy_dir()
         if copy_dir is None:
             return None
