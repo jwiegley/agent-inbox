@@ -74,17 +74,17 @@ import { OUTCOME_MS } from "../src/core/item/strip";
 import { formatWireTime, parseWireTime } from "../src/core/wire/time";
 import { FIT_CLASS } from "../src/ui/chat/composerFit";
 import { fixture } from "../test/support/node";
-import { expect, isPhone, LIVE_WAIT_MS, paced, takeLines, test } from "./fixtures";
+import { expect, isPhone, LIVE_WAIT_MS, paced, test } from "./fixtures";
 import {
   AFTER_FROM, agentsAfter, BEFORE_FROM, box, chatRow, listedChat, listTop, longChat, message, openChat, openSessionChat, ownDevice, reopened, REPLY_WAIT_MS, said, touchScroll, wheel,
 } from "./support/chat";
 import { readEnv } from "./support/env";
 import { atItsPrompt, declareAtADialog, later, openForm, scan, typedIn, typedOnce } from "./support/fleet";
 import {
-  asksAlone, ACT_WAIT_MS, alter, dump, FRAMES_MS, HOLD_S, letPass, member, openStream, RECORDED_WAIT_MS, ROW_WAIT_MS, setHold, SETTLE_MS, stopClock, WRITE_WAIT_MS,
+  asksAlone, ACT_WAIT_MS, alter, dump, FRAMES_MS, HOLD_S, letPass, member, openStream, RECORDED_WAIT_MS, ROW_WAIT_MS, setHold, SETTLE_MS, standInClipboard, stopClock, WRITE_WAIT_MS,
 } from "./support/page";
 import type { Watched } from "./support/page";
-import { movedSince, noticeInTheBand, outsideTheWindow, refuse, SCANNER_SILENT, standsAtRest, unheardFreshness, whatStands } from "./support/parity";
+import { movedSince, noticeInTheBand, outsideTheWindow, SCANNER_SILENT, standsAtRest, unheardFreshness, whatStands } from "./support/parity";
 
 // The sessions of the fleet that these tests chat with.
 const MENU = "dev-menu";
@@ -194,10 +194,6 @@ const LONG_BEFORE_MS = 3_600_000;
 const OWN = 12;
 const EARLIER_COUNT = 20;
 
-// hera's refusal of a Chat it cannot open, by its code and its line (C11), and the browser's own line in the console for that status
-// as a test's route answers with it, whose words for 422 are Playwright's and not hera's server's.
-const CHAT_REFUSED = { status: 422, code: "chat_unavailable", line: "Chat with this session at its terminal for now." };
-const UNPROCESSABLE_LINE = "Failed to load resource: the server responded with a status of 422 (Unprocessable Entity)";
 // How long the page's passing notice has to go: it stands for 2 s, and the session takes it away at its next tick, a second apart.
 const NOTICE_GONE_MS = 8_000;
 
@@ -1421,12 +1417,11 @@ test("theUndoStripMovesNoSendAgainOfTheList", async ({ fresh }, info) => {
 // stands in the foot band, under the chat's bottom, and the freshness line kept a row of one height, over which a
 // line that wrapped lay; since J116 a chat's page has no such row, and the line is its dot and one word in the bar's
 // end, a control of one size. The stage is dev-menu's
-// chat, long and at its end, with the session's question pinned over the composer: Chat about this on that
-// question, which in the session's own chat opens nothing, is refused by the test in hera's own form, whose line
-// the page shows as its passing notice for 2 s; and the page's syncs are given a health that says the scanner
+// chat, long and at its end, with the session's question pinned over the composer: Copy id of the
+// chat's own menu, whose line the page shows as its passing notice for 2 s (J62); and the page's syncs are given a health that says the scanner
 // silent and the notifications down, by which the freshness line gains two segments, in its name. The list's box and
 // its last message's are read before, while and after each line stands.
-test("noLineAboveTheChatsListMovesIt", async ({ fresh, guard }, info) => {
+test("noLineAboveTheChatsListMovesIt", async ({ fresh }, info) => {
   test.skip(!isPhone(info), "the phone projects: one pane, in which the lines stand over the chat");
   test.setTimeout(LONG_TEST_MS);
   const stage = await heldInALongChat(fresh, { says: null });
@@ -1434,8 +1429,7 @@ test("noLineAboveTheChatsListMovesIt", async ({ fresh, guard }, info) => {
   try {
     const list = page.getByTestId("chat-list"), notice = page.getByTestId("stream-line"), pinned = page.getByTestId("pinned");
     await expect(pinned).toHaveCount(1);
-    const menu = (await pinned.getAttribute("data-item")) ?? "", chat = pinned.getByTestId("escape-chat");
-    await expect(chat).toBeEnabled();
+    await expect(pinned.getByTestId("option").first()).toBeEnabled();
     const last = (await page.getByTestId("message").last().getAttribute("data-message-id")) ?? "";
     const watched = '[data-testid="chat-list"], [data-testid="message"][data-message-id="' + last + '"]';
     const scroller = '[data-testid="chat-list"]';
@@ -1444,23 +1438,18 @@ test("noLineAboveTheChatsListMovesIt", async ({ fresh, guard }, info) => {
     expect(outsideTheWindow(before), "what reaches outside the window").toEqual([]);
     expect([before.notice, before.noticeHeight], "no notice stands yet").toEqual(["", 0]);
 
-    // The passing notice: hera's refusal of the Chat, staged by the test, comes and is gone 2 s on.
-    const lift = await refuse(page, "POST", "/v1/items/" + menu + "/chat", CHAT_REFUSED.status, CHAT_REFUSED.code, CHAT_REFUSED.line);
-    try {
-      await chat.click();
-      await expect(notice).toHaveText(CHAT_REFUSED.line);
-      const under = await whatStands(page, watched, scroller);
-      expect([under.notice, under.noticeHeight > 0], "the notice stands, with its height, in the reading of the list").toEqual([CHAT_REFUSED.line, true]);
-      // It stands in the foot band, under the chat's bottom, and the band is where it stood (J95).
-      expect(noticeInTheBand(before, under), "the notice inside the band, and the band where it stood, of " + JSON.stringify([before, under])).toBe(true);
-      expect(movedSince(before, under), "what moved as the notice came, from " + JSON.stringify(before)).toEqual([]);
-      await expect(notice).toHaveText("", { timeout: NOTICE_GONE_MS });
-      await expect(chat).toBeEnabled();
-      expect(movedSince(before, await whatStands(page, watched)), "what moved as the notice went, from " + JSON.stringify(before)).toEqual([]);
-    } finally {
-      await lift();
-    }
-    expect(seen.responses("POST", "/v1/items/" + menu + "/chat").map((answer) => answer.status), "the one Chat, which the test refused").toEqual([CHAT_REFUSED.status]);
+    // The passing notice: what became of a Copy id comes and is gone 2 s on.
+    await standInClipboard(page, true);
+    await page.getByTestId("chat-more").click();
+    await page.getByTestId("chat-menu-copy").click();
+    await expect(notice).toHaveText("Copied");
+    const under = await whatStands(page, watched, scroller);
+    expect([under.notice, under.noticeHeight > 0], "the notice stands, with its height, in the reading of the list").toEqual(["Copied", true]);
+    // It stands in the foot band, under the chat's bottom, and the band is where it stood (J95).
+    expect(noticeInTheBand(before, under), "the notice inside the band, and the band where it stood, of " + JSON.stringify([before, under])).toBe(true);
+    expect(movedSince(before, under), "what moved as the notice came, from " + JSON.stringify(before)).toEqual([]);
+    await expect(notice).toHaveText("", { timeout: NOTICE_GONE_MS });
+    expect(movedSince(before, await whatStands(page, watched)), "what moved as the notice went, from " + JSON.stringify(before)).toEqual([]);
     await expect(list).toHaveAttribute("data-at-end", "true");
 
     // The freshness line: two segments more. On a chat's page the line is its dot and one word in the bar's end
@@ -1485,8 +1474,6 @@ test("noLineAboveTheChatsListMovesIt", async ({ fresh, guard }, info) => {
     } finally {
       await line.end();
     }
-    // The browser wrote its one line for the refusal that the test staged.
-    expect(takeLines(guard, UNPROCESSABLE_LINE), "the browser's line for the staged refusal").toBe(1);
   } finally {
     await stage.restore();
   }

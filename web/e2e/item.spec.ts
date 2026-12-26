@@ -1188,7 +1188,9 @@ test("theCoverShutsEveryDialogAndNoneReopens", async ({ fresh }, info) => {
 test("aColdItemGoesBackToTheStreamInItsOwnEntry", async ({ fresh, guard, browserName }, info) => {
   const keyboard = !info.project.name.endsWith("-phone");
   test.setTimeout(WAIT_TEST_MS);
+  // Two questions, so that the pass has another item to move to.
   openForm("dev-menu");
+  openForm("dev-permission");
   const seen = watch(fresh);
   const { page } = await pairIn(fresh, uniqueName("cold"));
   await openStream(page);
@@ -1202,6 +1204,8 @@ test("aColdItemGoesBackToTheStreamInItsOwnEntry", async ({ fresh, guard, browser
     await expect(shown).toHaveCount(0);
     await expect(stream).toBeVisible();
   };
+
+  await expect(question(page, "dev-permission")).toBeVisible({ timeout: ROW_WAIT_MS });
 
   // From its row: one new entry, which names the item, and the browser's Back leaves it.
   const atTheList = await entries();

@@ -23,7 +23,7 @@
 import type { Locator, Page } from "@playwright/test";
 import { expect, pairIn, test } from "./fixtures";
 import { readEnv } from "./support/env";
-import { declare, DIALOG_OPEN, fleetFile, MENU_OPEN, openForm, paneHolds, paneText, scan, typedIn, typedOnce, YES } from "./support/fleet";
+import { answerDialogInThePane, declare, DIALOG_OPEN, fleetFile, MENU_OPEN, openForm, paneHolds, paneText, scan, typedIn, typedOnce, YES } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
 import {
   noEscapes, dump, goOffline, goOnline, HAND_MS, HOLD_S, itemWrites, member, open, openItem, openStream, question, RECORDED_WAIT_MS,
@@ -448,6 +448,7 @@ test("returnConfirmsTheArmedAnswerWhereverTheFocusIs", async ({ fresh }, info) =
 
 test("aDigitOnAProtectedPollSendsNothingUntilReturn", async ({ page, profile, guard, browserName }, info) => {
   test.skip(info.project.name.endsWith("-phone"), "the desktop projects: a keyboard");
+  await answerDialogInThePane();
   const typed = typedIn("dev-prose");
   const declared = declare("dev-prose", ["--ask", "Push the fixture branch now?", "--option", "A|Push now", "--option", "B|Hold", "--protected", "--blocking"]);
   scan();
@@ -459,12 +460,13 @@ test("aDigitOnAProtectedPollSendsNothingUntilReturn", async ({ page, profile, gu
   await expect(asked).toBeVisible({ timeout: ROW_WAIT_MS });
   await expect(asked.getByTestId("row-title")).toHaveText("dev-prose");
   // The pass walks the stream under its filter: here the polls that are risky or protected, of which the fleet has
-  // this one. So J, which sets it aside, starts the pass again on it (J223): it is the one row left.
+  // this one once dev-permission's dialog is answered. So J, which sets it aside, starts the pass again on it (J223):
+  // it is the one row left.
   await page.getByTestId("filter-open").click();
   await page.locator('[data-testid="filter-kind"][data-kind="poll"]').check();
   await page.getByTestId("filter-risky").check();
   await page.getByTestId("filter-done").click();
-  await expect(page.getByTestId("row")).toHaveCount(1);
+  await expect(page.getByTestId("row")).toHaveCount(1, { timeout: ROW_WAIT_MS });
   const id = await open(page, asked);
   await expect(page.getByTestId("panel-question")).toHaveText("Push the fixture branch now?");
   await page.waitForTimeout(HAND_MS);

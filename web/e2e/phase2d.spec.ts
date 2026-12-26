@@ -242,7 +242,7 @@ async function fleetIsRead(page: Page, seen: Watched): Promise<void> {
   await expect.poll(async () => {
     await syncNow(page);
     const at = member(member(member(seen.responses("GET", "/v1/sync").at(-1)?.json, "health"), "scanner"), "last_pass_at");
-    return typeof at === "string" && (parseWireTime(at) ?? 0) >= from;
+    return typeof at === "string" && (parseWireTime(at) ?? 0) >= Math.floor(from / 1_000) * 1_000;
   }, { message: "hera has read a pass made since the row began", timeout: ROW_WAIT_MS }).toBe(true);
 }
 
