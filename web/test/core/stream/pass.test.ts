@@ -6,9 +6,8 @@
 // PassTests.swift and PassContractTests.swift: the fixture stream is the
 // sample stream-basic, each of its events read by decodeEvent as a sync
 // serves it; a moment is a number of milliseconds, and a zone its IANA name;
-// the items are a Map by id, the hosts that `next` passes over a Set, and
-// the gateway's count for each host a record, as `counts.unreachable` is
-// decoded. The last group is this client's own.
+// the items are a Map by id, and the hosts that `next` passes over a Set. The
+// last group is this client's own.
 //
 // Every character outside ASCII is written as its escape: the middle dot is
 // "\u00B7".
@@ -107,7 +106,7 @@ describe("the pass (S5.7)", () => {
     expect(advanceNext([...order, stranger], items, pass, new Set(["hera"]), new Set([c]))).toBe(stranger);
     expect(advancePrevious(b, order)).toBe(a);
     expect(advancePrevious(a, order)).toBeNull();
-    expect(position(c, order, 44)).toBe("3 of 44");
+    expect(position(c, order)).toBe("3 of 4");
   });
 });
 
@@ -123,7 +122,7 @@ describe("PassTests.swift", () => {
     pass.skip("qna:2b3b5c56de32");
     expect(advanceNext(order, items, pass, new Set(["clio"]), new Set(["qna:7d0e4b1c9a2f"]))).toBe("qna:4a5b6c7d8e9f");
     expect(advancePrevious("qna:4a5b6c7d8e9f", order)).toBe("qna:7d0e4b1c9a2f");
-    expect(position("qna:4a5b6c7d8e9f", order, 11)).toBe("3 of 11");
+    expect(position("qna:4a5b6c7d8e9f", order)).toBe("3 of 11");
   });
 
   it("nextPassesOverChatsTheAgentHolds", () => {
@@ -251,14 +250,13 @@ describe("PassContractTests.swift", () => {
     expect(advancePrevious(heraA, [])).toBeNull();
   });
 
-  it("positionCountsFromOneAndShowsTheGatewaysTotal", () => {
+  it("positionCountsFromOneAndItsTotalIsTheOrdersLength", () => {
     const order = [heraA, heraB, andoria];
-    expect(position(heraA, order, 44)).toBe("1 of 44");
-    expect(position(andoria, order, 44)).toBe("3 of 44");
-    expect(position(andoria, order, 3)).toBe("3 of 3");
-    expect(position(heraB, order, 1234)).toBe("2 of 1234");
-    expect(position(stranger, order, 44)).toBeNull();
-    expect(position(heraA, [], 0)).toBeNull();
+    expect(position(heraA, order)).toBe("1 of 3");
+    expect(position(andoria, order)).toBe("3 of 3");
+    expect(position(andoria, [andoria])).toBe("1 of 1");
+    expect(position(stranger, order)).toBeNull();
+    expect(position(heraA, [])).toBeNull();
   });
 });
 

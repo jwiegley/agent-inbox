@@ -1,18 +1,17 @@
 """A form's review whose one option submits it is submitted by the gateway itself, as soon as it shapes it (John's
 word of 2026-12-03: "I never want to see an Inbox entry whose only button is \"Submit answers\". This should
 always be automatically submitted whenever it occurs"; the contracts' C8.18, "The review is the gateway's own").
-The page does the same while it is open and shown (web/src/core/stream/submits.ts); here it holds with no page at
-all. The answer goes by the native executor, as a device's does, under the gateway's own pseudo device, with no
-hold; the item is never stored `open` at such a review, so it is in no run, no count and no notification; and where
-the delivery fails it is an ordinary question, with its button, that the gateway does not try again. The terminals
-are `test_form_answer`'s scripted ones, and the records real files of the test's."""
+No page submits one since CC-269. The answer goes by the native executor, as a device's does, under the gateway's own
+pseudo device, with no hold; the item is never stored `open` at such a review, so it is in no run, no count and no
+notification; and where the delivery fails it is an ordinary question, with its button, that the gateway does not try
+again. The terminals are `test_form_answer`'s scripted ones, and the records real files of the test's."""
 import dataclasses
 import json
 import uuid
 
 import pytest
 
-from agent_inbox import redelivery
+from agent_inbox import flags, redelivery
 from agent_inbox.api.app import build_app
 from agent_inbox.api.reads import current_counts
 from agent_inbox.audit import verify_chain
@@ -24,7 +23,7 @@ from agent_inbox.formsteps import Progress, read_forms
 from agent_inbox.limits import make_kill_switch
 from agent_inbox.readers import claudenative
 from agent_inbox.receipts import GATEWAY_DEVICE, as_write, holds_answer, writer_of
-from agent_inbox.store import get_item, put_item, txn
+from agent_inbox.store import get_item, put_item, session_flags, txn
 from agent_inbox.vocab import NATIVE_NOT_SENT, REVIEW_ASK, SUBMIT_ANSWERS
 from tests import claudeboxes
 from tests.fakes import FakeSources
@@ -315,9 +314,11 @@ def test_while_answers_are_switched_off_nothing_is_typed_and_the_review_goes_onc
     assert pane.keys == [] and pane.open and records(ctx, AUDIT_OP) == []
     assert (item["state"], item["options"][0]["enabled"]) == ("open", False)   # not offered, and not answered
     ctx.cfg.kill_switch_path.unlink()
+    before = len(versions(ctx))
     tick(ctx)
     assert pane.keys == ["Down", "Up", "Enter"] and not pane.open
     assert shape(ctx)[0] == "answered" and len(records(ctx, AUDIT_OP)) == 1
+    assert all(stream is None for _, stream, _ in versions(ctx)[before:])      # never a row with its button (CC-269)
 
 
 def test_answers_switched_off_while_his_last_tap_is_carried_leave_the_review_untyped(tmp_path):
@@ -339,6 +340,77 @@ def test_answers_switched_off_while_his_last_tap_is_carried_leave_the_review_unt
     ctx.cfg.kill_switch_path.unlink()
     tick(ctx)
     assert not pane.open and shape(ctx)[0] == "answered" and len(records(ctx, AUDIT_OP)) == 1
+
+
+@pytest.mark.parametrize("how", ["his toggle", "by itself"])
+def test_a_review_of_a_flagged_session_goes_once_the_flag_is_cleared(tmp_path, monkeypatch, how):
+    # CC-269: the page submits no review any more, so the one that the flag kept back is the gateway's to take up, and
+    # it is no row meanwhile: every version of it in its run bears the flag's stamp.
+    ctx, pane = standing(tmp_path, monkeypatch)
+    last = ctx.db.execute("SELECT MAX(seq) FROM events").fetchone()[0]
+    pressed = max(ctx.clock.now(), ctx.pinative.now[SID][0].agent_at + 60)   # after the agent's question
+    flags.flag(ctx, SID, at=pressed, by=ctx.device, host="hera", now=pressed)
+    tick(ctx); tick(ctx)
+    assert pane.keys == [] and shape(ctx) == OPEN_REVIEW and records(ctx, AUDIT_OP) == []
+    assert get_item(ctx.db, ID)["asker"]["flagged"] is True and current_counts(ctx)["unread"] == 0
+
+    ctx.fleet = None                                                 # no Fleet over this scripted catalog
+
+    async def cleared():
+        if how == "his toggle":
+            assert flags.unflag(ctx, SID, ctx.clock.now())
+        else:
+            flags.clear(ctx, SID, "output", ctx.clock.now())
+        await ctx.engine.tick()
+        await until(lambda: not ctx.ha_tasks, timeout=30)
+    run(cleared())
+    assert pane.keys == ["Down", "Up", "Enter"] and not pane.open
+    assert shape(ctx)[0] == "answered" and len(records(ctx, AUDIT_OP)) == 1
+    rows = ctx.db.execute("SELECT data FROM events WHERE type = 'item' AND target = ? AND seq > ? ORDER BY seq",
+                          (ID, last))
+    since = [json.loads(row["data"]) for row in rows]
+    assert since and [one["state"] for one in since if one["stream"] and not one["asker"].get("flagged")] == []
+
+
+@pytest.mark.parametrize("read", ["before the tick", "during the tick"])
+@pytest.mark.parametrize("what", ["review", "approval"])
+def test_what_he_answered_at_the_terminal_under_the_flag_is_not_taken_as_its_output_clears_the_flag(
+        tmp_path, monkeypatch, what, read):
+    # The flag's ordinary use: he answers at the computer, the agent goes on, and one reading shows both. The item
+    # leaves as answered there, and the gateway neither answers it nor records that it tried (CC-269).
+    if what == "review":
+        ctx, pane = standing(tmp_path, monkeypatch)
+    else:
+        from tests import test_auto_approve  # which imports this module
+        ctx, pane = test_auto_approve.made(tmp_path, on=False)
+    was = get_item(ctx.db, ID)["answer"]
+    pressed = max(ctx.clock.now(), ctx.pinative.now[SID][0].agent_at + 60)
+    flags.flag(ctx, SID, at=pressed, by=ctx.device, host="hera", now=pressed)
+    if what == "approval":
+        test_auto_approve.switch(ctx, True)
+    tick(ctx)
+    assert get_item(ctx.db, ID)["asker"]["flagged"] is True and pane.keys == []
+
+    pane.press("Enter")                                              # his own, at the terminal
+    assert not pane.open
+    after = dataclasses.replace(claudenative.judge(lines(*pane.entries), whole=True), agent_at=pressed + 30)
+    ctx.fleet = None                                                 # no Fleet over this scripted catalog
+    if read == "before the tick":
+        ctx.pinative.now = {SID: (after, CTX_NOW)}
+    else:                                                            # the reader's own loop, between two of its steps
+        settle = ctx.engine._settle_messages
+
+        async def meanwhile():
+            ctx.pinative.now = {SID: (after, CTX_NOW)}
+            await settle()
+        monkeypatch.setattr(ctx.engine, "_settle_messages", meanwhile)
+        tick(ctx)
+    tick(ctx)
+    item = get_item(ctx.db, ID)
+    assert session_flags(ctx.db) == {} and pane.keys == ["Enter"]
+    assert (item["state"], item["stream"], item["reason"]["code"]) == ("resolved_elsewhere", None, "answered_in_pane")
+    assert item["answer"] == was and (was is None) == (what == "approval")
+    assert records(ctx, AUDIT_OP) == [] and records(ctx, ownsubmit.APPROVE_OP) == []
 
 
 def test_a_review_that_stands_open_is_submitted_at_the_next_tick(tmp_path, monkeypatch):

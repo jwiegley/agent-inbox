@@ -482,7 +482,7 @@ export const copyIdAction = "Copy id";
 
 // The item screen (S6)
 
-// S6.10. The item's place in the stream. `place` counts from 1, and `total` is the gateway's `counts.unread`.
+// S6.10. The item's place in the stream. `place` counts from 1, and `total` is how many the pass walks.
 export function position(place: number, total: number): string {
   return place + " of " + total;
 }

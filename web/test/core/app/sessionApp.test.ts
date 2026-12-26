@@ -100,7 +100,7 @@ class Badge {
 // `listedCarried`, of the session in force's cells, and of the app's counts where none is in force.
 function titled(app: InboxApp): { title: string; icon: number } {
   const session = app.session.get();
-  const counts = session === null ? app.counts.get() : session.shownCounts.get();
+  const counts = app.counts.get();
   const listed = session === null ? null : session.stream.view.get().listed, hidden = session === null ? null : session.hiddenListed.get();
   return carried(session !== null, counts, listedCarried(hidden, listed), false);
 }
@@ -112,15 +112,14 @@ function titled(app: InboxApp): { title: string; icon: number } {
 function rootOver(app: InboxApp): () => void {
   let told: { icon: number; counts: Counts | null } | null = null, ends: (() => void)[] = [];
   const tell = (): void => {
-    const session = app.session.get();
-    const counts = session === null ? app.counts.get() : session.shownCounts.get(), { icon } = titled(app);
+    const counts = app.counts.get(), { icon } = titled(app);
     if (told === null || told.icon !== icon || told.counts !== counts) app.titleCarries(icon);
     told = { icon, counts };
   };
   const follow = (): void => {
     for (const end of ends) end();
     const session = app.session.get();
-    ends = session === null ? [] : [session.stream.view.subscribe(tell), session.hiddenListed.subscribe(tell), session.shownCounts.subscribe(tell)];
+    ends = session === null ? [] : [session.stream.view.subscribe(tell), session.hiddenListed.subscribe(tell)];
     tell();
   };
   const unfollow = [app.session.subscribe(follow), app.counts.subscribe(tell)];

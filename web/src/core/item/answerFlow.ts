@@ -2355,6 +2355,13 @@ export class AnswerFlow {
   // A flag lets go of the session's items once hera's word of them all has
   // come (`#letFlagsGo`).
   //
+  // An answer of his whose hold is over, on an item that names an answer of
+  // hera's own in its place, is settled by that: she submits a form's
+  // review in the very write that took his last question's answer, so no
+  // version of the item ever says that his was taken, and the item, back
+  // with its button where her submit failed, would stay `sending` and off
+  // the list of the page he answered on (CC-269).
+  //
   // An answer to a steward's question that settled on `sent` settles a
   // second time when its receipt moves on: the strip shows that receipt's
   // text for 2 s, unless a newer write's Undo strip is live.
@@ -2373,6 +2380,10 @@ export class AnswerFlow {
         if (answer === null) continue;
         const answerId = answer.answer_id, holdId = answer.hold_id;
         if (answerId === null) continue;
+        // hera's own submit of the review that followed his last question (C8.18): his answer was taken before she made it.
+        if (answer.by === "policy")
+          for (const write of [...this.#onTheirWay])
+            if (write.byReceipt && write.answerId !== answerId && write.marks.includes(item.id) && !this.#isTracked(write)) this.#stopSending(write);
         if (holdId !== null) {
           const dueAtMs = this.#heras(answer.due_at);
           for (const write of this.#writes)

@@ -27,7 +27,7 @@ import { ItemPager } from "../../../src/core/item/pager";
 import type { PagerMove, Walk } from "../../../src/core/item/pager";
 import { NO_MARKS } from "../../../src/core/stream/local";
 import { StreamModel } from "../../../src/core/stream/model";
-import { Pass, advanceNext, position, unreachableHosts } from "../../../src/core/stream/pass";
+import { Pass, advanceNext, position } from "../../../src/core/stream/pass";
 import { decodeEvent } from "../../../src/core/wire/events";
 import { decodeHealth } from "../../../src/core/wire/health";
 import type { Item } from "../../../src/core/wire/item";
@@ -73,8 +73,8 @@ const pageChat = "page:fedcba9876543210fedcba9876543210", clioNotice = "page:001
 const ORDER: readonly string[] = [poll, positron, yesno, permission, ingest, nix, clioPoll, notice, chat, pageChat, clioNotice];
 // The items John can act on, in order: all but clio's two.
 const REACHABLE: readonly string[] = ORDER.filter((id) => id !== clioPoll && id !== clioNotice);
-// The gateway's count of the sample's items on unreachable hosts.
-const UNREACHABLE: Readonly<Record<string, number>> = { clio: 2 };
+// The hosts that the sample's health marks unreachable.
+const UNREACHABLE: ReadonlySet<string> = new Set(["clio"]);
 
 // The sample's item `id`, with the keys of `overrides` in place of its own.
 function item(id: string, overrides: Partial<Item> = {}): Item {
@@ -89,9 +89,9 @@ function withTurn(of: Item, turn: string): Item {
   return { ...of, chat: { ...of.chat, turn } };
 }
 
-interface Given { order?: readonly string[]; items?: readonly Item[]; sending?: string[]; queued?: string[]; unreachable?: Readonly<Record<string, number>> }
+interface Given { order?: readonly string[]; items?: readonly Item[]; sending?: string[]; queued?: string[]; unreachable?: ReadonlySet<string> }
 
-// The walk of `pager` over the sample, or over the order, the items and the counts given.
+// The walk of `pager` over the sample, or over the order, the items and the hosts given.
 function walk(pager: ItemPager, given: Given = {}): Walk {
   return pager.walk(given.order ?? ORDER, given.items ?? ITEMS, new Set(given.sending ?? []), new Set(given.queued ?? []),
     given.unreachable ?? UNREACHABLE);
@@ -141,7 +141,7 @@ describe("ItemPagerContractTests.swift", () => {
     const pager = new ItemPager(nix);
     const handed = walk(pager, { order: model.orderedIds });
     expect([handed.order, handed.places, pager.next(handed), pager.ahead(handed)]).toEqual([trueOrder, trueOrder, ingest, ingest]);
-    expect(decodeCounts(BASIC.counts).unreachable).toEqual(UNREACHABLE);
+    expect((decodeHealth(BASIC.health).hosts ?? []).filter((host) => !host.reachable).map((host) => host.host)).toEqual([...UNREACHABLE]);
   });
 
   // The Swift's last line, that the pager and the copies are Equatable and
@@ -347,12 +347,10 @@ describe("ItemPagerContractTests.swift", () => {
     expect(pager.due(w)).toBeNull();
   });
 
-  it("theUnreachableHostsAreTheOnesTheGatewayCountsItemsOn", () => {
+  it("anItemOnAHostThatIsBackIsPassedOverNoMore", () => {
     const pager = skippedThrough();
     expect(pager.next(walk(pager))).toBeNull();
-    // A host counted at 0, or not counted, is not passed over.
-    const counted: Record<string, number>[] = [{ clio: 0 }, {}];
-    for (const counts of counted) expect(pager.next(walk(pager, { unreachable: counts })), JSON.stringify(counts)).toBe(clioPoll);
+    expect(pager.next(walk(pager, { unreachable: new Set() }))).toBe(clioPoll);
   });
 
   it("anItemJohnAnsweredHereComesBackIntoTheWalkWhenHeraRefusesIt", () => {
@@ -422,10 +420,10 @@ describe("ItemPagerContractTests.swift", () => {
     expect(pager.due(arrived)).toEqual(on(arrival.id));
     expect(pager.hasEnded(arrived)).toBe(false);
 
-    // On a host the gateway counts unreachable, or a chat whose turn is the agent's: the pass stays ended.
+    // On a host hera cannot reach, or a chat whose turn is the agent's: the pass stays ended.
     const base = item(poll);
     const onClio = { ...base, id: "qna:0b0b0b0b0b0b", asker: { ...base.asker, host: "clio" } };
-    const clio = walk(pager, { order: [onClio.id, ...ORDER], items: [...ITEMS, onClio], unreachable: { clio: 3 } });
+    const clio = walk(pager, { order: [onClio.id, ...ORDER], items: [...ITEMS, onClio], unreachable: UNREACHABLE });
     expect(pager.due(clio)).toBeNull();
     expect(pager.hasEnded(clio)).toBe(true);
     const agents = withTurn(item(chat, { id: "chat:0c0c0c0c-0000000000" }), "agent");
@@ -513,20 +511,6 @@ describe("ItemPagerContractTests.swift", () => {
     expect(pager.due(walk(pager, { order: [arrival.id, poll, positron], items: [...ITEMS, arrival] }))).toBeNull();
   });
 
-  // W7's Task 15 (M9): the hosts the gateway counts items on as unreachable
-  // are one rule, the pass's (unreachableHosts), which the pager's walk
-  // takes: a host whose count is zero is none, and the hosts stand by name
-  // in code unit order.
-  it("theHostsCountedUnreachableAreTheRuleOfThePagersWalk", () => {
-    expect(unreachableHosts({ zeta: 1, clio: 2, hera: 0, Clio: 3 })).toEqual([["Clio", 3], ["clio", 2], ["zeta", 1]]);
-    expect(unreachableHosts({})).toEqual([]);
-    // The pager passes over an item on a host that is counted, and comes to one whose host's count is zero.
-    const pager = new ItemPager(poll);
-    const counted = walk(pager, { order: [clioPoll, notice], unreachable: { clio: 2 } });
-    const cleared = walk(pager, { order: [clioPoll, notice], unreachable: { clio: 0 } });
-    expect([pager.next(counted), pager.next(cleared)]).toEqual([notice, clioPoll]);
-  });
-
   // What the pager keeps of the items it draws
 
   // The Swift's two lines on the answer bar, which reads Changed while the
@@ -581,9 +565,9 @@ describe("PassContractTests.swift", () => {
     const plain = through(fixtureItems);
     expect(plain.visited).toEqual(order.filter((id) => id !== clioPoll && id !== clioNotice));
     // The position is the place in the order, the clio items included.
-    expect(position(plain.visited[0] ?? "", order, counts.unread)).toBe("1 of 11");
-    expect(position(plain.visited[6] ?? "", order, counts.unread)).toBe("8 of 11");
-    expect(position(clioNotice, order, counts.unread)).toBe("11 of 11");
+    expect(position(plain.visited[0] ?? "", order)).toBe("1 of 11");
+    expect(position(plain.visited[6] ?? "", order)).toBe("8 of 11");
+    expect(position(clioNotice, order)).toBe("11 of 11");
     // The pass accounts for the title's `Inbox 11 \u00B7 2 on clio`: the gateway's 2, and the 9 John skipped.
     const onDownHosts = Object.values(counts.unreachable).reduce((sum, n) => sum + n, 0);
     expect(plain.visited.length + onDownHosts).toBe(counts.unread);
@@ -620,6 +604,6 @@ describe("the pager, on what no Swift test holds", () => {
     expect(w.order).toEqual([poll]);
     expect([order, [...sending], [...queued]]).toEqual([[poll, positron], [positron], []]);
     // An id of the order that no item has is walked like any other (advanceNext).
-    expect(pager.next(pager.walk(["qna:0a0a0a0a0a0a", poll], [first], queued, queued, {}))).toBe("qna:0a0a0a0a0a0a");
+    expect(pager.next(pager.walk(["qna:0a0a0a0a0a0a", poll], [first], queued, queued, new Set()))).toBe("qna:0a0a0a0a0a0a");
   });
 });

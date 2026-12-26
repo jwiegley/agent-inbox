@@ -1616,7 +1616,7 @@ describe("a hidden page's peeked items raise and close its notifications (J224)"
   // What the session holds and shows of itself, and what its stores keep: none of it may move for a peek.
   async function standing(b: Bench): Promise<string> {
     const stores = await Promise.all(["cache", "drafts", "marks", "outbox", "settings", "timing"].map((name) => recordsOf(b.db, name)));
-    return JSON.stringify({ rows: displayed(b), view: b.session.stream.view.get(), changes: b.session.changes.get(), counts: b.session.shownCounts.get(), copies: [...b.session.rowCopies.get()],
+    return JSON.stringify({ rows: displayed(b), view: b.session.stream.view.get(), changes: b.session.changes.get(), counts: b.session.counts, copies: [...b.session.rowCopies.get()],
       holdsText: b.session.holdsText, line: b.session.line.get(), strip: b.session.flow.strip.get(), marks: [sending(b), queued(b)], stores });
   }
   const askedOf = (b: Bench): string[] => b.f.requests.map((request) => request.method + " " + request.path);
@@ -2007,7 +2007,7 @@ describe("a hidden page's peeked items raise and close its notifications (J224)"
 
   // What the root gives the title and the tab's icon of the bench's session, as src/ui/App.tsx asks core for it, with no Positron item in front.
   const carriedOf = (b: Bench): { title: string; icon: number } =>
-    carried(true, b.session.shownCounts.get(), listedCarried(b.session.hiddenListed.get(), b.session.stream.view.get().listed), false);
+    carried(true, b.session.counts, listedCarried(b.session.hiddenListed.get(), b.session.stream.view.get().listed), false);
   // The title of the number `count`, with no Positron item in front.
   const titleOf = (count: number): string => (count > 0 ? "(" + String(count) + ") Inbox" : "Inbox");
 
@@ -2135,7 +2135,7 @@ describe("a hidden page's peeked items raise and close its notifications (J224)"
     expect([count, typeof count]).toEqual([listed + 1, "number"]);
     // The title is the count and the page's own word, and the icon the count: nothing else, with or without a Positron item in front.
     const plain = carriedOf(b);
-    const inFront = carried(true, b.session.shownCounts.get(), listedCarried(count, b.session.stream.view.get().listed), true);
+    const inFront = carried(true, b.session.counts, listedCarried(count, b.session.stream.view.get().listed), true);
     expect([plain, inFront]).toEqual([{ title: "(" + String(listed + 1) + ") Inbox", icon: listed + 1 }, { title: "(" + String(listed + 1) + ") Positron item", icon: listed + 1 }]);
     const spelt = JSON.stringify([plain, inFront]);
     for (const word of [...POSITRON_WORDS, "rm -rf", "shard"]) expect(spelt.includes(word), word).toBe(false);

@@ -24,7 +24,6 @@ import { Cell } from "../observe";
 import type { Health } from "../wire/health";
 import { underQuestion } from "../chat/underQuestion";
 import type { Item } from "../wire/item";
-import { cameBack, submitOnly } from "./submits";
 import type { Counts } from "../wire/sync";
 import { filterLabel, filterMatches } from "./filter";
 import type { StreamFilter } from "./filter";
@@ -90,10 +89,6 @@ export const FILTER_IDLE_MS = 600_000;
 // updates was not drawn meanwhile, so that no finger was down on a row of it.
 export const DEPARTURES_KEPT = 100;
 
-// The director's fixed words for a Pi session's goal draft that it could not verify (the director's
-// monitor_sessions.py): an item that carries them asks nothing that can be answered here.
-const LOCAL_ONLY = ": local interaction required; the complete pending draft and live controls could not be verified";
-
 // What a key asks of the stream (section 8): J, K, and Return or O.
 export type StreamKey = "next" | "previous" | "open";
 
@@ -103,8 +98,6 @@ interface Arranged {
   counts: Counts | null;
   // The ids of the items whose `stream` is not null, the ones being sent among them.
   members: ReadonlySet<string>;
-  // The items the Inbox does not list because the session submits them by itself (submits.ts).
-  submits: Item[];
   // The items in the stream that are no rows by John's rule of what the Inbox lists (J123, J125), newest first, the ones being sent left out.
   unlisted: Item[];
   // The ids of the items whose answer waits in the outbox: the list draws no row of one (J100; stable.ts), and no number counts one.
@@ -116,7 +109,7 @@ function emptySections(): Record<Section, StreamRow[]> {
   return { questions: [], chats: [], notices: [] };
 }
 
-const NOTHING: Arranged = { sections: emptySections(), counts: null, members: new Set<string>(), submits: [], unlisted: [], waiting: new Set<string>() };
+const NOTHING: Arranged = { sections: emptySections(), counts: null, members: new Set<string>(), unlisted: [], waiting: new Set<string>() };
 
 // Newest `since` first, then by id (J82, and again J94 of 2026-12-01, which
 // turned back J91's oldest first): what was asked last stands first in its
@@ -139,8 +132,7 @@ const TYPED_ANSWER = "A typed answer: answer at the terminal";
 // gather in one row for each host at its end, hosts by name, and the
 // questions are headed by the row of the answers not sent, where there are
 // any, those of both runs as one.
-function arrange(items: readonly Item[], counts: Counts | null, health: Health | null, local: LocalState, unsubmitted: ReadonlySet<string>,
-  whole: (item: Item) => Item): Arranged {
+function arrange(items: readonly Item[], counts: Counts | null, health: Health | null, local: LocalState): Arranged {
   const down = (health?.hosts ?? []).filter((host) => !host.reachable);
   const downHosts = [...new Set(down.map((host) => host.host))].sort(L.byCodeUnit);
   // John's word of 2026-12-03 (J123): "I should never see entries in the inbox that I cannot interact with, unless
@@ -156,13 +148,6 @@ function arrange(items: readonly Item[], counts: Counts | null, health: Health |
   // questions). NOT by `source`: "conductor" is the wire's name for the gateway's direct route, and every ordinary
   // session's chat and prose question has it; c93a801b read it as the conductor's and hid them all for 21 minutes.
   const said = (item: Item): boolean => item.asker.conductor !== null || item.asker.steward !== null;
-  // Nor is the director's word that a Pi session's goal draft "could not be verified" a row (John, 2026-12-04, of
-  // "Confirm Goal Draft: local interaction required; the complete pending draft and live controls could not be
-  // verified for Discord Q&A": "It presents *nothing* useful to me, and I don't ever want to see entries like this.
-  // They just force me to mark them read"). It comes as a chat of the session's, with nothing to answer, and is
-  // known by the director's own fixed words (monitor_sessions.py), read off the copy of the item that has its text;
-  // hera is to stop making an item of it.
-  const unverified = (item: Item): boolean => item.kind === "chat" && (whole(item).ask ?? "").includes(LOCAL_ONLY);
   // And of 2026-12-08 (J189), of two sessions that stood asking him for words of his own while the Inbox showed
   // neither: "I'd like to see those too, even though they are not poll questions, since they are questions that must
   // be answered in order to progress the goal." A session's own question that takes only a typed answer is marked as
@@ -187,15 +172,12 @@ function arrange(items: readonly Item[], counts: Counts | null, health: Health |
   // stamp says nothing under a gateway that has no flag, one gone back to: it can clear none (health's `session_flags`).
   const flagged = (item: Item): boolean => (item.asker.flagged === true && health?.session_flags === true)
     || (item.asker.session_id !== null && !local.sending.has(item.id) && local.flagging?.has(item.asker.session_id) === true);
-  const rowOfTheInbox = (item: Item): boolean => !said(item) && !unverified(item) && !quiet(item) && !flagged(item)
+  const rowOfTheInbox = (item: Item): boolean => !said(item) && !quiet(item) && !flagged(item)
     && (sectionOf(item) === "notices" || item.marks.needs_pane === null || item.marks.needs_pane === TYPED_ANSWER || underQuestion(item));
-  const answerable = items.filter((item) => item.stream !== null && rowOfTheInbox(item));
+  const inStream = items.filter((item) => item.stream !== null && rowOfTheInbox(item));
   const unlisted = items.filter((item) => item.stream !== null && !rowOfTheInbox(item) && !local.sending.has(item.id)).sort(byNewestThenId);
-  // A review whose one button is Submit answers is submitted for him and is no row (submits.ts), unless that failed
-  // or was undone, here or on another device. A Positron review is held without its options, so whether it has the
-  // one button is read off the copy the session has read of it (`whole`): until that has come it is a row like any.
-  const submits = answerable.filter((item) => submitOnly(whole(item)) !== null && !unsubmitted.has(item.id) && !cameBack(item));
-  const inStream = answerable.filter((item) => !submits.includes(item));
+  // A form's review whose one button is Submit answers is never in the stream (J135): hera submits it as it comes
+  // (the gateway's executors/ownsubmit.py). One that is there is one that she could not submit, a row with its button.
   const listed = inStream.filter((item) => !local.sending.has(item.id)).sort(byNewestThenId);
   const notSent = local.notSent;
 
@@ -211,7 +193,7 @@ function arrange(items: readonly Item[], counts: Counts | null, health: Health |
     return rows;
   };
 
-  return { sections: { questions: rowsOf("questions"), chats: rowsOf("chats"), notices: rowsOf("notices") }, counts, members: new Set(inStream.map((item) => item.id)), submits, unlisted,
+  return { sections: { questions: rowsOf("questions"), chats: rowsOf("chats"), notices: rowsOf("notices") }, counts, members: new Set(inStream.map((item) => item.id)), unlisted,
     waiting: local.queued };
 }
 
@@ -273,19 +255,10 @@ export class StreamModel {
   // The ids of the items whose rows the list on screen keeps off its drawing (`keepsOff`); none while no list says so.
   #keptOff: ReadonlySet<string> = new Set<string>();
 
-  // The ids of the reviews the session could not submit by itself, or whose submit he undid: they are rows, with their button (submits.ts).
-  readonly unsubmitted = new Set<string>();
-
   // The copy the session holds of `item` with its text, where it has one of that version; the item itself otherwise.
   // The session sets it (app/session.ts): a Positron item is kept without its options, and only its read copy says
-  // whether a review has Submit answers alone, and whether a question lists no option, which the filter by kind
-  // tells from a poll (filter.ts, `filterKind`; CC-210).
+  // whether a question lists no option, which the filter by kind tells from a poll (filter.ts, `filterKind`; CC-210).
   whole: (item: Item) => Item = (item) => item;
-
-  // The items of the newest update that are no rows because the session submits them by itself.
-  get submits(): Item[] {
-    return this.#latest.submits;
-  }
 
   // `now` is the clock, in milliseconds, which the filter's idle time is read by.
   constructor(now: () => number) {
@@ -298,7 +271,7 @@ export class StreamModel {
   // drawn.
   update(items: readonly Item[], counts: Counts | null, health: Health | null, local: LocalState): void {
     const wasShown = this.orderedIds;
-    const latest = arrange(items, counts, health, local, this.unsubmitted, this.whole);
+    const latest = arrange(items, counts, health, local);
     this.#latest = latest;
     this.#generation += 1;
     for (const [id, left] of this.#departures)
@@ -403,8 +376,7 @@ export class StreamModel {
   // conductor's own screen"), so a chat's screen still pins those of its
   // asker over its composer (chat/questions.ts), where a steward's question
   // is answered now that it is no row. Newest first; the items being sent are
-  // not among them, as in `rows`, and neither is a review the session
-  // submits by itself.
+  // not among them, as in `rows`.
   get unlisted(): Item[] {
     return this.#latest.unlisted;
   }

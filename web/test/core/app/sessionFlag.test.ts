@@ -51,19 +51,19 @@ async function following(on: Parameters<typeof bench>[0] = {}): Promise<Bench> {
 }
 
 const flag = (b: Bench, of: Item = poll()): Promise<unknown> => b.session.flow.write({ type: "flag", item: of }, null);
-// The rows of the session that the Inbox lists, in the stream's order; every other row; and the numbers it reads: of its rows, and hera's.
+// The rows of the session that the Inbox lists, in the stream's order; every other row; and the number it reads, of its rows.
 const own = (b: Bench): string[] => b.session.stream.rows.filter((one) => one.asker.session_id === ARES).map((one) => one.id);
 const others = (b: Bench): string[] => b.session.stream.rows.filter((one) => one.asker.session_id !== ARES).map((one) => one.id);
-const numbers = (b: Bench): unknown[] => [b.session.stream.view.get().listed, b.session.counts?.unread];
+const number = (b: Bench): number | null => b.session.stream.view.get().listed;
 
 describe("Flag on an item of a session (J272)", () => {
   it("hisPressTakesEveryRowOfTheSessionOutAtOnceAndNoRowOfAnother", async () => {
     const b = await following();
     const call = gate(b.f, "POST", FLAG, accepted(H, "flag", POLL)), rest = others(b), listed = rest.length + 2;
-    expect([own(b), numbers(b)]).toEqual([[POLL, CHAT], [listed, COUNTS.unread + 1]]);
+    expect([own(b), number(b)]).toEqual([[POLL, CHAT], listed]);
     const at = b.session.stream.view.get().generation, going = flag(b);
     // Before hera has answered anything, and in the very turn of the press.
-    expect([own(b), others(b), numbers(b)]).toEqual([[], rest, [listed - 2, COUNTS.unread - 1]]);
+    expect([own(b), others(b), number(b)]).toEqual([[], rest, listed - 2]);
     // It is his own press that took them, and nothing of them was resolved elsewhere, which is what cancels a swipe on a row.
     expect([...b.session.stream.departedSince(at)]).toEqual([]);
     expect(b.session.flow.strip.get()).toEqual({ text: LINE, undoable: true, tone: "neutral", target: POLL, untilMs: null, holdId: null });
@@ -149,14 +149,14 @@ describe("Flag on an item of a session (J272)", () => {
     expect([own(b), sending(b)]).toEqual([[LATE], [POLL]]);
   });
 
-  it("theNumbersStandAsHisPressLeftThemUntilHersFollow", async () => {
-    const b = await following(), at = COUNTS.unread + 1;
+  it("theNumberStandsAsHisPressLeftItThroughEachOfHersFrames", async () => {
+    const b = await following(), at = COUNTS.unread + 1, rest = others(b).length;
     b.f.on("POST", FLAG, accepted(H, "flag", POLL));
     await flag(b);
-    const read = [b.session.counts?.unread];
+    const read = [number(b)];
     const comes = async (part: Parameters<typeof change>[0]): Promise<void> => {
       await b.session.changed(change(part));
-      read.push(b.session.counts?.unread);
+      read.push(number(b));
     };
     // Hers inside the hold count both items still.
     await comes({ counts: { ...COUNTS, unread: at } });
@@ -164,7 +164,7 @@ describe("Flag on an item of a session (J272)", () => {
     await comes(frame(stamped(chat(), 1_202)));
     await comes(frame(stamped(poll(), 1_203)));
     await comes({ counts: { ...COUNTS, unread: at - 2 } });
-    expect(read).toEqual(Array.from({ length: 6 }, () => at - 2));
+    expect(read).toEqual(Array.from({ length: 6 }, () => rest));
   });
 
   it("theFlagGoneEachItemThatStillWaitsIsARowAgain", async () => {
@@ -323,13 +323,13 @@ describe("Flag on an item of a session (J272)", () => {
   it("whetherHeraHasTheFlagIsHerHealthsWordAndAStampSaysNothingUnderAGatewayWithout", async () => {
     const b = await following();
     await b.session.changed(frame(stamped(poll(), 1_201)));
-    expect([b.session.local.get().flags, own(b), numbers(b)]).toEqual([true, [CHAT], [others(b).length + 1, COUNTS.unread + 1]]);
+    expect([b.session.local.get().flags, own(b), number(b)]).toEqual([true, [CHAT], others(b).length + 1]);
     await b.session.changed(change({ health: HEALTH }));
-    expect([b.session.local.get().flags, own(b), numbers(b)]).toEqual([undefined, [POLL, CHAT], [others(b).length + 2, COUNTS.unread + 1]]);
-    // Such a hera counts the item as any other, and so does the page: his Mark read there takes it out of the number at the press.
+    expect([b.session.local.get().flags, own(b), number(b)]).toEqual([undefined, [POLL, CHAT], others(b).length + 2]);
+    // The page counts the item as any other then: his Mark read there takes it out of the number at the press.
     b.f.on("POST", "/v1/items/" + POLL + "/read", accepted(H, "read", POLL));
     await b.session.flow.write({ type: "read" }, new ItemCopies().show(stamped(poll(), 1_201)));
-    expect([own(b), b.session.counts?.unread]).toEqual([[CHAT], COUNTS.unread]);
+    expect([own(b), number(b)]).toEqual([[CHAT], others(b).length + 1]);
     await b.session.changed(change({ health: { ...HEALTH, session_flags: true } }));
     expect([b.session.local.get().flags, own(b)]).toEqual([true, [CHAT]]);
   });

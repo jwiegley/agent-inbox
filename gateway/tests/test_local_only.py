@@ -64,10 +64,8 @@ def test_no_other_text_is(text):
     assert not local_only(text)
 
 
-def test_the_words_are_the_directors_own_as_the_page_has_them():
+def test_the_words_are_the_directors_own():
     assert LOCAL_ONLY == WORDS
-    page = (__import__("pathlib").Path(__file__).parents[2] / "web/src/core/stream/model.ts").read_text()
-    assert f'LOCAL_ONLY = "{WORDS}"' in page                         # the page's rule reads the same words
 
 
 def test_only_a_question_page_is_the_notice_and_its_text_is_read_as_it_is_served():

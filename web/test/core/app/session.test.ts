@@ -1121,33 +1121,32 @@ describe("one session for a pairing: what the flow, the stream and the log are t
   });
 
   // J100, with the coordinator's word of 2026-12-02: the counts "change at the tap, not after hera's 202 ... undone if the answer is refused". The
-  // session takes out of hera's numbers the item John has just dealt with, for the stream's title and its sections' headers and for the page's
-  // navigation and title (`shownCounts`), and never lets the number he read go back up between hera's event of the item and the counts after it.
+  // numbers are counted from the rows (J126), so they follow his press by themselves, and the number he read never goes back up between hera's event of
+  // the item and the counts after it.
   it("theCountsChangeAtThePressAndComeBackWhenHeraRefuses", async () => {
     // hera's counts with the sections' numbers, as a gateway since J82 sends them.
     const SECTIONED = { ...COUNTS, questions: 7, chats: 2, notices: 2 };
     const b = await following();
     await b.session.changed(change({ counts: SECTIONED }));
-    const read = (): unknown[] => [b.session.counts?.unread, b.session.shownCounts.get()?.badge, b.session.stream.view.get().headers.questions, b.session.stream.view.get().title];
-    const n = SECTIONED.unread, badge = SECTIONED.badge, questions = SECTIONED.questions;
+    const read = (): unknown[] => [b.session.stream.view.get().listed, b.session.stream.view.get().headers.questions, b.session.stream.view.get().title];
+    const n = SECTIONED.unread, questions = SECTIONED.questions;
     const title = (unread: number): string => b.session.stream.view.get().title.replace(/^Inbox \d+/, "Inbox " + unread);
-    expect(read()).toEqual([n, badge, "QUESTIONS " + questions, title(n)]);
-    expect(b.session.counts, "hera's own numbers while nothing is dealt with").toBe(SECTIONED);
-    // His press, hera's answer still out: the numbers are one down already, each that the poll is counted in.
+    expect(read()).toEqual([n, "QUESTIONS " + questions, title(n)]);
+    // His press, hera's answer still out: the numbers are one down already.
     const posted = gate(b.f, "POST", answerOf(POLL), accepted(H, "answer", POLL));
     const answering = b.session.swipeAnswer(show(sample(POLL)), "1", false);
     await until(() => sending(b).includes(POLL));
-    const down = [n - 1, badge - 1, "QUESTIONS " + (questions - 1), title(n - 1)];
+    const down = [n - 1, "QUESTIONS " + (questions - 1), title(n - 1)];
     expect(read()).toEqual(down);
     posted.open();
     await answering;
     // hera's event of the item, held and out of the stream, comes before the counts that follow from it: the numbers stay as he read them.
     await b.session.changed(frame(sample(POLL, { seq: 1013, rev: 2, state: "held", stream: null })));
     expect(read()).toEqual(down);
-    // hera's counts, without the item by themselves: shown as they are, and nothing is taken out twice.
-    const heras = { ...SECTIONED, unread: n - 1, blocking: SECTIONED.blocking - 1, questions: questions - 1, badge: badge - 1 };
+    // hera's counts, without the item by themselves: nothing is taken out twice.
+    const heras = { ...SECTIONED, unread: n - 1, blocking: SECTIONED.blocking - 1, questions: questions - 1, badge: SECTIONED.badge - 1 };
     await b.session.changed(change({ counts: heras }));
-    expect([b.session.counts, b.session.shownCounts.get(), read()]).toEqual([heras, heras, down]);
+    expect([b.session.counts, read()]).toEqual([heras, down]);
 
     // A press hera refuses: one down at the press, and back as it was when the refusal lifts the mark.
     const refused = await following();
@@ -1155,12 +1154,12 @@ describe("one session for a pairing: what the flow, the stream and the log are t
     const held = gate(refused.f, "POST", readOf(NOTICE), { status: 409, json: refusal("item_changed", "This item changed.") });
     const reading = refused.session.flow.write({ type: "read" }, show(sample(NOTICE)));
     await until(() => sending(refused).includes(NOTICE));
-    expect([refused.session.counts?.unread, refused.session.shownCounts.get()?.unread, refused.session.stream.view.get().headers.notices])
-      .toEqual([n - 1, n - 1, "NOTICES " + (SECTIONED.notices - 1)]);
+    expect([refused.session.stream.view.get().listed, refused.session.stream.view.get().headers.notices])
+      .toEqual([n - 1, "NOTICES " + (SECTIONED.notices - 1)]);
     held.open();
     await reading;
     await until(() => !sending(refused).includes(NOTICE));
-    expect([refused.session.counts, refused.session.shownCounts.get(), refused.session.stream.view.get().headers.notices]).toEqual([SECTIONED, SECTIONED, "NOTICES " + SECTIONED.notices]);
+    expect([refused.session.stream.view.get().listed, refused.session.stream.view.get().headers.notices]).toEqual([n, "NOTICES " + SECTIONED.notices]);
   });
 
   // An item its own write took out of the stream, settled there, comes back into the model's rows at once when it is in the stream again (J91: the
@@ -4365,118 +4364,37 @@ describe("one session for a pairing: a read refused for its rate is asked once m
   });
 });
 
-// J135 (John, 2026-12-03): a form's review whose one button is Submit answers is no row, and the session submits it.
-// What a browser run of that day found, held here: which of his pages makes the submit, what becomes of a review
-// whose submit came to nothing, and a Positron form's review, whose options are not in the snapshot the stream keeps.
+// J135 (John, 2026-12-03): a form's review whose one button is Submit answers is submitted for him, by hera alone since CC-269 (the gateway's
+// executors/ownsubmit.py). One that is in the stream is one she could not submit: a row with its button, and the page sends nothing.
 describe("a form's review with Submit answers alone", () => {
   const REVIEW = { step: 3, steps: 3, review: true, questions: null };
   const SUBMIT = { key: "1", label: "Submit answers", description: null, recommended: false, enabled: true, disabled_reason: null };
-  // The routine poll as that review, with the keys of `over` in place of its own.
-  const review = (over: Partial<Item> = {}): Item => sample(POLL, { ask: "Submit these answers?", form: REVIEW, options: [SUBMIT], ...over });
-  const submits = (b: Bench): Record<string, unknown>[] => bodiesTo(b.f, answerOf(POLL));
 
-  it("aPageThatDidNotAnswerTheLastQuestionWaitsAndSubmitsOnlyAReviewThatIsOpenStill", async () => {
-    // Two pages of his, neither of which stepped to the review: each waits its own time, between 2 s and 3.5 s.
-    const first = await bench(), second = await bench();
-    for (const b of [first, second]) {
-      b.f.on("POST", answerOf(POLL), accepted(H, "answer", POLL));
-      await live(b);
-      await b.session.changed(page([review(), sample(PERMISSION)]));
-      await settle();
-      // No row for it, and nothing sent at the sight of it.
-      expect([displayed(b).includes(POLL), b.session.stream.submits.map((one) => one.id), submits(b)]).toEqual([false, [POLL], []]);
-      await b.clock.advance(1_900);
-      await settle();
-      expect(submits(b)).toEqual([]);
-    }
-    // The other page of his submitted meanwhile: hera's word takes the review out of the first page's stream, which then sends nothing.
-    await first.session.changed(frame(review({ rev: 2, state: "held", stream: null })));
-    await first.clock.advance(5_000);
-    await settle();
-    expect(submits(first)).toEqual([]);
-    // The second page's review is open still when its wait ends: it submits, once, as a tap on the button would.
-    await second.clock.advance(1_700);
-    await settle();
-    expect(submits(second).map((body) => [body.choice, body.path])).toEqual([["1", "screen"]]);
-    expect(second.session.autoSubmits(POLL)).toBe(true);
-    await second.clock.advance(5_000);
-    await settle();
-    expect(submits(second)).toHaveLength(1);
-  });
-
-  it("thePageHeAnsweredTheLastQuestionOnSubmitsAtOnce", async () => {
-    const b = await bench();
-    await live(b);
-    const SECOND = { step: 2, steps: 3, review: false, questions: null };
-    const question = sample(POLL, { form: SECOND });
-    await b.session.changed(page([question, sample(PERMISSION)]));
-    await settle();
-    b.f.on("POST", answerOf(POLL), accepted(H, "answer", POLL));
-    expect((await b.session.flow.answer(show(question), "1", null, "screen")).type).toBe("held");
-    const answerId = String(submits(b)[0]?.answer_id);
-    b.f.on("POST", answerOf(POLL), accepted(H2, "answer", POLL));
-    await b.clock.advance(3_000);
-    // hera chose it in the dialog, and the item is open again at its review.
-    await b.session.changed(change({ items: [POLL], snapshots: [review({ rev: 2, display_digest: "2".repeat(64),
-      answer: answerOfDevice(answerId, { state: "sent", code: "chosen", text: "\u2713 Chosen 2 of 2", at: "2026-11-07T22:20:08.000Z" }, { path: "screen" }) })],
-      holds: [hold(H, "answer", POLL, "applied")] }));
-    await settle();
-    expect(submits(b).map((body) => body.choice)).toEqual(["1", "1"]);
-    expect([displayed(b).includes(POLL), b.session.autoSubmits(POLL)]).toEqual([false, true]);
-  });
-
-  // An Undo of the submit, a hold dropped, a refusal: hera serves the review open again with that answer on it, to
-  // every page. None submits it again, the page that was put away at the time among them; it is a row with its button.
-  it("aReviewWhoseAnswerCameToNothingIsARowOnEveryPageAndIsNotSubmittedAgain", async () => {
-    for (const state of ["cancelled", "dropped", "refused", "uncertain"]) {
+  it("isARowWithItsButtonWhateverItsAnswerCameToAndThePageSendsNothing", async () => {
+    for (const state of [null, "cancelled", "dropped", "refused", "uncertain", "not_applied", "undelivered"]) {
       const b = await bench();
-      b.f.on("POST", answerOf(POLL), accepted(H, "answer", POLL));
       await live(b);
-      const undone = review({ rev: 3, answer: answerOfDevice(newUuid(), { state, code: null, text: null, at: "2026-11-07T22:20:08.000Z" }, { device_id: "0f0e0d0c0b0a" }) });
-      await b.session.changed(page([undone, sample(PERMISSION)]));
-      await settle();
+      const answer = state === null ? null : answerOfDevice(newUuid(), { state, code: null, text: null, at: "2026-11-07T22:20:08.000Z" }, { by: "policy", device_id: null, path: null });
+      await b.session.changed(page([sample(POLL, { ask: "Submit these answers?", form: REVIEW, options: [SUBMIT], answer }), sample(PERMISSION)]));
+      b.session.setVisible(true);
       await b.clock.advance(10_000);
       await settle();
-      expect([state, displayed(b).includes(POLL), b.session.stream.submits, submits(b)]).toEqual([state, true, [], []]);
+      expect([state, displayed(b).includes(POLL), b.session.stream.view.get().listed, bodiesTo(b.f, answerOf(POLL))]).toEqual([state, true, 2, []]);
     }
   });
 
-  // A Positron form's review is kept without its options, so the snapshot does not say that it has the one button:
-  // until 2026-12-03 it was a row for good, with Submit answers once its text had come. It is submitted once the
-  // copy read of it says so, and is a row until then.
-  it("aPositronReviewIsSubmittedOnceItsTextHasCome", async () => {
+  // A Positron one is kept without its options: a row before its text has come and after it.
+  it("isARowOfAPositronSessionToo", async () => {
     const b = await bench({ rowsAtOnce: true });
-    // The sample is a protected poll; hera classes this review routine, as the session submits no other (stream/submits.ts).
     const routine = { level: "routine", rule: null, context_word: null };
-    const kept = sample(POSITRON, { form: REVIEW, risk: routine });
-    const read = { ...fetchedPositron(), form: REVIEW, options: [SUBMIT], risk: routine };
-    const reading = gate(b.f, "GET", ITEMS, { status: 200, json: { items: [read] } });
-    b.f.on("POST", answerOf(POSITRON), accepted(H, "answer", POSITRON));
+    b.f.on("GET", ITEMS, { status: 200, json: { items: [{ ...fetchedPositron(), form: REVIEW, options: [SUBMIT], risk: routine }] } });
     await live(b);
-    await b.session.changed(page([kept, sample(PERMISSION)]));
-    await settle();
-    // Its text is asked for, and until it comes it is a row like any, which nothing answers.
-    expect([displayed(b).includes(POSITRON), b.session.stream.submits, bodiesTo(b.f, answerOf(POSITRON))]).toEqual([true, [], []]);
-    reading.open();
-    await settle();
-    expect([displayed(b).includes(POSITRON), b.session.stream.submits.map((one) => one.id)]).toEqual([false, [POSITRON]]);
-    await b.clock.advance(3_600);
-    await settle();
-    expect(bodiesTo(b.f, answerOf(POSITRON)).map((body) => [body.choice, body.path])).toEqual([["1", "screen"]]);
-  });
-
-  // One that hera classes protected, as the sample is, stays a row once its text has come, with its button, and nothing answers it.
-  it("aProtectedPositronReviewStaysARowWithItsButton", async () => {
-    const b = await bench({ rowsAtOnce: true });
-    b.f.on("GET", ITEMS, { status: 200, json: { items: [{ ...fetchedPositron(), form: REVIEW, options: [SUBMIT] }] } });
-    b.f.on("POST", answerOf(POSITRON), accepted(H, "answer", POSITRON));
-    await live(b);
-    await b.session.changed(page([sample(POSITRON, { form: REVIEW }), sample(PERMISSION)]));
+    await b.session.changed(page([sample(POSITRON, { form: REVIEW, risk: routine }), sample(PERMISSION)]));
     await settle();
     await b.clock.advance(5_000);
     await settle();
-    expect([b.session.rowCopies.get().get(POSITRON)?.options?.map((one) => one.label), displayed(b).includes(POSITRON), b.session.stream.submits,
-      bodiesTo(b.f, answerOf(POSITRON))]).toEqual([["Submit answers"], true, [], []]);
+    expect([b.session.rowCopies.get().get(POSITRON)?.options?.map((one) => one.label), displayed(b).includes(POSITRON), bodiesTo(b.f, answerOf(POSITRON))])
+      .toEqual([["Submit answers"], true, []]);
   });
 });
 

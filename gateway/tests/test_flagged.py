@@ -341,7 +341,8 @@ def judged(ctx, sessions=None, hosts=None):
     """One clearing step over the sessions as they are listed (`sessions`, else the context's own)."""
     listed = getattr(ctx.sources, "sessions", None) or ctx.catalog.sessions()
     listed = listed if sessions is None else sessions
-    flags.due(ctx, {}, listed, ctx.clock.now(), gone_judge(ctx, listed, hosts))
+    native = {} if ctx.pinative is None else ctx.pinative.readings()
+    flags.due(ctx, native, listed, ctx.clock.now(), gone_judge(ctx, listed, hosts))
     gone_forgotten(ctx)
 
 

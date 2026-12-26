@@ -828,11 +828,9 @@ export function App({ app, theme, nav, notices, screen, now, timeZone, icon }: A
   // the page comes to that item or leaves it (held in a browser by
   // e2e/stream.spec.ts: a move of the pass to one, and a row pressed each
   // way between one and a personal item).
-  // The numbers of the navigation's badge and of the page's title: the
-  // session's, which change at John's own press (J100), and the app's where
-  // no pairing is in force.
-  const heraCounts = signalOf(app.counts).value;
-  const counts = session === null ? heraCounts : signalOf(session.shownCounts).value;
+  // hera's counts, as they are heard: the badge is given again at each of
+  // them (below), and the title has their number where no pairing is in force.
+  const counts = signalOf(app.counts).value;
   const itemIsPositron = session !== null && positronInFront(route.value, saidUnder(inFront.value, beganTag, passCount), session.stream.rows, inFront.value);
   const sideTitled = useComputed(() => {
     const pairing = signalOf(app.session).value, onTop = sideScreenOf(entry.value);
