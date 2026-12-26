@@ -81,7 +81,7 @@ import {
 import { readEnv } from "./support/env";
 import { atItsPrompt, declareAtADialog, later, openForm, scan, typedIn, typedOnce } from "./support/fleet";
 import {
-  ACT_WAIT_MS, alter, dump, FRAMES_MS, HOLD_S, letPass, member, openStream, RECORDED_WAIT_MS, ROW_WAIT_MS, setHold, SETTLE_MS, stopClock, WRITE_WAIT_MS,
+  asksAlone, ACT_WAIT_MS, alter, dump, FRAMES_MS, HOLD_S, letPass, member, openStream, RECORDED_WAIT_MS, ROW_WAIT_MS, setHold, SETTLE_MS, stopClock, WRITE_WAIT_MS,
 } from "./support/page";
 import type { Watched } from "./support/page";
 import { movedSince, noticeInTheBand, outsideTheWindow, refuse, SCANNER_SILENT, standsAtRest, unheardFreshness, whatStands } from "./support/parity";
@@ -413,8 +413,9 @@ async function heldInALongChat(
   fresh: BrowserContext,
   p: { says: string | null; answered?: boolean; long?: (page: Page, chatId: string) => Promise<() => Promise<void>> },
 ): Promise<Stage> {
-  await declareAtADialog();
+  const declared = await declareAtADialog();
   const { page, seen } = await ownDevice(fresh, 0);
+  await asksAlone(page, MENU, declared);
   await openSessionChat(page, MENU);
   const chatId = (await page.getByTestId("chat").getAttribute("data-item")) ?? "";
   const address = (await page.getByTestId("chat-new-window").getAttribute("href")) ?? "";

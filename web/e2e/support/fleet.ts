@@ -531,13 +531,15 @@ export async function answerMenuInThePane(): Promise<void> {
 // the call is over (CC-170). Its options are A, Keep, and B, Let go. The
 // session stands at a dialog that hera reads no call of, so that agent-deck
 // refuses what is sent to it, `menu_open`, and types nothing, until
-// `atItsPrompt`; the question's answer is taken there alone. One declared
-// before it leaves, since the session has said more.
-export async function declareAtADialog(): Promise<void> {
+// `atItsPrompt`; the question's answer is taken there alone. Given back: the
+// question's id. One declared before it leaves, since the session has said
+// more, and is a row for as long as hera has not heard of it (`asksAlone`).
+export async function declareAtADialog(): Promise<string> {
   await answerMenuInThePane();
-  declare("dev-menu", ["--ask", "Keep the fixture policy as it is?", "--option", "A|Keep", "--option", "B|Let go", "--blocking"]);
+  const id = "ask:" + declare("dev-menu", ["--ask", "Keep the fixture policy as it is?", "--option", "A|Keep", "--option", "B|Let go", "--blocking"]);
   standsAt("interactive-menu");
   scan();
+  return id;
 }
 export function atItsPrompt(): void {
   standsAt("idle-at-empty-prompt");

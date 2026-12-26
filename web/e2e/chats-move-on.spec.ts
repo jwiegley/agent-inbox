@@ -28,7 +28,7 @@ import { agentsAfter, answered, atTheList, chatRow, giveReplies, message, openSe
 import { CONFLICT_LINE } from "./support/digest";
 import { readEnv } from "./support/env";
 import { atItsPrompt, declareAtADialog, openForm, paneText, queueOff, queueOn, typedIn, typedOnce } from "./support/fleet";
-import { ACT_WAIT_MS, backToTheStream, HOLD_S, member, question, RECORDED_WAIT_MS, ROW_START, ROW_WAIT_MS, rowOf, saidBy, WRITE_WAIT_MS } from "./support/page";
+import { asksAlone, ACT_WAIT_MS, backToTheStream, HOLD_S, member, question, RECORDED_WAIT_MS, ROW_START, ROW_WAIT_MS, rowOf, saidBy, WRITE_WAIT_MS } from "./support/page";
 import type { Watched } from "./support/page";
 import { refuse } from "./support/parity";
 
@@ -142,8 +142,9 @@ test.beforeEach(() => {
 // nothing is typed. The case comes first: in a fleet just started its message is what brings dev-menu's chat into
 // the stream, where the two cases of that chat find it.
 test("aSendInAChatPushedOverAnItemParksNothingAndStaysInIt", async ({ fresh }) => {
-  await declareAtADialog();
+  const declared = await declareAtADialog();
   const { page, seen } = await ownDevice(fresh, 0);
+  await asksAlone(page, MENU, declared);
   await expect(question(page, MENU), "dev-menu's question").toBeVisible({ timeout: ROW_WAIT_MS });
   await openSessionChat(page, MENU);
   const id = (await page.getByTestId("chat").getAttribute("data-item")) ?? "";
@@ -268,8 +269,9 @@ test("hisUndoOfAParkedMessageBringsTheChatBackAsARowWithHisWordsInItsComposer", 
 // (CC-180, `back_undelivered`) and stays, with the message in it under hera's line and its Send again.
 test("aParkedMessageThatDoesNotReachItsSessionBringsTheChatBackAsARowWithItsLine", async ({ fresh }, info) => {
   test.setTimeout(MOVES_TEST_MS);
-  await declareAtADialog();
+  const declared = await declareAtADialog();
   const { page, seen } = await ownDevice(fresh, HOLD_S);
+  await asksAlone(page, MENU, declared);
   const id = await menusChatAsARow(page, seen);
   const before = posted(seen).length;
   await rowOf(page, id).getByTestId("row-open").click({ position: ROW_START });
@@ -329,9 +331,10 @@ test("aSendThatHeraRefusesKeepsHimInTheChatWithItsLine", async ({ fresh, guard }
 // chat's row stands; and the session takes the answer. The menu is then opened again, as the file found it.
 test("aPinnedOptionAnsweredInAChatOfThePassGoesOnAndTheAnswerIsRecorded", async ({ fresh }) => {
   test.setTimeout(MOVES_TEST_MS);
-  await declareAtADialog();
+  const declared = await declareAtADialog();
   try {
     const { page, seen } = await ownDevice(fresh, 0);
+    await asksAlone(page, MENU, declared);
     const id = await menusChatAsARow(page, seen);
     const item = (await question(page, MENU).getAttribute("data-item")) ?? "";
     const before = posted(seen).length;

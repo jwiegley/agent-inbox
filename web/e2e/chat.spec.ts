@@ -78,7 +78,7 @@ import {
   scan, settleMenu, STEWARD_QUESTION, times, typedIn, typedOnce,
 } from "./support/fleet";
 import {
-  ACT_WAIT_MS, alter, backToTheStream, cancelled, dump, FRAMES_MS, HAND_MS, HOLD_S, itemWrites, letPass, LIST_SETTLE_MS, member, middleOf, noticeSaid, open, openByLink, question,
+  asksAlone, ACT_WAIT_MS, alter, backToTheStream, cancelled, dump, FRAMES_MS, HAND_MS, HOLD_S, itemWrites, letPass, LIST_SETTLE_MS, member, middleOf, noticeSaid, open, openByLink, question,
   RECORDED_WAIT_MS, ROW_WAIT_MS, rowButton, rowOf, saidBy, setVisibility, SETTLE_MS, standInClipboard, stopClock, swipe, waitedOut, WRITE_WAIT_MS,
 } from "./support/page";
 import type { Watched } from "./support/page";
@@ -552,8 +552,9 @@ test("row8AQueuedMessageReadsHerasLine", async ({ fresh }) => {
 });
 
 test("row9AMessageIntoASessionAtItsMenuIsNotSent", async ({ fresh }) => {
-  await declareAtADialog();
+  const declared = await declareAtADialog();
   const { page, seen } = await ownDevice(fresh, 0);
+  await asksAlone(page, MENU, declared);
   await openMenusChat(page);
   await saidAtTheMenu(page, seen);
   expect(answered(seen), "hera took the message, and held it").toEqual([202]);
@@ -562,8 +563,9 @@ test("row9AMessageIntoASessionAtItsMenuIsNotSent", async ({ fresh }) => {
 
 test("row10AnsweredInThePinnedBarThenSentAgain", async ({ fresh }) => {
   test.setTimeout(LONG_TEST_MS);
-  await declareAtADialog();
+  const declared = await declareAtADialog();
   const { page, seen } = await ownDevice(fresh, 0);
+  await asksAlone(page, MENU, declared);
   const menu = await openMenusChat(page);
   // Row 9's message, where the chat holds it as John's newest: not sent at the menu, and offering Send again. A run
   // of this test alone finds none, and sends its own.
@@ -626,8 +628,9 @@ test("whatHisAnswerOnAPinnedOptionBringsComesUnderThePointerLeftThereAndWaitsThe
   test.setTimeout(LONG_TEST_MS);
   // The clock is the test's own from before the first page of the profile.
   await fresh.clock.install();
-  await declareAtADialog();
+  const declared = await declareAtADialog();
   const { page, seen } = await ownDevice(fresh, 0);
+  await asksAlone(page, MENU, declared);
   const menu = await openMenusChat(page);
   atItsPrompt();
   const typed = typedIn(MENU);
@@ -875,8 +878,9 @@ test("aStewardsControlAsksWithItsEffect", async ({ fresh, guard }) => {
 });
 
 test("aPersonalChatsDraftSurvivesAReload", async ({ fresh }) => {
-  await declareAtADialog();
+  const declared = await declareAtADialog();
   const { page } = await ownDevice(fresh, 0);
+  await asksAlone(page, MENU, declared);
   await openSessionChat(page, MENU);
   const composer = page.getByTestId("composer");
   const id = (await page.getByTestId("chat").getAttribute("data-item")) ?? "";
@@ -909,8 +913,9 @@ test("aPersonalChatsDraftSurvivesAReload", async ({ fresh }) => {
 test("theKeysOfAChat", async ({ fresh }, info) => {
   test.skip(info.project.name.endsWith("-phone"), "the desktop projects: a keyboard");
   test.setTimeout(LONG_TEST_MS);
-  await declareAtADialog();
+  const declared = await declareAtADialog();
   const { page, seen } = await ownDevice(fresh, HOLD_S);
+  await asksAlone(page, MENU, declared);
   const menu = await openMenusChat(page);
   const pane = paneText(MENU);
   const lines = await recordLines(page);
@@ -1056,8 +1061,9 @@ async function trailingButtons(row: Locator): Promise<void> {
 test("aSwipeOnAChatsRowIsDoneForNow", async ({ fresh }, info) => {
   test.skip(!info.project.name.endsWith("-phone"), "the phone projects: a finger");
   test.setTimeout(LONG_TEST_MS);
-  await declareAtADialog();
+  const declared = await declareAtADialog();
   const { page, seen } = await ownDevice(fresh, HOLD_S);
+  await asksAlone(page, MENU, declared);
   const prose = chatRow(page, PROSE), menus = chatRow(page, MENU), line = page.getByTestId("strip-line"), undo = page.getByTestId("strip-undo");
   await expect(prose).toBeVisible({ timeout: ROW_WAIT_MS });
   // dev-menu's chat stands in the stream where a test before wrote in it; a run of this test alone writes its own
@@ -1247,8 +1253,9 @@ async function pagedInto(page: Page, asked: string): Promise<void> {
 test("aHeldPressOnACollapsedPanelsOptionAnswersItWhileJohnWrites", async ({ fresh }, info) => {
   test.skip(info.project.name.endsWith("-phone"), "the desktop projects: a mouse");
   test.setTimeout(LONG_TEST_MS);
-  await declareAtADialog();
+  const declared = await declareAtADialog();
   const { page, seen } = await ownDevice(fresh, 0);
+  await asksAlone(page, MENU, declared);
   const menu = await openMenusChat(page);
   atItsPrompt();
   const typed = typedIn(MENU);
@@ -1316,8 +1323,9 @@ test("aHeldPressOnAChipSendsItOnceWhileJohnWrites", async ({ fresh }, info) => {
 test("aHeldPressOnSendAgainResendsWhileJohnWrites", async ({ fresh }, info) => {
   test.skip(info.project.name.endsWith("-phone"), "the desktop projects: a mouse");
   test.setTimeout(LONG_TEST_MS);
-  await declareAtADialog();
+  const declared = await declareAtADialog();
   const { page, seen } = await ownDevice(fresh, 0);
+  await asksAlone(page, MENU, declared);
   const menu = await openMenusChat(page);
   // A message of John's that was not sent at the menu, offering Send again: his newest, where the chat holds one
   // and it stands in the list's box, as after the tests before this one; a run of this test alone sends its own.
@@ -1348,8 +1356,9 @@ test("aHeldPressOnSendAgainResendsWhileJohnWrites", async ({ fresh }, info) => {
 test("aHeldPressOnAMessagesUndoUndoesItWhileJohnWrites", async ({ fresh }, info) => {
   test.skip(info.project.name.endsWith("-phone"), "the desktop projects: a mouse");
   test.setTimeout(LONG_TEST_MS);
-  await declareAtADialog();
+  const declared = await declareAtADialog();
   const { page, seen } = await ownDevice(fresh, HOLD_S);
+  await asksAlone(page, MENU, declared);
   const menu = await openMenusChat(page);
   const panel = await writesUnder(page, menu);
   const pane = paneText(MENU);

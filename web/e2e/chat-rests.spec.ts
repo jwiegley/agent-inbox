@@ -85,7 +85,7 @@ import { answered, box, chatRow, listedChat, listTop, longChat, openChat, openSe
 import { digestOf, objectOf } from "./support/digest";
 import { readEnv } from "./support/env";
 import { declareAtADialog } from "./support/fleet";
-import { ACT_WAIT_MS, alter, backToTheStream, itemWrites, question, RECORDED_WAIT_MS, rowOf, ROW_WAIT_MS, setVisibility, stopClock, WRITE_WAIT_MS } from "./support/page";
+import { asksAlone, ACT_WAIT_MS, alter, backToTheStream, itemWrites, question, RECORDED_WAIT_MS, rowOf, ROW_WAIT_MS, setVisibility, stopClock, WRITE_WAIT_MS } from "./support/page";
 import type { Watched } from "./support/page";
 
 // The poll of the test's own: the wire's sample under this id, tag and router row.
@@ -528,8 +528,9 @@ test("aMessageThatJoinsLeavesAListAtItsEndAsItIsUnderAMouseAtRestUntilTheMouseHa
 test("aRoomHeldUnderOneChatIsNotLeftUnderTheChatThatAKeyGoesOnTo", async ({ fresh }, info) => {
   test.skip(info.project.name.endsWith("-phone"), "the desktop projects: a mouse");
   test.setTimeout(RESTS_TEST_MS);
-  await declareAtADialog();
+  const declared = await declareAtADialog();
   const { page, seen } = await ownDevice(fresh, 0);
+  await asksAlone(page, MENU, declared);
   // dev-menu's chat as a row: where the stream holds none, one message said in the chat pushed over the menu's item brings it there (C3.4).
   await expect(question(page, MENU), "dev-menu's question").toBeVisible({ timeout: ROW_WAIT_MS });
   if ((await chatRow(page, MENU).count()) === 0) {

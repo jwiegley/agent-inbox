@@ -639,6 +639,12 @@ export function question(page: Page, title: string): Locator {
   return sorted.or(came).last();
 }
 
+// The list's questions of the session `title` are the one of the id `id` alone: what the session asked before has left.
+export async function asksAlone(page: Page, title: string, id: string): Promise<void> {
+  const rows = page.locator('[data-testid="row"][data-item]:is([data-kind="poll"], [data-kind="yesno"])').filter({ has: page.getByTestId("row-title").and(page.getByText(title, { exact: true })) });
+  await expect.poll(() => rows.evaluateAll((drawn) => drawn.map((row) => row.getAttribute("data-item"))), { message: "the questions of " + title + " in the list", timeout: ROW_WAIT_MS }).toEqual([id]);
+}
+
 // The section a row of the list stands in: `questions`, `chats`, `notices`,
 // or `new` for one that came while the list was shown (J91).
 export function sectionOf(found: Locator): Promise<string | null> {
