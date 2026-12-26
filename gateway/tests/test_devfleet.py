@@ -2465,6 +2465,93 @@ def test_a_panes_own_answer_is_the_live_response_before_it_is_a_record_and_idle_
         "success": True, "unchanged": True, "content_version": between["content_version"]}
 
 
+def test_dev_fleet_declare_writes_the_tools_own_record_and_the_response_that_asks(tmp_path, capsys, monkeypatch):
+    cfg = up_files(tmp_path, monkeypatch)
+    before = output(capsys, PROSE_ID); transcript = transcript_of(cfg, PROSE_TITLE); held = transcript_records(cfg, PROSE_TITLE)
+    code, record_id, err = declared(cfg, capsys, PROSE_TITLE, *SHIP)
+    raw = (cfg.state_dir / "declarations" / f"{record_id}.json").read_bytes()
+    assert code == 0 and declarations.failure(raw, record_id) is None          # the gateway's own validation takes it
+    record = json.loads(raw)
+    assert record["tmux_session"] == fleet._listed(cfg, PROSE_TITLE)["tmux_session"] and record["ask"] == SHIP[1]
+    out = output(capsys, PROSE_ID)
+    assert out["content"].endswith("Ship the fixture build now?") and parse_time(out["timestamp"]) > parse_ts(record["at"])
+    assert out["content_version"] != before["content_version"]    # the transcript took the response that asks
+    # beyond the brief's: the id alone is printed; the spool is the development gateway's own, the tool's file in it
+    # and nothing else; and the response is one record more, the assistant's turn that ends, a second after the record
+    assert err == "" and spooled(cfg) == [f"{record_id}.json"] and declarations.spool_dir(cfg) == cfg.state_dir / "declarations"
+    assert [option["label"] for option in record["options"]] == ["Ship", "Hold"] and record["blocking"] is True
+    assert out["content"] == "Declared by the development fleet.\n\nShip the fixture build now?"
+    assert abs(parse_time(out["timestamp"]) - parse_ts(record["at"]) - 1.0) < 0.002
+    *earlier, last = transcript_records(cfg, PROSE_TITLE)
+    assert earlier == held and (last["type"], last["parentUuid"], last["timestamp"]) == ("assistant", held[-1]["uuid"], out["timestamp"])
+    assert last["sessionId"] == held[-1]["sessionId"] and last["message"]["stop_reason"] == "end_turn"
+    assert last["message"]["content"] == [{"type": "text", "text": out["content"]}]
+    assert transcript.stat().st_mode & 0o777 == 0o600
+
+def test_dev_fleet_declare_menu_writes_the_record_alone(tmp_path, capsys, monkeypatch):
+    cfg = up_files(tmp_path, monkeypatch)
+    before = output(capsys, MENU_ID)
+    code, record_id, _ = declared(cfg, capsys, "dev-menu", "--menu", "--ask", panes.MENU_QUESTION, "--deadline", "2h")
+    assert code == 0 and (cfg.state_dir / "declarations" / f"{record_id}.json").exists()
+    assert output(capsys, MENU_ID) == before                      # the session's output as it was: its menu asks, later
+    # beyond the brief's: `--menu` is the fleet's own flag before the title too, and nowhere else on the line, where
+    # the rest is the tool's as it stands, which knows no such flag
+    code, second, _ = declared(cfg, capsys, "--menu", "dev-menu", "--ask", panes.MENU_QUESTION)
+    assert code == 0 and spooled(cfg) == sorted(f"{name}.json" for name in (record_id, second))
+    code, out, err = declared(cfg, capsys, "dev-menu", "--ask", panes.MENU_QUESTION, "--menu")
+    assert (code, out) == (1, "") and "no flag of inbox-declare" in err and len(spooled(cfg)) == 2
+    assert output(capsys, MENU_ID) == before and talkback.read_live(cfg.state_dir, MENU_ID) == {}
+
+def test_dev_fleet_declare_passes_the_tools_refusals_on_and_is_refused_in_production(tmp_path, capsys, monkeypatch):
+    cfg = up_files(tmp_path / "dev", monkeypatch)
+    code, out, err = declared(cfg, capsys, PROSE_TITLE, "--option", "A|Ship", "--option", "B|Hold")       # no `--ask`
+    assert (code, out) == (1, "") and "--ask" in err and not list((cfg.state_dir / "declarations").glob("*"))
+    code, out, err = declared(cfg, capsys, "no-such-session", *SHIP)
+    assert (code, out) == (1, "") and not list((cfg.state_dir / "declarations").glob("*"))
+    (tmp_path / "prod").mkdir(); (tmp_path / "prod" / "gateway.toml").write_text(REQUIRED_KEYS)
+    assert main(["--env", "prod", "--state-dir", str(tmp_path / "prod"), "dev-fleet", "declare", PROSE_TITLE, *SHIP]) == 1
+    assert "development" in capsys.readouterr().err and not (tmp_path / "prod" / "declarations").exists()
+
+def test_declare_refuses_before_it_writes_anything_and_names_the_tool_it_cannot_find(tmp_path, capsys, monkeypatch):
+    cfg = up_files(tmp_path / "dev", monkeypatch)
+    kept = (transcript_of(cfg, PROSE_TITLE).read_bytes(), talkback.read_live(cfg.state_dir, PROSE_ID))
+    unchanged = lambda: (transcript_of(cfg, PROSE_TITLE).read_bytes(), talkback.read_live(cfg.state_dir, PROSE_ID)) == kept
+    # a refusal of the tool's is one line that holds its clause and nothing of the arguments
+    code, out, err = declared(cfg, capsys, PROSE_TITLE, "--ask", "Ship the secret build now?", "--deadline", "soon")
+    assert (code, out) == (1, "") and err == ("inbox-declare: --deadline must be whole minutes or hours, as 90m or 2h, "
+                                              "from 1 minute to 7 days; nothing declared\n")
+    assert spooled(cfg) == [] and unchanged()
+    # a session the fleet lists and runs no pane for, on hera or on its remote, has no pane to declare from
+    for title, why in (("dev-idle", "no fixture session dev-idle"), ("dev-remote-shell", "no fixture session")):
+        with pytest.raises(fleet.FleetError, match=why):
+            fleet.declare(cfg, title, list(SHIP))
+    assert spooled(cfg) == [] and unchanged()
+    # the tool is loaded by its path in the checkout, and one that is not there is named
+    assert fleet.INBOX_DECLARE == Path(__file__).resolve().parents[2] / "tools" / "inbox-declare"
+    monkeypatch.setattr(fleet, "INBOX_DECLARE", tmp_path / "tools" / "inbox-declare")
+    with pytest.raises(fleet.FleetError, match=re.escape(str(tmp_path / "tools" / "inbox-declare"))):
+        fleet.declare(cfg, PROSE_TITLE, list(SHIP))
+    assert spooled(cfg) == [] and unchanged()
+    # production's configuration is refused before the tool is looked for or the home's spool is named
+    monkeypatch.setattr(fleet, "spool_dir", lambda cfg: pytest.fail("the spool was named"))
+    with pytest.raises(fleet.FleetError, match="development"):
+        fleet.declare(scratch_production(tmp_path / "prod"), PROSE_TITLE, list(SHIP))
+    # and a fleet that was never written has no session to declare for
+    (tmp_path / "bare").mkdir(); (tmp_path / "bare" / "gateway.toml").write_text('')
+    with pytest.raises(fleet.FleetError, match="not written"):
+        fleet.declare(load_config("dev", state_dir=tmp_path / "bare"), PROSE_TITLE, list(SHIP))
+    assert not (tmp_path / "bare" / "declarations").exists()
+
+def test_declare_returns_the_records_id_and_a_steward_s_declaration_is_written_for_the_gateway_to_drop(tmp_path, capsys,
+                                                                                                    monkeypatch):
+    cfg = up_files(tmp_path, monkeypatch)
+    record_id = fleet.declare(cfg, "conductor-dev-steward", ["--ask", "Shall the pins move?"])
+    assert spooled(cfg) == [f"{record_id}.json"] and UUID4.fullmatch(record_id)
+    record = json.loads((cfg.state_dir / "declarations" / f"{record_id}.json").read_text())
+    assert record["tmux_session"] == listed(tmp_path, "conductor-dev-steward")["tmux_session"] and record["options"] == []
+    assert output(capsys, STEWARD_ID)["content"] == "Declared by the development fleet.\n\nShall the pins move?"
+
+
 # Task 13 of the dashboard plan: `dev-fleet set` (C4.6), which rewrites fleet.json whole while the app watches.
 
 DEV = lambda tmp_path: ["--env", "dev", "--state-dir", str(tmp_path)]
