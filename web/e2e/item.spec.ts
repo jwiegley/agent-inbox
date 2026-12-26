@@ -785,6 +785,7 @@ test("aKeyAtOnceAfterTheScreenChangedAnswersNothing", async ({ fresh, guard, bro
   const item = page.getByTestId("item"), menu = question(page, "dev-menu"), joined = rowOf(page, JOINED_POLL), poll = rowOf(page, asked);
   await expect(menu).toBeVisible({ timeout: ROW_WAIT_MS });
   await expect(poll).toBeVisible({ timeout: ROW_WAIT_MS });
+  await expect(question(page, "dev-permission"), "the dialog answered in the pane has left the list").toHaveCount(0, { timeout: ROW_WAIT_MS });
   await expect(joined).toBeVisible();
   const id = (await menu.getAttribute("data-item")) ?? "";
   const write = (of: string): string => "/v1/items/" + of + "/answer";
@@ -1040,6 +1041,7 @@ test("aRefusedAnswerHeWentOnFromLeavesTheItemHeIsOnAndItsSheetAsTheyAre", async 
   await openStream(page);
   const item = page.getByTestId("item"), sheet = page.getByTestId("sheet"), dialogs = page.locator(OPEN_DIALOGS), reply = page.getByTestId("escape-reply");
   await expect(question(page, "dev-menu")).toBeVisible({ timeout: ROW_WAIT_MS });
+  await expect(question(page, "dev-permission"), "the dialog answered in the pane has left the list").toHaveCount(0, { timeout: ROW_WAIT_MS });
   await onlyQuestions(page);
   const first = await openItem(page, "dev-menu");
   const write = "/v1/items/" + first + "/answer";

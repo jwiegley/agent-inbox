@@ -509,12 +509,15 @@ test("aDigitOnAProtectedPollSendsNothingUntilReturn", async ({ page, profile, gu
 // the item on screen again is an opening that nothing has closed.
 test("aHeldReplyGoesOnAndIsLoggedAnswered", async ({ fresh }) => {
   test.setTimeout(OWN_DEVICE_MS);
+  // Two questions, so that the pass has another item to go on to.
   openForm("dev-menu");
+  openForm("dev-permission");
   const before = paneText("dev-menu");
   expect(before).toContain(MENU_OPEN);
   const seen = watch(fresh);
   const { page } = await pairIn(fresh, uniqueName("held"));
   await openStream(page, HOLD_S);
+  await expect(question(page, "dev-permission")).toBeVisible({ timeout: ROW_WAIT_MS });
   const id = await openItem(page, "dev-menu");
   const item = page.getByTestId("item"), sheet = page.getByTestId("sheet"), undo = page.getByTestId("strip-undo");
   expect(await logged(page, id), "an item on screen has no record yet").toEqual([]);
